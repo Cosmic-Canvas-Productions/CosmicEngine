@@ -1,0 +1,175 @@
+#pragma once
+
+// Keep shadow rays independent of camera culling. Opaque transport excludes
+// non-casters such as glass and the emitting shells enclosing point sources.
+static const uint shadowMask = 1u;
+static const uint surfaceMask = 2u;
+static const uint paneMask = 8u;
+static const uint decalMask = 16u;
+static const uint transportMask = shadowMask | paneMask;
+static const uint maxPaneEvents = 16;
+#include "Pane.slang"
+
+struct RayContact {
+    float t;
+    uint packet;
+    uint triangle;
+    float2 barycentric;
+    bool pane;
+    bool valid() { return packet != 0xffffffffu; }
+};
+
+#include "Coverage.slang"
+// The default accepts arbitrary interleaved opaque and masked materials.
+// Opaque-only assets specialize the candidate path out at pipeline creation.
+[vk::constant_id(2701)]
+const uint opaqueQueries = 0;
+#ifdef COSMIC_SOFTWARE
+#include "SoftwareTrace.slang"
+#else
+[[vk::binding(0, 3)]] RaytracingAccelerationStructure rayWorld;
+
+RayContact traceSurface(float3 start, float3 direction, float tMin, float tMax, uint mask) {
+    RayDesc ray;
+    ray.Origin = start;
+    ray.TMin = tMin;
+    ray.Direction = direction;
+    ray.TMax = tMax;
+    RayQuery<RAY_FLAG_NONE> query;
+    query.TraceRayInline(rayWorld, opaqueQueries != 0 ? RAY_FLAG_FORCE_OPAQUE : RAY_FLAG_NONE, mask, ray);
+    while (query.Proceed()) {
+        // Only instances with a coverage map are marked non-opaque.
+        if (opaqueQueries == 0 && query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
+            coveredHit(query.CandidateInstanceID(),query.CandidatePrimitiveIndex(),query.CandidateTriangleBarycentrics()))
+            query.CommitNonOpaqueTriangleHit();
+    }
+    RayContact hit = { tMax, 0xffffffffu, 0, float2(0), false };
+    if (query.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
+        hit.t = query.CommittedRayT();
+        hit.pane = query.CommittedInstanceContributionToHitGroupIndex() == 1;
+        hit.packet = query.CommittedInstanceID();
+        hit.triangle = query.CommittedPrimitiveIndex();
+        hit.barycentric = query.CommittedTriangleBarycentrics();
+    }
+    return hit;
+}
+
+uint blockerTag(float3 start, float3 direction, float tMax, out uint packet) {
+    packet = 0xffffffffu;
+    RayDesc ray;
+    ray.Origin = start;
+    ray.TMin = 0.0001;
+    ray.Direction = direction;
+    ray.TMax = tMax;
+    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
+    query.TraceRayInline(rayWorld, opaqueQueries != 0 ? RAY_FLAG_FORCE_OPAQUE : RAY_FLAG_NONE, transportMask, ray);
+    while (query.Proceed()) {
+        // Only instances with a coverage map are marked non-opaque.
+        if (opaqueQueries == 0 && query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
+            coveredHit(query.CandidateInstanceID(),query.CandidatePrimitiveIndex(),query.CandidateTriangleBarycentrics()))
+            query.CommitNonOpaqueTriangleHit();
+    }
+    if (query.CommittedStatus() == COMMITTED_NOTHING) return 0;
+    packet = query.CommittedInstanceID();
+    return query.CommittedInstanceContributionToHitGroupIndex() == 1 ? 2 : 1;
+}
+
+#endif
+
+// Hits on the glass-only mask are ordered along a narrow segment.
+// Normals come from the transformed triangle plane, including shear.
+float2 hitPane(RayContact hit, float3 direction, out float3 face) {
+    uint4 packet = drawPackets[hit.packet];
+    uint first = packet.x + 3u*hit.triangle;
+    float3 a = vertexPosition(indexStream[first]);
+    float3 b = vertexPosition(indexStream[first+1]);
+    float3 c = vertexPosition(indexStream[first+2]);
+    float3 local = cross(b-a,c-a);
+    face = normalize(mul(instances[packet.y].normal,float4(local,0)).xyz);
+    if (dot(face,direction) > 0) face = -face;
+    return paneResponse(materials[packet.z],dot(face,direction));
+}
+
+// A first-hit query returns immediately in the common cases (opaque
+// blocker or empty segment). Only when it reports a pane do we need to
+// resolve the ordered intersections and a product of transmittances.
+#ifdef COSMIC_CAPTURE_CARDS
+bool variableOccluder(uint packet);
+#endif
+
+float beamVisibility(float3 start, float3 direction, float maximum, out bool potential) {
+    // Conservatively retain clear, transmissive and movable connections.
+    // Only an opaque stationary hit proves this segment cannot light the
+    // same receiver again while only deformable vertices are changing.
+    potential = true;
+    if (maximum <= 0.0001) return 1;
+    float total = 1;
+    float minimum = 0.0001;
+#ifdef COSMIC_SOFTWARE
+    // Keep a single nested BVH traversal in the compiled loop. The
+    // first probe can stop at any occluder. Only glass requires a
+    // second pass in depth order, starting at the original origin.
+    [loop] for (uint j = 0; j <= maxPaneEvents; ++j) {
+        RayContact hit = traverse(start,direction,minimum,maximum,transportMask,j == 0);
+        if (j == 0 && hit.valid()) {
+            if (hit.pane) continue;
+#ifdef COSMIC_CAPTURE_CARDS
+            potential = variableOccluder(hit.packet);
+#endif
+        }
+#else
+    uint blocker;
+    uint tag = blockerTag(start,direction,maximum,blocker);
+    if (tag != 2u) {
+#ifdef COSMIC_CAPTURE_CARDS
+        if (tag == 1u) potential = variableOccluder(blocker);
+#endif
+        return tag == 0 ? 1 : 0;
+    }
+    [loop] for (uint j = 0; j < maxPaneEvents; ++j) {
+        RayContact hit = traceSurface(start,direction,minimum,maximum,transportMask);
+#endif
+        if (!hit.valid()) return total;
+        if (!hit.pane) return 0;
+        float3 face;
+        total *= hitPane(hit,direction,face).y;
+        minimum = hit.t+0.0001;
+        if (minimum >= maximum || total <= 0) return total;
+    }
+    return 0;
+}
+
+float beamVisibility(float3 start, float3 direction, float maximum) {
+    bool potential;
+    return beamVisibility(start,direction,maximum,potential);
+}
+
+#include "Sampling.slang"
+
+// Project stratified points on the source disk. The direct BRDF is evaluated
+// at its center. Angular variation of visibility gives contact hardening.
+float sourceVisibility(float3 origin, float3 axis, float radiusOverDistance, float reach,
+                       float rotation, uint sampleCount, out bool potential) {
+    potential = false;
+    float3 u = tangentAxis(axis);
+    float3 v = cross(axis, u);
+    float visible = 0;
+#ifdef COSMIC_SOFTWARE
+    [loop]
+#endif
+    for (uint i = 0; i < sampleCount; ++i) {
+        float angle = 6.283185307 * (rotation + float(i) * 0.38196601125);
+        float radius = radiusOverDistance * sqrt((float(i) + 0.5) / float(sampleCount));
+        float3 direction = normalize(axis + (cos(angle) * u + sin(angle) * v) * radius);
+        bool open;
+        visible += beamVisibility(origin,direction,reach,open);
+        potential = potential || open;
+    }
+    return visible / float(sampleCount);
+}
+
+float sourceVisibility(float3 origin, float3 axis, float radiusOverDistance, float reach,
+                       float rotation, uint sampleCount) {
+    bool potential;
+    return sourceVisibility(origin,axis,radiusOverDistance,reach,rotation,sampleCount,potential);
+}

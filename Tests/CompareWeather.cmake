@@ -1,0 +1,41 @@
+function(render suffix)
+    execute_process(COMMAND "${SANDBOX}" --validation --size 384x216 --sky atmosphere --rays off
+        --fps 30 ${ARGN} --capture "weather-${suffix}.exr"
+        RESULT_VARIABLE status OUTPUT_VARIABLE log ERROR_VARIABLE errors TIMEOUT 65)
+    if(errors MATCHES "G-buffer inspection requires|Atmospheric sky requires|Clouds require")
+        message(STATUS "Weather unavailable")
+        set(unsupported TRUE PARENT_SCOPE)
+    elseif(NOT status EQUAL 0 OR NOT log MATCHES "Validation errors: 0" OR errors MATCHES "VUID|undefined values")
+        message(FATAL_ERROR "${suffix} failed\n${log}\n${errors}")
+    endif()
+endfunction()
+set(map --size 256x256 --debug cloud-shadow --clouds 0.84)
+render(beam ${map})
+if(unsupported)
+    return()
+endif()
+render(half ${map} --cloud-extinction 0.012)
+render(depth --debug depth)
+render(clear --debug sun)
+render(shade --debug sun --clouds 0.84)
+set(chart --size 768x384 --debug sky)
+render(base ${chart})
+render(zero ${chart} --clouds 0)
+set(broken ${chart} --clouds 0.6)
+render(start ${broken})
+render(wind ${broken} --wind 21 -10 --frames 61)
+render(fixed ${broken} --cloud-offset -42 20)
+# A single step longer than the temporal limit must perform a full update.
+render(jump ${broken} --wind 21 -10 --fps 1 --frames 3)
+execute_process(COMMAND "${COMPARE}" --check-weather weather RESULT_VARIABLE status)
+if(NOT status EQUAL 0)
+    message(FATAL_ERROR "Weather transport, motion or solar projection regression")
+endif()
+# The smoke sequence checks cache ages on motion, frame discontinuities,
+# atmosphere edits, resize and material changes.
+execute_process(COMMAND "${SANDBOX}" --validation --smoke --clouds 0.84 --wind 21 -10
+    --size 512x288 --capture weather-edit.png
+    RESULT_VARIABLE status OUTPUT_VARIABLE log ERROR_VARIABLE errors TIMEOUT 75)
+if(NOT status EQUAL 0 OR NOT log MATCHES "Validation errors: 0" OR errors MATCHES "VUID|undefined values")
+    message(FATAL_ERROR "Weather edits failed\n${log}\n${errors}")
+endif()

@@ -1,0 +1,9 @@
+[
+  { "ticks": 60, "horizontal": 1, "vertical": 1 },
+  { "ticks": 60, "vertical": 1 },
+  { "ticks": 280 },
+  { "ticks": 4, "taps": ["Reset"] },
+  { "ticks": 60, "horizontal": 1, "vertical": 1 },
+  { "ticks": 60, "vertical": 1 },
+  { "ticks": 280 }
+]

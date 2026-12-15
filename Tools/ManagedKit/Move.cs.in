@@ -1,0 +1,31 @@
+using Cosmic;
+
+[assembly: GameAction(1, "Sprint", "Key.LeftShift", "Mouse.Right", "Pad.South")]
+
+// Attach to an object using scene_scripts with the script ID "1".
+// In parent space. Each instance can override Speed in the scene.
+[Script(1)]
+public sealed class Move : Behaviour
+{
+    [Expose(1, Minimum = 0, Maximum = 100)] public float Speed = 1;
+    [Observe(10)] public bool Sprinting;
+    [Observe(11)] public System.Numerics.Vector3 Position;
+
+    public override void OnStart(ScriptContext item)
+    {
+        Position = item.Local.Translation;
+        item.Log($"Move ready speed={Speed}");
+    }
+
+    public override void FixedUpdate(ScriptContext item)
+    {
+        bool sprint = item.Buttons.Down(1);
+        if (sprint != Sprinting) item.Log($"Sprinting={sprint}");
+        Sprinting = sprint;
+        float speed = Sprinting ? 2 * Speed : Speed;
+        var delta = item.Move * (speed * (float)item.Time.DeltaSeconds);
+        item.Local.M41 += delta.X;
+        item.Local.M42 += delta.Y;
+        Position = item.Local.Translation;
+    }
+}

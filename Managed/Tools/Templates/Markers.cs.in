@@ -1,0 +1,52 @@
+using Cosmic;
+using System.Numerics;
+
+namespace Balance;
+
+// A raised turquoise pointer identifies the next station. The brass
+// scale stays on the beam after each marker drops into its slot.
+[Script(2)]
+public sealed class Marker : Behaviour
+{
+    [Expose(1, Minimum = 1, Maximum = 3)] public int Order = 1;
+    private Course course = null!;
+    private Vector3 rest;
+
+    public override void OnStart(ScriptContext item)
+    {
+        course = item.Shared<Course>();
+        if (course.Markers[Order - 1].HasValue)
+            throw new InvalidOperationException("Give each marker a unique order.");
+        course.Markers[Order - 1] = item.World.Translation;
+        rest = item.Local.Translation;
+    }
+
+    public override void FixedUpdate(ScriptContext item)
+    {
+        bool active = Order == course.Cleared + 1;
+        float pulse = .003f * MathF.Sin((float)(item.Time.Seconds * 6));
+        Vector3 target = rest + (active ? new Vector3(0, pulse, 0) : new Vector3(0, -.041f, -.198f));
+        item.Local.Translation = Vector3.Lerp(item.Local.Translation, target, .28f);
+    }
+}
+
+// One mechanical counter per station rises as the ball settles.
+[Script(3)]
+public sealed class Counter : Behaviour
+{
+    [Expose(1, Minimum = 1, Maximum = 3)] public int Order = 1;
+    private Course course = null!;
+    private float rest;
+
+    public override void OnStart(ScriptContext item)
+    {
+        course = item.Shared<Course>();
+        rest = item.Local.M42;
+    }
+
+    public override void FixedUpdate(ScriptContext item)
+    {
+        float fill = Order <= course.Cleared ? 1 : Order == course.Cleared + 1 ? course.Progress : 0;
+        item.Local.M42 += (rest + .19f * fill - item.Local.M42) * .2f;
+    }
+}

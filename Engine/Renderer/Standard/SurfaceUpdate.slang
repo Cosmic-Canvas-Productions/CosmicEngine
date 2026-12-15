@@ -1,0 +1,321 @@
+#include "Standard.slang"
+#include "Deferred.slang"
+#include "SurfaceConstants.slang"
+#include "SurfaceLighting.slang"
+
+#ifdef COSMIC_CAPTURE_CARDS
+#include "SurfaceEmitters.slang"
+
+float2 capturePlane(float3 p, uint axis) {
+    return axis == 0 ? p.yz : axis == 1 ? p.zx : p.xy;
+}
+
+// A partially covered cell may have its representative point in a hole.
+// Reproject a 5x5 subgrid into the original triangle, testing the exact
+// opacity function. Never borrow lighting across a fold or from another
+// triangle. Empty cells stay invalid and go to the hit-shading fallback.
+bool refineCoverage(inout RayContact hit, uint projection, float density, bool posed) {
+    if (coveredHit(hit.packet,hit.triangle,hit.barycentric)) return true;
+    uint4 packet = drawPackets[hit.packet];
+    uint first = packet.x + 3*hit.triangle;
+    uint a0 = indexStream[first], a1 = indexStream[first+1], a2 = indexStream[first+2];
+    MeshVertex v0 = loadVertex(posed ? bindIndex(a0) : a0);
+    MeshVertex v1 = loadVertex(posed ? bindIndex(a1) : a1);
+    MeshVertex v2 = loadVertex(posed ? bindIndex(a2) : a2);
+    uint axes = cards[projection+15+hit.triangle/16];
+    uint axis = (axes >> (2*(hit.triangle&15))) & 3;
+    float2 a = capturePlane(v0.position,axis)*density;
+    float2 u = capturePlane(v1.position,axis)*density - a;
+    float2 v = capturePlane(v2.position,axis)*density - a;
+    float det = u.x*v.y-u.y*v.x;
+    if (abs(det) < 1e-12) return false;
+    float2 corner = floor(a + u*hit.barycentric.x + v*hit.barycentric.y) - a;
+    float4 material = materials[packet.z];
+    float best = 2;
+    [loop] for (int i = 0; i < 25; ++i) {
+        float2 offset = (float2(i%5,i/5)+0.5)*0.2;
+        float2 d = corner + offset;
+        float2 bary = float2(d.x*v.y-d.y*v.x,u.x*d.y-u.y*d.x)/det;
+        if (min(bary.x,bary.y) < 0 || bary.x+bary.y > 1) continue;
+        float cost = dot(offset-0.5,offset-0.5);
+        if (cost >= best) continue;
+        float2 uv = v0.uv + (v1.uv-v0.uv)*bary.x + (v2.uv-v0.uv)*bary.y;
+        if (!covered(material,uv)) continue;
+        hit.barycentric = bary;
+        best = cost;
+    }
+    return best < 1;
+}
+#endif
+
+#ifdef COSMIC_CAPTURE_CARDS
+
+// Test only sources that have no permanent blocker. This is the same
+// finite-cone overlap used by cards::Beam::affects, here for one exact
+// world position. Near-parallel rays and shared light bits err toward
+// refreshing the sample. No stochastic rejection is involved.
+bool needsRelight(float3 p, uint sources) {
+    uint table = update.packets + update.groups;
+    [loop] while (sources != 0) {
+        uint bit = firstbitlow(sources);
+        sources &= sources-1;
+        uint2 group = cardMap[table+bit].xy;
+        [loop] for (uint j = 0; j < group.y; ++j) {
+            uint index = table + group.x + j*4;
+            float4 lower = asfloat(cardMap[index]);
+            float3 upper = asfloat(cardMap[index+1].xyz);
+            float3 a = asfloat(cardMap[index+2].xyz), b = asfloat(cardMap[index+3].xyz);
+            float3 ta = (p-upper)*a, tb = (lower.xyz-p)*b;
+            float3 first = max(select(a>0,ta,0),select(b>0,tb,0));
+            float3 last = min(select(a>0,lower.www,ta),select(b>0,lower.www,tb));
+            float entry = max(0,max(first.x,max(first.y,first.z)));
+            float exit = min(lower.w,min(last.x,min(last.y,last.z)));
+            if (entry <= exit*(1+1e-5) + 1e-6) return true;
+        }
+    }
+    return false;
+}
+
+// Keep the direct solar term independent of the captured lamp irradiance.
+// Full capture and in-place updates must use the SAME stored receiver and
+// stratification, including on the two opposite faces of a thin material.
+float sampleSolarDisk(SurfaceSample texel, SampleSequence rng) {
+    if (grid[0].photometry.x <= 0 || (texel.diffuse & uncoveredTexel) != 0) return 0;
+    float3 face = cardNormal(texel.normals);
+    float3 direction = solarAxis();
+    if (dot(face,direction) <= 0 || dot(cardNormal(texel.normals >> 16),direction) <= 0) return 0;
+    float3 origin = rayStart(texel.position,face);
+    return sourceVisibility(origin,direction,sourceSine(),150,nextPair(rng).x,4) *
+           pathBeam(texel.position,direction,150);
+}
+
+void refreshSun(uint address, SampleSequence rng) {
+    SurfaceSample texel = readSurface(address);
+    uint visibility = uint(round(saturate(sampleSolarDisk(texel,rng))*255));
+    captureBuffer.Store(address*32+20,(texel.light.y & 0x00ffffffu) | (visibility << 24));
+}
+#endif
+
+#ifdef COSMIC_UPDATE_CARDS
+groupshared float3 oppositeLight[64];
+#endif
+
+[shader("compute")]
+[numthreads(64,1,1)]
+void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
+    uint groupID = group.y * 256 + group.x;
+    if (groupID >= update.groups) return;
+#if defined(COSMIC_CAPTURE_CARDS) && defined(COSMIC_SOFTWARE)
+    if ((update.motion & 16u) != 0) {
+        uint index = groupID*64+lane;
+        uint tail = update.packets+update.groups;
+        if (index >= cardMap[tail].x) return;
+        uint code = cardMap[tail+1+index/4][index&3u];
+        groupID = code/64;
+        lane = code&63u;
+    }
+#endif
+    uint4 task = cardMap[update.packets + groupID];
+    bool active = lane < (task.z & 255u);
+    uint4 map = cardMap[task.x];
+    uint address = receiverBase(map) + task.y + lane;
+    bool fresh = (update.motion & 1u) != 0 && (map.z & freshCard) != 0;
+#ifdef COSMIC_CAPTURE_CARDS
+    if (!active) return;
+    uint sampleIndex = 0;
+#else
+    bool paired = skipSheets == 0 && asfloat(map.w) < 0;
+    uint sampleIndex = update.iteration;
+    BounceHistory prior = (BounceHistory)0;
+    if (update.iteration > 0 && !fresh) {
+        if (active) prior = outgoing[address];
+        // Static transport can be staggered. In motion, refresh every
+        // bounce immediately, including newly uncovered surfaces.
+        if (update.motion == 0 && !variableSun() && update.period > 1 && sampleIndex >= update.warmup) {
+            uint phase = sampleIndex-update.warmup;
+            if (((hash32(groupID) ^ phase) & (update.period-1)) != 0) {
+                if (active) updated[address] = prior;
+                return;
+            }
+        }
+        sampleIndex = prior.samples & 0x00ffffffu;
+    }
+#endif
+    SampleSequence rng = sequenceAt(uint2(address, task.x), sampleIndex, 341);
+#ifdef COSMIC_CAPTURE_CARDS
+    // The aligned tail offset doubles as an enable flag. Bit zero asks
+    // for a replay of the exact source sequence of a fixed receiver.
+    bool orbit = (update.sunMotion & 1u) != 0;
+    if ((update.sunMotion & 2u) != 0) {
+        refreshSun(address,rng);
+        return;
+    }
+    uint linkAddress = (update.links & ~3u) + address*4;
+    bool fixedCard = (map.y & movingCard) == 0;
+    if (update.movingOnly != 0 && fixedCard) return;
+    // A material can flip the shading normal and change visibility
+    // candidates. Rebuild its links even when only the cloth moved.
+    bool newMaterial = (update.motion & 2u) != 0 && (task.z & 65536u) != 0;
+    bool relight = (update.motion & 4u) != 0 && (task.z & 131072u) != 0;
+#ifndef COSMIC_SOFTWARE
+    // A pure light update can reuse the complete mapping. Mixed
+    // updates can refine the CPU's replay list with the same test.
+    // Both need this view's old lights to match the surface cache.
+    if ((update.motion & 8u) != 0 && fixedCard && !newMaterial) {
+        bool onlyLights = (update.motion & 3u) == 0 && update.sunHistory == 0;
+        if ((onlyLights || relight) && !movingLightAt(readSurface(address).position)) {
+            if (onlyLights) return;
+            relight = false;
+        }
+    }
+#endif
+    bool replay = (update.links & 1u) != 0 && fixedCard && !newMaterial && !relight;
+    uint sources = 0xffffffffu;
+    uint packed = 0;
+    if (replay) {
+        // Only the low source bits and the sun index the influence table.
+        // Spare bits encode individual unblocked area samples.
+        packed = captureBuffer.Load(linkAddress);
+        uint localMask = (1u << min(update.points,31u))-1u;
+        sources = packed & (0x80000000u | localMask);
+        // A solar mask is valid only for the direction at which it was
+        // captured. An orbit updates all solar rays while retaining the
+        // links to stationary local light sources.
+        if (orbit) sources &= 0x7fffffffu;
+        if (sources == 0 || ((update.links & 2u) != 0 &&
+                             !needsRelight(readSurface(address).position,sources))) {
+            if (orbit) refreshSun(address,rng);
+            return;
+        }
+    }
+    bool paired = (opaqueQueries == 0 || skipSheets == 0) && asfloat(map.w) < 0;
+    uint offset = task.y + lane;
+    uint sample = (map.y & ~movingCard) + (paired ? offset/2 : offset) * 2;
+    uint bary = cards[sample+1];
+    float2 uv = float2(uint2(bary, bary >> 16) & 0xffffu) / 65535.0;
+    uv.y = min(uv.y, 1 - uv.x);
+    RayContact hit = {0, task.x, cards[sample], uv, false};
+    SurfaceSample texel;
+    if (paired && !refineCoverage(hit,map.x & chartAddress,abs(asfloat(map.w)),(map.y & movingCard) != 0)) {
+        texel = (SurfaceSample)0;
+        texel.diffuse = uncoveredTexel;
+        writeSurface(address,texel);
+        if (update.links != 0) captureBuffer.Store(linkAddress,0);
+        return;
+    }
+    RayMaterial m = rayMaterial(hit, float3(0), asfloat(task.w), texel.position, paired && (offset & 1u) != 0);
+    const bool sheet = sheetKind(m.kind) && paired;
+    float wet = sheet ? 0 : m.layer;
+    if (wet > 0) m.n = normalize(lerp(m.n,m.face,wet*(1-grid[0].film.w)));
+    texel.normals = packCardNormal(m.face) | (packCardNormal(m.n) << 16);
+    float3 transmission;
+    float3 front = averageScattering(m,transmission);
+    texel.diffuse = packDiffuse(front);
+    float solarVisibility;
+    uint links;
+    // Fixed attachments keep exactly the same sample sequence for a
+    // partial replay. Posed attachments use the spare link word for a
+    // running estimate of incident local light, independent of the sun.
+    float3 sun = 0;
+    bool retained = (update.stationary & 1u) != 0;
+    if (retained) {
+        solarVisibility = float(captureBuffer.Load(address*32+20) >> 24) / 255.0;
+        links = 0;
+    } else if (orbit) {
+        // Reserve the first pair even when the sun is below the horizon.
+        // Otherwise a sunrise would move the stratification of every lamp.
+        solarVisibility = sampleSolarDisk(texel,rng);
+        nextPair(rng);
+        links = 0;
+    } else sun = cacheSun(texel.position,m,rng,4,solarVisibility,sources,links);
+    bool keepLamp = !fixedCard && update.links != 0 && update.period > 1;
+    float3 direct;
+    if (keepLamp && update.lampRays != 0) {
+        float3 lamp = movingEmitterLight(texel.position,m.n,m.face,update.points,
+                                         uint2(address,task.x),update.iteration,update.lampRays);
+        if (!fresh) lamp = reuseLamp(lamp,texel.position,m.n,address,linkAddress,(update.motion & 4u) != 0);
+        captureBuffer.Store(linkAddress,packLamp(lamp));
+        direct = sun/pi + lamp;
+    } else {
+        float3 energy = keepLamp ? float3(0) : sun;
+        addEmitters(energy,texel.position,m,update.points,rng,sources,links,replay,packed,address);
+        if (keepLamp) {
+            captureBuffer.Store(linkAddress,packLamp(energy/pi));
+            energy += sun;
+        }
+        direct = energy / pi;
+    }
+    if (update.links != 0 && fixedCard && !replay) captureBuffer.Store(linkAddress,links);
+    if (sheet) {
+        texel.diffuse |= sheetBit;
+        texel.specular = packDiffuse(transmission) | ((offset & 1u) != 0 ? sheetBit : 0u);
+    } else {
+        float3 f0 = lerp(float3(0.04),m.albedo,m.metal);
+        if (wet > 0) f0 = lerp(f0,float3(dielectricFresnel(1,grid[0].filmRecycle.w)),wet);
+        texel.specular = packDiffuse(f0);
+        direct *= front;
+    }
+    texel.light = packLighting(direct, m.rough, solarVisibility);
+    writeSurface(address,texel);
+#else
+    SurfaceSample texel = (SurfaceSample)0;
+    if (active) texel = surfaceSamples[address];
+    bool occupied = active && (texel.diffuse & uncoveredTexel) == 0;
+    float3 radiance = 0;
+    float3 opposite = 0;
+    if (occupied) {
+        float3 face = cardNormal(texel.normals);
+        float3 n = cardNormal(texel.normals >> 16);
+        float3 origin = rayStart(texel.position, face);
+        float2 xi = nextPair(rng);
+        bool sheet = sheetCard(texel);
+        float3 back = n;
+        if (sheet) {
+            uint other = (texel.specular & sheetBit) != 0 ? address-1 : address+1;
+            back = -cardNormal(surfaceSamples[other].normals >> 16);
+        }
+        // One incident path estimates reflection toward this side and
+        // transmission toward the other. Sample a mixture of the two
+        // cosine lobes so normal maps can lean differently on each side.
+        float3 axis = n;
+        if (sheet) axis = nextPair(rng).x < 0.5 ? back : n;
+        float3 d = cosineDirection(axis,xi);
+        float3 incident = 0;
+        if (dot(face,d) > 0) incident = incidentRadiance(origin,d,update.points,update.iteration == 0,rng);
+        if (sheet) {
+            float a = saturate(dot(n,d)), b = saturate(dot(back,d));
+            float norm = 2/max(a+b,1e-8);
+            opposite = incident*(b*norm);
+            incident *= a*norm;
+        }
+        radiance = broadReflectance(texel)*incident;
+    }
+    if (paired) {
+        // Dispatches start on pair boundaries. The last group must reach
+        // the barrier even for the inactive lanes of a partial card.
+        oppositeLight[lane] = opposite;
+        GroupMemoryBarrierWithGroupSync();
+        if (sheetCard(texel)) radiance += unpackDiffuse(texel.specular)*oppositeLight[lane^1u];
+    }
+    if (!occupied) {
+        if (active) updated[address] = (BounceHistory)0;
+        return;
+    }
+    // Only the stochastic indirect component has temporal memory. Direct
+    // lighting is resolved from current material, visibility and weather at
+    // every read, so it can change independently of the bounce history.
+    if (!all(isfinite(radiance))) radiance = 0;
+    uint cap = variableSun() || update.motion != 0 ? 24u : 128u;
+    uint localCap = (task.z >> 8) & 255u;
+    // A light-only refresh may reuse an older geometry mapping. Its
+    // local caps only apply on the pose or material edit that set them.
+    if ((update.motion & 3u) != 0 && localCap != 0) cap = localCap;
+    if (update.sunHistory != 0) cap = min(cap,update.sunHistory);
+    if ((update.motion & 4u) != 0) cap = min(cap,6u);
+    uint count = min((prior.samples >> 24)+1u,cap);
+    BounceHistory next;
+    next.rgb = count > 1 ? max(0,lerp(prior.rgb,radiance,rcp(float(count)))) : radiance;
+    next.samples = (count << 24) | ((sampleIndex+1u) & 0x00ffffffu);
+    updated[address] = next;
+#endif
+}

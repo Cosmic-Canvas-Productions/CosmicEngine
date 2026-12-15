@@ -1,0 +1,174 @@
+#pragma once
+
+#include <Renderer/Renderer.hpp>
+#include <Renderer/Deformation.hpp>
+#include <compare>
+#include <optional>
+#include <vector>
+
+namespace cosmic {
+
+class WorkBatch;
+
+struct SceneMaterial {
+    glm::vec4 parameters;
+    bool castShadow = true;
+    bool alphaBlend = false;
+    float alphaCutoff{}; // Positive selects texture coverage. The standard material carries it in parameters.w.
+    bool thinSheet{};    // Allocate and transport both faces of a thin material.
+    bool emissive{};     // An opaque source outside the indirect atlas.
+    bool pane{};         // Ordered, straight-through dielectric with a separate ray mask.
+    bool decal{};        // Blended geometry visible to the reference camera only.
+};
+
+// Column-major matrices. Keep this storage layout aligned with the vertex shader.
+struct InstanceData {
+    glm::mat4 world, previous, normal;
+    glm::vec4 lower, upper;
+    glm::uvec4 identity; // slot, generation, mesh, state (0 retired, 1 visible, 2 hidden)
+    bool visible() const { return identity.w==1; }
+};
+static_assert(sizeof(InstanceData) == 240 && offsetof(InstanceData, identity) == 224);
+
+// Opaque game-side identity. An object can publish several independent
+// parts. The application defines the meaning and persistence of both.
+struct InstanceKey {
+    uint64_t object{}, part{};
+    auto operator<=>(const InstanceKey&) const = default;
+};
+
+struct InstanceInput {
+    InstanceKey key;
+    uint32_t mesh{};
+    glm::mat4 world{1};
+    std::span<const uint32_t> materials; // One binding per primitive of this mesh
+    bool visible = true;
+};
+
+struct ExtractionStats {
+    uint32_t added{}, removed{}, replaced{}, unchanged{};
+    uint32_t transformed{}, rebound{}, visibilityChanged{}; // May overlap for a retained instance
+};
+
+// Mesh topology and the material table are immutable for this scene. Instances
+// hold one material index per primitive and can be edited between submissions.
+class RenderScene {
+public:
+    RenderScene(std::vector<MeshAsset> meshes, std::vector<MeshPrimitive> primitives,
+                std::vector<SceneMaterial> materials, std::shared_ptr<const DeformationLayout> shapes = {},
+                GeometryKey library = {});
+    RenderScene(const RenderScene&) = delete;
+    RenderScene& operator=(const RenderScene&) = delete;
+
+    InstanceHandle add(uint32_t mesh, const glm::mat4& world, std::span<const uint32_t> bindings);
+    InstanceHandle duplicate(InstanceHandle source, const glm::mat4& world);
+    void remove(InstanceHandle id);
+
+    // Synchronize the complete set of game-owned instances. The input
+    // order is irrelevant. Missing keys retire, changing a mesh replaces
+    // its handle, and manual add/duplicate instances stay independent.
+    // Borrow inputs only for this call. Failed validation publishes nothing.
+    ExtractionStats extract(std::span<const InstanceInput> snapshot, WorkBatch* workers = nullptr);
+    std::optional<InstanceHandle> find(InstanceKey key) const;
+    std::optional<InstanceKey> key(InstanceHandle handle) const;
+    std::optional<InstanceKey> pickedKey(const PickResult& pick) const;
+    std::span<const uint32_t> materialBindings(InstanceHandle handle) const;
+
+    // Updates one primitive on all instances that reference it. Positions
+    // are mesh-local. Supply a complete span in the original vertex order.
+    // Validate all sections and world bounds, then publish one revision.
+    // The optional batch measures sections in parallel and stays caller-owned.
+    void setPose(std::span<const PoseUpdate> edits, WorkBatch* workers = nullptr);
+    void setPose(std::span<const PoseUpdate> edits, PoseWorkspace& storage, WorkBatch* workers = nullptr);
+    void setDeformation(uint32_t primitive, std::span<const DeformedVertex> vertices);
+    void setSkin(uint32_t primitive, std::span<const SkinTransform> palette);
+    void resetDeformation(uint32_t primitive);
+    const DeformationLayout* deformation() const { return shapes.get(); }
+    // Requesting a full CPU pose materializes any pending skin changes.
+    std::span<const Vertex> posedVertices() const;
+    std::span<const Vertex> directPose(uint32_t primitive) const;
+    std::span<const SkinTransform> jointTransforms() const { return palette; }
+    std::span<const MeshChange> meshChanges() const { return meshMotion; }
+    uint64_t deformationRevision() const { return deformationVersion; }
+    uint64_t poseRevision(uint32_t primitive) const { return shapes ? primitiveMotion.at(primitive) : 0; }
+    void setTransform(InstanceHandle id, const glm::mat4& world);
+    // Retain the handle and geometry. Showing a previously hidden instance
+    // starts with its current pose as the motion history.
+    void setVisible(InstanceHandle id, bool visible);
+    void setMaterial(InstanceHandle id, uint32_t primitive, uint32_t material);
+    bool contains(InstanceHandle id) const;
+    const InstanceData& instance(InstanceHandle id) const;
+
+    uint64_t id() const { return sceneId; }
+    const GeometryKey& geometryKey() const { return library; }
+    uint64_t revision() const { return version; }
+    uint64_t topologyRevision() const { return topologyVersion; }
+    // Changes on transport edits, never on a history-only upload.
+    uint64_t worldRevision() const { return worldVersion; }
+    uint64_t lastWorldRevision() const { return submittedWorld; }
+    const MeshPrimitive& primitive(uint32_t index) const { return primitives.at(index); }
+    // Only emitter membership, material and world transforms affect mesh lights.
+    uint64_t emissionRevision() const { return emissionVersion; }
+    uint64_t shadowRevision() const { return shadowVersion; }
+    std::span<const InstanceData> records() const { return data; }
+    std::span<const SceneMaterial> materials() const { return table; }
+    std::span<const Draw> draws();
+    uint64_t recordRevision(size_t slot) const { return slots.at(slot).revision; }
+    // Advance history only once the queue has accepted the current snapshot.
+    void submitted();
+
+private:
+    struct Slot {
+        std::vector<uint32_t> bindings;
+        uint64_t revision{}, created{};
+        bool moved{};
+        uint32_t source = UINT32_MAX;
+        uint32_t firstPacket{};
+        uint64_t visibilityStamp{};
+    };
+    struct Binding { InstanceKey key; uint32_t slot; };
+    InstanceHandle attach(uint32_t mesh, InstanceData record, std::vector<uint32_t> materials);
+    void retire(uint32_t slot);
+    // A worker writes compact derived data for changed transforms only.
+    // The full matrices stay in the immutable input until publication.
+    struct Placement { glm::mat3 normal; Bounds bounds; };
+    struct MotionEdit { uint32_t ordinal; std::optional<Placement> placement; };
+    struct MotionBatch {
+        std::vector<MotionEdit> changes;
+        bool structural{};
+        uint32_t transforms{}, toggles{};
+    };
+    void submitPose(std::span<const PoseUpdate> edits, PoseWorkspace::Data& storage, WorkBatch* workers);
+    void showInstance(uint32_t slot, bool visible) noexcept;
+    void moveInstance(uint32_t slot, const glm::mat4& world, const Placement& placement);
+    static Placement place(const glm::mat4& world, Bounds local);
+    std::optional<ExtractionStats> moveSnapshot(std::span<const InstanceInput> snapshot, WorkBatch* workers);
+    void checkBindings(uint32_t mesh, std::span<const uint32_t> materials) const;
+    void require(InstanceHandle id) const;
+    static InstanceData transformInstance(const glm::mat4& world, Bounds local);
+    bool castsShadow(uint32_t slot) const;
+    bool emits(uint32_t slot) const;
+    uint64_t sceneId;
+    GeometryKey library;
+    uint64_t version{}, submittedVersion{}, submittedWorld{}, shadowVersion{}, topologyVersion{}, worldVersion{}, emissionVersion{};
+    std::vector<MeshAsset> meshes;
+    std::vector<MeshPrimitive> primitives;
+    std::vector<SceneMaterial> table;
+    std::shared_ptr<const DeformationLayout> shapes;
+    mutable std::vector<Vertex> posed;
+    mutable bool skinDirty{};
+    std::vector<SkinTransform> palette;
+    std::vector<MeshChange> meshMotion;
+    std::vector<uint64_t> primitiveMotion;
+    uint64_t deformationVersion{};
+    std::vector<Slot> slots;
+    std::vector<MotionBatch> motionBatches;
+    std::vector<Binding> indexed; // Sorted by key, independent of GPU slot order
+    std::vector<InstanceData> data;
+    std::vector<uint32_t> freeSlots, moving;
+    std::vector<Draw> packets;
+    std::vector<uint32_t> packetByPrimitive;
+    bool topologyChanged = true;
+};
+
+} // namespace cosmic

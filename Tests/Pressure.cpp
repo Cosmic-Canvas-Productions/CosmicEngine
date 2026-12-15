@@ -1,0 +1,308 @@
+#include <Renderer/StandardModel.hpp>
+#define SDL_MAIN_HANDLED
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
+#include <glm/ext/matrix_transform.hpp>
+
+#include <chrono>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+
+namespace {
+using namespace cosmic;
+using namespace cosmic::standard;
+namespace fs = std::filesystem;
+
+void require(bool ok, const char* message) {
+    if (!ok) throw std::runtime_error(message);
+}
+
+Model panels(bool cache) {
+    const std::array<Vertex,4> vertices{{
+        {{-1,-1,0},{0,0,1},{0,0}},{{1,-1,0},{0,0,1},{1,0}},
+        {{1,1,0},{0,0,1},{1,1}},{{-1,1,0},{0,0,1},{0,1}}}};
+    const std::array<uint32_t,6> indices{0,1,2,0,2,3};
+    const std::array sources{MeshSource{vertices,indices},MeshSource{vertices,indices}};
+    const std::array<uint8_t,4> paint{58,185,238,255}, surface{128,128,165,0};
+    const std::array layers{TextureLayer{{1,paint},{1,surface}}};
+    const std::array table{opaque(0)};
+    return {sources,layers,table,cache ? 4.f : 0.f};
+}
+
+struct File {
+    std::string name = (fs::temp_directory_path() / ("cosmic-pressure-" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".png")).string();
+    ~File() { std::error_code ec; fs::remove(name,ec); }
+    std::vector<char> read() const {
+        std::ifstream input(name,std::ios::binary);
+        std::vector<char> bytes(std::istreambuf_iterator<char>{input},{});
+        require(bytes.size() > 200,"Missing pressure comparison image");
+        return bytes;
+    }
+};
+
+void exercise(SDL_Window& window, RayMode mode, bool cache) {
+    const auto model = panels(cache);
+    const auto geometry = model.geometry();
+    const auto programs = shaders(geometry);
+    RendererOptions opts;
+    opts.validate = true;
+    opts.optics = false;
+    opts.ambient = AmbientMode::Off;
+    opts.path = RenderPath::Visibility;
+    opts.rays = mode;
+    opts.gi = cache ? GlobalIllumination::SurfaceCache : GlobalIllumination::Environment;
+    opts.surfaceBudgetMiB = 16;
+    opts.present = PresentMode::Immediate;
+    opts.pipelineCacheDirectory = "PressurePipelines";
+    if (mode == RayMode::Off) {
+        opts.allocationLimit = 1;
+        try {
+            Renderer impossible(window,geometry,programs,opts);
+            throw std::runtime_error("Missed the initial allocation limit");
+        } catch (const AllocationLimitExceeded& e) {
+            require(!e.active && e.requested > 1 && e.limit == 1,"Missing startup allocation details");
+        }
+        opts.allocationLimit = 0;
+    }
+    Renderer renderer(window,geometry,programs,opts);
+    auto bytes = [&] { return renderer.memoryStats().allocatedBytes(); };
+    const auto initial = bytes();
+    auto small = model.createScene(), large = model.createScene();
+    const auto center = small->add(0,glm::mat4(1),std::array{0u});
+    for (unsigned i = 0; i < (cache ? 145u : 1033u); ++i) {
+        const auto m = glm::translate(glm::mat4(1),glm::vec3(6.f+float(i%32),float(i/32),1));
+        large->add(1,m,std::array{0u});
+    }
+    View view{{0,0,3},{0,0,0},glm::radians(61.f),0};
+    auto submit = [&](RenderScene& world, const char* name = nullptr) {
+        for (int i = 0; i < 10; ++i) {
+            SDL_PumpEvents();
+            if (renderer.render(view,world,name)) return;
+        }
+        throw std::runtime_error("Pressure test lost the surface");
+    };
+    for (int i = 0; i < 6; ++i) submit(*small);
+    File image;
+    auto capture = [&] {
+        view.cut = view.resetTransport = true;
+        submit(*small,image.name.c_str());
+        view.cut = view.resetTransport = false;
+        return image.read();
+    };
+    const auto baseline = capture();
+    submit(*small);
+    const auto resident = bytes();
+    require(resident > initial,"No frame allocations");
+    unsigned refused = 0, acceleration = 0;
+    auto refuse = [&](uint64_t limit, auto attempt, bool allowSuccess = false) {
+        const auto frame = renderer.sceneStats();
+        const auto revision = renderer.info().geometryRevision;
+        const auto scene = small->revision();
+        renderer.setAllocationLimit(limit);
+        require(renderer.memoryStats().allocationLimit == limit,"Limit not published");
+        try {
+            attempt();
+        } catch (const AllocationLimitExceeded& e) {
+            ++refused;
+            if (std::string_view(e.what()).contains("acceleration structure")) ++acceleration;
+            std::cout << "Refused: " << e.what() << '\n';
+            require(e.active+e.requested > limit && e.limit == limit && e.requested,
+                    "Invalid refusal details");
+            require(renderer.sceneStats().submissionId == frame.submissionId &&
+                    renderer.sceneStats().viewPhase == frame.viewPhase &&
+                    renderer.info().geometryRevision == revision && small->revision() == scene,
+                    "A failed allocation advanced state");
+            renderer.setAllocationLimit(0);
+            return e.active+e.requested;
+        }
+        if (allowSuccess) {
+            require(bytes() <= limit,"Active bytes exceeded application limit");
+            renderer.setAllocationLimit(0);
+            return uint64_t{};
+        }
+        throw std::runtime_error("Exceeded the application allocation limit");
+    };
+
+    auto resize = [&](int width, int height) {
+        if (!SDL_SetWindowSize(&window,width,height) || !SDL_SyncWindow(&window))
+            throw std::runtime_error(SDL_GetError());
+        renderer.resize();
+    };
+
+    // Exercise replacement while both libraries are alive, including a
+    // partially staged viewport. The old session must remain byte-stable.
+    if (!cache && mode == RayMode::Off) {
+        const auto candidate = panels(false);
+        for (uint64_t allowance : std::array<uint64_t,5>{1,16384,initial/2,initial-1,initial+1}) {
+            const auto prior = renderer.sceneStats();
+            const auto live = bytes();
+            refuse(live+allowance,[&] { renderer.replaceGeometry(candidate.geometry(),programs); });
+            require(live == bytes(),"Rejected library leaked active bytes");
+            submit(*small);
+            require(renderer.sceneStats().viewPhase == prior.viewPhase+1,"Failed library reset the view");
+            require(capture() == baseline,"Rejected replacement changed presentation");
+        }
+
+        // Staging the entire library has a transient peak during texture
+        // upload. A larger window places the second frame slot above it.
+        resize(1024,576);
+        submit(*small);
+        const auto wide = capture();
+        const auto live = bytes();
+        const auto prior = renderer.info();
+        const auto ceiling = live+initial+(live-initial)*2/3;
+        const auto access = refuse(ceiling,[&] { renderer.replaceGeometry(candidate.geometry(),programs); });
+        require(access > ceiling && bytes() == live &&
+                renderer.info().surfaceRevision == prior.surfaceRevision &&
+                renderer.info().targetRevision == prior.targetRevision,
+                "Failed viewport staging changed active presentation");
+        require(capture() == wide,"Partially staged library spoiled the original viewport");
+        resize(320,192);
+        require(capture() == baseline,"Library pressure failed to restore the viewport");
+    }
+
+    // The limit walks real allocation boundaries. Inputs, top-level
+    // trees, scratch space and typed indirect buffers have different
+    // sizes on different hardware. Always return to the same fenced slot.
+    auto cap = bytes();
+    const auto start = refused;
+    for (unsigned i = 0; i < 48 && cap; ++i) {
+        const auto prior = renderer.sceneStats();
+        const auto next = refuse(cap,[&] { submit(*large); },true);
+        if (!next) {
+            cap = 0;
+            break;
+        }
+        require(next > cap,"Allocation probe did not advance");
+        cap = next;
+        submit(*small);
+        require(renderer.sceneStats().viewPhase == prior.viewPhase+1,"Failed scene switch reset the view");
+        const auto recovered = capture();
+        require(recovered == baseline,"Returning to the small scene changed its image");
+        require(!Renderer::validationErrors(),"Invalid Vulkan state after failed growth");
+    }
+    require(!cap && refused >= start+2,"Missing growth failure coverage");
+    if (renderer.info().rays == RayMode::Hardware)
+        require(acceleration,"The hardware test did not reach acceleration structure storage");
+    submit(*large);
+    submit(*small);
+    require(capture() == baseline,"Large scene round trip changed image");
+
+    // Selection owns an optional readback buffer and two dedicated
+    // images. A failed initialization cannot publish a ghost result.
+    if (renderer.info().pickingAvailable) {
+        view.pick = PickRequest{{.5f,.5f},17};
+        const auto live = bytes();
+        const auto next = refuse(live,[&] { submit(*small); });
+        require(bytes() == live,"Failed picking allocation retained storage");
+        refuse(next,[&] { submit(*small); });
+        require(bytes() == live && !renderer.pollPick(),"Failed picking retained resources");
+        submit(*small);
+        view.pick.reset();
+        renderer.waitIdle();
+        const auto hit = renderer.pollPick();
+        require(hit && hit->id == 17 && hit->hit && hit->hit->instance == center && !renderer.pollPick(),
+                "Picking failed after memory recovery");
+    }
+
+    resize(419,237);
+    const auto oldBytes = bytes();
+    refuse(1,[&] { submit(*small); });
+    const auto fixed = bytes();
+    const auto surface = renderer.info().surfaceRevision;
+    require(oldBytes > fixed && !renderer.memoryStats().width,"Failed resize retained stale targets");
+    // Run out of space part way through the larger target set.
+    refuse(fixed+(oldBytes-fixed)*3/4,[&] { submit(*small); });
+    require(fixed == bytes() && !renderer.memoryStats().width,"Partial target set leaked active bytes");
+    submit(*small);
+    require(renderer.info().surfaceRevision == surface && !renderer.sceneStats().viewPhase,
+            "Target retry recreated presentation or sampled stale history");
+    resize(320,192);
+    require(capture() == baseline,"Resize recovery changed the original image");
+    renderer.waitIdle();
+    std::cout << "Memory pressure: " << refused << " refusals, " << acceleration
+              << " acceleration storage, cache " << cache << ", all captures matched\n";
+}
+} // namespace
+
+void checkPressure() {
+    SDL_SetMainReady();
+    if (!SDL_Init(SDL_INIT_VIDEO)) throw std::runtime_error(SDL_GetError());
+    for (auto mode : {RayMode::Off,RayMode::Automatic,RayMode::Software}) {
+        const auto flags = SDL_WINDOW_HIDDEN | SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE;
+        std::unique_ptr<SDL_Window,decltype(&SDL_DestroyWindow)> window(
+            SDL_CreateWindow("Memory recovery",320,192,flags),SDL_DestroyWindow);
+        if (!window) throw std::runtime_error(SDL_GetError());
+        exercise(*window,mode,false);
+        if (mode == RayMode::Automatic) exercise(*window,mode,true);
+    }
+    SDL_Quit();
+    if (Renderer::validationErrors()) throw std::runtime_error("Memory recovery validation errors");
+}
+
+// The same lighting shaders can run conservatively with a sun map. Prove
+// both paths produce the same image, including a change in sun direction
+// and switching to the reference camera on the same renderer.
+void checkSunMap() {
+    const auto model = panels(false);
+    const auto geometry = model.geometry();
+    const auto traced = shaders(geometry);
+    auto mapped = traced;
+    mapped.rays.tracedSun = mapped.software.tracedSun = false;
+    auto world = model.createScene();
+    world->add(0,glm::mat4(1),std::array{0u});
+    world->add(1,glm::scale(glm::translate(glm::mat4(1),glm::vec3(.22f,.13f,.5f)),glm::vec3(.3f)),std::array{0u});
+    File image;
+    for (auto mode : {RayMode::Off,RayMode::Automatic,RayMode::Software}) {
+        RendererOptions opts;
+        opts.validate = true;
+        opts.optics = false;
+        opts.path = RenderPath::Visibility;
+        opts.rays = mode;
+        opts.gi = GlobalIllumination::Environment;
+        opts.pipelineCacheDirectory = "SunMapPipelines";
+        Renderer renderer(OffscreenTarget{289,165},geometry,traced,opts);
+        const bool rays = renderer.info().rays != RayMode::Off;
+        auto exercise = [&](bool depth) {
+            require(renderer.info().sunShadowMap == depth,"Unexpected sun map allocation");
+            View view{{0,0,3},{0,0,0},glm::radians(61.f),0};
+            view.lighting.daylight.direction = glm::normalize(glm::vec3(.15f,.7f,1.f));
+            auto render = [&](bool refresh) {
+                require(renderer.render(view,*world,image.name.c_str()),"Missing sun test frame");
+                require(renderer.sceneStats().shadowRendered == (depth && refresh),"Sun pass ran on the wrong frame");
+                return image.read();
+            };
+            const auto first = render(true);
+            render(false);
+            view.lighting.daylight.direction = glm::normalize(glm::vec3(-.2f,.25f,1.f));
+            const auto second = render(true);
+            require(first != second,"Sun direction did not change lighting");
+            render(false);
+            if (rays && renderer.canPathTrace()) {
+                renderer.setPathTracing(true);
+                render(false);
+                require(renderer.sceneStats().pathSamples > 0,"Traced sun reused the deferred plan for the path camera");
+                renderer.setPathTracing(false);
+                render(false);
+                require(!renderer.sceneStats().pathSamples,"The deferred view retained path history");
+            }
+            renderer.waitIdle();
+            return std::pair{first,second};
+        };
+        const auto expected = exercise(!rays);
+        const auto resident = renderer.memoryStats().allocatedBytes();
+        if (!rays) continue;
+        renderer.replaceGeometry(geometry,mapped);
+        require(exercise(true) == expected,"Unused raster pass changed traced visibility");
+        const auto extra = renderer.memoryStats().allocatedBytes();
+        require(extra > resident,"Sun depth replacement did not account for shadow memory");
+        renderer.replaceGeometry(geometry,traced);
+        require(exercise(false) == expected,"Switching back to traced sun changed the output");
+        require(renderer.memoryStats().allocatedBytes() == resident,"Retained a previous sun depth allocation");
+        std::cout << (mode == RayMode::Software ? "Software" : "Hardware")
+                  << " sun map released " << (extra-resident)/1048576.0 << " MiB, matched both images\n";
+    }
+    if (Renderer::validationErrors()) throw std::runtime_error("Sun map validation errors");
+}

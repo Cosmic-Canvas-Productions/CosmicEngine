@@ -1,0 +1,49 @@
+@PACKAGE_INIT@
+
+if(NOT WIN32 OR NOT MSVC OR NOT CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "x64")
+    set(Cosmic_FOUND FALSE)
+    set(Cosmic_NOT_FOUND_MESSAGE "This Cosmic kit needs MSVC for Windows x64 with C++ enabled.")
+    return()
+endif()
+if(NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE STREQUAL "Release")
+    set(Cosmic_FOUND FALSE)
+    set(Cosmic_NOT_FOUND_MESSAGE "Configure the Cosmic consumer with -DCMAKE_BUILD_TYPE=Release.")
+    return()
+endif()
+if(TARGET Cosmic::Renderer)
+    check_required_components(Cosmic)
+    return()
+endif()
+
+# Consumers need only the loader import library. No SDK headers, Slang,
+# FetchContent, engine checkout or dependency builds in this project.
+find_library(Cosmic_VULKAN_LIBRARY NAMES vulkan-1 HINTS "$ENV{VULKAN_SDK}/Lib")
+if(NOT EXISTS "${Cosmic_VULKAN_LIBRARY}")
+    set(Cosmic_FOUND FALSE)
+    set(Cosmic_NOT_FOUND_MESSAGE "Set VULKAN_SDK or Cosmic_VULKAN_LIBRARY to locate the x64 vulkan-1.lib.")
+    return()
+endif()
+set(_cosmic_prefix "${PACKAGE_PREFIX_DIR}")
+include(CMakeFindDependencyMacro)
+find_dependency(Threads)
+set_and_check(_cosmic_window "${_cosmic_prefix}/lib/SDL3-static.lib")
+set_and_check(_cosmic_runtime "${_cosmic_prefix}/share/Cosmic")
+set_and_check(_cosmic_display "${_cosmic_runtime}/Assets/Display.clut")
+add_library(Cosmic::Window STATIC IMPORTED)
+set_target_properties(Cosmic::Window PROPERTIES
+    IMPORTED_LOCATION "${_cosmic_window}"
+    INTERFACE_INCLUDE_DIRECTORIES "${_cosmic_prefix}/include"
+    INTERFACE_LINK_LIBRARIES "@_sdk_window_libs@")
+add_library(Cosmic::Vulkan UNKNOWN IMPORTED)
+set_property(TARGET Cosmic::Vulkan PROPERTY IMPORTED_LOCATION "${Cosmic_VULKAN_LIBRARY}")
+
+include("${CMAKE_CURRENT_LIST_DIR}/CosmicTargets.cmake")
+set_property(TARGET Cosmic::Application APPEND PROPERTY INTERFACE_LINK_LIBRARIES Cosmic::Window)
+set_property(TARGET Cosmic::AudioOutput APPEND PROPERTY INTERFACE_LINK_LIBRARIES Cosmic::Window)
+set_property(TARGET Cosmic::Renderer PROPERTY COSMIC_RUNTIME_DIR "${_cosmic_runtime}")
+include("${CMAKE_CURRENT_LIST_DIR}/Applications.cmake")
+unset(_cosmic_prefix)
+unset(_cosmic_window)
+unset(_cosmic_runtime)
+unset(_cosmic_display)
+check_required_components(Cosmic)

@@ -1,0 +1,532 @@
+{
+  "cosmicLibrary": 1,
+  "textureSize": 512,
+  "chartDensity": 20.0,
+  "approximate": false,
+  "sources": [
+    {
+      "file": "Source/Highline.gltf",
+      "meshes": [
+        {
+          "id": "1",
+          "name": "Enamel jacket",
+          "select": "Enamel jacket",
+          "materials": [
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "10",
+            "11"
+          ]
+        },
+        {
+          "id": "2",
+          "name": "Signal helmet",
+          "select": "Signal helmet",
+          "materials": [
+            "12",
+            "2",
+            "5",
+            "8",
+            "13",
+            "1",
+            "14",
+            "10",
+            "15",
+            "6"
+          ]
+        },
+        {
+          "id": "3",
+          "name": "Copper sleeve",
+          "select": "Copper sleeve",
+          "materials": [
+            "1",
+            "12",
+            "6",
+            "13",
+            "5"
+          ]
+        },
+        {
+          "id": "4",
+          "name": "Courier shoe",
+          "select": "Courier shoe",
+          "materials": [
+            "1",
+            "5",
+            "2",
+            "7",
+            "8"
+          ]
+        },
+        {
+          "id": "5",
+          "name": "Departure",
+          "select": "Departure",
+          "materials": [
+            "16",
+            "17",
+            "6",
+            "3",
+            "18",
+            "8",
+            "11",
+            "7",
+            "4",
+            "5",
+            "13"
+          ]
+        },
+        {
+          "id": "6",
+          "name": "Lattice pier",
+          "select": "Lattice pier",
+          "materials": [
+            "16",
+            "3",
+            "6",
+            "7",
+            "4",
+            "1"
+          ]
+        },
+        {
+          "id": "7",
+          "name": "Brass stair",
+          "select": "Brass stair",
+          "materials": [
+            "16",
+            "11",
+            "6",
+            "3",
+            "18",
+            "8",
+            "7",
+            "4",
+            "5"
+          ]
+        },
+        {
+          "id": "8",
+          "name": "Launch",
+          "select": "Launch",
+          "materials": [
+            "16",
+            "17",
+            "6",
+            "3",
+            "18",
+            "8",
+            "11",
+            "7",
+            "4",
+            "5",
+            "13"
+          ]
+        },
+        {
+          "id": "9",
+          "name": "Landing",
+          "select": "Landing",
+          "materials": [
+            "16",
+            "17",
+            "6",
+            "3",
+            "18",
+            "8",
+            "11",
+            "7",
+            "4",
+            "5"
+          ]
+        },
+        {
+          "id": "10",
+          "name": "Incline",
+          "select": "Incline",
+          "materials": [
+            "16",
+            "17",
+            "6",
+            "3",
+            "18",
+            "8",
+            "11",
+            "7",
+            "4",
+            "5"
+          ]
+        },
+        {
+          "id": "11",
+          "name": "Summit",
+          "select": "Summit",
+          "materials": [
+            "16",
+            "17",
+            "6",
+            "3",
+            "18",
+            "8",
+            "11",
+            "7",
+            "4",
+            "5",
+            "13"
+          ]
+        },
+        {
+          "id": "12",
+          "name": "Carriage",
+          "select": "Carriage",
+          "materials": [
+            "16",
+            "2",
+            "6",
+            "3",
+            "18",
+            "8",
+            "11",
+            "7",
+            "4",
+            "5",
+            "13"
+          ]
+        },
+        {
+          "id": "13",
+          "name": "West dock",
+          "select": "West dock",
+          "materials": [
+            "16",
+            "17",
+            "6",
+            "3",
+            "18",
+            "8",
+            "11",
+            "7",
+            "4",
+            "5"
+          ]
+        },
+        {
+          "id": "14",
+          "name": "Descent",
+          "select": "Descent",
+          "materials": [
+            "16",
+            "11",
+            "6",
+            "3",
+            "18",
+            "8",
+            "7",
+            "4",
+            "5"
+          ]
+        },
+        {
+          "id": "15",
+          "name": "Terminus",
+          "select": "Terminus",
+          "materials": [
+            "16",
+            "17",
+            "6",
+            "3",
+            "18",
+            "8",
+            "11",
+            "7",
+            "4",
+            "5"
+          ]
+        },
+        {
+          "id": "16",
+          "name": "Flip board",
+          "select": "Flip board",
+          "materials": [
+            "5",
+            "17",
+            "8",
+            "6",
+            "12",
+            "13",
+            "18",
+            "3"
+          ]
+        },
+        {
+          "id": "17",
+          "name": "Signal housing",
+          "select": "Signal housing",
+          "materials": [
+            "4",
+            "6",
+            "13"
+          ]
+        },
+        {
+          "id": "18",
+          "name": "Sun token",
+          "select": "Sun token",
+          "materials": [
+            "5",
+            "11",
+            "12",
+            "8",
+            "19"
+          ]
+        },
+        {
+          "id": "19",
+          "name": "Signal lens",
+          "select": "Signal lens",
+          "materials": [
+            "2",
+            "11",
+            "8",
+            "15"
+          ]
+        },
+        {
+          "id": "20",
+          "name": "Course arrow",
+          "select": "Course arrow",
+          "materials": [
+            "6",
+            "20",
+            "5",
+            "17",
+            "8"
+          ]
+        },
+        {
+          "id": "21",
+          "name": "Elevator guide",
+          "select": "Elevator guide",
+          "materials": [
+            "1",
+            "6",
+            "2"
+          ]
+        },
+        {
+          "id": "22",
+          "name": "Winding wheel",
+          "select": "Winding wheel",
+          "materials": [
+            "3",
+            "5",
+            "6",
+            "9"
+          ]
+        },
+        {
+          "id": "23",
+          "name": "Station clock",
+          "select": "Station clock",
+          "materials": [
+            "17",
+            "5",
+            "6",
+            "8",
+            "19"
+          ]
+        },
+        {
+          "id": "24",
+          "name": "Midnight sky",
+          "select": "Midnight sky",
+          "materials": [
+            "21"
+          ]
+        },
+        {
+          "id": "25",
+          "name": "Transit chart",
+          "select": "Transit chart",
+          "materials": [
+            "8",
+            "15"
+          ]
+        },
+        {
+          "id": "26",
+          "name": "Ringed moon",
+          "select": "Ringed moon",
+          "materials": [
+            "15",
+            "5",
+            "6",
+            "9",
+            "19",
+            "8"
+          ]
+        },
+        {
+          "id": "27",
+          "name": "West dome",
+          "select": "West dome",
+          "materials": [
+            "16",
+            "4",
+            "1",
+            "3",
+            "13",
+            "11",
+            "12",
+            "6",
+            "7",
+            "19"
+          ]
+        },
+        {
+          "id": "28",
+          "name": "Copper observatory",
+          "select": "Copper observatory",
+          "materials": [
+            "16",
+            "4",
+            "1",
+            "3",
+            "13",
+            "11",
+            "12",
+            "6",
+            "7",
+            "17",
+            "19"
+          ]
+        },
+        {
+          "id": "29",
+          "name": "North bridge",
+          "select": "North bridge",
+          "materials": [
+            "4",
+            "3",
+            "16"
+          ]
+        }
+      ],
+      "materials": [
+        {
+          "id": "1",
+          "name": "Iron",
+          "select": "Iron"
+        },
+        {
+          "id": "2",
+          "name": "Vermilion",
+          "select": "Vermilion"
+        },
+        {
+          "id": "3",
+          "name": "Bronze",
+          "select": "Bronze"
+        },
+        {
+          "id": "4",
+          "name": "Petrol",
+          "select": "Petrol"
+        },
+        {
+          "id": "5",
+          "name": "Highlight",
+          "select": "Highlight"
+        },
+        {
+          "id": "6",
+          "name": "Brass",
+          "select": "Brass"
+        },
+        {
+          "id": "7",
+          "name": "Blackened",
+          "select": "Blackened"
+        },
+        {
+          "id": "8",
+          "name": "Cream",
+          "select": "Cream"
+        },
+        {
+          "id": "9",
+          "name": "Steel",
+          "select": "Steel"
+        },
+        {
+          "id": "10",
+          "name": "Aquamarine",
+          "select": "Aquamarine"
+        },
+        {
+          "id": "11",
+          "name": "Lagoon",
+          "select": "Lagoon"
+        },
+        {
+          "id": "12",
+          "name": "Amber",
+          "select": "Amber"
+        },
+        {
+          "id": "13",
+          "name": "Lacquer",
+          "select": "Lacquer"
+        },
+        {
+          "id": "14",
+          "name": "Nickel",
+          "select": "Nickel"
+        },
+        {
+          "id": "15",
+          "name": "Moonstone",
+          "select": "Moonstone"
+        },
+        {
+          "id": "16",
+          "name": "Slate",
+          "select": "Slate"
+        },
+        {
+          "id": "17",
+          "name": "Enamel",
+          "select": "Enamel"
+        },
+        {
+          "id": "18",
+          "name": "Ivory",
+          "select": "Ivory"
+        },
+        {
+          "id": "19",
+          "name": "Gold",
+          "select": "Gold"
+        },
+        {
+          "id": "20",
+          "name": "Copper",
+          "select": "Copper"
+        },
+        {
+          "id": "21",
+          "name": "Sky",
+          "select": "Sky"
+        }
+      ]
+    }
+  ]
+}

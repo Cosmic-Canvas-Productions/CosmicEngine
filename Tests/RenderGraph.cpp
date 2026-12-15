@@ -1,0 +1,1348 @@
+#include <Renderer/RenderGraph.hpp>
+#include <Core/WorkBatch.hpp>
+#include <atomic>
+#include <Renderer/ImageStorage.hpp>
+#include <random>
+#include <Renderer/Vulkan/FrameGraph.hpp>
+#include <Renderer/Vulkan/Presentation.hpp>
+#include <Renderer/Vulkan/TemporalAA.hpp>
+#include <Renderer/Vulkan/Metering.hpp>
+
+#include <Renderer/Vulkan/PipelineBlob.hpp>
+#include <Renderer/Vulkan/PipelineBatch.hpp>
+
+#include <algorithm>
+#include <sstream>
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+#include <string_view>
+
+namespace {
+using namespace cosmic::rg;
+using cosmic::vk::FrameGraph;
+using cosmic::RenderPath;
+using cosmic::AmbientMode;
+
+void require(bool condition, const char* message) {
+    if (!condition) throw std::runtime_error(message);
+}
+
+void rejects(std::string_view expected, auto operation) {
+    try {
+        operation();
+    } catch (const std::invalid_argument& error) {
+        if (std::string_view(error.what()).contains(expected)) return;
+        throw;
+    }
+    throw std::runtime_error("Expected graph error: " + std::string(expected));
+}
+
+void workerLifetime() {
+    rejects("caller",[] { cosmic::WorkBatch bad(0); });
+    for (unsigned threads : {1u,2u,7u}) {
+        cosmic::WorkBatch pool(threads);
+        pool.run(0,{});
+        rejects("Missing", [&] { pool.run(4,{}); });
+        std::array<std::atomic_uint,41> visits{};
+        std::atomic_uint live{};
+        for (unsigned frame = 1; frame <= 128; ++frame) {
+            pool.run(visits.size(),[&](size_t i) { ++visits[i]; });
+            for (auto& v : visits) require(v == frame,"Missed work or duplicate visit");
+            if (frame%8 == 0) {
+                rejects("worker",[&] {
+                    pool.run(visits.size(),[&](size_t i) {
+                        ++live;
+                        --live;
+                        if (i == 9) throw std::invalid_argument("worker");
+                    });
+                });
+                require(live == 0,"Task escaped after batch failure");
+            }
+        }
+        bool rejected = false;
+        try {
+            pool.run(5,[&](size_t i) { if (!i) pool.run(1,[](size_t){}); });
+        } catch (const std::logic_error&) { rejected = true; }
+        require(rejected,"Recursive submit deadlock");
+        pool.run(1,[&](size_t) { ++live; });
+        require(live == 1,"Batch did not recover after exception");
+    }
+}
+
+void pipelineBuilds() {
+    using namespace cosmic::vk::pipeline_jobs;
+    require(execute({},0)==0,"Empty pipeline batch created workers");
+    rejects("At most 16",[]{ execute({},17); });
+    for (unsigned workers : {0u,1u,2u,6u,16u}) {
+        std::atomic_uint live = 0, calls = 0;
+        std::array<std::atomic_uint,97> seen{};
+        std::vector<Job> jobs;
+        for (size_t i = 0; i < seen.size(); ++i)
+            jobs.push_back({i%5,[&,i] { ++live; ++seen[i]; ++calls; --live; }});
+        const auto count = execute(jobs,workers);
+        require(count >= 1 && count <= (workers ? workers : 6),"Exceeded compiler concurrency");
+        require(live == 0 && calls == seen.size(),"A compiler task escaped its batch");
+        for (auto& times : seen) require(times==1,"Missed or duplicated a compiler task");
+
+        // A failed job must reach the calling thread only after every
+        // in-flight task has stopped using the owner's resources.
+        jobs[2].build = [] { throw std::invalid_argument("shader build failed"); };
+        rejects("shader build failed",[&]{ execute(jobs,workers); });
+        require(live == 0,"Compiler error escaped before worker shutdown");
+    }
+    std::vector<int> order;
+    std::vector<Job> jobs;
+    for (auto i : {1,4,0,9}) jobs.push_back({size_t(i),[&,i] { order.push_back(i); }});
+    execute(jobs,1);
+    require(order == std::vector<int>({9,4,1,0}),"Large pipeline was scheduled late");
+}
+
+void storagePlanning() {
+    // All intervals are closed. Two simultaneous 32-byte images may share
+    // disjoint halves of an earlier 64-byte target, but not each other.
+    const ImageInterval split[]{{0,1,64,16,7}, {2,3,32,8,6}, {2,4,32,32,3}, {5,6,64,8,7}};
+    const auto plan = placeImages(split);
+    require(plan.size() == 1 && plan[0].placements.size() == 4 && plan[0].alignment == 32 &&
+            plan[0].bytes == 64 && plan[0].memoryTypes == 2, "Incorrect transient suballocation");
+    const ImageInterval concurrent[]{{0,1,64,16,1}, {1,2,64,16,1}, {3,4,64,16,2}};
+    require(placeImages(concurrent).size() == 3, "Live or memory-incompatible targets overlap");
+    constexpr auto max = std::numeric_limits<uint64_t>::max();
+    const ImageInterval overflow[]{{0,0,max,16,1}, {1,2,max-3,16,1}, {2,3,4,8,1}};
+    require(placeImages(overflow).size() == 2, "Overflow in image alignment");
+    for (auto invalid : std::array<ImageInterval,5>{{
+        {1,0,1,1,1}, {1,unused,1,1,1}, {0,0,1,3,1}, {0,0,0,1,1}, {0,0,1,1,0}
+    }}) {
+        rejects("image requirements", [&] { (void)placeImages(std::span(&invalid,1)); });
+    }
+
+    // Exercise fragmented address ranges, unequal alignments, and chains
+    // whose pairwise memory types intersect without one common type.
+    std::mt19937 random(0x22320);
+    for (unsigned trial = 0; trial < 500; ++trial) {
+        std::vector<ImageInterval> images;
+        for (size_t j = 0; j < 1 + trial%97; ++j) {
+            const size_t first = random()%40;
+            images.push_back({first,first+random()%9,1+random()%500,1ull << (random()%9),1u+random()%31u});
+        }
+        std::vector<unsigned> seen(images.size());
+        for (const auto& block : placeImages(images)) {
+            require(block.memoryTypes != 0, "Empty alias type intersection");
+            for (const auto& a : block.placements) {
+                const auto& x = images.at(a.image);
+                require(!seen[a.image]++, "Image bound more than once");
+                require(a.offset%x.alignment == 0 && block.alignment%x.alignment == 0 &&
+                        a.offset+x.bytes <= block.bytes && (block.memoryTypes & x.memoryTypes) == block.memoryTypes,
+                        "Invalid alias requirement");
+                for (const auto& b : block.placements) {
+                    const auto& y = images[b.image];
+                    if (a.image == b.image || x.last < y.first || x.first > y.last) continue;
+                    require(a.offset+x.bytes <= b.offset || b.offset+y.bytes <= a.offset, "Live alias collision");
+                }
+            }
+        }
+        require(std::ranges::all_of(seen, [](unsigned n){ return n == 1; }), "Unassigned transient");
+    }
+}
+
+bool transition(const Step& step, Access before, Access after) {
+    return std::ranges::any_of(step.barriers, [&](const auto& barrier) {
+        return barrier.before == before && barrier.after == after;
+    });
+}
+
+// Exercise envelope validation without feeding synthetic data to Vulkan.
+void pipelineFiles() {
+    using namespace cosmic::vk::pipeline_files;
+    VkPhysicalDeviceProperties gpu{};
+    gpu.vendorID = 17;
+    gpu.deviceID = 12;
+    gpu.driverVersion = 77;
+    gpu.pipelineCacheUUID[VK_UUID_SIZE-1] = 65;
+    VkPipelineCacheHeaderVersionOne binary{};
+    binary.headerSize = sizeof(binary);
+    binary.headerVersion = VK_PIPELINE_CACHE_HEADER_VERSION_ONE;
+    binary.vendorID = gpu.vendorID;
+    binary.deviceID = gpu.deviceID;
+    std::ranges::copy(gpu.pipelineCacheUUID,binary.pipelineCacheUUID);
+    Payload payload(sizeof(binary)+64,std::byte{11});
+    std::memcpy(payload.data(),&binary,sizeof(binary));
+    Header header;
+    header.driver = gpu.driverVersion;
+    auto encode = [&] {
+        header.bytes = payload.size();
+        header.hash = checksum(payload);
+        std::string source(reinterpret_cast<const char*>(&header),sizeof(header));
+        return source.append(reinterpret_cast<const char*>(payload.data()),payload.size());
+    };
+    auto decode = [&](std::string bytes) {
+        std::istringstream input(std::move(bytes));
+        return readCache(input,gpu);
+    };
+    const auto original = encode();
+    require(decode(original) == payload,"Valid pipeline payload rejected");
+    uint64_t restored = 0;
+    std::istringstream input(original);
+    require(readCache(input,gpu,&restored) == payload && restored == header.hash,"Verified pipeline hash lost");
+    require(snapshotSize(limit,limit-16) == limit && snapshotSize(limit+1,0) == limit &&
+            snapshotSize(limit+1,limit-16) == limit/2 && snapshotSize(size_t(-1),7) == limit/2,
+            "Unbounded or stalled pipeline snapshot");
+    for (size_t i = 0; i < original.size(); ++i) {
+        auto wrong = original;
+        wrong[i] ^= 1;
+        require(decode(wrong).empty(),"Single bit corruption accepted");
+        require(decode(original.substr(0,i)).empty(),"Truncated pipeline file accepted");
+    }
+    require(decode(original+"x").empty(),"Trailing bytes accepted");
+    ++gpu.driverVersion;
+    require(decode(original).empty(),"Different driver accepted");
+    --gpu.driverVersion;
+    ++gpu.vendorID;
+    require(decode(original).empty(),"Different vendor accepted");
+    --gpu.vendorID;
+    ++gpu.deviceID;
+    require(decode(original).empty(),"Different device accepted");
+    --gpu.deviceID;
+    ++gpu.pipelineCacheUUID[VK_UUID_SIZE-1];
+    require(decode(original).empty(),"Different cache UUID accepted");
+    --gpu.pipelineCacheUUID[VK_UUID_SIZE-1];
+    payload[0] ^= std::byte{1};
+    require(decode(encode()).empty(),"Invalid driver header size accepted");
+    payload[0] ^= std::byte{1};
+    payload.resize(sizeof(binary));
+    require(decode(encode()).empty(),"Empty driver payload accepted");
+}
+
+void scheduling() {
+    Graph graph;
+    auto consumer = graph.pass("consume", true);
+    auto unusedColor = graph.transient("diagnostic", Kind::Color);
+    (void)graph.write(graph.pass("unused diagnostics"), unusedColor, Access::ColorWrite);
+    auto hdr = graph.transient("HDR", Kind::Color);
+    auto dead = graph.write(graph.pass("discarded clear"), hdr, Access::ColorWrite);
+    auto image = graph.write(graph.pass("draw"), dead, Access::ColorWrite);
+    graph.read(consumer, image, Access::Sampled);
+
+    const auto plan = graph.compile();
+    require(plan.steps.size() == 2 && plan.steps.front().name == "draw" &&
+            plan.steps.back().name == "consume", "Data dependencies or culling");
+    require(plan.resources.at(unusedColor.index).first == unused, "Unused allocation retained");
+    const auto& lifetime = plan.resources.at(hdr.index);
+    require(!lifetime.imported && lifetime.first == 0 && lifetime.last == 1 &&
+            lifetime.finalState == Access::Sampled, "Incorrect transient lifetime");
+    require(transition(plan.steps.front(), Access::Undefined, Access::ColorWrite) &&
+            transition(plan.steps.back(), Access::ColorWrite, Access::Sampled), "HDR barriers");
+}
+
+void versionOrdering() {
+    Graph graph;
+    auto depth = graph.external("Shadow", Kind::Depth, Access::Sampled);
+    auto overwrite = graph.pass("overwrite", true);
+    auto updated = graph.write(overwrite, depth, Access::DepthWrite);
+    graph.read(graph.pass("old reader A", true), depth, Access::Sampled);
+    graph.read(graph.pass("old reader B", true), depth, Access::Sampled);
+    graph.read(graph.pass("new reader", true), updated, Access::Sampled);
+
+    const auto plan = graph.compile();
+    require(plan.steps.size() == 4 && plan.steps[2].pass == overwrite.index, "Write before last reader");
+    require(plan.steps[0].barriers.empty() && plan.steps[1].barriers.empty(), "Redundant read barriers");
+    require(transition(plan.steps[2], Access::Sampled, Access::DepthWrite) &&
+            transition(plan.steps[3], Access::DepthWrite, Access::Sampled), "Version transitions");
+}
+
+void invalidGraphs() {
+    Graph graph, other;
+    auto color = graph.transient("color", Kind::Color);
+    auto pass = graph.pass("draw");
+    rejects("no output", [&] { (void)graph.compile(); });
+    rejects("incompatible", [&] { graph.read(pass, color, Access::DepthReadSampled); });
+    rejects("read before initialization", [&] { graph.read(pass, color, Access::Sampled); });
+    rejects("duplicate", [&] { graph.pass("draw"); });
+    rejects("foreign", [&] { (void)graph.write(other.pass("foreign"), color, Access::ColorWrite); });
+    rejects("incompatible", [&] { (void)graph.write(pass, color, Access::DepthWrite); });
+    rejects("Invalid initial", [&] { (void)graph.transient("wrong", Kind::BackBuffer); });
+    auto written = graph.write(pass, color, Access::ColorWrite);
+    rejects("conflicting", [&] { graph.read(pass, written, Access::Sampled); });
+    auto second = graph.pass("second", true);
+    rejects("stale", [&] { (void)graph.write(second, color, Access::ColorWrite); });
+    auto otherColor = graph.transient("other color", Kind::Color);
+    auto depends = graph.write(second, otherColor, Access::ColorWrite);
+    graph.read(pass, depends, Access::Sampled);
+    graph.read(second, written, Access::Sampled);
+    rejects("cycle", [&] { (void)graph.compile(); });
+}
+
+void presentationRecovery() {
+    using namespace cosmic::vk;
+    for (const char* operation : {"Acquire","Present"}) {
+        Presentation state;
+        require(state.pending() && !state.reconnect,"Missing initial swapchain");
+        state.invalid = false;
+        require(state.accept(VK_SUCCESS,operation) && !state.pending(),"Valid image invalidated the surface");
+        require(state.accept(VK_SUBOPTIMAL_KHR,operation) && state.invalid && !state.reconnect,
+                "Suboptimal image must be delivered and refreshed");
+        state.invalid = false;
+        require(!state.accept(VK_ERROR_OUT_OF_DATE_KHR,operation) && state.invalid && !state.reconnect,
+                "Outdated swapchain needs a retry");
+        state.invalid = false;
+        require(!state.accept(VK_ERROR_SURFACE_LOST_KHR,operation) && state.invalid && state.reconnect,
+                "Lost surface must be replaced");
+        bool fatal = false;
+        try {
+            state.accept(VK_ERROR_DEVICE_LOST,operation);
+        } catch (const cosmic::DeviceLost&) { fatal = true; }
+        require(fatal,"Device loss reported as a recoverable surface error");
+    }
+    const auto alpha = VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR;
+    require(Presentation::compositeAlpha(alpha) == alpha &&
+            Presentation::compositeAlpha(alpha | VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR) ==
+                VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,"Unsupported presentation alpha mode");
+    unsigned tries = 0;
+    auto values = enumerate<int>([&](uint32_t* n, int* out) {
+        if (!out) { *n = tries ? 2 : 1; return VK_SUCCESS; }
+        if (!tries++) return VK_INCOMPLETE;
+        out[0] = 3;
+        out[1] = 5;
+        return VK_SUCCESS;
+    });
+    require(tries == 2 && values == std::vector<int>{3,5},"Changing surface list truncated");
+}
+
+void presentation() {
+    Graph graph;
+    auto image = graph.external("swap", Kind::BackBuffer, Access::Acquired);
+    auto output = graph.write(graph.pass("display", true), image, Access::ColorWrite);
+    rejects("Missing presentation", [&] { (void)graph.compile(); });
+    graph.read(graph.pass("present"), output, Access::Present);
+    graph.read(graph.pass("readback", true), output, Access::CopySource);
+    auto plan = graph.compile();
+    require(plan.steps.back().name == "present" &&
+            transition(plan.steps.back(), Access::CopySource, Access::Present),
+            "Presentation must follow the last consumer");
+    graph.read(graph.pass("second present"), output, Access::Present);
+    rejects("Duplicate export", [&] { (void)graph.compile(); });
+}
+
+void inPlaceCompute() {
+    Graph graph;
+    auto buffer = graph.transient("illumination", Kind::Buffer);
+    auto seed = graph.pass("initialize");
+    auto accumulate = graph.pass("integrate");
+    rejects("read before initialization", [&] { (void)graph.write(accumulate, buffer, Access::ComputeReadWrite); });
+    buffer = graph.write(seed, buffer, Access::ComputeWrite);
+    auto result = graph.write(accumulate, buffer, Access::ComputeReadWrite);
+    graph.read(graph.pass("render", true), result, Access::StorageRead);
+    auto plan = graph.compile();
+    require(plan.steps.size() == 3 && plan.steps.front().name == "initialize" &&
+            transition(plan.steps[1], Access::ComputeWrite, Access::ComputeReadWrite) &&
+            transition(plan.steps[2], Access::ComputeReadWrite, Access::StorageRead),
+            "An in-place update lost its producer or memory dependency");
+}
+
+void indirectBarrier() {
+    Graph graph;
+    auto buffer = graph.transient("commands", Kind::Buffer);
+    auto commands = graph.write(graph.pass("cull"), buffer, Access::ComputeWrite);
+    graph.read(graph.pass("execute", true), commands, Access::IndirectRead);
+    const auto plan = graph.compile();
+    require(transition(plan.steps.back(), Access::ComputeWrite, Access::IndirectRead),
+            "Missing indirect dependency");
+    auto src = cosmic::vk::scope(Access::ComputeWrite);
+    auto dst = cosmic::vk::scope(Access::IndirectRead);
+    require(src.stage == VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT && src.access == VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT &&
+            dst.stage == VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT && dst.access == VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT,
+            "Incorrect Vulkan scopes for indirect commands");
+}
+
+void texturePlans() {
+    using Sun = FrameGraph::Sun;
+    using Vis = FrameGraph::Visibility;
+    using Capture = FrameGraph::Capture;
+    using Command = FrameGraph::Command;
+    rejects("visibility buffer",[] {
+        FrameGraph(Sun::Cached,false,Capture::None,Vis::Direct,RenderPath::GBuffer,AmbientMode::Off,{.textureFeedback=true});
+    });
+    rejects("Local decal history",[] {
+        FrameGraph(Sun::Cached,false,Capture::None,Vis::Direct,RenderPath::GBuffer,AmbientMode::Off,
+                   {.temporalAA=true,.decalHistory=true});
+    });
+    rejects("Local decal history",[] {
+        FrameGraph(Sun::Cached,false,Capture::None,Vis::Direct,RenderPath::GBuffer,AmbientMode::Off,
+                   {.textureStreaming=true,.decalHistory=true});
+    });
+    for (bool offscreen : {false,true})
+        for (auto mode : {Vis::Direct,Vis::Indirect,Vis::Inspect})
+            for (bool pose : {false,true}) {
+                FrameGraph graph(Sun::Build,false,Capture::None,mode,RenderPath::Visibility,AmbientMode::Temporal,
+                                 {.temporalAA=true,.deformation=pose,.offscreen=offscreen,.textureFeedback=true,
+                                  .textureStreaming=true,.decalHistory=pose});
+                const auto& plan = graph.plan();
+                const auto ages = std::ranges::find(plan.resources,"Decal age",&Lifetime::name);
+                require((ages != plan.resources.end()) == pose,"Unexpected decal age target");
+                if (pose) require(!ages->imported && ages->first < ages->last &&
+                                  graph.command(plan.steps.at(ages->first)) == Command::DecalHistory &&
+                                  graph.command(plan.steps.at(ages->last)) == Command::Antialias &&
+                                  transition(plan.steps.at(ages->last),Access::ColorWrite,Access::Sampled),
+                                  "Decal age must remain valid through the local temporal reset");
+                require(graph.command(plan.steps[plan.steps.size()-2]) == Command::TextureUpload &&
+                        graph.command(plan.steps.back()) == Command::Finish,
+                        "Texture upload was dropped or scheduled before shader reads");
+                const auto hits = std::ranges::find(plan.resources,"Packet and triangle",&Lifetime::name);
+                const auto demand = std::ranges::find(plan.resources,"Texture demand",&Lifetime::name);
+                require(hits != plan.resources.end() && demand != plan.resources.end() &&
+                        graph.command(plan.steps.at(hits->first)) == Command::Visibility &&
+                        graph.command(plan.steps.at(demand->first)) == Command::TextureFeedback &&
+                        hits->first < demand->first && hits->last >= demand->first &&
+                        demand->finalState == Access::HostRead && demand->imported &&
+                        transition(plan.steps.back(),Access::ComputeWrite,Access::HostRead),
+                        "Texture demand did not see live packet IDs or publish a host result");
+                const auto scope = cosmic::vk::scope(Access::ShaderSample);
+                require((scope.stage & VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT) &&
+                        (scope.stage & VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT) &&
+                        std::ranges::any_of(plan.steps,[](const auto& step) {
+                            return transition(step,Access::ColorWrite,Access::ShaderSample);
+                        }),"Missing shared visibility transition for resolve and feedback");
+            }
+}
+
+void viewportPlans() {
+    using Sun = FrameGraph::Sun;
+    using Vis = FrameGraph::Visibility;
+    using Capture = FrameGraph::Capture;
+    using Command = FrameGraph::Command;
+    // Publishing to another graphics pass must keep the display transform
+    // alive without a WSI image, host readback or diagnostic side effect.
+    for (auto capture : {Capture::None,Capture::Linear,Capture::Display})
+        for (auto path : {RenderPath::Visibility,RenderPath::GBuffer,RenderPath::Forward})
+            for (bool reference : {false,true}) {
+                if (reference && path == RenderPath::Forward) continue;
+                FrameGraph graph(reference ? Sun::Absent : Sun::Build,false,capture,Vis::Direct,
+                                 path,AmbientMode::Off,{.rays=reference,.pathTrace=reference,.offscreen=true});
+                const auto& plan = graph.plan();
+                const auto target = std::ranges::find(plan.resources,"Viewport output",&Lifetime::name);
+                require(target != plan.resources.end() && target->imported && target->finalState == Access::Sampled &&
+                        graph.command(plan.steps.at(target->first)) == Command::Display &&
+                        plan.steps.back().name == "cosmic.publish",
+                        "Offscreen output removed or published in wrong state");
+                require(transition(plan.steps.at(target->first),Access::Sampled,Access::ColorWrite) &&
+                        transition(plan.steps.back(),capture == Capture::Display ?
+                                   Access::CopySource : Access::ColorWrite,Access::Sampled),
+                        "Viewport use missing external image transitions");
+            }
+}
+
+void framePlan(FrameGraph::Sun sun, bool msaa, bool capture, FrameGraph::Visibility mode,
+               RenderPath path = RenderPath::Forward, AmbientMode ao = AmbientMode::Off, bool trace = false) {
+    using Sun = FrameGraph::Sun;
+    using Command = FrameGraph::Command;
+    using Vis = FrameGraph::Visibility;
+    FrameGraph graph(sun, msaa, capture ? FrameGraph::Capture::Display : FrameGraph::Capture::None, mode, path, ao, {.rays=trace});
+    const auto& plan = graph.plan();
+    auto step = plan.steps.begin();
+    auto next = [&](Command expected) -> const Step& {
+        require(step != plan.steps.end() && graph.command(*step) == expected, "Unexpected frame pass");
+        return *step++;
+    };
+    if (sun == Sun::Traced)
+        require(std::ranges::none_of(plan.resources, [](const auto& r) { return r.name == "Sun depth"; }),
+                "Traced sun imported a shadow map");
+    const bool writesShadow = sun == Sun::Build || sun == Sun::Refresh;
+    if (writesShadow) {
+        const auto& shadow = next(Command::Shadow);
+        require(transition(shadow, sun == Sun::Build ? Access::Undefined : Access::Sampled,
+                           Access::DepthWrite), "Shadow overwrite must wait for earlier readers");
+    }
+    if (trace) {
+        const auto& build = next(Command::RayScene);
+        require(transition(build, Access::Undefined, Access::AccelerationBuild), "Missing world acceleration build");
+    }
+    if (mode != Vis::Direct) {
+        const auto& cull = next(Command::Cull);
+        require(transition(cull, Access::Undefined, Access::ComputeWrite), "Missing command output");
+    }
+    const bool ids = path == RenderPath::Visibility;
+    const bool deferred = path != RenderPath::Forward;
+    const auto& raster = next(ids ? Command::Visibility : deferred ? Command::GBuffer : Command::Scene);
+    require(transition(raster, Access::ComputeWrite, Access::IndirectRead) == (mode != Vis::Direct),
+            "Camera commands not synchronized before drawing");
+    require(transition(raster, Access::Undefined, Access::DepthWrite), "Camera depth missing");
+    const auto writes = std::ranges::count(raster.barriers, Access::ColorWrite, &Barrier::after);
+    require(writes == (path == RenderPath::GBuffer ? 4 : msaa ? 2 : 1), "Incorrect number of color targets");
+    if (ids) {
+        const auto& resolve = next(Command::Resolve);
+        require(transition(resolve, Access::ColorWrite, Access::Sampled) &&
+                std::ranges::count(resolve.barriers, Access::ColorWrite, &Barrier::after) == 4,
+                "Material resolve must sample IDs and write four attachments");
+    }
+    if (ao != AmbientMode::Off) {
+        const auto& pyramid = next(Command::DepthPyramid);
+        require(transition(pyramid, Access::DepthWrite, Access::DepthReadSampled) &&
+                transition(pyramid, Access::Undefined, Access::ColorWrite), "Depth hierarchy input and output");
+        const auto& horizons = next(Command::Horizons);
+        require(std::ranges::count(horizons.barriers, Access::ColorWrite, &Barrier::before) == 2,
+                "GTAO must sample the pyramid and shading normals");
+        const auto& filter = next(Command::Spatial);
+        require(transition(filter, Access::ColorWrite, Access::Sampled), "Missing raw visibility");
+        if (ao == AmbientMode::Temporal) {
+            const auto& history = next(Command::Temporal);
+            require(transition(history, Access::Sampled, Access::ColorWrite) &&
+                    std::ranges::count(history.barriers, Access::ColorWrite, &Barrier::before) == 2,
+                    "Temporal filtering needs prior history reads to finish and velocity and filtered AO to be ready");
+        }
+    }
+    const auto& light = deferred ? next(Command::Lighting) : raster;
+    require(transition(light, Access::AccelerationBuild, Access::RayRead) == trace, "Missing build-to-traversal barrier");
+    require(transition(light, Access::DepthWrite, Access::Sampled) == writesShadow,
+            "Cached shadow must not be transitioned again");
+    if (deferred) {
+        require(transition(light, Access::DepthWrite, Access::DepthReadSampled) == (ao == AmbientMode::Off) &&
+                transition(light, Access::Undefined, Access::ColorWrite) &&
+                std::ranges::count(light.barriers, Access::ColorWrite, &Barrier::before) ==
+                    (ao == AmbientMode::Temporal ? 3 : 4),
+                "Lighting must sample remaining attachments and share depth with overlays");
+    }
+    if (mode == Vis::Inspect) {
+        const auto& copy = next(Command::Inspect);
+        require(transition(copy, Access::IndirectRead, Access::CopySource) &&
+                transition(copy, Access::Undefined, Access::CopyDestination), "Visibility readback");
+        require(std::ranges::any_of(copy.barriers, [](const auto& barrier) {
+            return barrier.after == Access::CopySource && barrier.producer == Access::ComputeWrite;
+        }), "Second buffer reader lost the compute producer");
+    }
+    const auto& display = next(Command::Display);
+    require(transition(display, Access::Acquired, Access::ColorWrite) &&
+            transition(display, Access::ColorWrite, Access::Sampled), "Invalid display pass");
+    if (capture) {
+        const auto& copy = next(Command::Capture);
+        require(transition(copy, Access::ColorWrite, Access::CopySource), "Missing copy source");
+    }
+    const auto& finish = next(Command::Finish);
+    require(transition(finish, capture ? Access::CopySource : Access::ColorWrite, Access::Present),
+            "Invalid presentation barrier");
+    const auto reads = std::ranges::count(finish.barriers, Access::HostRead, &Barrier::after);
+    require(reads == int(capture) + int(mode == Vis::Inspect), "Missing host read barrier");
+    require(step == plan.steps.end(), "Extra frame pass");
+}
+
+void posePlans() {
+    using Sun = FrameGraph::Sun;
+    using Vis = FrameGraph::Visibility;
+    using Command = FrameGraph::Command;
+    // Forward, two deferred paths with no rays, software or hardware
+    // queries, then both progressive path tracers.
+    auto check = [](RenderPath path, bool rays, bool software, bool reference) {
+        FrameGraph g(reference ? Sun::Absent : Sun::Build,false,FrameGraph::Capture::Linear,
+                     reference ? Vis::Direct : Vis::Indirect,path,AmbientMode::Off,
+                     {.rays=rays,.pathTrace=reference,.cache=rays && !reference,
+                      .software=software,.deformation=true});
+        const auto& steps = g.plan().steps;
+        require(g.command(steps.front()) == Command::UploadPose &&
+                std::ranges::count(steps,Command::UploadPose,[&](auto& step) { return g.command(step); }) == 1,
+                "Geometry reader preceded the shared pose upload");
+    };
+    check(RenderPath::Forward,false,false,false);
+    for (auto path : {RenderPath::Visibility,RenderPath::GBuffer}) {
+        check(path,false,false,false);
+        for (bool software : {false,true}) check(path,true,software,false);
+    }
+    for (bool software : {false,true}) check(RenderPath::Visibility,true,software,true);
+}
+
+void referencePlans() {
+    using Sun = FrameGraph::Sun;
+    using Vis = FrameGraph::Visibility;
+    using Command = FrameGraph::Command;
+    constexpr auto path = RenderPath::Visibility;
+    constexpr auto off = AmbientMode::Off;
+    for (bool reference : {false, true}) {
+        FrameGraph graph(reference ? Sun::Absent : Sun::Build, false, FrameGraph::Capture::Linear,
+                         Vis::Direct, path, off, {.rays=true, .pathTrace=reference});
+        const auto& steps = graph.plan().steps;
+        const auto& copy = steps[steps.size()-3];
+        require(graph.command(copy) == Command::CaptureLinear &&
+                transition(copy, Access::ColorWrite, Access::CopySource) &&
+                transition(steps[steps.size()-2], Access::CopySource, Access::Sampled) &&
+                transition(steps.back(), Access::CopyDestination, Access::HostRead), "Linear output capture");
+    }
+    rejects("Path tracing", [] { FrameGraph(Sun::Cached, false, FrameGraph::Capture::None, Vis::Direct, path, off, {.rays=true, .pathTrace=true}); });
+    rejects("Path tracing", [] { FrameGraph(Sun::Absent, false, FrameGraph::Capture::None, Vis::Indirect, path, off, {.rays=true, .pathTrace=true}); });
+    rejects("Path tracing", [] { FrameGraph(Sun::Absent, false, FrameGraph::Capture::None, Vis::Direct, path, off, {.pathTrace=true}); });
+    rejects("Path tracing", [] { FrameGraph(Sun::Absent, false, FrameGraph::Capture::None, Vis::Direct, RenderPath::Forward, off, {.rays=true, .pathTrace=true}); });
+    for (bool capture : {false, true}) {
+        FrameGraph graph(Sun::Absent, false, capture ? FrameGraph::Capture::Display : FrameGraph::Capture::None, Vis::Direct, path, off, {.rays=true, .pathTrace=true});
+        const auto& steps = graph.plan().steps;
+        require(steps.size() == 4 + capture && graph.command(steps[0]) == Command::RayScene &&
+                graph.command(steps[1]) == Command::TracePaths && graph.command(steps[2]) == Command::Display &&
+                graph.command(steps.back()) == Command::Finish, "Unexpected raster pass on the path tracing graph");
+        require(transition(steps[1], Access::AccelerationBuild, Access::RayRead) &&
+                transition(steps[1], Access::Sampled, Access::ColorWrite) &&
+                transition(steps[2], Access::ColorWrite, Access::Sampled), "Path tracing history synchronization");
+    }
+}
+
+void softwarePlans() {
+    using Sun = FrameGraph::Sun;
+    using Vis = FrameGraph::Visibility;
+    using Capture = FrameGraph::Capture;
+    using Command = FrameGraph::Command;
+    constexpr auto path = RenderPath::Visibility;
+    rejects("Software traversal", [] {
+        FrameGraph(Sun::Cached,false,Capture::None,Vis::Direct,path,AmbientMode::Off,{.software=true});
+    });
+    for (bool cache : {false,true}) {
+        for (auto capture : {Capture::None,Capture::Display,Capture::Linear}) {
+            FrameGraph g(Sun::Build,false,capture,Vis::Direct,path,AmbientMode::Temporal,
+                        {.rays=true,.cache=cache,.filterLighting=cache,.volumeTile=12,.software=true});
+            for (const Step& step : g.plan().steps) {
+                require(g.command(step) != Command::RayScene, "Unexpected hardware build on a software device");
+                for (const auto& barrier : step.barriers)
+                    require(barrier.after != Access::AccelerationBuild && barrier.after != Access::RayRead,
+                            "Hardware traversal barrier on a software device");
+            }
+        }
+    }
+    for (bool lens : {false,true}) {
+        for (auto capture : {Capture::None,Capture::Display,Capture::Linear}) {
+            FrameGraph g(Sun::Absent,false,capture,Vis::Direct,path,AmbientMode::Off,
+                        {.rays=true,.pathTrace=true,.optics=lens,.meter=lens,.software=true});
+            const auto& steps = g.plan().steps;
+            require(g.command(steps[0]) == Command::TracePaths &&
+                    transition(steps[0],Access::ShaderSample,Access::StorageImageWrite),
+                    "Software accumulation image missing compute transition");
+            const auto after = capture == Capture::Linear ? Access::CopySource : Access::ShaderSample;
+            const auto consumer = capture == Capture::Linear ? Command::CaptureLinear :
+                                  lens ? Command::Meter : Command::Display;
+            const auto firstUse = std::ranges::find_if(steps,[&](const Step& step) {
+                return g.command(step) == consumer;
+            });
+            require(firstUse != steps.end() && transition(*firstUse,Access::StorageImageWrite,after),
+                    "Software path result not visible to next consumer");
+        }
+    }
+}
+
+void skyPlans() {
+    using Command = FrameGraph::Command;
+    using Capture = FrameGraph::Capture;
+    using Vis = FrameGraph::Visibility;
+    using Sun = FrameGraph::Sun;
+    for (auto capture : {Capture::None,Capture::Linear,Capture::Display}) {
+        for (auto path : {RenderPath::Forward, RenderPath::GBuffer, RenderPath::Visibility}) {
+            for (int mode = 0; mode < (path == RenderPath::Forward ? 1 : 5); ++mode) {
+                const bool reference = mode >= 3, cache = mode == 2;
+                FrameGraph g(reference ? Sun::Absent : Sun::Build,false,capture,Vis::Direct,path,AmbientMode::Off,
+                             {.rays=mode>0,.pathTrace=reference,.cache=cache,.filterLighting=cache,
+                              .volumeTile=cache ? 12u : 0u,.software=mode==4,.atmosphere=true});
+                const auto consumer = reference ? Command::TracePaths : cache ? Command::MediumTransport :
+                    path == RenderPath::Forward ? Command::Scene : Command::Lighting;
+                const auto& steps = g.plan().steps;
+                const auto find = [&](Command command) {
+                    return std::ranges::find_if(steps,[&](const Step& s) { return g.command(s) == command; });
+                };
+                const auto sky = find(Command::Atmosphere), read = find(consumer);
+                if (cache) {
+                    auto surface = find(Command::SurfaceCapture);
+                    require(surface != steps.end() && transition(*surface,Access::StorageRead,Access::ComputeReadWrite),
+                            "Solar visibility needs the receiver data from the last frame");
+                }
+                require(sky < read && read != steps.end() && transition(*sky,Access::StorageRead,Access::ComputeWrite) &&
+                        transition(*read,Access::ComputeWrite,Access::StorageRead),
+                        "Sky update must wait for prior work and precede the first lighting consumer");
+            }
+        }
+    }
+}
+
+void sharedLightingPlans() {
+    using Command = FrameGraph::Command;
+    using Capture = FrameGraph::Capture;
+    using Vis = FrameGraph::Visibility;
+    using Sun = FrameGraph::Sun;
+    rejects("Shared transport", [] {
+        FrameGraph(Sun::Cached,false,Capture::None,Vis::Direct,RenderPath::Visibility,
+                   AmbientMode::Off,{.rays=true,.sharedTransport=true});
+    });
+    for (auto path : {RenderPath::Visibility, RenderPath::GBuffer})
+        for (auto capture : {Capture::None,Capture::Linear,Capture::Display})
+            for (bool offscreen : {false,true})
+                for (bool software : {false,true})
+                    for (auto tile : {0u,12u}) {
+                        FrameGraph graph(Sun::Cached,false,capture,Vis::Indirect,path,AmbientMode::Temporal,
+                            {.rays=true,.cache=true,.temporalAA=true,.volumeTile=tile,.software=software,
+                             .deformation=true,.offscreen=offscreen,.sharedTransport=true});
+                        const auto& plan = graph.plan();
+                        for (const auto& step : plan.steps) {
+                            const auto cmd = graph.command(step);
+                            require(cmd != Command::SurfaceCapture && cmd != Command::SurfaceTransport &&
+                                    cmd != Command::MediumTransport,
+                                    "Companion camera advanced scene lighting");
+                        }
+                        auto imported = [&](std::string_view name) {
+                            const auto r = std::ranges::find(plan.resources,name,&Lifetime::name);
+                            return r != plan.resources.end() && r->imported && r->finalState == Access::StorageRead &&
+                                   r->first < plan.steps.size();
+                        };
+                        require(imported("Surface attributes") && imported("Outgoing light") &&
+                                imported("Medium probes") == bool(tile) &&
+                                std::ranges::find(plan.resources,"Last outgoing light",&Lifetime::name) == plan.resources.end(),
+                                "Camera did not consume the shared transport solution");
+                        require((plan.steps.back().name == "cosmic.publish") == offscreen,
+                                "Shared lighting changed the submission destination");
+                    }
+}
+
+void surfacePlans() {
+    using Command = FrameGraph::Command;
+    using Capture = FrameGraph::Capture;
+    using Vis = FrameGraph::Visibility;
+    using Sun = FrameGraph::Sun;
+    for (auto path : {RenderPath::Visibility, RenderPath::GBuffer}) {
+        for (auto capture : {Capture::None, Capture::Linear, Capture::Display}) {
+            FrameGraph g(Sun::Cached, false, capture, Vis::Direct, path, AmbientMode::Temporal, {.rays=true, .cache=true});
+            const auto& steps = g.plan().steps;
+            require(g.command(steps[0]) == Command::RayScene &&
+                    g.command(steps[1]) == Command::SurfaceCapture &&
+                    g.command(steps[2]) == Command::SurfaceTransport, "Incorrect surface cache pass order");
+            require(transition(steps[1], Access::AccelerationBuild, Access::RayRead) &&
+                    transition(steps[1], Access::StorageRead, Access::ComputeWrite) &&
+                    transition(steps[2], Access::StorageRead, Access::ComputeWrite) &&
+                    transition(steps[2], Access::ComputeWrite, Access::StorageRead), "Missing surface cache dependencies");
+            const auto shade = std::ranges::find_if(steps, [&](const Step& s) { return g.command(s) == Command::Lighting; });
+            require(shade != steps.end() && transition(*shade, Access::ComputeWrite, Access::StorageRead),
+                    "Lighting reads unfinished outgoing radiance");
+        }
+    }
+}
+
+void lightingPlans() {
+    using cosmic::vk::RayQueue;
+    static_assert(RayQueue::bytes({1,1}) == 24);
+    static_assert(RayQueue::bytes({385,217}) == 16+8*385*217);
+    static_assert(RayQueue::bytes({8192,4320}) == 16+8*2048*1024);
+    using Command = FrameGraph::Command;
+    using Capture = FrameGraph::Capture;
+    using Vis = FrameGraph::Visibility;
+    using Sun = FrameGraph::Sun;
+    for (auto path : {RenderPath::Visibility, RenderPath::GBuffer}) {
+        for (auto ao : {AmbientMode::Off, AmbientMode::Spatial, AmbientMode::Temporal}) {
+            for (unsigned mode : {0,1,2}) {
+                const bool split = mode != 0, grouped = mode == 2;
+                FrameGraph g(Sun::Cached, false, Capture::Display, Vis::Indirect, path, ao,
+                             {.rays=true, .cache=true, .filterLighting=true, .splitLighting=split, .grouped=grouped});
+                const auto& steps = g.plan().steps;
+                auto gather = std::ranges::find_if(steps, [&](const Step& s) { return g.command(s) == Command::Gather; });
+                require(gather != steps.end() && steps.end() - gather == 10 + int(split), "Incomplete lighting reconstruction");
+                const auto write = grouped ? Access::StorageImageWrite : Access::ColorWrite;
+                require(transition(*gather, Access::ComputeWrite, Access::StorageRead) &&
+                        std::ranges::count(gather->barriers, write, &Barrier::after) == (split ? 2 : 3),
+                        "Noisy signal outputs");
+                const auto& resources = g.plan().resources;
+                const auto index = size_t(gather-steps.begin());
+                for (const char* name : {"Previous diffuse", "Previous geometry"}) {
+                    const auto info = std::ranges::find(resources, name, &Lifetime::name);
+                    require(info != resources.end() && info->imported && info->first == index &&
+                            info->last == index+1+int(split) && info->finalState == Access::Sampled,
+                            "Adaptive ray history missing from lighting graph");
+                }
+                if (split) {
+                    const auto& direct = *++gather;
+                    require(g.command(direct) == Command::DirectLight &&
+                            std::ranges::count(direct.barriers, Access::ColorWrite, &Barrier::after) == 1,
+                            "Direct light signal output");
+                }
+                const auto& temporal = *++gather;
+                require(transition(temporal,write,Access::Sampled),"Missing indirect read barrier");
+                require(g.command(temporal) == Command::ReprojectLight &&
+                        std::ranges::count(temporal.barriers, Access::ColorWrite, &Barrier::after) == 4 &&
+                        transition(temporal, Access::Sampled, Access::ColorWrite), "Incorrect lighting history");
+                for (auto cmd : {Command::Blur1, Command::Blur2, Command::Blur4, Command::Blur8}) {
+                    const auto& blur = *++gather;
+                    require(g.command(blur) == cmd && transition(blur, Access::ColorWrite, Access::Sampled) &&
+                            (cmd == Command::Blur1 || transition(blur, Access::Sampled, Access::ColorWrite)),
+                            "Missing filter feedback barrier");
+                }
+                require(g.command(*++gather) == Command::Lighting &&
+                        transition(*gather, Access::ColorWrite, Access::Sampled), "Reconstruction output not visible");
+            }
+        }
+    }
+}
+
+void temporalReconstruction() {
+    using AA = cosmic::vk::TemporalAA;
+    using Capture = FrameGraph::Capture;
+    using Command = FrameGraph::Command;
+    using Vis = FrameGraph::Visibility;
+    using Sun = FrameGraph::Sun;
+    glm::vec2 mean(0);
+    require(AA::sample(0) == glm::vec2(0), "Cut must start on pixel center");
+    for (unsigned phase = 1; phase <= 16; ++phase) {
+        const auto jitter = AA::sample(phase);
+        mean += jitter;
+        require(glm::all(glm::lessThan(glm::abs(jitter), glm::vec2(0.5f))) && AA::sample(phase+16) == jitter,
+                "Invalid subpixel sampling cycle");
+        const auto projection = AA::jitter(glm::mat4(1), jitter, {1920,1080});
+        const auto shifted = projection * glm::vec4(0,0,0.5f,4);
+        const auto displacement = glm::vec2(shifted) * glm::vec2(960,540) / shifted.w;
+        require(glm::length(displacement-jitter) < 1e-5f && shifted.z == 0.5f && shifted.w == 4,
+                "Projection jitter changed depth or depended on distance");
+    }
+    require(glm::length(mean) < 1e-5f, "Jitter cycle is biased");
+    for (auto capture : {Capture::None, Capture::Display, Capture::Linear}) {
+        for (bool rays : {false,true}) {
+            FrameGraph g(Sun::Build, false, capture, Vis::Direct, RenderPath::Visibility, AmbientMode::Temporal,
+                         {.rays=rays, .cache=rays, .filterLighting=rays, .temporalAA=true});
+            const auto& steps = g.plan().steps;
+            const auto resolve = std::ranges::find_if(steps, [&](const Step& s) { return g.command(s) == Command::Antialias; });
+            require(resolve != steps.end() && transition(*resolve, Access::ColorWrite, Access::Sampled) &&
+                    transition(*resolve, Access::Sampled, Access::ColorWrite), "Incorrect TAA history reuse");
+            require(transition(*(resolve+1), Access::ColorWrite,
+                    capture == Capture::Linear ? Access::CopySource : Access::Sampled), "Wrong reconstruction consumer");
+        }
+    }
+}
+
+void temporalUpscaling() {
+    using AA = cosmic::vk::TemporalAA;
+    using Capture = FrameGraph::Capture;
+    using Command = FrameGraph::Command;
+    using Vis = FrameGraph::Visibility;
+    using Sun = FrameGraph::Sun;
+    auto half = AA::rasterSize({1537,865},0.5f);
+    auto tiny = AA::rasterSize({1,1},0.5f);
+    auto native = AA::rasterSize({1937,1057},1.f);
+    require(half.width == 769 && half.height == 433 && tiny.width == 1 && tiny.height == 1 &&
+            native.width == 1937 && native.height == 1057, "Incorrect internal resolution");
+    for (auto s : {0.f,0.499f,1.001f,std::numeric_limits<float>::quiet_NaN()})
+        rejects("Render scale",[&] { (void)AA::rasterSize({1920,1080},s); });
+    glm::vec2 mean{};
+    std::array<unsigned,32> x{}, y{};
+    std::array<unsigned,4> quadrants{};
+    require(AA::sample(0,true) == glm::vec2(0), "Scale reset jitter");
+    for (unsigned phase = 1; phase <= 32; ++phase) {
+        const auto jitter = AA::sample(phase,true);
+        require(glm::all(glm::lessThan(glm::abs(jitter),glm::vec2(0.5f))) && AA::sample(phase+32,true) == jitter,
+                "Invalid temporal upscale jitter");
+        ++x.at(unsigned(32*(jitter.x+0.5f)));
+        ++y.at(unsigned(32*(jitter.y+0.5f)));
+        if (phase <= 4) ++quadrants[unsigned(jitter.x > 0) + 2*unsigned(jitter.y > 0)];
+        mean += jitter;
+    }
+    require(glm::length(mean) < 1e-5f && std::ranges::count(x,1u) == 32 &&
+            std::ranges::count(y,1u) == 32 && std::ranges::count(quadrants,1u) == 4,
+            "Upscale cycle lost subpixel coverage");
+    rejects("Temporal scaling", [] { FrameGraph(Sun::Build,false,Capture::None,Vis::Direct,
+        RenderPath::GBuffer,AmbientMode::Off,{.upscale=true}); });
+    for (auto path : {RenderPath::Visibility, RenderPath::GBuffer}) {
+        for (auto capture : {Capture::None,Capture::Display,Capture::Linear}) {
+            for (bool full : {false,true}) {
+                FrameGraph graph(Sun::Build,false,capture,Vis::Indirect,path,AmbientMode::Temporal,
+                    {.rays=full, .cache=full, .filterLighting=full, .splitLighting=full, .temporalAA=true,
+                     .upscale=true, .volumeTile=full ? 12u : 0u, .optics=full, .meter=full, .defocus=full, .motion=full});
+                const auto& steps = graph.plan().steps;
+                const auto resolve = std::ranges::find_if(steps,[&](const Step& s) { return graph.command(s)==Command::Antialias; });
+                require(resolve != steps.end() && resolve->name == "cosmic.temporalScale" &&
+                    std::ranges::count(resolve->barriers,Access::ColorWrite,&Barrier::after) == 2 &&
+                    transition(*resolve,Access::Sampled,Access::ColorWrite), "Upscale color and confidence targets");
+                require(transition(steps.back(),Access::ColorWrite,Access::Sampled),
+                        "Confidence history must be visible to the next frame");
+                if (full) require(graph.command(*(resolve+1)) == Command::PupilBounds,
+                                  "Upscaling needs to precede pupil and shutter integration");
+            }
+        }
+    }
+}
+
+void volumetricPlans() {
+    using Command = FrameGraph::Command;
+    using Capture = FrameGraph::Capture;
+    using Sun = FrameGraph::Sun;
+    using Vis = FrameGraph::Visibility;
+    using cosmic::vk::Volumetrics;
+    const auto write = cosmic::vk::scope(Access::StorageImageWrite);
+    const auto read = cosmic::vk::scope(Access::ShaderSample);
+    require(write.stage == VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT && write.layout == VK_IMAGE_LAYOUT_GENERAL &&
+            write.access == VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT &&
+            read.stage == (VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT) &&
+            read.layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, "Compute image scope");
+    require(cosmic::vk::scope(Access::Sampled).stage == VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+            "Graphics-only queues cannot use compute barriers");
+    rejects("Froxel", [] { FrameGraph(Sun::Build, false, Capture::None, Vis::Direct, RenderPath::Forward,
+                                      AmbientMode::Off, {.volumeTile=12}); });
+    rejects("Froxel", [] { FrameGraph(Sun::Absent, false, Capture::None, Vis::Direct, RenderPath::Visibility,
+                                      AmbientMode::Off, {.rays=true, .pathTrace=true, .volumeTile=12}); });
+    Volumetrics::validate({});
+    rejects("Invalid fog", [] { Volumetrics::validate({.extinction = -1}); });
+    rejects("Invalid fog", [] { Volumetrics::validate({.falloff = NAN}); });
+    rejects("Invalid fog", [] { Volumetrics::validate({.radius = 0}); });
+    rejects("Invalid fog", [] { Volumetrics::validate({.center = {0,0,NAN}}); });
+    rejects("Invalid fog", [] { Volumetrics::validate({.albedo = {1,1,1.1f}}); });
+    rejects("Invalid fog", [] { Volumetrics::validate({.anisotropy = 1}); });
+    for (auto capture : {Capture::None, Capture::Display, Capture::Linear}) {
+        for (auto sun : {Sun::Build, Sun::Cached}) for (bool aa : {false,true}) for (int mode : {0,1,2}) {
+            FrameGraph g(sun, false, capture, Vis::Direct, RenderPath::Visibility, AmbientMode::Temporal,
+                         {.rays=mode>0, .cache=mode==2, .filterLighting=mode==2, .temporalAA=aa, .volumeTile=12});
+            const auto& steps = g.plan().steps;
+            auto probes = std::ranges::find_if(steps, [&](const Step& s) { return g.command(s) == Command::MediumTransport; });
+            require((probes != steps.end()) == (mode == 2), "Medium probe pass selection");
+            if (mode == 2) {
+                require(transition(*probes, Access::StorageRead, Access::ComputeReadWrite) &&
+                        g.command(*(probes+1)) == Command::SurfaceTransport &&
+                        transition(*(probes+1), Access::ComputeReadWrite, Access::StorageRead),
+                        "Incorrect dependency for medium probes");
+            }
+            auto p = std::ranges::find_if(steps, [&](const Step& s) { return g.command(s) == Command::Scatter; });
+            require(p != steps.end() && steps.end() - p >= 4 &&
+                    transition(*p, Access::ShaderSample, Access::StorageImageWrite), "Scatter history dependency");
+            ++p;
+            require(g.command(*p) == Command::Integrate &&
+                    transition(*p, Access::StorageImageWrite, Access::ShaderSample) &&
+                    transition(*p, Access::Undefined, Access::StorageImageWrite), "Missing segment integration");
+            ++p;
+            require(g.command(*p) == Command::ApplyFog && transition(*p, Access::StorageImageWrite, Access::Sampled) &&
+                    transition(*p, Access::ColorWrite, Access::Sampled), "In-scattering composition");
+            ++p;
+            require(g.command(*p) == (aa ? Command::Antialias :
+                    capture == Capture::Linear ? Command::CaptureLinear : Command::Display), "Fog applied in wrong order");
+        }
+    }
+}
+
+void pickingPlans() {
+    using Command = FrameGraph::Command;
+    using Capture = FrameGraph::Capture;
+    using Sun = FrameGraph::Sun;
+    using Vis = FrameGraph::Visibility;
+    for (auto capture : {Capture::None,Capture::Display,Capture::Linear}) {
+        for (int i = 0; i < 5; ++i) {
+            const bool pt = i >= 3;
+            const auto render = i == 0 ? RenderPath::Forward : i == 1 ? RenderPath::GBuffer : RenderPath::Visibility;
+            FrameGraph g(pt ? Sun::Absent : Sun::Build,i == 0,capture,pt ? Vis::Direct : Vis::Inspect,
+                render,AmbientMode::Off,{.rays=pt,.pathTrace=pt,.temporalAA=i == 1,.upscale=i == 1,
+                                         .software=i == 4,.deformation=true,.picking=true});
+            const auto& steps = g.plan().steps;
+            auto p = std::ranges::find_if(steps,[&](const Step& s) { return g.command(s) == Command::Pick; });
+            require(p != steps.end() && p != steps.begin() && g.command(steps.front()) == Command::UploadPose,
+                    "Pick must see this frame's deformed vertices");
+            require(transition(*p,Access::Undefined,Access::DepthWrite) &&
+                    transition(*p,Access::Undefined,Access::ColorWrite),"Missing selection attachment barriers");
+            auto copy = std::ranges::find_if(steps,[&](const Step& s) { return g.command(s) == Command::CopyPick; });
+            require(copy != steps.end() && copy > p && transition(*copy,Access::ColorWrite,Access::CopySource) &&
+                    transition(*copy,Access::Undefined,Access::CopyDestination),"Missing pick transfer barriers");
+            const auto results = std::ranges::count_if(steps.back().barriers,[](const auto& barrier) {
+                return barrier.before == Access::CopyDestination && barrier.after == Access::HostRead;
+            });
+            require(results == 1+int(!pt)+int(capture != Capture::None),"Readback buffers need independent host barriers");
+        }
+    }
+}
+
+void cameraFrames() {
+    using namespace cosmic;
+    constexpr float aspect = 16.f/9.f;
+    for (glm::vec3 up : {glm::vec3(0,1,0),glm::vec3(.74f,.91f,-.2f),glm::vec3(0,0,-1)}) {
+        const auto center = glm::vec3(.1f,1.3f,-3.f);
+        const auto eye = up.z == -1 ? center+glm::vec3(0,4,0) : glm::vec3(1,.2f,2);
+        const CameraPose pose{eye,center,glm::radians(65.f),up};
+        require(pose.valid(),"Expected a valid camera");
+        CameraFrame camera(pose,aspect);
+        require(glm::length(camera.ray({.5f,.5f})-glm::normalize(center-eye)) < 1e-5f,"Camera center ray");
+        require(!camera.project(eye) && !camera.project(eye+2.f*(eye-center)) &&
+                !camera.project(eye+camera.ray({.5f,.5f})*200.f),"Camera depth clipping");
+        for (auto uv : {glm::vec2(.5f,.5f),glm::vec2(.015f,.91f),glm::vec2(1.1f,-.06f)})
+            for (float depth : {.15f,1.1f,27.f,127.f}) {
+                const auto point = camera.unproject({uv,depth});
+                const auto screen = camera.project(point);
+                require(screen && glm::length(screen->uv-uv) < 1e-5f && std::abs(screen->depth-depth) < .00006f,
+                        "Camera projection round trip");
+                require(glm::length(glm::normalize(point-eye)-camera.ray(uv)) < .00001f,"Camera ray and point");
+                for (bool reverse : {true,false}) {
+                    const auto clip = camera.viewProjection(reverse)*glm::vec4(point,1);
+                    const auto image = .5f*(glm::vec2(clip)/clip.w+1.f);
+                    require(glm::length(image-uv) < .00001f && clip.z > 0 && clip.z < clip.w,"Camera GPU projection");
+                }
+            }
+        rejects("aspect",[&] { CameraFrame bad(pose,0); });
+        rejects("depth",[&] { camera.unproject({{0,0},-1}); });
+        rejects("coordinate",[&] { camera.ray({0,std::numeric_limits<float>::quiet_NaN()}); });
+    }
+    CameraPose invalid{{0,1,0},{0,0,0},1};
+    rejects("pose",[&] { CameraFrame bad(invalid,aspect); });
+    invalid.up = {0,0,-1};
+    invalid.eye = invalid.target;
+    rejects("pose",[&] { CameraFrame bad(invalid,aspect); });
+    invalid.eye = {0,1,0};
+    invalid.verticalFovRadians = 1e-35f;
+    rejects("pose",[&] { CameraFrame bad(invalid,aspect); });
+    invalid.verticalFovRadians = std::numeric_limits<float>::infinity();
+    rejects("pose",[&] { CameraFrame bad(invalid,aspect); });
+}
+
+void shutterPlans() {
+    using namespace cosmic::vk;
+    using Command = FrameGraph::Command;
+    using Capture = FrameGraph::Capture;
+    using Sun = FrameGraph::Sun;
+    using Vis = FrameGraph::Visibility;
+    const VkExtent2D extent{513,257};
+    const auto aspect = float(extent.width)/extent.height;
+    cosmic::View view{{1,2,-4},{0,1.9f,2},1.15f,0};
+    cosmic::View before{{0.98f,1.98f,-4.04f},{0.5f,1.75f,2},1.09f,0};
+    view.up = glm::normalize(glm::vec3(.65f,1,-.1f));
+    before.up = glm::normalize(glm::vec3(-.2f,1,.05f));
+    view.shutter.fraction = 0.6f;
+    for (bool deferred : {false,true}) {
+        auto old = cosmic::visibility::camera(before,aspect,deferred);
+        const auto matrix = ExposureMotion::reproject(view,extent,old);
+        const auto inverse = glm::inverse(cosmic::visibility::camera(view,aspect,deferred));
+        for (auto z : {0.003f,0.3f,0.95f}) {
+            const glm::vec4 clip{0.4f,-0.55f,z,1};
+            const auto world = inverse*clip;
+            const auto expected = old*world;
+            const auto actual = matrix*glm::vec4(clip.x,clip.y,1,world.w);
+            require(glm::length(glm::vec2(expected)/expected.w-glm::vec2(actual)/actual.w) < 0.00015f,
+                    "Unjittered shutter reprojection");
+        }
+        auto cut = ExposureMotion::prepare(view,extent,deferred,false,old,before.eye,0);
+        require(cut.fraction == 0,"Invalid history left a shutter trail");
+        for (uint32_t phase : {1u,2u,8u,16u,17u,34u}) {
+            auto jitter = TemporalAA::sample(phase-1);
+            auto sampled = TemporalAA::jitter(old,jitter,extent);
+            auto prior = ExposureMotion::prepare(view,extent,deferred,true,sampled,before.eye,phase);
+            require(prior.fromGeometry == deferred && prior.fraction == view.shutter.fraction &&
+                    prior.jitterDelta == TemporalAA::sample(phase)-jitter,"Duplicate camera jitter in shutter");
+            for (int i = 0; i < 4; ++i)
+                require(glm::length(prior.previous[i]-old[i]) < 0.000001f,"Shutter pose includes camera jitter");
+        }
+    }
+    view.shutter.previous = before.camera();
+    auto exposure = ExposureMotion::prepare(view,extent,true,false,glm::mat4(1),{},0);
+    require(exposure.previous == cosmic::visibility::camera(before,aspect,true) &&
+            exposure.eye == before.eye && !exposure.fromGeometry && exposure.fraction > 0,"Fixed motion pose");
+    rejects("pose",[&] {
+        view.shutter.previous->eye = before.target;
+        ExposureMotion::prepare(view,extent,false,false,glm::mat4(1),{},1);
+    });
+    rejects("fraction",[&] {
+        view.shutter.fraction = 1.1f;
+        ExposureMotion::prepare(view,extent,false,false,glm::mat4(1),{},0);
+    });
+    rejects("shutter",[] {
+        FrameGraph(Sun::Absent,false,Capture::None,Vis::Direct,RenderPath::Visibility,AmbientMode::Off,
+                   {.rays=true,.pathTrace=true,.motion=true});
+    });
+
+    for (auto path : {RenderPath::Forward, RenderPath::GBuffer, RenderPath::Visibility}) {
+        for (auto capture : {Capture::None,Capture::Display,Capture::Linear}) {
+            for (int mode : {0,1,2}) {
+                const bool deferred = path != RenderPath::Forward;
+                FrameGraph graph(Sun::Build,!deferred,capture,Vis::Direct,path,AmbientMode::Off,
+                    {.temporalAA=deferred,.optics=mode>0,.captureLens=mode==2,.meter=mode==2,
+                     .defocus=mode>0,.motion=true});
+                const auto& steps = graph.plan().steps;
+                auto it = std::ranges::find_if(steps,[&](const Step& s) {
+                    return graph.command(s) == Command::MotionBounds;
+                });
+                require(it != steps.end() && it != steps.begin() && steps.end()-it > 3,"Shutter passes missing");
+                require(graph.command(it[-1]) == (mode > 0 ? Command::PupilResolve :
+                        deferred ? Command::Antialias : Command::Scene),"Wrong shutter input");
+                require(transition(it[0],Access::ColorWrite,Access::Sampled) &&
+                        graph.command(it[1]) == Command::MotionDilate && graph.command(it[2]) == Command::MotionResolve &&
+                        transition(it[1],Access::ColorWrite,Access::Sampled) &&
+                        transition(it[2],Access::ColorWrite,Access::Sampled),"Shutter ordering and transitions");
+                if (capture == Capture::Linear && mode != 2)
+                    require(graph.command(it[3]) == Command::CaptureLinear &&
+                            transition(it[3],Access::ColorWrite,Access::CopySource),"Shutter readback");
+            }
+        }
+    }
+}
+
+void defocusPlans() {
+    using Command = FrameGraph::Command;
+    using Capture = FrameGraph::Capture;
+    using Sun = FrameGraph::Sun;
+    using Vis = FrameGraph::Visibility;
+    rejects("aperture", [] {
+        FrameGraph(Sun::Absent,false,Capture::None,Vis::Direct,RenderPath::Visibility,AmbientMode::Off,
+                   {.rays=true,.pathTrace=true,.defocus=true});
+    });
+    require(cosmic::vk::scope(Access::RasterSample).stage & VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT,
+            "Pupil source not visible to vertex shader");
+    for (auto path : {RenderPath::Forward, RenderPath::GBuffer, RenderPath::Visibility}) {
+        for (auto capture : {Capture::None,Capture::Display,Capture::Linear}) {
+            for (int mode : {0,1,2}) {
+                const bool deferred = path != RenderPath::Forward;
+                FrameGraph graph(Sun::Build,!deferred,capture,Vis::Direct,path,AmbientMode::Off,
+                    {.temporalAA=deferred,.volumeTile=deferred ? 8u : 0u,.optics=mode>0,
+                     .captureLens=mode==2,.meter=mode==2,.defocus=true});
+                const auto& steps = graph.plan().steps;
+                auto first = std::ranges::find_if(steps,[&](const Step& s) {
+                    return graph.command(s) == Command::PupilNear;
+                });
+                require(first != steps.end() && steps.end()-first > 3,"Defocus passes missing");
+                require(transition(first[0],Access::ColorWrite,Access::RasterSample) &&
+                        transition(first[0],Access::Undefined,Access::ColorWrite),"Missing pupil input");
+                require(first != steps.begin() && graph.command(first[-1]) == Command::PupilBounds &&
+                        transition(first[-1],Access::ColorWrite,Access::RasterSample),"Pupil range source");
+                if (deferred)
+                    require(first - steps.begin() >= 2 && graph.command(first[-2]) == Command::Antialias,
+                            "Defocus must read the reconstructed pinhole frame");
+                require(graph.command(first[1]) == Command::PupilFar &&
+                        transition(first[1],Access::Undefined,Access::ColorWrite),"Missing background bokeh");
+                require(graph.command(first[2]) == Command::PupilResolve &&
+                        std::ranges::count_if(first[2].barriers,[](const auto& barrier) {
+                            return barrier.before == Access::ColorWrite && barrier.after == Access::Sampled;
+                        }) == 2,"Both layers required for aperture composition");
+                if (capture == Capture::Linear && mode != 2)
+                    require(graph.command(first[3]) == Command::CaptureLinear &&
+                            transition(first[3],Access::ColorWrite,Access::CopySource),"Wrong defocus EXR source");
+                if (mode == 2) {
+                    auto meter = std::ranges::find_if(first+3,steps.end(),[&](const Step& s) {
+                        return graph.command(s) == Command::Meter;
+                    });
+                    require(meter != steps.end() && transition(*meter,Access::ColorWrite,Access::ShaderSample),
+                            "Meter did not see reconstructed defocus");
+                }
+            }
+        }
+    }
+}
+
+void opticalPlans() {
+    using Command = FrameGraph::Command;
+    using Capture = FrameGraph::Capture;
+    using Sun = FrameGraph::Sun;
+    using Vis = FrameGraph::Visibility;
+    using cosmic::vk::Optics;
+    using cosmic::vk::OpticalTargets;
+
+    Optics::validate({});
+    rejects("Lens", [] { Optics::validate({.bloom = 1.01f}); });
+    rejects("Lens", [] { Optics::validate({.bloomAngle = 0}); });
+    rejects("Lens", [] { Optics::validate({.sharpness = NAN}); });
+    rejects("Lens", [] { Optics::validate({.whiteBalance = 1000}); });
+    rejects("Lens", [] { Optics::validate({.tint = -1.5f}); });
+    const glm::vec3 white(1);
+    auto warm = Optics::balance({.whiteBalance = 9600.f}) * white;
+    auto cool = Optics::balance({.whiteBalance = 3500.f}) * white;
+    require(Optics::balance({}) == glm::mat3(1) && warm.r > warm.b && cool.r < cool.b,
+            "Incorrect chromatic adaptation");
+    for (float radius : {0.01f, 0.1f, 0.5f, 2.f, 8.f, 25.f, 80.f}) {
+        float residual = 1, total = 0;
+        for (uint32_t i = 0; i + 1 < OpticalTargets::levels; ++i) {
+            float weight = Optics::coarseWeight(i, radius);
+            require(weight >= 0 && weight <= 1, "Invalid glare weight");
+            total += residual * (1 - weight);
+            residual *= weight;
+        }
+        require(std::abs(total + residual - 1) < 1e-6f, "Glare kernel adds light");
+    }
+    rejects("Lens capture", [] {
+        FrameGraph(Sun::Absent, false, Capture::Linear, Vis::Direct, RenderPath::Forward, AmbientMode::Off,
+                   {.captureLens=true});
+    });
+    for (auto capture : {Capture::None, Capture::Display, Capture::Linear}) {
+        for (bool lens : {false,true}) for (int path : {0,1,2}) {
+            FrameGraph g(path == 1 ? Sun::Build : Sun::Absent, false, capture, Vis::Direct,
+                         path == 0 ? RenderPath::Forward : RenderPath::Visibility, AmbientMode::Off,
+                         {.rays=path==2, .pathTrace=path==2, .temporalAA=path==1, .optics=true, .captureLens=lens});
+            const auto& steps = g.plan().steps;
+            auto p = std::ranges::find_if(steps, [&](const Step& s) { return g.command(s) == Command::Optical; });
+            require(p != steps.end() && steps.end() - p >= OpticalTargets::passes + 2, "Incomplete optical chain");
+            require(transition(*p, capture == Capture::Linear && !lens ? Access::CopySource : Access::ColorWrite,
+                               Access::Sampled), "Wrong first lens input");
+            for (uint32_t i = 0; i < OpticalTargets::passes; ++i, ++p) {
+                require(g.command(*p) == Command::Optical && g.opticalIndex(*p) == i &&
+                        transition(*p, Access::Undefined, Access::ColorWrite), "Broken lens allocation");
+                if (i) require(transition(*p, Access::ColorWrite, Access::Sampled), "Unfinished bloom level");
+            }
+            if (lens && capture == Capture::Linear) {
+                require(g.command(*p) == Command::CaptureLinear &&
+                        transition(*p, Access::ColorWrite, Access::CopySource), "Wrong optical capture point");
+                ++p;
+            }
+            require(g.command(*p) == Command::Display &&
+                    transition(*p, lens && capture == Capture::Linear ? Access::CopySource : Access::ColorWrite,
+                               Access::Sampled), "Display used unprocessed scene");
+        }
+    }
+}
+
+void localExposurePlans() {
+    using Command = FrameGraph::Command;
+    using Capture = FrameGraph::Capture;
+    using Sun = FrameGraph::Sun;
+    using Vis = FrameGraph::Visibility;
+    using cosmic::vk::ExposureGridTargets;
+    using cosmic::vk::Optics;
+
+    rejects("Local exposure requires optics", [] {
+        FrameGraph(Sun::Absent,false,Capture::None,Vis::Direct,RenderPath::Forward,AmbientMode::Off,
+                   {.localExposure=true});
+    });
+    rejects("Lens", [] { Optics::validate({.localExposure=NAN}); });
+    rejects("Lens", [] { Optics::validate({.highlightContrast=-0.01f}); });
+    rejects("Lens", [] { Optics::validate({.shadowContrast=1.1f}); });
+    require(ExposureGridTargets::cellSize({385,217},256) == 8 &&
+            ExposureGridTargets::cellSize({2560,1440},2048) == 40 &&
+            ExposureGridTargets::cellSize({8192,128},256) == 32 &&
+            ExposureGridTargets::cellSize({8192,4320},2048) == 64, "Incorrect exposure volume dimensions");
+    rejects("Exposure grid exceeds", [] { ExposureGridTargets::cellSize({16385,720},256); });
+
+    for (bool meter : {false,true}) for (bool lens : {false,true}) {
+        for (int path : {0,1,2,3}) {
+            FrameGraph g(path == 1 ? Sun::Build : Sun::Absent, false, Capture::Linear, Vis::Direct,
+                         path == 0 ? RenderPath::Forward : RenderPath::Visibility, AmbientMode::Off,
+                         {.rays=path>=2,.pathTrace=path>=2,.temporalAA=path==1,.upscale=path==1,
+                          .optics=true,.captureLens=lens,.meter=meter,.software=path==3,
+                          .defocus=path==1,.motion=path==1,.localExposure=true});
+            const auto& steps = g.plan().steps;
+            auto p = std::ranges::find_if(steps,[&](auto& step) { return g.command(step) == Command::ExposureGrid; });
+            require(p != steps.end() && steps.end()-p >= ExposureGridTargets::passes, "Missing local exposure");
+            const auto prior = !lens ? Access::CopySource : path == 3 ? Access::StorageImageWrite : Access::ColorWrite;
+            if (!meter) require(transition(*p, prior, Access::ShaderSample), "Exposure grid missing source");
+            for (uint32_t i = 0; i < ExposureGridTargets::passes; ++i, ++p) {
+                require(g.command(*p) == Command::ExposureGrid && g.gridIndex(*p) == i &&
+                        transition(*p,Access::Undefined,Access::StorageImageWrite), "Unallocated exposure grid");
+                if (i) require(transition(*p,Access::StorageImageWrite,Access::ShaderSample), "Grid blur hazard");
+            }
+            auto resolve = std::ranges::find_if(steps, [](auto& step) { return step.name == "cosmic.lens"; });
+            require(resolve >= p && resolve != steps.end() &&
+                    transition(*resolve,Access::StorageImageWrite,Access::Sampled), "Bilateral grid missing from lens");
+        }
+    }
+}
+
+void meteringPlans() {
+    using Command = FrameGraph::Command;
+    using Capture = FrameGraph::Capture;
+    using Sun = FrameGraph::Sun;
+    using Vis = FrameGraph::Visibility;
+    using cosmic::vk::Metering;
+    Metering::validate({}, 0);
+    rejects("Invalid metering", [] { Metering::validate({.minEV = 12, .maxEV = 2}, 1); });
+    rejects("Invalid metering", [] { Metering::validate({.lowPercentile = 0.9f}, 1); });
+    rejects("Invalid metering", [] { Metering::validate({.key = 0}, 1); });
+    rejects("Invalid metering", [] { Metering::validate({.speedDown = -1}, 1); });
+    rejects("Invalid metering", [] { Metering::validate({}, NAN); });
+    rejects("Metering requires optics", [] {
+        FrameGraph(Sun::Absent, false, Capture::None, Vis::Direct, RenderPath::Forward, AmbientMode::Off, {.meter=true});
+    });
+    for (auto capture : {Capture::None, Capture::Display, Capture::Linear}) {
+        for (bool lens : {false,true}) for (bool path : {false,true}) {
+            FrameGraph g(path ? Sun::Absent : Sun::Build, false, capture, Vis::Direct, RenderPath::Visibility,
+                         AmbientMode::Off, {.rays=true, .pathTrace=path, .temporalAA=!path,
+                                            .optics=true, .captureLens=lens, .meter=true});
+            const auto& steps = g.plan().steps;
+            auto p = std::ranges::find_if(steps, [&](const Step& s) { return g.command(s) == Command::ResetMeter; });
+            require(p != steps.end() && steps.end() - p >= 4 &&
+                    transition(*p, Access::Undefined, Access::ComputeWrite), "Histogram not initialized");
+            ++p;
+            require(g.command(*p) == Command::Meter && transition(*p, Access::ComputeWrite, Access::ComputeReadWrite) &&
+                    transition(*p, capture == Capture::Linear && !lens ? Access::CopySource : Access::ColorWrite,
+                               Access::ShaderSample), "Missing luminance histogram inputs");
+            ++p;
+            require(g.command(*p) == Command::Adapt && transition(*p, Access::ComputeReadWrite, Access::StorageRead) &&
+                    transition(*p, Access::StorageRead, Access::ComputeWrite), "Invalid exposure history");
+            auto resolve = std::ranges::find_if(steps, [](auto& step) { return step.name == "cosmic.lens"; });
+            require(resolve != steps.end() && transition(*resolve, Access::ComputeWrite, Access::StorageRead),
+                    "Lens used unfinished metering");
+            require(transition(steps.back(), Access::StorageRead, Access::HostRead) == (capture != Capture::None),
+                    "Unexpected exposure readback");
+        }
+    }
+}
+
+void framePlans() {
+    using Sun = FrameGraph::Sun;
+    using Vis = FrameGraph::Visibility;
+    const auto depth = cosmic::vk::scope(Access::DepthReadSampled);
+    require(depth.layout == cosmic::vk::readOnlyDepth &&
+            depth.access == (VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_SHADER_SAMPLED_READ_BIT) &&
+            (depth.stage & VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT), "Sampled depth scope");
+    require(cosmic::vk::levelCount({1, 1}) == 1 && cosmic::vk::levelCount({1, 15}) == 4 &&
+            cosmic::vk::levelCount({1280, 719}) == 11, "Pyramid level count");
+    rejects("deferred", [] { FrameGraph(Sun::Build, false, FrameGraph::Capture::None, Vis::Direct, RenderPath::Forward, AmbientMode::Spatial); });
+    rejects("single-sample", [] { FrameGraph(Sun::Build, true, FrameGraph::Capture::None, Vis::Direct, RenderPath::Visibility); });
+    rejects("Traced sunlight", [] { FrameGraph(Sun::Traced,false,FrameGraph::Capture::None,Vis::Direct,
+                                               RenderPath::GBuffer,AmbientMode::Off); });
+    rejects("Traced sunlight", [] { FrameGraph(Sun::Traced,false,FrameGraph::Capture::None,Vis::Direct,
+                                               RenderPath::Forward,AmbientMode::Off,{.rays=true}); });
+    for (auto path : {RenderPath::Visibility, RenderPath::GBuffer})
+        for (auto mode : {Vis::Direct, Vis::Indirect, Vis::Inspect})
+            for (auto ao : {AmbientMode::Off, AmbientMode::Spatial, AmbientMode::Temporal})
+                for (bool capture : {false,true})
+                    framePlan(Sun::Traced,false,capture,mode,path,ao,true);
+    for (auto sun : {Sun::Absent, Sun::Build, Sun::Cached, Sun::Refresh}) {
+        for (bool msaa : {false, true}) {
+            for (bool capture : {false, true}) {
+                framePlan(sun, msaa, capture, Vis::Direct);
+                if (sun != Sun::Absent) {
+                    framePlan(sun, msaa, capture, Vis::Indirect);
+                    framePlan(sun, msaa, capture, Vis::Inspect);
+                    if (!msaa) {
+                        for (auto path : {RenderPath::Visibility, RenderPath::GBuffer})
+                            for (auto mode : {Vis::Direct, Vis::Indirect, Vis::Inspect})
+                                for (auto ao : {AmbientMode::Off, AmbientMode::Spatial, AmbientMode::Temporal})
+                                    for (bool trace : {false, true})
+                                        framePlan(sun, false, capture, mode, path, ao, trace);
+                    }
+                }
+            }
+        }
+    }
+}
+} // namespace
+
+void checkSunClock();
+void checkSurfaceRefresh();
+void checkDeformation();
+void checkSkinning();
+void checkFaults();
+
+int main() {
+    try {
+        workerLifetime();
+        pipelineBuilds();
+        checkSunClock();
+        checkSurfaceRefresh();
+        checkDeformation();
+        checkSkinning();
+        checkFaults();
+        storagePlanning();
+        pipelineFiles();
+        scheduling();
+        versionOrdering();
+        invalidGraphs();
+        presentationRecovery();
+        presentation();
+        indirectBarrier();
+        inPlaceCompute();
+        framePlans();
+        texturePlans();
+        viewportPlans();
+        sharedLightingPlans();
+        posePlans();
+        referencePlans();
+        softwarePlans();
+        skyPlans();
+        surfacePlans();
+        lightingPlans();
+        temporalReconstruction();
+        temporalUpscaling();
+        volumetricPlans();
+        cameraFrames();
+        pickingPlans();
+        shutterPlans();
+        defocusPlans();
+        opticalPlans();
+        meteringPlans();
+        localExposurePlans();
+        std::cout << "Graph validation, lifetimes, dependencies and 618 Vulkan frame plans passed\n";
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << "Graph test failed: " << error.what() << '\n';
+        return 1;
+    }
+}

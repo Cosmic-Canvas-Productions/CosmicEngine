@@ -1,0 +1,192 @@
+#include "PlayerStream.hpp"
+
+#include <chrono>
+#include <iostream>
+
+namespace cosmic::managed {
+using namespace content;
+
+LevelAssetsPtr PlayerStream::Readers::read(const StreamPack& pack, const scene::Document& scene,
+                                          const LevelAssetsPtr& previous, std::stop_token cancel) {
+    // A speculative read must never stall cancellation behind another one.
+    std::unique_lock lock(gate,std::try_to_lock);
+    return pack.prepare(scene,previous,cancel,lock.owns_lock() ? &workers : nullptr);
+}
+
+PlayerStream::PlayerStream(scene::Session& scene, StreamPack store, uint64_t stagingLimit,
+                           uint64_t deviceLimit, uint64_t preloadLimit, unsigned workers, uint32_t resumeOrdinal)
+    : pack(std::move(store)), readers(std::make_shared<Readers>(workers)),
+      uploadLimit(stagingLimit), gpuLimit(deviceLimit), restoring(resumeOrdinal) {
+    scene.setCatalog(scene.revision(),pack.catalog());
+    if (pack.levelCount()) pack.verifyLevel(0,scene.document());
+    if (restoring && restoring>=pack.levelCount()) throw std::invalid_argument("Save uses an unindexed level");
+    const auto combined=pack.together();
+    warmed=combined.payload && combined.payload<=preloadLimit && combined.payload<=pack.payloadLimit() &&
+           combined.upload<=uploadLimit;
+    active=warmed ? pack.prepareTogether({},&readers->workers) : selectFirst(scene);
+    if (active->meshes().empty()) throw std::invalid_argument("The initial streamed level needs geometry");
+    if (LevelUpload::requiredBytes(*active)>uploadLimit)
+        throw std::length_error("Initial model upload exceeds the level limit");
+}
+
+LevelAssetsPtr PlayerStream::selectFirst(const scene::Session& scene) const {
+    if (restoring) {
+        auto level=pack.prepareLevel(restoring,active,{},&readers->workers);
+        if (!level->meshes().empty()) return level;
+        // A camera-only destination still needs one valid render model.
+        // Fall back to the same entry binding as a normal empty transition.
+    }
+    return readers->read(pack,scene.document(),active,{});
+}
+
+PlayerStream::Request::Request(const PlayerStream& player, uint64_t limit)
+    : pack(player.pack), readers(player.readers), source(player.active),
+      payloadLimit(limit), uploadLimit(player.uploadLimit), restoring(player.restoring), render(bool(player.device)) {}
+
+uint64_t PlayerStream::Request::prepare(const scene::Document& scene, std::stop_token cancel) {
+    if (restoring) pack.verifyLevel(restoring,scene,cancel);
+    if (!source) {
+        usage=pack.preloadedUsage(scene,cancel);
+        ready=true;
+        return 0;
+    }
+    next=readers->read(pack,scene,source,cancel);
+    usage=next->usage();
+    const auto overlap=source->usage().residentBytes+usage.addedBytes();
+    if (overlap>payloadLimit) throw std::length_error("Overlapping assets exceed the level budget");
+    replace=!source->contains(*next);
+    if (replace) {
+        if (LevelUpload::requiredBytes(*next)>uploadLimit)
+            throw std::length_error("Contiguous model upload exceeds the level limit");
+        if (render) upload.emplace(next,uploadLimit,cancel);
+    }
+    if (cancel.stop_requested()) throw std::runtime_error("Level preparation cancelled");
+    ready=true;
+    return overlap;
+}
+
+void PlayerStream::inspect(const scene::Session& scene, uint32_t ordinal, std::optional<LevelUpload>& staged) {
+    if (device) throw std::logic_error("Cannot inspect active graphics");
+    pack.verifyLevel(ordinal,scene.document());
+    if (ordinal) {
+        auto selected=readers->read(pack,scene.document(),active,{});
+        if (!active->contains(*selected)) {
+            staged.reset();
+            active=std::move(selected);
+        }
+    }
+    if (!staged) staged.emplace(active,uploadLimit);
+    staged->checkScene(scene);
+}
+
+void PlayerStream::finishInspection(uint32_t count) const {
+    if (count!=pack.levelCount()) throw std::invalid_argument("Incomplete inspection of indexed levels");
+    const auto plan=pack.plan();
+    if (plan.overlap>pack.payloadLimit())
+        throw std::length_error("Direct level travel needs "+std::to_string(plan.overlap)+" bytes of CPU payload");
+    if (plan.largest.upload>uploadLimit) throw std::length_error("Insufficient level upload budget");
+    std::cout << "Verified indexed assets levels=" << count << " largest=" << plan.largest.payload
+              << " maxUpload=" << plan.largest.upload << " overlap=" << plan.overlap
+              << " together=" << plan.together.payload << " preload=" << warmed << std::endl;
+}
+
+bool PlayerStream::reduce(const scene::Session& scene) {
+    if (!warmed || device) return false;
+    auto first=selectFirst(scene);
+    if (first->meshes().empty() || first->sameSelection(*active)) return false;
+    active=std::move(first);
+    warmed=false;
+    return true;
+}
+
+LevelUpload PlayerStream::initial() const {
+    if (device || !active) throw std::logic_error("The player already consumed its initial level");
+    return {active,uploadLimit};
+}
+
+void PlayerStream::attach(Renderer& renderer, const scene::Session& scene, LevelUpload& first, bool diagnostics) {
+    if (device) throw std::logic_error("A renderer is already attached");
+    // The edit session still points to Start. Delay binding the saved
+    // level's mesh slots until its verified world reaches publication.
+    if (restoring && !warmed) {
+        restoredUpload.emplace(std::move(first));
+        device=&renderer;
+        reporting=diagnostics;
+        return;
+    }
+    view.emplace(renderer,scene,first);
+    device=&renderer;
+    reporting=diagnostics;
+    const auto usage=active->usage();
+    if (warmed) {
+        // Publication needs the catalog and dense GPU slots. No later
+        // transition can need the source pixels, sections or charts.
+        view->releasePayload();
+        active.reset();
+    }
+    report(usage,first.uploadBytes(),0);
+}
+
+void PlayerStream::detach() noexcept {
+    device=nullptr;
+    view.reset();
+    restoredUpload.reset();
+}
+
+void PlayerStream::checkDevice() const {
+    if (terminal) std::rethrow_exception(terminal);
+}
+
+LevelView& PlayerStream::binding() {
+    checkDevice();
+    if (!view) throw std::logic_error("Missing player graphics");
+    return *view;
+}
+
+void PlayerStream::commit(const scene::Session& scene, Request& request) {
+    checkDevice();
+    if (!request.ready || request.readers!=readers || request.source!=active ||
+        request.render!=bool(device) || request.restoring!=restoring)
+        throw std::invalid_argument("Stale streamed assets");
+    const bool replace=request.replace;
+    const auto begin=reporting ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    if (restoredUpload) {
+        if (replace || !device) throw std::logic_error("The saved level needs a different model");
+        view.emplace(*device,scene,*restoredUpload);
+        restoring=0;
+        report(active->usage(),restoredUpload->uploadBytes(),0);
+        restoredUpload.reset();
+        return;
+    }
+    if (device && replace) {
+        if (!request.upload) throw std::invalid_argument("Missing level upload");
+        try { binding().replace(*device,scene,*request.upload); }
+        catch (const DeviceLost&) {
+            // Game code may recover from an ordinary failed level. A lost
+            // device must still terminate the driver at the same boundary.
+            terminal=std::current_exception();
+            throw;
+        }
+    }
+    // Publication cannot throw after a successful renderer exchange.
+    // Subsets (including empty scenes) reuse the current GPU table.
+    // Keep its leases charged during the next transition.
+    restoring=0;
+    if (replace) active=request.next;
+    if (reporting) report(request.usage,request.upload ? request.upload->uploadBytes() : 0,
+        std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count());
+}
+
+void PlayerStream::report(const StreamUsage& usage, uint64_t upload, double milliseconds) const noexcept {
+    if (!reporting || !device) return;
+    try {
+        std::cout << "Level assets read=" << usage.bytesRead << " reused=" << usage.reusedBytes
+                  << " selected=" << usage.residentBytes << " resident=" << payloadBytes()
+                  << " peak=" << pack.peakBytes() << " payloadLimit=" << pack.payloadLimit()
+                  << " upload=" << upload << " uploadLimit=" << uploadLimit
+                  << " gpu=" << device->memoryStats().allocatedBytes() << " gpuLimit=" << gpuLimit
+                  << " installMs=" << milliseconds << " preload=" << warmed << std::endl;
+    } catch (...) {} // Logging cannot change the result of a level transition.
+}
+
+} // namespace cosmic::managed

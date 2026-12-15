@@ -1,0 +1,41 @@
+using Cosmic;
+using System.Numerics;
+
+// Exported copies keep one local checkpoint between interactive plays.
+[assembly: SaveOnExit(0)]
+
+// Each instance can override the motor speed in the Inspector.
+// Hold A or D to change the direction while the project is playing.
+[Script(1)]
+public sealed class Rotor : Behaviour, ISaveState
+{
+    [Expose(1, Minimum = -180, Maximum = 180)]
+    public float DegreesPerSecond = 45;
+
+    [Observe(2)] public float Angle;
+    private Matrix4x4 initial;
+
+    public uint StateVersion => 1;
+    public void WriteState(StateWriter writer) => writer.Write(Angle);
+    public void ReadState(ref StateReader reader, uint version, ulong savedTick)
+    {
+        Angle = reader.ReadSingle();
+        if (version != 1 || !float.IsFinite(Angle) || MathF.Abs(Angle) >= 360)
+            throw new System.IO.InvalidDataException("Invalid rotor angle");
+    }
+
+    public override void OnStart(ScriptContext item)
+    {
+        initial = item.Local;
+        if (item.RestoredTick.HasValue)
+            item.Local = Matrix4x4.CreateRotationZ(Angle * (MathF.PI / 180)) * initial;
+        item.Log("Rotor ready");
+    }
+
+    public override void FixedUpdate(ScriptContext item)
+    {
+        float speed = DegreesPerSecond + 120 * item.Move.X;
+        Angle = (Angle + speed * (float)item.Time.DeltaSeconds) % 360;
+        item.Local = Matrix4x4.CreateRotationZ(Angle * (MathF.PI / 180)) * initial;
+    }
+}

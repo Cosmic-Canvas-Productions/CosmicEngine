@@ -1,0 +1,148 @@
+<UserControl x:ClassModifier="internal" x:Class="Cosmic.Studio.ProjectForm"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    UseLayoutRounding="True" SnapsToDevicePixels="True" FontFamily="Segoe UI" Foreground="#E6EBF2"
+    FontSize="13" Background="#1C2026">
+  <UserControl.Resources>
+    <ResourceDictionary Source="StudioTheme.xaml"/>
+  </UserControl.Resources>
+  <Grid FocusManager.FocusedElement="{Binding ElementName=ProjectTitle}">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+    <DockPanel Margin="24,22,22,18">
+      <Border Width="44" Height="44" CornerRadius="10" Background="#193C37" Margin="0,0,14,0">
+        <TextBlock Name="Symbol" Text="&#xE8B7;" FontFamily="Segoe MDL2 Assets" Foreground="{StaticResource Mint}"
+            FontSize="21" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+      </Border>
+      <StackPanel>
+        <TextBlock Name="Heading" Text="Create a game" FontSize="21" FontWeight="SemiBold"/>
+        <TextBlock Name="Description" Text="Start with a scene and a C# project." Foreground="{StaticResource Soft}"
+            Margin="0,2,0,0" TextWrapping="Wrap"/>
+      </StackPanel>
+    </DockPanel>
+    <ScrollViewer Grid.Row="1" Name="Scroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <Grid Margin="24,1,24,8">
+        <StackPanel Name="Draft">
+          <TextBlock Text="Project name" Margin="0,0,0,6"/>
+          <TextBox Name="ProjectTitle" Height="33" AutomationProperties.Name="Project name"/>
+          <TextBlock Text="Parent folder" Margin="0,14,0,6"/>
+          <DockPanel>
+            <Button Name="Browse" DockPanel.Dock="Right" Content="Browse…" Margin="8,0,0,0" MinWidth="84"/>
+            <TextBox Name="ParentFolder" Height="33" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" AutomationProperties.Name="Parent folder"/>
+          </DockPanel>
+          <TextBlock Text="Starting scene" Margin="0,14,0,6"/>
+          <ComboBox Name="Templates" Height="33" AutomationProperties.Name="Starting scene">
+            <ComboBoxItem Name="ImportChoice" Content="Import a model   ·   glTF or GLB"/>
+            <ComboBoxItem Name="CharacterChoice" Content="Import a character   ·   Skinned glTF or GLB"/>
+          </ComboBox>
+          <StackPanel Name="ImportPane" Visibility="Collapsed">
+            <Border BorderBrush="{StaticResource Rule}" BorderThickness="0,1,0,0" Margin="0,20,0,16"/>
+            <DockPanel Margin="0,0,0,6">
+              <TextBlock Text="Model file"/>
+              <TextBlock Name="ModelName" Margin="12,0,0,0" TextTrimming="CharacterEllipsis" TextAlignment="Right"
+                  Foreground="{StaticResource Mint}" ToolTip="{Binding Text, ElementName=SourceFile}"/>
+            </DockPanel>
+            <DockPanel>
+              <Button Name="BrowseModel" DockPanel.Dock="Right" Content="Choose…" MinWidth="84" Margin="8,0,0,0"/>
+              <TextBox Name="SourceFile" Height="33" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" AutomationProperties.Name="Model file"/>
+            </DockPanel>
+            <TextBlock Name="ImportNote" Text="Cosmic copies the model and required files into the new project." Foreground="{StaticResource Soft}"
+                Margin="0,6,0,14" FontSize="12" TextWrapping="Wrap"/>
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/>
+                <ColumnDefinition Width="12"/><ColumnDefinition/>
+              </Grid.ColumnDefinitions>
+              <StackPanel>
+                <TextBlock Text="Scene index" Margin="0,0,0,6"/>
+                <TextBox Name="SceneIndex" Height="32" ToolTip="Zero-based. Leave blank for the default scene."
+                    AutomationProperties.Name="Scene index"/>
+                <TextBlock Text="Blank for default" Foreground="{StaticResource Soft}" FontSize="11" Margin="0,4,0,0"/>
+              </StackPanel>
+              <StackPanel Grid.Column="2">
+                <TextBlock Text="Texture size" Margin="0,0,0,6"/>
+                <TextBox Name="TextureSize" Text="512" Height="32" AutomationProperties.Name="Texture size in pixels"/>
+                <TextBlock Text="4 – 4096 px" Foreground="{StaticResource Soft}" FontSize="11" Margin="0,4,0,0"/>
+              </StackPanel>
+              <StackPanel Name="ChartPanel" Grid.Column="4">
+                <TextBlock Text="Chart density" Margin="0,0,0,6"/>
+                <TextBox Name="Density" Text="16" Height="32" ToolTip="0 or 0.125 to 256 chart texels per metre"
+                    AutomationProperties.Name="Chart texels per metre"/>
+                <TextBlock Text="Texels per metre" Foreground="{StaticResource Soft}" FontSize="11" Margin="0,4,0,0"/>
+              </StackPanel>
+              <StackPanel Name="NodePanel" Grid.Column="4" Visibility="Collapsed">
+                <TextBlock Text="Skin node" Margin="0,0,0,6"/>
+                <TextBox Name="SkinNode" Height="32" ToolTip="Index of the node that references the skin. Leave blank for a single skinned mesh."
+                    AutomationProperties.Name="Skinned node index"/>
+                <TextBlock Text="Blank for auto" Foreground="{StaticResource Soft}" FontSize="11" Margin="0,4,0,0"/>
+              </StackPanel>
+            </Grid>
+            <DockPanel Name="MeshLabel" Margin="0,14,0,6">
+              <TextBlock Text="Mesh names"/>
+              <TextBlock Text="One per line. Leave empty for all." Foreground="{StaticResource Soft}"
+                  FontSize="12" Margin="10,0,0,0" VerticalAlignment="Center" TextWrapping="Wrap"/>
+            </DockPanel>
+            <TextBox Name="MeshNames" Height="71" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                AcceptsReturn="True" VerticalContentAlignment="Top"
+                AutomationProperties.Name="Exact mesh names, one per line"/>
+            <StackPanel Name="ActorsPanel" Visibility="Collapsed">
+              <DockPanel Margin="0,15,0,6">
+                <TextBox Name="PoseSlots" DockPanel.Dock="Right" Width="96" Height="32"
+                    AutomationProperties.Name="Reserved pose slots" ToolTip="1 to 4096. Leave blank to size for one scene."/>
+                <TextBlock Text="Reserved pose slots" VerticalAlignment="Center"/>
+              </DockPanel>
+              <TextBlock Text="Each animated object needs one slot. Copies at rest can share a slot. Leave blank for automatic sizing in a single scene."
+                  FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource Soft}"/>
+              <CheckBox Name="IncludeScenery" Margin="0,14,0,0" Content="Include rigid scenery from this scene"
+                  ToolTip="Import rigid meshes and their parent transforms. Moving props and props attached to joints are unsupported."/>
+            </StackPanel>
+            <CheckBox Name="Approximate" Content="Allow material approximations" Margin="0,15,0,0"
+                ToolTip="Some features may be omitted. Review the report before opening the game."/>
+          </StackPanel>
+        </StackPanel>
+        <StackPanel Name="Results" Visibility="Collapsed">
+          <Border CornerRadius="7" Background="{StaticResource Field}" Padding="16,14">
+            <StackPanel>
+              <TextBlock Name="ReadyTitle" FontSize="17" FontWeight="SemiBold" TextWrapping="Wrap"/>
+              <TextBlock Name="ReadyFolder" Foreground="{StaticResource Soft}" Margin="0,4,0,0" TextWrapping="Wrap" FontSize="12"/>
+              <UniformGrid Name="Metrics" Columns="3" Margin="0,17,0,0">
+                <StackPanel>
+                  <TextBlock Name="MeshHeading" Text="Meshes" Foreground="{StaticResource Soft}" FontSize="12"/>
+                  <TextBlock Name="MeshCount" FontSize="22" FontWeight="SemiBold"/>
+                </StackPanel>
+                <StackPanel>
+                  <TextBlock Name="MaterialHeading" Text="Materials" Foreground="{StaticResource Soft}" FontSize="12"/>
+                  <TextBlock Name="MaterialCount" FontSize="22" FontWeight="SemiBold"/>
+                </StackPanel>
+                <StackPanel>
+                  <TextBlock Name="TextureHeading" Text="Texture size" Foreground="{StaticResource Soft}" FontSize="12"/>
+                  <TextBlock Name="TexturePixels" FontSize="22" FontWeight="SemiBold"/>
+                </StackPanel>
+              </UniformGrid>
+            </StackPanel>
+          </Border>
+          <TextBlock Name="ReportHeading" Text="Imported assets" FontWeight="SemiBold" Margin="0,18,0,7"/>
+          <TextBlock Name="Report" TextWrapping="Wrap" Foreground="{StaticResource Soft}"/>
+          <TextBlock Name="NextStep" TextWrapping="Wrap" Margin="0,16,0,0" Foreground="{StaticResource Mint}"
+              Text="Attach Move to an object, press F5 and use the arrow keys to move it."/>
+        </StackPanel>
+      </Grid>
+    </ScrollViewer>
+    <Grid Grid.Row="2" Margin="24,4,24,8" MinHeight="38">
+      <TextBlock Name="Issue" Foreground="#FFAC97" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"
+          TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="54" FontSize="12"/>
+      <StackPanel Name="Progress" Visibility="Collapsed">
+        <TextBlock Name="Status" Foreground="{StaticResource Soft}" AutomationProperties.LiveSetting="Polite" Margin="0,1,0,9"/>
+        <ProgressBar Name="Activity" Height="3" BorderThickness="0" Background="{StaticResource Rule}" Foreground="{StaticResource Mint}"/>
+      </StackPanel>
+    </Grid>
+    <Border Grid.Row="3" BorderBrush="{StaticResource Rule}" BorderThickness="0,1,0,0" Padding="24,14,24,16">
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+        <Button Name="Dismiss" Content="Cancel" MinWidth="92" Height="33" IsCancel="True" Style="{StaticResource Quiet}" Margin="0,0,10,0"/>
+        <Button Name="Submit" Content="Create project" MinWidth="134" Height="33" Background="{StaticResource Mint}"
+            Foreground="#122521" FontWeight="SemiBold" IsDefault="True"/>
+      </StackPanel>
+    </Border>
+  </Grid>
+</UserControl>

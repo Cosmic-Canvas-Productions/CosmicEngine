@@ -1,0 +1,47 @@
+# At twelve frames per second, the final pose is exactly one second in.
+# Compare the direct cache at that instant with a full relight and a hold.
+function(capture name)
+    execute_process(COMMAND "${SANDBOX}" --validation --profile --size 451x257
+        --quality high --sun-time 2026-06-21T11:24:00Z --day-rate 480
+        --site 42.641 18.109 --north 180 --fps 12 --frames 13 --gi cache --rays hardware
+        --no-optics --taa off --ev100 10 --debug cache-direct ${ARGN}
+        --capture "daylight-${name}.exr" TIMEOUT 150
+        RESULT_VARIABLE status OUTPUT_VARIABLE log ERROR_VARIABLE errors)
+    if(errors MATCHES "Hardware tracing requires|Surface GI requires|Atmospheric sky requires")
+        message(STATUS "Solar motion unavailable")
+        set(unsupported TRUE PARENT_SCOPE)
+        return()
+    endif()
+    if(NOT status EQUAL 0 OR NOT log MATCHES "Validation errors: 0" OR errors MATCHES "VUID|undefined values")
+        message(FATAL_ERROR "${name} failed\n${log}\n${errors}")
+    endif()
+    if(name STREQUAL "sky" AND NOT log MATCHES "iteration 13 sun visibility")
+        message(FATAL_ERROR "Lost the solar visibility update or the bounce history\n${log}")
+    endif()
+    if(name STREQUAL "moving" AND NOT log MATCHES "iteration 13 linked capture")
+        message(FATAL_ERROR "Wind and moving sunlight lost local emitter links\n${log}")
+    endif()
+    if(name STREQUAL "jump" AND log MATCHES "iteration 2 ")
+        message(FATAL_ERROR "Reused an incompatible lighting history\n${log}")
+    endif()
+    file(SHA256 "daylight-${name}.exr" digest)
+    set("${name}" "${digest}" PARENT_SCOPE)
+endfunction()
+
+capture(sky)
+if(unsupported)
+    return()
+endif()
+capture(full --cache-update full)
+capture(held --scene-time 1)
+capture(zero --scene-time 0)
+if(NOT sky STREQUAL full OR NOT sky STREQUAL held OR sky STREQUAL zero)
+    message(FATAL_ERROR "Stationary emitters changed or the sun failed to move")
+endif()
+set(wind --fabric both --garden both --breeze 3.8 2.3)
+capture(moving ${wind})
+capture(dense ${wind} --cache-update full)
+if(NOT moving STREQUAL dense)
+    message(FATAL_ERROR "Changed lighting on moving attachments")
+endif()
+capture(jump --frames 2 --day-rate 43200)

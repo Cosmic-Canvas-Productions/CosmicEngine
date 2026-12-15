@@ -1,0 +1,28 @@
+function(render name size)
+    execute_process(COMMAND "${SANDBOX}" --validation --size ${size} --ev100 11 --rays off --gi off --ao off
+        ${ARGN} --capture "motion-${name}.exr"
+        RESULT_VARIABLE status OUTPUT_VARIABLE log ERROR_VARIABLE errors TIMEOUT 60)
+    if(errors MATCHES "Temporal AA requires")
+        message(STATUS "Temporal AA unavailable")
+        set(unsupported TRUE PARENT_SCOPE)
+    elseif(NOT status EQUAL 0 OR NOT log MATCHES "Validation errors: 0" OR errors MATCHES "VUID|undefined values")
+        message(FATAL_ERROR "${name} failed\n${log}\n${errors}")
+    endif()
+endfunction()
+# Isolate temporal reconstruction from stochastic lighting. The independent
+# spatial reference integrates a 4x4 grid at the final camera position.
+render(moving 384x216 --tour --at 6 --frames 91 --fps 30 --taa on)
+if(unsupported)
+    return()
+endif()
+render(still 384x216 --at 9 --frames 48 --taa on)
+render(settled 384x216 --at 9 --frames 55 --taa on)
+render(aliased 384x216 --at 9 --taa off)
+render(first 384x216 --at 9 --taa on)
+render(super 1536x864 --at 9 --taa off)
+render(cut 384x216 --tour --at 5 --frames 31 --fps 30 --taa on)
+render(reset 384x216 --at 6 --taa on)
+execute_process(COMMAND "${COMPARE}" --check-motion motion RESULT_VARIABLE status)
+if(NOT status EQUAL 0)
+    message(FATAL_ERROR "Temporal AA comparison failed")
+endif()

@@ -1,0 +1,94 @@
+# Package-time descriptor. Only run this script on a trusted Studio build.
+# A launcher can read CosmicStudio.json without loading the editor or CLI.
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)] [string] $Kit,
+    [switch] $Verify
+)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$root = (Get-Item -LiteralPath $Kit).FullName
+$output = Join-Path $root 'CosmicStudio.json'
+$tool = Join-Path $root 'bin\Cosmic.Tools\release\Cosmic.Tools.dll'
+$raw = dotnet $tool --list-templates
+if ($LASTEXITCODE) { throw 'Could not list templates from the packaged tool.' }
+$templates = @($raw | ConvertFrom-Json)
+$ids = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+foreach ($entry in $templates) {
+    if ($entry.id -cnotmatch '^[a-z][a-z0-9-]{0,47}$' -or !$ids.Add($entry.id) -or
+        !$entry.name -or !$entry.description -or $entry.content -cnotin 'catalog','library' -or
+        $entry.requiresPhysics -isnot [bool] -or $entry.available -isnot [bool] -or !$entry.available) {
+        throw 'Studio must include a complete, unambiguous set of working templates.'
+    }
+}
+foreach ($id in 'empty','desk-fan','balance','highline','moonwake') {
+    if (!$ids.Contains($id)) { throw "Missing $id template." }
+}
+
+# Fingerprint the installed hosts, tools and launch scripts. The example
+# projects are editable and are deliberately outside this identity.
+[string[]]$paths = @('Project.ps1','NewGame.ps1','ExportGame.ps1','OpenStudio.cmd')
+foreach ($file in Get-ChildItem -LiteralPath (Join-Path $root 'bin') -File -Recurse -Force) {
+    $relative = [IO.Path]::GetRelativePath($root,$file.FullName).Replace('\','/')
+    if ($relative -cnotmatch '^bin/[-_.a-zA-Z0-9/]+$' -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Unexpected kit binary path $relative"
+    }
+    $paths += $relative
+}
+[Array]::Sort($paths,[StringComparer]::Ordinal)
+$catalog = [Text.StringBuilder]::new()
+$files = @(foreach ($path in $paths) {
+    $full = Join-Path $root $path
+    $hash = (Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash
+    [void]$catalog.Append($hash).Append('  ').Append($path).Append([char]10)
+    [ordered]@{ path=$path; bytes=(Get-Item -LiteralPath $full).Length; sha256=$hash }
+})
+foreach ($endpoint in 'Cosmic.Studio/release/Cosmic.Studio.exe','Cosmic.Studio/release/Cosmic.dll',
+         'Cosmic.Tools/release/CosmicImport.exe','Cosmic.Tools/release/Cosmic.Tools.dll',
+         'Cosmic.Studio/release/CosmicPhysics.dll','Cosmic.Studio/release/CosmicNative.dll',
+         'Cosmic.Player/release/Cosmic.Player.exe','Cosmic.Player/release/CosmicNative.dll') {
+    if ($paths -cnotcontains "bin/$endpoint") { throw "Missing Studio file $endpoint" }
+}
+
+# Optional in installation format 1. This build bundles a known image
+# per template. The same file list already fingerprints the PNGs.
+foreach ($template in $templates) {
+    $path="bin/Cosmic.Tools/release/Previews/$($template.id).png"
+    $file=Join-Path $root $path
+    if ($paths -cnotcontains $path -or (Get-Item -LiteralPath $file).Length -gt 2097152) {
+        throw "Missing or oversized template image $path"
+    }
+    $png=[IO.File]::ReadAllBytes($file)
+    if ($png.Length -lt 33 -or
+        [Convert]::ToHexString($png,0,24) -cne '89504E470D0A1A0A0000000D494844520000028000000168') {
+        throw "Expected a 640 by 360 PNG at $path"
+    }
+}
+
+$encoding = [Text.UTF8Encoding]::new($false,$true)
+$hash = [Security.Cryptography.SHA256]::HashData($encoding.GetBytes($catalog.ToString()))
+$contentId = [Convert]::ToHexString($hash)
+$json = [ordered]@{
+    cosmicStudio=1
+    platform='win-x64'
+    dotnetMajor=10
+    projectFormats=@(1)
+    contentId=$contentId
+    supportsModelImport=$true
+    supportsAuthoredCapture=$true
+    templates=$templates
+    files=$files
+} | ConvertTo-Json -Depth 6
+$bytes = $encoding.GetBytes($json)
+if ($bytes.Length -gt 65536) { throw 'The Studio descriptor exceeded 64 KiB.' }
+if ($Verify) {
+    if ((Get-Item -LiteralPath $output).Length -ne $bytes.Length -or
+        ![string]::Equals($encoding.GetString([IO.File]::ReadAllBytes($output)),$json,[StringComparison]::Ordinal)) {
+        throw 'The Studio descriptor differs from the extracted kit.'
+    }
+    Write-Host "Verified Studio content $contentId with $($templates.Count) templates and $($files.Count) file hashes."
+} else {
+    $stream = [IO.File]::Open($output,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    try { $stream.Write($bytes,0,$bytes.Length); $stream.Flush($true) }
+    finally { $stream.Dispose() }
+}

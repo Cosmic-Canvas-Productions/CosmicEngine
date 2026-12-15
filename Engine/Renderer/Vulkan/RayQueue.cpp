@@ -1,0 +1,100 @@
+#include "RayQueue.hpp"
+#include "PipelineBatch.hpp"
+
+namespace cosmic::vk {
+namespace {
+struct Push {
+    glm::mat4 camera;
+    glm::vec4 eye;
+    uint32_t material, x, y, pixels;
+};
+static_assert(sizeof(Push) == 96 && offsetof(Push,x) == 84);
+
+constexpr auto compute = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+constexpr auto read = VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
+constexpr auto write = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+
+void sync(VkCommandBuffer cmd, VkPipelineStageFlags2 from, VkAccessFlags2 source,
+          VkPipelineStageFlags2 to, VkAccessFlags2 destination) {
+    VkMemoryBarrier2 memory{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    memory.srcStageMask = from;
+    memory.dstStageMask = to;
+    memory.srcAccessMask = source;
+    memory.dstAccessMask = destination;
+    VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    dependency.memoryBarrierCount = 1;
+    dependency.pMemoryBarriers = &memory;
+    vkCmdPipelineBarrier2(cmd,&dependency);
+}
+} // namespace
+
+bool RayQueue::supported(const Device& device, const RayShaders& shaders, uint32_t sceneBuffers) {
+    const auto& limits = device.limits;
+    if (!device.indirect.compute || shaders.classify.empty() || shaders.grouped.empty() || shaders.groupedFilm.empty() ||
+        shaders.gatherDirect.empty() || limits.maxComputeWorkGroupInvocations < 256 ||
+        limits.maxComputeWorkGroupSize[0] < 64 || limits.maxComputeWorkGroupSize[1] < 16 ||
+        limits.maxDescriptorSetStorageImages < 2 || limits.maxPerStageDescriptorStorageImages < 2 ||
+        limits.maxPerStageDescriptorStorageBuffers <= sceneBuffers || limits.maxDescriptorSetStorageBuffers <= sceneBuffers ||
+        device.maxStorageRange < bytes({width,height})) return false;
+    VkImageFormatProperties support{};
+    const auto usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    return vkGetPhysicalDeviceImageFormatProperties(device.gpu,hdrFormat,VK_IMAGE_TYPE_2D,VK_IMAGE_TILING_OPTIMAL,
+                                                    usage,0,&support) == VK_SUCCESS &&
+           (support.sampleCounts & VK_SAMPLE_COUNT_1_BIT) != 0 &&
+           support.maxExtent.width >= limits.maxImageDimension2D && support.maxExtent.height >= limits.maxImageDimension2D;
+}
+
+void RayQueue::init(Device& device, PipelineBatch& batch, std::span<const VkDescriptorSetLayout> sets,
+                    const RayShaders& shaders) {
+    VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(Push)};
+    VkPipelineLayoutCreateInfo info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    info.pushConstantRangeCount = 1;
+    info.pPushConstantRanges = &range;
+    info.setLayoutCount = uint32_t(sets.size());
+    info.pSetLayouts = sets.data();
+    check(vkCreatePipelineLayout(device.handle,&info,nullptr,&layout),"Create ray queue layout");
+    batch.compute(classify,layout,shaders.classify);
+    batch.compute(base,layout,shaders.grouped);
+    batch.compute(film,layout,shaders.groupedFilm);
+}
+
+void RayQueue::record(VkCommandBuffer cmd, VkExtent2D extent, VkBuffer work, const glm::mat4& camera,
+                      const View& view, std::span<const VkDescriptorSet> sets, bool layered) const {
+    vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,layout,0,uint32_t(sets.size()),sets.data(),0,nullptr);
+    for (uint32_t y = 0; y < extent.height; y += height) {
+        for (uint32_t x = 0; x < extent.width; x += width) {
+            const auto w = std::min(extent.width-x,width), h = std::min(extent.height-y,height);
+            const Push push{camera,{view.eye,view.time},0,x,y,w*h};
+            vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(push),&push);
+            // Never clear a counter while a previous region is reading it.
+            // Only the four counters need initialization. Every address
+            // below a published count gets written by classification.
+            if (x || y)
+                sync(cmd,compute,read | write,compute | VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                     write | VK_ACCESS_2_TRANSFER_WRITE_BIT);
+            vkCmdFillBuffer(cmd,work,0,16,0);
+            sync(cmd,VK_PIPELINE_STAGE_2_TRANSFER_BIT,VK_ACCESS_2_TRANSFER_WRITE_BIT,compute,read | write);
+            vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,classify);
+            vkCmdDispatch(cmd,(w+15)/16,(h+15)/16,1);
+
+            // Dispatch the worst-case number of groups without a CPU
+            // readback. Empty groups exit after two coherent counter loads.
+            const uint32_t groups = (push.pixels+63)/64;
+            auto gather = [&](VkPipeline pipeline) {
+                sync(cmd,compute,write,compute,read | write);
+                vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline);
+                vkCmdDispatch(cmd,std::min(groups,256u),(groups+255)/256,1);
+            };
+            gather(base);
+            if (layered) gather(film);
+        }
+    }
+}
+
+void RayQueue::destroy(Device& device) {
+    vkDestroyPipeline(device.handle,classify,nullptr);
+    vkDestroyPipeline(device.handle,base,nullptr);
+    vkDestroyPipeline(device.handle,film,nullptr);
+    vkDestroyPipelineLayout(device.handle,layout,nullptr);
+}
+} // namespace cosmic::vk

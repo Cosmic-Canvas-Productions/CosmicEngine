@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../MeridianSource/Mesh.cs" Link="Mesh.cs" />
+    <Compile Include="../MeridianSource/Finishes.cs" Link="Finishes.cs" />
+    <Compile Include="../MeridianSource/Gltf.cs" Link="Gltf.cs" />
+    <Compile Include="../HighlineSource/Forms.cs" Link="Forms.cs" />
+    <Compile Include="../HighlineSource/Signs.cs" Link="Signs.cs" />
+  </ItemGroup>
+</Project>

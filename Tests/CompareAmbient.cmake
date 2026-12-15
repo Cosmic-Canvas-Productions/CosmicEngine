@@ -1,0 +1,38 @@
+function(render image)
+    execute_process(COMMAND "${SANDBOX}" --validation ${ARGN} --capture "${image}"
+        RESULT_VARIABLE status OUTPUT_VARIABLE log ERROR_VARIABLE errors TIMEOUT 90)
+    if(log MATCHES "Renderer: forward" OR errors MATCHES "G-buffer inspection requires a deferred path")
+        message(STATUS "Deferred AO unavailable on this device")
+        # Let the caller skip the reference step too.
+        set(unavailable TRUE PARENT_SCOPE)
+        return()
+    endif()
+    if(NOT status EQUAL 0 OR NOT log MATCHES "Validation errors: 0" OR errors MATCHES "VUID|undefined values")
+        message(FATAL_ERROR "${image} failed\n${log}\n${errors}")
+    endif()
+endfunction()
+
+foreach(view RANGE 1 3)
+    render("gtao-spatial-${view}.png" --debug ao --ao spatial --view ${view})
+    if(unavailable)
+        return()
+    endif()
+    render("gtao-temporal-${view}.png" --debug ao --ao temporal --frames 16 --view ${view})
+endforeach()
+
+# Camera 3 contains lamps, glass and sunlit paving. Isolate direct light
+# and emission in the same shader used for lit output.
+render("gtao-direct-off.png" --debug direct --ao off --view 3)
+render("gtao-direct-on.png" --debug direct --ao temporal --frames 4 --view 3)
+file(SHA256 "gtao-direct-off.png" off)
+file(SHA256 "gtao-direct-on.png" on)
+if(NOT off STREQUAL on)
+    message(FATAL_ERROR "GTAO changed the direct or emissive diagnostic")
+endif()
+message(STATUS "Direct and emissive captures match exactly")
+render("gtao-depth.png" --debug depth)
+render("gtao-hiz.png" --debug hiz)
+execute_process(COMMAND "${COMPARE}" --ao-reference gtao RESULT_VARIABLE status TIMEOUT 120)
+if(NOT status EQUAL 0)
+    message(FATAL_ERROR "Ambient visibility reference check failed")
+endif()

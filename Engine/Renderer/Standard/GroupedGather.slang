@@ -1,0 +1,92 @@
+// A tile holds one two-ended list for each of the two material shaders.
+// Broad lobes grow from the front. Expensive paths grow from the back.
+// A pixel appears in at most one list, so no queue can overflow even on a
+// full-screen cutout, a fast camera move, or the first frame after a cut.
+#define COSMIC_GROUPED_GATHER 1
+#include "StandardDeferred.slang"
+
+[[vk::binding(25,3)]] [vk::image_format("rgba16f")] RWTexture2D<float4> diffuseOutput;
+[[vk::binding(26,3)]] [vk::image_format("rgba16f")] RWTexture2D<float4> glossyOutput;
+[[vk::binding(27,3)]] RWStructuredBuffer<uint> rayQueue;
+
+// Tile-local x uses at most 11 bits. Store the actual sample budget
+// separately from the sort key to keep every pixel's estimator intact.
+static const uint reuseBit = 1u << 14;
+static const uint burstBit = 1u << 15;
+
+uint2 tileOrigin() { return uint2(object.tileX,object.tileY); }
+
+uint slotFor(bool layered, bool back, uint index) {
+    uint capacity = object.tilePixels;
+    return 4u + (layered ? capacity : 0u) + (back ? capacity-1u-index : index);
+}
+
+groupshared uint totals[4];
+groupshared uint first[4];
+groupshared uint tileReuse;
+
+[shader("compute")]
+[numthreads(16,16,1)]
+void classifyCS(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
+    if (lane < 4) totals[lane] = 0;
+    GroupMemoryBarrierWithGroupSync();
+    uint2 pixel = tileOrigin() + id.xy;
+    bool valid = all(pixel < uint2(round(rcp(camera.texel))));
+    // The rotating variance probe covers exactly one aligned 16x16
+    // workgroup. Even a partial tile always has a valid lane zero.
+    if (lane == 0) tileReuse = adaptiveBudget() && reuseBudget(pixel) ? reuseBit : 0u;
+    uint category = 0, index = 0, budget = 0;
+    if (valid) {
+        float4 props = surfaceImage.Load(int3(pixel,0));
+        uint kind = uint(round(props.w*255));
+        if (kind == 2 || kind == 5 || sceneDepth.Load(int3(pixel,0)) <= 0) {
+            diffuseOutput[pixel] = 0;
+            glossyOutput[pixel] = 0;
+            valid = false;
+        } else {
+            bool layer = props.z > 0 || sheetKind(kind);
+            bool boost = extraBudget(float2(pixel)+0.5);
+            bool sharp = !layer && (kind == 1 || props.x < 0.48);
+            category = (layer ? 2u : 0u) + uint(sharp || boost);
+            budget = boost ? burstBit : 0u;
+            InterlockedAdd(totals[category],1u,index);
+        }
+    }
+
+    // One global reservation for each nonempty local list. Keep neighbors
+    // together for texture locality without assuming a hardware wave size.
+    GroupMemoryBarrierWithGroupSync();
+    if (lane < 4 && totals[lane] != 0) {
+        uint address;
+        InterlockedAdd(rayQueue[lane],totals[lane],address);
+        first[lane] = address;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (!valid) return;
+    uint address = slotFor(category >= 2,(category & 1u) != 0,first[category]+index);
+    rayQueue[address] = id.x | (id.y << 16) | budget | tileReuse;
+}
+
+[shader("compute")]
+[numthreads(64,1,1)]
+void groupedCS(uint3 id : SV_DispatchThreadID) {
+    uint index = id.y*(256u*64u) + id.x;
+#ifdef COSMIC_BASE_GATHER
+    const uint category = 0;
+#else
+    const uint category = 2;
+#endif
+    uint frontCount = rayQueue[category], backCount = rayQueue[category+1];
+    if (index >= frontCount+backCount) return;
+    bool back = index >= frontCount;
+    uint offset = back ? index-frontCount : index;
+    uint token = rayQueue[slotFor(category == 2,back,offset)];
+    uint2 pixel = tileOrigin() + uint2(token & (reuseBit-1u), token >> 16);
+    bool burst = (token & burstBit) != 0;
+    bool reuse = (token & reuseBit) != 0;
+    // Keep pixel centers, sequence identities and camera sample ordinals
+    // independent of queue reservation order and workgroup scheduling.
+    LightSamples result = gatherWork(float4(float2(pixel)+0.5,0,1),burst,reuse);
+    diffuseOutput[pixel] = result.diffuse;
+    glossyOutput[pixel] = result.glossy;
+}

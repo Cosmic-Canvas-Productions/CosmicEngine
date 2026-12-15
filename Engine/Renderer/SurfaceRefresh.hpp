@@ -1,0 +1,98 @@
+#pragma once
+
+#include <Renderer/RenderScene.hpp>
+#include <Assets/SurfaceAtlas.hpp>
+#include <array>
+#include <span>
+#include <vector>
+
+namespace cosmic::cards {
+
+inline constexpr uint32_t groupSize = 64;
+
+// Count materialized receivers, including independent copies and both
+// faces of a sheet. The immutable chart and sparse page table are shared.
+inline constexpr uint32_t surfaceBytes = 32, lightingBytes = 16, maskBytes = 4, stationaryBytes = 16;
+uint32_t surfaceCount(std::span<const SurfaceAtlas::Range> ranges, const Draw& draw);
+
+struct Reservation {
+    uint64_t requested{};
+    uint32_t capacity{}, linkOffset{}, stationaryOffset{};
+};
+Reservation reserve(std::span<const SurfaceAtlas::Range> ranges, std::span<const Draw> draws,
+                    uint32_t current, uint64_t budget, uint32_t maxRange, bool links, bool stationary = false);
+
+// Conservative envelope of every beam from a receiver box. For the sun
+// the far box is a translation and expansion of the receiver. Local lights
+// have fixed world-space endpoints and finite ranges.
+struct Beam {
+    Beam(Bounds blocker, Bounds endpoint, glm::vec3 center, float range, bool directional, uint32_t bit = 0);
+    uint32_t sourceBit() const { return bit; }
+    std::array<glm::uvec4,4> planes() const;
+    bool affects(Bounds receiver) const;
+private:
+    glm::vec4 lower, upper, inverseA, inverseB;
+    glm::vec3 center{};
+    float range{};
+    bool directional{};
+    uint32_t bit{};
+};
+std::vector<Beam> influences(std::span<const Bounds> occluders, const Lighting& lighting);
+
+// A sphere source can emit towards every receiver in range. For a
+// spotlight keep the cone swept by the finite radius of the source.
+struct LightVolume {
+    explicit LightVolume(const PointLight& source);
+    bool affects(Bounds receiver) const;
+private:
+    glm::vec3 origin{}, axis{};
+    float range{}, radius{}, sine{}, cosine{};
+};
+
+// Independent of the renderer's two in-flight mappings. Only an accepted
+// submission advances the baseline for transform comparisons.
+struct Pose {
+    glm::mat4 world;
+    Bounds box;
+    MeshChange shape{};
+    bool hidden{};
+};
+struct Changes {
+    // Zero for stationary slots, otherwise the maximum number of bounce
+    // samples worth averaging at this rate of travel (1 discards history).
+    std::vector<uint8_t> moved;
+    std::vector<Beam> beams;
+    std::vector<LightVolume> lights;
+    bool local{};
+    // Only vertices changed. A static occluder still blocks every sample
+    // it blocked previously. No CPU receiver tree traversal is necessary.
+    bool shapeOnly{};
+    // Shape-only updates may clip against a small array of signed slab
+    // coefficients on the GPU. Headers are keyed by visibility mask bit.
+    std::vector<glm::uvec4> projections;
+};
+Changes compare(std::span<const Pose> previous, std::span<const InstanceData> current, const Lighting& lighting,
+                std::span<const MeshChange> shapes = {});
+
+// One conservative leaf per 32 spatial samples. Paired captures spend two
+// invocations per sample, so the same tree supports both mesh layouts.
+class Coverage {
+public:
+    void build(const SurfaceAtlas& atlas, std::span<const Vertex> vertices, std::span<const uint32_t> indices);
+    // Returns unique indices of affected workgroups within this primitive.
+    void select(std::vector<uint32_t>& result, uint32_t primitive, const glm::mat4& world,
+                bool paired, bool masked, std::span<const Beam> beams) const;
+    void selectLights(std::vector<uint32_t>& result, uint32_t primitive, const glm::mat4& world,
+                      bool paired, bool masked, std::span<const LightVolume> lights) const;
+private:
+    template<class Region>
+    void visitRegions(std::vector<uint32_t>& result, uint32_t primitive, const glm::mat4& world,
+                      bool paired, bool masked, std::span<const Region> regions) const;
+    struct Tree {
+        uint32_t first{}, leaves{}, count{};
+        float padding{};
+    };
+    std::vector<Tree> trees;
+    std::vector<Bounds> nodes;
+};
+} // namespace cosmic::cards

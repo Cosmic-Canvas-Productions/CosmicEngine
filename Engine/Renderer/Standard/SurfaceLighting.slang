@@ -1,0 +1,273 @@
+#pragma once
+#include "RayMaterial.slang"
+#include "Transport.slang"
+#include "LightSampling.slang"
+#include "SurfaceCache.slang"
+#include "Scattering.slang"
+
+float3 averageScattering(RayMaterial m, out float3 transmitted) {
+    transmitted = 0;
+    if (sheetKind(m.kind)) {
+        SheetAlbedo a = sheetAlbedo(rayBRDF(m,m.n),m.rough,true);
+        transmitted = a.back;
+        return a.front + a.single;
+    }
+    float3 rho = m.albedo * (1 - m.metal);
+    float3 f0 = lerp(float3(0.04),m.albedo,m.metal);
+    float2 mean = ggxResponse(1,m.rough).zw;
+    float3 dry = broadAlbedo(f0,rho,mean.xyxy);
+    if (m.layer <= 0) return dry;
+    // Integrate over both hemispheres. Shiny camera-dependent terms
+    // are evaluated at a ray hit and never written into the diffuse field.
+    float3 transmission = grid[0].filmMean.rgb;
+    return lerp(dry, filmBase(rho) * transmission * transmission, m.layer);
+}
+
+// Diffuse transport uses the Lambert integral. The cached direct term contains
+// reflected sunlight and local emitters. Sky arrives on hemisphere misses.
+float3 cacheSun(float3 p, RayMaterial m, inout SampleSequence rng, uint sunSamples,
+                out float solarVisibility, uint sources, out uint links) {
+    // Each bit means at least one evaluated shadow sample of this source
+    // has no proven permanent blocker. Sources above 31 may conservatively
+    // share bits. Always advance the sequence for skipped sources too.
+    links = 0;
+    solarVisibility = 0;
+    float3 origin = rayStart(p, m.face);
+    float3 irradiance = 0;
+    if (grid[0].photometry.x > 0 && dot(m.face, solarAxis()) > 0 && dot(m.n, solarAxis()) > 0) {
+        float rotation = nextPair(rng).x;
+        float visibility = 0;
+        if ((sources & 0x80000000u) != 0) {
+            bool potential;
+            visibility = sourceVisibility(origin,solarAxis(),sourceSine(),150,rotation,sunSamples,potential);
+            if (potential) links |= 0x80000000u;
+        }
+        visibility *= pathBeam(p, solarAxis(), 150);
+        // Fallback hits are shaded immediately. Only the resident cache
+        // factors moving weather out of the baked direct term.
+        if (sunSamples == 1 || !variableSun()) {
+            visibility *= weatherTransmission(p);
+            irradiance = solarTint() * (grid[0].photometry.x * saturate(dot(m.n, solarAxis())) * visibility);
+        }
+        solarVisibility = visibility;
+    }
+    return irradiance;
+}
+
+#ifdef COSMIC_CAPTURE_CARDS
+void addEmitters(inout float3 irradiance, float3 p, RayMaterial m, uint count,
+                 inout SampleSequence rng, uint sources, inout uint links, bool replay, uint packed, uint address) {
+    const uint samples = 4;
+    const uint allSamples = (1u << samples)-1u;
+    float3 origin = rayStart(p,m.face);
+    // The visibility word reserves bit 31 for the sun. For large scenes
+    // each group of 31 lights shares the same conservative source mask.
+    // Rank in the *unpruned* eligible set preserves the original random
+    // pair when replay skips any number of permanently occluded lights.
+    // Rigid charts can keep the exact accumulation and RNG state
+    // immediately before the first mobile source. Save a prefix only.
+    // Remaining fixed and mobile sources retain their original ordering.
+    // This tail and visibility replay are mutually exclusive.
+    uint base = (update.stationary & ~1u) + address*16;
+    uint begin = 0;
+    bool retained = (update.stationary & 1u) != 0;
+    if (retained) {
+        uint4 saved = captureBuffer.Load4(base);
+        irradiance = asfloat(saved.xyz);
+        rng.stream = saved.w;
+        begin = update.firstMobile;
+    }
+    for (uint start = begin; start < count; start += 31) {
+        uint eligible = 0;
+        uint last = min(count,start+31u);
+        for (uint i = start; i < last; ++i) {
+            PointSource source = grid[0].points[i];
+            // A mobile source always owns one slot, even outside its
+            // range. Its motion cannot reshuffle samples of later lamps
+            // on a receiver excluded by the spatial update.
+            if (mobileSource(source)) {
+                eligible |= 1u << (i-start);
+                continue;
+            }
+            float3 delta = source.positionRange.xyz - p;
+            float range = source.positionRange.w;
+            float d2 = dot(delta, delta);
+            if (d2 >= range*range || (d2 < 1e-8 && !meshSource(source))) continue;
+            if (meshSource(source) || spotSource(source)) {
+                float radius = source.intensityRadius.w;
+                if (dot(m.n,delta) < -radius || dot(m.face,delta) < -radius || !any(source.intensityRadius.rgb > 0)) continue;
+            } else if (dot(m.n,delta) <= 0 || dot(m.face,delta) <= 0) continue;
+            eligible |= 1u << (i-start);
+        }
+        uint live = eligible & sources;
+        [loop] while (live != 0) {
+            uint bit = live & (0u-live);
+            uint i = start+firstbitlow(live);
+            live ^= bit;
+            SampleSequence stream = rng;
+            advancePairs(stream,countbits(eligible & (bit-1u)));
+            // A mobile light always has an eligible slot, including
+            // outside its range. Never start from a quantized RGB value.
+            if (update.stationary != 0 && !retained && i == update.firstMobile)
+                captureBuffer.Store4(base,uint4(asuint(irradiance),stream.stream));
+            PointSource source = grid[0].points[i];
+            if (meshSource(source)) {
+                float2 offset = nextPair(stream);
+                // Use unused bits below the sun to remember individual
+                // area samples of the first few linked lights. Read rank
+                // from the original links, never from this frame's hits.
+                uint slot = countbits((replay ? sources : links) & (bit-1u));
+                uint shift = count + samples*slot;
+                bool stored = shift + samples <= 31u;
+                uint alive = replay && stored ? ((packed >> shift) & allSamples) : allSamples;
+                uint liveRays = 0u;
+                NearEmitters nearby = (NearEmitters)0;
+                if (nearEmitter(source,p)) nearby.includeLight(i,source);
+                [loop] while (alive != 0) {
+                    uint j = firstbitlow(alive);
+                    alive &= alive - 1u;
+                    float2 uv = emitterSequence(j,samples,offset);
+                    if (nearby.reach > 0) {
+                        // Cosine sampling cancels nl / pi. Keep the link
+                        // through any temporary occlusion for replay.
+                        float3 l = cosineDirection(m.n,uv);
+                        if (dot(m.face,l) > 0)
+                            irradiance += (pi/samples)*incidentMesh(p,m.face,l,nearby);
+                        liveRays |= 1u<<j;
+                        continue;
+                    }
+                    MeshSample point = sampleEmitter(source,p,uv);
+                    float nl = dot(m.n,point.direction);
+                    if (point.pdf <= 0 || nl <= 0 || dot(m.face,point.direction) <= 0) continue;
+                    bool potential;
+                    if (emitterVisible(origin,point,potential))
+                        irradiance += point.light*(nl*pathBeam(p,point.direction,point.reach)/samples);
+                    if (potential) liveRays |= 1u<<j;
+                }
+                if (liveRays != 0) {
+                    links |= bit;
+                    if (stored) links |= liveRays << shift;
+                }
+                continue;
+            }
+            float3 delta = source.positionRange.xyz - p;
+            float range = source.positionRange.w;
+            float d2 = dot(delta,delta);
+            if (d2 >= range*range || d2 < 1e-8) continue;
+            if (!spotSource(source) && (dot(m.n,delta) <= 0 || dot(m.face,delta) <= 0)) continue;
+            if (spotSource(source)) {
+                float2 offset = nextPair(stream);
+                if (spotImportance(source,delta*rsqrt(d2),min(1.0,source.intensityRadius.w*rsqrt(d2))) <= 0)
+                    continue;
+#ifdef COSMIC_SOFTWARE
+                [loop]
+#endif
+                for (uint j = 0; j < samples; ++j) {
+                    SpotSample q = sampleSpot(source,delta,d2,emitterSequence(j,samples,offset));
+                    float nl = dot(m.n,q.direction);
+                    if (nl <= 0 || dot(m.face,q.direction) <= 0 || q.gain <= 0) continue;
+                    bool potential;
+                    float visibility = beamVisibility(origin,q.direction,q.reach,potential);
+                    if (potential) links |= bit;
+                    irradiance += source.intensityRadius.rgb*(nl*visibility*q.gain*pathBeam(p,q.direction,q.reach)/samples);
+                }
+                continue;
+            }
+            float rotation = nextPair(stream).x;
+            float d = sqrt(d2), radius = source.intensityRadius.w;
+            float3 l = delta / d;
+            float attenuation = (1 - smoothstep(range * 0.8, range, d)) / max(d2, radius*radius);
+            bool potential;
+            float visibility = sourceVisibility(origin,l,min(radius/d,1.0),max(d-radius,0.001),rotation,samples,potential);
+            if (potential) links |= bit;
+            irradiance += source.intensityRadius.rgb * (saturate(dot(m.n,l)) * visibility * attenuation * pathBeam(p,l,max(0,d-radius)));
+        }
+        advancePairs(rng,countbits(eligible));
+    }
+}
+#endif
+
+float3 uncoveredHemisphere(RayMaterial m, float3 p, uint points, inout SampleSequence rng) {
+    uint links;
+    float solarVisibility;
+    float3 value = cacheSun(p,m,rng,1,solarVisibility,0xffffffffu,links) / pi;
+    SurfaceBRDF b = (SurfaceBRDF)0;
+    b.n = m.n;
+    b.diffuse = 1;
+    value += offscreenLights(b,p,m.face,points,rng,true);
+    float3 sky = cosineDirection(m.n,nextPair(rng));
+    if (dot(m.face,sky) > 0)
+        value += skyValue(sky)*pathBeam(p,sky,150)*beamVisibility(rayStart(p,m.face),sky,150);
+    return value;
+}
+
+// Trace the relevant hemispheres on a miss, including the opposite
+// incident hemisphere for a transmitting sheet.
+float3 fallbackLight(RayContact hit, float3 p, float3 d, uint points, inout SampleSequence rng) {
+    RayMaterial m = rayMaterial(hit,d,clamp(0.02*hit.t,0.005,0.16));
+    // Mesh lights are integrated explicitly at the receiving vertex.
+    if (m.kind == 5) return 0;
+    float3 back;
+    float3 front = averageScattering(m,back);
+    float3 value = front*uncoveredHemisphere(m,p,points,rng);
+    if (sheetKind(m.kind) && any(back > 0)) {
+        m.face = -m.face;
+        m.n = -m.n;
+        value += back*uncoveredHemisphere(m,p,points,rng);
+    }
+    return value;
+}
+
+// Preserve the view dependence of direct solar reflection when evaluating
+// the cache along an arbitrary bounce direction. Limit the lobe bandwidth
+// to the finite capture footprint to avoid isolated caustic spikes.
+float3 cacheSolarReflection(SurfaceSample texel, float3 direction) {
+    float visible = float(texel.light.y >> 24) / 255;
+    if (visible <= 0 || sheetCard(texel)) return 0;
+    if (variableSun()) visible *= weatherTransmission(texel.position);
+    SurfaceBRDF b = (SurfaceBRDF)0;
+    b.v = -direction;
+    b.n = cardNormal(texel.normals >> 16);
+    b.nv = saturate(dot(b.n,b.v));
+    if (b.nv < 0.0001) return 0;
+    b.diffuse = 0;
+    b.f0 = unpackDiffuse(texel.specular);
+    float r = max(0.35, cardRoughness(texel));
+    b.alphaSquared = r*r*r*r;
+    return evaluateSingle(b,solarAxis()) * solarTint() * (grid[0].photometry.x * visible);
+}
+
+// Cosine-weighted mean over both hemispheres. The broad term stored
+// at capture already includes microfacet recycling and substrate losses.
+float3 broadReflectance(SurfaceSample texel) {
+    if (sheetCard(texel)) return unpackDiffuse(texel.diffuse);
+    float2 mean = ggxResponse(1,cardRoughness(texel)).zw;
+    float3 specular = singleAlbedo(unpackDiffuse(texel.specular),mean);
+    return min(0.999,unpackDiffuse(texel.diffuse) + specular);
+}
+
+float3 incidentRadiance(float3 origin, float3 d, uint points, bool firstIteration, inout SampleSequence rng) {
+    RadiancePath path = followPanes(origin,d,rng);
+    RayContact hit = path.hit;
+    origin = path.origin;
+    d = path.direction;
+    float3 value;
+    if (hit.valid()) {
+        float3 p = origin + d * hit.t;
+        uint address = findCard(hit, p, d);
+        if (address != invalidCard) {
+            SurfaceSample texel = readSurface(address);
+            value = directLighting(texel,address);
+            // The update reads last frame's bounce buffer. A newly
+            // shown receiver has no valid data there. Camera gathers
+            // already see this frame's completed update.
+#ifdef COSMIC_UPDATE_CARDS
+            if ((update.motion & 1u) != 0 && (cardMap[hit.packet].z & freshCard) != 0)
+                firstIteration = true;
+#endif
+            if (!firstIteration) value += outgoing[address].rgb;
+            value += cacheSolarReflection(texel, d);
+        } else value = fallbackLight(hit,p,d,points,rng) + pathEmission(path);
+    } else value = pathEnvironment(path);
+    return pathResult(path,value,rng);
+}

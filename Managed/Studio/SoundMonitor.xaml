@@ -1,0 +1,119 @@
+<UserControl x:ClassModifier="internal" x:Class="Cosmic.Studio.SoundMonitor"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="clr-namespace:Cosmic.Studio"
+    FontFamily="Segoe UI" FontSize="13" UseLayoutRounding="True" SnapsToDevicePixels="True"
+    Background="#1C2026" Foreground="#E6EBF2">
+  <UserControl.Resources>
+    <ResourceDictionary Source="StudioTheme.xaml"/>
+  </UserControl.Resources>
+  <Grid Margin="22,18,22,18">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*" MinHeight="116" MaxHeight="152"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+      <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+    <DockPanel Margin="0,0,0,16">
+      <ToggleButton Name="Listen" DockPanel.Dock="Right" Style="{StaticResource Option}" MinWidth="118"
+                    Height="32" Content="Enable output" AutomationProperties.Name="Local sound output"
+                    ToolTip="Play through the local audio device during continuous play"/>
+      <StackPanel Margin="0,0,14,0">
+        <TextBlock Text="Audio monitor" FontSize="21" FontWeight="SemiBold"/>
+        <TextBlock Name="Summary" Foreground="{StaticResource Soft}" Margin="0,4,0,0"/>
+      </StackPanel>
+    </DockPanel>
+    <Border Grid.Row="1" Background="{StaticResource Field}" CornerRadius="6">
+      <Grid Margin="16,9,16,8">
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto"/>
+          <RowDefinition/>
+        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="26"/>
+          <ColumnDefinition/>
+          <ColumnDefinition Width="204"/>
+        </Grid.ColumnDefinitions>
+        <TextBlock Name="Position" Grid.ColumnSpan="2" FontWeight="SemiBold" Foreground="#E4ECF6"/>
+        <TextBlock Name="Volume" Grid.Column="2" Margin="20,0,0,0" FontWeight="SemiBold"/>
+        <Grid Grid.Row="1" Margin="0,8,0,0">
+          <Grid.RowDefinitions><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
+          <TextBlock Foreground="{StaticResource Mint}" Text="L" FontFamily="Consolas"/>
+          <TextBlock Grid.Row="1" Foreground="#90B8FF" Text="R" FontFamily="Consolas"/>
+        </Grid>
+        <local:StereoScope x:Name="Trace" Grid.Row="1" Grid.Column="1" Margin="0,8,0,0"
+            ToolTip="Most recent committed stereo block   ·   400 frames   ·   8.33 ms"
+            AutomationProperties.Name="Left and right channel waveforms"/>
+        <StackPanel Grid.Row="1" Grid.Column="2" Margin="20,4,0,0" VerticalAlignment="Center">
+          <TextBlock Name="Voices" Margin="0,0,0,3"/>
+          <TextBlock Name="Drops" Foreground="{StaticResource Soft}" Margin="0,0,0,3"/>
+          <TextBlock Name="Clipping" Foreground="{StaticResource Soft}" Margin="0,0,0,3"/>
+          <TextBlock Name="Device" Foreground="{StaticResource Soft}" TextTrimming="CharacterEllipsis"/>
+        </StackPanel>
+      </Grid>
+    </Border>
+    <DockPanel Grid.Row="2" Margin="0,16,0,9">
+      <TextBlock Name="Stamp" DockPanel.Dock="Right" FontFamily="Consolas" Foreground="{StaticResource Soft}"/>
+      <TextBlock Name="Bank" FontSize="15" FontWeight="SemiBold"/>
+    </DockPanel>
+    <DockPanel Grid.Row="3">
+      <Border DockPanel.Dock="Top" Background="#272E37" CornerRadius="5,5,0,0">
+        <Grid Margin="12,9,29,9">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/><ColumnDefinition Width="176"/><ColumnDefinition Width="100"/><ColumnDefinition Width="94"/>
+          </Grid.ColumnDefinitions>
+          <TextBlock Text="Sound" Foreground="#C3CBD8" FontWeight="SemiBold"/>
+          <TextBlock Grid.Column="1" Text="Clip ID" Foreground="#C3CBD8" FontWeight="SemiBold"/>
+          <TextBlock Grid.Column="2" Text="Channels" Foreground="#C3CBD8" FontWeight="SemiBold"/>
+          <TextBlock Grid.Column="3" Text="Duration" Foreground="#C3CBD8" FontWeight="SemiBold" TextAlignment="Right"/>
+        </Grid>
+      </Border>
+      <ListBox Name="Clips" Background="#161A20" Foreground="#DEE5F0" BorderThickness="0" Padding="0"
+           VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+           HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+           ScrollViewer.VerticalScrollBarVisibility="Visible" AutomationProperties.Name="Loaded sounds">
+        <ListBox.ItemContainerStyle>
+          <Style TargetType="ListBoxItem">
+            <Setter Property="Template">
+              <Setter.Value>
+                <ControlTemplate TargetType="ListBoxItem">
+                  <Border x:Name="Row" Background="Transparent" Padding="12,8">
+                    <ContentPresenter/>
+                  </Border>
+                  <ControlTemplate.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True">
+                      <Setter TargetName="Row" Property="Background" Value="#2C343E"/>
+                    </Trigger>
+                    <Trigger Property="IsSelected" Value="True">
+                      <Setter TargetName="Row" Property="Background" Value="#23493F"/>
+                    </Trigger>
+                  </ControlTemplate.Triggers>
+                </ControlTemplate>
+              </Setter.Value>
+            </Setter>
+          </Style>
+        </ListBox.ItemContainerStyle>
+        <ListBox.ItemTemplate>
+          <DataTemplate>
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/><ColumnDefinition Width="176"/><ColumnDefinition Width="100"/><ColumnDefinition Width="94"/>
+              </Grid.ColumnDefinitions>
+              <TextBlock Text="{Binding Name}" ToolTip="{Binding Name}" Margin="0,0,12,0"/>
+              <TextBlock Grid.Column="1" Text="{Binding Id}" FontFamily="Consolas" FontSize="12"/>
+              <TextBlock Grid.Column="2" Text="{Binding Channels}"/>
+              <TextBlock Grid.Column="3" Text="{Binding Seconds,StringFormat={}{0:0.000} s}"
+                         TextAlignment="Right" FontFamily="Consolas"/>
+            </Grid>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+    </DockPanel>
+    <DockPanel Grid.Row="4" Margin="0,15,0,0">
+      <TextBlock Text="C# one-shot" Margin="0,0,14,0" Foreground="{StaticResource Soft}"/>
+      <TextBox Name="Example" IsReadOnly="True" Padding="10,6" FontFamily="Consolas" FontSize="13"
+               AutomationProperties.Name="Selected sound C# example"/>
+    </DockPanel>
+  </Grid>
+</UserControl>

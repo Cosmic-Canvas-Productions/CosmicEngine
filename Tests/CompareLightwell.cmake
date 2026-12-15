@@ -1,0 +1,23 @@
+string(RANDOM LENGTH 16 ALPHABET abcdef0123456789 id)
+set(dir "${CMAKE_CURRENT_BINARY_DIR}/lightwell-tests/${id}")
+file(MAKE_DIRECTORY "${dir}")
+function(draw label)
+    execute_process(COMMAND "${APP}" --validation --size 480x270
+        --pipeline-cache "${dir}/pipelines" --capture "${dir}/${label}.png" ${ARGN}
+        WORKING_DIRECTORY "${dir}" TIMEOUT 100 RESULT_VARIABLE status OUTPUT_VARIABLE log ERROR_VARIABLE errors)
+    if(NOT status EQUAL 0 OR NOT log MATCHES "Validation errors: 0" OR errors MATCHES "VUID")
+        message(FATAL_ERROR "${label} failed\n${log}\n${errors}")
+    endif()
+    if(NOT label STREQUAL "fresh" AND NOT log MATCHES "Reload cycle 2 ")
+        message(FATAL_ERROR "No reload evidence for ${label}\n${log}")
+    endif()
+endfunction()
+# End the scripted lifecycle at the same pose and sample index as a clean launch.
+draw(fresh --frames 12)
+draw(reloaded --smoke)
+draw(inset --smoke --inset)
+draw(raster --raster --smoke)
+execute_process(COMMAND "${COMPARE}" --check-lightwell "${dir}" RESULT_VARIABLE status)
+if(NOT status EQUAL 0)
+    message(FATAL_ERROR "Lightwell output check failed in ${dir}")
+endif()

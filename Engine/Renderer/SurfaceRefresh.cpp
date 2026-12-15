@@ -1,0 +1,383 @@
+#include "SurfaceRefresh.hpp"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#if defined(__SSE2__) || defined(_M_X64)
+#include <emmintrin.h>
+#endif
+#include <stdexcept>
+
+namespace cosmic::cards {
+uint32_t surfaceCount(std::span<const SurfaceAtlas::Range> ranges, const Draw& draw) {
+    if (draw.alphaBlend || draw.emissive || !draw.castShadow || draw.primitiveIndex >= ranges.size()) return 0;
+    const auto& r = ranges[draw.primitiveIndex];
+    if (r.mesh.firstIndex != draw.mesh.firstIndex || r.mesh.indexCount != draw.mesh.indexCount) return 0;
+    if (r.count > SurfaceAtlas::maxTexels) throw std::invalid_argument("Surface chart exceeds layer addressing");
+    return r.count * (draw.masked || draw.thinSheet ? 2 : 1);
+}
+
+Reservation reserve(std::span<const SurfaceAtlas::Range> ranges, std::span<const Draw> draws,
+                    uint32_t current, uint64_t budget, uint32_t maxRange, bool links, bool stationary) {
+    uint64_t demand = 0;
+    for (const auto& d : draws) demand += surfaceCount(ranges,d);
+    auto limit = [&](uint32_t stride) {
+        return std::min<uint64_t>(maxRange/stride,budget/(stride+2*lightingBytes));
+    };
+    const auto dense = limit(surfaceBytes);
+    if (!dense || current > dense) throw std::length_error("Surface cache budget or storage range too small");
+    // Reserve room for edits. First maximize resident texels, then fit
+    // the optional visibility mask and slack within both limits.
+    const auto need = std::min(dense,std::max<uint64_t>(demand,1));
+    const auto linked = limit(surfaceBytes+maskBytes);
+    const bool enable = links && std::max<uint64_t>(need,current) <= linked;
+    // A rigid scene can save irradiance and one sampling stream at
+    // the boundary between fixed and mobile light sources. Never lose
+    // a resident receiver or a deformation link to make room for this.
+    const auto fixed = limit(surfaceBytes+stationaryBytes);
+    const bool keep = stationary && !links && std::max<uint64_t>(need,current) <= fixed;
+    // A still scene pays only for its initial receivers, rounded to 64 KiB
+    // of records. After the first growth leave space for repeated edits.
+    const auto target = current ? need+std::max<uint64_t>(need/8,4096) : (need+1023)/1024*1024;
+    const auto capacity = current >= need ? current : std::min(enable ? linked : keep ? fixed : dense,target);
+    const auto tail = uint32_t(capacity*surfaceBytes);
+    return {demand,uint32_t(capacity),enable ? tail : 0u,keep ? tail : 0u};
+}
+
+namespace {
+using glm::vec3;
+using glm::vec4;
+constexpr uint32_t samplesPerLeaf = groupSize/2;
+
+Bounds unite(Bounds a, Bounds b) {
+    return {glm::min(a.lower,b.lower),glm::max(a.upper,b.upper)};
+}
+
+float magnitude(Bounds b) {
+    const auto v = glm::max(glm::abs(b.lower),glm::abs(b.upper));
+    return std::max({v.x,v.y,v.z});
+}
+
+Bounds expand(Bounds b, float d) {
+    return {b.lower-d,b.upper+d};
+}
+
+Bounds transform(const glm::mat4& world, Bounds local, float padding) {
+    const auto center = vec3(world*vec4((local.lower+local.upper)*0.5f,1));
+    const auto half = (local.upper-local.lower)*0.5f+padding;
+    const auto extent = glm::abs(vec3(world[0]))*half.x+glm::abs(vec3(world[1]))*half.y+
+                        glm::abs(vec3(world[2]))*half.z;
+    // Include rayStart and room for barycentric and affine round-off.
+    Bounds result{center-extent,center+extent};
+    return expand(result,0.001f + 0.00001f*(magnitude(result)+glm::length(vec3(world[3]))));
+}
+
+bool outside(Bounds receiver, vec3 point, float reach) {
+    const vec3 d = glm::clamp(point,receiver.lower,receiver.upper)-point;
+    return glm::dot(d,d) > reach*reach;
+}
+
+} // namespace
+
+LightVolume::LightVolume(const PointLight& source)
+    : origin(source.position), range(source.range), radius(source.sourceRadius) {
+    if (source.spot.outer > 0) {
+        axis = glm::normalize(source.spot.direction);
+        sine = std::sin(source.spot.outer);
+        cosine = std::max(0.f,std::cos(source.spot.outer));
+    }
+}
+
+bool LightVolume::affects(Bounds receiver) const {
+    if (outside(receiver,origin,range)) return false;
+    if (sine == 0) return true;
+    const auto offset = .5f*(receiver.lower+receiver.upper)-origin;
+    // Signed distance to the cone tangent in the meridional plane.
+    // The box circumsphere and the source radius enlarge it in all
+    // directions. Also exclude boxes fully behind the apex.
+    const float extent = .5f*glm::length(receiver.upper-receiver.lower)+radius+.0001f*(1+range);
+    const float axial = glm::dot(offset,axis);
+    if (axial < -extent) return false;
+    const float bound = extent+axial*sine;
+    const auto radial = glm::cross(axis,offset);
+    return glm::dot(radial,radial)*cosine*cosine <= bound*bound;
+}
+
+// In one dimension a ray starts at some point in a receiver interval.
+// Intersection with a blocker plane requires a + t*b >= 0. For the sun,
+// b is the signed 150 m offset. For a finite source, substitute u=t/(1-t)
+// in (1-t)*a + t*b >= 0. Then b depends only on source and blocker, so
+// neither version needs divisions during traversal. A positive coefficient
+// gives a lower bound, a negative coefficient an upper bound.
+Beam::Beam(Bounds blocker, Bounds end, vec3 point, float reach, bool sun, uint32_t source)
+    : lower(blocker.lower,0), upper(blocker.upper,0), inverseA(1), inverseB(1),
+      center(point), range(reach), directional(sun), bit(source) {
+    auto reciprocal = [](float x) {
+        // Relax nearly parallel planes outwards. A source touching the
+        // blocker must remain eligible, even if its only solution is t=1.
+        return 1.f/(std::abs(x) < 1e-7f ? 1e-7f : x);
+    };
+    for (int i = 0; i < 3; ++i) {
+        inverseA[i] = reciprocal(sun ? -end.lower[i] : upper[i]-end.lower[i]);
+        inverseB[i] = reciprocal(sun ? end.upper[i] : end.upper[i]-lower[i]);
+    }
+}
+
+std::array<glm::uvec4,4> Beam::planes() const {
+    auto lo = lower;
+    lo.w = directional ? 1.f : 1e30f;
+    return {glm::floatBitsToUint(lo),glm::floatBitsToUint(upper),
+            glm::floatBitsToUint(inverseA),glm::floatBitsToUint(inverseB)};
+}
+
+bool Beam::affects(Bounds r) const {
+    if (!directional && outside(r,center,range)) return false;
+    const float limit = directional ? 1.f : 1e30f;
+#if defined(__SSE2__) || defined(_M_X64)
+    // Clip all axes together. The fourth lane contributes [0,limit].
+    const auto a = _mm_loadu_ps(&inverseA.x);
+    const auto b = _mm_loadu_ps(&inverseB.x);
+    const auto left = _mm_setr_ps(r.lower.x,r.lower.y,r.lower.z,0);
+    const auto right = _mm_setr_ps(r.upper.x,r.upper.y,r.upper.z,0);
+    const auto timeA = _mm_mul_ps(_mm_sub_ps(left,_mm_loadu_ps(&upper.x)),a);
+    const auto timeB = _mm_mul_ps(_mm_sub_ps(_mm_loadu_ps(&lower.x),right),b);
+    const auto posA = _mm_cmpgt_ps(a,_mm_setzero_ps());
+    const auto posB = _mm_cmpgt_ps(b,_mm_setzero_ps());
+    const auto first = _mm_max_ps(_mm_and_ps(posA,timeA),_mm_and_ps(posB,timeB));
+    const auto farT = _mm_set1_ps(limit);
+    const auto lastA = _mm_or_ps(_mm_and_ps(posA,farT),_mm_andnot_ps(posA,timeA));
+    const auto lastB = _mm_or_ps(_mm_and_ps(posB,farT),_mm_andnot_ps(posB,timeB));
+    const auto last = _mm_min_ps(lastA,lastB);
+    auto nearPairs = _mm_max_ps(first,_mm_movehl_ps(first,first));
+    auto farPairs = _mm_min_ps(last,_mm_movehl_ps(last,last));
+    const float entry = _mm_cvtss_f32(_mm_max_ss(nearPairs,_mm_shuffle_ps(nearPairs,nearPairs,1)));
+    const float exit = _mm_cvtss_f32(_mm_min_ss(farPairs,_mm_shuffle_ps(farPairs,farPairs,1)));
+#else
+    float entry = 0, exit = limit;
+    for (int i = 0; i < 3; ++i) {
+        const auto a = (r.lower[i]-upper[i])*inverseA[i];
+        const auto b = (lower[i]-r.upper[i])*inverseB[i];
+        if (inverseA[i] > 0) entry = std::max(entry,a);
+        else exit = std::min(exit,a);
+        if (inverseB[i] > 0) entry = std::max(entry,b);
+        else exit = std::min(exit,b);
+    }
+#endif
+    return entry <= exit*(1.f + 1e-6f) + 1e-7f;
+}
+
+std::vector<Beam> influences(std::span<const Bounds> occluders, const Lighting& lighting) {
+    std::vector<Beam> result;
+    if (occluders.empty()) return result;
+    // Match the visibility limit and the finite solar cone in cacheDirectLight.
+    // The chord bounds the deviation of any endpoint from the central ray.
+    if (lighting.sunLux > 0 || lighting.daylight.atmosphere.enabled) {
+        const auto axis = glm::normalize(lighting.daylight.direction);
+        const auto offset = axis*150.f;
+        const float radius = 300.f*std::sin(lighting.daylight.angularRadius*0.5f)+0.002f;
+        const auto end = expand({offset,offset},radius);
+        for (auto box : occluders)
+            result.push_back({expand(box,0.002f+0.00001f*magnitude(box)),end,{},0,true,31});
+    }
+    for (size_t i = 0; i < lighting.points.size(); ++i) {
+        const auto& source = lighting.points[i];
+        if (!glm::any(glm::greaterThan(source.intensity,vec3(0)))) continue;
+        // The spherical shadow ray stops before its closest approach to
+        // the light. That closest point is inside the source sphere. For
+        // a mesh also include the actual vertices of every emitting face.
+        const auto c = source.position;
+        auto end = expand({c,c},source.sourceRadius);
+        if (source.mesh.count) {
+            if (source.mesh.first > lighting.triangles.size() ||
+                source.mesh.count > lighting.triangles.size()-source.mesh.first)
+                throw std::invalid_argument("Invalid light mesh in surface refresh");
+            for (const auto& t : lighting.triangles.subspan(source.mesh.first,source.mesh.count)) {
+                end = unite(end,{t.a,t.a});
+                end = unite(end,{t.a+t.u,t.a+t.u});
+                end = unite(end,{t.a+t.v,t.a+t.v});
+            }
+        }
+        const float margin = 0.003f+0.00001f*(magnitude(end)+source.range);
+        const auto extent = glm::max(glm::abs(end.lower-c),glm::abs(end.upper-c));
+        const auto reach = std::max(source.range,glm::length(extent))+margin;
+        for (auto box : occluders) {
+            box = expand(box,margin+0.00001f*magnitude(box));
+            if (!outside(box,c,reach))
+                result.push_back({box,expand(end,margin),c,source.range+margin,false,uint32_t(i%31)});
+        }
+    }
+    return result;
+}
+
+Changes compare(std::span<const Pose> previous, std::span<const InstanceData> current, const Lighting& lighting,
+                std::span<const MeshChange> shapes) {
+    if (previous.size() != current.size()) return {};
+    std::vector<Bounds> occluders;
+    Changes changes;
+    unsigned movers = 0;
+    changes.moved.resize(current.size());
+    changes.shapeOnly = !shapes.empty();
+    for (size_t i = 0; i < current.size(); ++i) {
+        const auto& now = current[i];
+        if (!now.identity.w) continue;
+        if (!shapes.empty() && now.identity.z >= shapes.size()) return {};
+        const auto shape = shapes.empty() ? MeshChange{} : shapes[now.identity.z];
+        if (previous[i].hidden || !now.visible()) {
+            if (previous[i].hidden && !now.visible()) continue;
+            if (++movers>8) return {};
+            changes.shapeOnly=false;
+            changes.moved[i]=1;
+            // A hidden pose casts no shadow. Only the occupied endpoint
+            // can affect other receivers. Never sweep a parked instance.
+            if (now.visible()) occluders.push_back({vec3(now.lower),vec3(now.upper)});
+            else occluders.push_back(previous[i].box);
+            continue;
+        }
+        const bool deformed = previous[i].shape.revision != shape.revision;
+        const bool rigid = previous[i].world != now.world;
+        if (!deformed && !rigid) continue;
+        changes.shapeOnly &= !rigid;
+        if (++movers > 8 && !changes.shapeOnly) return {}; // widespread rigid edit
+        // Transform the previous world box by the difference of the two
+        // poses. The largest displacement in an affine box occurs at a
+        // corner. Bound the spatial trail to a fraction of a meter.
+        const auto& box = previous[i].box;
+        const auto delta = now.world * glm::inverse(previous[i].world);
+        float travel = 0;
+        for (unsigned j = 0; j < 8; ++j) {
+            vec3 p{j&1 ? box.upper.x : box.lower.x,j&2 ? box.upper.y : box.lower.y,
+                   j&4 ? box.upper.z : box.lower.z};
+            travel = std::max(travel,glm::length(vec3(delta*vec4(p,1))-p));
+        }
+        if (deformed) {
+            // Sum object-space travel across all edits since submission.
+            // The Frobenius norm also bounds a shear or nonuniform scale.
+            float square = 0;
+            for (int j = 0; j < 3; ++j) square += glm::dot(vec3(now.world[j]),vec3(now.world[j]));
+            travel += float(std::max(0.0,shape.travel-previous[i].shape.travel))*std::sqrt(square);
+        }
+        changes.moved[i] = uint8_t(std::clamp(0.35f/std::max(travel,0.001f),1.f,12.f));
+        // A short sweep can test both poses with one slightly wider
+        // blocker. Keep disjoint poses separate to avoid recapturing a
+        // whole room when a caster teleports across it.
+        const Bounds after{vec3(now.lower),vec3(now.upper)};
+        const auto full = unite(box,after);
+        const auto sides = glm::max(box.upper-box.lower,after.upper-after.lower);
+        if (glm::all(glm::lessThanEqual(full.upper-full.lower,1.3f*sides+0.001f))) {
+            occluders.push_back(full);
+        } else {
+            occluders.push_back(box);
+            occluders.push_back(after);
+        }
+    }
+    if (!changes.shapeOnly) changes.beams = influences(occluders,lighting);
+    else if (!occluders.empty() && occluders.size() <= 32) {
+        // Even when all static shadow rays are blocked this is bounded by
+        // mover count x lights, independent of receiver texel count.
+        const auto beams = influences(occluders,lighting);
+        auto& table = changes.projections;
+        table.resize(32,glm::uvec4(0));
+        table.reserve(32+4*beams.size());
+        for (uint32_t bit = 0; bit < 32; ++bit) {
+            table[bit].x = uint32_t(table.size());
+            for (const auto& beam : beams) {
+                if (beam.sourceBit() != bit) continue;
+                const auto planes = beam.planes();
+                table.insert(table.end(),planes.begin(),planes.end());
+                ++table[bit].y;
+            }
+        }
+    }
+    changes.local = true;
+    return changes;
+}
+
+void Coverage::build(const SurfaceAtlas& atlas, std::span<const Vertex> vertices, std::span<const uint32_t> indices) {
+    nodes.clear();
+    trees.clear();
+    trees.reserve(atlas.ranges.size());
+    nodes.reserve(size_t(atlas.texels)*3/samplesPerLeaf);
+    for (const auto& range : atlas.ranges) {
+        if (range.samples > atlas.words.size() || range.count > (atlas.words.size()-range.samples)/2 ||
+            range.mesh.firstIndex > indices.size() || range.mesh.indexCount > indices.size()-range.mesh.firstIndex ||
+            !(std::isfinite(range.density) && range.density > 0) || range.count > SurfaceAtlas::maxTexels)
+            throw std::invalid_argument("Invalid primitive for card refresh");
+        const auto count = (range.count+samplesPerLeaf-1)/samplesPerLeaf;
+        const auto leaves = std::bit_ceil(count);
+        if (nodes.size() > UINT32_MAX-2*leaves) throw std::length_error("Surface coverage index too large");
+        const auto first = uint32_t(nodes.size());
+        // A mask refinement stays within the triangle's dominant-axis
+        // projected cell. The greatest possible 3D shift is sqrt(6) texels.
+        trees.push_back({first,leaves,count,2.5f/range.density});
+        if (!count) continue;
+        nodes.resize(size_t(first)+2*leaves);
+        auto node = nodes.data()+first;
+        const auto stream = indices.subspan(range.mesh.firstIndex,range.mesh.indexCount);
+        for (uint32_t j = 0; j < range.count; ++j) {
+            const size_t pair = size_t(range.samples)+2*j;
+            const auto t = atlas.words[pair];
+            if (t >= stream.size()/3) throw std::invalid_argument("Invalid surface triangle");
+            auto point = [&](uint32_t k) {
+                uint32_t index = stream[3*t+k];
+                if (index >= vertices.size()) throw std::invalid_argument("Invalid surface vertex");
+                return vertices[index].position;
+            };
+            const uint32_t code = atlas.words[pair+1];
+            float u = float(code & 65535u)/65535.f;
+            float v = std::min(float(code >> 16)/65535.f,1.f-u);
+            auto p = (1.f-u-v)*point(0)+u*point(1)+v*point(2);
+            auto& box = node[leaves+j/samplesPerLeaf];
+            if (!(j%samplesPerLeaf)) box = {p,p};
+            else box = unite(box,{p,p});
+        }
+        // Padding the last node avoids sentinels in the reduction.
+        for (auto j = count; j < leaves; ++j) node[leaves+j] = node[leaves+count-1];
+        for (auto j = leaves-1; j > 0; --j) node[j] = unite(node[2*j],node[2*j+1]);
+    }
+}
+
+void Coverage::select(std::vector<uint32_t>& result, uint32_t primitive, const glm::mat4& world,
+                      bool paired, bool masked, std::span<const Beam> beams) const {
+    visitRegions(result,primitive,world,paired,masked,beams);
+}
+
+void Coverage::selectLights(std::vector<uint32_t>& result, uint32_t primitive, const glm::mat4& world,
+                            bool paired, bool masked, std::span<const LightVolume> lights) const {
+    visitRegions(result,primitive,world,paired,masked,lights);
+}
+
+template<class Region>
+void Coverage::visitRegions(std::vector<uint32_t>& result, uint32_t primitive, const glm::mat4& world,
+                           bool paired, bool masked, std::span<const Region> regions) const {
+    result.clear();
+    const auto& tree = trees.at(primitive);
+    if (!tree.count || regions.empty()) return;
+    const auto perTask = paired ? 1u : 2u;
+    const auto padding = masked ? tree.padding : 0.f;
+    // A subgroup inherits only the regions that reached its parent. In-place
+    // partitioning leaves the parent's complete set available to its sibling.
+    std::vector<const Region*> candidates;
+    candidates.reserve(regions.size());
+    for (const auto& region : regions) candidates.push_back(&region);
+    auto visit = [&](auto& recurse, uint32_t node, uint32_t start, uint32_t length, size_t count) -> void {
+        if (start >= tree.count) return;
+        const auto receiver = transform(world,nodes[tree.first+node],padding);
+        if (length <= perTask) {
+            for (size_t j = 0; j < count; ++j) {
+                if (candidates[j]->affects(receiver)) {
+                    result.push_back(start/perTask);
+                    break;
+                }
+            }
+            return;
+        }
+        auto end = std::partition(candidates.begin(),candidates.begin()+count,
+                                  [&](const Region* region){ return region->affects(receiver); });
+        const auto active = size_t(end-candidates.begin());
+        if (!active) return;
+        recurse(recurse,2*node,start,length/2,active);
+        recurse(recurse,2*node+1,start+length/2,length/2,active);
+    };
+    visit(visit,1,0,tree.leaves,candidates.size());
+}
+} // namespace cosmic::cards

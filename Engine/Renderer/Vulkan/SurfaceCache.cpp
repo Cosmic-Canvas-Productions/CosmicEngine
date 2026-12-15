@@ -1,0 +1,487 @@
+#include "SurfaceCache.hpp"
+#include "PipelineBatch.hpp"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <iostream>
+#include <stdexcept>
+
+namespace cosmic::vk {
+namespace {
+using cards::surfaceBytes;
+using cards::lightingBytes;
+using cards::groupSize;
+constexpr uint32_t dispatchWidth = 256;
+constexpr size_t queueEntries(size_t packets, size_t groups, size_t texels) {
+    // All offsets are measured in 16-byte map entries. Reserve a
+    // counter followed by one packed group/lane code per receiver.
+    return packets+groups+1+(texels+3)/4;
+}
+struct Push {
+    uint32_t packets, groups, iteration, points;
+    uint32_t period = 1, warmup = 0, motion = 0, links = 0;
+    uint32_t lampRays = 0, movingOnly = 0, sunMotion = 0, sunHistory = 0;
+    uint32_t stationary = 0, firstMobile = 0;
+};
+} // namespace
+
+void SurfaceCache::init(Device& device, PipelineBatch& batch, std::span<const VkDescriptorSetLayout> sets, const Geometry& geometry,
+                        const RayShaders& shaders, uint32_t volumeTile, RayQuality quality, bool localUpdates, uint32_t budgetMiB,
+                        bool softwareTracing) {
+    const auto& atlas = *geometry.surfaces;
+    local = localUpdates;
+    if (local) coverage.build(atlas,geometry.vertices,geometry.indices);
+    // Bootstrap the entire field. Once established, distribute static
+    // transport over complete workgroups, maintaining both ping-pong buffers.
+    period = quality == RayQuality::Balanced ? 8u : quality == RayQuality::High ? 4u : 1u;
+    warmup = quality == RayQuality::Balanced ? 12u : 32u;
+    VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(Push)};
+    VkPipelineLayoutCreateInfo info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    info.pushConstantRangeCount = 1;
+    info.pPushConstantRanges = &range;
+    info.setLayoutCount = uint32_t(sets.size());
+    info.pSetLayouts = sets.data();
+    check(vkCreatePipelineLayout(device.handle, &info, nullptr, &layout), "Create surface cache layout");
+    software = softwareTracing;
+    const VkPipelineCreateFlags flags = software ? VK_PIPELINE_CREATE_DISPATCH_BASE_BIT : 0;
+    batch.compute(capture, layout, shaders.surfaceCapture, flags);
+    batch.compute(update, layout, shaders.surfaceUpdate, flags);
+    if (software && local && !shaders.selectReceivers.empty())
+        batch.compute(selectReceivers, layout, shaders.selectReceivers);
+    dimension = volumeTile == 0 ? 1 : volumeTile <= 8 ? 128 : volumeTile <= 12 ? 96 : 64;
+    if (volumeTile) {
+        if (shaders.mediumUpdate.empty()) throw std::invalid_argument("Surface fog needs a medium transport shader");
+        batch.compute(probeUpdate, layout, shaders.mediumUpdate);
+    }
+    const auto probeBytes = 16ull * dimension * dimension * dimension;
+    if (probeBytes > device.maxStorageRange) throw std::length_error("Medium probes exceed buffer range");
+    // All variants share the descriptor interface. With no fog, the single
+    // dummy record stays bound but never participates in lighting.
+    device.localBuffer(medium, probeBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    if (volumeTile) std::cout << "Medium: " << dimension << "^3 probes, " << probeBytes / 1048576.0 << " MiB\n";
+    ranges = atlas.ranges;
+    std::vector<uint32_t> indexed;
+    layers = {};
+    if (shaders.indexedLayers) indexed = layers.build(atlas,geometry.vertices,geometry.indices,device.maxStorageRange);
+    const auto& upload = indexed.empty() ? atlas.words : indexed;
+    const Device::StaticUpload streams[] = {{atlasData, std::as_bytes(std::span(upload)), 0}};
+    device.uploadStatic(streams);
+    // Defer allocation until the first raster submission supplies the
+    // actual instance and material bindings. Path-only renders need none.
+    pages = atlas.pages;
+    samples = atlas.texels;
+    atlasBytes = streams[0].bytes.size();
+    if (layers.cells()) std::cout << "Surface layer index: " << layers.cells() << " deep cells, "
+                                  << (indexed.size()-atlas.words.size())*4/1048576.0 << " MiB\n";
+    budget = uint64_t(budgetMiB)*1024*1024;
+    // The optional tail holds masks on stationary surfaces and local
+    // lighting on posed ones. Dense and local updates sample the same
+    // sequence on moving receivers.
+    allowLinks = geometry.deformation && (local || quality != RayQuality::Ultra);
+    allowStationary = local && !geometry.deformation && shaders.stationaryIrradiance;
+}
+
+SurfaceAllocation::~SurfaceAllocation() {
+    owner.destroy(surfaces);
+    for (auto& b : lighting) owner.destroy(b);
+}
+
+void SurfaceCache::reserve(Device& device, std::span<const Draw> draws, bool stationary) {
+    const auto next = cards::reserve(ranges,draws,capacity,budget,device.maxStorageRange,allowLinks,stationary);
+    requested = next.requested;
+    if (next.capacity == capacity && next.linkOffset == linkOffset && next.stationaryOffset == stationaryOffset) return;
+    const auto tail = next.linkOffset ? cards::maskBytes : next.stationaryOffset ? cards::stationaryBytes : 0u;
+    const auto attributes = VkDeviceSize(next.capacity)*(surfaceBytes+tail);
+    const auto history = VkDeviceSize(next.capacity)*lightingBytes;
+    auto replacement = std::make_shared<SurfaceAllocation>(device);
+    try {
+        device.localBuffer(replacement->surfaces,attributes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        for (auto& b : replacement->lighting) device.localBuffer(b,history,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    } catch (const AllocationLimitExceeded&) {
+        if (!next.stationaryOffset) throw;
+        replacement.reset();
+        // Keep the existing dense allocation when enabling a flashlight
+        // would exceed the application's limit. Never publish a partial set.
+        return reserve(device,draws,false);
+    }
+    // Previous submissions retain the old allocation through their fenced
+    // slot. The new topology requires a fresh capture and bounce history.
+    storage = std::move(replacement);
+    capacity = next.capacity;
+    linkOffset = next.linkOffset;
+    stationaryOffset = next.stationaryOffset;
+    recapture = true;
+    std::cout << "Surface cache: " << pages << " pages, " << samples << " mesh samples, "
+              << capacity << " instance texels, "
+              << (attributes+2*history+atlasBytes)/1048576.0 << " MiB, " << requested << " requested\n";
+}
+
+void SurfaceCache::map(Device& device, SurfaceFrame& frame, const RenderScene& scene, std::span<const Draw> draws,
+                       const cards::Changes& changes, const streaming::TextureQueue* textures, bool reserveQueue) {
+    // The packet table is followed by compact work records. Threads in the
+    // same workgroup always touch one material on one instance.
+    std::vector<glm::uvec4> table(draws.size(), glm::uvec4(UINT32_MAX));
+    table.reserve(draws.size()*2+capacity/groupSize);
+    std::vector<glm::uvec4> dirty;
+    std::vector<uint32_t> selected, lit;
+    // Geometry changes can affect other receivers through shadows. A
+    // change of mip detail cannot alter coverage (cutouts are pinned).
+    const bool prune = local && !solarHistory && ((changes.local && !changes.shapeOnly) ||
+                                                (!changes.local && (textures || !changes.lights.empty())));
+    uint32_t address = 0, texels = 0, active = 0;
+    frame.posed = 0;
+    for (size_t i = 0; i < draws.size(); ++i) {
+        const auto& draw = draws[i];
+        const auto count = cards::surfaceCount(ranges,draw);
+        if (!count || count > capacity-address) continue;
+        // Keep every later receiver at its original address. Hidden
+        // packets have no work groups, chart lookup or history reads.
+        if (draw.hidden) {
+            address+=count;
+            continue;
+        }
+        active+=count;
+        const auto& r = ranges[draw.primitiveIndex];
+        const uint32_t sides = count/r.count;
+        const auto& transform = scene.records()[draw.instanceSlot].world;
+        float scale = 0;
+        for (int c = 0; c < 3; ++c) scale = std::max(scale, glm::length(glm::vec3(transform[c])));
+        // Word addresses occupy at most 30 bits in the byte-addressable
+        // buffer. Use bit 31 to select the bind-pose chart at a ray hit.
+        const bool posed = scene.deformation() && scene.deformation()->section(draw.primitiveIndex);
+        if (posed) frame.posed += count;
+        const auto projection = layers.projection(r,draw.primitiveIndex,scene.records()[draw.instanceSlot],
+                                                  !posed && sides == 1);
+        // Each entry occupies at least 32 bytes in a 32-bit range.
+        // Bit 31 identifies receivers with no valid prior lighting.
+        const bool shown=changes.local && poses[draw.instanceSlot].hidden;
+        table[i] = {projection,r.samples | (posed ? 0x80000000u : 0u),address | (shown ? 0x80000000u : 0u),
+                    std::bit_cast<uint32_t>(sides == 2 ? -r.density : r.density)};
+        const size_t first = table.size();
+        const auto layer = scene.materials()[draw.materialIndex].parameters.x;
+        const bool changed = textures && textures->changedSince(uint32_t(layer),textureRevision);
+        const uint32_t cap = changed ? 1u : changes.local ? changes.moved[draw.instanceSlot] : 0u;
+        for (uint32_t t = 0; t < count; t += groupSize) {
+            // Low byte is the lane count. Bits 8..15 limit history.
+            // Bit 16 forces fresh material and visibility at this task.
+            const uint32_t work = std::min(count-t,groupSize) | (cap << 8) | (uint32_t(changed) << 16);
+            table.push_back({uint32_t(i), t, work, std::bit_cast<uint32_t>(scale / r.density)});
+        }
+        // A moved source can reveal blockers that were permanent at its
+        // old position. Invalidate those visibility links before replay.
+        lit.clear();
+        if (!posed && !changes.lights.empty() && (prune || replay)) {
+            coverage.selectLights(lit,draw.primitiveIndex,transform,sides == 2,draw.masked,changes.lights);
+            if (replay)
+                for (auto index : lit) table[first+index].z |= 1u << 17;
+        }
+        if (prune) {
+            if (changed || (posed && (changes.local || sampledLast || !changes.lights.empty())) ||
+                (changes.local && changes.moved[draw.instanceSlot])) {
+                // The static receiver tree cannot prune a deformed shape.
+                // Revisit its cards even if only a different caster moved.
+                dirty.insert(dirty.end(),table.begin()+first,table.end());
+                texels += count;
+            } else {
+                if (changes.local) {
+                    coverage.select(selected,draw.primitiveIndex,transform,sides == 2,draw.masked,changes.beams);
+                    if (!lit.empty()) {
+                        const auto split = selected.size();
+                        selected.insert(selected.end(),lit.begin(),lit.end());
+                        std::inplace_merge(selected.begin(),selected.begin()+split,selected.end());
+                        selected.erase(std::unique(selected.begin(),selected.end()),selected.end());
+                    }
+                }
+                for (auto index : changes.local ? selected : lit) {
+                    const auto task = table[first+index];
+                    dirty.push_back(task);
+                    texels += task.z & 255u;
+                }
+            }
+        }
+        address += count;
+    }
+    const auto limit = device.maxStorageRange / sizeof(glm::uvec4);
+    const auto groups = table.size() - draws.size();
+    if (prune && dirty.size() < groups && table.size()+dirty.size() <= limit) {
+        selection = {uint32_t(table.size()),uint32_t(dirty.size()),texels,true};
+        table.insert(table.end(),dirty.begin(),dirty.end());
+    }
+    if (replay && !changes.projections.empty() && table.size()+changes.projections.size() <= limit) {
+        clipSources = true;
+        table.insert(table.end(),changes.projections.begin(),changes.projections.end());
+    }
+    const auto needed = reserveQueue ? queueEntries(draws.size(),groups,address) : std::max<size_t>(1,table.size());
+    if (needed > limit) throw std::length_error("Surface mapping exceeds the storage buffer range");
+    if (needed > frame.entries) {
+        const auto next = std::min(limit, std::bit_ceil(needed));
+        Buffer replacement;
+        device.buffer(replacement, next * sizeof(glm::uvec4), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        device.destroy(frame.mapping);
+        frame.mapping = replacement;
+        frame.entries = next;
+    }
+    frame.sceneId = 0;
+    if (!table.empty())
+        check(vmaCopyMemoryToAllocation(device.allocator, table.data(), frame.mapping.allocation,
+                                        0, table.size() * sizeof(glm::uvec4)), "Upload surface map");
+    frame.packets = uint32_t(draws.size());
+    frame.groups = uint32_t(groups);
+    frame.texels = active;
+    frame.sceneId = scene.id();
+    frame.revision = scene.worldRevision();
+}
+
+void SurfaceCache::prepare(Device& device, SurfaceFrame& frame, VkDescriptorSet set, const RenderScene& scene,
+                           std::span<const Draw> draws, const Lighting& lights, const Fog& layer,
+                           const streaming::TextureQueue* textures, const LightState* motionHistory) {
+    // Compare against the last successful cache submission, even when the
+    // application has used the path tracer or skipped a frame since then.
+    const auto firstMobile = std::ranges::find(lights.points,true,&PointLight::moving);
+    stationaryCount = firstMobile == lights.points.end() ? 0u : uint32_t(firstMobile-lights.points.begin());
+    const bool retain = allowStationary && stationaryCount != 0;
+    if (!storage || scene.id()!=sceneId || topology!=scene.topologyRevision() || (retain && !attemptedStationary)) {
+        // Keep the optional tail across lamp toggles. A new topology
+        // can drop it to fit more receivers, or retry a previous refusal.
+        reserve(device,draws,retain || stationaryOffset != 0);
+        attemptedStationary = retain || stationaryOffset != 0;
+    }
+    selection = {};
+    cards::Changes changes;
+    uint64_t changedLights = 0;
+    const bool reset = recapture || scene.id() != sceneId || topology != scene.topologyRevision() ||
+                       !illumination.tracks(lights,&changedLights) || layer != fog;
+    const bool sceneChanged = revision != scene.worldRevision();
+    if (!reset && sceneChanged)
+        changes = cards::compare(poses,scene.records(),lights,scene.meshChanges());
+    tracking = age > 0 && changes.local;
+    movingLights = age && !reset && (!sceneChanged || changes.local) ? changedLights : 0;
+    // Compare with the last successful GI dispatch, even if several
+    // layers have been promoted or evicted while path tracing.
+    pendingTextures = textures ? textures->stats().revision : 0;
+    const bool newTextures = pendingTextures != textureRevision;
+    remap = age > 0 && !reset && newTextures && (!sceneChanged || changes.local);
+    const auto& sun = lights.daylight;
+    const auto& last = illumination.daylight;
+    const bool solarStep = !reset && sun.moving &&
+        (sun.direction != last.direction || sun.angularRadius != last.angularRadius ||
+         lights.sunLux != illumination.powers.x || sun.atmosphere.sourceLux != last.atmosphere.sourceLux);
+    // New direct visibility is evaluated everywhere. Keep a short bounce
+    // history over about one solar radius of travel. A held deformation
+    // still owes one dense integration of its local emitters.
+    solarHistory = 0;
+    if (solarStep && age && (!sceneChanged || tracking)) {
+        const float travel = illumination.solarTravel(sun);
+        solarHistory = uint32_t(std::clamp(std::ceil(1.f/std::max(travel,1e-6f)),4.f,24.f));
+    }
+    solarOnly = local && solarStep && !changedLights && !sceneChanged && !sampledLast && !newTextures;
+    replay = local && linkOffset && changes.local && changes.shapeOnly && (!newTextures || remap);
+    // A view can skip frames, cut, or switch between raster and path
+    // tracing. Only trust its old beam profiles for per-texel rejection
+    // if they refer to the same previous solution as the world cache.
+    refineLights = local && movingLights && (replay || (!tracking && !remap && !solarStep)) &&
+                   motionHistory && motionHistory->local == illumination.local;
+    // The software path compacts a pure relight before entering the
+    // branch-heavy BVH traversal. Bound its scratch space before using
+    // it. Mixed geometry or a very large mapping uses the CPU tree.
+    if (software && refineLights) {
+        const size_t groups = draws.size()+size_t(capacity)/groupSize;
+        refineLights = selectReceivers && !replay && groups <= (1u<<26) &&
+            queueEntries(draws.size(),groups,capacity) <= device.maxStorageRange/sizeof(glm::uvec4);
+    }
+    compact = software && refineLights;
+    // The full pass records the FP32 prefix in source order. Any geometry,
+    // sun, material or profile change must write a new checkpoint before
+    // we can use this shortcut again, even if a beam is moving as well.
+    reuseStationary = stationaryOffset && stationaryCount && movingLights &&
+                      !sceneChanged && !newTextures && !solarStep;
+    // With only mobile emitters in flight, every fixed receiver can
+    // test both ends of the step from its stored world position. Reuse
+    // the complete task list instead of rebuilding a subset on the CPU.
+    // Keep CPU selection for mixed motion and unmatched camera history.
+    const bool receiverOnly = refineLights && !replay;
+    if (local && movingLights && !receiverOnly) {
+        changes.lights.reserve(2*std::popcount(movingLights));
+        for (auto mask = movingLights; mask; mask &= mask-1) {
+            const auto i = std::countr_zero(mask);
+            // Capture the union. Receivers that just left a beam must
+            // also lose their previous direct lighting and shadow links.
+            changes.lights.emplace_back(illumination.local[i]);
+            changes.lights.emplace_back(lights.points[i]);
+        }
+    }
+
+    clipSources = false;
+    recapture = reset || sceneChanged || solarStep || newTextures || changedLights;
+    if (reset) {
+        fog = layer;
+        illumination.assign(lights);
+    } else {
+        illumination.daylight = lights.daylight;
+        illumination.powers.x = lights.sunLux;
+        if (changedLights) illumination.local.assign(lights.points.begin(),lights.points.end());
+    }
+    if (recapture && !solarOnly) {
+        pending.clear();
+        pending.reserve(scene.records().size());
+        for (const auto& r : scene.records()) {
+            const auto shape = r.identity.w && !scene.meshChanges().empty() ? scene.meshChanges()[r.identity.z] : MeshChange{};
+            pending.push_back({r.world,{glm::vec3(r.lower),glm::vec3(r.upper)},shape,!r.visible()});
+        }
+    }
+    if (frame.storage != storage || changes.local || remap || (movingLights && !receiverOnly) ||
+        frame.sceneId != scene.id() || frame.revision != scene.worldRevision() ||
+        (compact && frame.entries < queueEntries(frame.packets,frame.groups,frame.texels)))
+        map(device,frame,scene,draws,changes,remap ? textures : nullptr,compact);
+    if (compact && frame.groups) {
+        const auto offset = sizeof(glm::uvec4)*(size_t(frame.packets)+frame.groups);
+        const uint32_t clear = 0;
+        check(vmaCopyMemoryToAllocation(device.allocator,&clear,frame.mapping.allocation,offset,sizeof(clear)),
+              "Reset surface selection count");
+    }
+    frame.storage = storage;
+    const auto paths = period == 8 ? 4u : period == 4 ? 8u : 0u;
+    lampRays = tracking && linkOffset && frame.posed && illumination.local.size() > paths/4 ? paths : 0;
+    // A held pose would otherwise retain its last stochastic shading
+    // indefinitely. Resolve those receivers once, preserving bounces.
+    settle = !recapture && sampledLast;
+
+    bind(device,frame,set,false);
+}
+
+void SurfaceCache::reuse(Device& device, SurfaceFrame& frame, VkDescriptorSet set, const RenderScene& scene,
+                         std::span<const Draw> draws) {
+    if (!storage || scene.id() != sceneId || revision != scene.worldRevision())
+        throw std::logic_error("Shared transport requires the same world snapshot");
+    // This view only reads transport. It never writes a selection list.
+    if (frame.storage != storage || frame.sceneId != scene.id() || frame.revision != scene.worldRevision())
+        map(device,frame,scene,draws,{},nullptr,false);
+    frame.storage = storage;
+    bind(device,frame,set,true);
+}
+
+void SurfaceCache::bind(Device& device, SurfaceFrame& frame, VkDescriptorSet set, bool shared) {
+    // submitted() already swapped the ping-pong roles after the first
+    // camera. Its output is now previous() for the next update.
+    const VkBuffer buffers[] = {atlasData.handle, frame.mapping.handle, surfaceBuffer(),
+                                shared ? output() : previous(), shared ? previous() : output(), medium.handle};
+    VkDescriptorBufferInfo info[std::size(buffers)]{};
+    VkWriteDescriptorSet writes[std::size(buffers)]{};
+    for (uint32_t i = 0; i < std::size(buffers); ++i) {
+        info[i] = {buffers[i], 0, VK_WHOLE_SIZE};
+        writes[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        writes[i].dstSet = set;
+        writes[i].dstBinding = i < 5 ? 3 + i : 22;
+        writes[i].descriptorCount = 1;
+        writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        writes[i].pBufferInfo = &info[i];
+    }
+    vkUpdateDescriptorSets(device.handle, uint32_t(std::size(writes)), writes, 0, nullptr);
+}
+
+void SurfaceCache::recordMedium(VkCommandBuffer cmd, std::span<const VkDescriptorSet> sets) const {
+    if (fog.extinction == 0 || !glm::any(glm::greaterThan(fog.albedo, glm::vec3(0)))) return;
+    // Warm up every voxel, then distribute updates across eight sublattices.
+    const uint32_t stride = iteration() < 8 || movingLights ? 1 : 2;
+    const auto groups = dimension / (4 * stride);
+    const Push push{dimension, stride, iteration(), uint32_t(movingLights != 0)};
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, probeUpdate);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, uint32_t(sets.size()), sets.data(), 0, nullptr);
+    vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
+    vkCmdDispatch(cmd, groups, groups, groups);
+}
+
+void SurfaceCache::record(VkCommandBuffer cmd, const SurfaceFrame& frame, std::span<const VkDescriptorSet> sets,
+                          bool capturePass) const {
+    if (!frame.groups || (capturePass && !recapture && !settle)) return;
+    Push push{frame.packets, frame.groups, iteration(),
+              uint32_t(illumination.local.size()),period,warmup,
+              uint32_t(tracking) | (uint32_t(remap) << 1) | (uint32_t(movingLights != 0) << 2)};
+    push.sunHistory = solarHistory;
+    if (capturePass) {
+        push.sunMotion = uint32_t(illumination.daylight.moving) | (uint32_t(solarOnly) << 1);
+        push.links = linkOffset | uint32_t(replay) | (uint32_t(clipSources)<<1);
+        push.lampRays = lampRays;
+        if (refineLights) push.motion |= compact ? 16u : 8u;
+        if (stationaryOffset && stationaryCount) {
+            push.stationary = stationaryOffset | uint32_t(reuseStationary);
+            push.firstMobile = stationaryCount;
+        }
+        push.movingOnly = uint32_t(settle);
+    }
+    if (capturePass && selection.partial) {
+        if (!selection.groups) return;
+        push.packets = selection.first;
+        push.groups = selection.groups;
+    }
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, capturePass ? capture : update);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, uint32_t(sets.size()), sets.data(), 0, nullptr);
+    vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
+    const uint32_t rows = (push.groups + dispatchWidth - 1) / dispatchWidth;
+    if (capturePass && compact) {
+        vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,selectReceivers);
+        vkCmdDispatch(cmd,dispatchWidth,rows,1);
+        // Selection writes to the tail and reads the previous positions.
+        // Consume every list ID only after all appends finish and keep
+        // recapture from replacing positions before they have been read.
+        VkMemoryBarrier2 memory{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+        memory.srcStageMask = memory.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        memory.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+        memory.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+        VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        dependency.memoryBarrierCount = 1;
+        dependency.pMemoryBarriers = &memory;
+        vkCmdPipelineBarrier2(cmd,&dependency);
+        vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,capture);
+    }
+    if (!software) {
+        vkCmdDispatch(cmd,dispatchWidth,rows,1);
+        return;
+    }
+    // A dense software shadow pass can trace tens of millions of paths.
+    // Bound a dispatch to 32,768 receivers. Disjoint groups touch unique
+    // destinations, so no barrier between slices is needed. The base group
+    // keeps task IDs, replay offsets and sample seeds identical.
+    constexpr uint32_t rowsPerBatch = 2;
+    for (uint32_t y = 0; y < rows; y += rowsPerBatch)
+        vkCmdDispatchBase(cmd,0,y,0,dispatchWidth,std::min(rows-y,rowsPerBatch),1);
+}
+
+void SurfaceCache::submitted(const RenderScene& scene, const SurfaceFrame& frame, SceneStats& stats) {
+    sceneId = scene.id();
+    revision = scene.worldRevision();
+    textureRevision = pendingTextures;
+    write = 1 - write;
+    stats.surfaceTexels = frame.texels;
+    stats.surfaceDemand = requested;
+    stats.surfaceCapacity = capacity;
+    sampledLast = lampRays != 0;
+    stats.lampRays = lampRays;
+    stats.relitLights = std::popcount(movingLights);
+    stats.receiverLightCulling = refineLights;
+    stats.reusedLightCount = reuseStationary ? stationaryCount : 0;
+    stats.movingReceivers = frame.posed;
+    stats.settledLighting = settle;
+    stats.capturedSurfaces = recapture || settle;
+    stats.partialCapture = selection.partial || settle;
+    stats.reusedOccluders = replay;
+    stats.solarVisibilityOnly = solarOnly;
+    stats.capturedTexels = settle ? frame.posed : selection.partial ? selection.texels : recapture ? frame.texels : 0;
+    topology = scene.topologyRevision();
+    if (recapture && !solarOnly) poses.swap(pending);
+    stats.surfaceIteration = age = iteration() + 1;
+    recapture = false;
+}
+
+void SurfaceCache::destroy(Device& device) {
+    storage.reset();
+    device.destroy(atlasData);
+    device.destroy(medium);
+    vkDestroyPipeline(device.handle, selectReceivers, nullptr);
+    vkDestroyPipeline(device.handle, probeUpdate, nullptr);
+    vkDestroyPipeline(device.handle, capture, nullptr);
+    vkDestroyPipeline(device.handle, update, nullptr);
+    vkDestroyPipelineLayout(device.handle, layout, nullptr);
+}
+} // namespace cosmic::vk

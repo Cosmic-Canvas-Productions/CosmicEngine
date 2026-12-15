@@ -1,0 +1,14 @@
+[
+  { "ticks": 288, "vertical": 1, "taps": ["Dispatch"] },
+  { "ticks": 144, "vertical": -1 },
+  { "ticks": 144 },
+  { "ticks": 144, "vertical": -1 },
+  { "ticks": 144, "vertical": 1 },
+  { "ticks": 144 },
+  { "ticks": 144, "vertical": 1 },
+  { "ticks": 144, "vertical": -1 },
+  { "ticks": 144 },
+  { "ticks": 144, "vertical": 1 },
+  { "ticks": 144 },
+  { "ticks": 432, "vertical": -1 }
+]

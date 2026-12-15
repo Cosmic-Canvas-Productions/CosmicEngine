@@ -1,0 +1,165 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
+
+namespace Cosmic.Studio;
+
+[StructLayout(LayoutKind.Sequential)]
+internal readonly record struct Pose(Vector3 Eye, Vector3 Target, Vector3 Up, float Fov);
+
+[StructLayout(LayoutKind.Sequential)]
+internal readonly record struct DisplayRequest(uint Width, uint Height, uint Flags, uint Samples,
+    Pose Orbit = default, Vector2 Pointer = default)
+{
+    internal const uint Free = 1, Pick = 2, Cut = 4, Snapshot = 8;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal readonly record struct DragPose(Revision Expected, ulong Object, Matrix4x4 Local);
+
+[StructLayout(LayoutKind.Sequential)]
+internal readonly record struct DisplayFrame(Revision Stamp, ulong Picked, uint HasCamera, uint Errors, Pose Camera);
+
+[StructLayout(LayoutKind.Sequential)]
+internal readonly record struct Batch(ulong Dropped, uint Count, uint WaitNanoseconds, TickInput Sample);
+
+[StructLayout(LayoutKind.Sequential)]
+internal readonly record struct ViewMotion(nint Scripts,nint Frames,uint TypeCount,uint Count,
+    uint Slots,uint SolverMiB,uint UploadMiB,uint GpuMiB);
+
+internal static unsafe partial class Host
+{
+    private const string Library = "CosmicNative";
+    internal static void Verify()
+    {
+        if (sizeof(Pose) != 40 || sizeof(DisplayRequest) != 64 || sizeof(DisplayFrame) != 80 ||
+            sizeof(ViewMotion)!=40 || sizeof(CharacterFrame)!=48 ||
+            sizeof(Batch) != 40 || sizeof(ControlBinding) != 4 || sizeof(TickInput) != 24 || sizeof(DragPose)!=96)
+            throw new InvalidOperationException("Mismatched Studio ABI");
+    }
+
+    [LibraryImport(Library,StringMarshalling=StringMarshalling.Utf8)]
+    internal static partial int cosmic_view_create(uint flags, string? cache, string application, out nint view);
+    [LibraryImport(Library)] internal static partial int cosmic_view_sync(RuntimeHandle owner, nint view,
+        in DragPose gesture, out nint source);
+    [LibraryImport(Library)] internal static partial int cosmic_view_sync_motion(RuntimeHandle owner,nint view,
+        in DragPose gesture,in ViewMotion animation,out nint source);
+    [LibraryImport(Library)] internal static partial int cosmic_view_build(nint view, nint source, uint width, uint height);
+    [LibraryImport(Library)] internal static partial void cosmic_view_release(nint source);
+    [LibraryImport(Library)] internal static partial int cosmic_view_draw(nint view, in DisplayRequest request, uint* pixels,
+        uint count, out DisplayFrame frame);
+    [LibraryImport(Library)] internal static partial void cosmic_view_close(nint view);
+    [LibraryImport(Library)] internal static partial uint cosmic_view_errors();
+
+    [LibraryImport(Library)] internal static partial int cosmic_studio_clock(ControlBinding* keys, uint count, out nint clock);
+    [LibraryImport(Library)] internal static partial void cosmic_studio_key(nint clock, uint source, int down);
+    [LibraryImport(Library)] internal static partial void cosmic_studio_cancel(nint clock);
+    [LibraryImport(Library)] internal static partial int cosmic_studio_plan(nint clock, long nanoseconds, out Batch batch);
+    [LibraryImport(Library)] internal static partial void cosmic_studio_destroy(nint clock);
+}
+
+// Thread-confined. Neither GPU setup nor readback can block an edit by
+// keeping the project gate. A reload that wins during preparation causes
+// another sync with fresh immutable assets.
+internal sealed unsafe class Display : IDisposable
+{
+    private nint view;
+    private DragPose preview;
+    private readonly Func<RuntimeHandle,nint> publish;
+    private readonly GameAnimation? limits;
+    private readonly Func<RuntimeHandle,Cosmic.Dispatcher,ulong,nint>? publishAnimated;
+    private CharacterFrame[] frames=[];
+
+    internal Display(Options options)
+    {
+        Host.Verify();
+        publish = Publish;
+        limits=options.Workspace?.Animation;
+        if (limits!=null) publishAnimated=PublishMotion;
+        Native.Check(Host.cosmic_view_create((options.Validation ? 1u : 0u) | (options.Raster ? 2u : 0u),
+            options.Cache,AppContext.BaseDirectory,out view));
+    }
+
+    private nint Publish(RuntimeHandle owner)
+    {
+        Native.Check(Host.cosmic_view_sync(owner,view,in preview,out nint source));
+        return source;
+    }
+
+    private nint PublishMotion(RuntimeHandle owner,Cosmic.Dispatcher scripts,ulong tick)
+    {
+        int count=scripts.AnimationCount;
+        if (count>4096 || (limits!.Slots!=0 && count>limits.Slots))
+            throw new InvalidOperationException("The level needs more reserved animation slots");
+        if (frames.Length<count) frames=new CharacterFrame[count];
+        var types=count==0 ? Array.Empty<ulong>() : scripts.AnimationTypes;
+        if (count!=0) scripts.ReadFrames(tick,frames);
+        fixed (ulong* ids=types)
+        fixed (CharacterFrame* data=frames)
+        {
+            ViewMotion request=new((nint)ids,(nint)data,(uint)types.Length,(uint)count,limits.Slots,
+                                   limits.SolverMiB,limits.UploadMiB,limits.GpuMiB);
+            Native.Check(Host.cosmic_view_sync_motion(owner,view,in preview,in request,out nint source));
+            return source;
+        }
+    }
+
+    internal void Sync(Project project, DisplayRequest request, CancellationToken stop = default, DragPose gesture = default)
+    {
+        ObjectDisposedException.ThrowIf(view == 0,this);
+        preview=gesture;
+        for (int attempt = 0; attempt < 4; ++attempt)
+        {
+            stop.ThrowIfCancellationRequested();
+            nint source = publishAnimated==null ? project.WithSceneHandle(publish) :
+                project.WithAnimationHandle(publishAnimated);
+            if (source == 0) return;
+            try { Native.Check(Host.cosmic_view_build(view,source,request.Width,request.Height)); }
+            finally { Host.cosmic_view_release(source); }
+        }
+        throw new InvalidOperationException("Assets changed repeatedly during viewport preparation");
+    }
+
+    internal DisplayFrame Draw(DisplayRequest request, Span<uint> pixels)
+    {
+        ObjectDisposedException.ThrowIf(view == 0,this);
+        fixed (uint* data = pixels)
+        {
+            Native.Check(Host.cosmic_view_draw(view,in request,data,(uint)pixels.Length,out var result));
+            return result;
+        }
+    }
+
+    public void Dispose()
+    {
+        Host.cosmic_view_close(view);
+        view = 0;
+    }
+}
+
+internal sealed unsafe class PlayClock : IDisposable
+{
+    private nint instance;
+
+    internal PlayClock(GameActions actions)
+    {
+        Host.Verify();
+        var bindings = actions.Compile();
+        fixed (ControlBinding* data = bindings)
+            Native.Check(Host.cosmic_studio_clock(data,(uint)bindings.Length,out instance));
+    }
+
+    internal Batch Plan(long nanoseconds)
+    {
+        Native.Check(Host.cosmic_studio_plan(instance,nanoseconds,out var result));
+        return result;
+    }
+
+    internal void Key(uint source, bool down) => Host.cosmic_studio_key(instance,source,down ? 1 : 0);
+    internal void Cancel() => Host.cosmic_studio_cancel(instance);
+
+    public void Dispose()
+    {
+        Host.cosmic_studio_destroy(instance);
+        instance = 0;
+    }
+}

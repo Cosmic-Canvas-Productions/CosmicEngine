@@ -1,0 +1,221 @@
+using System.Text.Json;
+
+namespace Cosmic.Tools;
+
+internal enum ProjectTemplate { Empty, DeskFan, Balance }
+
+// The project describes a fixed layout. A manifest cannot point the
+// editor at another project, choose an executable or supply build flags.
+internal sealed partial class GameWorkspace
+{
+    internal const string FileName="Game.cosmicproject";
+    private const int Version=1;
+    internal string Root { get; }
+    internal string Name { get; }
+    internal Guid Id { get; }
+    internal bool Imported { get; }
+    internal GameAnimation? Animation { get; }
+    internal bool EditableLibrary=>Imported && Animation==null;
+    internal string Motion=>Path.Combine(Root,BuiltGame.Motion);
+    private static readonly JsonSerializerOptions MotionFormat=new()
+    {
+        PropertyNamingPolicy=JsonNamingPolicy.CamelCase, AllowDuplicateProperties=false,
+        RespectRequiredConstructorParameters=true, WriteIndented=true
+    };
+    internal string Manifest=>Path.Combine(Root,FileName);
+    internal string Scene=>Path.Combine(Root,"Assets","Game.scene.json");
+    internal string Assets=>Animation!=null ? Path.Combine(Root,BuiltGame.Pack) :
+        Path.Combine(Root,"Assets",Imported ? "Game.library.json" : "Game.assets.json");
+    internal string Saves=>Path.Combine(Root,"Scenes");
+    internal string Scripts=>Path.Combine(Root,"Scripts");
+    internal string ProjectFile=>Path.Combine(Root,"Game.csproj");
+    internal string Api=>Path.Combine(Root,"API","Cosmic.dll");
+    internal string AssemblyPath=>Path.Combine(Root,"bin","Release","net10.0","Game.dll");
+    internal string Cache=>Path.Combine(Root,"Library");
+    internal string ViewCache=>Path.Combine(Cache,"Viewport");
+    internal string ExportFolder=>Path.Combine(Root,"Builds");
+
+    internal CheckpointStore Checkpoints(uint slot,bool writable)
+    {
+        Regular(Root,true);
+        string directory=Path.Combine(Root,"UserData");
+        Directory.CreateDirectory(directory);
+        Regular(directory,true);
+        return new CheckpointStore(new GameSaveSlot(directory,Id,slot),writable);
+    }
+
+    private GameWorkspace(string root,string name,Guid id,bool imported,GameAnimation? animation=null)
+    {
+        if (string.IsNullOrWhiteSpace(name) || name.Length>80 || name.Any(char.IsControl) ||
+            name.Trim()!=name || id==Guid.Empty)
+            throw new InvalidDataException("A project needs a name of 1–80 characters and a unique ID");
+        (Root,Name,Id,Imported)=(root,name,id,imported);
+        Animation=animation;
+    }
+
+    private static void Regular(string path,bool directory=false)
+    {
+        var attrs=File.GetAttributes(path);
+        if ((attrs&FileAttributes.ReparsePoint)!=0 || directory!=((attrs&FileAttributes.Directory)!=0))
+            throw new IOException("Expected a regular project "+(directory ? "directory" : "file")+" at "+path);
+    }
+
+    private static byte[] ReadFile(string path,int limit)
+    {
+        Regular(path);
+        using var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete);
+        if (input.Length>limit) throw new InvalidDataException($"File is larger than {limit} bytes. {path}");
+        var bytes=GC.AllocateUninitializedArray<byte>((int)input.Length);
+        input.ReadExactly(bytes);
+        return bytes;
+    }
+
+    internal static GameWorkspace Open(string file)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(file);
+        string resolved=Path.GetFullPath(file);
+        if (Directory.Exists(resolved)) resolved=Path.Combine(resolved,FileName);
+        if (!Path.GetFileName(resolved).Equals(FileName,OperatingSystem.IsWindows() ?
+                StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            throw new InvalidDataException($"Open a {FileName} file or the folder containing it");
+        string root=Path.GetDirectoryName(resolved)!;
+        Regular(root,true);
+        using var json=JsonDocument.Parse(ReadFile(resolved,16*1024),new JsonDocumentOptions{ MaxDepth=4,AllowDuplicateProperties=false });
+        if (json.RootElement.ValueKind!=JsonValueKind.Object)
+            throw new InvalidDataException("Expected a Cosmic project");
+        var names=new HashSet<string>(StringComparer.Ordinal);
+        string? title=null,content=null;
+        GameAnimation? animation=null;
+        Guid id=default;
+        int version=0;
+        foreach (var property in json.RootElement.EnumerateObject())
+        {
+            if (!names.Add(property.Name)) throw new InvalidDataException("Duplicate project property "+property.Name);
+            var value=property.Value;
+            switch (property.Name)
+            {
+                case "cosmicProject" when value.ValueKind==JsonValueKind.Number && value.TryGetInt32(out version): break;
+                case "id" when value.ValueKind==JsonValueKind.String && value.TryGetGuid(out id): break;
+                case "name" when value.ValueKind==JsonValueKind.String: title=value.GetString(); break;
+                case "content" when value.ValueKind==JsonValueKind.String: content=value.GetString(); break;
+                case "animation" when value.ValueKind==JsonValueKind.Object:
+                    animation=value.Deserialize<GameAnimation>(MotionFormat);
+                    break;
+                default: throw new InvalidDataException("Unknown or invalid project property "+property.Name);
+            }
+        }
+        if (version!=Version || title==null || content is not ("catalog" or "library" or "character") ||
+            (content=="character")!=(animation!=null))
+            throw new InvalidDataException("Incomplete or unsupported Cosmic project");
+        animation?.Validate(false);
+        var result=new GameWorkspace(root,title,id,content!="catalog",animation);
+        Regular(Path.Combine(root,"Assets"),true);
+        Regular(result.Scene);
+        Regular(result.Assets);
+        if (animation!=null) Regular(result.Motion);
+        Regular(result.ProjectFile);
+        Regular(Path.Combine(root,"API"),true);
+        Regular(result.Api);
+        Regular(result.Scripts,true);
+        Regular(result.Saves,true);
+        return result;
+    }
+
+    private static Stream Resource(string name)=>
+        typeof(GameWorkspace).Assembly.GetManifestResourceStream("Cosmic.Templates."+name) ??
+        throw new InvalidOperationException("Missing project template "+name);
+
+    private static void Install(string resource,string path)
+    {
+        using var input=Resource(resource);
+        using var output=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+        input.CopyTo(output);
+        output.Flush(true);
+    }
+
+    // Keep an incomplete project private. An import or template must
+    // finish before the project appears at the requested destination.
+    private sealed class Creation : IDisposable
+    {
+        internal GameWorkspace Game { get; }
+        private readonly GameWorkspace target;
+        private bool published;
+
+        internal Creation(string destination,string name,bool imported,GameAnimation? animation=null)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(destination);
+            string path=Path.TrimEndingDirectorySeparator(Path.GetFullPath(destination));
+            string? parent=Path.GetDirectoryName(path);
+            if (parent==null || !Directory.Exists(parent))
+                throw new DirectoryNotFoundException("Choose a parent folder that already exists");
+            if (Path.Exists(path)) throw new IOException("Choose a new project folder");
+            target=new GameWorkspace(path,name,Guid.NewGuid(),imported,animation);
+            Game=new GameWorkspace(Path.Combine(parent,".cosmic-create-"+Guid.NewGuid().ToString("N")),
+                name,target.Id,imported,animation);
+            Directory.CreateDirectory(Game.Root);
+        }
+
+        internal GameWorkspace Publish(CancellationToken cancel)
+        {
+            cancel.ThrowIfCancellationRequested();
+            Directory.CreateDirectory(Path.Combine(Game.Root,"API"));
+            Directory.CreateDirectory(Game.Saves);
+            File.WriteAllBytes(Path.Combine(Game.Saves,".gitkeep"),[]);
+            Directory.CreateDirectory(Game.Scripts);
+            if (Game.EditableLibrary)
+            {
+                Directory.CreateDirectory(Game.Incoming);
+                File.WriteAllBytes(Path.Combine(Game.Scripts,".gitkeep"),[]);
+            }
+            Install("Game.csproj",Game.ProjectFile);
+            File.Copy(typeof(Behaviour).Assembly.Location,Game.Api);
+            File.WriteAllText(Path.Combine(Game.Root,".gitignore"),"/bin/\n/obj/\n/Library/\n/Builds/\n/UserData/\n/Scenes/.cosmic-recovery/\n*.cosmic-lock\n*.bak\n");
+            using (var file=new FileStream(Game.Manifest,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+            {
+                if (Game.Animation!=null)
+                    JsonSerializer.Serialize(file,new {cosmicProject=Version,id=Game.Id,name=Game.Name,
+                        content="character",animation=Game.Animation},MotionFormat);
+                else
+                    JsonSerializer.Serialize(file,new {cosmicProject=Version,id=Game.Id,name=Game.Name,
+                        content=Game.Imported ? "library" : "catalog"},new JsonSerializerOptions{WriteIndented=true});
+                file.Flush(true);
+            }
+            _=Open(Game.Root);
+            cancel.ThrowIfCancellationRequested();
+            Directory.Move(Game.Root,target.Root);
+            published=true;
+            return target;
+        }
+
+        public void Dispose()
+        {
+            if (published || !Directory.Exists(Game.Root)) return;
+            Regular(Game.Root,true);
+            Directory.Delete(Game.Root,true);
+        }
+    }
+
+    internal static GameWorkspace Create(string destination,string name,ProjectTemplate template,
+        CancellationToken cancel=default)
+    {
+        if (!Enum.IsDefined(template)) throw new ArgumentOutOfRangeException(nameof(template));
+        cancel.ThrowIfCancellationRequested();
+        using var draft=new Creation(destination,name,false);
+        var pending=draft.Game;
+        Directory.CreateDirectory(Path.Combine(pending.Root,"Assets"));
+        Directory.CreateDirectory(pending.Scripts);
+        Install("Gallery.json",pending.Assets);
+        if (template==ProjectTemplate.Balance)
+        {
+            Install("Balance.json",pending.Scene);
+            Install("Beam.cs",Path.Combine(pending.Scripts,"Beam.cs"));
+            Install("Markers.cs",Path.Combine(pending.Scripts,"Markers.cs"));
+        }
+        else
+        {
+            Install(template==ProjectTemplate.DeskFan ? "Fan.json" : "Empty.json",pending.Scene);
+            Install("Rotor.cs",Path.Combine(pending.Scripts,"Rotor.cs"));
+        }
+        return draft.Publish(cancel);
+    }
+}

@@ -1,0 +1,387 @@
+#include "RayScene.hpp"
+#include <Renderer/Lighting.hpp>
+
+#include <algorithm>
+#include <bit>
+#include <iostream>
+#include <stdexcept>
+
+namespace cosmic::vk {
+namespace {
+constexpr auto bottom = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+constexpr auto top = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
+constexpr auto addressable = VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+constexpr auto instanceData = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | addressable;
+constexpr VkDeviceSize scratchBudget = 64ull << 20;
+constexpr auto pass = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
+
+VkDeviceSize alignUp(VkDeviceSize n, VkDeviceSize alignment) {
+    return (n + alignment - 1) & ~(alignment - 1);
+}
+
+VkAccelerationStructureBuildGeometryInfoKHR description(VkAccelerationStructureTypeKHR type,
+                                                         const VkAccelerationStructureGeometryKHR& geometry, bool dynamic = false) {
+    VkAccelerationStructureBuildGeometryInfoKHR build{
+        VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR};
+    build.type = type;
+    build.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+    if (dynamic) build.flags |= VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR;
+    build.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+    build.geometryCount = 1;
+    build.pGeometries = &geometry;
+    return build;
+}
+
+void allocate(Device& device, Acceleration& out, VkAccelerationStructureTypeKHR type,
+              const VkAccelerationStructureGeometryKHR& geometry, uint32_t count, bool dynamic = false) {
+    const auto build = description(type, geometry, dynamic);
+    VkAccelerationStructureBuildSizesInfoKHR size{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
+    device.rays.sizes(device.handle, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &build, &count, &size);
+    Acceleration next{};
+    next.bytes = size.accelerationStructureSize;
+    const auto scratch = dynamic ? std::max(size.buildScratchSize,size.updateScratchSize) : size.buildScratchSize;
+    next.scratchSize = alignUp(scratch,device.rays.limits.minAccelerationStructureScratchOffsetAlignment);
+    device.localBuffer(next.storage, next.bytes, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | addressable);
+    try {
+        VkAccelerationStructureCreateInfoKHR create{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR};
+        create.buffer = next.storage.handle;
+        create.size = next.bytes;
+        create.type = type;
+        VkAccelerationStructureKHR handle{};
+        check(device.rays.create(device.handle, &create, nullptr, &handle), "Create acceleration structure");
+        next.handle = handle;
+        VkAccelerationStructureDeviceAddressInfoKHR query{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR};
+        query.accelerationStructure = handle;
+        next.address = device.rays.address(device.handle, &query);
+        if (!next.address) throw std::runtime_error("Missing acceleration structure address");
+    } catch (...) {
+        next.destroy(device);
+        throw;
+    }
+    out = next;
+}
+
+VkAccelerationStructureGeometryKHR instanceGeometry(VkDeviceAddress address) {
+    VkAccelerationStructureGeometryKHR geometry{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};
+    geometry.geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR;
+    geometry.geometry.instances = {VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR};
+    geometry.geometry.instances.data.deviceAddress = address;
+    return geometry;
+}
+
+// Dependencies within the build pass. The graph supplies the subsequent
+// build-to-query transition. Scratch memory can be recycled between batches.
+void buildBarrier(VkCommandBuffer cmd, bool previousQueries = false) {
+    VkMemoryBarrier2 memory{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    memory.srcStageMask = previousQueries ? VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT : pass;
+    memory.dstStageMask = pass;
+    memory.srcAccessMask = VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+    if (previousQueries) memory.srcAccessMask |= VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR;
+    memory.dstAccessMask = VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR |
+                           VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+    VkDependencyInfo info{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    info.memoryBarrierCount = 1;
+    info.pMemoryBarriers = &memory;
+    vkCmdPipelineBarrier2(cmd, &info);
+}
+} // namespace
+
+void Acceleration::destroy(Device& device) {
+    if (handle) device.rays.destroy(device.handle, handle, nullptr);
+    device.destroy(storage);
+    *this = {};
+}
+
+void RayFrame::destroy(Device& device) {
+    top.destroy(device);
+    device.destroy(instances);
+    device.destroy(scratch);
+}
+
+void RayScene::init(Device& device, VkBuffer vertexBuffer, VkBuffer indexBuffer, const Geometry& source,
+                    uint32_t frames, bool cache, uint32_t filterImages, bool software, bool grouped) {
+    const SkyDistribution distribution(*source.environment);
+    const auto bytes = std::as_bytes(std::span(distribution.entries));
+    const Device::StaticUpload streams[] = {{skyDistribution, bytes, 0}};
+    device.uploadStatic(streams);
+    if (software) cpu.init(device, source);
+    else {
+        vertices = device.address(vertexBuffer);
+        indices = device.address(indexBuffer);
+        maxVertex = uint32_t(source.vertices.size()) - 1;
+    }
+    const auto type = software ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
+    constexpr auto both = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
+    std::vector<VkDescriptorSetLayoutBinding> bindings{
+        {0, type, 1, both, nullptr},
+        {1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, both, nullptr},
+        {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, both, nullptr}
+    };
+    if (software) {
+        bindings.push_back({23, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, both, nullptr});
+        bindings.push_back({24, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr});
+    }
+    if (cache) {
+        bindings.push_back({22, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1,
+                            VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT, nullptr});
+        for (uint32_t i = 3; i <= 7; ++i)
+            bindings.push_back({i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1,
+                                VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT, nullptr});
+    }
+    for (uint32_t i = 0; i < filterImages; ++i) {
+        const auto stages = grouped && (i == 3 || i == 6) ? both : VK_SHADER_STAGE_FRAGMENT_BIT;
+        bindings.push_back({8 + i, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VkShaderStageFlags(stages), nullptr});
+    }
+    if (grouped) {
+        constexpr auto compute = VK_SHADER_STAGE_COMPUTE_BIT;
+        bindings.push_back({25,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1,compute,nullptr});
+        bindings.push_back({26,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1,compute,nullptr});
+        bindings.push_back({27,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,compute,nullptr});
+    }
+    VkDescriptorSetLayoutCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    info.bindingCount = uint32_t(std::size(bindings));
+    info.pBindings = bindings.data();
+    check(vkCreateDescriptorSetLayout(device.handle, &info, nullptr, &layout), "Create ray layout");
+    const VkDescriptorPoolSize sizes[] = {
+        {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, frames * (1 + filterImages)},
+        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, frames * ((cache ? 7u : 1u) + (software ? 2u : 0u) + uint32_t(grouped))},
+        {software ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, frames},
+        {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 2u*frames}
+    };
+    VkDescriptorPoolCreateInfo create{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    create.poolSizeCount = uint32_t(std::size(sizes)) - uint32_t(!grouped);
+    create.pPoolSizes = sizes;
+    create.maxSets = frames;
+    check(vkCreateDescriptorPool(device.handle, &create, nullptr, &pool), "Create ray descriptor pool");
+}
+
+void RayScene::initFrame(Device& device, RayFrame& frame) {
+    VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    alloc.descriptorPool = pool;
+    alloc.descriptorSetCount = 1;
+    alloc.pSetLayouts = &layout;
+    check(vkAllocateDescriptorSets(device.handle, &alloc, &frame.set), "Allocate ray descriptor");
+    if (cpu) cpu.bind(device, frame.set);
+    const VkDescriptorBufferInfo buffer{skyDistribution.handle, 0, VK_WHOLE_SIZE};
+    VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    write.dstSet = frame.set;
+    write.dstBinding = 2;
+    write.descriptorCount = 1;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    write.pBufferInfo = &buffer;
+    vkUpdateDescriptorSets(device.handle, 1, &write, 0, nullptr);
+}
+
+void RayScene::bindPrevious(Device& device, RayFrame& frame, VkImageView previous, VkImageView current) {
+    const VkDescriptorImageInfo image{VK_NULL_HANDLE, previous, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    write.dstSet = frame.set;
+    write.dstBinding = 1;
+    write.descriptorCount = 1;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+    write.pImageInfo = &image;
+    vkUpdateDescriptorSets(device.handle, 1, &write, 0, nullptr);
+    if (cpu) {
+        const VkDescriptorImageInfo target{VK_NULL_HANDLE,current,VK_IMAGE_LAYOUT_GENERAL};
+        write.dstBinding = 24;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+        write.pImageInfo = &target;
+        vkUpdateDescriptorSets(device.handle, 1, &write, 0, nullptr);
+    }
+}
+
+VkAccelerationStructureGeometryKHR RayScene::triangles(MeshRange range) const {
+    VkAccelerationStructureGeometryKHR geometry{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};
+    geometry.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
+    geometry.flags = VK_GEOMETRY_OPAQUE_BIT_KHR;
+    auto& data = geometry.geometry.triangles;
+    data = {VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR};
+    data.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
+    data.vertexData.deviceAddress = vertices + offsetof(Vertex, position);
+    data.vertexStride = sizeof(Vertex);
+    data.maxVertex = maxVertex;
+    data.indexType = VK_INDEX_TYPE_UINT32;
+    data.indexData.deviceAddress = indices + sizeof(uint32_t) * range.firstIndex;
+    return geometry;
+}
+
+void RayScene::prepare(Device& device, RayFrame& frame, const RenderScene& scene, std::span<const Draw> draws) {
+    if (cpu) return cpu.prepare(device,frame,scene,draws);
+    // Drop a large first-use scratch arena once this slot's fence is signaled.
+    if (frame.scratchBytes > std::max<VkDeviceSize>(frame.reusableBytes * 2, 1ull << 20)) {
+        device.destroy(frame.scratch);
+        frame.scratchBytes = 0;
+    }
+    // The slot's TLAS may still match after switching back to this scene.
+    // Shared, in-place BLAS poses can belong to the intervening scene.
+    frame.dirty = frame.sceneId != scene.id() || frame.revision != scene.worldRevision() ||
+                  (scene.deformation() && activeScene != scene.id());
+    frame.pending.clear();
+    if (!frame.dirty) return;
+    if (draws.size() > 0x1000000u || draws.size() > device.rays.limits.maxInstanceCount)
+        throw std::length_error("Too many ray scene instances");
+
+    if (!frame.capacity || frame.capacity < draws.size()) {
+        const auto capacity = uint32_t(std::min<uint64_t>(device.rays.limits.maxInstanceCount,
+            std::bit_ceil(std::max(1u, uint32_t(draws.size())))));
+        Buffer instances;
+        Acceleration replacement{};
+        device.buffer(instances, capacity * sizeof(VkAccelerationStructureInstanceKHR), instanceData);
+        try {
+            allocate(device, replacement, top, instanceGeometry(device.address(instances.handle)), capacity);
+        } catch (...) {
+            device.destroy(instances);
+            throw;
+        }
+        // If a later allocation or acquisition fails this new TLAS has
+        // never been built, even if the application returns to the old scene.
+        frame.sceneId = 0;
+        frame.top.destroy(device);
+        device.destroy(frame.instances);
+        frame.capacity = capacity;
+        frame.instances = instances;
+        frame.top = replacement;
+        VkWriteDescriptorSetAccelerationStructureKHR link{
+            VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR};
+        link.accelerationStructureCount = 1;
+        link.pAccelerationStructures = &frame.top.handle;
+        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, &link};
+        write.dstSet = frame.set;
+        write.descriptorCount = 1;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
+        vkUpdateDescriptorSets(device.handle, 1, &write, 0, nullptr);
+    }
+
+    frame.count = 0;
+    VkDeviceSize sum = 0, largest = frame.top.scratchSize, refits = 0;
+    auto* out = static_cast<VkAccelerationStructureInstanceKHR*>(frame.instances.mapped);
+    for (uint32_t i = 0; i < draws.size(); ++i) {
+        const auto& d = draws[i];
+        if (!d.rayMask()) continue;
+        const uint64_t key = (uint64_t(d.mesh.firstIndex) << 32) | d.mesh.indexCount;
+        auto& mesh = meshes[key];
+        if (!mesh.bottom.handle) {
+            if (d.mesh.indexCount / 3 > device.rays.limits.maxPrimitiveCount)
+                throw std::length_error("Mesh exceeds acceleration structure primitive count");
+            mesh.range = d.mesh;
+            mesh.primitive = d.primitiveIndex;
+            mesh.dynamic = scene.deformation() && scene.deformation()->section(d.primitiveIndex);
+            allocate(device, mesh.bottom, bottom, triangles(d.mesh), d.mesh.indexCount / 3, mesh.dynamic);
+            totalBytes += mesh.bottom.bytes;
+        }
+        const bool changed = mesh.dynamic && (mesh.sceneId != scene.id() ||
+                                              mesh.revision != scene.poseRevision(mesh.primitive));
+        if ((!mesh.submitted || changed) && std::ranges::find(frame.pending, &mesh) == frame.pending.end()) {
+            frame.pending.push_back(&mesh);
+            if (mesh.dynamic) refits += mesh.bottom.scratchSize;
+            sum += mesh.bottom.scratchSize;
+            largest = std::max(largest, mesh.bottom.scratchSize);
+        }
+
+        // One BLAS per primitive lets an instance override just
+        // one of its material slots, including the shadow mask.
+        VkAccelerationStructureInstanceKHR record{};
+        const auto& world = scene.records()[d.instanceSlot].world;
+        for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 4; ++c)
+                record.transform.matrix[r][c] = world[c][r];
+        record.instanceCustomIndex = i & 0x00ffffffu;
+        record.mask = d.rayMask();
+        record.instanceShaderBindingTableRecordOffset = d.pane ? 1 : 0;
+        record.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
+        if (d.masked) record.flags |= VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR;
+        record.accelerationStructureReference = mesh.bottom.address;
+        out[frame.count++] = record;
+    }
+    check(vmaFlushAllocation(device.allocator, frame.instances.allocation, 0, VK_WHOLE_SIZE), "Flush ray instances");
+    const auto bytes = std::max(largest, std::min(sum, scratchBudget)) +
+                       device.rays.limits.minAccelerationStructureScratchOffsetAlignment;
+    if (refits || !frame.reusableBytes)
+        frame.reusableBytes = std::max(frame.top.scratchSize,std::min(refits,scratchBudget)) +
+                              device.rays.limits.minAccelerationStructureScratchOffsetAlignment;
+    if (frame.scratchBytes < bytes) {
+        Buffer scratch;
+        device.localBuffer(scratch, bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | addressable);
+        device.destroy(frame.scratch);
+        frame.scratch = scratch;
+        frame.scratchBytes = bytes;
+    }
+}
+
+void RayScene::record(Device& device, VkCommandBuffer cmd, const RayFrame& frame) const {
+    if (!frame.dirty) return;
+    const auto base = device.address(frame.scratch.handle);
+    const auto start = alignUp(base, device.rays.limits.minAccelerationStructureScratchOffsetAlignment);
+    if (!frame.pending.empty()) {
+        // A shared bottom level can still be in use by the other slot.
+        if (std::ranges::any_of(frame.pending,&RayMesh::submitted)) buildBarrier(cmd,true);
+        // vkCmdBuildAccelerationStructuresKHR does not order builds in the
+        // same call. Give each BLAS its own aligned interval in this batch.
+        const auto count = frame.pending.size();
+        std::vector<VkAccelerationStructureGeometryKHR> inputs(count);
+        std::vector<VkAccelerationStructureBuildGeometryInfoKHR> builds(count);
+        std::vector<VkAccelerationStructureBuildRangeInfoKHR> ranges(count);
+        std::vector<const VkAccelerationStructureBuildRangeInfoKHR*> pointers(count);
+        uint32_t first = 0;
+        auto cursor = start;
+        auto submit = [&](uint32_t end) {
+            device.rays.build(cmd, end - first, builds.data() + first, pointers.data() + first);
+            buildBarrier(cmd);
+            first = end;
+            cursor = start;
+        };
+        for (uint32_t i = 0; i < count; ++i) {
+            const auto& mesh = *frame.pending[i];
+            if (cursor + mesh.bottom.scratchSize > base + frame.scratchBytes) submit(i);
+            inputs[i] = triangles(mesh.range);
+            builds[i] = description(bottom, inputs[i], mesh.dynamic);
+            if (mesh.submitted) {
+                // Topology, index values, geometry flags and counts are fixed.
+                builds[i].mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR;
+                builds[i].srcAccelerationStructure = mesh.bottom.handle;
+            }
+            builds[i].dstAccelerationStructure = mesh.bottom.handle;
+            builds[i].scratchData.deviceAddress = cursor;
+            cursor += mesh.bottom.scratchSize;
+            ranges[i].primitiveCount = mesh.range.indexCount / 3;
+            pointers[i] = &ranges[i];
+        }
+        submit(uint32_t(count));
+    }
+    const auto input = instanceGeometry(device.address(frame.instances.handle));
+    auto build = description(top, input);
+    build.dstAccelerationStructure = frame.top.handle;
+    build.scratchData.deviceAddress = start;
+    const VkAccelerationStructureBuildRangeInfoKHR range{frame.count, 0, 0, 0};
+    const auto* ranges = &range;
+    device.rays.build(cmd, 1, &build, &ranges);
+}
+
+void RayScene::submitted(RayFrame& frame, const RenderScene& scene, SceneStats& stats) {
+    if (!frame.dirty) return;
+    frame.sceneId = scene.id();
+    frame.revision = scene.worldRevision();
+    stats.raySceneBuilt = true;
+    activeScene = scene.id();
+    for (auto* mesh : frame.pending) {
+        if (mesh->submitted) ++stats.geometryRefits;
+        else ++stats.geometryBuilds;
+        mesh->submitted = true;
+        if (mesh->dynamic) {
+            mesh->sceneId = scene.id();
+            mesh->revision = scene.poseRevision(mesh->primitive);
+        }
+    }
+    if (stats.geometryBuilds)
+        std::cout << "Ray scene: " << meshes.size() << " BLAS (" << double(totalBytes) / 1048576.0
+                  << " MiB), " << frame.count << " instances\n";
+}
+
+void RayScene::destroy(Device& device) {
+    for (auto& entry : meshes) entry.second.bottom.destroy(device);
+    device.destroy(skyDistribution);
+    device.destroy(cpu.geometry);
+    vkDestroyDescriptorPool(device.handle, pool, nullptr);
+    vkDestroyDescriptorSetLayout(device.handle, layout, nullptr);
+}
+} // namespace cosmic::vk

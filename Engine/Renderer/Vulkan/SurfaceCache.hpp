@@ -1,0 +1,103 @@
+#pragma once
+
+#include "Device.hpp"
+#include <Assets/SurfaceAtlas.hpp>
+#include <Renderer/RenderScene.hpp>
+#include <Renderer/Lighting.hpp>
+#include <Renderer/SurfaceRefresh.hpp>
+#include <Renderer/SurfaceLayers.hpp>
+#include <Renderer/TextureQueue.hpp>
+#include <array>
+#include <memory>
+
+namespace cosmic::vk {
+
+struct SurfaceAllocation {
+    explicit SurfaceAllocation(Device& device) : owner(device) {}
+    SurfaceAllocation(const SurfaceAllocation&) = delete;
+    SurfaceAllocation& operator=(const SurfaceAllocation&) = delete;
+    ~SurfaceAllocation();
+    Device& owner;
+    Buffer surfaces;
+    std::array<Buffer,2> lighting{};
+};
+
+struct SurfaceFrame {
+    std::shared_ptr<SurfaceAllocation> storage;
+    Buffer mapping;
+    size_t entries{};
+    uint64_t sceneId{}, revision{};
+    uint32_t groups{}, packets{}, texels{}, posed{};
+};
+
+// Lighting lives independently of the swapchain and camera. Each submission
+// reads a completed transport iteration and produces the next one.
+class SurfaceCache {
+public:
+    void init(Device& device, PipelineBatch& batch, std::span<const VkDescriptorSetLayout> sets, const Geometry& geometry,
+              const RayShaders& shaders, uint32_t volumeTile, RayQuality quality, bool localUpdates, uint32_t budgetMiB,
+              bool softwareTracing);
+    void prepare(Device& device, SurfaceFrame& frame, VkDescriptorSet set, const RenderScene& scene,
+                 std::span<const Draw> draws, const Lighting& lighting, const Fog& layer,
+                 const streaming::TextureQueue* textures, const LightState* motionHistory);
+    // Bind this tick's completed solution to another camera. Keep
+    // mapping storage separate because those slots have distinct fences.
+    void reuse(Device& device, SurfaceFrame& frame, VkDescriptorSet set, const RenderScene& scene,
+               std::span<const Draw> draws);
+    void recordMedium(VkCommandBuffer cmd, std::span<const VkDescriptorSet> sets) const;
+    void record(VkCommandBuffer cmd, const SurfaceFrame& frame, std::span<const VkDescriptorSet> sets,
+                bool capture) const;
+    void submitted(const RenderScene& scene, const SurfaceFrame& frame, SceneStats& stats);
+    void destroy(Device& device);
+    explicit operator bool() const { return update != VK_NULL_HANDLE; }
+    VkBuffer surfaceBuffer() const { return storage ? storage->surfaces.handle : VK_NULL_HANDLE; }
+    VkBuffer mediumBuffer() const { return medium.handle; }
+    VkBuffer output() const { return storage ? storage->lighting[write].handle : VK_NULL_HANDLE; }
+    VkBuffer previous() const { return storage ? storage->lighting[1-write].handle : VK_NULL_HANDLE; }
+    void restart() { age = 0; }
+    uint32_t iteration() const { return recapture && !tracking && !solarHistory && !remap && !movingLights ? 0u : age; }
+    bool trackingMotion() const { return tracking; }
+
+private:
+    void bind(Device& device, SurfaceFrame& frame, VkDescriptorSet set, bool shared);
+    void reserve(Device& device, std::span<const Draw> draws, bool stationary);
+    void map(Device& device, SurfaceFrame& frame, const RenderScene& scene, std::span<const Draw> draws,
+             const cards::Changes& changes, const streaming::TextureQueue* textures, bool reserveQueue);
+    VkPipelineLayout layout{};
+    VkPipeline capture{}, update{}, probeUpdate{}, selectReceivers{};
+    std::vector<SurfaceAtlas::Range> ranges;
+    Buffer atlasData, medium;
+    uint32_t dimension{};
+    std::shared_ptr<SurfaceAllocation> storage;
+    bool allowLinks{}, software{};
+    bool allowStationary{}, attemptedStationary{}, reuseStationary{};
+    uint32_t stationaryOffset{}, stationaryCount{};
+    uint32_t samples{}, pages{};
+    uint64_t budget{}, requested{}, atlasBytes{};
+    uint32_t capacity{}, write{}, age{};
+    uint32_t period{1}, warmup{};
+    // The full work list stays stable for transport. A second span in
+    // this frame's mapping can override it for the direct capture pass.
+    struct Selection {
+        uint32_t first{}, groups{}, texels{};
+        bool partial{};
+    } selection;
+    cards::Coverage coverage;
+    cards::LayerIndex layers;
+    std::vector<cards::Pose> poses, pending;
+    uint64_t topology{};
+    uint64_t movingLights{};
+    bool refineLights{}, compact{};
+    bool local{}, tracking{}, replay{}, clipSources{};
+    uint32_t linkOffset{}, lampRays{};
+    bool sampledLast{}, settle{}, solarOnly{};
+    uint32_t solarHistory{};
+    bool recapture = true;
+    bool remap{};
+    uint64_t textureRevision{}, pendingTextures{};
+    uint64_t sceneId{}, revision{};
+    LightState illumination;
+    Fog fog{};
+};
+
+} // namespace cosmic::vk

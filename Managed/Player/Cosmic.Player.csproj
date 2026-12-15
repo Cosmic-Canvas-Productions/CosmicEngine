@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DisableRuntimeMarshalling>true</DisableRuntimeMarshalling>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Cosmic/Cosmic.csproj" />
+    <!-- Copy the bundled sample for the default player. A built game has
+         its own script assembly and its own dependency closure. -->
+    <ProjectReference Include="../Orbit/Orbit.csproj" ReferenceOutputAssembly="false"
+                      OutputItemType="Content" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../Orbit/Observatory.scene.json" Link="Assets/Observatory.scene.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../Orbit/Orbit.assets.json" Link="Assets/Orbit.assets.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../Engine/Renderer/Display.clut" Link="Assets/Display.clut" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,14 @@
+# Lightwell. Table coordinates are meters along world X and Z.
+lightwell 1
+start -1.96 1.04
+target -1.54 -0.90
+target  1.59 -0.82
+target  0.62  1.08
+post   -0.34 -0.65 0.18
+post    1.71  0.37 0.19
+post   -0.89  0.58 0.19
+# Eye, look-at, vertical field of view in degrees
+camera 0.16 4.93 4.32   0 0.84 -0.16   40
+camera -2.94 2.45 3.66   0 0.89 -0.06   46
+# An optional up vector sets roll and supports a straight overhead camera.
+camera 0.0 6.50 0.0   0 0.83 0.0   42   0 0 -1

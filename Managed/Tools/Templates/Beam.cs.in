@@ -1,0 +1,249 @@
+using Cosmic;
+using System.Numerics;
+
+[assembly: SaveOnCheckpoint(0)]
+[assembly: GameAction(1, "Brake", "Key.Space", "Pad.South")]
+[assembly: GameAction(2, "Restart", "Key.R", "Pad.North")]
+
+namespace Balance;
+
+// One play owns this state. Move a station along its local X axis in
+// Studio to change the course without changing the controls.
+internal sealed class Course
+{
+    internal readonly Vector3?[] Markers = new Vector3?[3];
+    internal readonly float[] Stations = new float[3];
+    internal bool HasBeam;
+    internal int Cleared;
+    internal float Progress;
+}
+
+[Script(1)]
+public sealed class Beam : Behaviour, IPlayReady, IAfterPhysics, ISaveState
+{
+    [Expose(1)] public ObjectReference Ball;
+    [Expose(2)] public ObjectReference NearRail;
+    [Expose(3)] public ObjectReference FarRail;
+    [Expose(4, Minimum = 4, Maximum = 15)] public float TiltDegrees = 11;
+    [Expose(5, Minimum = .2, Maximum = 3)] public float HoldSeconds = .65f;
+
+    [Observe(10)] public int Score;
+    [Observe(11)] public float Target;
+    [Observe(12)] public float Position;
+    [Observe(13)] public float Speed;
+    [Observe(14)] public float Angle;
+    [Observe(15)] public float Progress;
+    [Observe(16)] public bool Complete;
+    [Observe(17)] public int ElapsedTicks;
+
+    private Course course = null!;
+    private BodyHandle beam, ball, near, far;
+    private BodyPose center, nearStart, farStart;
+    private Vector3 axis;
+    private float turnSpeed, rideHeight, halfWidth, brakeStrength;
+    private bool supported;
+    private int held;
+    private bool running;
+
+    // Save course progress at each station. A new play starts the ball
+    // at its authored position with a fresh solver and an empty brake.
+    private float oldTilt, oldHold;
+    private Vector3 oldStations;
+    private bool pendingSave;
+    private Vector3 Stations => new(course.Stations[0],course.Stations[1],course.Stations[2]);
+
+    public uint StateVersion => 1;
+    public void WriteState(StateWriter writer)
+    {
+        writer.Write(Score);
+        writer.Write(ElapsedTicks);
+        writer.Write(TiltDegrees);
+        writer.Write(HoldSeconds);
+        writer.Write(Stations);
+    }
+
+    public void ReadState(ref StateReader reader, uint version, ulong savedTick)
+    {
+        if (version != 1) throw new System.IO.InvalidDataException("Unknown Balance save version.");
+        Score = reader.ReadInt32();
+        ElapsedTicks = reader.ReadInt32();
+        oldTilt = reader.ReadSingle();
+        oldHold = reader.ReadSingle();
+        oldStations = reader.ReadVector3();
+        if (Score is < 0 or > 3 || ElapsedTicks < Score || (ulong)ElapsedTicks > savedTick ||
+            !(oldTilt is >= 4 and <= 15) || !(oldHold is >= .2f and <= 3) ||
+            !float.IsFinite(oldStations.X) || !float.IsFinite(oldStations.Y) || !float.IsFinite(oldStations.Z))
+            throw new System.IO.InvalidDataException("Invalid Balance checkpoint.");
+    }
+
+    private void SaveProgress(ScriptContext item)
+    {
+        // Keep only the newest score if the disk is still busy. Ordinary
+        // Studio play and input replays have no automatic writer.
+        pendingSave = item.Checkpoint.Phase == CheckpointPhase.Writing;
+        if (!pendingSave) item.TryRequestCheckpoint();
+    }
+
+    public override void OnStart(ScriptContext item)
+    {
+        course = item.Shared<Course>();
+        if (course.HasBeam) throw new InvalidOperationException("Keep one Beam per course.");
+        course.HasBeam = true;
+        var world = item.Physics;
+        if (!world.TryGetAuthoredBody(item.ObjectId, out var board) ||
+            !world.TryGetAuthoredBody(Ball.Id, out var marble) ||
+            !world.TryGetAuthoredBody(NearRail.Id, out var front) ||
+            !world.TryGetAuthoredBody(FarRail.Id, out var back) ||
+            Ball.Id == NearRail.Id || Ball.Id == FarRail.Id || NearRail.Id == FarRail.Id ||
+            item.ObjectId == Ball.Id || item.ObjectId == NearRail.Id || item.ObjectId == FarRail.Id)
+            throw new InvalidOperationException("Set up four distinct authored bodies for the beam, ball and two rails.");
+
+        if (marble.Motion != BodyMotion.Dynamic || marble.Shape.Type != ColliderKind.Sphere ||
+            (marble.Flags & (BodyFlags.Sensor | BodyFlags.LockRotation)) != 0 || marble.GravityFactor <= 0)
+            throw new InvalidOperationException("The ball needs a solid dynamic sphere with gravity and free rotation.");
+
+        CheckSurface(board, marble, "beam");
+        CheckSurface(front, marble, "front guide");
+        CheckSurface(back, marble, "rear guide");
+        rideHeight = marble.Shape.Size.X + board.Shape.Size.Y;
+        halfWidth = board.Shape.Size.Z;
+        brakeStrength = 18 * marble.Mass;
+        if (!world.TryGetAuthoredSettings(out var settings))
+            world.Configure(new PhysicsSettings { Substeps = 2 });
+        else if (settings.Substeps < 2)
+            throw new InvalidOperationException("Set at least two physics substeps for the moving beam.");
+    }
+
+    private static void CheckSurface(BodyDefinition surface, BodyDefinition marble, string name)
+    {
+        if (surface.Motion != BodyMotion.Kinematic || surface.Shape.Type != ColliderKind.Box ||
+            (surface.Flags & BodyFlags.Sensor) != 0)
+            throw new InvalidOperationException($"The {name} needs a solid kinematic box.");
+        if ((surface.Mask & (1u << (int)marble.Layer)) == 0 || (marble.Mask & (1u << (int)surface.Layer)) == 0)
+            throw new InvalidOperationException($"Set the layer masks so the {name} and the ball can collide.");
+    }
+
+    public void OnReady(ScriptContext item)
+    {
+        var world = item.Physics;
+        if (!world.TryGetBody(item.ObjectId, out beam) || !world.TryGetBody(Ball.Id, out ball) ||
+            !world.TryGetBody(NearRail.Id, out near) || !world.TryGetBody(FarRail.Id, out far))
+            throw new InvalidOperationException("Physics did not start for all four moving bodies.");
+        center = world.Pose(beam);
+        for (int i = 0; i < course.Stations.Length; ++i)
+        {
+            if (course.Markers[i] is not { } marker)
+                throw new InvalidOperationException("Provide one marker for each station.");
+            var local = Vector3.Transform(marker - center.Position, Quaternion.Conjugate(center.Rotation));
+            if (MathF.Abs(local.X) > 2.6f || MathF.Abs(local.Y - .154f) > .015f || MathF.Abs(local.Z) > .015f)
+                throw new InvalidOperationException("Keep the three stations on the beam between -2.6 and +2.6 m.");
+            float x = course.Stations[i] = local.X;
+            for (int j = 0; j < i; ++j)
+                if (MathF.Abs(x - course.Stations[j]) < .74f)
+                    throw new InvalidOperationException("Separate the markers by at least 0.74 m along the beam.");
+        }
+
+        nearStart = world.Pose(near);
+        farStart = world.Pose(far);
+        axis = Vector3.Transform(Vector3.UnitZ, center.Rotation);
+        if (item.RestoredTick.HasValue &&
+            (oldTilt != TiltDegrees || oldHold != HoldSeconds || oldStations != Stations))
+        {
+            // Moving a station or changing the difficulty starts a new
+            // course. Leave the prior file alone until the next milestone.
+            Score = ElapsedTicks = 0;
+            item.Log("Course changed. Starting at the first station.");
+        }
+        course.Cleared = Score;
+        Complete = Score == course.Stations.Length;
+        Progress = course.Progress = Complete ? 1 : 0;
+        Target = course.Stations[Math.Min(Score, course.Stations.Length - 1)];
+        Measure(center, world.Pose(ball));
+        item.Log(Complete ? "All three stations are complete. Press R to play again." :
+            "A and D tilt the beam. Hold Space to settle the ball above the lit marker.");
+    }
+
+    public override void FixedUpdate(ScriptContext item)
+    {
+        if (item.Buttons.Pressed(2))
+        {
+            Complete = running = false;
+            held = Score = course.Cleared = ElapsedTicks = 0;
+            Target = course.Stations[0];
+            Progress = course.Progress = 0;
+            pendingSave = true;
+        }
+        if (pendingSave) SaveProgress(item);
+
+        // Tilt all three authored bodies around the same pin. The ball
+        // moves under gravity, friction and the optional magnetic brake.
+        bool brake = Complete || item.Buttons.Down(1);
+        float input = Math.Clamp(item.Move.X, -1, 1);
+        running |= input != 0;
+        float goal = brake ? 0 : -input * TiltDegrees;
+        // A step change in angular speed can launch the ball at the
+        // ends of the beam. Limit both the rate and acceleration.
+        float dt = (float)item.Time.DeltaSeconds;
+        float rate = Math.Clamp(5 * (goal - Angle), -32, 32);
+        turnSpeed += Math.Clamp(rate - turnSpeed, -110 * dt, 110 * dt);
+        Angle += turnSpeed * dt;
+        var tilt = Quaternion.CreateFromAxisAngle(axis, Angle * (MathF.PI / 180));
+        Move(item, beam, center, tilt);
+        Move(item, near, nearStart, tilt);
+        Move(item, far, farStart, tilt);
+
+        if (brake)
+        {
+            var world = item.Physics;
+            var tangent = Vector3.Transform(Vector3.UnitX, world.Pose(beam).Rotation);
+            float speed = Vector3.Dot(world.Pose(ball).LinearVelocity, tangent);
+            if (MathF.Abs(speed) > .001f) world.AddForce(ball, -brakeStrength * speed * tangent);
+        }
+    }
+
+    private void Move(ScriptContext item, BodyHandle body, BodyPose rest, Quaternion tilt)
+    {
+        var position = center.Position + Vector3.Transform(rest.Position - center.Position, tilt);
+        item.Physics.MoveKinematic(body, position, Quaternion.Normalize(tilt * rest.Rotation));
+    }
+
+    private void Measure(BodyPose board, BodyPose marble)
+    {
+        var along = Vector3.Transform(Vector3.UnitX, board.Rotation);
+        var offset = marble.Position - board.Position;
+        Position = Vector3.Dot(offset, along);
+        var normal = Vector3.Transform(Vector3.UnitY, board.Rotation);
+        var across = Vector3.Transform(Vector3.UnitZ, board.Rotation);
+        supported = MathF.Abs(Vector3.Dot(offset, normal) - rideHeight) < .02f &&
+                    MathF.Abs(Vector3.Dot(offset, across)) < halfWidth;
+        var surface = board.LinearVelocity + Vector3.Cross(board.AngularVelocity, offset);
+        Speed = Vector3.Dot(marble.LinearVelocity - surface, along);
+    }
+
+    public void AfterPhysics(ScriptContext item)
+    {
+        var world = item.Physics;
+        Measure(world.Pose(beam), world.Pose(ball));
+        if (Complete || !running) return;
+        if (ElapsedTicks < int.MaxValue) ++ElapsedTicks;
+
+        bool settled = supported && MathF.Abs(Position - Target) < .37f && MathF.Abs(Speed) < .27f &&
+                       MathF.Abs(Angle) < 2;
+        held = settled ? held + 1 : 0;
+        Progress = course.Progress = Math.Min(1, held * (float)item.Time.DeltaSeconds / HoldSeconds);
+        if (Progress < 1) return;
+        held = 0;
+        course.Cleared = ++Score;
+        if (Score == course.Stations.Length)
+        {
+            Complete = true;
+            item.Log($"Balanced all three stations in {ElapsedTicks} ticks. Press R to play again.");
+        }
+        else
+        {
+            Progress = course.Progress = 0;
+            Target = course.Stations[Score];
+        }
+        SaveProgress(item);
+    }
+}

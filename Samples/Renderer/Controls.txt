@@ -1,0 +1,165 @@
+Cosmic Engine  /  Renderer sandbox
+Windows x64, Vulkan 1.3
+
+Sponza
+  Right mouse drag     Look around
+  Left click           Inspect a surface, Shift to include panes
+  Tab / Shift + Tab    Toggle the second camera / change its view
+  U / Shift + U        Cycle main / inset render scale with temporal AA
+  W A S D              Fly forward, left, back and right
+  Q / E                Descend / ascend
+  Shift                Move faster
+  Wheel                Adjust speed
+  1 / 2 / 3            Courtyard / upper gallery / arcade
+  R                    Return to the starting view
+  L                    Toggle the luminance display pass
+  T                    Cycle ACES 2.0, AgX, filmic and neutral
+  [ / ]                Lower / raise exposure by half a stop
+  H                    Cycle lighting presets or advance the solar clock one hour
+  K                    Toggle flashlight in --spot and --flashlight scenes
+  F / Space            Toggle the camera tour / pause animation
+  J                    Toggle water on the paving
+  P                    Switch to or from the path tracer when available
+  M                    Bypass or restore metering when started with --meter auto
+  B                    Bypass or restore local exposure with --local-exposure 1
+  C                    Add a courtyard column, move it, then remove it
+  Esc                  Exit
+
+CosmicSandbox.exe --view 3 --capture arcade.png saves a frame and exits.
+For bounded texture detail use --texture-mib 256 --upload-kib 2048.
+Reserve part of that budget for mip 1 with --texture-half-mib 64.
+With a cooked Sponza.cbc7 and BC-capable GPU, add --texture-format bc7.
+Add --wait-textures for a blocking capture. The default loads all textures.
+Use --offscreen --frames 45 --capture palace.exr for a windowless HDR export.
+
+Sponza selects visibility rendering, then conventional deferred rendering,
+then forward rendering according to device support. Override the choice with
+--visibility, --gbuffer or --forward. Both deferred paths use one sample.
+Forward uses up to 4x MSAA. Use --forward --no-msaa for a single sample.
+
+Use --debug ids to show each visible triangle in a different color.
+Both deferred paths support --debug base, --debug normal, --debug surface,
+--debug velocity and --debug depth. Move the camera to see motion vectors.
+The debug views bypass overlays and the display effects.
+
+GTAO runs on both deferred paths. Use --ao temporal (default), --ao spatial
+or --ao off. Set the radius in meters with --ao-radius 0.6.
+Use --debug ao, --debug ao-raw, --debug edges, --debug history, --debug hiz
+or --debug direct to inspect visibility, filtering and lighting.
+CosmicSandbox.exe --debug ao --frames 16 --capture ambient.png saves the
+filtered result with 16 frames of history available.
+
+Use --garden citrus, --garden ivy or --garden both for potted trees and vines.
+--leaf-thickness 0.1..8 scales how far light travels in a leaf. Try 0.5 or 2.
+Use --debug leaf-optics, leaf-furnace or leaf-reciprocity at 384x192.
+Use --fabric banners, --fabric shade or --fabric both to add pierced
+textiles to the courtyard. The original scene is the default.
+--fabric-transmission 0..1 changes the weave, preserving the pierced pattern.
+Try --fabric both --breeze 3.8 2.3 to simulate the banners and sunshade.
+--breeze X Z sets courtyard wind up to 12 m/s. Space pauses the scene.
+Use --scene-time 1.5 to hold the cloth still during a progressive exposure.
+Use --debug sheet-furnace or sheet-reciprocity at 384x192 to check both sides.
+Use --column to start Sponza with a duplicate column in the courtyard.
+Sponza automatically uses GPU frustum culling on supported hardware.
+Use --direct to bypass culling or --fixed-indirect to use fixed draw slots.
+Combine --validation and --profile to compare GPU commands with CPU bounds.
+--present fifo (default), mailbox or immediate controls presentation.
+Immediate may tear. Unavailable modes fall back to FIFO.
+Use --profile to print graph steps, GPU timings and memory by target.
+--pipeline-workers 1..16 overrides startup compilation concurrency.
+The default uses up to six CPU threads. Choose 1 for a serial measurement.
+--benchmark includes heap totals. Compare --no-target-reuse to allocate
+separate storage for all transient images. Use --luminance to start
+with the grayscale display pass. Both options also work with the orrery.
+Driver pipelines are cached in PipelineCache beside the program. Use a
+trusted local folder with --pipeline-cache directory or disable disk use
+with --no-pipeline-cache. --profile shows cache hits, driver timings and startup stages.
+
+Lighting and camera
+  Default noon EV100 is 9.35 with surface GI or 11 with the panorama alone.
+  Defaults include --exposure 0 --sun-lux 85000 --sky-lux 9000.
+  Use --quality balanced, high (default) or ultra. Force --gi cache for
+  surface GI. Use --gi off --rays off for the raster shadow map and IBL.
+  Use --rays software --path-trace --size 384x216 for compute traversal.
+  --render-scale .6666667 shades at two thirds of each output dimension.
+  Range 0.5 to 1. Requires deferred temporal AA. P stays full resolution.
+  High uses --sampling adaptive. Compare --sampling fixed for two broad
+  rays per pixel. --debug ray-budget shows their distribution.
+  --cut-sampling adaptive traces three broad rays in smooth regions and
+  six at geometric boundaries on a High camera cut. Default is uniform.
+  Use --taa off to disable temporal AA and --no-denoise to inspect raw GI.
+  Compare --debug coverage, cache-direct, cache-indirect, diffuse, reflections,
+  variance, light-history, filtered-sun, sun-reference, lamps, fog and transmittance.
+  --debug sun-reference traces 256 solar directions without visibility filtering.
+  Use --sky atmosphere for physical daylight or --sky panorama for HDR.
+  Try --sun-time 2026-06-21T11:24:00Z --day-rate 480 --site 42.641 18.109
+  --north 180 --meter auto --local-exposure .9 to watch shadows travel.
+  Use --local-contrast .68 .42 to retain shadow and highlight contrast.
+  Try --sky atmosphere --sun-angle 22 66 --aerosol 1 --ozone 300.
+  Inspect --debug sky, sky-diffuse or sky-reflection on an equal-area chart.
+  --clouds 0.60 --wind 14 -5 enables animated weather with X,Z velocity in m/s.
+  Compare --sky-update auto with --sky-update full for a complete ray march.
+  --cloud-base 1400 --cloud-depth 1700 --cloud-extinction 0.024 --cloud-offset 0 0
+  Space pauses wind and camera playback. The path tracer freezes the weather.
+  --debug cloud-shadow displays direct sunlight transmitted over 512 m.
+  --debug furnace or reciprocity --size 384x192 produces BSDF test charts.
+  Capture to EXR and use renderer.furnace in CTest for numerical checks.
+  --decal-opacity 0.55 controls FBX wall stains in raster and reference
+  rendering. Use 0 for bare stone, 1 for the full painted opacity.
+  Glass defaults to --glass-ior 1.52 --glass-mm 6 --glass-absorption 3.
+  Set --glass-layers 2 or 3 for additional sheets with 12 mm air gaps.
+  Inspect --debug glass or --debug pane-hit at the window using
+  --eye -1.7 2.4 -4.5 --target -1.7 2.4 -6.2 --fov 40.
+  Use --fog 0.003 for light haze. Use --wet 0.53 --puddles 0.85 for pools.
+  Try --lighting golden --fog 0.006 or --lighting night --meter auto.
+  Use --tour --fps 30 to play the camera track, or --at 7 for a still.
+  Add --benchmark --frames 900 --size 2560x1440 for a full timing run.
+  Set --focus 2 in meters. Add --focal-mm 45 --sensor-mm 24 --f-stop 1.4
+  or --aperture-mm 16 for a finite pupil with either rendering mode.
+  Use --blades 7 --blade-angle 12 --iris-aspect 0.8 to shape highlights.
+  Try --at 7.5 --focal-mm 45 --focus 2 --rack-focus 12 4 --f-stop 1.4
+  for a four-second pull from the near pillar to the arcade.
+  Add --shutter-angle 180 to --tour or --at for a half-frame shutter.
+  Pair --f-stop with --shutter 0.008 --iso 100 for exposure and motion.
+  Use --sequence-exr directory or --sequence directory with --frames N
+  for numbered EXRs or PNGs. Existing frames are protected.
+  Use --path-trace --spp 4 --frames 128 --capture reference.exr for 512
+  samples per pixel. Set the same --ev100 on all reference comparisons.
+  EXR includes depth of field and motion in exposed linear RGB before glare. Add --capture-lens
+  to include the lens and meter. PNG saves the completed display image.
+
+Use --lamps mesh (default) for the actual FBX diffusers and bulbs.
+Use --lamps sphere for approximate local lights or --debug emitters
+to inspect the mesh-light sampling chart.
+Use --lamp-scale 0 to switch off the original fixtures.
+Add --flashlight 1700 for a camera-mounted light in lumens.
+Add --spot lm x y z tx ty tz innerDeg outerDeg kelvin for each fixed light.
+For example, --spot 1820 -12.7 3.92 1.28 -14.97 2.43 0 10 23 2880.
+Use --tonemap aces, agx, filmic or neutral. --color-chart displays the
+reference ramps. --debug photometry shows gray cards at 1, 2, 4 and 6 m
+from a test light plus a sky-lit card. This view bypasses tone mapping.
+
+Keep Assets/Display.clut beside the executable or one directory up.
+Sponza also needs Sponza.cscene, Sponza.ccards and Kloppenheim.cibl in Assets.
+Software tracing additionally uses Sponza.cbvh.
+Sponza 2022, Frank Meinl and Anton Kaplanyan, Intel Sample
+Library. See Assets/credits_license.txt for credits and terms.
+
+Orrery
+  Use --orrery to open the procedural scene. Builds without Sponza start here.
+  Left drag to orbit, wheel to zoom, Space to pause, R to reset, Esc to exit.
+
+Long sessions
+  --soak-csv run.csv writes a new checkpoint log, with 18000 frames by default.
+  --soak-interval N sets the number of frames per row (default 300).
+  --frames N sets the duration. Use up to 10000000 frames with --soak-csv.
+  Add --validation for Vulkan diagnostics. Use separately from image capture,
+  --benchmark-csv and --profile. Every checkpoint drains the GPU.
+
+Device recovery
+  --diagnostics requests Vulkan fault reports and pass checkpoints when supported.
+  --recover-device keeps source geometry in memory for one attempt to recover
+  from device loss while rendering. F8 requests a deliberate restart in this mode.
+  --restart-every N recreates a healthy renderer during a fixed-length capture.
+
+Third-party notices are in the licenses directory.

@@ -1,0 +1,926 @@
+#include "ContentFixture.hpp"
+
+#include <Core/Diagnostics.hpp>
+#include <Scene/Session.hpp>
+#include <Platform/PublishFile.hpp>
+
+#include <cmath>
+#include <cstring>
+#include <future>
+#include <iostream>
+
+namespace {
+using namespace content_test;
+
+void checkGeometry(const cc::Library& lib) {
+    check(lib.meshes().size() == 1 && lib.materials().size() == 2 && !lib.mesh(0) && !lib.material(3),
+          "Wrong imported resources");
+    const auto& m = *lib.meshes()[0].data;
+    const auto& bounds = lib.meshes()[0].bounds;
+    check(bounds.lower == glm::vec3(-1,-1,0) && bounds.upper == glm::vec3(1,1,0),
+          "Incorrect bounds for indexed vertices");
+    check(lib.meshes()[0].cookedBytes()+2*1024*2 == lib.stats().cookedBytes,
+          "Wrong mesh or pixel byte counts");
+    check(m.vertices.size() == 6 && m.indices.size() == 6 && m.sections.size() == 2 &&
+          m.sections[0].firstIndex == 0 && m.sections[1].firstIndex == 3 && m.sections[1].indexCount == 3,
+          "Incorrect primitive layout");
+    check(m.vertices[0].uv == glm::vec2(0,1) && m.vertices[3].uv == glm::vec2(1,0) &&
+          m.vertices[4].position == glm::vec3(-1,1,0) && m.vertices[5].normal == glm::vec3(0,0,1),
+          "Incorrect interleaved corner data");
+}
+
+void importModel() {
+    Fixture f;
+    auto first = f.create();
+    checkGeometry(*first);
+    check(first->stats().chartsBaked == 1 && first->stats().chartBytes && first->stats().chartScratchPeak &&
+          first->mesh(1)->charts && first->mesh(1)->charts->texels,"No mesh-local lighting charts");
+    check(first->stats().imagesDecoded == 3 && first->stats().imageScratchPeak &&
+          first->files().size() == 4 && first->warnings().empty(),
+          "Missing source files or material images");
+    uint64_t bytesRead{};
+    for (auto& file : first->files().subspan(1)) {
+        bytesRead += file.size;
+        const auto staged = f.directory/cosmic::pathFromUtf8(file.path);
+        check(read(staged) == read(f.root/staged.filename()),"Importer staged different source bytes");
+    }
+    check(bytesRead == first->stats().bytesRead,"Project creation reread its sources");
+    check(first->mesh(1)->origin.files.size() == 2 && first->material(1)->origin.files.size() == 2 &&
+          first->material(2)->origin.files.size() == 1,"Wrong resource dependencies");
+    check(std::ranges::equal(first->sourceUsers(0),std::array{0u,1u,2u}) &&
+          std::ranges::equal(first->sourceUsers(first->mesh(1)->origin.files.back()),std::array{0u}) &&
+          std::ranges::equal(first->sourceUsers(first->material(1)->origin.files.back()),std::array{1u}),
+          "Wrong reverse file index");
+    try {
+        (void)first->sourceUsers(4);
+        throw std::runtime_error("Invalid source index accepted");
+    } catch (const std::out_of_range&) {}
+    const auto& p = *first->material(1)->data;
+    check(p.color.size() == 1024 && p.surface.size() == 1024 && p.cutoff == .2f && !p.decal,
+          "Incorrect material data");
+    for (size_t i = 0; i < p.color.size(); i += 4) {
+        check(p.color[i] == 100 && p.color[i+1] == 131 && p.color[i+2] == 200 && p.color[i+3] == 96,
+              "Incorrect sRGB multiplication or alpha");
+        check(p.surface[i] == 171 && p.surface[i+1] == 43 && p.surface[i+2] == 101 && p.surface[i+3] == 36,
+              "Wrong normal orientation, roughness or metallic channel");
+    }
+    const auto& gold = *first->material(2)->data;
+    check(gold.color[0] == 237 && gold.color[1] == 206 && gold.color[2] == 75 &&
+          gold.surface[0] == 128 && gold.surface[2] == 115 && gold.surface[3] == 255,
+          "Incorrect factor-only material");
+    auto session = cosmic::scene::Session::load(f.scene);
+    session.setCatalog(session.revision(),first->catalog());
+    const auto& objects = session.document().objects;
+    check(objects.size() == 3 && objects[0].name == "Anchor" && objects[1].name == "Child" &&
+          objects[1].transform.parent == objects[0].transform.id && objects[2].camera &&
+          session.world().matrices()[1][3].x == .125f,"Lost initial hierarchy or camera");
+    reject([&] { f.create(); });
+    check(read(f.original) == model() && read(f.root/f.texture) == image(blue),"Modified source material");
+    auto second = cc::Library::open(f.recipe,first,1);
+    check(second->digest() == first->digest() && second->stats().meshesReused == 1 &&
+          second->mesh(1)->charts == first->mesh(1)->charts && !second->stats().chartsBaked &&
+          second->stats().materialsReused == 2 && !second->stats().imagesDecoded,"Unchanged import was rebuilt");
+
+    const auto time = fs::last_write_time(f.source/f.texture);
+    write(f.source/f.texture,image(red));
+    fs::last_write_time(f.source/f.texture,time);
+    auto third = cc::Library::open(f.recipe,second);
+    check(first->sameLayout(*third) && first->digest() != third->digest() &&
+          third->mesh(1)->charts == first->mesh(1)->charts && !third->stats().chartsBaked &&
+          first->mesh(1)->data == third->mesh(1)->data && first->material(2)->data == third->material(2)->data &&
+          first->material(1)->data != third->material(1)->data &&
+          third->material(1)->data->surface == p.surface && third->material(1)->data->color[0] == 212 &&
+          third->stats().imagesDecoded == 1 && p.color[0] == 100,"Wrong image invalidation or changed old revision");
+    write(f.source/"Shape.bin",shape(-.9f));
+    auto fourth = cc::Library::open(f.recipe,third);
+    check(fourth->mesh(1)->data != third->mesh(1)->data && fourth->stats().materialsReused == 2 &&
+          fourth->mesh(1)->charts != third->mesh(1)->charts && fourth->stats().chartsBaked == 1 &&
+          !fourth->stats().imagesDecoded,"Binary changes invalidated independent surfaces or missed a chart");
+    write(f.source/"Panel.gltf",change(model(),std::string(firstPart)+","+secondPart,
+                                                    std::string(secondPart)+","+firstPart));
+    auto reordered = cc::Library::open(f.recipe,fourth);
+    check(reordered->digest() != fourth->digest() && reordered->stats().meshesReused == 1 &&
+          reordered->mesh(1)->charts == fourth->mesh(1)->charts && !reordered->stats().chartsBaked &&
+          reordered->stats().materialsReused == 2 && reordered->sameLayout(*first),
+          "Primitive reordering moved overrides");
+    auto adjusted = change(model(),R"("roughnessFactor":0.5)",R"("roughnessFactor":0.125)");
+    write(f.source/"Panel.gltf",adjusted);
+    auto edited = cc::Library::open(f.recipe,reordered);
+    check(edited->stats().meshesReused == 1 && edited->stats().materialsReused == 1 &&
+          edited->stats().imagesDecoded == 1 && edited->material(1)->data->surface[2] == 25,
+          "Changing roughness should recook only the roughness map");
+    write(f.source/"Panel.gltf",change(adjusted,"Tile","Gold"));
+    reject([&] { cc::Library::open(f.recipe,edited); });
+    check(edited->material(1)->data->surface[2] == 25 && session.catalog()->entries().size() == 3,
+          "Bad reload altered active resources");
+    // Both paints borrow all three images, with different factors.
+    // The alpha-weighted color cannot share a filter with an opaque one.
+    auto shared = change(model(),R"("name":"Gold","pbrMetallicRoughness":{)",
+        R"("name":"Gold","alphaMode":"MASK","normalTexture":{"index":2},"pbrMetallicRoughness":{"metallicRoughnessTexture":{"index":1},"baseColorTexture":{"index":0},)");
+    write(f.source/"Panel.gltf",shared);
+    auto together = cc::Library::open(f.recipe,{},4);
+    auto single = cc::Library::open(f.recipe,{},1);
+    check(together->stats().imagesDecoded == 3 && single->stats().imagesDecoded == 3 &&
+          together->material(1)->data->color != together->material(2)->data->color &&
+          together->material(2)->data->color == single->material(2)->data->color &&
+          together->material(2)->data->surface == single->material(2)->data->surface,
+          "Shared image filtering repeated work or reused material factors");
+    write(f.source/"Panel.gltf",change(shared,R"("name":"Gold","alphaMode":"MASK")",
+                                              R"("name":"Gold","alphaMode":"OPAQUE")"));
+    auto distinct = cc::Library::open(f.recipe);
+    check(distinct->stats().imagesDecoded == 4 && distinct->material(2)->data->color[3] == 255,
+          "Opaque color incorrectly shared alpha-weighted filtering");
+    std::stop_source stop;
+    stop.request_stop();
+    reject([&] { cc::Library::open(f.recipe,edited,4,stop.get_token()); });
+}
+
+void largeImageReload() {
+    Fixture f;
+    const auto source = f.create();
+    const auto path = f.source/f.texture;
+    // A valid 1 MiB PNG text chunk immediately before IEND forces a
+    // chunk boundary. Both images have the same encoded length.
+    auto large = [](const auto& pixels) {
+        auto png = image(pixels);
+        std::string text("\0\x10\0\0tEXtNote\0",13);
+        text.append(1'048'571,' ');
+        text.append("\x95\xab\x51\xec",4);
+        png.insert(png.size()-12,text);
+        return png;
+    };
+    const auto paint = large(blue);
+    write(path,paint);
+    const auto first = cc::Library::open(f.recipe,source);
+    const auto same = cc::Library::open(f.recipe,first);
+    check(!first->stats().hashOnlyBytes && same->stats().hashOnlyBytes == paint.size() &&
+          same->stats().bytesRead == first->stats().bytesRead && !same->stats().imagesDecoded &&
+          same->material(1)->data == first->material(1)->data,"Unexpected large image work");
+
+    auto pending = f.directory/"pending";
+    fs::create_directory(pending);
+    cc::Loader verifier(2);
+    auto next = verifier.stageSource(f.recipe,same,f.original,pending/"Table");
+    check(next.library->stats().hashOnlyBytes >= paint.size() &&
+          next.library->material(1)->data == same->material(1)->data &&
+          next.library->mesh(1)->charts == same->mesh(1)->charts &&
+          next.library->stats().meshesReused == 1 && next.library->stats().materialsReused == 2,
+          "The previous revision was not retained while staging a large dependency");
+    const auto time = fs::last_write_time(path);
+    write(path,large(red));
+    fs::last_write_time(path,time);
+    reject([&] { (void)verifier.stageSource(f.recipe,same,f.original,pending/"Different"); });
+    check(!fs::exists(pending/"Different"),"Late model change reached staging");
+    const auto changed = cc::Library::open(f.recipe,same);
+    check(changed->stats().hashOnlyBytes == paint.size() && changed->stats().imagesDecoded == 1 &&
+          changed->stats().bytesRead == first->stats().bytesRead+paint.size() &&
+          changed->material(1)->data->color[0] == 212 && same->material(1)->data->color[0] == 100,
+          "Missed a large edited image or lost the accepted revision");
+    auto partial = paint;
+    partial[partial.size()-17] ^= 1;
+    write(path,partial);
+    reject([&] { (void)cc::Library::open(f.recipe,changed); });
+}
+
+void composition() {
+    Fixture f;
+    const auto first = f.create();
+    const auto old = read(f.recipe), scene = read(f.scene);
+    const auto next = f.directory/"Extended.library.json";
+    const auto extra = cosmic::pathFromUtf8("Source/Spare Ω.gltf");
+    const auto spare = change(model(),"Shape.bin","Extra.bin");
+    write(f.directory/extra,spare);
+    cc::Loader loader(3);
+    reject([&] { loader.addSource(f.recipe,extra,next); }); // missing Extra.bin
+    write(f.source/"Extra.bin",shape(-2.f));
+    reject([&] { loader.addSource(f.recipe,extra,f.recipe); });
+    reject([&] { loader.addSource(f.recipe,extra,f.root/"Escaped.json"); });
+    reject([&] { loader.addSource(f.recipe,"../Panel.gltf",next); });
+    reject([&] { loader.addSource(f.recipe,f.original,next); });
+    reject([&] { loader.addSource(f.recipe,"Source/Panel.gltf",next); });
+    reject([&] { loader.addSource(f.recipe,extra,next,{{"Absent"}}); });
+    reject([&] { loader.addSource(f.recipe,extra,next,{{},2}); });
+    std::stop_source cancelled;
+    cancelled.request_stop();
+    reject([&] { loader.addSource(f.recipe,extra,next,{},first,cancelled.get_token()); });
+    const auto cancelledPack = f.root/"Cancelled.cpack";
+    reject([&] { first->saveNew(cancelledPack,cancelled.get_token()); });
+    check(!fs::exists(cancelledPack),"Cancelled cooking left a pack");
+    check(!fs::exists(next) && !fs::exists(f.root/"Escaped.json") &&
+          read(f.recipe) == old && read(f.scene) == scene,"Failed extension left output");
+    auto combined = loader.addSource(f.recipe,extra,next,{{"Panel"},0},first);
+    check(combined->files().size() == 6 && combined->meshes().size() == 2 &&
+          combined->materials().size() == 4 && combined->files()[0].path == "Extended.library.json" &&
+          combined->mesh(1)->data == first->mesh(1)->data && combined->mesh(1)->charts == first->mesh(1)->charts &&
+          combined->material(1)->data == first->material(1)->data && combined->stats().chartsBaked == 1 &&
+          combined->mesh(2)->materials == std::vector<uint64_t>{3,4} &&
+          combined->mesh(2)->bounds.lower.x == -2.f && read(f.scene) == scene && read(f.recipe) == old,
+          "Adding art changed prior bindings, discarded reusable charts or failed to remap the new model");
+    const auto texture = combined->material(1)->origin.files.back();
+    check(std::ranges::equal(combined->sourceUsers(texture),std::array{2u,4u}),
+          "Lost a shared texture dependency across files");
+    const auto opened = loader.open(next,combined);
+    check(opened->sameLayout(*combined) && opened->digest() == combined->digest() &&
+          opened->stats().meshesReused == 2 && opened->stats().materialsReused == 4 &&
+          !opened->stats().chartsBaked && !opened->stats().imagesDecoded,
+          "Different combined project after reopening");
+    auto session = cosmic::scene::Session::load(f.scene);
+    session.setCatalog(session.revision(),first->catalog());
+    session.setCatalog(session.revision(),opened->catalog());
+    write(f.source/f.texture,image(red));
+    const auto changed = loader.open(next,opened);
+    check(changed->stats().materialsReused == 2 && changed->stats().meshesReused == 2 &&
+          changed->material(1)->data->color == changed->material(3)->data->color &&
+          changed->material(1)->data->color != first->material(1)->data->color,
+          "Shared source failed to invalidate both models");
+    changed->saveNew(f.pack);
+    const auto cooked = loader.open(f.pack);
+    check(cooked->digest() == changed->digest() && cooked->sameLayout(*changed) &&
+          std::ranges::equal(cooked->sourceUsers(texture),std::array{2u,4u}),"Missed packed shared source");
+    // Two distinct sources, identical data. Keep the two bindings and
+    // provenance records, but share the heavy immutable parts.
+    write(f.source/"Extra.bin",shape());
+    const auto shared = loader.open(next);
+    uint64_t expected{};
+    for (const auto& file : shared->files()) expected += file.size;
+    check(shared->stats().bytesRead == expected && shared->stats().imagesDecoded == 3 &&
+          shared->stats().chartsBaked == 1 && shared->mesh(1)->data == shared->mesh(2)->data &&
+          shared->mesh(1)->charts == shared->mesh(2)->charts &&
+          shared->mesh(1)->origin.files != shared->mesh(2)->origin.files &&
+          shared->mesh(1)->materials != shared->mesh(2)->materials &&
+          shared->material(1)->data == shared->material(3)->data &&
+          shared->stats().chartBytes == 2*shared->mesh(1)->charts->bytes(),
+          "Duplicate work or lost identity on shared layers and geometry");
+    const auto compact = f.root/"Shared.cpack";
+    shared->saveNew(compact);
+    auto offline = loader.open(compact);
+    check(offline->mesh(1)->data == offline->mesh(2)->data &&
+          offline->mesh(1)->charts == offline->mesh(2)->charts &&
+          offline->mesh(1)->materials != offline->mesh(2)->materials &&
+          offline->material(1)->data == offline->material(3)->data &&
+          offline->mesh(2)->storage == cc::Storage{0,0} && offline->material(4)->storage == cc::Storage{1,1} &&
+          offline->stats().payloadBytes == shared->stats().payloadBytes &&
+          offline->stats().payloadBytes*2 == offline->stats().cookedBytes &&
+          offline->stats().geometryStreams == 1 && offline->stats().pixelStreams == 2,
+          "Shared payload expanded or changed in the pack");
+    offline->saveNew(f.root/"Second.cpack");
+    check(read(compact) == read(f.root/"Second.cpack"),"Shared pack round trip changed its representation");
+    write(f.source/"Extra.bin",shape(-3.f));
+    const auto separated = loader.open(next,shared);
+    check(separated->mesh(1)->data == shared->mesh(2)->data &&
+          separated->mesh(2)->data != shared->mesh(2)->data && separated->stats().chartsBaked == 1 &&
+          separated->mesh(1)->bounds.lower.x == -1 && separated->mesh(2)->bounds.lower.x == -3 &&
+          !separated->stats().imagesDecoded,"Shared data did not detach cleanly on edit");
+    // Merge in the other direction. The second object's existing data
+    // may be reused, but the pack must match a fresh load either way.
+    write(f.source/"Shape.bin",shape(-3.f));
+    const auto joined = loader.open(next,separated);
+    check(joined->mesh(1)->data == joined->mesh(2)->data && joined->stats().geometryStreams == 1,
+          "Merging a changed first mesh retained a redundant stream");
+    joined->saveNew(f.root/"Incremental.cpack");
+    loader.open(next)->saveNew(f.root/"Fresh.cpack");
+    check(read(f.root/"Incremental.cpack") == read(f.root/"Fresh.cpack"),
+          "Hot edits changed the canonical cooked result");
+    // Sparse IDs are not equivalent to the number of records.
+    const auto gap = f.directory/"Sparse.library.json";
+    write(gap,change(old,R"("id": "1")",R"("id": "18446744073709551614")"));
+    auto sparse = loader.addSource(gap,extra,f.directory/"Last.library.json");
+    check(sparse->mesh(UINT64_MAX) && sparse->mesh(UINT64_MAX-1),"Failed to extend sparse ID space");
+    write(gap,change(old,R"("id": "1")",R"("id": "18446744073709551615")"));
+    reject([&] { loader.addSource(gap,extra,f.directory/"Overflow.library.json"); });
+    check(!fs::exists(f.directory/"Overflow.library.json"),"Published overflowing IDs");
+}
+
+void liveAddition() {
+    Fixture f;
+    const auto first = f.create();
+    const auto prior = read(f.recipe), authored = read(f.scene);
+    const auto pending = f.directory/"pending";
+    const auto mount = cosmic::pathFromUtf8("Second Ω");
+    const auto target = pending/mount;
+    fs::create_directory(pending);
+    cc::Loader loader(2);
+    auto clean = [&] {
+        check(read(f.recipe) == prior && read(f.scene) == authored && !fs::exists(target) &&
+              !fs::exists(f.directory/mount),"Staging affected live project files");
+    };
+    reject([&] { loader.stageSource(f.recipe,{},f.original,target); });
+    reject([&] { loader.stageSource(f.recipe,first,f.original,f.directory/mount); });
+    reject([&] { loader.stageSource(f.recipe,first,f.original,pending/"Source"); });
+    reject([&] { loader.stageSource(f.recipe,first,f.original,target,{{"Absent"}}); });
+    reject([&] { loader.stageSource(f.recipe,first,f.original,target,{{"Panel","Panel"}}); });
+    reject([&] { loader.stageSource(f.recipe,first,f.original,target,{{},2}); });
+    std::stop_source cancelled;
+    cancelled.request_stop();
+    reject([&] { loader.stageSource(f.recipe,first,f.original,target,{},cancelled.get_token()); });
+    const auto kept = pending/"existing";
+    fs::create_directory(kept);
+    write(kept/"mine","original");
+    reject([&] { loader.stageSource(f.recipe,first,f.original,kept); });
+    check(read(kept/"mine") == "original","Failed staging corrupted a prior directory");
+    write(f.original,change(model(),"Shape.bin","Absent.bin"));
+    reject([&] { loader.stageSource(f.recipe,first,f.original,target); });
+    write(f.original,change(model(),"Shape.bin","../Shape.bin"));
+    reject([&] { loader.stageSource(f.recipe,first,f.original,target); });
+    write(f.original,model());
+    clean();
+
+    // Deliberately keep both lengths and timestamps. Neither a changed
+    // dependency nor a changed recipe may silently replace the live set.
+    const auto oldTime = fs::last_write_time(f.recipe);
+    auto changed = prior;
+    const auto digit = changed.find("Panel");
+    if (digit == changed.npos) throw std::runtime_error("No Panel selection");
+    changed[digit]='p';
+    write(f.recipe,changed);
+    fs::last_write_time(f.recipe,oldTime);
+    reject([&] { loader.stageSource(f.recipe,first,f.original,target); });
+    check(read(f.recipe) == changed,"Replaced concurrent recipe");
+    write(f.recipe,prior);
+    const auto bin = f.source/"Shape.bin";
+    const auto date = fs::last_write_time(bin);
+    write(bin,shape(-2.f));
+    fs::last_write_time(bin,date);
+    reject([&] { loader.stageSource(f.recipe,first,f.original,target); });
+    check(read(bin) == shape(-2.f),"Replaced concurrent geometry");
+    write(bin,shape());
+    clean();
+
+    // Choose the same display names and texture bytes as the first model
+    // while changing the geometry. Only the new shape needs a surface chart.
+    write(f.root/"Shape.bin",shape(-3.f));
+    write(f.root/"Unused.png","unused");
+    auto plan = loader.stageSource(f.recipe,first,f.original,target,{{"Panel"},0});
+    const auto& result = *plan.library;
+    check(read(f.recipe) == prior && read(f.scene) == authored && !fs::exists(f.directory/mount) &&
+          read(target/"Panel.gltf") == model() && read(target/"Shape.bin") == shape(-3.f) &&
+          read(target/f.texture) == image(blue) && !fs::exists(target/"Unused.png"),
+          "Staging did not isolate selected dependencies");
+    check(result.meshes().size() == 2 && result.materials().size() == 4 && result.files().size() == 7 &&
+          result.files()[0].path == "Game.library.json" &&
+          result.files()[0].digest == cc::Digest::compute(plan.recipe) &&
+          result.mesh(1)->data == first->mesh(1)->data && result.mesh(1)->charts == first->mesh(1)->charts &&
+          result.mesh(2)->materials == std::vector<uint64_t>{3,4} &&
+          result.mesh(2)->bounds.lower.x == -3.f && result.material(1)->data == result.material(3)->data &&
+          result.stats().chartsBaked == 1 && result.stats().pixelStreams == 2,
+          "The staged library lost IDs, provenance, slot defaults or payload sharing");
+    const auto& branch = plan.scene.objects;
+    check(branch.size() == 2 && branch[0].name == "Anchor" && branch[1].name == "Child" &&
+          branch[1].mesh && branch[1].mesh->asset == 2 && branch[1].mesh->materials == result.mesh(2)->materials &&
+          branch[1].transform.parent == branch[0].transform.id && branch[0].transform.local[3].x == .125f,
+          "Staging lost the imported transforms or bindings");
+
+    // Simulate the editor's final directory publication and recipe switch.
+    cosmic::platform::publishNewDirectory(target,f.directory/mount);
+    write(f.recipe,plan.recipe);
+    write(f.root/"Shape.bin","original is now unavailable");
+    const auto reopened = loader.open(f.recipe);
+    check(reopened->digest() == result.digest() && reopened->stats().pixelStreams == result.stats().pixelStreams &&
+          reopened->mesh(2)->bounds.lower.x == -3.f && read(f.scene) == authored,
+          "The prepared revision differs from a cold open");
+    result.saveNew(f.pack);
+    reopened->saveNew(f.root/"Cold.cpack");
+    check(read(f.pack) == read(f.root/"Cold.cpack"),"Hot and cold additions cooked different bytes");
+    reject([&] { loader.stageSource(f.pack,loader.open(f.pack),f.original,pending/"Pack"); });
+    check(!fs::exists(pending/"Pack"),"Pack accepted an edit");
+
+    write(f.root/"Shape.bin",shape());
+    const auto next = pending/"Third";
+    auto shared = loader.stageSource(f.recipe,reopened,f.original,next);
+    check(shared.library->meshes().size() == 3 && shared.library->mesh(1)->data == shared.library->mesh(3)->data &&
+          shared.library->stats().geometryStreams == 2 && shared.library->stats().chartsBaked == 0 &&
+          read(f.recipe) == plan.recipe,"Repeated addition lost payload sharing");
+    std::cout << "Staged two external models with stable slots, transformed hierarchies, "
+                 "digest conflicts, rollback and cold-open parity\n";
+}
+
+void placedSources() {
+    namespace sc=cosmic::scene;
+    Fixture f;
+    cc::Loader loader(2);
+    const auto original=f.create();
+    check(original->models().empty() && read(f.recipe).find("\"cosmicLibrary\": 1")!=std::string::npos,
+          "Legacy creation unexpectedly changed recipes");
+    reject([&]{loader.readModel(f.recipe,*original,0);});
+    const auto pending=f.root/"Staging", target=pending/"Turntable";
+    fs::create_directory(pending);
+    auto gltf=change(model(),R"("scene":0, "scenes":[{"nodes":[0]}])",
+        R"("scene":0, "scenes":[{"nodes":[0]},{"nodes":[2]}])");
+    gltf=change(gltf,R"("scale":[1,1,1]}])",R"("scale":[1,1,1]},{"name":"Second","mesh":0}])");
+    write(f.original,gltf);
+    const sc::PrefabInfo info{{std::byte{1}}, {std::byte{2}}, "Panel Ω"};
+    const cc::SourceSelection alternate{{"Panel"},1,info};
+    // A project may start with one reusable model. Its assembly should
+    // use exactly the same active nodes as the original scene but omit
+    // the framing camera added by the importer.
+    {
+        auto setup=f.options;
+        setup.selection=alternate;
+        const auto initial=f.root/"Initial";
+        const auto recipe=initial/"Game.library.json";
+        const auto id=sc::PrefabInfo::parseId("01000000000000000000000000000000");
+        check(id==info.project,"Unexpected UUID byte order");
+        reject([]{sc::PrefabInfo::parseId("0100000000000000000000000000000A");});
+        reject([]{sc::PrefabInfo::parseId("1");});
+        auto created=cc::createProject(f.original,initial,setup);
+        auto loaded=loader.open(recipe);
+        auto tree=loader.readModel(recipe,*loaded,0);
+        check(created->models().size()==1 && loaded->models().front().info==info &&
+              std::ranges::equal(created->models(),loaded->models()) &&
+              tree.objects().size()==2 && tree.objects()[1].name=="Second" &&
+              tree.objects()[1].mesh && tree.objects()[1].mesh->asset==1 && !tree.objects()[1].camera,
+              "Model identity or active nodes changed after project creation");
+    }
+    auto plan=loader.stageSource(f.recipe,original,f.original,target,alternate);
+    const auto& lib=*plan.library;
+    check(lib.models().size()==1,"No active model");
+    const auto& file=lib.models().front();
+    check(lib.models().size()==1 && file.info==info && file.sceneIndex==1 && file.objects==2 &&
+          file.materials==2 && file.meshes==1 && file.file==4 && lib.files()[file.file].path=="Turntable/Panel.gltf" &&
+          plan.recipe.find("\"cosmicLibrary\": 2")!=std::string::npos,"Lost alternate scene metadata");
+    const auto ready=sc::Prefab::fromModel(info,std::move(plan.scene)).encode();
+    reject([&]{loader.readModel(f.recipe,lib,0);});
+    cosmic::platform::publishNewDirectory(target,f.directory/"Turntable");
+    write(f.recipe,plan.recipe);
+    check(loader.readModel(f.recipe,lib,0).encode()==ready,"Different tree immediately after publication");
+    const auto reopened=loader.open(f.recipe);
+    auto layout=loader.readModel(f.recipe,*reopened,0);
+    check(layout.encode()==ready && layout.objects()[1].name=="Second" && layout.objects()[1].mesh->asset==2 &&
+          layout.objects()[1].mesh->materials[1]==4 && reopened->digest()==lib.digest() &&
+          std::ranges::equal(reopened->models(),lib.models()),"Alternate glTF scene lost on reopen");
+    reject([&]{loader.readModel(f.recipe,*reopened,1);});
+    std::stop_source cancelled;
+    cancelled.request_stop();
+    reject([&]{loader.readModel(f.recipe,*reopened,0,cancelled.get_token());});
+    const auto base=f.directory/"Turntable", path=base/"Panel.gltf";
+    const auto date=fs::last_write_time(path);
+    write(path,change(gltf,"Second","Backup"));
+    fs::last_write_time(path,date);
+    reject([&]{loader.readModel(f.recipe,*reopened,0);});
+    const auto refreshed=loader.open(f.recipe,reopened);
+    check(loader.readModel(f.recipe,*refreshed,0).objects()[1].name=="Backup" &&
+          layout.objects()[1].name=="Second","Reload changed a previously detached model");
+    write(path,gltf);
+    // Hierarchy reads are independent of textures and external geometry.
+    write(base/f.texture,"bad");
+    write(base/"Shape.bin","bad");
+    check(loader.readModel(f.recipe,*reopened,0).encode()==ready,"A placement recooked payloads");
+    write(base/f.texture,image(blue));
+    write(base/"Shape.bin",shape());
+    const auto date2=fs::last_write_time(f.recipe);
+    for (const auto& invalid : {
+        change(plan.recipe,"\"cosmicLibrary\": 2","\"cosmicLibrary\": 1"),
+        change(plan.recipe,"\"scene\": 1","\"scene\": 2"),
+        change(plan.recipe,"\"scene\": 1","\"scene\": -1"),
+        change(plan.recipe,"\"scene\": 1","\"scene\": 0, \"scene\": 1"),
+        change(plan.recipe,"\"scene\": 1","\"scene\": 4294967296"),
+        change(plan.recipe,"\"scene\": 1","\"script\": 1"),
+        change(plan.recipe,"Panel Ω"," Panel Ω"),
+        change(plan.recipe,"02000000000000000000000000000000","00000000000000000000000000000000"),
+        change(plan.recipe,"02000000000000000000000000000000","A2000000000000000000000000000000")}) {
+        write(f.recipe,invalid);
+        fs::last_write_time(f.recipe,date2);
+        reject([&]{loader.readModel(f.recipe,*reopened,0);});
+        reject([&]{loader.open(f.recipe);});
+    }
+    write(f.recipe,plan.recipe);
+    reject([&]{loader.stageSource(f.recipe,reopened,f.original,pending/"Duplicate",alternate);});
+    auto second=info;
+    second.id[0]=std::byte{3};
+    second.project[0]=std::byte{7};
+    reject([&]{loader.stageSource(f.recipe,reopened,f.original,pending/"Another",{{},{},second});});
+    check(fs::is_empty(pending),"Failed identity checks left a staged folder");
+    second.project=info.project;
+    const auto target2=pending/"Default";
+    auto other=loader.stageSource(f.recipe,reopened,f.original,target2,{{},{},second});
+    check(other.library->models().size()==2 && other.library->models()[0]==file &&
+          !other.library->models()[1].sceneIndex && other.library->models()[1].objects==3,
+          "New source discarded the previous model index");
+    cosmic::platform::publishNewDirectory(target2,f.directory/target2.filename());
+    write(f.recipe,other.recipe);
+    const auto cold=loader.open(f.recipe);
+    check(std::ranges::equal(cold->models(),other.library->models()) &&
+          loader.readModel(f.recipe,*cold,0).encode()==ready &&
+          loader.readModel(f.recipe,*cold,1).objects()[1].name=="Anchor","Model table changed in a cold open");
+    cold->saveNew(f.pack);
+    const auto packed=loader.open(f.pack);
+    check(packed->digest()==cold->digest() && packed->models().empty(),"Unexpected authoring data in cooked pack");
+    reject([&]{loader.readModel(f.pack,*packed,0);});
+}
+
+void aliasAddition() {
+    // When the second source appears, a formerly unshared library can
+    // collapse duplicate geometry streams. The old view must remain valid.
+    Fixture f;
+    auto modelText = model();
+    const auto firstMesh = modelText.find(R"({"name":"Panel","primitives")");
+    const auto end = modelText.find("]}",firstMesh);
+    check(firstMesh != modelText.npos && end != modelText.npos,"Expected panel definition");
+    const auto other = change(modelText.substr(firstMesh,end+2-firstMesh),"Panel","Second");
+    modelText.insert(end+2,","+other);
+    write(f.original,modelText);
+    f.options.selection.meshes = {"Panel","Second"};
+    auto original = f.create();
+    check(original->meshes().size() == 2 && original->stats().geometryStreams == 2,"Expected distinct streams");
+    auto target = f.directory/"prepare"/"Model";
+    fs::create_directory(target.parent_path());
+    cc::Loader loader(2);
+    auto draft = loader.stageSource(f.recipe,original,f.original,target);
+    const auto& result = *draft.library;
+    check(result.meshes().size() == 3 && result.stats().geometryStreams == 1 &&
+          result.stats().chartsBaked == 0 && result.stats().meshesReused == 2 &&
+          result.mesh(1)->data == result.mesh(2)->data && result.mesh(2)->data == result.mesh(3)->data &&
+          original->mesh(1)->data != original->mesh(2)->data,"Failed canonicalization or modified the prior library");
+    cosmic::platform::publishNewDirectory(target,f.directory/"Model");
+    write(f.recipe,draft.recipe);
+    auto cold = loader.open(f.recipe);
+    check(result.digest() == cold->digest() && result.stats().cookedBytes == cold->stats().cookedBytes &&
+          result.stats().payloadBytes == cold->stats().payloadBytes &&
+          result.stats().chartBytes == cold->stats().chartBytes,"Mismatched memory charge");
+    result.saveNew(f.pack);
+    cold->saveNew(f.root/"Cold.cpack");
+    check(read(f.pack) == read(f.root/"Cold.cpack"),"Live addition changed the serialized model");
+}
+
+void chartBudget() {
+    using Atlas = cosmic::SurfaceAtlas;
+    std::vector<cosmic::Vertex> vertices;
+    std::vector<uint32_t> indices;
+    for (uint32_t i = 0; i < 256; ++i) {
+        const auto z = float(i);
+        for (auto v : {glm::vec3(0,0,z),glm::vec3(.75f,0,z),glm::vec3(0,.75f,z)}) {
+            indices.push_back(uint32_t(vertices.size()));
+            vertices.push_back({v,{0,0,1}});
+        }
+    }
+    const std::array requests{Atlas::Request{{0,3*255},1}};
+    const auto dense = Atlas::bake(vertices,indices,requests);
+    check(dense.texels == 255,"Lost a representable surface layer");
+    const auto bake = [&](Atlas::BakeBudget& budget) {
+        Atlas result;
+        result.append(vertices,indices,requests,{},&budget);
+        return result;
+    };
+    cosmic::TrackingResource scratch;
+    Atlas::BakeBudget exact{scratch,dense.bytes()};
+    check(bake(exact).words == dense.words && exact.available == 0 &&
+          !scratch.stats().bytes && scratch.stats().peakBytes,"Incorrect chart accounting");
+    Atlas::BakeBudget small{scratch,dense.bytes()-1};
+    try { bake(small); throw std::runtime_error("Missed the cooked chart budget"); }
+    catch (const std::length_error&) {}
+    check(small.available == dense.bytes()-1 && !scratch.stats().bytes,"Leaked chart budget");
+    cosmic::TrackingResource tiny(4096);
+    Atlas::BakeBudget limited{tiny,dense.bytes()};
+    try { bake(limited); throw std::runtime_error("Missed the projection scratch budget"); }
+    catch (const std::bad_alloc&) {}
+    check(tiny.stats().failures == 1 && !tiny.stats().bytes,"Retained failed chart scratch");
+    try {
+        Atlas::bake(vertices,indices,std::array{Atlas::Request{{0,3*256},1}});
+        throw std::runtime_error("Accepted unrepresentable chart depth");
+    } catch (const std::length_error&) {}
+}
+
+// A failed surface capture should tell a creator which part to fix in a
+// multi-material model. A valid first primitive guards the slot number.
+void densePanel(unsigned count, bool denseFirst) {
+    Fixture f;
+    std::string bin;
+    auto triangle = [&](float z) {
+        for (auto point : {glm::vec2{0,0},glm::vec2{.09375f,0},glm::vec2{0,.09375f}}) {
+            append(bin,point.x);
+            append(bin,point.y);
+            append(bin,z);
+            append(bin,uint16_t(point.x == 0 ? 0 : 65535));
+            append(bin,uint16_t(point.y == 0 ? 0 : 65535));
+        }
+    };
+    triangle(-1.f);
+    for (unsigned i=0;i<count;++i) triangle(float(i)*.125f);
+    const auto vertices = 3*(count+1);
+    const auto bytes = bin.size();
+    for (unsigned i=0;i<vertices;++i) append(bin,uint16_t(i));
+    auto source = change(model(),R"("byteLength":76)",R"("byteLength":)"+std::to_string(bin.size()));
+    source = change(source,R"("byteOffset":64,"byteLength":12)",
+                    R"("byteOffset":)"+std::to_string(bytes)+R"(,"byteLength":)"+std::to_string(2*vertices));
+    source = change(source,R"("byteLength":64)",R"("byteLength":)"+std::to_string(bytes));
+    for (unsigned i=0;i<2;++i)
+        source = change(source,R"("count":4)",R"("count":)"+std::to_string(vertices));
+    source = change(source,R"("byteOffset":6,"count":3)",R"("byteOffset":6,"count":)"+std::to_string(3*count));
+    source = change(source,R"("min":[-1,-1,0],"max":[1,1,0])",
+                    R"("min":[0,0,-1],"max":[0.09375,0.09375,)"+std::to_string((count-1)*.125f)+"]");
+    if (denseFirst) {
+        source = change(source,std::string(firstPart)+","+secondPart,std::string(secondPart)+","+firstPart);
+        // Keep one complete multibyte character. The last label character
+        // straddles the display byte limit and must be omitted in full.
+        source = change(source,R"("name":"Panel")",std::string(R"("name":"PanelΩ'\n)")+
+                        std::string(54,'x')+R"(Ωend")");
+    }
+    write(f.original,source);
+    write(f.root/"Shape.bin",bin);
+    if (count==255) {
+        auto library = f.create();
+        check(library->mesh(1)->charts->texels==256,"Layer boundary changed");
+        return;
+    }
+    try {
+        (void)f.create();
+        throw std::runtime_error("Accepted a 256-layer source primitive");
+    } catch (const std::length_error& error) {
+        const std::string_view message = error.what();
+        if (!message.contains("Panel") || !message.contains("Mesh 1") ||
+            !message.contains(denseFirst ? "primitive 1 " : "primitive 2 ") ||
+            !message.contains(denseFirst ? "material 1 'Gold'" : "material 2 'Gold'") ||
+            !message.contains("255 layers"))
+            throw std::runtime_error(std::string("Incomplete surface diagnostic. ")+error.what());
+        if (denseFirst) {
+            // Compare the exact UTF-8 bytes through the delimiter. This
+            // also exercises the installed SDK without a private text helper.
+            const auto prefix=std::string("Mesh 1 'PanelΩ??")+std::string(54,'x')+"...', primitive 1 ";
+            check(message.starts_with(prefix) && !message.contains('\n') && !message.contains("end"),
+                  "The import diagnostic contains a broken or unbounded name");
+        }
+        check(!fs::exists(f.directory),"Published a partially cooked model");
+    }
+}
+
+void charts() {
+    chartBudget();
+    densePanel(255,false);
+    densePanel(256,false);
+    densePanel(256,true);
+    Fixture f;
+    const auto source = f.create();
+    const auto recipe = read(f.recipe);
+    const auto& original = *source->mesh(1);
+    const auto& atlas = *original.charts;
+    const auto& parts = original.data->sections;
+    std::stop_source stop;
+    stop.request_stop();
+    reject([&] { atlas.validate(parts,8,stop.get_token()); });
+    reject([&] { cosmic::SurfaceAtlas{}.appendCooked(atlas,0,stop.get_token()); });
+    auto verify = [&](const cosmic::SurfaceAtlas& suspect) {
+        reject([&] { suspect.validate(parts,8); });
+        cosmic::SurfaceAtlas upload;
+        reject([&] { upload.appendCooked(suspect,0); });
+        check(upload.words.empty() && upload.ranges.empty(),"Invalid atlas partially installed");
+    };
+    auto bad = atlas;
+    ++bad.pages;
+    verify(bad);
+    bad = atlas;
+    ++bad.texels;
+    verify(bad);
+    bad = atlas;
+    bad.words.push_back(1);
+    verify(bad);
+    bad = atlas;
+    bad.words[4] = UINT32_MAX;
+    verify(bad);
+    bad = atlas;
+    bad.words[bad.ranges[0].samples] = UINT32_MAX;
+    verify(bad);
+    bad = atlas;
+    bad.words[15] = 3;
+    verify(bad);
+    bad = atlas;
+    ++bad.ranges[1].projection;
+    verify(bad);
+    write(f.recipe,change(recipe,R"("chartDensity": 8.0)",R"("chartDensity": 16.0)"));
+    const auto revised = cc::Library::open(f.recipe,source);
+    check(revised->stats().chartsBaked == 1 && revised->mesh(1)->charts != original.charts &&
+          revised->mesh(1)->data == original.data && revised->mesh(1)->charts->texels > atlas.texels &&
+          !revised->stats().imagesDecoded,"Changing density did not rebake just the charts");
+    write(f.recipe,change(recipe,R"("chartDensity": 8.0)",R"("chartDensity": 0)"));
+    const auto omitted = cc::Library::open(f.recipe,revised);
+    check(!omitted->mesh(1)->charts && !omitted->stats().chartBytes && !omitted->stats().chartsBaked,
+          "Zero chart density kept stale charts");
+    omitted->saveNew(f.pack);
+    check(!cc::Library::open(f.pack)->mesh(1)->charts,"Packed charts at zero density");
+}
+
+void pack() {
+    Fixture f;
+    auto source = f.create();
+    source->saveNew(f.pack);
+    reject([&] { source->saveNew(f.pack); });
+    const auto data = read(f.pack);
+    fs::rename(f.directory,f.root/"Offline");
+    auto frozen = cc::Library::open(f.pack);
+    checkGeometry(*frozen);
+    check(frozen->stats().packed && frozen->stats().imagesDecoded == 0 && frozen->stats().bytesRead == data.size() &&
+          !frozen->stats().chartsBaked && frozen->stats().chartBytes == source->stats().chartBytes &&
+          frozen->mesh(1)->charts->words == source->mesh(1)->charts->words &&
+          frozen->digest() == source->digest() && frozen->sameLayout(*source),"Pack depends on source files");
+    frozen->saveNew(f.root/"Copy.cpack");
+    check(data == read(f.root/"Copy.cpack"),"Cooked output changed after reload");
+    const auto reused = cc::Library::open(f.root/"Copy.cpack",frozen);
+    check(&reused->catalog() == &frozen->catalog() && reused->stats().bytesRead == data.size()+32 &&
+          reused->stats().meshesReused == frozen->meshes().size() &&
+          reused->stats().materialsReused == frozen->materials().size() && !frozen->stats().meshesReused &&
+          !frozen->stats().materialsReused,"An identical pack copied the revision or altered previous statistics");
+
+    const auto damaged = f.root/"Bad.cpack";
+    auto other = data;
+    other[other.size()-33] ^= 1; // Last surface byte. The original footer is still present.
+    write(damaged,other);
+    reject([&] { cc::Library::open(damaged,reused); });
+    const auto checksum = cc::Digest::compute(std::string_view(other).substr(0,other.size()-32));
+    std::memcpy(other.data()+other.size()-32,checksum.bytes.data(),32);
+    write(damaged,other);
+    const auto edited = cc::Library::open(damaged,reused);
+    check(edited->digest() == reused->digest() && !edited->stats().materialsReused &&
+          edited->materials().back().data->surface.back() != reused->materials().back().data->surface.back() &&
+          &cc::Library::open(damaged,edited)->catalog() == &edited->catalog(),
+          "Trusted source metadata instead of the full verified pack");
+    // The modified pack passes its own checksum and reports the original
+    // source digests. Returning to the recipe must rebuild the real pixels.
+    const auto restored = cc::Library::open(f.root/"Offline"/"Game.library.json",edited);
+    check(restored->digest() == edited->digest() && restored->stats().imagesDecoded == source->stats().imagesDecoded &&
+          restored->stats().imagesDecoded > 0 && restored->stats().chartsBaked == 1 && !restored->stats().meshesReused &&
+          !restored->stats().materialsReused &&
+          restored->materials().back().data->surface == source->materials().back().data->surface,
+          "Packed pixels leaked into an editable revision");
+    const auto recovered = cc::Library::open(f.root/"Offline"/"Game.library.json",restored);
+    check(recovered->stats().meshesReused == 1 && recovered->stats().materialsReused == 2 &&
+          !recovered->stats().imagesDecoded && !recovered->stats().chartsBaked,
+          "Rebuilt source did not become reusable");
+    for (size_t i = 0; i < data.size(); i += 43) {
+        auto wrong = data;
+        wrong[i] ^= 0x40;
+        write(damaged,wrong);
+        reject([&] { cc::Library::open(damaged); });
+        write(damaged,std::string_view(data).substr(0,i));
+        reject([&] { cc::Library::open(damaged); });
+    }
+    write(damaged,data+"extra");
+    reject([&] { cc::Library::open(damaged); });
+    auto fail = [&](std::ostream& out) {
+        out << "partial file";
+        throw std::runtime_error("Simulated partial write");
+    };
+    const auto count = [&]() { return std::ranges::distance(fs::directory_iterator(f.root)); };
+    const auto before = count();
+    reject([&] { cosmic::platform::writeNew(f.root/"Incomplete.cpack",fail); });
+    check(count() == before,"Writer failure leaked a staging file");
+
+    auto writeOnce = [&] {
+        try { source->saveNew(f.root/"Race.cpack"); return true; }
+        catch (const std::runtime_error&) { return false; }
+    };
+    auto writer = std::async(std::launch::async,writeOnce);
+    check(writeOnce() != writer.get() && data == read(f.root/"Race.cpack"),"Overwrote a concurrent cook");
+}
+
+void binary() {
+    Fixture f;
+    // A spread-out attribute with one sparse replacement. Its replacement
+    // values are dense, independent of the interleaved base stride.
+    auto json = change(model(),R"("uri":"Shape.bin","byteLength":76)",R"("byteLength":162)");
+    json = change(json,R"({"uri":"Tex%20%C3%A9.png"})",R"({"bufferView":4,"mimeType":"image/png"})");
+    json = change(json,R"("byteLength":12}])",R"("byteLength":12},{"buffer":0,"byteOffset":76,"byteLength":1},
+        {"buffer":0,"byteOffset":80,"byteLength":12},{"buffer":0,"byteOffset":92,"byteLength":70}])");
+    json = change(json,R"("min":[-1,-1,0])",R"("min":[-1,-1,0],"sparse":{"count":1,
+        "indices":{"bufferView":2,"componentType":5121},"values":{"bufferView":3}})");
+    std::string bin = shape();
+    append(bin,1u); append(bin,.75f); append(bin,-1.f); append(bin,0.f);
+    bin += image(blue);
+    const auto path = f.root/"Panel.glb";
+    write(path,glb(json,bin));
+    auto lib = cc::createProject(path,f.directory,f.options);
+    checkGeometry(*lib);
+    check(lib->stats().bytesRead == fs::file_size(path) && read(path) == read(f.source/"Panel.glb"),
+          "GLB project creation must use one input revision");
+    check(lib->files().size() == 2 && lib->mesh(1)->data->vertices[1].position.x == .75f &&
+          lib->material(1)->data->color[0] == 100,"Sparse or embedded GLB data not decoded correctly");
+    bin[76] = 4;
+    write(f.source/"Panel.glb",glb(json,bin));
+    reject([&] { cc::Library::open(f.recipe); });
+    const auto original = read(path);
+    for (size_t i = 0; i < original.size(); i += 113) {
+        write(f.source/"Panel.glb",std::string_view(original).substr(0,i));
+        reject([&] { cc::Library::open(f.recipe); });
+    }
+}
+
+void scenes() {
+    Fixture f;
+    auto content = change(model(),R"("scene":0, "scenes":[{"nodes":[0]}])",
+        R"("scene":1, "scenes":[{"nodes":[2]},{"nodes":[0]}])");
+    content = change(content,R"("scale":[1,1,1]}])",R"("scale":[1,1,1]},{"name":"Second","mesh":1}])");
+    content = change(content,std::string(secondPart)+"]}]",
+        std::string(secondPart)+R"(]},{"name":"Other","primitives":[{"attributes":{"POSITION":4},"material":1}]}])");
+    content = change(content,R"("byteLength":76}])",R"("byteLength":76},{"uri":"Other.bin","byteLength":36}])");
+    content = change(content,R"("byteLength":12}])",R"("byteLength":12},{"buffer":1,"byteLength":36}])");
+    content = change(content,R"("byteOffset":6,"count":3,"componentType":5123,"type":"SCALAR"}])",
+        R"("byteOffset":6,"count":3,"componentType":5123,"type":"SCALAR"},
+        {"bufferView":2,"count":3,"componentType":5126,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}])");
+    write(f.original,content);
+    auto original = f.create();
+    checkGeometry(*original);
+    check(original->files().size() == 4 && cosmic::scene::Document::load(f.scene).objects.size() == 3,
+          "Inactive scene leaked into the project");
+    check(cc::Library::open(f.recipe)->digest() == original->digest(),"Inactive dependency needed on reload");
+    const auto second = f.root/"Second";
+    f.options.selection.scene = 2;
+    reject([&] { cc::createProject(f.original,second,f.options); });
+    f.options.selection.scene = 0;
+    reject([&] { cc::createProject(f.original,second,f.options); });
+    std::string shape;
+    for (float v : {0.f,0.f,0.f, 1.f,0.f,0.f, 0.f,1.f,0.f}) append(shape,v);
+    write(f.root/"Other.bin",shape);
+    auto another = cc::createProject(f.original,second,f.options);
+    const auto doc = cosmic::scene::Document::load(second/"Game.scene.json");
+    check(another->files().size() == 3 && another->materials().size() == 1 && !another->stats().imagesDecoded &&
+          doc.objects.size() == 2 && doc.objects[0].name == "Second" && doc.objects[1].camera &&
+          !fs::exists(second/"Source"/"Shape.bin"),"Wrong explicitly selected scene");
+    f.options.selection.meshes = {"Panel"};
+    const auto loose = f.root/"Extracted";
+    checkGeometry(*cc::createProject(f.original,loose,f.options));
+    const auto preview = cosmic::scene::Document::load(loose/"Game.scene.json");
+    check(preview.objects.size() == 2 && preview.objects[0].name == "Panel" &&
+          preview.objects[0].transform.local == glm::mat4(1),"Named orphan mesh did not use an identity pose");
+}
+
+void failures() {
+    Fixture f;
+    const auto doc = model();
+    auto invalid = [&](std::string_view from, std::string_view to) {
+        write(f.original,change(doc,from,to));
+        reject([&] { f.create(); });
+        check(!fs::exists(f.directory),"Failed project was published");
+        check(std::ranges::none_of(fs::directory_iterator(f.root),[](const auto& entry) {
+            return entry.is_directory();
+        }),"Failed import left a project staging directory");
+    };
+    invalid("2.0","1.0");
+    invalid("MASK","CUTOUT");
+    invalid(R"("alphaMode":"MASK")",R"("doubleSided":"true")");
+    invalid(R"("normalized":true)",R"("normalized":1)");
+    invalid(R"("byteOffset":12)",R"("byteOffset":"12")");
+    invalid(R"("buffer":0)",R"("buffer":false)");
+    invalid(R"("index":0)",R"("index":"0")");
+    invalid(R"("scale":[1,1,1])",R"("rotation":[0,0,0,0])");
+    invalid("TEXCOORD_0","TEXCOORD");
+    invalid("POSITION","POSITION_0");
+    invalid(R"("version":)",R"("version":"2.0","version":)");
+    invalid(R"("asset":)",R"("extensionsRequired":["FUTURE"],"asset":)");
+    invalid(R"("mesh":0)",R"("mesh":0,"children":[0])");
+    invalid(R"("byteStride":16)",R"("byteStride":8)");
+    invalid(R"("byteLength":12)",R"("byteLength":234567890123456789)");
+    invalid(R"("byteOffset":12)",R"("byteOffset":-2)");
+    invalid(R"("byteOffset":12)",R"("byteOffset":1.5)");
+    invalid(R"("byteOffset":12)",R"("byteOffset":64)");
+    invalid(R"("componentType":5126)",R"("componentType":5125)");
+    invalid("MASK","BLEND");
+    invalid(R"("roughnessFactor":0.5)",R"("roughnessFactor":-1)");
+    invalid("image/png;base64","image/svg+xml;base64");
+    invalid("Jggg==","Jggg=!");
+    for (auto path : {"../Panel.gltf","%2e%2e/Shape.bin","..%2fShape.bin","https://example.test/asset",
+                      "C:/file","%5c%5cserver","bad%00name","NUL","COM1.PNG","a/b.","Shape.bin:stream","%E0%A0"})
+        invalid("Shape.bin",path);
+    write(f.original,doc);
+    auto badImage = image(blue);
+    badImage[47] ^= 1;
+    write(f.root/f.texture,badImage);
+    reject([&] { f.create(); });
+    write(f.root/f.texture,image(blue));
+    auto bad = shape();
+    bad[64] = 4;
+    write(f.root/"Shape.bin",bad);
+    reject([&] { f.create(); });
+    write(f.root/"Shape.bin",shape(NAN));
+    reject([&] { f.create(); });
+    write(f.root/"Shape.bin",shape());
+    auto valid = f.create();
+    const auto recipe = read(f.recipe);
+    for (std::string value : {change(recipe,"cosmicLibrary","unexpected"),
+         change(recipe,R"("textureSize": 16)",R"("textureSize": 4294967295)"),
+         change(recipe,R"("chartDensity": 8.0)",R"("chartDensity": 1e100)"),
+         change(recipe,R"("select": "Panel")",R"("select": "Missing")"),
+         change(recipe,"Source/Panel","../Panel"),change(recipe,R"("id": "2")",R"("id": "1")")}) {
+        write(f.recipe,value);
+        reject([&] { cc::Library::open(f.recipe,valid); });
+    }
+}
+} // namespace
+
+int main() {
+    try {
+        importModel();
+        largeImageReload();
+        composition();
+        liveAddition();
+        aliasAddition();
+        placedSources();
+        charts();
+        pack();
+        binary();
+        scenes();
+        failures();
+        std::cout << "Source and pack round trips, filtering, dependency reuse, sparse GLB and rollback passed\n";
+        return 0;
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
+}

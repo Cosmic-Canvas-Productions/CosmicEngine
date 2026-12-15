@@ -1,0 +1,101 @@
+#include "LinearCapture.hpp"
+
+#include <algorithm>
+#include <iostream>
+
+namespace {
+double stopError(glm::vec3 a, glm::vec3 b) {
+    return std::abs(std::log2((LinearCapture::luma(a)+0.002)/(LinearCapture::luma(b)+0.002)));
+}
+}
+
+int checkSampling(const std::string& base) {
+    for (std::string shot : {"cut","fixedBudget","still","motion"}) {
+        auto load = [&](const char* variant) {
+            return LinearCapture(base+"-"+shot+"-"+variant+".exr",385,217);
+        };
+        const auto fixed = load("fixed"), adaptive = load("adaptive");
+        if (fixed.samples || adaptive.samples || fixed.gain != adaptive.gain)
+            throw std::runtime_error("Mismatched sampling controls");
+        if (shot == "cut") {
+            const auto one = load("single"), target = load("ref");
+            double error = 0, raw = 0, flux = 0, reference = 0;
+            for (size_t i = 0; i < fixed.rgb.size(); ++i) {
+                error += stopError(adaptive.rgb[i],target.rgb[i]);
+                raw += stopError(one.rgb[i],target.rgb[i]);
+                flux += LinearCapture::luma(adaptive.rgb[i]);
+                reference += LinearCapture::luma(target.rgb[i]);
+            }
+            std::cout << "Cut log error " << error/fixed.rgb.size() << ", raw " << raw/fixed.rgb.size()
+                      << ", brightness ratio " << flux/reference << '\n';
+            if (!(target.samples == 384 && reference > 0 && std::abs(flux/reference-1) < 0.08 &&
+                  error < raw && error < 0.33*fixed.rgb.size()))
+                throw std::runtime_error("Insufficient quality on an indirect lighting cut");
+            const auto spatial = load("spatial");
+            double spatialError = 0, spatialFlux = 0;
+            for (size_t i = 0; i < fixed.rgb.size(); ++i) {
+                spatialError += stopError(spatial.rgb[i],target.rgb[i]);
+                spatialFlux += LinearCapture::luma(spatial.rgb[i]);
+            }
+            std::cout << "Spatial cut log error " << spatialError/fixed.rgb.size()
+                      << ", brightness ratio " << spatialFlux/reference << '\n';
+            if (spatial.samples || spatial.gain != fixed.gain || spatial.rgb == fixed.rgb ||
+                !(std::abs(spatialFlux/reference-1) < 0.08 && std::abs(spatialFlux/flux-1) < 0.01 &&
+                  spatialError < 0.33*fixed.rgb.size() && spatialError <= error+0.013*fixed.rgb.size()))
+                throw std::runtime_error("Adaptive cut outside reference error or energy limits");
+        }
+        if (shot == "fixedBudget" && fixed.rgb != load("spatial").rgb)
+            throw std::runtime_error("Adaptive cuts changed Balanced lighting");
+        if (shot == "cut" || shot == "fixedBudget") {
+            if (fixed.rgb != adaptive.rgb)
+                throw std::runtime_error("Sample sequence changed on a cut or fixed budget");
+            continue;
+        }
+        const auto ref = load("ref");
+        if (ref.samples != 256 || ref.gain != fixed.gain)
+            throw std::runtime_error("Invalid sampling reference");
+        double sum = 0, power = 0, error = 0, baseline = 0, change = 0;
+        const double count = double(fixed.rgb.size());
+        for (size_t i = 0; i < fixed.rgb.size(); ++i) {
+            power += LinearCapture::luma(fixed.rgb[i]);
+            sum += LinearCapture::luma(adaptive.rgb[i]);
+            baseline += stopError(fixed.rgb[i],ref.rgb[i]);
+            error += stopError(adaptive.rgb[i],ref.rgb[i]);
+            change += stopError(adaptive.rgb[i],fixed.rgb[i]);
+        }
+        std::cout << shot << " fixed vs adaptive MAE in stops " << baseline/count << ", "
+                  << error/count << ", change " << change/count << ", energy ratio " << sum/power << '\n';
+        if (!(power > 0 && std::abs(sum/power-1) < 0.02 && change/count > 1e-5 &&
+              change/count < 0.105 && error <= 1.075*baseline+0.006*count))
+            throw std::runtime_error("Adaptive lighting differs from fixed sampling");
+    }
+    const auto budget = LinearCapture(base+"-budget.exr",385,217);
+    const auto full = LinearCapture(base+"-budget-fixed.exr",385,217);
+    size_t once = 0, twice = 0;
+    for (size_t i = 0; i < full.rgb.size(); ++i) {
+        const auto ref = full.rgb[i], p = budget.rgb[i];
+        if (ref.x < 0.9f) continue;
+        if (p.y > 0.7f && p.x < 0.1f) ++once;
+        else if (p.x > 0.9f && p.y < 0.5f) ++twice;
+        else throw std::runtime_error("Invalid adaptive ray budget");
+    }
+    std::cout << "Indirect pixel counts, one ray " << once << ", two " << twice << '\n';
+    if (!(once > budget.rgb.size()/3 && twice > 0))
+        throw std::runtime_error("Adaptive allocation failed to vary the ray budget");
+    // The full-screen diagnostic must report the ray count that the
+    // classifier assigned. Empty pixels and emitters have no gather.
+    const auto uniform = LinearCapture(base+"-budget-uniform.exr",385,217);
+    const auto spatial = LinearCapture(base+"-budget-cut.exr",385,217);
+    size_t interior = 0, boundary = 0;
+    for (size_t i = 0; i < uniform.rgb.size(); ++i) {
+        const auto q = uniform.rgb[i], p = spatial.rgb[i];
+        if (q.x < 0.9f || q.y > 0.2f || q.z < 0.5f) continue;
+        if (p.y > 0.7f && p.z > 0.8f && p.x < 0.1f) ++interior;
+        else if (p.x > 0.9f && p.y < 0.2f && p.z > 0.5f) ++boundary;
+        else throw std::runtime_error("Unexpected sample count on a camera cut");
+    }
+    std::cout << "Adaptive cut counts, interior " << interior << ", boundary " << boundary << '\n';
+    if (interior <= uniform.rgb.size()/5 || boundary <= uniform.rgb.size()/100)
+        throw std::runtime_error("Adaptive cuts did not cover both supported regions and edges");
+    return 0;
+}

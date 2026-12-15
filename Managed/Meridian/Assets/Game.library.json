@@ -1,0 +1,252 @@
+{
+  "cosmicLibrary": 1,
+  "textureSize": 512,
+  "chartDensity": 40.0,
+  "approximate": false,
+  "sources": [
+    {
+      "file": "Source/Meridian.gltf",
+      "meshes": [
+        {
+          "id": "1",
+          "name": "Walnut instrument case",
+          "select": "Walnut instrument case",
+          "materials": [
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "10",
+            "11"
+          ]
+        },
+        {
+          "id": "2",
+          "name": "Engraved bezel",
+          "select": "Engraved bezel",
+          "materials": [
+            "8",
+            "2",
+            "3",
+            "6",
+            "5",
+            "9",
+            "4",
+            "12"
+          ]
+        },
+        {
+          "id": "3",
+          "name": "Solar dial",
+          "select": "Solar dial",
+          "materials": [
+            "13",
+            "5",
+            "10",
+            "6",
+            "4",
+            "9"
+          ]
+        },
+        {
+          "id": "4",
+          "name": "Lunar dial",
+          "select": "Lunar dial",
+          "materials": [
+            "7",
+            "14",
+            "10",
+            "5",
+            "11",
+            "4",
+            "9"
+          ]
+        },
+        {
+          "id": "5",
+          "name": "30 tooth wheel",
+          "select": "30 tooth wheel",
+          "materials": [
+            "5",
+            "6",
+            "4"
+          ]
+        },
+        {
+          "id": "6",
+          "name": "18 tooth wheel",
+          "select": "18 tooth wheel",
+          "materials": [
+            "15",
+            "6",
+            "4",
+            "5"
+          ]
+        },
+        {
+          "id": "7",
+          "name": "Western leaf",
+          "select": "Western leaf",
+          "materials": [
+            "13",
+            "5",
+            "6",
+            "10",
+            "12"
+          ]
+        },
+        {
+          "id": "8",
+          "name": "Eastern leaf",
+          "select": "Eastern leaf",
+          "materials": [
+            "13",
+            "5",
+            "6",
+            "10",
+            "12"
+          ]
+        },
+        {
+          "id": "9",
+          "name": "Pole star",
+          "select": "Pole star",
+          "materials": [
+            "8",
+            "6",
+            "5",
+            "16",
+            "10"
+          ]
+        },
+        {
+          "id": "10",
+          "name": "Key A",
+          "select": "Key A",
+          "materials": [
+            "6",
+            "10",
+            "8"
+          ]
+        },
+        {
+          "id": "11",
+          "name": "Key D",
+          "select": "Key D",
+          "materials": [
+            "6",
+            "10",
+            "8"
+          ]
+        },
+        {
+          "id": "12",
+          "name": "Key W",
+          "select": "Key W",
+          "materials": [
+            "6",
+            "10",
+            "8"
+          ]
+        },
+        {
+          "id": "13",
+          "name": "Key S",
+          "select": "Key S",
+          "materials": [
+            "6",
+            "10",
+            "8"
+          ]
+        }
+      ],
+      "materials": [
+        {
+          "id": "1",
+          "name": "Velvet",
+          "select": "Velvet"
+        },
+        {
+          "id": "2",
+          "name": "Walnut",
+          "select": "Walnut"
+        },
+        {
+          "id": "3",
+          "name": "Bronze",
+          "select": "Bronze"
+        },
+        {
+          "id": "4",
+          "name": "Blackened",
+          "select": "Blackened"
+        },
+        {
+          "id": "5",
+          "name": "Brass",
+          "select": "Brass"
+        },
+        {
+          "id": "6",
+          "name": "Highlight",
+          "select": "Highlight"
+        },
+        {
+          "id": "7",
+          "name": "Sky",
+          "select": "Sky"
+        },
+        {
+          "id": "8",
+          "name": "Lacquer",
+          "select": "Lacquer"
+        },
+        {
+          "id": "9",
+          "name": "Gold",
+          "select": "Gold"
+        },
+        {
+          "id": "10",
+          "name": "Ivory",
+          "select": "Ivory"
+        },
+        {
+          "id": "11",
+          "name": "Moonstone",
+          "select": "Moonstone"
+        },
+        {
+          "id": "12",
+          "name": "Ruby",
+          "select": "Ruby"
+        },
+        {
+          "id": "13",
+          "name": "Enamel",
+          "select": "Enamel"
+        },
+        {
+          "id": "14",
+          "name": "Steel",
+          "select": "Steel"
+        },
+        {
+          "id": "15",
+          "name": "Copper",
+          "select": "Copper"
+        },
+        {
+          "id": "16",
+          "name": "Lagoon",
+          "select": "Lagoon"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "cosmicAssets": 2,
+  "meshes": [
+    { "id": "201", "name": "Rounded block", "source": "gallery/block", "slots": 1, "bounds": [-0.5,-0.5,-0.5,0.5,0.5,0.5] },
+    { "id": "202", "name": "Sphere", "source": "gallery/globe", "slots": 1, "bounds": [-0.5,-0.5,-0.5,0.5,0.5,0.5] },
+    { "id": "203", "name": "Column", "source": "gallery/column", "slots": 1, "bounds": [-0.5,-0.5,-0.5,0.5,0.5,0.5] },
+    { "id": "204", "name": "Ring", "source": "gallery/ring", "slots": 1, "bounds": [-0.5,-0.039,-0.5,0.5,0.039,0.5] },
+    { "id": "205", "name": "Button", "source": "gallery/button", "slots": 1, "bounds": [-0.5,-0.5,-0.5,0.5,0.5,0.5] },
+    { "id": "206", "name": "Tiled block", "source": "gallery/floor", "slots": 1, "bounds": [-0.5,-0.5,-0.5,0.5,0.5,0.5] }
+  ],
+  "materials": [
+    { "id": "301", "name": "Travertine", "source": "gallery/travertine" },
+    { "id": "302", "name": "Teak", "source": "gallery/teak" },
+    { "id": "303", "name": "Gilt", "source": "gallery/gilt" },
+    { "id": "304", "name": "Turquoise", "source": "gallery/turquoise" },
+    { "id": "305", "name": "Lapis", "source": "gallery/lapis" },
+    { "id": "306", "name": "Porcelain", "source": "gallery/porcelain" },
+    { "id": "307", "name": "Patina", "source": "gallery/patina" },
+    { "id": "308", "name": "Inlay", "source": "gallery/inlay" },
+    { "id": "309", "name": "Basalt", "source": "gallery/basalt" },
+    { "id": "310", "name": "Turquoise emitter", "source": "gallery/emitter" }
+  ]
+}

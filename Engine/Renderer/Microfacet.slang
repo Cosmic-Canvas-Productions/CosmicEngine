@@ -1,0 +1,99 @@
+#pragma once
+#include "Sampling.slang"
+
+// RG = directional single-scatter loss and Schlick bias, BA = their
+// cosine-weighted hemispherical means. Texel centers include both endpoints.
+// Squared coordinates resolve the grazing region of low-roughness materials.
+float4 ggxResponse(float mu, float rough) {
+    float2 uv = float2(sqrt(saturate(mu)),saturate(rough));
+    return response.SampleLevel((uv*127+0.5)/float2(128,256),0);
+}
+
+float3 singleAlbedo(float3 f0, float2 table) {
+    return f0 * (1-table.x) + (1-f0) * table.y;
+}
+
+// Kulla-Conty multiple scattering with the Fresnel geometric series.
+// The Schlick fifth power has cosine-weighted mean 1/21.
+float3 multipleFresnel(float3 f0, float meanLoss) {
+    float3 f = f0 + (1-f0) * (1.0/21.0);
+    return f*f*(1-meanLoss) / max(1-f*meanLoss,1e-6);
+}
+
+float3 baseTransmission(float3 f0, float3 ms, float2 table) {
+    return saturate(1-singleAlbedo(f0,table)-ms*table.x);
+}
+
+// The returned energy is the whole broad lobe. It includes the substrate
+// and the multiple reflections between microfacets. Only the single
+// reflection uses the sharp specular estimator in real-time transport.
+float3 broadAlbedo(float3 f0, float3 rho, float4 table) {
+    float3 ms = multipleFresnel(f0,table.z);
+    return rho * baseTransmission(f0,ms,table.xy) + ms * table.x;
+}
+
+// Return pi * f for the broad terms. Entry and exit are symmetric. Each
+// residual is normalized by its own hemispherical mean, so integrating
+// over incident directions gives precisely broadAlbedo at the view.
+float3 broadResponse(SurfaceBRDF s, float nl) {
+    float rough = sqrt(sqrt(s.alphaSquared));
+    float4 v = ggxResponse(s.nv,rough);
+    float2 l = ggxResponse(nl,rough).xy;
+    float3 ms = multipleFresnel(s.f0,v.z);
+    float3 tV = baseTransmission(s.f0,ms,v.xy);
+    float3 tL = baseTransmission(s.f0,ms,l);
+    float3 mean = baseTransmission(s.f0,ms,v.zw);
+    return s.diffuse*tV*tL / max(mean,1e-6) + ms * (v.x*l.x/max(v.z,1e-7));
+}
+
+// Single-scatter Schlick GGX with height-correlated Smith masking.
+// Use the cross product at the specular peak to avoid cancellation in
+// 1 - (N.H)^2 when evaluating smooth surfaces.
+float3 evaluateSingle(SurfaceBRDF s, float3 l) {
+    float nl = saturate(dot(s.n,l));
+    if (nl <= 0) return 0;
+    float3 h = (s.v + l) * rsqrt(max(dot(s.v+l,s.v+l),1e-10));
+    float nh = saturate(dot(s.n,h));
+    float vh = saturate(dot(s.v,h));
+    float a2 = s.alphaSquared;
+    float3 sine = cross(s.n,h);
+    float t = dot(sine,sine) + nh*nh*a2;
+    float d = a2 / (pi * t*t);
+    float lambdaV = nl * sqrt(s.nv*s.nv*(1-a2) + a2);
+    float lambdaL = s.nv * sqrt(nl*nl*(1-a2) + a2);
+    float g = 0.5 / max(lambdaV + lambdaL, 1e-8);
+    float3 f = s.f0 + (1-s.f0) * pow(1-vh, 5.0);
+    return nl * f * (d*g);
+}
+
+float3 evaluateDry(SurfaceBRDF s, float3 l) {
+    float nl = saturate(dot(s.n,l));
+    if (nl <= 0) return 0;
+    return evaluateSingle(s,l) + broadResponse(s,nl)*(nl/pi);
+}
+
+// Sample GGX normals visible from the incident direction (Heitz, 2018).
+float3 visibleReflection(SurfaceBRDF s, float2 u) {
+    float alpha = sqrt(s.alphaSquared);
+    float3 tangent = tangentAxis(s.n);
+    float3 view = float3(dot(s.v, tangent), dot(s.v, cross(s.n, tangent)), s.nv);
+    float3 vh = normalize(float3(alpha * view.xy, view.z));
+    float l2 = dot(vh.xy, vh.xy);
+    float3 t1 = l2 > 0 ? float3(-vh.y, vh.x, 0) * rsqrt(l2) : float3(1,0,0);
+    float3 t2 = cross(vh, t1);
+    float2 disk = sampleDisk(u);
+    disk.y = lerp(sqrt(max(0, 1 - disk.x * disk.x)), disk.y, 0.5 + 0.5 * vh.z);
+    float3 nh = t1 * disk.x + t2 * disk.y + vh * sqrt(max(0, 1 - dot(disk, disk)));
+    float3 h = normalize(float3(alpha * nh.xy, max(0, nh.z)));
+    return reflect(-s.v, localToWorld(s.n, tangent, h));
+}
+
+float reflectionDensity(SurfaceBRDF s, float3 l) {
+    float3 h = normalize(s.v + l);
+    float nh = saturate(dot(s.n, h));
+    float a2 = s.alphaSquared;
+    float3 sine = cross(h,s.n);
+    float t = dot(sine,sine) + nh*nh*a2;
+    float d = a2 / (pi * t * t);
+    return 0.5 * d / (s.nv + sqrt(s.nv * s.nv * (1 - a2) + a2));
+}

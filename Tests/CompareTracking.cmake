@@ -1,0 +1,36 @@
+# All poses use the same material point at t=1 s. The moving case arrives
+# after thirty edits. The reference freezes simulation for 512 samples.
+string(RANDOM LENGTH 12 ALPHABET abcdef0123456789 id)
+set(dir "${CMAKE_CURRENT_BINARY_DIR}/tracking-${id}")
+file(MAKE_DIRECTORY "${dir}")
+function(draw file)
+    execute_process(COMMAND "${SANDBOX}" --validation --animate-column --fps 30 --quality high
+        --rays hardware --no-optics --size 448x252 ${ARGN} --capture "${dir}/${file}.exr"
+        TIMEOUT 150 RESULT_VARIABLE rc OUTPUT_VARIABLE log ERROR_VARIABLE errors)
+    if(errors MATCHES "Hardware tracing requires|Surface GI requires|Path tracing requires lit mode")
+        message(STATUS "Tracking comparison unavailable")
+        set(unsupported TRUE PARENT_SCOPE)
+    elseif(NOT rc EQUAL 0 OR NOT log MATCHES "Validation errors: 0" OR errors MATCHES "VUID|undefined values")
+        message(FATAL_ERROR "${file} failed (${rc})\n${log}\n${errors}")
+    endif()
+endfunction()
+set(hall --view 1)
+set(wet --ev100 11 --lighting morning --wet .72 --puddles .95
+        --eye 6.1 1.0 .14 --target 2.5 0.6 -.2 --fov 47)
+set(lamps --lighting night --wet .55 --puddles .84 --ev100 4.75
+          --eye 6.8 1.65 -.6 --target 2.1 1.8 .2 --fov 47)
+foreach(shot IN ITEMS hall wet lamps)
+    draw(${shot}-live ${${shot}} --frames 31 --gi cache --taa on)
+    if(unsupported)
+        return()
+    endif()
+    draw(${shot}-ref ${${shot}} --scene-time 1 --path-trace --spp 8 --frames 64 --seed 237)
+    if(unsupported)
+        return()
+    endif()
+    draw(${shot}-motion ${${shot}} --frames 31 --debug velocity --taa off --gi off)
+endforeach()
+execute_process(COMMAND "${COMPARE}" --check-tracking "${dir}" RESULT_VARIABLE rc)
+if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "Moving-object quality regression in ${dir}")
+endif()

@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AssemblyName Condition="'$(Helper)'=='true'">Gearbox</AssemblyName>
+    <AssemblyName Condition="'$(Helper)'!='true'">Drive</AssemblyName>
+    <DefineConstants>$(DefineConstants);$(Variant)</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(Helper)'=='true'">
+    <Compile Include="Gear.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(Helper)'!='true'">
+    <Compile Include="Drive.cs" />
+    <EmbeddedResource Include="../Resource.bin" LogicalName="Drive.Content" Condition="Exists('../Resource.bin')" />
+    <Reference Include="Cosmic"><HintPath>../Cosmic.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Gearbox"><HintPath>../STANDARD/out/Gearbox.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+</Project>

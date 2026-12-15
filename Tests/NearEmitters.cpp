@@ -1,0 +1,171 @@
+#include <Renderer/Emitters.hpp>
+#include <Renderer/StandardModel.hpp>
+#include "LinearCapture.hpp"
+
+#define SDL_MAIN_HANDLED
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
+#include <algorithm>
+#include <chrono>
+#include <filesystem>
+#include <iostream>
+#include <numbers>
+
+namespace {
+using namespace cosmic;
+using namespace cosmic::standard;
+namespace fs = std::filesystem;
+constexpr uint32_t width = 192, height = 128;
+constexpr float pitch = .002f;
+constexpr float radius = .75f;
+constexpr float eye = 1.2f;
+constexpr float radiance = 1.2f * 256;
+
+struct Capture {
+    std::string path = (fs::temp_directory_path()/("cosmic-panel-"+
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".exr")).string();
+    ~Capture() { std::error_code ec; fs::remove(path,ec); }
+};
+
+void require(bool ok, const char* message) {
+    if (!ok) throw std::runtime_error(message);
+}
+
+// A white wall at z = 0 and a panel on x = 0 extending from z = 0
+// to radius. Every camera ray sees the wall. The panel subtends almost
+// half the projected hemisphere at the seam, even a millimeter away.
+// Integrate x*z/(x*x + y*y + z*z)^2 first over z and then over y.
+// Unit-albedo rough white is close to Lambertian at these view angles.
+double projected(double x, double y) {
+    const auto integral = [=](double d) {
+        return (std::atan((radius-y)/d)+std::atan((radius+y)/d))/d;
+    };
+    return .5*x*(integral(x)-integral(std::hypot(x,radius)))/std::numbers::pi;
+}
+
+void measure(const LinearCapture& image, bool reverse, bool lit, bool mirror) {
+    double sum = 0, target = 0, back = 0, peak = 0, worst = 0;
+    for (uint32_t j = 0; j < width/2; ++j) {
+        const auto x = reverse ? width/2-1-j : width/2+j;
+        double column = 0, expected = 0;
+        for (uint32_t y = 0; y < height; ++y) {
+            const auto offset = size_t(y)*width;
+            double a = LinearCapture::luma(image.rgb[offset+x]);
+            double b = LinearCapture::luma(image.rgb[offset+width-1-x]);
+            require(std::isfinite(a) && std::isfinite(b) && a >= 0 && b >= 0,"Invalid mesh irradiance");
+            peak = std::max({peak,a,b});
+            back += b;
+            column += a;
+            expected += mirror ? 1 : projected((j+.5)*pitch,(y+.5-height/2)*pitch);
+        }
+        sum += column;
+        target += expected;
+        worst = std::max(worst,std::abs(column/expected-1));
+    }
+    std::cout << (mirror ? "Mirror " : lit ? "Panel " : "Disabled panel ") << (reverse ? "reversed" : "front") << " spp " << image.samples
+              << ", energy ratio " << sum/target << ", worst column " << worst
+              << ", reverse energy " << back/target << ", peak " << peak << std::endl;
+    if (lit) {
+        require(std::abs(sum/target-1) < .055 && worst < .16,"Panel illumination changed with distance");
+        require(back < target*.0001 && peak < 1.2,"Unbounded or backfacing mesh emission");
+    } else require(peak < .0001,"Disabled panel still emits");
+}
+
+void panel(RayMode mode, uint32_t divisions = 1) {
+    const std::array<Vertex,4> wall{{
+        {{-1,-1,0},{0,0,1},{0,0}},{{1,-1,0},{0,0,1},{1,0}},
+        {{1,1,0},{0,0,1},{1,1}},{{-1,1,0},{0,0,1},{0,1}}}};
+    std::vector<Vertex> lamp;
+    std::vector<uint32_t> faces;
+    const auto stride = divisions+1;
+    for (uint32_t j = 0; j <= divisions; ++j) {
+        for (uint32_t i = 0; i <= divisions; ++i) {
+            const float u = float(i)/divisions, v = float(j)/divisions;
+            lamp.push_back({{0,(2*u-1)*radius,v*radius},{1,0,0},{u,v}});
+            if (i < divisions && j < divisions) {
+                const auto k = j*stride+i;
+                faces.insert(faces.end(),{k,k+1,k+stride+1,k,k+stride+1,k+stride});
+            }
+        }
+    }
+    const std::array<uint32_t,6> indices{0,1,2,0,2,3};
+    const std::array sources{MeshSource{wall,indices},MeshSource{lamp,faces}};
+    const std::array<uint8_t,4> color{255,255,255,255};
+    const std::array<uint8_t,4> surface{128,128,255,0};
+    // A tilted smooth conductor reflects the panel across the whole
+    // lit half. It should approach unit radiance even for tiny facets.
+    const std::array<uint8_t,4> left{64,128,20,255}, right{191,128,20,255};
+    const std::array layers{TextureLayer{{1,color},{1,surface}},TextureLayer{{1,color},{1,left}},
+                            TextureLayer{{1,color},{1,right}}};
+    const std::array materials{opaque(0),meshEmitter(0),opaque(1),opaque(2)};
+    Model model(sources,layers,materials,0);
+    auto world = model.createScene();
+    const auto receiver = world->add(0,glm::mat4(1),std::array{0u});
+    const auto source = world->add(1,glm::mat4(1),std::array{1u});
+    EmitterGeometry emitters;
+    emitters.add(1,{0,uint32_t(faces.size())},lamp,faces);
+    auto geometry = model.geometry();
+    auto programs = shaders(geometry);
+    RendererOptions opts;
+    opts.path = RenderPath::Visibility;
+    opts.rays = mode;
+    opts.gi = GlobalIllumination::Environment;
+    opts.ambient = AmbientMode::Off;
+    opts.antialiasing = AntiAliasing::Off;
+    opts.optics = opts.multisample = opts.denoise = false;
+    opts.validate = true;
+    // Exercise both the complementary BSDF sample and a terminal
+    // vertex, which has to estimate all direct illumination by itself.
+    opts.reference = {8,mode == RayMode::Software ? 0u : 1u,239};
+    opts.pipelineCacheDirectory = "PanelPipelines";
+    Renderer renderer(OffscreenTarget{width,height},geometry,programs,opts);
+    if (renderer.info().rays == RayMode::Off && mode != RayMode::Off) return;
+    std::cout << "Panel triangles " << faces.size()/3 << " rays " << int(renderer.info().rays) << std::endl;
+    auto view = View{{0,0,eye},{0,0,0},2*std::atan(.5f*height*pitch/eye),0};
+    view.lighting.sunLux = view.lighting.skyLux = 0;
+    view.lighting.ev100 = 8;
+    Capture file;
+    for (bool reverse : {false,true}) {
+        glm::mat4 transform(1);
+        if (reverse) transform[1][1] = -1;
+        world->setMaterial(receiver,0,0);
+        world->setTransform(source,transform);
+        auto rig = emitters.build(*world,glm::vec3(.5f*radius*radius*radiance),4);
+        require(rig.sources.size() == 1,"Missing test panel");
+        // Exercise both halves of the active-light bit set.
+        if (reverse) rig.sources.insert(rig.sources.begin(),63,PointLight{{0,0,1},2,glm::vec3(0),.05f});
+        rig.bind(view.lighting);
+        auto render = [&](unsigned frames, bool lit, bool mirror = false) {
+            for (unsigned i = 0; i < frames; ++i) {
+                view.cut = i == 0;
+                require(renderer.render(view,*world,i+1 == frames ? file.path.c_str() : nullptr),
+                        "Near emitter capture failed");
+            }
+            measure({file.path,width,height},reverse,lit,mirror);
+        };
+        render(1,true);
+        world->setMaterial(receiver,0,reverse ? 3 : 2);
+        render(mode == RayMode::Off ? 1 : 8,true,true);
+        if (renderer.canPathTrace()) {
+            renderer.setPathTracing(true);
+            render(8,true,true);
+            world->setMaterial(receiver,0,0);
+            render(8,true);
+            renderer.setPathTracing(false);
+        }
+        rig.sources.back().intensity = {};
+        render(1,false);
+    }
+}
+} // namespace
+
+void checkNearEmitters() {
+    SDL_SetMainReady();
+    if (!SDL_Init(0)) throw std::runtime_error(SDL_GetError());
+    panel(RayMode::Automatic);
+    panel(RayMode::Software);
+    panel(RayMode::Off,8);
+    panel(RayMode::Off,24);
+    SDL_Quit();
+    require(Renderer::validationErrors() == 0,"Vulkan errors while rendering near emitters");
+}

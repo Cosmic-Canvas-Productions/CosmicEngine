@@ -1,0 +1,142 @@
+<UserControl x:ClassModifier="internal" x:Class="Cosmic.Studio.GameProgressForm"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    FontFamily="Segoe UI" FontSize="13" UseLayoutRounding="True" SnapsToDevicePixels="True"
+    Background="#1C2026" Foreground="#E6EBF2">
+  <UserControl.Resources>
+    <ResourceDictionary Source="StudioTheme.xaml"/>
+  </UserControl.Resources>
+  <Grid Margin="22,18,22,17">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+
+    <DockPanel Margin="0,0,0,16">
+      <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+        <Button Name="Pin" Content="_Pin values" MinWidth="100" Height="32" Padding="12,3"
+                ToolTip="Keep this page as a reference while the game advances or a save is loaded"/>
+        <Button Name="Refresh" Content="_Refresh" Margin="8,0,0,0" MinWidth="83" Height="32"
+                Padding="12,3" ToolTip="Read the current values once"/>
+      </StackPanel>
+      <StackPanel Margin="0,0,14,0">
+        <TextBlock Text="Game progress" FontSize="21" FontWeight="SemiBold"/>
+        <TextBlock Name="Context" Margin="0,6,0,0" FontSize="12.5" Foreground="{StaticResource Soft}"
+                   TextTrimming="CharacterEllipsis" ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"/>
+      </StackPanel>
+    </DockPanel>
+
+    <Border Grid.Row="1" Background="#252B33" CornerRadius="5,5,0,0">
+      <Grid Margin="16,10,26,10">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="1.55*"/><ColumnDefinition Width=".58*"/>
+          <ColumnDefinition Width="1.24*"/><ColumnDefinition Width="1.24*"/>
+        </Grid.ColumnDefinitions>
+        <TextBlock Text="Game value" FontWeight="SemiBold" Foreground="#C3CBD8"/>
+        <TextBlock Text="Type" Grid.Column="1" FontWeight="SemiBold" Foreground="#C3CBD8"/>
+        <TextBlock Name="PinnedTitle" Text="Pinned" Grid.Column="2" Margin="5,0,0,0" FontWeight="SemiBold"
+                   TextAlignment="Right" Foreground="#C3CBD8" TextTrimming="CharacterEllipsis"
+                   ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"/>
+        <TextBlock Name="LiveTitle" Text="Current" Grid.Column="3" Margin="8,0,0,0" FontWeight="SemiBold"
+                   TextAlignment="Right" Foreground="#C3CBD8" TextTrimming="CharacterEllipsis"
+                   ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"/>
+      </Grid>
+    </Border>
+
+    <Border Grid.Row="2" Background="#181C21" CornerRadius="0,0,5,5">
+      <Grid>
+        <ScrollViewer Name="Scroll" VerticalScrollBarVisibility="Visible" HorizontalScrollBarVisibility="Disabled">
+          <ItemsControl Name="Fields">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Border BorderBrush="#2C333C" BorderThickness="0,0,0,1" ToolTip="{Binding Identity}">
+                  <Grid Margin="16,7,12,8">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="1.55*"/><ColumnDefinition Width=".58*"/>
+                      <ColumnDefinition Width="1.24*"/><ColumnDefinition Width="1.24*"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Margin="0,0,10,0">
+                      <TextBlock Text="{Binding Name}" FontSize="13.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                      <TextBlock Text="{Binding Group}" FontSize="11.5" Foreground="{StaticResource Soft}" Margin="0,2,0,0"
+                                 TextTrimming="CharacterEllipsis"/>
+                    </StackPanel>
+                    <TextBlock Grid.Column="1" Text="{Binding Kind}" Foreground="#AAB5C4" TextTrimming="CharacterEllipsis"
+                               FontSize="12" VerticalAlignment="Center" FontFamily="Consolas"/>
+                    <TextBlock Grid.Column="2" Text="{Binding Baseline}" Margin="5,0,0,0" TextAlignment="Right"
+                               VerticalAlignment="Center" FontFamily="Consolas" Foreground="#AAB5C4"
+                               TextTrimming="CharacterEllipsis" ToolTip="{Binding Baseline}"/>
+                    <TextBlock Grid.Column="3" Text="{Binding Value}" Margin="8,0,0,0" TextAlignment="Right"
+                               VerticalAlignment="Center" FontFamily="Consolas" TextTrimming="CharacterEllipsis"
+                               ToolTip="{Binding Value}" FontWeight="SemiBold">
+                      <TextBlock.Style>
+                        <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                          <Setter Property="Foreground" Value="#EEF1F7"/>
+                          <Style.Triggers>
+                            <DataTrigger Binding="{Binding Changed}" Value="True">
+                              <Setter Property="Foreground" Value="{StaticResource Mint}"/>
+                            </DataTrigger>
+                          </Style.Triggers>
+                        </Style>
+                      </TextBlock.Style>
+                    </TextBlock>
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+        <StackPanel Name="Help" MaxWidth="445" Margin="24,16" VerticalAlignment="Center">
+          <TextBlock Name="Prompt" FontSize="17" TextAlignment="Center" FontWeight="SemiBold" TextWrapping="Wrap"/>
+          <TextBlock Name="Hint" Margin="0,8,0,0" LineHeight="20" FontSize="13" TextAlignment="Center"
+                     Foreground="{StaticResource Soft}" TextWrapping="Wrap"/>
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <Border Name="Travel" Grid.Row="3" Margin="0,10,0,0" Background="#232A32" CornerRadius="5"
+            Padding="10,8" Visibility="Collapsed">
+      <StackPanel>
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="1.7*"/>
+            <ColumnDefinition Width="1.07*"/>
+            <ColumnDefinition Width=".94*"/>
+            <ColumnDefinition Width="1.07*"/>
+          </Grid.ColumnDefinitions>
+          <ComboBox Name="VisitList" AutomationProperties.Name="Recent level changes"
+                    ToolTip="Most recent level changes, including attempts that failed. Select the newest to follow play.">
+            <ComboBox.ItemTemplate>
+              <DataTemplate><TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis" FontSize="12"
+                                       ToolTip="{Binding}"/></DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+          <TextBlock Name="Outcome" Grid.Column="1" Margin="9,0,0,0" FontSize="12"
+                     VerticalAlignment="Center" TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
+          <TextBlock Name="Waiting" Grid.Column="2" Margin="5,0,0,0" TextAlignment="Right" FontSize="12"
+                     FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+          <TextBlock Name="Activation" Grid.Column="3" Margin="5,0,0,0" TextAlignment="Right" FontSize="12"
+                     FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+        </Grid>
+        <TextBlock Name="Breakdown" FontSize="12" Margin="2,6,0,0" Foreground="{StaticResource Soft}"
+                   TextTrimming="CharacterEllipsis" ToolTipService.ShowDuration="30000"/>
+      </StackPanel>
+    </Border>
+
+    <DockPanel Grid.Row="4" Margin="0,14,0,0">
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+        <TextBlock Name="Range" Margin="10,0,8,0" Foreground="{StaticResource Soft}" VerticalAlignment="Center"/>
+        <Button Name="Previous" Height="28" Width="33" Content="‹" FontSize="17" Padding="1,0,1,3"
+                ToolTip="Previous page" AutomationProperties.Name="Previous page"/>
+        <Button Name="Next" Height="28" Width="33" Margin="6,0,0,0" Content="›" FontSize="17" Padding="1,0,1,3"
+                ToolTip="Next page" AutomationProperties.Name="Next page"/>
+      </StackPanel>
+      <CheckBox Name="Follow" Content="_Live updates" VerticalAlignment="Center" IsChecked="True" DockPanel.Dock="Left"
+                ToolTip="Read the visible page up to four times per second while playing"/>
+      <TextBlock Name="Status" VerticalAlignment="Center" Margin="15,0,0,0" FontSize="12.5" Foreground="{StaticResource Mint}"
+                 TextTrimming="CharacterEllipsis" ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"/>
+    </DockPanel>
+  </Grid>
+</UserControl>

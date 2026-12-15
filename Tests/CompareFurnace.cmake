@@ -1,0 +1,15 @@
+foreach(chart IN ITEMS furnace reciprocity)
+    execute_process(COMMAND "${SANDBOX}" --validation --size 384x192 --rays off
+        --debug "${chart}" --capture "ggx-${chart}.exr"
+        RESULT_VARIABLE status OUTPUT_VARIABLE log ERROR_VARIABLE errors TIMEOUT 65)
+    if(errors MATCHES "G-buffer inspection requires")
+        message(STATUS "Material charts unavailable")
+        return()
+    elseif(NOT status EQUAL 0 OR NOT log MATCHES "Validation errors: 0" OR errors MATCHES "VUID|undefined values")
+        message(FATAL_ERROR "${chart} failed\n${log}\n${errors}")
+    endif()
+endforeach()
+execute_process(COMMAND "${COMPARE}" --check-furnace ggx RESULT_VARIABLE status)
+if(NOT status EQUAL 0)
+    message(FATAL_ERROR "GGX furnace or reciprocity regression")
+endif()

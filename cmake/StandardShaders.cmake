@@ -1,0 +1,57 @@
+# Standard materials are shared by all projects, including standalone
+# builds that have no sample assets or importer.
+set(STANDARD Engine/Renderer/Standard)
+foreach(entry IN ITEMS standardVS cacheOverlayVS standardPS shadowVS cutoutShadowVS cutoutShadowPS skyPS)
+    cosmic_shader(CosmicRenderer ${STANDARD}/Standard.slang ${entry}
+        Engine/Renderer/InstanceData.slang ${LIGHTING_LIB} Engine/Renderer/Sampling.slang Engine/Renderer/Microfacet.slang Engine/Renderer/Sheen.slang Engine/Renderer/Film.slang Engine/Renderer/Coverage.slang Engine/Renderer/Medium.slang)
+endforeach()
+foreach(entry IN ITEMS resolvePS lightingPS gbufferVS gbufferPoseVS gbufferPS)
+    cosmic_shader(CosmicRenderer ${STANDARD}/StandardDeferred.slang ${entry} ${STANDARD}/MaterialChart.slang
+        Engine/Renderer/InstanceData.slang Engine/Renderer/Deferred.slang Engine/Renderer/GeometryStreams.slang ${LIGHTING_LIB} Engine/Renderer/Sampling.slang Engine/Renderer/Microfacet.slang Engine/Renderer/Sheen.slang Engine/Renderer/Film.slang Engine/Renderer/Coverage.slang Engine/Renderer/Medium.slang ${STANDARD}/Standard.slang)
+endforeach()
+set(RAY_LIB Engine/Renderer/InstanceData.slang Engine/Renderer/Deferred.slang Engine/Renderer/GeometryStreams.slang ${LIGHTING_LIB} Engine/Renderer/Sampling.slang Engine/Renderer/Microfacet.slang Engine/Renderer/Sheen.slang Engine/Renderer/Film.slang Engine/Renderer/Coverage.slang Engine/Renderer/Medium.slang
+    Engine/Renderer/Trace.slang ${STANDARD}/Standard.slang)
+cosmic_ray_variant(CosmicRenderer ${STANDARD}/StandardDeferred.slang lightingPS rayLightingPS "" ${RAY_LIB})
+cosmic_ray_variant(CosmicRenderer ${STANDARD}/Standard.slang standardPS rayOverlayPS "-DCOSMIC_PANE_DIRECT=1" ${RAY_LIB}
+    Engine/Renderer/LightSampling.slang Engine/Renderer/Transport.slang ${STANDARD}/RayMaterial.slang)
+set(TRANSPORT_LIB ${RAY_LIB} Engine/Renderer/Transport.slang ${STANDARD}/RayMaterial.slang)
+cosmic_ray_variant(CosmicRenderer ${STANDARD}/Reference.slang referencePS referencePS "" ${TRANSPORT_LIB} ${STANDARD}/ReferenceMedium.slang Engine/Renderer/Iris.slang)
+set(CACHE_LIB ${TRANSPORT_LIB} Engine/Renderer/SurfaceCache.slang ${STANDARD}/SurfaceLighting.slang
+    Engine/Renderer/Scattering.slang Engine/Renderer/MediumProbes.slang
+    Engine/Renderer/LightTargets.slang Engine/Renderer/LightSampling.slang ${STANDARD}/CacheComposite.slang)
+cosmic_ray_variant(CosmicRenderer ${STANDARD}/MediumUpdate.slang mediumUpdateCS mediumUpdateCS
+    "-DCOSMIC_UPDATE_CARDS=1;-DCOSMIC_MEDIUM_UPDATE=1" ${CACHE_LIB})
+list(APPEND CACHE_LIB ${STANDARD}/SurfaceConstants.slang)
+cosmic_shader(CosmicRenderer ${STANDARD}/SelectReceivers.slang selectReceiversCS
+    ${STANDARD}/SurfaceConstants.slang ${STANDARD}/Standard.slang ${LIGHTING_LIB})
+cosmic_ray_variant(CosmicRenderer ${STANDARD}/SurfaceUpdate.slang surfaceCS surfaceCaptureCS
+    "-DCOSMIC_CAPTURE_CARDS=1" ${CACHE_LIB} Engine/Renderer/SurfaceEmitters.slang)
+cosmic_ray_variant(CosmicRenderer ${STANDARD}/SurfaceUpdate.slang surfaceCS surfaceUpdateCS
+    "-DCOSMIC_UPDATE_CARDS=1" ${CACHE_LIB})
+cosmic_ray_variant(CosmicRenderer ${STANDARD}/StandardDeferred.slang lightingPS cacheLightingPS
+    "-DCOSMIC_CACHE=1" ${CACHE_LIB} ${STANDARD}/CacheGather.slang)
+cosmic_ray_variant(CosmicRenderer ${STANDARD}/StandardDeferred.slang cacheInspectPS cacheInspectPS
+    "-DCOSMIC_CACHE=1" ${CACHE_LIB} ${STANDARD}/CacheGather.slang)
+set(FILTER_DEFINES "-DCOSMIC_CACHE=1;-DCOSMIC_FILTER=1")
+set(GROUPED_SOURCE ${STANDARD}/GroupedGather.slang)
+set(GROUPED_LIB ${CACHE_LIB} ${STANDARD}/StandardDeferred.slang ${STANDARD}/CacheGather.slang)
+set(GROUPED_FLAGS "-DCOSMIC_RAY_QUERY=1;-capability;spvRayQueryKHR;${FILTER_DEFINES}")
+cosmic_variant(CosmicRenderer ${GROUPED_SOURCE} classifyCS classifyCS
+    "${GROUPED_FLAGS};-DCOSMIC_BASE_GATHER=1" ${GROUPED_LIB} Engine/Renderer/DirectionProposal.slang)
+cosmic_variant(CosmicRenderer ${GROUPED_SOURCE} groupedCS groupedCS
+    "${GROUPED_FLAGS};-DCOSMIC_BASE_GATHER=1" ${GROUPED_LIB} Engine/Renderer/DirectionProposal.slang)
+cosmic_variant(CosmicRenderer ${GROUPED_SOURCE} groupedCS groupedFilmCS
+    "${GROUPED_FLAGS};-DCOSMIC_FILM_GATHER=1" ${GROUPED_LIB})
+cosmic_ray_variant(CosmicRenderer ${STANDARD}/StandardDeferred.slang gatherPS gatherPS
+    "${FILTER_DEFINES};-DCOSMIC_BASE_GATHER=1" ${CACHE_LIB} ${STANDARD}/CacheGather.slang Engine/Renderer/DirectionProposal.slang)
+cosmic_ray_variant(CosmicRenderer ${STANDARD}/StandardDeferred.slang gatherPS gatherFilmPS
+    "${FILTER_DEFINES};-DCOSMIC_FILM_GATHER=1" ${CACHE_LIB} ${STANDARD}/CacheGather.slang)
+cosmic_ray_variant(CosmicRenderer ${STANDARD}/StandardDeferred.slang gatherDirectPS gatherDirectPS
+    "${FILTER_DEFINES};-DCOSMIC_BASE_GATHER=1" ${CACHE_LIB} ${STANDARD}/CacheGather.slang Engine/Renderer/DirectionProposal.slang)
+cosmic_ray_variant(CosmicRenderer ${STANDARD}/StandardDeferred.slang gatherDirectPS gatherDirectFilmPS
+    "${FILTER_DEFINES};-DCOSMIC_FILM_GATHER=1" ${CACHE_LIB} ${STANDARD}/CacheGather.slang)
+cosmic_ray_variant(CosmicRenderer ${STANDARD}/StandardDeferred.slang lightingPS filteredLightingPS
+    "${FILTER_DEFINES}" ${CACHE_LIB} ${STANDARD}/CacheGather.slang)
+cosmic_ray_variant(CosmicRenderer ${STANDARD}/CacheOverlay.slang cacheOverlayPS cacheOverlayPS "${FILTER_DEFINES}" ${CACHE_LIB} ${STANDARD}/CacheGather.slang)
+cosmic_ray_variant(CosmicRenderer ${STANDARD}/CacheOverlay.slang cacheOverlayPS rawCacheOverlayPS
+    "-DCOSMIC_CACHE=1" ${CACHE_LIB} ${STANDARD}/CacheGather.slang)

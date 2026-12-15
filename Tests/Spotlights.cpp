@@ -1,0 +1,299 @@
+#include <Renderer/Lighting.hpp>
+#include <Renderer/StandardModel.hpp>
+#include "LinearCapture.hpp"
+
+#define SDL_MAIN_HANDLED
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
+#include <algorithm>
+#include <chrono>
+#include <filesystem>
+#include <iostream>
+
+namespace {
+using namespace cosmic;
+using namespace cosmic::standard;
+namespace fs = std::filesystem;
+constexpr uint32_t side = 193;
+constexpr uint32_t center = side/2;
+constexpr OffscreenTarget target{side,side};
+
+struct Capture {
+    std::string path = (fs::temp_directory_path()/("cosmic-spot-"+
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".exr")).string();
+    ~Capture() { std::error_code ec; fs::remove(path,ec); }
+};
+
+void require(bool ok, const char* message) {
+    if (!ok) throw std::runtime_error(message);
+}
+
+Model card() {
+    const std::array<Vertex,4> vertices{{
+        {{-2,-2,0},{0,0,1},{0,0}},{{2,-2,0},{0,0,1},{1,0}},
+        {{2,2,0},{0,0,1},{1,1}},{{-2,2,0},{0,0,1},{0,1}}}};
+    const std::array<uint32_t,6> indices{0,1,2,0,2,3};
+    const std::array sources{MeshSource{vertices,indices}};
+    const std::array<uint8_t,4> color{190,190,190,255};
+    const std::array<uint8_t,4> surface{128,128,220,0};
+    const std::array layers{TextureLayer{{1,color},{1,surface}}};
+    const std::array table{opaque(0)};
+    return {sources,layers,table,12};
+}
+
+LinearCapture expose(Renderer& renderer, RenderScene& world, View view, unsigned frames) {
+    Capture capture;
+    for (unsigned i = 0; i < frames; ++i) {
+        view.cut = i == 0;
+        require(renderer.render(view,world,i+1 == frames ? capture.path.c_str() : nullptr),
+                "Offscreen spotlight capture failed");
+    }
+    return {capture.path,side,side};
+}
+
+// Identical candela and geometry cancel the BRDF and distance. Compute the
+// expected angular attenuation independently with double-precision cosines.
+void compare(const LinearCapture& omni, const LinearCapture& spot, const View& view, SpotCone cone) {
+    const auto axis = glm::normalize(glm::dvec3(cone.direction));
+    const auto inner = std::cos(double(cone.inner)), outer = std::cos(double(cone.outer));
+    const double pitch = 6*std::tan(.5*view.verticalFovRadians)/side;
+    double sum = 0, peak = 0, weight = 0, leak = 0, error = 0;
+    for (uint32_t y = 0; y < side; ++y) {
+        for (uint32_t x = 0; x < side; ++x) {
+            const size_t index = size_t(y)*side+x;
+            const double a = LinearCapture::luma(omni.rgb[index]), b = LinearCapture::luma(spot.rgb[index]);
+            const glm::dvec3 d = glm::normalize(glm::dvec3{
+                (double(x)-center)*pitch,(center-double(y))*pitch,-1.5});
+            const double cosAngle = glm::dot(d,axis);
+            const double ramp = std::clamp((cosAngle-outer)/(inner-outer),0.,1.);
+            const double expected = ramp*ramp;
+            const double residual = std::abs(b-a*expected);
+            if (cosAngle < outer-.025) leak += std::abs(b);
+            sum += a*expected;
+            weight += a;
+            peak = std::max(peak,residual);
+            error += residual;
+        }
+    }
+    std::cout << "Spotlight weighted error " << error/sum << ", leakage " << leak/sum
+              << ", lit fraction " << sum/weight << ", peak " << peak << '\n';
+    require(sum > 0 && weight > sum && error < .017*sum && leak < .0005*sum,
+            "Spotlight crossed its cutoff or changed beam shape");
+}
+
+void chartTest(RenderPath path, RayMode ray, bool cache) {
+    auto model = card();
+    auto geometry = model.geometry();
+    geometry.localLights = path == RenderPath::GBuffer ? LocalLights::Spheres : LocalLights::Mixed;
+    auto programs = shaders(geometry);
+    auto world = model.createScene();
+    (void)world->add(0,glm::mat4(1),std::array{0u});
+    RendererOptions opts;
+    opts.path = path;
+    opts.rays = ray;
+    opts.gi = cache ? GlobalIllumination::SurfaceCache : GlobalIllumination::Environment;
+    opts.ambient = AmbientMode::Off;
+    opts.antialiasing = AntiAliasing::Off;
+    opts.optics = opts.multisample = opts.denoise = false;
+    opts.validate = true;
+    opts.reference = {8,0,365};
+    opts.pipelineCacheDirectory = "SpotlightPipelines";
+    // Keep the last completed stage available to CTest even on a
+    // process failure during driver initialization or shutdown.
+    std::cout << "Creating spotlight renderer, path " << int(path) << " rays " << int(ray) << std::endl;
+    Renderer renderer(target,geometry,programs,opts);
+    auto view = View{{0,0,3},{0,0,0},glm::radians(60.f),0};
+    view.lighting.sunLux = view.lighting.skyLux = 0;
+    view.lighting.ev100 = 8;
+    const SpotCone cone{{.16f,.08f,-1},glm::radians(9.f),glm::radians(31.f)};
+    auto light = spotLight({0,0,1.5f},cone,1700,blackbody(3650),8,.001f);
+    view.lighting.points = {&light,1};
+    std::cout << "Spotlight path " << int(path) << " rays " << int(renderer.info().rays)
+              << " cache " << renderer.usesSurfaceCache() << std::endl;
+    for (bool trace : {false,true}) {
+        if (trace) {
+            if (ray == RayMode::Off || !renderer.canPathTrace()) break;
+            renderer.setPathTracing(true);
+            std::cout << "Reference beam\n";
+        }
+        const unsigned frames = trace ? 6 : 1;
+        light.spot = {};
+        const auto omni = expose(renderer,*world,view,frames);
+        light.spot = cone;
+        const auto spot = expose(renderer,*world,view,frames);
+        require(spot.samples == (trace ? 8*frames : 0),"Spotlight reference sample count changed");
+        compare(omni,spot,view,cone);
+        light.spot.direction = {0,0,1};
+        const auto back = expose(renderer,*world,view,frames);
+        for (const auto& c : back.rgb)
+            require(glm::length(c) < .0001f,"Receiver behind spotlight is illuminated");
+        // A small motion may retain the interactive cache but must
+        // discard all old camera paths, including with a stationary eye.
+        if (trace || renderer.usesSurfaceCache()) {
+            light.spot = cone;
+            light.moving = true;
+            auto sample = [&] {
+                require(renderer.render(view,*world),"Offscreen beam motion failed");
+                return renderer.sceneStats();
+            };
+            (void)sample();
+            const auto still = sample();
+            light.spot.direction.x += .03f;
+            const auto moved = sample();
+            const auto held = sample();
+            light.spot.direction = {0,0,1};
+            const auto edit = sample();
+            if (trace) {
+                require(still.pathSamples == 16 && moved.pathSamples == 8 &&
+                        held.pathSamples == 16 && edit.pathSamples == 8,
+                        "Reference retained paths from a different light");
+            } else {
+                require(still.surfaceIteration == 2 && moved.surfaceIteration == 3 &&
+                        moved.relitLights == 1 && moved.capturedSurfaces && moved.receiverLightCulling &&
+                        !held.receiverLightCulling && held.surfaceIteration == 4 &&
+                        !held.relitLights && !held.capturedSurfaces && edit.surfaceIteration == 1 &&
+                        !edit.partialCapture && !edit.relitLights,"Unstable spotlight cache history");
+
+                // A cut discards the camera's light profiles but not the
+                // world solution. Reuse starts again on the next step,
+                // even when a light mask spans both 32-bit words.
+                light.spot = cone;
+                std::array<PointLight,64> lights;
+                lights.fill(light);
+                view.lighting.points = lights;
+                const auto initial = sample();
+                for (auto k : {0,31,32,63}) lights[k].position.x += .011f*(1.f+float(k)/32.f);
+                view.cut = true;
+                const auto skipped = sample();
+                view.cut = false;
+                for (auto k : {0,31,32,63}) lights[k].spot.direction.y += .02f;
+                const auto resumed = sample();
+                require(initial.surfaceIteration == 1 && skipped.surfaceIteration == 2 &&
+                        skipped.relitLights == 4 && !skipped.receiverLightCulling &&
+                        resumed.surfaceIteration == 3 && resumed.relitLights == 4 &&
+                        resumed.receiverLightCulling,"Mismatched view and world beam histories");
+                view.lighting.points = {&light,1};
+            }
+        }
+    }
+    std::cout << "Releasing spotlight renderer, path " << int(path) << std::endl;
+}
+
+// Exercise the exact FP32 irradiance checkpoint. A 64-light list can
+// straddle three 31-bit link groups, two change-mask words and include
+// static lights interleaved after the first mobile one.
+using Images = std::vector<std::vector<glm::vec3>>;
+Images checkpointSeries(RayMode ray, bool local, bool constrained) {
+    auto model = card();
+    auto geometry = model.geometry();
+    auto programs = shaders(geometry);
+    auto world = model.createScene();
+    (void)world->add(0,glm::mat4(1),std::array{0u});
+    RendererOptions opts;
+    opts.path = RenderPath::Visibility;
+    opts.rays = ray;
+    opts.gi = GlobalIllumination::SurfaceCache;
+    opts.debug = DebugView::CacheDirect;
+    opts.localSurfaceUpdates = local;
+    opts.ambient = AmbientMode::Off;
+    opts.antialiasing = AntiAliasing::Off;
+    opts.multisample = opts.optics = opts.denoise = false;
+    opts.validate = true;
+    opts.pipelineCacheDirectory = "StationaryPipelines";
+    Renderer renderer(target,geometry,programs,opts);
+    auto view = View{{0,0,3},{0,0,0},glm::radians(60.f),0};
+    view.lighting.sunLux = 220;
+    view.lighting.skyLux = 0;
+    view.lighting.ev100 = 7;
+    const SpotCone cone{{.16f,.08f,-1},glm::radians(9.f),glm::radians(31.f)};
+    std::array<PointLight,64> lights;
+    for (uint32_t i = 0; i < lights.size(); ++i) {
+        const glm::vec3 p{float(i%8)*.25f-.8f,float(i/8)*.2f-.6f,1.5f};
+        lights[i] = spotLight(p,cone,i==32 || i==63 ? 1250.f : 35.f,blackbody(2500.f+50.f*i),8,.04f);
+        if ((i%3)==0) lights[i].spot = {};
+        // Vary the number of skipped samples across the card.
+        if (i%5==1) lights[i].range = 2.f;
+    }
+    view.lighting.points = lights;
+    for (int i = 0; i < 4; ++i)
+        require(renderer.render(view,*world),"Stationary checkpoint warmup failed");
+    if (constrained) {
+        // Exercise the refusal of the additional cache allocation.
+        const auto limit = renderer.memoryStats().allocatedBytes();
+        renderer.setAllocationLimit(limit);
+        lights[32].moving = lights[63].moving = true;
+        require(renderer.render(view,*world) && renderer.memoryStats().allocatedBytes() <= limit,
+                "Optional checkpoint displaced a resident allocation");
+        renderer.setAllocationLimit(0);
+    }
+    Images result;
+    auto frame = [&](uint32_t retained) {
+        Capture file;
+        require(renderer.render(view,*world,file.path.c_str()),"Mobile checkpoint render failed");
+        const auto stats = renderer.sceneStats();
+        require(stats.reusedLightCount == (local && !constrained ? retained : 0),
+                "Incorrect number of retained sources");
+        result.push_back(LinearCapture(file.path,side,side).rgb);
+    };
+    lights[32].moving = lights[63].moving = true;
+    frame(0);
+    lights[32].position.x += .07f;
+    lights[63].position.y += .10f;
+    frame(32);
+    view.cut = true;
+    lights[32].spot.direction.y += .025f;
+    frame(32);
+    view.cut = false;
+    lights[12].intensity *= 3.f;
+    frame(0);
+    lights[63].position.x -= .16f;
+    frame(32);
+    lights[1].moving = true;
+    frame(0);
+    lights[1].position.x -= .13f;
+    lights[32].position.y += .14f;
+    frame(1);
+    view.lighting.sunLux *= .5f;
+    frame(0);
+    lights[1].position.x += .04f;
+    frame(1);
+    lights[0].moving = true;
+    frame(0);
+    lights[0].position.x += .04f;
+    frame(0);
+    require(result[0] != result[1] && result[1] != result[2] && result[3] != result[4] &&
+            result[6] != result[7],"Checkpoint comparison has no dynamic range");
+    return result;
+}
+} // namespace
+
+void checkStationaryLights() {
+    SDL_SetMainReady();
+    if (!SDL_Init(0)) throw std::runtime_error(SDL_GetError());
+    for (const auto ray : {RayMode::Automatic,RayMode::Software}) {
+        const auto reference = checkpointSeries(ray,false,false);
+        for (bool constrained : {false,true}) {
+            const auto measured = checkpointSeries(ray,true,constrained);
+            for (size_t i = 0; i < reference.size(); ++i)
+                if (reference[i] != measured[i])
+                    throw std::runtime_error("Checkpoint mismatch on frame " + std::to_string(i));
+            std::cout << "Stationary light comparison, ray mode " << int(ray)
+                      << ", constrained " << constrained << ", " << reference.size()
+                      << " exact HDR frames" << std::endl;
+        }
+    }
+    SDL_Quit();
+    require(Renderer::validationErrors() == 0,"Vulkan errors while reusing stationary lighting");
+}
+
+void checkSpotlights() {
+    SDL_SetMainReady();
+    if (!SDL_Init(0)) throw std::runtime_error(SDL_GetError());
+    chartTest(RenderPath::Forward,RayMode::Off,false);
+    chartTest(RenderPath::GBuffer,RayMode::Off,false);
+    chartTest(RenderPath::Visibility,RayMode::Automatic,true);
+    chartTest(RenderPath::Visibility,RayMode::Software,false);
+    std::cout << "Spotlight renderers released" << std::endl;
+    SDL_Quit();
+    require(Renderer::validationErrors() == 0,"Vulkan errors while rendering spotlights");
+}

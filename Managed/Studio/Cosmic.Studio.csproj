@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <DisableWinExeOutputInference>true</DisableWinExeOutputInference>
+    <UseWPF>true</UseWPF>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DisableRuntimeMarshalling>true</DisableRuntimeMarshalling>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="AvalonEdit" Version="[6.3.1.120]" />
+    <None Update="AvalonEdit.txt" CopyToOutputDirectory="PreserveNewest" />
+    <ProjectReference Include="../Tools/Cosmic.Tools.csproj" />
+    <ProjectReference Include="../Cosmic/Cosmic.csproj" />
+    <None Include="../../Engine/Renderer/Display.clut" Link="Assets/Display.clut" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

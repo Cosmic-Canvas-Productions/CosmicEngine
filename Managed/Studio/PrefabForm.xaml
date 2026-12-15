@@ -1,0 +1,312 @@
+<UserControl x:ClassModifier="internal" x:Class="Cosmic.Studio.PrefabForm"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    UseLayoutRounding="True" SnapsToDevicePixels="True" FontFamily="Segoe UI" Foreground="#E6EBF2"
+    FontSize="13" Background="#1C2026">
+  <UserControl.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="StudioTheme.xaml"/></ResourceDictionary.MergedDictionaries>
+      <Style x:Key="LibraryRows" TargetType="ListBox" BasedOn="{StaticResource {x:Type ListBox}}">
+        <Setter Property="Template">
+          <Setter.Value>
+            <ControlTemplate TargetType="ListBox">
+              <Border Name="Surface" Background="{TemplateBinding Background}" CornerRadius="4">
+                <ScrollViewer Focusable="False" CanContentScroll="True" HorizontalScrollBarVisibility="Disabled"
+                    VerticalScrollBarVisibility="Auto">
+                  <ItemsPresenter/>
+                </ScrollViewer>
+              </Border>
+              <ControlTemplate.Triggers>
+                <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Surface" Property="Opacity" Value=".72"/></Trigger>
+              </ControlTemplate.Triggers>
+            </ControlTemplate>
+          </Setter.Value>
+        </Setter>
+      </Style>
+      <Geometry x:Key="Package">M 0,4 L 7,0 L 14,4 V 12 L 7,16 L 0,12 Z M 0,4 L 7,8 L 14,4 M 7,8 V 16 M 3.5,2 L 10.5,6</Geometry>
+      <Style x:Key="PackageIcon" TargetType="Path">
+        <Setter Property="Data" Value="{StaticResource Package}"/>
+        <Setter Property="Stroke" Value="#9ABFFC"/>
+        <Setter Property="StrokeThickness" Value="1.25"/>
+        <Setter Property="StrokeLineJoin" Value="Round"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+      </Style>
+      <Style x:Key="Hint" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+        <Setter Property="Foreground" Value="{StaticResource Soft}"/>
+        <Setter Property="FontSize" Value="12"/>
+      </Style>
+      <Style x:Key="Lead" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="FontSize" Value="21"/>
+      </Style>
+    </ResourceDictionary>
+  </UserControl.Resources>
+  <Grid>
+    <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <Grid Name="Body">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="30*" MinWidth="188" MaxWidth="306"/><ColumnDefinition Width="70*"/></Grid.ColumnDefinitions>
+      <Border Background="#171B21" BorderBrush="{StaticResource Rule}" BorderThickness="0,0,1,0">
+        <DockPanel Name="Shelf" Margin="14,16,14,16">
+          <StackPanel DockPanel.Dock="Top">
+            <DockPanel>
+              <Button Name="Refresh" Style="{StaticResource Tool}" Content="&#xE72C;" DockPanel.Dock="Right"
+                  ToolTip="Refresh assets and scene selection" AutomationProperties.Name="Refresh library and scene"/>
+              <TextBlock Name="ShelfTitle" Text="Prefabs" FontWeight="SemiBold" FontSize="18" Margin="4,0,0,0"/>
+              <TextBlock Name="Total" Margin="8,2,0,0" Style="{StaticResource Hint}"/>
+            </DockPanel>
+            <Border CornerRadius="4" Background="{StaticResource Field}" Margin="0,12,0,12">
+              <Grid>
+                <TextBox Name="Filter" MaxLength="80" Height="31" AutomationProperties.Name="Find prefabs"/>
+                <TextBlock Name="FilterHint" Text="Find prefabs" IsHitTestVisible="False"
+                    Margin="8,0,0,0" Foreground="#92A1B3"/>
+              </Grid>
+            </Border>
+          </StackPanel>
+          <StackPanel DockPanel.Dock="Bottom">
+            <Border Height="1" Background="{StaticResource Rule}" Margin="1,10,1,12"/>
+            <TextBlock Text="Scene selection" Style="{StaticResource Hint}" Margin="3,0,0,0"/>
+            <TextBlock Name="SelectedRoot" Margin="3,3,0,11" FontWeight="SemiBold"/>
+            <Button Name="NewPrefab" Height="33" ToolTip="Save the selection and its children as a new prefab">
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Text="&#xE710;" FontFamily="Segoe MDL2 Assets" Foreground="{StaticResource Mint}" Margin="0,0,9,0"/>
+                <TextBlock Name="NewAction" Text="New prefab"/>
+              </StackPanel>
+            </Button>
+          </StackPanel>
+          <Grid>
+            <ListBox Style="{StaticResource LibraryRows}" Name="Library" AutomationProperties.Name="Project prefabs">
+              <ListBox.ItemTemplate>
+                <DataTemplate>
+                  <DockPanel Height="33" ToolTip="{Binding}">
+                    <Path Style="{StaticResource PackageIcon}" Margin="2,0,10,0"/>
+                    <TextBlock Text="{Binding}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                  </DockPanel>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+            <TextBlock Name="NoMatch" Style="{StaticResource Hint}" VerticalAlignment="Top"
+                Margin="5,8,2,0" TextWrapping="Wrap" IsHitTestVisible="False"/>
+          </Grid>
+        </DockPanel>
+      </Border>
+
+      <Grid Grid.Column="1" Margin="22,16,20,13">
+        <StackPanel Name="Welcome" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="352">
+          <Viewbox Height="46" Width="46" Margin="0,0,0,18"><Path Style="{StaticResource PackageIcon}"/></Viewbox>
+          <TextBlock Name="GameTitle" Style="{StaticResource Lead}" HorizontalAlignment="Center"/>
+          <TextBlock Name="Intro" Style="{StaticResource Hint}" Margin="0,9,0,0" TextAlignment="Center"
+              TextWrapping="Wrap" LineHeight="19"/>
+        </StackPanel>
+
+        <ScrollViewer Name="CapturePage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+          <StackPanel Margin="0,4,9,8">
+            <TextBlock Name="CaptureTitle" Style="{StaticResource Lead}"/>
+            <TextBlock Text="Save the selected object with its children, components and local transforms."
+                Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,6,0,18"/>
+            <Border Background="{StaticResource Panel}" CornerRadius="5" Padding="16,13">
+              <StackPanel>
+                <TextBlock Text="Capture from" Style="{StaticResource Hint}"/>
+                <TextBlock Name="SourceName" FontWeight="SemiBold" FontSize="16" Margin="0,3,0,0"/>
+              </StackPanel>
+            </Border>
+            <Label Content="_Prefab name" Target="{Binding ElementName=NewName}" Foreground="#E6EBF2"
+                Padding="0" Margin="0,22,0,6"/>
+            <TextBox Name="NewName" MaxLength="80" Height="34" AutomationProperties.Name="Prefab name"/>
+            <TextBlock Name="Location" Foreground="#9ABFFC" TextWrapping="Wrap" Margin="0,5,0,16"/>
+            <TextBlock Name="WriteHint" FontSize="13" LineHeight="20" TextWrapping="Wrap"/>
+            <TextBlock Text="Each reference outside this branch will need a scene target when you place it."
+                Style="{StaticResource Hint}" Margin="0,9,0,0" TextWrapping="Wrap"/>
+          </StackPanel>
+        </ScrollViewer>
+
+        <ScrollViewer Name="ModelPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+          <StackPanel Margin="0,3,9,3">
+            <TextBlock Text="Import a model" Style="{StaticResource Lead}"/>
+            <TextBlock Text="Choose a local glTF or GLB file. Review the assembly before adding it to this project."
+                Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,5,0,15"/>
+            <Label Content="_Source file" Target="{Binding ElementName=ImportFile}" Foreground="#E6EBF2" Padding="0" Margin="0,0,0,6"/>
+            <DockPanel>
+              <Button Name="BrowseModel" DockPanel.Dock="Right" Content="Browse…" Height="33" Margin="8,0,0,0"/>
+              <TextBox Name="ImportFile" Height="33" MaxLength="32767" AutomationProperties.Name="Model file"/>
+            </DockPanel>
+            <TextBlock Name="FileLabel" Foreground="#9ABFFC" Margin="1,4,0,14" FontSize="12"/>
+            <Grid>
+              <Grid.ColumnDefinitions><ColumnDefinition Width="3*"/><ColumnDefinition Width="16"/><ColumnDefinition MinWidth="100"/></Grid.ColumnDefinitions>
+              <StackPanel>
+                <Label Content="Model _name" Target="{Binding ElementName=ImportName}" Foreground="#E6EBF2" Padding="0" Margin="0,0,0,6"/>
+                <TextBox Name="ImportName" Height="33" MaxLength="256" AutomationProperties.Name="Model name"/>
+              </StackPanel>
+              <StackPanel Grid.Column="2">
+                <Label Content="Scene _index" Target="{Binding ElementName=ImportScene}" Foreground="#E6EBF2" Padding="0" Margin="0,0,0,6"/>
+                <TextBox Name="ImportScene" Height="33" MaxLength="10" AutomationProperties.Name="glTF scene index"/>
+              </StackPanel>
+            </Grid>
+            <TextBlock Style="{StaticResource Hint}" Text="Leave the index blank for the default scene. The first scene is 0."
+                TextWrapping="Wrap" Margin="1,5,0,14"/>
+            <Label Content="_Mesh names" Target="{Binding ElementName=ImportMeshes}" Foreground="#E6EBF2" Padding="0" Margin="0,0,0,6"/>
+            <TextBox Name="ImportMeshes" Height="134" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                AcceptsReturn="True" VerticalContentAlignment="Top" AutomationProperties.Name="Exact mesh names, one per line"/>
+            <TextBlock Style="{StaticResource Hint}" Text="Enter one exact name per line or leave blank for all meshes."
+                TextWrapping="Wrap" Margin="1,5,0,15"/>
+            <Border CornerRadius="5" Padding="14,12" Background="{StaticResource Panel}">
+              <StackPanel>
+                <TextBlock Text="Project settings" FontWeight="SemiBold"/>
+                <TextBlock Name="ModelSettings" Margin="0,4,0,0" Style="{StaticResource Hint}" TextWrapping="Wrap"/>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+
+        <ScrollViewer Name="ConfirmPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+          <StackPanel Margin="0,3,9,10">
+            <TextBlock Text="Review import" Style="{StaticResource Lead}"/>
+            <TextBlock Name="ReviewSource" Style="{StaticResource Hint}" Margin="0,6,0,20" TextWrapping="Wrap"/>
+            <Border CornerRadius="6" Background="{StaticResource Panel}" Padding="16,14">
+              <StackPanel>
+                <DockPanel>
+                  <Path Style="{StaticResource PackageIcon}" Margin="1,2,11,0"/>
+                  <TextBlock Name="ReviewName" FontWeight="SemiBold" FontSize="17" TextWrapping="Wrap"/>
+                </DockPanel>
+                <UniformGrid Columns="3" Margin="0,17,0,0">
+                  <StackPanel>
+                    <TextBlock Text="Objects" Style="{StaticResource Hint}"/>
+                    <TextBlock Name="CountNodes" FontWeight="SemiBold" FontSize="22" Foreground="{StaticResource Mint}"/>
+                  </StackPanel>
+                  <StackPanel>
+                    <TextBlock Text="Meshes" Style="{StaticResource Hint}"/>
+                    <TextBlock Name="CountMeshes" FontWeight="SemiBold" FontSize="22"/>
+                  </StackPanel>
+                  <StackPanel>
+                    <TextBlock Text="Materials" Style="{StaticResource Hint}"/>
+                    <TextBlock Name="CountMaterials" FontWeight="SemiBold" FontSize="22"/>
+                  </StackPanel>
+                </UniformGrid>
+                <Border Background="{StaticResource Rule}" Height="1" Margin="0,12,0,10"/>
+                <TextBlock Name="ReviewDetails" TextWrapping="Wrap" Style="{StaticResource Hint}" LineHeight="19"/>
+              </StackPanel>
+            </Border>
+            <TextBlock Name="WarningHeading" FontWeight="SemiBold" Margin="0,18,0,8"/>
+            <ListBox Name="ImportWarnings" MaxHeight="126" Style="{StaticResource LibraryRows}" Background="{StaticResource Panel}"
+                    AutomationProperties.Name="Model import warnings">
+              <ListBox.ItemTemplate>
+                <DataTemplate>
+                  <TextBlock Text="{Binding}" TextWrapping="Wrap" FontSize="12" Margin="6,4" TextTrimming="None"/>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+            <TextBlock Text="Add the reviewed files to Assets and back up the previous library recipe. The scene stays as it is until you place a copy."
+                Margin="0,15,0,0" LineHeight="20" TextWrapping="Wrap"/>
+            <TextBlock Text="Undo removes placed copies. The saved model stays in the project." Style="{StaticResource Hint}"
+                Margin="0,6,0,0" TextWrapping="Wrap"/>
+          </StackPanel>
+        </ScrollViewer>
+
+        <ScrollViewer Name="PlacePage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+          <StackPanel Margin="0,0,8,5">
+            <DockPanel>
+              <Button Name="UpdatePrefab" DockPanel.Dock="Right" Content="Replace…" Margin="12,0,0,0"
+                  ToolTip="Review replacing this asset with the scene selection"/>
+              <TextBlock Name="AssetName" Style="{StaticResource Lead}"/>
+            </DockPanel>
+            <TextBlock Name="AssetInfo" Style="{StaticResource Hint}" Margin="0,5,0,15" TextWrapping="Wrap"/>
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="87"/><ColumnDefinition/><ColumnDefinition Width="10"/>
+                <ColumnDefinition/><ColumnDefinition Width="10"/><ColumnDefinition/>
+              </Grid.ColumnDefinitions>
+              <Grid.RowDefinitions>
+                <RowDefinition Height="36"/><RowDefinition Height="36"/><RowDefinition Height="24"/>
+                <RowDefinition Height="36"/><RowDefinition Height="36"/><RowDefinition Height="36"/>
+              </Grid.RowDefinitions>
+              <TextBlock Text="Parent"/>
+              <DockPanel Grid.Column="1" Grid.ColumnSpan="5">
+                <Button Name="ClearParent" Content="Use root" DockPanel.Dock="Right" Margin="7,0,0,0"
+                    Height="30" ToolTip="Place under the scene root"/>
+                <Button Name="PickParent" Height="30" AutomationProperties.Name="Choose parent">
+                  <TextBlock Name="ParentLabel" Text="Scene root"/>
+                </Button>
+              </DockPanel>
+              <TextBlock Grid.Row="1" Text="Name"/>
+              <TextBox Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="5" Name="RootLabel" MaxLength="1024" Height="30"
+                  AutomationProperties.Name="Copy name" ToolTip="Leave empty to keep the original name. A custom name is numbered for multiple copies."/>
+              <TextBlock Grid.Row="2" Grid.Column="1" Text="X" Foreground="#FF9B93" Margin="4,0,0,0"/>
+              <TextBlock Grid.Row="2" Grid.Column="3" Text="Y" Foreground="#99E5AB" Margin="4,0,0,0"/>
+              <TextBlock Grid.Row="2" Grid.Column="5" Text="Z" Foreground="#91BAF7" Margin="4,0,0,0"/>
+              <TextBlock Grid.Row="3" Text="Position" ToolTip="Local position relative to the chosen parent"/>
+              <TextBox Name="PosX" Grid.Row="3" Grid.Column="1" Height="30" MaxLength="32" AutomationProperties.Name="Local X"/>
+              <TextBox Name="PosY" Grid.Row="3" Grid.Column="3" Height="30" MaxLength="32" AutomationProperties.Name="Local Y"/>
+              <TextBox Name="PosZ" Grid.Row="3" Grid.Column="5" Height="30" MaxLength="32" AutomationProperties.Name="Local Z"/>
+              <TextBlock Grid.Row="4" Text="Spacing" Name="StepLabel" ToolTip="Offset between consecutive copies"/>
+              <TextBox Name="StepX" Grid.Row="4" Grid.Column="1" Height="30" MaxLength="32" AutomationProperties.Name="Spacing X"/>
+              <TextBox Name="StepY" Grid.Row="4" Grid.Column="3" Height="30" MaxLength="32" AutomationProperties.Name="Spacing Y"/>
+              <TextBox Name="StepZ" Grid.Row="4" Grid.Column="5" Height="30" MaxLength="32" AutomationProperties.Name="Spacing Z"/>
+              <TextBlock Grid.Row="5" Text="Copies"/>
+              <TextBox Name="Copies" Grid.Row="5" Grid.Column="1" Height="30" MaxLength="4" AutomationProperties.Name="Copies"/>
+              <TextBlock Grid.Row="5" Grid.Column="3" Text="Scale" HorizontalAlignment="Right" ToolTip="Uniform scale multiplier"/>
+              <TextBox Name="Factor" Grid.Row="5" Grid.Column="5" Height="30" MaxLength="32" AutomationProperties.Name="Scale factor"/>
+            </Grid>
+            <TextBlock Name="Plan" Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="1,7,0,0"/>
+            <StackPanel Name="Links" Margin="0,16,0,0">
+              <DockPanel>
+                <TextBlock Text="Scene references" FontWeight="SemiBold"/>
+                <TextBlock Name="Linked" Style="{StaticResource Hint}" Margin="10,0,0,0"/>
+              </DockPanel>
+              <ListBox Style="{StaticResource LibraryRows}" Name="Sockets" MaxHeight="128" Margin="0,6,0,0" Background="{StaticResource Panel}"
+                  AutomationProperties.Name="Reference bindings">
+                <ListBox.ItemTemplate>
+                  <DataTemplate>
+                    <Grid Height="42" ToolTip="{Binding Tip}">
+                      <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="0.9*"/></Grid.ColumnDefinitions>
+                      <StackPanel VerticalAlignment="Center" Margin="5,0,8,0">
+                        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Text="{Binding Source}" TextTrimming="CharacterEllipsis" FontSize="11" Foreground="{StaticResource Soft}"/>
+                      </StackPanel>
+                      <Button Grid.Column="1" Margin="0,0,3,0" Height="30" Click="BindTarget"
+                          AutomationProperties.Name="{Binding Access}">
+                        <TextBlock Text="{Binding Value}" TextTrimming="CharacterEllipsis" Foreground="{Binding Color}"/>
+                      </Button>
+                    </Grid>
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
+            </StackPanel>
+          </StackPanel>
+        </ScrollViewer>
+
+        <DockPanel Name="Picker" Visibility="Collapsed">
+          <StackPanel DockPanel.Dock="Top">
+            <TextBlock Name="PickTitle" Style="{StaticResource Lead}"/>
+            <TextBlock Name="PickHint" Style="{StaticResource Hint}" Margin="0,3,0,12" TextWrapping="Wrap"/>
+            <TextBox Name="Lookup" MaxLength="256" Height="33" AutomationProperties.Name="Find scene object"/>
+            <TextBlock Name="Matches" Style="{StaticResource Hint}" Margin="1,8,0,7"/>
+          </StackPanel>
+          <ListBox Style="{StaticResource LibraryRows}" Name="Results" Background="{StaticResource Panel}" AutomationProperties.Name="Matching scene objects"
+              IsTextSearchEnabled="False">
+            <ListBox.ItemTemplate>
+              <DataTemplate>
+                <DockPanel Height="31" ToolTip="{Binding Tip}">
+                  <TextBlock FontFamily="Segoe MDL2 Assets" Text="{Binding Glyph}" VerticalAlignment="Center" Foreground="{Binding Color}" Margin="4,0,9,0"/>
+                  <TextBlock DockPanel.Dock="Right" Margin="7,0" Style="{StaticResource Hint}"><Run Text="#"/><Run Text="{Binding Id, Mode=OneWay}"/></TextBlock>
+                  <TextBlock Text="{Binding Label}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="{Binding Indent}"/>
+                </DockPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </DockPanel>
+      </Grid>
+    </Grid>
+    <Border Grid.Row="1" Background="#171B21" BorderBrush="{StaticResource Rule}" BorderThickness="0,1,0,0" Padding="15,13,20,13">
+      <DockPanel>
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+          <Button Name="Dismiss" Content="Close" MinWidth="74" Height="33" Style="{StaticResource Quiet}"/>
+          <Button Name="Submit" Content="Place" MinWidth="108" Height="33" Background="{StaticResource Mint}"
+              Foreground="#122521" FontWeight="SemiBold" Margin="9,0,0,0" Visibility="Collapsed"/>
+        </StackPanel>
+        <TextBox Name="Details" IsReadOnly="True" IsReadOnlyCaretVisible="False" Style="{x:Null}" FontSize="12"
+            Background="Transparent" BorderThickness="0" Padding="0" Margin="2,0,13,0" TextWrapping="Wrap"
+            VerticalContentAlignment="Center" VerticalScrollBarVisibility="Auto" Height="38"
+            AutomationProperties.LiveSetting="Polite" AutomationProperties.Name="Prefab status"/>
+      </DockPanel>
+    </Border>
+  </Grid>
+</UserControl>

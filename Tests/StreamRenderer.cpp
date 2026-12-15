@@ -1,0 +1,126 @@
+#include "ContentFixture.hpp"
+#include <Application/Application.hpp>
+#include <Content/LevelView.hpp>
+#include <Renderer/Standard.hpp>
+#include <SDL3/SDL_main.h>
+
+#include <iostream>
+
+namespace {
+using namespace content_test;
+namespace sc=cosmic::scene;
+
+void exercise(bool rays) {
+    Fixture f;
+    const auto source=f.create();
+    const auto index=f.root/"Game.cindex";
+    cc::StreamPack::saveNew(*source,f.pack,index);
+    const auto full=source->stats().payloadBytes;
+    const auto pool=cc::StreamPack::open(f.pack,index,full);
+    cosmic::Application application({.mode=cosmic::WindowMode::Offscreen});
+    auto a=sc::Session::load(f.scene), b=sc::Session::load(f.scene);
+    const auto camera=a.document().objects[2].transform.id;
+    auto bind=[&](sc::Session& room,uint64_t layer) {
+        const auto child=room.document().objects[1].transform.id;
+        room.setCatalog(room.revision(),pool.catalog());
+        room.setComponents(room.revision(),room.world().find(child),sc::Mesh{1,{layer,layer}},{},{});
+    };
+    bind(a,1);
+    bind(b,2);
+    auto selected=pool.prepare(a.document());
+    const uint64_t stage=cc::LevelUpload::requiredBytes(*selected);
+    check(stage>0 && stage<=pool.activeBytes(),"Bad staging size");
+    bool refused=false;
+    try { cc::LevelUpload tooLarge(selected,stage-1); }
+    catch (const std::length_error&) { refused=true; }
+    check(refused,"Staging limit ignored");
+    std::stop_source stop;
+    stop.request_stop();
+    reject([&] { cc::LevelUpload cancelled(selected,stage,stop.get_token()); });
+    std::optional<cc::LevelUpload> first(std::in_place,std::move(selected),stage);
+    cosmic::RendererOptions options;
+    options.validate=true;
+    options.rays=rays ? cosmic::RayMode::Automatic : cosmic::RayMode::Off;
+    options.ambient=cosmic::AmbientMode::Off;
+    options.antialiasing=cosmic::AntiAliasing::Off;
+    options.optics=false;
+    const auto geometry=first->geometry();
+    cosmic::Renderer renderer(cosmic::OffscreenTarget{320,180},geometry,cosmic::standard::shaders(geometry),options);
+    cc::LevelView live(renderer,a,*first);
+    check(!first->pending(),"Initial upload was not consumed");
+    first.reset();
+
+    const auto capture=[&](const sc::Session& room) {
+        live.publish(room);
+        cosmic::View view{};
+        view.setCamera(sc::cameraPose(room,room.world().find(camera)));
+        view.lighting.sunLux=2000;
+        view.lighting.skyLux=900;
+        view.lighting.ev100=9;
+        view.cut=true;
+        const auto file=f.root/"Frame.png";
+        const auto path=cosmic::pathToUtf8(file);
+        check(renderer.render(view,live.target(),path.c_str()),"Missing streaming frame");
+        renderer.waitIdle();
+        return read(file);
+    };
+    const auto expected=capture(a);
+    check(capture(a)==expected,"Unstable reference frame");
+    const auto before=renderer.memoryStats().allocatedBytes();
+    const auto key=live.target().geometryKey();
+    const auto revision=renderer.info().geometryRevision;
+    {
+        auto landing=pool.prepare(b.document(),live.assets());
+        check(pool.activeBytes()==full && landing->usage().reusedMeshes==1,"Shared mesh missing");
+        cc::LevelUpload next(std::move(landing),stage);
+        reject([&] { live.replace(renderer,a,next); });
+        check(next.pending() && renderer.usesGeometry(key),"Mismatched scene was published");
+        renderer.setAllocationLimit(before);
+        bool budgeted=false;
+        try { live.replace(renderer,b,next); }
+        catch (const cosmic::AllocationLimitExceeded& e) {
+            budgeted=e.limit==before && e.active+e.requested>e.limit;
+        }
+        check(budgeted && next.pending() && renderer.usesGeometry(key) &&
+              renderer.info().geometryRevision==revision && renderer.memoryStats().allocatedBytes()==before,
+              "Rejected upload changed renderer ownership, revision or allocations");
+        renderer.setAllocationLimit(0);
+        check(capture(a)==expected,"Rejected level changed the visible frame");
+        live.replace(renderer,b,next);
+        check(!next.pending() && !renderer.usesGeometry(key) &&
+              renderer.usesGeometry(live.target().geometryKey()),"Failed to exchange bindings");
+        bool consumed=false;
+        try { live.replace(renderer,b,next); }
+        catch (const std::logic_error&) { consumed=true; }
+        check(consumed && capture(b)!=expected,"Consumed upload reused or material failed to change");
+        check(pool.activeBytes()==full,"Retired pages freed before upload disposal");
+    }
+    check(pool.activeBytes()==live.assets()->usage().residentBytes && pool.activeBytes()<full,
+          "Retired CPU art still resident");
+    {
+        cc::LevelUpload home(pool.prepare(a.document(),live.assets()),stage);
+        live.replace(renderer,a,home);
+    }
+    check(capture(a)==expected && capture(a)==expected,"Round trip changed visible pixels");
+    const auto after=renderer.memoryStats().allocatedBytes();
+    check(after==before,"Round trip changed steady GPU allocations");
+    live.releasePayload();
+    check(!pool.activeBytes() && !live.assets(),"The fixed GPU binding retained CPU pages");
+    a.setCatalog(a.revision(),pool.catalog());
+    check(capture(a)==expected && !pool.activeBytes(),"Releasing CPU payload changed presentation");
+    std::cout << "Level swap preserved pixels after a failed graphics upload and a return. CPU payload peak "
+              << pool.peakBytes() << ", upload " << stage << ", GPU steady " << after << " bytes.\n";
+}
+} // namespace
+
+int main(int argc,char** argv) {
+    try {
+        if (argc>2 || (argc==2 && std::string_view(argv[1])!="--rays")) throw std::invalid_argument("Use [--rays]");
+        exercise(argc==2);
+        check(!cosmic::Renderer::validationErrors(),"GPU validation errors during level swap");
+        return 0;
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
+}

@@ -1,0 +1,27 @@
+[
+  {
+    "name": "Jade moon",
+    "parentIndex": 2,
+    "local": [0.56,0,0,0, 0,0.56,0,0, 0,0,0.56,0, 0,0,0,1],
+    "components": {
+      "mesh": { "asset": "202", "materials": ["304"] },
+      "camera": null,
+      "light": null
+    }
+  },
+  {
+    "name": "Gilt orbit",
+    "parentIndex": 2,
+    "local": [0.8,0.37,0,0, 0,0,0.36,0, 0.37,-0.8,0,0, 0,0,0,1],
+    "components": {
+      "mesh": { "asset": "204", "materials": ["303"] },
+      "camera": null,
+      "light": null
+    }
+  },
+  {
+    "name": "Moon pivot",
+    "local": [1,0,0,0, 0,1,0,0, 0,0,1,0, -1.85,1.35,1.5,1],
+    "scripts": ["1002"]
+  }
+]

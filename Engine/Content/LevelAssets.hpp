@@ -1,0 +1,131 @@
+#pragma once
+
+#include <Content/Library.hpp>
+#include <stdexcept>
+
+namespace cosmic::content {
+namespace detail { struct StreamDirectory; struct StreamSelection; }
+
+struct PayloadLimitExceeded final : std::runtime_error {
+    uint64_t active, requested, limit;
+    PayloadLimitExceeded(uint64_t used, uint64_t extra, uint64_t maximum);
+};
+
+// Bytes here count actual vertex, section, index, chart and pixel arrays,
+// excluding metadata, allocator rounding and staging or device copies.
+struct StreamUsage {
+    uint64_t residentBytes{}, reusedBytes{}, bytesRead{};
+    uint32_t geometryStreams{}, pixelStreams{}, reusedMeshes{}, reusedLayers{};
+    uint64_t addedBytes() const noexcept { return residentBytes-reusedBytes; }
+};
+
+// Counts physical pages, deduplicating aliases. The overlap covers any
+// direct transition, even one no current script takes in ordinary play.
+struct StreamCosts {
+    uint64_t payload{}, upload{};
+    bool operator==(const StreamCosts&) const = default;
+};
+struct StreamPlan {
+    uint32_t levels{};
+    StreamCosts together, largest, entry;
+    uint64_t overlap{};
+    // Ordinals within the submitted sequence. The two overlap ordinals
+    // can coincide when one level already contains the largest union.
+    uint32_t first{}, second{}, uploadLevel{};
+    bool operator==(const StreamPlan&) const = default;
+};
+
+// Predict exact page and upload bytes without writing or reading a pack.
+// Add Start first, then each destination in its registration order. Only
+// a compact bit set is retained for each scene. Do not share a mutable
+// estimate across threads. Distinct estimates may share a library.
+class StreamBudget final {
+public:
+    static constexpr uint32_t maxLevels=129;
+    explicit StreamBudget(LibraryPtr source);
+    void add(const scene::Document& scene, std::stop_token cancel = {});
+    StreamPlan plan(std::stop_token cancel = {}) const;
+private:
+    LibraryPtr library;
+    std::vector<std::vector<uint64_t>> levels;
+    std::vector<uint64_t> combined;
+};
+
+class StreamPack;
+class LevelAssets final {
+public:
+    const StreamUsage& usage() const noexcept;
+    // Dense local slots in persistent ID order. Only the bindings present
+    // in the document are included, including hidden and inactive objects.
+    // Authoring metadata and default material assignments stay in Library.
+    std::span<const Mesh> meshes() const noexcept;
+    std::span<const Material> materials() const noexcept;
+    const scene::AssetCatalog& catalog() const noexcept;
+    uint32_t textureSize() const noexcept;
+    float chartDensity() const noexcept;
+    bool sameSelection(const LevelAssets& other) const noexcept;
+    bool contains(const LevelAssets& other) const noexcept;
+private:
+    friend class StreamPack;
+    explicit LevelAssets(std::shared_ptr<const detail::StreamSelection> selected);
+    std::shared_ptr<const detail::StreamSelection> data;
+};
+
+using LevelAssetsPtr = std::shared_ptr<const LevelAssets>;
+
+// One immutable catalog and one shared payload budget per opened store.
+// Multiple concurrent reads are allowed. The returned arrays hold leases
+// on that budget until the last reference, including exported spans' owners,
+// is released. No content object stores a reference to a scene or renderer.
+class StreamPack final {
+public:
+    // Create both in an unpublished staging directory. Neither file is ever
+    // replaced. The .cpack is byte-compatible with the ordinary loader.
+    static void saveNew(const Library& library, const std::filesystem::path& pack,
+                        const std::filesystem::path& index, std::stop_token cancel = {});
+    // Record the exact logical references of the entry scene and each
+    // registered level. A game with 129 scenes needs at most 1.04 MiB of
+    // additional index data. Never retain the authored documents.
+    static void saveGame(const Library& library, const std::filesystem::path& pack,
+                         const std::filesystem::path& index, std::span<const std::filesystem::path> files,
+                         std::stop_token cancel = {});
+    static StreamPack open(const std::filesystem::path& pack, const std::filesystem::path& index,
+                           uint64_t payloadLimit, std::stop_token cancel = {});
+
+    const scene::AssetCatalog& catalog() const noexcept;
+    const Digest& packDigest() const noexcept;
+    uint64_t openBytes() const noexcept;
+    uint64_t payloadLimit() const noexcept;
+    uint64_t activeBytes() const noexcept;
+    // High water of charged bytes, including in-progress reservations.
+    uint64_t peakBytes() const noexcept;
+
+    // Partial indexes made with saveNew have no registered levels. The
+    // following queries need no payload reads. Compute pairwise costs at
+    // export or inspection time, outside ordinary player startup.
+    uint32_t levelCount() const noexcept;
+    void verifyLevel(uint32_t ordinal, const scene::Document& scene, std::stop_token cancel = {}) const;
+    StreamCosts together(std::stop_token cancel = {}) const;
+    StreamPlan plan(std::stop_token cancel = {}) const;
+    LevelAssetsPtr prepareTogether(std::stop_token cancel = {}, WorkBatch* workers = nullptr) const;
+    // Load the bindings already recorded for a specific scene. Verify its
+    // actual document with verifyLevel before committing the new world.
+    LevelAssetsPtr prepareLevel(uint32_t ordinal, const LevelAssetsPtr& previous = {},
+                                std::stop_token cancel = {}, WorkBatch* workers = nullptr) const;
+    // Validate and count a subset of the installed group from the index
+    // alone. These logical usage numbers do not retain CPU page leases.
+    StreamUsage preloadedUsage(const scene::Document& scene, std::stop_token cancel = {}) const;
+
+    // Validate all references, reserve only missing physical streams, then
+    // read and verify them. Failure never invalidates an existing selection.
+    // An optional worker team is borrowed exclusively for this call. Large
+    // loads can verify independent physical pages concurrently.
+    LevelAssetsPtr prepare(const scene::Document& scene, const LevelAssetsPtr& previous = {},
+                           std::stop_token cancel = {}, WorkBatch* workers = nullptr) const;
+private:
+    explicit StreamPack(std::shared_ptr<const detail::StreamDirectory> directory);
+    LevelAssetsPtr prepareMask(std::span<const uint64_t> mask, const LevelAssetsPtr& previous,
+                               std::stop_token cancel, WorkBatch* workers) const;
+    std::shared_ptr<const detail::StreamDirectory> data;
+};
+} // namespace cosmic::content

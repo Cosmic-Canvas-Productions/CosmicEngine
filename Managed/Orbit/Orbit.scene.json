@@ -1,0 +1,26 @@
+{
+  "cosmicScene": 1,
+  "lastId": "4",
+  "objects": [
+    {
+      "id": "1", "parent": "0", "name": "Turntable",
+      "local": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1],
+      "scripts": ["1001"]
+    },
+    {
+      "id": "2", "parent": "1", "name": "Lantern",
+      "local": [1,0,0,0, 0,1,0,0, 0,0,1,0, 2,1,0,1],
+      "light": { "intensity": [80,55,35], "range": 8, "radius": 0.1 },
+      "scripts": ["1002"]
+    },
+    {
+      "id": "3", "parent": "0", "name": "Camera",
+      "local": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,1,6,1],
+      "camera": { "verticalFovRadians": 1.04 }
+    },
+    {
+      "id": "4", "parent": "1", "name": "Counterweight",
+      "local": [1,0,0,0, 0,1,0,0, 0,0,1,0, -2,0,0,1]
+    }
+  ]
+}

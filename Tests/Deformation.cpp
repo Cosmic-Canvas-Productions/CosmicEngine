@@ -1,0 +1,148 @@
+#include <Renderer/Emitters.hpp>
+#include <Renderer/Deformation.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+
+#include <cmath>
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+
+namespace {
+using namespace cosmic;
+using glm::vec3;
+using glm::mat4;
+
+void require(bool ok, const char* message) {
+    if (!ok) throw std::runtime_error(message);
+}
+
+template<class T>
+void rejects(T action) {
+    try { action(); } catch (const std::invalid_argument&) { return; }
+    throw std::runtime_error("Accepted invalid deformation");
+}
+
+bool encloses(Bounds b, vec3 p) {
+    return glm::all(glm::greaterThanEqual(p,b.lower-0.00001f)) &&
+           glm::all(glm::lessThanEqual(p,b.upper+0.00001f));
+}
+} // namespace
+
+void checkDeformation() {
+    // Deform two isolated sheets. A rigid primitive between the two spans
+    // tests addressing in vertex memory and the software acceleration tree.
+    std::vector<Vertex> source;
+    std::vector<uint32_t> indices;
+    std::vector<MeshPrimitive> parts;
+    for (unsigned sheet = 0; sheet < 3; ++sheet) {
+        auto first = uint32_t(indices.size());
+        for (int j = 0; j <= 8; ++j) for (int i = 0; i <= 8; ++i) {
+            uint32_t k = uint32_t(source.size());
+            source.push_back({vec3(float(i),float(j),float(sheet)),vec3(0,0,1),{float(i)/8,float(j)/8}});
+            if (i && j) indices.insert(indices.end(),{k-10,k-9,k,k-10,k,k-1});
+        }
+        parts.push_back({{first,uint32_t(indices.size())-first},{{0,0,float(sheet)},{8,8,float(sheet)}},sheet});
+    }
+    const uint32_t ids[]{2,0};
+    auto layout = std::make_shared<DeformationLayout>(source,indices,parts,ids);
+    require(!layout->section(1) && layout->section(2)->firstVertex == 162 && layout->rest(0).size() == 81,
+            "Incorrect bind vertex slices");
+    rejects([&]{ layout->rest(1); });
+    rejects([&]{ const uint32_t duplicate[]{2,2}; DeformationLayout invalid(source,indices,parts,duplicate); });
+    {
+        auto copy = indices;
+        copy[parts[1].range.firstIndex] = 0;
+        rejects([&]{ layout->validate(source,copy); });
+        std::swap(copy[0],copy[1]);
+        rejects([&]{ layout->validate(source,copy); });
+        auto vertices = source;
+        vertices[0].position.x = 2;
+        rejects([&]{ layout->validate(vertices,indices); });
+    }
+    const MeshAsset mesh{{{0,0,0},{8,8,2}},0,0,3,1};
+    RenderScene scene({mesh},parts,{{{}},{{},true,false,0,false,true}},layout);
+    const auto origin = mat4(1);
+    const uint32_t bindings[]{0,0,0};
+    auto a = scene.add(0,origin,bindings);
+    auto mirror = glm::scale(glm::translate(origin,{7,-3,1}),{-1.6f,2,0.5f});
+    mirror[2].x = 0.45f;
+    const auto b = scene.duplicate(a,mirror);
+    scene.submitted();
+    const auto topology = scene.topologyRevision(), shadow = scene.shadowRevision();
+    const auto motion = glm::translate(origin,{0,0,3});
+    scene.setTransform(a,motion);
+    std::vector<DeformedVertex> changed;
+    for (auto v : layout->rest(0))
+        changed.push_back({v.position+vec3(0,0,-0.75f*v.position.x),glm::normalize(vec3(0.75f,0,1))});
+    rejects([&]{ scene.setDeformation(1,changed); });
+    rejects([&]{ scene.setDeformation(0,std::span(changed).first(80)); });
+    auto invalid = changed;
+    invalid.back().position.x = std::numeric_limits<float>::quiet_NaN();
+    rejects([&]{ scene.setDeformation(0,invalid); });
+    invalid.back() = {{},{}};
+    rejects([&]{ scene.setDeformation(0,invalid); });
+    require(!scene.deformationRevision() && scene.posedVertices()[1].position == source[1].position,
+            "Partial mutation after rejected shape");
+    scene.setDeformation(0,changed);
+    require(scene.instance(a).previous == origin && scene.instance(a).world == motion &&
+            scene.instance(b).previous == mirror && scene.topologyRevision() == topology &&
+            scene.shadowRevision() == shadow+2 && !scene.emissionRevision() && scene.poseRevision(0) == 1 &&
+            scene.meshChanges()[0].travel >= 6,"Pose lost transform history or invalidated unrelated state");
+    for (auto handle : {a,b}) {
+        const auto& instance = scene.instance(handle);
+        for (auto v : changed)
+            require(encloses({vec3(instance.lower),vec3(instance.upper)},vec3(instance.world*glm::vec4(v.position,1))),
+                    "Deformed instance outside world bounds");
+    }
+    const auto stable = scene.worldRevision();
+    scene.setDeformation(0,changed);
+    require(stable == scene.worldRevision(),"Identical pose invalidated transport");
+    scene.setMaterial(a,0,1);
+    const auto emission = scene.emissionRevision();
+    EmitterGeometry lights;
+    lights.add(0,parts[0].range,source,indices);
+    auto rig = lights.build(scene,vec3(120),15);
+    require(rig.sources.size() == 1 && std::abs(rig.sources[0].position.z) < 1e-5f,
+            "Mesh light ignored deformed geometry");
+
+    const auto hierarchy = TriangleHierarchy::build(source,indices,parts);
+    DeformationRefit refit;
+    refit.build(*layout,hierarchy);
+    std::vector<HierarchyNode> staged(refit.size());
+    auto updated = hierarchy.nodes;
+    refit.evaluate(scene.posedVertices(),staged);
+    for (auto range : refit.ranges()) {
+        for (uint32_t j = 0; j < range.count; ++j) {
+            const auto& node = staged[range.first+j];
+            auto& destination = updated.at(range.destination+j);
+            require(node.first == destination.first && node.count == destination.count,"Refit changed topology");
+            destination = node;
+        }
+    }
+    require(refit.ranges().size() == 2 && updated[hierarchy.roots[1].node].upper.z == 1,
+            "Software refit overwrote rigid geometry");
+    auto check = [&](auto& recurse, uint32_t address) -> void {
+        const auto& n = updated.at(address);
+        if (!n.count) {
+            for (auto c : {n.first,n.first+1}) {
+                require(encloses(n.box(),updated.at(c).lower) && encloses(n.box(),updated.at(c).upper),
+                        "Refitted branch excludes child");
+                recurse(recurse,c);
+            }
+            return;
+        }
+        for (uint32_t j = 0; j < n.count; ++j) {
+            uint32_t tri = hierarchy.triangles.at(n.first+j);
+            for (int k = 0; k < 3; ++k)
+                require(encloses(n.box(),changed.at(indices.at(3*tri+k)).position),"Refit excludes geometry");
+        }
+    };
+    check(check,hierarchy.roots[0].node);
+    require(updated[hierarchy.roots[0].node].lower.z == -6,"Incorrect deformed root bounds");
+    scene.resetDeformation(0);
+    require(scene.emissionRevision() == emission+1 && scene.primitive(0).bounds.lower.z == 0 &&
+            scene.instance(b).lower.z == 1 && scene.posedVertices()[7].uv == source[7].uv &&
+            scene.posedVertices()[7].normal == source[7].normal,"Failed to restore bind pose");
+    std::cout << "Deformable streams, shared bounds, mesh lights and " << staged.size()
+              << " software nodes passed\n";
+}

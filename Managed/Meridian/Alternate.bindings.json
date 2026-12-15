@@ -1,0 +1,10 @@
+{
+  "cosmicBindings": 1,
+  "controls": {
+    "MoveLeft": ["Key.J", "Key.Left", "Pad.Left"],
+    "MoveRight": ["Key.L", "Key.Right", "Pad.Right"],
+    "MoveUp": ["Key.I", "Key.Up", "Pad.Up"],
+    "MoveDown": ["Key.K", "Key.Down", "Pad.Down"],
+    "Reset": ["Key.Space", "Mouse.Right", "Pad.RightTrigger"]
+  }
+}

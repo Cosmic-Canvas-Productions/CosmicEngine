@@ -1,0 +1,508 @@
+{
+  "cosmicLibrary": 1,
+  "textureSize": 512,
+  "chartDensity": 20.0,
+  "approximate": false,
+  "sources": [
+    {
+      "file": "Source/Moonwake.gltf",
+      "meshes": [
+        {
+          "id": "1",
+          "name": "Koi skiff",
+          "select": "Koi skiff",
+          "materials": [
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9"
+          ]
+        },
+        {
+          "id": "2",
+          "name": "Skipper",
+          "select": "Skipper",
+          "materials": [
+            "8",
+            "10",
+            "5",
+            "6",
+            "11",
+            "12",
+            "13",
+            "14",
+            "15",
+            "4"
+          ]
+        },
+        {
+          "id": "3",
+          "name": "Foam",
+          "select": "Foam",
+          "materials": [
+            "16",
+            "17"
+          ]
+        },
+        {
+          "id": "4",
+          "name": "Silk lantern",
+          "select": "Silk lantern",
+          "materials": [
+            "18",
+            "4",
+            "12",
+            "5",
+            "6",
+            "3",
+            "19"
+          ]
+        },
+        {
+          "id": "5",
+          "name": "Wishing stars",
+          "select": "Wishing stars",
+          "materials": [
+            "12",
+            "19",
+            "18"
+          ]
+        },
+        {
+          "id": "6",
+          "name": "Eaves",
+          "select": "Eaves",
+          "materials": [
+            "15",
+            "6",
+            "2",
+            "1",
+            "20",
+            "21",
+            "8",
+            "3",
+            "4",
+            "22"
+          ]
+        },
+        {
+          "id": "7",
+          "name": "Wave",
+          "select": "Wave",
+          "materials": [
+            "20",
+            "23",
+            "24",
+            "12",
+            "8"
+          ]
+        },
+        {
+          "id": "8",
+          "name": "Drop",
+          "select": "Drop",
+          "materials": [
+            "21",
+            "25",
+            "26",
+            "24",
+            "27",
+            "3",
+            "8",
+            "15",
+            "5"
+          ]
+        },
+        {
+          "id": "9",
+          "name": "Instructions",
+          "select": "Instructions",
+          "materials": [
+            "2",
+            "28",
+            "8",
+            "18",
+            "21",
+            "15",
+            "1"
+          ]
+        },
+        {
+          "id": "10",
+          "name": "Tidal basin",
+          "select": "Tidal basin",
+          "materials": [
+            "29"
+          ]
+        },
+        {
+          "id": "11",
+          "name": "Reflections 1",
+          "select": "Reflections 1",
+          "materials": [
+            "30",
+            "12",
+            "17",
+            "31",
+            "1",
+            "32"
+          ]
+        },
+        {
+          "id": "12",
+          "name": "Reflections 2",
+          "select": "Reflections 2",
+          "materials": [
+            "32",
+            "17",
+            "30",
+            "31",
+            "1",
+            "12"
+          ]
+        },
+        {
+          "id": "13",
+          "name": "Reflections 3",
+          "select": "Reflections 3",
+          "materials": [
+            "1",
+            "30",
+            "12",
+            "17",
+            "31",
+            "32"
+          ]
+        },
+        {
+          "id": "14",
+          "name": "Lotus cove",
+          "select": "Lotus cove",
+          "materials": [
+            "28",
+            "13",
+            "33",
+            "10",
+            "3",
+            "1"
+          ]
+        },
+        {
+          "id": "15",
+          "name": "Lotus buds",
+          "select": "Lotus buds",
+          "materials": [
+            "28",
+            "13",
+            "33",
+            "10",
+            "3",
+            "1"
+          ]
+        },
+        {
+          "id": "16",
+          "name": "Apricot grove",
+          "select": "Apricot grove",
+          "materials": [
+            "7",
+            "33",
+            "3",
+            "10",
+            "13"
+          ]
+        },
+        {
+          "id": "17",
+          "name": "Cherry grove",
+          "select": "Cherry grove",
+          "materials": [
+            "7",
+            "33",
+            "3",
+            "10",
+            "13"
+          ]
+        },
+        {
+          "id": "18",
+          "name": "Stone pier",
+          "select": "Stone pier",
+          "materials": [
+            "23",
+            "22",
+            "15",
+            "20",
+            "2",
+            "12",
+            "4",
+            "5",
+            "14",
+            "3"
+          ]
+        },
+        {
+          "id": "19",
+          "name": "Festival crossing",
+          "select": "Festival crossing",
+          "materials": [
+            "15",
+            "20",
+            "5",
+            "2",
+            "4",
+            "6",
+            "22",
+            "12",
+            "23"
+          ]
+        },
+        {
+          "id": "20",
+          "name": "Tea house",
+          "select": "Tea house",
+          "materials": [
+            "23",
+            "15",
+            "12",
+            "2",
+            "10",
+            "20",
+            "22",
+            "28",
+            "31",
+            "29",
+            "6",
+            "3",
+            "33",
+            "5"
+          ]
+        },
+        {
+          "id": "21",
+          "name": "Bell tower",
+          "select": "Bell tower",
+          "materials": [
+            "15",
+            "10",
+            "2",
+            "12",
+            "20",
+            "22",
+            "28",
+            "31",
+            "29",
+            "6",
+            "3"
+          ]
+        },
+        {
+          "id": "22",
+          "name": "The pearl moon",
+          "select": "The pearl moon",
+          "materials": [
+            "34",
+            "19",
+            "17",
+            "20",
+            "8",
+            "6"
+          ]
+        },
+        {
+          "id": "23",
+          "name": "Coast range",
+          "select": "Coast range",
+          "materials": [
+            "35",
+            "31",
+            "21",
+            "17"
+          ]
+        }
+      ],
+      "materials": [
+        {
+          "id": "1",
+          "name": "Lagoon",
+          "select": "Lagoon"
+        },
+        {
+          "id": "2",
+          "name": "Lacquer",
+          "select": "Lacquer"
+        },
+        {
+          "id": "3",
+          "name": "Gold",
+          "select": "Gold"
+        },
+        {
+          "id": "4",
+          "name": "Ruby",
+          "select": "Ruby"
+        },
+        {
+          "id": "5",
+          "name": "Vermilion",
+          "select": "Vermilion"
+        },
+        {
+          "id": "6",
+          "name": "Highlight",
+          "select": "Highlight"
+        },
+        {
+          "id": "7",
+          "name": "Walnut",
+          "select": "Walnut"
+        },
+        {
+          "id": "8",
+          "name": "Cream",
+          "select": "Cream"
+        },
+        {
+          "id": "9",
+          "name": "Enamel",
+          "select": "Enamel"
+        },
+        {
+          "id": "10",
+          "name": "Apricot",
+          "select": "Apricot"
+        },
+        {
+          "id": "11",
+          "name": "Tar",
+          "select": "Tar"
+        },
+        {
+          "id": "12",
+          "name": "Amber",
+          "select": "Amber"
+        },
+        {
+          "id": "13",
+          "name": "Blush",
+          "select": "Blush"
+        },
+        {
+          "id": "14",
+          "name": "Ivory",
+          "select": "Ivory"
+        },
+        {
+          "id": "15",
+          "name": "Wine",
+          "select": "Wine"
+        },
+        {
+          "id": "16",
+          "name": "Aquamarine",
+          "select": "Aquamarine"
+        },
+        {
+          "id": "17",
+          "name": "Mist",
+          "select": "Mist"
+        },
+        {
+          "id": "18",
+          "name": "Silk",
+          "select": "Silk"
+        },
+        {
+          "id": "19",
+          "name": "Pearl",
+          "select": "Pearl"
+        },
+        {
+          "id": "20",
+          "name": "Brass",
+          "select": "Brass"
+        },
+        {
+          "id": "21",
+          "name": "DeepBlue",
+          "select": "DeepBlue"
+        },
+        {
+          "id": "22",
+          "name": "Bronze",
+          "select": "Bronze"
+        },
+        {
+          "id": "23",
+          "name": "Slate",
+          "select": "Slate"
+        },
+        {
+          "id": "24",
+          "name": "Nickel",
+          "select": "Nickel"
+        },
+        {
+          "id": "25",
+          "name": "Steel",
+          "select": "Steel"
+        },
+        {
+          "id": "26",
+          "name": "Velvet",
+          "select": "Velvet"
+        },
+        {
+          "id": "27",
+          "name": "Emerald",
+          "select": "Emerald"
+        },
+        {
+          "id": "28",
+          "name": "Jade",
+          "select": "Jade"
+        },
+        {
+          "id": "29",
+          "name": "Glaze",
+          "select": "Glaze"
+        },
+        {
+          "id": "30",
+          "name": "Copper",
+          "select": "Copper"
+        },
+        {
+          "id": "31",
+          "name": "Cobalt",
+          "select": "Cobalt"
+        },
+        {
+          "id": "32",
+          "name": "Moonstone",
+          "select": "Moonstone"
+        },
+        {
+          "id": "33",
+          "name": "Plum",
+          "select": "Plum"
+        },
+        {
+          "id": "34",
+          "name": "Sky",
+          "select": "Sky"
+        },
+        {
+          "id": "35",
+          "name": "Periwinkle",
+          "select": "Periwinkle"
+        }
+      ]
+    }
+  ]
+}

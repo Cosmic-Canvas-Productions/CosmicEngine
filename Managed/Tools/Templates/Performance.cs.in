@@ -1,0 +1,41 @@
+using Cosmic;
+
+[assembly: GameAction(1,"NextClip","Key.Space","Pad.South")]
+[assembly: GameAction(2,"PreviousClip","Key.Q","Pad.West")]
+[assembly: GameAction(3,"PauseClip","Key.P","Pad.North")]
+[assembly: GameAction(4,"RestartClip","Key.R","Pad.East")]
+
+[Script(47001)]
+public sealed class Performance : AnimatedBehaviour
+{
+    [Expose(1)] public int StartClip;
+    [Expose(2)] public int FadeTicks=24;
+    [Expose(3)] public bool Loop=true;
+    private int count;
+
+    public override void OnStart(ScriptContext item)
+    {
+        var animation=item.Animation;
+        count=animation.Character?.Clips.Count ?? throw new InvalidOperationException("Open a character project");
+        if (FadeTicks<0) throw new InvalidOperationException("FadeTicks must be nonnegative");
+        if (!item.IsRestoring && count>0) animation.Play(StartClip,Loop);
+    }
+
+    public override void FixedUpdate(ScriptContext item)
+    {
+        if (count==0) return;
+        var animation=item.Animation;
+        if (item.Buttons.Pressed(3))
+        {
+            if (animation.Current.Paused) animation.Resume();
+            else animation.Pause();
+        }
+        int clip=animation.Current.To.Clip;
+        if (item.Buttons.Pressed(4)) animation.Play(clip,Loop);
+        int delta=(item.Buttons.Pressed(1) ? 1 : 0)-(item.Buttons.Pressed(2) ? 1 : 0);
+        if (delta==0 || count==1) return;
+        int next=(clip+delta+count)%count;
+        if (FadeTicks==0) animation.Play(next,Loop);
+        else animation.TryCrossFade(next,(uint)FadeTicks,Loop);
+    }
+}

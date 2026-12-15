@@ -1,0 +1,2448 @@
+#include <Renderer/Renderer.hpp>
+#include <Core/Paths.hpp>
+#include <Renderer/RendererRestart.hpp>
+#include "Device.hpp"
+#include "Presentation.hpp"
+#include "PipelineBatch.hpp"
+#include <Renderer/OpenEXR.hpp>
+#include "Deferred.hpp"
+#include "DeformationStream.hpp"
+#include "FrameGraph.hpp"
+#include "PassProfiler.hpp"
+#include "Picking.hpp"
+#include "Metering.hpp"
+#include "Materials.hpp"
+#include "TextureFeedback.hpp"
+#include "DecalHistory.hpp"
+#include "RayScene.hpp"
+#include "PathTracer.hpp"
+#include "SurfaceCache.hpp"
+#include "TemporalAA.hpp"
+#include "Fullscreen.hpp"
+#include "SceneBuffers.hpp"
+#include "Indirect.hpp"
+
+#include <SDL3/SDL.h>
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <iostream>
+#include <filesystem>
+#include <fstream>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+#include "fullscreenVS.h"
+#include "viewportPS.h"
+#include "compositePS.h"
+#include "deferredCompositePS.h"
+#include "inspectPS.h"
+#include "visibilityVS.h"
+#include "cutoutVisibilityVS.h"
+#include "cutoutVisibilityPS.h"
+#include "visibilityPS.h"
+
+namespace cosmic {
+using vk::check;
+using Capture = vk::FrameGraph::Capture;
+
+namespace {
+VkPresentModeKHR vulkanMode(PresentMode mode) {
+    switch (mode) {
+    case PresentMode::Fifo: return VK_PRESENT_MODE_FIFO_KHR;
+    case PresentMode::Mailbox: return VK_PRESENT_MODE_MAILBOX_KHR;
+    case PresentMode::Immediate: return VK_PRESENT_MODE_IMMEDIATE_KHR;
+    }
+    throw std::invalid_argument("Invalid presentation mode");
+}
+
+std::string_view modeName(PresentMode mode) {
+    switch (mode) {
+    case PresentMode::Fifo: return "fifo";
+    case PresentMode::Mailbox: return "mailbox";
+    case PresentMode::Immediate: return "immediate";
+    }
+    throw std::invalid_argument("Invalid presentation mode");
+}
+
+std::vector<uint32_t> readDisplayTables(const std::filesystem::path& application) {
+    namespace fs = std::filesystem;
+    auto folder = application;
+    if (folder.empty()) {
+        const char* base = SDL_GetBasePath();
+        if (!base) throw std::runtime_error(SDL_GetError());
+        folder = pathFromUtf8(base);
+    } else if (!folder.is_absolute()) throw std::invalid_argument("Application directory must be absolute");
+    constexpr std::array<uint32_t, 4> expected{0x314c4443, 97, 2, 0}; // CDL1
+    for (const auto& dir : {folder, folder / ".."}) {
+        const auto path = dir / "Assets" / "Display.clut";
+        std::ifstream input(path, std::ios::binary);
+        if (!input) {
+            if (!application.empty()) break;
+            continue;
+        }
+        std::array<uint32_t, 4> header{};
+        std::vector<uint32_t> data(2 * 97 * 97 * 97);
+        if (!input.read(reinterpret_cast<char*>(header.data()), sizeof(header)) || header != expected ||
+            fs::file_size(path) != sizeof(header) + 4 * data.size() ||
+            !input.read(reinterpret_cast<char*>(data.data()), 4 * data.size()))
+            throw std::runtime_error("Invalid Assets/Display.clut");
+        return data;
+    }
+    throw std::runtime_error("Missing Assets/Display.clut");
+}
+
+struct DisplayPipeline {
+    VkDevice gpu{};
+    VkPipeline handle{};
+    std::string name;
+    std::vector<uint32_t> shader;
+
+    DisplayPipeline() = default;
+    DisplayPipeline(const DisplayPipeline&) = delete;
+    ~DisplayPipeline() { if (handle) vkDestroyPipeline(gpu, handle, nullptr); }
+};
+
+struct LayerConstants {
+    glm::vec2 extent;
+    float border;
+    uint32_t manualGamma;
+    glm::vec3 color;
+    uint32_t unused;
+};
+static_assert(sizeof(LayerConstants) == 32 && offsetof(LayerConstants,color) == 16);
+
+struct LayerDraw {
+    VkDescriptorSet set{};
+    VkRect2D rect{};
+    LayerConstants constants{};
+};
+
+VkRect2D layerRectangle(const ViewportLayer& layer, VkExtent2D extent) {
+    const auto end = layer.origin+layer.size;
+    if (!(layer.origin.x >= 0 && layer.origin.y >= 0 && layer.size.x > 0 && layer.size.y > 0 &&
+          end.x <= 1 && end.y <= 1 && layer.border >= 0 && std::isfinite(layer.border) &&
+          glm::all(glm::greaterThanEqual(layer.color,glm::vec3(0))) &&
+          glm::all(glm::lessThanEqual(layer.color,glm::vec3(1)))))
+        throw std::invalid_argument("Invalid viewport layer rectangle or border");
+    // Before the first swapchain the destination size can still be unknown.
+    if (!extent.width || !extent.height) return {};
+    const glm::vec2 pixels(extent.width,extent.height);
+    const glm::ivec2 lo(glm::round(layer.origin*pixels)), hi(glm::round(end*pixels));
+    const auto size = hi-lo;
+    if (!(size.x > 2*layer.border && size.y > 2*layer.border))
+        throw std::invalid_argument("Viewport layer has no visible pixels");
+    return {{lo.x,lo.y},{uint32_t(size.x),uint32_t(size.y)}};
+}
+
+struct Frame {
+    bool outputReady{}, sharedTransport{};
+    VkDescriptorSet published{};
+    std::vector<LayerDraw> layers;
+    VkCommandPool pool{};
+    VkCommandBuffer cmd{};
+    VkFence completed{};
+    VkSemaphore acquired{};
+    vk::Targets targets;
+    vk::SceneBuffers sceneData;
+    vk::Buffer textureUpload;
+    vk::TextureFeedback::Frame feedback;
+    vk::DecalHistory::Regions decals;
+    std::vector<uint32_t> panes;
+    vk::IndirectFrame indirect;
+    vk::DeferredFrame deferred;
+    vk::PoseFrame pose;
+    vk::Picking::Frame pick;
+    vk::RayFrame rays;
+    vk::SurfaceFrame surfaces;
+    glm::mat4 camera{1};
+    vk::PassProfiler profiler;
+    // Keep replaced pipelines alive through this submission's fence.
+    std::shared_ptr<DisplayPipeline> display;
+    VkDescriptorSet sampledColor{}, resolveColor{}, fogSet{};
+    VkDescriptorSet pupilSet{}, shutterSet{};
+    vk::ExposureMotion sweep{};
+    vk::ExposureGridSets gridSets{};
+    vk::OpticalSets optical{};
+    vk::MeterFrame meter;
+    float gain = 1;
+    uint32_t stationary{}, phase{};
+    bool sceneMotion{}, textureAges{};
+    float solarTravel{};
+};
+
+// Fenced resources and camera history belong to one destination. The
+// geometry library, world-space transport, pipelines and device are shared.
+struct ViewportState {
+    ViewportHandle handle{};
+    bool offscreen{};
+    VkExtent2D requested{};
+    TimingCallback timings;
+    std::array<Frame, 2> frames{};
+    size_t nextFrame{};
+    VkExtent2D extent{}, rasterSize{};
+    const vk::FrameGraph* targetPlan{};
+    uint64_t targetRevision{};
+    bool targetReference{}, reference{}, targetUpscale{};
+    float renderScale = 1;
+
+    bool upscale() const { return !reference && renderScale < 1.f; }
+    float scale() const { return reference ? 1.f : renderScale; }
+    bool matchesTargets() const {
+        if (!targetPlan || targetReference != reference || targetUpscale != upscale()) return false;
+        if (offscreen && (requested.width != extent.width || requested.height != extent.height)) return false;
+        const auto next = vk::TemporalAA::rasterSize(extent,scale());
+        return rasterSize.width == next.width && rasterSize.height == next.height;
+    }
+    uint32_t phase{};
+    glm::mat4 previousCamera{1}, previousProjection{1};
+    glm::vec3 previousEye{};
+    float previousExposure{};
+    uint64_t previousScene{}, previousWorldRevision{}, previousTextures{};
+    LightState previousIllumination;
+    Fog previousFog{};
+    vk::PathHistory path;
+    streaming::Feedback demand;
+    streaming::TextureHistory textureHistory;
+    SceneStats stats;
+};
+
+std::atomic_uint64_t nextViewport{1};
+
+// The first raster camera advances world-space lighting. Later cameras
+// consume that exact solution. Previous transforms remain unchanged until
+// the last submitted camera, including the case of a lost window surface.
+struct CameraBatch {
+    RenderScene& world;
+    bool submitted{}, moved{}, transported{};
+    uint32_t iteration{};
+    SceneStats transport;
+    ViewportState* uploadTarget{};
+    ~CameraBatch() { if (submitted) world.submitted(); }
+};
+
+bool sameLighting(const Lighting& a, const Lighting& b) {
+    auto equal = [](auto x, auto y) {
+        return x.size() == y.size() && (x.data() == y.data() || std::ranges::equal(x,y));
+    };
+    return a.sunLux == b.sunLux && a.skyLux == b.skyLux && a.emissionScale == b.emissionScale &&
+           a.daylight == b.daylight && a.film == b.film && equal(a.points,b.points) && equal(a.triangles,b.triangles);
+}
+
+struct BackBuffer {
+    VkImage image{};
+    VkImageView view{};
+    VkSemaphore rendered{};
+};
+
+struct ObjectConstants {
+    glm::mat4 viewProjection;
+    glm::vec4 rotation;
+    glm::vec4 translationScale;
+    glm::vec4 eyeTime;
+    glm::vec4 material;
+};
+static_assert(sizeof(ObjectConstants) == 128);
+
+struct SceneViewConstants {
+    glm::mat4 viewProjection;
+    glm::vec4 eyeTime;
+};
+static_assert(sizeof(SceneViewConstants) == 80);
+
+struct DisplayConstants {
+    glm::vec2 texel;
+    uint32_t manualGamma;
+    float tanHalfFov;
+    ToneMap toneMap;
+    uint32_t chart;
+    float scale;
+    uint32_t reserved;
+};
+static_assert(sizeof(DisplayConstants) == 32 && offsetof(DisplayConstants, manualGamma) == 8 &&
+              offsetof(DisplayConstants, tanHalfFov) == 12);
+constexpr auto shaderStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+
+constexpr auto colorLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+constexpr auto sampledLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+VkFormat offscreenFormat(VkPhysicalDevice gpu) {
+    constexpr auto usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                           VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    for (auto format : {VK_FORMAT_B8G8R8A8_SRGB,VK_FORMAT_R8G8B8A8_SRGB,
+                        VK_FORMAT_B8G8R8A8_UNORM,VK_FORMAT_R8G8B8A8_UNORM}) {
+        VkImageFormatProperties props{};
+        const auto result = vkGetPhysicalDeviceImageFormatProperties(gpu,format,VK_IMAGE_TYPE_2D,
+            VK_IMAGE_TILING_OPTIMAL,usage,0,&props);
+        if (result == VK_ERROR_FORMAT_NOT_SUPPORTED) continue;
+        check(result,"Choose offscreen display format");
+        VkFormatProperties features{};
+        vkGetPhysicalDeviceFormatProperties(gpu,format,&features);
+        if ((props.sampleCounts & VK_SAMPLE_COUNT_1_BIT) &&
+            (features.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT))
+            return format;
+    }
+    throw std::runtime_error("Need an RGBA8 or BGRA8 renderable, filterable texture");
+}
+
+VkSurfaceFormatKHR chooseFormat(VkPhysicalDevice gpu, VkSurfaceKHR surface) {
+    auto formats = vk::enumerate<VkSurfaceFormatKHR>([&](uint32_t* n, VkSurfaceFormatKHR* out) {
+        return vkGetPhysicalDeviceSurfaceFormatsKHR(gpu, surface, n, out);
+    });
+    for (auto wanted : {VK_FORMAT_B8G8R8A8_SRGB, VK_FORMAT_R8G8B8A8_SRGB,
+                        VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM})
+        for (auto item : formats)
+            if (item.format == wanted && item.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
+                return item;
+    throw std::runtime_error("Need an RGBA8 or BGRA8 sRGB-compatible surface");
+}
+
+Submission submissionMode(visibility::Mode mode) {
+    if (mode == visibility::Mode::Count) return Submission::CountedIndirect;
+    if (mode == visibility::Mode::Fixed) return Submission::FixedIndirect;
+    return Submission::Direct;
+}
+} // namespace
+
+struct Renderer::Graphics {
+    vk::Device device;
+    RendererOptions requested;
+    vk::RenderProfile startup;
+    vk::PickStream picks;
+};
+
+struct Renderer::Impl {
+    explicit Impl(Graphics& owner) : graphics(owner), device(owner.device) {}
+    Graphics& graphics;
+    ViewportState primary;
+    std::vector<std::unique_ptr<ViewportState>> viewports;
+    uint64_t serial{};
+    ViewportState& lookup(ViewportHandle id) const;
+    VkExtent2D checkedExtent(uint32_t width, uint32_t height) const;
+    const TimingCallback& timings(const ViewportState& vp) const { return &vp == &primary ? onTimings : vp.timings; }
+    void destroyView(ViewportState& vp);
+    vk::Device& device;
+    GeometryKey library;
+    uint64_t geometryRevision = 1;
+    bool customDisplay{}, pendingPresent{};
+    vk::Materials materials{device};
+    MaterialCheck materialCheck{};
+    VkDevice gpu{};
+    SDL_Window* window{};
+    vk::Buffer vertices, indices, pixels, tables;
+    vk::DeformationStream poses;
+    vk::Picking picking;
+    vk::TextureFeedback feedback;
+    bool supportsPicking{};
+    VkDeviceSize pixelCapacity{};
+    bool colorChart{};
+    uint32_t indexCount{};
+    VkDescriptorSetLayout sampledLayoutHandle{}, sceneDataLayout{};
+    VkDescriptorPool descriptors{};
+    VkSampler sampler{};
+    VkPipelineLayout sceneLayout{}, postLayout{};
+    VkPipeline scene{}, cutoutVisibility{}, blended{}, resolve{}, lighting{};
+    vk::DecalHistory decalHistory;
+    VkDescriptorSetLayout deferredLayout{};
+    RenderPath path{};
+    DebugView debug{};
+    vk::AmbientOcclusion ao;
+    vk::RayScene tracing;
+    vk::PathTracer pathTracer;
+    vk::SurfaceCache cache;
+    vk::LightingFilter filter;
+    vk::TemporalAA temporal;
+    vk::Volumetrics fog;
+    vk::Defocus defocus;
+    vk::MotionBlur motion;
+    vk::ExposureGrid exposureGrid;
+    vk::Optics optics;
+    vk::Metering metering;
+    bool captureLens{};
+    RayQuality quality{};
+    bool adaptiveSampling{}, adaptiveCuts{};
+    bool captureFloat(const ViewportState& vp) const { return (vp.reference && !captureLens) || device.cameraFormat == vk::referenceFormat; }
+    bool trace{};
+    bool software{};
+    bool drawStreams{};
+    bool forwardOcclusion{};
+    std::shared_ptr<DisplayPipeline> post;
+    VkPipeline layerPipeline{};
+    vk::IndirectPipeline culling;
+    static constexpr size_t sunModes = size_t(vk::FrameGraph::Sun::Traced) + 1;
+    std::array<std::optional<vk::FrameGraph>, 16 * 3 * sunModes * 3> graphs;
+    uint64_t checkedScene{}, checkedTopology{};
+    uint64_t shadowScene{}, shadowRevision{};
+    glm::mat4 shadowProjection{1};
+    glm::vec3 shadowDirection{};
+    bool profile{}, reuseTargets{};
+    TimingCallback onTimings;
+    VkSwapchainKHR swapchain{};
+    PresentMode requestedMode{}, activeMode{};
+    std::vector<BackBuffer> outputs;
+    VkFormat format{};
+    vk::Presentation presentation;
+    vk::PresentationClock presentClock;
+    uint64_t surfaceRevision{}, surfaceReconnects{};
+    bool canCapture{};
+
+    ~Impl();
+    void init(SDL_Window* host, VkExtent2D output, Geometry geometry, ShaderPair shaders, RendererOptions options,
+              VkFormat inheritedFormat = VK_FORMAT_UNDEFINED);
+    void initFrame(Frame& frame, bool offscreen = false);
+    bool published(const ViewportState& vp) const {
+        // A layer from a superseded library must be rendered again before
+        // composition. Leave outputReady intact for image layout tracking.
+        return vp.matchesTargets() && vp.frames[1-vp.nextFrame].outputReady &&
+               (materials.stream || vp.previousTextures == geometryRevision);
+    }
+    void prepareLayers(const ViewportState& vp, Frame& frame, const View& view) const;
+    void resolveResults();
+    void releaseTargets(ViewportState& vp);
+    void releaseSurface();
+    bool refreshSurface();
+    void createTargets(ViewportState& vp, Frame& frame, const vk::FrameGraph& compiled);
+    void allocateTargets(ViewportState& vp, const vk::FrameGraph& compiled);
+    void drawScene(const ViewportState& vp, Frame& frame, const View& view, std::span<const Draw> draws, bool indirect,
+                   vk::FrameGraph::Command pass);
+    void resetDisplayPass(VkFormat target);
+    vk::FrameGraph& graph(const ViewportState& vp, Capture capture, vk::FrameGraph::Sun sun, vk::FrameGraph::Visibility visibility,
+                          bool pick = false, bool shared = false);
+    void setDisplayPass(DisplayPass pass, VkFormat target);
+    void composite(const ViewportState& vp, Frame& frame, const BackBuffer& output, const View& view);
+    void record(ViewportState& vp, Frame& frame, const BackBuffer& output, const View& view,
+                std::span<const Draw> draws, const vk::FrameGraph& compiled, const streaming::TextureQueue::Chunk& upload);
+    void save(const ViewportState& vp, const char* filename, Capture type, const View& view, const Frame& frame);
+    void validate(const ViewportState& vp, const View& view, std::span<const Draw> draws,
+                  const RenderScene* world, size_t priorPicks = 0) const;
+    bool render(ViewportState& vp, const View& view, std::span<const Draw> draws, const char* capture,
+                RenderScene* world, CameraBatch* batch = nullptr, std::span<uint32_t> outputPixels = {});
+};
+
+void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry, ShaderPair shaders,
+                          RendererOptions options, VkFormat inheritedFormat) {
+    if (geometry.vertices.empty() || geometry.indices.empty() || geometry.indices.size() > UINT32_MAX ||
+        std::ranges::max(geometry.indices) >= geometry.vertices.size())
+        throw std::invalid_argument("Invalid indexed geometry");
+    if (shaders.vertex.empty() || shaders.fragment.empty())
+        throw std::invalid_argument("Geometry requires a vertex and fragment program");
+    library = geometry.library;
+    poses.init(geometry);
+    if (poses && geometry.baseColor.rgba.empty())
+        throw std::invalid_argument("Deformation streams require a material scene");
+    window = host;
+    primary.offscreen = !window;
+    const bool requestRays = options.rays != RayMode::Off && options.rays != RayMode::Software &&
+                             options.path != RenderPath::Forward &&
+                             !shaders.rays.lighting.empty() && !shaders.rays.overlay.empty();
+    if (!device.handle) {
+        device.init(host, options.validate, options.multisample, requestRays, options.diagnostics, options.presentTiming);
+        device.allocationLimit = options.allocationLimit;
+        device.pipelines.init(device.handle,device.gpu,options.pipelineCacheDirectory,options.profile || bool(options.onTimings));
+        graphics.startup = device;
+    }
+    if (!window) primary.requested = checkedExtent(output.width,output.height);
+    device.opaqueQueries = geometry.opaqueQueries && requestRays;
+    device.streamTextures = geometry.textures ? (geometry.textures->halfBudgetBytes ? 2u : 1u) : 0u;
+    if (device.streamTextures == 2 && !shaders.halfTextures)
+        throw std::invalid_argument("Intermediate texture detail requires a compatible shader pack");
+    if (device.streamTextures && (!shaders.streamTextures || !shaders.validateMaterials || geometry.baseColor.rgba.empty()))
+        throw std::invalid_argument("Texture streaming needs a compatible material pipeline and resident mip tails");
+    device.localLights = geometry.localLights;
+    device.rasterLightSamples = options.rasterLightSamples;
+    device.thinSheets = geometry.thinSheets || options.debug == DebugView::SheetFurnace ||
+                        options.debug == DebugView::SheetReciprocity || options.debug == DebugView::LeafFurnace ||
+                        options.debug == DebugView::LeafReciprocity || options.debug == DebugView::LeafOptics;
+    gpu = device.handle;
+    path = options.path = vk::choosePath(device, geometry, shaders, options);
+    debug = options.debug;
+    const bool deferred = path != RenderPath::Forward;
+    const bool ids = path == RenderPath::Visibility;
+    const bool inspectCache = debug >= DebugView::CacheCoverage && debug <= DebugView::CacheRadiance;
+    const bool inspectFilter = (debug >= DebugView::DiffuseGI && debug <= DebugView::FilteredSun) ||
+                               debug == DebugView::RayBudget || debug == DebugView::SunReference;
+    const bool requiresRays = inspectCache || inspectFilter || debug == DebugView::RayDistance ||
+                              debug == DebugView::RayNormal || debug == DebugView::RayCoordinates ||
+                              debug == DebugView::RayIdentity || debug == DebugView::CasterCoordinates ||
+                              debug == DebugView::PaneHit;
+    const bool fogDebug = debug == DebugView::InScattering || debug == DebugView::Transmittance;
+    const bool usesLighting = debug == DebugView::Lit || fogDebug || debug == DebugView::DirectLight ||
+                              debug == DebugView::SunVisibility || debug == DebugView::LampLight;
+    const bool needsTracing = requiresRays || options.pathTrace || options.gi == GlobalIllumination::SurfaceCache;
+    software = options.rays == RayMode::Software ||
+               (options.rays == RayMode::Automatic && !device.rays && needsTracing);
+    if (software) shaders.rays = shaders.software;
+    const uint32_t minimumBuffers = software ? 11 : 9;
+    const bool supportsBackend = software ? device.indirect.compute && bool(geometry.softwareGeometry) &&
+                                            !shaders.rays.lighting.empty() && !shaders.rays.overlay.empty()
+                                          : requestRays && bool(device.rays);
+    constexpr uint32_t rayImages = vk::Device::materialSamplers+12;
+    const bool canTrace = supportsBackend && deferred && device.limits.maxPerStageDescriptorStorageBuffers >= minimumBuffers &&
+        device.limits.maxDescriptorSetStorageBuffers >= minimumBuffers && device.limits.maxPerStageDescriptorSampledImages >= rayImages &&
+        device.limits.maxDescriptorSetSampledImages >= rayImages && geometry.vertices.size_bytes() <= device.maxStorageRange &&
+        geometry.indices.size_bytes() <= device.maxStorageRange && geometry.vertices.size() <= UINT32_MAX;
+    if (software && !canTrace)
+        throw std::runtime_error("Software tracing requires a deferred scene, triangle trees, compute and storage buffers");
+    if ((options.rays == RayMode::Hardware || requiresRays || options.pathTrace) && !canTrace)
+        throw std::runtime_error("Hardware tracing requires a deferred scene with Vulkan ray queries");
+    trace = canTrace && (requiresRays || usesLighting);
+    if (options.rasterLightSamples > 512 || (options.rasterLightSamples && trace))
+        throw std::invalid_argument("Fixed mesh-light quadrature requires raster lighting and 1 to 512 samples");
+    const bool canCache = trace && geometry.surfaces && !geometry.surfaces->words.empty() &&
+        !shaders.rays.surfaceCapture.empty() && !shaders.rays.surfaceUpdate.empty() && !shaders.rays.cacheLighting.empty() &&
+        geometry.surfaces->words.size() <= device.maxStorageRange / sizeof(uint32_t) &&
+        device.limits.maxPerStageDescriptorStorageBuffers >= minimumBuffers + 6 &&
+        device.limits.maxDescriptorSetStorageBuffers >= minimumBuffers + 6;
+    const bool wantCache = inspectCache || inspectFilter || ((debug == DebugView::Lit || fogDebug) && options.gi == GlobalIllumination::SurfaceCache);
+    if (wantCache && !canCache) throw std::invalid_argument("Surface GI requires a tracing backend and a cooked surface atlas");
+    const bool canFilter = canCache && device.limits.maxPerStageDescriptorSampledImages >= rayImages + vk::LightingFilter::bindingCount &&
+        device.limits.maxDescriptorSetSampledImages >= rayImages + vk::LightingFilter::bindingCount &&
+        !shaders.rays.gather.empty() && !shaders.rays.cacheOverlay.empty() && !shaders.rays.filteredLighting.empty();
+    // Software tracing is also available for real-time GI on request.
+    // Avoid dispatching millions of secondary rays by default on a fallback GPU.
+    const bool useCache = wantCache || (!software && (debug == DebugView::Lit || fogDebug) && options.gi == GlobalIllumination::Automatic && canFilter);
+    quality = options.quality;
+    if (quality != RayQuality::Balanced && quality != RayQuality::High && quality != RayQuality::Ultra)
+        throw std::invalid_argument("Invalid ray sample budget");
+    const bool filterLight = inspectFilter || (useCache && !inspectCache && options.denoise);
+    if (filterLight && !canFilter) throw std::invalid_argument("Lighting reconstruction needs sufficient texture bindings");
+    const bool grouped = filterLight && !software && options.gather != GatherMode::Fragment &&
+                         vk::RayQueue::supported(device,shaders.rays,minimumBuffers+6);
+    if (!grouped && options.gather == GatherMode::Grouped)
+        throw std::invalid_argument("Grouped gather needs filtered hardware GI, compute shaders and storage images");
+    drawStreams = ids || trace || (deferred && poses);
+    if (trace) std::cout << (software ? "Tracing: software BVH (hardware RT disabled)\n" : "Tracing: Vulkan ray queries\n");
+    forwardOcclusion = !deferred && options.ambient != AmbientMode::Off;
+    if (!deferred || (debug >= DebugView::Photometry && !inspectFilter) || (debug >= DebugView::Base && debug <= DebugView::TriangleIds))
+        options.ambient = AmbientMode::Off;
+    if (debug == DebugView::RawAmbient || debug == DebugView::Edges || debug == DebugView::HiZ)
+        options.ambient = AmbientMode::Spatial;
+    if (debug == DebugView::History && options.ambient != AmbientMode::Temporal)
+        throw std::invalid_argument("History inspection requires temporal GTAO");
+    if (!(options.ambientRadius > 0 && options.ambientRadius <= 150))
+        throw std::invalid_argument("AO radius must be positive and within the camera range");
+    if (deferred) device.samples = VK_SAMPLE_COUNT_1_BIT;
+    if (!shaders.shadowVertex.empty() && debug == DebugView::Lit) device.selectCameraFormat();
+    std::cout << "Renderer: " << (ids ? "visibility" : deferred ? "G-buffer" : "forward")
+              << " | " << device.samples << "x samples | camera " << (device.cameraFormat == vk::referenceFormat ? "FP32" : "FP16") << '\n';
+    profile = options.profile;
+    reuseTargets = options.reuseTargets;
+    requestedMode = options.present;
+    onTimings = std::move(options.onTimings);
+    if ((profile || onTimings) && !device.timestampBits)
+        std::cout << "GPU timestamps unavailable on this queue\n";
+    colorChart = options.colorChart;
+    {
+        const auto data = readDisplayTables(options.applicationDirectory);
+        const VkBufferUsageFlags input = trace && !software ? VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
+            VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR : 0;
+        const vk::Device::StaticUpload streams[] = {
+            poses.stream(vertices,geometry.vertices,VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | input),
+            {indices, std::as_bytes(geometry.indices), VK_BUFFER_USAGE_INDEX_BUFFER_BIT | input},
+            {tables, std::as_bytes(std::span(data)), 0}
+        };
+        device.uploadStatic(streams);
+    }
+    indexCount = static_cast<uint32_t>(geometry.indices.size());
+
+    VkSamplerCreateInfo sample{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    VkFormatProperties formatProperties{};
+    vkGetPhysicalDeviceFormatProperties(device.gpu, device.cameraFormat, &formatProperties);
+    if (formatProperties.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)
+        sample.minFilter = sample.magFilter = VK_FILTER_LINEAR;
+    sample.addressModeU = sample.addressModeV = sample.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    check(vkCreateSampler(gpu, &sample, nullptr, &sampler), "Create HDR sampler");
+    const VkDescriptorSetLayoutBinding bindings[] = {
+        {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+        {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}
+    };
+    VkDescriptorSetLayoutCreateInfo layoutInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    layoutInfo.bindingCount = 2;
+    layoutInfo.pBindings = bindings;
+    check(vkCreateDescriptorSetLayout(gpu, &layoutInfo, nullptr, &sampledLayoutHandle), "Create texture layout");
+
+    const auto count = uint32_t(primary.frames.size())*(1u+options.viewportCapacity);
+    const bool textured = !shaders.shadowVertex.empty();
+    // Geometry is consumed synchronously, including the sky distribution
+    // for the reference integrator. Keep the fallback alive through init.
+    std::optional<Environment> fallback;
+    if (textured && !geometry.environment)
+        geometry.environment = &fallback.emplace(Environment::uniform());
+    if (textured) culling.init(device, options);
+    const bool sampleTextures = ids && options.textureFeedback && geometry.textures &&
+        (geometry.textures->colorSide > geometry.baseColor.size || geometry.textures->surfaceSide > geometry.surface.size) &&
+        vk::TextureFeedback::supported(device);
+    const uint32_t storageCount = 1u + (textured ? 4u : 0u) + (culling.pipeline ? 4u : 0u) +
+                                  (drawStreams ? 3u : 0u) + uint32_t(sampleTextures);
+    const auto published = primary.offscreen ? count : count-uint32_t(primary.frames.size());
+    VkDescriptorPoolSize sizes[] = {{bindings[0].descriptorType, count+published},
+                                    {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, storageCount * count+published},
+                                    {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, count},
+                                    {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, (drawStreams ? 11u : 10u) * count}};
+    VkDescriptorPoolCreateInfo pool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    pool.poolSizeCount = deferred ? 4 : 2;
+    pool.pPoolSizes = sizes;
+    pool.maxSets = published + count * (1 + uint32_t(textured) + uint32_t(culling.pipeline != VK_NULL_HANDLE) +
+                                        uint32_t(deferred) + uint32_t(sampleTextures));
+    check(vkCreateDescriptorPool(gpu, &pool, nullptr, &descriptors), "Create descriptor pool");
+
+    VkPushConstantRange range{shaderStages, 0, sizeof(ObjectConstants)};
+    VkPipelineLayoutCreateInfo layout{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    layout.pushConstantRangeCount = 1;
+    layout.pPushConstantRanges = &range;
+    VkDescriptorSetLayout sets[4]{};
+    if (textured) {
+        if (options.clouds && !options.atmosphere)
+            throw std::invalid_argument("Clouds require atmospheric lighting");
+        materials.init(geometry,options.atmosphere,options.clouds,!(trace && shaders.rays.tracedSun));
+        materialCheck = shaders.validateMaterials;
+        supportsPicking = vk::Picking::supported(device.gpu);
+        sceneDataLayout = vk::SceneBuffers::createLayout(device);
+        sets[0] = materials.layout;
+        sets[1] = sceneDataLayout;
+        layout.setLayoutCount = 2;
+        if (deferred) {
+            sets[2] = deferredLayout = vk::createDeferredLayout(device, drawStreams);
+            layout.setLayoutCount = 3;
+            if (trace) {
+                tracing.init(device, vertices.handle, indices.handle, geometry, count, useCache,
+                             filterLight ? vk::LightingFilter::bindingCount : 0, software, grouped);
+                sets[3] = tracing.layout;
+                layout.setLayoutCount = 4;
+            }
+        }
+        layout.pSetLayouts = sets;
+    }
+    check(vkCreatePipelineLayout(gpu, &layout, nullptr, &sceneLayout), "Create scene pipeline layout");
+    if (options.motionBlur) {
+        if (!textured || debug != DebugView::Lit || colorChart)
+            throw std::invalid_argument("Motion blur requires lit geometry with camera depth");
+        motion.init(device,count,options.quality);
+    }
+    if (options.depthOfField) {
+        if (!textured || debug != DebugView::Lit || colorChart)
+            throw std::invalid_argument("Depth of field requires lit geometry with camera depth");
+        defocus.init(device,count,options.quality);
+    }
+    if (options.metering) {
+        if (!textured || !options.optics || debug != DebugView::Lit || colorChart || !device.indirect.compute ||
+            device.limits.maxComputeWorkGroupInvocations < 256 || device.limits.maxComputeWorkGroupSize[0] < 256)
+            throw std::invalid_argument("Automatic exposure requires scene lighting, optics and 256-thread compute groups");
+        metering.init(device, count);
+    }
+    if (options.localExposure) {
+        if (!textured || !options.optics || debug != DebugView::Lit || colorChart)
+            throw std::invalid_argument("Local exposure requires a lit scene with optics");
+        exposureGrid.init(device,count);
+    }
+    if (options.optics && debug == DebugView::Lit && !colorChart)
+        optics.init(device, count, bool(metering), bool(exposureGrid));
+    captureLens = options.captureLens;
+    if (captureLens && !optics) throw std::invalid_argument("Lens capture requires a lit view with optics");
+    vk::PipelineBatch batch(device);
+    if (sampleTextures) feedback.init(device,batch,sceneDataLayout,deferredLayout,geometry);
+    poses.initSkin(device,batch,count,options.gpuSkinning && !(software && trace));
+    if (fogDebug || options.volumetrics) {
+        if (!deferred || (debug != DebugView::Lit && !fogDebug) || !vk::Volumetrics::supported(device))
+            throw std::invalid_argument("Volumetric fog requires deferred lighting and 3D storage images");
+        fog.init(device, batch, {sets, layout.setLayoutCount}, useCache, quality, count, software && trace);
+    }
+    if (useCache)
+        cache.init(device,batch,sets,geometry,shaders.rays,fog.tile,quality,options.localSurfaceUpdates,
+                   options.surfaceBudgetMiB,software);
+    if (filterLight) {
+        if (grouped) filter.queue.init(device,batch,sets,shaders.rays);
+        filter.init(device, batch, sceneLayout, shaders.rays);
+        std::cout << "Indirect gather: " << (grouped ? "grouped compute" : "fragment") << '\n';
+        adaptiveSampling = quality == RayQuality::High && options.adaptiveSampling;
+        adaptiveCuts = quality == RayQuality::High && options.adaptiveCuts;
+        std::cout << "Indirect sampling: " << (adaptiveSampling ? "adaptive" : "fixed")
+                  << ", cuts " << (adaptiveCuts ? "adaptive" : "uniform") << '\n';
+    }
+    primary.renderScale = options.renderScale;
+    if (!(primary.renderScale >= 0.5f && primary.renderScale <= 1.f))
+        throw std::invalid_argument("Render scale must be in [0.5,1]");
+    if (options.antialiasing == AntiAliasing::Temporal && !deferred)
+        throw std::invalid_argument("Temporal AA requires a deferred renderer");
+    if (deferred && debug == DebugView::Lit && options.antialiasing != AntiAliasing::Off &&
+        (formatProperties.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT))
+        temporal.init(device,count);
+    else if (options.antialiasing == AntiAliasing::Temporal)
+        throw std::invalid_argument("Temporal AA requires a lit view with filterable HDR color");
+    if (temporal && materials.stream && shaders.decalHistory)
+        decalHistory.init(device,batch,sceneLayout);
+    if (primary.renderScale < 1.f && !temporal)
+        throw std::invalid_argument("Render scale below 1 requires deferred temporal AA in a lit view");
+    using vk::Raster;
+    if (trace && !shaders.rays.reference.empty() && debug == DebugView::Lit) {
+        VkFormatProperties capabilities{};
+        vkGetPhysicalDeviceFormatProperties(device.gpu, vk::referenceFormat, &capabilities);
+        const VkFormatFeatureFlags required = (software ? VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT : VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT) |
+                              VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+        if ((capabilities.optimalTilingFeatures & required) == required)
+            pathTracer.init(device, batch, sceneLayout, shaders.rays.reference, options.reference,
+                            {sets, software ? layout.setLayoutCount : 0u});
+    }
+    primary.reference = options.pathTrace;
+    if (deferred) {
+        ao.init(device, sceneLayout, options.ambient, options.ambientRadius);
+        std::cout << "GTAO: " << (ao.temporal ? "temporal" : ao.filter ? "spatial" : "off")
+                  << " | radius " << ao.radius << " m\n";
+        const auto& d = shaders.deferred;
+        if (ids) {
+            batch.graphics(scene, sceneLayout, vk::visibilityFormat, {visibilityVS, visibilityPS}, Raster::Visibility);
+            batch.graphics(cutoutVisibility, sceneLayout, vk::visibilityFormat,
+                {cutoutVisibilityVS,cutoutVisibilityPS}, Raster::CutoutVisibility);
+            batch.graphics(resolve, sceneLayout, vk::gbufferFormats[0], {fullscreenVS, d.resolve}, Raster::Resolve);
+        } else {
+            batch.graphics(scene, sceneLayout, vk::gbufferFormats[0], {d.gbufferVertex, d.gbufferFragment}, Raster::GBuffer);
+        }
+        const auto shade = inspectCache && !shaders.rays.cacheInspector.empty() ? shaders.rays.cacheInspector :
+                           filterLight ? shaders.rays.filteredLighting : useCache ? shaders.rays.cacheLighting :
+                           trace ? shaders.rays.lighting : d.lighting;
+        batch.graphics(lighting, sceneLayout, device.cameraFormat, {fullscreenVS, shade}, Raster::Lighting);
+    } else {
+        batch.graphics(scene, sceneLayout, device.cameraFormat, shaders, Raster::Forward);
+        if (textured && !shaders.skyFragment.empty())
+            batch.graphics(lighting, sceneLayout, device.cameraFormat, {fullscreenVS, shaders.skyFragment}, Raster::Lighting);
+    }
+    if (materials.set) {
+        // Deferred inspection returns after the fullscreen draw.
+        if (!deferred || debug == DebugView::Lit) {
+            ShaderPair overlay = shaders;
+            const bool rawCache = useCache && !filterLight && !shaders.rays.rawCacheOverlay.empty();
+            if (trace && (filterLight || rawCache) && !shaders.cacheOverlayVertex.empty())
+                overlay.vertex = shaders.cacheOverlayVertex;
+            if (trace) overlay.fragment = filterLight ? shaders.rays.cacheOverlay :
+                                          rawCache ? shaders.rays.rawCacheOverlay : shaders.rays.overlay;
+            batch.graphics(blended, sceneLayout, device.cameraFormat, overlay, deferred ? Raster::Overlay : Raster::Blended);
+        }
+    }
+    if (materials.shadowImage()) {
+        batch.graphics(materials.shadowPipeline, sceneLayout, VK_FORMAT_UNDEFINED, shaders, Raster::Shadow);
+        if (!shaders.cutoutShadowVertex.empty() && !shaders.cutoutShadowFragment.empty())
+            batch.graphics(materials.cutoutShadow, sceneLayout, VK_FORMAT_UNDEFINED,
+                {shaders.cutoutShadowVertex,shaders.cutoutShadowFragment}, Raster::CutoutShadow);
+    }
+    // No command recording or accessor may observe a partially filled
+    // batch. Owners already hold all layouts and survive every worker.
+    batch.finish(options.pipelineWorkers,options.profile || bool(options.onTimings));
+    if (primary.reference && !pathTracer.pipeline)
+        throw std::invalid_argument("Path tracing requires lit mode and 32-bit floating-point targets");
+    layout.setLayoutCount = 1;
+    layout.pSetLayouts = &sampledLayoutHandle;
+    range = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(DisplayConstants)};
+    check(vkCreatePipelineLayout(gpu, &layout, nullptr, &postLayout), "Create post pipeline layout");
+    // A replacement library can be staged while the window is minimized
+    // or its presentation surface is lost. Defer native queries in that case.
+    resetDisplayPass(inheritedFormat != VK_FORMAT_UNDEFINED ? inheritedFormat :
+                     window ? chooseFormat(device.gpu,device.surface).format : offscreenFormat(device.gpu));
+    for (auto& frame : primary.frames)
+        initFrame(frame,primary.offscreen);
+    for (unsigned i = 0; i < options.viewportCapacity; ++i) {
+        auto& vp = *viewports.emplace_back(std::make_unique<ViewportState>());
+        vp.offscreen = true;
+        if (graphics.requested.onViewportTimings) {
+            vp.timings = [this,&vp](std::span<const PassTiming> passes) {
+                graphics.requested.onViewportTimings(vp.handle,passes);
+            };
+        }
+        for (auto& frame : vp.frames) initFrame(frame,true);
+    }
+}
+
+void Renderer::Impl::initFrame(Frame& frame, bool offscreen) {
+    VkCommandPoolCreateInfo pool{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+    pool.queueFamilyIndex = device.family;
+    check(vkCreateCommandPool(gpu, &pool, nullptr, &frame.pool), "Create command pool");
+    VkCommandBufferAllocateInfo cmd{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    cmd.commandPool = frame.pool;
+    cmd.commandBufferCount = 1;
+    check(vkAllocateCommandBuffers(gpu, &cmd, &frame.cmd), "Allocate command buffer");
+    VkFenceCreateInfo fence{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    fence.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+    check(vkCreateFence(gpu, &fence, nullptr, &frame.completed), "Create frame fence");
+    VkSemaphoreCreateInfo semaphore{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+    if (!offscreen) check(vkCreateSemaphore(gpu, &semaphore, nullptr, &frame.acquired), "Create acquire semaphore");
+    VkDescriptorSetAllocateInfo set{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    set.descriptorPool = descriptors;
+    set.descriptorSetCount = 1;
+    set.pSetLayouts = &sampledLayoutHandle;
+    check(vkAllocateDescriptorSets(gpu, &set, &frame.sampledColor), "Allocate texture descriptor");
+    if (offscreen)
+        check(vkAllocateDescriptorSets(gpu,&set,&frame.published),"Allocate camera output descriptor");
+    if (sceneDataLayout) {
+        set.pSetLayouts = &sceneDataLayout;
+        check(vkAllocateDescriptorSets(gpu, &set, &frame.sceneData.set), "Allocate GPU scene descriptor");
+    }
+    if (deferredLayout)
+        frame.deferred.init(device, descriptors, deferredLayout, vertices.handle, indices.handle, drawStreams);
+    if (feedback) feedback.allocate(device,descriptors,frame.feedback);
+    poses.initFrame(device,frame.pose,vertices.handle);
+    if (trace) tracing.initFrame(device, frame.rays);
+    if (temporal) frame.resolveColor = temporal.allocate(device);
+    if (fog) frame.fogSet = fog.allocate(device);
+    if (motion) frame.shutterSet = motion.allocate(device);
+    if (defocus) frame.pupilSet = defocus.allocate(device);
+    if (exposureGrid) exposureGrid.allocate(device,frame.gridSets);
+    if (optics) optics.allocate(device, frame.optical);
+    if (metering) metering.allocate(device, frame.meter);
+    if (culling.pipeline) {
+        set.pSetLayouts = &culling.bindings;
+        check(vkAllocateDescriptorSets(gpu, &set, &frame.indirect.set), "Allocate GPU culling descriptor");
+    }
+}
+
+void Renderer::Impl::releaseTargets(ViewportState& vp) {
+    vp.targetPlan = nullptr;
+    vp.demand.scene = 0;
+    for (auto& frame : vp.frames) {
+        frame.feedback.scene = 0;
+        frame.targets.ao.destroy(device);
+        frame.targets.light.destroy(device);
+        frame.targets.volume.destroy(device);
+        frame.targets.motion.destroy(device);
+        frame.targets.defocus.destroy(device);
+        frame.targets.optics.destroy(device);
+        for (auto& target : frame.targets.gbuffer) device.destroy(target);
+        device.destroy(frame.targets.ids);
+        device.destroy(frame.targets.msaa);
+        device.destroy(frame.targets.depth);
+        device.destroy(frame.targets.hdr);
+        device.destroy(frame.targets.resolved);
+        device.destroy(frame.targets.scaleState);
+        device.destroy(frame.targets.decalAge);
+        device.destroy(frame.targets.texture);
+        frame.outputReady = false;
+        // All image views and aliasing images must die before the memory.
+        for (auto block : frame.targets.blocks) vmaFreeMemory(device.allocator, block);
+        frame.targets.blocks.clear();
+        frame.targets.priorStages.clear();
+        frame.display.reset();
+    }
+}
+
+void Renderer::Impl::releaseSurface() {
+    for (auto& output : outputs) {
+        vkDestroySemaphore(gpu, output.rendered, nullptr);
+        vkDestroyImageView(gpu, output.view, nullptr);
+    }
+    outputs.clear();
+    if (swapchain) vkDestroySwapchainKHR(gpu, swapchain, nullptr);
+    swapchain = {};
+    presentClock = {};
+    device.destroy(pixels);
+    pixelCapacity = 0;
+}
+
+void Renderer::Impl::destroyView(ViewportState& vp) {
+    releaseTargets(vp);
+    for (auto& frame : vp.frames) {
+        frame.surfaces.storage.reset();
+        device.destroy(frame.surfaces.mapping);
+        frame.meter.destroy(device);
+        frame.rays.destroy(device);
+        frame.deferred.destroy(device);
+        device.destroy(frame.pose.upload);
+        device.destroy(frame.pose.joints);
+        frame.indirect.destroy(device);
+        frame.pick.destroy(device);
+        frame.sceneData.destroy(device);
+        device.destroy(frame.textureUpload);
+        device.destroy(frame.feedback.readback);
+        vkDestroyFence(gpu, frame.completed, nullptr);
+        vkDestroySemaphore(gpu, frame.acquired, nullptr);
+        vkDestroyCommandPool(gpu, frame.pool, nullptr);
+    }
+}
+
+Renderer::Impl::~Impl() {
+    if (!gpu)
+        return;
+    const auto completion = vkDeviceWaitIdle(gpu);
+    if (!device.faults.lost() && completion == VK_ERROR_DEVICE_LOST) {
+        try {
+            device.faults.observe(completion,"Drain device during teardown");
+        } catch (const std::exception& error) {
+            std::cerr << error.what() << '\n';
+        }
+    }
+    if (completion == VK_SUCCESS && !device.faults.lost()) {
+        try {
+            resolveResults();
+        } catch (const std::exception& error) {
+            ++vk::errors;
+            std::cerr << "GPU result check failed: " << error.what() << '\n';
+        }
+    }
+    destroyView(primary);
+    for (auto& vp : viewports) destroyView(*vp);
+    releaseSurface();
+    post.reset();
+    vkDestroyPipeline(gpu,layerPipeline,nullptr);
+    temporal.destroy(device);
+    fog.destroy(device);
+    motion.destroy(device);
+    defocus.destroy(device);
+    exposureGrid.destroy(device);
+    optics.destroy(device);
+    metering.destroy(device);
+    filter.destroy(device);
+    cache.destroy(device);
+    picking.destroy(device);
+    feedback.destroy(device);
+    pathTracer.destroy(device);
+    ao.destroy(device);
+    vkDestroyPipeline(gpu, lighting, nullptr);
+    vkDestroyPipeline(gpu, resolve, nullptr);
+    vkDestroyPipeline(gpu, scene, nullptr);
+    vkDestroyPipeline(gpu, cutoutVisibility, nullptr);
+    vkDestroyPipeline(gpu, blended, nullptr);
+    vkDestroyPipeline(gpu, decalHistory.pipeline, nullptr);
+    vkDestroyPipelineLayout(gpu, sceneLayout, nullptr);
+    vkDestroyPipelineLayout(gpu, postLayout, nullptr);
+    vkDestroyDescriptorPool(gpu, descriptors, nullptr);
+    culling.destroy(device);
+    poses.destroy(device);
+    vkDestroyDescriptorSetLayout(gpu, sampledLayoutHandle, nullptr);
+    vkDestroyDescriptorSetLayout(gpu, sceneDataLayout, nullptr);
+    vkDestroyDescriptorSetLayout(gpu, deferredLayout, nullptr);
+    vkDestroySampler(gpu, sampler, nullptr);
+    tracing.destroy(device);
+    device.destroy(indices);
+    device.destroy(tables);
+    device.destroy(vertices);
+}
+
+void Renderer::Impl::resolveResults() {
+    materials.collectPatch();
+    auto collect = [&](ViewportState& vp) {
+        for (size_t i = 0; i < vp.frames.size(); ++i) {
+            auto& frame = vp.frames[(vp.nextFrame + i) % vp.frames.size()];
+            frame.profiler.resolve(device,profile,timings(vp));
+            frame.indirect.resolve(device,culling);
+            frame.pick.resolve(device);
+        }
+    };
+    collect(primary);
+    for (auto& vp : viewports) collect(*vp);
+}
+
+vk::FrameGraph& Renderer::Impl::graph(const ViewportState& vp, Capture capture, vk::FrameGraph::Sun sun, vk::FrameGraph::Visibility visibility,
+                                      bool pick, bool shared) {
+    const size_t flags = 8 * size_t(vp.upscale()) + 4 * size_t(shared) + 2 * size_t(vp.offscreen) + size_t(pick);
+    auto& cached = graphs[((flags * 3 + size_t(visibility)) * sunModes + size_t(sun)) * 3 + size_t(capture)];
+    if (!cached) {
+        // Sun::Absent is reserved for the reference path on a textured renderer.
+        const vk::FrameFeatures features{
+            .rays = trace, .pathTrace = vp.reference, .cache = !vp.reference && bool(cache),
+            .filterLighting = !vp.reference && bool(filter), .splitLighting = !vp.reference && filter.split(),
+            .temporalAA = !vp.reference && bool(temporal), .upscale = vp.upscale(),
+            .volumeTile = vp.reference ? 0u : fog.tile, .optics = bool(optics), .captureLens = captureLens,
+            .meter = bool(metering), .software = trace && software, .atmosphere = bool(materials.physical),
+            .defocus = !vp.reference && bool(defocus), .motion = !vp.reference && bool(motion), .quality = quality,
+            .deformation = bool(poses), .grouped = !vp.reference && bool(filter.queue),
+            .localExposure = bool(exposureGrid), .picking = pick, .offscreen = vp.offscreen, .sharedTransport = shared,
+            .textureFeedback = !vp.reference && bool(feedback), .textureStreaming = bool(materials.stream),
+            .decalHistory = !vp.reference && bool(decalHistory)};
+        cached.emplace(sun, device.samples != VK_SAMPLE_COUNT_1_BIT, capture, visibility, path,
+                       vp.reference ? AmbientMode::Off : ao.mode, features);
+        if (profile) {
+            std::cout << "Compiled graph";
+            for (const auto& step : cached->plan().steps)
+                std::cout << "  " << step.name << " [" << step.barriers.size() << " barriers]";
+            std::cout << '\n';
+            for (const auto& resource : cached->plan().resources)
+                if (resource.first != rg::unused)
+                    std::cout << "  " << resource.name << (resource.imported ? " imported" : " transient")
+                              << "  steps " << resource.first << ".." << resource.last << '\n';
+        }
+    }
+    return *cached;
+}
+
+void Renderer::Impl::resetDisplayPass(VkFormat target) {
+    if (debug != DebugView::Lit) setDisplayPass({"cosmic.inspect", inspectPS}, target);
+    else if (!forwardOcclusion) setDisplayPass({"cosmic.composite", deferredCompositePS}, target);
+    else setDisplayPass({"cosmic.composite", compositePS}, target);
+}
+
+void Renderer::Impl::setDisplayPass(DisplayPass pass, VkFormat target) {
+    if (pass.name.empty() || pass.version != 1)
+        throw std::invalid_argument("cosmic.display requires a named version 1 display pass");
+    auto candidate = std::make_shared<DisplayPipeline>();
+    candidate->gpu = gpu;
+    candidate->name = pass.name;
+    candidate->shader.assign(pass.fragment.begin(), pass.fragment.end());
+    candidate->handle = device.pipeline(postLayout, target, {fullscreenVS, candidate->shader}, vk::Raster::Display);
+    if (graphics.requested.viewportCapacity && format != target) {
+        const auto pipeline = device.pipeline(postLayout,target,{fullscreenVS,viewportPS},vk::Raster::Display);
+        // Initial creation or a format change after all frame fences.
+        vkDestroyPipeline(gpu,layerPipeline,nullptr);
+        layerPipeline = pipeline;
+    }
+    post = std::move(candidate);
+    format = target;
+    if (profile) std::cout << "cosmic.display uses " << post->name << '\n';
+}
+
+void Renderer::Impl::createTargets(ViewportState& vp, Frame& frame, const vk::FrameGraph& compiled) {
+    compiled.allocate(device, vp.rasterSize, vp.extent, frame.targets, reuseTargets);
+    if (vp.offscreen)
+        device.image(frame.targets.texture,vp.extent,format,VK_IMAGE_USAGE_SAMPLED_BIT |
+                     VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,VK_SAMPLE_COUNT_1_BIT);
+    if (!vp.reference && ao.reduce) frame.targets.ao.bindPyramid(device, ao.inputLayout, frame.targets.depth.view);
+    if (!vp.reference && motion)
+        motion.bind(device,frame.shutterSet,sampler,frame.targets.motion,frame.targets.focusSource(),frame.targets.gbuffer[3]);
+    if (!vp.reference && defocus)
+        defocus.bind(device,frame.pupilSet,sampler,frame.targets.defocus,frame.targets.pinholeSource());
+    if (exposureGrid)
+        exposureGrid.bind(device,frame.gridSets,sampler,frame.targets.optics.grid,frame.targets.linearSource());
+    if (optics)
+        optics.bind(device, frame.optical, sampler, frame.targets.optics, frame.targets.linearSource(), frame.meter.result.handle);
+    VkDescriptorImageInfo texture{sampler, frame.targets.displaySource().view, sampledLayout};
+    VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    write.dstSet = frame.sampledColor;
+    write.descriptorCount = 1;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    write.pImageInfo = &texture;
+    VkDescriptorBufferInfo lut{tables.handle, 0, VK_WHOLE_SIZE};
+    VkWriteDescriptorSet storage{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    storage.dstSet = frame.sampledColor;
+    storage.dstBinding = 1;
+    storage.descriptorCount = 1;
+    storage.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    storage.pBufferInfo = &lut;
+    const VkWriteDescriptorSet writes[] = {write, storage};
+    vkUpdateDescriptorSets(gpu, 2, writes, 0, nullptr);
+    if (vp.offscreen) {
+        texture.imageView = frame.targets.texture.view;
+        write.dstSet = storage.dstSet = frame.published;
+        const VkWriteDescriptorSet publication[] = {write,storage};
+        vkUpdateDescriptorSets(gpu,2,publication,0,nullptr);
+    }
+}
+
+bool Renderer::Impl::refreshSurface() try {
+    int w{}, h{};
+    if (!SDL_GetWindowSizeInPixels(window, &w, &h))
+        throw std::runtime_error(SDL_GetError());
+    if (w <= 0 || h <= 0 || (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED))
+        return false;
+    const bool reconnect = presentation.reconnect;
+    if (reconnect) {
+        device.faults.check(vkDeviceWaitIdle(gpu),"Wait for lost window surface");
+        resolveResults();
+        releaseSurface();
+        device.reconnect(*window);
+        presentation.reconnect = false;
+        ++surfaceReconnects;
+    }
+    VkSurfaceCapabilitiesKHR caps{};
+    check(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device.gpu, device.surface, &caps), "Query surface capabilities");
+    auto next = caps.currentExtent;
+    if (next.width == UINT32_MAX) {
+        next.width = std::clamp(uint32_t(w), caps.minImageExtent.width, caps.maxImageExtent.width);
+        next.height = std::clamp(uint32_t(h), caps.minImageExtent.height, caps.maxImageExtent.height);
+    }
+    if (!next.width || !next.height) return false;
+    presentation.resizePending = false;
+    const bool sizeChanged = next.width != primary.extent.width || next.height != primary.extent.height;
+    if (!presentation.invalid && !sizeChanged) return true;
+    presentation.invalid = true;
+    if (!reconnect) {
+        device.faults.check(vkDeviceWaitIdle(gpu),"Wait for old swapchain");
+        resolveResults();
+        releaseSurface();
+    }
+    const auto chosen = chooseFormat(device.gpu,device.surface);
+    // Keep camera histories and render targets when a new swapchain has
+    // the same layout. None of the working images are swapchain images.
+    if (sizeChanged || format != chosen.format) releaseTargets(primary);
+    primary.extent = next;
+    if (format != chosen.format) {
+        setDisplayPass({post->name, post->shader}, chosen.format);
+        for (auto& vp : viewports) releaseTargets(*vp);
+    }
+    VkSwapchainCreateInfoKHR info{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
+    info.surface = device.surface;
+    info.minImageCount = caps.minImageCount + 1;
+    if (caps.maxImageCount)
+        info.minImageCount = std::min(info.minImageCount, caps.maxImageCount);
+    info.imageFormat = format;
+    info.imageColorSpace = chosen.colorSpace;
+    info.imageExtent = primary.extent;
+    info.imageArrayLayers = 1;
+    info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    canCapture = (caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
+    if (canCapture)
+        info.imageUsage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    info.preTransform = caps.currentTransform;
+    info.compositeAlpha = vk::Presentation::compositeAlpha(caps.supportedCompositeAlpha);
+    activeMode = PresentMode::Fifo;
+    if (requestedMode != PresentMode::Fifo) {
+        const auto modes = vk::enumerate<VkPresentModeKHR>([&](uint32_t* n, VkPresentModeKHR* out) {
+            return vkGetPhysicalDeviceSurfacePresentModesKHR(device.gpu, device.surface, n, out);
+        });
+        if (std::ranges::contains(modes, vulkanMode(requestedMode))) activeMode = requestedMode;
+    }
+    info.presentMode = vulkanMode(activeMode);
+    info.clipped = VK_TRUE;
+    presentClock.configure(device,info);
+    VkSwapchainKHR created{};
+    check(vkCreateSwapchainKHR(gpu, &info, nullptr, &created), "Create swapchain");
+    swapchain = created;
+    presentClock.begin(device,swapchain);
+    const auto images = vk::enumerate<VkImage>([&](uint32_t* n, VkImage* out) {
+        return vkGetSwapchainImagesKHR(gpu, swapchain, n, out);
+    });
+    std::cout << "Presentation: " << modeName(activeMode) << " | " << images.size() << " images";
+    if (requestedMode != activeMode) std::cout << " | " << modeName(requestedMode) << " unavailable";
+    std::cout << '\n';
+    for (auto image : images) {
+        auto& output = outputs.emplace_back();
+        output.image = image;
+        output.view = device.imageView(image, format, VK_IMAGE_ASPECT_COLOR_BIT);
+        // Presentation can outlive a frame fence. Reuse this semaphore only upon reacquiring its image.
+        VkSemaphoreCreateInfo semaphore{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+        check(vkCreateSemaphore(gpu, &semaphore, nullptr, &output.rendered), "Create present semaphore");
+    }
+    ++surfaceRevision;
+    presentation.invalid = false;
+    return true;
+} catch (const vk::SurfaceChange& change) {
+    // Includes loss between a valid capability query and swapchain creation.
+    return presentation.accept(change.result,"Refresh window surface");
+}
+
+void Renderer::Impl::allocateTargets(ViewportState& vp, const vk::FrameGraph& compiled) {
+    for (auto& frame : vp.frames)
+        createTargets(vp, frame, compiled);
+    if (metering) {
+        for (size_t i = 0; i < vp.frames.size(); ++i)
+            metering.bind(device, vp.frames[i].meter, vp.frames[i].targets.linearSource(), vp.frames[1-i].meter);
+    }
+    // Both history images must exist before either slot binds its predecessor.
+    if (deferredLayout) {
+        for (size_t i = 0; i < vp.frames.size(); ++i) {
+            const auto& prior = vp.frames[(i + vp.frames.size() - 1) % vp.frames.size()].targets;
+            if (vp.reference)
+                tracing.bindPrevious(device, vp.frames[i].rays, prior.hdr.view, vp.frames[i].targets.hdr.view);
+            else
+                vp.frames[i].deferred.bindTargets(device, vp.frames[i].targets, prior.ao.history);
+            if (!vp.reference && filter)
+                vp.frames[i].targets.light.bind(device, vp.frames[i].rays.set, prior.light);
+            if (!vp.reference && temporal)
+                temporal.bind(device, vp.frames[i].resolveColor, sampler, vp.frames[i].targets, prior);
+        }
+    }
+    vp.targetPlan = &compiled;
+    vp.targetReference = vp.reference;
+    vp.targetUpscale = vp.upscale();
+    vp.previousScene = 0;
+    ++vp.targetRevision;
+    if (vp.upscale())
+        std::cout << "Temporal input: " << vp.rasterSize.width << " x " << vp.rasterSize.height << '\n';
+    std::cout << "Viewport: " << vp.extent.width << " x " << vp.extent.height << '\n';
+}
+
+void Renderer::Impl::drawScene(const ViewportState& vp, Frame& frame, const View& view, std::span<const Draw> draws, bool indirect,
+                               vk::FrameGraph::Command pass) {
+    using Command = vk::FrameGraph::Command;
+    const bool ids = pass == Command::Visibility;
+    const bool material = pass == Command::Resolve || pass == Command::GBuffer;
+    const bool light = pass == Command::Lighting;
+    const bool forward = pass == Command::Scene;
+    auto cmd = frame.cmd;
+    const auto& targets = frame.targets;
+    std::array<VkRenderingAttachmentInfo, vk::gbufferFormats.size()> colors{};
+    const uint32_t count = material ? uint32_t(colors.size()) : 1;
+    for (uint32_t i = 0; i < count; ++i) {
+        auto& attachment = colors[i];
+        attachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+        attachment.imageView = material ? targets.gbuffer[i].view : ids ? targets.ids.view : targets.hdr.view;
+        attachment.imageLayout = colorLayout;
+        attachment.loadOp = light || pass == Command::Resolve ? VK_ATTACHMENT_LOAD_OP_DONT_CARE : VK_ATTACHMENT_LOAD_OP_CLEAR;
+        attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    }
+    auto& color = colors.front();
+    if (ids) {
+        color.clearValue.color.uint32[0] = color.clearValue.color.uint32[1] = UINT32_MAX;
+    } else if (forward && lighting) {
+        color.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    }
+    if (targets.msaa.handle) {
+        color.imageView = targets.msaa.view;
+        color.resolveImageView = targets.hdr.view;
+        color.resolveImageLayout = colorLayout;
+        color.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
+        color.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    }
+    VkRenderingAttachmentInfo depth{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    depth.imageView = targets.depth.view;
+    depth.imageLayout = light ? vk::readOnlyDepth : VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+    depth.loadOp = light ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
+    depth.storeOp = light ? VK_ATTACHMENT_STORE_OP_NONE : forward ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE;
+    depth.clearValue.depthStencil.depth = forward ? 1.f : 0.f;
+    VkRenderingInfo rendering{VK_STRUCTURE_TYPE_RENDERING_INFO};
+    rendering.renderArea.extent = vp.rasterSize;
+    rendering.layerCount = 1;
+    rendering.colorAttachmentCount = count;
+    rendering.pColorAttachments = colors.data();
+    rendering.pDepthAttachment = pass == Command::Resolve ? nullptr : &depth;
+    vkCmdBeginRendering(cmd, &rendering);
+    const VkViewport viewport{0, 0, float(vp.rasterSize.width), float(vp.rasterSize.height), 0, 1};
+    vkCmdSetViewport(cmd, 0, 1, &viewport);
+    vkCmdSetScissor(cmd, 0, 1, &rendering.renderArea);
+    if (materials.set) {
+        const VkDescriptorSet sets[] = {materials.set, frame.sceneData.set, frame.deferred.set, frame.rays.set};
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, sceneLayout, 0, trace ? 4 : deferredLayout ? 3 : 2, sets, 0, nullptr);
+        const SceneViewConstants constants{frame.camera, {view.eye, view.time}};
+        vkCmdPushConstants(cmd, sceneLayout, shaderStages, 0, sizeof(constants), &constants);
+    }
+    if (forward && lighting) {
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, lighting);
+        vkCmdDraw(cmd, 3, 1, 0, 0);
+    }
+    if (pass == Command::Resolve || light) {
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, light ? lighting : resolve);
+        vkCmdDraw(cmd, 3, 1, 0, 0);
+        if (!light || debug != DebugView::Lit) {
+            vkCmdEndRendering(cmd);
+            return;
+        }
+    }
+
+    constexpr VkDeviceSize offset = 0;
+    vkCmdBindVertexBuffers(cmd, 0, 1, &vertices.handle, &offset);
+    vkCmdBindIndexBuffer(cmd, indices.handle, 0, VK_INDEX_TYPE_UINT32);
+    // Opaque draws populate IDs or the G-buffer. Blended draws run after
+    // lighting with the original camera depth bound read-only.
+    auto include = [&](bool alphaBlend) { return forward || alphaBlend == light; };
+    uint32_t currentMaterial = UINT32_MAX;
+    VkPipeline current{};
+    auto bind = [&](bool alphaBlend, uint32_t material, bool masked) {
+        const auto pipeline = alphaBlend ? blended : (ids && masked) ? cutoutVisibility : scene;
+        if (current != pipeline) {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+            current = pipeline;
+        }
+        if (materials.set && !ids && currentMaterial != material) {
+            currentMaterial = material;
+            vkCmdPushConstants(cmd, sceneLayout, shaderStages, sizeof(SceneViewConstants),
+                               sizeof(currentMaterial), &currentMaterial);
+        }
+    };
+    if (indirect) {
+        for (size_t i = 0; i < frame.indirect.groups.size(); ++i) {
+            const auto& group = frame.indirect.groups[i];
+            if (!include(group.blended != 0) || draws[group.first].pane) continue;
+            bind(group.blended != 0, group.material, draws[group.first].masked);
+            frame.indirect.draw(cmd, i);
+        }
+    } else {
+        for (size_t i = 0; i < draws.size(); ++i) {
+            const auto& draw = draws[i];
+            if (draw.hidden || !include(draw.alphaBlend) || draw.pane) continue;
+            bind(draw.alphaBlend, draw.materialIndex, draw.masked);
+            if (!materials.set) {
+                const auto& q = draw.rotation;
+                const ObjectConstants data{frame.camera, {q.x, q.y, q.z, q.w}, {draw.position, draw.scale},
+                                           {view.eye, view.time}, draw.material};
+                vkCmdPushConstants(cmd, sceneLayout, shaderStages, 0, sizeof(data), &data);
+            }
+            vkCmdDrawIndexed(cmd, draw.mesh.indexCount, 1, draw.mesh.firstIndex, 0,
+                             ids ? static_cast<uint32_t>(i) : draw.instanceSlot);
+        }
+    }
+    // Draw sorted dielectric sheets after the host surfaces and decals.
+    // Atomic indirect compaction cannot guarantee this compositing order.
+    if (include(true)) {
+        for (auto i : frame.panes) {
+            const auto& draw = draws[i];
+            bind(true,draw.materialIndex,false);
+            vkCmdDrawIndexed(cmd,draw.mesh.indexCount,1,draw.mesh.firstIndex,0,draw.instanceSlot);
+        }
+    }
+    vkCmdEndRendering(cmd);
+}
+
+void Renderer::Impl::prepareLayers(const ViewportState& vp, Frame& frame, const View& view) const {
+    frame.layers.clear();
+    for (const auto& layer : view.layers) {
+        const auto& source = lookup(layer.source);
+        if (&source == &vp) throw std::invalid_argument("A viewport cannot sample itself");
+        const auto& input = source.frames[1-source.nextFrame];
+        if (!published(source))
+            throw std::invalid_argument("Viewport layer needs a rendered image");
+        const auto rect = layerRectangle(layer,vp.extent);
+        const glm::vec2 size(rect.extent.width,rect.extent.height);
+        const bool gamma = format == VK_FORMAT_B8G8R8A8_UNORM || format == VK_FORMAT_R8G8B8A8_UNORM;
+        frame.layers.push_back({input.published,rect,{size,layer.border,uint32_t(gamma),layer.color,0}});
+    }
+}
+
+void Renderer::Impl::composite(const ViewportState& vp, Frame& frame, const BackBuffer& output, const View& view) {
+    auto cmd = frame.cmd;
+    VkRenderingAttachmentInfo color{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    color.imageView = output.view;
+    color.imageLayout = colorLayout;
+    color.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkRenderingInfo rendering{VK_STRUCTURE_TYPE_RENDERING_INFO};
+    rendering.renderArea.extent = vp.extent;
+    rendering.layerCount = 1;
+    rendering.colorAttachmentCount = 1;
+    rendering.pColorAttachments = &color;
+    vkCmdBeginRendering(cmd, &rendering);
+    const VkViewport viewport{0, 0, float(vp.extent.width), float(vp.extent.height), 0, 1};
+    vkCmdSetViewport(cmd, 0, 1, &viewport);
+    vkCmdSetScissor(cmd, 0, 1, &rendering.renderArea);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, frame.display->handle);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, postLayout, 0, 1, &frame.sampledColor, 0, nullptr);
+    const bool manualGamma = format == VK_FORMAT_B8G8R8A8_UNORM || format == VK_FORMAT_R8G8B8A8_UNORM;
+    const float tanHalfFov = materials.set ? glm::tan(view.verticalFovRadians * 0.5f) : 0.f;
+    const DisplayConstants display{{1.f / vp.extent.width, 1.f / vp.extent.height}, manualGamma, tanHalfFov,
+                                    view.toneMap, colorChart, materials.set ? 1.f : std::exp2(view.lighting.compensation), 0};
+    vkCmdPushConstants(cmd, postLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(display), &display);
+    vkCmdDraw(cmd, 3, 1, 0, 0);
+    if (!frame.layers.empty())
+        vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layerPipeline);
+    for (const auto& layer : frame.layers) {
+        const auto& area = layer.rect;
+        const VkViewport region{float(area.offset.x),float(area.offset.y),float(area.extent.width),
+                                float(area.extent.height),0,1};
+        vkCmdSetViewport(cmd,0,1,&region);
+        vkCmdSetScissor(cmd,0,1,&area);
+        vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,postLayout,0,1,&layer.set,0,nullptr);
+        vkCmdPushConstants(cmd,postLayout,VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(LayerConstants),&layer.constants);
+        vkCmdDraw(cmd,3,1,0,0);
+    }
+    vkCmdEndRendering(cmd);
+}
+
+void Renderer::Impl::record(ViewportState& vp, Frame& frame, const BackBuffer& output, const View& view,
+                            std::span<const Draw> draws, const vk::FrameGraph& compiled, const streaming::TextureQueue::Chunk& upload) {
+    using Command = vk::FrameGraph::Command;
+    const auto& plan = compiled.plan();
+    frame.display = post;
+    auto cmd = frame.cmd;
+    if (profile || timings(vp)) frame.profiler.begin(cmd,plan);
+    if (vp.offscreen && !frame.outputReady)
+        vk::prepareSample(cmd,frame.targets.texture.handle,0,rg::Access::Undefined);
+    const auto& targets = frame.targets.ao;
+    if (!vp.reference && fog && !vp.previousScene) {
+        for (auto& slot : vp.frames)
+            vk::prepareSample(cmd, slot.targets.volume.scattering.handle, 0, rg::Access::Undefined, rg::Access::ShaderSample);
+    }
+    if (!vp.reference && temporal && !vp.previousScene) {
+        for (auto& slot : vp.frames) {
+            vk::prepareSample(cmd, slot.targets.resolved.handle, 0, rg::Access::Undefined);
+            if (vp.upscale())
+                vk::prepareSample(cmd,slot.targets.scaleState.handle,0,rg::Access::Undefined);
+        }
+    }
+    if (!vp.reference && filter && !vp.previousScene) {
+        for (auto& slot : vp.frames)
+            for (const auto& image : slot.targets.light.history)
+                vk::prepareSample(cmd, image.handle, 0, rg::Access::Undefined);
+    }
+    if (vp.reference && !vp.previousScene) {
+        for (auto& slot : vp.frames)
+            vk::prepareSample(cmd,slot.targets.hdr.handle,0,rg::Access::Undefined,
+                              software ? rg::Access::ShaderSample : rg::Access::Sampled);
+    }
+    if (!vp.reference && ao.temporal && !vp.previousScene) {
+        static_assert(std::tuple_size_v<decltype(vp.frames)> == 2);
+        ao.initializeHistory(cmd, targets.history, vp.frames[1 - vp.nextFrame].targets.ao.history);
+    }
+    auto ambientPass = [&](VkPipeline pipeline, const vk::Image& output) {
+        ao.draw(cmd, vp.rasterSize, sceneLayout, frame.deferred.set, view, frame.phase % 64, pipeline, output.view);
+    };
+    const bool labels = device.beginLabel && device.endLabel;
+    for (size_t i = 0; i < plan.steps.size(); ++i) {
+        const auto& step = plan.steps[i];
+        if (device.faults.checkpoints()) device.faults.mark(cmd,step.name);
+        if (labels) {
+            VkDebugUtilsLabelEXT label{VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT};
+            label.pLabelName = step.name.c_str();
+            device.beginLabel(cmd, &label);
+        }
+        compiled.synchronize(cmd, step, frame.targets, materials.shadowImage(), output.image,
+                             {pixels.handle, frame.indirect.commands.handle, frame.indirect.readback.handle,
+                              cache.surfaceBuffer(), frame.sharedTransport ? cache.previous() : cache.output(),
+                              frame.sharedTransport ? cache.output() : cache.previous(), cache.mediumBuffer(),
+                              frame.meter.histogram.handle, frame.meter.result.handle, vp.frames[1-vp.nextFrame].meter.result.handle,
+                              materials.physical.coefficients.handle,frame.pick.readback.handle,
+                              frame.pick.ids.handle,frame.pick.depth.handle,frame.feedback.readback.handle});
+        switch (compiled.command(step)) {
+        case Command::Pick:
+            picking.record(cmd,frame.pick,sceneLayout,materials.set,frame.sceneData.set,vertices.handle,indices.handle,draws);
+            break;
+        case Command::CopyPick:
+            frame.pick.copy(cmd);
+            break;
+        case Command::UploadPose:
+            poses.record(cmd,frame.pose,vertices.handle,tracing.softwareWorld());
+            break;
+        case Command::Atmosphere:
+            materials.physical.record(cmd,view.lighting.daylight,vp.reference);
+            break;
+        case Command::Shadow:
+            materials.recordShadow(cmd, vertices.handle, indices.handle, draws, sceneLayout, frame.sceneData.set);
+            break;
+        case Command::RayScene:
+            tracing.record(device, cmd, frame.rays);
+            break;
+        case Command::Gather: case Command::DirectLight: case Command::ReprojectLight:
+        case Command::Blur1: case Command::Blur2: case Command::Blur4: case Command::Blur8: {
+            const VkDescriptorSet sets[] = {materials.set, frame.sceneData.set, frame.deferred.set, frame.rays.set};
+            const auto operation = vk::FilterStep(uint32_t(compiled.command(step)) - uint32_t(Command::Gather));
+            filter.record(cmd, operation, sceneLayout, vp.rasterSize, frame.targets.light, frame.camera, view, sets);
+            break;
+        }
+        case Command::MediumTransport: {
+            const VkDescriptorSet sets[] = {materials.set, frame.sceneData.set, frame.deferred.set, frame.rays.set};
+            cache.recordMedium(cmd, sets);
+            break;
+        }
+        case Command::SurfaceCapture:
+        case Command::SurfaceTransport: {
+            const VkDescriptorSet sets[] = {materials.set, frame.sceneData.set, frame.deferred.set, frame.rays.set};
+            cache.record(cmd, frame.surfaces, sets, compiled.command(step) == Command::SurfaceCapture);
+            break;
+        }
+        case Command::TracePaths: {
+            const VkDescriptorSet sets[] = {materials.set, frame.sceneData.set, frame.deferred.set, frame.rays.set};
+            pathTracer.record(cmd, sceneLayout, vp.extent, frame.targets.hdr.view, frame.camera, view, sets, vp.path);
+            break;
+        }
+        case Command::TextureFeedback:
+            feedback.record(cmd,frame.feedback,frame.sceneData.set,frame.deferred.set,frame.camera);
+            break;
+        case Command::Cull:
+            frame.indirect.dispatch(cmd, culling, device.indirect.maxDispatchX);
+            break;
+        case Command::Scene:
+        case Command::Visibility:
+        case Command::Resolve:
+        case Command::GBuffer:
+        case Command::Lighting:
+            drawScene(vp, frame, view, draws, compiled.indirect(), compiled.command(step));
+            break;
+        case Command::DepthPyramid:
+            ao.build(cmd, vp.rasterSize, targets, frame.camera);
+            break;
+        case Command::Horizons:
+            ambientPass(ao.horizons, targets.raw);
+            break;
+        case Command::Spatial:
+            ambientPass(ao.filter, targets.spatial);
+            break;
+        case Command::Temporal:
+            ambientPass(ao.temporal, targets.history);
+            break;
+        case Command::Scatter: case Command::Integrate: case Command::ApplyFog: {
+            const VkDescriptorSet sets[] = {materials.set, frame.sceneData.set, frame.fogSet, frame.rays.set};
+            const auto operation = uint32_t(compiled.command(step)) - uint32_t(Command::Scatter);
+            fog.record(cmd, operation, {sets, trace ? 4u : 3u}, vp.rasterSize, frame.targets.volume, view, debug);
+            break;
+        }
+        case Command::DecalHistory:
+            decalHistory.record(cmd,sceneLayout,frame.sceneData.set,vertices.handle,indices.handle,
+                                frame.camera,vp.rasterSize,frame.targets,frame.decals);
+            break;
+        case Command::Antialias:
+            temporal.record(cmd, frame.resolveColor, frame.targets, vp.extent, vp.rasterSize,
+                            frame.camera, vp.previousCamera, frame.phase, frame.gain, frame.stationary, frame.sceneMotion, frame.solarTravel,
+                            !frame.decals.empty(), !frame.textureAges ? 0.f : view.waitForTextures ? 1.f :
+                            std::clamp(1.f-std::exp2(-view.deltaSeconds/.078f),.15f,.45f));
+            break;
+        case Command::PupilBounds: case Command::PupilNear: case Command::PupilFar: case Command::PupilResolve:
+            defocus.record(cmd,frame.pupilSet,uint32_t(compiled.command(step))-uint32_t(Command::PupilBounds),
+                           vp.extent,frame.targets.defocus,view);
+            break;
+        case Command::MotionBounds: case Command::MotionDilate: case Command::MotionResolve:
+            motion.record(cmd,frame.shutterSet,uint32_t(compiled.command(step))-uint32_t(Command::MotionBounds),
+                          vp.extent,frame.targets.motion,view,frame.sweep);
+            break;
+        case Command::Inspect:
+            frame.indirect.copyResults(cmd);
+            break;
+        case Command::ResetMeter: case Command::Meter: case Command::Adapt:
+            metering.record(cmd, frame.meter, uint32_t(compiled.command(step)) - uint32_t(Command::ResetMeter),
+                            vp.extent, view, frame.phase == (view.exposure ? view.exposure->index : 0u));
+            break;
+        case Command::ExposureGrid:
+            exposureGrid.record(cmd,frame.gridSets,compiled.gridIndex(step),vp.extent,frame.targets.optics.grid);
+            break;
+        case Command::Optical:
+            optics.record(cmd, frame.optical, frame.targets.optics, compiled.opticalIndex(step), view, !vp.reference && bool(temporal));
+            break;
+        case Command::Display:
+            composite(vp, frame, output, view);
+            break;
+        case Command::CaptureLinear:
+        case Command::Capture: {
+            VkBufferImageCopy copy{};
+            copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            copy.imageExtent = {vp.extent.width, vp.extent.height, 1};
+            const auto& linear = captureLens ? frame.targets.displaySource() : frame.targets.linearSource();
+            const auto source = compiled.command(step) == Command::CaptureLinear ? linear.handle : output.image;
+            vkCmdCopyImageToBuffer(cmd, source, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, pixels.handle, 1, &copy);
+            break;
+        }
+        case Command::TextureUpload:
+            if (upload) materials.upload(cmd,frame.textureUpload.handle,upload);
+            break;
+        case Command::Finish:
+            break; // The graph transitions the image and makes readback visible to the host.
+        }
+        if (labels) device.endLabel(cmd);
+        if (profile || timings(vp)) frame.profiler.mark(cmd, i + 1);
+    }
+}
+
+void Renderer::Impl::save(const ViewportState& vp, const char* filename, Capture type, const View& view, const Frame& frame) {
+    float meteredGain = 1.f;
+    if (metering) {
+        const auto exposure = frame.meter.read(device);
+        std::cout << "Meter EV100 " << exposure.x << ", target " << exposure.y << ", gain " << exposure.z << '\n';
+        if (captureLens) meteredGain = exposure.z;
+    }
+    check(vmaInvalidateAllocation(device.allocator, pixels.allocation, 0, VK_WHOLE_SIZE), "Read back frame");
+    if (type == Capture::Linear) {
+        const bool fullPrecision = captureFloat(vp);
+        const auto size = size_t(vp.extent.width) * vp.extent.height * (fullPrecision ? 16 : 8);
+        const auto& light = view.lighting;
+        const float gain = materials.set && debug == DebugView::Lit ?
+            meteredGain * std::exp2(light.compensation - light.ev100) / 1.2f : 1.f;
+        saveLinearEXR(filename, vp.extent.width, vp.extent.height, fullPrecision,
+                      {static_cast<const std::byte*>(pixels.mapped), size}, gain,
+                      {vp.stats.pathSamples, pathTracer.settings.seed, pathTracer.settings.firstSample,
+                       view.exposure ? view.exposure->index+1 : 0u});
+        std::cout << "Saved linear RGB " << filename << '\n';
+        return;
+    }
+    const bool bgra = format == VK_FORMAT_B8G8R8A8_SRGB || format == VK_FORMAT_B8G8R8A8_UNORM;
+    auto* surface = SDL_CreateSurfaceFrom(int(vp.extent.width), int(vp.extent.height),
+        bgra ? SDL_PIXELFORMAT_BGRA32 : SDL_PIXELFORMAT_RGBA32, pixels.mapped, int(vp.extent.width * 4));
+    if (!surface)
+        throw std::runtime_error(SDL_GetError());
+    const bool saved = SDL_SavePNG(surface, filename);
+    SDL_DestroySurface(surface);
+    if (!saved)
+        throw std::runtime_error(SDL_GetError());
+    std::cout << "Saved " << filename << '\n';
+}
+
+void Renderer::Impl::validate(const ViewportState& vp, const View& view, std::span<const Draw> draws,
+                              const RenderScene* world, size_t priorPicks) const {
+    device.faults.requireActive();
+    if (pendingPresent)
+        throw std::runtime_error("Previous frame failed after image acquisition. Recreate the renderer.");
+    if (!view.camera().valid()) throw std::invalid_argument("Invalid camera pose, field of view or up vector");
+    if (!std::isfinite(view.time) || !(view.deltaSeconds >= 0 && std::isfinite(view.deltaSeconds)))
+        throw std::invalid_argument("Invalid frame time or duration");
+    if (view.toneMap > ToneMap::Neutral) throw std::invalid_argument("Invalid display transform");
+    if (bool(materials.set) != bool(world))
+        throw std::invalid_argument("Textured pipelines require a RenderScene and procedural pipelines require draws");
+    if (view.pick) {
+        if (!world || !supportsPicking) throw std::invalid_argument("Picking requires a supported textured scene");
+        graphics.picks.validate(*view.pick,priorPicks);
+    }
+    if (materialCheck && world && checkedScene != world->id())
+        materialCheck(world->materials(),materials.layerCount);
+    if (materials.stream && world)
+        materials.stream->validate(checkedScene != world->id() ? world->materials() : std::span<const SceneMaterial>{},view.textures);
+    if (world && library != world->geometryKey())
+        throw std::invalid_argument("Scene is bound to another geometry library");
+    if (world && !view.lighting.points.empty() && view.lighting.emitterScene &&
+        (view.lighting.emitterScene != world->id() || view.lighting.emitterRevision != world->emissionRevision()))
+        throw std::invalid_argument("Mesh lights are stale, rebuild them from the current scene");
+    if (device.localLights != LocalLights::Mixed) {
+        const bool mesh = device.localLights == LocalLights::Meshes;
+        if (std::ranges::any_of(view.lighting.points,[mesh](const PointLight& light) { return mesh != bool(light.mesh.count); }))
+            throw std::invalid_argument("Local light shape differs from the pipeline specialization");
+    }
+    if (world && !device.thinSheets && std::ranges::any_of(draws,&Draw::thinSheet))
+        throw std::invalid_argument("Thin sheets were disabled at renderer creation");
+    if (world && device.opaqueQueries && std::ranges::any_of(draws,&Draw::masked))
+        throw std::invalid_argument("Opaque-only ray pipelines cannot render masked materials");
+    if (world && materials.shadowImage() && !materials.cutoutShadow && std::ranges::any_of(draws,[](const Draw& draw) {
+            return draw.masked && draw.castShadow;
+        }))
+        throw std::invalid_argument("Masked shadow casters require cutout shaders");
+    if (!materials.physical.shadow.handle && view.lighting.daylight.atmosphere.clouds.coverage != 0)
+        throw std::invalid_argument("Cloud coverage requires a renderer with weather resources");
+    if (bool(materials.physical) != view.lighting.daylight.atmosphere.enabled)
+        throw std::invalid_argument("Daylight atmosphere must match the renderer sky option");
+    vk::Volumetrics::validate(view.fog);
+    vk::ExposureMotion::validate(view.shutter);
+    if (view.exposure && (!vp.reference || view.shutter.fraction != 0 || view.shutter.previous))
+        throw std::invalid_argument("An explicit exposure supplies its own path-traced camera samples");
+    if (!motion && !vp.reference && view.shutter.fraction != 0)
+        throw std::invalid_argument("Enable motion blur before specifying a nonzero shutter fraction");
+    if (defocus || vp.reference) photography::validate(view.apertureRadius,view.focusDistance,view.iris);
+    if (view.lens.localExposure != 0 && !exposureGrid)
+        throw std::invalid_argument("Enable local exposure before specifying a nonzero strength");
+    if (optics) vk::Optics::validate(view.lens);
+    if (metering) vk::Metering::validate(view.meter, view.deltaSeconds);
+    if (!fog && view.fog.extinction > 0 && !vp.reference)
+        throw std::invalid_argument("Enable volumetrics before setting positive extinction");
+    if (!(view.lighting.ev100 >= -10 && view.lighting.ev100 <= 30 && std::abs(view.lighting.compensation) <= 16))
+        throw std::invalid_argument("Invalid camera exposure or illuminance");
+}
+
+bool Renderer::Impl::render(ViewportState& vp, const View& view, std::span<const Draw> draws, const char* capture,
+                            RenderScene* world, CameraBatch* batch, std::span<uint32_t> outputPixels) {
+    using Clock = std::chrono::steady_clock;
+    const bool timed = profile || timings(vp);
+    auto last = timed ? Clock::now() : Clock::time_point{};
+    HostTimings host;
+    auto stamp = [&](double& interval) {
+        if (!timed) return;
+        const auto now = Clock::now();
+        interval = std::chrono::duration<double,std::milli>(now-last).count();
+        last = now;
+    };
+    if (!batch) validate(vp,view,draws,world);
+    device.faults.begin(serial+1,vp.handle.id,vp.reference);
+    const bool shared = batch && batch->transported && !vp.reference;
+    using Sun = vk::FrameGraph::Sun;
+    Sun sun = Sun::Absent;
+    if (world && !vp.reference) {
+        if (!materials.shadowImage()) sun = Sun::Traced;
+        else if (!shadowScene) sun = Sun::Build;
+        else if (shadowScene != world->id() || shadowRevision != world->shadowRevision() ||
+                 shadowDirection != view.lighting.daylight.direction) sun = Sun::Refresh;
+        else sun = Sun::Cached;
+    }
+    using Visibility = vk::FrameGraph::Visibility;
+    auto mode = Visibility::Direct;
+    if (world && !vp.reference && culling.supports(device, draws.size()))
+        mode = culling.inspect() ? Visibility::Inspect : Visibility::Indirect;
+    auto type = outputPixels.empty() ? Capture::None : Capture::Display;
+    if (capture) {
+        const std::string_view filename(capture);
+        type = filename.size() >= 4 && SDL_strcasecmp(capture + filename.size() - 4, ".exr") == 0 ?
+               Capture::Linear : Capture::Display;
+    }
+    const auto& compiled = graph(vp, type, sun, mode, view.pick.has_value(),shared);
+    if (!vp.offscreen && presentation.pending() && !refreshSurface()) return false;
+    bool reset = !vp.matchesTargets();
+    if (!reset && vp.targetPlan != &compiled) {
+        for (auto& frame : vp.frames)
+            if (!compiled.prepareStorage(frame.targets)) reset = true;
+        if (!reset) vp.targetPlan = &compiled;
+    }
+    if (reset) {
+        // A path switch or a change to aliasing requirements affects the
+        // working images. Keep presentation and its semaphores intact.
+        if (vp.targetPlan) {
+            device.faults.check(vkDeviceWaitIdle(gpu), "Wait for old targets");
+            resolveResults();
+            releaseTargets(vp);
+        }
+        if (vp.offscreen) vp.extent = vp.requested;
+        vp.rasterSize = vk::TemporalAA::rasterSize(vp.extent,vp.scale());
+        try {
+            allocateTargets(vp, compiled);
+        } catch (...) {
+            releaseTargets(vp);
+            throw;
+        }
+        if (view.exposure && view.exposure->index) return false;
+    }
+    if (!vp.offscreen && type == Capture::Display && !canCapture)
+        throw std::runtime_error("This surface does not support capture");
+    if (type!=Capture::None) {
+        const auto bytes = VkDeviceSize(vp.extent.width) * vp.extent.height *
+                           (type == Capture::Display ? 4 : captureFloat(vp) ? 16 : 8);
+        if (pixelCapacity < bytes) {
+            device.destroy(pixels);
+            pixelCapacity = 0;
+            device.buffer(pixels, bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
+            pixelCapacity = bytes;
+        }
+    }
+
+    if (!world || checkedScene != world->id() || checkedTopology != world->topologyRevision()) {
+        for (const auto& draw : draws) {
+            if (draw.mesh.firstIndex > indexCount || draw.mesh.indexCount > indexCount - draw.mesh.firstIndex)
+                throw std::out_of_range("Mesh range exceeds uploaded indices");
+            if (draw.alphaBlend && !blended && (path == RenderPath::Forward || debug == DebugView::Lit))
+                throw std::invalid_argument("Blended draw requires a material pipeline");
+        }
+        if (world) {
+            checkedScene = world->id();
+            checkedTopology = world->topologyRevision();
+            if (!vp.reference && culling.pipeline && !compiled.indirect() && !draws.empty())
+                std::cout << "Draw packets exceed GPU storage limit, using direct submission\n";
+        }
+    }
+
+    auto& frame = vp.frames[vp.nextFrame];
+    stamp(host.setup);
+    device.faults.check(vkWaitForFences(gpu, 1, &frame.completed, VK_TRUE, UINT64_MAX), "Wait for frame");
+    materials.collectPatch();
+    stamp(host.wait);
+    frame.profiler.resolve(device,profile,timings(vp));
+    frame.indirect.resolve(device, culling);
+    frame.pick.resolve(device);
+    if (feedback && !vp.reference) {
+        frame.feedback.resolve(device,vp.demand,*world,draws,materials.layerCount);
+        frame.feedback.prepare(device,vp.rasterSize);
+    }
+    if (timed) frame.profiler.prepare(device,compiled.plan());
+    prepareLayers(vp,frame,view);
+    stamp(host.results);
+
+    // Advance the queue once, on the last camera of a batch. All cameras
+    // see a single material mapping. Keep it fixed across shutter samples.
+    streaming::TextureQueue::Chunk upload;
+    auto* stream = materials.stream.get();
+    if (stream && (!view.exposure || !view.exposure->index) && (!batch || batch->uploadTarget == &vp)) {
+        if (!batch) {
+            stream->resetPriorities(!view.waitForTextures && !view.exposure);
+            stream->observe(*world,view,vp.extent.width,vp.extent.height,vp.reference ? nullptr : &vp.demand);
+            stream->select();
+            if (view.waitForTextures || view.exposure) materials.preload();
+        }
+        upload = stream->stage();
+        if (upload) {
+            if (!frame.textureUpload.handle)
+                device.buffer(frame.textureUpload,materials.stagingBytes(),VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+            check(vmaCopyMemoryToAllocation(device.allocator,upload.bytes.data(),frame.textureUpload.allocation,
+                                            0,upload.bytes.size()),"Stage streamed texture");
+        }
+    }
+    const auto projection = visibility::camera(view, float(vp.extent.width) / float(vp.extent.height), deferredLayout != VK_NULL_HANDLE);
+    frame.camera = projection;
+    // A skipped, moving frame means the shared previous transforms no
+    // longer describe this camera's last image.
+    const auto textureVersion = stream ? stream->stats().revision : geometryRevision;
+    const bool sameTextures = vp.previousTextures == textureVersion;
+    const bool history = world && !view.cut && ((stream && !vp.reference) || sameTextures) &&
+                         vp.previousScene == world->id() &&
+                         vp.previousWorldRevision == world->lastWorldRevision();
+    frame.sharedTransport = shared;
+    // Do not advance or reset the sequence if validation or acquisition
+    // fails. Only an accepted queue submission publishes this view.
+    frame.phase = history ? vp.phase : 0;
+    frame.sweep = vk::ExposureMotion::prepare(view,vp.extent,deferredLayout != VK_NULL_HANDLE,!vp.reference && bool(temporal),
+                                               vp.previousCamera,vp.previousEye,frame.phase,vp.rasterSize,vp.upscale());
+    if (vp.reference && frame.sweep.previous == frame.camera) frame.sweep.fraction = 0;
+    if (!vp.reference && temporal)
+        frame.camera = vk::TemporalAA::jitter(frame.camera,vk::TemporalAA::sample(frame.phase,vp.upscale()),vp.rasterSize);
+    SceneStats pending{};
+    pending.submissionId = serial+1;
+    pending.viewPhase = frame.phase;
+    if (!vp.reference) pending.submission = compiled.indirect() ? submissionMode(culling.mode) : Submission::Direct;
+    auto shadow = shadowProjection;
+    if (world) {
+        if (view.pick) {
+            picking.init(device,sceneLayout);
+            frame.pick.prepare(device,vp.extent,view,*world,draws,geometryRevision,pending);
+            frame.pick.metadata.viewport = vp.handle;
+        }
+        poses.prepare(device,frame.pose,*world,tracing.softwareWorld());
+        stamp(host.pose);
+        visibility::orderPanes(frame.panes,draws,*world,frame.camera);
+        // Culling binds the instance buffer separately. Its descriptor
+        // must be rebound even when a later preparation step aborts.
+        if (world->records().size() > frame.sceneData.instanceCapacity)
+            frame.indirect.invalidate();
+        const auto ages = vp.textureHistory.prepare(stream,vp.previousTextures,history && !vp.reference && deferredLayout);
+        frame.textureAges = !ages.empty();
+        frame.sceneData.update(device,*world,pending,stream,ages);
+        if (sun == Sun::Build || sun == Sun::Refresh)
+            shadow = sunProjection(*world, view.lighting.daylight.direction);
+        uint64_t movedLights = 0;
+        const bool lightHistory = deferredLayout && history && !vp.reference && !view.resetTransport &&
+                                  vp.previousIllumination.tracks(view.lighting,&movedLights);
+        frame.sceneData.updateLighting(device, view.lighting, frame.camera, materials.environment, shadow, view.fog,
+                                       !trace && !device.rasterLightSamples, vp.previousIllumination, movedLights);
+        stamp(host.scene);
+        if (deferredLayout) {
+            if (cache && !vp.reference) {
+                if (shared) cache.reuse(device,frame.surfaces,frame.rays.set,*world,draws);
+                else {
+                    if (view.resetTransport) cache.restart();
+                    cache.prepare(device, frame.surfaces, frame.rays.set, *world, draws, view.lighting, view.fog,
+                                  stream, movedLights ? &vp.previousIllumination : nullptr);
+                    if (batch) batch->iteration = cache.iteration();
+                }
+            }
+            const bool moving = cache && !vp.reference && cache.trackingMotion();
+            // Standard decals invalidate their own final color. Keep the
+            // conservative reset for other overlay projections or devices
+            // without a blendable, sampleable age target.
+            const bool overlayChange = temporal && !sameTextures && stream && std::ranges::any_of(draws,[&](const Draw& draw) {
+                if (draw.hidden || !draw.alphaBlend || draw.pane || (draw.decal && decalHistory)) return false;
+                const auto layer = uint32_t(world->materials()[draw.materialIndex].parameters.x);
+                return stream->changedSince(layer,vp.previousTextures);
+            });
+            const bool compatible = history && !overlayChange && (moving || vp.previousWorldRevision == world->worldRevision()) &&
+                                    lightHistory && view.fog == vp.previousFog;
+            frame.gain = compatible ? std::exp2(view.lighting.compensation - view.lighting.ev100 - vp.previousExposure) : 0.f;
+            // Exact scene, pose and lighting agreement allows linear subpixel
+            // integration. Moving clouds can keep lighting history but the
+            // color must still react to changing highlights and shadows.
+            const auto& clouds = view.lighting.daylight.atmosphere.clouds;
+            const bool fixed = compatible && !movedLights && projection == vp.previousProjection &&
+                               (!view.lighting.daylight.moving || vp.previousIllumination.matches(view.lighting)) &&
+                               !(clouds.moving && clouds.coverage > 0) &&
+                               frame.gain >= 1.f/16 && frame.gain <= 16;
+            frame.solarTravel = compatible && !vp.reference ? vp.previousIllumination.solarTravel(view.lighting.daylight) : 0.f;
+            frame.sceneMotion = moving;
+            frame.stationary = fixed && !moving ? std::min(vp.frames[1-vp.nextFrame].stationary+1, 128u) : 0;
+            if (decalHistory) vk::DecalHistory::prepare(frame.decals,draws,*world,ages,frame.stationary != 0);
+            const auto cameraDebug = (debug == DebugView::InScattering || debug == DebugView::Transmittance) ?
+                                     DebugView::Lit : debug;
+            frame.deferred.update(device, *world, draws, drawStreams, {
+                .extent = vp.rasterSize, .current = frame.camera,
+                .previous = vp.reference ? frame.sweep.previous : vp.previousCamera,
+                .history = history, .debug = cameraDebug,
+                .iteration = shared ? batch->iteration : cache.iteration(),
+                .points = uint32_t(view.lighting.points.size()), .phase = frame.phase, .gain = frame.gain,
+                .previousEye = vp.reference ? frame.sweep.eye : vp.previousEye, .quality = quality,
+                .temporal = bool(temporal), .adaptiveSampling = adaptiveSampling, .adaptiveCuts = adaptiveCuts,
+                .stationary = fixed && !vp.reference, .moving = moving,
+                .solarTravel = frame.solarTravel, .shutter = frame.sweep.fraction, .renderScale = vp.scale(),
+                .pose = poses.parameters(frame.pose,batch && batch->moved), .textureAges = frame.textureAges
+            });
+            if (fog && !vp.reference)
+                fog.bind(device, frame.fogSet, sampler, frame.targets, vp.frames[1-vp.nextFrame].targets.volume,
+                         frame.deferred, vertices.handle, indices.handle);
+            stamp(host.surfaces);
+            if (trace) tracing.prepare(device, frame.rays, *world, draws);
+            if (vp.reference) vp.path.prepare(pathTracer.settings,*world,view,frame.camera,history,frame.sweep.previous,frame.sweep.fraction);
+        }
+        stamp(host.rays);
+        if (compiled.indirect())
+            frame.indirect.prepare(device, culling, *world, draws, frame.sceneData.instances.handle, frame.camera);
+        else
+            frame.indirect.invalidate(); // A direct frame may have replaced the instance buffer.
+    }
+    stamp(host.indirect);
+    uint32_t index{};
+    BackBuffer output;
+    if (vp.offscreen) {
+        output.image = frame.targets.texture.handle;
+        output.view = frame.targets.texture.view;
+    } else {
+        const auto acquired = vkAcquireNextImageKHR(gpu, swapchain, UINT64_MAX, frame.acquired, VK_NULL_HANDLE, &index);
+        device.faults.observe(acquired,"Acquire swapchain image");
+        if (!presentation.accept(acquired,"Acquire swapchain image")) return false;
+        output = outputs[index];
+    }
+
+    // A fatal exception after acquisition may leave a signaled binary
+    // semaphore or an unsignaled fence. Never wait on that slot again.
+    if (!vp.offscreen) stamp(host.acquire);
+    pendingPresent = true;
+    check(vkResetCommandPool(gpu, frame.pool, 0), "Reset frame pool");
+    VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    check(vkBeginCommandBuffer(frame.cmd, &begin), "Begin frame");
+    record(vp, frame, output, view, draws, compiled, upload);
+    check(vkEndCommandBuffer(frame.cmd), "End frame");
+    stamp(host.record);
+
+    VkCommandBufferSubmitInfo command{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
+    command.commandBuffer = frame.cmd;
+    VkSemaphoreSubmitInfo wait{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
+    wait.semaphore = frame.acquired;
+    wait.stageMask = vk::scope(rg::Access::Acquired).stage;
+    VkSemaphoreSubmitInfo signal{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
+    signal.semaphore = output.rendered;
+    signal.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    VkSubmitInfo2 submit{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
+    submit.commandBufferInfoCount = 1;
+    submit.waitSemaphoreInfoCount = submit.signalSemaphoreInfoCount = vp.offscreen ? 0u : 1u;
+    submit.pWaitSemaphoreInfos = &wait;
+    submit.pCommandBufferInfos = &command;
+    submit.pSignalSemaphoreInfos = &signal;
+    // Keep the fence signaled if acquisition returned early during resize.
+    check(vkResetFences(gpu, 1, &frame.completed), "Reset frame fence");
+    device.faults.check(vkQueueSubmit2(device.queue, 1, &submit, frame.completed), "Submit graphics");
+    stamp(host.submit);
+    serial = pending.submissionId;
+    device.faults.submitted();
+    frame.outputReady = vp.offscreen;
+    if (timed) frame.profiler.submitted(compiled.plan());
+    if (compiled.inspect()) frame.indirect.submitted();
+    if (feedback && !vp.reference) frame.feedback.submitted(*world,view);
+    if (materials.physical) materials.physical.submitted();
+    if (world) {
+        vp.phase = frame.phase+1;
+        vp.previousExposure = view.lighting.compensation - view.lighting.ev100;
+        vp.previousEye = view.eye;
+        vp.previousCamera = frame.camera;
+        vp.previousProjection = projection;
+        vp.previousScene = world->id();
+        vp.previousTextures = textureVersion;
+        vp.textureHistory.submitted();
+        vp.previousWorldRevision = world->worldRevision();
+        vp.previousIllumination.assign(view.lighting);
+        vp.previousFog = view.fog;
+        if (vp.reference) {
+            vp.path.submitted(pathTracer.settings,*world, view);
+            pending.pathSamples = vp.path.samples;
+        } else {
+            if (shared) {
+                pending.sharedTransport = true;
+                pending.surfaceTexels = batch->transport.surfaceTexels;
+                pending.surfaceDemand = batch->transport.surfaceDemand;
+                pending.surfaceCapacity = batch->transport.surfaceCapacity;
+                pending.surfaceIteration = batch->transport.surfaceIteration;
+            } else if (cache) {
+                cache.submitted(*world, frame.surfaces, pending);
+                if (batch) {
+                    batch->transported = true;
+                    batch->transport = pending;
+                }
+            }
+            shadowProjection = shadow;
+            shadowDirection = view.lighting.daylight.direction;
+            shadowScene = world->id();
+            shadowRevision = world->shadowRevision();
+        }
+        pending.shadowRendered = sun == Sun::Build || sun == Sun::Refresh;
+        if (trace) tracing.submitted(frame.rays, *world, pending);
+        poses.submitted(frame.pose,*world,pending);
+        if (batch) {
+            batch->moved |= frame.pose.changed;
+            batch->submitted = true;
+        } else world->submitted();
+        if (profile && pending.surfaceTexels) {
+            std::cout << "Cache update: " << pending.surfaceTexels << " texels, iteration " << pending.surfaceIteration;
+            if (pending.capturedSurfaces)
+                std::cout << (pending.solarVisibilityOnly ? " sun visibility " :
+                              pending.reusedOccluders ? " linked capture " :
+                              pending.receiverLightCulling ? " receiver capture " :
+                              pending.partialCapture ? " local capture " : " full capture ") << pending.capturedTexels;
+            if (pending.relitLights)
+                std::cout << " | relit sources " << pending.relitLights;
+            if (pending.reusedLightCount)
+                std::cout << " | retained lamps " << pending.reusedLightCount;
+            if (pending.lampRays)
+                std::cout << " | moving lamps " << pending.movingReceivers << " x " << pending.lampRays;
+            if (pending.settledLighting)
+                std::cout << " | settled lamps " << pending.movingReceivers;
+            std::cout << " | resident " << pending.surfaceTexels << '/' << pending.surfaceDemand
+                      << " capacity " << pending.surfaceCapacity;
+            std::cout << '\n';
+        }
+        if (profile && poses)
+            std::cout << "Pose upload: " << pending.poseVertices << " vertices | BLAS refits " << pending.geometryRefits
+                      << " | GPU skin " << pending.skinnedVertices << " | pose bytes " << pending.poseUploadBytes << '\n';
+        if (profile)
+            std::cout << "Scene uploads: " << pending.instanceUploads << " instances, "
+                      << pending.materialUploads << " materials | shadow "
+                      << (sun == Sun::Traced || vp.reference ? "traced" : pending.shadowRendered ? "rendered" : "cached")
+                      << " | BLAS builds " << pending.geometryBuilds << " | TLAS builds " << pending.raySceneBuilt << '\n';
+    }
+    if (upload) stream->submitted(upload);
+    vp.stats = pending;
+    bool delivered = true;
+    stamp(host.commit);
+    if (!vp.offscreen) {
+        VkPresentInfoKHR present{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
+        present.waitSemaphoreCount = present.swapchainCount = 1;
+        present.pWaitSemaphores = &output.rendered;
+        present.pSwapchains = &swapchain;
+        present.pImageIndices = &index;
+        const auto result = presentClock.present(device,present,view.skipPresentTiming ? 0 : serial,vp.stats.presentationTimed);
+        stamp(host.present);
+        device.faults.observe(result,"Present frame");
+        delivered = presentation.accept(result,"Present frame");
+    }
+    pendingPresent = false;
+    // A failed present is retried by the application. Publish a pick only
+    // for the presentation that succeeds, even when acquisition had worked.
+    if (view.pick && delivered && !batch)
+        frame.pick.pending = graphics.picks.submit(frame.pick.metadata);
+    vp.nextFrame = (vp.nextFrame + 1) % vp.frames.size();
+    if (type!=Capture::None && delivered) {
+        device.faults.check(vkWaitForFences(gpu, 1, &frame.completed, VK_TRUE, UINT64_MAX), "Wait for capture");
+        // The capture fence also covers earlier submissions to this queue.
+        resolveResults();
+        if (capture) save(vp,capture,type,view,frame);
+        else {
+            check(vmaInvalidateAllocation(device.allocator,pixels.allocation,0,VK_WHOLE_SIZE),"Read display pixels");
+            const auto* src = static_cast<const uint32_t*>(pixels.mapped);
+            if (format==VK_FORMAT_B8G8R8A8_SRGB || format==VK_FORMAT_B8G8R8A8_UNORM)
+                std::copy_n(src,outputPixels.size(),outputPixels.data());
+            else
+                std::transform(src,src+outputPixels.size(),outputPixels.data(),[](uint32_t value) {
+                    return (value&0xff00ff00u) | ((value&0x00ff0000u)>>16) | ((value&0xffu)<<16);
+                });
+        }
+        stamp(host.capture);
+    }
+    vp.stats.host = host;
+    return delivered;
+}
+
+Renderer::Renderer(SDL_Window& window, Geometry geometry, ShaderPair shaders, RendererOptions options)
+    : graphics(std::make_unique<Graphics>()), impl(std::make_unique<Impl>(*graphics)) {
+    graphics->requested = options;
+    impl->init(&window,{},std::move(geometry),shaders,std::move(options));
+}
+
+Renderer::Renderer(OffscreenTarget output, Geometry geometry, ShaderPair shaders, RendererOptions options)
+    : graphics(std::make_unique<Graphics>()), impl(std::make_unique<Impl>(*graphics)) {
+    graphics->requested = options;
+    impl->init(nullptr,{output.width,output.height},std::move(geometry),shaders,std::move(options));
+}
+
+RendererRestartPlan::RendererRestartPlan(const Renderer& current)
+    : options(current.graphics->requested), library(current.impl->library) {
+    const auto& state = *current.impl;
+    primaryReference = state.primary.reference;
+    primaryScale = state.primary.renderScale;
+    if (state.primary.offscreen) output = {state.primary.requested.width,state.primary.requested.height};
+    if (state.customDisplay) {
+        displayName = state.post->name;
+        displayCode = state.post->shader;
+    }
+    for (const auto& vp : state.viewports)
+        if (vp->handle)
+            cameras.push_back({vp->handle,vp->requested.width,vp->requested.height,vp->renderScale,vp->reference});
+}
+
+Renderer::~Renderer() = default;
+void Renderer::replaceGeometry(Geometry geometry, ShaderPair shaders) {
+    if (impl->pendingPresent)
+        throw std::runtime_error("Cannot replace geometry after a presentation failure. Recreate the renderer.");
+    // All workers and queue results from the previous library must finish
+    // before changing the device's active shader specialization.
+    waitIdle();
+    auto options = graphics->requested;
+    options.pathTrace = impl->primary.reference;
+    options.renderScale = impl->primary.renderScale;
+    auto next = std::make_unique<Impl>(*graphics);
+    vk::RenderProfile& profile = graphics->device;
+    const auto previous = profile;
+    profile = graphics->startup;
+    try {
+        next->init(impl->window,impl->primary.requested,std::move(geometry),shaders,std::move(options),impl->format);
+        if (impl->customDisplay) {
+            next->setDisplayPass({impl->post->name,impl->post->shader},next->format);
+            next->customDisplay = true;
+        }
+        // Keep presentation alive while staging both new frame slots. A
+        // pending resize follows the normal surface-recovery path instead.
+        // Preserve live camera identities. Their old library's image
+        // contents and histories expire on a successful exchange.
+        for (size_t i = 0; i < impl->viewports.size(); ++i) {
+            auto& dst = *next->viewports[i];
+            const auto& src = *impl->viewports[i];
+            if (src.reference && !next->pathTracer.pipeline)
+                throw std::invalid_argument("Replacement cannot trace the active viewport");
+            dst.handle = src.handle;
+            if (src.handle && src.renderScale < 1.f && !next->temporal)
+                throw std::invalid_argument("Replacement cannot upscale an active viewport");
+            dst.requested = src.requested;
+            dst.renderScale = src.renderScale;
+            dst.targetRevision = src.targetRevision;
+            dst.reference = src.reference;
+        }
+        next->surfaceRevision = impl->surfaceRevision;
+        next->primary.targetRevision = impl->primary.targetRevision;
+        next->surfaceReconnects = impl->surfaceReconnects;
+        next->presentation = impl->presentation;
+        const bool presentable = !impl->presentation.invalid && impl->swapchain && impl->format == next->format;
+        if (presentable || (impl->primary.offscreen && impl->primary.targetPlan)) {
+            next->primary.extent = impl->primary.offscreen ? next->primary.requested : impl->primary.extent;
+            next->primary.rasterSize = vk::TemporalAA::rasterSize(next->primary.extent,next->primary.scale());
+            using Sun = vk::FrameGraph::Sun;
+            const auto sun = !next->materials.set || next->primary.reference ? Sun::Absent :
+                             next->materials.shadowImage() ? Sun::Build : Sun::Traced;
+            next->allocateTargets(next->primary,next->graph(next->primary,Capture::None,sun,vk::FrameGraph::Visibility::Direct));
+        }
+        if (presentable) {
+            next->activeMode = impl->activeMode;
+            next->canCapture = impl->canCapture;
+            // Last step after all potentially throwing allocation work.
+            next->swapchain = std::exchange(impl->swapchain,VK_NULL_HANDLE);
+            next->presentClock = std::exchange(impl->presentClock,{});
+            next->outputs.swap(impl->outputs);
+        }
+    } catch (...) {
+        next.reset();
+        profile = previous;
+        throw;
+    }
+    next->onTimings.swap(impl->onTimings);
+    next->serial = impl->serial;
+    next->primary.stats.submissionId = impl->primary.stats.submissionId;
+    next->geometryRevision = impl->geometryRevision+1;
+    impl.swap(next);
+}
+
+bool Renderer::usesGeometry(const GeometryKey& library) const noexcept {
+    return library && impl->library == library;
+}
+
+void Renderer::replaceTextureLayers(const GeometryKey& library, std::span<const TexturePatch> patches) {
+    impl->device.faults.requireActive();
+    if (!usesGeometry(library))
+        throw std::invalid_argument("Texture change targets another geometry library");
+    if (impl->pendingPresent)
+        throw std::runtime_error("Cannot update textures after a presentation failure. Recreate the renderer.");
+    impl->materials.replace(patches);
+    ++impl->geometryRevision;
+    impl->shadowScene = 0;
+    impl->cache.restart();
+}
+
+ViewportState& Renderer::Impl::lookup(ViewportHandle id) const {
+    if (id) {
+        for (const auto& vp : viewports)
+            if (vp->handle == id) return *vp;
+    }
+    throw std::invalid_argument("Invalid or expired renderer viewport");
+}
+
+VkExtent2D Renderer::Impl::checkedExtent(uint32_t width, uint32_t height) const {
+    const auto& limits = device.limits;
+    if (!width || !height || width > limits.maxImageDimension2D || height > limits.maxImageDimension2D ||
+        width > limits.maxFramebufferWidth || height > limits.maxFramebufferHeight ||
+        width > limits.maxViewportDimensions[0] || height > limits.maxViewportDimensions[1])
+        throw std::invalid_argument("Invalid viewport dimensions");
+    return {width,height};
+}
+
+ViewportHandle Renderer::createViewport(uint32_t width, uint32_t height) {
+    const auto size = impl->checkedExtent(width,height);
+    for (auto& vp : impl->viewports) {
+        if (vp->handle) continue;
+        vp->handle = {nextViewport.fetch_add(1,std::memory_order_relaxed)};
+        vp->requested = size;
+        vp->renderScale = graphics->requested.renderScale;
+        return vp->handle;
+    }
+    throw std::length_error("No free viewport slots. Set RendererOptions::viewportCapacity during creation.");
+}
+
+void Renderer::resizeViewport(ViewportHandle viewport, uint32_t width, uint32_t height) {
+    impl->lookup(viewport).requested = impl->checkedExtent(width,height);
+}
+
+void Renderer::destroyViewport(ViewportHandle viewport) {
+    auto& vp = impl->lookup(viewport);
+    waitIdle();
+    impl->releaseTargets(vp);
+    for (auto& frame : vp.frames) frame.surfaces.storage.reset();
+    vp.handle = {};
+    vp.requested = vp.extent = vp.rasterSize = {};
+    vp.previousScene = vp.targetRevision = vp.nextFrame = 0;
+    vp.reference = false;
+    vp.previousIllumination = {};
+    vp.path = {};
+    vp.stats = {};
+}
+
+ViewportInfo Renderer::viewportInfo(ViewportHandle viewport) const {
+    const auto& vp = impl->lookup(viewport);
+    const bool ready = impl->published(vp);
+    return {vp.requested.width,vp.requested.height,vp.targetPlan ? vp.rasterSize.width : 0,
+            vp.targetPlan ? vp.rasterSize.height : 0,vp.targetRevision,ready,vp.reference,vp.renderScale};
+}
+
+SceneStats Renderer::sceneStats(ViewportHandle viewport) const {
+    return impl->lookup(viewport).stats;
+}
+
+namespace {
+void requestScale(ViewportState& vp, float scale, bool temporal) {
+    if (!(scale >= 0.5f && scale <= 1.f))
+        throw std::invalid_argument("Render scale must be in [0.5,1]");
+    if (scale < 1.f && !temporal)
+        throw std::invalid_argument("Render scale below 1 requires deferred temporal AA in a lit view");
+    vp.renderScale = scale;
+}
+} // namespace
+
+void Renderer::setRenderScale(float scale) {
+    requestScale(impl->primary,scale,bool(impl->temporal));
+}
+
+void Renderer::setRenderScale(ViewportHandle viewport, float scale) {
+    requestScale(impl->lookup(viewport),scale,bool(impl->temporal));
+}
+
+void Renderer::setPathTracing(ViewportHandle viewport, bool enabled) {
+    if (enabled && !canPathTrace()) throw std::invalid_argument("Path tracing unavailable");
+    impl->lookup(viewport).reference = enabled;
+}
+
+bool Renderer::renderViewport(ViewportHandle viewport, const View& view, RenderScene& scene, const char* capture) {
+    return impl->render(impl->lookup(viewport),view,scene.draws(),capture,&scene);
+}
+
+void Renderer::resize() {
+    if (!impl->window) throw std::logic_error("Specify an OffscreenTarget size for headless rendering");
+    impl->presentation.resizePending = true;
+}
+
+void Renderer::recreateSurface() {
+    if (!impl->window) throw std::logic_error("An offscreen renderer has no window surface");
+    impl->presentation.rebuildSurface();
+}
+
+void Renderer::resize(OffscreenTarget output) {
+    if (impl->window) throw std::logic_error("A window supplies its own size");
+    impl->primary.requested = impl->checkedExtent(output.width,output.height);
+}
+void Renderer::setAllocationLimit(uint64_t bytes) {
+    graphics->requested.allocationLimit = bytes;
+    graphics->device.allocationLimit = bytes;
+}
+void Renderer::waitIdle() {
+    impl->device.faults.requireActive();
+    impl->device.faults.check(vkDeviceWaitIdle(impl->gpu), "Wait for submitted frames");
+    impl->resolveResults();
+}
+uint32_t Renderer::readPresentationTimings(std::span<PresentTiming> output) {
+    impl->device.faults.requireActive();
+    return impl->presentClock.read(impl->device,impl->swapchain,impl->surfaceRevision,output);
+}
+bool Renderer::usesSurfaceCache() const { return bool(impl->cache); }
+bool Renderer::canPathTrace() const { return impl->pathTracer.pipeline != VK_NULL_HANDLE; }
+void Renderer::setPathTracing(bool enabled) {
+    if (enabled && !canPathTrace()) throw std::invalid_argument("Path tracing unavailable");
+    impl->primary.reference = enabled;
+}
+void Renderer::setDisplayPass(DisplayPass pass) {
+    impl->device.faults.requireActive();
+    vk::validateDisplayShader(pass.fragment);
+    impl->setDisplayPass(pass, impl->format);
+    impl->customDisplay = true;
+}
+void Renderer::resetDisplayPass() {
+    impl->device.faults.requireActive();
+    impl->resetDisplayPass(impl->format);
+    impl->customDisplay = false;
+}
+bool Renderer::render(const View& view, std::span<const Draw> draws, const char* capture) {
+    return impl->render(impl->primary,view, draws, capture, nullptr);
+}
+
+void Renderer::renderDisplay(const View& view, RenderScene& scene, std::span<uint32_t> output) {
+    auto& primary = impl->primary;
+    if (!primary.offscreen || !output.data() ||
+        output.size()!=size_t(primary.requested.width)*primary.requested.height)
+        throw std::invalid_argument("Expected the complete offscreen display buffer");
+    if (!impl->render(primary,view,scene.draws(),nullptr,&scene,nullptr,output))
+        throw std::runtime_error("Offscreen display frame was not delivered");
+    // A project opened from this Studio session can use the completed
+    // pipelines while its parent window is still running.
+    impl->device.pipelines.afterDisplay(impl->device.handle);
+}
+
+bool Renderer::render(const View& view, RenderScene& scene, const char* capture) {
+    return impl->render(impl->primary,view, scene.draws(), capture, &scene);
+}
+
+bool Renderer::renderViews(RenderScene& scene, std::span<const CameraRender> cameras) {
+    if (cameras.empty()) throw std::invalid_argument("No camera submissions");
+    const auto draws = scene.draws();
+    const auto& base = cameras.front().view;
+    std::vector<ViewportState*> slots;
+    slots.reserve(std::min<size_t>(cameras.size(),1+impl->viewports.size()));
+    size_t picks = 0;
+    for (const auto& request : cameras) {
+        auto& vp = request.target ? impl->lookup(request.target) : impl->primary;
+        if (!request.target && &request != &cameras.back())
+            throw std::invalid_argument("The primary target must be the final camera");
+        if (std::ranges::contains(slots,&vp)) throw std::invalid_argument("Duplicate camera target");
+        const auto& view = request.view;
+        if (view.resetTransport != base.resetTransport || view.fog != base.fog ||
+            !sameLighting(view.lighting,base.lighting))
+            throw std::invalid_argument("Cameras must share scene lighting, fog and transport reset");
+        impl->validate(vp,view,draws,&scene,picks);
+        if (view.exposure) {
+            const bool history = !view.cut && vp.previousScene == scene.id() &&
+                vp.previousWorldRevision == scene.lastWorldRevision() && vp.targetPlan && vp.targetReference &&
+                vp.previousTextures == (impl->materials.stream ? impl->materials.stream->stats().revision :
+                                        impl->geometryRevision) &&
+                (!vp.offscreen || (vp.requested.width == vp.extent.width && vp.requested.height == vp.extent.height));
+            vp.path.validateExposure(impl->pathTracer.settings,*view.exposure,history);
+        }
+        if (view.pick) ++picks;
+        for (const auto& layer : view.layers) {
+            (void)layerRectangle(layer,vp.offscreen ? vp.requested : VkExtent2D{});
+            const auto& source = impl->lookup(layer.source);
+            if (&source == &vp || (!std::ranges::contains(slots,&source) && !viewportInfo(layer.source).ready))
+                throw std::invalid_argument("Missing camera texture for viewport layer");
+        }
+        slots.push_back(&vp);
+    }
+    // Resolve a pending resize before advancing *any* camera. A new
+    // presentation format can invalidate previously published textures.
+    if (impl->window && !cameras.back().target) {
+        if (impl->presentation.pending()) {
+            const auto priorFormat = impl->format;
+            if (!impl->refreshSurface()) return false;
+            if (priorFormat != impl->format)
+                for (size_t i = 0; i < cameras.size(); ++i)
+                    for (const auto& layer : cameras[i].view.layers)
+                        if (!std::ranges::contains(std::span(slots).first(i),&impl->lookup(layer.source)))
+                            throw std::invalid_argument("Viewport layer needs a rendered image after a format change");
+        }
+        const auto& game = cameras.back().view;
+        if (game.exposure && game.exposure->index && !impl->primary.targetPlan) return false;
+        for (const auto& layer : game.layers) (void)layerRectangle(layer,impl->primary.extent);
+    }
+    CameraBatch batch{scene};
+    if (auto* stream = impl->materials.stream.get(); stream &&
+        std::ranges::none_of(cameras,[](const auto& c) { return c.view.exposure && c.view.exposure->index; })) {
+        const bool wait = std::ranges::any_of(cameras,[](const auto& c) {
+            return c.view.waitForTextures || c.view.exposure;
+        });
+        stream->resetPriorities(!wait);
+        for (size_t i = 0; i < cameras.size(); ++i) {
+            const auto size = slots[i]->offscreen ? slots[i]->requested : slots[i]->extent;
+            // The previous fence pass has already collected per-camera
+            // demand. Never wait for a sibling just to choose textures.
+            stream->observe(scene,cameras[i].view,size.width,size.height,
+                            slots[i]->reference || !slots[i]->matchesTargets() ? nullptr : &slots[i]->demand);
+        }
+        stream->select();
+        if (wait) {
+            impl->materials.preload();
+        } else batch.uploadTarget = slots.back();
+    }
+    for (size_t i = 0; i < cameras.size(); ++i)
+        if (!impl->render(*slots[i],cameras[i].view,draws,cameras[i].capture,&scene,&batch)) return false;
+    // A secondary camera can complete before the window rejects a frame.
+    // Publish the group's picks together so a retry never duplicates one.
+    for (size_t i = 0; i < cameras.size(); ++i) {
+        if (!cameras[i].view.pick) continue;
+        auto& vp = *slots[i];
+        auto& pick = vp.frames[(vp.nextFrame+vp.frames.size()-1)%vp.frames.size()].pick;
+        pick.pending = graphics->picks.submit(pick.metadata);
+    }
+    return true;
+}
+
+PresentMode Renderer::presentMode() const {
+    if (!impl->window) throw std::logic_error("An offscreen renderer has no presentation mode");
+    return impl->activeMode;
+}
+
+RendererInfo Renderer::info() const {
+    RendererInfo result;
+    const auto& device = impl->device;
+    result.device = device.faults.adapter;
+    result.driver = device.faults.driver;
+    result.vendorId = device.faults.vendorId;
+    result.deviceId = device.faults.deviceId;
+    result.driverVersion = device.faults.driverVersion;
+    result.faultReports = device.faults.reports();
+    result.bcTextures = device.bcTextures;
+    result.diagnosticCheckpoints = device.faults.checkpoints();
+    result.checkpointCount = device.faults.markerCount();
+    result.offscreen = impl->primary.offscreen;
+    result.viewportCapacity = uint32_t(impl->viewports.size());
+    for (const auto& vp : impl->viewports) result.activeViewports += uint32_t(bool(vp->handle));
+    result.pickingAvailable = impl->supportsPicking;
+    result.geometryRevision = impl->geometryRevision;
+    result.surfaceRevision = impl->surfaceRevision;
+    result.presentation = impl->presentClock.status;
+    result.sunShadowMap = impl->materials.shadowImage() != VK_NULL_HANDLE;
+    result.surfaceReconnects = impl->surfaceReconnects;
+    result.targetRevision = impl->primary.targetRevision;
+    result.path = impl->path;
+    result.rays = !impl->trace ? RayMode::Off : impl->software ? RayMode::Software : RayMode::Hardware;
+    result.ambient = impl->ao.mode;
+    result.rasterLightSamples = device.rasterLightSamples;
+    result.submission = submissionMode(impl->culling.mode);
+    if (impl->filter) result.gather = impl->filter.queue ? GatherMode::Grouped : GatherMode::Fragment;
+    result.samples = uint32_t(device.samples);
+    result.colorBits = device.cameraFormat == vk::referenceFormat ? 32 : 16;
+    result.maxTextureSide = device.limits.maxImageDimension2D;
+    result.maxTextureLayers = device.limits.maxImageArrayLayers;
+    result.maxStorageBytes = device.maxStorageRange;
+    result.renderScale = impl->primary.renderScale;
+    result.temporalAA = bool(impl->temporal);
+    result.surfaceCache = usesSurfaceCache();
+    result.pathTracingAvailable = canPathTrace();
+    result.pathTracingActive = impl->primary.reference;
+    result.timestamps = device.timestampBits != 0;
+    result.memoryBudget = device.reportsBudget();
+    return result;
+}
+
+SceneStats Renderer::sceneStats() const { return impl->primary.stats; }
+
+std::optional<PickResult> Renderer::pollPick() {
+    impl->device.faults.requireActive();
+    auto checkFrames = [&](ViewportState& vp) {
+        for (auto& frame : vp.frames) {
+            if (!frame.pick.pending) continue;
+            const auto status = vkGetFenceStatus(impl->gpu,frame.completed);
+            if (status == VK_NOT_READY) continue;
+            impl->device.faults.check(status,"Poll pick completion");
+            frame.pick.resolve(impl->device);
+        }
+    };
+    checkFrames(impl->primary);
+    for (auto& vp : impl->viewports) checkFrames(*vp);
+    return graphics->picks.poll();
+}
+
+TextureStats Renderer::textureStats() const {
+    const auto& materials = impl->materials;
+    if (materials.stream) {
+        auto result = materials.stream->stats();
+        result.feedback = bool(impl->feedback);
+        return result;
+    }
+    TextureStats result;
+    result.layers = result.slots = result.capacity = result.resident = result.wanted = materials.layerCount;
+    return result;
+}
+
+bool Renderer::textureResident(uint32_t layer) const {
+    return textureDetail(layer) == TextureDetail::Full;
+}
+
+TextureDetail Renderer::textureDetail(uint32_t layer) const {
+    const auto& materials = impl->materials;
+    if (layer >= materials.layerCount) throw std::out_of_range("Invalid texture layer");
+    return materials.stream ? materials.stream->detail(layer) : TextureDetail::Full;
+}
+
+void Renderer::retryTextures() {
+    if (auto& stream = impl->materials.stream) stream->retryFailed();
+}
+
+MemoryStats Renderer::memoryStats() const {
+    auto result = impl->device.memoryStats();
+    if (impl->primary.targetPlan) {
+        result.width = impl->primary.extent.width;
+        result.height = impl->primary.extent.height;
+        result.rasterWidth = impl->primary.rasterSize.width;
+        result.rasterHeight = impl->primary.rasterSize.height;
+        for (const auto& frame : impl->primary.frames)
+            impl->primary.targetPlan->appendMemory(impl->device.allocator, frame.targets, result);
+    }
+    for (const auto& vp : impl->viewports)
+        if (vp->targetPlan)
+            for (const auto& frame : vp->frames)
+                vp->targetPlan->appendMemory(impl->device.allocator,frame.targets,result);
+    return result;
+}
+
+unsigned Renderer::validationErrors() { return vk::errors.load(); }
+
+} // namespace cosmic

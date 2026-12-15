@@ -1,0 +1,46 @@
+# Check an explicit shutter against the arithmetic mean of separate path
+# traces. Use the same sample index range exactly once at each time.
+string(RANDOM LENGTH 12 ALPHABET abcdef0123456789 id)
+set(dir "${CMAKE_CURRENT_BINARY_DIR}/exposure-${id}")
+file(MAKE_DIRECTORY "${dir}")
+function(run name)
+    execute_process(COMMAND "${SANDBOX}" --validation --path-trace --spp 2 --fps 4
+        --size 256x144 --seed 237 ${ARGN}
+        TIMEOUT 150 RESULT_VARIABLE status OUTPUT_VARIABLE log ERROR_VARIABLE errors)
+    if(errors MATCHES "Deferred rendering unavailable|Path tracing requires lit mode|Hardware tracing requires|Surface GI requires")
+        message(STATUS "Animated exposure unavailable")
+        set(unsupported TRUE PARENT_SCOPE)
+    elseif(NOT status EQUAL 0 OR NOT log MATCHES "Validation errors: 0" OR errors MATCHES "VUID|undefined values")
+        message(FATAL_ERROR "${name} failed (${status})\n${log}\n${errors}")
+    endif()
+endfunction()
+macro(still name)
+    run("${name}" ${ARGN} --capture "${dir}/${name}.exr")
+    if(unsupported)
+        return()
+    endif()
+endmacro()
+set(scene --no-optics --animate-column --fabric both --garden both --breeze 3.8 2.3 --rays hardware
+    --sky atmosphere --clouds .55 --wind 22 -6 --sun-time 2026-06-21T11:24:00Z --day-rate 840 --focus 3.5 --f-stop 1.4 --blades 8 --fog .002)
+still(moving ${scene} --at 7.5 --scene-time 1 --subframes 4 --shutter-angle 360)
+still(a ${scene} --at 7.40625 --scene-time .90625 --sample-offset 0)
+still(b ${scene} --at 7.46875 --scene-time .96875 --sample-offset 2)
+still(c ${scene} --at 7.53125 --scene-time 1.03125 --sample-offset 4)
+still(d ${scene} --at 7.59375 --scene-time 1.09375 --sample-offset 6)
+still(frozen ${scene} --at 7.5 --scene-time 1 --frames 4)
+# When the shutter is closed, starting a new image must restart its sequence.
+# Exercise an exact shot boundary and nonzero base on both sides of the cut.
+set(take --animate-column --sample-offset 103 --rays hardware --meter auto)
+run(take ${take} --tour --at 5.75 --frames 3 --subframes 4 --sequence-exr "${dir}/take")
+run(chunk ${take} --tour --at 5.75 --first-frame 1 --frames 2 --subframes 4 --sequence-exr "${dir}/chunk")
+still(before ${take} --at 5.75 --scene-time 5.75 --frames 4)
+still(cut ${take} --at 6 --scene-time 6 --frames 4)
+still(after ${take} --at 6.25 --scene-time 6.25 --frames 4)
+# The Software BVH traversal shader uses the same push block and sample sequence.
+set(portable --no-optics --rays software --size 64x64 --lamp-scale 0 --bounces 0 --sample-offset 59)
+still(portable ${portable} --subframes 2 --shutter-angle 180)
+still(progressive ${portable} --frames 2)
+execute_process(COMMAND "${COMPARE}" --check-exposure "${dir}" RESULT_VARIABLE status)
+if(NOT status EQUAL 0)
+    message(FATAL_ERROR "Animated exposure regression")
+endif()

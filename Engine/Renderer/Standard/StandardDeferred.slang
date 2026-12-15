@@ -1,0 +1,268 @@
+#include "Standard.slang"
+#include "Deferred.slang"
+#ifndef COSMIC_RAY_QUERY
+#include "MaterialChart.slang"
+#endif
+#ifdef COSMIC_CACHE
+#include "CacheGather.slang"
+#endif
+
+GBuffer evaluateMaterial(uint materialIndex, uint instanceID, bool front, float3 world, float3 normal, float2 uv,
+                         Gradients grad, float3 previousWorld) {
+    float4 material = materials[materialIndex];
+    float3 coord = float3(uv, material.x);
+    // Resolve extra texel detail when subpixel samples are integrated over time.
+    float footprint = ((camera.flags & 1u) != 0 && camera.history != 0) ? 0.6*camera.renderScale : 1;
+    float3 albedo = materialColor(coord, grad.tx * footprint, grad.ty * footprint).rgb;
+    float4 packed = materialSurface(coord, grad.tx * footprint, grad.ty * footprint);
+    float3 geometric = faceCamera(normal, world);
+    float3 n = mappedNormal(geometric, grad.dx, grad.dy, grad.tx, grad.ty, packed.xy);
+    GBuffer result;
+    result.base = float4(albedo, 1);
+    // Material alpha is otherwise unused on opaque surfaces. Store the
+    // resolved light ID here, independent of the three submission paths.
+    if (material.y == 5) result.base.a = front ? emitterCode(instanceID)/255.0 : 0;
+    float3 face = cross(grad.dx, grad.dy);
+    face = dot(face, face) > 1e-24 ? faceCamera(face, world) : geometric;
+    n = validShadingNormal(n,face,normalize(object.eyeTime.xyz-world));
+    result.normal = float4(encodeNormal(material.y == 1 ? geometric : n), encodeNormal(face));
+    result.surface = float4(packed.z, metalContent(material.y,packed.w),
+                            storeFilm(layerWeight(material,world,face,packed.w)), material.y / 255.0);
+    // Validate history against the same material point before motion.
+    // Camera motion alone cannot predict this depth on a moving surface.
+    float4 previous = mul(camera.previousViewProjection,float4(previousWorld,1));
+    float2 motion = motionVector(mul(object.viewProjection, float4(world, 1)), previous);
+    float travel = length(world-previousWorld);
+    if (travel < 1e-5*(1+abs(previous.w))) travel = 0;
+    result.velocity = float4(motion,clamp(previous.w,0,65504),min(travel,65504));
+    if (streamTextures != 0 && (camera.flags & 16u) != 0) {
+        uint count, stride;
+        materials.GetDimensions(count,stride);
+        float age = materials[count-1u-materialIndex/4u][materialIndex%4u];
+        // Age zero invalidates previous lighting, AO and resolved color
+        // only at the pixels that reference the changed pair. Encode the
+        // short stationary integration count where there is no travel.
+        if (age == 0) result.velocity.z = 0;
+        if (travel == 0 && age < 64 && (camera.flags & 4u) != 0) result.velocity.w = -1-age;
+    }
+    return result;
+}
+
+// Reference path using the fixed-function interpolator and helper lanes.
+struct MaterialVertex {
+    float4 clip : SV_Position;
+    float3 world;
+    float3 normal;
+    float2 uv;
+    float3 previousWorld;
+    nointerpolation uint instanceID;
+};
+
+MaterialVertex materialVertex(float3 position, float3 normal, float2 uv, uint slot, float3 previous) {
+    MaterialVertex v;
+    v.instanceID = slot;
+    v.world = mul(instances[slot].world, float4(position, 1)).xyz;
+    v.clip = mul(object.viewProjection, float4(v.world, 1));
+    v.normal = normalize(mul(instances[slot].normal, float4(normal, 0)).xyz);
+    v.uv = uv;
+    v.previousWorld = mul(instances[slot].previous,float4(previous,1)).xyz;
+    return v;
+}
+
+[shader("vertex")]
+MaterialVertex gbufferVS(float3 position : POSITION, float3 normal : NORMAL, float2 uv : TEXCOORD0,
+                         uint slot : SV_VulkanInstanceID) {
+    return materialVertex(position,normal,uv,slot,position);
+}
+
+[shader("vertex")]
+MaterialVertex gbufferPoseVS(float3 position : POSITION, float3 normal : NORMAL, float2 uv : TEXCOORD0,
+                             uint slot : SV_VulkanInstanceID, uint index : SV_VulkanVertexID) {
+    return materialVertex(position,normal,uv,slot,previousPosition(index,position));
+}
+
+[shader("fragment")]
+GBuffer gbufferPS(MaterialVertex v, bool front : SV_IsFrontFace) {
+    Gradients grad = { ddx(v.world), ddy(v.world), ddx(v.uv), ddy(v.uv) };
+    if (!covered(materials[object.materialIndex],v.uv)) discard;
+    return evaluateMaterial(object.materialIndex,v.instanceID,front, v.world, v.normal, v.uv, grad, v.previousWorld);
+}
+
+struct Pixel {
+    float4 position : SV_Position;
+    float2 uv;
+};
+
+[shader("fragment")]
+GBuffer resolvePS(Pixel pixel) {
+    uint2 hit = visibilityIds.Load(int3(int2(pixel.position.xy), 0));
+    if (hit.x == 0xffffffffu) return (GBuffer)0;
+    uint4 packet = drawPackets[hit.x];
+    if (hit.y >= packet.w / 3) return (GBuffer)0;
+    if (camera.debug == 6) {
+        GBuffer preview = (GBuffer)0;
+        preview.base = float4(triangleColor(hit), 1);
+        return preview;
+    }
+    ResolvedVertex v = resolveVertex(packet, hit, instances[packet.y], object.viewProjection, pixel.position.xy);
+    return evaluateMaterial(packet.z,packet.y,dot(v.winding,object.eyeTime.xyz-v.world) > 0, v.world, v.normal, v.uv, v.grad, v.previousWorld);
+}
+
+// Five calibrated gray cards with a 16000 cd source at the eye.
+// Sample the same cluster list, BRDF and exposure as regular surfaces.
+float3 photometryChart(float2 uv) {
+    uint patchIndex = uint(uv.x * 5);
+    if (patchIndex == 4) {
+        float3 sky = diffuseSky(float3(0,1,0)) * grid[0].photometry.y;
+        return exposed(float3(0.18 * dot(sky, float3(0.2126, 0.7152, 0.0722))));
+    }
+    float distance = patchIndex == 3 ? 6.0 : exp2(float(patchIndex));
+    float3 forward = normalize(object.viewProjection[3].xyz);
+    SurfaceBRDF card = (SurfaceBRDF)0;
+    card.n = card.v = -forward;
+    card.f0 = 0;
+    card.diffuse = 0.18;
+    card.nv = 1;
+    return exposed(localLights(card, object.eyeTime.xyz + distance * forward, object.viewProjection));
+}
+
+#ifdef COSMIC_CACHE
+float4 cacheOutput(float2 uv) {
+    float4 farPoint = mul(camera.inverseViewProjection, float4(uv * 2 - 1, 0, 1));
+    return inspectCache(normalize(farPoint.xyz - object.eyeTime.xyz * farPoint.w));
+}
+
+[shader("fragment")]
+float4 cacheInspectPS(Pixel pixel) : SV_Target {
+    return cacheOutput(pixel.uv);
+}
+#endif
+
+[shader("fragment")]
+float4 lightingPS(Pixel pixel) : SV_Target {
+#ifdef COSMIC_CACHE
+    if (camera.debug >= 18 && camera.debug <= 22) return cacheOutput(pixel.uv);
+#endif
+#ifndef COSMIC_RAY_QUERY
+    if (camera.debug == 47) {
+        float2 t = floor(pixel.uv*float2(384,192)) / float2(383,191);
+        LeafFlux f = leafFlux(float3(t.x), t.y);
+        float r = f.reflected.x, b = f.transmitted.x;
+        return float4(r,b,1-r-b,1);
+    }
+    if (camera.debug == 45 || camera.debug == 46)
+        return float4(materialChart(pixel.uv,camera.debug == 46,true,true),1);
+    if (camera.debug == 42) {
+        uint row = min(uint(pixel.uv.y*128),127u);
+        float4 depths = float4(0,0.08,1.05,5.25);
+        float2 rt = slabResponse(pixel.uv.x,1+float(row & 31)/16,depths[row>>5]);
+        return float4(rt,saturate(1-rt.x-rt.y),1);
+    }
+    if (camera.debug == 41 || camera.debug == 49) return float4(emitterChart(pixel.uv,camera.debug == 49),1);
+    if (camera.debug >= 37 && camera.debug <= 40)
+        return float4(materialChart(pixel.uv,(camera.debug & 1) == 0,camera.debug >= 39),1);
+#endif
+    if (camera.debug == 36) {
+        float transmission = grid[0].skyColor.w > 0 ? cloudBeam.SampleLevel(pixel.uv,0).x : 1;
+        return float4(float3(transmission),1);
+    }
+    if (camera.debug == 13) return float4(photometryChart(pixel.uv), 1);
+    // Equal solid-angle chart. A unit here is 10,000 cd/m². Keep the
+    // separate high-intensity disk out of sky-energy measurements.
+    if (camera.debug >= 33 && camera.debug <= 35) {
+        float y = 1-2*pixel.uv.y;
+        float phi = 2*pi*pixel.uv.x;
+        float r = sqrt(max(1-y*y,0));
+        float3 d = float3(r*cos(phi),y,r*sin(phi));
+        float3 L = camera.debug == 34 ? diffuseSky(d) : camera.debug == 35 ? skyLookup(d,5) : visibleSky(d);
+        return float4(L*grid[0].photometry.y*0.0001,1);
+    }
+#ifdef COSMIC_RAY_QUERY
+    if (camera.debug == 43) {
+        // Compare the local interface model with the actual light connection.
+        float4 farPoint = mul(camera.inverseViewProjection,float4(pixel.uv*2-1,0,1));
+        float3 d = normalize(farPoint.xyz-object.eyeTime.xyz*farPoint.w);
+        RayContact hit = traceSurface(object.eyeTime.xyz,d,0.05,150,transportMask);
+        if (!hit.pane) return float4(0,0,0,1);
+        float3 n;
+        float2 rt = hitPane(hit,d,n);
+        RayContact receiver = traceSurface(object.eyeTime.xyz,d,0.05,150,shadowMask);
+        float tr = beamVisibility(object.eyeTime.xyz,d,max(hit.t+0.0004,receiver.t-0.0001));
+        return float4(rt,tr,1);
+    }
+    if (camera.debug == 15 || camera.debug == 16 || (camera.debug >= 30 && camera.debug <= 32)) {
+        float4 farPoint = mul(camera.inverseViewProjection, float4(pixel.uv * 2 - 1, 0, 1));
+        float3 direction = normalize(farPoint.xyz - object.eyeTime.xyz * farPoint.w);
+        RayContact hit = traceSurface(object.eyeTime.xyz, direction, 0.05, 150.0,
+                                      camera.debug == 32 ? shadowMask : surfaceMask);
+        if (!hit.valid()) return float4(0,0,0,1);
+        if (camera.debug == 30 || camera.debug == 32) return float4(hit.t, hit.barycentric, 1);
+        if (camera.debug == 15) {
+            float z = hit.t * dot(direction, object.viewProjection[3].xyz);
+            return float4(float3(log2(1 + z) / log2(151.0)), 1);
+        }
+        uint4 packet = drawPackets[hit.packet];
+        uint first = packet.x + 3 * hit.triangle;
+        MeshVertex a = loadVertex(indexStream[first]);
+        MeshVertex b = loadVertex(indexStream[first + 1]);
+        MeshVertex c = loadVertex(indexStream[first + 2]);
+        if (camera.debug == 31) {
+            // Exact integer diagnostic stored in a half-float EXR. Sign
+            // encodes winding. Zero marks a miss, including the sky.
+            float3 e1 = mul(instances[packet.y].world,float4(b.position-a.position,0)).xyz;
+            float3 e2 = mul(instances[packet.y].world,float4(c.position-a.position,0)).xyz;
+            float sign = dot(cross(e1,e2),direction) <= 0 ? 1 : -1;
+            if (hit.packet >= 2048 || hit.triangle >= 4194304) return float4(0,-1,-1,1);
+            return float4(sign*(hit.packet+1),hit.triangle & 2047,hit.triangle >> 11,1);
+        }
+        float3 w = float3(1-hit.barycentric.x-hit.barycentric.y, hit.barycentric);
+        float3 localNormal = a.normal * w.x + b.normal * w.y + c.normal * w.z;
+        float3 worldNormal = normalize(mul(instances[packet.y].normal, float4(localNormal, 0)).xyz);
+        if (dot(worldNormal, direction) > 0) worldNormal *= -1;
+        return float4(worldNormal * 0.5 + 0.5, 1);
+    }
+#endif
+    int3 coord = int3(int2(pixel.position.xy), 0);
+    float depth = sceneDepth.Load(coord);
+    float visibilityTerm = camera.ambientEnabled != 0 ? ambientImage.Load(coord).r : 1;
+    if (camera.debug >= 7 && camera.debug <= 11) return float4(float3(visibilityTerm), 1);
+    if (depth == 0.0)
+        return camera.debug == 0 ? skyRadiance(pixel.uv,camera.texel,object.viewProjection,object.eyeTime.xyz) : float4(0, 0, 0, 1);
+    float4 h = mul(camera.inverseViewProjection, float4(pixel.uv * 2.0 - 1.0, depth, 1.0));
+    float3 p = h.xyz / h.w;
+    float4 base = baseImage.Load(coord);
+    float4 surface = surfaceImage.Load(coord);
+    float4 normals = normalImage.Load(coord);
+    float3 n = decodeNormal(normals.xy);
+    float3 face = decodeNormal(normals.zw);
+    if (camera.debug == 0 && round(surface.a*255) == 5) return float4(visibleEmitter(base.a),1.0/h.w);
+#ifdef COSMIC_CACHE
+#ifdef COSMIC_FILTER
+    float rough;
+    SurfaceBRDF s = makeBRDF(p, face, n, base.rgb, surface, rough);
+    if (camera.debug == 0 || camera.debug >= 23)
+        return compositeLight(coord, s, rough, round(surface.w * 255), 1.0 / h.w, float3(1));
+#else
+    if (camera.debug == 0) return cacheLighting(pixel.position.xy, p, face, n, base, surface, 1.0 / h.w);
+#endif
+#endif
+    if (camera.debug == 14) {
+        float rotation = 0;
+#ifdef COSMIC_RAY_QUERY
+        rotation = sampleRotation(pixel.position.xy);
+#endif
+        if (sheetKind(round(surface.w*255))) face = incidentFace(face,solarAxis());
+        return float4(float3(sunVisibility(p, face, rotation)), 1);
+    }
+    if (camera.debug == 1 || camera.debug == 6) return base;
+    if (camera.debug == 2) return float4(n * 0.5 + 0.5, 1);
+    if (camera.debug == 3) return float4(surface.rgb, 1);
+    if (camera.debug == 4) return float4(saturate(0.5 + velocityImage.Load(coord).xy * 8.0), 0.5, 1);
+    if (camera.debug == 5) return float4(float3(log2(1.0 + 1.0 / h.w) / log2(151.0)), 1);
+    float kind = round(surface.a * 255.0);
+    bool directOnly = camera.debug == 12 || camera.debug == 17;
+    float4 lit = shadeSurface(p, face, n, base, surface.x, surface.y, kind, 1.0 / h.w,
+                              min(visibilityTerm, base.a), directOnly, pixel.position.xy, camera.debug == 17, loadFilm(surface.z));
+    if (directOnly) return float4(lit.rgb / (1 + lit.rgb), 1);
+    return lit;
+}

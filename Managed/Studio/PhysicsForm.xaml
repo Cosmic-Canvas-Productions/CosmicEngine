@@ -1,0 +1,138 @@
+<UserControl x:ClassModifier="internal" x:Class="Cosmic.Studio.PhysicsForm"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    UseLayoutRounding="True" SnapsToDevicePixels="True" FontFamily="Segoe UI" Foreground="#E6EBF2"
+    FontSize="13" Background="#1C2026">
+  <UserControl.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries>
+        <ResourceDictionary Source="StudioTheme.xaml"/>
+      </ResourceDictionary.MergedDictionaries>
+      <Style x:Key="Hint" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+        <Setter Property="Foreground" Value="{StaticResource Soft}"/>
+        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="TextWrapping" Value="Wrap"/>
+      </Style>
+      <Style x:Key="Count" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+        <Setter Property="Width" Value="108"/>
+        <Setter Property="TextAlignment" Value="Right"/>
+        <Setter Property="Height" Value="31"/>
+        <Setter Property="MaxLength" Value="16"/>
+        <Setter Property="Margin" Value="8,2,0,2"/>
+      </Style>
+    </ResourceDictionary>
+  </UserControl.Resources>
+  <Grid Margin="24,18,24,18">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+    <StackPanel>
+      <DockPanel>
+        <CheckBox DockPanel.Dock="Right" Name="UseScene" Content="Save settings in scene"
+            VerticalAlignment="Center" ToolTip="Use these values during play and in an exported game."/>
+        <TextBlock Name="SceneName" FontSize="21" FontWeight="SemiBold" Margin="0,0,12,0"
+            TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+      </DockPanel>
+      <TextBlock Name="OwnerHint" Style="{StaticResource Hint}" Margin="0,7,0,12"/>
+      <Border Height="1" Background="{StaticResource Rule}"/>
+    </StackPanel>
+    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <StackPanel Name="Inputs" Margin="0,10,4,0">
+        <DockPanel>
+          <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+            <Button Name="Earth" Content="Earth" MinWidth="64" Height="26" Margin="8,0,0,0" ToolTip="Use −9.81 on Y"/>
+            <Button Name="Zero" Content="Zero" MinWidth="60" Height="26" Margin="6,0,0,0" ToolTip="Turn off gravity"/>
+          </StackPanel>
+          <StackPanel VerticalAlignment="Center" Orientation="Horizontal">
+            <TextBlock Text="Gravity" FontSize="15" FontWeight="SemiBold"/>
+            <TextBlock Text="m/s²" Margin="8,3,0,0" Style="{StaticResource Hint}"/>
+          </StackPanel>
+        </DockPanel>
+        <UniformGrid Columns="3" Margin="0,8,-12,16">
+          <DockPanel Margin="0,0,12,0">
+            <TextBlock Text="X" Foreground="#FF9D8F" Margin="0,0,7,0" VerticalAlignment="Center" FontWeight="SemiBold"/>
+            <TextBox Name="X" Height="32" MaxLength="40" AutomationProperties.Name="Gravity X"/>
+          </DockPanel>
+          <DockPanel Margin="0,0,12,0">
+            <TextBlock Text="Y" Foreground="#86DDB1" Margin="0,0,7,0" VerticalAlignment="Center" FontWeight="SemiBold"/>
+            <TextBox Name="Y" Height="32" MaxLength="40" AutomationProperties.Name="Gravity Y"/>
+          </DockPanel>
+          <DockPanel Margin="0,0,12,0">
+            <TextBlock Text="Z" Foreground="#9CC3FF" Margin="0,0,7,0" VerticalAlignment="Center" FontWeight="SemiBold"/>
+            <TextBox Name="Z" Height="32" MaxLength="40" AutomationProperties.Name="Gravity Z"/>
+          </DockPanel>
+        </UniformGrid>
+        <Border Background="{StaticResource Panel}" CornerRadius="5" Padding="14,11,14,13">
+          <StackPanel>
+            <TextBlock Text="Simulation" FontWeight="SemiBold" FontSize="15"/>
+            <Grid Margin="0,6,0,0">
+              <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="26"/><ColumnDefinition/></Grid.ColumnDefinitions>
+              <StackPanel>
+                <DockPanel>
+                  <TextBox Name="Steps" DockPanel.Dock="Right" Style="{StaticResource Count}" AutomationProperties.Name="Substeps"/>
+                  <TextBlock Text="Substeps" VerticalAlignment="Center"/>
+                </DockPanel>
+                <TextBlock Text="1 to 8 per fixed tick" Style="{StaticResource Hint}" Margin="0,2,0,0"/>
+              </StackPanel>
+              <StackPanel Grid.Column="2">
+                <DockPanel>
+                  <TextBox Name="Workers" DockPanel.Dock="Right" Style="{StaticResource Count}" AutomationProperties.Name="Workers"/>
+                  <TextBlock Text="Workers" VerticalAlignment="Center"/>
+                </DockPanel>
+                <TextBlock Text="1 to 16 including the calling thread" Style="{StaticResource Hint}" Margin="0,2,0,0"/>
+              </StackPanel>
+            </Grid>
+          </StackPanel>
+        </Border>
+        <TextBlock Text="Solver capacity" FontSize="15" FontWeight="SemiBold" Margin="0,14,0,2"/>
+        <TextBlock Text="Larger limits reserve more memory for each play session." Style="{StaticResource Hint}" Margin="0,0,0,6"/>
+        <Grid>
+          <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="26"/><ColumnDefinition/></Grid.ColumnDefinitions>
+          <StackPanel>
+            <DockPanel>
+              <TextBox Name="Pairs" DockPanel.Dock="Right" Style="{StaticResource Count}"
+                  AutomationProperties.Name="Body pairs" ToolTip="64 to 1,048,576"/>
+              <TextBlock Text="Body pairs" VerticalAlignment="Center"/>
+            </DockPanel>
+            <DockPanel>
+              <TextBox Name="Constraints" DockPanel.Dock="Right" Style="{StaticResource Count}"
+                  AutomationProperties.Name="Contact constraints" ToolTip="64 to 262,144"/>
+              <TextBlock Text="Contact constraints" VerticalAlignment="Center"/>
+            </DockPanel>
+            <DockPanel>
+              <TextBox Name="Events" DockPanel.Dock="Right" Style="{StaticResource Count}"
+                  AutomationProperties.Name="Contact events" ToolTip="1 to 1,048,576 per tick"/>
+              <TextBlock Text="Contact events" VerticalAlignment="Center"/>
+            </DockPanel>
+          </StackPanel>
+          <StackPanel Grid.Column="2">
+            <DockPanel>
+              <TextBox Name="Commands" DockPanel.Dock="Right" Style="{StaticResource Count}"
+                  AutomationProperties.Name="Commands" ToolTip="1 to 524,288 per tick"/>
+              <TextBlock Text="Commands" VerticalAlignment="Center"/>
+            </DockPanel>
+            <DockPanel>
+              <TextBox Name="Scratch" DockPanel.Dock="Right" Style="{StaticResource Count}"
+                  AutomationProperties.Name="Scratch bytes" ToolTip="1,024 to 536,870,912 bytes"/>
+              <TextBlock Text="Scratch bytes" VerticalAlignment="Center"/>
+            </DockPanel>
+            <TextBlock Name="Memory" Style="{StaticResource Hint}" HorizontalAlignment="Right" Margin="0,4,0,0"/>
+          </StackPanel>
+        </Grid>
+      </StackPanel>
+    </ScrollViewer>
+    <StackPanel Grid.Row="2" Margin="0,8,0,0">
+      <TextBlock Name="Feedback" TextWrapping="Wrap" Foreground="{StaticResource Soft}" Margin="0,0,0,12"
+          FontSize="12" AutomationProperties.LiveSetting="Polite"/>
+      <DockPanel>
+        <Button Name="Defaults" DockPanel.Dock="Left" Content="Use engine defaults" Height="32" Padding="14,3"
+            ToolTip="Replace all values with the defaults and keep them in the scene."/>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+          <Button Name="Dismiss" Content="Cancel" Width="92" Height="32" Style="{StaticResource Quiet}" Margin="0,0,10,0"/>
+          <Button Name="Submit" Content="Apply settings" Width="135" Height="32" Background="{StaticResource Mint}"
+              Foreground="#122521" FontWeight="SemiBold" IsDefault="True"/>
+        </StackPanel>
+      </DockPanel>
+    </StackPanel>
+  </Grid>
+</UserControl>

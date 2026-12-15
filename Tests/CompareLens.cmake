@@ -1,0 +1,22 @@
+function(render name)
+    execute_process(COMMAND "${SANDBOX}" --validation --size 385x217 --ev100 11 --rays off --taa off --vignette 0
+        ${ARGN} --capture "lens-check-${name}.exr"
+        RESULT_VARIABLE status OUTPUT_VARIABLE log ERROR_VARIABLE errors TIMEOUT 65)
+    if(NOT status EQUAL 0 OR NOT log MATCHES "Validation errors: 0" OR errors MATCHES "VUID|undefined values")
+        message(FATAL_ERROR "${name} failed\n${log}\n${errors}")
+    endif()
+endfunction()
+# Odd extents exercise every scale change and the final full-resolution lookup.
+render(source --no-optics)
+render(raw --bloom 0.75 --vignette 1 --white-balance 4000)
+render(neutral --capture-lens --bloom 0)
+render(full --capture-lens --bloom 1)
+render(part --capture-lens --bloom 0.125)
+render(wide --capture-lens --bloom 1 --bloom-angle 3)
+render(stop --capture-lens --bloom 1 --exposure 1)
+render(cool --capture-lens --bloom 0 --white-balance 3200)
+render(corners --capture-lens --bloom 0 --vignette 0.8)
+execute_process(COMMAND "${COMPARE}" --check-lens lens-check RESULT_VARIABLE status)
+if(NOT status EQUAL 0)
+    message(FATAL_ERROR "HDR optical response regression")
+endif()

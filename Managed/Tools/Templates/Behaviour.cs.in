@@ -1,0 +1,24 @@
+using Cosmic;
+using System.Numerics;
+
+[Script(__ScriptId__UL)]
+public sealed class __Type__ : Behaviour
+{
+    [Expose(1, Minimum = -720, Maximum = 720)]
+    public float DegreesPerSecond = 60;
+
+    [Observe(2)] public float Angle;
+    private Matrix4x4 initial;
+
+    public override void OnStart(ScriptContext item)
+    {
+        initial = item.Local;
+        item.Log("__Type__ started");
+    }
+
+    public override void FixedUpdate(ScriptContext item)
+    {
+        Angle = (Angle + DegreesPerSecond * (float)item.Time.DeltaSeconds) % 360;
+        item.Local = Matrix4x4.CreateRotationY(Angle * (MathF.PI / 180)) * initial;
+    }
+}

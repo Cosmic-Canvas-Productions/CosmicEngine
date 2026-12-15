@@ -1,0 +1,20 @@
+# Use the same source bytes on Windows and other build hosts.
+* text=auto eol=lf
+
+# These inputs include native or mixed line endings. Preserve the bytes
+# used by the launcher, locked restore and asset fingerprint checks.
+*.cmd -text
+*.gltf -text
+**/packages.lock.json -text
+Managed/**/Assets/*.scene.json -text
+
+*.bin binary
+*.clut binary
+*.rgb binary
+*.png binary
+*.glb binary
+*.wav binary
+*.cpack binary
+*.crig binary
+*.caudio binary
+*.creplay binary
