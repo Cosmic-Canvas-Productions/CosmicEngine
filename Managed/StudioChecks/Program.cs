@@ -2,6 +2,7 @@ using Cosmic.Tools;
 using Cosmic.Studio;
 using System.IO;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
@@ -486,6 +487,24 @@ internal static partial class Checks
         }
     }
 
+    // Keep the 100,000-call loop in one compiled method. A tier change between
+    // iterations can charge runtime setup to this thread inside the byte count.
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+    private static void MeasurePlayClock(PlayClock clock)
+    {
+        const int count = 100_000;
+        ulong ticks = 0;
+        long bytes = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < count; ++i)
+        {
+            clock.Key(4,(i & 1) != 0);
+            ticks += clock.Plan(15_000_000).Count;
+        }
+        bytes = GC.GetAllocatedBytesForCurrentThread()-bytes;
+        Console.WriteLine($"Studio clock ticks={ticks} calls={count} managedBytes={bytes}");
+        Require(ticks == 180_000 && bytes == 0,"Clock phase drift or allocation");
+    }
+
     private static void Clock(string root, string bin)
     {
         var notices=new NoticeList();
@@ -545,17 +564,7 @@ internal static partial class Checks
             clock.Cancel();
             next = clock.Plan(1_000_000_000);
             Require(next.Count == 12 && next.Dropped == 108 && next.Sample == default,"Bound or focus cancellation");
-            const int count = 100_000;
-            ulong ticks = 0;
-            long bytes = GC.GetAllocatedBytesForCurrentThread();
-            for (int i = 0; i < count; ++i)
-            {
-                clock.Key(4,(i & 1) != 0);
-                ticks += clock.Plan(15_000_000).Count;
-            }
-            bytes = GC.GetAllocatedBytesForCurrentThread()-bytes;
-            Console.WriteLine($"Studio clock ticks={ticks} calls={count} managedBytes={bytes}");
-            Require(ticks == 180_000 && bytes == 0,"Clock phase drift or allocation");
+            MeasurePlayClock(clock);
         }
 
         using var stream = new PlayStream(project,tools);
