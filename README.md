@@ -1,5 +1,7 @@
 # Cosmic Engine
 
+**[Build from a fresh Git checkout](Documentation/BuildingFromGit.md)** for the CPU core, Lightwell, Studio or the full Sponza comparison. Links to Windows kits, captures and playable exports in this workspace refer to local files.
+
 [Overall development progress](Documentation/OverallProgress.md) covers the engine core, renderer, playable projects, measured performance and remaining work. See [script components](Documentation/ScriptComponents.md) to expose C# fields, link scene objects and change settings from the inspector or MCP.
 
 Cosmic is a Windows-first 3D game engine in C++23. **Sponza is the default scene for renderer development and visual comparisons.** Use the same camera preset and sampling settings for before-and-after captures.
