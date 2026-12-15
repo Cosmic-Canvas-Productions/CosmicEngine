@@ -16,7 +16,8 @@ if(COSMIC_SCENE_ONLY)
     return()
 endif()
 
-cosmic_dependency(SDL3 libsdl-org/SDL release-3.4.22 sdl-3.4.22
+set(cosmic_sdl_version 3.4.22)
+cosmic_dependency(SDL3 libsdl-org/SDL release-${cosmic_sdl_version} sdl-${cosmic_sdl_version}
     a0339081f0bea3e31fce2a46c2d1750bc00c5298dd8f4681ab19e3f39a2a3449)
 cosmic_dependency(VulkanMemoryAllocator GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator v3.5.0 vma-3.5.0
     9674db0a02fa45a55894c1d277d8474a4e0064459dc8b44afbbe83ce0a0dda46)
@@ -24,6 +25,11 @@ cosmic_dependency(VulkanMemoryAllocator GPUOpen-LibrariesAndSDKs/VulkanMemoryAll
 set(SDL_SHARED OFF)
 set(SDL_STATIC ON)
 set(SDL_TEST_LIBRARY OFF)
+# The pinned tag archive has no REVISION.txt. SDL's Git fallback would
+# describe the enclosing Cosmic checkout instead of the downloaded release.
+if(NOT SDL_REVISION AND NOT FETCHCONTENT_SOURCE_DIR_SDL3)
+    set(SDL_REVISION "SDL-${cosmic_sdl_version}")
+endif()
 FetchContent_MakeAvailable(SDL3 glm VulkanMemoryAllocator)
 
 # Compile the SDK's C source with the same CRT as the engine and its clients.

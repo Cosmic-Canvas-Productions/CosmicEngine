@@ -50,6 +50,11 @@ try {
     if ($LASTEXITCODE) { throw 'Cannot expand kit ZIP' }
 } finally { Pop-Location }
 & "$PSScriptRoot\CompareNativeKit.ps1" -Staging $stage -Extracted $extracted -Report (Join-Path $destination 'KitFiles.csv')
+$revision = Get-Content -LiteralPath "$extracted\include\SDL3\SDL_revision.h" -Raw
+if ($revision -notmatch '(?m)^\s*#define\s+SDL_REVISION\s+"[^"]+"' -or
+    $revision -match '(?m)^\s*#define\s+SDL_REVISION\s+"[^"]*NOTFOUND') {
+    throw 'The packaged SDL revision is missing or unresolved. Check SDL_REVISION in the graphics build.'
+}
 foreach ($notice in 'STB.txt','cgltf.txt','LICENSE_CC0') {
     if (!(Test-Path -LiteralPath "$extracted\share\Cosmic\licenses\$notice" -PathType Leaf)) {
         throw "Missing importer notice $notice"
