@@ -2,3 +2,30 @@
 /out/
 /.vs/
 /CMakeUserPresets.json
+
+# Separate projects, local recovery, large source art and generated data.
+/Hub/
+/Recovery/
+/ArtExamples/
+/NormalPipelines/
+/StreamingPipelines/
+/Cache/
+/Artifacts/
+/Exports/*
+!/Exports/.gitignore
+!/Exports/README.md
+
+# Keep C# intermediates, editor state, checkpoints and credentials local.
+**/bin/
+**/obj/
+**/UserData/
+**/.cosmic-recovery/
+*.cosmic-lock
+*.csave
+*.user
+*.suo
+*.pfx
+*.p12
+.env
+.env.*
+!.env.example

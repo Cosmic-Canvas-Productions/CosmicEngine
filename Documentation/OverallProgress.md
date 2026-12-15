@@ -1,14 +1,18 @@
 # Cosmic Engine · Overall progress
 
-**15 December 2026 · Windows x64 · Milestone 284 verified locally**
+**15 December 2026 · Windows x64 · Studio 284 and the Starline preview verified locally**
 
 **Cosmic is ready for local development and playable prototypes.** Large scene changes, cold startup, occasional slow frames and hardware coverage still need work before a public release.
 
 [Eight priorities](#where-the-engine-stands) · [Games](#games-and-visual-baseline) · [Performance](#performance-and-correctness) · [Verification](#verification-status) · [Current work](#current-engine-core-work) · [Release risks](#what-must-improve-before-a-public-release) · [Roadmap](#from-a-first-scene-to-a-complete-game)
 
-## What we have and what comes next
+## What works today
 
 **You can already make and export a small Windows game.** Start from a Studio template or a [model](Models.md) or an [animated character](CharacterGames.md), attach C# components, place [prefabs](Prefabs.md), set up [physics](ScenePhysics.md), add [sound](AudioGames.md) and [levels](GameLevels.md) and [export a player](Export.md). The engine owns startup, input, 120 Hz simulation, rendering and shutdown. An authorized MCP client can share the same scene, revision checks and undo history with a person in Studio.
+
+[**Play Starline**](../Exports/Starline/Play.exe) · [Watch the full run with sound](../Exports/Starline.mp4) · [Windows ZIP](../Exports/Starline-Windows-x64.zip) · [Verification and timings](../build/core286/Ready1/README.md)
+
+Guide Mica through three sectors in Aster Station. Press **Space** to start and jump, **A/D** to change lanes and **P** to pause. Collect at least 24 of 36 stars. The exported game uses a development player with in-game UI and recording support. Studio 284 remains the current verified editor kit.
 
 Try [**Sunspire**](../Exports/Sunspire/Play.exe) for three connected levels and saved progress or [**Moonwake**](../Exports/Moonwake/Play.exe) for runtime object reuse. Keep each whole game folder together. To make a fresh project, extract the [**Windows Studio kit**](../build/Cosmic-284/Cosmic-Studio-Windows-x64.zip), open Studio and press **Ctrl+N**. The five templates are Desk fan, Balance, Highline, Moonwake and Empty. Only open projects and scripts you trust.
 
@@ -20,14 +24,13 @@ Try [**Sunspire**](../Exports/Sunspire/Play.exe) for three connected levels and 
 | Mica | Generate the courier from the example in the kit. Import it in Studio and control three clips from C#. | [Tutorial](CharacterGames.md), [inspector](../build/core279/micaeditor20/Wave.png) and [gameplay checks](../build/core279/README.md) |
 | Aster Station | Generate the [character and station](../build/core282/README.md) together with the kit. The film used a separate scripted camera. | [Six-second film](../build/core281/Aster-Station.mp4), [still](../build/core281/Frames4/Mica-0132.png) and [measurements](../build/core281/README.md) |
 | Sound | The [C# walkthrough](AudioGames.md) covers import, playback, Studio and agent inspection. A checkpoint during a fade preserved every sample through 160 ticks. | [Native tests](../build/core283/README.md), [end-to-end checks](../build/core284/README.md), [monitor](../build/Windows-284/Studio/AudioEditor/Playing.png) and [stereo recording](../build/Windows-284/StudioKit/AudioAgent/Player.wav) |
-| Starline | Development game combining a skinned character, original music and C# controls. [The first full run](../build/core286/Proof6/README.md) scored 11,200 with all 36 stars. Testing restores and the expanded course. | [First title capture](../build/core286/View1/Player.png) and [in-game view](../build/core286/View2/Player.png) |
+| Starline | All 36 stars, ten jumps, zero impacts and 11,200 points. Two exports matched all 24 files. The game passed 668 disk restores and 40 Studio and headless observations. | [Start](../build/core286/Course1/Station/Player.png) · [Jump](../build/core286/Agent17/clean/Flying.png) · [Finish](../build/core286/Course2/Direct/Player.png) · [Checks](../build/core286/Ready1/Course.json) |
 
 **Travel time still depends on the memory budget.** Sunspire can save, close, reopen in another area and finish. The optional indexed loader can keep all three levels ready with 81 MiB for CPU assets and 81 MiB for upload data. With 78 MiB and 75 MiB respectively, it has to replace graphics resources at a gate. In a [separate measurement](../build/core275/Profile9/Run.log) with validation off, the four ray-traced transitions took 97–130 ms on demand and [0.2–2.9 ms preloaded](../build/core275/Profile10/Run.log). A [validation run](../build/core275/Profile6/Run.log) took 1.38–1.44 seconds on demand. These two limits exclude the rest of the process and GPU driver. See the [measured requirements](../build/core273/Agent2/Plan.json) and the [streaming tests](../build/core273/README.md).
 
-1. **Verify game UI.** Test numeric displays, pointer input, frame cost and consistent controls in Studio, MCP and the player. See the [test results](../build/core285/README.md), [control panel](../build/core285/Guide44/UiEditor/Active.png) and [C# guide under test](../build/core285/Work/Documentation/GameUI.md).
-2. **Finish Starline.** Exercise the full course with sound, animation and UI together. Check successful runs, collisions, recovery, controls and saved progress on disk.
-3. **Reduce worst-case delays.** Measure large on-demand uploads, retained memory, startup, slow ticks and cold frames. The [gameplay study](../build/core274/README.md) supports keeping Cosmic's scene hierarchy and using Flecs for optional gameplay modules. The [dense transform test](../build/core276/README.md) improved from 6.12 to 4.37 ms at the median with four workers.
-4. **Validate wider distribution.** Investigate the outstanding renderer failures, repeat the tests on clean PCs and other drivers, and review redistribution rights for assets and dependencies. Keep Sponza and Lightwell in every regression run.
+**Starline verification is complete.** The player, replay and automatic save run produced identical final images and sound. Two runs across five separate launches also matched each other. The resumed image differed slightly from uninterrupted play while state and sound agreed. At 1080p on one RTX 5070 Ti, median GPU time was 4.82 ms with ray queries and 1.52 ms with raster rendering. Both used a warm cache. [Timings and limitations](../build/core286/Ready1/README.md#frame-times) cover the cold start and offscreen test conditions.
+
+**Phase 1A covers source control, recovery and a clean Windows build.** The [game UI tests](../build/core285/README.md), [control panel](../build/core285/Guide44/UiEditor/Active.png) and [C# guide](../build/core285/Work/Documentation/GameUI.md) belong to the development build. Full Windows packaging for that UI is still open. Asset upload delays, memory use, the earlier driver crash, other hardware and redistribution remain unverified for wider release. See the [gameplay study](../build/core274/README.md) and [transform measurements](../build/core276/README.md).
 
 ## Try the Studio preview
 
