@@ -94,6 +94,27 @@ For the optional image comparison, add `-ReferenceDirectory` with a separate pre
 - `build/`, `Recovery/`, `Hub/`, `ArtExamples/`, generated caches and playable exports stay local. Historical links to these paths in the [progress report](OverallProgress.md) describe the development machine. A clone has its own build results. The Starline preview, UI and recorder have separate development copies.
 - In the original development workspace, `build/` still contains unique development projects. Preserve it. Use a fresh checkout for experiments and changes to build configuration.
 
+## Clean Windows checks
+
+The results from 16 December 2026 cover one Windows x64 machine with an RTX 5070 Ti. The native counts below exclude the separate physics, managed bridge and Switchyard suites.
+
+| Input | Scope and result |
+| --- | --- |
+| `baseline-284` archive without original art | Eight core tests and 46 CPU tests in the graphics build passed. |
+| Fresh checkout of `f93bc66` with the 138 Sponza inputs | All 14 Windows stages passed, including 144 native tests with 94 GPU cases, Studio, player, MCP and five extracted packages. |
+| `81a2e6a` after the two corrections below | A fresh checkout without the art and a Git archive with the art configured successfully. They registered 87 and 144 native tests respectively. Full repeat builds were deferred to conserve disk space. |
+
+The full run also passed 16 physics tests, 38 bridge tests and four Switchyard tests. Studio and the extracted kit agreed on 129 images, 39 other files and 300 live steps. All seven cooked files and the three Lightwell and Sponza captures matched their 284 hashes. This comparison checks behavior and selected outputs. Rebuilt executables and ZIP hashes can differ.
+
+### Corrections after the tested revision
+
+- The first clean run, at `e1538e7`, stopped when the Studio clock test produced the expected 180,000 ticks but measured 12,336 allocated bytes. The next full run passed the original test. A separate [measurement method](../Managed/StudioChecks/Program.cs) now keeps the same 100,000 calls and exact zero-byte assertion together. It passed in 100 fresh processes. Twelve runs with deliberate allocations all failed as expected. The engine clock itself is unchanged.
+- The [pinned SDL source](../cmake/Dependencies.cmake) uses `SDL-3.4.22` as its revision. In the full run the original SDL build read Git metadata from the surrounding engine repository, generating an unresolved revision string. Both new configurations generated the pinned version. The [package check](../Tools/PackageRenderer.ps1) now rejects a missing or unresolved revision in the extracted header. If you supply a custom SDL tree with `-DFETCHCONTENT_SOURCE_DIR_SDL3=...`, provide its actual revision via `-DSDL_REVISION=...` when that tree lacks reliable metadata.
+
+### Keeping work separate from build output
+
+Use `build/` only for generated files in a **fresh clone**. Keep authored games, art, one-off generators and reference captures in separately backed up locations. Version an editable project before investing work in it. The original development directory used `build/` for some of this work. Replacing it with a clone alone would lose those projects and records.
+
 ## Recover the original source
 
 The annotated tag `baseline-284` points to `4cac64d7af433bd169d4519df81205c269e07144`. It preserves all 1,281 files in the original source inventory plus Git checkout attributes. To inspect it in a separate folder, run this from a parent directory.

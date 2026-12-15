@@ -1,6 +1,10 @@
 # Cosmic Engine · Overall progress
 
-**15 December 2026 · Windows x64 · Studio 284 and the Starline preview verified locally**
+**16 December 2026 · Phase 1A** · [Build and test results](BuildingFromGit.md#clean-windows-checks) · [Local progress log](../build/Phase1A/README.md)
+
+The [private repository](https://github.com/Cosmic-Canvas-Productions/CosmicEngine) holds the engine source and the [original Studio 284 baseline](https://github.com/Cosmic-Canvas-Productions/CosmicEngine/tree/baseline-284). A fresh download matched all tracked files. The full Windows run at `f93bc66` passed 14 stages and 144 native tests. Two later fixes to a test and SDK packaging passed focused checks. Full repeat builds were deferred to conserve disk space.
+
+**Keep the separate recovery copy.** A Git clone alone cannot restore the original Sponza artwork, the Starline preview, UI and recorder development, the playable builds or the historical comparison data. The `CosmicRecovery` directory is outside the original source folder. The same drive holds both copies. Hub has a separate owner-managed copy. Links to `build/`, `Recovery/` and exported games on this page refer to the original workspace.
 
 **Cosmic is ready for local development and playable prototypes.** Large scene changes, cold startup, occasional slow frames and hardware coverage still need work before a public release.
 
@@ -30,7 +34,7 @@ Try [**Sunspire**](../Exports/Sunspire/Play.exe) for three connected levels and 
 
 **Starline verification is complete.** The player, replay and automatic save run produced identical final images and sound. Two runs across five separate launches also matched each other. The resumed image differed slightly from uninterrupted play while state and sound agreed. At 1080p on one RTX 5070 Ti, median GPU time was 4.82 ms with ray queries and 1.52 ms with raster rendering. Both used a warm cache. [Timings and limitations](../build/core286/Ready1/README.md#frame-times) cover the cold start and offscreen test conditions.
 
-**Phase 1A covers source control, recovery and a clean Windows build.** The [game UI tests](../build/core285/README.md), [control panel](../build/core285/Guide44/UiEditor/Active.png) and [C# guide](../build/core285/Work/Documentation/GameUI.md) belong to the development build. Full Windows packaging for that UI is still open. Asset upload delays, memory use, the earlier driver crash, other hardware and redistribution remain unverified for wider release. See the [gameplay study](../build/core274/README.md) and [transform measurements](../build/core276/README.md).
+**Game UI and recording are still separate from the main branch.** The [game UI tests](../build/core285/README.md), [control panel](../build/core285/Guide44/UiEditor/Active.png) and [C# guide](../build/core285/Work/Documentation/GameUI.md) belong to the development build. Full Windows packaging for that UI is still open. Asset upload delays, memory use, the earlier driver crash, other hardware and redistribution remain unverified for wider release. See the [gameplay study](../build/core274/README.md) and [transform measurements](../build/core276/README.md).
 
 ## Try the Studio preview
 
@@ -96,6 +100,8 @@ The earlier [Relay preview](../build/Cosmic-Studio-Preview/OpenRelay.cmd) remain
 The Vulkan and Slang renderer supports GPU culling, visibility and deferred shading, hardware and software ray tracing, surface-cache global illumination, reflections, ambient occlusion, atmosphere, volumetric fog, temporal antialiasing and upscaling. It also supports progressive reference images, two-camera rendering, texture streaming, picking and frame diagnostics. The [renderer evidence](RendererEvidence.md) distinguishes working paths from the longer-term [architecture](RenderingArchitecture.md).
 
 ## Recent milestones
+
+- **[Phase 1A · Git and recovery](BuildingFromGit.md)** preserves the 1,281 original sources and adds Git checkout attributes. The clean Sponza comparison reproduced seven cooked assets and three reference captures. The source and extracted editor agreed on all 168 comparison files and 300 live steps. See the [local run](../build/Phase1A/Windows2/Verification.md) and [frame times](../build/Phase1A/Windows2/Comparison/summary.csv).
 
 - **[284 · Audio and character scenery](AudioGames.md)** adds a shared bank of game sounds, music across levels, a Studio monitor and the `play_audio` MCP tool. [The mixer](Audio.md) produces 400 stereo frames per tick. [Scenery](../build/core282/README.md) can share one asset pack with a moving character.
 - **[279 · Character projects](CharacterGames.md)**. The player, Studio and MCP can inspect the same clip cursors and blends. Tests include [level changes and save recovery](../build/core279/README.md). [Level timing](../build/core272/Panel2/Compare.png), [export limits](../build/core273/Panel7/Stream.png) and [transform checks](../build/core276/logs/denseSan2.log) are included.
@@ -337,6 +343,8 @@ Read the [cache guide](ContentCache.md), [tested example](../build/core206/logs/
 Read the [body guide](BodyPools.md), [tested example](../build/core206/logs/guidePool2.log) and [physics report](BodyPoolEvidence.md). See the [editor control](StudioSuspension.png) and [parked body in play](StudioParked.png).
 
 ## Current engine core work
+
+Current work focuses on preserving the verified 284 engine, its inputs and the separate authoring work. The [build guide](BuildingFromGit.md) distinguishes the fully tested revision from the follow-up fixes. No renderer or gameplay behavior changed in Phase 1A.
 
 The following changes were developed separately and integrated in milestone 269. Earlier measurements and screenshots refer to the specific builds linked below.
 
