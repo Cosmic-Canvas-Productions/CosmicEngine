@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <Target Name="CheckStarlineRuntime" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(RuntimeBin)'=='' Or !Exists('$(RuntimeBin)/Cosmic.dll') Or !Exists('$(RuntimeBin)/CosmicNative.dll') Or !Exists('$(RuntimeBin)/CosmicPhysics.dll')"
+           Text="Set RuntimeBin to the selected kit's bin/Cosmic.Tools/release directory, including physics." />
+  </Target>
+  <ItemGroup>
+    <Reference Include="Cosmic"><HintPath>$(RuntimeBin)/Cosmic.dll</HintPath></Reference>
+    <None Include="$(RuntimeBin)/CosmicNative.dll;$(RuntimeBin)/CosmicPhysics.dll" CopyToOutputDirectory="Always" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,5 @@
+# The two generated sources and the original project descriptor use CRLF.
+Scripts/Boots.cs -text whitespace=cr-at-eol
+Scripts/Route.cs -text whitespace=cr-at-eol
+Game.cosmicproject -text whitespace=cr-at-eol
+Assets/Game.scene.json -text

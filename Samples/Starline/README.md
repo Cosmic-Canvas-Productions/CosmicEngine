@@ -1,0 +1,59 @@
+# Starline
+
+Guide Mica across Aster Station. Collect at least 24 of 36 stars, jump the low bars and change lanes to avoid the tall gates. A third impact ends the run. Space or Enter starts, jumps and resumes. Use A and D or the arrow keys to change lanes, P to pause, R to retry, H to return to the station and M to toggle sound. The game also accepts a gamepad and the buttons in the game view.
+
+## Open a prepared project
+
+Use the matching Windows x64 Studio kit and .NET 10 SDK. Extract the editable ZIP and Studio kit into separate writable folders. From the extracted Starline directory, set the kit path and open the trusted project in PowerShell.
+
+```powershell
+$kit = (Get-Item '..\..\Studio').FullName
+& "$kit\Project.ps1" -Studio -TrustedProject $PWD
+```
+
+Use the game camera to play. Stop before editing. Save a change, reopen the project and choose **File → Export game** to create a fresh Windows build. Keep the entire export together. The game ID is fcaa6573-d445-4a5f-8d02-441d3355e19f. Ordinary play can use existing Starline progress. For isolated tests use --no-checkpoints or a private --checkpoint-directory.
+
+To connect a local MCP client, generate the launch configuration from the same directory. It uses this project's trusted game code. Enable saving or export only when needed. The game exposes play_ui, play_step, play_observe and play_audio through the same simulation the editor uses.
+
+```powershell
+& "$kit\Project.ps1" -Studio -TrustedProject $PWD -McpConfig
+```
+
+## Build from versioned source
+
+A source checkout contains the scene, scripts, reference replay, art and score generators. It omits generated packs, sound files, API assemblies, builds and caches. Use PowerShell 7, Python 3.11 or newer, the .NET 10 SDK and the extracted Studio kit. From this directory, choose a new output folder.
+
+```powershell
+$kit = (Get-Item 'D:\Kits\Studio').FullName
+$work = Join-Path $PWD 'Generated'
+.\Prepare.ps1 -Runtime $kit -OutputDirectory $work
+$game = Join-Path $work 'Starline'
+& "$kit\Project.ps1" -Studio -TrustedProject $game
+```
+
+Preparation rebuilds the GLB and foot-contact curves, imports one animated character with scenery, derives the route, synthesizes the 16 sounds and verifies the 315-object scene and assets against [the reference hashes](Checks/Reference.json). It retains the original scene IDs and uses the selected kit's API. With a development build, pass the managed output as -Runtime and the engine's Tools\CharacterStudy directory as -CharacterTools. For a checkout, -Install also fills the ignored generated inputs here. It refuses to overwrite different files. Keep the editable ZIP paired with its kit. When switching builds, prepare a fresh project and transfer your authored changes separately.
+
+## Export and record
+
+These commands start from the prepared project directory. Point $kit at the matching extracted Studio kit. Use new destinations and leave room for several GiB of PNGs. The included replay should reach 11,200 points with no impacts and ten jumps.
+
+```powershell
+$player = Join-Path $PWD 'Builds\Recorded'
+New-Item -ItemType Directory -Force -Path "$PWD\Builds" | Out-Null
+& "$kit\ExportGame.ps1" -TrustedProject $PWD -Destination $player
+& "$player\Play.exe" --verify-build
+& "$player\Play.exe" --replay "$PWD\Starline.creplay" --no-checkpoints --verify --capture "$PWD\Finish.png"
+& "$player\Play.exe" --replay "$PWD\Starline.creplay" --no-checkpoints --film "$PWD\Take01" --film-fps 60 --size 1920x1080 --film-images-mib 6144
+```
+
+The 53.5-second take contains 3,210 timed PNGs, the replay, 2,568,000 stereo sample frames and Film.json. See OfflineRecording.md in the Studio kit for other rates and budgets.
+
+## Verify the sample
+
+For the full local check, add the extracted native SDK, CMake, Visual Studio C++ x64 tools, FFmpeg and Vulkan validation layers. Use a short fresh output path. The default checks include a short capture. Add -Record to include the full 1080p take. Use -CompareReferenceImages only on a matching GPU, driver and font installation. A process restart resets renderer history, so direct and resumed captures each have their own reference.
+
+```powershell
+.\Verify.ps1 -Runtime $kit -NativeKit D:\Kits\Native -OutputDirectory D:\Runs\Starline -Record
+```
+
+Verification exports twice, compares all files and opens the ZIP in an isolated folder. It compares headless simulation, both MCP hosts, saved games, pose contacts, game UI, replay and audio. The save and undo test edits a disposable copy. The output includes Starline-Editable.zip, Candidate\Starline-Windows-x64.zip, Course.json, Stages.csv and per-stage logs. The heavy recording is separate from both ZIP files.

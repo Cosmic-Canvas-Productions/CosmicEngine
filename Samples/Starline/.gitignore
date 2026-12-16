@@ -1,0 +1,9 @@
+/API/
+/Assets/Audio/
+/Assets/Game.cpack
+/Assets/Game.crig
+/Builds/
+/Generated/
+/Library/
+**/__pycache__/
+*.bak

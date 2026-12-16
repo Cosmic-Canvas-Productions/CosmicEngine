@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.28)
+project(StarlineContacts LANGUAGES CXX)
+find_package(Cosmic CONFIG REQUIRED)
+set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreaded)
+add_executable(Contact Contact.cpp)
+target_link_libraries(Contact PRIVATE Cosmic::Content)
+target_compile_features(Contact PRIVATE cxx_std_23)
+target_compile_options(Contact PRIVATE /W4 /WX /utf-8 /permissive-)

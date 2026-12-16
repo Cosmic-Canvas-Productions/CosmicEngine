@@ -1,0 +1,46 @@
+{
+  "id": "fcaa6573-d445-4a5f-8d02-441d3355e19f",
+  "assets": {
+    "Assets/Audio/Game.caudio": "c945ec46e4cf10476a6ccf74b74428799d300fc8e717dc0d53ec967d4f16d76e",
+    "Assets/Audio/Sources/Bank.json": "1742ebbb8efb6aa713ff7c5b83698055872aef83ae2096b9a9105287fe45eec1",
+    "Assets/Audio/Sources/Contact.wav": "d51df9731ffb4ed84d576a0aa895495742a3f22ba48786bc0f104d424e1bbf16",
+    "Assets/Audio/Sources/Daybreak.wav": "f42bb1e4d38ba2778347e0b6e158387a364c375509442868dd53cf20973b0bd9",
+    "Assets/Audio/Sources/Dusk.wav": "fef33d74cd5911dda3f933763098505a1900f9e5dc7ee535666599015aac50b4",
+    "Assets/Audio/Sources/Firstlight.wav": "7454be3b42085467b8a4344b817cf47a42e0f3031f773708510d6d3406da0c57",
+    "Assets/Audio/Sources/Footfall.wav": "fd039505fd00ad3d68c88e837dd561af600d40a07ff8e7720121d038ff850d80",
+    "Assets/Audio/Sources/Lift.wav": "4e17a7d93fd16c5870e57e338048a7f39eb45ffe9c3c5193db55537a3b947fc3",
+    "Assets/Audio/Sources/Nightplatform.wav": "4ad1d7374d57817387b2fef812ed9ae2977499d8857d4bb9117f2ec53c2341be",
+    "Assets/Audio/Sources/Platformbell.wav": "432aca5aa765013d95f36453ca84437982c9d99531fc8bbef87c109eec66c778",
+    "Assets/Audio/Sources/Star1.wav": "c18f95f66a4761562819c1845a9d8dc03c03fccdc2d36279a21a5e6ce5e56b2c",
+    "Assets/Audio/Sources/Star2.wav": "ed5c59528aea9b186088a6f4c0baba8c7fb4b85b6e34772d3829ceb4477e0f02",
+    "Assets/Audio/Sources/Star3.wav": "254fc964ae18072b89a78ec5df5353679cca1d228a17ee2d7fc99dec706ee539",
+    "Assets/Audio/Sources/Star4.wav": "31e7b47264de15e12a20dac30c1700e75f1202079278e198c8e2d429079c5bbf",
+    "Assets/Audio/Sources/Star5.wav": "30267f2d882e6f3d69553a45384109fc1911e467f01d10c21c6d44d8b66f844c",
+    "Assets/Audio/Sources/Star6.wav": "6bfac6d3453f3910532a89c398b0864f8f2b185664893c1610b780f5f76c6741",
+    "Assets/Audio/Sources/Star7.wav": "882f67cb80927b4d588a2f1d5bec0ee884230d4a44cea43b4f77f9338bd47540",
+    "Assets/Audio/Sources/Star8.wav": "44012d4f9a7b1c2bcc8894d870abe3378ae83c0b5b725ff12e8e6c37edad4c0c",
+    "Assets/Game.cpack": "be395f7d8e1c75ca0013b5f46992d31f6f00147e1ff6f6cb5d5ff7914de359e0",
+    "Assets/Game.crig": "ec10a2c6bdc1e407bb254ce8e58cf9d3d6914bdc6d5f3b973cc50c8a7cf6cf98",
+    "Assets/Game.scene.json": "020b023f5bbc562f0b752a06ab4818adddd0515ac5b9727ab46a20ebccdf66d2"
+  },
+  "film": {
+    "frameCount": 3210,
+    "fps": 60,
+    "ticks": 6420,
+    "distinct": 3210,
+    "imageBytes": 4876332942,
+    "width": 1920,
+    "height": 1080,
+    "audioFrames": 2568000,
+    "audioHash": "0721557e73ea6d14",
+    "audioSha256": "ae9f2c679d190788d6b0338b3e185b04777def4941e46cf72b70455ec015fa59",
+    "inputSha256": "bfa861949869bb0262fae14433e3758b0de46b6da0540d0be02fe95adcd9d867",
+    "world": "855d044b8be0ca72",
+    "ui": "4973812069183f4c",
+    "manifest": "338bf7f793d028dd529e0f66f769ce3d79c219bd6a0a05ff097690f7f341e20b"
+  },
+  "player": {
+    "direct": "c38f61acc79e089345cee6d1b97dd86468d16a423fbaf958247294606154ec3b",
+    "resumed": "539917a096060eddd9de35ce3705cfb0e8730d1b761d6f23084aafef23fab3ae"
+  }
+}

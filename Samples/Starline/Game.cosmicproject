@@ -1,0 +1,13 @@
+{
+  "cosmicProject": 1,
+  "id": "fcaa6573-d445-4a5f-8d02-441d3355e19f",
+  "name": "Starline",
+  "content": "character",
+  "animation": {
+    "slots": 1,
+    "motionMiB": 256,
+    "solverMiB": 256,
+    "uploadMiB": 512,
+    "gpuMiB": 2048
+  }
+}
