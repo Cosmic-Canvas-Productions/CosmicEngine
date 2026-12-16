@@ -1,0 +1,2 @@
+# Keep Windows command shell line endings in the candidate.
+*.cmd text eol=crlf
