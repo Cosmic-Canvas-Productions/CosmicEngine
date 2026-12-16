@@ -50,11 +50,17 @@ internal static class ContentChecks
         {
             async Task Run(params string[] args)
             {
-                var info = new ProcessStartInfo(Path.GetFullPath(importer)) { UseShellExecute = false, CreateNoWindow = true };
+                var info = new ProcessStartInfo(Path.GetFullPath(importer))
+                {
+                    UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true
+                };
                 foreach (string arg in args) info.ArgumentList.Add(arg);
                 using var process = Process.Start(info) ?? throw new Exception("Importer did not start");
+                var error = process.StandardError.ReadToEndAsync();
                 await process.WaitForExitAsync();
-                Check(process.ExitCode == 0, "CLI import failed");
+                string details = (await error).Trim();
+                Check(process.ExitCode == 0,
+                      $"CosmicImport {args[0]} failed in {root} (exit 0x{process.ExitCode:X8}). {details}");
             }
             File.WriteAllText(Source, Document);
             File.WriteAllBytes(Path.Combine(root, "Paint é.png"), Blue);
