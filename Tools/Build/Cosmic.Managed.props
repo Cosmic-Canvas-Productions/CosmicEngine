@@ -8,6 +8,13 @@
          not split a previously matched Studio/Player API pair. -->
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <EnableSourceLink>false</EnableSourceLink>
+    <!-- A Release fingerprint must survive relocating an identical checkout.
+         Preserve the real source paths in interactive development builds. -->
+    <_CosmicRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', '..'))</_CosmicRoot>
+    <PathMap Condition="'$(Configuration)' == 'Release' and '$(PathMap)' == ''">$(_CosmicRoot.Replace(',', ',,').Replace('=', '=='))=/_/cosmic/</PathMap>
+    <!-- A source archive has no tracked-file list. Keep its portable
+         symbols independent of the enclosing checkout's Git status. -->
+    <EmbedUntrackedSources Condition="'$(Configuration)' == 'Release'">false</EmbedUntrackedSources>
     <Optimize Condition="'$(Configuration)' == 'Development'">true</Optimize>
     <DefineConstants Condition="'$(Configuration)' == 'Development'">$(DefineConstants);TRACE;COSMIC_DEVELOPMENT</DefineConstants>
     <ArtifactsPath Condition="'$(ArtifactsPath)' == ''">$(MSBuildThisFileDirectory)../../out/Managed</ArtifactsPath>
