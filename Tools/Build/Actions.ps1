@@ -1,5 +1,5 @@
 function Get-CosmicWorkCounts([string] $Log,[hashtable] $Before,[hashtable] $After) {
-    $counts=[ordered]@{NativeSources=0; ManagedCompiles=0; Links=0; Archives=0; Shaders=0; Cooks=0}
+    $counts=[ordered]@{NativeSources=0; ManagedCompiles=0; Links=0; Archives=0; Shaders=0; Cooks=0; GameExports=0; CacheHits=0}
     foreach ($path in $After.Keys) {
         if ($Before[$path] -eq $After[$path]) { continue }
         switch ([IO.Path]::GetExtension($path)) {
@@ -15,14 +15,46 @@ function Get-CosmicWorkCounts([string] $Log,[hashtable] $Before,[hashtable] $Aft
         foreach ($line in [IO.File]::ReadLines($Log)) {
             if ($line -match 'csc\.(dll|exe)"? .*[/\-]out:') { $counts.ManagedCompiles++ }
             if ($line -match '^\s*(?:\d+>\s*)?(Generating (.+[/\\])?shaders[/\\]|Compiling shader )') { $counts.Shaders++ }
-            if ($line -match '^\s*(?:\d+>\s*)?(Baking |Importing |Building sparse |Integrating GGX)') { $counts.Cooks++ }
+            if ($line -match '^\s*(?:\d+>\s*)?(Baking |Importing |Building sparse |Integrating GGX|Preparing Starline assets)') { $counts.Cooks++ }
+            if ($line -ceq 'Exporting Starline player') { $counts.GameExports++ }
+            if ($line -cmatch '^Reusing Starline (assets|player)$') { $counts.CacheHits++ }
         }
     }
     [pscustomobject]$counts
 }
 
-function Invoke-CosmicTests($Graph) {
-    $target=$Graph.Name
+function Invoke-CosmicTests([string] $TargetName) {
+    $target=$TargetName
+    if ($target -in 'Shader','BuildPolicy') {
+        $check=if ($target -eq 'Shader') { 'ShaderIncremental' } else { 'BuildPolicy' }
+        Invoke-CosmicCommand pwsh @('-NoProfile','-File',"$repo/Tests/$check.ps1")
+        return
+    }
+    if ($target -in 'Orbit','Starline') {
+        $folder=Join-Path $paths.Tests "$target-$id"
+        $null=[IO.Directory]::CreateDirectory($folder)
+        $argsForPlayer=@('--size','480x270','--raster','--validation','--verify',
+            '--pipeline-cache',"$($paths.Cache)/Tests/$target",'--capture',"$folder/Last.png")
+        if ($target -eq 'Orbit') {
+            $program="$($paths.Managed)/bin/Cosmic.Player/$managedConfig/Cosmic.Player.exe"
+            Invoke-CosmicCommand $program ($argsForPlayer+@('--frames','8'))
+        } else {
+            $program=Get-CosmicStarlinePlayer
+            $src="$repo/Samples/Starline"
+            $ref=(Get-Content -LiteralPath "$src/Checks/Reference.json" -Raw | ConvertFrom-Json).film
+            Invoke-CosmicCommand $program ($argsForPlayer+@('--no-checkpoints','--replay',"$src/Starline.creplay",
+                '--audio-out',"$folder/Audio.wav"))
+            $tail=Get-Content -LiteralPath $transcript -Tail 30
+            foreach ($value in "world=$($ref.world)","Game UI tick=$($ref.ticks) hash=$($ref.ui)",
+                    "Headless audio matched through tick $($ref.ticks) hash=$($ref.audioHash)",'Validation errors: 0') {
+                if (!($tail -match [regex]::Escape($value))) { throw "Missing Starline reference result $value" }
+            }
+            if ((Get-FileHash -LiteralPath "$folder/Audio.wav").Hash -ne $ref.audioSha256) {
+                throw 'Starline stereo export differs from the reference.'
+            }
+        }
+        return
+    }
     if ($target -in 'ManagedTests','MCPTests','StudioTests') {
         $folder=Join-Path $paths.Tests "$target-$id"
         $null=[IO.Directory]::CreateDirectory($folder)

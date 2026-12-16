@@ -8,7 +8,7 @@ param(
     [string] $Target='Runtime',
     [ValidateSet('Debug','Development','Release')][string] $Configuration='Development',
     [ValidateSet('Lightwell','Sponza','Starline','Orbit','Relay','Meridian','Switchyard')][string] $Sample='Lightwell',
-    [ValidateSet('Core','Headless','Physics','Renderer','Recorder','Studio','MCP','Managed','Lightwell')][string] $Suite='Core',
+    [ValidateSet('Core','Headless','Physics','Renderer','Recorder','Studio','MCP','Managed','Lightwell','Player','Starline','BuildPolicy','Shader')][string] $Suite='Core',
     [switch] $Affected,[switch] $Offline,[switch] $Explain,[switch] $Json,
     [switch] $Sponza,[switch] $Full,[switch] $Preview,[switch] $AllowLarge,
     [string] $ReferenceDirectory,[string] $TrustedProject
@@ -62,7 +62,24 @@ if ($TrustedProject -and $Command -ne 'Studio') { throw 'Use -TrustedProject onl
 if ($ReferenceDirectory -and $Command -ne 'Verify') { throw 'Use -ReferenceDirectory only with Verify.' }
 if ($Command -eq 'Verify' -and !$Full) { throw 'Request Verify -Full for full Windows verification or Test -Suite for a focused run.' }
 if ($Command -eq 'Package' -and $Target -notin 'SDK','Studio','StudioKit','Player') { throw 'Select -Target SDK, Studio or Player.' }
-if ($Command -in 'Verify','Package' -or ($Command -eq 'Run' -and $Sample -eq 'Starline') -or $Target -eq 'Starline') {
+if (($Affected -or $PSBoundParameters.ContainsKey('Suite')) -and $Command -notin 'Test','Plan') {
+    throw 'Choose Test or Plan to select test suites.'
+}
+if ($Affected -and $PSBoundParameters.ContainsKey('Suite')) { throw 'Choose either affected or explicit tests.' }
+$testing=$Command -eq 'Test' -or $Affected -or $PSBoundParameters.ContainsKey('Suite')
+$selections = @(switch ($Command) {
+    'Run' { $Sample }
+    'Studio' { 'StudioKit' }
+    'Verify' { 'Windows' }
+    'Package' { if ($Target -eq 'SDK') {'SDK'} else {'StudioKit'} }
+    { $testing } {
+        if ($Affected) { foreach ($choice in (Get-CosmicAffected $repo)) { Get-CosmicSuite $choice } }
+        else { Get-CosmicSuite $Suite }
+    }
+    default { $Target }
+})
+if (!$selections.Count) { Write-CosmicResult ([pscustomobject]@{Status='No affected tests';Targets=@()}); return }
+if ($Command -in 'Verify','Package' -or $selections -contains 'Starline') {
     if ($PSBoundParameters.ContainsKey('Configuration') -and $Configuration -ne 'Release') {
         throw 'Verification, packaging and the Starline preparation workflow currently require Release.'
     }
@@ -70,20 +87,9 @@ if ($Command -in 'Verify','Package' -or ($Command -eq 'Run' -and $Sample -eq 'St
 }
 $nativeConfig=if ($Configuration -eq 'Development') { 'RelWithDebInfo' } else { $Configuration }
 $managedConfig=$Configuration.ToLowerInvariant()
-$selections = @(switch ($Command) {
-    'Run' { $Sample }
-    'Studio' { 'StudioKit' }
-    'Verify' { 'Windows' }
-    'Package' { if ($Target -eq 'SDK') {'SDK'} else {'StudioKit'} }
-    'Test' {
-        if ($Affected) { foreach ($choice in (Get-CosmicAffected $repo)) { Get-CosmicSuite $choice } }
-        else { Get-CosmicSuite $Suite }
-    }
-    default { $Target }
-})
-if (!$selections.Count) { Write-CosmicResult ([pscustomobject]@{Status='No affected tests';Targets=@()}); return }
-$plans = @(foreach ($selection in $selections) {
-    $graph=Get-CosmicGraph $selection
+$graphs=@(foreach ($selection in $selections) { Get-CosmicGraph $selection })
+if ($testing) { $graphs=@(Merge-CosmicTestGraphs $graphs) }
+$plans = @(foreach ($graph in $graphs) {
     $native=@(foreach ($area in $graph.Native.Keys) { Get-CosmicNativePlan $graph $area })
     [pscustomobject]@{Graph=$graph;Native=$native}
 })
@@ -99,7 +105,7 @@ $forecast = switch ($Command) {
     }
 }
 if ($Command -eq 'Plan') {
-    $info=[pscustomobject]@{Configuration=$Configuration;Plans=$plans;AdditionalBytes=$forecast;CurrentBytes=$before.Bytes}
+    $info=[pscustomobject]@{Configuration=$Configuration;Targets=$selections;Plans=$plans;AdditionalBytes=$forecast;CurrentBytes=$before.Bytes}
     $info | ConvertTo-Json -Depth 10 -Compress:$Json
     return
 }
@@ -134,7 +140,7 @@ try {
         if ($Command -notin 'Configure','Verify') { Invoke-CosmicManaged $graph }
         switch ($Command) {
             Build { if ($graph.Name -eq 'Starline') { $artifact=Get-CosmicStarlinePlayer } }
-            Test { Invoke-CosmicTests $graph }
+            Test { foreach ($selection in $selections) { Invoke-CosmicTests $selection } }
             Verify { $artifact=Invoke-CosmicVerificationRun }
             Package { $artifact=New-CosmicPackage }
             { $_ -in 'Run','Studio' } { $launch=Get-CosmicLaunch $graph }

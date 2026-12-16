@@ -9,6 +9,7 @@ $driver=Join-Path $repo 'Tools/Build'
 . "$driver/Storage.ps1"
 . "$driver/Graph.ps1"
 . "$driver/Actions.ps1"
+. "$driver/Starline.ps1"
 $Command='Build'
 $TrustedProject=$null
 function Assert-Rule([bool] $Pass,[string] $Label) {
@@ -56,9 +57,40 @@ foreach ($project in 'Tools/Authoring/Cosmic.Authoring.csproj','Tools/MCP/Transp
 Assert-Rule (!(Select-String -LiteralPath "$repo/cmake/Hosts.cmake" -Pattern 'Samples/')) 'sample-free native hosts'
 Assert-Rule (!(Get-CosmicGraph Scripting).Native.Count) 'independent scripting API'
 Assert-Rule (!(Get-CosmicGraph Runtime).Managed.Count) 'native runtime'
+Assert-Rule (@(Select-CosmicSuites @('README.md','Documentation/Phase1C.md')).Count -eq 0) 'documentation alone'
+Assert-Rule ((Select-CosmicSuites @('Studio/Editor/Program.cs')) -eq 'Studio') 'editor change'
+Assert-Rule ((Select-CosmicSuites @('Samples/Starline/Scripts/Boots.cs')) -eq 'Starline') 'Starline change'
+Assert-Rule ((Select-CosmicSuites @('Player/Managed/Program.cs')) -eq 'Player') 'player change'
+Assert-Rule ((Select-CosmicSuites @('Player/Recording/Film.cpp')) -eq 'Recorder') 'recorder change'
+Assert-Rule ((Select-CosmicSuites @('Tools/MCP/Program.cs')) -eq 'MCP') 'agent host change'
+$choices=@(Select-CosmicSuites @('Engine/Scripting/Project.cs','Studio/Editor/Program.cs','Tools/MCP/Program.cs'))
+Assert-Rule (($choices -join ',') -ceq 'Managed,MCP,Studio') 'shared API selects all managed suites once'
+$graphs=@(foreach ($choice in $choices) { Get-CosmicGraph (Get-CosmicSuite $choice) })
+$combined=Merge-CosmicTestGraphs $graphs
+Assert-Rule ($combined.Native.Count -eq 3 -and $combined.Native.Headless.Count -eq 1 -and
+    $combined.Managed.Count -eq 7 -and $combined.Studio -and $combined.Physics -and $combined.Player) 'shared prerequisites'
+$all=Merge-CosmicTestGraphs @((Get-CosmicGraph ManagedTests),(Get-CosmicGraph HeadlessTests))
+Assert-Rule ($all.Native.Headless.Count -eq 0 -and $all.Native.Physics.Count -eq 1) 'default test build includes bridge'
 $fixture=Join-Path $base "Tests/BuildPolicy-$([guid]::NewGuid().ToString('N'))"
 $logs=Join-Path $fixture 'Temporary/BuildLogs'
 $null=[IO.Directory]::CreateDirectory($logs)
+$slot=Join-Path $fixture 'Interrupted'
+$null=[IO.Directory]::CreateDirectory($slot)
+Set-Content -LiteralPath "$slot/Partial" -Value 'preserve'
+$retry=Get-CosmicCacheSlot $slot '/Complete'
+Assert-Rule ($retry -ceq "$slot-retry1" -and [IO.File]::Exists("$slot/Partial")) 'interrupted preparation retained'
+$null=[IO.Directory]::CreateDirectory($retry)
+Set-Content -LiteralPath "$retry/Complete" -Value 'fixture'
+Assert-Rule ((Get-CosmicCacheSlot $slot '/Complete') -ceq $retry) 'completed retry selected'
+$mirror=Join-Path $fixture 'Mirror'
+$null=[IO.Directory]::CreateDirectory("$mirror/Scripts")
+Set-Content -LiteralPath "$mirror/Game.csproj" -Value 'trusted'
+Set-Content -LiteralPath "$mirror/Scripts/Game.cs" -Value 'one'
+$accepted=Get-CosmicMirrorDigest $mirror
+Set-Content -LiteralPath "$mirror/Scripts/Game.cs" -Value 'two'
+Assert-Rule ($accepted -cne (Get-CosmicMirrorDigest $mirror)) 'changed private source detected'
+Set-Content -LiteralPath "$mirror/Directory.Build.props" -Value 'unexpected'
+Assert-Refused { Get-CosmicMirrorDigest $mirror } 'private project build override'
 $before=@{}
 $after=@{}
 $null=Get-CosmicFootprint $fixture $before
@@ -68,11 +100,13 @@ foreach ($leaf in 'new.obj','game.dll','game.lib','static.lib','tool.exe','readm
     Set-Content -LiteralPath "$native/$leaf" -Value 'test'
 }
 $transcript=Join-Path $logs 'test.log'
-Set-Content -LiteralPath $transcript -Value '  3>Generating shaders/example.h','  Baking textures','csc.dll /out:Game.dll'
+Set-Content -LiteralPath $transcript -Value '  3>Generating shaders/example.h','  Baking textures','csc.dll /out:Game.dll',
+    'Reusing Starline assets','Exporting Starline player'
 $null=Get-CosmicFootprint $fixture $after
 $counts=Get-CosmicWorkCounts $transcript $before $after
 Assert-Rule ($counts.NativeSources -eq 1 -and $counts.Links -eq 2 -and $counts.Archives -eq 1) 'changed native outputs'
 Assert-Rule ($counts.Shaders -eq 1 -and $counts.Cooks -eq 1 -and $counts.ManagedCompiles -eq 1) 'shader, cook and C# transcript'
+Assert-Rule ($counts.GameExports -eq 1 -and $counts.CacheHits -eq 1) 'game export and cache hit'
 $same=Get-CosmicWorkCounts "$logs/absent.log" $after $after
 Assert-Rule (!(($same.PSObject.Properties.Value | Measure-Object -Sum).Sum)) 'no work on unchanged inputs'
 $file=Join-Path $logs "$([guid]::NewGuid().ToString('N')).log"

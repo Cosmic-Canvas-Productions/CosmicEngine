@@ -6,10 +6,12 @@ param(
     [Parameter(Mandatory)] [string] $OutputDirectory,
     [string] $CharacterTools,
     [string] $Python = 'python',
-    [switch] $Install
+    [switch] $Install,
+    [switch] $Development
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+if ($Development -and $Install) { throw 'Use -Development only for a private build mirror.' }
 $kit = (Get-Item -LiteralPath $Runtime).FullName
 $tools = "$kit\bin\Cosmic.Tools\release"
 if (!$CharacterTools) { $CharacterTools = "$kit\examples\Mica" }
@@ -45,9 +47,11 @@ Assert-StarlineFile "$game\API\Cosmic.dll" $api
 Assert-StarlineFile "$game\Game.csproj" (Get-FileHash -LiteralPath "$PSScriptRoot\Game.csproj").Hash
 & $Python -B "$PSScriptRoot\Art\Setup.py" $game
 if ($LASTEXITCODE) { throw 'Station setup failed.' }
-Assert-StarlineFile "$work\Boots.cs" (Get-FileHash -LiteralPath "$PSScriptRoot\Scripts\Boots.cs").Hash
-Assert-StarlineFile "$game\Scripts\Route.cs" (Get-FileHash -LiteralPath "$PSScriptRoot\Scripts\Route.cs").Hash
-Assert-StarlineFile "$game\Assets\Game.scene.json" (Get-FileHash -LiteralPath "$PSScriptRoot\Assets\Game.scene.json").Hash
+if (!$Development) {
+    Assert-StarlineFile "$work\Boots.cs" (Get-FileHash -LiteralPath "$PSScriptRoot\Scripts\Boots.cs").Hash
+    Assert-StarlineFile "$game\Scripts\Route.cs" (Get-FileHash -LiteralPath "$PSScriptRoot\Scripts\Route.cs").Hash
+    Assert-StarlineFile "$game\Assets\Game.scene.json" (Get-FileHash -LiteralPath "$PSScriptRoot\Assets\Game.scene.json").Hash
+}
 # Only the freshly created project receives the original identity and scripts.
 Copy-Item -LiteralPath "$PSScriptRoot\Game.cosmicproject","$PSScriptRoot\Starline.creplay" -Destination $game
 # The private import now represents the existing game. Keep an installed
@@ -74,7 +78,8 @@ foreach ($entry in $reference.assets.PSObject.Properties) {
     Assert-StarlineFile (Join-Path $game $entry.Name) $entry.Value
     if ($entry.Name -ne 'Assets/Game.scene.json') { $generated[$entry.Name]=$entry.Value }
 }
-Write-Host "Verified $($generated.Count-1) regenerated assets, the authored scene, both generated scripts and API $api"
+if ($Development) { Write-Host "Verified $($generated.Count-1) generated assets and API $api for development" }
+else { Write-Host "Verified $($generated.Count-1) regenerated assets, the authored scene, both generated scripts and API $api" }
 
 if ($Install) {
     # Install only generated inputs. Refuse an inconsistent API or local

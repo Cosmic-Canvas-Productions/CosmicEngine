@@ -57,7 +57,7 @@ function Get-CosmicGraph([string] $Name) {
     }
     if ($Command -eq 'Studio' -and !$TrustedProject) { $projects['Relay']='Samples/Games/Relay/Relay.csproj' }
     if ($desktop.Count) { $jobs.Desktop=$desktop.ToArray() }
-    if (!$jobs.Count -and !$projects.Count) { throw "Unknown build target $Name" }
+    if (!$jobs.Count -and !$projects.Count -and $Name -notin 'BuildPolicy','Shader') { throw "Unknown build target $Name" }
     [pscustomobject]@{
         Name=$Name; Native=$jobs; Managed=$projects; Player=$player; Studio=$studio
         Headless=$hostTools; Physics=$physics
@@ -68,6 +68,10 @@ function Get-CosmicGraph([string] $Name) {
 
 function Get-CosmicSuite([string] $Name) {
     switch ($Name) {
+        'Player' { 'Orbit' }
+        'Starline' { 'Starline' }
+        'BuildPolicy' { 'BuildPolicy' }
+        'Shader' { 'Shader' }
         'Core' { 'CoreTests' }
         'Headless' { 'HeadlessTests' }
         'Physics' { 'PhysicsTests' }
@@ -81,24 +85,61 @@ function Get-CosmicSuite([string] $Name) {
     }
 }
 
-function Get-CosmicAffected([string] $Root) {
-    $paths = @(& git -C $Root diff --name-only HEAD --)
-    if ($LASTEXITCODE) { throw 'Cannot determine modified files.' }
-    $paths += @(& git -C $Root ls-files --others --exclude-standard)
-    if ($LASTEXITCODE) { throw 'Cannot determine new files.' }
-    $selected = foreach ($path in $paths) {
-        switch -Regex ($path) {
+function Select-CosmicSuites([string[]] $ChangedFiles) {
+    $selected = foreach ($path in $ChangedFiles) {
+        switch -Regex ($path.Replace('\','/')) {
             '\.md$|^Documentation/' { continue }
             '^Engine/Core/|^Tests/(Core|Actions|Playback|FrameScheduler|Diagnostics)\.' { 'Core'; continue }
-            '^Engine/Physics/' { 'Physics'; continue }
+            '^Engine/Physics/|^Tests/Physics' { 'Physics'; continue }
             '^Player/Recording/|^Tests/PlayerFilm' { 'Recorder'; continue }
+            '^Player/|^Samples/Games/Orbit/' { 'Player'; continue }
             '^Engine/(Renderer|Diagnostics)/|^Tests/(RenderGraph|BenchmarkRecorder|Film)\.' { 'Renderer'; continue }
-            '^Studio/' { 'Studio'; continue }
-            '^Tools/(Authoring|MCP|CommandLine)/' { 'MCP'; continue }
+            '^Studio/|^Tests/Managed/StudioChecks/' { 'Studio'; continue }
+            '^Tools/MCP/' { 'MCP'; continue }
+            '^Tools/CommandLine/|^Tests/Managed/' { 'Managed'; continue }
+            '^Tools/Authoring/|^Engine/(Scripting/|Version\.json)|^Templates/' { 'Managed'; 'MCP'; 'Studio'; continue }
             '^Samples/Lightwell/' { 'Lightwell'; continue }
+            '^Samples/Starline/|^Tools/Build/Starline\.ps1$' { 'Starline'; continue }
+            '^Samples/Games/' { 'Managed'; continue }
             '^Engine/(Storage|Scene|Content|Interop|Animation)/' { 'Headless'; continue }
+            '^cmake/(FinishShader|CheckShaders|Shaders)\.cmake$|^Tests/ShaderIncremental\.ps1$' { 'Shader'; continue }
+            '^Cosmic\.ps1$|^Tools/Build/|^Tests/BuildPolicy\.ps1$' { 'BuildPolicy'; continue }
             default { 'Core'; 'Headless'; 'Recorder'; 'Renderer' }
         }
     }
     $selected | Sort-Object -Unique
+}
+
+function Get-CosmicAffected([string] $Root) {
+    $changed = @(& git -C $Root -c core.quotepath=false diff --no-renames --name-only HEAD --)
+    if ($LASTEXITCODE) { throw 'Cannot determine modified files.' }
+    $changed += @(& git -C $Root -c core.quotepath=false ls-files --others --exclude-standard)
+    if ($LASTEXITCODE) { throw 'Cannot determine new files.' }
+    Select-CosmicSuites $changed
+}
+
+# One dependency traversal for multiple affected suites. An empty native
+# target list requests the default tree, which includes the focused targets.
+function Merge-CosmicTestGraphs([object[]] $Graphs) {
+    if ($Graphs.Count -eq 1) { return $Graphs[0] }
+    $jobs = [ordered]@{}
+    $projects = [ordered]@{}
+    foreach ($graph in $Graphs) {
+        foreach ($area in $graph.Native.Keys) {
+            $targets=$graph.Native[$area]
+            if (!$jobs.Contains($area)) { $jobs[$area]=$targets }
+            elseif (!$targets.Count -or !$jobs[$area].Count) { $jobs[$area]=@() }
+            else { $jobs[$area]=@(($jobs[$area]+$targets) | Sort-Object -Unique) }
+        }
+        foreach ($key in $graph.Managed.Keys) { $projects[$key]=$graph.Managed[$key] }
+    }
+    if ($jobs.Contains('Desktop') -and $jobs.Desktop -contains 'CosmicDesktopHosts') {
+        $jobs.Desktop=@($jobs.Desktop | Where-Object { $_ -notin 'CosmicOrbitHost','CosmicEditorHost' })
+    }
+    [pscustomobject]@{
+        Name='Affected'; Native=$jobs; Managed=$projects
+        Player=$Graphs.Player -contains $true; Studio=$Graphs.Studio -contains $true
+        Headless=$Graphs.Headless -contains $true; Physics=$Graphs.Physics -contains $true
+        Demo=$Graphs.Demo -contains $true; Samples=$Graphs.Samples -contains $true
+    }
 }

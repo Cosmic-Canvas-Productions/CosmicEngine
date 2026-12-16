@@ -26,6 +26,8 @@ A checked item requires evidence. Keep historical GPU pressure, the earlier isol
 
 ## Development checks
 
+- **Selective work.** [The shader probe](../Tests/ShaderIncremental.ps1) passed eight stages. The entire renderer adopted separate completion stamps for 112 shaders while preserving all generated header hashes and timestamps. No native recompilation or link was needed. The unchanged follow-up took 5.359 s. The [build driver](../Cosmic.ps1) also refused a concurrent request while serving a verified Starline cache hit in 15.664 s. See the [migration report](Phase1CMigrationReport.md) for measurements and log names.
+
 - **Versioned package.** [Protocol tests](../Tests/Compatibility.py) with the second trial kit and a trusted 224 installation passed in 49.8 s. The reader also compared the verified archived 171, 284 and Phase 1B kits. Five templates received exact pins. Metadata rejection, source preservation, stale plans, prefab and level identity, isolated validation failure, a published copy and its 80-tick playback passed. Startup reported readiness, repair and trust failure. A private damaged kit failed verification. See `out/Logs/compat01.log` and the [migration log](Phase1CMigrationReport.md).
 
 - **Agent identity.** The project agent checked the engine's declared features separately from granted tools in both the restricted and authoring sessions. All 546 calls passed, including bad source, repair, undo, redo, migration and play checks. See `out/Logs/agentPins.log`.

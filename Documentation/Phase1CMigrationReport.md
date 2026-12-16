@@ -1,6 +1,6 @@
 # Cosmic Engine · Phase 1C migration report
 
-**In progress · 16 December 2026, 19:56 Athens time**
+**In progress · 16 December 2026, 20:01 Athens time**
 Work is on `codex/phase-1c`. The protected starting point is `baseline-phase-1b` at `034d9f9`. The local Phase 1B candidate is still the known-good fallback.
 
 This is the running migration log. Update the status and append a dated entry after each milestone, material failure or change in direction. Keep measured results separate from planned checks. Times below are local to the development machine. Logs under `out/` belong to this workspace and are excluded from Git.
@@ -13,10 +13,10 @@ This is the running migration log. Update the status and append a dated entry af
 | --- | --- | --- |
 | Preservation | Baseline recorded for 165,193 protected files and 2,242 hashes | Recheck after integrated verification |
 | Source migration | Player, Engine, Studio, Tools, Tests, Templates and Samples have their own responsibilities | Clean source build and SDK consumer checks |
-| Daily builds | Independent targets and offline inputs work. A repeat StudioKit build did no compilation, linking, shader or asset work | Controlled dependency changes and interrupted work |
+| Daily builds | Independent targets and offline inputs work. A repeat StudioKit build did no compilation, linking, shader or asset work | Clean checkout and controlled source edits |
 | Runtime and agents | Targeted CPU, physics, renderer, recorder, managed, Studio and MCP checks passed | Full Windows and Starline regression runs |
 | Engine selection and upgrades | Four historical installations identified. A 224 game upgraded and exported in a private copy | Repeat against the integrated clean package |
-| Storage | New output measured 3.47 GiB after protocol verification. Drive D had about 685 GiB free | Track growth against the 40 GiB warning and 50 GiB budget |
+| Storage | New output measured 3.63 GiB after focused playback. Drive D had about 685 GiB free | Track growth against the 40 GiB warning and 50 GiB budget |
 
 ## Migration log
 
@@ -46,6 +46,10 @@ The [repeatable compatibility checks](../Tests/Compatibility.py) passed in 49.8 
 ### 16 December · 19:56 · Incremental shaders and missing output recovery
 
 A minimal MSBuild experiment exposed a missing-header failure when only the compilation stamp was tracked. [The regression test](../Tests/ShaderIncremental.ps1) now covers edits to a Slang include, identical output, changed code, missing headers, a same-length corruption with a preserved timestamp and subsequent reuse. All eight steps passed. The full renderer compiled 112 shader variants once to adopt the new rules in 38.679 s. All 112 prior header hashes **and timestamps** stayed identical, with zero C++ compilations or links. A repeat took 5.359 s with zero shader work. See `out/Logs/rendererRule.log`. Nested offline verification now forwards offline mode to all native configuration stages. The clean build can use a read-only art directory.
+
+### 16 December · 20:01 · Selected tests, cache reuse and build locking
+
+The [build policy suite](../Tests/BuildPolicy.ps1) now tests affected-file selection, coalescing shared prerequisites, interrupted cache entries, changed source and unexpected MSBuild inputs. The focused Player test reproduced Orbit at tick 32 with all 138 matrices. `Test -Affected` chose build policy and Starline. It cooked once, exported once and passed all 6,420 ticks, 315 matrices, world, UI and 48 kHz stereo comparisons. The next build took 15.664 s with one verified player cache hit, zero compiles, links, cooks or exports, and 18,336 bytes of additional records. A simultaneous second request was refused by the build lock. Cleanup preview removed zero files. Output now uses 3.63 GiB. See `out/Logs/starFocused.json` and `out/Logs/starHit.json`.
 
 ## Boundaries and recovery
 
