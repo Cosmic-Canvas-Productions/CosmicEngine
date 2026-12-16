@@ -13,7 +13,7 @@
 #include <Managed/GameOverlay.hpp>
 #include <Scene/Publication.hpp>
 
-#include "Film.hpp"
+#include "../../Player/Recording/Film.hpp"
 #include "../Common/Benchmark.hpp"
 #include "../Common/ManagedScene.hpp"
 #include "../Lightwell/Gallery.hpp"

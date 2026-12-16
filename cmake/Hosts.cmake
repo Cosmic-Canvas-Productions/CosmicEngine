@@ -6,7 +6,7 @@ add_library(CosmicOrbitHost SHARED EXCLUDE_FROM_ALL Samples/Orbit/Player.cpp Sam
     Engine/Managed/ScriptABI.h Engine/Managed/ScriptWorld.hpp Engine/Managed/ScriptWorld.cpp)
 target_compile_definitions(CosmicOrbitHost PRIVATE CosmicNative_EXPORTS COSMIC_PLAYER)
 target_sources(CosmicOrbitHost PRIVATE
-    Samples/Orbit/Film.hpp Samples/Orbit/Film.cpp
+    Player/Recording/Film.hpp Player/Recording/Film.cpp
     Engine/Managed/Runtime.h Engine/Managed/Runtime.cpp Engine/Managed/Play.hpp
     Engine/Managed/PlayerScene.hpp Engine/Managed/GameView.hpp
     Engine/Managed/PlayerStream.hpp Engine/Managed/PlayerStream.cpp
@@ -16,7 +16,7 @@ target_compile_definitions(CosmicOrbitHost PRIVATE COSMIC_SOUND_OUTPUT)
 target_link_libraries(CosmicOrbitHost PRIVATE Cosmic::ContentRenderer Cosmic::Application Cosmic::Storage Cosmic::AudioOutput)
 cosmic_warnings(CosmicOrbitHost)
 if(COSMIC_BUILD_TESTS)
-    add_executable(CosmicFilmTests Tests/PlayerFilm.cpp Samples/Orbit/Film.cpp)
+    add_executable(CosmicFilmTests Tests/PlayerFilm.cpp Player/Recording/Film.cpp)
     target_link_libraries(CosmicFilmTests PRIVATE Cosmic::Scene SDL3::SDL3)
     cosmic_warnings(CosmicFilmTests)
     add_test(NAME player.film COMMAND CosmicFilmTests)

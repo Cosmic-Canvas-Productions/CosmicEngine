@@ -13,7 +13,7 @@ On 16 December 2026 the clean local `codex/phase-1b` branch ended at `034d9f9b91
 ## Acceptance checklist
 
 - [x] Record decisions, preserve the baseline and check historical input identities.
-- [ ] Isolate development and verification output. Check dependency reuse and storage preview.
+- [x] Isolate development and verification output. Check dependency reuse and storage preview.
 - [ ] Exercise independent builds, unchanged requests, dependency edits and error handling.
 - [ ] Check the migrated Player, engine, Studio, CLI, MCP, SDK, templates and games.
 - [ ] Verify installation descriptors, legacy readers, pinned choices, unsupported input and a reversible upgrade.
@@ -28,3 +28,5 @@ A checked item requires evidence. Keep historical GPU pressure, the earlier isol
 - **Incremental requests.** A Release scripting request compiled the managed API once. The repeated request took 2.896 s with no compiler or cook work. These are development observations on the reference machine. Capture final results after source migration.
 - **Storage.** [The policy tests](../Tests/BuildPolicy.ps1) exercised path containment, independent target selection, an exclusive file lock, modified and unknown files and preview-only behavior. An over-budget request, insufficient free space and redirected output were refused. The preview selected one eligible unchanged fixture and removed nothing.
 - **Physics.** The first isolated Jolt compilation encountered MSVC C1902 with a forced shared compiler database. The module now leaves symbols to the configuration and uses embedded debug information for Debug and RelWithDebInfo on MSVC. Release built successfully. All 16 physics tests passed including determinism, parallel simulation and allocations.
+- **Studio kit.** Initial incremental assembly of the Release kit took 121 s. The unchanged request took 25.409 s, with no compile, link, shader or cook work observed. Most of the time went to build graph traversal.
+- **First move.** Both recorder files moved unchanged into Player/Recording. The renderer water surface files stayed in place. The native recorder test passed. The managed player rejected 21 invalid requests. An eight-frame take at 480 × 270 matched 138 replayed world matrices after 16 ticks. Ordinary capture without recording ran 32 ticks. Both runs reported zero validation errors and zero managed fixed callback bytes. A 1 MiB image limit failed without publishing a take. The initial PowerShell log assertion used the wrong positional argument. Checking the recorded error and absence of a published folder separately confirmed rejection.
