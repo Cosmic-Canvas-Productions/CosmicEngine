@@ -2,13 +2,13 @@
 
 #include "Board.hpp"
 
-#include <Renderer/StandardModel.hpp>
+#include <Content/ProceduralGallery.hpp>
 #include <Renderer/Emitters.hpp>
 
 namespace lightwell {
 
-enum class Style { Classic, Carnelian };
-cosmic::standard::Model createModel(Style style = Style::Classic);
+using cosmic::gallery::Style;
+using cosmic::gallery::createModel;
 
 class Gallery {
 public:

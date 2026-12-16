@@ -14,9 +14,8 @@
 #include <Scene/Publication.hpp>
 
 #include "../../Player/Recording/Film.hpp"
-#include "../Common/Benchmark.hpp"
-#include "../Common/ManagedScene.hpp"
-#include "../Lightwell/Gallery.hpp"
+#include <Diagnostics/Benchmark.hpp>
+#include <Content/GalleryBindings.hpp>
 
 #include <algorithm>
 #include <array>
@@ -225,9 +224,9 @@ struct PlayerAssets {
             for (const auto& warning : imported->library().warnings()) std::cerr << "Import warning: " << warning << '\n';
         } else {
             auto catalog = sc::AssetCatalog::load(path);
-            gallery.emplace(lightwell::createModel());
-            const auto slots = sample::meshSlots(*gallery);
-            publication = sc::Publication::bind(scene,scene.revision(),std::move(catalog),slots,sample::materialSources);
+            gallery.emplace(cosmic::gallery::createModel());
+            const auto slots = cosmic::gallery::meshSlots(*gallery);
+            publication = sc::Publication::bind(scene,scene.revision(),std::move(catalog),slots,cosmic::gallery::materialSources);
             procedural = gallery->createScene();
             publication->publish(scene,*procedural);
         }
@@ -441,7 +440,7 @@ Report play(const char* source, const char* catalog, const char* capture, const 
                   << " chartScratchPeak=" << initial.chartScratchPeak
                   << " imageScratchPeak=" << initial.imageScratchPeak << std::endl;
     }
-    Benchmark timing(csv ? settings.frames : 0);
+    cosmic::diagnostics::Benchmark timing(csv ? settings.frames : 0);
     RendererOptions options;
     if (stream) options.allocationLimit=stream->deviceLimit();
     if (assets.characters) options.allocationLimit=uint64_t(settings.motion->gpuMiB)<<20;
@@ -616,7 +615,7 @@ Report play(const char* source, const char* catalog, const char* capture, const 
         view.time = float(app.simulation().seconds());
         view.cut = cut;
         view.resetTransport=restartLighting;
-        sample::illuminate(view,assets.lights());
+        cosmic::gallery::illuminate(view,assets.lights());
         if (settings.readUi) overlay.attach(view);
         const bool finished=liveReplay ? app.simulation().atTickLimit() && !frame.held :
                                          frame.index+1==settings.frames;

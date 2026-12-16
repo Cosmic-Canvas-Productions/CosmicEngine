@@ -148,7 +148,7 @@ Use `context.Shared<T>()` for a class with a public parameterless constructor. A
 
 ### Orbit assets
 
-The [sample host](../Samples/Orbit/Player.cpp) uses the [procedural library](../Samples/Lightwell/Gallery.cpp) shared with Lightwell. The first camera in document order is active. Each sample mesh uses one material. The player supplies its own daylight rig and supports up to 64 authored point lights. The [project catalog](../Managed/Orbit/Orbit.assets.json) maps stable IDs to provider keys. Use `--catalog FILE` for an alternative mapping of the same provider. A different library needs its own [provider bindings](AssetCatalog.md).
+The [sample host](../Samples/Orbit/Player.cpp) uses the [procedural library](../Engine/Content/ProceduralGallery.cpp) shared with Lightwell. The first camera in document order is active. Each sample mesh uses one material. The player supplies its own daylight rig and supports up to 64 authored point lights. The [project catalog](../Managed/Orbit/Orbit.assets.json) maps stable IDs to provider keys. Use `--catalog FILE` for an alternative mapping of the same provider. A different library needs its own [provider bindings](AssetCatalog.md).
 
 | Kind | Stable IDs |
 | --- | --- |

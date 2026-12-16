@@ -333,11 +333,22 @@ include(cmake/Animation.cmake)
 include(cmake/Scene.cmake)
 include(cmake/Storage.cmake)
 include(cmake/Content.cmake)
+
+# Common clients of the renderer. Neither host needs to compile a demo.
+add_library(CosmicGallery STATIC Engine/Content/ProceduralGallery.cpp)
+add_library(Cosmic::Gallery ALIAS CosmicGallery)
+add_library(CosmicDiagnostics STATIC Engine/Diagnostics/Benchmark.cpp)
+add_library(Cosmic::Diagnostics ALIAS CosmicDiagnostics)
+foreach(target CosmicGallery CosmicDiagnostics)
+    target_link_libraries(${target} PUBLIC Cosmic::Renderer)
+    cosmic_warnings(${target})
+endforeach()
 if(PROJECT_IS_TOP_LEVEL AND WIN32 AND MSVC AND CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "x64")
     include(cmake/SDK.cmake)
 endif()
 add_custom_target(CosmicRuntime DEPENDS CosmicApplication CosmicAudioOutput CosmicContentRenderer
-    CosmicStorage CosmicSceneRenderer CosmicRenderer CosmicAnimation CosmicCloth CosmicContent)
+    CosmicStorage CosmicSceneRenderer CosmicRenderer CosmicAnimation CosmicCloth CosmicContent
+    CosmicGallery CosmicDiagnostics)
 if(COSMIC_DESKTOP_HOSTS AND WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8)
     include(cmake/Hosts.cmake)
 endif()
@@ -369,7 +380,7 @@ set(GARDEN_SOURCES Samples/Renderer/GardenBindings.cpp Samples/Renderer/GardenMo
 add_executable(CosmicSandbox Samples/Renderer/Main.cpp Samples/Renderer/Daylight.hpp Samples/Renderer/SunClock.hpp
     Samples/Renderer/PhotoCamera.hpp Samples/Renderer/Orrery.cpp Samples/Renderer/Orrery.hpp
     ${TEXTILE_SOURCES} ${GARDEN_SOURCES} Samples/Renderer/Sponza.cpp Samples/Renderer/ColumnDemo.cpp Samples/Renderer/ColumnDemo.hpp
-    Samples/Renderer/Shots.cpp Samples/Renderer/SoakRun.cpp Samples/Renderer/SoakRun.hpp Samples/Common/Benchmark.cpp)
+    Samples/Renderer/Shots.cpp Samples/Renderer/SoakRun.cpp Samples/Renderer/SoakRun.hpp)
 if(COSMIC_SPONZA)
     if(NOT EXISTS "${SPONZA_FBX}")
         message(FATAL_ERROR "Missing ${SPONZA_FBX}. Use -DCOSMIC_SPONZA=OFF for the procedural sample only.")
@@ -421,7 +432,7 @@ option(COSMIC_COOK_BC7 "Cook compressed mip chains for the sample" OFF)
 if(COSMIC_COOK_BC7)
     include(cmake/TextureCooker.cmake)
 endif()
-target_link_libraries(CosmicSandbox PRIVATE CosmicApplication CosmicRenderer CosmicCloth SponzaMaps SDL3::SDL3)
+target_link_libraries(CosmicSandbox PRIVATE CosmicDiagnostics CosmicApplication CosmicRenderer CosmicCloth SponzaMaps SDL3::SDL3)
 if(WIN32)
     target_link_libraries(CosmicSandbox PRIVATE Psapi)
 endif()

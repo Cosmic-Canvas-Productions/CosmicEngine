@@ -1,6 +1,6 @@
 #include "Gallery.hpp"
 #include "Editing.hpp"
-#include "../Common/Benchmark.hpp"
+#include <Diagnostics/Benchmark.hpp>
 #include "../Common/Pointer.hpp"
 #include "../Common/Inset.hpp"
 #include <Application/Application.hpp>
@@ -385,7 +385,7 @@ void run(const Options& options) {
     const auto& model = modelFor(style);
     const auto geometry = geometryFor(style);
     auto game = std::make_unique<Session>(options.level,model,options.camera);
-    Benchmark timing(options.benchmark ? options.frames : 0);
+    cosmic::diagnostics::Benchmark timing(options.benchmark ? options.frames : 0);
     auto config = options.renderer;
     if (!automated || options.inset) config.viewportCapacity = 1;
     if (options.benchmark && options.inset)
@@ -833,7 +833,7 @@ void run(const Options& options) {
     if (options.benchmark) {
         if (options.renderer.presentTiming) timing.collectPresentation(*renderer,true);
         timing.report(options.benchmarkFile);
-        Benchmark::reportMemory(renderer->memoryStats(),false);
+        cosmic::diagnostics::Benchmark::reportMemory(renderer->memoryStats(),false);
     }
     std::cout << "Lightwell presented " << submitted << " frames\n";
 }

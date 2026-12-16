@@ -12,6 +12,8 @@
 #include <iostream>
 #include <stdexcept>
 
+namespace cosmic::diagnostics {
+
 Benchmark::Benchmark(size_t expectedFrames) : expected(expectedFrames) {
     if (expected > 65536) throw std::invalid_argument("Benchmark history exceeds 65536 frames");
     frames.reserve(expected);
@@ -301,3 +303,5 @@ void Benchmark::reportMemory(const cosmic::MemoryStats& stats, bool detailed) {
         std::cout << "  Ray queues MiB=" << double(stats.rayQueueBytes)/mib << '\n';
     std::cout << std::defaultfloat << std::setprecision(6);
 }
+
+} // namespace cosmic::diagnostics

@@ -1,6 +1,5 @@
 #include "Viewport.hpp"
-#include "../../Samples/Common/ManagedScene.hpp"
-#include "../../Samples/Lightwell/Gallery.hpp"
+#include <Content/GalleryBindings.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -133,9 +132,9 @@ void CosmicViewport::build(const CosmicViewSource& input, OffscreenTarget output
         frames.reserve(input.slots);
     } else if (input.library) next.build(input.library);
     else {
-        next.model = std::make_unique<standard::Model>(lightwell::createModel());
-        const auto slots = sample::meshSlots(*next.model);
-        const auto ids = input.catalog->bind(slots,sample::materialSources);
+        next.model = std::make_unique<standard::Model>(cosmic::gallery::createModel());
+        const auto slots = cosmic::gallery::meshSlots(*next.model);
+        const auto ids = input.catalog->bind(slots,cosmic::gallery::materialSources);
         next.bound.publication = std::make_unique<scene::Publication>(ids.meshes,ids.materials);
         next.bound.target = next.model->createScene();
     }
@@ -193,7 +192,7 @@ CosmicViewFrame CosmicViewport::draw(const CosmicViewRequest& request, std::span
     if (cast) cast->sample(frames,120,workers.get());
     auto& target=targetScene();
     if (previewObject) preview.apply(target,previewLocal);
-    sample::illuminate(view,previewObject ? preview.lights() : bindings().lights());
+    cosmic::gallery::illuminate(view,previewObject ? preview.lights() : bindings().lights());
     while (renderer->pollPick()) {} // Discard any result from a failed draw.
     for (uint32_t i = 1; i < request.samples; ++i) {
         if (!renderer->render(view,target)) throw std::runtime_error("Offscreen accumulation failed");

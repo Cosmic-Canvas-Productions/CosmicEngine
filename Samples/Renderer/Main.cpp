@@ -8,7 +8,7 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include "ColumnDemo.hpp"
-#include "../Common/Benchmark.hpp"
+#include <Diagnostics/Benchmark.hpp>
 #include "SoakRun.hpp"
 #include "../Common/Pointer.hpp"
 #include "../Common/Inset.hpp"
@@ -914,7 +914,7 @@ void run(const Options& options) {
         for (int i = 0; i < options.captureFrames; ++i)
             (void)framePath(options.sequence,options.firstFrame+unsigned(i),options.linearSequence);
     }
-    Benchmark timing(options.benchmark && options.soakFile.empty() ? size_t(options.captureFrames) : 0);
+    cosmic::diagnostics::Benchmark timing(options.benchmark && options.soakFile.empty() ? size_t(options.captureFrames) : 0);
     SoakRun soak;
     auto config = options.renderer;
     if (!options.orrery && !config.colorChart && (!automated || options.inset)) config.viewportCapacity = 1;
@@ -1576,7 +1576,7 @@ void run(const Options& options) {
         if (s.failed) std::cerr << "Texture fallback: " << s.lastError << '\n';
     }
     if (options.benchmark || options.renderer.profile)
-        Benchmark::reportMemory(renderer->memoryStats(), options.renderer.profile);
+        cosmic::diagnostics::Benchmark::reportMemory(renderer->memoryStats(), options.renderer.profile);
     if (options.smoke && options.capture && !testVelocity && !testHistory) {
         verifyCapture(options.capture, window, options);
         if (options.column) ColumnDemo::verify(options.capture);

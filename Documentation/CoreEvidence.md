@@ -351,7 +351,7 @@ The [reference and new PNG hashes](../build/core124/compareVerified/captures.csv
 
 ## Timing recorder
 
-At 65,536 frames with two cameras, [both Lightwell executables](../build/core124/longBoard/summary.csv) stalled on frame 61,450. Scene preparation took less than 0.003 ms. The [timing collector](../Samples/Common/Benchmark.cpp) recorded GPU passes as the frame fences completed. Each pass grew its history vector independently. On long runs, many of those vectors exhausted their capacity together. Reading results can therefore affect the duration of a later render call.
+At 65,536 frames with two cameras, [both Lightwell executables](../build/core124/longBoard/summary.csv) stalled on frame 61,450. Scene preparation took less than 0.003 ms. The [timing collector](../Engine/Diagnostics/Benchmark.cpp) recorded GPU passes as the frame fences completed. Each pass grew its history vector independently. On long runs, many of those vectors exhausted their capacity together. Reading results can therefore affect the duration of a later render call.
 
 A [CPU-only replay](../build/core124/recorder/Replay.cpp) fed the same 71 pass names and 4,587,521 observed samples to [the previous collector](../build/core124/recorder/original/Benchmark.cpp) and the revised one. It counted ordinary, array and aligned C++ allocations during the primary and inset timing callbacks. This excludes the frame vector, loading the tape, the renderer and writing the final CSV. The [six runs](../build/core124/recorder/summary.csv) alternated the source timelines within each set of three. Each included 65,527 callback pairs between the first eight frames and the final capture.
 

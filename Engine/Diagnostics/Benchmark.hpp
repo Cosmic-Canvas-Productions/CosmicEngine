@@ -6,6 +6,8 @@
 #include <string_view>
 #include <vector>
 
+namespace cosmic::diagnostics {
+
 class Benchmark {
 public:
     explicit Benchmark(size_t expectedFrames);
@@ -40,3 +42,5 @@ private:
     Histogram gpuTime, insetTime;
     std::map<std::string, std::vector<std::pair<size_t, double>>> byPass;
 };
+
+} // namespace cosmic::diagnostics
