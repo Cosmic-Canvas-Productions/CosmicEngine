@@ -120,6 +120,26 @@ try {
     $player = "$stage\Studio\bin\Cosmic.Player\release"
     $manifest.managedVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo("$player\Cosmic.dll").ProductVersion
     $manifest.apiSha256 = Get-CandidateHash "$player\Cosmic.dll"
+    # Read the completed archives as data. A second kit can expose an
+    # identical scripting API without being the project's selected engine.
+    $metadata="$stage\Studio\bin\Cosmic.Engine.json"
+    $version="$project\Game.cosmicversion"
+    if ([IO.File]::Exists($metadata) -or [IO.File]::Exists($version)) {
+        $profile=Read-CandidateJson $metadata
+        $pin=Read-CandidateJson $version
+        $kit=Read-CandidateJson "$stage\Studio\CosmicStudio.json"
+        if ($profile.cosmicEngine -ne 1 -or $pin.cosmicVersion -ne 1 -or $pin.policy -cne 'pinned' -or
+            $pin.projectId -cne $ref.id -or $pin.requirements.apiHash -ne $manifest.apiSha256 -or
+            $kit.contentId -cnotmatch '^[A-F0-9]{64}$' -or $pin.preferredEngine.contentId -cne $kit.contentId -or
+            $pin.preferredEngine.version -cne $profile.version) {
+            throw 'The verified editable project and Studio archive select different installations.'
+        }
+        $manifest.engine=[ordered]@{
+            version=$profile.version; channel=$profile.channel; build=$profile.build
+            revision=$profile.provenance.revision; tree=$profile.provenance.tree
+            contentId=$kit.contentId; hubProtocol=$profile.hubProtocol
+        }
+    }
     foreach ($api in "$project\API","$game","$stage\Studio\bin\Cosmic.Studio\release","$stage\Studio\bin\Cosmic.Tools\release") {
         Confirm-CandidateFile "$api\Cosmic.dll" $manifest.apiSha256
     }

@@ -101,9 +101,15 @@ if ($Verify) {
         ![string]::Equals($encoding.GetString([IO.File]::ReadAllBytes($output)),$json,[StringComparison]::Ordinal)) {
         throw 'The Studio descriptor differs from the extracted kit.'
     }
-    $inspection=dotnet $tool --engine-info --kit $root | ConvertFrom-Json
-    if ($LASTEXITCODE -or $inspection.status -cne 'verified' -or $inspection.installation.contentId -cne $contentId) {
-        throw 'Independent engine and Studio payload checks disagree.'
+    if ([IO.File]::Exists($metadataPath)) {
+        $inspection=dotnet $tool --engine-info --kit $root | ConvertFrom-Json
+        if ($LASTEXITCODE -or $inspection.status -cne 'verified' -or $inspection.installation.contentId -cne $contentId) {
+            throw 'Independent engine and Studio payload checks disagree.'
+        }
+    } elseif ($contentId -cnotin '194AD1739B008AC9E1EBCB189C4CB01EA5850DB19B5D1EC69B7764FBD6CEAAE6',
+                            'D2EB348E0C71A897D5DAEC86BDFDA6258F69EA716E1D6D2CF76142EB159332CA') {
+        # Only the two known five-template payloads predate --engine-info.
+        throw 'Missing engine metadata for a versioned or unknown Studio installation.'
     }
     Write-Host "Verified Studio content $contentId with $($templates.Count) templates and $($files.Count) file hashes."
 } else {

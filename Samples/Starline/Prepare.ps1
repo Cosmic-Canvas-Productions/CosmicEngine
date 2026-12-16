@@ -60,6 +60,7 @@ $versionPath=Join-Path $game 'Game.cosmicversion'
 if (Test-Path -LiteralPath $versionPath -PathType Leaf) {
     $pin=Get-Content -LiteralPath $versionPath -Raw | ConvertFrom-Json
     $pin.projectId=$manifest.id
+    $pin.requirements.sceneFormat=(Get-Content -LiteralPath "$game\Assets\Game.scene.json" -Raw | ConvertFrom-Json -AsHashtable).cosmicScene
     $pin.requirements.required=@('audio','character','game-ui')
     $pin | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $versionPath -Encoding utf8NoBOM
 }

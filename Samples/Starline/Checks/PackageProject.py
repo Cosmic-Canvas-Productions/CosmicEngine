@@ -35,8 +35,12 @@ def package(kit, project, dest):
     if engine.exists() or (project/'Game.cosmicversion').exists():
         pin = json.loads((project/'Game.cosmicversion').read_text(encoding='utf-8-sig'))
         descriptor = json.loads((kit/'CosmicStudio.json').read_text(encoding='utf-8-sig'))
-        if (pin['projectId'] != reference['id'] or pin['policy'] != 'pinned' or
+        profile = json.loads(engine.read_text(encoding='utf-8-sig'))
+        if (pin['cosmicVersion'] != 1 or pin['projectId'] != reference['id'] or pin['policy'] != 'pinned' or
                 pin['preferredEngine']['contentId'] != descriptor['contentId'] or
+                pin['preferredEngine']['version'] != profile['version'] or
+                pin['requirements']['sceneFormat'] != 2 or pin['requirements']['content'] != 'character' or
+                not {'audio', 'character', 'game-ui'}.issubset(pin['requirements']['required']) or
                 pin['requirements']['apiHash'].lower() != files['API/Cosmic.dll'][1]):
             raise ValueError('Unexpected Starline engine pin')
         add(project, 'Game.cosmicversion')

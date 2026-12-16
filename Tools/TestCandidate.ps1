@@ -107,6 +107,20 @@ try {
     $env:NUGET_PACKAGES = (New-Item -ItemType Directory -Path "$out\Fresh packages").FullName
     $env:DOTNET_CLI_HOME = (New-Item -ItemType Directory -Path "$out\First run").FullName
     & "$PSScriptRoot\StudioInfo.ps1" -Kit "$out\Studio" -Verify
+    $project="$out\Projects\Starline"
+    if ($meta.Contains('engine') -or [IO.File]::Exists("$out\Studio\bin\Cosmic.Engine.json") -or
+        [IO.File]::Exists("$project\Game.cosmicversion")) {
+        $tool="$out\Studio\bin\Cosmic.Tools\release\Cosmic.Tools.dll"
+        $check=dotnet $tool --check-compatibility $project --kit "$out\Studio" --operation record | ConvertFrom-Json
+        if ($LASTEXITCODE -or $check.protocol -ne 1 -or $check.status -cne 'exact' -or !$check.result.canOpen -or
+            $check.installation.contentId -cne $meta.engine.contentId -or
+            $check.installation.engine.version -cne $meta.engine.version -or
+            $check.installation.engine.provenance.revision -cne $meta.engine.revision) {
+            throw 'The relocated project does not match the candidate engine.'
+        }
+        $check | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath "$out\Compatibility.json" -Encoding utf8NoBOM
+        Write-Host "Verified relocated project pin for $($meta.engine.version) at $($meta.engine.contentId)"
+    }
     & "$out\Play Starline.cmd" --check
     if($LASTEXITCODE){throw 'Player launcher failed'}
     & "$out\Open Starline.cmd" --check *> "$out\Launch.log"
@@ -114,7 +128,6 @@ try {
     $launch=Get-Content -LiteralPath "$out\Launch.log" -Raw
     if(!$launch.Contains('Studio ready') -or $launch -match 'Opened for repair|VUID-|Unhandled exception|Validation Error\b'){throw "Check editor output $launch"}
     Get-Item -LiteralPath "$out\UserData\Review\Studio.png" | Select-Object Name,Length
-    $project="$out\Projects\Starline"
     if ($StarlineVerification) {
         $StarlineVerification=(Get-Item -LiteralPath $StarlineVerification).FullName
         $trace=New-Item -ItemType Directory -Path "$out\Motion Δ"

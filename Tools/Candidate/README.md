@@ -1,6 +1,6 @@
-# Cosmic Engine · Phase 1B
+# Cosmic Engine · Starline review
 
-Local Windows x64 release candidate. The [manifest](Manifest.json) records the managed API revision and file hashes. Keep this folder together in a short, writable path. Use the .NET 10 Desktop Runtime for the game, the .NET 10 SDK for Studio and a Vulkan 1.3 GPU. These files are for internal review. Keep the candidate separate from older installations and exports.
+Local Windows x64 release candidate. The [manifest](Manifest.json) records the engine version, exact Studio content ID, source revision, scripting API hash and archive contents. Keep this folder together in a short, writable path. Use the .NET 10 Desktop Runtime for the game, the .NET 10 SDK for Studio and a Vulkan 1.3 GPU. These files are for internal review. Keep the candidate separate from older installations and exports.
 
 ## Play
 
@@ -13,6 +13,12 @@ Press Space or Enter to start, jump or resume. Use A and D or the arrow keys to 
 Run [Open Starline.cmd](Open%20Starline.cmd) to start Studio with this trusted sample. It compiles and runs the project's C# code. Only use it with code you trust. Play from the game camera. Stop to return to editing. Save, reopen and use **File → Export game** to build your own player. Keep your work in a separate folder before replacing this candidate.
 
 [Project, replay and recording guide](Projects/Starline/README.md) · [Studio](Studio/Studio.md) · [Game UI](Studio/GameUI.md) · [Recording](Studio/OfflineRecording.md)
+
+The [editable project](Projects/Starline/Game.cosmicproject) retains its original game ID. Keep [Game.cosmicversion](Projects/Starline/Game.cosmicversion) with it. The pin selects the exact [Studio installation](Studio/CosmicStudio.json). From this folder, run the following command to verify the association after moving the candidate. Expect an exact match and permission to proceed with a separate trust decision.
+
+~~~powershell
+dotnet .\Studio\bin\Cosmic.Tools\release\Cosmic.Tools.dll --check-compatibility .\Projects\Starline --kit .\Studio --operation edit
+~~~
 
 ## Connect an MCP client
 
