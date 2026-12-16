@@ -12,6 +12,7 @@ if(COSMIC_CORE_ONLY AND COSMIC_SCENE_ONLY)
 endif()
 include(cmake/Core.cmake)
 include(cmake/Audio.cmake)
+include(cmake/Canvas.cmake)
 if(COSMIC_CORE_ONLY)
     return()
 endif()
@@ -181,6 +182,8 @@ add_library(CosmicRenderer STATIC
     Engine/Renderer/Vulkan/AmbientOcclusion.cpp
     Engine/Renderer/Vulkan/Fullscreen.hpp
     Engine/Renderer/Vulkan/Fullscreen.cpp
+    Engine/Renderer/Vulkan/CanvasPass.cpp
+    Engine/Renderer/Vulkan/CanvasPass.hpp
     Engine/Renderer/Vulkan/PathTracer.hpp
     Engine/Renderer/Vulkan/PathTracer.cpp
     Engine/Renderer/Vulkan/SurfaceCache.hpp
@@ -235,11 +238,13 @@ target_link_libraries(CosmicRenderer PUBLIC CosmicSurfaces)
 target_include_directories(CosmicRenderer PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/Engine>" "$<INSTALL_INTERFACE:include>")
 target_compile_features(CosmicRenderer PUBLIC cxx_std_23)
 target_compile_definitions(CosmicRenderer PUBLIC GLM_FORCE_DEPTH_ZERO_TO_ONE)
-target_link_libraries(CosmicRenderer PUBLIC CosmicCore
+target_link_libraries(CosmicRenderer PUBLIC CosmicCore CosmicCanvas
     PRIVATE CosmicSpirvReflect "$<BUILD_INTERFACE:Vulkan::Vulkan;GPUOpen::VulkanMemoryAllocator;SDL3::SDL3>"
     "$<INSTALL_INTERFACE:Cosmic::Vulkan;Cosmic::Window>")
 cosmic_shader(CosmicRenderer Engine/Renderer/Composite.slang fullscreenVS)
 cosmic_shader(CosmicRenderer Engine/Renderer/Viewport.slang viewportPS)
+cosmic_shader(CosmicRenderer Engine/Renderer/Canvas.slang canvasVS)
+cosmic_shader(CosmicRenderer Engine/Renderer/Canvas.slang canvasPS)
 foreach(entry IN ITEMS decalHistoryVS decalHistoryPS)
     cosmic_shader(CosmicRenderer Engine/Renderer/DecalHistory.slang ${entry} Engine/Renderer/InstanceData.slang)
 endforeach()
@@ -468,6 +473,15 @@ endif()
 cosmic_shader(CosmicSandbox Samples/Renderer/Studio.slang studioVS)
 cosmic_shader(CosmicSandbox Samples/Renderer/Studio.slang studioPS)
 cosmic_shader(CosmicSandbox Samples/Renderer/Luminance.slang luminancePS)
+
+if(WIN32)
+    add_executable(CosmicCanvasGraphicsTests Tests/CanvasGraphics.cpp)
+    target_link_libraries(CosmicCanvasGraphicsTests PRIVATE CosmicRenderer)
+    cosmic_warnings(CosmicCanvasGraphicsTests)
+    add_test(NAME ui.graphics COMMAND CosmicCanvasGraphicsTests)
+    set_tests_properties(ui.graphics PROPERTIES TIMEOUT 180 LABELS "gpu;headless"
+        ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;SDL_VIDEO_DRIVER=invalid-driver")
+endif()
 
 add_executable(CosmicStandardTests Tests/Standard.cpp Tests/Lightwell.cpp Tests/Picking.cpp Tests/Pressure.cpp Tests/Viewports.cpp Tests/TextureStreaming.cpp Tests/Spotlights.cpp
     Tests/NearEmitters.cpp Tests/NormalFrames.cpp Tests/SoftwareTraversal.cpp Tests/TraceFailure.cpp)

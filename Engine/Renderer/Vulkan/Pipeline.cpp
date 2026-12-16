@@ -108,7 +108,8 @@ VkPipeline Device::pipeline(VkPipelineLayout layout, VkFormat format, ShaderPair
     const bool age = pass == Raster::DecalHistory;
     const bool cutout = pick || pass == Raster::CutoutShadow || pass == Raster::CutoutVisibility;
     const bool scatter = pass == Raster::Scatter;
-    const bool scene = !scatter && pass != Raster::Display && pass != Raster::Resolve && pass != Raster::Lighting;
+    const bool canvas = pass == Raster::Canvas;
+    const bool scene = !scatter && !canvas && pass != Raster::Display && pass != Raster::Resolve && pass != Raster::Lighting;
     const bool alphaBlend = pass == Raster::Blended || pass == Raster::Overlay;
     const bool mrt = pass == Raster::GBuffer || pass == Raster::Resolve;
     const bool reverseZ = age || pick || pass == Raster::GBuffer || pass == Raster::Visibility ||
@@ -170,6 +171,10 @@ VkPipeline Device::pipeline(VkPipelineLayout layout, VkFormat format, ShaderPair
         rgba.blendEnable = VK_TRUE;
         rgba.colorWriteMask = VK_COLOR_COMPONENT_R_BIT;
         rgba.colorBlendOp = VK_BLEND_OP_MIN;
+    } else if (canvas) {
+        rgba.blendEnable = VK_TRUE;
+        rgba.srcColorBlendFactor = rgba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        rgba.dstColorBlendFactor = rgba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
     } else if (alphaBlend) {
         rgba.blendEnable = VK_TRUE;
         rgba.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;

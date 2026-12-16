@@ -10,6 +10,8 @@ The [animation guide](Animation.md) shows how to cook a skinned character, sampl
 
 The [audio guide](Audio.md) covers importing sound, mixing one tick at a time, saving and restoring a playback position and sending stereo frames to SDL.
 
+The [canvas guide](Canvas.md) covers game controls and counters drawn at output resolution. Use the same layout for pointer coordinates and graphics.
+
 ## Attach gameplay controls
 
 Link `Cosmic::Application` for SDL3 and the engine loop. Keep the controls alive through the call to `run`. Bind an action once, then read the same input from every system during that tick.

@@ -25,6 +25,7 @@ struct SDL_Window;
 namespace cosmic {
 
 class RenderScene;
+namespace ui { struct Presentation; }
 struct SceneMaterial;
 class DeformationLayout;
 struct Environment;
@@ -369,6 +370,9 @@ struct View {
     // Keep presenting without creating new timing requests. Useful for
     // sampling selected frames or draining earlier output measurements.
     bool skipPresentTiming{};
+    // Optional game UI after all camera layers and before display capture.
+    // The presentation and command data are borrowed for this call only.
+    const ui::Presentation* canvas{};
 
     CameraPose camera() const { return {eye,target,verticalFovRadians,up}; }
     void setCamera(const CameraPose& pose) {

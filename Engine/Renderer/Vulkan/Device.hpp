@@ -64,7 +64,7 @@ struct Image {
 };
 
 enum class Raster { Forward, Blended, Shadow, CutoutShadow, Visibility, CutoutVisibility,
-                    GBuffer, Resolve, Lighting, Overlay, Display, Scatter, Pick, DecalHistory };
+                    GBuffer, Resolve, Lighting, Overlay, Display, Scatter, Pick, DecalHistory, Canvas };
 
 // Optional inline tracing. Only the acceleration structure entry points
 // are extension commands. No ray tracing pipeline or SBT is required.

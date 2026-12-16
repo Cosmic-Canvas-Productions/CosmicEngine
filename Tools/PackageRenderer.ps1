@@ -19,7 +19,7 @@ $zip = Join-Path $destination 'Cosmic-Windows-x64-Release.zip'
 $player = Join-Path $destination 'Lightwell-Windows-x64.zip'
 $playerDir = Join-Path $destination 'Extracted player'
 
-cmake --build $buildDir --target CosmicApplication CosmicRenderer CosmicSceneRenderer CosmicContentRenderer CosmicImport CosmicCloth --config Release --parallel 1
+cmake --build $buildDir --target CosmicApplication CosmicAudioOutput CosmicCanvas CosmicRenderer CosmicSceneRenderer CosmicContentRenderer CosmicImport CosmicCloth --config Release --parallel 1
 if ($LASTEXITCODE) { throw 'Failed to build the engine libraries' }
 cmake --install $buildDir --config Release --component CosmicSDK --prefix $stage |
     Out-File -LiteralPath (Join-Path $destination 'Install.log') -Encoding utf8
@@ -39,7 +39,7 @@ if (Get-ChildItem -LiteralPath $stage -Recurse -File | Where-Object {
 
 Push-Location -LiteralPath $stage
 try {
-    cmake -E tar cf $zip --format=zip README.md Content.md Animation.md Audio.md bin examples include lib share
+    cmake -E tar cf $zip --format=zip README.md Content.md Animation.md Audio.md Canvas.md bin examples include lib share
     if ($LASTEXITCODE) { throw 'Cannot create kit ZIP' }
 } finally { Pop-Location }
 

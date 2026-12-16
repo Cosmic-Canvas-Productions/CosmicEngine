@@ -2,6 +2,7 @@
 #include <Core/Paths.hpp>
 #include <Renderer/RendererRestart.hpp>
 #include "Device.hpp"
+#include "CanvasPass.hpp"
 #include "Presentation.hpp"
 #include "PipelineBatch.hpp"
 #include <Renderer/OpenEXR.hpp>
@@ -143,6 +144,7 @@ struct Frame {
     bool outputReady{}, sharedTransport{};
     VkDescriptorSet published{};
     std::vector<LayerDraw> layers;
+    vk::CanvasFrame canvas;
     VkCommandPool pool{};
     VkCommandBuffer cmd{};
     VkFence completed{};
@@ -372,6 +374,7 @@ struct Renderer::Impl {
     bool forwardOcclusion{};
     std::shared_ptr<DisplayPipeline> post;
     VkPipeline layerPipeline{};
+    vk::CanvasPass canvas;
     vk::IndirectPipeline culling;
     static constexpr size_t sunModes = size_t(vk::FrameGraph::Sun::Traced) + 1;
     std::array<std::optional<vk::FrameGraph>, 16 * 3 * sunModes * 3> graphs;
@@ -852,6 +855,7 @@ void Renderer::Impl::destroyView(ViewportState& vp) {
         frame.indirect.destroy(device);
         frame.pick.destroy(device);
         frame.sceneData.destroy(device);
+        frame.canvas.destroy(device);
         device.destroy(frame.textureUpload);
         device.destroy(frame.feedback.readback);
         vkDestroyFence(gpu, frame.completed, nullptr);
@@ -884,6 +888,7 @@ Renderer::Impl::~Impl() {
     releaseSurface();
     post.reset();
     vkDestroyPipeline(gpu,layerPipeline,nullptr);
+    canvas.destroy(device);
     temporal.destroy(device);
     fog.destroy(device);
     motion.destroy(device);
@@ -1322,6 +1327,7 @@ void Renderer::Impl::composite(const ViewportState& vp, Frame& frame, const Back
         vkCmdPushConstants(cmd,postLayout,VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(LayerConstants),&layer.constants);
         vkCmdDraw(cmd,3,1,0,0);
     }
+    if (frame.canvas.count) canvas.record(cmd,frame.canvas,vp.extent,manualGamma);
     vkCmdEndRendering(cmd);
 }
 
@@ -1700,6 +1706,8 @@ bool Renderer::Impl::render(ViewportState& vp, const View& view, std::span<const
     }
     if (timed) frame.profiler.prepare(device,compiled.plan());
     prepareLayers(vp,frame,view);
+    frame.canvas.count=0;
+    if (view.canvas) canvas.prepare(device,frame.canvas,vp.extent,format,*view.canvas);
     stamp(host.results);
 
     // Advance the queue once, on the last camera of a batch. All cameras
