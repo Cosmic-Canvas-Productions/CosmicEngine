@@ -33,7 +33,7 @@ These allocation totals cover C++ requests at 262,112 objects. Calls and time co
 | Linked | 59,864,792 | 59,864,792 | 59,504,271 | 15 | 3.41 | 11.97 | 2.93 |
 | Shuffled | 59,864,792 | 59,864,792 | 59,504,271 | 15 | 6.95 | 13.92 | 4.31 |
 
-The [graph tests](../Tests/SceneSession.cpp) include reparenting, holes, a changed sibling order and independent edit and play handles. The [script bridge](../Engine/Managed/ScriptWorld.cpp) must fill every observable row before calling game code. Editing values in a callback cannot poison read-only data in a later call.
+The [graph tests](../Tests/SceneSession.cpp) include reparenting, holes, a changed sibling order and independent edit and play handles. The [script bridge](../Engine/Interop/ScriptWorld.cpp) must fill every observable row before calling game code. Editing values in a callback cannot poison read-only data in a later call.
 
 ## Restoring C# state
 

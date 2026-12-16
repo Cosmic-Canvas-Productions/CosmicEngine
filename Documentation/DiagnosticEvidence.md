@@ -18,7 +18,7 @@ A [one-byte warning](../build/core129/logs/events7.log) initially allocated 88 b
 
 [Default runtime](../build/core129/logs/events8.log), [tiered compilation disabled](../build/core129/logs/events9.log), [ReadyToRun disabled](../build/core129/logs/events10.log) and [hardware intrinsics disabled](../build/core129/logs/events11.log) passed. The same processes also checked 65,536 logged ticks and 65,536 page reads with zero measured managed allocations on the calling thread. Dynamic string construction, decoding into strings and the MCP transport have their own costs.
 
-The [native bridge](../Engine/Managed/Runtime.cpp) checks record sizes, destinations and cursor ranges. Each project owns a 256-entry ring once needed. The reader copies small groups into a bounded temporary array before filling the requested page. The [C17 test](../Tests/ScriptBridge.c) covers 8,646 combinations of cursor and capacity. The bridge passed repeated runs in [Release](../build/core129/logs/testReleasecpu7.log), [Debug](../build/core129/logs/testDebugcpu3.log) and [AddressSanitizer](../build/core129/logs/testReleaseasan2.log).
+The [native bridge](../Engine/Interop/Runtime.cpp) checks record sizes, destinations and cursor ranges. Each project owns a 256-entry ring once needed. The reader copies small groups into a bounded temporary array before filling the requested page. The [C17 test](../Tests/ScriptBridge.c) covers 8,646 combinations of cursor and capacity. The bridge passed repeated runs in [Release](../build/core129/logs/testReleasecpu7.log), [Debug](../build/core129/logs/testDebugcpu3.log) and [AddressSanitizer](../build/core129/logs/testReleaseasan2.log).
 
 ## Cost per simulation tick
 

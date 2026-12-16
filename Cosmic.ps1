@@ -38,7 +38,9 @@ if ($Command -eq 'Doctor') {
     Write-CosmicResult $items
     return
 }
-$before=Get-CosmicFootprint $paths.Root
+$nativeBefore=@{}
+$nativeAfter=@{}
+$before=Get-CosmicFootprint $paths.Root $nativeBefore
 if ($Command -eq 'Storage') { Write-CosmicResult $before; return }
 if ($Command -eq 'Clean') {
     $eligible=@(Get-CosmicCleanupPreview $before)
@@ -141,8 +143,8 @@ try {
     $phase='Passed'
 } finally {
     try {
-        $after=Get-CosmicFootprint $paths.Root
-        $counts=Get-CosmicWorkCounts $transcript
+        $after=Get-CosmicFootprint $paths.Root $nativeAfter
+        $counts=Get-CosmicWorkCounts $transcript $nativeBefore $nativeAfter
         $report=[ordered]@{
             version=1; id=$id; command=$Command; targets=$selections; configuration=$Configuration
             status=$phase; utc=[datetimeoffset]::UtcNow.ToString('O'); seconds=[math]::Round($clock.Elapsed.TotalSeconds,3)

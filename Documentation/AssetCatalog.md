@@ -1,6 +1,6 @@
 # Project asset catalogs
 
-[Observatory](../Managed/Orbit/Observatory.scene.json) stores a sphere as mesh `202` with material `305`. The [Orbit catalog](../Managed/Orbit/Orbit.assets.json) calls these resources Sphere and Lapis. It associates them with `gallery/globe` and `gallery/lapis`. The [native player](../Samples/Orbit/Player.cpp) supplies the procedural model's current mesh and material keys. Cosmic resolves them into numeric slots once at binding time.
+[Observatory](../Managed/Orbit/Observatory.scene.json) stores a sphere as mesh `202` with material `305`. The [Orbit catalog](../Managed/Orbit/Orbit.assets.json) calls these resources Sphere and Lapis. It associates them with `gallery/globe` and `gallery/lapis`. The [native player](../Player/Native/Player.cpp) supplies the procedural model's current mesh and material keys. Cosmic resolves them into numeric slots once at binding time.
 
 | Identity | Example | Where it belongs |
 | --- | --- | --- |

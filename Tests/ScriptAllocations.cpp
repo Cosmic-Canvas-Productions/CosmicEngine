@@ -1,5 +1,5 @@
-#include <Managed/ScriptWorld.hpp>
-#include <Managed/TickProfiler.hpp>
+#include <Interop/ScriptWorld.hpp>
+#include <Interop/TickProfiler.hpp>
 #include <Scene/VisualBoundsIndex.hpp>
 #include "AllocationProbe.hpp"
 

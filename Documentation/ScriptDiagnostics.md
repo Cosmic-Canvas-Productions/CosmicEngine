@@ -82,6 +82,6 @@ The [native log](../Engine/Core/Diagnostics.hpp) retains 256 records, each with 
 
 Failed constructors and field assignments use `Bind`. A callback failure names its phase. `Commit` indicates rejected script output, such as a nonfinite transform. `Stop` and `Dispose` identify failures during cleanup. Object or script zero means there is no unique binding for that event. If the same shutdown triggers many failures, the log keeps the first 32 details for each cleanup phase and counts the rest. The primary exception remains the error reported to the caller. A separate flood of messages can still overwrite older records.
 
-The [C bridge](../Engine/Managed/Runtime.h) exposes `cosmic_read_log`. The [callback ABI](../Engine/Managed/ScriptABI.h) borrows its journal only for the current call. A native host resolves the binding to the object and script and supplies phase and time information. The log does not retain references to managed objects or callback-owned buffers.
+The [C bridge](../Engine/Interop/Runtime.h) exposes `cosmic_read_log`. The [callback ABI](../Engine/Interop/ScriptABI.h) borrows its journal only for the current call. A native host resolves the binding to the object and script and supplies phase and time information. The log does not retain references to managed objects or callback-owned buffers.
 
 See [diagnostic measurements](DiagnosticEvidence.md), [the C# workflow](Managed.md) and [overall progress](OverallProgress.md).

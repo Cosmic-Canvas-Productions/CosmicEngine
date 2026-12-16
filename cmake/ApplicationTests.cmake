@@ -43,6 +43,7 @@ target_link_libraries(CosmicGraphTests PRIVATE CosmicRenderer Vulkan::Headers GP
 add_executable(CosmicSceneTests Tests/RenderScene.cpp Tests/SceneExtraction.cpp Tests/Film.cpp Tests/Hierarchy.cpp Tests/DeferredImages.cpp Tests/Display.cpp)
 target_link_libraries(CosmicSceneTests PRIVATE CosmicRenderer CosmicCloth SDL3::SDL3)
 add_test(NAME simulation.cloth COMMAND CosmicClothTests)
+add_custom_target(CosmicRendererChecks DEPENDS CosmicGraphTests CosmicSceneTests CosmicRecorderTests CosmicStandardTests)
 add_test(NAME renderer.graph COMMAND CosmicGraphTests)
 add_test(NAME renderer.standard COMMAND CosmicStandardTests)
 add_test(NAME renderer.scene COMMAND CosmicSceneTests)

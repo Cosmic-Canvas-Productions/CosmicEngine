@@ -5,15 +5,15 @@
 #include <Content/CharacterScene.hpp>
 #include <Content/RenderAssets.hpp>
 #include <Core/Paths.hpp>
-#include <Managed/ScriptWorld.hpp>
-#include <Managed/GameView.hpp>
-#include <Managed/PlayerScene.hpp>
-#include <Managed/PlayerStream.hpp>
-#include <Managed/TickProfiler.hpp>
-#include <Managed/GameOverlay.hpp>
+#include <Interop/ScriptWorld.hpp>
+#include <Interop/GameView.hpp>
+#include "PlayerScene.hpp"
+#include "PlayerStream.hpp"
+#include <Interop/TickProfiler.hpp>
+#include <Interop/GameOverlay.hpp>
 #include <Scene/Publication.hpp>
 
-#include "../../Player/Recording/Film.hpp"
+#include "../Recording/Film.hpp"
 #include <Diagnostics/Benchmark.hpp>
 #include <Content/GalleryBindings.hpp>
 

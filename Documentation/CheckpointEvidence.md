@@ -16,7 +16,7 @@ The native [writer and view](../Engine/Storage/SaveArchive.hpp) operate on calle
 | Payloads | Contiguous bytes in directory order. Gaps, duplicate keys and trailing data are invalid. |
 | Last 32 bytes | BLAKE3 over every preceding byte, including all metadata. |
 
-`ISaveState` uses script type and object ID as the key. Other consumers can use their own type registry. Raw payloads remain specific to a game. The [C interface](../Engine/Managed/SaveBridge.h) has a separate ABI version. The C# [snapshot](../Managed/Cosmic/SaveSnapshot.cs) holds managed memory, with read-only record views and binary search. The managed [writer and reader](../Managed/Cosmic/SavedState.cs) use the same primitive layout.
+`ISaveState` uses script type and object ID as the key. Other consumers can use their own type registry. Raw payloads remain specific to a game. The [C interface](../Engine/Interop/SaveBridge.h) has a separate ABI version. The C# [snapshot](../Managed/Cosmic/SaveSnapshot.cs) holds managed memory, with read-only record views and binary search. The managed [writer and reader](../Managed/Cosmic/SavedState.cs) use the same primitive layout.
 
 The [archive tests](../Tests/SaveArchive.cpp) reject 202 truncations, 1,616 one-bit changes and 15 structurally invalid files with recomputed checksums. A separate exercise uses 65,537 entries on an unaligned buffer with allocation checks. A [C17 test](../Tests/SaveBridge.c) checks the lifetime of the retained image, cancellation, copy validation and error reporting across the ABI.
 

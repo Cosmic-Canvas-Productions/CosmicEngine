@@ -1,6 +1,6 @@
 #pragma once
 
-#include <Managed/Runtime.h>
+#include <Interop/Runtime.h>
 
 #ifdef __cplusplus
 extern "C" {

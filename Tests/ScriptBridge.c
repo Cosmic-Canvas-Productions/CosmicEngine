@@ -1,4 +1,4 @@
-#include <Managed/Runtime.h>
+#include <Interop/Runtime.h>
 #include <math.h>
 #include <stddef.h>
 #include <stdio.h>

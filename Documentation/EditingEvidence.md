@@ -193,7 +193,7 @@ On Apply, the editor compares each edited field with the latest object. Independ
 
 ## Reading paused games
 
-The first package comparison matched 20 of 21 views. The fan angle was correct at 105 degrees, but the image varied when Studio displayed an earlier tick before the last step. The [viewport host](../Tools/Studio/Viewport.cpp) now resets lighting history for a paused snapshot. A read also requires the exact requested simulation stamp. This work applies to paused captures in Studio.
+The first package comparison matched 20 of 21 views. The fan angle was correct at 105 degrees, but the image varied when Studio displayed an earlier tick before the last step. The [viewport host](../Studio/Viewport/Viewport.cpp) now resets lighting history for a paused snapshot. A read also requires the exact requested simulation stamp. This work applies to paused captures in Studio.
 
 [The project test](../build/core138/logs/auditcadence2.log) compared a [direct step](../build/core138/Cadence2/Updated.png), a [delayed one](../build/core138/Cadence2/Delayed.png) and [two separate steps](../build/core138/Cadence2/Split.png). All three matched. [The sample test](../Managed/StudioChecks/AgentTests.cs) also checks the game state and the image at tick 180 with and without a visible stop at tick 60. Switchyard starts the simulation with the dispatch action pressed so the test observes a real change in gameplay. [The package comparison](../build/core138/Sequence3.csv) then matched all 21 views.
 

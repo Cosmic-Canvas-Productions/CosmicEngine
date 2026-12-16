@@ -4,7 +4,7 @@
 
 ## When a save becomes eligible
 
-A script can ask for a checkpoint in `FixedUpdate` or `AfterPhysics`. A successful request still depends on the rest of that tick. The [native host](../Engine/Managed/ScriptWorld.cpp) confirms after validating all pose changes and committing the simulation. A rejected update never reaches this confirmation. The callback has no live row, field, binding, solver or body pointers. Its generation and tick must match the play session.
+A script can ask for a checkpoint in `FixedUpdate` or `AfterPhysics`. A successful request still depends on the rest of that tick. The [native host](../Engine/Interop/ScriptWorld.cpp) confirms after validating all pose changes and committing the simulation. A rejected update never reaches this confirmation. The callback has no live row, field, binding, solver or body pointers. Its generation and tick must match the play session.
 
 The [C# writer](../Managed/Cosmic/CheckpointRequests.cs) captures one immutable snapshot on the thread that owns the simulation. Disk work happens after detachment. Repeated requests in the same tick share the snapshot. A request on a later tick can be rejected while the writer is occupied. No list of pending snapshots grows with the duration of a slow write. The caller can keep a flag and retry the newest state. Serializing the values can itself take appreciable time.
 

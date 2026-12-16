@@ -9,23 +9,23 @@ function Get-CosmicGraph([string] $Name) {
     $physics = $Name -in 'Physics','PhysicsTests','StudioKit','Starline','Relay','Studio','ManagedTests','StudioTests'
     if ($physics) { $jobs.Physics = @('CosmicPhysics') }
     if ($hostTools) {
-        $jobs.Headless = @('CosmicNative','CosmicImport')
+        $jobs.Headless = @('CosmicHeadless')
         $projects['Cosmic.Tools']='Managed/Tools/Cosmic.Tools.csproj'
     }
     if ($player) {
-        $desktop.Add('CosmicOrbitHost')
         $projects['Cosmic.Player']='Managed/Player/Cosmic.Player.csproj'
     }
     if ($studio) {
-        $desktop.Add('CosmicStudioHost')
-        $desktop.Add('CosmicImport')
         $projects['Cosmic.Studio']='Managed/Studio/Cosmic.Studio.csproj'
     }
+    if ($studio -and $player) { $desktop.Add('CosmicDesktopHosts') }
+    elseif ($studio) { $desktop.Add('CosmicEditorHost') }
+    elseif ($player) { $desktop.Add('CosmicOrbitHost') }
     switch ($Name) {
         'Core' { $jobs.Core=@('CosmicCore') }
         'CoreTests' { $jobs.Core=@() }
         'Scene' { $jobs.Headless=@('CosmicScene') }
-        'Headless' { $jobs.Headless=@('CosmicNative','CosmicImport') }
+        'Headless' { $jobs.Headless=@('CosmicHeadless') }
         'HeadlessTests' { $jobs.Headless=@() }
         'Runtime' { $desktop.Add('CosmicRuntime') }
         'Renderer' { $desktop.Add('CosmicRenderer') }
@@ -35,7 +35,7 @@ function Get-CosmicGraph([string] $Name) {
         'Lightwell' { $desktop.Add('CosmicLightwell') }
         'Sponza' { $desktop.Add('CosmicSandbox') }
         'RecorderTests' { $desktop.Add('CosmicFilmTests') }
-        'RendererTests' { $desktop.AddRange([string[]]@('CosmicGraphTests','CosmicSceneTests','CosmicRecorderTests','CosmicStandardTests')) }
+        'RendererTests' { $desktop.Add('CosmicRendererChecks') }
         'Switchyard' {
             $jobs.Switchyard=@('Switchyard')
             $projects['Switchyard.Game']='Managed/Switchyard/Switchyard.Game.csproj'
@@ -46,7 +46,7 @@ function Get-CosmicGraph([string] $Name) {
         'Windows' { $jobs.Desktop=@() }
     }
     if ($Name -eq 'StudioKit' -and $Command -eq 'Package') {
-        $desktop.Add('CosmicNativeSDK')
+        $desktop[0] = if ($studio) { 'CosmicStudioPackage' } else { 'CosmicPlayerPackage' }
         $projects['Cosmic.Checks']='Managed/Checks/Cosmic.Checks.csproj'
         $projects['Relay']='Managed/Relay/Relay.csproj'
         $projects['Meridian']='Managed/Meridian/Meridian.csproj'

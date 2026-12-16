@@ -1,4 +1,4 @@
-#include <Managed/GameOverlay.hpp>
+#include <Interop/GameOverlay.hpp>
 #include "AllocationProbe.hpp"
 #include <iostream>
 

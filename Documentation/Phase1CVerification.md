@@ -24,6 +24,8 @@ A checked item requires evidence. Keep historical GPU pressure, the earlier isol
 
 ## Development checks
 
+- **Host move.** Player now owns streaming, scene access and its native entry. Studio owns the viewport. The interop layer remains shared. The three hosts rebuilt, all 41 headless cases passed, and the same eight-frame Orbit run after the move produced the identical PNG (`BB00DBDC4155681E1BAE13B4C00BC7C1242EDB44FA555041FD9E3A184AB9D666`) and world hash `7311ba260c24083f`.
+
 - **Shared content and timing.** The first Lightwell compile exposed two missing enum type imports after the model separation. After fixing them, the simulation, renderer graph, standard, scene and performance recorder cases passed. The GPU comparison `renderer.lightwell` passed in 32.11 s across fresh, reloaded, inset and raster paths. Both desktop hosts built using the shared gallery without the board simulation. The SDK now exports the two libraries for native consumers.
 
 - **Isolation.** The offline source cache was populated from 23 inputs matching the Phase 1A SHA-256 inventory, 101,003,785 bytes. Core, headless and desktop configurations were generated with samples disabled. All ten core tests passed. The headless bridge and importer compiled. The desktop graph built both hosts and passed `player.film` without the sandbox, Lightwell or Sponza. The first independent Player build had no `Orbit.dll`.

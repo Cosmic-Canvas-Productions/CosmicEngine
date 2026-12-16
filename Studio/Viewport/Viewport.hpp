@@ -4,7 +4,7 @@
 #include "DragPreview.hpp"
 #include <Content/ModelUpload.hpp>
 #include <Content/CharacterScene.hpp>
-#include <Managed/GameOverlay.hpp>
+#include <Interop/GameOverlay.hpp>
 
 struct CosmicViewSource {
     std::shared_ptr<const cosmic::scene::AssetCatalog> catalog;

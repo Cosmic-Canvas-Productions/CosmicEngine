@@ -1,4 +1,4 @@
-#include <Managed/AudioBridge.h>
+#include <Interop/AudioBridge.h>
 
 #include <limits.h>
 #include <math.h>

@@ -8,6 +8,7 @@ $repo=Split-Path -Parent $PSScriptRoot
 $driver=Join-Path $repo 'Tools/Build'
 . "$driver/Storage.ps1"
 . "$driver/Graph.ps1"
+. "$driver/Actions.ps1"
 $Command='Build'
 $TrustedProject=$null
 function Assert-Rule([bool] $Pass,[string] $Label) {
@@ -34,6 +35,22 @@ Assert-Rule (!(Get-CosmicGraph Runtime).Managed.Count) 'native runtime'
 $fixture=Join-Path $base "Tests/BuildPolicy-$([guid]::NewGuid().ToString('N'))"
 $logs=Join-Path $fixture 'Temporary/BuildLogs'
 $null=[IO.Directory]::CreateDirectory($logs)
+$before=@{}
+$after=@{}
+$null=Get-CosmicFootprint $fixture $before
+$native=Join-Path $fixture 'Build/Fixture'
+$null=[IO.Directory]::CreateDirectory($native)
+foreach ($leaf in 'new.obj','game.dll','game.lib','static.lib','tool.exe','readme.txt') {
+    Set-Content -LiteralPath "$native/$leaf" -Value 'test'
+}
+$transcript=Join-Path $logs 'test.log'
+Set-Content -LiteralPath $transcript -Value '  3>Generating shaders/example.h','  Baking textures','csc.dll /out:Game.dll'
+$null=Get-CosmicFootprint $fixture $after
+$counts=Get-CosmicWorkCounts $transcript $before $after
+Assert-Rule ($counts.NativeSources -eq 1 -and $counts.Links -eq 2 -and $counts.Archives -eq 1) 'changed native outputs'
+Assert-Rule ($counts.Shaders -eq 1 -and $counts.Cooks -eq 1 -and $counts.ManagedCompiles -eq 1) 'shader, cook and C# transcript'
+$same=Get-CosmicWorkCounts "$logs/absent.log" $after $after
+Assert-Rule (!(($same.PSObject.Properties.Value | Measure-Object -Sum).Sum)) 'no work on unchanged inputs'
 $file=Join-Path $logs "$([guid]::NewGuid().ToString('N')).log"
 Set-Content -LiteralPath $file -Value 'test log'
 Save-CosmicLogReceipt $file 'policy fixture'

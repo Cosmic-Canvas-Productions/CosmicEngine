@@ -1,5 +1,5 @@
 #include "ContentFixture.hpp"
-#include <Managed/Runtime.h>
+#include <Interop/Runtime.h>
 
 #include <Platform/PublishFile.hpp>
 #include <cstring>

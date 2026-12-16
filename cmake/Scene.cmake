@@ -31,10 +31,10 @@ if(COSMIC_MANAGED)
         message(FATAL_ERROR "The current managed scene bridge requires a 64-bit target.")
     endif()
     set_target_properties(CosmicCore CosmicScene CosmicAudio PROPERTIES POSITION_INDEPENDENT_CODE ON)
-    add_library(CosmicNative SHARED Engine/Managed/Runtime.h Engine/Managed/Runtime.cpp Engine/Managed/Play.hpp Engine/Managed/PrefabBridge.h
-        Engine/Managed/ScriptABI.h Engine/Managed/ScriptWorld.hpp Engine/Managed/ScriptWorld.cpp)
-    target_sources(CosmicNative PRIVATE Engine/Managed/SaveBridge.h Engine/Managed/SaveBridge.cpp)
-    target_sources(CosmicNative PRIVATE Engine/Managed/AudioBridge.h Engine/Managed/AudioBridge.cpp)
+    add_library(CosmicNative SHARED Engine/Interop/Runtime.h Engine/Interop/Runtime.cpp Engine/Interop/Play.hpp Engine/Interop/PrefabBridge.h
+        Engine/Interop/ScriptABI.h Engine/Interop/ScriptWorld.hpp Engine/Interop/ScriptWorld.cpp)
+    target_sources(CosmicNative PRIVATE Engine/Interop/SaveBridge.h Engine/Interop/SaveBridge.cpp)
+    target_sources(CosmicNative PRIVATE Engine/Interop/AudioBridge.h Engine/Interop/AudioBridge.cpp)
     target_link_libraries(CosmicNative PRIVATE Cosmic::Scene Cosmic::Storage Cosmic::Audio)
     cosmic_warnings(CosmicNative)
 endif()
@@ -72,7 +72,7 @@ if(COSMIC_BUILD_TESTS)
     cosmic_scene_test(timeline SceneTimeline)
     cosmic_scene_test(fields ScriptFields)
     cosmic_scene_test(scripts ScriptAllocations)
-    target_sources(CosmicScriptAllocationsTests PRIVATE Engine/Managed/ScriptWorld.cpp)
+    target_sources(CosmicScriptAllocationsTests PRIVATE Engine/Interop/ScriptWorld.cpp)
     # Pass a real Unicode path through the command line even when the
     # engine checkout is ASCII. The C bridge receives the path as UTF-8.
     set(orbit_fixture "${CMAKE_CURRENT_BINARY_DIR}/TestData/Orbit Î©")

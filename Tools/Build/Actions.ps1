@@ -1,15 +1,21 @@
-function Get-CosmicWorkCounts([string] $Log) {
-    $counts=[ordered]@{NativeSources=0; ManagedCompiles=0; Links=0; Shaders=0; Cooks=0}
+function Get-CosmicWorkCounts([string] $Log,[hashtable] $Before,[hashtable] $After) {
+    $counts=[ordered]@{NativeSources=0; ManagedCompiles=0; Links=0; Archives=0; Shaders=0; Cooks=0}
+    foreach ($path in $After.Keys) {
+        if ($Before[$path] -eq $After[$path]) { continue }
+        switch ([IO.Path]::GetExtension($path)) {
+            '.obj' { $counts.NativeSources++ }
+            '.lib' {
+                # An import library is part of the corresponding DLL link.
+                if (!$After.ContainsKey([IO.Path]::ChangeExtension($path,'.dll'))) { $counts.Archives++ }
+            }
+            default { $counts.Links++ }
+        }
+    }
     if (Test-Path -LiteralPath $Log) {
-        $inCompiler=$false
         foreach ($line in [IO.File]::ReadLines($Log)) {
-            if ($line -match '^\s*Compiling\.\.\.') { $inCompiler=$true; continue }
-            if ($line -match '^\s*Scanning sources|\.vcxproj ->|Generating Code\.\.\.') { $inCompiler=$false }
-            if ($inCompiler -and $line -match '^\s+[\w.-]+\.(cpp|c|cxx)$') { $counts.NativeSources++ }
             if ($line -match 'csc\.(dll|exe)"? .*[/\-]out:') { $counts.ManagedCompiles++ }
-            if ($line -match '^\s*Generating (.+[/\\])?shaders[/\\]') { $counts.Shaders++ }
-            if ($line -match '^\s*(Baking |Importing |Building sparse |Integrating GGX)') { $counts.Cooks++ }
-            if ($line -match '^\s*(Creating library |Linking )') { $counts.Links++ }
+            if ($line -match '^\s*(?:\d+>\s*)?(Generating (.+[/\\])?shaders[/\\]|Compiling shader )') { $counts.Shaders++ }
+            if ($line -match '^\s*(?:\d+>\s*)?(Baking |Importing |Building sparse |Integrating GGX)') { $counts.Cooks++ }
         }
     }
     [pscustomobject]$counts

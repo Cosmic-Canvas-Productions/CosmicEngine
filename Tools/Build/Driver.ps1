@@ -6,7 +6,8 @@ function Invoke-CosmicCommand([string] $Program,[string[]] $Arguments) {
     Add-Content -LiteralPath $transcript -Value $caption
     & $Program @Arguments >> $transcript 2>&1
     if ($LASTEXITCODE) {
-        $tail = Get-Content -LiteralPath $transcript -Tail 16
+        $tail = Get-Content -LiteralPath $transcript -Tail 16 |
+            ForEach-Object { if ($_.Length -gt 700) { $_.Substring(0,700)+'…' } else { $_ } }
         throw "$Program failed ($LASTEXITCODE) in $transcript`n$($tail -join [Environment]::NewLine)"
     }
     $script:steps[-1] | Add-Member NoteProperty seconds $watch.Elapsed.TotalSeconds

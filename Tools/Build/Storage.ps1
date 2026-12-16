@@ -1,5 +1,5 @@
 # Storage accounting for new development output only. No deletion entry point.
-function Get-CosmicFootprint([string] $Root) {
+function Get-CosmicFootprint([string] $Root,[hashtable] $NativeState) {
     $sizes = [ordered]@{}
     $skipped = [Collections.Generic.List[string]]::new()
     $stack = [Collections.Generic.Stack[IO.DirectoryInfo]]::new()
@@ -21,6 +21,12 @@ function Get-CosmicFootprint([string] $Root) {
                 $key = $relative.Split([IO.Path]::DirectorySeparatorChar,2)[0]
                 $sizes[$key] = [long]$sizes[$key] + $file.Length
                 $total += $file.Length
+                if ($null -ne $NativeState -and $key -eq 'Build' -and
+                    $file.Extension -in '.obj','.dll','.exe','.lib') {
+                    # Measure completed native work even when MSBuild omits
+                    # compiler and linker command lines or localizes its output.
+                    $NativeState[$relative] = "$($file.LastWriteTimeUtc.Ticks):$($file.Length)"
+                }
             }
         }
     }

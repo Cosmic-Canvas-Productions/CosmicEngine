@@ -1,16 +1,18 @@
 # The .NET player owns the scene bridge and renderer in one module.
 # No C++ ownership or library views cross a DLL boundary. A regular
 # C++ build still needs no CLR or NuGet packages.
-add_library(CosmicOrbitHost SHARED EXCLUDE_FROM_ALL Samples/Orbit/Player.cpp
-    Engine/Managed/ScriptABI.h Engine/Managed/ScriptWorld.hpp Engine/Managed/ScriptWorld.cpp)
+add_library(CosmicOrbitHost SHARED EXCLUDE_FROM_ALL Player/Native/Player.cpp
+    Engine/Interop/ScriptABI.h Engine/Interop/ScriptWorld.hpp Engine/Interop/ScriptWorld.cpp)
+# Preserve the legacy build target and DLL name for previous launch scripts.
+target_include_directories(CosmicOrbitHost PRIVATE Player/Native)
 target_compile_definitions(CosmicOrbitHost PRIVATE CosmicNative_EXPORTS COSMIC_PLAYER)
 target_sources(CosmicOrbitHost PRIVATE
     Player/Recording/Film.hpp Player/Recording/Film.cpp
-    Engine/Managed/Runtime.h Engine/Managed/Runtime.cpp Engine/Managed/Play.hpp
-    Engine/Managed/PlayerScene.hpp Engine/Managed/GameView.hpp
-    Engine/Managed/PlayerStream.hpp Engine/Managed/PlayerStream.cpp
-    Engine/Managed/SaveBridge.h Engine/Managed/SaveBridge.cpp)
-target_sources(CosmicOrbitHost PRIVATE Engine/Managed/AudioBridge.h Engine/Managed/AudioBridge.cpp)
+    Engine/Interop/Runtime.h Engine/Interop/Runtime.cpp Engine/Interop/Play.hpp
+    Player/Native/PlayerScene.hpp Engine/Interop/GameView.hpp
+    Player/Native/PlayerStream.hpp Player/Native/PlayerStream.cpp
+    Engine/Interop/SaveBridge.h Engine/Interop/SaveBridge.cpp)
+target_sources(CosmicOrbitHost PRIVATE Engine/Interop/AudioBridge.h Engine/Interop/AudioBridge.cpp)
 target_compile_definitions(CosmicOrbitHost PRIVATE COSMIC_SOUND_OUTPUT)
 target_link_libraries(CosmicOrbitHost PRIVATE Cosmic::Gallery Cosmic::Diagnostics
     Cosmic::ContentRenderer Cosmic::Application Cosmic::Storage Cosmic::AudioOutput)
@@ -28,15 +30,23 @@ _cosmic_install_data(Assets licenses COMPONENT CosmicGameData EXCLUDE_FROM_ALL)
 # Optional desktop editor. Its private copy of the scene bridge adds
 # an in-process viewport while headless tools remain GPU independent.
 add_library(CosmicStudioHost SHARED EXCLUDE_FROM_ALL
-    Tools/Studio/Viewport.h Tools/Studio/Viewport.hpp Tools/Studio/Viewport.cpp Tools/Studio/Playback.hpp
-    Tools/Studio/DragPreview.hpp Tools/Studio/DragPreview.cpp
-    Engine/Managed/Runtime.h Engine/Managed/Runtime.cpp Engine/Managed/Play.hpp
-    Engine/Managed/ScriptABI.h Engine/Managed/ScriptWorld.hpp Engine/Managed/ScriptWorld.cpp)
+    Studio/Viewport/Viewport.h Studio/Viewport/Viewport.hpp Studio/Viewport/Viewport.cpp Studio/Viewport/Playback.hpp
+    Studio/Viewport/DragPreview.hpp Studio/Viewport/DragPreview.cpp
+    Engine/Interop/Runtime.h Engine/Interop/Runtime.cpp Engine/Interop/Play.hpp
+    Engine/Interop/ScriptABI.h Engine/Interop/ScriptWorld.hpp Engine/Interop/ScriptWorld.cpp)
 target_compile_definitions(CosmicStudioHost PRIVATE CosmicNative_EXPORTS COSMIC_STUDIO)
-target_include_directories(CosmicStudioHost PRIVATE Tools/Studio)
-target_sources(CosmicStudioHost PRIVATE Engine/Managed/SaveBridge.h Engine/Managed/SaveBridge.cpp)
-target_sources(CosmicStudioHost PRIVATE Engine/Managed/AudioBridge.h Engine/Managed/AudioBridge.cpp)
+target_include_directories(CosmicStudioHost PRIVATE Studio/Viewport)
+target_sources(CosmicStudioHost PRIVATE Engine/Interop/SaveBridge.h Engine/Interop/SaveBridge.cpp)
+target_sources(CosmicStudioHost PRIVATE Engine/Interop/AudioBridge.h Engine/Interop/AudioBridge.cpp)
 target_compile_definitions(CosmicStudioHost PRIVATE COSMIC_SOUND_OUTPUT)
 target_link_libraries(CosmicStudioHost PRIVATE Cosmic::Gallery
     Cosmic::ContentRenderer Cosmic::Application Cosmic::Storage Cosmic::AudioOutput)
 cosmic_warnings(CosmicStudioHost)
+
+# Aggregate prerequisites in one MSBuild graph without selecting a sample.
+add_custom_target(CosmicEditorHost DEPENDS CosmicStudioHost CosmicImport)
+add_custom_target(CosmicDesktopHosts DEPENDS CosmicEditorHost CosmicOrbitHost)
+if(TARGET CosmicNativeSDK)
+    add_custom_target(CosmicStudioPackage DEPENDS CosmicDesktopHosts CosmicNativeSDK)
+    add_custom_target(CosmicPlayerPackage DEPENDS CosmicOrbitHost CosmicNativeSDK)
+endif()

@@ -1,7 +1,7 @@
 #pragma once
 
-#include "Runtime.h"
-#include "TickProfiler.hpp"
+#include <Interop/Runtime.h>
+#include <Interop/TickProfiler.hpp>
 #include <Content/Character.hpp>
 #include <Scene/Session.hpp>
 
