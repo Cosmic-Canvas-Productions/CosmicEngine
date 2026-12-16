@@ -146,6 +146,23 @@ Assert-Refused { Get-CosmicCleanupPreview $usage } 'redirected paths'
     $started='fixture'
     $inputId='fixture'
     $graphics=Join-Path $fixture 'Desktop'
+    $null=[IO.Directory]::CreateDirectory("$graphics/Release")
+    $fixtureManaged=Join-Path $fixture 'Managed'
+    $nativeEvidence=Get-VerificationStageDigest 'Build'
+    Set-Content -LiteralPath "$graphics/Release/CosmicOrbitHost.dll" -Value 'player'
+    Set-Content -LiteralPath "$graphics/Release/CosmicOrbitHost.lib" -Value 'player import'
+    $playerEvidence=Get-VerificationStageDigest 'Managed' $fixtureManaged
+    Set-Content -LiteralPath "$graphics/Release/CosmicStudioHost.dll" -Value 'editor'
+    Set-Content -LiteralPath "$graphics/Release/CosmicStudioHost.exp" -Value 'editor exports'
+    $studioEvidence=Get-VerificationStageDigest 'Studio' $fixtureManaged
+    Assert-Rule ($nativeEvidence -ceq (Get-VerificationStageDigest 'Build')) 'later hosts preserve native checkpoint'
+    Assert-Rule ($playerEvidence -ceq (Get-VerificationStageDigest 'Managed' $fixtureManaged)) 'editor preserves player checkpoint'
+    Set-Content -LiteralPath "$graphics/Release/CosmicOrbitHost.dll" -Value 'edited'
+    Set-Content -LiteralPath "$graphics/Release/CosmicStudioHost.dll" -Value 'edited'
+    Assert-Rule ($playerEvidence -cne (Get-VerificationStageDigest 'Managed' $fixtureManaged)) 'changed player host detected'
+    Assert-Rule ($studioEvidence -cne (Get-VerificationStageDigest 'Studio' $fixtureManaged)) 'changed editor host detected'
+    Set-Content -LiteralPath "$graphics/Release/Unexpected.exe" -Value 'changed'
+    Assert-Rule ($nativeEvidence -cne (Get-VerificationStageDigest 'Build')) 'additional native binary detected'
     $history=[Collections.Generic.List[object]]::new()
     Assert-Refused { Assert-VerificationRoot $fixture } 'checkpoint bounds'
     Assert-Refused { Get-VerificationProducts '../other' } 'unknown verification stage'

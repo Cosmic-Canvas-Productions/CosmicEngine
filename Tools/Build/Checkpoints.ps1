@@ -98,7 +98,7 @@ function Get-VerificationInputs {
     Get-VerificationDigest $files -Context ($machine | ConvertTo-Json -Depth 6 -Compress)
 }
 
-function Get-VerificationStageDigest([string] $Name) {
+function Get-VerificationStageDigest([string] $Name,[string] $ManagedRoot=(& "$PSScriptRoot/Path.ps1" Managed)) {
     $items=@("$logs/$Name.log")
     foreach ($path in Get-VerificationProducts $Name) { $items+=Join-Path $out $path }
     $skip=@()
@@ -106,14 +106,25 @@ function Get-VerificationStageDigest([string] $Name) {
     if ($Name -eq 'Physics') { $skip+=[IO.Path]::GetFullPath("$out/Physics/Rows") }
     if ($Name -eq 'StudioKit') { $skip+=[IO.Path]::GetFullPath("$out/StudioKit/Film") }
     $buildRoot=[IO.Path]::GetDirectoryName($graphics)
-    $managedRoot=& "$PSScriptRoot/Path.ps1" Managed
+    # These EXCLUDE_FROM_ALL libraries share the desktop bin directory
+    # with the default native build, but are produced by later stages.
+    # Include their import libraries and exports in the owning receipt.
+    $hostFiles=@{}
+    foreach ($owner in 'Managed','Studio') {
+        $target=if ($owner -eq 'Managed') { 'CosmicOrbitHost' } else { 'CosmicStudioHost' }
+        $hostFiles[$owner]=@(foreach ($extension in 'dll','lib','exp','pdb') {
+            [IO.Path]::GetFullPath("$graphics/Release/$target.$extension")
+        })
+    }
     switch ($Name) {
         Build {
+            $skip+=$hostFiles.Managed+$hostFiles.Studio
             $items+=@("$graphics/Release","$graphics/GalleryDemo/Release","$graphics/Assets",
                 "$graphics/CTestTestfile.cmake","$graphics/cmake_install.cmake")
         }
         Physics { $items+=@("$buildRoot/Physics/Release","$buildRoot/Physics/CMakeCache.txt") }
         Managed {
+            $items+=$hostFiles.Managed
             $items+=@("$buildRoot/Headless/Release","$buildRoot/Headless/CMakeCache.txt")
             foreach ($target in 'Cosmic.Tools','Cosmic.MCP','Cosmic.Checks','Cosmic.Player','Meridian','Orbit','Relay') {
                 $items+="$managedRoot/bin/$target/release"
@@ -124,6 +135,7 @@ function Get-VerificationStageDigest([string] $Name) {
                       "$managedRoot/bin/Switchyard.Game/release")
         }
         Studio {
+            $items+=$hostFiles.Studio
             $items+=@("$managedRoot/bin/Cosmic.Studio/release","$managedRoot/bin/Cosmic.StudioChecks/release")
         }
     }
