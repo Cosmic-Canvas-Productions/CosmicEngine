@@ -7,6 +7,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools/Performance"))
 from measurements import calibrate, compare, identity, load, order, record, save, series, summarize
+from Trace import convert, summary
 
 REFERENCE = {"revision": "1C", "sha256": "a2" * 32}
 LIMITS = {"stepMs": {"absolute": .25, "relative": .05, "reason": "Control sample"},
@@ -25,6 +26,45 @@ def observations(*, identical=False, step=0, upload=0):
                    "uploadMs": (n // 2) * 2 + (upload if side == "candidate" else 0)}
         record(batch, side, metrics, dict(batch["expected"]))
     return batch
+
+
+class TraceFormat(unittest.TestCase):
+    def setUp(self):
+        events = [dict(kind=kind, unit=unit, atNs=1000000, durationNs=duration, value=13,
+                       frame="42", tick="102", world="35", submission="75", thread=3,
+                       failed=False, sequence=str(i), label='A\\"lamp')
+                  for i, (kind, unit, duration) in enumerate((
+                      ("frame", "span", 300), ("gpuFrame", "ns", 0), ("workingSet", "bytes", 0),
+                      ("dispatchDelay", "span", 50)), 1)]
+        self.data = dict(schema=1, session="34", version="11", enabled=False, missed="0",
+                         latest="4", next="4", capacity=64, retained=4, events=events)
+
+    def test_external(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "trace.json"
+            convert(self.data, path)
+            rows = load(path)["traceEvents"]
+            self.assertEqual([x["name"] for x in rows if x["ph"] == "X"], ['frame/A\\"lamp'])
+            self.assertEqual([x["args"] for x in rows if x["ph"] == "C"],
+                             [{"ns": 13}, {"bytes": 13}, {"ns": 50}])
+            self.assertEqual(rows[1]["args"]["submission"], "75")
+            self.assertEqual(rows[0]["dur"], 0.3)
+            with self.assertRaises(FileExistsError):
+                convert(self.data, path)
+
+    def test_partial(self):
+        self.assertTrue(summary(self.data)["completeHistory"])
+        self.data["events"].pop(0)
+        self.data.update(missed="1", retained=3)
+        self.assertFalse(summary(self.data)["completeHistory"])
+        self.data["events"][0]["sequence"] = "1"
+        with self.assertRaises(ValueError):
+            summary(self.data)
+
+    def test_interpretation(self):
+        self.data["events"][1]["durationNs"] = 1
+        with self.assertRaises(ValueError):
+            summary(self.data)
 
 
 class Performance(unittest.TestCase):

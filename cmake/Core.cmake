@@ -3,6 +3,7 @@ add_library(CosmicCore STATIC Engine/Core/WorkBatch.hpp Engine/Core/WorkBatch.cp
     Engine/Core/Actions.hpp
     Engine/Core/Paths.hpp
     Engine/Core/Diagnostics.hpp Engine/Core/Diagnostics.cpp
+    Engine/Core/Telemetry.hpp Engine/Core/Telemetry.cpp Engine/Core/TraceOutput.cpp
     Engine/Core/Playback.hpp Engine/Core/Playback.cpp
     Engine/Core/FixedStepClock.hpp Engine/Core/FixedStepClock.cpp
     Engine/Core/FrameScheduler.hpp Engine/Core/FrameScheduler.cpp)
@@ -35,4 +36,5 @@ if(COSMIC_BUILD_TESTS)
     cosmic_core_test(CosmicFrameTests core.frames Tests/FrameScheduler.cpp)
     cosmic_core_test(CosmicPlaybackTests core.playback Tests/Playback.cpp)
     cosmic_core_test(CosmicDiagnosticsTests core.diagnostics Tests/Diagnostics.cpp)
+    cosmic_core_test(CosmicTelemetryTests core.telemetry Tests/Telemetry.cpp)
 endif()

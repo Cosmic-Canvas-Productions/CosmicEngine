@@ -1,4 +1,5 @@
 #include "WorkBatch.hpp"
+#include "Telemetry.hpp"
 
 #include <atomic>
 #include <condition_variable>
@@ -26,6 +27,8 @@ struct WorkBatch::State {
     size_t count{};
     std::function<void(size_t)> task;
     std::exception_ptr failure;
+    trace::Context context{};
+    trace::Recorder::Start queued{};
 
     ~State() {
         {
@@ -36,12 +39,14 @@ struct WorkBatch::State {
         workers.clear(); // join before destroying synchronization objects
     }
 
-    void execute() {
+    size_t execute() {
+        size_t completed = 0;
         while (!cancelled.load(std::memory_order_relaxed)) {
             const size_t index = next.fetch_add(1,std::memory_order_relaxed);
             if (index >= count) break;
             try {
                 task(index);
+                ++completed;
             } catch (...) {
                 cancelled.store(true,std::memory_order_relaxed);
                 std::lock_guard lock(mutex);
@@ -49,6 +54,22 @@ struct WorkBatch::State {
                 break;
             }
         }
+        return completed;
+    }
+
+    void dispatch(bool helper) {
+        if (!context.recorder) {
+            execute();
+            return;
+        }
+        trace::Binding bind(context);
+        if (helper)
+            context.recorder->finish(queued,context.ids,trace::Kind::DispatchDelay);
+        // One span per participating lane, including any empty dispatch.
+        // Work distribution and the individual task loop remain independent
+        // of capture mode. No per-item clock or synchronization is needed.
+        trace::Span lane(trace::Kind::Worker);
+        lane.value(execute());
     }
 
     void worker() {
@@ -59,7 +80,7 @@ struct WorkBatch::State {
             if (stopping) return;
             observed = generation;
             lock.unlock();
-            execute();
+            dispatch(true);
             lock.lock();
             if (!--pending) finished.notify_one();
         }
@@ -94,7 +115,9 @@ void WorkBatch::run(size_t count, std::function<void(size_t)> job) {
     } release{s.active};
     if (!count) return;
     if (!job) throw std::invalid_argument("Missing batch job");
+    trace::Span batch(trace::Kind::Batch,count);
     if (count == 1 || s.workers.empty()) {
+        trace::Span lane(trace::Kind::Worker,count);
         for (size_t i = 0; i < count; ++i) job(i);
         return;
     }
@@ -106,13 +129,17 @@ void WorkBatch::run(size_t count, std::function<void(size_t)> job) {
         s.cancelled = false;
         s.failure = {};
         s.pending = s.workers.size();
+        s.context = trace::current();
+        if (s.context.recorder) s.queued = s.context.recorder->start();
         ++s.generation;
     }
     s.ready.notify_all();
-    s.execute();
+    s.dispatch(false);
     {
+        trace::Span wait(trace::Kind::Join);
         std::unique_lock lock(s.mutex);
         s.finished.wait(lock,[&] { return s.pending == 0; });
+        s.context = {};
     }
     s.task = {};
     if (s.failure) std::rethrow_exception(std::exchange(s.failure,{}));

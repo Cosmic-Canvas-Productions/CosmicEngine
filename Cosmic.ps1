@@ -8,7 +8,7 @@ param(
     [string] $Target='Runtime',
     [ValidateSet('Debug','Development','Release')][string] $Configuration='Development',
     [ValidateSet('Lightwell','Sponza','Starline','Orbit','Relay','Meridian','Switchyard')][string] $Sample='Lightwell',
-    [ValidateSet('Core','Headless','Physics','Renderer','Recorder','Studio','MCP','Managed','Lightwell','Player','Starline','BuildPolicy','Shader')][string] $Suite='Core',
+    [ValidateSet('Core','Headless','Physics','Renderer','Recorder','Studio','MCP','Managed','Lightwell','Player','Starline','BuildPolicy','Shader','Performance')][string] $Suite='Core',
     [switch] $Affected,[switch] $Offline,[switch] $Explain,[switch] $Json,
     [switch] $Sponza,[switch] $Full,[switch] $Preview,[switch] $AllowLarge,
     [string] $ReferenceDirectory,[string] $TrustedProject,

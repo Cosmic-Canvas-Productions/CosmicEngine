@@ -25,6 +25,11 @@ function Get-CosmicWorkCounts([string] $Log,[hashtable] $Before,[hashtable] $Aft
 
 function Invoke-CosmicTests([string] $TargetName) {
     $target=$TargetName
+    if ($target -eq 'PerformanceTests') {
+        Invoke-CosmicCommand ctest @('--test-dir',$paths.Core,'-C',$nativeConfig,'--no-tests=error','--output-on-failure','-R','^core\.telemetry$')
+        Invoke-CosmicCommand python @('-B',"$repo/Tests/Performance.py",'-v')
+        return
+    }
     if ($target -in 'Shader','BuildPolicy') {
         $check=if ($target -eq 'Shader') { 'ShaderIncremental' } else { 'BuildPolicy' }
         Invoke-CosmicCommand pwsh @('-NoProfile','-File',"$repo/Tests/$check.ps1")

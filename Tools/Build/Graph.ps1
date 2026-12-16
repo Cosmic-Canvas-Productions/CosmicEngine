@@ -25,6 +25,7 @@ function Get-CosmicGraph([string] $Name) {
     switch ($Name) {
         'Core' { $jobs.Core=@('CosmicCore') }
         'CoreTests' { $jobs.Core=@() }
+        'PerformanceTests' { $jobs.Core=@('CosmicTelemetryTests') }
         'Scene' { $jobs.Headless=@('CosmicScene') }
         'Headless' { $jobs.Headless=@('CosmicHeadless') }
         'HeadlessTests' { $jobs.Headless=@() }
@@ -73,6 +74,7 @@ function Get-CosmicSuite([string] $Name) {
         'BuildPolicy' { 'BuildPolicy' }
         'Shader' { 'Shader' }
         'Core' { 'CoreTests' }
+        'Performance' { 'PerformanceTests' }
         'Headless' { 'HeadlessTests' }
         'Physics' { 'PhysicsTests' }
         'Renderer' { 'RendererTests' }
@@ -89,7 +91,8 @@ function Select-CosmicSuites([string[]] $ChangedFiles) {
     $selected = foreach ($path in $ChangedFiles) {
         switch -Regex ($path.Replace('\','/')) {
             '\.md$|^Documentation/' { continue }
-            '^Engine/Core/|^Tests/(Core|Actions|Playback|FrameScheduler|Diagnostics)\.' { 'Core'; continue }
+            '^Tools/Performance/|^Tests/Performance.*\.py$' { 'Performance'; continue }
+            '^Engine/Core/|^Tests/(Core|Actions|Playback|FrameScheduler|Diagnostics|Telemetry)\.' { 'Core'; continue }
             '^Engine/Physics/|^Tests/Physics' { 'Physics'; continue }
             '^Player/Recording/|^Tests/PlayerFilm' { 'Recorder'; continue }
             '^Player/|^Samples/Games/Orbit/' { 'Player'; continue }

@@ -1,5 +1,6 @@
 #include "FrameScheduler.hpp"
 #include "Playback.hpp"
+#include "Telemetry.hpp"
 
 #include <stdexcept>
 #include <utility>
@@ -62,6 +63,11 @@ void FrameScheduler::holdSimulation() {
 FrameResult FrameScheduler::advance(std::chrono::nanoseconds elapsed, const FrameCallbacks& callbacks) {
     if (phase != Phase::Idle) throw std::logic_error("Frame scheduler is busy or failed");
     if (elapsed.count() < 0 || !callbacks.render) throw std::invalid_argument("Invalid frame interval or render callback");
+    auto context = trace::current();
+    context.ids.frame = frame.index + 1;
+    context.ids.tick = clock.ticks();
+    trace::Binding bind(context);
+    trace::Span attempt(trace::Kind::Frame,frame.attempt);
     try {
         if (!pending()) {
             phase = Phase::Begin;
@@ -81,6 +87,9 @@ FrameResult FrameScheduler::advance(std::chrono::nanoseconds elapsed, const Fram
                 for (uint32_t i = 0; i < frame.steps.count; ++i) {
                     if (clock.paused()) (void)clock.step();
                     else (void)clock.advanceTicks(1);
+                    context.ids.tick = clock.ticks();
+                    trace::Binding fixedContext(context);
+                    trace::Span step(trace::Kind::Fixed);
                     callbacks.fixedUpdate({clock.ticks(),clock.seconds(),clock.stepSeconds()});
                     if (frame.held) {
                         // Only the prefix through this tick was simulated.
@@ -95,10 +104,17 @@ FrameResult FrameScheduler::advance(std::chrono::nanoseconds elapsed, const Fram
                 throw std::logic_error("Single stepping requires a fixed update");
             }
             frame.alpha = clock.alpha();
-            if (callbacks.update) callbacks.update(frame);
+            if (callbacks.update) {
+                trace::Binding updated(context);
+                callbacks.update(frame);
+            }
         }
         phase = Phase::Processing;
-        const auto result = callbacks.render(frame);
+        const auto result = [&] {
+            trace::Binding renderContext(context);
+            trace::Span render(trace::Kind::Render,frame.attempt);
+            return callbacks.render(frame);
+        }();
         switch (result) {
         case FrameResult::Complete:
             ++frame.index;
