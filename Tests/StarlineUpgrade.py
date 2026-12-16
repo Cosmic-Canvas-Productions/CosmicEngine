@@ -91,7 +91,7 @@ def exercise(kit, work, dest, receipt, ref):
             "Studio did not reach a verified first frame")
     player = Path(receipt["evidence"])/"Validation/Play.exe"
     log = work/"Player.log"
-    run([player, "--no-checkpoints", "--verify", "--validation", "--raster", "--size", "480x270",
+    run([player, "--no-checkpoints", "--verify", "--validation", "--diagnostics", "--raster", "--size", "480x270",
          "--pipeline-cache", work/"PlayerCache", "--replay", dest/"Starline.creplay",
          "--capture", work/"Last.png", "--audio-out", work/"Audio.wav"], log=log)
     body = log.read_text(encoding="utf-8-sig")

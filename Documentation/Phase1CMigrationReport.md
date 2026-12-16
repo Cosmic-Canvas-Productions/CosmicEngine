@@ -1,6 +1,6 @@
 # Cosmic Engine · Phase 1C migration report
 
-**In progress · 16 December 2026, 23:06 Athens time**
+**In progress · 16 December 2026, 23:20 Athens time**
 Work is on `codex/phase-1c`. The protected starting point is `baseline-phase-1b` at `034d9f9`. The local Phase 1B candidate is still the known-good fallback.
 
 This is the running migration log. Update the status and append a dated entry after each milestone, material failure or change in direction. Keep measured results separate from planned checks. Times below are local to the development machine. Logs under `out/` belong to this workspace and are excluded from Git.
@@ -11,12 +11,12 @@ This is the running migration log. Update the status and append a dated entry af
 
 | Area | Evidence to date | Next check |
 | --- | --- | --- |
-| Preservation | Mid-run check matched 165,193 protected files, 2,242 hashes and all 137 snapshots | Recheck after integrated verification |
+| Preservation | [All 16,649 original Phase 1B records](../out/Logs/Phase1BChangesReview.json) matched. Four additions are in RC user data. All 1,042 archived and 208 installed payload files matched their hashes | Recheck the original protected inventory, wide scan and project files after packaging |
 | Source migration | All 20 SDK tests and previous Lightwell client passed. All 596 SDK headers, 15 original targets, 159 C# public types and 3,737 declared members retained. Nine Player pairs checked | Compare game methods across regenerated exports |
-| Daily builds | Independent targets and offline inputs work. A repeat StudioKit build did no compilation, linking, shader or asset work | Inspect final integrated build records |
-| Runtime and agents | [15 Windows stages](../out/Clean/out/Tests/Windows-be0eb807c5094b1586b9c9343376d543/Verification.md), 148 native cases including 95 GPU, 41 headless, 16 physics and 4 Switchyard cases passed | Replay selected render cases on private binaries and exercise installed games |
-| Engine selection and upgrades | Four historical installations identified. A two-level project with the same version but a different engine pin upgraded into a separate copy. All 35 original files were preserved | Repeat protocol checks against the final kit and upgrade a copy of Phase 1B Starline |
-| Storage | [23.219 GiB](../out/Logs/storageNativeNearEnd.log) of new output. 665.34 GiB free, no redirected entries | Measure the Starline recording and packages against the 40 GiB warning and 50 GiB budget |
+| Daily builds | Independent targets and 23 offline inputs exercised. Unchanged StudioKit produced no new compiler, linker, shader or asset work. The documentation-only plan selected no targets | Review final output sizes and confirm cleanup remains preview-only |
+| Runtime and agents | All 15 Windows stages passed, including 148 native cases with 95 GPU cases. [Every one of 11 raw differences](../out/Logs/LinearRepeatSummary.json) was reproducible within a build | Earlier games, Starline editing and recording, package relocation |
+| Engine selection and upgrades | [Installed protocol passed](../out/Logs/compat03.log) with historical 171, 224, 284 and Phase 1B. Reviewed 224, same-version and [Starline](../out/Logs/upgradeChecked.log) copies passed | Check original and new Starline players with private saves |
+| Storage | [25.266 GiB](../out/Logs/afterRenderStorage.log) of new output. 663.29 GiB free, no redirected entries | Measure the Starline recording and packages against the 40 GiB warning and 50 GiB budget |
 
 ## Migration log
 
@@ -304,6 +304,32 @@ The native cases took [2,736.67 s against 2,169.75 s](../out/Logs/NativeCaseTime
 Setup followed launch order. Starting with 1C, software and automatic setup took 52.33 and 28.89 s. Starting with 1B in fresh folders, they took 51.24 and 27.56 s. All subsequent launches took 1.92 to 3.63 s. All 16 launches verified 51 frames with the same expected receivers and GPU memory. The [timings](Phase1CVerification.md#setup-time-on-repeated-launches) isolate first use on this machine. They do not determine the driver or application cause.
 
 [Freshly extracted](../out/Logs/installFinal.log) private SDK and Studio installations matched all 653 and 131 files. Studio verified five templates and 67 hashes. The [public API](../out/Logs/finalAPI.log) matched 159 exported types and 3,737 declared members despite a different DLL fingerprint. The three matched Player layouts passed and all six mismatched combinations were refused. The seven original and current cooked Sponza inputs now have [matching hashes](../out/Benchmarks/Wet/Inputs.txt) for the repeated image trials.
+
+### 16 December · 23:10 · Two installations, preserved user data and wet-surface repeat
+
+The reviewed [two-level upgrade](../out/Logs/TwoPinsUpgrade.json) published a private Desk Fan copy after validating its export. Both real installations identified themselves as `0.1.0-dev.1`. Each intended pairing selected the correct pin. Both cross-pairings required migration. The copy retained all 13 input files apart from the sidecar, the project GUID and the creator identity. All 35 files in the original fixture retained their hashes and timestamps.
+
+A [wider scan](../out/Logs/ProtectedRoots.json) of 697,352 files in `build` found five files with timestamps during this migration, all under `build/Phase1B/RC/UserData`. A Studio cache predated the 20:53 supplementary inventory. A lock, two save generations and a playback cache appeared around 22:23. The [comparison](../out/Logs/Phase1BChangesReview.json) shows every one of the original 16,649 Phase 1B file sizes and modification times matched. The launcher scripts point to these user-data locations. No matching launch was found in the migration logs, and the writing process remains unknown. Preserve all additions. All [11 candidate checksums, 1,042 archived files and 208 installed payload files](../out/Logs/OriginalPackageAudit.json) matched the original manifest. The 21 existing generated project library files are outside the archive.
+
+[Four private wet-surface runs](../out/Logs/wetRepeat.json) passed. The same 1C executable produced both original traced image hashes in successive trials with the prescribed scene and seed. Both dry files matched the original 1B capture on repeat. Slight variation also occurred in the filtered output within each build. This demonstrates that the exact difference in the original traced capture can occur within one build.
+
+### 16 December · 23:14 · Tracked objects and repeated image measurements
+
+All four [tracking repeats](../out/Logs/trackRepeat.json) passed. Two fresh Phase 1B runs matched the original 1C results on all nine captured files, including both differences detected in the strict audit. A later 1C repeat also showed variation in the hall reference while meeting the same quality checks. Seven smaller differences are being replayed separately using the exact scene parameters in [these commands](../out/Logs/RendererTrials/recheckMinor.ps1). The trials alone do not identify a cause of the variation.
+
+The [storage check](../out/Logs/afterRenderStorage.log) found 25.266 GiB of new data and 663.29 GiB free. Both builds shared one private set of cooked test assets. The [affected-test planner](../out/Logs/DocPlanFinal.json) selected no tests for the documentation changes.
+
+### 16 December · 23:18 · Image repeats complete and installed Hub contract passed
+
+[All 11 original pairs](../out/Logs/LinearRepeatSummary.json) occurred within at least one of the two builds. Phase 1C reproduced five original Phase 1B hashes, Phase 1B reproduced eight original 1C hashes and two images matched in both directions. Each original peak channel error was equaled or exceeded in a same-build comparison. The [28 additional targeted captures](../out/Logs/linearProofSummary.log) reported no validation errors. The original strict audit still records the eleven byte differences. The trials establish output variation, without assigning a cause.
+
+The [installed protocol tests](../out/Logs/compat03.log) passed in 74.2 s. The reader recognized 171, 224, 284 and Phase 1B. Studio 224 created a legacy Desk Fan fixture, the new engine upgraded it as a copy and the game played. Deliberate validation failure retained the original and diagnostic evidence. The checks exercised five new pinned templates, relative glTF and GLB inputs, stale plans, explicit patch approval, changed payloads, trust refusal and launch correlation. The ready and repair paths each went through opening. Declining trust led to a failed status. These checks cover the engine side of the contract. The Hub application was left alone.
+
+### 16 December · 23:20 · Starline upgrade and Moonwake playback
+
+The [first upgrade](../out/Logs/upgradeFinal.log) stopped at an assertion for the fixed-callback byte count. The test had omitted `--diagnostics`. The [corrected trial](../out/Logs/upgradeChecked.log) used a fresh copy. The engine did not change. All 61 original files were preserved and the new copy received the selected API and pin. The game reproduced all 6,420 ticks, 315 matrices, the HUD and 2,568,000 stereo frames. The game showed zero allocated callback bytes, dropped ticks, retries and validation errors. The two trials agreed on the final game picture and audio. All [52 compiled methods](../out/Logs/upgradeMethods.log) matched Phase 1B. The [111 differing editor pixels](../out/Logs/UpgradeStudioPixels.json) were in the status bar where Studio reports load time.
+
+The private [older game trials](../out/Logs/priorGamesFinal.log) matched both original and newly exported Moonwake at 1,848 ticks, 60 matrices and world `4c5c911ff4fa9bce`. Both final pictures had the same SHA-256. Sunspire replay and saves are running.
 
 ## Boundaries and recovery
 

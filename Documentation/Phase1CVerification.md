@@ -95,6 +95,14 @@ The [complete logs](../out/Logs/RendererFullMeasurements.json) matched for 39 of
 
 The [generated header comparison](../out/Logs/ShaderComparison.json) found the same 115 active shader headers, generated header and display lookup table. Two historical unused headers stayed in the old build tree. No source under `Engine/Renderer` or `Engine/Assets` changed between `baseline-phase-1b` and `da646bd`. The three changed lines in `Samples/Renderer/Main.cpp` concern only the moved benchmark class.
 
+### Repeatability of all eleven differences
+
+The original strict comparison remains **1,006 of 1,017 byte-identical**. I repeated each affected capture twice on each build in separate output folders. Both sets of verified executables used identical [cooked inputs](../out/Benchmarks/Wet/Inputs.txt). The full [wet surface](../out/Logs/wetRepeat.json) and [tracking](../out/Logs/trackRepeat.json) comparisons ran in 1C, 1B, 1B, 1C order. All four trials of each comparison passed. The [seven remaining images](../out/Logs/linearRepeat.json) used their original camera, sampling and quality settings in the opposite order. The 28 targeted captures completed with zero validation errors.
+
+For every affected file, one and the same executable produced **both** original hashes across the original and repeat runs. Phase 1C reproduced five original Phase 1B hashes and Phase 1B reproduced eight original 1C hashes. Two files matched in both directions. The original maximum absolute differences also occurred within a build. Relative L1 uses the first capture as denominator and can differ slightly when the same images are compared in reverse. See the [per-file results](../out/Logs/LinearRepeatSummary.json).
+
+This establishes run-to-run variation on this system. It does not establish a hardware or software cause, bitwise determinism or equivalence on other machines. The two full-scene timing comparisons and the separate strict Starline recording check use their own evidence.
+
 ## Lightwell and Sponza
 
 [The 284 and Phase 1C comparison](../out/Clean/out/Tests/Windows-be0eb807c5094b1586b9c9343376d543/Comparison/summary.csv) ran on a GeForce RTX 5070 Ti, driver 616.64. Each sample alternated the reference and the candidate three times at 1920 × 1080 with immediate presentation and 365 frames per launch. [Phase 1B](../build/Phase1B/Windows/Comparison/summary.csv) provides a previous measurement on this machine. Only the 284 and 1C rows are paired in this run.
@@ -115,6 +123,16 @@ All three captures (Lightwell board, Sponza tour and Sponza cut) matched the 284
 In the paired comparison the median steady frame rose by 0.116 ms for Lightwell and fell by 0.053 ms for Sponza. GPU p95 rose by 0.218 ms and fell by 0.188 ms respectively. The steady frame and GPU counts above 16.67 ms were zero for both scenes. Renderer memory and allocation counts were unchanged. Three pairs on one device do not establish the cause of the timing differences.
 
 **Startup and camera cuts remain expensive.** The 1C build exceeded 16.67 ms on three startup frames in each sample and on all six Sponza cuts. No Lightwell cut exceeded that budget. The older [Windows 269 graphics pipeline crash](../build/core278/README.md) remains unexplained. This comparison does not reproduce that pressure test.
+
+## Historical candidate and recovery data
+
+An [inventory of the local roots](../out/Logs/ProtectedRoots.json) recorded paths, lengths, creation times and last writes after the Windows run. The `build` tree held 697,352 files. The check found no file dates since the first 1C commit in Hub, ArtExamples, Exports, Recovery, the two historical pipeline folders or `D:\CosmicRecovery`. This date check supplements the earlier protected-file inventory. It cannot detect all changes to older files and cannot identify the writing process.
+
+Five files under the Phase 1B candidate's `UserData` had new dates. A Studio cache appeared at 20:05, before the supplementary Phase 1B inventory. Around 22:23 a lock, two save generations and a playback cache appeared. The [comparison](../out/Logs/Phase1BChangesReview.json) found these four additions and matched the size and last-write time of all 16,649 previously listed files. The launch scripts use those directories. The migration logs contain no recorded launch of this historical candidate. All five files have been left in place.
+
+A [separate checksum pass](../out/Logs/OriginalPackageAudit.json) verified the 11 Phase 1B release candidate checksums, all 1,042 file entries across seven ZIPs, 123 installed Studio files, 61 editable project files and the 24-file installed game. The existing 21 generated project Library files are outside the archive. Checks on archived ZIPs use file entries and verify the checksum of each complete archive, including any directory records.
+
+**Open issues.** The isolated [Phase 1B importer exit](Phase1B.md#verification) still has no known cause. The earlier attempts included 32 successful repetitions. Phase 1C passed the [managed content checks](../out/Clean/out/Tests/Windows-be0eb807c5094b1586b9c9343376d543/Logs/Managed.log). Keep the original importer and graphics incidents, the Studio interruption and timing observations available for investigation. The recovery copy is on the same drive as the workspace. A local pass cannot establish clean installation or performance across other devices.
 
 ## Comparing two verification runs
 
@@ -140,11 +158,23 @@ python -B Tests/RendererEvidence.py --baseline-results "$baseline/Results.xml" -
 
 The reader uses CTest’s local start time and the original report’s write time to exclude older captures. It compares 908 OpenEXR files and 109 PNGs by relative output name and SHA-256. It also reports a fingerprint for each normalized inventory and compares the output of the 45 reference tests after normalizing build paths and temporary folder names. A changed diagnostic is reported separately from the file comparison. It disregards random folder IDs and retains both occurrences of each restart image. A missing file, an unexpected inventory or a changed hash needs investigation. Changes to unique linear captures include mean absolute, maximum and relative L1 errors across all RGB channels. The reader accepts the engine's uncompressed RGB scanlines from this archive. It flags truncated diagnostics because CTest clips long output after 1,024 bytes in these runs. Use `--full-logs` while both original `Testing/Temporary/LastTest.log` files are available to compare the uncut reports too. The timestamp, case list and untruncated outputs must match the corresponding XML. A byte difference returns a failure even if the original numeric test passed. A different driver or device may render different bytes.
 
+## Installed compatibility and Hub protocol
+
+The [protocol test](../out/Logs/compat03.log) and [receipt](../out/Tests/Compatibility/Check-03/Passed.json) used the extracted kit identified above. The reader recognized 171, 224, 284 and Phase 1B. The trusted private 224 installation created a legacy Desk Fan project. Editing was supported by its historical reader, recording was unsupported, and the 1C trial compiled, exported and played an upgraded copy. A second conversion deliberately failed validation, preserved the original and retained evidence in private storage.
+
+All five templates selected the matching kit. The tests covered missing and invalid metadata, operation requirements, relative glTF and GLB inputs, unsupported dependencies, linked prefabs, explicit patch opt-in, version ordering, a changed descriptor, a changed payload and an unexpected file. The Studio processes sent ordered start, opening and [ready](../out/Tests/Compatibility/Check-03/ready.jsonl) or [repair](../out/Tests/Compatibility/Check-03/repair.jsonl) events. Declined trust produced [failure](../out/Tests/Compatibility/Check-03/failed.jsonl). Correlation and occupied status paths were checked. These are engine-side checks against the [Hub contract](Phase1CCompatibility.md). They leave the separate Hub application unchanged.
+
 ## Two installations with the same version
 
 The [two-level Desk Fan trial](../out/Logs/TwoPinsUpgrade.json) used real Studio kits from the integration runs. Both identified themselves as `0.1.0-dev.1` and had the same script API. Their content IDs began with `853E0226` and `44ECF6BD`. The plan covered 19 entries and 633,910 bytes, with the original Library left in place. Opening the original against the new kit required migration. After reviewing the exact plan, the new kit compiled, exported and verified a separate copy under a path containing spaces, an ampersand and a Greek character.
 
 The copy retained the project GUID, both levels, the creator ID and all 13 copied input files other than the changed sidecar. All 35 original files still had their old hashes and timestamps. The [four compatibility results](../out/Logs/pairedLive.log) reported `exact` on both intended pairs and `migration-required` on the two cross-pairings. This demonstrates why matching version strings alone cannot select an installation.
+
+## Migrating an existing Starline project
+
+The [first isolated trial](../out/Logs/upgradeFinal.log) validated a copy of the original project and reproduced the expected game and audio. The test required the fixed-callback byte count but omitted `--diagnostics`, so it failed on the missing line. The [corrected trial](../out/Logs/upgradeChecked.log) used a fresh private destination. No engine binary was rebuilt. Both reviewed copies preserved the project GUID, 61 original input files and the original API in the source. Only the API was replaced and the pin added in the new copy.
+
+Studio reached [ready](../out/Tests/UpgradeStarlineDiagnostics/Launch.jsonl) for the selected installation. The [upgraded game](../out/Tests/UpgradeStarlineDiagnostics/Player.log) ran 6,420 ticks, reproduced 315 world matrices and the UI and audio hashes, and reported zero retries, dropped ticks, managed fixed-callback bytes and validation errors. The 2,568,000 stereo frames matched the reference SHA-256. All 52 [game methods](../out/Logs/upgradeMethods.log), the final game image and the audio agreed across the two upgrade attempts. In the 1,660 × 982 Studio screenshots, [111 pixels](../out/Logs/UpgradeStudioPixels.json) differed in a 19 × 9 rectangle in the status bar where the displayed script load times were 3,914 and 3,861 ms.
 
 ## Starline comparison
 
