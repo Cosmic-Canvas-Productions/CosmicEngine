@@ -17,6 +17,61 @@ $meta=Get-Content -LiteralPath "$root\Manifest.json" -Raw | ConvertFrom-Json -As
 function Assert-CandidateDigest([string]$Path,[string]$Expected) {
     if ((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ne $Expected) {throw "Mismatch in $Path"}
 }
+# Re-export normally, even when the SDK sees another checkout. The SDK
+# can put that checkout's revision in the game assembly. In that case also
+# reproduce the original build input in a second, test-only directory.
+function Get-ExportDescription([string] $Folder) {
+    $data = Get-Content -LiteralPath "$Folder\Game.cosmicbuild" -Raw | ConvertFrom-Json -AsHashtable
+    $row = @($data.files | Where-Object { $_.path -ceq 'Scripts/Game.dll' })
+    $dll = Get-Item -LiteralPath "$Folder\Scripts\Game.dll"
+    if ($row.Count -ne 1 -or $row[0].bytes -ne $dll.Length -or $row[0].sha256 -cne $data.scripts) {
+        throw "Invalid game script record in $Folder"
+    }
+    Assert-CandidateDigest $dll.FullName $data.scripts
+    # Compare everything else, including the complete source fingerprint.
+    $row[0].bytes = $row[0].sha256 = $data.scripts = $null
+    $data | ConvertTo-Json -Depth 20 -Compress
+}
+function Confirm-ExportFiles([string] $Folder, [switch] $DifferentRevision) {
+    $files = @(Get-ChildItem -LiteralPath $Folder -File -Recurse -Force)
+    $expected = $meta.archives['Starline-Windows-x64.zip'].files
+    if ($files.Count -ne $expected.Count) { throw "Wrong file count in $Folder" }
+    foreach ($file in $files) {
+        $path = [IO.Path]::GetRelativePath($Folder,$file.FullName).Replace('\','/')
+        if ($DifferentRevision -and $path -cin 'Scripts/Game.dll','Game.cosmicbuild') { continue }
+        Assert-CandidateDigest $file.FullName $expected["Starline/$path"]
+    }
+}
+function Confirm-ExportRevision([string] $Original, [string] $Actual) {
+    $before = [Diagnostics.FileVersionInfo]::GetVersionInfo("$Original\Scripts\Game.dll").ProductVersion
+    $after = [Diagnostics.FileVersionInfo]::GetVersionInfo("$Actual\Scripts\Game.dll").ProductVersion
+    if ($before -ceq $after) {
+        Confirm-ExportFiles $Actual
+        return
+    }
+    $version = '^(\d+\.\d+\.\d+)(?:\+([0-9a-f]{40}))?$'
+    if ($before -cnotmatch $version) { throw "Unexpected game version $before" }
+    $baseVersion = $Matches[1]
+    $revision = $Matches[2]
+    if ($after -cnotmatch $version -or $Matches[1] -cne $baseVersion) { throw "Different game version $after" }
+    Confirm-ExportFiles $Actual -DifferentRevision
+    if ((Get-ExportDescription $Actual) -cne (Get-ExportDescription $Original)) {
+        throw 'Re-export changed more than script build metadata.'
+    }
+    Write-Host "SDK version stamp changed from $before to $after. Reproducing original metadata in a separate test export."
+    $oldRevision = $env:SourceRevisionId
+    $oldInclude = $env:IncludeSourceRevisionInInformationalVersion
+    try {
+        $env:SourceRevisionId = $revision
+        $env:IncludeSourceRevisionInInformationalVersion = if ($revision) { 'true' } else { 'false' }
+        & "$out\Studio\ExportGame.ps1" -TrustedProject $project -Destination "$out\ReferenceExport" | Out-Null
+        if ($LASTEXITCODE) { throw 'Reference export failed' }
+    } finally {
+        $env:SourceRevisionId = $oldRevision
+        $env:IncludeSourceRevisionInInformationalVersion = $oldInclude
+    }
+    Confirm-ExportFiles "$out\ReferenceExport"
+}
 function Test-CandidateManifest {
     $rows = @(Get-Content -LiteralPath "$root\SHA256SUMS.txt")
     $remaining = @('Manifest.json','README.md','Open Starline.cmd','Play Starline.cmd') +
@@ -78,13 +133,8 @@ try {
     Write-Host 'Trusted project opened and default MCP configuration used only relocated files'
     & "$out\Studio\ExportGame.ps1" -TrustedProject $project -Destination "$out\Export"
     if($LASTEXITCODE){throw 'Standalone export failed'}
-    $export=@(Get-ChildItem -LiteralPath "$out\Export" -File -Recurse)
-    if ($export.Count -ne 24){throw 'Wrong file count'}
-    foreach ($file in $export) {
-        $path=[IO.Path]::GetRelativePath("$out\Export",$file.FullName).Replace('\','/')
-        Assert-CandidateDigest $file.FullName $meta.archives['Starline-Windows-x64.zip'].files["Starline/$path"]
-    }
-    Write-Host 'All 24 exported files match the player ZIP'
+    Confirm-ExportRevision "$out\Games\Starline" "$out\Export"
+    Write-Host 'Reproduced all 24 player ZIP files byte for byte. Replaying the normal export.'
     & "$out\Export\Play.exe" --replay "$project\Starline.creplay" --size 1280x720 --pipeline-cache "$out\Pipeline" --verify --validation --diagnostics --no-checkpoints --capture "$out\Finish.png" *> "$out\Player.log"
     if($LASTEXITCODE){Get-Content -LiteralPath "$out\Player.log" -Tail 12;throw 'Replay failed'}
     $reference=Get-Content -LiteralPath "$project\Checks\Reference.json" -Raw | ConvertFrom-Json
