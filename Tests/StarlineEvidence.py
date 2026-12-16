@@ -160,6 +160,49 @@ def film(before, after, label, reference=None):
                 baseline=data(before/(label+".usage.json")), candidate=data(after/(label+".usage.json")))
 
 
+def script_profile(folder):
+    # The 2048-entry ring captures every local tick on each of the five launches.
+    times = []
+    for tag, end in (("Jump", 1200), ("Bridge", 2620), ("Morning", 4204),
+                     ("Approach", 6120), ("Result", 6420)):
+        records = rows(child(folder, tag+"/Scripts.csv"))
+        require(len(records) == end-len(times), f"Incomplete profile at {folder}/{tag}")
+        for tick, record in enumerate(records, 1):
+            elapsed = int(record["TotalNs"])
+            require(record["CosmicTickProfile"] == "1" and record["Mode"] == "Scripts" and
+                    int(record["Sequence"]) == int(record["Tick"]) == tick and record["Measured"] == "1" and
+                    record["Bindings"] == record["Rows"] == "57" and record["FailedStage"] == "Complete" and
+                    int(record["ManagedBytes"]) == int(record["HeapBytes"]) == 0 and elapsed >= 0,
+                    f"Unexpected script work, failure or allocation at {folder}/{tag} tick {tick}")
+            times.append(elapsed/1000)
+    return dict(ticks=len(times), bindings=57, callbackBytes=0, **timings(times))
+
+
+def standalone(before, after):
+    profiles = {}
+    shots = tracks = 0
+    for name, count in (("Runs", 12), ("Again", 5)):
+        left, right = before/name, after/name
+        reports = data(left/"Review.json")
+        require(len(reports) == count and reports == data(right/"Review.json"),
+                f"Different player states, audio or captures in {name}")
+        for row in reports:
+            tag = row["tag"]
+            require(row["path"] == tag, f"Unexpected player output {tag}")
+            pointer = tag == "Pointer"
+            images = {"Window.png": "image", "Replay.png": "replay"} if pointer else {"Player.png": "image"}
+            for file, field in images.items():
+                path = tag+"/"+file
+                require(digest(child(left, path)) == digest(child(right, path)) == row[field].upper(),
+                        f"Different player image in {name}/{path}")
+                shots += 1
+            wav = tag+("/Replay.wav" if pointer else "/Stereo.wav")
+            require(digest(child(left, wav)) == digest(child(right, wav)), f"Different mix in {name}/{wav}")
+            tracks += 1
+        profiles[name] = dict(baseline=script_profile(left), candidate=script_profile(right))
+    return dict(images=shots, stereoTracks=tracks, profiles=profiles)
+
+
 def gameplay(before, after):
     previous, current = (data(root/"Course.json") for root in (before, after))
     for key in ("fixedUpdates", "totalUpdates", "diskRestores", "comparisons", "posePairs",
@@ -178,6 +221,7 @@ def gameplay(before, after):
         performance[key] = dict(baseline=original, candidate=candidate,
                                 sameDevice=original["device"] == candidate["device"])
     return dict(routes=routes, frames=performance, studio=editor(before, after), mcp=current["mcp"],
+                standalone=standalone(before, after),
                 updates=current["totalUpdates"], restores=current["diskRestores"],
                 comparisons=current["comparisons"], posePairs=current["posePairs"])
 

@@ -1,6 +1,6 @@
 # Cosmic Engine · Phase 1C migration report
 
-**In progress · 16 December 2026, 21:36 Athens time**
+**In progress · 16 December 2026, 21:38 Athens time**
 Work is on `codex/phase-1c`. The protected starting point is `baseline-phase-1b` at `034d9f9`. The local Phase 1B candidate is still the known-good fallback.
 
 This is the running migration log. Update the status and append a dated entry after each milestone, material failure or change in direction. Keep measured results separate from planned checks. Times below are local to the development machine. Logs under `out/` belong to this workspace and are excluded from Git.
@@ -14,7 +14,7 @@ This is the running migration log. Update the status and append a dated entry af
 | Preservation | Mid-run check matched 165,193 protected files, 2,242 hashes and all 137 snapshots | Recheck after integrated verification |
 | Source migration | Player, Engine, Studio, Tools, Tests, Templates and Samples have their own responsibilities | 20 SDK tests and unchanged Phase 1B Lightwell consumer passed |
 | Daily builds | Independent targets and offline inputs work. A repeat StudioKit build did no compilation, linking, shader or asset work | Inspect final integrated build records |
-| Runtime and agents | Focused level checks passed. Run `be0eb807` at `da646bd` passed the native build and physics | Finish Windows verification, legacy projects and Starline |
+| Runtime and agents | Run `be0eb807` at `da646bd` passed five Windows stages through Switchyard | Studio, packages, comparisons, native regression tests and Starline |
 | Engine selection and upgrades | Four historical installations identified. Both 224 upgrade trials passed. Relative glTF and GLB dependency checks passed | Repeat against the integrated clean package |
 | Storage | New output measured 15.41 GiB after the kit trial. Drive D had 673.17 GiB free | Track growth against the 40 GiB warning and 50 GiB budget |
 
@@ -190,6 +190,12 @@ At 15.41 GiB used, the previous 6.43 GiB Windows run, 5.55 GiB Starline run and 
 ### 16 December · 21:36 · Compared compiled Starline methods
 
 [GameMethods.ps1](../Tests/GameMethods.ps1) read the game assemblies as metadata. Both earlier development exports, `2770f89` and `b3c1b6f`, matched the 52 Starline method bodies, signatures, reference rows and literal data of the Phase 1B game stamped `cc4ddaa`. It rejected a different game and a private fixture with one changed letter and identical file length. See `out/Logs/gameMethods2.log` and `gameMethodsNegative.log`. Run this supplementary comparison on the final exports alongside actual playback and save checks.
+
+### 16 December · 21:38 · Player, physics and Switchyard agreed
+
+Managed Player and MCP passed in 274.0 s, including all 41 headless cases. The 8,192-script, 65,537-transform, four-worker workload measured 0.9218 ms median and 1.6158 ms p99 over 240 ticks with zero callback or thread bytes. Keep this single run separate from the alternating measurements. Eight physics workloads and six query traces agreed in 6.1 s. The Player, extracted library, CLI and agent agreed on every Switchyard shipment in 35.4 s. The fifth stage is complete.
+
+The Starline evidence reader now checks 18 standalone images and 17 stereo files and validates every row of the two five-launch script profiles. It reproduced the Phase 1B medians of 17.6 and 17.0 μs and rejected eight altered or incomplete profile inputs in memory. See `out/Logs/profileValidation.log` and `profileNegative.log`. New Starline results are pending.
 
 ## Boundaries and recovery
 
