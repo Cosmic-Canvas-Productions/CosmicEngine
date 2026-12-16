@@ -38,7 +38,8 @@ function Assert-VerificationRoot([string] $Directory) {
 
 # Include paths as well as file bytes. Re-read all protected bytes on resume,
 # even when lengths and timestamps match. Reject redirected dependencies.
-function Get-VerificationDigest([string[]] $Paths,[string[]] $Exclude=@(),[string] $Context='') {
+function Get-VerificationDigest([string[]] $Paths,[string[]] $Exclude=@(),[string] $Context='',
+                                [string] $PipelineCache='') {
     $files=[Collections.Generic.SortedSet[string]]::new([StringComparer]::Ordinal)
     $stack=[Collections.Generic.Stack[string]]::new()
     foreach ($path in $Paths) { $stack.Push([IO.Path]::GetFullPath($path)) }
@@ -48,6 +49,19 @@ function Get-VerificationDigest([string[]] $Paths,[string[]] $Exclude=@(),[strin
         if (![IO.Path]::Exists($path)) { $null=$files.Add("absent|$path"); continue }
         $info=[IO.File]::GetAttributes($path)
         if ($info -band [IO.FileAttributes]::ReparsePoint) { throw "Redirected verification input $path" }
+        if ($path -ceq $PipelineCache) {
+            # The Sponza application writes these disposable driver blobs during
+            # rendering, after the build receipt. Check the directory and every
+            # entry before omitting them. All other release paths stay covered.
+            if (!($info -band [IO.FileAttributes]::Directory)) { throw "Expected a pipeline cache directory at $path" }
+            foreach ($child in [IO.Directory]::EnumerateFileSystemEntries($path)) {
+                if ([IO.File]::GetAttributes($child) -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Directory) -or
+                    [IO.Path]::GetFileName($child) -cnotmatch '^vk-[0-9]+-[0-9]+-64\.cache(?:\.[0-9]+\.tmp)?\z') {
+                    throw "Unexpected renderer cache entry $child"
+                }
+            }
+            continue
+        }
         if ($info -band [IO.FileAttributes]::Directory) {
             $null=$files.Add("directory|$path")
             foreach ($child in [IO.Directory]::EnumerateFileSystemEntries($path)) { $stack.Push($child) }
@@ -102,6 +116,7 @@ function Get-VerificationStageDigest([string] $Name,[string] $ManagedRoot=(& "$P
     $items=@("$logs/$Name.log")
     foreach ($path in Get-VerificationProducts $Name) { $items+=Join-Path $out $path }
     $skip=@()
+    $pipelineCache=''
     # These subfolders are owned by later stages with separate receipts.
     if ($Name -eq 'Physics') { $skip+=[IO.Path]::GetFullPath("$out/Physics/Rows") }
     if ($Name -eq 'StudioKit') { $skip+=[IO.Path]::GetFullPath("$out/StudioKit/Film") }
@@ -119,6 +134,7 @@ function Get-VerificationStageDigest([string] $Name,[string] $ManagedRoot=(& "$P
     switch ($Name) {
         Build {
             $skip+=$hostFiles.Managed+$hostFiles.Studio
+            $pipelineCache=[IO.Path]::GetFullPath("$graphics/Release/PipelineCache")
             $items+=@("$graphics/Release","$graphics/GalleryDemo/Release","$graphics/Assets",
                 "$graphics/CTestTestfile.cmake","$graphics/cmake_install.cmake")
         }
@@ -139,7 +155,7 @@ function Get-VerificationStageDigest([string] $Name,[string] $ManagedRoot=(& "$P
             $items+=@("$managedRoot/bin/Cosmic.Studio/release","$managedRoot/bin/Cosmic.StudioChecks/release")
         }
     }
-    Get-VerificationDigest $items $skip $Name
+    Get-VerificationDigest $items $skip $Name -PipelineCache $pipelineCache
 }
 
 function Save-VerificationProgress([string] $Next) {

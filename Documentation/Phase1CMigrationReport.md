@@ -1,6 +1,6 @@
 # Cosmic Engine · Phase 1C migration report
 
-**In progress · 16 December 2026, 22:24 Athens time**
+**In progress · 16 December 2026, 22:52 Athens time**
 Work is on `codex/phase-1c`. The protected starting point is `baseline-phase-1b` at `034d9f9`. The local Phase 1B candidate is still the known-good fallback.
 
 This is the running migration log. Update the status and append a dated entry after each milestone, material failure or change in direction. Keep measured results separate from planned checks. Times below are local to the development machine. Logs under `out/` belong to this workspace and are excluded from Git.
@@ -256,6 +256,30 @@ The current native run passed the visibility and pressure checks. For the softwa
 ### 16 December · 22:24 · Native suite and storage check
 
 The first 98 native cases passed, including the pressure, streaming, spotlight, soak, performance budget, ray query and display tests. The remaining reference cases accounted for nearly 32 minutes in Phase 1B. Seven completed tests took more than 10 s longer than their historical measurements. The earlier visibility breakdown identifies setup as the largest cost for those two checks. A paired repeat is pending. Total new output was 22.411 GiB with 666.15 GiB free and no redirected entries.
+
+### 16 December · 22:30 · Historical render inventory established
+
+[The capture comparison](../Tests/RendererEvidence.py) identified 908 OpenEXR and 109 PNG files from the original CTest time window, totaling 1,031,253,814 bytes. It ignores unrelated older renders in the same folder and compares both occurrences of each restart image. An in-memory test detected a missing repeat and a changed hash. The current run has passed 104 cases, including path tracing, surface lighting, fog, lens, metering and wet surfaces. Wait for the final CTest XML before comparing the new inventory.
+
+### 16 December · 22:35 · Numerical reference checks
+
+At 113 of 148 native cases the completed set includes the software and fabric comparisons, atmosphere, weather, materials, solar illumination, raster lights and emitters. For the visual audit, 43 of the 45 reference cases print numerical diagnostics. Daylight and software relighting have no recorded text. The reader normalizes only location and random folder names when comparing these reports. A single altered fog measurement in memory was correctly detected. The source inputs stayed read-only.
+
+### 16 December · 22:40 · Image reconstruction, memory and device restart
+
+The first 120 native cases passed. Glass, defocus, shutter, temporal upscaling and sampling met their image criteria. Renderer memory checks measured 62.499 MiB reused in the native rendering case and 84.188 MiB in the optics case. Fresh and restored device captures matched in Sponza. Remaining cases include streaming, motion, animated scenes, camera effects and visibility.
+
+### 16 December · 22:49 · Native suite and checkpoint recovery
+
+The clean Windows run has passed 13 of 15 stages and 131 of 148 native cases so far. The first 131 cases took 2,031.5 s versus 1,530.4 s for the same Phase 1B cases. No failing cases have been reported. Final duration, repeat timings and capture comparisons are pending.
+
+A native application wrote a Vulkan cache after the build checkpoint. A disposable test reproduced a false change to the recorded product digest. The main checkout now ignores only known, regular GPU cache entries at the expected location. Tests for new cache files, a changed executable and an unexpected file pass. The active clean checkout and its receipts remain untouched. I will rehash the actual receipts with the updated reader.
+
+### 16 December · 22:52 · All 13 completed stage receipts matched
+
+The corrected [checkpoint reader](../Tools/Build/Checkpoints.ps1) rehashed [all completed products and logs](../out/Logs/activeReceipts13.log) against the untouched run in 46.2 s. The [build policy test](../out/Logs/buildPolicyCache-0.json) passed without compiling, linking or cooking. It covers the legitimate GPU cache, its temporary write, an unexpected DLL, a cache in the wrong folder and changes to separately built hosts. The package source remains `da646bd`.
+
+At 134 of 148 native cases the wet-surface numeric test passed. A separate byte check found differences in the dry and traced images. On the traced image the mean absolute difference was 6.16 × 10⁻⁷ and the largest channel difference was 0.00631. The filtered image matched. The reference reader detected an altered hash and a missing repeated image, and reported zero changes when reading each file against itself. The full file audit and an isolated repeat with both binaries are pending.
 
 ## Boundaries and recovery
 

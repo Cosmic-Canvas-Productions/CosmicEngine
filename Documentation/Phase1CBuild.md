@@ -51,7 +51,9 @@ $runId = 'replace-with-the-original-run-id'
 .\Cosmic.ps1 Verify -Full -Offline -Resume $runId -SponzaSource $art -ReferenceDirectory $reference
 ```
 
-The [checkpoint verifier](../Tools/Build/Checkpoints.ps1) rehashes the inputs, completed stage evidence, relevant binaries and logs before reusing a result. It rejects changed evidence and completed runs. It moves only the interrupted stage's known outputs and prior report into a new `Attempt-…` folder, retains the original checkpoint there, and runs that stage and its remaining dependents again. If interrupted between stages the most recent stage can run again. A new source revision, different configuration, missing checkpoint or failed verification of earlier outputs calls for a fresh run. The records are local recovery aids. They are not publisher signatures.
+The [checkpoint verifier](../Tools/Build/Checkpoints.ps1) rehashes the inputs, completed stage evidence, relevant binaries and logs before reusing a result. It rejects changed evidence and completed runs. It moves only the interrupted stage's known outputs and prior report into a new `Attempt-…` folder, retains the original checkpoint there, and runs that stage and its remaining dependents again. If interrupted between stages the most recent stage can run again. A new source revision, different configuration, missing checkpoint or failed verification of earlier outputs calls for a fresh run. The records are local recovery aids. They do not authenticate a publisher.
+
+The renderer can populate `Desktop/Release/PipelineCache` during testing. The build receipt allows a plain directory here with only regular `vk-<vendor>-<device>-64.cache` files and their numbered temporary writes. These disposable blobs have no bearing on whether a build product changed. Unexpected entries and redirected paths stop verification. The same filenames elsewhere still participate in the hash.
 
 ### Reference comparisons
 

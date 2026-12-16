@@ -186,6 +186,18 @@ Assert-Refused { Get-CosmicCleanupPreview $usage } 'redirected paths'
     Assert-Rule ($studioEvidence -cne (Get-VerificationStageDigest 'Studio' $fixtureManaged)) 'changed editor host detected'
     Set-Content -LiteralPath "$graphics/Release/Unexpected.exe" -Value 'changed'
     Assert-Rule ($nativeEvidence -cne (Get-VerificationStageDigest 'Build')) 'additional native binary detected'
+    $nativeEvidence=Get-VerificationStageDigest 'Build'
+    $pipeline="$graphics/Release/PipelineCache"
+    $null=[IO.Directory]::CreateDirectory($pipeline)
+    Set-Content -LiteralPath "$pipeline/vk-4318-11269-64.cache" -Value 'cached after tests'
+    Assert-Rule ($nativeEvidence -ceq (Get-VerificationStageDigest 'Build')) 'renderer cache created after native build'
+    Set-Content -LiteralPath "$pipeline/vk-4318-11269-64.cache" -Value 'updated cache'
+    Set-Content -LiteralPath "$pipeline/vk-4318-11269-64.cache.1234.tmp" -Value 'interrupted write'
+    Assert-Rule ($nativeEvidence -ceq (Get-VerificationStageDigest 'Build')) 'renderer cache refresh and interrupted write'
+    Set-Content -LiteralPath "$graphics/Release/vk-4318-11269-64.cache" -Value 'wrong folder'
+    Assert-Rule ($nativeEvidence -cne (Get-VerificationStageDigest 'Build')) 'unrelated cache remains covered'
+    Set-Content -LiteralPath "$pipeline/unexpected.dll" -Value 'unknown'
+    Assert-Refused { Get-VerificationStageDigest 'Build' } 'unexpected output in renderer cache'
     $history=[Collections.Generic.List[object]]::new()
     Assert-Refused { Assert-VerificationRoot $fixture } 'checkpoint bounds'
     Assert-Refused { Get-VerificationProducts '../other' } 'unknown verification stage'
