@@ -1,0 +1,7 @@
+{
+  "firstSubmitMs": {"absolute": 50, "relative": 0.15, "reason": "Warm launch. Require at least 50 ms and 15 percent before a repeat. Empty-cache observations are separate."},
+  "intervalMedianMs": {"absolute": 0.2, "relative": 0.05, "reason": "Sustained offscreen cadence. 0.2 ms consumes about 2.4 percent of the 120 Hz interval."},
+  "intervalP99Ms": {"absolute": 0.5, "relative": 0.10, "reason": "Rare submission stalls. Also report raw 60 and 120 Hz misses without rounding."},
+  "gpuP99Ms": {"absolute": 0.5, "relative": 0.10, "reason": "Budget about 6 percent of the 120 Hz interval for variation in high-percentile GPU samples."},
+  "peakWorkingSetBytes": {"absolute": 16777216, "relative": 0.05, "reason": "Flag sustained warm-process growth of at least 16 MiB and five percent."}
+}
