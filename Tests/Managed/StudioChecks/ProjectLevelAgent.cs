@@ -38,11 +38,29 @@ internal static partial class Checks
         Decline(()=>Options.Read(["--project",game.Root,"--stdio",grant]));
         Decline(()=>Options.Read(["--scene",game.Scene,"--catalog",game.Assets,"--stdio",grant]));
         Decline(()=>Options.Read([..writer.Skip(1),grant]));
-        var trusted=Options.Read(writer[1..]);
-        Require(trusted.AllowLevelWrites && !trusted.AllowProjectExport && !trusted.AllowProjectCopies &&
-            !trusted.AllowProjectAuthoring && !trusted.AllowPrefabWrites && !trusted.AllowModelImports &&
-            !Shell.ProjectStart(trusted,game).ArgumentList.Contains(grant),
-            "Level editing leaked into another capability or window");
+        var pin=ProjectVersion.ReadFor(game);
+        if (config==null)
+        {
+            Require(pin==null,"A development template unexpectedly selected an installation");
+            var trusted=Options.Read(writer[1..]);
+            Require(trusted.AllowLevelWrites && !trusted.AllowProjectExport && !trusted.AllowProjectCopies &&
+                !trusted.AllowProjectAuthoring && !trusted.AllowPrefabWrites && !trusted.AllowModelImports &&
+                !Shell.ProjectStart(trusted,game).ArgumentList.Contains(grant),
+                "Level editing leaked into another capability or window");
+        }
+        else
+        {
+            // This process is the loose test host. Only the installed Studio below may use this project.
+            Require(pin?.Policy=="pinned","Installed template has no engine pin");
+            var decision=Compatibility.Development(ProjectInspection.Inspect(game.Manifest),"mcp");
+            Require(!decision.CanOpen && decision.Status=="review-required","Loose host accepted an installed project");
+            try
+            {
+                Options.Read(writer[1..]);
+                throw new InvalidOperationException("The development parser opened a pinned project");
+            }
+            catch (InvalidDataException ex) when (ex.Message.StartsWith(decision.Reason,StringComparison.Ordinal)) { }
+        }
 
         using var limit=new CancellationTokenSource(TimeSpan.FromMinutes(5));
         var cancel=limit.Token;
@@ -71,6 +89,14 @@ internal static partial class Checks
 
         async Task CheckGrants(McpClient agent,bool writable)
         {
+            var runtime=(await Call(agent,"studio_status")).GetProperty("runtime");
+            var grants=runtime.GetProperty("granted");
+            Require(grants.GetProperty("levels").GetBoolean()==writable &&
+                grants.EnumerateObject().Where(p=>p.Name!="levels").All(p=>!p.Value.GetBoolean()),
+                "Level editing leaked into another capability");
+            if (pin!=null)
+                Require(Read(runtime,"selection")=="exact" && Read(runtime,"contentId")==pin.PreferredEngine.ContentId &&
+                    Read(runtime,"version")==pin.PreferredEngine.Version,"Studio did not use the pinned installation");
             var names=(await agent.ListToolsAsync(cancellationToken:cancel)).Select(t=>t.Name).ToHashSet();
             Require(names.Contains(info) && names.Contains("play_levels") && operations.All(x=>names.Contains(x)==writable)
                 && !names.Overlaps(["studio_export_game","studio_export_info","studio_write_script","scene_save_copy",

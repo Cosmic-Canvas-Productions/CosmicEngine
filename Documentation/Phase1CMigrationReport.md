@@ -1,6 +1,6 @@
 # Cosmic Engine · Phase 1C migration report
 
-**In progress · 16 December 2026, 21:22 Athens time**
+**In progress · 16 December 2026, 21:31 Athens time**
 Work is on `codex/phase-1c`. The protected starting point is `baseline-phase-1b` at `034d9f9`. The local Phase 1B candidate is still the known-good fallback.
 
 This is the running migration log. Update the status and append a dated entry after each milestone, material failure or change in direction. Keep measured results separate from planned checks. Times below are local to the development machine. Logs under `out/` belong to this workspace and are excluded from Git.
@@ -14,9 +14,9 @@ This is the running migration log. Update the status and append a dated entry af
 | Preservation | Mid-run check matched 165,193 protected files, 2,242 hashes and all 137 snapshots | Recheck after integrated verification |
 | Source migration | Player, Engine, Studio, Tools, Tests, Templates and Samples have their own responsibilities | 20 SDK tests and unchanged Phase 1B Lightwell consumer passed |
 | Daily builds | Independent targets and offline inputs work. A repeat StudioKit build did no compilation, linking, shader or asset work | Inspect final integrated build records |
-| Runtime and agents | Corrected Windows run passed 8 of 15 stages including Studio and the SDK | Complete starter, extracted kit, comparisons, native regressions and full Starline |
+| Runtime and agents | Windows run passed 9 of 15 stages through the starter. Their receipts were independently rechecked | Focused level checks passed. Repeat integrated verification |
 | Engine selection and upgrades | Four historical installations identified. Both 224 upgrade trials passed. Relative glTF and GLB dependency checks passed | Repeat against the integrated clean package |
-| Storage | New output measured 13.83 GiB after Studio. Drive D had 674.76 GiB free | Track growth against the 40 GiB warning and 50 GiB budget |
+| Storage | New output measured 15.41 GiB after the kit trial. Drive D had 673.17 GiB free | Track growth against the 40 GiB warning and 50 GiB budget |
 
 ## Migration log
 
@@ -172,6 +172,14 @@ The [size comparison](../out/Logs/ReleaseSizes.json) used binaries rehashed agai
 Native SDK and Lightwell passed in 216.1 s, including 20 SDK checks and both standalone 7,200-step game tests. The SDK preserved all 596 original include files byte for byte and all 15 existing CMake targets. It adds `Cosmic::Gallery` and `Cosmic::Diagnostics`. The earlier bundled example had two local benchmark files. New examples use the shared diagnostics library. Extracted SDK contents increased from 121,671,300 to 123,816,176 bytes across 650 and 653 files.
 
 For a separate backwards-compatibility check, 15 unmodified Phase 1B Lightwell and Common files were copied from the frozen SDK after verifying their recorded hashes. The client compiled and linked using only the new extracted `Cosmic_DIR` and passed its 7,200 physics steps and ordered-target self-test in a total of 18.55 s. No engine rebuild was needed. See `out/Logs/SDKInventory.json`, `sdkAudit.log` and `sdk1BClient.log`.
+
+### 16 December · 21:29 · Installed level-authoring check stopped
+
+The second Windows run, `966ac00b3ad24e8e98b514e350630250`, passed through the managed starter. The extracted Studio kit then stopped during level authoring. Its test called the development host’s argument parser on a pinned project before launching the selected Studio. The host correctly declined. The log is in `StudioKit.log` under this run’s `Logs`. Keep the failed run intact and test the refusal separately from installed authoring. The engine selection rules stay in force.
+
+### 16 December · 21:31 · Installed and development level sessions passed
+
+Rebuilt just the Studio check project with no warnings. In a separate extraction of the same ZIP, the development host rejected the pinned project as expected. The installed reader, editor and reopened reader reported its exact content ID, version and grants. Both installed and development sessions passed 66 MCP calls apiece with 23 expected rejections each. See `out/Logs/levelsFixed.log`. All nine completed stage digests matched in `out/Logs/secondNineRechecked.log`. Changing test code invalidates a run’s source fingerprint. Use a fresh verification record and reuse the existing build tree. Failed outputs stay available for diagnosis.
 
 ## Boundaries and recovery
 
