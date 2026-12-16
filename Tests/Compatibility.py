@@ -287,6 +287,45 @@ def launch(kit, work, dest, broken, info):
     print("Launch correlation, first frame, repair, declined trust and collisions passed", flush=True)
 
 
+def check_patches(tool, metadata, descriptor, work):
+    # Reuse the private damage-test copy. This exercises the selection
+    # policy as data only. No code ever runs from a simulated release.
+    game = work/"Patch project"
+    shutil.copytree(work/"Generated & Ω desk-fan", game)
+    pin_file = game/"Game.cosmicversion"
+    pin = read(pin_file)
+    base_id = pin["preferredEngine"]["contentId"]
+    engine = read(metadata)
+    kit = read(descriptor)
+    entry, = [item for item in kit["files"] if item["path"] == "bin/Cosmic.Engine.json"]
+
+    def evaluate(current, candidate, status, *, policy="compatible-patches", validated=True, channel="stable"):
+        write(pin_file, pin | {"preferredEngine": {"contentId": base_id, "version": current}, "policy": policy})
+        profile = engine | {"version": candidate, "channel": channel,
+                            "validatedPatchBases": [base_id] if validated else []}
+        write(metadata, profile)
+        data = metadata.read_bytes()
+        entry.update(bytes=len(data), sha256=hashlib.sha256(data).hexdigest().upper())
+        lines = "".join(f'{item["sha256"]}  {item["path"]}\n' for item in kit["files"])
+        kit["contentId"] = hashlib.sha256(lines.encode()).hexdigest().upper()
+        write(descriptor, kit)
+        result = query(tool, "--check-compatibility", game, "--kit", descriptor.parent, status=status)["result"]
+        require(result["canOpen"] == (status == "compatible"), f"Wrong patch decision for {current}, {candidate}")
+
+    evaluate("1.2.3", "1.2.4", "compatible")
+    evaluate("1.2.3", "1.2.4", "migration-required", policy="pinned")
+    evaluate("1.2.3", "1.2.4", "migration-required", validated=False)
+    evaluate("1.2.3", "1.2.4-beta.1", "migration-required", channel="beta")
+    for previous, candidate in (("0.2.3", "0.2.4"), ("1.2.3", "1.2.2"), ("1.2.3", "1.2.3"),
+                                ("1.2.3", "1.3.0"), ("1.2.3", "2.2.4"), ("1.2.3-rc.2", "1.2.4")):
+        evaluate(previous, candidate, "migration-required")
+    evaluate("1.2.3+windows.8", "1.2.4+windows.10", "compatible")
+    evaluate("1.2.9", "1.2.10", "compatible")
+    evaluate("1.2.10", "1.2.9", "migration-required")
+    evaluate("1.2.10+old-build", "1.2.10+new-build", "migration-required")
+    print("Explicit patch opt-in, stable version ordering and validation history passed", flush=True)
+
+
 def damaged(tool, kit, work):
     # No execution from this intentionally incomplete installation.
     probe = work/"Damaged kit"
@@ -305,6 +344,9 @@ def damaged(tool, kit, work):
     metadata.write_bytes(data.replace(b"development", b"Development", 1))
     query(tool, "--engine-info", "--kit", probe, error=True, status="invalid")
     metadata.write_bytes(data)
+    check_patches(tool, metadata, descriptor, work)
+    metadata.write_bytes(data)
+    descriptor.write_bytes(original)
     (probe/"bin/Unexpected.txt").write_bytes(b"unexpected")
     query(tool, "--engine-info", "--kit", probe, error=True, status="invalid")
     print("Rejected damaged descriptor, changed payload and unexpected file", flush=True)

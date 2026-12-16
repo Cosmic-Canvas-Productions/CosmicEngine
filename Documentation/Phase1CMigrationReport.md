@@ -1,6 +1,6 @@
 # Cosmic Engine · Phase 1C migration report
 
-**In progress · 16 December 2026, 20:29 Athens time**
+**In progress · 16 December 2026, 20:35 Athens time**
 Work is on `codex/phase-1c`. The protected starting point is `baseline-phase-1b` at `034d9f9`. The local Phase 1B candidate is still the known-good fallback.
 
 This is the running migration log. Update the status and append a dated entry after each milestone, material failure or change in direction. Keep measured results separate from planned checks. Times below are local to the development machine. Logs under `out/` belong to this workspace and are excluded from Git.
@@ -11,12 +11,12 @@ This is the running migration log. Update the status and append a dated entry af
 
 | Area | Evidence to date | Next check |
 | --- | --- | --- |
-| Preservation | Baseline recorded for 165,193 protected files and 2,242 hashes | Recheck after integrated verification |
+| Preservation | Mid-run check matched 165,193 protected files, 2,242 hashes and all 137 snapshots | Recheck after integrated verification |
 | Source migration | Player, Engine, Studio, Tools, Tests, Templates and Samples have their own responsibilities | Native build passed. SDK consumer checks pending |
 | Daily builds | Independent targets and offline inputs work. A repeat StudioKit build did no compilation, linking, shader or asset work | Inspect final integrated build records |
-| Runtime and agents | Targeted CPU, physics, renderer, recorder, managed, Studio and MCP checks passed | Full Windows and Starline regression runs |
+| Runtime and agents | Clean native, 41 headless, physics, Player, MCP and Switchyard stages passed | Studio, packaging, native regressions and full Starline |
 | Engine selection and upgrades | Four historical installations identified. Both 224 upgrade trials passed. Relative glTF and GLB dependency checks passed | Repeat against the integrated clean package |
-| Storage | New output measured 6.91 GiB after packaging the corrected test kit | Track growth against the 40 GiB warning and 50 GiB budget |
+| Storage | New output measured 9.37 GiB during Studio testing. Drive D had 679.22 GiB free | Track growth against the 40 GiB warning and 50 GiB budget |
 
 ## Migration log
 
@@ -88,6 +88,14 @@ The Player and Studio host libraries enter the desktop directory after the nativ
 Managed Player and MCP passed in 613.6 s including the initial headless build. The native and managed tick comparison passed in 6.1 s. Switchyard passed in 112.8 s, including the first Flecs build, four tests, 64,800 ticks across 30 dispatches and all restart poses. Studio is running. The [reference preflight](../Tools/Build/Reference.ps1) now detects missing sample assets and mismatched BC7 settings. All 66 build-policy checks and the ten 284 reference inputs passed. See `out/Logs/referencePolicy.log`.
 
 The same 64 scripting source files initially produced different DLL hashes in the primary and clean directories. Embedded paths were normalized, then the symbol comparison identified 62 extra embedded source records in untracked copies. [The new test](../Tests/ReleaseIdentity.ps1) matched the primary Release build, a private source copy and a relocated Unicode copy after disabling automatic untracked source embedding for Release. Scripting DLL `C58885826BDF37DDD0E5522AE7A55DBFDEF61C445E3D7C6C3BB037DF22D05564`, symbols `6106CBDE73737CC587A0EDF1F53562FD46EB57DD0A47F274EA638527758A6B07`. See `out/Logs/releaseIdentity2.log`. The installed payload ID still accounts for binaries and provenance.
+
+### 16 December · 20:35 · Preservation, Starline pins and patch selection
+
+The read-only mid-run check matched all 165,193 protected records, 2,242 digests and 137 snapshots in 52.3 s. Fourteen scripts and 42 other migrated inputs still match the old blobs. See `out/Logs/preserveDuring.log`. Studio 284 and Phase 1B passed their five-template descriptor checks again. See `out/Logs/trustedDescriptors.log`.
+
+The Starline trial regenerated 20 assets and packaged 62 editable files. After extraction, the compatibility check returned `exact` for recording with required features `audio`, `character` and `game-ui`. The tested script changes in `147bd5a` preserve the game ID, scene format 2 and selected installation. See `out/Logs/starPin.log`. The complete candidate and relocation still need verification.
+
+The simulated patch trial first rejected a valid higher patch with build metadata. The updated comparison passed all 14 cases covering the opt-in policy, explicit validation, stable channels, 0.x, downgrades, numeric ordering, build metadata and major or minor changes. These were data-only simulated releases. See `out/Logs/patchBefore.log` and `out/Logs/patchAfter.log`. Current new output occupies 9.37 GiB.
 
 ## Boundaries and recovery
 

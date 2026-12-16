@@ -93,8 +93,15 @@ internal sealed record ProjectVersion(int CosmicVersion,Guid ProjectId,EnginePin
     {
         if (Policy!="compatible-patches" || kit.Engine is not {Channel:"stable"} engine ||
             !engine.ValidatedPatchBases.Contains(PreferredEngine.ContentId)) return false;
-        return System.Version.TryParse(PreferredEngine.Version,out var old) && old.Major>0 &&
-            System.Version.TryParse(engine.Version,out var next) && next.Major==old.Major &&
-            next.Minor==old.Minor && next.Build>old.Build && Requirements.ApiHash==kit.ApiHash;
+        // The metadata reader already validated both SemVer strings.
+        // Build metadata has no precedence. Prereleases and 0.x still
+        // require explicit review. Numeric parts have no leading zeroes.
+        string current=PreferredEngine.Version.Split('+',2)[0],next=engine.Version.Split('+',2)[0];
+        if (current.Contains('-') || next.Contains('-') || Requirements.ApiHash!=kit.ApiHash) return false;
+        var oldParts=current.Split('.');
+        var newParts=next.Split('.');
+        if (oldParts[0]=="0" || oldParts[0]!=newParts[0] || oldParts[1]!=newParts[1]) return false;
+        return newParts[2].Length!=oldParts[2].Length
+            ? newParts[2].Length>oldParts[2].Length : string.CompareOrdinal(newParts[2],oldParts[2])>0;
     }
 }
