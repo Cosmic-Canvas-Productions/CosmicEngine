@@ -69,7 +69,7 @@ Record the `frame` in the diagnostic line beginning with `Asset reload`. Request
 .\PlayMeridian.cmd --frames 100 --input .\Samples\Games\Meridian\Unlock.input.json --apply-at 7 --reload-from .\Edits\Revised.cpack --capture .\After.png --diagnostics --verify
 ```
 
-This example starts with the original project and switches to your edited pack before frame 7 is rendered. To keep even the original art offline, invoke `Cosmic.Player.exe` directly with the normal scene, trusted scripts and `--library Original.cpack`. The [player test](../Tests/Tests/Managed/Checks/ImportedPlayer.cs) records a live edit, cooks the result and replays the transition with the two packs. Check the initial and accepted library digests, the frame, upload size, world state and final image.
+This example starts with the original project and switches to your edited pack before frame 7 is rendered. To keep even the original art offline, invoke `Cosmic.Player.exe` directly with the normal scene, trusted scripts and `--library Original.cpack`. The [player test](../Tests/Managed/Checks/ImportedPlayer.cs) records a live edit, cooks the result and replays the transition with the two packs. Check the initial and accepted library digests, the frame, upload size, world state and final image.
 
 Use a frame between 1 and the number of frames in the run. The player starts preparing a replacement at the beginning of the run and waits at frame N for up to 120 seconds for the worker. GPU installation is separate. `--reload-at N` instead starts asynchronous preparation at N and installs a result when ready. Choose one scheduling option per run. Omitting `--reload-from` reopens the current file. Both `--apply-at` and `--reload-from` require offscreen playback. A failed scheduled reload exits with an error and does not publish the requested image or timing CSV.
 
@@ -209,7 +209,7 @@ The server uses the [official C# MCP SDK](https://github.com/modelcontextprotoco
 }
 ```
 
-The base server offers [28 tools](../Tests/Tests/Managed/Checks/McpChecks.cs), including inspection of saved script settings, [physics components](ScenePhysics.md#use-from-mcp) and [scene settings](ScenePhysics.md#scene-physics-settings). Registering scripts from a trusted assembly enables two field editing commands and `play_actions`. The catalog adds two tools. Each of `--preview` and `--save-directory DIR` enables one more, for **35 tools** with the configuration above. With a trusted script assembly, `--diagnostics` adds `play_logs`. Enabling `--reload-scripts` adds `scene_script_status` and `scene_reload_scripts`. It also keeps `play_observe` available because a later assembly can introduce live observations. Supplying a recording with `--replay FILE` adds `play_inputs` and `play_replay`. Omit `--scripts` and its value to inspect the project without loading any gameplay assembly. Without a catalog, asset references are still queryable but mesh and material availability is unchecked.
+The base server offers [28 tools](../Tests/Managed/Checks/McpChecks.cs), including inspection of saved script settings, [physics components](ScenePhysics.md#use-from-mcp) and [scene settings](ScenePhysics.md#scene-physics-settings). Registering scripts from a trusted assembly enables two field editing commands and `play_actions`. The catalog adds two tools. Each of `--preview` and `--save-directory DIR` enables one more, for **35 tools** with the configuration above. With a trusted script assembly, `--diagnostics` adds `play_logs`. Enabling `--reload-scripts` adds `scene_script_status` and `scene_reload_scripts`. It also keeps `play_observe` available because a later assembly can introduce live observations. Supplying a recording with `--replay FILE` adds `play_inputs` and `play_replay`. Omit `--scripts` and its value to inspect the project without loading any gameplay assembly. Without a catalog, asset references are still queryable but mesh and material availability is unchecked.
 
 | Purpose | Tools |
 | --- | --- |
@@ -298,11 +298,11 @@ A useful first exercise is to duplicate the lapis sphere in Observatory.
 5. Call `scene_preview`, then `play_begin` and `play_step` for 60 ticks with optional `horizontal` and `vertical` values between −1 and 1. Each step call accepts 1–1,200 ticks. Preview that revision, call `play_end` and confirm that the original edit state returned.
 6. Call `scene_save_copy` and open the returned filename under the approved directory with `PlayOrbit.cmd`. The server cannot choose another destination or overwrite the source. Unsaved changes disappear when the server exits.
 
-[Managed checks](../Tests/Tests/Managed/Checks) exercise actual client and server processes, script failures, stale requests, conflicts and serialization. See [scene semantics](Scenes.md) for identity and history guarantees.
+[Managed checks](../Tests/Managed/Checks) exercise actual client and server processes, script failures, stale requests, conflicts and serialization. See [scene semantics](Scenes.md) for identity and history guarantees.
 
 ### Exercise a packaged server
 
-The [stress check](../Tests/Tests/Managed/Checks/McpStress.cs) runs the extracted starter in a separate process with its trusted `Game.dll`. Save and preview are disabled. Cycles alternate between a single object and the three-object [AddMoon example](../Tools/ManagedKit/AddMoon.json). Two position commands compete for the same revision. The check runs 60 fixed ticks, verifies the winning position and the floating component's effect on the object or its child, then deletes, undoes and redoes that edit. Each cycle starts from 138 objects and uses fresh IDs. The client reloads the catalog every 64 cycles and records server private bytes, working set and handle count.
+The [stress check](../Tests/Managed/Checks/McpStress.cs) runs the extracted starter in a separate process with its trusted `Game.dll`. Save and preview are disabled. Cycles alternate between a single object and the three-object [AddMoon example](../Tools/ManagedKit/AddMoon.json). Two position commands compete for the same revision. The check runs 60 fixed ticks, verifies the winning position and the floating component's effect on the object or its child, then deletes, undoes and redoes that edit. Each cycle starts from 138 objects and uses fresh IDs. The client reloads the catalog every 64 cycles and records server private bytes, working set and handle count.
 
 After building the managed checks, point `$starter` at an unmodified local copy. Give the check a new CSV path. A longer run can use up to 100,000 cycles within its ten-minute timeout. See [the recorded checks](CoreEvidence.md#long-running-mcp-session).
 
@@ -312,7 +312,7 @@ $starter = (Get-Item 'build\Windows-206\Starter\Extracted project Ω').FullName
 dotnet .\build\managed\bin\Cosmic.Checks\release\Cosmic.Checks.dll --mcp-stress $starter 8192 build\mcp-cycles.csv
 ```
 
-The [imported game stress check](../Tests/Tests/Managed/Checks/ImportSoak.cs) keeps a Meridian server open and edits a private project copy. Each cycle creates two objects, undoes the creation, submits competing reloads, solves the game over 400 ticks, ends play and checks redo and subtree deletion. It also alternates source textures and periodically tests a partial save. The output folder contains a CSV of reload times, process memory, handles and command counts. The case uses a trusted script assembly supplied on the command line.
+The [imported game stress check](../Tests/Managed/Checks/ImportSoak.cs) keeps a Meridian server open and edits a private project copy. Each cycle creates two objects, undoes the creation, submits competing reloads, solves the game over 400 ticks, ends play and checks redo and subtree deletion. It also alternates source textures and periodically tests a partial save. The output folder contains a CSV of reload times, process memory, handles and command counts. The case uses a trusted script assembly supplied on the command line.
 
 ```powershell
 & "$starter\Project.ps1" -Meridian -BuildOnly

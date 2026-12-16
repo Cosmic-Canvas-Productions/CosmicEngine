@@ -5,7 +5,7 @@
 # used by the launcher, locked restore and asset fingerprint checks.
 *.cmd -text whitespace=cr-at-eol
 *.gltf -text
-**/packages.lock.json -text
+**/packages.lock.json -text whitespace=cr-at-eol
 Samples/Games/**/Assets/*.scene.json -text
 
 *.bin binary

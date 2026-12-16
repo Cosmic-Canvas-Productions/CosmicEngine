@@ -99,7 +99,7 @@ static void ChangeBall(Project project, ulong id)
 
 Use `Project.Bounds` for a measurement or `Project.FitBox` for the extent and suggested box. `Project.Group` moves one or more disjoint branches under a new root. A group can include a pivot and a body in the same command.
 
-The engine registers authored bodies before `OnStart`. Every script can call `item.Physics.TryGetAuthoredBody` during that callback. A script that calls `AddBody` on an occupied object will fail startup. Use `TryGetBody` once the solver exists in `OnReady`. After startup, send forces or kinematic targets through physics. Writing the same body's transform directly fails the play. Game scripts can read resulting contacts and poses in `AfterPhysics`. See the [beam component](../Tools/CommandLine/Templates/Beam.cs.in) for a complete example.
+The engine registers authored bodies before `OnStart`. Every script can call `item.Physics.TryGetAuthoredBody` during that callback. A script that calls `AddBody` on an occupied object will fail startup. Use `TryGetBody` once the solver exists in `OnReady`. After startup, send forces or kinematic targets through physics. Writing the same body's transform directly fails the play. Game scripts can read resulting contacts and poses in `AfterPhysics`. See the [beam component](../Templates/Beam.cs.in) for a complete example.
 
 For tools, `Project.PhysicsStatus`, `TryReadBody`, `CopyBodyPoses` and `CopyContacts` take a current play revision. Copy into caller-owned spans for repeated queries. See [body access](../Engine/Scripting/BodyComponents.cs).
 
@@ -116,7 +116,7 @@ A person and a local agent can work on the same document. Start a [shared Studio
 | Simulate | Call `play_begin`, `play_step`, `play_physics` and `play_end`. See the [suspended state and counters](BodyPools.md#work-with-mcp). Pause a running Studio game first for stable multi-page reads. |
 | Inspect a tick | Supply `id` for one body or use `offset` and `limit` up to 128. Use `contacts=true` for added and removed events. Rotations use XYZW quaternion order. The normal on an added contact points from the first object toward the second. |
 
-`scene_create_batch` also accepts body definitions at creation. Use `scene_undo` in edit mode to revert a command. [The protocol implementation](../Tools/CommandLine/PhysicsTools.cs) shares the project validation and command history with Studio. The [test results](ScenePhysicsEvidence.md) cover round trips, rejected edits, fitting, physics and collaboration.
+`scene_create_batch` also accepts body definitions at creation. Use `scene_undo` in edit mode to revert a command. [The protocol implementation](../Tools/Authoring/PhysicsTools.cs) shares the project validation and command history with Studio. The [test results](ScenePhysicsEvidence.md) cover round trips, rejected edits, fitting, physics and collaboration.
 
 ## Scene physics settings
 
@@ -142,7 +142,7 @@ public override void OnStart(ScriptContext item)
 }
 ```
 
-[Balance](Balance.md) requires at least two substeps. Existing Balance projects can continue using their original script configuration. Update the [beam component](../Tools/CommandLine/Templates/Beam.cs.in) before saving settings in an older project. Relay still configures its own world.
+[Balance](Balance.md) requires at least two substeps. Existing Balance projects can continue using their original script configuration. Update the [beam component](../Templates/Beam.cs.in) before saving settings in an older project. Relay still configures its own world.
 
 ### Limits and defaults
 

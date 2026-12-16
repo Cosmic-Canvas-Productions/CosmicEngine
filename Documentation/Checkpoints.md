@@ -14,7 +14,7 @@ A checkpoint keeps values that game scripts choose to write. It stays separate f
 
 Studio stores play data under the project's `UserData` directory. Keep it out of source control. The local operator can select a decimal slot from 0 to 4,294,967,295. A Studio session opened by an agent starts with the slot chosen at launch if one was supplied. The operator’s choice in the dialog does not grant an agent access.
 
-The [DeskFan motor](../Tools/CommandLine/Templates/Rotor.cs.in) stores its angle. Its speed comes from the current inspector settings. Earlier projects keep their existing scripts until you change them.
+The [DeskFan motor](../Templates/Rotor.cs.in) stores its angle. Its speed comes from the current inspector settings. Earlier projects keep their existing scripts until you change them.
 
 ## Choose what to save
 
@@ -75,7 +75,7 @@ With `SaveOnExit`, the player captures the last successful state before calling 
 
 ### Save at a milestone
 
-The [Balance template](Balance.md#progress-between-launches) saves after each station. Its [Beam component](../Tools/CommandLine/Templates/Beam.cs.in) implements `ISaveState` and uses `[assembly: SaveOnCheckpoint(0)]` to opt in on exported, interactive launches. The slot belongs to the project. A component requests a save with `item.TryRequestCheckpoint()` in `FixedUpdate` or `AfterPhysics`. A successful return means the engine accepted the request for this tick. **Wait for the receipt before telling the player their progress was saved.**
+The [Balance template](Balance.md#progress-between-launches) saves after each station. Its [Beam component](../Templates/Beam.cs.in) implements `ISaveState` and uses `[assembly: SaveOnCheckpoint(0)]` to opt in on exported, interactive launches. The slot belongs to the project. A component requests a save with `item.TryRequestCheckpoint()` in `FixedUpdate` or `AfterPhysics`. A successful return means the engine accepted the request for this tick. **Wait for the receipt before telling the player their progress was saved.**
 
 | `item.Checkpoint.Phase` | How to handle it |
 | --- | --- |

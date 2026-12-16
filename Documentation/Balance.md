@@ -48,7 +48,7 @@ The project owns its scene, scripts and asset catalog. Editing this copy leaves 
 - **Change the ball.** Select **Ivory ball** and adjust friction or bounce in [Rigid body](ScenePhysics.md). Keep a dynamic, solid sphere with positive gravity and free rotation. Its collider and visible mesh are separate. Changing the radius leaves the model and guide clearance for you to adjust.
 - **Change the rules.** Press **Ctrl+E** and open `Scripts\Beam.cs`. Find `settled` in `AfterPhysics` to change scoring tolerances. Save the source and build with **Ctrl+Shift+B**. The editor keeps scene undo and code undo separate.
 
-The beam, front guide and rear guide are kinematic boxes. The two end stops are static. Only the ball is dynamic. [Beam.cs](../Tools/CommandLine/Templates/Beam.cs.in) drives the three moving boxes around a common axis, limiting angular speed and acceleration to avoid launching the ball on abrupt reversals. It reads the resulting poses after physics. [Markers.cs](../Tools/CommandLine/Templates/Markers.cs.in) shares course progress with the pointers and counters.
+The beam, front guide and rear guide are kinematic boxes. The two end stops are static. Only the ball is dynamic. [Beam.cs](../Templates/Beam.cs.in) drives the three moving boxes around a common axis, limiting angular speed and acceleration to avoid launching the ball on abrupt reversals. It reads the resulting poses after physics. [Markers.cs](../Templates/Markers.cs.in) shares course progress with the pointers and counters.
 
 ## Drive it through MCP
 

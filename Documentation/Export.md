@@ -14,7 +14,7 @@ Use **File → Export game** in a trusted Cosmic project to make a local Windows
 4. Watch the five stages. Studio captures the scene, copies the player, compiles the saved scripts, verifies the candidate and publishes the folder. Use **Cancel** to interrupt preparation before publication.
 5. Choose **Open folder**, then launch `Play.exe`. Close it before replacing or moving its files. To keep an earlier build, give each export a fresh name.
 
-If compilation fails, correct the current source and build again. Export always compiles the saved files even if Studio has an older working assembly in memory. If the scene or sources changed, read the new state, review the edits and retry. A failed operation does not replace an older build. The [exporter](../Tools/CommandLine/Authoring/GameExport.cs) stages in a sibling directory and uses a final [directory move](https://learn.microsoft.com/en-us/dotnet/api/system.io.directory.move?view=net-10.0). Temporary directories may remain after a process crash or failed cleanup.
+If compilation fails, correct the current source and build again. Export always compiles the saved files even if Studio has an older working assembly in memory. If the scene or sources changed, read the new state, review the edits and retry. A failed operation does not replace an older build. The [exporter](../Tools/Authoring/Projects/GameExport.cs) stages in a sibling directory and uses a final [directory move](https://learn.microsoft.com/en-us/dotnet/api/system.io.directory.move?view=net-10.0). Temporary directories may remain after a process crash or failed cleanup.
 
 ## From PowerShell
 

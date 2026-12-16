@@ -111,7 +111,7 @@ internal static partial class Checks
         CheckStatus(last);
         Require(!last.GetProperty("modified").GetBoolean(),"Undo left changes behind");
         string PathHash(string path)=>Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
-        var hashes=new[]{"Cosmic.Studio.dll","CosmicNative.dll","Cosmic.Tools.dll","Cosmic.dll","CosmicPhysics.dll"}
+        var hashes=new[]{"Cosmic.Studio.dll","CosmicNative.dll","Cosmic.Authoring.dll","Cosmic.Transport.dll","Cosmic.dll","CosmicPhysics.dll"}
             .ToDictionary(file=>file,file=>PathHash(Path.Combine(Path.GetDirectoryName(host)!,file)));
         await File.WriteAllTextAsync(Path.Combine(output,"RoundTrips.json"),
             JsonSerializer.Serialize(new{host,hashes,count,first,initial=original.Digest,trials,rows}),token);

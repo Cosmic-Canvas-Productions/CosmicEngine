@@ -30,6 +30,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::ExtractToDirectory((Get-Item -LiteralPath $StarterZip).FullName,$starter)
 foreach ($file in 'Cosmic.Player\release\Cosmic.dll','Cosmic.Player\release\CosmicNative.dll',
                   'Cosmic.Player\release\Cosmic.Player.dll','Cosmic.Tools\release\Cosmic.Tools.dll',
+                  'Cosmic.Tools\release\Cosmic.Authoring.dll','Cosmic.Tools\release\Cosmic.Transport.dll',
                   'Cosmic.Tools\release\Cosmic.dll','Cosmic.Tools\release\CosmicNative.dll') {
     Confirm-SameFile "$starter\bin\$file" "$bin\$file"
 }

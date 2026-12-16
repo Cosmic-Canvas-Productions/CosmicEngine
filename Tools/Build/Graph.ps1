@@ -3,14 +3,15 @@ function Get-CosmicGraph([string] $Name) {
     $jobs = [ordered]@{}
     $projects = [ordered]@{}
     $desktop = [Collections.Generic.List[string]]::new()
-    $hostTools = $Name -in 'CLI','MCP','StudioKit','Starline','Switchyard','ManagedTests','StudioTests'
+    $hostTools = $Name -in 'CLI','MCP','StudioKit','Starline','Switchyard','ManagedTests','MCPTests','StudioTests'
     $studio = $Name -in 'Studio','StudioKit','StudioTests' -and !($Command -eq 'Package' -and $Target -eq 'Player')
     $player = $Name -in 'Player','StudioKit','Starline','Orbit','Relay','Meridian','Switchyard','StudioTests'
-    $physics = $Name -in 'Physics','PhysicsTests','StudioKit','Starline','Relay','Studio','ManagedTests','StudioTests'
+    $physics = $Name -in 'Physics','PhysicsTests','StudioKit','Starline','Relay','Studio','ManagedTests','MCPTests','StudioTests'
     if ($physics) { $jobs.Physics = @('CosmicPhysics') }
     if ($hostTools) {
         $jobs.Headless = @('CosmicHeadless')
-        $projects['Cosmic.Tools']='Tools/CommandLine/Cosmic.Tools.csproj'
+        if ($Name -notin 'MCP','MCPTests') { $projects['Cosmic.Tools']='Tools/CommandLine/Cosmic.Tools.csproj' }
+        if ($Name -in 'MCP','MCPTests','StudioKit') { $projects['Cosmic.MCP']='Tools/MCP/Cosmic.MCP.csproj' }
     }
     if ($player) {
         $projects['Cosmic.Player']='Player/Managed/Cosmic.Player.csproj'
@@ -41,7 +42,7 @@ function Get-CosmicGraph([string] $Name) {
             $projects['Switchyard.Game']='Samples/Games/Switchyard/Switchyard.Game.csproj'
         }
         { $_ -in 'Relay','Meridian','Orbit' } { $projects[$Name]="Samples/Games/$Name/$Name.csproj" }
-        { $_ -in 'ManagedTests','StudioTests' } { $projects['Cosmic.Checks']='Tests/Managed/Checks/Cosmic.Checks.csproj' }
+        { $_ -in 'ManagedTests','MCPTests','StudioTests' } { $projects['Cosmic.Checks']='Tests/Managed/Checks/Cosmic.Checks.csproj' }
         'StudioTests' {
             $projects['Cosmic.StudioChecks']='Tests/Managed/StudioChecks/Cosmic.StudioChecks.csproj'
             $projects['Relay']='Samples/Games/Relay/Relay.csproj'
@@ -60,7 +61,7 @@ function Get-CosmicGraph([string] $Name) {
     [pscustomobject]@{
         Name=$Name; Native=$jobs; Managed=$projects; Player=$player; Studio=$studio
         Headless=$hostTools; Physics=$physics
-        Demo=$Name -in 'Orbit','ManagedTests','StudioTests','StudioKit'
+        Demo=$Name -in 'Orbit','ManagedTests','MCPTests','StudioTests','StudioKit'
         Samples=$Name -in 'Sponza','Lightwell','Windows'
     }
 }
@@ -73,7 +74,8 @@ function Get-CosmicSuite([string] $Name) {
         'Renderer' { 'RendererTests' }
         'Recorder' { 'RecorderTests' }
         'Studio' { 'StudioTests' }
-        { $_ -in 'Managed','MCP' } { 'ManagedTests' }
+        'Managed' { 'ManagedTests' }
+        'MCP' { 'MCPTests' }
         'Lightwell' { 'Lightwell' }
         default { throw "Unknown suite $Name" }
     }

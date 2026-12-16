@@ -16,6 +16,7 @@ $bin = Join-Path $managed 'bin'
 $source = Join-Path $root 'Samples\Games\Orbit'
 $meridian = Join-Path $root 'Samples\Games\Meridian'
 $kit = Join-Path $PSScriptRoot 'ManagedKit'
+$templates = Join-Path $root 'Templates'
 $native = (Get-Item -LiteralPath (Join-Path $NativeKit 'share\Cosmic\licenses')).FullName
 if (Test-Path -LiteralPath $OutputDirectory) { throw 'Choose a new directory for the starter and its checks.' }
 $out = (New-Item -ItemType Directory -Path $OutputDirectory).FullName
@@ -47,7 +48,16 @@ foreach ($name in 'Cosmic.Player','Cosmic.Tools') {
 }
 $player = Join-Path $stage 'bin\Cosmic.Player\release'
 $tools = Join-Path $stage 'bin\Cosmic.Tools\release'
-Copy-Item -LiteralPath "$bin\Cosmic.Tools\release\CosmicImport.exe" -Destination $tools
+foreach ($file in 'CosmicImport.exe','Cosmic.Authoring.dll','Cosmic.Transport.dll') {
+    Copy-Item -LiteralPath "$bin\Cosmic.Tools\release\$file" -Destination $tools
+}
+# The stdio executable reuses the CLI's dependency closure in the kit.
+foreach ($file in 'Cosmic.dll','Cosmic.Authoring.dll','Cosmic.Transport.dll','CosmicNative.dll') {
+    Assert-MatchingFiles "$tools\$file" "$bin\Cosmic.MCP\release\$file"
+}
+foreach ($file in 'Cosmic.MCP.exe','Cosmic.MCP.dll','Cosmic.MCP.deps.json','Cosmic.MCP.runtimeconfig.json') {
+    Copy-Item -LiteralPath "$bin\Cosmic.MCP\release\$file" -Destination $tools
+}
 if ($Physics) {
     foreach ($projectName in 'Highline','Moonwake') {
         $art = (New-Item -ItemType Directory -Path "$tools\Templates\$projectName").FullName
@@ -74,7 +84,7 @@ foreach ($file in 'Orbit.assets.json','Observatory.scene.json') {
 Assert-MatchingFiles "$root\Engine\Renderer\Display.clut" "$bin\Cosmic.Player\release\Assets\Display.clut"
 Copy-Item -LiteralPath "$bin\Cosmic.Player\release\Assets\Display.clut" -Destination "$player\Assets"
 Copy-Item -LiteralPath "$source\Orbit.cs" -Destination $project
-Copy-Item -LiteralPath "$kit\Game.csproj.in" -Destination "$project\Game.csproj"
+Copy-Item -LiteralPath "$templates\Game.csproj.in" -Destination "$project\Game.csproj"
 Copy-Item -LiteralPath "$kit\Play.cmd","$kit\PlayMeridian.cmd","$kit\Project.ps1","$kit\NewGame.ps1","$kit\ExportGame.ps1",
                        "$kit\ImportAudio.ps1","$kit\README.md","$kit\AddMoon.json","$root\Documentation\GameLevels.md" -Destination $stage
 Copy-Item -LiteralPath "$root\Documentation\CharacterGames.md","$root\Documentation\Animation.md","$root\Documentation\Content.md" -Destination $stage
@@ -84,8 +94,8 @@ Copy-Item -LiteralPath "$root\Documentation\OfflineRecording.md" -Destination $s
 $example = New-Item -ItemType Directory -Path "$stage\examples\Mica"
 Copy-Item -LiteralPath "$root\Tools\CharacterStudy\Mica.py","$root\Tools\CharacterStudy\Aster.py" -Destination $example.FullName
 New-Item -ItemType Directory -Path "$stage\Templates","$stage\Meridian\Compiled","$stage\Meridian\Assets\Source" | Out-Null
-Copy-Item -LiteralPath "$kit\Game.csproj.in","$kit\Move.cs.in" -Destination "$stage\Templates"
-Copy-Item -LiteralPath "$kit\Game.csproj.in" -Destination "$stage\Meridian\Game.csproj"
+Copy-Item -LiteralPath "$templates\Game.csproj.in","$templates\Move.cs.in" -Destination "$stage\Templates"
+Copy-Item -LiteralPath "$templates\Game.csproj.in" -Destination "$stage\Meridian\Game.csproj"
 Copy-Item -LiteralPath "$meridian\Meridian.cs","$meridian\Unlock.input.json","$meridian\Reset.input.json","$meridian\Alternate.bindings.json" -Destination "$stage\Meridian"
 Assert-MatchingFiles "$player\Cosmic.dll" "$bin\Meridian\release\Cosmic.dll"
 Copy-Item -LiteralPath "$bin\Meridian\release\Meridian.dll" -Destination "$stage\Meridian\Compiled"
@@ -99,13 +109,13 @@ if ($Physics) {
     Assert-MatchingFiles "$player\Cosmic.dll" "$gameBin\Cosmic.dll"
     New-Item -ItemType Directory -Path "$stage\Relay\Compiled","$stage\Relay\Assets" | Out-Null
     Copy-Item -LiteralPath "$kit\PlayRelay.cmd" -Destination $stage
-    Copy-Item -LiteralPath "$kit\Game.csproj.in" -Destination "$stage\Relay\Game.csproj"
+    Copy-Item -LiteralPath "$templates\Game.csproj.in" -Destination "$stage\Relay\Game.csproj"
     Copy-Item -LiteralPath "$relay\Relay.cs" -Destination "$stage\Relay"
     Copy-Item -LiteralPath "$relay\Assets\Game.scene.json" -Destination "$stage\Relay\Assets"
     Copy-Item -LiteralPath "$gameBin\Relay.dll","$gameBin\Lap.creplay" -Destination "$stage\Relay\Compiled"
     $rack = Join-Path $root 'Samples\Games\MarbleRack'
     New-Item -ItemType Directory -Path "$stage\MarbleRack" | Out-Null
-    Copy-Item -LiteralPath "$kit\Game.csproj.in" -Destination "$stage\MarbleRack\Game.csproj"
+    Copy-Item -LiteralPath "$templates\Game.csproj.in" -Destination "$stage\MarbleRack\Game.csproj"
     Copy-Item -LiteralPath "$rack\Rack.cs","$rack\Game.scene.json" -Destination "$stage\MarbleRack"
 }
 foreach ($file in 'Display.md','GLM.txt','SDL3.txt','SPIRV-Reflect.txt','VulkanMemoryAllocator.txt','yyjson.txt',
@@ -156,6 +166,10 @@ $game = Join-Path $extracted 'Game'
 $tool = Join-Path $extracted 'bin\Cosmic.Tools\release\Cosmic.Tools'
 $app = Join-Path $extracted 'bin\Cosmic.Player\release\Cosmic.Player.exe'
 $checks = Join-Path $bin 'Cosmic.Checks\release\Cosmic.Checks.dll'
+$mcp = Join-Path $extracted 'bin\Cosmic.Tools\release\Cosmic.MCP.dll'
+$mcpWork = (New-Item -ItemType Directory -Path "$out\MCP").FullName
+dotnet $checks --mcp-host "$source\Orbit.scene.json" $mcpWork $mcp
+if ($LASTEXITCODE) { throw 'Extracted standalone MCP verification failed.' }
 & $script -BuildOnly
 & $script -Meridian -BuildOnly
 & "$PSScriptRoot\TestLevelGuide.ps1" -Kit $extracted -Checks $checks -OutputDirectory "$out\LevelGuide"
@@ -284,7 +298,7 @@ $standalone = Join-Path $out ('Moved game ' + [char]0x03a9)
 if ($LASTEXITCODE) { throw 'Relocated game verification failed.' }
 $forbidden = @(Get-ChildItem -LiteralPath $standalone -File -Recurse |
     Where-Object { $_.Extension -in '.cs','.csproj','.pdb','.gltf','.glb','.ps1','.bak' -or
-                   $_.Name -in 'Orbit.dll','Cosmic.Tools.dll','Cosmic.Studio.dll','CosmicImport.exe','Game.library.json' })
+                   $_.Name -in 'Orbit.dll','Cosmic.Tools.dll','Cosmic.Authoring.dll','Cosmic.Transport.dll','Cosmic.MCP.dll','Cosmic.Studio.dll','CosmicImport.exe','Game.library.json' })
 if ($forbidden.Count) { throw "Unexpected files in the exported game. $forbidden" }
 $options = @('--scene',"$game\Observatory.scene.json",'--scripts',"$game\bin\Release\net10.0\Game.dll",
              '--catalog',"$game\Orbit.assets.json")

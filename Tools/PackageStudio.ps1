@@ -29,7 +29,7 @@ function Assert-StudioFiles([string] $First, [string] $Second) {
 # Restrict inputs to the application, its dependencies and the display table.
 $target = Join-Path $stage 'bin\Cosmic.Studio\release'
 New-Item -ItemType Directory -Path "$target\Assets" | Out-Null
-$shared = 'Cosmic.dll','CosmicPhysics.dll','Cosmic.Tools.dll','ModelContextProtocol.Core.dll',
+$shared = 'Cosmic.dll','CosmicPhysics.dll','Cosmic.Authoring.dll','Cosmic.Transport.dll','ModelContextProtocol.Core.dll',
           'Microsoft.Extensions.AI.Abstractions.dll','Microsoft.Extensions.DependencyInjection.Abstractions.dll',
           'Microsoft.Extensions.Logging.Abstractions.dll'
 foreach ($file in $shared) {

@@ -37,18 +37,26 @@
       "cosmic": {
         "type": "Project"
       },
+      "cosmic.authoring": {
+        "type": "Project",
+        "dependencies": {
+          "Cosmic": "[1.0.0, )",
+          "ModelContextProtocol.Core": "[2.4.1, 2.4.1]"
+        }
+      },
       "cosmic.studio": {
         "type": "Project",
         "dependencies": {
           "AvalonEdit": "[6.3.1.120, 6.3.1.120]",
           "Cosmic": "[1.0.0, )",
-          "Cosmic.Tools": "[1.0.0, )"
+          "Cosmic.Authoring": "[1.0.0, )",
+          "Cosmic.Transport": "[1.0.0, )"
         }
       },
-      "cosmic.tools": {
+      "cosmic.transport": {
         "type": "Project",
         "dependencies": {
-          "Cosmic": "[1.0.0, )",
+          "Cosmic.Authoring": "[1.0.0, )",
           "ModelContextProtocol.Core": "[2.4.1, 2.4.1]"
         }
       }

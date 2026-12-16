@@ -5,6 +5,8 @@ using System.Runtime.InteropServices;
 
 [assembly: InternalsVisibleTo("Cosmic.Player")]
 [assembly: InternalsVisibleTo("Cosmic.Tools")]
+[assembly: InternalsVisibleTo("Cosmic.Authoring")]
+[assembly: InternalsVisibleTo("Cosmic.Transport")]
 [assembly: InternalsVisibleTo("Cosmic.Studio")]
 
 namespace Cosmic;

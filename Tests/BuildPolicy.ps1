@@ -30,6 +30,30 @@ $player=Get-CosmicGraph Player
 Assert-Rule (!$player.Samples -and !$player.Demo -and !$player.Studio -and !$player.Headless) 'standalone player'
 Assert-Rule (!(Get-CosmicGraph Studio).Player) 'independent editor'
 Assert-Rule (!(Get-CosmicGraph MCP).Native.Contains('Desktop')) 'headless MCP'
+Assert-Rule ((Get-CosmicGraph MCP).Managed.Contains('Cosmic.MCP') -and
+    !(Get-CosmicGraph MCP).Managed.Contains('Cosmic.Tools')) 'dedicated agent entry'
+Assert-Rule ((Get-CosmicGraph CLI).Managed.Contains('Cosmic.Tools') -and
+    !(Get-CosmicGraph CLI).Managed.Contains('Cosmic.MCP')) 'independent CLI'
+Assert-Rule ((Get-CosmicGraph StudioKit).Managed.Contains('Cosmic.MCP')) 'kit includes dedicated agent'
+foreach ($key in 'Core','Headless','Runtime','Player','CLI','MCP','Studio','StudioKit','Orbit','Meridian','Relay','Switchyard','Starline','StudioTests') {
+    foreach ($project in (Get-CosmicGraph $key).Managed.Values) {
+        if (![IO.File]::Exists((Join-Path $repo $project))) { throw "Missing $key project at $project" }
+    }
+}
+foreach ($project in 'Tools/Authoring/Cosmic.Authoring.csproj','Tools/MCP/Transport/Cosmic.Transport.csproj',
+        'Tools/CommandLine/Cosmic.Tools.csproj','Tools/MCP/Cosmic.MCP.csproj','Studio/Editor/Cosmic.Studio.csproj') {
+    $file=Join-Path $repo $project
+    $model=[xml](Get-Content -LiteralPath $file -Raw)
+    foreach ($reference in $model.SelectNodes('//ProjectReference')) {
+        $dependency=[IO.Path]::GetFullPath($reference.Include,(Split-Path -Parent $file))
+        if (![IO.File]::Exists($dependency)) { throw "Missing project reference $dependency" }
+        $info=[xml](Get-Content -LiteralPath $dependency -Raw)
+        if ($info.SelectSingleNode('//OutputType[text()="Exe" or text()="WinExe"]')) {
+            throw "$project references an executable at $dependency"
+        }
+    }
+}
+Assert-Rule (!(Select-String -LiteralPath "$repo/cmake/Hosts.cmake" -Pattern 'Samples/')) 'sample-free native hosts'
 Assert-Rule (!(Get-CosmicGraph Scripting).Native.Count) 'independent scripting API'
 Assert-Rule (!(Get-CosmicGraph Runtime).Managed.Count) 'native runtime'
 $fixture=Join-Path $base "Tests/BuildPolicy-$([guid]::NewGuid().ToString('N'))"

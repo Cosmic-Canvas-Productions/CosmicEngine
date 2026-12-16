@@ -23,7 +23,7 @@ function Get-CosmicWorkCounts([string] $Log,[hashtable] $Before,[hashtable] $Aft
 
 function Invoke-CosmicTests($Graph) {
     $target=$Graph.Name
-    if ($target -in 'ManagedTests','StudioTests') {
+    if ($target -in 'ManagedTests','MCPTests','StudioTests') {
         $folder=Join-Path $paths.Tests "$target-$id"
         $null=[IO.Directory]::CreateDirectory($folder)
         $bin=Join-Path $paths.Managed 'bin'
@@ -34,7 +34,10 @@ function Invoke-CosmicTests($Graph) {
             Invoke-CosmicCommand $check @('--clock',$repo,$bin)
         } else {
             $checks="$bin/Cosmic.Checks/$managedConfig/Cosmic.Checks.dll"
-            Invoke-CosmicCommand dotnet @($checks,"$repo/Samples/Games/Orbit/Orbit.scene.json",$folder,"$bin/Cosmic.Tools/$managedConfig/Cosmic.Tools.dll")
+            $entry=if ($target -eq 'MCPTests') { 'Cosmic.MCP' } else { 'Cosmic.Tools' }
+            $parameters=@($checks)
+            if ($target -eq 'MCPTests') { $parameters+='--mcp-host' }
+            Invoke-CosmicCommand dotnet ($parameters+@("$repo/Samples/Games/Orbit/Orbit.scene.json",$folder,"$bin/$entry/$managedConfig/$entry.dll"))
         }
         return
     }

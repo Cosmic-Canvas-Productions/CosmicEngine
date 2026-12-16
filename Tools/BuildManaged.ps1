@@ -30,9 +30,12 @@ cmake --build $NativeBuild --config Release --parallel 1
 if ($LASTEXITCODE) { throw 'Scene or native bridge build failed.' }
 ctest --test-dir $NativeBuild -C Release --parallel 1 --output-on-failure
 if ($LASTEXITCODE) { throw 'Native core or scene checks failed.' }
-foreach ($name in 'Tools','Checks') {
-    $project = if ($name -eq 'Tools') { Join-Path $root 'Tools\CommandLine\Cosmic.Tools.csproj' }
-               else { Join-Path $root 'Tests\Managed\Checks\Cosmic.Checks.csproj' }
+foreach ($name in 'Tools','MCP','Checks') {
+    $project = switch ($name) {
+        Tools { Join-Path $root 'Tools\CommandLine\Cosmic.Tools.csproj' }
+        MCP { Join-Path $root 'Tools\MCP\Cosmic.MCP.csproj' }
+        Checks { Join-Path $root 'Tests\Managed\Checks\Cosmic.Checks.csproj' }
+    }
     dotnet restore $project --source $PackageSource --locked-mode -m:1 --disable-parallel --disable-build-servers
     if ($LASTEXITCODE) { throw "Restore failed for $name." }
     dotnet build $project -c Release -m:1 --no-restore -p:UseSharedCompilation=false --disable-build-servers
@@ -43,6 +46,7 @@ foreach ($name in 'Tools','Checks') {
 $hostDll = Join-Path $bin 'Cosmic.Tools\release\Cosmic.Tools.dll'
 $importer = Join-Path $NativeBuild 'Release\CosmicImport.exe'
 Copy-Item -LiteralPath $importer -Destination "$bin\Cosmic.Tools\release"
+Copy-Item -LiteralPath $importer -Destination "$bin\Cosmic.MCP\release"
 $meridian = Join-Path $root 'Samples\Games\Meridian'
 $scripts = Join-Path $bin 'Meridian\release\Meridian.dll'
 dotnet build "$meridian\Meridian.csproj" --source $PackageSource -c Release -m:1 --disable-build-servers -p:UseSharedCompilation=false

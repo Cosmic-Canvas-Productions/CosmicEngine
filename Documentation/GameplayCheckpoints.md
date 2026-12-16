@@ -19,7 +19,7 @@ Only an opted-in host can enable this path. A manual restore, a Studio editing s
 
 ## Completing Balance across restarts
 
-[The component](../Tools/CommandLine/Templates/Beam.cs.in) stores 28 bytes. The game archive has 156 bytes including the record directory and checksum. Score and elapsed game time persist. The tilt, hold threshold and three station coordinates tell the script whether the current course still matches. Published progress omits an in-progress hold, contact manifolds, the ball’s velocity, its position and renderer state.
+[The component](../Templates/Beam.cs.in) stores 28 bytes. The game archive has 156 bytes including the record directory and checksum. Score and elapsed game time persist. The tilt, hold threshold and three station coordinates tell the script whether the current course still matches. Published progress omits an in-progress hold, contact manifolds, the ball’s velocity, its position and renderer state.
 
 The [editor pilot](../Tests/Managed/StudioChecks/BalanceTests.cs) played separate sessions, recorded their inputs and produced [these expectations](../build/core171/Pilot2/Stations.json). [The exported game test](../Tools/TestStationSaves.ps1) launched a fresh player for every segment, checked the exact checkpoint digest at each station and checked world transforms at the last displayed frame. One displayed frame can include four ticks. The save therefore can precede the end of the frame.
 

@@ -96,11 +96,14 @@ function Get-CosmicBinaries {
     if ($ReferenceDirectory) { $files += "$graphics\Release\CosmicSandbox.exe" }
     if ($Managed) {
         $bin = (& "$PSScriptRoot\Build\Path.ps1" Managed 'bin')
-        foreach ($target in 'Cosmic.Player','Cosmic.Tools','Cosmic.Checks') {
+        foreach ($target in 'Cosmic.Player','Cosmic.Tools','Cosmic.MCP','Cosmic.Checks') {
             foreach ($file in 'Cosmic.dll','CosmicNative.dll',"$target.dll") {
                 $files += "$bin\$target\release\$file"
             }
             if ($Physics) { $files += "$bin\$target\release\CosmicPhysics.dll" }
+        }
+        foreach ($target in 'Cosmic.Tools','Cosmic.MCP') {
+            foreach ($file in 'Cosmic.Authoring.dll','Cosmic.Transport.dll') { $files += "$bin\$target\release\$file" }
         }
         foreach ($file in 'Cosmic.Player.exe','Cosmic.Player.deps.json','Cosmic.Player.runtimeconfig.json','Assets\Display.clut') {
             $files += "$bin\Cosmic.Player\release\$file"
@@ -111,7 +114,7 @@ function Get-CosmicBinaries {
         if ($Physics) { $files += "$bin\Relay\release\Relay.dll" }
         if ($Studio) {
             foreach ($target in 'Cosmic.Studio','Cosmic.StudioChecks') {
-                foreach ($file in 'Cosmic.dll','CosmicNative.dll','CosmicPhysics.dll','Cosmic.Tools.dll',"$target.dll","$target.exe") {
+                foreach ($file in 'Cosmic.dll','CosmicNative.dll','CosmicPhysics.dll','Cosmic.Authoring.dll','Cosmic.Transport.dll',"$target.dll","$target.exe") {
                     $files += "$bin\$target\release\$file"
                 }
             }
@@ -154,7 +157,7 @@ if ($Managed) {
         }
         if ($Physics) {
             $expected = (Get-FileHash -LiteralPath (& "$PSScriptRoot\Build\Path.ps1" Physics "Release\CosmicPhysics.dll")).Hash
-            foreach ($target in 'Cosmic.Player','Cosmic.Tools','Cosmic.Checks') {
+            foreach ($target in 'Cosmic.Player','Cosmic.Tools','Cosmic.MCP','Cosmic.Checks') {
                 if ((Get-FileHash -LiteralPath (& "$PSScriptRoot\Build\Path.ps1" Managed "bin\$target\release\CosmicPhysics.dll")).Hash -ne $expected) {
                     throw "Mismatched physics module in $target"
                 }
@@ -181,7 +184,7 @@ if ($Studio) {
         & "$PSScriptRoot\BuildStudio.ps1" -GraphicsBuild $graphics -PackageSource $PackageSource -OutputDirectory "$out\Studio" -Switchyard:$Switchyard
         $bin = (& "$PSScriptRoot\Build\Path.ps1" Managed 'bin')
         foreach ($target in 'Cosmic.Studio','Cosmic.StudioChecks') {
-            foreach ($file in 'Cosmic.dll','CosmicPhysics.dll','Cosmic.Tools.dll') {
+            foreach ($file in 'Cosmic.dll','CosmicPhysics.dll','Cosmic.Authoring.dll','Cosmic.Transport.dll') {
                 $expected = (Get-FileHash -LiteralPath "$bin\Cosmic.Tools\release\$file").Hash
                 if ((Get-FileHash -LiteralPath "$bin\$target\release\$file").Hash -ne $expected) {
                     throw "Mismatched $file in $target"

@@ -24,6 +24,8 @@ A checked item requires evidence. Keep historical GPU pressure, the earlier isol
 
 ## Development checks
 
+- **Authoring and transport.** Studio, Cosmic.Tools and the dedicated Cosmic.MCP executable use common authoring and transport libraries. Studio and the agent agreed on `8009b7a091b645fd` across 32 contested plays. The clock test ran 180,000 ticks with zero managed bytes. A further check decoded 47 PNGs and checked 5,928,805 pixels. The isolated agent passed restricted and trusted sessions including 41 advertised tools, concurrent batches, undo and isolated play with and without explicit `--stdio`. A CLI creation command failed without making a project. The legacy CLI's full managed test also passed. An unchanged kit request after the split took 18.084 s, with no object, compiler, archive, link, shader or cook work. Checked 1,073 local source references after the moves.
+
 - **C# relocation.** All 441 tracked paths from the previous Managed directory were accounted for. The 14 game scripts and 42 other game inputs, excluding project build files, matched their baseline Git blobs. The lifecycle, CLI and MCP checks passed. With 8,192 moving groups, a camera and four workers the 240-tick development run measured 0.8077 ms median and 1.1128 ms p95 with zero callback and thread bytes. Use the clean verification run for comparisons.
 - **Traversal.** The first grouped kit request after changing the native build graph took 18.175 s and still relinked two host DLLs. A follow-up desktop-only build reported up-to-date outputs in 6.56 s, down from 12.30 s of desktop work on the original unchanged kit. The report now counts new or changed native objects, libraries and linked images separately from C# compiler, shader and cook log entries.
 

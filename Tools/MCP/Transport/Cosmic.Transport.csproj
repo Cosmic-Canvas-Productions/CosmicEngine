@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Authoring/Cosmic.Authoring.csproj" />
+    <PackageReference Include="ModelContextProtocol.Core" Version="[2.4.1]" />
+  </ItemGroup>
+</Project>

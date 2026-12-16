@@ -2,6 +2,8 @@ using ModelContextProtocol.Server;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 
+[assembly: InternalsVisibleTo("Cosmic.Tools")]
+[assembly: InternalsVisibleTo("Cosmic.Transport")]
 [assembly: InternalsVisibleTo("Cosmic.Studio")]
 [assembly: InternalsVisibleTo("Cosmic.StudioChecks")]
 
@@ -25,8 +27,7 @@ internal sealed partial class SceneTools
         ending=true;
     }
 
-    internal async Task Serve(bool diagnostics, CancellationToken cancellationToken = default,
-                              IEnumerable<McpServerTool>? extra = null)
+    internal McpServerOptions ServerOptions(bool diagnostics, IEnumerable<McpServerTool>? extra)
     {
         bool assets = project.State.HasCatalog;
         var options = new McpServerOptions
@@ -61,7 +62,6 @@ internal sealed partial class SceneTools
             options.ToolCollection.Add(McpServerTool.Create(method, this));
         }
         if (extra!=null) foreach (var tool in extra) options.ToolCollection.Add(tool);
-        await using var server = McpServer.Create(new StdioServerTransport(options), options);
-        await server.RunAsync(cancellationToken);
+        return options;
     }
 }

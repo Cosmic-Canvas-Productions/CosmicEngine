@@ -73,7 +73,7 @@ The following entries are median placement times. Each column holds the workload
 
 ## Reading from a project
 
-The [Studio library](../Tools/CommandLine/Authoring/PrefabLibrary.cs) can keep [one decoded asset](../Tools/CommandLine/Authoring/PrefabCache.cs) idle within a 24 MiB logical budget. Every use opens the file and checks the full SHA-256 digest while holding a read handle. A matching size or timestamp alone never authorizes reuse. Small reads borrow a cleared-on-return byte buffer. Larger matching candidates use incremental hashing with a 64 KiB buffer. Each borrower takes ownership until return. Closing the library drops the idle asset and prevents later returns from retaining memory.
+The [Studio library](../Tools/Authoring/Projects/PrefabLibrary.cs) can keep [one decoded asset](../Tools/Authoring/Projects/PrefabCache.cs) idle within a 24 MiB logical budget. Every use opens the file and checks the full SHA-256 digest while holding a read handle. A matching size or timestamp alone never authorizes reuse. Small reads borrow a cleared-on-return byte buffer. Larger matching candidates use incremental hashing with a 64 KiB buffer. Each borrower takes ownership until return. Closing the library drops the idle asset and prevents later returns from retaining memory.
 
 The charge includes native storage, nested payloads and managed metadata. It estimates the decoded asset, excluding allocator overhead, the OS file cache, transient buffers and independent concurrent requests. [The managed wrapper](../Engine/Scripting/Prefabs.cs) reports native memory pressure to the GC for larger assets. This budget does not cap total project memory.
 

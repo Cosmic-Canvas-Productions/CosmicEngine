@@ -99,7 +99,18 @@ internal sealed partial class GameWorkspace
 
     internal static string RuntimeRoot=>Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"..","..",".."));
     internal static string HostConfiguration=>new DirectoryInfo(AppContext.BaseDirectory).Name;
-    internal static string ToolDirectory=>Path.Combine(RuntimeRoot,"bin","Cosmic.Tools",HostConfiguration);
+    internal static string ToolDirectory
+    {
+        get
+        {
+            // A standalone editor/agent build carries the importer and template
+            // inputs locally. Packaged Studio uses the matched CLI in its kit.
+            string local = AppContext.BaseDirectory;
+            string importer = OperatingSystem.IsWindows() ? "CosmicImport.exe" : "CosmicImport";
+            string kit = Path.Combine(RuntimeRoot,"bin","Cosmic.Tools",HostConfiguration);
+            return File.Exists(Path.Combine(kit,importer)) ? kit : local;
+        }
+    }
 
     private static bool CopyPlayer(string folder,CancellationToken cancel)
     {

@@ -295,11 +295,13 @@ internal static class McpChecks
         return saved;
     }
 
-    internal static async Task Run(string path, string folder, string host, bool saving)
+    internal static async Task Run(string path, string folder, string host, bool saving, bool dedicated = false)
     {
         using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var token = cancel.Token;
-        var arguments = new List<string> { Path.GetFullPath(host), "--stdio", "--scene", Path.GetFullPath(path) };
+        var arguments = new List<string> { Path.GetFullPath(host) };
+        if (!dedicated) arguments.Add("--stdio");
+        arguments.AddRange(["--scene", Path.GetFullPath(path)]);
         if (saving)
         {
             arguments.AddRange(["--scripts", typeof(Orbit.Turntable).Assembly.Location,

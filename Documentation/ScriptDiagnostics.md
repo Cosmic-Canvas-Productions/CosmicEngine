@@ -51,7 +51,7 @@ Generate a configuration for a **trusted** client with `.\Project.ps1 -GameDirec
 3. On a failed edit or play command, read again and inspect `failed`, `phase`, `generation`, `tick`, `objectId` and `script`. Use the response’s `state` to get the current scene revision. A record describes the event when it happened, even if the scene is now in edit mode.
 4. A nonzero `missed` means older events were overwritten. Start a new cursor when reconnecting to a new host. Cursors from other sessions and cursors ahead of the log are rejected. Readers never consume one another’s messages.
 
-For example, the [host](../Tools/CommandLine/DiagnosticTools.cs) returns sequence, time and large IDs as decimal strings. Treat `next` as an opaque token. A restart loses the ring. Store any evidence you need outside the host while the project is still open.
+For example, the [host](../Tools/Authoring/DiagnosticTools.cs) returns sequence, time and large IDs as decimal strings. Treat `next` as an opaque token. A restart loses the ring. Store any evidence you need outside the host while the project is still open.
 
 ## Read from the C# host
 

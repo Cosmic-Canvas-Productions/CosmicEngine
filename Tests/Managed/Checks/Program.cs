@@ -510,6 +510,12 @@ internal static class Program
             await SceneFileChecks.Run(args[1]);
             return 0;
         }
+        if (args is ["--mcp-host",var scenePath,var workFolder,var mcpHost])
+        {
+            await McpChecks.Run(scenePath,workFolder,mcpHost,false,dedicated:true);
+            await McpChecks.Run(scenePath,workFolder,mcpHost,true,dedicated:true);
+            return 0;
+        }
         if (args.Length != 3) throw new ArgumentException("Supply the Orbit scene, a scratch folder and the host DLL");
         NativeBindingChecks.Run();
         RunOrbit(args[0], args[1]);

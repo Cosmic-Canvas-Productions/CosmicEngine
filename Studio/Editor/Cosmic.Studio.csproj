@@ -11,7 +11,8 @@
   <ItemGroup>
     <PackageReference Include="AvalonEdit" Version="[6.3.1.120]" />
     <None Update="AvalonEdit.txt" CopyToOutputDirectory="PreserveNewest" />
-    <ProjectReference Include="../../Tools/CommandLine/Cosmic.Tools.csproj" />
+    <ProjectReference Include="../../Tools/Authoring/Cosmic.Authoring.csproj" />
+    <ProjectReference Include="../../Tools/MCP/Transport/Cosmic.Transport.csproj" />
     <ProjectReference Include="../../Engine/Scripting/Cosmic.csproj" />
     <None Include="../../Engine/Renderer/Display.clut" Link="Assets/Display.clut" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

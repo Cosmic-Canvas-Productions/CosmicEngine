@@ -5,7 +5,7 @@ These checks exercise the Windows x64 Release build, the headless C API, .NET 10
 ## What authors can do
 
 - An author can declare a stable field number on a C# behaviour, inspect its schema and change its settings on each scene object. The scene stores overrides only. The engine initializes the behaviour, applies its overrides, calls `OnStart` and drives `FixedUpdate`. Playing uses a separate world.
-- The [inspector](../Tools/CommandLine/Inspector.cs) and [MCP tools](../Tools/CommandLine/ScriptFieldTools.cs) issue the same project operations. Each opens its own session. One does not see another process's unsaved edits. Authoring a new file requires a fresh destination. Loading a script assembly requires trust in its code.
+- The [inspector](../Tools/Authoring/Inspector.cs) and [MCP tools](../Tools/Authoring/ScriptFieldTools.cs) issue the same project operations. Each opens its own session. One does not see another process's unsaved edits. Authoring a new file requires a fresh destination. Loading a script assembly requires trust in its code.
 - The field types are boolean, signed integer, float, three-component vector, scene object reference and UTF-8 text. The object link is a stable ID on disk. A live link can read a target's world pose at the beginning of a callback phase. It cannot grant write access to another object's pose or survive a new play session.
 - The [scene contract](Scenes.md#script-overrides) allows 64 values per attachment and 256 total per object. A change to up to 1,024 attachments can be one undo action. The script assembly declares numeric ranges. A changed schema can invalidate old data. The inspector can clear a stale override by numeric ID. There is no automatic conversion of changed schemas.
 

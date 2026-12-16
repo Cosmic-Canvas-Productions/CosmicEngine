@@ -15,7 +15,7 @@ The first viewport can take a few seconds while Studio prepares Vulkan pipelines
 
 ![The desk fan project in Studio. Rotor is selected above the five blade assemblies and its exposed speed is visible at right.](Workshop.png)
 
-The [Rotor source](../Tools/CommandLine/Templates/Rotor.cs.in) has three identifiers. Keep them stable when renaming fields or classes.
+The [Rotor source](../Templates/Rotor.cs.in) has three identifiers. Keep them stable when renaming fields or classes.
 
 | Markup | Effect |
 | --- | --- |
@@ -31,7 +31,7 @@ Use **Checkpoints** beside Play to pause, save an angle and restore it in a new 
 
 When your project already has saved script settings, read the [field migration example](ScriptComponents.md#change-a-saved-field) before changing an exposed field ID or its type. Studio checks the active scene and the history it can still reach.
 
-Select an object, choose **New C# script** and name the class `Turntable`. Use a unique name starting with a capital ASCII letter. Leave **Attach after the build** selected to add the new component after compilation. The [generated component](../Tools/CommandLine/Templates/Behaviour.cs.in) turns around its local Y axis. Try attaching it to a new mesh in the Empty project. Avoid placing two components that both write the same transform on Rotor.
+Select an object, choose **New C# script** and name the class `Turntable`. Use a unique name starting with a capital ASCII letter. Leave **Attach after the build** selected to add the new component after compilation. The [generated component](../Templates/Behaviour.cs.in) turns around its local Y axis. Try attaching it to a new mesh in the Empty project. Avoid placing two components that both write the same transform on Rotor.
 
 The source editor supports **Ctrl+F**, undo and **Ctrl+S**. Double-click a compiler diagnostic with a source position to move to that file and line. If you prefer your own editor, save there and choose **Build C#** in Studio. A changed file on disk must be reviewed before Studio can overwrite it. Scene undo removes the attachment and keeps the source file. Manage code changes in your source editor or version control.
 

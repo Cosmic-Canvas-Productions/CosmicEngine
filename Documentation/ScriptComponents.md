@@ -22,7 +22,7 @@ Align both dials beneath the top marker with A/D and W/S and release the control
 
 Use `-Attach` to append a registered script, optionally setting fields in the same command. Use `-Detach` by itself to remove that script and its settings. The installer and inspector never overwrite an existing destination. `-WithoutScripts` reads stored data without loading a game assembly. The server and inspector do not execute behaviour constructors to obtain defaults. Omitted values come from the actual instance when play begins.
 
-In a source build, the same interface is available on [Cosmic.Tools](../Tools/CommandLine/Inspector.cs). Supply a scene and its provider for asset checks. Paths, including the trusted DLL, come from the operator.
+In a source build, the same interface is available on [Cosmic.Tools](../Tools/Authoring/Inspector.cs). Supply a scene and its provider for asset checks. Paths, including the trusted DLL, come from the operator.
 
 ```powershell
 $tool = '.\build\managed\bin\Cosmic.Tools\release\Cosmic.Tools.exe'
