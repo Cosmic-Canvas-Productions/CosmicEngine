@@ -36,7 +36,7 @@ $api = 'StudioKit\Studio & games Ω\bin\Cosmic.Tools\release\Cosmic.dll'
 python -B Tests/MigrationEvidence.py --baseline $baseline --windows $windows
 ```
 
-The comparison checks the Phase 1B case names and labels, Studio files and live steps, sample captures, archive hashes and completion of the 15 stages. It reads timings and GPU memory from the individual benchmark runs. Timing changes require interpretation on the same hardware. Signature and membership comparisons supplement gameplay, layout, save and MCP checks.
+The comparison checks the Phase 1B case names and labels, SDK files and exported targets, Studio files and live steps, sample captures, archive hashes and completion of the 15 stages. It reads timings and GPU memory from the individual benchmark runs. Timing changes require interpretation on the same hardware. Signature and membership comparisons supplement gameplay, layout, save and MCP checks.
 
 ## Starline comparison
 

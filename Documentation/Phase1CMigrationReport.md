@@ -1,6 +1,6 @@
 # Cosmic Engine · Phase 1C migration report
 
-**In progress · 16 December 2026, 21:09 Athens time**
+**In progress · 16 December 2026, 21:22 Athens time**
 Work is on `codex/phase-1c`. The protected starting point is `baseline-phase-1b` at `034d9f9`. The local Phase 1B candidate is still the known-good fallback.
 
 This is the running migration log. Update the status and append a dated entry after each milestone, material failure or change in direction. Keep measured results separate from planned checks. Times below are local to the development machine. Logs under `out/` belong to this workspace and are excluded from Git.
@@ -12,11 +12,11 @@ This is the running migration log. Update the status and append a dated entry af
 | Area | Evidence to date | Next check |
 | --- | --- | --- |
 | Preservation | Mid-run check matched 165,193 protected files, 2,242 hashes and all 137 snapshots | Recheck after integrated verification |
-| Source migration | Player, Engine, Studio, Tools, Tests, Templates and Samples have their own responsibilities | Native build passed. SDK consumer checks pending |
+| Source migration | Player, Engine, Studio, Tools, Tests, Templates and Samples have their own responsibilities | 20 SDK tests and unchanged Phase 1B Lightwell consumer passed |
 | Daily builds | Independent targets and offline inputs work. A repeat StudioKit build did no compilation, linking, shader or asset work | Inspect final integrated build records |
-| Runtime and agents | Corrected Windows run passed 5 of 15 stages. All five digests rechecked. Long-path recovery repaired and retested | Complete Studio, SDK, comparison, native regressions and full Starline |
+| Runtime and agents | Corrected Windows run passed 8 of 15 stages including Studio and the SDK | Complete starter, extracted kit, comparisons, native regressions and full Starline |
 | Engine selection and upgrades | Four historical installations identified. Both 224 upgrade trials passed. Relative glTF and GLB dependency checks passed | Repeat against the integrated clean package |
-| Storage | New output measured 11.12 GiB during the corrected run. Drive D had 677.48 GiB free | Track growth against the 40 GiB warning and 50 GiB budget |
+| Storage | New output measured 13.83 GiB after Studio. Drive D had 674.76 GiB free | Track growth against the 40 GiB warning and 50 GiB budget |
 
 ## Migration log
 
@@ -148,6 +148,30 @@ The trusted reader inspected Phase 1B Starline as legacy project format 1 with s
 [PriorGames](../Tests/PriorGames.ps1) checked 34 original project files, their checksum list, six harness sources and 72 isolated export files. All 113 entries matched. The independent small fixture accepted a fresh preparation and exact reuse, then refused a location inside history, an occupied destination and a modified project input. See `out/Logs/priorInputs.log` and `out/Logs/legacyProbe.log`. The [save trial](../Tests/StarlineContinuity.py) uses a private, explicitly selected checkpoint tree. The final game trials still require the new kit and player.
 
 A case-sensitive path audit found 2,112 references to source paths with no missing or incorrectly capitalized destinations. There were no case collisions across 1,434 current source entries. A separate heading check matched 111 references in the main handoff and migration guides. These checks exclude historical paths and packaged guide templates that resolve only after installation. Studio has passed script repair, concurrent edit protection, compiler cancellation, 131 prefab library calls and the Windows file-lock publication test.
+
+### 16 December · 21:12 · Source relocation and in-editor behavior
+
+The [directory map](Phase1C.md#finding-code-after-the-move) traces the old paths to the current owners. Between the 1,368-file baseline and the 1,430-file engine revision `bf0a5ad`, Git identified 464 moves at its normal similarity threshold, including 418 byte-identical moves. Nine further files were small rewritten project definitions, shared props or the CLI entry point. The lower-threshold report accounts for those transformations as well. See `out/Logs/SourceMigration.json` and `out/Logs/SourceMigrationLowThreshold.json`. All 441 paths from `Managed/` are accounted for. A separate byte check matched 14 sample scripts and 42 other game inputs. Later commits `e29ce93` and `eb07b69` contain tests and documentation only.
+
+The clean Studio run passed recovery at 386 characters. Balance solved 3/3 in 1,397 ticks and Highline 3/3 in 840 ticks. The human and agent clocks agreed across 32 contested plays. Shift matched four Studio worlds and three replays. Six damaged builds were rejected. The streamed export rejected five malformed and two undersized budgets. A read-only check also matched all historical Starline receipt, image and stereo hashes across five save generations. See `out/Logs/crossHistory.log`. The actual cross-version player trial is still pending.
+
+### 16 December · 21:16 · Original document failure cleared in the integrated run
+
+`Studio File tests passed` in the corrected `Logs/Studio.log`. The 272-character recovery name was retained, including the original interrupted snapshot. The workflow exercised a new scene, save and conflict handling, bad opens, stale discard, background autosave, restore, reopen, play and clean shutdown. The regression also passed at 386 characters. The first failure remains in the earlier checkout's separate run directory. Additional passes included the character MCP trial (53 calls), game UI (18 calls with 12 rejections), display changes, large-scene filtering and viewport editing.
+
+The documentation-only `Plan -Affected -Offline` probe selected zero targets in 3.193 s with both the build receipt and binaries untouched. See `out/Logs/docPlanFinal.log`. All 2,135 source references in the broader case-sensitive check resolve, alongside 111 checked heading links. The earlier trial Studio package resolved its 18 local guide links.
+
+### 16 December · 21:18 · Studio and binary checks complete
+
+The complete Studio stage passed in 815.9 s. It included 21 filters across 65,536 hierarchy rows, two 65,536-object document trials, shutdown checks, agent sessions in four games and the repaired document case. The identity stage recorded 100 binaries in 0.8 s. The six Release copies of `Cosmic.dll` all matched SHA-256 `C58885826BDF37DDD0E5522AE7A55DBFDEF61C445E3D7C6C3BB037DF22D05564`. All seven earlier checkpoints verified again while the SDK consumer built. See `out/Logs/firstSevenRechecked.log`.
+
+The [size comparison](../out/Logs/ReleaseSizes.json) used binaries rehashed against both runs' inventories. The scripting and Player assemblies are still 540,160 and 95,232 bytes. The native Player, Studio and headless hosts grew by 5,120, 5,632 and 4,608 bytes respectively. Lightwell shrank by 512 bytes and the Sandbox executable stayed the same size. This is a file size comparison. Memory and runtime timings are separate measurements. New output occupied 13.825 GiB with 674.76 GiB free.
+
+### 16 December · 21:22 · External SDK and unmodified 1B client
+
+Native SDK and Lightwell passed in 216.1 s, including 20 SDK checks and both standalone 7,200-step game tests. The SDK preserved all 596 original include files byte for byte and all 15 existing CMake targets. It adds `Cosmic::Gallery` and `Cosmic::Diagnostics`. The earlier bundled example had two local benchmark files. New examples use the shared diagnostics library. Extracted SDK contents increased from 121,671,300 to 123,816,176 bytes across 650 and 653 files.
+
+For a separate backwards-compatibility check, 15 unmodified Phase 1B Lightwell and Common files were copied from the frozen SDK after verifying their recorded hashes. The client compiled and linked using only the new extracted `Cosmic_DIR` and passed its 7,200 physics steps and ordered-target self-test in a total of 18.55 s. No engine rebuild was needed. See `out/Logs/SDKInventory.json`, `sdkAudit.log` and `sdk1BClient.log`.
 
 ## Boundaries and recovery
 

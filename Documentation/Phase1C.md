@@ -28,6 +28,28 @@ See the [build and storage design](Phase1CBuild.md) and [compatibility and Hub c
 - **Hub** selects installations and projects and launches a separate Studio process. Hub has a separate owner. Do not edit `Hub/` or run verification against its original projects.
 - Host-specific compile definitions, marshalled layouts and binary identities matter. A shared filename such as `CosmicNative.dll` does not make Player, Studio and headless hosts interchangeable. Keep the public assembly names, script IDs, file formats and old launch paths compatible throughout the moves.
 
+## Finding code after the move
+
+Begin in the owning directory and use [the build guide](Phase1CBuild.md) to select the product. A project may use its old assembly name. For example, [Cosmic.Tools](../Tools/CommandLine/Cosmic.Tools.csproj) is still the CLI, and old stdio clients still work.
+
+| Phase 1B source | Phase 1C location | Responsibility |
+| --- | --- | --- |
+| `Samples/Orbit/Film.*` | [Player/Recording](../Player/Recording/) | Recording and capture. The water surface shader code stays in the renderer. |
+| `Samples/Common/Benchmark.*` | [Engine/Diagnostics](../Engine/Diagnostics/) | Shared frame measurement and diagnostics. |
+| `Samples/Common/ManagedScene.hpp` and shared portions of `Samples/Lightwell/Gallery.*` | [Gallery bindings](../Engine/Content/GalleryBindings.hpp) and [procedural gallery](../Engine/Content/ProceduralGallery.cpp) | Content used by multiple clients. Lightwell keeps its board and rules. |
+| `Engine/Managed` | [Engine/Interop](../Engine/Interop/) | Native script ABI, session, physics interaction, audio and save bindings. The Player-specific exceptions are below. |
+| `Samples/Orbit/Player.cpp` and `Engine/Managed/PlayerScene*`, `PlayerStream*` | [Player/Native](../Player/Native/) | Native game host, scene access and streaming. |
+| `Tools/Studio` | [Studio/Viewport](../Studio/Viewport/) | Native viewport, playback and drag previews. |
+| `Managed/Cosmic` | [Engine/Scripting](../Engine/Scripting/) | Public C# API. |
+| `Managed/Player` and `Managed/Studio` | [Player/Managed](../Player/Managed/) and [Studio/Editor](../Studio/Editor/) | Managed Player host and WPF editor. |
+| `Managed/Tools` | [Tools/Authoring](../Tools/Authoring/), [Tools/CommandLine](../Tools/CommandLine/), [Tools/MCP](../Tools/MCP/) and [shared transport](../Tools/MCP/Transport/) | Share project operations and permissions. Expose one-shot commands and a dedicated MCP process. |
+| `Managed/Tools/Templates` and the project and script inputs in `Tools/ManagedKit` | [Templates](../Templates/) | Template inputs for the selected installation. Kit launch scripts stay with the kit tooling. |
+| `Managed/Checks`, `StateChecks`, `StudioChecks` and `TestAssets` | [Tests/Managed](../Tests/Managed/) | Managed checks and shared fixtures. |
+| `Managed/Highline`, `MarbleRack`, `Meridian`, `Moonwake`, `Orbit`, `Relay` and `Switchyard` | [Samples/Games](../Samples/Games/) | Sample-specific data and scripts. [Starline](../Samples/Starline/) retains its editable project and recording workflow. |
+| `Managed/Directory.Build.props` | [Cosmic.Managed.props](../Tools/Build/Cosmic.Managed.props) | Compiler settings, stable Release paths and output routing. Each owning subtree imports it through a local props file. |
+
+Update source include paths, project references and build scripts using this map. Existing installed projects and exported games keep their own layout. A migration of source directories does not require opening or resaving a game. Use `git diff --name-status -M10% baseline-phase-1b bf0a5ad` to inspect the local move history, including small rewritten project files. Git infers moves by similarity. Use the component split above when one source now has several owners.
+
 ## Delivery sequence
 
 | Step | Work | Evidence required |

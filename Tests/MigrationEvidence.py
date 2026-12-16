@@ -93,6 +93,39 @@ def captures(root):
     return images
 
 
+def sdk_surface(root):
+    folder = root/"Native/Extracted kit"
+    files = {}
+    total = 0
+    for row in rows(root/"Native/KitFiles.csv"):
+        key, expected = row["File"], row["SHA256"]
+        path = child(folder, key)
+        size = path.stat().st_size
+        require(key not in files and size == int(row["Bytes"]) and digest(path) == expected,
+                f"SDK file changed {key}")
+        files[key] = expected
+        total += size
+    targets = set(re.findall(r"add_library\((Cosmic::[\w]+)\s+",
+                             read(folder/"lib/cmake/Cosmic/CosmicTargets.cmake")))
+    return files, targets, total
+
+
+def compare_sdk(baseline, candidate):
+    old, targets, before = sdk_surface(baseline)
+    new, available, after = sdk_surface(candidate)
+    headers = [name for name in old if name.startswith("include/")]
+    changed = sorted(name for name in headers if new.get(name) != old[name])
+    missing = sorted(targets-available)
+    require(len(headers) == 596 and not changed, f"SDK header change {changed}")
+    require(len(targets) == 15 and not missing, f"Missing SDK targets {missing}")
+    removed = sorted(old.keys()-new.keys())
+    require(set(removed) <= {"examples/Common/Benchmark.cpp", "examples/Common/Benchmark.hpp"},
+            f"Other SDK files removed {removed}")
+    return dict(preservedHeaders=len(headers), preservedTargets=len(targets),
+                newTargets=sorted(available-targets), removedExampleFiles=removed,
+                files=[len(old), len(new)], bytes=[before, after])
+
+
 def performance(root):
     folder = root/"Comparison"
     runs = rows(folder/"runs.csv")
@@ -146,7 +179,8 @@ def compare(baseline, candidate):
     stages = re.findall(r"^\| (.+?) \| Passed \| ([\d.]+) \|", table, re.MULTILINE)
     require(len(stages) == len(dict(stages)) == 15 and "Local checks passed" in table,
             "Incomplete Windows verification")
-    return {"tests": sizes, "studio": {"images": images, "data": len(after)-images, "steps": len(live)},
+    return {"tests": sizes, "sdk": compare_sdk(baseline, candidate),
+            "studio": {"images": images, "data": len(after)-images, "steps": len(live)},
             "captures": current, "stages": dict(stages), "archives": archives(candidate),
             "baseline": performance(baseline), "candidate": performance(candidate)}
 
