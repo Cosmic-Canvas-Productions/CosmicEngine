@@ -1,6 +1,6 @@
 # Cosmic Engine · Phase 1C migration report
 
-**In progress · 16 December 2026, 20:35 Athens time**
+**In progress · 16 December 2026, 20:39 Athens time**
 Work is on `codex/phase-1c`. The protected starting point is `baseline-phase-1b` at `034d9f9`. The local Phase 1B candidate is still the known-good fallback.
 
 This is the running migration log. Update the status and append a dated entry after each milestone, material failure or change in direction. Keep measured results separate from planned checks. Times below are local to the development machine. Logs under `out/` belong to this workspace and are excluded from Git.
@@ -96,6 +96,10 @@ The read-only mid-run check matched all 165,193 protected records, 2,242 digests
 The Starline trial regenerated 20 assets and packaged 62 editable files. After extraction, the compatibility check returned `exact` for recording with required features `audio`, `character` and `game-ui`. The tested script changes in `147bd5a` preserve the game ID, scene format 2 and selected installation. See `out/Logs/starPin.log`. The complete candidate and relocation still need verification.
 
 The simulated patch trial first rejected a valid higher patch with build metadata. The updated comparison passed all 14 cases covering the opt-in policy, explicit validation, stable channels, 0.x, downgrades, numeric ordering, build metadata and major or minor changes. These were data-only simulated releases. See `out/Logs/patchBefore.log` and `out/Logs/patchAfter.log`. Current new output occupies 9.37 GiB.
+
+### 16 December · 20:39 · Live startup feedback and controlled environment
+
+The first assertion expected a generic rejection instead of the precise missing-argument diagnostic. The [corrected check](../Tests/Managed/StudioChecks/LaunchFeedback.cs) passed all seven malformed cases, including a device filename, and observed startup and opening while the writer was active. Closing before the first frame produced `cancelled`. Closing the reader left exactly one final `ready` event. PNG decoding passed 5,928,805 pixels, 180,000 clock ticks allocated zero managed bytes, and the 32 contested plays matched world `8009b7a091b645fd`. See `out/Temporary/BuildLogs/78ddeff321bd491589e6b71f2a1ceb70.log` and `out/Logs/launchFeedback2.log`. All 66 build-policy checks passed with the caller’s Python and .NET settings restored. See `out/Logs/envCheck.log`. The first clean Studio run also passed checkpoint recovery, prefab placement, model undo, game export and level return.
 
 ## Boundaries and recovery
 

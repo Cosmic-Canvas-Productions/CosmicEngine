@@ -136,7 +136,8 @@ $phase='Failed'
 $launch=$null
 $artifact=$null
 try {
-    foreach ($key in 'NUGET_PACKAGES','DOTNET_CLI_HOME','DOTNET_NOLOGO','DOTNET_CLI_TELEMETRY_OPTOUT','DOTNET_ADD_GLOBAL_TOOLS_TO_PATH') {
+    foreach ($key in 'NUGET_PACKAGES','DOTNET_CLI_HOME','DOTNET_NOLOGO','DOTNET_CLI_TELEMETRY_OPTOUT',
+            'DOTNET_ADD_GLOBAL_TOOLS_TO_PATH','PYTHONUTF8','PYTHONDONTWRITEBYTECODE') {
         $save[$key]=[Environment]::GetEnvironmentVariable($key)
     }
     $env:NUGET_PACKAGES=Join-Path $paths.Cache 'Packages'
@@ -144,6 +145,10 @@ try {
     $env:DOTNET_NOLOGO='1'
     $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH='0'
     $env:DOTNET_CLI_TELEMETRY_OPTOUT='1'
+    # Redirected Python diagnostics can include Unicode paths. Never
+    # create __pycache__ in a source checkout during a build or test.
+    $env:PYTHONUTF8='1'
+    $env:PYTHONDONTWRITEBYTECODE='1'
     $null=[IO.Directory]::CreateDirectory((Split-Path -Parent $transcript))
     $null=[IO.Directory]::CreateDirectory($paths.Reports)
     foreach ($plan in $plans) {

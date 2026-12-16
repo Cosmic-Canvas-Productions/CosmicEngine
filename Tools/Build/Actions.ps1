@@ -62,6 +62,7 @@ function Invoke-CosmicTests([string] $TargetName) {
         if ($target -eq 'StudioTests') {
             $check="$bin/Cosmic.StudioChecks/$managedConfig/Cosmic.StudioChecks.exe"
             Invoke-CosmicCommand $check @('--handles')
+            Invoke-CosmicCommand $check @('--launch-feedback',"$folder/LaunchFeedback")
             Invoke-CosmicCommand $check @('--png')
             Invoke-CosmicCommand $check @('--clock',$repo,$bin)
         } else {

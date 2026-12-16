@@ -45,7 +45,7 @@ internal sealed class LaunchStatus : IDisposable
             throw new ArgumentException("Supply --launch-id GUID and --launch-status NEW_FILE together");
         Metadata.DirectoryPath(parent);
         if (!Path.GetExtension(path).Equals(".jsonl",StringComparison.OrdinalIgnoreCase) ||
-            Path.GetFileName(path).Contains(':')) throw new ArgumentException("Use a new .jsonl status file");
+            !Metadata.LocalName(Path.GetFileName(path))) throw new ArgumentException("Use a new .jsonl status file");
         static bool Inside(string root,string child)
         {
             var relative=Path.GetRelativePath(root,child);

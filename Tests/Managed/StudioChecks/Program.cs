@@ -143,6 +143,7 @@ internal static partial class Checks
                 return 0;
             }
             if (args is ["--handles"]) { HandlesTest(); return 0; }
+            if (args is ["--launch-feedback",var feedbackFolder]) { LaunchFeedback(Path.GetFullPath(feedbackFolder)); return 0; }
             if (args is ["--bursts" or "--burst-view" or "--burst-arrival",var burstRoot, var runFolder, var extras, var cycles])
             {
                 BurstStudy(burstRoot,runFolder,int.Parse(extras),int.Parse(cycles),args[0]!="--bursts",args[0]=="--burst-arrival");

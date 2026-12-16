@@ -58,6 +58,7 @@ function Invoke-StudioCheck {
     if ($LASTEXITCODE) { throw "Studio check failed ($args)." }
 }
 Invoke-StudioCheck --handles
+Invoke-StudioCheck --launch-feedback "$out\LaunchFeedback"
 Invoke-StudioCheck --png
 Invoke-StudioCheck --projects "$out\Projects"
 Invoke-StudioCheck --prefab-project "$out\PrefabProject"

@@ -26,7 +26,7 @@ A checked item requires evidence. Keep historical GPU pressure, the earlier isol
 
 ## Comparing two verification runs
 
-Run these optional migration checks from a trusted source tree in PowerShell 7.4 or newer. Supply two complete local Windows folders. Both need their full Studio, sample comparison and test evidence. The API test loads only trusted engine assemblies. The [evidence comparison](../Tests/MigrationEvidence.py) reads files and outputs JSON. It never launches a game.
+Run these optional migration checks from a trusted source tree in PowerShell 7.4 or newer. Supply two complete local Windows folders. Both need their full Studio, sample comparison and test evidence. The [API comparison](../Tests/ScriptApi.ps1) loads only trusted engine assemblies. Run it in a PowerShell host using .NET 10, such as the tested PowerShell 7.6. The [evidence comparison](../Tests/MigrationEvidence.py) reads files and outputs JSON. It never launches a game.
 
 ```powershell
 $baseline = 'D:\CosmicEngineNew\build\Phase1B\Windows'
