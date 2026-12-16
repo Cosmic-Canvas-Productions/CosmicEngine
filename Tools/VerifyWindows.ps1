@@ -13,7 +13,9 @@ param(
     [switch] $Studio,
     [string] $JoltSource,
     [string] $FlecsSource,
-    [switch] $Offline
+    [switch] $Offline,
+    [switch] $Checkpoints,
+    [switch] $Resume
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -44,14 +46,35 @@ if ($Offline -and $Managed -and !(Test-Path -LiteralPath $PackageSource -PathTyp
 if ($Managed -and (Test-Path -LiteralPath $PackageSource -PathType Container -ErrorAction SilentlyContinue)) {
     $PackageSource = (Get-Item -LiteralPath $PackageSource).FullName
 }
-if (Test-Path -LiteralPath $OutputDirectory) { throw 'Choose a new directory for the verification records.' }
-$out = (New-Item -ItemType Directory -Path $OutputDirectory).FullName
-$logs = (New-Item -ItemType Directory -Path "$out\Logs").FullName
+if ($Resume) { $Checkpoints=$true }
+if ($Checkpoints -and (!$Offline -or $JoltSource -or $FlecsSource)) {
+    throw 'Checkpointed verification requires offline input archives and the standard build layout.'
+}
+if ($Resume) {
+    $out=(Get-Item -LiteralPath $OutputDirectory).FullName
+    $logs=(Get-Item -LiteralPath "$out\Logs").FullName
+} else {
+    if (Test-Path -LiteralPath $OutputDirectory) { throw 'Choose a new directory for the verification records.' }
+    $out = (New-Item -ItemType Directory -Path $OutputDirectory).FullName
+    $logs = (New-Item -ItemType Directory -Path "$out\Logs").FullName
+}
 $report = Join-Path $out 'Verification.md'
 $steps = [System.Collections.Generic.List[object]]::new()
 $results = [System.Collections.Generic.List[string]]::new()
 $started = [DateTimeOffset]::Now.ToString('yyyy-MM-dd HH:mm zzz')
 $encoding = [Text.UTF8Encoding]::new($false)
+$history=[Collections.Generic.List[object]]::new()
+$progress=$null
+if ($Checkpoints) {
+    . "$PSScriptRoot/Build/Checkpoints.ps1"
+    $out=Assert-VerificationRoot $out
+    $checkpoint=Join-Path $out 'Checkpoint.json'
+    $inputId=Get-VerificationInputs
+    if ($Resume) {
+        $progress=Read-VerificationProgress
+        $started=$progress.started
+    }
+}
 
 function Write-CosmicReport([string] $Status) {
     $lines = @(
@@ -69,6 +92,32 @@ function Write-CosmicReport([string] $Status) {
 }
 
 function Invoke-CosmicVerification([string] $Title, [string] $Name, [scriptblock] $Action) {
+    if ($progress -and $history.Count -lt $progress.passed.Count) {
+        $saved=$progress.passed[$history.Count]
+        if ($saved.name -cne $Name -or $saved.record.Title -cne $Title -or $saved.record.Log -cne "$Name.log") {
+            throw 'Verification stage sequence changed. Start a fresh run.'
+        }
+        Write-Host "Verified previous evidence for $Title"
+        $steps.Add([pscustomobject]$saved.record)
+        foreach ($note in $saved.notes) { $results.Add($note) }
+        $history.Add($saved)
+        switch ($Name) {
+            Native {
+                Register-CosmicArchive 'Native\Cosmic-Windows-x64-Release.zip'
+                Register-CosmicArchive 'Native\Lightwell-Windows-x64.zip'
+            }
+            Starter { Register-CosmicArchive 'Starter\Cosmic-Managed-Windows-x64.zip' }
+            StudioKit { Register-CosmicArchive 'StudioKit\Cosmic-Studio-Windows-x64.zip' }
+            Switchyard { Register-CosmicArchive 'Switchyard\Switchyard-Windows-x64.zip' }
+        }
+        return
+    }
+    if ($progress -and $history.Count -eq $progress.passed.Count) {
+        if ($progress.current -cne $Name) { throw 'Wrong verification checkpoint stage.' }
+        Save-VerificationAttempt $Name
+    }
+    if ($Checkpoints) { Save-VerificationProgress $Name }
+    $firstNote=$results.Count
     $record = [pscustomobject]@{ Title=$Title; State='Running'; Seconds=''; Log="$Name.log" }
     $steps.Add($record)
     Write-CosmicReport 'In progress'
@@ -86,6 +135,12 @@ function Invoke-CosmicVerification([string] $Title, [string] $Name, [scriptblock
         $record.Seconds = $clock.Elapsed.TotalSeconds.ToString('F1',[cultureinfo]::InvariantCulture)
         if ($record.State -eq 'Failed') { Write-CosmicReport 'Verification failed' }
         else { Write-CosmicReport 'In progress' }
+    }
+    if ($Checkpoints) {
+        $history.Add([ordered]@{
+            name=$Name; digest=Get-VerificationStageDigest $Name; record=$record
+            notes=$results.GetRange($firstNote,$results.Count-$firstNote).ToArray()
+        })
     }
 }
 
@@ -343,6 +398,10 @@ Invoke-CosmicVerification 'Final binary and archive checksums' 'Hashes' {
     $hashes | Set-Content -LiteralPath "$out\SHA256SUMS.txt" -Encoding ascii
     $results.Add('')
     $results.Add('[Archive checksums](SHA256SUMS.txt) · [Tested binaries](Binaries.csv)')
+}
+if ($Checkpoints) {
+    if ($inputId -cne (Get-VerificationInputs)) { throw 'Verification inputs changed during this run.' }
+    Save-VerificationProgress 'Complete'
 }
 Write-CosmicReport 'Local checks passed'
 Write-Host "Verification complete. See $report"

@@ -1,6 +1,6 @@
 # Cosmic Engine · Phase 1C migration report
 
-**In progress · 16 December 2026, 20:01 Athens time**
+**In progress · 16 December 2026, 20:03 Athens time**
 Work is on `codex/phase-1c`. The protected starting point is `baseline-phase-1b` at `034d9f9`. The local Phase 1B candidate is still the known-good fallback.
 
 This is the running migration log. Update the status and append a dated entry after each milestone, material failure or change in direction. Keep measured results separate from planned checks. Times below are local to the development machine. Logs under `out/` belong to this workspace and are excluded from Git.
@@ -50,6 +50,10 @@ A minimal MSBuild experiment exposed a missing-header failure when only the comp
 ### 16 December · 20:01 · Selected tests, cache reuse and build locking
 
 The [build policy suite](../Tests/BuildPolicy.ps1) now tests affected-file selection, coalescing shared prerequisites, interrupted cache entries, changed source and unexpected MSBuild inputs. The focused Player test reproduced Orbit at tick 32 with all 138 matrices. `Test -Affected` chose build policy and Starline. It cooked once, exported once and passed all 6,420 ticks, 315 matrices, world, UI and 48 kHz stereo comparisons. The next build took 15.664 s with one verified player cache hit, zero compiles, links, cooks or exports, and 18,336 bytes of additional records. A simultaneous second request was refused by the build lock. Cleanup preview removed zero files. Output now uses 3.63 GiB. See `out/Logs/starFocused.json` and `out/Logs/starHit.json`.
+
+### 16 December · 20:03 · Verification guards
+
+All 55 build-policy checks passed, including a verification checkpoint round trip, rejection of a changed configuration and same-size evidence edit, and retention of an earlier failed log and partial product. Completed runs cannot be resumed. The next check is an intentional interruption in a small standalone fixture before commissioning the clean integrated build. See `out/Logs/checkpointTest.log`.
 
 ## Boundaries and recovery
 

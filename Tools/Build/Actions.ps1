@@ -89,10 +89,17 @@ function Invoke-CosmicTests([string] $TargetName) {
 }
 
 function Invoke-CosmicVerificationRun {
-    $folder=Join-Path $paths.Tests "Windows-$id"
+    $run=if ($Resume) { $Resume } else { $id }
+    $folder=Join-Path $paths.Tests "Windows-$run"
+    $script:artifact=$folder
     $options=@('-NoProfile','-File',"$repo/Tools/VerifyWindows.ps1",'-Studio','-Switchyard','-Build',$paths.Desktop,
                '-PackageSource',(Get-CosmicPackages),'-OutputDirectory',$folder)
     if ($Offline) { $options+='-Offline' }
+    if ($Resume) { $options+='-Resume' }
+    elseif ($Offline -and (Test-Path -LiteralPath "$repo/.git") -and (Get-Command git -ErrorAction SilentlyContinue)) {
+        $changed=@(git -C $repo status --porcelain --untracked-files=normal)
+        if (!$LASTEXITCODE -and !$changed.Count) { $options+='-Checkpoints' }
+    }
     if ($ReferenceDirectory) { $options+=@('-ReferenceDirectory',[IO.Path]::GetFullPath($ReferenceDirectory)) }
     Invoke-CosmicCommand pwsh $options
     return $folder

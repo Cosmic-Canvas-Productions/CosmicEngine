@@ -11,7 +11,9 @@ param(
     [ValidateSet('Core','Headless','Physics','Renderer','Recorder','Studio','MCP','Managed','Lightwell','Player','Starline','BuildPolicy','Shader')][string] $Suite='Core',
     [switch] $Affected,[switch] $Offline,[switch] $Explain,[switch] $Json,
     [switch] $Sponza,[switch] $Full,[switch] $Preview,[switch] $AllowLarge,
-    [string] $ReferenceDirectory,[string] $TrustedProject
+    [string] $ReferenceDirectory,[string] $TrustedProject,
+    [ValidatePattern('^[0-9a-f]{32}$')][string] $Resume,
+    [string] $SponzaSource
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
@@ -60,6 +62,12 @@ if ($Command -eq 'Status') {
 }
 if ($TrustedProject -and $Command -ne 'Studio') { throw 'Use -TrustedProject only with Studio.' }
 if ($ReferenceDirectory -and $Command -ne 'Verify') { throw 'Use -ReferenceDirectory only with Verify.' }
+if ($SponzaSource) {
+    $SponzaSource=(Get-Item -LiteralPath $SponzaSource).FullName
+    if (![IO.File]::Exists("$SponzaSource/NewSponza_Main_Yup_003.fbx")) { throw 'Missing Sponza source FBX.' }
+    $Sponza=$true
+}
+if ($Resume -and ($Command -ne 'Verify' -or !$Offline)) { throw 'Resume requires Verify -Full -Offline.' }
 if ($Command -eq 'Verify' -and !$Full) { throw 'Request Verify -Full for full Windows verification or Test -Suite for a focused run.' }
 if ($Command -eq 'Package' -and $Target -notin 'SDK','Studio','StudioKit','Player') { throw 'Select -Target SDK, Studio or Player.' }
 if (($Affected -or $PSBoundParameters.ContainsKey('Suite')) -and $Command -notin 'Test','Plan') {
@@ -135,7 +143,9 @@ try {
         if (!$Json) { Write-Host "$Command $($graph.Name) | $Configuration | $transcript" }
         foreach ($native in $plan.Native) {
             if ($Explain -and !$Json) { Write-Host "$($native.area) configuration changes  $($native.changes -join ', ')" }
-            Invoke-CosmicNative $native -ConfigureOnly:($Command -in 'Configure','Verify')
+            if ($Resume) {
+                if ($native.changes.Count) { throw 'Native configuration changed. Start a fresh verification.' }
+            } else { Invoke-CosmicNative $native -ConfigureOnly:($Command -in 'Configure','Verify') }
         }
         if ($Command -notin 'Configure','Verify') { Invoke-CosmicManaged $graph }
         switch ($Command) {

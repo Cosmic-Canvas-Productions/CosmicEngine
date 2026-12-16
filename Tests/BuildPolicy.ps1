@@ -10,6 +10,7 @@ $driver=Join-Path $repo 'Tools/Build'
 . "$driver/Graph.ps1"
 . "$driver/Actions.ps1"
 . "$driver/Starline.ps1"
+. "$driver/Checkpoints.ps1"
 $Command='Build'
 $TrustedProject=$null
 function Assert-Rule([bool] $Pass,[string] $Label) {
@@ -136,4 +137,43 @@ $usage.FreeBytes=1GB
 Assert-Refused { Assert-CosmicBudget $usage 2GB $true } 'disk space floor'
 $usage.SkippedLinks=@('redirected')
 Assert-Refused { Get-CosmicCleanupPreview $usage } 'redirected paths'
+& {
+    $out=Join-Path $base "Tests/Windows-$([guid]::NewGuid().ToString('N'))"
+    $logs=Join-Path $out 'Logs'
+    $checkpoint=Join-Path $out 'Checkpoint.json'
+    $null=[IO.Directory]::CreateDirectory($logs)
+    $null=[IO.Directory]::CreateDirectory("$out/StudioKit")
+    $started='fixture'
+    $inputId='fixture'
+    $graphics=Join-Path $fixture 'Desktop'
+    $history=[Collections.Generic.List[object]]::new()
+    Assert-Refused { Assert-VerificationRoot $fixture } 'checkpoint bounds'
+    Assert-Refused { Get-VerificationProducts '../other' } 'unknown verification stage'
+    Set-Content -LiteralPath "$logs/Identity.log" -Value 'passed'
+    Set-Content -LiteralPath "$out/Binaries.csv" -Value 'one'
+    $stamp=[IO.File]::GetLastWriteTimeUtc("$out/Binaries.csv")
+    $history.Add([ordered]@{
+        name='Identity';digest=Get-VerificationStageDigest 'Identity'
+        record=@{State='Passed';Title='Binary identities';Log='Identity.log'};notes=@('verified')
+    })
+    Save-VerificationProgress 'StudioKit'
+    Assert-Rule ((Read-VerificationProgress).passed.Count -eq 1) 'checkpoint readback'
+    $inputId='changed'
+    Assert-Refused { Read-VerificationProgress } 'different verification inputs'
+    $inputId='fixture'
+    Set-Content -LiteralPath "$out/Binaries.csv" -Value 'two'
+    [IO.File]::SetLastWriteTimeUtc("$out/Binaries.csv",$stamp)
+    Assert-Refused { Read-VerificationProgress } 'same-size changed verification evidence'
+    Set-Content -LiteralPath "$out/Binaries.csv" -Value 'one'
+    Set-Content -LiteralPath "$logs/StudioKit.log" -Value 'failed'
+    Set-Content -LiteralPath "$out/StudioKit/Partial" -Value 'retained'
+    Set-Content -LiteralPath "$out/Verification.md" -Value 'failed'
+    Save-VerificationAttempt (Read-VerificationProgress).current
+    $attempt=Get-ChildItem -LiteralPath $out -Directory -Filter 'Attempt-StudioKit-*'
+    Assert-Rule ([IO.File]::Exists("$($attempt.FullName)/StudioKit/Partial") -and
+        [IO.File]::Exists("$($attempt.FullName)/Logs/StudioKit.log") -and
+        [IO.File]::Exists("$out/Binaries.csv") -and [IO.File]::Exists($checkpoint)) 'failed attempt retained'
+    Save-VerificationProgress 'Complete'
+    Assert-Refused { Read-VerificationProgress } 'completed verification protected'
+}
 Write-Host "Build policy checks passed. Fixtures at $fixture"

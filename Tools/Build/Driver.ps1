@@ -48,6 +48,7 @@ function Get-CosmicNativePlan($Graph,[string] $Area) {
             }
             $flags.COSMIC_DESKTOP_HOSTS='ON'
             $flags.COSMIC_SPONZA=if ($art) {'ON'} else {'OFF'}
+            if ($SponzaSource) { $flags.SPONZA_DIR=$SponzaSource.Replace('\','/') }
             if ($flags.COSMIC_BUILD_SAMPLES -eq 'ON') { $flags.COSMIC_COOK_BC7=$flags.COSMIC_SPONZA }
         }
     }
