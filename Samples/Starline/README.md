@@ -57,3 +57,7 @@ For the full local check, add the extracted native SDK, CMake, Visual Studio C++
 ```
 
 Verification exports twice, compares all files and opens the ZIP in an isolated folder. It compares headless simulation, both MCP hosts, saved games, pose contacts, game UI, replay and audio. The save and undo test edits a disposable copy. The output includes Starline-Editable.zip, Candidate\Starline-Windows-x64.zip, Course.json, Stages.csv and per-stage logs. The heavy recording is separate from both ZIP files.
+
+The managed simulation check uses blocking garbage collection so a background collection cannot change the measured thread allocation count during a callback. It requires zero callback bytes, including after each restore. Studio and the exported player keep their normal runtime settings. Use the player runs for performance comparisons.
+
+Course.json includes cold and warm frame timings. StationFilm.json and the optional Film.json in the results directory report recording duration, peak working set and commit, raw pixel storage and PNG bytes. Those process measurements include the game and renderer. The Film.json inside each take is the playback manifest and contains no machine timings.

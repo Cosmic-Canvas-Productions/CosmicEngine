@@ -2,15 +2,13 @@
 from pathlib import Path
 import argparse
 import csv
-import ctypes
 import hashlib
 import json
 import os
 import re
 import struct
-import subprocess
 import sys
-import time
+from PlayerProcess import run_player
 
 if not __debug__:
     sys.exit('Run without -O')
@@ -45,20 +43,6 @@ def wav(path):
     return d[58:]
 def rows(filename):
     with filename.open(encoding='utf-8-sig',newline='') as file:return list(csv.DictReader(file))
-class MemoryCounters(ctypes.Structure):
-    _fields_=[('size',ctypes.c_uint32),('faults',ctypes.c_uint32)]+[
-        (name,ctypes.c_size_t) for name in ('peakWorkingSet','workingSet','peakPaged','paged',
-                                           'peakNonpaged','nonpaged','commit','peakCommit')]
-
-def memory(process):
-    # Query the kernel high-water marks on our own child. Keep the process
-    # handle open until collection, even when the game has already exited.
-    counters=MemoryCounters()
-    counters.size=ctypes.sizeof(counters)
-    if not ctypes.windll.kernel32.K32GetProcessMemoryInfo(
-            ctypes.c_void_p(int(process._handle)),ctypes.byref(counters),counters.size):
-        raise ctypes.WinError()
-    return counters.peakWorkingSet,counters.peakCommit
 
 def launch(file,flags,window=False):
     env=os.environ.copy()
@@ -66,22 +50,11 @@ def launch(file,flags,window=False):
     else:env['SDL_VIDEO_DRIVER']='invalid-driver'
     env['SDL_AUDIO_DRIVER']='cosmic-missing-driver'
     env['VK_LAYER_VALIDATE_SYNC']='1'
-    start=time.monotonic()
-    with file.open('xb') as f, subprocess.Popen([game,*map(str,flags)],stdout=f,stderr=subprocess.STDOUT,
-            env=env,cwd=dest,creationflags=subprocess.CREATE_NO_WINDOW) as p:
-        try:
-            p.wait(timeout=2400)
-        except subprocess.TimeoutExpired:
-            p.kill()
-            raise
-        if p.returncode==0 and file.name=='Player.log':
-            peak,commit=memory(p)
-            assert peak>0 and commit>0
-            with file.with_suffix('.usage.json').open('x') as out:
-                json.dump(dict(seconds=time.monotonic()-start,peakWorkingSetBytes=peak,
-                               peakCommitBytes=commit),out,indent=2)
+    usage=file.with_suffix('.usage.json') if file.name=='Player.log' else None
+    with file.open('xb') as f:
+        code=run_player([game,*map(str,flags)],output=f,env=env,cwd=dest,usage=usage)
     log=file.read_text(encoding='utf-8-sig',errors='replace')
-    if p.returncode!=0:raise ValueError(f'{file.name} code {p.returncode}\n{log[-1800:]}')
+    if code:raise ValueError(f'{file.name} code {code}\n{log[-1800:]}')
     return log
 trace=rows(ref/'Trace.csv')
 inputs=json.loads((ref/'Input.json').read_text(encoding='utf-8-sig'))

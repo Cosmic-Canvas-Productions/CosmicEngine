@@ -5,6 +5,10 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- A background collection can change the per-thread byte counter
+         even during an empty loop. Keep the allocation check exact in
+         this test process. Studio and the exported player use their own GC. -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
   </PropertyGroup>
   <Target Name="CheckStarlineRuntime" BeforeTargets="PrepareForBuild">
     <Error Condition="'$(RuntimeBin)'=='' Or !Exists('$(RuntimeBin)/Cosmic.dll') Or !Exists('$(RuntimeBin)/CosmicNative.dll') Or !Exists('$(RuntimeBin)/CosmicPhysics.dll')"

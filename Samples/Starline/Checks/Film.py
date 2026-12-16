@@ -4,6 +4,7 @@ import argparse
 import csv
 import hashlib
 import json
+import re
 import struct
 import sys
 import zlib
@@ -100,12 +101,21 @@ for index,row in enumerate(d['frames'],1):
     size+=count
     images.add(h)
 assert size==d['imageBytes']
+stats=re.search(r'Film frames=(\d+) step=(\d+) workers=(\d+) pngBytes=(\d+) pixelBytes=(\d+) encoderWaitNs=(\d+)',log)
+assert stats,'Missing native recorder diagnostics'
+encoded,stride,workers,stored,pixels,wait=map(int,stats.groups())
+assert (encoded,stride,workers,stored)==(total,step,2,size)
+assert pixels==width*height*4*(workers+1) and pixels<=128*1024**2
+if opt.kind=='game':assert size<=6144*1024**2
+usage=json.loads((out/(label+'.usage.json')).read_text(encoding='utf-8'))
+assert min(usage[key] for key in ('peakWorkingSetBytes','peakCommitBytes','seconds'))>0
 if fps==30:
     assert sha(station/'Player.png')==d['frames'][-1]['sha256']
 assert len(images)==total,(len(images),total)
 result=dict(frameCount=total,fps=fps,ticks=ticks,distinct=len(images),imageBytes=size,
             width=width,height=height,audioFrames=a['frames'],audioHash=a['hash'],audioSha256=a['sha256'],
-            inputSha256=d['controlsSha256'],world=d['world'],ui=d['ui'],manifest=sha(folder/'Film.json'))
+            inputSha256=d['controlsSha256'],world=d['world'],ui=d['ui'],manifest=sha(folder/'Film.json'),
+            workers=workers,pixelBytes=pixels,encoderWaitNs=wait,process=usage)
 if opt.kind=='game':
     reference=json.loads(Path(__file__).with_name('Reference.json').read_text(encoding='utf-8'))['film']
     assert all(result[key]==value for key,value in reference.items() if key not in ('imageBytes','manifest'))

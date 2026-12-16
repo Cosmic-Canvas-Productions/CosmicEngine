@@ -111,7 +111,9 @@ void replay(const cc::Character& actor,const fs::path& path) {
     ca::Pose pose(rig);
     std::ifstream f(path,std::ios::binary);
     check(f.good(),"Missing motion trace");
-    std::ofstream out(path.parent_path()/(path.stem().string()+"-Contacts.csv"));
+    auto report=path.parent_path()/path.stem();
+    report+="-Contacts.csv";
+    std::ofstream out(report);
     out<<"tick,phase,course,from,to,weight,rootY,lowest,rootX,rootZ\n"<<std::setprecision(9);
     unsigned tick=0,pierced=0,lowestAt=0,blends=0,leaps=0;
     float worst=0, high=0;
@@ -151,7 +153,7 @@ void replay(const cc::Character& actor,const fs::path& path) {
            <<low<<','<<root[3].x<<','<<root[3].z<<'\n';
     }
     check(tick>0 && f.eof() && out.flush().good(),"Trace or report failed");
-    std::cout<<path.parent_path().filename().string()<<'/'<<path.stem().string()<<" ticks="<<tick<<" blends="<<blends
+    std::cout<<cosmic::pathToUtf8(path.parent_path().filename())<<'/'<<cosmic::pathToUtf8(path.stem())<<" ticks="<<tick<<" blends="<<blends
              <<" vault="<<leaps<<" sole points="<<soles.size()<<" penetration mm="<<-worst*1000
              <<" at="<<lowestAt<<" pierced="<<pierced<<" peak m="<<high<<" phase lows mm=";
     for (float v:floor) std::cout<<v*1000<<' ';
@@ -159,11 +161,15 @@ void replay(const cc::Character& actor,const fs::path& path) {
     check(pierced==0 && worst>-.0005f,"Boot pierced the deck");
 }
 }
+#if defined(_WIN32)
+int wmain(int argc,wchar_t** argv) try {
+#else
 int main(int argc,char** argv) try {
+#endif
     check(argc>1,"Specify the game Assets folder and optional motion traces");
-    const auto assets=cosmic::pathFromUtf8(argv[1]);
+    const fs::path assets(argv[1]);
     auto actor=cc::Character::openMotion(cc::Library::open(assets/"Game.cpack"),assets/"Game.crig");
-    for (int i=2;i<argc;++i) replay(*actor,cosmic::pathFromUtf8(argv[i]));
+    for (int i=2;i<argc;++i) replay(*actor,fs::path(argv[i]));
     contact(actor->rig());
     return 0;
 } catch(const std::exception& e) {

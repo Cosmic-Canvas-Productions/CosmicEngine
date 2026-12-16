@@ -12,6 +12,10 @@ if ($ManagedOnly -and !$Packaged) { throw 'Use -ManagedOnly with the extracted s
 $root=(Get-Item -LiteralPath "$PSScriptRoot\..").FullName
 $checks="$root\build\managed\bin\Cosmic.StudioChecks\release\Cosmic.StudioChecks.exe"
 $tools="$Runtime\bin\Cosmic.Tools\release\Cosmic.Tools.dll"
+# The standalone starter checks supply a new subdirectory. The project
+# creator needs its parent to exist and the project itself to be absent.
+$parent=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
+$OutputDirectory=[IO.Directory]::CreateDirectory($parent).FullName
 $project=Join-Path $OutputDirectory 'Deck controls'
 if (Test-Path -LiteralPath $project) { throw 'Choose a clean UI test directory.' }
 $guide=if ($Packaged) { "$Runtime\GameUI.md" } else { "$root\Documentation\GameUI.md" }

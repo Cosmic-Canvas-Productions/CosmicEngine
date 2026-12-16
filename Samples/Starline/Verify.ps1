@@ -103,26 +103,26 @@ Invoke-StarlineCheck Assemblies {
 Invoke-StarlineCheck Trace {
     Invoke-StarlinePython "$checks\Trace.py" $proof "$out\Studio" $player --compare "$out\Headless"
 }
-$run = "$checks\Player.py"
+$playerCheck = "$checks\Player.py"
 $cache = "$out\Pipeline"
 Invoke-StarlineCheck Cold {
-    Invoke-StarlinePython $run $player "$proof\clean" "$out\Cold" speed --size 1920x1080 --cache $cache
+    Invoke-StarlinePython $playerCheck $player "$proof\clean" "$out\Cold" speed --size 1920x1080 --cache $cache
 }
 Invoke-StarlineCheck Runs {
-    Invoke-StarlinePython $run $player "$proof\clean" "$out\Runs" preview tap direct replay auto split --cache $cache
+    Invoke-StarlinePython $playerCheck $player "$proof\clean" "$out\Runs" preview tap direct replay auto split --cache $cache
 }
 Invoke-StarlineCheck Again {
-    Invoke-StarlinePython $run $player "$proof\clean" "$out\Again" split --cache $cache
+    Invoke-StarlinePython $playerCheck $player "$proof\clean" "$out\Again" split --cache $cache
 }
 Invoke-StarlineCheck Performance {
-    Invoke-StarlinePython $run $player "$proof\clean" "$out\Performance720" speed raster --cache $cache
-    Invoke-StarlinePython $run $player "$proof\clean" "$out\Performance1080" speed raster --size 1920x1080 --cache $cache
+    Invoke-StarlinePython $playerCheck $player "$proof\clean" "$out\Performance720" speed raster --cache $cache
+    Invoke-StarlinePython $playerCheck $player "$proof\clean" "$out\Performance1080" speed raster --size 1920x1080 --cache $cache
 }
 Invoke-StarlineCheck Course {
     Invoke-StarlinePython "$checks\Course.py" $out @strict
 }
 Invoke-StarlineCheck StationFilm {
-    & "$player\Play.exe" --replay "$out\Runs\Station\Controls.creplay" --film "$out\StationFilm" --film-fps 30 --size 1280x720 --validation --diagnostics --no-checkpoints --pipeline-cache $cache
+    Invoke-StarlinePython "$checks\PlayerProcess.py" "$out\StationFilm.usage.json" "$player\Play.exe" --replay "$out\Runs\Station\Controls.creplay" --film "$out\StationFilm" --film-fps 30 --size 1280x720 --validation --diagnostics --no-checkpoints --pipeline-cache $cache
 }
 Invoke-StarlineCheck StationAudit {
     Invoke-StarlinePython "$checks\Film.py" $out station
@@ -133,7 +133,7 @@ if ($Record) {
     $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($out))
     if ($drive.AvailableFreeSpace -lt 7GB) { throw 'Insufficient space for the full recording.' }
     Invoke-StarlineCheck Film {
-        & "$player\Play.exe" --replay "$project\Starline.creplay" --film "$out\Film" --film-fps 60 --size 1920x1080 --film-images-mib 6144 --diagnostics --no-checkpoints --pipeline-cache $cache
+        Invoke-StarlinePython "$checks\PlayerProcess.py" "$out\Film.usage.json" "$player\Play.exe" --replay "$project\Starline.creplay" --film "$out\Film" --film-fps 60 --size 1920x1080 --film-images-mib 6144 --diagnostics --no-checkpoints --pipeline-cache $cache
     }
     Invoke-StarlineCheck FilmAudit {
         Invoke-StarlinePython "$checks\Film.py" $out game @strict

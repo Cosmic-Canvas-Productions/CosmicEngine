@@ -68,8 +68,10 @@ sealed partial class Trial
             Require(receipt.Revision==read.Revision && !read.Revision.Recovered,"Failed to publish the slot");
             int begin=source.Tick;
             baseline.Play(baseline.State.Revision,read.Snapshot!);
-            var rest=begin==input.Count?null:InputReplay.Capture(baseline.Actions,replay.Samples[begin..],replay.ExpectedWorld);
             int end=(i%21==0 || captures.Count<40)?captures.Count:Math.Min(captures.Count,i+9);
+            // Copy only the input window that this restore will replay.
+            var last=captures[end-1];
+            var rest=begin==last.Tick?null:InputReplay.Capture(baseline.Actions,replay.Samples[begin..last.Tick],last.World);
             for (int j=i;j<end;j++)
             {
                 var point=captures[j];
@@ -78,7 +80,8 @@ sealed partial class Trial
                 Compare(Inspect(baseline),point,begin);
                 checkedPoses+=point.Items.Length;
                 report.Add($"{begin},{point.Tick},{point.Frame.Phase},{point.Items.Length},{point.Progress.Count},{point.World:x16},{point.UI.Hash:x16},{point.Meter.Hash:x16}");
-                Require(baseline.ScriptAllocatedBytes==0,"Callback allocation after restore");
+                if(baseline.ScriptAllocatedBytes!=0)
+                    throw new InvalidDataException($"Callbacks allocated {baseline.ScriptAllocatedBytes} bytes after restoring tick {begin} through {point.Tick}");
             }
             baseline.Stop(baseline.State.Revision);
         }
