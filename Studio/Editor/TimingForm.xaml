@@ -57,7 +57,8 @@
         <TextBlock Name="TraceName" DockPanel.Dock="Right" Visibility="Collapsed" Foreground="{StaticResource Mint}"
             Margin="0,0,12,0" MaxWidth="270" TextTrimming="CharacterEllipsis"/>
         <StackPanel Name="CaptureTools" DockPanel.Dock="Right" Orientation="Horizontal">
-          <TextBlock Text="Capture" Style="{StaticResource Detail}" Margin="0,0,12,0"/>
+          <Button Name="OpenEngine" Content="Engine trace…" Height="31" Margin="0,0,15,0"
+              ToolTip="Inspect CPU, worker, GPU and memory events shared with diagnostic clients"/>
           <ToggleButton Name="Off" Content="Off" Style="{StaticResource ModeButton}" Width="55"
               ToolTip="Stop timing new ticks and keep existing measurements"/>
           <ToggleButton Name="Phases" Content="Phases" Style="{StaticResource ModeButton}" Width="76"

@@ -47,7 +47,8 @@ internal sealed partial class SceneTools
             if (Checkpoints?.Writable != true && method.Name == nameof(SaveCheckpoint)) continue;
             if (preview == null && method.Name == nameof(SceneTools.Preview)) continue;
             if (!diagnostics && method.Name is nameof(SceneTools.Logs) or nameof(SceneTools.Timings)
-                or nameof(SceneTools.TimingSummary) or nameof(SceneTools.SetProfiling)) continue;
+                or nameof(SceneTools.TimingSummary) or nameof(SceneTools.SetProfiling)
+                or nameof(SceneTools.ReadTrace) or nameof(SceneTools.SetTrace)) continue;
             if ((scriptUpdates == null || !ExternalScriptTools) &&
                 method.Name is nameof(SceneTools.ScriptStatus) or nameof(SceneTools.ReloadScripts)) continue;
             if (scriptUpdates==null && project.GameObservationCount==0 && method.Name==nameof(GameProgress)) continue;

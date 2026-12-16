@@ -71,12 +71,16 @@ function Invoke-CosmicTests([string] $TargetName) {
             Invoke-CosmicCommand $check @('--recovery',$bin,"$folder/Recovery")
             Invoke-CosmicCommand $check @('--png')
             Invoke-CosmicCommand $check @('--clock',$repo,$bin)
+            Invoke-CosmicCommand $check @('--timing-studio',$repo,$bin,"$folder/Timing","$folder/StudioCache")
         } else {
             $checks="$bin/Cosmic.Checks/$managedConfig/Cosmic.Checks.dll"
             $entry=if ($target -eq 'MCPTests') { 'Cosmic.MCP' } else { 'Cosmic.Tools' }
             $parameters=@($checks)
             if ($target -eq 'MCPTests') { $parameters+='--mcp-host' }
             Invoke-CosmicCommand dotnet ($parameters+@("$repo/Samples/Games/Orbit/Orbit.scene.json",$folder,"$bin/$entry/$managedConfig/$entry.dll"))
+            if ($target -eq 'ManagedTests') {
+                Invoke-CosmicCommand dotnet @($checks,'--diagnostic-checks',$folder,"$bin/$entry/$managedConfig/$entry.dll")
+            }
         }
         return
     }

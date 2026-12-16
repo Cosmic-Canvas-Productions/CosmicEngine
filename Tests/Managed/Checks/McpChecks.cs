@@ -36,7 +36,8 @@ internal static class McpChecks
         // A reloadable server advertises the tool before a UI script is loaded.
         // A fixed assembly must actually define an IGameUI component.
         if (reload || ui) expected.Add("play_ui");
-        if (diagnostics) expected.UnionWith(["play_logs", "play_timings", "play_timing_summary", "play_set_profiling"]);
+        if (diagnostics) expected.UnionWith(["play_logs", "play_timings", "play_timing_summary", "play_set_profiling",
+                                            "play_trace", "play_set_trace"]);
         if (reload) expected.UnionWith(["scene_script_status","scene_reload_scripts","play_game_state"]);
         if (replay) expected.UnionWith(["play_inputs", "play_replay"]);
         if (copies) expected.UnionWith(["scene_save_copy", "play_load_level"]);

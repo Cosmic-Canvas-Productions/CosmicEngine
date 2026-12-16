@@ -1,6 +1,6 @@
 # Cosmic Engine · Phase 2A implementation report
 
-Last updated 17 December · 01:50 Athens time
+Last updated 17 December · 01:56 Athens time
 
 **In progress on `codex/phase-2a`.** The local tag `baseline-phase-1c` and GitHub branch `codex/phase-1c` identify the starting source at `6674e31`. The [verified Phase 1C payload](Phase1CVerification.md#package-identity) came from `da646bd`. Preserve the original output, art, projects, saves, exports, historical builds, Hub and verification evidence. New measurements use private directories under `out/`.
 
@@ -16,7 +16,7 @@ Cosmic owns the measurement format and supports optional external profilers. Des
 | 2A.2 | Capture format and lifecycle | Passed · [Native sample](../out/Benchmarks/P2A-Core/core.json) and [external trace](../out/Benchmarks/P2A-Core/events.json) |
 | 2A.3 | CPU, jobs and fixed simulation | Passed · [Workload results](Benchmarks/Phase2A.3.json) |
 | 2A.4 | GPU, memory and streaming | Passed · [Starline](../out/Benchmarks/P2A-Trace01/Verified.json), [Sunspire and Moonwake](../out/Benchmarks/P2A-Travel03/Verified.json) |
-| 2A.5 | Shared inspection in Studio and MCP | In progress · shared trace access and inspection |
+| 2A.5 | Shared inspection in Studio and MCP | Passed · [live viewport](../out/Logs/2aViewport01.log), [control and export checks](../out/Logs/2aStudio02.log) |
 | 2A.6 | Local failure diagnostics | Planned |
 | 2A.7 | Focused improvements and verification | Planned |
 
@@ -73,3 +73,13 @@ The first version recorded initial payload bytes but started the detailed captur
 The second private Sunspire export exposed a native access violation during `--verify-build`. The inspection driver commits a new scene for each registered level, replacing its recorder. The outer player scope had borrowed that recorder across the callback. It now holds a strong reference until the scope ends. The affected V1 and V2 test exports stay excluded from acceptance and use.
 
 [Retest evidence](../out/Benchmarks/P2A-Travel03/Verified.json) covers fresh V3 exports and [18 additional inspections](../out/Logs/2aPlayer03.log), six per game and mode. All passed. The 20,492 on-demand events, 20,382 preload events and 23,602 Moonwake events include every completed GPU frame. The first model read is inside index opening. All five sets of payload, peak, reuse and upload values in each Sunspire trace match the player diagnostics. Peak CPU payload reached 81,547,116 bytes on demand and 84,682,192 bytes preloaded. These are validation runs. Use validation-off measurements for performance decisions.
+
+### 17 December · 01:54 · Diagnostics transport passed
+
+The [managed suite and dedicated stdio test](../out/Logs/2aManaged02.log) and [standalone MCP suite](../out/Logs/2aMcp01.log) passed. Two concurrent readers received the same page. One of two simultaneous capture changes succeeded. Invalid, stale and foreign cursors were rejected. A failing script left an attributable gameplay event. Wrapping the 8,192-entry ring and clearing its history preserved exact missed counts and lifetime totals. The original timing and logging checks remain in place. The two new tools are available only in diagnostics-enabled hosts.
+
+### 17 December · 01:56 · Studio and MCP inspected the same events
+
+The [live Relay test](../out/Logs/2aViewport01.log) covered 250 calls, 578 GPU intervals in 16 submissions, a consistent replay image and document replacement. A stale cursor and mode change from the previous document failed. The focused Studio suite also passed recovery, clock, handles, PNG and launch checks.
+
+A compact-layout assertion caught the first event list expanding beyond its window. After constraining the lists to the viewport, both the [compact view](../out/Benchmarks/P2A-Studio02/CompactTrace.png) and [full view](../out/Benchmarks/P2A-Studio02/EngineTrace.png) passed. The WPF and MCP pages matched exactly. The [saved trace](../out/Benchmarks/P2A-Studio02/EngineSummary.json) has 1,200 events, zero missed and no failures. The exercise rejected a stale clear and a repeated save to the same file. It also checked the original 2,360 recorded and 20 unrecorded ticks. Added these checks to the focused Studio and managed suites.

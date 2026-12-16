@@ -382,6 +382,7 @@ internal static class DiagnosticChecks
     {
         static string Read(JsonElement data, string key) => data.GetProperty(key).GetString()!;
         static string Stamp(JsonElement state) => Read(state,"revision");
+        string? foreignTrace=null;
         async Task<string> Open(string source, string? stale)
         {
             await using var client = await McpClient.CreateAsync(new StdioClientTransport(new()
@@ -413,6 +414,22 @@ internal static class DiagnosticChecks
             if (stale != null) await Logs(stale,16,false);
             await Logs(cursor,0,false);
             await Logs(cursor,33,false);
+            const string trace="play_trace", setTrace="play_set_trace";
+            var fresh=await Call(trace,new(){ ["limit"]=0 });
+            string start=Read(fresh,"next"), original=Read(fresh,"version");
+            Check(!fresh.GetProperty("capture").GetProperty("enabled").GetBoolean() &&
+                  Read(fresh,"tail")==start && Stamp(fresh.GetProperty("state"))==edit, "Trace started enabled");
+            foreach (var invalid in new[]{ "", cursor, start+"0", start[..^1]+"1", original, foreignTrace ?? edit })
+                await Call(trace,new(){ ["cursor"]=invalid },false);
+            foreignTrace=start;
+            foreach (var limit in new[]{ -1,65 }) await Call(trace,new(){ ["limit"]=limit },false);
+            await Call(setTrace,new(){ ["version"]=start,["enabled"]=true },false);
+            var contested=await Task.WhenAll(Enumerable.Range(0,2).Select(async _ => await client.CallToolAsync(setTrace,
+                new Dictionary<string,object?> { ["version"]=original,["enabled"]=true },cancellationToken:token)));
+            Check(contested.Count(r=>r.IsError==true)==1,"Stale concurrent trace change was accepted");
+            var tracing=contested.Single(r=>r.IsError!=true).StructuredContent!.Value;
+            Check(Stamp(tracing.GetProperty("state"))==edit && tracing.GetProperty("capture").GetProperty("enabled").GetBoolean(),
+                  "Arming trace changed play state");
             const string sample = "play_timings", configure = "play_set_profiling", summary = "play_timing_summary";
             var capture = (await Call(summary)).GetProperty("capture");
             string version = Read(capture,"version"), baseline = Read(capture,"latest");
@@ -447,6 +464,9 @@ internal static class DiagnosticChecks
                       "MCP failed command erased its own diagnostics or changed the edit revision");
                 var failures = await Call(summary);
                 var failureRows = (await Call(sample)).GetProperty("records");
+                var failedEvents=(await Call(trace,new(){ ["limit"]=64 })).GetProperty("capture").GetProperty("events");
+                Check(failedEvents.EnumerateArray().Any(e=>Read(e,"kind")=="gameplay" && Read(e,"tick")=="3" &&
+                      e.GetProperty("failed").GetBoolean()),"Missing failed gameplay event");
                 Check(failureRows.GetArrayLength()==3 && failures.GetProperty("failed").GetInt32()==1 &&
                       Read(failureRows[2],"failedStage")=="Dispatch" &&
                       Read(failureRows[2].GetProperty("managed").GetProperty("slowest"),"phase")=="FixedUpdate",
@@ -454,6 +474,16 @@ internal static class DiagnosticChecks
                 return Read(items,"next");
             }
             var step = Stamp(await Call("play_step",new() { ["revision"]=play,["ticks"]=300 }));
+            var engines=await Task.WhenAll(Enumerable.Range(0,2).Select(_=>Call(trace,new(){ ["cursor"]=start,["limit"]=64 })));
+            var engineEvents=engines[0].GetProperty("capture").GetProperty("events");
+            Check(engines[0].GetRawText()==engines[1].GetRawText() && engines[0].GetProperty("more").GetBoolean() &&
+                  Stamp(engines[0].GetProperty("state"))==step && engineEvents.GetArrayLength()==64 &&
+                  engineEvents.EnumerateArray().Any(e=>Read(e,"kind")=="gameplay" && Read(e,"tick")=="1") &&
+                  engineEvents.EnumerateArray().Any(e=>Read(e,"kind")=="managedAllocation" && Read(e,"unit")=="bytes"),
+                  "Engine trace lost an event or changed state between readers");
+            var follow=await Call(trace,new(){ ["cursor"]=Read(engines[0],"tail") });
+            Check(!follow.GetProperty("more").GetBoolean() &&
+                   follow.GetProperty("capture").GetProperty("events").GetArrayLength()==0,"Tail returned past events");
             var firstSample = await Call(sample,new(){ ["cursor"]=baseline,["limit"]=32 });
             var duplicate = await Call(sample,new(){ ["cursor"]=baseline,["limit"]=32 });
             var firstTick = firstSample.GetProperty("records")[0];
@@ -517,6 +547,25 @@ internal static class DiagnosticChecks
                   Read(clear,"next")==Read(off,"latest") && !clear.GetProperty("more").GetBoolean(),
                   "Clear lost the timing cursor");
             Console.WriteLine("MCP profiling recovered 2,048 samples, rejected a stale mode and preserved independent readers");
+            var session=Stamp(await Call("scene_status"));
+            var resumed=Stamp(await Call("play_begin",new(){ ["revision"]=session }));
+            for (int i=0;i<2;++i)
+                resumed=Stamp(await Call("play_step",new(){ ["revision"]=resumed,["ticks"]=1200 }));
+            await Call("play_end",new(){ ["revision"]=resumed });
+            var stoppedTrace=await Call(setTrace,new(){ ["version"]=Read(tracing,"version"),["enabled"]=false });
+            var remaining=(await Call(trace,new(){ ["cursor"]=start, ["limit"]=1 })).GetProperty("capture");
+            ulong total=ulong.Parse(Read(remaining,"latest"),CultureInfo.InvariantCulture);
+            Check(!remaining.GetProperty("enabled").GetBoolean() && total>8192 &&
+                  remaining.GetProperty("retained").GetInt32()==8192 &&
+                  ulong.Parse(Read(remaining,"missed"),CultureInfo.InvariantCulture)==total-8192,
+                  "Overwrite reporting or stop lost trace entries");
+            await Call(setTrace,new(){ ["version"]=Read(tracing,"version"),["enabled"]=false,["clear"]=true },false);
+            var empty=(await Call(setTrace,new(){ ["version"]=Read(stoppedTrace,"version"),["enabled"]=false,
+                                                 ["clear"]=true })).GetProperty("capture");
+            Check(empty.GetProperty("retained").GetInt32()==0 && Read(empty,"missed")==Read(remaining,"latest") &&
+                  empty.GetProperty("counters").GetRawText()==remaining.GetProperty("counters").GetRawText(),
+                  "Clear lost lifetime counters or sequence continuity");
+            Console.WriteLine("MCP engine trace passed independent readers, version races, retention, clear and wrap");
             return cursor;
         }
         string previous = await Open(path,null);

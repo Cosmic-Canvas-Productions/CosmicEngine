@@ -18,6 +18,65 @@ internal static partial class Checks
         ulong P99,int Late,int Failures,ulong ManagedBytes,string Mode,string Help);
     private sealed class TimingControls(TimingForm form,SceneTools tools,Project project,string output)
     {
+        private readonly EngineTraceForm engine=new(tools);
+
+        [McpServerTool(Name="test_engine_panel",UseStructuredContent=true)]
+        public async Task<EngineTracePage> InspectEngine(string action) =>
+            await engine.Dispatcher.InvokeAsync(()=>UseEngine(action)).Task.Unwrap();
+
+        private async Task<EngineTracePage> UseEngine(string action)
+        {
+            switch (action)
+            {
+                case "start":
+                    Press(engine.Refresh);
+                    Require(!engine.Displayed.Capture.Enabled && !engine.Save.IsEnabled,"Expected empty engine history");
+                    Press(engine.Toggle);
+                    Require(engine.Displayed.Capture.Enabled,"Could not start engine trace");
+                    break;
+                case "inspect":
+                    Press(engine.Refresh);
+                    Require(engine.Displayed.Capture.Events.Length==64 && !engine.Save.IsEnabled && engine.Previous.IsEnabled,
+                        "Could not read the latest live events");
+                    var tail=engine.Displayed.Next;
+                    Press(engine.Previous);
+                    Require(engine.Displayed.More && engine.Displayed.Next!=tail,"Wrong previous page");
+                    Press(engine.Next);
+                    Require(engine.Displayed.Next==tail,"Could not page forward again");
+                    Press(engine.First);
+                    var first=engine.Selected!;
+                    Require(first.Sequence=="1" && engine.Detail.Text.Contains("#1 ") &&
+                        engine.Origin.Text.Contains(engine.Displayed.Capture.Session),"The first event was not visible");
+                    EditorPicture(output,engine,"EngineTrace",1024,634);
+                    EditorPicture(output,engine,"CompactTrace",865,496);
+                    Require(engine.Body.ScrollableHeight<1 && engine.Body.ScrollableWidth<1 &&
+                        engine.Toggle.ActualWidth>=120 && engine.Events.ActualWidth>534,"Clipped engine trace controls");
+                    break;
+                case "stale":
+                    Press(engine.Clear);
+                    Require(!engine.Toggle.IsEnabled && !engine.Save.IsEnabled && engine.Mode.Text=="Refresh required",
+                        "Stale UI cleared a newer recording");
+                    Press(engine.Refresh);
+                    break;
+                case "save":
+                    Require(engine.Save.IsEnabled,"Stopped engine trace could not be saved");
+                    string path=Path.Combine(output,"Engine trace Ω.json");
+                    await engine.SaveNew(path);
+                    bool rejected=false;
+                    try { await engine.SaveNew(path); }
+                    catch (IOException) { rejected=true; }
+                    Require(rejected,"Overwrote an existing trace");
+                    var saved=JsonSerializer.Deserialize<EngineTrace>(File.ReadAllBytes(path),JsonSerializerOptions.Web)!;
+                    Require(saved.Events.Length==engine.Displayed.Capture.Retained &&
+                        saved.Events[^1]==engine.Displayed.Capture.Events[^1] && saved.Next==saved.Latest,
+                        "Saved trace missed a page");
+                    Press(engine.Clear);
+                    break;
+                default: throw new ArgumentException("Unknown trace test");
+            }
+            return engine.Displayed;
+        }
+
         private void Pulse()
         {
             lock (tools.Commands) form.Collect(project.ReadProfile(0,[]));
@@ -185,13 +244,14 @@ internal static partial class Checks
         var form=shell.CreateTiming();
         var controls=new TimingControls(form,tools,project,output);
         var method=typeof(TimingControls).GetMethod(nameof(TimingControls.Interact))!;
+        var engineMethod=typeof(TimingControls).GetMethod(nameof(TimingControls.InspectEngine))!;
         var ui=app.Dispatcher;
         using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(2));
         Exception? failure=null;
         shell.Failed+=error=>{ failure=error; app.Shutdown(1); };
         var service=Task.Run(async ()=>
         {
-            try { await tools.Serve(true,timeout.Token,[McpServerTool.Create(method,controls)]); }
+            try { await tools.Serve(true,timeout.Token,[McpServerTool.Create(method,controls),McpServerTool.Create(engineMethod,controls)]); }
             catch (Exception e) { failure=e; }
             finally { _=ui.InvokeAsync(()=>app.Shutdown()); }
         });
@@ -247,6 +307,10 @@ internal static partial class Checks
         const string report="play_timing_summary",set="play_set_profiling";
         var first=await UI("open");
         var state=await Call("scene_status");
+        Task<JsonElement> Engine(string action)=>Call("test_engine_panel",new(){ ["action"]=action });
+        var idleTrace=await Call("play_trace");
+        var armedTrace=await Engine("start");
+        await Call("play_set_trace",new(){ ["version"]=Read(idleTrace,"version"),["enabled"]=false },true);
         var empty=await Call(report);
         Require(first is { Count:0,Mode:"off" } && (await UI("scripts")).Mode=="scripts","Unexpected starting capture mode");
         await Call(set,new(){ ["mode"]="phases",["version"]=Version(empty) },true);
@@ -259,6 +323,19 @@ internal static partial class Checks
         }
         await Step(120,.6f,.2f);
         await Step(120,-.3f,.6f);
+        var inspected=await Engine("inspect");
+        var shared=await Call("play_trace",new(){ ["limit"]=64 });
+        Require(inspected.GetRawText()==shared.GetRawText() && Revision(shared.GetProperty("state"))==Revision(play),
+            "The Studio page and MCP result differ");
+        var stoppedEngine=await Call("play_set_trace",new(){ ["version"]=Read(armedTrace,"version"),["enabled"]=false });
+        var refreshed=await Engine("stale");
+        Require(Read(stoppedEngine,"version")==Read(refreshed,"version") &&
+            refreshed.GetProperty("capture").GetProperty("retained").GetInt32()>=480,"Stale clear lost the recording");
+        await Engine("save");
+        var clearedEngine=await Call("play_trace");
+        Require(clearedEngine.GetProperty("capture").GetProperty("retained").GetInt32()==0 &&
+            Revision(clearedEngine.GetProperty("state"))==Revision(play),"Studio clear changed game state");
+        Console.WriteLine("Studio and MCP engine pages agreed. Stale clear rejected. Stopped trace saved without overwrite.");
         var summary=await Call(report);
         var held=await UI("inspect");
         Agree(held,summary);
@@ -309,6 +386,6 @@ internal static partial class Checks
         Require((await UI("clear")).Count==0 && (await Call(report)).GetProperty("count").GetInt32()==0 &&
             Read(await Call("play_timings"),"missed")=="2360","Clear did not propagate to the other reader");
         await File.WriteAllLinesAsync(Path.Combine(output,"Session.jsonl"),trace,cancel);
-        Console.WriteLine($"Studio and MCP profiler agreed. Calls={calls}, measured=2360, disabled=20, wrapped=312, stale=2.");
+        Console.WriteLine($"Studio and MCP profiler agreed. Calls={calls}, measured=2360, disabled=20, wrapped=312, stale=4.");
     }
 }

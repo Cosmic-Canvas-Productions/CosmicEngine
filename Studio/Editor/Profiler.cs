@@ -5,6 +5,7 @@ namespace Cosmic.Studio;
 public partial class Shell
 {
     private Window? timingWindow;
+    private Window? engineTraceWindow;
     private TimingForm? timingForm;
     private ProfileMode timingMode;
 
@@ -36,7 +37,29 @@ public partial class Shell
         }
     });
 
-    internal TimingForm CreateTiming()=>new(project,tools);
+    internal TimingForm CreateTiming()
+    {
+        var form=new TimingForm(project,tools);
+        form.OpenEngine.Click+=(_,_)=>OpenEngineTrace();
+        return form;
+    }
+
+    private void OpenEngineTrace()=>Act(()=>
+    {
+        if (engineTraceWindow!=null)
+        {
+            if (engineTraceWindow.WindowState==WindowState.Minimized) engineTraceWindow.WindowState=WindowState.Normal;
+            engineTraceWindow.Activate();
+            return;
+        }
+        var window=Popup(new EngineTraceForm(tools),"Engine trace   |   "+title,1050,696,true);
+        window.MinWidth=Math.Min(900,window.Width);
+        window.MinHeight=Math.Min(556,window.Height);
+        engineTraceWindow=window;
+        window.Closed+=(_,_)=>engineTraceWindow=null;
+        try { window.Show(); }
+        catch { engineTraceWindow=null; throw; }
+    });
 
     // Called at the same cadence as the console. Hold the scene gate
     // for the copy, release it before sorting or touching chart geometry.

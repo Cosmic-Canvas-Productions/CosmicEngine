@@ -52,7 +52,7 @@ internal static partial class Checks
         foreach (string name in new[]{"studio_status","studio_frame","studio_camera","studio_pick",
             "studio_pause","studio_resume","play_begin","play_step","play_end","scene_select","scene_rename","scene_script_status",
             "scene_undo","scene_save_copy","play_load_level","studio_open_copy","play_logs","play_set_profiling","play_timings","play_timing_summary",
-            "play_raycast","play_query_shapes"})
+            "play_raycast","play_query_shapes","play_trace","play_set_trace"})
             Require(names.Contains(name),"Missing Studio tool "+name);
         int calls=0;
         async Task<CallToolResult> Send(string name,Dictionary<string,object?>? args=null,bool reject=false)
@@ -180,6 +180,8 @@ internal static partial class Checks
         const string configure="play_set_profiling", report="play_timing_summary", samples="play_timings";
         static string Setting(JsonElement settings)=>settings.GetProperty("version").GetString()!;
         var initialCapture=(await Call(report)).GetProperty("capture");
+        var initialEngine=await Call("play_trace",new(){ ["limit"]=0 });
+        var engineTrace=await Call("play_set_trace",new(){ ["version"]=Setting(initialEngine),["enabled"]=true });
         Require(initialCapture.GetProperty("mode").GetString()=="off","Unexpected continuous recording");
         var profiling=await Call(configure,new(){ ["mode"]="scripts",["version"]=Setting(initialCapture) });
         string initialCursor=profiling.GetProperty("latest").GetString()!;
@@ -228,6 +230,13 @@ internal static partial class Checks
         Require(playing!=initial && original!=steppedObjects,"Stepped scene did not move");
         await Change("play_end");
         await Capture("Stopped");
+        var engineStop=await Call("play_set_trace",new(){ ["version"]=Setting(engineTrace),["enabled"]=false });
+        var counters=engineStop.GetProperty("capture").GetProperty("counters").EnumerateArray()
+            .ToDictionary(c=>c.GetProperty("kind").GetString()!,c=>ulong.Parse(c.GetProperty("count").GetString()!,
+                System.Globalization.CultureInfo.InvariantCulture));
+        Require(counters["gameplay"]>=180 && counters["managedAllocation"]>=180 && counters["gpuPass"]>0 &&
+            counters["gpuFrame"]>0 && counters["allocatorActive"]>0,"Studio trace missed CPU or viewport measurements");
+        Console.Error.WriteLine($"Studio engine trace captured {counters["gpuPass"]} intervals in {counters["gpuFrame"]} submissions");
         await Send("studio_resume",new(){ ["revision"]=Revision() },true);
         await Change("play_begin");
         string initialRevision=Revision();
@@ -357,6 +366,10 @@ internal static partial class Checks
         var item=await Call("scene_get",new(){ ["id"]=target });
         Require(item.GetProperty("objects")[0].GetProperty("name").GetString()=="Saved by MCP","Wrong saved edit");
         await Send("play_logs",new(){["cursor"]=oldLog},true);
+        await Send("play_trace",new(){ ["cursor"]=engineStop.GetProperty("next").GetString() },true);
+        await Send("play_set_trace",new(){ ["version"]=Setting(engineStop),["enabled"]=true },true);
+        var resetTrace=(await Call("play_trace")).GetProperty("capture");
+        Require(resetTrace.GetProperty("retained").GetInt32()==0 && !resetTrace.GetProperty("enabled").GetBoolean(),"Trace history crossed documents");
         await Send(samples,new(){["cursor"]=initialCursor},true);
         await Send(configure,new(){["mode"]="scripts",["version"]=Setting(phased)},true);
         var reopened=await Call(report);
