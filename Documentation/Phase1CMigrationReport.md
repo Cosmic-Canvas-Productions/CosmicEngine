@@ -1,6 +1,6 @@
 # Cosmic Engine · Phase 1C migration report
 
-**In progress · 16 December 2026, 20:53 Athens time**
+**In progress · 16 December 2026, 21:00 Athens time**
 Work is on `codex/phase-1c`. The protected starting point is `baseline-phase-1b` at `034d9f9`. The local Phase 1B candidate is still the known-good fallback.
 
 This is the running migration log. Update the status and append a dated entry after each milestone, material failure or change in direction. Keep measured results separate from planned checks. Times below are local to the development machine. Logs under `out/` belong to this workspace and are excluded from Git.
@@ -16,7 +16,7 @@ This is the running migration log. Update the status and append a dated entry af
 | Daily builds | Independent targets and offline inputs work. A repeat StudioKit build did no compilation, linking, shader or asset work | Inspect final integrated build records |
 | Runtime and agents | Native build, 41 headless, physics, Player, MCP and Switchyard passed. Long-path recovery repaired and retested | Repeat integrated verification, packaging and full Starline |
 | Engine selection and upgrades | Four historical installations identified. Both 224 upgrade trials passed. Relative glTF and GLB dependency checks passed | Repeat against the integrated clean package |
-| Storage | New output measured 9.37 GiB during Studio testing. Drive D had 679.22 GiB free | Track growth against the 40 GiB warning and 50 GiB budget |
+| Storage | New output measured 11.12 GiB during the corrected run. Drive D had 677.48 GiB free | Track growth against the 40 GiB warning and 50 GiB budget |
 
 ## Migration log
 
@@ -120,6 +120,22 @@ Before any timing runs, 18 files were copied from the original Release checks to
 The first four rounds retained per-tick traces for 1C. For 8,192 moving groups and four workers, the median of the medians went from 0.7889 ms to 0.8187 ms and the median p99 from 1.1075 ms to 1.2671 ms. The worst 1C tick on that case was 1.7142 ms. The earlier 9.2902 ms p99 under concurrent work did not recur here. The largest relative change was a 19.6% increase in the single-worker grouped median, so eight more rounds were scheduled with identical arguments on both sides. See `out/Benchmarks/ScriptScale1`.
 
 The eight untraced rounds in `out/Benchmarks/ScriptScale2` completed 224 cases. The single-worker grouped median went from 1.3290 to 1.3397 ms (+0.8%). On four workers the grouped median went from 0.7944 to 0.8164 ms (+2.8%), p95 from 1.0202 to 1.0434 ms and p99 from 1.1575 to 1.1704 ms. Across all 14 cases the median relative changes were +0.8% for median, −0.6% for p95 and +0.7% for p99. Individual p99 changes ranged from −9.0% to +14.4% (largest increase on four-worker Layers). Treat these as machine-specific observations. The first run's large single-worker median increase did not persist.
+
+### 16 December · 20:55 · Second integrated attempt on the corrected source
+
+The clean local checkout advanced from `51c752e` to `bf0a5ad` with the compiler trees and offline input cache intact. A fresh `Verify -Full -Offline` started at 20:53 in `out/Clean/out/Tests/Windows-966ac00b3ad24e8e98b514e350630250`. No prior stage results were credited to changed source. It uses the original Sponza folder as read-only input and 284 as the rendering reference. The earlier failed run and its diagnostic files remain separate. The new checkpoint input digest is `3AC4388AC50C424CB17A167B857D294F05E2A7C6EC7536EBFC047AB1CC525100`.
+
+The older Phase 1B preservation script covers snapshots, selected historical builds, recovery, original projects, exports and art. A supplementary scan now records lengths and modification times of 16,649 files under `build/Phase1B` itself in `out/Logs/Original-1B.json`. This second inventory begins during the migration and will be rechecked at completion.
+
+### 16 December · 20:59 · Native build, original art and scripted play
+
+Windows `966ac00b…` passed the desktop build in 90.2 s and its native physics and C17 consumer in 11.1 s. The Release build reused the Sponza import, baked 32 BC7 pairs in one pass and listed 34 C++ source filenames in its log. `out/Logs/sponzaFinal.log` rechecked all 138 original inputs (3,695,166,152 bytes) and seven generated files (1,141,539,276 bytes) against 284. The corrected managed stage passed its 41 headless cases and both replays. With 8,192 scripts, 65,537 transforms and four workers it measured 0.8434 ms median, 1.1247 ms p95, 1.3519 ms p99 and zero managed callback or thread bytes.
+
+The [independent Starline reader](../Tests/StarlineEvidence.py) read the archived 23-stage run including 58,895 updates, 668 restores, 44 Studio images, 40 observations and 3,234 recorded images across two takes. Synthetic changes to state, allocations, row count, timing and a companion file were all rejected. See `out/Logs/starAuditBaseline.log` and `out/Logs/starAuditNegative.log`. Candidate results are pending.
+
+### 16 December · 21:00 · Default build configurations verified
+
+A targeted default Core test selected RelWithDebInfo and all ten checks passed in 3.72 s after the build. Its 301 configuration-specific files occupied 276,086,232 bytes. A separate default Scripting build compiled one optimized C# API with `COSMIC_DEVELOPMENT`. The pre-existing Release library and Release API kept their original SHA-256 values. No additional shader, game export or cook work was observed. See `out/Logs/developmentProbe.log`. All new output, including the isolated verification checkout and failed evidence, measured 11.116 GiB with 677.48 GiB free and no redirected entries.
 
 ## Boundaries and recovery
 

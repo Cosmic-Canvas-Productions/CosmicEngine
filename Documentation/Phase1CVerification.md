@@ -38,7 +38,24 @@ python -B Tests/MigrationEvidence.py --baseline $baseline --windows $windows
 
 The comparison checks the Phase 1B case names and labels, Studio files and live steps, sample captures, archive hashes and completion of the 15 stages. It reads timings and GPU memory from the individual benchmark runs. Timing changes require interpretation on the same hardware. Signature and membership comparisons supplement gameplay, layout, save and MCP checks.
 
+## Starline comparison
+
+[The Starline evidence reader](../Tests/StarlineEvidence.py) compares a completed 23-stage run to the local Phase 1B run. It reads the archives and files in place. It does not execute game code or extract a second take. Use a candidate with the same reference GPU and strict image comparisons enabled. The proof covers all eight routes, callbacks, replay inputs, contacts, Studio observations and pictures, private restore counts, the exact installation pin, editable sources and published game. It compares both recording manifests and rehashes every new image, audio track and input recording. Startup, frame distributions and peak memory are retained for review.
+
+```powershell
+$baseline = 'D:\CosmicEngineNew\build\Phase1B\Starline'
+$starline = 'D:\Runs\Starline'
+$kit = Join-Path $windows 'StudioKit\Studio & games Ω'
+python -B Tests/StarlineEvidence.py --baseline $baseline --starline $starline --kit $kit
+```
+
 ## Development checks
+
+- **Default configuration.** The default `Test -Suite Core` produced RelWithDebInfo native outputs and passed all ten CPU checks. The default `Build -Target Scripting` compiled one optimized .NET Development API with `COSMIC_DEVELOPMENT`. SHA-256 fingerprints of the existing Release core library and scripting API stayed unchanged. See `out/Logs/developmentProbe.log` and the two `Development-*.json` receipts.
+
+- **Recovery.** The first isolated run failed to reopen a real 272-character autosave path. Preserving the original exception stack localized it to the native JSON reader. The [deep recovery regression](../Tests/Managed/StudioChecks/RecoveryTests.cs) reproduced the fault at 361 characters. After the [path correction](../Engine/Platform/FilePath.h), it passed at 373 characters including collision handling. The full document workflow passed at 272 characters through save, restore, reopen, play and close. See `out/Logs/deepBefore.log`, `deepAfter.json` and `docDeepRoundtrip.log`.
+
+- **Controlled script timing.** Use four-worker grouped results from `out/Benchmarks/ScriptScale2/summary.csv` for an eight-round comparison with the frozen 1B checks. The median of 240-tick trial medians was 0.7944 ms before and 0.8164 ms after for 8,192 scripts and 65,537 transforms. The median p99 was 1.1575 ms before and 1.1704 ms after. Callback and thread allocations were zero in all 224 runs. The [report](Phase1CMigrationReport.md) also records the earlier noisy result, the traced trials, the individual tails and the other configurations.
 
 - **Development dependencies.** The [isolated probe](../Tests/Incremental.ps1) verified that documentation, implementation and public header edits compiled zero, one and two native sources, respectively. A missing static library required one archive step and no compilation. The deliberate compile failure, recovery and subsequent no-op passed. An Orbit-only edit compiled one game and kept the public API hash. See `out/Logs/incProbe1.log`.
 
