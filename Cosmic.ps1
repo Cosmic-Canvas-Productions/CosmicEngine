@@ -1,0 +1,170 @@
+#requires -Version 7.4
+# Trusted source checkout only. Installed games never invoke this driver.
+[CmdletBinding()]
+param(
+    [Parameter(Position=0)][ValidateSet('Doctor','Status','Plan','Configure','Build','Run','Studio','Test','Verify','Package','Storage','Clean')]
+    [string] $Command='Status',
+    [ValidateSet('Core','Scene','Headless','Runtime','Renderer','Physics','Scripting','Player','CLI','MCP','Studio','StudioKit','SDK','Lightwell','Sponza','Orbit','Relay','Meridian','Switchyard','Starline','Windows')]
+    [string] $Target='Runtime',
+    [ValidateSet('Debug','Development','Release')][string] $Configuration='Development',
+    [ValidateSet('Lightwell','Sponza','Starline','Orbit','Relay','Meridian','Switchyard')][string] $Sample='Lightwell',
+    [ValidateSet('Core','Headless','Physics','Renderer','Recorder','Studio','MCP','Managed','Lightwell')][string] $Suite='Core',
+    [switch] $Affected,[switch] $Offline,[switch] $Explain,[switch] $Json,
+    [switch] $Sponza,[switch] $Full,[switch] $Preview,[switch] $AllowLarge,
+    [string] $ReferenceDirectory,[string] $TrustedProject
+)
+Set-StrictMode -Version Latest
+$ErrorActionPreference='Stop'
+$repo=$PSScriptRoot
+. "$repo/Tools/Build/Graph.ps1"
+. "$repo/Tools/Build/Storage.ps1"
+. "$repo/Tools/Build/Driver.ps1"
+. "$repo/Tools/Build/Actions.ps1"
+. "$repo/Tools/Build/Starline.ps1"
+$paths=@{}
+foreach ($part in 'Root','Core','Headless','Desktop','Physics','Switchyard','Managed','Cache','Reports','Temporary','Tests','Staging') {
+    $paths[$part] = & "$repo/Tools/Build/Path.ps1" $part
+}
+function Write-CosmicResult($Value) {
+    if ($Json) { $Value | ConvertTo-Json -Depth 12 -Compress }
+    else { $Value }
+}
+$clock=[Diagnostics.Stopwatch]::StartNew()
+if ($Command -eq 'Doctor') {
+    $items = foreach ($name in 'git','cmake','ctest','dotnet','slangc','python') {
+        $tool = Get-Command $name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        [pscustomobject]@{ Tool=$name; Found=[bool]$tool; Path=if ($tool) { $tool.Source } }
+    }
+    Write-CosmicResult $items
+    return
+}
+$before=Get-CosmicFootprint $paths.Root
+if ($Command -eq 'Storage') { Write-CosmicResult $before; return }
+if ($Command -eq 'Clean') {
+    $eligible=@(Get-CosmicCleanupPreview $before)
+    $bytes=0L
+    foreach ($entry in $eligible) { $bytes+=$entry.Bytes }
+    Write-CosmicResult ([pscustomobject]@{Preview=$true; EligibleBytes=$bytes; Files=$eligible; Removed=0})
+    return
+}
+if ($Command -eq 'Status') {
+    $last=Join-Path $paths.Reports 'LastBuild.json'
+    Write-CosmicResult ([pscustomobject]@{
+        Output=$before; Last=if (!$before.SkippedLinks.Count -and (Test-Path -LiteralPath $last)) {
+            Get-Content -LiteralPath $last -Raw | ConvertFrom-Json
+        }
+    })
+    return
+}
+if ($TrustedProject -and $Command -ne 'Studio') { throw 'Use -TrustedProject only with Studio.' }
+if ($ReferenceDirectory -and $Command -ne 'Verify') { throw 'Use -ReferenceDirectory only with Verify.' }
+if ($Command -eq 'Verify' -and !$Full) { throw 'Request Verify -Full for full Windows verification or Test -Suite for a focused run.' }
+if ($Command -eq 'Package' -and $Target -notin 'SDK','Studio','StudioKit','Player') { throw 'Select -Target SDK, Studio or Player.' }
+if ($Command -in 'Verify','Package' -or ($Command -eq 'Run' -and $Sample -eq 'Starline') -or $Target -eq 'Starline') {
+    if ($PSBoundParameters.ContainsKey('Configuration') -and $Configuration -ne 'Release') {
+        throw 'Verification, packaging and the Starline preparation workflow currently require Release.'
+    }
+    $Configuration='Release'
+}
+$nativeConfig=if ($Configuration -eq 'Development') { 'RelWithDebInfo' } else { $Configuration }
+$managedConfig=$Configuration.ToLowerInvariant()
+$selections = @(switch ($Command) {
+    'Run' { $Sample }
+    'Studio' { 'StudioKit' }
+    'Verify' { 'Windows' }
+    'Package' { if ($Target -eq 'SDK') {'SDK'} else {'StudioKit'} }
+    'Test' {
+        if ($Affected) { foreach ($choice in (Get-CosmicAffected $repo)) { Get-CosmicSuite $choice } }
+        else { Get-CosmicSuite $Suite }
+    }
+    default { $Target }
+})
+if (!$selections.Count) { Write-CosmicResult ([pscustomobject]@{Status='No affected tests';Targets=@()}); return }
+$plans = @(foreach ($selection in $selections) {
+    $graph=Get-CosmicGraph $selection
+    $native=@(foreach ($area in $graph.Native.Keys) { Get-CosmicNativePlan $graph $area })
+    [pscustomobject]@{Graph=$graph;Native=$native}
+})
+$forecast = switch ($Command) {
+    Verify { 14GB }
+    Package { 4GB }
+    Test { 2GB }
+    Configure { 512MB }
+    default {
+        if ($selections -contains 'Starline' -or $Sponza -or $selections -contains 'Sponza') { 4GB }
+        elseif ($plans | ForEach-Object { $_.Native } | Where-Object { !(Test-Path -LiteralPath "$($_.build)/$nativeConfig") }) { 2GB }
+        else { 256MB }
+    }
+}
+if ($Command -eq 'Plan') {
+    $info=[pscustomobject]@{Configuration=$Configuration;Plans=$plans;AdditionalBytes=$forecast;CurrentBytes=$before.Bytes}
+    $info | ConvertTo-Json -Depth 10 -Compress:$Json
+    return
+}
+Assert-CosmicBudget $before $forecast $AllowLarge
+$null=[IO.Directory]::CreateDirectory($paths.Root)
+try { $lease=[IO.File]::Open("$($paths.Root)/Build.lock",'OpenOrCreate','ReadWrite','None') }
+catch { throw "Cannot acquire the build lock. Another build may be using $($paths.Root)." }
+$save=@{}
+$steps=[Collections.Generic.List[object]]::new()
+$id=[guid]::NewGuid().ToString('N')
+$transcript=Join-Path $paths.Temporary "BuildLogs/$id.log"
+$phase='Failed'
+$launch=$null
+$artifact=$null
+try {
+    foreach ($key in 'NUGET_PACKAGES','DOTNET_CLI_HOME','DOTNET_NOLOGO','DOTNET_CLI_TELEMETRY_OPTOUT') {
+        $save[$key]=[Environment]::GetEnvironmentVariable($key)
+    }
+    $env:NUGET_PACKAGES=Join-Path $paths.Cache 'Packages'
+    $env:DOTNET_CLI_HOME=Join-Path $paths.Cache 'Home'
+    $env:DOTNET_NOLOGO='1'
+    $env:DOTNET_CLI_TELEMETRY_OPTOUT='1'
+    $null=[IO.Directory]::CreateDirectory((Split-Path -Parent $transcript))
+    $null=[IO.Directory]::CreateDirectory($paths.Reports)
+    foreach ($plan in $plans) {
+        $graph=$plan.Graph
+        if (!$Json) { Write-Host "$Command $($graph.Name) | $Configuration | $transcript" }
+        foreach ($native in $plan.Native) {
+            if ($Explain -and !$Json) { Write-Host "$($native.area) configuration changes  $($native.changes -join ', ')" }
+            Invoke-CosmicNative $native -ConfigureOnly:($Command -in 'Configure','Verify')
+        }
+        if ($Command -notin 'Configure','Verify') { Invoke-CosmicManaged $graph }
+        switch ($Command) {
+            Build { if ($graph.Name -eq 'Starline') { $artifact=Get-CosmicStarlinePlayer } }
+            Test { Invoke-CosmicTests $graph }
+            Verify { $artifact=Invoke-CosmicVerificationRun }
+            Package { $artifact=New-CosmicPackage }
+            { $_ -in 'Run','Studio' } { $launch=Get-CosmicLaunch $graph }
+        }
+    }
+    $phase='Passed'
+} finally {
+    try {
+        $after=Get-CosmicFootprint $paths.Root
+        $counts=Get-CosmicWorkCounts $transcript
+        $report=[ordered]@{
+            version=1; id=$id; command=$Command; targets=$selections; configuration=$Configuration
+            status=$phase; utc=[datetimeoffset]::UtcNow.ToString('O'); seconds=[math]::Round($clock.Elapsed.TotalSeconds,3)
+            addedBytes=$after.Bytes-$before.Bytes; totalBytes=$after.Bytes; forecastBytes=$forecast
+            log=$transcript; work=$counts; steps=$steps.ToArray(); artifact=$artifact
+        }
+        if (Get-Command git -ErrorAction SilentlyContinue) {
+            $report.revision=(& git -C $repo rev-parse --verify HEAD 2>$null)
+        }
+        $dest=Join-Path $paths.Reports 'LastBuild.json'
+        $report | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath "$dest.$id.part" -Encoding utf8NoBOM
+        [IO.File]::Move("$dest.$id.part",$dest,$true)
+        if ($phase -eq 'Passed' -and (Test-Path -LiteralPath $transcript)) { Save-CosmicLogReceipt $transcript "$Command $($selections -join ',')" }
+    } finally {
+        foreach ($key in $save.Keys) { [Environment]::SetEnvironmentVariable($key,$save[$key]) }
+        $lease.Dispose()
+    }
+}
+if ($Json) { Write-CosmicResult $report }
+else {
+    Write-Host "$phase in $($report.seconds)s | $($report.addedBytes) new bytes | $($report.totalBytes) bytes retained"
+    $counts | Format-Table -AutoSize
+    if ($artifact) { Write-Host $artifact }
+}
+if ($launch) { [void][Diagnostics.Process]::Start($launch) }

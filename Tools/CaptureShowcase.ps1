@@ -2,8 +2,8 @@
 # A new destination preserves every source PNG as well as the finished clips.
 [CmdletBinding()]
 param(
-    [string] $Renderer = (Join-Path $PSScriptRoot '..\build\Release\CosmicSandbox.exe'),
-    [string] $OutputDirectory = (Join-Path $PSScriptRoot '..\build\Showcase'),
+    [string] $Renderer = (& "$PSScriptRoot\Build\Path.ps1" Desktop 'Release\CosmicSandbox.exe'),
+    [string] $OutputDirectory = (& "$PSScriptRoot\Build\Path.ps1" Benchmarks 'Showcase'),
     [ValidateSet('balanced', 'high', 'ultra')] [string] $Quality = 'ultra',
     [ValidatePattern('^[0-9]+x[0-9]+$')] [string] $Size = '1920x1080',
     [string[]] $Take = @()

@@ -4,8 +4,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $NativeDirectory,
-    [string] $Checks = (Join-Path $PSScriptRoot '..\build\managed\bin\Cosmic.Checks\release\Cosmic.Checks.dll'),
-    [string] $OutputDirectory = (Join-Path $PSScriptRoot ("..\build\ManagedPhysics-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
+    [string] $Checks = (& "$PSScriptRoot\Build\Path.ps1" Managed 'bin\Cosmic.Checks\release\Cosmic.Checks.dll'),
+    [string] $OutputDirectory = (& "$PSScriptRoot\Build\Path.ps1" Tests ("ManagedPhysics-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
     [ValidateRange(0,63)] [int] $Children = 15
 )
 $ErrorActionPreference = 'Stop'

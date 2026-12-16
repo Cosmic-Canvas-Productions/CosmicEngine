@@ -2,9 +2,9 @@
 # Check every step, including startup, before publishing a result table.
 [CmdletBinding()]
 param(
-    [string] $PhysicsBin = (Join-Path $PSScriptRoot '..\build\physics\Release'),
-    [string] $ChecksBin = (Join-Path $PSScriptRoot '..\build\managed\bin\Cosmic.Checks\release'),
-    [string] $OutputDirectory = (Join-Path $PSScriptRoot ("..\build\PhysicsRows-" + (Get-Date -Format 'yyyyMMdd-HHmmss')))
+    [string] $PhysicsBin = (& "$PSScriptRoot\Build\Path.ps1" Physics 'Release'),
+    [string] $ChecksBin = (& "$PSScriptRoot\Build\Path.ps1" Managed 'bin\Cosmic.Checks\release'),
+    [string] $OutputDirectory = (& "$PSScriptRoot\Build\Path.ps1" Tests ("PhysicsRows-" + (Get-Date -Format 'yyyyMMdd-HHmmss')))
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'

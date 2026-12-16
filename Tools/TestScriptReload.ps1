@@ -2,8 +2,8 @@
 # closing the project or overwriting anything in the source directory.
 [CmdletBinding()]
 param(
-    [string] $Bin = (Join-Path $PSScriptRoot '..\build\managed\bin'),
-    [string] $OutputDirectory = (Join-Path $PSScriptRoot ("..\build\managed\Rebuild-" + [guid]::NewGuid().ToString('N'))),
+    [string] $Bin = (& "$PSScriptRoot\Build\Path.ps1" Managed 'bin'),
+    [string] $OutputDirectory = (& "$PSScriptRoot\Build\Path.ps1" Tests ("Rebuild-" + [guid]::NewGuid().ToString('N'))),
     [ValidateRange(1,10000)] [int] $Cycles = 48,
     [ValidateRange(0,128)] [int] $ResourceMiB = 0
 )

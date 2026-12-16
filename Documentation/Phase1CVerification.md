@@ -21,3 +21,10 @@ On 16 December 2026 the clean local `codex/phase-1b` branch ended at `034d9f9b91
 - [ ] Run clean Windows, SDK and Starline checks. Compare behavior and performance, report failures and recheck preservation.
 
 A checked item requires evidence. Keep historical GPU pressure, the earlier isolated importer failure, startup and camera-cut timing and single-machine coverage visible in the final report.
+
+## Development checks
+
+- **Isolation.** The offline source cache was populated from 23 inputs matching the Phase 1A SHA-256 inventory, 101,003,785 bytes. Core, headless and desktop configurations were generated with samples disabled. All ten core tests passed. The headless bridge and importer compiled. The desktop graph built both hosts and passed `player.film` without the sandbox, Lightwell or Sponza. The first independent Player build had no `Orbit.dll`.
+- **Incremental requests.** A Release scripting request compiled the managed API once. The repeated request took 2.896 s with no compiler or cook work. These are development observations on the reference machine. Capture final results after source migration.
+- **Storage.** [The policy tests](../Tests/BuildPolicy.ps1) exercised path containment, independent target selection, an exclusive file lock, modified and unknown files and preview-only behavior. An over-budget request, insufficient free space and redirected output were refused. The preview selected one eligible unchanged fixture and removed nothing.
+- **Physics.** The first isolated Jolt compilation encountered MSVC C1902 with a forced shared compiler database. The module now leaves symbols to the configuration and uses embedded debug information for Debug and RelWithDebInfo on MSVC. Release built successfully. All 16 physics tests passed including determinism, parallel simulation and allocations.

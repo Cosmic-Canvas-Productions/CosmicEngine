@@ -10,8 +10,8 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 if ($ManagedOnly -and !$Packaged) { throw 'Use -ManagedOnly with the extracted starter kit.' }
 $root=(Get-Item -LiteralPath "$PSScriptRoot\..").FullName
-$checks="$root\build\managed\bin\Cosmic.Checks\release\Cosmic.Checks.dll"
-$studioChecks="$root\build\managed\bin\Cosmic.StudioChecks\release\Cosmic.StudioChecks.exe"
+$checks=(& "$PSScriptRoot\Build\Path.ps1" Managed "bin\Cosmic.Checks\release\Cosmic.Checks.dll")
+$studioChecks=(& "$PSScriptRoot\Build\Path.ps1" Managed "bin\Cosmic.StudioChecks\release\Cosmic.StudioChecks.exe")
 $tools="$Runtime\bin\Cosmic.Tools\release\Cosmic.Tools.dll"
 $project=Join-Path $OutputDirectory 'Music desk'
 $sources=Join-Path $OutputDirectory 'Music sources'

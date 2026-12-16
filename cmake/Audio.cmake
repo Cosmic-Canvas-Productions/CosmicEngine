@@ -14,7 +14,7 @@ function(cosmic_audio_test target name source)
     set_tests_properties(${name} PROPERTIES TIMEOUT 90 LABELS cpu)
 endfunction()
 
-if(COSMIC_BUILD_SAMPLES)
+if(COSMIC_BUILD_TESTS)
     cosmic_audio_test(CosmicClipTests audio.clip Tests/AudioClip.cpp)
     cosmic_audio_test(CosmicMixerTests audio.mixer Tests/AudioMixer.cpp)
     cosmic_audio_test(CosmicTransportTests audio.transport Tests/AudioTransport.cpp)

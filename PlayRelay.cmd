@@ -1,12 +1,12 @@
 @echo off
 setlocal DisableDelayedExpansion
-set "bin=%~dp0build\managed\bin"
+set "bin=%~dp0out\Managed\bin"
 set "player=%bin%\Cosmic.Player\release\Cosmic.Player.exe"
 set "scene=%~dp0Managed\Relay\Assets\Game.scene.json"
 set "catalog=%~dp0Managed\Orbit\Orbit.assets.json"
 set "scripts=%bin%\Relay\release\Relay.dll"
 set "trace=%bin%\Relay\release\Lap.creplay"
-set "cache=%~dp0build\managed\RelayCache"
+set "cache=%~dp0out\Managed\RelayCache"
 if not exist "%player%" goto missing
 if not exist "%scripts%" goto missing
 if not exist "%bin%\Cosmic.Player\release\CosmicPhysics.dll" goto missing

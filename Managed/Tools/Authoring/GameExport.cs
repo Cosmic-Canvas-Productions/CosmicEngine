@@ -98,10 +98,12 @@ internal sealed partial class GameWorkspace
         Task.Run(()=>BuildGame(tools,revision,sources,destination,cancel,report:report,streaming:streaming),cancel);
 
     internal static string RuntimeRoot=>Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"..","..",".."));
+    internal static string HostConfiguration=>new DirectoryInfo(AppContext.BaseDirectory).Name;
+    internal static string ToolDirectory=>Path.Combine(RuntimeRoot,"bin","Cosmic.Tools",HostConfiguration);
 
     private static bool CopyPlayer(string folder,CancellationToken cancel)
     {
-        var player=Path.Combine(RuntimeRoot,"bin","Cosmic.Player","release");
+        var player=Path.Combine(RuntimeRoot,"bin","Cosmic.Player",HostConfiguration);
         bool physics=File.Exists(Path.Combine(player,"CosmicPhysics.dll"));
         foreach (var path in BuiltGame.Runtime(physics))
         {

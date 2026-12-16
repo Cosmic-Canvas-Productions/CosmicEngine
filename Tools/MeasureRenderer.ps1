@@ -2,8 +2,8 @@
 # independent of wall time. Keep raw counters alongside the compact table.
 [CmdletBinding()]
 param(
-    [string] $Renderer = (Join-Path $PSScriptRoot '..\build\Release\CosmicSandbox.exe'),
-    [string] $OutputDirectory = (Join-Path $PSScriptRoot ("..\build\Measurements-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
+    [string] $Renderer = (& "$PSScriptRoot\Build\Path.ps1" Desktop 'Release\CosmicSandbox.exe'),
+    [string] $OutputDirectory = (& "$PSScriptRoot\Build\Path.ps1" Tests ("Measurements-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
     [ValidateRange(32, 65536)] [int] $Frames = 300,
     [ValidateRange(1, 50)] [int] $Repeat = 1,
     [ValidateSet('immediate', 'fifo', 'mailbox', 'offscreen')] [string] $Presentation = 'immediate',

@@ -5,6 +5,13 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
 set(CMAKE_POLICY_DEFAULT_CMP0091 NEW)
+if(MSVC)
+    # Jolt otherwise appends /Zi even to Release. Embedded records avoid a
+    # shared compiler PDB and keep symbols in debug and development builds.
+    set(CMAKE_POLICY_DEFAULT_CMP0141 NEW)
+    set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
+    set(GENERATE_DEBUG_SYMBOLS OFF)
+endif()
 include(CTest)
 include(FetchContent)
 
@@ -33,12 +40,18 @@ set(JPH_USE_CPU_COMPUTE OFF)
 foreach(feature SSE4_1 SSE4_2 AVX AVX2 AVX512 LZCNT TZCNT F16C FMADD)
     set(USE_${feature} OFF)
 endforeach()
-FetchContent_Declare(JoltPhysics
-    URL "https://codeload.github.com/jrouwe/JoltPhysics/zip/refs/tags/v5.7.0"
-    URL_HASH SHA256=e98f1c5b3e7227a96e7aef9c7ffc25fb35bb1cfe16c69207442bd4c1a447d924
-    TLS_VERIFY ON
-    SOURCE_SUBDIR Build
-    EXCLUDE_FROM_ALL SYSTEM)
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../../cmake/Inputs.cmake")
+    include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/Inputs.cmake")
+    cosmic_archive(JoltPhysics jolt-5.7.0.zip SOURCE_SUBDIR Build)
+else()
+    # Also support a standalone copy of this module.
+    FetchContent_Declare(JoltPhysics
+        URL "https://codeload.github.com/jrouwe/JoltPhysics/zip/refs/tags/v5.7.0"
+        URL_HASH SHA256=e98f1c5b3e7227a96e7aef9c7ffc25fb35bb1cfe16c69207442bd4c1a447d924
+        TLS_VERIFY ON
+        SOURCE_SUBDIR Build
+        EXCLUDE_FROM_ALL SYSTEM)
+endif()
 FetchContent_MakeAvailable(JoltPhysics)
 configure_file("${joltphysics_SOURCE_DIR}/LICENSE" "${CMAKE_CURRENT_BINARY_DIR}/Jolt.txt" COPYONLY)
 

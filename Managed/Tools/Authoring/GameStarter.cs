@@ -23,7 +23,7 @@ internal sealed record GameStarter(string Id,string Name,string Description,bool
         new("empty","Empty","Camera and a gallery of primitive shapes",false,ProjectTemplate.Empty)
     ]);
 
-    private static string Tools=>Path.Combine(GameWorkspace.RuntimeRoot,"bin","Cosmic.Tools","release");
+    private static string Tools=>GameWorkspace.ToolDirectory;
     private static string ArtRoot(GameSource art)=>Path.Combine(Tools,"Templates",art.Name);
 
     internal string? Unavailable()

@@ -1,0 +1,163 @@
+{
+  "NuGet/avalonedit.6.3.1.120.nupkg": {
+    "version": "6.3.1.120",
+    "consumer": "Studio",
+    "license": "MIT",
+    "url": "https://api.nuget.org/v3-flatcontainer/avalonedit/6.3.1.120/avalonedit.6.3.1.120.nupkg",
+    "sha256": "8ac3e5aa2bb6178d92cbe72c7900a683fab0aee66a8eafa481611c444dbee3e3"
+  },
+  "NuGet/microsoft.extensions.ai.abstractions.10.11.0.nupkg": {
+    "version": "10.11.0",
+    "consumer": "Authoring",
+    "license": "MIT",
+    "url": "https://api.nuget.org/v3-flatcontainer/microsoft.extensions.ai.abstractions/10.11.0/microsoft.extensions.ai.abstractions.10.11.0.nupkg",
+    "sha256": "87e1367f89d8a4957ff281df09703c860a93786830930fb2ba1f5d0af3ad2245"
+  },
+  "NuGet/microsoft.extensions.dependencyinjection.abstractions.10.0.14.nupkg": {
+    "version": "10.0.14",
+    "consumer": "Authoring",
+    "license": "MIT",
+    "url": "https://api.nuget.org/v3-flatcontainer/microsoft.extensions.dependencyinjection.abstractions/10.0.14/microsoft.extensions.dependencyinjection.abstractions.10.0.14.nupkg",
+    "sha256": "79ac1e48098662b052291e5e0829d37f8efa65a7b54427ec10541699595caddf"
+  },
+  "NuGet/microsoft.extensions.logging.abstractions.10.0.14.nupkg": {
+    "version": "10.0.14",
+    "consumer": "Authoring",
+    "license": "MIT",
+    "url": "https://api.nuget.org/v3-flatcontainer/microsoft.extensions.logging.abstractions/10.0.14/microsoft.extensions.logging.abstractions.10.0.14.nupkg",
+    "sha256": "a4a2c273c7b08411a4ead0b0bcc5e1ac3c0312ca1bb6d2f8d69c5648d00b17e0"
+  },
+  "NuGet/modelcontextprotocol.core.2.4.1.nupkg": {
+    "version": "2.4.1",
+    "consumer": "Authoring",
+    "license": "Apache-2.0",
+    "url": "https://api.nuget.org/v3-flatcontainer/modelcontextprotocol.core/2.4.1/modelcontextprotocol.core.2.4.1.nupkg",
+    "sha256": "5e77f65809b155f59edb8ad347b888762e2dde6483e31fea152492076be33017"
+  },
+  "downloads/bc7enc-b9438627.zip": {
+    "version": "b9438627eef73a1157e84201b6fa6eb2ffd6d9f0",
+    "consumer": "BC7",
+    "license": "MIT or public domain",
+    "url": "https://codeload.github.com/richgel999/bc7enc_rdo/zip/b9438627eef73a1157e84201b6fa6eb2ffd6d9f0",
+    "sha256": "e4b9328266568c8c345186bc246328b2dc6a248660b8c56d22e0771f00f83090"
+  },
+  "downloads/blake3-1.8.9.zip": {
+    "version": "1.8.9",
+    "consumer": "Storage",
+    "license": "Apache-2.0 or CC0-1.0",
+    "url": "https://codeload.github.com/BLAKE3-team/BLAKE3/zip/refs/tags/1.8.9",
+    "sha256": "ec0a7958a1b3cff84a1b70bde9e013c89a52ad0985c0c50471cd2d9255e402dc"
+  },
+  "downloads/flecs-4.2.0.zip": {
+    "version": "v4.2.0",
+    "consumer": "Switchyard",
+    "license": "MIT",
+    "url": "https://codeload.github.com/SanderMertens/flecs/zip/refs/tags/v4.2.0",
+    "sha256": "24ca87fa8f1d771266389bac3e97ff2fe3a0680b97ada490558e266b70f0dd45"
+  },
+  "downloads/glm-1.0.3.zip": {
+    "version": "1.0.3",
+    "consumer": "Scene",
+    "license": "MIT or Happy Bunny",
+    "url": "https://codeload.github.com/g-truc/glm/zip/refs/tags/1.0.3",
+    "sha256": "3aa4347b8f13cba882df1c7b61a6ca910c75a875c56ec3d75d7dc9ae8eac34df"
+  },
+  "downloads/jolt-5.7.0.zip": {
+    "version": "v5.7.0",
+    "consumer": "Physics",
+    "license": "MIT",
+    "url": "https://codeload.github.com/jrouwe/JoltPhysics/zip/refs/tags/v5.7.0",
+    "sha256": "e98f1c5b3e7227a96e7aef9c7ffc25fb35bb1cfe16c69207442bd4c1a447d924"
+  },
+  "downloads/sdl-3.4.22.zip": {
+    "version": "release-3.4.22",
+    "consumer": "Desktop",
+    "license": "Zlib",
+    "url": "https://codeload.github.com/libsdl-org/SDL/zip/refs/tags/release-3.4.22",
+    "sha256": "a0339081f0bea3e31fce2a46c2d1750bc00c5298dd8f4681ab19e3f39a2a3449"
+  },
+  "downloads/vma-3.5.0.zip": {
+    "version": "v3.5.0",
+    "consumer": "Desktop",
+    "license": "MIT",
+    "url": "https://codeload.github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator/zip/refs/tags/v3.5.0",
+    "sha256": "9674db0a02fa45a55894c1d277d8474a4e0064459dc8b44afbbe83ce0a0dda46"
+  },
+  "import-deps/STB.txt": {
+    "version": "21866938dc8288aec83f31bb02e655a0d3847cd7",
+    "consumer": "Content",
+    "license": "MIT or public domain",
+    "url": "https://raw.githubusercontent.com/nothings/stb/21866938dc8288aec83f31bb02e655a0d3847cd7/LICENSE",
+    "sha256": "eb36e45c704dd0b59730115523e089b051852625b4db0a6fe76c991900af20e7"
+  },
+  "import-deps/cgltf.h": {
+    "version": "85cd62382dfea638278962690cf515023f33ed00",
+    "consumer": "Content",
+    "license": "MIT",
+    "url": "https://raw.githubusercontent.com/jkuhlmann/cgltf/85cd62382dfea638278962690cf515023f33ed00/cgltf.h",
+    "sha256": "efb169dee911696b5d35fc8e3f7ea0c56d679debc529eba9ca6aa6443ba9d5e9"
+  },
+  "import-deps/cgltf.txt": {
+    "version": "85cd62382dfea638278962690cf515023f33ed00",
+    "consumer": "Content",
+    "license": "MIT",
+    "url": "https://raw.githubusercontent.com/jkuhlmann/cgltf/85cd62382dfea638278962690cf515023f33ed00/LICENSE",
+    "sha256": "f619925f80ef862497aaf8e8155ef218fa6a2190055129523ca3df9119a9ba95"
+  },
+  "import-deps/stb_image.h": {
+    "version": "21866938dc8288aec83f31bb02e655a0d3847cd7",
+    "consumer": "Content",
+    "license": "MIT or public domain",
+    "url": "https://raw.githubusercontent.com/nothings/stb/21866938dc8288aec83f31bb02e655a0d3847cd7/stb_image.h",
+    "sha256": "dfc2aadda6295f67f677587773f25e5bf8c8ad427ed0db7c518525c91e72e020"
+  },
+  "import-deps/stb_image_resize2.h": {
+    "version": "904aa67e1e2d1dec92959df63e700b166d5c1022",
+    "consumer": "Content",
+    "license": "MIT or public domain",
+    "url": "https://raw.githubusercontent.com/nothings/stb/904aa67e1e2d1dec92959df63e700b166d5c1022/stb_image_resize2.h",
+    "sha256": "173e654634f6ccaad98f603e686ea212eec1fe8ea6d2a5e5e8056efa10ae3880"
+  },
+  "ufbx-0.23.0/LICENSE": {
+    "version": "v0.23.0",
+    "consumer": "Sponza",
+    "license": "MIT or public domain",
+    "url": "https://raw.githubusercontent.com/ufbx/ufbx/v0.23.0/LICENSE",
+    "sha256": "0dd48ebadf52273c736256325c8f078c03c8bb4facee22a4122de0ad3f615391"
+  },
+  "ufbx-0.23.0/ufbx.c": {
+    "version": "v0.23.0",
+    "consumer": "Sponza",
+    "license": "MIT or public domain",
+    "url": "https://raw.githubusercontent.com/ufbx/ufbx/v0.23.0/ufbx.c",
+    "sha256": "7d8d6ae4373f71692f295ff49ee0826466306ebcaa80b0e587c13ed047b98cea"
+  },
+  "ufbx-0.23.0/ufbx.h": {
+    "version": "v0.23.0",
+    "consumer": "Sponza",
+    "license": "MIT or public domain",
+    "url": "https://raw.githubusercontent.com/ufbx/ufbx/v0.23.0/ufbx.h",
+    "sha256": "942481725372d2ac4da5e77a062b47c20054a3440e7ee09a6043f99fe1f130ed"
+  },
+  "yyjson-0.13.0/LICENSE": {
+    "version": "0.13.0",
+    "consumer": "Scene",
+    "license": "MIT",
+    "url": "https://raw.githubusercontent.com/ibireme/yyjson/0.13.0/LICENSE",
+    "sha256": "45e384d3d52c73cba3a64d6e6c25d47cd738cd8a55c30629e3201046eda62947"
+  },
+  "yyjson-0.13.0/yyjson.c": {
+    "version": "0.13.0",
+    "consumer": "Scene",
+    "license": "MIT",
+    "url": "https://raw.githubusercontent.com/ibireme/yyjson/0.13.0/src/yyjson.c",
+    "sha256": "d2d58ef0a3b2267862dc363832c4f3185fd375aea933d5d3419d1a940d6ece2e"
+  },
+  "yyjson-0.13.0/yyjson.h": {
+    "version": "0.13.0",
+    "consumer": "Scene",
+    "license": "MIT",
+    "url": "https://raw.githubusercontent.com/ibireme/yyjson/0.13.0/src/yyjson.h",
+    "sha256": "ef803cda5c06b8962face6dfa39c3284b3bcf3e73f4d7317664690cc779679ca"
+  }
+}

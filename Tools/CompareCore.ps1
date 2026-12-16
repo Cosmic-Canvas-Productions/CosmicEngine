@@ -2,8 +2,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $ReferenceDirectory,
-    [string] $Build = (Join-Path $PSScriptRoot '..\build'),
-    [string] $OutputDirectory = (Join-Path $PSScriptRoot ("..\build\core-compare-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
+    [string] $Build = (& "$PSScriptRoot\Build\Path.ps1" Desktop),
+    [string] $OutputDirectory = (& "$PSScriptRoot\Build\Path.ps1" Tests ("core-compare-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
     [ValidateRange(1,20)] [int] $Repeat = 3,
     [ValidateRange(365,16384)] [int] $Frames = 365,
     [ValidateSet('uniform','adaptive')] [string] $CutSampling = 'uniform'

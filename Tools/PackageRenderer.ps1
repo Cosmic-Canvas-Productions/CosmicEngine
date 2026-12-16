@@ -2,8 +2,8 @@
 # Release development kit and verify a game built against the extracted ZIP.
 [CmdletBinding()]
 param(
-    [string] $Build = (Join-Path $PSScriptRoot '..\build'),
-    [string] $OutputDirectory = (Join-Path $PSScriptRoot ("..\build\SDK-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
+    [string] $Build = (& "$PSScriptRoot\Build\Path.ps1" Desktop),
+    [string] $OutputDirectory = (& "$PSScriptRoot\Build\Path.ps1" Tests ("SDK-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
     [ValidateRange(1,1000)] [int] $Cycles = 2,
     [switch] $SkipGpu
 )

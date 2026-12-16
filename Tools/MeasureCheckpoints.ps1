@@ -3,7 +3,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $OutputDirectory,
-    [string] $Runtime = 'build/managed/bin/Cosmic.Tools/release',
+    [string] $Runtime = (& "$PSScriptRoot\Build\Path.ps1" Managed 'bin\Cosmic.Tools\release'),
     [ValidateRange(1,65536)] [int[]] $Instances = @(1,1024,8192,65536),
     [ValidateRange(2,100)] [int] $Warmup = 4,
     [ValidateRange(1,1000)] [int] $Repeat = 30,

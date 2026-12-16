@@ -44,3 +44,4 @@ install(FILES Samples/Common/Benchmark.hpp Samples/Common/Benchmark.cpp Samples/
 install(FILES Documentation/LocalSDK.md DESTINATION . RENAME README.md ${_sdk})
 install(FILES Documentation/Content.md Documentation/Animation.md Documentation/Audio.md Documentation/Canvas.md DESTINATION . ${_sdk})
 install(FILES Tools/CharacterStudy/Mica.py Tools/CharacterStudy/Aster.py DESTINATION examples/Mica ${_sdk})
+add_custom_target(CosmicNativeSDK DEPENDS CosmicRuntime CosmicImport)

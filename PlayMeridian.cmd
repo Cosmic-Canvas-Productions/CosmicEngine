@@ -1,10 +1,10 @@
 @echo off
 setlocal DisableDelayedExpansion
-set "bin=%~dp0build\managed\bin"
+set "bin=%~dp0out\Managed\bin"
 set "game=%bin%\Cosmic.Player\release\Cosmic.Player.exe"
 set "scripts=%bin%\Meridian\release\Meridian.dll"
 set "project=%~dp0Managed\Meridian"
-set "cache=%~dp0build\managed\MeridianCache"
+set "cache=%~dp0out\Managed\MeridianCache"
 if not exist "%game%" goto missing
 if not exist "%scripts%" goto missing
 if /I "%~1"=="--check" (

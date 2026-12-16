@@ -1,6 +1,6 @@
 @echo off
 setlocal
-set "sample=%~dp0build\Release\CosmicSandbox.exe"
+set "sample=%~dp0out\Build\win-x64\Desktop\Release\CosmicSandbox.exe"
 if not exist "%sample%" (
     echo Build the Release Sponza sample first. See README.md.
     pause

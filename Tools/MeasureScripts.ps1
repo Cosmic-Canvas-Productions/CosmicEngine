@@ -2,13 +2,13 @@
 # build must include its own matching managed assemblies and native bridge.
 [CmdletBinding()]
 param(
-    [string] $Checks = (Join-Path $PSScriptRoot '..\build\managed\bin\Cosmic.Checks\release\Cosmic.Checks.dll'),
+    [string] $Checks = (& "$PSScriptRoot\Build\Path.ps1" Managed 'bin\Cosmic.Checks\release\Cosmic.Checks.dll'),
     [string] $ReferenceChecks,
     [switch] $Topology,
     # Only the current build receives the optional trace path. Older
     # reference programs still get the original two arguments.
     [switch] $RecordTicks,
-    [string] $OutputDirectory = (Join-Path $PSScriptRoot ("..\build\script-measure-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
+    [string] $OutputDirectory = (& "$PSScriptRoot\Build\Path.ps1" Tests ("script-measure-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
     [ValidateRange(1,20)] [int] $Repeat = 3
 )
 $ErrorActionPreference = 'Stop'

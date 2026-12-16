@@ -1,18 +1,16 @@
 # Tool-only dependency. Build the scalar C++ encoder and decoder, never
 # the upstream example CLI or the optional ISPC, ETC and PNG tools.
-FetchContent_Declare(bc7enc
-    URL "https://codeload.github.com/richgel999/bc7enc_rdo/zip/b9438627eef73a1157e84201b6fa6eb2ffd6d9f0"
-    URL_HASH SHA256=e4b9328266568c8c345186bc246328b2dc6a248660b8c56d22e0771f00f83090
-    DOWNLOAD_DIR "${CMAKE_BINARY_DIR}/downloads" DOWNLOAD_NAME bc7enc-b9438627.zip
-    SOURCE_SUBDIR cosmic-manual-build EXCLUDE_FROM_ALL SYSTEM)
+cosmic_archive(bc7enc bc7enc-b9438627.zip SOURCE_SUBDIR cosmic-manual-build)
 FetchContent_MakeAvailable(bc7enc)
 add_library(CosmicBC7 STATIC "${bc7enc_SOURCE_DIR}/bc7enc.cpp" "${bc7enc_SOURCE_DIR}/bc7decomp.cpp")
 target_include_directories(CosmicBC7 SYSTEM PUBLIC "${bc7enc_SOURCE_DIR}")
 add_library(CosmicBlockEncoder STATIC Tools/BlockEncoder.cpp Tools/BlockEncoder.hpp)
 target_link_libraries(CosmicBlockEncoder PUBLIC CosmicCore CosmicSurfaces PRIVATE CosmicBC7)
 target_include_directories(CosmicBlockEncoder PUBLIC Tools)
-add_executable(CosmicBlockTests Tests/BlockEncoder.cpp)
-target_link_libraries(CosmicBlockTests PRIVATE CosmicBlockEncoder CosmicBC7)
+if(COSMIC_BUILD_TESTS)
+    add_executable(CosmicBlockTests Tests/BlockEncoder.cpp)
+    target_link_libraries(CosmicBlockTests PRIVATE CosmicBlockEncoder CosmicBC7)
+endif()
 if(COSMIC_SPONZA)
     add_executable(BakeTextureBlocks Tools/BakeTextureBlocks.cpp)
     target_include_directories(BakeTextureBlocks PRIVATE Samples/Renderer)

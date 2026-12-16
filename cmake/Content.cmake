@@ -2,23 +2,7 @@
 # the published library independent of any installed image/scene parser.
 include(FetchContent)
 set(import_dir "${CMAKE_CURRENT_BINARY_DIR}/import-deps")
-file(MAKE_DIRECTORY "${import_dir}")
-function(cosmic_import_source source dest hash)
-    file(DOWNLOAD "https://raw.githubusercontent.com/${source}" "${import_dir}/${dest}"
-         EXPECTED_HASH "SHA256=${hash}" TLS_VERIFY ON)
-endfunction()
-set(cgltf_source jkuhlmann/cgltf/85cd62382dfea638278962690cf515023f33ed00)
-set(stb_source nothings/stb/21866938dc8288aec83f31bb02e655a0d3847cd7)
-cosmic_import_source(${cgltf_source}/cgltf.h cgltf.h
-    efb169dee911696b5d35fc8e3f7ea0c56d679debc529eba9ca6aa6443ba9d5e9)
-cosmic_import_source(${cgltf_source}/LICENSE cgltf.txt
-    f619925f80ef862497aaf8e8155ef218fa6a2190055129523ca3df9119a9ba95)
-cosmic_import_source(${stb_source}/stb_image.h stb_image.h
-    dfc2aadda6295f67f677587773f25e5bf8c8ad427ed0db7c518525c91e72e020)
-cosmic_import_source(${stb_source}/LICENSE STB.txt
-    eb36e45c704dd0b59730115523e089b051852625b4db0a6fe76c991900af20e7)
-cosmic_import_source(nothings/stb/904aa67e1e2d1dec92959df63e700b166d5c1022/stb_image_resize2.h stb_image_resize2.h
-    173e654634f6ccaad98f603e686ea212eec1fe8ea6d2a5e5e8056efa10ae3880)
+cosmic_sources(import-deps cgltf.h cgltf.txt stb_image.h STB.txt stb_image_resize2.h)
 add_library(CosmicCodecs OBJECT Engine/Content/Codecs.c Engine/Content/Images.cpp Engine/Content/Images.h)
 target_compile_features(CosmicCodecs PRIVATE c_std_17 cxx_std_23)
 target_include_directories(CosmicCodecs PRIVATE "${import_dir}")
@@ -105,7 +89,7 @@ endif()
 add_executable(CosmicImport Tools/Import.cpp)
 target_link_libraries(CosmicImport PRIVATE Cosmic::Content)
 cosmic_warnings(CosmicImport)
-if(COSMIC_BUILD_SAMPLES)
+if(COSMIC_BUILD_TESTS)
     add_executable(CosmicMeasureStreaming Tools/MeasureStreaming.cpp)
     target_link_libraries(CosmicMeasureStreaming PRIVATE Cosmic::Content)
     cosmic_warnings(CosmicMeasureStreaming)
@@ -161,7 +145,7 @@ add_library(CosmicContentRenderer STATIC Engine/Content/ModelUpload.hpp Engine/C
 add_library(Cosmic::ContentRenderer ALIAS CosmicContentRenderer)
 target_link_libraries(CosmicContentRenderer PUBLIC CosmicContent CosmicSceneRenderer)
 cosmic_warnings(CosmicContentRenderer)
-if(COSMIC_BUILD_SAMPLES)
+if(COSMIC_BUILD_TESTS)
     add_executable(CosmicCharacterStudy Tools/CharacterStudy/Mica.cpp)
     target_link_libraries(CosmicCharacterStudy PRIVATE Cosmic::ContentRenderer)
     cosmic_target_runtime(CosmicCharacterStudy)

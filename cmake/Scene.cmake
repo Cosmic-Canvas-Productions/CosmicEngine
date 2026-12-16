@@ -1,15 +1,7 @@
 # Only the authored scene format needs JSON. Build the two upstream files
 # into the scene library so the installed SDK has no parser dependency.
 set(yyjson_dir "${CMAKE_CURRENT_BINARY_DIR}/yyjson-0.13.0")
-file(MAKE_DIRECTORY "${yyjson_dir}")
-function(cosmic_scene_source path hash)
-    get_filename_component(name "${path}" NAME)
-    file(DOWNLOAD "https://raw.githubusercontent.com/ibireme/yyjson/0.13.0/${path}"
-        "${yyjson_dir}/${name}" EXPECTED_HASH "SHA256=${hash}" TLS_VERIFY ON)
-endfunction()
-cosmic_scene_source(src/yyjson.c d2d58ef0a3b2267862dc363832c4f3185fd375aea933d5d3419d1a940d6ece2e)
-cosmic_scene_source(src/yyjson.h ef803cda5c06b8962face6dfa39c3284b3bcf3e73f4d7317664690cc779679ca)
-cosmic_scene_source(LICENSE 45e384d3d52c73cba3a64d6e6c25d47cd738cd8a55c30629e3201046eda62947)
+cosmic_sources(yyjson-0.13.0 yyjson.c yyjson.h LICENSE)
 
 add_library(CosmicScene STATIC
     Engine/Scene/TransformGraph.hpp Engine/Scene/TransformGraph.cpp Engine/Scene/PoseStream.h
@@ -47,7 +39,7 @@ if(COSMIC_MANAGED)
     cosmic_warnings(CosmicNative)
 endif()
 
-if(COSMIC_BUILD_SAMPLES)
+if(COSMIC_BUILD_TESTS)
     function(cosmic_scene_test name source)
         add_executable(Cosmic${source}Tests Tests/${source}.cpp)
         target_link_libraries(Cosmic${source}Tests PRIVATE Cosmic::Scene)
@@ -83,7 +75,7 @@ if(COSMIC_BUILD_SAMPLES)
     target_sources(CosmicScriptAllocationsTests PRIVATE Engine/Managed/ScriptWorld.cpp)
     # Pass a real Unicode path through the command line even when the
     # engine checkout is ASCII. The C bridge receives the path as UTF-8.
-    set(orbit_fixture "${CMAKE_CURRENT_BINARY_DIR}/TestData/Orbit Ω")
+    set(orbit_fixture "${CMAKE_CURRENT_BINARY_DIR}/TestData/Orbit Î©")
     configure_file(Managed/Orbit/Orbit.assets.json "${orbit_fixture}/Orbit.assets.json" COPYONLY)
     cosmic_scene_test(catalog SceneCatalog "${orbit_fixture}/Orbit.assets.json")
     if(COSMIC_MANAGED)
@@ -128,7 +120,7 @@ add_library(Cosmic::SceneRenderer ALIAS CosmicSceneRenderer)
 target_link_libraries(CosmicSceneRenderer PUBLIC CosmicScene CosmicRenderer)
 cosmic_warnings(CosmicSceneRenderer)
 
-if(COSMIC_BUILD_SAMPLES)
+if(COSMIC_BUILD_TESTS)
     cosmic_scene_test(publication ScenePublication)
     target_link_libraries(CosmicScenePublicationTests PRIVATE Cosmic::SceneRenderer)
     cosmic_target_runtime(CosmicScenePublicationTests)

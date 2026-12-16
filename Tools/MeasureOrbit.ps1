@@ -2,8 +2,8 @@
 # for a separate reliability run. Compare timings only with identical settings.
 [CmdletBinding()]
 param(
-    [string] $Executable = (Join-Path $PSScriptRoot '..\build\managed\bin\Cosmic.Player\release\Cosmic.Player.exe'),
-    [string] $OutputDirectory = (Join-Path $PSScriptRoot ("..\build\orbit-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
+    [string] $Executable = (& "$PSScriptRoot\Build\Path.ps1" Managed 'bin\Cosmic.Player\release\Cosmic.Player.exe'),
+    [string] $OutputDirectory = (& "$PSScriptRoot\Build\Path.ps1" Tests ("orbit-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
     [ValidateRange(1,20)] [int] $Repeat = 3,
     [ValidateRange(30,16384)] [int] $Frames = 365,
     [ValidateSet('1920x1080','1280x720','640x360')] [string] $Size = '1920x1080',

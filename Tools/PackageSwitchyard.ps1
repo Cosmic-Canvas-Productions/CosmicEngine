@@ -2,13 +2,13 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $StarterZip,
-    [string] $OutputDirectory = (Join-Path $PSScriptRoot ("..\build\YardKit-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
+    [string] $OutputDirectory = (& "$PSScriptRoot\Build\Path.ps1" Tests ("YardKit-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
     [switch] $SkipGpu
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $root = (Get-Item -LiteralPath (Join-Path $PSScriptRoot '..')).FullName
-$bin = Join-Path $root 'build\managed\bin'
+$bin = (& "$PSScriptRoot\Build\Path.ps1" Managed 'bin')
 $scripts = Join-Path $bin 'Switchyard.Game\release'
 $source = Join-Path $root 'Managed\Switchyard'
 $kit = Join-Path $PSScriptRoot 'SwitchyardKit'

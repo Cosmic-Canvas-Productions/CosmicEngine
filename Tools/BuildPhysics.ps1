@@ -2,10 +2,10 @@
 # No renderer, .NET runtime or Vulkan SDK is required.
 [CmdletBinding()]
 param(
-    [string] $NativeBuild = (Join-Path $PSScriptRoot '..\build\physics'),
+    [string] $NativeBuild = (& "$PSScriptRoot\Build\Path.ps1" Physics),
     [string] $JoltSource,
     [ValidateSet('Debug','Release')] [string] $Configuration = 'Release',
-    [string] $OutputDirectory = (Join-Path $PSScriptRoot ("..\build\PhysicsChecks-" + (Get-Date -Format 'yyyyMMdd-HHmmss')))
+    [string] $OutputDirectory = (& "$PSScriptRoot\Build\Path.ps1" Tests ("PhysicsChecks-" + (Get-Date -Format 'yyyyMMdd-HHmmss')))
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'

@@ -3,7 +3,7 @@
 
 # These inputs include native or mixed line endings. Preserve the bytes
 # used by the launcher, locked restore and asset fingerprint checks.
-*.cmd -text
+*.cmd -text whitespace=cr-at-eol
 *.gltf -text
 **/packages.lock.json -text
 Managed/**/Assets/*.scene.json -text

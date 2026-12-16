@@ -3,14 +3,15 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $NativeKit,
-    [string] $OutputDirectory = (Join-Path $PSScriptRoot ("..\build\Starter-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
+    [string] $OutputDirectory = (& "$PSScriptRoot\Build\Path.ps1" Tests ("Starter-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
     [switch] $SkipGpu,
+    [switch] $PackageOnly,
     [switch] $Physics
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $root = (Get-Item -LiteralPath (Join-Path $PSScriptRoot '..')).FullName
-$managed = Join-Path $root 'build\managed'
+$managed = (& "$PSScriptRoot\Build\Path.ps1" Managed)
 $bin = Join-Path $managed 'bin'
 $source = Join-Path $root 'Managed\Orbit'
 $meridian = Join-Path $root 'Managed\Meridian'
@@ -149,6 +150,7 @@ foreach ($file in $files) {
     Assert-MatchingFiles $file.FullName (Join-Path $extracted $file.FullName.Substring($stage.Length + 1))
 }
 
+if ($PackageOnly) { Write-Host "Verified archive $zip"; return }
 $script = Join-Path $extracted 'Project.ps1'
 $game = Join-Path $extracted 'Game'
 $tool = Join-Path $extracted 'bin\Cosmic.Tools\release\Cosmic.Tools'

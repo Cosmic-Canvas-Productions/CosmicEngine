@@ -24,7 +24,7 @@ internal sealed class ScenePreview
     {
         this.pipelineDirectory = pipelineDirectory;
         player = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..",
-                                               "Cosmic.Player", "release", "Cosmic.Player.exe"));
+                                               "Cosmic.Player", GameWorkspace.HostConfiguration, "Cosmic.Player.exe"));
         if (!File.Exists(player)) throw new FileNotFoundException("Build the bundled player before enabling previews");
     }
 

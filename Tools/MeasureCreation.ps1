@@ -2,8 +2,8 @@
 # scene twice and requires identical content, including IDs above 2^53.
 [CmdletBinding()]
 param(
-    [string] $Checks = (Join-Path $PSScriptRoot '..\build\managed\bin\Cosmic.Checks\release\Cosmic.Checks.dll'),
-    [string] $OutputDirectory = (Join-Path $PSScriptRoot ("..\build\scene-create-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
+    [string] $Checks = (& "$PSScriptRoot\Build\Path.ps1" Managed 'bin\Cosmic.Checks\release\Cosmic.Checks.dll'),
+    [string] $OutputDirectory = (& "$PSScriptRoot\Build\Path.ps1" Tests ("scene-create-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
     [ValidateRange(1,20)] [int] $Repeat = 6
 )
 $ErrorActionPreference = 'Stop'

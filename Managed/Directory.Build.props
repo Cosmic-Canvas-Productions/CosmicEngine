@@ -4,6 +4,12 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <ArtifactsPath Condition="'$(ArtifactsPath)' == ''">$(MSBuildThisFileDirectory)../build/managed</ArtifactsPath>
+    <!-- The build report carries provenance. A documentation commit must
+         not split a previously matched Studio/Player API pair. -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <EnableSourceLink>false</EnableSourceLink>
+    <Optimize Condition="'$(Configuration)' == 'Development'">true</Optimize>
+    <DefineConstants Condition="'$(Configuration)' == 'Development'">$(DefineConstants);TRACE;COSMIC_DEVELOPMENT</DefineConstants>
+    <ArtifactsPath Condition="'$(ArtifactsPath)' == ''">$(MSBuildThisFileDirectory)../out/Managed</ArtifactsPath>
   </PropertyGroup>
 </Project>

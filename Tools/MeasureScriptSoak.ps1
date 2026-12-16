@@ -2,8 +2,8 @@
 # world per worker setting. Both raw traces use Stopwatch units.
 [CmdletBinding()]
 param(
-    [string] $Checks = (Join-Path $PSScriptRoot '..\build\managed\bin\Cosmic.Checks\release\Cosmic.Checks.dll'),
-    [string] $OutputDirectory = (Join-Path $PSScriptRoot ("..\build\script-soak-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
+    [string] $Checks = (& "$PSScriptRoot\Build\Path.ps1" Managed 'bin\Cosmic.Checks\release\Cosmic.Checks.dll'),
+    [string] $OutputDirectory = (& "$PSScriptRoot\Build\Path.ps1" Tests ("script-soak-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
     [ValidateRange(240,432000)] [int] $Ticks = 14400,
     [switch] $FourFirst,
     [switch] $RequireEveryTick

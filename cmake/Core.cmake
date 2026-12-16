@@ -28,7 +28,7 @@ function(cosmic_core_test target name source)
     set_tests_properties(${name} PROPERTIES LABELS cpu TIMEOUT 30)
 endfunction()
 
-if(COSMIC_BUILD_SAMPLES)
+if(COSMIC_BUILD_TESTS)
     enable_testing()
     cosmic_core_test(CosmicCoreTests core.clock Tests/Core.cpp)
     cosmic_core_test(CosmicActionTests core.actions Tests/Actions.cpp)

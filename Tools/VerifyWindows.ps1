@@ -2,8 +2,8 @@
 # Start from a configured Release-capable x64 build with samples and tests.
 [CmdletBinding()]
 param(
-    [string] $Build = (Join-Path $PSScriptRoot '..\build'),
-    [string] $OutputDirectory = (Join-Path $PSScriptRoot ("..\build\Windows-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
+    [string] $Build = (& "$PSScriptRoot\Build\Path.ps1" Desktop),
+    [string] $OutputDirectory = (& "$PSScriptRoot\Build\Path.ps1" Tests ("Windows-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
     [string] $ReferenceDirectory,
     [switch] $Managed,
     [string] $PackageSource = 'https://api.nuget.org/v3/index.json',
@@ -95,7 +95,7 @@ function Get-CosmicBinaries {
     )
     if ($ReferenceDirectory) { $files += "$graphics\Release\CosmicSandbox.exe" }
     if ($Managed) {
-        $bin = Join-Path $root 'build\managed\bin'
+        $bin = (& "$PSScriptRoot\Build\Path.ps1" Managed 'bin')
         foreach ($target in 'Cosmic.Player','Cosmic.Tools','Cosmic.Checks') {
             foreach ($file in 'Cosmic.dll','CosmicNative.dll',"$target.dll") {
                 $files += "$bin\$target\release\$file"
@@ -149,13 +149,13 @@ if ($Managed) {
     Invoke-CosmicVerification 'Managed player and MCP' 'Managed' {
         & "$PSScriptRoot\BuildManaged.ps1" -Player -GraphicsBuild $graphics -PackageSource $PackageSource -Physics:$Physics -RelayOutput "$out\Relay"
         $playerHash = (Get-FileHash -LiteralPath "$graphics\Release\CosmicOrbitHost.dll").Hash
-        if ((Get-FileHash -LiteralPath "$root\build\managed\bin\Cosmic.Player\release\CosmicNative.dll").Hash -ne $playerHash) {
+        if ((Get-FileHash -LiteralPath (& "$PSScriptRoot\Build\Path.ps1" Managed "bin\Cosmic.Player\release\CosmicNative.dll")).Hash -ne $playerHash) {
             throw 'Mismatched native player module'
         }
         if ($Physics) {
-            $expected = (Get-FileHash -LiteralPath "$root\build\physics\Release\CosmicPhysics.dll").Hash
+            $expected = (Get-FileHash -LiteralPath (& "$PSScriptRoot\Build\Path.ps1" Physics "Release\CosmicPhysics.dll")).Hash
             foreach ($target in 'Cosmic.Player','Cosmic.Tools','Cosmic.Checks') {
-                if ((Get-FileHash -LiteralPath "$root\build\managed\bin\$target\release\CosmicPhysics.dll").Hash -ne $expected) {
+                if ((Get-FileHash -LiteralPath (& "$PSScriptRoot\Build\Path.ps1" Managed "bin\$target\release\CosmicPhysics.dll")).Hash -ne $expected) {
                     throw "Mismatched physics module in $target"
                 }
             }
@@ -179,7 +179,7 @@ if ($Switchyard) {
 if ($Studio) {
     Invoke-CosmicVerification 'Studio controls, viewport and shared MCP sessions' 'Studio' {
         & "$PSScriptRoot\BuildStudio.ps1" -GraphicsBuild $graphics -PackageSource $PackageSource -OutputDirectory "$out\Studio" -Switchyard:$Switchyard
-        $bin = Join-Path $root 'build\managed\bin'
+        $bin = (& "$PSScriptRoot\Build\Path.ps1" Managed 'bin')
         foreach ($target in 'Cosmic.Studio','Cosmic.StudioChecks') {
             foreach ($file in 'Cosmic.dll','CosmicPhysics.dll','Cosmic.Tools.dll') {
                 $expected = (Get-FileHash -LiteralPath "$bin\Cosmic.Tools\release\$file").Hash

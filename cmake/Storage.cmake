@@ -1,5 +1,4 @@
-cosmic_dependency(cosmic_blake3 BLAKE3-team/BLAKE3 1.8.9 blake3-1.8.9
-    ec0a7958a1b3cff84a1b70bde9e013c89a52ad0985c0c50471cd2d9255e402dc)
+cosmic_archive(cosmic_blake3 blake3-1.8.9.zip)
 FetchContent_MakeAvailable(cosmic_blake3)
 set(blake "${cosmic_blake3_SOURCE_DIR}/c")
 add_library(CosmicHash OBJECT
@@ -52,7 +51,7 @@ target_link_libraries(CosmicStorage PUBLIC Cosmic::Core)
 set_target_properties(CosmicHash CosmicStorage PROPERTIES POSITION_INDEPENDENT_CODE ON)
 cosmic_hash_symbols(CosmicStorage)
 cosmic_warnings(CosmicStorage)
-if(COSMIC_BUILD_SAMPLES)
+if(COSMIC_BUILD_TESTS)
     add_executable(CosmicSaveTests Tests/SaveArchive.cpp)
     target_link_libraries(CosmicSaveTests PRIVATE Cosmic::Storage)
     cosmic_hash_symbols(CosmicSaveTests)

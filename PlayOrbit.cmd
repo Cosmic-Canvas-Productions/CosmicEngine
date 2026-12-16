@@ -1,7 +1,7 @@
 @echo off
 setlocal DisableDelayedExpansion
-set "game=%~dp0build\managed\bin\Cosmic.Player\release\Cosmic.Player.exe"
-set "cache=%~dp0build\managed\OrbitCache"
+set "game=%~dp0out\Managed\bin\Cosmic.Player\release\Cosmic.Player.exe"
+set "cache=%~dp0out\Managed\OrbitCache"
 if not exist "%game%" (
     echo Build the C# sample with Tools\BuildManaged.ps1 -Player first. See Documentation\Managed.md.
     pause

@@ -1,0 +1,125 @@
+function Get-CosmicWorkCounts([string] $Log) {
+    $counts=[ordered]@{NativeSources=0; ManagedCompiles=0; Links=0; Shaders=0; Cooks=0}
+    if (Test-Path -LiteralPath $Log) {
+        $inCompiler=$false
+        foreach ($line in [IO.File]::ReadLines($Log)) {
+            if ($line -match '^\s*Compiling\.\.\.') { $inCompiler=$true; continue }
+            if ($line -match '^\s*Scanning sources|\.vcxproj ->|Generating Code\.\.\.') { $inCompiler=$false }
+            if ($inCompiler -and $line -match '^\s+[\w.-]+\.(cpp|c|cxx)$') { $counts.NativeSources++ }
+            if ($line -match 'csc\.(dll|exe)"? .*[/\-]out:') { $counts.ManagedCompiles++ }
+            if ($line -match '^\s*Generating (.+[/\\])?shaders[/\\]') { $counts.Shaders++ }
+            if ($line -match '^\s*(Baking |Importing |Building sparse |Integrating GGX)') { $counts.Cooks++ }
+            if ($line -match '^\s*(Creating library |Linking )') { $counts.Links++ }
+        }
+    }
+    [pscustomobject]$counts
+}
+
+function Invoke-CosmicTests($Graph) {
+    $target=$Graph.Name
+    if ($target -in 'ManagedTests','StudioTests') {
+        $folder=Join-Path $paths.Tests "$target-$id"
+        $null=[IO.Directory]::CreateDirectory($folder)
+        $bin=Join-Path $paths.Managed 'bin'
+        if ($target -eq 'StudioTests') {
+            $check="$bin/Cosmic.StudioChecks/$managedConfig/Cosmic.StudioChecks.exe"
+            Invoke-CosmicCommand $check @('--handles')
+            Invoke-CosmicCommand $check @('--png')
+            Invoke-CosmicCommand $check @('--clock',$repo,$bin)
+        } else {
+            $checks="$bin/Cosmic.Checks/$managedConfig/Cosmic.Checks.dll"
+            Invoke-CosmicCommand dotnet @($checks,"$repo/Managed/Orbit/Orbit.scene.json",$folder,"$bin/Cosmic.Tools/$managedConfig/Cosmic.Tools.dll")
+        }
+        return
+    }
+    $area=switch ($target) {
+        'CoreTests' {'Core'}
+        'HeadlessTests' {'Headless'}
+        'PhysicsTests' {'Physics'}
+        default {'Desktop'}
+    }
+    $options=@('--test-dir',$paths[$area],'-C',$nativeConfig,'--parallel','1','--no-tests=error','--output-on-failure')
+    switch ($target) {
+        'RendererTests' { $options+=@('-R','^(renderer\.(graph|scene|standard)|performance\.recorder)$') }
+        'RecorderTests' { $options+=@('-R','^player\.film$') }
+        'Lightwell' { $options+=@('-R','^simulation\.lightwell$') }
+    }
+    Invoke-CosmicCommand ctest $options
+}
+
+function Invoke-CosmicVerificationRun {
+    $folder=Join-Path $paths.Tests "Windows-$id"
+    $options=@('-NoProfile','-File',"$repo/Tools/VerifyWindows.ps1",'-Studio','-Switchyard','-Build',$paths.Desktop,
+               '-PackageSource',(Get-CosmicPackages),'-OutputDirectory',$folder)
+    if ($ReferenceDirectory) { $options+=@('-ReferenceDirectory',[IO.Path]::GetFullPath($ReferenceDirectory)) }
+    Invoke-CosmicCommand pwsh $options
+    return $folder
+}
+
+function New-CosmicPackage {
+    $folder=Join-Path $paths.Staging "$Target-$id"
+    $sdk=Join-Path $folder 'SDK'
+    Invoke-CosmicCommand cmake @('--install',$paths.Desktop,'--config','Release','--component','CosmicSDK','--prefix',$sdk)
+    if ($Target -eq 'SDK') {
+        $archive=Join-Path $folder 'Cosmic-Windows-x64-Release.zip'
+        [IO.Compression.ZipFile]::CreateFromDirectory($sdk,$archive)
+        return $archive
+    }
+    $bin=Join-Path $paths.Managed 'bin'
+    $lap=Join-Path $folder 'Lap'
+    $null=[IO.Directory]::CreateDirectory($lap)
+    Invoke-CosmicCommand dotnet @("$bin/Cosmic.Checks/release/Cosmic.Checks.dll",'--relay',
+        "$repo/Managed/Relay/Assets/Game.scene.json","$repo/Managed/Orbit/Orbit.assets.json","$bin/Relay/release/Relay.dll",$lap)
+    Copy-CosmicBinary "$lap/Lap.creplay" "$bin/Relay/release/Lap.creplay"
+    Invoke-CosmicCommand pwsh @('-NoProfile','-File',"$repo/Tools/PackageManaged.ps1",'-NativeKit',$sdk,
+        '-OutputDirectory',"$folder/Starter",'-Physics','-PackageOnly')
+    $starter="$folder/Starter/Cosmic-Managed-Windows-x64.zip"
+    if ($Target -eq 'Player') { return $starter }
+    Invoke-CosmicCommand pwsh @('-NoProfile','-File',"$repo/Tools/PackageStudio.ps1",'-StarterZip',$starter,
+        '-OutputDirectory',"$folder/Studio",'-PackageOnly')
+    return "$folder/Studio/Cosmic-Studio-Windows-x64.zip"
+}
+
+function Get-CosmicLaunch($Graph) {
+    $bin=Join-Path $paths.Managed 'bin'
+    $program="$bin/Cosmic.Player/$managedConfig/Cosmic.Player.exe"
+    $cache=Join-Path $paths.Cache "Launch/$($Graph.Name)"
+    $parameters=@()
+    if ($Command -eq 'Studio') {
+        $program="$bin/Cosmic.Studio/$managedConfig/Cosmic.Studio.exe"
+        $parameters=@('--cache',$cache)
+        if ($TrustedProject) {
+            $parameters+=@('--project',(Get-Item -LiteralPath $TrustedProject).FullName,'--trust-project')
+        } else {
+            $copyFolder=Join-Path $paths.Root 'StudioScenes'
+            $null=[IO.Directory]::CreateDirectory($copyFolder)
+            $parameters+=@('--scene',"$repo/Managed/Relay/Assets/Game.scene.json",'--catalog',"$repo/Managed/Orbit/Orbit.assets.json",
+                '--scripts',"$bin/Relay/$managedConfig/Relay.dll",'--reload-scripts','--save-directory',$copyFolder)
+        }
+    } else {
+        $parameters=@('--pipeline-cache',$cache)
+        switch ($Sample) {
+            Lightwell { $program="$($paths.Desktop)/GalleryDemo/$nativeConfig/CosmicLightwell.exe" }
+            Sponza { $program="$($paths.Desktop)/$nativeConfig/CosmicSandbox.exe" }
+            Orbit { }
+            Relay {
+                $parameters+=@('--scene',"$repo/Managed/Relay/Assets/Game.scene.json",'--catalog',"$repo/Managed/Orbit/Orbit.assets.json",
+                    '--scripts',"$bin/Relay/$managedConfig/Relay.dll")
+            }
+            { $_ -in 'Meridian','Switchyard' } {
+                $assembly=if ($Sample -eq 'Switchyard') {'Switchyard.Game'} else {'Meridian'}
+                $parameters+=@('--scene',"$repo/Managed/$Sample/Assets/Game.scene.json",'--library',"$repo/Managed/$Sample/Assets/Game.library.json",
+                    '--scripts',"$bin/$assembly/$managedConfig/$assembly.dll")
+            }
+            Starline {
+                $program=Get-CosmicStarlinePlayer
+                $parameters=@('--no-checkpoints')
+            }
+        }
+    }
+    $start=[Diagnostics.ProcessStartInfo]::new((Get-Item -LiteralPath $program).FullName)
+    $start.UseShellExecute=$false
+    $start.WorkingDirectory=Split-Path -Parent $start.FileName
+    foreach ($arg in $parameters) { $start.ArgumentList.Add($arg) }
+    return $start
+}

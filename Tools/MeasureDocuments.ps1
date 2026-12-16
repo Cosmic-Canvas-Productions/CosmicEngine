@@ -1,9 +1,9 @@
 # Windows x64, .NET 10. Run after BuildManaged.ps1, with other workloads stopped.
 [CmdletBinding()]
 param(
-    [string] $Checks = (Join-Path $PSScriptRoot '..\build\managed\bin\Cosmic.Checks\release\Cosmic.Checks.dll'),
+    [string] $Checks = (& "$PSScriptRoot\Build\Path.ps1" Managed 'bin\Cosmic.Checks\release\Cosmic.Checks.dll'),
     [string] $ReferenceChecks,
-    [string] $OutputDirectory = (Join-Path $PSScriptRoot ("..\build\scene-files-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
+    [string] $OutputDirectory = (& "$PSScriptRoot\Build\Path.ps1" Tests ("scene-files-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
     [ValidateRange(1,20)] [int] $Repeat = 3
 )
 $ErrorActionPreference = 'Stop'

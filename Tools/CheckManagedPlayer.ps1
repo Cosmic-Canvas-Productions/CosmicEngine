@@ -1,16 +1,16 @@
 # Exercise the C# player against an independently replayed native scene.
 [CmdletBinding()]
 param(
-    [string] $Executable = (Join-Path $PSScriptRoot '..\build\managed\bin\Cosmic.Player\release\Cosmic.Player.exe'),
-    [string] $ToolHost = (Join-Path $PSScriptRoot '..\build\managed\bin\Cosmic.Tools\release\Cosmic.Tools.dll'),
+    [string] $Executable = (& "$PSScriptRoot\Build\Path.ps1" Managed 'bin\Cosmic.Player\release\Cosmic.Player.exe'),
+    [string] $ToolHost = (& "$PSScriptRoot\Build\Path.ps1" Managed 'bin\Cosmic.Tools\release\Cosmic.Tools.dll'),
     [string] $CreationExample = (Join-Path $PSScriptRoot 'ManagedKit\AddMoon.json'),
-    [string] $OutputDirectory = (Join-Path $PSScriptRoot ("..\build\managed\checks-" + (Get-Date -Format 'yyyyMMdd-HHmmss')))
+    [string] $OutputDirectory = (& "$PSScriptRoot\Build\Path.ps1" Tests ("checks-" + (Get-Date -Format 'yyyyMMdd-HHmmss')))
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $app = (Get-Item -LiteralPath $Executable).FullName
 $output = (New-Item -ItemType Directory -Path $OutputDirectory).FullName
-$bin = Join-Path $PSScriptRoot '..\build\managed\bin'
+$bin = (& "$PSScriptRoot\Build\Path.ps1" Managed 'bin')
 $source = Join-Path (Split-Path -Parent $app) 'Assets\Observatory.scene.json'
 $copy = dotnet "$bin\Cosmic.Checks\release\Cosmic.Checks.dll" --author $source $output $ToolHost
 if ($LASTEXITCODE -or !(Test-Path -LiteralPath $copy -PathType Leaf)) { throw 'MCP scene authoring failed.' }

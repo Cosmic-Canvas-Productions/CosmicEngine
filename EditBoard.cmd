@@ -1,7 +1,7 @@
 @echo off
 setlocal
-set "game=%~dp0build\Lightwell-Windows-x64\CosmicLightwell.exe"
-if not exist "%game%" set "game=%~dp0build\GalleryDemo\Release\CosmicLightwell.exe"
+set "game=%~dp0out\Build\win-x64\Desktop\Lightwell-Windows-x64\CosmicLightwell.exe"
+if not exist "%game%" set "game=%~dp0out\Build\win-x64\Desktop\GalleryDemo\Release\CosmicLightwell.exe"
 if not exist "%game%" (
     echo Build the Release Lightwell sample first. See README.md.
     pause

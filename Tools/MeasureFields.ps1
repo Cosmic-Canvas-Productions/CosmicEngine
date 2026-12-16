@@ -1,8 +1,8 @@
 # Run after BuildManaged.ps1. Each sample order runs in a new process.
 [CmdletBinding()]
 param(
-    [string] $Checks = (Join-Path $PSScriptRoot '..\build\managed\bin\Cosmic.Checks\release\Cosmic.Checks.dll'),
-    [string] $OutputDirectory = (Join-Path $PSScriptRoot ("..\build\fields-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
+    [string] $Checks = (& "$PSScriptRoot\Build\Path.ps1" Managed 'bin\Cosmic.Checks\release\Cosmic.Checks.dll'),
+    [string] $OutputDirectory = (& "$PSScriptRoot\Build\Path.ps1" Tests ("fields-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
     [ValidateRange(1,20)] [int] $Repeat = 4,
     [ValidateRange(1,100000)] [int] $Ticks = 1200,
     [ValidateRange(128,100000)] [int] $Batches = 8192

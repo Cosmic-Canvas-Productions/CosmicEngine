@@ -2,16 +2,16 @@
 # Run BuildManaged.ps1 first, with -Player for the graphics checks.
 [CmdletBinding()]
 param(
-    [string] $NativeBuild = (Join-Path $PSScriptRoot '..\build\switchyard'),
+    [string] $NativeBuild = (& "$PSScriptRoot\Build\Path.ps1" Switchyard),
     [string] $FlecsSource,
-    [string] $OutputDirectory = (Join-Path $PSScriptRoot ("..\build\Dispatch-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
+    [string] $OutputDirectory = (& "$PSScriptRoot\Build\Path.ps1" Tests ("Dispatch-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
     [switch] $VerifyAssets,
     [switch] $Player
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $root = (Get-Item -LiteralPath (Join-Path $PSScriptRoot '..')).FullName
-$bin = Join-Path $root 'build\managed\bin'
+$bin = (& "$PSScriptRoot\Build\Path.ps1" Managed 'bin')
 $game = Join-Path $root 'Managed\Switchyard'
 $assets = Join-Path $game 'Assets'
 $scriptBin = Join-Path $bin 'Switchyard.Game\release'

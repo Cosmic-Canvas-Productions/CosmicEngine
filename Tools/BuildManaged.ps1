@@ -2,19 +2,19 @@
 # standard game build and installed native SDK do not require dotnet.
 [CmdletBinding()]
 param(
-    [string] $NativeBuild = (Join-Path $PSScriptRoot '..\build\managed\native'),
+    [string] $NativeBuild = (& "$PSScriptRoot\Build\Path.ps1" Headless),
     [string] $PackageSource = 'https://api.nuget.org/v3/index.json',
     [switch] $Player,
     [switch] $Physics,
     [string] $RelayOutput,
-    [string] $PhysicsBuild = (Join-Path $PSScriptRoot '..\build\physics'),
-    [string] $GraphicsBuild = (Join-Path $PSScriptRoot '..\build'),
+    [string] $PhysicsBuild = (& "$PSScriptRoot\Build\Path.ps1" Physics),
+    [string] $GraphicsBuild = (& "$PSScriptRoot\Build\Path.ps1" Desktop),
     [ValidateRange(1,256)][int] $PhysicsLaunches = 4
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $root = (Get-Item -LiteralPath (Join-Path $PSScriptRoot '..')).FullName
-$output = Join-Path $root 'build\managed'
+$output = (& "$PSScriptRoot\Build\Path.ps1" Managed)
 $bin = Join-Path $output 'bin'
 if ($Physics) {
     $module = (Get-Item -LiteralPath "$PhysicsBuild\Release\CosmicPhysics.dll").FullName

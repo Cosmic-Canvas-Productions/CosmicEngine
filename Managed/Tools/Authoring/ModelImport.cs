@@ -128,7 +128,7 @@ internal static partial class ProjectCompiler
     // output folder belongs to a private, unpublished project.
     private static ProcessStartInfo Importer()
     {
-        string tools=Path.Combine(GameWorkspace.RuntimeRoot,"bin","Cosmic.Tools","release");
+        string tools=GameWorkspace.ToolDirectory;
         string program=Path.Combine(tools,OperatingSystem.IsWindows() ? "CosmicImport.exe" : "CosmicImport");
         if (!File.Exists(program)) throw new FileNotFoundException("The kit is missing the model importer",program);
         return new ProcessStartInfo(program)

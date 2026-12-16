@@ -1,0 +1,96 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 28,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "win",
+      "hidden": true,
+      "architecture": "x64",
+      "cacheVariables": {
+        "COSMIC_BUILD_SAMPLES": "OFF",
+        "COSMIC_BUILD_TESTS": "ON"
+      }
+    },
+    {
+      "name": "core",
+      "inherits": "win",
+      "binaryDir": "${sourceDir}/out/Build/win-x64/Core",
+      "cacheVariables": {
+        "COSMIC_CORE_ONLY": "ON"
+      }
+    },
+    {
+      "name": "headless",
+      "inherits": "win",
+      "binaryDir": "${sourceDir}/out/Build/win-x64/Headless",
+      "cacheVariables": {
+        "COSMIC_SCENE_ONLY": "ON",
+        "COSMIC_MANAGED": "ON"
+      }
+    },
+    {
+      "name": "desktop",
+      "inherits": "win",
+      "binaryDir": "${sourceDir}/out/Build/win-x64/Desktop",
+      "cacheVariables": {
+        "COSMIC_SPONZA": "OFF"
+      }
+    },
+    {
+      "name": "samples",
+      "inherits": "win",
+      "binaryDir": "${sourceDir}/out/Build/win-x64/Desktop",
+      "cacheVariables": {
+        "COSMIC_COOK_BC7": "OFF",
+        "COSMIC_BUILD_SAMPLES": "ON",
+        "COSMIC_SPONZA": "OFF"
+      }
+    },
+    {
+      "name": "reference",
+      "inherits": "win",
+      "binaryDir": "${sourceDir}/out/Build/win-x64/Desktop",
+      "cacheVariables": {
+        "COSMIC_COOK_BC7": "ON",
+        "COSMIC_BUILD_SAMPLES": "ON",
+        "COSMIC_SPONZA": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "core",
+      "configurePreset": "core",
+      "configuration": "Release",
+      "jobs": 1
+    },
+    {
+      "name": "headless",
+      "configurePreset": "headless",
+      "configuration": "Release",
+      "jobs": 1
+    },
+    {
+      "name": "desktop",
+      "configurePreset": "desktop",
+      "configuration": "Release",
+      "jobs": 1
+    },
+    {
+      "name": "samples",
+      "configurePreset": "samples",
+      "configuration": "Release",
+      "jobs": 1
+    },
+    {
+      "name": "reference",
+      "configurePreset": "reference",
+      "configuration": "Release",
+      "jobs": 1
+    }
+  ]
+}

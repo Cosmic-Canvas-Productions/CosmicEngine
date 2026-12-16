@@ -1,8 +1,8 @@
 @echo off
 setlocal DisableDelayedExpansion
-set "bin=%~dp0build\managed\bin"
+set "bin=%~dp0out\Managed\bin"
 set "project=%~dp0Managed\Switchyard"
-set "cache=%~dp0build\managed\SwitchyardCache"
+set "cache=%~dp0out\Managed\SwitchyardCache"
 if exist "%~dp0Switchyard\Compiled\Switchyard.Game.dll" (
     set "bin=%~dp0bin"
     set "project=%~dp0Switchyard"

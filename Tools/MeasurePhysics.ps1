@@ -1,8 +1,8 @@
 # Run on an idle machine after BuildPhysics.ps1 -Configuration Release.
 [CmdletBinding()]
 param(
-    [string] $Probe = (Join-Path $PSScriptRoot '..\build\physics\Release\CosmicPhysicsProbe.exe'),
-    [string] $OutputDirectory = (Join-Path $PSScriptRoot ("..\build\PhysicsTiming-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
+    [string] $Probe = (& "$PSScriptRoot\Build\Path.ps1" Physics 'Release\CosmicPhysicsProbe.exe'),
+    [string] $OutputDirectory = (& "$PSScriptRoot\Build\Path.ps1" Tests ("PhysicsTiming-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
     [ValidateRange(1,16384)] [int[]] $Bodies = @(256,1024),
     [ValidateRange(1,16)] [int[]] $Workers = @(1,2,4),
     [ValidateSet('rolling','stack','rest')] [string[]] $Workloads = @('rolling','stack','rest'),

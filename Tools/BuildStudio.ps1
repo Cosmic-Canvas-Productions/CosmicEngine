@@ -2,16 +2,16 @@
 # BuildManaged.ps1 -Player -Physics first. Exports verify that player.
 [CmdletBinding()]
 param(
-    [string] $GraphicsBuild = (Join-Path $PSScriptRoot '..\build'),
-    [string] $PhysicsBuild = (Join-Path $PSScriptRoot '..\build\physics'),
+    [string] $GraphicsBuild = (& "$PSScriptRoot\Build\Path.ps1" Desktop),
+    [string] $PhysicsBuild = (& "$PSScriptRoot\Build\Path.ps1" Physics),
     [string] $PackageSource = 'https://api.nuget.org/v3/index.json',
-    [string] $OutputDirectory = (Join-Path $PSScriptRoot ("..\build\Studio-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
+    [string] $OutputDirectory = (& "$PSScriptRoot\Build\Path.ps1" Tests ("Studio-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
     [switch] $Switchyard
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $root = (Get-Item -LiteralPath (Join-Path $PSScriptRoot '..')).FullName
-$bin = Join-Path $root 'build\managed\bin'
+$bin = (& "$PSScriptRoot\Build\Path.ps1" Managed 'bin')
 if (Test-Path -LiteralPath $OutputDirectory) { throw 'Choose a new directory for the Studio checks.' }
 $physics = (Get-Item -LiteralPath "$PhysicsBuild\Release\CosmicPhysics.dll").FullName
 $license = (Get-Item -LiteralPath "$PhysicsBuild\Jolt.txt").FullName
@@ -93,8 +93,8 @@ Invoke-StudioCheck --character-editor "$out\CharacterEditor" "$out\StudioCache"
 Invoke-StudioCheck --scenery-editor "$out\SceneryEditor" "$out\StudioCache"
 Invoke-StudioCheck --character-agent "$bin\Cosmic.Studio\release\Cosmic.Studio.dll" "$out\CharacterAgent" "$out\StudioCache"
 Invoke-StudioCheck --scenery-agent "$bin\Cosmic.Studio\release\Cosmic.Studio.dll" "$out\SceneryAgent" "$out\StudioCache"
-& "$PSScriptRoot\TestAudioProject.ps1" -Runtime "$root\build\managed" -OutputDirectory $out
-& "$PSScriptRoot\TestGameUI.ps1" -Runtime "$root\build\managed" -OutputDirectory $out
+& "$PSScriptRoot\TestAudioProject.ps1" -Runtime (& "$PSScriptRoot\Build\Path.ps1" Managed) -OutputDirectory $out
+& "$PSScriptRoot\TestGameUI.ps1" -Runtime (& "$PSScriptRoot\Build\Path.ps1" Managed) -OutputDirectory $out
 Invoke-StudioCheck --display-panel "$out\Visibility" "$out\StudioCache"
 Invoke-StudioCheck --path-panel $root $bin "$out\Trajectory" "$out\StudioCache"
 Invoke-StudioCheck --timing-studio $root $bin "$out\Timing" "$out\StudioCache"
