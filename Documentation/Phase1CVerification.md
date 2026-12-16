@@ -24,6 +24,27 @@ On 16 December 2026 the clean local `codex/phase-1b` branch ended at `034d9f9b91
 
 A checked item requires evidence. Keep historical GPU pressure, the earlier isolated importer failure, startup and camera-cut timing and single-machine coverage visible in the final report.
 
+## Lightwell and Sponza
+
+[The 284 and Phase 1C comparison](../out/Clean/out/Tests/Windows-be0eb807c5094b1586b9c9343376d543/Comparison/summary.csv) ran on a GeForce RTX 5070 Ti, driver 616.64. Each sample alternated the reference and the candidate three times at 1920 × 1080 with immediate presentation and 365 frames per launch. [Phase 1B](../build/Phase1B/Windows/Comparison/summary.csv) provides a previous measurement on this machine. Only the 284 and 1C rows are paired in this run.
+
+Steady frame and GPU times are in milliseconds. Steady counts exclude startup and camera cuts. The last column shows renderer allocations and memory. [The independent comparison](../out/Logs/ComparisonMetrics.json) reads the CSVs and individual renderer logs.
+
+| Scene and build | Frame median | Frame p95 | Frame p99 | GPU median | GPU p95 | Over 16.67 ms | Startup max | Cut max | Allocations / MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Lightwell 1B | 6.779 | 8.060 | 8.396 | 5.284 | 6.619 | 0 / 1062 | 41.78 | 10.75 | 78 / 684.0 |
+| Lightwell 284 | 6.576 | 7.164 | 7.466 | 5.254 | 5.624 | 0 / 1062 | 45.13 | 9.96 | 78 / 684.0 |
+| Lightwell 1C | 6.692 | 7.492 | 7.966 | 5.264 | 5.842 | 0 / 1062 | 45.17 | 10.37 | 78 / 684.0 |
+| Sponza 1B | 11.320 | 12.592 | 13.156 | 9.866 | 11.139 | 0 / 1065 | 90.59 | 21.72 | 452 / 1844.6 |
+| Sponza 284 | 11.391 | 12.516 | 13.373 | 9.837 | 10.913 | 0 / 1065 | 193.72 | 21.93 | 452 / 1844.6 |
+| Sponza 1C | 11.338 | 12.399 | 13.024 | 9.794 | 10.726 | 0 / 1065 | 94.55 | 21.14 | 452 / 1844.6 |
+
+All three captures (Lightwell board, Sponza tour and Sponza cut) matched the 284 reference and the Phase 1B files exactly. Each of the 175 Studio files and all 300 live steps also matched Phase 1B.
+
+In the paired comparison the median steady frame rose by 0.116 ms for Lightwell and fell by 0.053 ms for Sponza. GPU p95 rose by 0.218 ms and fell by 0.188 ms respectively. The steady frame and GPU counts above 16.67 ms were zero for both scenes. Renderer memory and allocation counts were unchanged. Three pairs on one device do not establish the cause of the timing differences.
+
+**Startup and camera cuts remain expensive.** The 1C build exceeded 16.67 ms on three startup frames in each sample and on all six Sponza cuts. No Lightwell cut exceeded that budget. The older [Windows 269 graphics pipeline crash](../build/core278/README.md) remains unexplained. This comparison does not reproduce that pressure test.
+
 ## Comparing two verification runs
 
 Run these optional migration checks from a trusted source tree in PowerShell 7.4 or newer. Supply two complete local Windows folders. Both need their full Studio, sample comparison and test evidence. The [API comparison](../Tests/ScriptApi.ps1) loads only trusted engine assemblies. Run it in a PowerShell host using .NET 10, such as the tested PowerShell 7.6. The [evidence comparison](../Tests/MigrationEvidence.py) reads files and outputs JSON. It never launches a game.

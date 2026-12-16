@@ -1,6 +1,6 @@
 # Cosmic Engine · Phase 1C migration report
 
-**In progress · 16 December 2026, 21:38 Athens time**
+**In progress · 16 December 2026, 22:24 Athens time**
 Work is on `codex/phase-1c`. The protected starting point is `baseline-phase-1b` at `034d9f9`. The local Phase 1B candidate is still the known-good fallback.
 
 This is the running migration log. Update the status and append a dated entry after each milestone, material failure or change in direction. Keep measured results separate from planned checks. Times below are local to the development machine. Logs under `out/` belong to this workspace and are excluded from Git.
@@ -14,9 +14,9 @@ This is the running migration log. Update the status and append a dated entry af
 | Preservation | Mid-run check matched 165,193 protected files, 2,242 hashes and all 137 snapshots | Recheck after integrated verification |
 | Source migration | Player, Engine, Studio, Tools, Tests, Templates and Samples have their own responsibilities | 20 SDK tests and unchanged Phase 1B Lightwell consumer passed |
 | Daily builds | Independent targets and offline inputs work. A repeat StudioKit build did no compilation, linking, shader or asset work | Inspect final integrated build records |
-| Runtime and agents | Run `be0eb807` at `da646bd` passed five Windows stages through Switchyard | Studio, packages, comparisons, native regression tests and Starline |
+| Runtime and agents | Run `be0eb807` at `da646bd` passed 13 Windows stages through the sample comparison | Full native suite, archive hashes, compatibility and Starline |
 | Engine selection and upgrades | Four historical installations identified. Both 224 upgrade trials passed. Relative glTF and GLB dependency checks passed | Repeat against the integrated clean package |
-| Storage | New output measured 15.41 GiB after the kit trial. Drive D had 673.17 GiB free | Track growth against the 40 GiB warning and 50 GiB budget |
+| Storage | New output measured 22.411 GiB during native tests. Drive D had 666.15 GiB free | Track growth against the 40 GiB warning and 50 GiB budget |
 
 ## Migration log
 
@@ -196,6 +196,66 @@ At 15.41 GiB used, the previous 6.43 GiB Windows run, 5.55 GiB Starline run and 
 Managed Player and MCP passed in 274.0 s, including all 41 headless cases. The 8,192-script, 65,537-transform, four-worker workload measured 0.9218 ms median and 1.6158 ms p99 over 240 ticks with zero callback or thread bytes. Keep this single run separate from the alternating measurements. Eight physics workloads and six query traces agreed in 6.1 s. The Player, extracted library, CLI and agent agreed on every Switchyard shipment in 35.4 s. The fifth stage is complete.
 
 The Starline evidence reader now checks 18 standalone images and 17 stereo files and validates every row of the two five-launch script profiles. It reproduced the Phase 1B medians of 17.6 and 17.0 μs and rejected eight altered or incomplete profile inputs in memory. See `out/Logs/profileValidation.log` and `profileNegative.log`. New Starline results are pending.
+
+### 16 December · 21:41 · A real checkpoint recovery at Studio
+
+At 21:39 the project dialog reported access denied for a temporary `.cosmic-create-*` directory while creating Desk Fan. Only the earlier successful Meridian project remained. The same executable passed two independent dialog runs with all five templates, cancellation, retry, 18 imported objects, 60 ticks and undo. The second used the ordinary workspace permissions. See `out/Logs/isolatedStudioDialog.log` and `isolatedStudioDialogNormal.log`. The cause of the one denial is unconfirmed.
+
+The verifier revalidated the source identity and all five passed stages, preserved the [failed attempt](../out/Clean/out/Tests/Windows-be0eb807c5094b1586b9c9343376d543/Attempt-Studio-0b644f7c500c447c9dd21c0cadccbdb3/Logs/Studio.log) and resumed from Studio. No earlier stage was rerun. No access policy or engine code changed.
+
+### 16 December · 21:43 · Project creation passed after resumption
+
+The integrated project dialog passed every template and its import failure, cancellation, busy state, review and retry cases. In a separate CLI test the same development build created 24 Desk Fan fixtures with distinct GUIDs, matching API files, no unexpected pin and no orphaned staging directories. A request to use an occupied folder failed with the existing manifest unchanged. See `out/Logs/projectPublishStress.log`. These checks did not reproduce the earlier access denial.
+
+### 16 December · 21:47 · Studio permissions, recovery and exports
+
+The resumed Studio stage passed project authoring (175 MCP calls), local checkpoints (88), model edits (193), prefabs (128) and game export (15). The model replay matched the Studio world at tick 92. The 23-file export checks exercised a Windows reader blocking publication, bounded retries, five cancellation phases, seven corruptions, relocation and replay. Balance restored at all three stations with zero callback bytes. The forced reader case concerns game exports. It does not establish the cause of the earlier project creation failure.
+
+### 16 December · 21:50 · Levels, streaming and character projects
+
+The development level check passed 66 calls and 23 expected rejections in the integrated run. Shift matched four Studio worlds and all three replays. Six damaged exports were refused. Read and write sessions restored the same pictures and preserved progress. The streamed model game matched Studio at tick 240 across two crossings, then matched uninterrupted play after a direct resume and return. The character dialog and inspector passed. The agent exercised 53 calls, including seven invalid pages and six views.
+
+### 16 December · 21:54 · Studio and binary checks passed
+
+Studio completed in 748.9 s after the verified resume. The sound export matched 64,000 stereo frames and the UI hash `b5f760674e883746` matched pointer input, recorded input, headless simulation and MCP. Seven startup paths, the draft editor, long-path recovery and scene switches passed. Relay, Orbit, Meridian and Switchyard recovered dirty edit history and matched level tick 180.
+
+Binary identity passed in 0.8 s. The independent recheck read all 100 files again. Comparing the second run’s inventory with this one, 99 matched exactly and only `Cosmic.StudioChecks.dll` changed. See `out/Logs/verifiedCleanBinaries2.log`. All new output, including isolated trials, measured 18.354 GiB. Drive D had 670.22 GiB free.
+
+### 16 December · 21:58 · Clean SDK package matched the prior client proof
+
+All 653 SDK files, totaling 123,816,176 bytes, matched the exact kit used for the earlier unmodified Phase 1B consumer test. [The independent comparison](../out/Logs/SDKRecheck.json) rehashed the extracted files in both directories. The current native stage passed in 219.1 s with 20 SDK cases and two 7,200-step Lightwell checks. Eight of 15 stages are complete. The extracted starter advertised 41 MCP tools and passed its conflict, batching and isolated-play checks.
+
+### 16 December · 22:03 · Extracted starter and external game passed
+
+The managed starter completed in 308.6 s. Independent reads matched all 106 files (87,617,706 uncompressed bytes) to the previous archive. See `out/Logs/ComparedStarter.json`. Marble Rack passed 137 calls, and Meridian completed four solves. The two launcher replays reached `4ae89bdeb169e005` at tick 60. The rebuilt game matched the bundled image. The checkpoint test retained confirmed progress across a later failed tick and matched the uninterrupted world `a999196c0980c215` after 16 ticks. The extracted Studio kit is the next stage.
+
+### 16 December · 22:04 · Installed level authoring and same-version selection
+
+The clean Studio archive passed all 66 level calls, including the 23 expected rejections. Shift completed 129 MCP calls and the two checkpoint sessions matched restored views. Comparing all 131 Studio archive members with the earlier build found 129 matches. The only payload change was the clean revision in `bin/Cosmic.Engine.json`. The containing descriptor and its content ID changed accordingly.
+
+Two real installations both report `0.1.0-dev.1`. The compatibility reader allowed all five operations on a pinned private two-level project only with its original fingerprint. The new selection returned `migration-required` for all five, with separate-copy migration available. The read-only plan inventoried 19 entries and left 35 project files unchanged. See `out/Logs/ComparedStudio.json`, `PairedKits.json` and `planTwoPins.log`. Execution on a separate extraction remains pending.
+
+### 16 December · 22:08 · Installed character, UI, sound and editing checks
+
+The installed kit matched the streamed course, independent character controls and mid-fade resume. Character export passed its limit and corruption cases. Its UI and sound results matched the development build, including `b5f760674e883746` for UI and 64,000 stereo frames. The installed model agent passed 208 calls and the project agent passed 179. The editor refused a lossy redo and matched the original image. Balance restored at all three stations with zero measured callback bytes.
+
+### 16 December · 22:12 · Installed Studio and recording passed
+
+The packaged Studio stage passed in 529.5 s. All 131 archive files verified. [Development and installed Studio](../out/Clean/out/Tests/Windows-be0eb807c5094b1586b9c9343376d543/StudioComparison/Summary.json) matched 134 captures, 41 data files and 300 live steps. Exported Balance matched 1,524 ticks, Highline 932 and Moonwake 1,848. Balance and Moonwake restored all three saves each. Still capture verified 16 images and 28 rejections with no simulation ticks.
+
+Offline recording passed in 15.8 s at 24, 30, 40, 60 and 120 fps. Both exported games matched on audio, UI, final frames and partial-frame handling. This is the short recording suite. The complete Starline take remains a separate test.
+
+### 16 December · 22:16 · Switchyard and the reference comparison passed
+
+Extracted Switchyard passed in 48.2 s, with 77 files and identical delivery ledgers across independent sessions. The reference comparison took 113.3 s. The three capture hashes, 175 Studio files and 300 live steps all matched Phase 1B. See [measurements and limitations](Phase1CVerification.md#lightwell-and-sponza). There were no steady frame misses at 60 Hz. Both scenes still exceed the frame budget at startup. All six Sponza camera cuts exceeded it, peaking at 21.14 ms. Median frame time changed by +0.116 ms for Lightwell and −0.053 ms for Sponza against the paired 284 run. GPU allocations and renderer memory stayed the same.
+
+### 16 December · 22:18 · Investigating renderer setup time
+
+The current native run passed the visibility and pressure checks. For the software and automatic visibility cases, setup took 52.840 s and 29.388 s compared with 3.510 s and 2.001 s in Phase 1B. The following 51 frames took 78.4 ms and 68.3 ms total. GPU memory was unchanged. All 115 active shader headers, the generated header and display lookup table [match the historical build](../out/Logs/ShaderComparison.json). Two older unreferenced Sponza headers remain in the protected tree. Repeat the two visibility cases on copies of the verified binaries after the suite to distinguish first-use and repeat timings.
+
+### 16 December · 22:24 · Native suite and storage check
+
+The first 98 native cases passed, including the pressure, streaming, spotlight, soak, performance budget, ray query and display tests. The remaining reference cases accounted for nearly 32 minutes in Phase 1B. Seven completed tests took more than 10 s longer than their historical measurements. The earlier visibility breakdown identifies setup as the largest cost for those two checks. A paired repeat is pending. Total new output was 22.411 GiB with 666.15 GiB free and no redirected entries.
 
 ## Boundaries and recovery
 
