@@ -58,3 +58,58 @@ Hub owns installation locations, project associations, recents, thumbnails, favo
 6. Generate MCP configurations deliberately. Ordinary Open stays separate from a dedicated `--stdio` session. Expose engine identity, compatibility and available functions separately from granted permissions. Preserve independent rights for code, copies, imports, levels, prefabs, export and saves. Planning grants no migration authority. Never silently write an external client's configuration.
 
 Hub's independent developer can test the protocol using disposable projects, spaces, ampersands and Unicode, declined trust, rapid double clicks, moved folders, duplicate GUIDs, a changed installation, legacy and future readers, cancellation, script failures and malformed requests. Keep the supplied installation and examples unchanged. Online updates, authenticated catalogs, downloads, signed packages, optional platform modules and long-term support belong to the distribution phase.
+
+## Protocol 1 reference
+
+The [CLI](../Tools/CommandLine/CompatibilityCli.cs) in a **trusted** build can inspect another directory as data. Use the trusted reader for registration. Do not execute a discovered binary to decide whether to trust it. Start the target kit's tool only after independently trusting it. A descriptor proves consistency with a file list. Distribution signing is a separate future step.
+
+```powershell
+# PowerShell 7 from the source checkout. Substitute the selected absolute paths.
+$reader = (Resolve-Path .\out\Managed\bin\Cosmic.Tools\release\Cosmic.Tools.dll).Path
+$kit = 'D:\My Engines\Cosmic'
+$game = 'D:\Projects\Workshop'
+$destination = 'D:\Projects\Workshop upgrade'
+dotnet $reader --engine-info --kit $kit
+dotnet $reader --inspect-project $game
+dotnet $reader --check-compatibility $game --kit $kit --operation edit
+dotnet $reader --check-compatibility $game --development --operation play
+dotnet $reader --plan-upgrade $game --kit $kit --destination $destination
+```
+
+Read one JSON object from standard output. Require `protocol=1`. A completed comparison exits 0 **even when opening is blocked**. Check `result.canOpen`, `reason`, `nextAction`, `missing`, `optionalMissing` and `mayUpgrade`. An invalid request, unreadable metadata, failed validation or unrecognized direct installation query exits 2. Capture stderr separately. Keep the raw reason available for diagnostics. A failed launch or CLI call is never a successful registration.
+
+| Query | Interpretation |
+| --- | --- |
+| `--engine-info [--kit DIR]` | `verified` for a complete versioned payload, `archived` for a recognized historical identity, `unknown` for an unrecognized older payload, `invalid` for broken input. With no argument, a loose build returns `development` without an installed content ID. |
+| `--inspect-project PATH` | Accept a directory or `Game.cosmicproject`. `legacy` and `versioned` mean metadata was readable. No project assembly, MSBuild targets or importers run. |
+| `--check-compatibility PATH (--kit DIR \| --development) [--operation OP]` | Choose `edit`, `play`, `export`, `record` or `mcp`. An exact or compatible match permits the next trust decision. Other outcomes include `migration-required`, `rebuild-required`, `review-required`, `unsupported`, `missing-dependency` and `unknown`. An upgrade offer is a separate `mayUpgrade` flag. |
+| `--plan-upgrade PATH --kit DIR --destination NEW` | Inspect, inventory and hash. Returns `planned` with the absolute paths, GUID, source digest, target content and descriptor identities, projected bytes, retained locations, changes, validation scope and `planId`. Creates no project. |
+
+Use the [engine profile](../Engine/Version.json) as the common source for the managed reader and installation metadata. Packaging adds the revision, source state, Release configuration, SDK, compiler, CMake version, Slang digest and template list. `--engine-profile` is a packaging input. A development CLI comparison checks the loaded API and source profile. Build the actual requested host separately. A loose checkout lacks a portable kit ID, so projects it creates remain unpinned. For a development association, set `policy` to `development` on a reviewed **copy** with the correct API and keep the checkout path in Hub. No automatic discovery or patch promotion is performed.
+
+### Project sidecar
+
+`Game.cosmicversion` is strict, bounded to 16 KiB, and uses UTF-8 JSON. Keep it with the game in source control. The required fields are `cosmicVersion` (1), `projectId`, `createdWith` (null when the original kit is unknown), `preferredEngine`, `policy` and `requirements`. An engine pin contains `version` and `contentId`. Use the full uppercase SHA-256. A project's requirements contain `projectFormat`, `sceneFormat`, `content`, `apiHash` and separate arrays `required` and `optional`. Feature names are unique lowercase keys. The reader also inspects actual assets, scene versions, dependencies, levels and prefab ownership. Declared requirements are a lower bound. Declare script-only dependencies such as `game-ui` when they cannot be inferred by inspecting files.
+
+A verified kit creates a `pinned` sidecar before publishing a new project. Opening or inspecting an existing legacy game does not add one. Older engines can ignore the file, so keep the Hub preflight in place. `compatible-patches` requires a stable, strictly higher patch with the same major and minor, a major above zero, an exact API hash and an explicit `validatedPatchBases` entry. The current development profile has no approved patch bases.
+
+### Reviewed execution
+
+Keep the returned plan available to the reviewer. After approval, pass the **original** plan ID to the trusted destination kit. Never generate a fresh ID automatically on retry.
+
+```powershell
+$tool = Join-Path $kit 'bin\Cosmic.Tools\release\Cosmic.Tools.dll'
+dotnet $tool --upgrade-copy $game --kit $kit --destination $destination --confirm $reviewedPlanId --trust-project
+```
+
+The [copy upgrader](../Tools/Authoring/Compatibility/CopyUpgrade.cs) supports a lossless API and pin transition for readable content. It does not rewrite script sources, asset formats or saves. The [inventory](../Tools/Authoring/Compatibility/ProjectInventory.cs) includes unknown authored files. Root `bin`, `obj`, `Library`, `Builds`, `UserData`, `.git`, `.vs` and `Scenes/.cosmic-recovery` stay at the source. It rejects links, ambiguous paths, unresolved locks and overlapping destinations. The peak estimate is three times the included bytes plus the target payload and 512 MiB. Custom builds can need more space. Trust is essential because project build logic can execute with the operator's privileges.
+
+A private sibling named `.cosmic-upgrade-<id>` holds `Plan.json`, `Project` during staging, a verified export under `Validation` and either validation evidence or `Failure.json`. A sudden interruption can leave only partial evidence. Validation includes prefab decoding and saved project export with the matched Player. Recheck both identities before the final directory move. Require a `published` response, inspect the destination and check its GUID and pin before accepting the association. A validation receipt on its own does not prove publication. Failed attempts stay private for diagnosis. Restart with a reviewed plan. Confirm gameplay, saves and recording independently.
+
+### Studio launch feedback
+
+Only for installations advertising `launch-status`, add `--launch-id GUID --launch-status ABSOLUTE_NEW_FILE.jsonl` to the usual Studio arguments. Supply a fresh nonempty hyphenated GUID and an existing private parent outside both project and installation. The parent must have no redirected components. Protect the file because messages may include local paths or compiler diagnostics. The writer uses exclusive creation, one flushed UTF-8 JSON object per line, and no MCP stdout. Tail with read/write sharing and wait for complete lines.
+
+Match `launchId`, `protocol`, process `pid` and increasing `sequence` starting at 1. Each event also contains `utc`, `engine`, `projectId`, `contentId`, `state`, `code` and `message`. IDs can be null during `starting` or outside a project or installed kit. Expect `starting`, then `opening` after options and project checks. `ready` means initial scripts and the first visible frame completed. `repair` means the frame succeeded and the scripts need attention. `failed` can occur before opening. `cancelled` covers closure during startup. Stop on the first terminal event. Treat a malformed request, inaccessible path, missing feedback, mismatched identities or early exit as unconfirmed. Keep a timeout and offer diagnostics. Losing the observer does not terminate Studio.
+
+For an explicitly requested Studio agent, `studio_status.runtime` returns version, channel, content ID, script ABI, MCP schema, capability list, selection and independent `granted` flags. Check live tool discovery as well. The transport does not expose a project upgrader. The [compatibility suite](../Tests/Compatibility.py) exercises registration, upgrades, archived readers, trust failure and startup feedback against fresh copies.

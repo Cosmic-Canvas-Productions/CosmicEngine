@@ -72,6 +72,24 @@ internal sealed partial class GameWorkspace
 
     internal static GameWorkspace Open(string file)
     {
+        var game=ReadLayout(file);
+        _=ProjectVersion.ReadFor(game);
+        return game;
+    }
+
+    // Policy belongs at the execution boundary. Inspectors can describe a
+    // different installation without loading or compiling the project.
+    internal static GameWorkspace OpenForUse(string file)
+    {
+        var game=ReadLayout(file);
+        ProjectVersion.ReadFor(game)?.CheckOpen(game);
+        return game;
+    }
+
+    // Discovery and upgrade planning use exactly the normal manifest and
+    // layout checks without selecting a runtime or starting project code.
+    internal static GameWorkspace ReadLayout(string file)
+    {
         ArgumentException.ThrowIfNullOrWhiteSpace(file);
         string resolved=Path.GetFullPath(file);
         if (Directory.Exists(resolved)) resolved=Path.Combine(resolved,FileName);
@@ -180,7 +198,8 @@ internal sealed partial class GameWorkspace
                         content=Game.Imported ? "library" : "catalog"},new JsonSerializerOptions{WriteIndented=true});
                 file.Flush(true);
             }
-            _=Open(Game.Root);
+            ProjectVersion.PinNew(Game);
+            _=OpenForUse(Game.Root);
             cancel.ThrowIfCancellationRequested();
             Directory.Move(Game.Root,target.Root);
             published=true;

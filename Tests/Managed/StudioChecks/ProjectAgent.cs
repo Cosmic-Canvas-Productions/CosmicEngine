@@ -60,6 +60,15 @@ internal static partial class Checks
             }),cancellationToken:token);
             var names=(await client.ListToolsAsync(cancellationToken:token)).Select(t=>t.Name).ToHashSet();
             foreach (var name in authoring) Require(names.Contains(name)==allow,"Wrong project permission for "+name);
+            var status=await client.CallToolAsync("studio_status",cancellationToken:token);
+            var runtime=status.StructuredContent!.Value.GetProperty("runtime");
+            var grants=runtime.GetProperty("granted");
+            Require(runtime.GetProperty("version").GetString()==ReleaseProfile.Current.Version &&
+                runtime.GetProperty("mcpSchema").GetInt32()==1 &&
+                runtime.GetProperty("capabilities").EnumerateArray().Any(item=>item.GetString()=="export") &&
+                grants.GetProperty("authoring").GetBoolean()==allow &&
+                grants.EnumerateObject().Where(p=>p.Name!="authoring").All(p=>!p.Value.GetBoolean()),
+                "Engine capabilities and operator permissions were mixed");
             Require(!names.Contains("checkpoint_status") && !names.Contains("checkpoint_save") &&
                 !names.Contains("checkpoint_restore"),"Opening a project granted access to local progress");
             Require(!names.Contains("studio_export_info") && !names.Contains("studio_export_game"),

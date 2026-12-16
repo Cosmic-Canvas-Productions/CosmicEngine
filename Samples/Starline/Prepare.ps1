@@ -50,6 +50,15 @@ Assert-StarlineFile "$game\Scripts\Route.cs" (Get-FileHash -LiteralPath "$PSScri
 Assert-StarlineFile "$game\Assets\Game.scene.json" (Get-FileHash -LiteralPath "$PSScriptRoot\Assets\Game.scene.json").Hash
 # Only the freshly created project receives the original identity and scripts.
 Copy-Item -LiteralPath "$PSScriptRoot\Game.cosmicproject","$PSScriptRoot\Starline.creplay" -Destination $game
+# The private import now represents the existing game. Keep an installed
+# kit's new pin consistent with the preserved Starline identity.
+$versionPath=Join-Path $game 'Game.cosmicversion'
+if (Test-Path -LiteralPath $versionPath -PathType Leaf) {
+    $pin=Get-Content -LiteralPath $versionPath -Raw | ConvertFrom-Json
+    $pin.projectId=$manifest.id
+    $pin.requirements.required=@('audio','character','game-ui')
+    $pin | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $versionPath -Encoding utf8NoBOM
+}
 foreach ($script in Get-ChildItem -LiteralPath "$PSScriptRoot\Scripts" -File -Filter '*.cs') {
     Copy-Item -LiteralPath $script.FullName -Destination "$game\Scripts"
 }

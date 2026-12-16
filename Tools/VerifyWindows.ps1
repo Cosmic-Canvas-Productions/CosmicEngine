@@ -235,7 +235,7 @@ if ($Managed) {
 }
 if ($Studio) {
     Invoke-CosmicVerification 'Extracted Studio and generated MCP settings' 'StudioKit' {
-        & "$PSScriptRoot\PackageStudio.ps1" -StarterZip "$out\Starter\Cosmic-Managed-Windows-x64.zip" -OutputDirectory "$out\StudioKit"
+        & "$PSScriptRoot\PackageStudio.ps1" -GraphicsBuild $graphics -StarterZip "$out\Starter\Cosmic-Managed-Windows-x64.zip" -OutputDirectory "$out\StudioKit"
         Register-CosmicArchive 'StudioKit\Cosmic-Studio-Windows-x64.zip'
         & "$PSScriptRoot\CompareStudio.ps1" -Development "$out\Studio" -Packaged "$out\StudioKit" -OutputDirectory "$out\StudioComparison"
         $compared = Get-Content -LiteralPath "$out\StudioComparison\Summary.json" -Raw | ConvertFrom-Json

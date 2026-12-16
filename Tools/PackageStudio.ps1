@@ -4,6 +4,7 @@
 param(
     [Parameter(Mandatory)] [string] $StarterZip,
     [switch] $PackageOnly,
+    [string] $GraphicsBuild = (& "$PSScriptRoot\Build\Path.ps1" Desktop),
     [string] $OutputDirectory = (& "$PSScriptRoot\Build\Path.ps1" Tests ("StudioKit-" + (Get-Date -Format 'yyyyMMdd-HHmmss')))
 )
 Set-StrictMode -Version Latest
@@ -57,7 +58,7 @@ New-Item -ItemType Directory -Path $covers | Out-Null
 foreach ($id in 'desk-fan','balance','highline','moonwake','empty') {
     Copy-Item -LiteralPath "$PSScriptRoot\StudioKit\Previews\$id.png" -Destination $covers
 }
-& "$PSScriptRoot\StudioInfo.ps1" -Kit $stage
+& "$PSScriptRoot\StudioInfo.ps1" -Kit $stage -GraphicsBuild $GraphicsBuild
 [IO.Compression.ZipFile]::CreateFromDirectory($stage,$zip)
 [IO.Compression.ZipFile]::ExtractToDirectory($zip,$extracted)
 $files = @(Get-ChildItem -LiteralPath $stage -File -Recurse)

@@ -1,0 +1,280 @@
+"""Protocol and preservation checks using a trusted Studio package and fresh private projects."""
+import argparse
+from contextlib import nullcontext
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import uuid
+
+
+def require(value, message):
+    if not value:
+        raise AssertionError(message)
+
+
+def read(path):
+    return json.loads(path.read_text(encoding="utf-8-sig"))
+
+
+def write(path, value):
+    path.write_text(json.dumps(value), encoding="utf-8")
+
+
+def inventory(root):
+    result = {}
+    for item in root.rglob("*"):
+        with item.open("rb") if item.is_file() else nullcontext() as src:
+            result[item.relative_to(root).as_posix()] = (
+                item.stat().st_mtime_ns, hashlib.file_digest(src, "sha256").hexdigest() if src else None)
+    return result
+
+
+def cli(kit):
+    return kit/"bin/Cosmic.Tools/release/Cosmic.Tools.dll"
+
+
+def run(arguments, expected=0, log=None):
+    command = [str(arg) for arg in arguments]
+    p = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=300,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    if log:
+        log.write_bytes(p.stdout + p.stderr)
+    require(p.returncode == expected, f"{command} returned {p.returncode}\n{(p.stdout+p.stderr)[-2000:]!r}")
+    return p.stdout
+
+
+def query(tool, *args, status=None, error=False):
+    data = json.loads(run(["dotnet", tool, *args], 2 if error else 0))
+    require(data["protocol"] == 1 and (status is None or data["status"] == status),
+            f"Unexpected response for {args}, {str(data)[:320]}")
+    return data
+
+
+def check_pins(tool, kit, work, options):
+    info = query(tool, "--engine-info", status="verified")["installation"]
+    profile = info["engine"]
+    require(profile["hubProtocol"] == 1 and "launch-status" in profile["capabilities"], "Missing Hub support")
+    require(info["contentId"] == read(kit/"CosmicStudio.json")["contentId"], "Inconsistent kit identity")
+    for archive in options.archive:
+        old = query(tool, "--engine-info", "--kit", archive, status="archived")["installation"]
+        print("Verified archived", old["label"], old["files"], old["contentId"], flush=True)
+    for template in info["templates"]:
+        game = work/("Generated & Ω " + template["id"])
+        run(["dotnet", tool, "--create-project", game, "--name", "Test & Ω", "--template", template["id"]])
+        before = inventory(game)
+        inspection = query(tool, "--inspect-project", game/"Game.cosmicproject", status="versioned")["project"]
+        pin = inspection["version"]
+        require(pin["policy"] == "pinned" and pin["projectId"] == read(game/"Game.cosmicproject")["id"]
+                and pin["createdWith"] == pin["preferredEngine"]
+                and pin["preferredEngine"]["contentId"] == info["contentId"], "Incorrect creation pin")
+        exact = query(tool, "--check-compatibility", game, "--kit", kit, "--operation", "mcp", status="exact")
+        require(exact["result"]["canOpen"] and inventory(game) == before, "Discovery modified a project")
+        print("Pinned", template["id"], inspection["content"], flush=True)
+
+    source = work/"Generated & Ω desk-fan"
+    game = work/"Metadata"
+    shutil.copytree(source, game)
+    pin_path = game/"Game.cosmicversion"
+    pin = read(pin_path)
+
+    def rejected(path, payload, expected="review-required"):
+        original = path.read_bytes()
+        try:
+            path.write_bytes(payload)
+            query(tool, "--inspect-project", game, error=True, status=expected)
+        finally:
+            path.write_bytes(original)
+
+    for patch in ({"projectId": str(uuid.uuid4())}, {"cosmicVersion": 2}, {"policy": "latest"},
+                  {"preferredEngine": None}, {"unexpected": True},
+                  {"preferredEngine": dict(pin["preferredEngine"], version="1.0.0-01")}):
+        rejected(pin_path, json.dumps(pin | patch).encode())
+    rejected(pin_path, b'{"cosmicVersion":1,' + pin_path.read_bytes()[1:])
+    rejected(pin_path, b" " * 16385)
+    manifest = game/"Game.cosmicproject"
+    rejected(manifest, json.dumps(read(manifest) | {"cosmicProject": 2}).encode(), "unsupported")
+    rejected(manifest, json.dumps(read(manifest) | {"engine": "future"}).encode())
+    rejected(game/"Assets/Game.scene.json", b'{"cosmicScene":99}', "unsupported")
+    query(tool, "--inspect-project", work/"Missing"/"Game.cosmicproject", error=True, status="missing-dependency")
+    req = pin["requirements"]
+    for change, expected in (({"optional": ["future-feature"]}, "exact"),
+                             ({"required": req["required"] + ["future-feature"]}, "unsupported"),
+                             ({"sceneFormat": 99}, "unsupported"), ({"apiHash": "F"*64}, "review-required")):
+        write(pin_path, pin | {"requirements": req | change})
+        result = query(tool, "--check-compatibility", game, "--kit", kit, status=expected)["result"]
+        require(result["canOpen"] == (expected == "exact"), "Incorrect capability decision")
+        if "optional" in change:
+            require(result["optionalMissing"] == ["future-feature"], "Lost optional capability")
+    for policy in ("pinned", "compatible-patches"):
+        write(pin_path, pin | {"preferredEngine": dict(pin["preferredEngine"], contentId="0"*64), "policy": policy})
+        query(tool, "--check-compatibility", game, "--kit", kit, status="migration-required")
+        run(["dotnet", tool, "--export-project", game, "--destination", work/"Wrong pin"], expected=1)
+        require(not (work/"Wrong pin").exists(), "Export ignored a different pin")
+    if options.development:
+        query(options.development, "--check-compatibility", game, "--development", status="review-required")
+        write(pin_path, pin | {"policy": "development"})
+        query(options.development, "--check-compatibility", game, "--development", status="compatible")
+    print("Metadata, pin enforcement, operation selection and malformed inputs passed", flush=True)
+    return source, info
+
+
+def upgrade(tool, kit, work, source, options):
+    legacy = work/"Legacy Ω"
+    if options.trusted_224:
+        archive = options.trusted_224
+        verified = query(tool, "--engine-info", "--kit", archive, status="archived")["installation"]
+        require(verified["label"] == "224", "Supply the original trusted 224 installation")
+        run(["dotnet", cli(archive), "--create-project", legacy, "--name", "Legacy Ω", "--template", "desk-fan"])
+    else:
+        shutil.copytree(source, legacy, ignore=shutil.ignore_patterns("Game.cosmicversion"))
+    require(not (legacy/"Game.cosmicversion").exists(), "Expected an unpinned project")
+    legacy_id = read(legacy/"Game.cosmicproject")["id"]
+    if options.trusted_224:
+        query(tool, "--check-compatibility", legacy, "--kit", archive, status="compatible")
+        query(tool, "--check-compatibility", legacy, "--kit", archive, "--operation", "record", status="unsupported")
+    for folder in ("UserData", "Builds", "Scenes/.cosmic-recovery"):
+        (legacy/folder).mkdir(exist_ok=True)
+        (legacy/folder/"Preserve").write_bytes(b"untouched")
+    (legacy/"Prefabs").mkdir(exist_ok=True)
+    (legacy/"Assets/Levels").mkdir(exist_ok=True)
+    write(legacy/"Assets/Game.levels.json", {"cosmicLevels": 1, "levels": [{"id": 7, "name": "Second"}]})
+    shutil.copyfile(legacy/"Assets/Game.scene.json", legacy/"Assets/Levels/7.scene.json")
+    prefab = {"cosmicPrefab": 1, "project": uuid.UUID(legacy_id).hex, "id": uuid.uuid4().hex,
+              "name": "Fixture", "inputs": [], "objects": [{"id": "1", "parent": "0", "name": "Fixture",
+              "local": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]}]}
+    write(legacy/"Prefabs/Fixture.cosmicprefab", prefab)
+    extra = legacy/"Custom & Ω.txt"
+    extra.write_bytes(b"unchanged")
+    before = inventory(legacy)
+    inspected = query(tool, "--inspect-project", legacy, status="legacy")["project"]
+    require(inspected["levels"] == inspected["prefabs"] == 1, "Missed a level or prefab")
+    dest = work/"Reviewed copy & Ω"
+    for blocked in (legacy, legacy/"Child", kit/"Child", source):
+        query(tool, "--plan-upgrade", legacy, "--kit", kit, "--destination", blocked, error=True)
+    args = [legacy, "--kit", kit, "--destination", dest]
+    review = query(tool, "--plan-upgrade", *args, status="planned")
+    write(work/"Review.json", review)
+    confirm = ["--confirm", review["planId"]]
+    require(not dest.exists() and inventory(legacy) == before, "Planning touched source or destination")
+    query(tool, "--upgrade-copy", *args, *confirm, error=True)
+    query(tool, "--upgrade-copy", *args, "--confirm", "0"*64, "--trust-project", error=True)
+    stat = extra.stat()
+    extra.write_bytes(b"CHANGED!!")
+    os.utime(extra, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    reject = query(tool, "--upgrade-copy", *args, *confirm, "--trust-project", error=True)
+    require("Stale" in reject["message"] and not dest.exists(), "Accepted a same-size timestamp-preserving edit")
+    extra.write_bytes(b"unchanged")
+    os.utime(extra, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    require(before == inventory(legacy), "Fixture restoration changed source")
+    receipt = query(tool, "--upgrade-copy", *args, *confirm, "--trust-project", status="published")["result"]
+    evidence = Path(receipt["evidence"])
+    require(before == inventory(legacy) and receipt["projectId"] == legacy_id and
+            receipt["planId"] == review["planId"] and read(evidence/"Validated.json") == receipt,
+            "Upgrade changed the source, project identity or plan")
+    require(receipt["prefabs"] == receipt["levels"] == 1, "Upgrade lost project data")
+    require((dest/extra.name).read_bytes() == extra.read_bytes(), "Lost a custom file")
+    for retained in review["plan"]["retainedAtSource"]:
+        require(not (dest/retained).exists(), "Copied private machine state")
+    query(tool, "--check-compatibility", dest, "--kit", kit, status="exact")
+    query(tool, "--upgrade-copy", *args, *confirm, "--trust-project", error=True)
+    run([evidence/"Validation/Play.exe", "--no-checkpoints", "--verify", "--frames", 20,
+         "--size", "480x270", "--raster", "--validation", "--pipeline-cache", work/"Player cache"],
+        log=work/"Player.log")
+    print("Validated and played upgrade", legacy_id, review["planId"], flush=True)
+
+    broken = work/"Broken scripts"
+    shutil.copytree(legacy, broken)
+    (broken/"Scripts/Broken.cs").write_text("#error Check deliberate script repair\n", encoding="utf-8")
+    rejected = work/"Do not publish"
+    bad_args = [broken, "--kit", kit, "--destination", rejected]
+    bad_plan = query(tool, "--plan-upgrade", *bad_args, status="planned")
+    original = inventory(broken)
+    failure = query(tool, "--upgrade-copy", *bad_args, "--confirm", bad_plan["planId"], "--trust-project", error=True)
+    attempts = list(work.glob(".cosmic-upgrade-*/Failure.json"))
+    require(not rejected.exists() and len(attempts) == 1 and inventory(broken) == original and
+            "repair" in str(failure).lower(), f"Missing failure record or altered project {failure}")
+    print("Failed validation preserved source and private evidence", flush=True)
+    return dest, broken
+
+
+def launch(kit, work, dest, broken, info):
+    studio = kit/"bin/Cosmic.Studio/release/Cosmic.Studio.dll"
+    for state, project in (("ready", dest), ("repair", broken), ("failed", dest)):
+        request = str(uuid.uuid4())
+        path = work/(state + ".jsonl")
+        args = ["dotnet", studio, "--project", project/"Game.cosmicproject", "--check", work/state,
+                "--cache", work/"Studio cache", "--raster", "--validation",
+                "--launch-id", request, "--launch-status", path]
+        if state != "failed":
+            args.append("--trust-project")
+        run(args, int(state == "failed"), work/(state + ".log"))
+        events = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+        expected = ["starting", "failed"] if state == "failed" else ["starting", "opening", state]
+        require([event["state"] for event in events] == expected, f"Unexpected launch outcome {events}")
+        for seq, event in enumerate(events, 1):
+            require(event["protocol"] == 1 and event["launchId"] == request and event["pid"] == events[0]["pid"]
+                    and event["sequence"] == seq, "Mixed launch identities")
+        if state != "failed":
+            require(events[-1]["projectId"] == read(project/"Game.cosmicproject")["id"]
+                    and events[-1]["contentId"] == info["contentId"] and (work/state/"Studio.png").is_file(),
+                    "Incomplete startup evidence")
+        require(events[-1]["code"] == {"ready": None, "repair": "scripts", "failed": "arguments"}[state],
+                f"Wrong result code {events}")
+        saved = path.read_bytes()
+        run(args, expected=1)
+        require(path.read_bytes() == saved, "A second request overwrote existing startup feedback")
+    for path in (dest/"internal.jsonl", kit/"internal.jsonl", work/"wrong.txt"):
+        run(["dotnet", studio, "--project", dest, "--launch-id", str(uuid.uuid4()), "--launch-status", path], 1)
+        require(not path.exists(), "Invalid launch status location accepted")
+    print("Launch correlation, first frame, repair, declined trust and collisions passed", flush=True)
+
+
+def damaged(tool, kit, work):
+    # No execution from this intentionally incomplete installation.
+    probe = work/"Damaged kit"
+    probe.mkdir()
+    for name in ("Project.ps1", "ExportGame.ps1", "NewGame.ps1", "OpenStudio.cmd", "CosmicStudio.json"):
+        shutil.copyfile(kit/name, probe/name)
+    shutil.copytree(kit/"bin", probe/"bin")
+    query(tool, "--engine-info", "--kit", probe, status="verified")
+    descriptor = probe/"CosmicStudio.json"
+    original = descriptor.read_bytes()
+    descriptor.write_bytes(b'{"cosmicStudio":1,"cosmicStudio":2}')
+    query(tool, "--engine-info", "--kit", probe, error=True, status="invalid")
+    descriptor.write_bytes(original)
+    metadata = probe/"bin/Cosmic.Engine.json"
+    data = metadata.read_bytes()
+    metadata.write_bytes(data.replace(b"development", b"Development", 1))
+    query(tool, "--engine-info", "--kit", probe, error=True, status="invalid")
+    metadata.write_bytes(data)
+    (probe/"bin/Unexpected.txt").write_bytes(b"unexpected")
+    query(tool, "--engine-info", "--kit", probe, error=True, status="invalid")
+    print("Rejected damaged descriptor, changed payload and unexpected file", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--trusted-kit", required=True, type=Path)
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--archive", action="append", default=[], type=Path, help="Read-only historical kit check")
+    parser.add_argument("--trusted-224", type=Path, help="Use verified 224 to create the legacy fixture")
+    parser.add_argument("--development", type=Path, help="Trusted loose Cosmic.Tools.dll")
+    options = parser.parse_args()
+    kit = options.trusted_kit.resolve(strict=True)
+    work = options.output.resolve()
+    require(not work.is_relative_to(kit), "Keep test data outside the installation")
+    work.mkdir(parents=True)
+    tool = cli(kit)
+    source, info = check_pins(tool, kit, work, options)
+    dest, broken = upgrade(tool, kit, work, source, options)
+    launch(kit, work, dest, broken, info)
+    damaged(tool, kit, work)
+    write(work/"Passed.json", {"protocol": 1, "contentId": info["contentId"], "project": str(dest)})
+    print("Compatibility and Hub protocol checks passed", flush=True)
+
+
+if __name__ == "__main__":
+    main()

@@ -78,7 +78,7 @@ internal sealed record Options(string Scene, string? Catalog, string? Library, s
                 flags.Contains("--reload-scripts"))
                 throw new ArgumentException("Use --project Game.cosmicproject --trust-project " +
                     "[--stdio [--allow-project-authoring] [--allow-project-copies] [--allow-project-export] [--allow-level-writes] [--allow-prefab-writes] [--allow-model-imports] [--checkpoint-slot N [--allow-checkpoint-writes]]] [--bindings FILE] [--cache DIR] [--validation] [--raster]");
-            var game=GameWorkspace.Open(manifest);
+            var game=GameWorkspace.OpenForUse(manifest);
             if (models && !game.EditableLibrary)
                 throw new ArgumentException("Model imports require a project with an editable source library");
             return new(game.Scene,game.Imported ? null : game.Assets,game.Imported ? game.Assets : null,
@@ -110,9 +110,15 @@ internal static class Program
     public static int Main(string[] args)
     {
         Console.SetOut(Console.Error);
+        LaunchStatus? launch=null;
+        bool observing=args.Contains("--launch-status") || args.Contains("--launch-id");
+        string stage="arguments";
         try
         {
+            launch=LaunchStatus.Begin(ref args);
+            stage="project";
             var options = Options.Read(args);
+            launch?.Opening(options);
             using var library=options.Workspace?.ReusePrefabs();
             using var source = options.Reload ? new ScriptSource(options.Scripts!,deferred:options.Workspace!=null) : null;
             // Hold the authored file against in-place edits and replacement
@@ -143,18 +149,21 @@ internal static class Program
                 Checkpoints=options.CheckpointSlot is { } slot
                     ? options.Workspace!.Checkpoints(slot,options.AllowCheckpointWrites) : null
             };
-            return Run(options,project,tools);
+            stage="graphics";
+            return Run(options,project,tools,launch);
         }
         catch (Exception error)
         {
+            launch?.Failed(error,stage);
             Console.Error.WriteLine($"Studio failed. {error}");
-            if (!args.Contains("--check") && !args.Contains("--stdio"))
+            if (!observing && !args.Contains("--check") && !args.Contains("--stdio"))
                 MessageBox.Show(error.GetBaseException().Message,"Cosmic Studio",MessageBoxButton.OK,MessageBoxImage.Error);
             return 1;
         }
+        finally { launch?.Dispose(); }
     }
 
-    internal static int Run(Options options, Project project, SceneTools tools)
+    internal static int Run(Options options, Project project, SceneTools tools,LaunchStatus? launch=null)
     {
         if (options.Check!=null)
         {
@@ -164,10 +173,26 @@ internal static class Program
         var app = new Application { ShutdownMode=ShutdownMode.OnExplicitShutdown };
         using var cancel = new CancellationTokenSource();
         using var shell = new Shell(options,project,tools,prepareProject:options.Workspace!=null);
+        if (launch!=null)
+        {
+            void Presented()
+            {
+                shell.Presented-=Presented;
+                launch.Frame();
+            }
+            shell.Presented+=Presented;
+            shell.Failed+=error=>launch.Failed(error,"graphics");
+        }
         Task<ProjectBuild>? starting=null;
         Task? server = null;
         Exception? failure = null;
         var ui=app.Dispatcher;
+        bool captured=false,prepared=options.Workspace==null;
+        void CompleteCheck()
+        {
+            if (captured && !options.Stdio && (launch==null || prepared))
+                _=ui.InvokeAsync(()=>app.Shutdown());
+        }
         void Failed(Exception error)
         {
             if (failure!=null) return;
@@ -209,6 +234,10 @@ internal static class Program
                     }
                     if (cancel.IsCancellationRequested || ui.HasShutdownStarted) return;
                     shell.ProjectReady(warning);
+                    launch?.Scripts(warning ?? (workspace.Last is { Succeeded:false } failed
+                        ? failed.Issue ?? "Scripts need repair" : null));
+                    prepared=true;
+                    CompleteCheck();
                     StartServer();
                 }
                 catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
@@ -280,7 +309,8 @@ internal static class Program
                 encoder.Frames.Add(BitmapFrame.Create(bitmap));
                 using (var file=File.Open(Path.Combine(options.Check,"Studio.png"),FileMode.CreateNew)) encoder.Save(file);
                 Console.Error.WriteLine($"Studio ready   {shell.ReadyMessage}");
-                if (!options.Stdio) _ = ui.InvokeAsync(()=>app.Shutdown());
+                captured=true;
+                CompleteCheck();
             };
         }
         int code;

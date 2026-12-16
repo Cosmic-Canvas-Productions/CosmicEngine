@@ -5,6 +5,7 @@ using System.Text.Json;
 
 try
 {
+    if (CompatibilityCli.Handles(args)) return await CompatibilityCli.Run(args);
     if (args is ["--import-audio",_,"--source",_] or
         ["--recook-audio",_, "--expected",_])
     {
@@ -13,7 +14,7 @@ try
         Console.CancelKeyPress+=Interrupt;
         try
         {
-            var game=GameWorkspace.Open(args[1]);
+            var game=GameWorkspace.OpenForUse(args[1]);
             var audio=args[0]=="--import-audio" ? game.ImportSounds(args[3],cancel.Token) :
                 game.RecookSounds(args[3],cancel.Token);
             Console.WriteLine(JsonSerializer.Serialize(new { audio.FileHash,audio.Voices,audio.DecodedBytes,

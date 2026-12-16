@@ -1,5 +1,7 @@
 # Cosmic Engine · Overall progress
 
+See the [Phase 1C migration report](Phase1CMigrationReport.md) for the latest results and remaining work.
+
 **[Phase 1C decisions](Phase1C.md)** cover incremental restructuring, independent builds, controlled storage, engine selection, copy upgrades and Hub. See [verified work and remaining checks](Phase1CVerification.md).
 
 **16 December 2026 · [Phase 1B complete locally](Phase1B.md)** · [Local work log](../build/Phase1B/README.md) · [Phase 1A verification](BuildingFromGit.md#clean-windows-checks)

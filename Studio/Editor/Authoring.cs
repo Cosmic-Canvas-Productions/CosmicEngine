@@ -91,7 +91,7 @@ public partial class Shell
             var owner=Window.GetWindow(this);
             var dialog=new OpenFileDialog { Filter="Cosmic project|Game.cosmicproject",Title="Open a Cosmic project" };
             if (dialog.ShowDialog(owner)!=true) return;
-            var next=GameWorkspace.Open(dialog.FileName);
+            var next=GameWorkspace.OpenForUse(dialog.FileName);
             if (MessageBox.Show(owner,"Only open projects from a source you trust.\n\n"+
                 next.Manifest+"\n\nStudio can run build commands and C# code from this project with your account's permissions.",
                 "Trust and open this project?",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)==MessageBoxResult.Yes)

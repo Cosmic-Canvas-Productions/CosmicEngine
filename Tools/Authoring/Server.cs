@@ -32,7 +32,7 @@ internal sealed partial class SceneTools
         bool assets = project.State.HasCatalog;
         var options = new McpServerOptions
         {
-            ServerInfo = new() { Name = "Cosmic", Version = "0.1.0" },
+            ServerInfo = new() { Name = "Cosmic", Version = ReleaseProfile.Current.Version },
             ToolCollection = new()
         };
         foreach (var method in typeof(SceneTools).GetMethods(BindingFlags.Instance | BindingFlags.Public))

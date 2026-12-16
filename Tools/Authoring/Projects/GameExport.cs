@@ -66,7 +66,7 @@ internal sealed partial class GameWorkspace
         CancellationToken cancel,string? scene=null,GameStreaming? streaming=null)
     {
         cancel.ThrowIfCancellationRequested();
-        var game=Open(projectPath);
+        var game=OpenForUse(projectPath);
         string saved=scene==null ? game.Scene : Path.GetFullPath(scene);
         string DiskFile(string path)
         {

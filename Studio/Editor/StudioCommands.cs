@@ -13,10 +13,33 @@ using System.Windows.Threading;
 namespace Cosmic.Studio;
 
 internal sealed record ViewCamera(float[] Eye, float[] Target, float[] Up, float VerticalFovRadians);
+internal sealed record SessionGrants(bool Authoring,bool Copies,bool Export,bool Levels,bool Prefabs,
+    bool Models,bool ReadCheckpoints,bool WriteCheckpoints);
+internal sealed record StudioRuntime(string Version,string Channel,string? ContentId,int ScriptAbi,
+    int McpSchema,string[] Capabilities,string Selection,SessionGrants Granted)
+{
+    internal static StudioRuntime Describe(Options options)
+    {
+        var kit=ProjectVersion.ActiveKit;
+        var profile=kit?.Engine ?? ReleaseProfile.Current;
+        var pin=options.Workspace==null ? null : ProjectVersion.ReadFor(options.Workspace);
+        var selection=options.Workspace==null ? "scene" : pin==null ? "legacy" :
+            kit==null ? "development" : pin.Matches(kit) ? "exact" : "compatible-patch";
+        return new(profile.Version,profile.Channel,kit?.ContentId,profile.ScriptAbi,profile.McpSchema,
+            profile.Capabilities,selection,new(options.AllowProjectAuthoring,options.AllowProjectCopies ||
+                (options.Workspace==null && options.Saves!=null),
+                options.AllowProjectExport,options.AllowLevelWrites,options.AllowPrefabWrites,options.AllowModelImports,
+                options.CheckpointSlot!=null,options.AllowCheckpointWrites));
+    }
+}
 internal sealed record ViewStatus(Snapshot State, string View, bool Game, bool Running, bool Displayed, bool Failed,
     uint Width, uint Height, ViewCamera? Camera, string? Run, string DroppedTicks, bool Modified, bool FilePending,
     string? InspectorTarget,int PendingSections,bool PhysicsPanelOpen,bool PhysicsPending,bool CheckpointPanelOpen,
-    bool PrefabPanelOpen,bool PrefabBusy,bool ModelPanelOpen,bool ModelBusy,bool ModelReviewOpen);
+    bool PrefabPanelOpen,bool PrefabBusy,bool ModelPanelOpen,bool ModelBusy,bool ModelReviewOpen)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public StudioRuntime? Runtime { get; init; }
+}
 internal sealed record ViewHit(ViewStatus Status, string Id);
 
 public partial class Shell
@@ -115,6 +138,8 @@ public partial class Shell
 
     internal sealed partial class StudioCommands(Shell shell)
     {
+        // Immutable session metadata. No file reads in the UI or play loop.
+        private readonly StudioRuntime runtime=StudioRuntime.Describe(shell.options);
         // Marshal to the UI before taking the command gate. No lock is
         // held while waiting for a frame, encoding it or using stdio.
         private Task<T> OnUI<T>(Func<ViewStatus,T> action,CancellationToken cancel,
@@ -137,7 +162,8 @@ public partial class Shell
 
         [McpServerTool(Name="studio_status", ReadOnly=true, OpenWorld=false, UseStructuredContent=true)]
         [Description("Inspect the shared Studio window. The scene revision includes the play tick. View identifies the camera settings. Displayed identifies a frame matching both tokens. During continuous play use run to pause. DroppedTicks counts skipped ticks since the last resume. PendingSections counts local inspector drafts on InspectorTarget. PhysicsPanelOpen shows the scene physics dialog. PhysicsPending marks unapplied solver settings. CheckpointPanelOpen means the operator is reviewing local progress. PrefabPanelOpen and PrefabBusy describe the local library and its active operation. Drafts are excluded from authored state, play and saved copies.")]
-        public Task<ViewStatus> Status(CancellationToken cancellationToken) => OnUI(status=>status,cancellationToken);
+        public Task<ViewStatus> Status(CancellationToken cancellationToken) =>
+            OnUI(status=>status with { Runtime=runtime },cancellationToken);
 
         [McpServerTool(Name="studio_open_copy", Destructive=true, OpenWorld=false, UseStructuredContent=true)]
         [Description("Switch the shared Studio window to one of this session's 32 most recent scene_save_copy files. Supply the returned file name, and the current clean edit revision with no pending inspector fields. Validates the exact saved bytes before replacing the scene, selection, undo and diagnostic history. Cannot open other paths or write back to a source file.")]

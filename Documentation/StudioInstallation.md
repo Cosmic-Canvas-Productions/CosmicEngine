@@ -2,6 +2,8 @@
 
 [Cosmic Hub handoff](LauncherHandoff.md) covers the original kit, reading a project, consent and starting Studio. This page covers kits that include `CosmicStudio.json`. Both use project format 1. Keep installation details out of `Game.cosmicproject`.
 
+The [Phase 1C protocol](Phase1CCompatibility.md#protocol-1-reference) covers versioned kits, portable project requirements, copy upgrades and Studio readiness. Versioned packages fingerprint the additional `bin/Cosmic.Engine.json` file using the same descriptor algorithm.
+
 ## Discover a kit without starting it
 
 Ask for the extracted kit root. Look for a regular file called `CosmicStudio.json` directly inside it. Read at most 65,536 bytes as strict UTF-8. Reject duplicate properties, malformed JSON, unknown format numbers and inconsistent field types. A published kit uses no byte order mark. The file provides no commands to run.
@@ -16,6 +18,7 @@ If the descriptor is **absent**, use the [older kit layout](LauncherHandoff.md#r
 | `projectFormats` | Array of project format numbers, currently `[1]` |
 | `contentId` | Uppercase SHA-256 of the installed payload list described below |
 | `supportsModelImport` | Boolean. True enables the direct project creation command with `--source`. |
+| `supportsAuthoredCapture` | Optional Boolean. Authored image capture is separate from offline movie recording. |
 | `templates` | Template records for the project picker. Draw them in list order. |
 | `files` | Sorted entries with `path`, integer byte length `bytes` and uppercase SHA-256 `sha256` |
 
@@ -23,13 +26,14 @@ This file changes independently of a project. A matching project format alone ca
 
 ## Template chooser
 
-Each entry has a stable lowercase `id`, display `name`, plain-text `description`, Boolean `available` and `requiresPhysics`, and the project's expected `content`. Use the ID for creation. Treat the labels as plain text. Reject duplicate IDs. Version 1 accepts IDs matching `^[a-z][a-z0-9-]{0,47}$`. The current kit provides these four choices.
+Each entry has a stable lowercase `id`, display `name`, plain-text `description`, Boolean `available` and `requiresPhysics`, and the project's expected `content`. Use the ID for creation. Treat the labels as plain text. Reject duplicate IDs. Version 1 accepts IDs matching `^[a-z][a-z0-9-]{0,47}$`. Kit 224 has four choices. The current kit also includes Moonwake.
 
 | ID | Name | Physics | Content |
 | --- | --- | --- | --- |
 | `desk-fan` | Desk fan | No | catalog |
 | `balance` | Balance | Yes | catalog |
 | `highline` | Highline | Yes | library |
+| `moonwake` | Moonwake | Yes | library |
 | `empty` | Empty | No | catalog |
 
 The inventory represents the package at creation. Recheck a changed installation before use. For example, Highline includes an importer, physics and six model source files in the Tools installation. Copying just the editor folder leaves an unusable kit.

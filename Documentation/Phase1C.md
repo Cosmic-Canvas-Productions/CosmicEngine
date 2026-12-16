@@ -1,5 +1,7 @@
 # Phase 1C · Standardizing Cosmic development
 
+The [migration report](Phase1CMigrationReport.md) tracks progress and issues in chronological order.
+
 **Approved 16 December 2026.** This is the decision record and implementation plan. [Results and remaining work](Phase1CVerification.md) tracks what has actually been exercised. Start here after a handoff. The source baseline is the local tag `baseline-phase-1b` at `034d9f9`. Keep the integrated [Phase 1B report](Phase1B.md), its [local candidate](../build/Phase1B/RC/README.md) and the original `baseline-284`.
 
 ## Decisions

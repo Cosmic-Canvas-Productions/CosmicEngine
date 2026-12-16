@@ -3,6 +3,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $Kit,
+    [string] $GraphicsBuild = (& "$PSScriptRoot\Build\Path.ps1" Desktop),
     [switch] $Verify
 )
 Set-StrictMode -Version Latest
@@ -23,6 +24,20 @@ foreach ($entry in $templates) {
 }
 foreach ($id in 'empty','desk-fan','balance','highline','moonwake') {
     if (!$ids.Contains($id)) { throw "Missing $id template." }
+}
+
+$metadataPath=Join-Path $root 'bin/Cosmic.Engine.json'
+if (!$Verify) {
+    . "$PSScriptRoot/Build/Provenance.ps1"
+    $profile=dotnet $tool --engine-profile | ConvertFrom-Json -AsHashtable
+    if ($LASTEXITCODE -or $profile.cosmicEngine -ne 1) { throw 'Could not load packaged engine metadata.' }
+    $profile.provenance=Get-CosmicProvenance (Split-Path -Parent $PSScriptRoot) $GraphicsBuild
+    $profile.templates=$templates
+    $profileBytes=[Text.Encoding]::UTF8.GetBytes(($profile | ConvertTo-Json -Depth 10))
+    if ($profileBytes.Length -gt 65536) { throw 'The engine record exceeded 64 KiB.' }
+    $record=[IO.File]::Open($metadataPath,'CreateNew','Write','None')
+    try { $record.Write($profileBytes,0,$profileBytes.Length); $record.Flush($true) }
+    finally { $record.Dispose() }
 }
 
 # Fingerprint the installed hosts, tools and launch scripts. The example
@@ -85,6 +100,10 @@ if ($Verify) {
     if ((Get-Item -LiteralPath $output).Length -ne $bytes.Length -or
         ![string]::Equals($encoding.GetString([IO.File]::ReadAllBytes($output)),$json,[StringComparison]::Ordinal)) {
         throw 'The Studio descriptor differs from the extracted kit.'
+    }
+    $inspection=dotnet $tool --engine-info --kit $root | ConvertFrom-Json
+    if ($LASTEXITCODE -or $inspection.status -cne 'verified' -or $inspection.installation.contentId -cne $contentId) {
+        throw 'Independent engine and Studio payload checks disagree.'
     }
     Write-Host "Verified Studio content $contentId with $($templates.Count) templates and $($files.Count) file hashes."
 } else {

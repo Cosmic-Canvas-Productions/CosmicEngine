@@ -1,5 +1,7 @@
 # Phase 1C verification ledger
 
+[Running migration report](Phase1CMigrationReport.md)
+
 [Design and decisions](Phase1C.md) · [Build and storage](Phase1CBuild.md) · [Versions, migration and Hub](Phase1CCompatibility.md)
 
 ## Baseline
@@ -16,13 +18,18 @@ On 16 December 2026 the clean local `codex/phase-1b` branch ended at `034d9f9b91
 - [x] Isolate development and verification output. Check dependency reuse and storage preview.
 - [ ] Exercise independent builds, unchanged requests, dependency edits and error handling.
 - [ ] Check the migrated Player, engine, Studio, CLI, MCP, SDK, templates and games.
-- [ ] Verify installation descriptors, legacy readers, pinned choices, unsupported input and a reversible upgrade.
-- [ ] Verify launch status and permission boundaries.
+- [x] Verify installation descriptors, legacy readers, pinned choices, unsupported input and a reversible upgrade.
+- [x] Verify launch status and permission boundaries.
 - [ ] Run clean Windows, SDK and Starline checks. Compare behavior and performance, report failures and recheck preservation.
 
 A checked item requires evidence. Keep historical GPU pressure, the earlier isolated importer failure, startup and camera-cut timing and single-machine coverage visible in the final report.
 
 ## Development checks
+
+- **Versioned package.** [Protocol tests](../Tests/Compatibility.py) with the second trial kit and a trusted 224 installation passed in 49.8 s. The reader also compared the verified archived 171, 284 and Phase 1B kits. Five templates received exact pins. Metadata rejection, source preservation, stale plans, prefab and level identity, isolated validation failure, a published copy and its 80-tick playback passed. Startup reported readiness, repair and trust failure. A private damaged kit failed verification. See `out/Logs/compat01.log` and the [migration log](Phase1CMigrationReport.md).
+
+- **Agent identity.** The project agent checked the engine's declared features separately from granted tools in both the restricted and authoring sessions. All 546 calls passed, including bad source, repair, undo, redo, migration and play checks. See `out/Logs/agentPins.log`.
+- **Starline development player.** A first request took 27.174 s and regenerated 20 assets. An unchanged request took 14.173 s without compiling or regenerating them. The 480 × 270 raster run verified all 315 matrices after 6,420 ticks. The world was `855d044b8be0ca72`, UI `4973812069183f4c` and audio `0721557e73ea6d14`. The 2,568,000 stereo frames produced WAV SHA-256 `AE9F2C679D190788D6B0338B3E185B04777DEF4941E46CF72B70455EC015FA59`. See `out/Logs/dedicated-1.json`, `out/Logs/starRepeat.log` and `out/Tests/StarlineFirst/Run.log`.
 
 - **Authoring and transport.** Studio, Cosmic.Tools and the dedicated Cosmic.MCP executable use common authoring and transport libraries. Studio and the agent agreed on `8009b7a091b645fd` across 32 contested plays. The clock test ran 180,000 ticks with zero managed bytes. A further check decoded 47 PNGs and checked 5,928,805 pixels. The isolated agent passed restricted and trusted sessions including 41 advertised tools, concurrent batches, undo and isolated play with and without explicit `--stdio`. A CLI creation command failed without making a project. The legacy CLI's full managed test also passed. An unchanged kit request after the split took 18.084 s, with no object, compiler, archive, link, shader or cook work. Checked 1,073 local source references after the moves.
 

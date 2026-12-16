@@ -3,6 +3,7 @@
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../../Engine/Version.json" WithCulture="false" LogicalName="Cosmic.Engine.Version.json" />
     <EmbeddedResource Include="../../Samples/Games/Moonwake/Ferry.cs;../../Samples/Games/Moonwake/Lantern.cs;../../Samples/Games/Moonwake/Deck.cs;../../Samples/Games/Moonwake/Assets/Game.scene.json;../../Samples/Games/Moonwake/Assets/Game.library.json"
                       WithCulture="false" LogicalName="Cosmic.Templates.Moonwake.%(Filename)%(Extension)" />
     <Content Include="../../Samples/Games/Moonwake/Assets/Source/Moonwake.gltf;../../Samples/Games/Moonwake/Assets/Source/Moonwake.bin;../../Samples/Games/Moonwake/Assets/Source/Celadon.png;../../Samples/Games/Moonwake/Assets/Source/Ripple.png;../../Samples/Games/Moonwake/Assets/Source/Spun.png;../../Samples/Games/Moonwake/Assets/Source/Stars.png;../../Samples/Games/Moonwake/Assets/Source/Walnut.png"
