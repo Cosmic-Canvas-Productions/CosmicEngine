@@ -167,7 +167,7 @@ internal static partial class Checks
             catch (Exception error) { failure=error; app.Shutdown(1); }
         };
         app.Run();
-        if (failure!=null) throw failure;
+        if (failure!=null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
         shell.Dispose();
         Require(Host.cosmic_view_errors()==0 && Directory.GetFiles(observer.Folder,"*.scene.json").Length==1,
             "Unexpected GPU validation error or abandoned recovery file");

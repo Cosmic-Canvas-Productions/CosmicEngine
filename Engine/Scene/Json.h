@@ -2,6 +2,7 @@
 
 // Private implementation shared by scene, prefab and content codecs.
 #include <yyjson.h>
+#include <Platform/FilePath.h>
 
 #include <algorithm>
 #include <array>
@@ -77,7 +78,7 @@ inline uint64_t readId(const yyjson_val* value) {
 }
 
 inline std::string readFile(const std::filesystem::path& path, size_t maxBytes, size_t padding = 0) {
-    std::ifstream input(path,std::ios::binary | std::ios::ate);
+    std::ifstream input(platform::fileIoPath(path),std::ios::binary | std::ios::ate);
     if (!input) throw std::runtime_error("Cannot open JSON file");
     const auto size = std::streamoff(input.tellg());
     require(size > 0 && uint64_t(size) <= maxBytes,"Invalid JSON file size");

@@ -1,6 +1,6 @@
 # Cosmic Engine · Phase 1C migration report
 
-**In progress · 16 December 2026, 20:39 Athens time**
+**In progress · 16 December 2026, 20:53 Athens time**
 Work is on `codex/phase-1c`. The protected starting point is `baseline-phase-1b` at `034d9f9`. The local Phase 1B candidate is still the known-good fallback.
 
 This is the running migration log. Update the status and append a dated entry after each milestone, material failure or change in direction. Keep measured results separate from planned checks. Times below are local to the development machine. Logs under `out/` belong to this workspace and are excluded from Git.
@@ -14,7 +14,7 @@ This is the running migration log. Update the status and append a dated entry af
 | Preservation | Mid-run check matched 165,193 protected files, 2,242 hashes and all 137 snapshots | Recheck after integrated verification |
 | Source migration | Player, Engine, Studio, Tools, Tests, Templates and Samples have their own responsibilities | Native build passed. SDK consumer checks pending |
 | Daily builds | Independent targets and offline inputs work. A repeat StudioKit build did no compilation, linking, shader or asset work | Inspect final integrated build records |
-| Runtime and agents | Clean native, 41 headless, physics, Player, MCP and Switchyard stages passed | Studio, packaging, native regressions and full Starline |
+| Runtime and agents | Native build, 41 headless, physics, Player, MCP and Switchyard passed. Long-path recovery repaired and retested | Repeat integrated verification, packaging and full Starline |
 | Engine selection and upgrades | Four historical installations identified. Both 224 upgrade trials passed. Relative glTF and GLB dependency checks passed | Repeat against the integrated clean package |
 | Storage | New output measured 9.37 GiB during Studio testing. Drive D had 679.22 GiB free | Track growth against the 40 GiB warning and 50 GiB budget |
 
@@ -100,6 +100,26 @@ The simulated patch trial first rejected a valid higher patch with build metadat
 ### 16 December · 20:39 · Live startup feedback and controlled environment
 
 The first assertion expected a generic rejection instead of the precise missing-argument diagnostic. The [corrected check](../Tests/Managed/StudioChecks/LaunchFeedback.cs) passed all seven malformed cases, including a device filename, and observed startup and opening while the writer was active. Closing before the first frame produced `cancelled`. Closing the reader left exactly one final `ready` event. PNG decoding passed 5,928,805 pixels, 180,000 clock ticks allocated zero managed bytes, and the 32 contested plays matched world `8009b7a091b645fd`. See `out/Temporary/BuildLogs/78ddeff321bd491589e6b71f2a1ceb70.log` and `out/Logs/launchFeedback2.log`. All 66 build-policy checks passed with the caller’s Python and .NET settings restored. See `out/Logs/envCheck.log`. The first clean Studio run also passed checkpoint recovery, prefab placement, model undo, game export and level return.
+
+### 16 December · 20:46 · First integrated attempt stopped at Studio recovery
+
+The isolated Windows run `2e8673ed92d6471aa0191728635e2f4c` at `51c752e` passed its first five stages. During `--documents`, native JSON open failed after Studio wrote two 272-character recovery paths. The original run, logs, recovery documents and checkpoint remain under `out/Clean/out/Tests/Windows-2e8673ed92d6471aa0191728635e2f4c`. Next steps are to isolate long-path handling, add a regression check and run verification on the corrected source.
+
+A separate unchanged StudioKit request took 26.82 s with zero compilers, linkers, shader jobs or cooks. MCP passed its 41-tool session. Under competing load 8,192 scripts with four workers recorded a 0.9615 ms median and 9.2902 ms p99. A controlled comparison with the frozen 1B binaries is pending. See `out/Logs/cleanFull.log`, `mappedKitReuse.json` and `mappedMCP.json`.
+
+### 16 December · 20:50 · Recovery reproduced, corrected and exercised
+
+The same Studio host passed a short document path in 19.38 s and failed at native scene open on a 268-character path. A separate [headless recovery case](../Tests/Managed/StudioChecks/RecoveryTests.cs) reproduced that failure at 361 characters without UI, concurrent edits or a timer. The stack trace now keeps the original open call. See `out/Logs/docShort1.log`, `docLong1.log` and `deepBefore.log`.
+
+The [native file boundary](../Engine/Platform/FilePath.h) now handles deep Windows paths during JSON reads, save staging and no-replace publication. Stored filenames and recovery identity are unchanged. Studio's focused suite passed the read, save, reopen, collision and cleanup checks at 373 characters. The entire document workflow passed at 272 characters with Unicode and an ampersand in the folder name in 20.02 s, including conflict handling, recovery, restore, play and clean shutdown. See `out/Logs/deepAfter.json` and `out/Logs/docDeepRoundtrip.log`. This check is now part of `Test -Suite Studio` and integrated verification.
+
+### 16 December · 20:53 · Alternating script timings against Phase 1B
+
+Before any timing runs, 18 files were copied from the original Release checks to `out/Tests/Scale-1B`. All six project modules matched the recorded Phase 1B digests. Both programs ran 14 layouts with 65,537 transforms and 240 measured ticks per case. The order alternated each round with no other builds or GPU tests. All hot loops reported zero callback and measuring-thread allocations.
+
+The first four rounds retained per-tick traces for 1C. For 8,192 moving groups and four workers, the median of the medians went from 0.7889 ms to 0.8187 ms and the median p99 from 1.1075 ms to 1.2671 ms. The worst 1C tick on that case was 1.7142 ms. The earlier 9.2902 ms p99 under concurrent work did not recur here. The largest relative change was a 19.6% increase in the single-worker grouped median, so eight more rounds were scheduled with identical arguments on both sides. See `out/Benchmarks/ScriptScale1`.
+
+The eight untraced rounds in `out/Benchmarks/ScriptScale2` completed 224 cases. The single-worker grouped median went from 1.3290 to 1.3397 ms (+0.8%). On four workers the grouped median went from 0.7944 to 0.8164 ms (+2.8%), p95 from 1.0202 to 1.0434 ms and p99 from 1.1575 to 1.1704 ms. Across all 14 cases the median relative changes were +0.8% for median, −0.6% for p95 and +0.7% for p99. Individual p99 changes ranged from −9.0% to +14.4% (largest increase on four-worker Layers). Treat these as machine-specific observations. The first run's large single-worker median increase did not persist.
 
 ## Boundaries and recovery
 

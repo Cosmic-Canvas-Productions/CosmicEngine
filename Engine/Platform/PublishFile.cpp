@@ -1,4 +1,5 @@
 #include "PublishFile.hpp"
+#include "FilePath.h"
 
 #include <fstream>
 #include <random>
@@ -21,7 +22,9 @@ namespace cosmic::platform {
 
 void publishNew(const std::filesystem::path& staged, const std::filesystem::path& destination) {
 #if defined(_WIN32)
-    if (!MoveFileExW(staged.c_str(),destination.c_str(),MOVEFILE_WRITE_THROUGH)) {
+    const auto source = fileIoPath(staged);
+    const auto target = fileIoPath(destination);
+    if (!MoveFileExW(source.c_str(),target.c_str(),MOVEFILE_WRITE_THROUGH)) {
         const std::error_code error(int(GetLastError()),std::system_category());
         throw std::filesystem::filesystem_error("Cannot publish new file",staged,destination,error);
     }
@@ -62,6 +65,7 @@ void writeStaged(const std::filesystem::path& path, const std::function<void(std
                  const std::function<void(const std::filesystem::path&)>& publish) {
     auto sibling = path;
     sibling += ".saving-" + std::to_string(std::random_device{}());
+    const auto file = fileIoPath(sibling);
     struct Cleanup {
         const std::filesystem::path& path;
         bool active{};
@@ -69,9 +73,9 @@ void writeStaged(const std::filesystem::path& path, const std::function<void(std
             std::error_code ignored;
             if (active) std::filesystem::remove(path,ignored);
         }
-    } cleanup{sibling};
+    } cleanup{file};
     // Close before cleanup on a writer exception, including on Windows.
-    std::ofstream output(sibling,std::ios::binary | std::ios::noreplace);
+    std::ofstream output(file,std::ios::binary | std::ios::noreplace);
     if (!output) throw std::runtime_error("Cannot create staging file");
     cleanup.active = true;
     write(output);

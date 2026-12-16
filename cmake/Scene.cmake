@@ -16,7 +16,7 @@ add_library(CosmicScene STATIC
     Engine/Scene/OutlineHistory.cpp Engine/Scene/PlayPopulation.cpp
     Engine/Scene/SceneFile.hpp Engine/Scene/SceneFile.cpp
     Engine/Scene/Level.hpp Engine/Scene/Level.cpp
-    Engine/Platform/PublishFile.hpp Engine/Platform/PublishFile.cpp
+    Engine/Platform/FilePath.h Engine/Platform/PublishFile.hpp Engine/Platform/PublishFile.cpp
     "${yyjson_dir}/yyjson.c")
 add_library(Cosmic::Scene ALIAS CosmicScene)
 target_link_libraries(CosmicScene PUBLIC CosmicCore "$<BUILD_INTERFACE:glm::glm>")

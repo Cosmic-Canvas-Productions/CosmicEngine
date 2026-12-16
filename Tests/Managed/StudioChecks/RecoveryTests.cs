@@ -24,10 +24,34 @@ internal static partial class Checks
         Environment.Exit(91);
     }
 
+    // A real recovery name adds over 170 characters to the user's save folder.
+    // Test the native file boundary under the actual Studio checks app host.
+    private static void DeepRecovery(string folder)
+    {
+        using var recovery=new RecoveryStore(RecoveryOptions(Path.Combine(folder,new string('d',96))));
+        var item=recovery.Write(s=>s.Write("""{"cosmicScene":1,"lastId":"0","objects":[]}"""u8),default);
+        Require(item.FileName.Length>260,"Recovery path must exceed the legacy Windows limit");
+        using var project=new Project(item.FileName);
+        Require(project.State.Count==0,"Bad recovery contents");
+        string copy=item.FileName+".copy.json";
+        project.SaveNew(project.State.Revision,copy);
+        using var reopened=new Project(copy);
+        Require(reopened.State.Count==0,"Deep native save did not round trip");
+        project.Create(project.State.Revision,"Keep original");
+        try { project.SaveNew(project.State.Revision,copy); throw new Exception("Deep save overwrote a scene"); }
+        catch (InvalidOperationException) { }
+        using var original=new Project(copy);
+        Require(original.State.Count==0 && !Directory.EnumerateFiles(recovery.Folder,"*.saving-*").Any(),
+            "Failed deep save changed the original or leaked staging files");
+        recovery.Clear();
+        Console.WriteLine($"Recovery read, save and collision passed at {item.FileName.Length} characters.");
+    }
+
     private static void RecoveryTest(string bin,string directory)
     {
         if (Directory.Exists(directory)) throw new IOException("Use a fresh recovery test directory");
         string folder=Directory.CreateDirectory(Path.Combine(directory,"Check & recover Ω")).FullName;
+        DeepRecovery(folder);
         var options=RecoveryOptions(folder);
         var schedule=new RecoverySchedule();
         bool Dirty(int i,long time)=>schedule.Update(((ulong)i,2),time);
