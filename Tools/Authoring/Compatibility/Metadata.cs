@@ -29,6 +29,17 @@ internal static class Metadata
     internal static bool IsKey(string? text) => text is {Length:>0 and <=64} &&
         char.IsAsciiLetterLower(text[0]) && text.All(c=>char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c=='-');
 
+    // Same device and trailing-character rules as Engine/Content/Files.cpp.
+    internal static bool LocalName(string part)
+    {
+        if (part.Length==0 || part.TrimEnd(' ','.')!=part || part.Any(c=>c<' ' || c==127) ||
+            part.IndexOfAny(Path.GetInvalidFileNameChars())>=0) return false;
+        var stem=part.Split('.',2)[0].TrimEnd(' ').ToUpperInvariant();
+        if (stem is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$") return false;
+        return stem.Length!=4 || stem[..3] is not ("COM" or "LPT") ||
+            !(char.IsAsciiDigit(stem[3]) || stem[3] is '¹' or '²' or '³');
+    }
+
     internal static string Hash(ReadOnlySpan<byte> data) => Convert.ToHexString(SHA256.HashData(data));
 
     internal static string HashFile(string path, long limit=1L<<30)

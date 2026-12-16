@@ -29,8 +29,7 @@ internal static class CopyUpgrade
         var parent=Path.GetDirectoryName(destination) ?? throw new IOException("Choose a fresh project folder");
         DirectoryPath(parent);
         string leaf=Path.GetFileName(destination);
-        Require(leaf.Length!=0 && !leaf.StartsWith(".cosmic-",StringComparison.OrdinalIgnoreCase) &&
-            leaf==leaf.TrimEnd(' ','.') && leaf.IndexOfAny(Path.GetInvalidFileNameChars())<0 &&
+        Require(LocalName(leaf) && !leaf.StartsWith(".cosmic-",StringComparison.OrdinalIgnoreCase) &&
             !Within(source,destination) && !Within(destination,source) && !Within(kit,destination) &&
             !Within(destination,kit),"Choose a separate project folder outside the source and installation");
         Require(!Exists(destination),"The upgrade destination already exists");

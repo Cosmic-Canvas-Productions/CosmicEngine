@@ -64,7 +64,7 @@ internal sealed record ProjectVersion(int CosmicVersion,Guid ProjectId,EnginePin
     {
         // A loose source build has no portable installation identity.
         if (Installed.Value is not {} kit) return;
-        var project=ProjectInspection.Inspect(game.Manifest);
+        var project=ProjectInspection.Inspect(game.Manifest,importedByCurrentHost:true);
         WriteNew(Path.Combine(game.Root,FileName),Pin(project,kit,created:true));
     }
 

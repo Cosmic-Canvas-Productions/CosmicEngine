@@ -32,10 +32,11 @@ internal sealed class ProjectInventory
                 string path=prefix+item.Name;
                 Require((item.Attributes&FileAttributes.ReparsePoint)==0,"Links cannot be migrated. Review "+path);
                 Require(names.Count<100000 && path.Length<=1024 && names.Add(path) &&
-                    item.Name.TrimEnd(' ','.')==item.Name && !item.Name.Any(char.IsControl) &&
-                    !item.Name.Contains(':') && !item.Name.Contains('\\'),"Unsupported or ambiguous project name "+path);
+                    LocalName(item.Name),"Unsupported or ambiguous project name "+path);
                 Require(!path.EndsWith(".cosmic-lock",StringComparison.OrdinalIgnoreCase),
                     "The project has an active or unresolved lock. Close its editor and review "+path);
+                // A linked Git checkout can use a .git file with a machine-local path.
+                if (Paths.Equals(path,".git")) { retained.Add(path); continue; }
                 if (item is DirectoryInfo)
                 {
                     if (LocalFolders.Contains(path)) { retained.Add(path); continue; }

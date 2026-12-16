@@ -1,3 +1,6 @@
+using System.Buffers.Binary;
+using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using static Cosmic.Tools.Metadata;
 
@@ -54,32 +57,80 @@ internal sealed record ProjectInspection(string Root,Guid Id,string Name,int Pro
     // every directory before reading a dependency. Never follow a URL.
     private static string Source(string assets,string? name)
     {
-        if (string.IsNullOrEmpty(name) || name.Length>1024 || name.Contains('\\') || name.Contains(':'))
+        if (string.IsNullOrEmpty(name) || Encoding.UTF8.GetByteCount(name)>2048 || name.Contains('\\') || name.Contains(':'))
             throw new InvalidDataException("Invalid model source path");
         string path=assets;
         var parts=name.Split('/');
         for (int i=0;i<parts.Length;i++)
         {
             string part=parts[i];
-            Require(part.Length!=0 && part!="." && part!=".." && part.TrimEnd(' ','.')==part &&
-                !part.Any(char.IsControl) && part.IndexOfAny(Path.GetInvalidFileNameChars())<0,"Unsafe model source path");
+            Require(LocalName(part),"Unsafe model source path");
             path=Path.Combine(path,part);
             Regular(path,i!=parts.Length-1);
         }
         return path;
     }
 
-    private static void Library(string assets,JsonElement json)
+    // Native localUri permits leading "./" segments, including an escaped
+    // dot, but never escaped separators, remote URLs, queries or parents.
+    private static string LocalUri(string uri)
+    {
+        Require(uri.Length is >0 and <=6144 && !uri.Contains('?') && !uri.Contains('#'),"Invalid glTF file URI");
+        var data=Encoding.UTF8.GetBytes(uri);
+        Require(data.Length<=6144,"Oversized glTF file URI");
+        int count=0;
+        for (int i=0;i<data.Length;i++)
+        {
+            byte c=data[i];
+            if (c=='%')
+            {
+                if (i+2>=data.Length || !byte.TryParse(data.AsSpan(i+1,2),NumberStyles.AllowHexSpecifier,
+                        CultureInfo.InvariantCulture,out c) || c=='/' || c=='\\')
+                    throw new InvalidDataException("Unsafe percent escape in glTF URI");
+                i+=2;
+            }
+            data[count++]=c;
+        }
+        int start=0;
+        while (start+1<count && data[start]=='.' && data[start+1]=='/') start+=2;
+        return new UTF8Encoding(false,true).GetString(data,start,count-start);
+    }
+
+    private static JsonDocument ModelJson(string model)
+    {
+        const int limit=64<<20;
+        if (!Path.GetExtension(model).Equals(".glb",StringComparison.OrdinalIgnoreCase))
+            return Document(model,limit);
+        // Binary glTF can also name external resources. Read only the
+        // bounded JSON chunk and leave mesh data to the trusted importer.
+        using var file=Metadata.Read(model,1L<<30);
+        Span<byte> header=stackalloc byte[20];
+        file.ReadExactly(header);
+        uint size=BinaryPrimitives.ReadUInt32LittleEndian(header[12..]);
+        Require(header[..4].SequenceEqual("glTF"u8) && BinaryPrimitives.ReadUInt32LittleEndian(header[4..])==2 &&
+            BinaryPrimitives.ReadUInt32LittleEndian(header[8..])==file.Length && header[16..].SequenceEqual("JSON"u8) &&
+            size is >0 and <=limit && size%4==0 && size<=file.Length-header.Length,"Invalid binary glTF header");
+        var json=GC.AllocateUninitializedArray<byte>((int)size);
+        file.ReadExactly(json);
+        return JsonDocument.Parse(json,new JsonDocumentOptions { MaxDepth=48,AllowDuplicateProperties=false });
+    }
+
+    private static void Library(string assets,Guid project,JsonElement json)
     {
         if (!json.TryGetProperty("sources",out var sources) || sources.ValueKind!=JsonValueKind.Array ||
-            sources.GetArrayLength() is <1 or >4096) throw new InvalidDataException("Invalid library sources");
+            sources.GetArrayLength() is <1 or >=16384) throw new InvalidDataException("Invalid library sources");
+        HashSet<string> visited=new(Paths);
         foreach (var item in sources.EnumerateArray())
         {
             if (item.ValueKind!=JsonValueKind.Object || !item.TryGetProperty("file",out var file) ||
                 file.ValueKind!=JsonValueKind.String) throw new InvalidDataException("Missing library source path");
+            if (item.TryGetProperty("model",out var metadata))
+                Require(metadata.TryGetProperty("project",out var owner) &&
+                    Guid.TryParseExact(owner.GetString(),"N",out var id) && id==project,
+                    "Imported model belongs to a different project");
             string model=Source(assets,file.GetString());
-            if (!Path.GetExtension(model).Equals(".gltf",StringComparison.OrdinalIgnoreCase)) continue;
-            using var gltf=Document(model);
+            if (!visited.Add(model)) continue;
+            using var gltf=ModelJson(model);
             foreach (var name in new[]{"buffers","images"})
             {
                 if (!gltf.RootElement.TryGetProperty(name,out var entries)) continue;
@@ -88,14 +139,14 @@ internal sealed record ProjectInspection(string Root,Guid Id,string Name,int Pro
                 {
                     if (!entry.TryGetProperty("uri",out var field)) continue;
                     string uri=field.GetString() ?? throw new InvalidDataException("Missing glTF dependency");
-                    if (!uri.StartsWith("data:",StringComparison.OrdinalIgnoreCase))
-                        Source(Path.GetDirectoryName(model)!,Uri.UnescapeDataString(uri));
+                    if (!uri.StartsWith("data:",StringComparison.Ordinal))
+                        Source(Path.GetDirectoryName(model)!,LocalUri(uri));
                 }
             }
         }
     }
 
-    internal static ProjectInspection Inspect(string input)
+    internal static ProjectInspection Inspect(string input,bool importedByCurrentHost=false)
     {
         string path=Path.GetFullPath(input);
         if (!Directory.Exists(path) && !Path.GetFileName(path).Equals(GameWorkspace.FileName,StringComparison.OrdinalIgnoreCase))
@@ -118,10 +169,15 @@ internal sealed record ProjectInspection(string Root,Guid Id,string Name,int Pro
         }
         else
         {
-            using var metadata=Document(game.Assets);
+            using var metadata=Document(game.Assets,game.Imported ? 8<<20 : 32<<20);
             var json=metadata.RootElement;
             data=Format(json,game.Imported ? "cosmicLibrary" : "cosmicAssets",2);
-            if (game.Imported) Library(assets,json);
+            if (game.Imported)
+            {
+                // Publication follows successful native import. Do not reparse
+                // potentially large model inputs to create a new project's pin.
+                if (!importedByCurrentHost) Library(assets,game.Id,json);
+            }
             else Require(json.TryGetProperty("meshes",out var meshes) && meshes.ValueKind==JsonValueKind.Array &&
                 json.TryGetProperty("materials",out var materials) && materials.ValueKind==JsonValueKind.Array,
                 "Invalid gallery catalog");

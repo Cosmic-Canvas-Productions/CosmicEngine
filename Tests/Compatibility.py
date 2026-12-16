@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import uuid
 
@@ -119,6 +120,60 @@ def check_pins(tool, kit, work, options):
         query(options.development, "--check-compatibility", game, "--development", status="compatible")
     print("Metadata, pin enforcement, operation selection and malformed inputs passed", flush=True)
     return source, info
+
+
+def check_library(tool, kit, work):
+    # Reproduce valid input accepted by the native importer. Stay on private
+    # copies while testing metadata-only discovery of malformed dependencies.
+    source = work/"Relative source"
+    shutil.copytree(Path(__file__).resolve().parents[1]/"Samples/Games/Meridian/Assets/Source", source)
+    model = source/"Meridian.gltf"
+    gltf = read(model)
+    require(gltf["buffers"][0]["uri"] == "Meridian.bin", "Unexpected Meridian source layout")
+    gltf["buffers"][0]["uri"] = "./Meridian.bin"
+    write(model, gltf)
+    game = work/"Relative model Ω"
+    run(["dotnet", tool, "--create-project", game, "--name", "Relative & Ω",
+         "--source", model, "--size", 32, "--density", 1])
+    before = inventory(game)
+    inspection = query(tool, "--inspect-project", game, status="versioned")["project"]
+    require(inspection["content"] == "library", "Unrecognized imported project")
+    query(tool, "--check-compatibility", game, "--kit", kit, status="exact")
+    require(before == inventory(game), "Discovery changed the imported game")
+    model = game/"Assets/Source/Meridian.gltf"
+
+    def check(uri, status):
+        gltf["buffers"][0]["uri"] = uri
+        if model.suffix == ".glb":
+            chunk = json.dumps(gltf).encode("utf-8")
+            chunk += b" " * (-len(chunk) % 4)
+            model.write_bytes(struct.pack("<4sIIII", b"glTF", 2, 20+len(chunk), len(chunk), 0x4e4f534a) + chunk)
+        else:
+            write(model, gltf)
+        query(tool, "--inspect-project", game, status=status, error=status != "versioned")
+
+    for uri in ("%2e/Meridian.bin", "././Meridian.bin", "Meridian%2Ebin"):
+        check(uri, "versioned")
+    for uri in ("../Meridian.bin", "%2e%2e/Meridian.bin", ".%2fMeridian.bin", "%5cMeridian.bin",
+                "%xx.bin", "%00", "%FF", "C:/bad", "NUL.bin", "https://example.invalid/a", "x?y", "x#y"):
+        check(uri, "review-required")
+    check("./absent.bin", "missing-dependency")
+    check("./Meridian.bin", "versioned")
+    library = game/"Assets/Game.library.json"
+    recipe = read(library)
+    recipe["sources"][0]["file"] = "Source/Meridian.glb"
+    write(library, recipe)
+    model = model.with_suffix(".glb")
+    check("./Meridian.bin", "versioned")
+    check("missing.bin", "missing-dependency")
+    check("./Meridian.bin", "versioned")
+    model.write_bytes(model.read_bytes()[:-1])
+    query(tool, "--inspect-project", game, error=True, status="review-required")
+    check("./Meridian.bin", "versioned")
+    recipe["sources"][0]["model"]["project"] = uuid.uuid4().hex
+    write(library, recipe)
+    query(tool, "--inspect-project", game, error=True, status="review-required")
+    print("Imported library, relative glTF and GLB dependencies and unsafe paths passed", flush=True)
 
 
 def upgrade(tool, kit, work, source, options):
@@ -269,6 +324,7 @@ def main():
     work.mkdir(parents=True)
     tool = cli(kit)
     source, info = check_pins(tool, kit, work, options)
+    check_library(tool, kit, work)
     dest, broken = upgrade(tool, kit, work, source, options)
     launch(kit, work, dest, broken, info)
     damaged(tool, kit, work)
