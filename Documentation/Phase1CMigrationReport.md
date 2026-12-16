@@ -1,24 +1,35 @@
 # Cosmic Engine · Phase 1C migration report
 
-**In progress · 16 December 2026, 23:20 Athens time**
-Work is on `codex/phase-1c`. The protected starting point is `baseline-phase-1b` at `034d9f9`. The local Phase 1B candidate is still the known-good fallback.
+**Complete locally · 16 December 2026, 23:38 Athens time**
 
-This is the running migration log. Update the status and append a dated entry after each milestone, material failure or change in direction. Keep measured results separate from planned checks. Times below are local to the development machine. Logs under `out/` belong to this workspace and are excluded from Git.
+The migration is on `codex/phase-1c`. The local Windows x64 candidate came from clean commit `da646bd`. Later commits cover verification, checkpoint handling and documentation. The protected starting point is `baseline-phase-1b` at `034d9f9`.
+
+[Play Starline with isolated saves](../out/Staging/Phase1C-RC/Play%20Starline.cmd) · [Open Starline in Studio](../out/Staging/Phase1C-RC/Open%20Starline.cmd) · [Candidate instructions](../out/Staging/Phase1C-RC/README.md) · [Checksums](../out/Staging/Phase1C-RC/SHA256SUMS.txt)
 
 [Decisions and sequence](Phase1C.md) · [Verification ledger](Phase1CVerification.md) · [Build guide](Phase1CBuild.md) · [Project and Hub contract](Phase1CCompatibility.md)
 
 ## Status
 
-| Area | Evidence to date | Next check |
+| Area | Result | Evidence |
 | --- | --- | --- |
-| Preservation | [All 16,649 original Phase 1B records](../out/Logs/Phase1BChangesReview.json) matched. Four additions are in RC user data. All 1,042 archived and 208 installed payload files matched their hashes | Recheck the original protected inventory, wide scan and project files after packaging |
-| Source migration | All 20 SDK tests and previous Lightwell client passed. All 596 SDK headers, 15 original targets, 159 C# public types and 3,737 declared members retained. Nine Player pairs checked | Compare game methods across regenerated exports |
-| Daily builds | Independent targets and 23 offline inputs exercised. Unchanged StudioKit produced no new compiler, linker, shader or asset work. The documentation-only plan selected no targets | Review final output sizes and confirm cleanup remains preview-only |
-| Runtime and agents | All 15 Windows stages passed, including 148 native cases with 95 GPU cases. [Every one of 11 raw differences](../out/Logs/LinearRepeatSummary.json) was reproducible within a build | Earlier games, Starline editing and recording, package relocation |
-| Engine selection and upgrades | [Installed protocol passed](../out/Logs/compat03.log) with historical 171, 224, 284 and Phase 1B. Reviewed 224, same-version and [Starline](../out/Logs/upgradeChecked.log) copies passed | Check original and new Starline players with private saves |
-| Storage | [25.266 GiB](../out/Logs/afterRenderStorage.log) of new output. 663.29 GiB free, no redirected entries | Measure the Starline recording and packages against the 40 GiB warning and 50 GiB budget |
+| Preservation | Verified 165,193 protected records, 2,242 hashes and 137 snapshots. All 1,042 archived and 208 installed Phase 1B payload files matched. | [Final checks and user-data additions](Phase1CVerification.md#historical-candidate-and-recovery-data) |
+| Source migration | 20 SDK tests and the prior Lightwell client passed. All 596 public headers, 15 existing targets, 159 C# public types and 3,737 declared members retained. | [SDK and Windows](Phase1CVerification.md#windows-results) · [Game methods](../out/Logs/methodsFinal.log) |
+| Daily builds | Independent targets and 23 offline inputs exercised. An unchanged StudioKit request produced no compiler, linker, shader or asset work. A documentation-only plan selected no targets. | [Development checks](Phase1CVerification.md#development-checks) |
+| Runtime and agents | 15 of 15 Windows stages and 23 of 23 Starline stages passed. All 3,210 recorded images and 2,568,000 stereo frames matched. | [Windows](../out/Clean/out/Tests/Windows-be0eb807c5094b1586b9c9343376d543/Verification.md) · [Starline](Phase1CVerification.md#starline-comparison) |
+| Engine selection and upgrades | Historical installations 171, 224, 284 and Phase 1B tested. Copy upgrades, launch status, private saves and a relocated Studio and MCP project passed. | [Compatibility](Phase1CVerification.md#installed-compatibility-and-hub-protocol) · [Saves](Phase1CVerification.md#cross-version-saves) |
+| Local candidate | Seven archives, 1,066 archived files and 217 installed files verified. The relocated export completed the game with zero validation errors. | [Review and recovery](Phase1CVerification.md#local-candidate-and-recovery) |
+| Storage | 33.580 GiB under `out/`, below the 40 GiB warning and 50 GiB budget. 654.97 GiB free. No cleanup deletions. | [Disk report](../out/Logs/StorageFinal.json) · [Preview](../out/Logs/PreviewFinal.json) |
+
+## What remains open
+
+- These measurements cover one Windows machine. The native test cases took 26.1% longer in total than in Phase 1B. [Startup time and peak memory](Phase1CVerification.md#controlled-startup-and-script-checks) varied between launches. All six Sponza camera cuts exceeded 16.67 ms. The [steady frame samples](Phase1CVerification.md#lightwell-and-sponza) stayed within that budget.
+- The additional [strict image comparison](Phase1CVerification.md#repeatability-of-all-eleven-differences) matched 1,006 of 1,017 files exactly. For each of the 11 OpenEXR differences, repeated runs of a single executable produced both original hashes. The cause remains open.
+- [Studio creation](Phase1CVerification.md#interrupted-studio-stage) failed once with access denied. It passed on resume and in isolated trials. The Windows 269 graphics pipeline crash and the isolated Phase 1B importer exit also remain unexplained.
+- Five new files appeared in the older Phase 1B candidate's `UserData`, including two save generations. Their origin is unknown. All five remain in place. The [comparison](../out/Logs/Phase1BFinalReview.json) recorded four additions because the Studio cache predated that supplementary inventory.
 
 ## Migration log
+
+Each entry records the state at that time, including failed attempts and the checks that followed. Times are local to Athens. The evidence under `out/` is local to this workspace and excluded from Git.
 
 ### 16 December · 19:01–19:15 · Baseline and build boundaries
 
@@ -330,6 +341,38 @@ The [installed protocol tests](../out/Logs/compat03.log) passed in 74.2 s. The r
 The [first upgrade](../out/Logs/upgradeFinal.log) stopped at an assertion for the fixed-callback byte count. The test had omitted `--diagnostics`. The [corrected trial](../out/Logs/upgradeChecked.log) used a fresh copy. The engine did not change. All 61 original files were preserved and the new copy received the selected API and pin. The game reproduced all 6,420 ticks, 315 matrices, the HUD and 2,568,000 stereo frames. The game showed zero allocated callback bytes, dropped ticks, retries and validation errors. The two trials agreed on the final game picture and audio. All [52 compiled methods](../out/Logs/upgradeMethods.log) matched Phase 1B. The [111 differing editor pixels](../out/Logs/UpgradeStudioPixels.json) were in the status bar where Studio reports load time.
 
 The private [older game trials](../out/Logs/priorGamesFinal.log) matched both original and newly exported Moonwake at 1,848 ticks, 60 matrices and world `4c5c911ff4fa9bce`. Both final pictures had the same SHA-256. Sunspire replay and saves are running.
+
+### 16 December · 23:22 · Sunspire saves completed and the new Starline project reached Studio
+
+Moonwake and Sunspire passed all checks in 104.5 s. Sunspire repeated 1,592 ticks and 63 matrices with world `86eb81680d9bf89f`. Studio completed 251 requests and matched all 14 pictures. Four launches agreed with uninterrupted play, matching three records and all five save pictures. Copies of the historical save records passed too.
+
+The [new Starline run](../out/Clean/out/Tests/Starline-Final/Stages.csv) started from the clean package revision after rechecking 67 Studio files and five templates. The 62-file editable archive adds a pin to the previous 61 entries. Only the API, packaging check and preparation script differ. The pin identifies the selected kit and requires audio, characters and game UI. Eleven stages passed. [Course and contact checks](../out/Clean/out/Tests/Starline-Final/Logs/Checks.log) matched the Phase 1B totals of 668 save trials, 8,449 comparisons, 2,661,435 pose pairs and 6,960 contacts. The perfect route earned 11,200 points with all 36 stars and no hits. The editor workflow is in progress.
+
+### 16 December · 23:26 · Strict Starline play, editing and short recording checks passed
+
+The first 21 of 23 Starline stages passed. Editing covered transform, undo, redo, stale requests, save, reopen, play, stop and changed exports. The two exports and extracted player matched all 24 files and 86,580,006 bytes. The [course evidence](../out/Clean/out/Tests/Starline-Final/Course.json) includes 58,895 updates, 892 Studio calls, 764 tool calls, 44 views and 40 UI and audio checks. Direct and resumed captures each matched their respective references. The 24-frame 720p test recorded 38,400 stereo frames. The full 1080p recording is in progress with a 6 GiB image limit.
+
+All 7,980 steady intervals in the five offscreen runs were within 16.67 ms. First submission took 4,657.6 ms on the initial ray query run and 3,512.3 ms on the first raster run, with zero applicable cache hits on each. Compared with 1B these runs used 301 and 209 MiB more peak working set. The other three launches had full application hits and reached first submission in 318 to 324 ms. A controlled repeat with both launch orders will check whether the pattern also occurs on the earlier release.
+
+### 16 December · 23:32 · All 23 Starline stages and the independent replay audit passed
+
+The [final run](../out/Clean/out/Tests/Starline-Final/Stages.csv) took 513.03 s of measured stages. The [full take](../out/Clean/out/Tests/Starline-Final/Film.json) contains 3,210 distinct images at 1920 × 1080 and 60 fps, 4,876,332,942 image bytes and 2,568,000 stereo frames. The recorder process took 278.65 s. The [independent evidence comparison](../out/Logs/StarlineEvidence.json) verified the Phase 1B recording manifests, the new images, audio and input hashes, 18 standalone pictures, 17 standalone stereo tracks and all 6,420 ticks in each of two five-launch script profiles. Both profiles had zero callback and managed heap bytes.
+
+[Sixteen controlled game launches](../out/Benchmarks/StarlineLaunch/Summary.json) produced one final image hash per mode. No steady interval exceeded 16.67 ms. First submission took 4,256 ms for ray queries and 3,820 ms for rasterization on the first private 1C copy. The same bytes in a fresh copy reached 371 and 318 ms with no application cache hits. The reversed order did not reproduce the spike. The effect remains open. See [the timing table](Phase1CVerification.md#offscreen-timing-and-memory).
+
+### 16 December · 23:36 · Private saves, relocation and the seven archives passed
+
+The [save test](../out/Logs/crossFinal.log) alternated the original Starline player and the 1C export in one isolated profile through ticks 1,200, 2,620, 4,204, 6,120 and 6,420. Both players agreed on the world, 315 matrices, picture, audio, UI and save receipt. A copy of the archived tick 6,120 save also reproduced the ending. In [eight alternating trials](../out/Benchmarks/StarlineRoutesVerified/Summary.json), all non-timing trace data matched across 75,768 updates with zero callback bytes. The median of route medians moved from 35.2 to 35.5 µs for the perfect route and from 36.55 to 36.4 µs for practice. The first comparison script stopped before play because it compared different native hosts. The [corrected check](../out/Logs/routeTrialsVerified.log) used corresponding hosts.
+
+[Packaging](../out/Logs/packageFinal.log) assembled the [local candidate](../out/Staging/Phase1C-RC/README.md) from clean revision `da646bd`. The [integrity audit](../out/Logs/CurrentPackageAudit.json) verified 11 checksums, 1,066 archived files and 217 installed files. In the [relocation trial](../out/Logs/relocateFinal.log), a path with spaces, an ampersand and Unicode worked for Studio, MCP configuration, 6,420 contact samples, export and replay. The ordinary export used the enclosing Git revision in its metadata. A separate export using the original revision matched all 24 archived files exactly. [Method bodies and signatures](../out/Logs/methodsFinal.log) matched the original games for all 52 Starline, 29 Sunspire and 52 Moonwake methods.
+
+### 16 December · 23:37 · Preservation and storage checks completed
+
+The [final inventory](../out/Logs/preserveFinal.log) verified 165,193 protected records, 2,242 hashes and 137 snapshots. The [wider scan](../out/Logs/widePreservationFinal.log) matched the earlier post-Windows inventory, including 697,352 files in `build/`. The [supplementary Phase 1B comparison](../out/Logs/Phase1BFinalReview.json) matched all 16,649 previously listed files by size and last-write time. The same four additions remain in `RC/UserData`. The earlier Studio cache was already present when this supplementary inventory was taken. The writing process remains unknown. All five files have been retained.
+
+[Storage](../out/Logs/StorageFinal.json) measured 33.580 GiB under `out/`, with 654.97 GiB free. No redirected entries were found. The [cleanup preview](../out/Logs/PreviewFinal.json) selected zero files and removed nothing. The handoff, roadmap and project guides now link to the verified local candidate.
+
+The closing source check matched all 14 moved game scripts and 42 other game inputs to their Phase 1B Git blobs. The documentation checks resolved 2,169 references to tracked paths, plus 132 heading references and 745 local evidence and workspace links in the reviewed guides. No case collisions or missing references were found in those checks. Phase 1C ends with local verification on this Windows machine.
 
 ## Boundaries and recovery
 

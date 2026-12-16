@@ -1,8 +1,8 @@
 # Phase 1C · Standardizing Cosmic development
 
-The [migration report](Phase1CMigrationReport.md) tracks progress and issues in chronological order.
+**Verified locally on 16 December 2026.** The [migration report](Phase1CMigrationReport.md) records the timeline and issues. Start with the [local Windows candidate](../out/Staging/Phase1C-RC/README.md) or the [verification results](Phase1CVerification.md).
 
-**Approved 16 December 2026.** This is the decision record and implementation plan. [Results and remaining work](Phase1CVerification.md) tracks what has actually been exercised. Start here after a handoff. The source baseline is the local tag `baseline-phase-1b` at `034d9f9`. Keep the integrated [Phase 1B report](Phase1B.md), its [local candidate](../build/Phase1B/RC/README.md) and the original `baseline-284`.
+**Approved 16 December 2026.** This is the decision record and implementation plan. The [verification ledger](Phase1CVerification.md) identifies the tested revision and residual risks. Start here after a handoff. The source baseline is the local tag `baseline-phase-1b` at `034d9f9`. Keep the integrated [Phase 1B report](Phase1B.md), its [local candidate](../build/Phase1B/RC/README.md) and the original `baseline-284`.
 
 ## Decisions
 
@@ -48,7 +48,7 @@ Begin in the owning directory and use [the build guide](Phase1CBuild.md) to sele
 | `Managed/Highline`, `MarbleRack`, `Meridian`, `Moonwake`, `Orbit`, `Relay` and `Switchyard` | [Samples/Games](../Samples/Games/) | Sample-specific data and scripts. [Starline](../Samples/Starline/) retains its editable project and recording workflow. |
 | `Managed/Directory.Build.props` | [Cosmic.Managed.props](../Tools/Build/Cosmic.Managed.props) | Compiler settings, stable Release paths and output routing. Each owning subtree imports it through a local props file. |
 
-Update source include paths, project references and build scripts using this map. Existing installed projects and exported games keep their own layout. A migration of source directories does not require opening or resaving a game. Use `git diff --name-status -M10% baseline-phase-1b bf0a5ad` to inspect the local move history, including small rewritten project files. Git infers moves by similarity. Use the component split above when one source now has several owners.
+Update source include paths, project references and build scripts using this map. Existing installed projects and exported games keep their own layout. A migration of source directories does not require opening or resaving a game. Use `git diff --name-status -M10% baseline-phase-1b da646bd` to inspect the local move history, including small rewritten project files. Git infers moves by similarity. Use the component split above when one source now has several owners.
 
 ## Delivery sequence
 

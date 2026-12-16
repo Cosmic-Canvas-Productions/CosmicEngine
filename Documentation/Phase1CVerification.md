@@ -1,12 +1,12 @@
 # Phase 1C verification ledger
 
-[Running migration report](Phase1CMigrationReport.md)
+[Migration report](Phase1CMigrationReport.md)
 
 [Design and decisions](Phase1C.md) · [Build and storage](Phase1CBuild.md) · [Versions, migration and Hub](Phase1CCompatibility.md)
 
 ## Baseline
 
-On 16 December 2026 the clean local `codex/phase-1b` branch ended at `034d9f9b9182d1faf6f2c9ec3f7a33de511f68ab`. The annotated `baseline-phase-1b` tag points there. Work continues on `codex/phase-1c`. The original source, local main, 284 reference, Studio 224 and Phase 1B candidate are separate from new output.
+On 16 December 2026 the clean local `codex/phase-1b` branch ended at `034d9f9b9182d1faf6f2c9ec3f7a33de511f68ab`. The annotated `baseline-phase-1b` tag points there. The migration is on `codex/phase-1c`. The original source, local main, 284 reference, Studio 224 and Phase 1B candidate are separate from new output.
 
 - The read-only [preservation check](../build/Phase1B/Preservation.py) matched 165,193 protected file records and 2,242 checksums. Drive D began at 739,450,245,120 bytes free.
 - The Studio 224, 284 and Phase 1B file lists, byte counts, SHA-256 digests and payload IDs matched across 48, 59 and 59 entries. Studio 224 lacks character project support. All three declare project format 1.
@@ -17,12 +17,36 @@ On 16 December 2026 the clean local `codex/phase-1b` branch ended at `034d9f9b91
 - [x] Record decisions, preserve the baseline and check historical input identities.
 - [x] Isolate development and verification output. Check dependency reuse and storage preview.
 - [x] Exercise independent builds, unchanged requests, dependency edits and error handling.
-- [ ] Check the migrated Player, engine, Studio, CLI, MCP, SDK, templates and games.
+- [x] Check the migrated Player, engine, Studio, CLI, MCP, SDK, templates and games.
 - [x] Verify installation descriptors, legacy readers, pinned choices, unsupported input and a reversible upgrade.
 - [x] Verify launch status and permission boundaries.
-- [ ] Run clean Windows, SDK and Starline checks. Compare behavior and performance, report failures and recheck preservation.
+- [x] Run clean Windows, SDK and Starline checks. Compare behavior and performance, report failures and recheck preservation.
 
-A checked item requires evidence. Keep historical GPU pressure, the earlier isolated importer failure, startup and camera-cut timing and single-machine coverage visible in the final report.
+These results cover one Windows machine. See [timings](#windows-results), [image differences](#exact-image-comparison) and [preservation and open issues](#final-preservation-and-disk-use) for limits on those results.
+
+## Local candidate and recovery
+
+[Play Starline with isolated saves](../out/Staging/Phase1C-RC/Play%20Starline.cmd) · [Open Starline in Studio](../out/Staging/Phase1C-RC/Open%20Starline.cmd) · [Review instructions](../out/Staging/Phase1C-RC/README.md) · [Seven ZIP archives](../out/Staging/Phase1C-RC/Archives/) · [Checksums](../out/Staging/Phase1C-RC/SHA256SUMS.txt)
+
+The Windows x64 candidate contains 229 files and 491,501,804 bytes before first use. The [archive and installation audit](../out/Logs/CurrentPackageAudit.json) verified 11 top-level checksums, 1,066 archive file entries and 217 installed files. The [candidate inspection](../out/Logs/auditCandidate.log) verified the project pin, scripting assembly and relative links in the candidate, Studio and project guides. The SHA-256 of `SHA256SUMS.txt` is `E6683F6ADEFC16C027AC0EA6456FCA21803D5426AB25A54E84155C94DEB9C7FE`.
+
+The [relocation test](../out/Logs/relocateFinal.log) used `out/Tests/Relocated & review Ω`. Studio opened the trusted project. Its default MCP configuration used only relocated files and granted no extra permissions. Unicode paths reproduced all 6,420 foot contact samples. The ordinary export replay matched the 1280 × 720 reference, all 315 final matrices, the world state, UI and audio with zero validation errors, dropped ticks and managed fixed callback bytes.
+
+The .NET SDK stamped the ordinary export with the enclosing checkout's revision `89d1558`. The archive used `da646bd`. A second export in a separate directory with the original revision metadata reproduced all 24 archived files exactly. The [compiled game comparison](../out/Logs/methodsFinal.log) matched the original 52 Starline method bodies and signatures in the clean, packaged, ordinary and second exports. It also matched 29 Sunspire and 52 Moonwake methods.
+
+To reproduce the check from the workspace with the trusted verification runs below, use PowerShell 7.4 or newer. The first command assembles existing packages. The second runs the trusted project, compiles its scripts and tests the resulting game. Each run needs two new directories. Use `-CompareReferenceImages` for the reference hardware and driver.
+
+~~~powershell
+$windows = '.\out\Clean\out\Tests\Windows-be0eb807c5094b1586b9c9343376d543'
+$starline = '.\out\Clean\out\Tests\Starline-Final'
+$run = [guid]::NewGuid().ToString('N').Substring(0,8)
+$candidate = ".\out\Staging\Review-$run"
+$private = ".\out\Tests\Relocated & review Ω-$run"
+.\Tools\PackageCandidate.ps1 -WindowsVerification $windows -StarlineVerification $starline -Destination $candidate
+.\Tools\TestCandidate.ps1 -TrustedCandidate $candidate -OutputDirectory $private -StarlineVerification $starline -CompareReferenceImages
+~~~
+
+For recovery, keep the [Phase 1B installation](../build/Phase1B/RC/README.md), the original project and its saves together. An upgrade writes to a new project directory. Reopen the original with its prior engine and use a private save folder when comparing versions. Preserve the local verification evidence and both candidates. This branch has not been merged or published.
 
 ## Package identity
 
@@ -132,6 +156,12 @@ Five files under the Phase 1B candidate's `UserData` had new dates. A Studio cac
 
 A [separate checksum pass](../out/Logs/OriginalPackageAudit.json) verified the 11 Phase 1B release candidate checksums, all 1,042 file entries across seven ZIPs, 123 installed Studio files, 61 editable project files and the 24-file installed game. The existing 21 generated project Library files are outside the archive. Checks on archived ZIPs use file entries and verify the checksum of each complete archive, including any directory records.
 
+## Final preservation and disk use
+
+The [post-package check](../out/Logs/preserveFinal.log) verified 165,193 protected records, 2,242 hashes and 137 snapshot directories. The [wider scan](../out/Logs/widePreservationFinal.log) matched the post-Windows inventory, including 697,352 files and 236,023 directories in `build/`. The [final Phase 1B comparison](../out/Logs/Phase1BFinalReview.json) confirmed the same four additions since the supplementary inventory, no deletions and no changed size or last-write time among its 16,649 original entries. The metadata scan and the selected content checks cover different sets of files.
+
+The [storage report](../out/Logs/StorageFinal.json) measured 36,056,238,563 bytes (33.580 GiB) under `out/`, with 654.97 GiB free and no redirected entries. This stays below the 40 GiB warning and 50 GiB budget. The clean checkout and its verification runs account for 23.14 GiB. The [cleanup preview](../out/Logs/PreviewFinal.json) identified no eligible files and removed nothing.
+
 **Open issues.** The isolated [Phase 1B importer exit](Phase1B.md#verification) still has no known cause. The earlier attempts included 32 successful repetitions. Phase 1C passed the [managed content checks](../out/Clean/out/Tests/Windows-be0eb807c5094b1586b9c9343376d543/Logs/Managed.log). Keep the original importer and graphics incidents, the Studio interruption and timing observations available for investigation. The recovery copy is on the same drive as the workspace. A local pass cannot establish clean installation or performance across other devices.
 
 ## Comparing two verification runs
@@ -176,7 +206,71 @@ The [first isolated trial](../out/Logs/upgradeFinal.log) validated a copy of the
 
 Studio reached [ready](../out/Tests/UpgradeStarlineDiagnostics/Launch.jsonl) for the selected installation. The [upgraded game](../out/Tests/UpgradeStarlineDiagnostics/Player.log) ran 6,420 ticks, reproduced 315 world matrices and the UI and audio hashes, and reported zero retries, dropped ticks, managed fixed-callback bytes and validation errors. The 2,568,000 stereo frames matched the reference SHA-256. All 52 [game methods](../out/Logs/upgradeMethods.log), the final game image and the audio agreed across the two upgrade attempts. In the 1,660 × 982 Studio screenshots, [111 pixels](../out/Logs/UpgradeStudioPixels.json) differed in a 19 × 9 rectangle in the status bar where the displayed script load times were 3,914 and 3,861 ms.
 
+## Earlier games
+
+The [Moonwake and Sunspire checks](../out/Logs/priorGamesFinal.log) matched 34 source files, their checksum list, six harness sources and 72 original export files before starting. The tests used private copies. Both projects stayed unpinned.
+
+| Original versus exported from 1C | Ticks | World matrices | Final world | Last picture |
+| --- | ---: | ---: | --- | --- |
+| Moonwake | 1,848 | 60 | `4c5c911ff4fa9bce` | Identical |
+| Sunspire | 1,592 | 63 | `86eb81680d9bf89f` | Identical |
+
+Sunspire reproduced the two routes and recovery traces. Each route exercised 52 saves and 1,378 comparisons. Studio completed 251 requests, matched 14 views and restored the edit scene. The standalone save trial compared four launches with uninterrupted play, matched three records and all five pictures, then checked copies of the original saves. The game won at tick 1,496 and reached tick 1,592. All checks passed in 104.5 s.
+
 ## Starline comparison
+
+### Measured results
+
+All [23 stages](../out/Clean/out/Tests/Starline-Final/Stages.csv) passed. Their measured time totaled 513.03 s versus 495.65 s in Phase 1B. The [independent audit](../out/Logs/StarlineEvidence.json) checked eight routes and 58,895 updates, 668 restores, 8,449 comparisons and 2,661,435 pose pairs. The perfect run earned 11,200 points with all 36 stars and no hits. The [contact check](../out/Clean/out/Tests/Starline-Final/Logs/Checks.log) measured 6,960 contacts, with peak deviation 0.16768 mm and peak penetration 0.166558 mm, identical to the earlier log.
+
+Studio and the headless tools completed 892 and 764 requests respectively, with 40 matching observations and 44 matching Studio pictures. The [editing test](../out/Clean/out/Tests/Starline-Final/Logs/Editing.log) exercised changes, undo, redo, stale requests, saving, reopening, playing, stopping and a changed export. Two exports and the ZIP extraction agreed on 24 files totaling 86,580,006 bytes. Compared with 1B, the files changed only in the game manifest and six binaries. The editable archive adds `Game.cosmicversion`. Its game content is unchanged. The scripting assembly, `Prepare.ps1` and `Checks/PackageProject.py` changed.
+
+The 18 standalone pictures and 17 audio tracks matched their original counterparts. Both five-launch trials recorded all 6,420 ticks, with 57 bindings and zero managed script and heap bytes per measured tick. Median script time was 18.6 and 16.8 µs. The two p99 values were 73.1 and 68.6 µs. The longest sample was 4.105 ms. The same measures in Phase 1B were 17.6 and 17.0 µs, 75.0 and 75.9 µs, and 4.435 ms.
+
+Direct and restored play each matched its own reference. The direct and restored pictures can differ from one another after restart. Their mean absolute channel error was 0.510 on a 0 to 255 scale. Both finished at world `855d044b8be0ca72`, UI `4973812069183f4c` and audio `0721557e73ea6d14`. See the [course report](../out/Clean/out/Tests/Starline-Final/Course.json).
+
+### Offscreen timing and memory
+
+Values are milliseconds except the final column, which shows peak process working set and commit in MiB. Arrows compare 1B to 1C. The remaining columns describe 1C. Each row covers 1,596 steady intervals of a 1,605-frame run on the same RTX 5070 Ti. The first run used a fresh application pipeline cache. The first raster run also had no matching application entries.
+
+| Standalone Starline | GPU median | GPU p99 | Frame median | Interval p99 | Longest interval | Over 16.67 ms | First submission | Peak MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Cold 1080p ray queries | 5.036 → 4.613 | 7.046 → 6.112 | 5.018 → 4.615 | 6.257 | 8.359 | 0 | 4657.6 | 625 / 829 |
+| 720p ray queries | 2.274 → 2.250 | 3.080 → 2.957 | 2.286 → 2.261 | 2.974 | 4.858 | 0 | 323.7 | 302 / 682 |
+| 720p raster | 0.859 → 0.849 | 1.365 → 0.937 | 0.860 → 0.851 | 1.193 | 3.783 | 0 | 3512.3 | 454 / 621 |
+| 1080p ray queries | 4.700 → 4.590 | 6.366 → 6.940 | 4.720 → 4.598 | 6.968 | 7.645 | 0 | 324.0 | 308 / 770 |
+| 1080p raster | 1.523 → 1.518 | 1.910 → 1.770 | 1.525 → 1.514 | 1.838 | 4.242 | 0 | 318.5 | 235 / 723 |
+
+Across the 7,980 steady intervals no submission interval exceeded 16.67 ms. First submission was expensive in the two runs with no matching pipelines. Peak working set rose 301 MiB for the first 1080p ray query run and 209 MiB for the first 720p raster run. For the other three launches it stayed within 1 MiB of the baseline. At 1080p with cached ray queries, median GPU time fell by 0.110 ms while GPU p99 rose by 0.574 ms. The offscreen run does not measure input latency, display refresh or frame pacing in an interactive window.
+
+### Controlled startup and script checks
+
+To check the first-use spike I launched [two private copies of each verified game](../out/Logs/RendererTrials/launchTrials.py) in reversed orders. Each copy began with its own empty application cache. In each series both builds ran once, then again with the same cache, in reverse order. System and driver caches were left intact. The [16 launches](../out/Benchmarks/StarlineLaunch/Summary.json) reproduced the course, UI and audio and one final picture per mode. The largest of 25,536 steady submission intervals was 12.41 ms.
+
+| First use per private copy | Ray queries at 1080p | Raster at 720p | Peak working set MiB, ray / raster |
+| --- | ---: | ---: | ---: |
+| 1C first, series 1 | 4,256 ms | 3,820 ms | 619 / 445 |
+| 1B second, series 1 | 384 ms | 323 ms | 324 / 246 |
+| 1B first, series 2 | 366 ms | 315 ms | 325 / 245 |
+| 1C second, series 2 | 371 ms | 318 ms | 325 / 245 |
+
+For the first 1C copy the renderer reported 8,937 and 5,617 ms of [summed pipeline creation time](../Engine/Renderer/Vulkan/PipelineCache.cpp) in the driver. This sum can exceed elapsed time. The later 1C copy reported 238 and 173 ms, also without application hits. All eight subsequent launches with a populated cache reported 19 of 19 or 20 of 20 hits and first submission within 281 to 391 ms after rounding. Cache hits alone cannot explain the difference. The long startup and transient memory increase are reproducible, and the cause remains open.
+
+The direct simulation initially measured 34.0 → 39.6 µs median for the perfect route and 35.0 → 43.7 µs for practice. A supplementary check initially compared the headless harness DLL to the graphical Player host and stopped before running a route. The [corrected check](../out/Logs/RendererTrials/routeTrialsVerified.py) verifies both hosts against the matching binaries in each trusted kit and checks the common API.
+
+In [eight alternating trials](../out/Benchmarks/StarlineRoutesVerified/Summary.json), four per build, the median of route medians was 35.2 → 35.5 µs for the perfect route and 36.55 → 36.4 µs for practice. Median p99 was 56.15 → 59.90 and 64.45 → 53.50 µs respectively. Across 75,768 updates, all non-timing trace fields matched Phase 1B and callback bytes were zero. Controls, stereo data, motion and practice restores matched too. Timing distributions omit the first update of each route. No measured update in those distributions exceeded 8.33 ms.
+
+### Cross-version saves
+
+The [save continuity test](../out/Logs/crossFinal.log) alternated the original Starline player and the 1C export in a private profile through ticks 1,200, 2,620, 4,204, 6,120 and 6,420. Every stage matched 315 matrices, the world state, UI, stereo output, picture and save receipt. A separate copy of the archived tick 6,120 checkpoint reproduced the ending. Both executable directories retained their contents. The [recorded results](../out/Tests/Legacy-1C/CrossSaved/Checks.json) matched the corresponding Phase 1B continuity run.
+
+### Recording and audio
+
+The [short recording](../out/Clean/out/Tests/Starline-Final/StationFilm.json) contained 24 distinct 720p frames at 30 fps, 96 ticks and 38,400 stereo frames. The [full recording](../out/Clean/out/Tests/Starline-Final/Film.json) contained 3,210 distinct 1080p frames at 60 fps, 6,420 ticks and 2,568,000 stereo frames. The two recording manifests matched Phase 1B. Every new PNG, control recording and audio file matched its recorded hash.
+
+The full take used 4,876,332,942 bytes of images, within its 6 GiB image limit. The Player took 278.65 s against 284.02 s previously. Peak working set was 342.55 MiB and peak commit 815.29 MiB. The final image sequence is in [the verified take](../out/Clean/out/Tests/Starline-Final/Film/Frames/). The original video and exported players remain separate.
+
+### Repeating the comparison
 
 [The Starline evidence reader](../Tests/StarlineEvidence.py) compares a completed 23-stage run to the local Phase 1B run. It reads the archives and files in place. It does not execute game code or extract a second take. Use a candidate with the same reference GPU and strict image comparisons enabled. The proof covers all eight routes, callbacks, replay inputs, contacts, Studio observations and pictures, private restore counts, the exact installation pin, editable sources and published game. The standalone comparison reads all 18 player images and 17 WAV files, including the pointer replay. Each five-launch restore run retains a complete script profile of 6,420 ticks. The reader checks sequence, binding count, callback bytes and failures for every tick. It compares both recording manifests and rehashes every recorded image, audio track and input recording. Startup, frame distributions and peak memory are retained for review.
 
@@ -247,7 +341,7 @@ Moonwake and Sunspire run from private folders with explicit cache and save loca
 - **Shared content and timing.** The first Lightwell compile exposed two missing enum type imports after the model separation. After fixing them, the simulation, renderer graph, standard, scene and performance recorder cases passed. The GPU comparison `renderer.lightwell` passed in 32.11 s across fresh, reloaded, inset and raster paths. Both desktop hosts built using the shared gallery without the board simulation. The SDK now exports the two libraries for native consumers.
 
 - **Isolation.** The offline source cache was populated from 23 inputs matching the Phase 1A SHA-256 inventory, 101,003,785 bytes. Core, headless and desktop configurations were generated with samples disabled. All ten core tests passed. The headless bridge and importer compiled. The desktop graph built both hosts and passed `player.film` without the sandbox, Lightwell or Sponza. The first independent Player build had no `Orbit.dll`.
-- **Incremental requests.** A Release scripting request compiled the managed API once. The repeated request took 2.896 s with no compiler or cook work. These are development observations on the reference machine. Capture final results after source migration.
+- **Incremental requests.** A Release scripting request compiled the managed API once. The repeated request took 2.896 s with no compiler or cook work. These were early development observations on the reference machine. The [migration report](Phase1CMigrationReport.md) includes the later incremental checks.
 - **Storage.** [The policy tests](../Tests/BuildPolicy.ps1) exercised path containment, independent target selection, an exclusive file lock, modified and unknown files and preview-only behavior. An over-budget request, insufficient free space and redirected output were refused. The preview selected one eligible unchanged fixture and removed nothing.
 - **Physics.** The first isolated Jolt compilation encountered MSVC C1902 with a forced shared compiler database. The module now leaves symbols to the configuration and uses embedded debug information for Debug and RelWithDebInfo on MSVC. Release built successfully. All 16 physics tests passed including determinism, parallel simulation and allocations.
 - **Studio kit.** Initial incremental assembly of the Release kit took 121 s. The unchanged request took 25.409 s, with no compile, link, shader or cook work observed. Most of the time went to build graph traversal.

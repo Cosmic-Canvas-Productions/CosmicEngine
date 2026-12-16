@@ -1,8 +1,8 @@
 # Cosmic Engine · Overall progress
 
-See the [Phase 1C migration report](Phase1CMigrationReport.md) for the latest results and remaining work.
+**16 December 2026 · Phase 1C passed local verification.** The [migration report](Phase1CMigrationReport.md) and [verification ledger](Phase1CVerification.md) record the source revision, checks, measurements and open issues. The [new local candidate](../out/Staging/Phase1C-RC/README.md) uses the matched `0.1.0-dev.1` Studio, native SDK and editable Starline project.
 
-**[Phase 1C decisions](Phase1C.md)** cover incremental restructuring, independent builds, controlled storage, engine selection, copy upgrades and Hub. See [verified work and remaining checks](Phase1CVerification.md).
+**[Phase 1C decisions](Phase1C.md)** cover incremental restructuring, independent builds, controlled storage, engine selection, copy upgrades and Hub. See the [build guide](Phase1CBuild.md) and [versioning and Hub contract](Phase1CCompatibility.md).
 
 **16 December 2026 · [Phase 1B complete locally](Phase1B.md)** · [Local work log](../build/Phase1B/README.md) · [Phase 1A verification](BuildingFromGit.md#clean-windows-checks)
 
@@ -18,15 +18,16 @@ The [private repository](https://github.com/Cosmic-Canvas-Productions/CosmicEngi
 
 **You can already make and export a small Windows game.** Start from a Studio template or a [model](Models.md) or an [animated character](CharacterGames.md), attach C# components, place [prefabs](Prefabs.md), set up [physics](ScenePhysics.md), add [sound](AudioGames.md) and [levels](GameLevels.md) and [export a player](Export.md). The engine owns startup, input, 120 Hz simulation, rendering and shutdown. An authorized MCP client can share the same scene, revision checks and undo history with a person in Studio.
 
-[**Play Starline with isolated saves**](../build/Phase1B/RC/Play%20Starline.cmd) · [Open the sample in Studio](../build/Phase1B/RC/Open%20Starline.cmd) · [Watch the original run](../Exports/Starline.mp4) · [Original export](../Exports/Starline-Windows-x64.zip) · [Candidate results](Phase1B.md#starline)
+[**Play Starline with isolated saves**](../out/Staging/Phase1C-RC/Play%20Starline.cmd) · [Open the sample in Studio](../out/Staging/Phase1C-RC/Open%20Starline.cmd) · [Watch the original run](../Exports/Starline.mp4) · [Original export](../Exports/Starline-Windows-x64.zip) · [Candidate results](Phase1CVerification.md#starline-comparison)
 
-Guide Mica through three sectors in Aster Station. Press **Space** to start and jump, **A/D** to change lanes and **P** to pause. Collect at least 24 of 36 stars. Use the matched [Studio kit](../build/Phase1B/RC/Archives/Cosmic-Studio-Windows-x64.zip) and [editable game](../build/Phase1B/RC/Archives/Starline-Editable.zip) to edit, export or record. Studio 284 remains the comparison baseline.
+Guide Mica through three sectors in Aster Station. Press **Space** to start and jump, **A/D** to change lanes and **P** to pause. Collect at least 24 of 36 stars. Use the matched [Studio kit](../out/Staging/Phase1C-RC/Archives/Cosmic-Studio-Windows-x64.zip) and [editable game](../out/Staging/Phase1C-RC/Archives/Starline-Editable.zip) to edit, export or record. Studio 284 remains the comparison baseline.
 
 Try [**Sunspire**](../Exports/Sunspire/Play.exe) for three connected levels and saved progress or [**Moonwake**](../Exports/Moonwake/Play.exe) for runtime object reuse. Keep each whole game folder together. To make a fresh project, extract the [**Windows Studio kit**](../build/Cosmic-284/Cosmic-Studio-Windows-x64.zip), open Studio and press **Ctrl+N**. The five templates are Desk fan, Balance, Highline, Moonwake and Empty. Only open projects and scripts you trust.
 
 | Build | What you can rely on | Evidence |
 | --- | --- | --- |
-| Phase 1B | Local Windows candidate with the game canvas, C# controls, shared Studio and MCP operations, recording and editable Starline. | [Run it](../build/Phase1B/RC/README.md) · [Checks and measurements](Phase1B.md) |
+| Phase 1C | Independent build targets, exact engine selection, copy upgrades and Hub launch status. | [Run it](../out/Staging/Phase1C-RC/README.md) · [Verification](Phase1CVerification.md) |
+| Phase 1B | Previous Windows candidate with the game canvas, C# controls, shared Studio and MCP operations, recording and editable Starline. | [Run it](../build/Phase1B/RC/README.md) · [Checks and measurements](Phase1B.md) |
 | 284 | Historical Windows reference. Includes sound from C#, Studio audio monitoring, character animation with scenery, level streaming, physics, profiling, saves and MCP. | [14 verification stages](../build/Windows-284/Verification.md) and [144 native tests](../build/Windows-284/Results.xml), including 94 GPU cases |
 | Sunspire | Three playable levels built with the 269 tools. Separate from the built-in templates. | [Open in Studio](../build/Cosmic-Studio-LevelsPreview/OpenSunspire.cmd) and [read the test report](../build/core270/Ready1/README.md) |
 | Hub | The launcher workspace has its own Studio 224 installation. Keep that installation together while developing the launcher. | [Launcher integration notes](LauncherHandoff.md) |
@@ -67,6 +68,8 @@ Try [**Sunspire**](../Exports/Sunspire/Play.exe) for three connected levels and 
 The earlier [Relay preview](../build/Cosmic-Studio-Preview/OpenRelay.cmd) remains separate. It uses its own files and lacks the newer project creation and recovery workflow.
 
 ## Verified local builds
+
+**Phase 1C local candidate** · [Launch and edit Starline](../out/Staging/Phase1C-RC/README.md) · [Seven ZIP files](../out/Staging/Phase1C-RC/Archives/) · [Checksums](../out/Staging/Phase1C-RC/SHA256SUMS.txt) · [Results and recovery](Phase1CVerification.md)
 
 **Phase 1B local candidate** · [Launch and edit Starline](../build/Phase1B/RC/README.md) · [Seven ZIP files](../build/Phase1B/RC/Archives/) · [Checksums](../build/Phase1B/RC/SHA256SUMS.txt) · [Results and rollback](Phase1B.md)
 
@@ -177,6 +180,7 @@ The [milestone 127 editing stress test](../build/core127/History1.csv) and [Addr
 
 ### Verification status
 
+- [Phase 1C](Phase1CVerification.md) passed 15 Windows stages and 23 Starline stages. The installed package, previous games, upgraded copies, saves and relocated candidate were tested on this machine.
 - [Phase 1B](Phase1B.md#verification) passed 15 Windows stages and 23 Starline stages. The development editor and extracted kit matched across 134 images, 41 data files and 300 live steps. All 168 shared outputs matched 284. The [relocated kit](../build/Phase1B/Logs/Relocation.log) opened the sample, exported and replayed the game. The 3,210-frame capture and its stereo soundtrack matched the original recording.
 
 - [Windows 284](../build/Windows-284/Verification.md) passed 14 stages and [144 of 144 native tests](../build/Windows-284/Results.xml), plus [16 physics cases](../build/Windows-284/Physics/Native.xml) and [Switchyard](../build/Windows-284/Gameplay/Native.xml). The [five archives](../build/Cosmic-284/SHA256SUMS.txt) and [binaries](../build/Windows-284/Binaries.csv) were checked at the end.

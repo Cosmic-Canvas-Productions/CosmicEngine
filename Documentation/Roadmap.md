@@ -1,6 +1,6 @@
 # Cosmic Engine development roadmap
 
-**16 December 2026 · Phases 1A and 1B complete locally · [Phase 1C approved](Phase1C.md)**
+**16 December 2026 · Phase 1 consolidation complete locally · [Phase 1C verification](Phase1CVerification.md)**
 
 Cosmic is a general-purpose 3D engine for high-end games. Creators build scenes in Cosmic Studio, attach C# components and let the engine manage execution. People and authorized agents should be able to work on the same project through Studio and the Model Context Protocol (MCP).
 
@@ -8,7 +8,7 @@ The engine targets Windows first, with C++23, Vulkan, Slang and C# scripting. Th
 
 | Phase | Goal | Status |
 | --- | --- | --- |
-| [1. Consolidation](#phase-1-consolidation) | Build and export Starline from one engine source tree | 1A complete. [1B verified locally](Phase1B.md). [1C verification](Phase1CVerification.md) |
+| [1. Consolidation](#phase-1-consolidation) | Build and export Starline from one engine source tree | 1A complete. [1B verified locally](Phase1B.md). [1C verified locally](Phase1CVerification.md) |
 | [2. Engine foundations](#phase-2-engine-foundations) | Keep large projects responsive under load | Proposed |
 | [3. Cosmic Studio](#phase-3-cosmic-studio) | Give people and agents a complete authoring workflow | Proposed |
 | [4. Gameplay systems](#phase-4-gameplay-systems) | Support more complex commercial games | Proposed |
@@ -49,15 +49,15 @@ The [source and build guide](BuildingFromGit.md) covers the verified baseline. S
 
 The [integration report](Phase1B.md) records the verified source, package results and rollback procedure. The [original handoff](Phase1BHandoff.md) preserves the plan. The reference workspaces remain intact.
 
-### 1C. Standardize development
+### 1C. Standardize development — complete locally
 
-The [approved sequence](Phase1C.md) covers [builds and storage](Phase1CBuild.md) and the [versioning and Hub contract](Phase1CCompatibility.md). The [verification ledger](Phase1CVerification.md) distinguishes implementation from acceptance.
+The [approved sequence](Phase1C.md) covers [builds and storage](Phase1CBuild.md) and the [versioning and Hub contract](Phase1CCompatibility.md). The [verification ledger](Phase1CVerification.md) and [migration report](Phase1CMigrationReport.md) record local results, recovery and remaining risks. The [review candidate](../out/Staging/Phase1C-RC/README.md) is available on the integration machine.
 
 - Define clear boundaries between runtime, editor, tools, samples and tests.
 - Standardize dependency versions, incremental builds and the location of generated files.
-- Define retention and automatic cleanup rules for disposable build output. Protect authored projects, snapshots, recovery data and release packages.
+- Define retention rules for disposable build output. Preview eligible files and keep deletion disabled. Protect authored projects, snapshots, recovery data and release packages.
 - Define engine and project versioning, upgrade behavior and compatibility checks.
-- Agree on the [Cosmic Hub integration contract](LauncherHandoff.md) for identifying engine versions, opening projects and reporting launch failures. Keep Hub development independent.
+- Agree on the [Cosmic Hub integration contract](Phase1CCompatibility.md) for identifying engine versions, opening projects and reporting launch failures. Keep Hub development independent.
 
 **Milestone.** From a fresh checkout with documented prerequisites and sample assets, build the integrated engine, open Starline in Studio, edit it and export a working standalone game. Verify the existing scenes and games alongside it.
 
