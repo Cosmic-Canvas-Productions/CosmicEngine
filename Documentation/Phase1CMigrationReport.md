@@ -1,6 +1,6 @@
 # Cosmic Engine · Phase 1C migration report
 
-**In progress · 16 December 2026, 21:31 Athens time**
+**In progress · 16 December 2026, 21:36 Athens time**
 Work is on `codex/phase-1c`. The protected starting point is `baseline-phase-1b` at `034d9f9`. The local Phase 1B candidate is still the known-good fallback.
 
 This is the running migration log. Update the status and append a dated entry after each milestone, material failure or change in direction. Keep measured results separate from planned checks. Times below are local to the development machine. Logs under `out/` belong to this workspace and are excluded from Git.
@@ -14,7 +14,7 @@ This is the running migration log. Update the status and append a dated entry af
 | Preservation | Mid-run check matched 165,193 protected files, 2,242 hashes and all 137 snapshots | Recheck after integrated verification |
 | Source migration | Player, Engine, Studio, Tools, Tests, Templates and Samples have their own responsibilities | 20 SDK tests and unchanged Phase 1B Lightwell consumer passed |
 | Daily builds | Independent targets and offline inputs work. A repeat StudioKit build did no compilation, linking, shader or asset work | Inspect final integrated build records |
-| Runtime and agents | Windows run passed 9 of 15 stages through the starter. Their receipts were independently rechecked | Focused level checks passed. Repeat integrated verification |
+| Runtime and agents | Focused level checks passed. Run `be0eb807` at `da646bd` passed the native build and physics | Finish Windows verification, legacy projects and Starline |
 | Engine selection and upgrades | Four historical installations identified. Both 224 upgrade trials passed. Relative glTF and GLB dependency checks passed | Repeat against the integrated clean package |
 | Storage | New output measured 15.41 GiB after the kit trial. Drive D had 673.17 GiB free | Track growth against the 40 GiB warning and 50 GiB budget |
 
@@ -180,6 +180,16 @@ The second Windows run, `966ac00b3ad24e8e98b514e350630250`, passed through the m
 ### 16 December · 21:31 · Installed and development level sessions passed
 
 Rebuilt just the Studio check project with no warnings. In a separate extraction of the same ZIP, the development host rejected the pinned project as expected. The installed reader, editor and reopened reader reported its exact content ID, version and grants. Both installed and development sessions passed 66 MCP calls apiece with 23 expected rejections each. See `out/Logs/levelsFixed.log`. All nine completed stage digests matched in `out/Logs/secondNineRechecked.log`. Changing test code invalidates a run’s source fingerprint. Use a fresh verification record and reuse the existing build tree. Failed outputs stay available for diagnosis.
+
+### 16 December · 21:34 · Incremental build and storage forecast
+
+The fresh Windows [verification run](../out/Clean/out/Tests/Windows-be0eb807c5094b1586b9c9343376d543/Verification.md) uses `da646bd` and the existing offline inputs. Native build took 19.1 s without shader or Sponza regeneration. All 16 physics cases passed in a 10.0 s stage. The first managed checks advertised 41 MCP tools, reproduced 65,536 ticks and exercised competing edits on 1,024 scripts. The full managed stage is still running.
+
+At 15.41 GiB used, the previous 6.43 GiB Windows run, 5.55 GiB Starline run and smaller legacy, installation and relocation checks suggest roughly 30 GiB total output. Recheck before recording and after packaging. Use fresh private extractions of the checksummed Studio and SDK archives for project trials to keep the integrated evidence unchanged.
+
+### 16 December · 21:36 · Compared compiled Starline methods
+
+[GameMethods.ps1](../Tests/GameMethods.ps1) read the game assemblies as metadata. Both earlier development exports, `2770f89` and `b3c1b6f`, matched the 52 Starline method bodies, signatures, reference rows and literal data of the Phase 1B game stamped `cc4ddaa`. It rejected a different game and a private fixture with one changed letter and identical file length. See `out/Logs/gameMethods2.log` and `gameMethodsNegative.log`. Run this supplementary comparison on the final exports alongside actual playback and save checks.
 
 ## Boundaries and recovery
 

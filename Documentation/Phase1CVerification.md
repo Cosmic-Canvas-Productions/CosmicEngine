@@ -49,6 +49,13 @@ $kit = Join-Path $windows 'StudioKit\Studio & games Ω'
 python -B Tests/StarlineEvidence.py --baseline $baseline --starline $starline --kit $kit
 ```
 
+When two exports have different Git version stamps, [compare their compiled game methods](../Tests/GameMethods.ps1). Supply trusted assemblies. The reader checks method headers, signatures, local variables, exception regions, IL, user strings and reference rows without loading project code. These checks complement the route, save, API and asset comparisons. They do not prove that every assembly attribute or runtime dependency is identical.
+
+```powershell
+$game = 'Candidate/Starline/Scripts/Game.dll'
+.\Tests\GameMethods.ps1 -TrustedBaseline (Join-Path $baseline $game) -TrustedCandidate (Join-Path $starline $game)
+```
+
 ### Trial upgrade of an existing game
 
 [The migration trial](../Tests/StarlineUpgrade.py) executes trusted scripts, a private export and Studio. Supply a trusted Phase 1B Starline run and a separately verified Phase 1C kit. Reuse the paths in the previous example and choose a fresh work folder.
