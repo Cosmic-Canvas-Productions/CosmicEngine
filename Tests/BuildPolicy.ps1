@@ -8,6 +8,7 @@ $repo=Split-Path -Parent $PSScriptRoot
 $driver=Join-Path $repo 'Tools/Build'
 . "$driver/Storage.ps1"
 . "$driver/Graph.ps1"
+. "$driver/Reference.ps1"
 . "$driver/Actions.ps1"
 . "$driver/Starline.ps1"
 . "$driver/Checkpoints.ps1"
@@ -75,6 +76,28 @@ Assert-Rule ($all.Native.Headless.Count -eq 0 -and $all.Native.Physics.Count -eq
 $fixture=Join-Path $base "Tests/BuildPolicy-$([guid]::NewGuid().ToString('N'))"
 $logs=Join-Path $fixture 'Temporary/BuildLogs'
 $null=[IO.Directory]::CreateDirectory($logs)
+& {
+    $sample=Join-Path $fixture 'Comparison'
+    $null=[IO.Directory]::CreateDirectory("$sample/Assets")
+    Assert-Refused { Get-CosmicReference $sample } 'incomplete sample comparison'
+    foreach ($name in 'CosmicLightwell.exe','CosmicSandbox.exe','Assets/Display.clut','Assets/Gallery.level',
+             'Assets/Sponza.cscene','Assets/Sponza.ctail','Assets/Sponza.ccards','Assets/Sponza.cbvh','Assets/Kloppenheim.cibl') {
+        Set-Content -LiteralPath "$sample/$name" -Value 'fixture'
+    }
+    $plain=Get-CosmicReference $sample
+    Assert-Rule (!$plain.Compressed -and $plain.Files.Count -eq 9) 'uncompressed reference inventory'
+    Set-Content -LiteralPath "$sample/CMakeCache.txt" -Value 'COSMIC_BUILD_SAMPLES:BOOL=ON','COSMIC_BUILD_TESTS:BOOL=ON'
+    Assert-Refused { Assert-CosmicReferenceBuild $plain $sample } 'missing reference sample graph'
+    Add-Content -LiteralPath "$sample/CMakeCache.txt" -Value 'COSMIC_SPONZA:BOOL=ON'
+    Assert-CosmicReferenceBuild $plain $sample
+    Set-Content -LiteralPath "$sample/Assets/Sponza.cbc7" -Value 'fixture'
+    Assert-Refused { Assert-CosmicReferenceBuild $plain $sample } 'mismatched cached blocks'
+    $compressed=Get-CosmicReference $sample
+    Assert-Rule ($compressed.Compressed -and $compressed.Files.Count -eq 10) 'compressed reference inventory'
+    Assert-Refused { Assert-CosmicReferenceBuild $compressed $sample } 'missing reference compression'
+    Add-Content -LiteralPath "$sample/CMakeCache.txt" -Value 'COSMIC_COOK_BC7:BOOL=ON'
+    Assert-CosmicReferenceBuild $compressed $sample
+}
 $slot=Join-Path $fixture 'Interrupted'
 $null=[IO.Directory]::CreateDirectory($slot)
 Set-Content -LiteralPath "$slot/Partial" -Value 'preserve'

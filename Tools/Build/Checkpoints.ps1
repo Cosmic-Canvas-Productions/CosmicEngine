@@ -81,7 +81,7 @@ function Get-VerificationInputs {
         $files+=@($cache -cmatch '^SPONZA_DIR:PATH=' -replace '^SPONZA_DIR:PATH=','')
     }
     $files+=@($cache -cmatch '^SLANGC:FILEPATH=' -replace '^SLANGC:FILEPATH=','')
-    if ($ReferenceDirectory) { $files+=$reference }
+    if ($ReferenceDirectory) { $files+=$reference; $files+=$comparison.Files }
     if ($Offline -and $Managed) { $files+=$PackageSource }
     $machine=[ordered]@{
         schema=1; root=$root; out=$out; revision=$revision; graphics=$graphics

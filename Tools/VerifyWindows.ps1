@@ -35,10 +35,10 @@ $root = (Get-Item -LiteralPath "$PSScriptRoot\..").FullName
 $graphics = (Get-Item -LiteralPath $Build).FullName
 if (!(Test-Path -LiteralPath "$graphics\CMakeCache.txt" -PathType Leaf)) { throw 'Configure the engine build first.' }
 if ($ReferenceDirectory) {
-    $reference = (Get-Item -LiteralPath $ReferenceDirectory).FullName
-    foreach ($file in 'CosmicLightwell.exe','CosmicSandbox.exe') {
-        if (!(Test-Path -LiteralPath "$reference\$file" -PathType Leaf)) { throw "Missing reference $file" }
-    }
+    . "$PSScriptRoot/Build/Reference.ps1"
+    $comparison=Get-CosmicReference $ReferenceDirectory
+    $reference=$comparison.Directory
+    Assert-CosmicReferenceBuild $comparison $graphics
 }
 if ($Offline -and $Managed -and !(Test-Path -LiteralPath $PackageSource -PathType Container -ErrorAction SilentlyContinue)) {
     throw 'Offline verification requires a local NuGet package directory.'

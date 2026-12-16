@@ -50,6 +50,7 @@ function Get-CosmicNativePlan($Graph,[string] $Area) {
             $flags.COSMIC_SPONZA=if ($art) {'ON'} else {'OFF'}
             if ($SponzaSource) { $flags.SPONZA_DIR=$SponzaSource.Replace('\','/') }
             if ($flags.COSMIC_BUILD_SAMPLES -eq 'ON') { $flags.COSMIC_COOK_BC7=$flags.COSMIC_SPONZA }
+            if ($comparison -and !$comparison.Compressed) { $flags.COSMIC_COOK_BC7='OFF' }
         }
     }
     $reasons = @(foreach ($key in $flags.Keys) {

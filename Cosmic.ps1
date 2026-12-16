@@ -19,6 +19,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 $repo=$PSScriptRoot
 . "$repo/Tools/Build/Graph.ps1"
+. "$repo/Tools/Build/Reference.ps1"
 . "$repo/Tools/Build/Storage.ps1"
 . "$repo/Tools/Build/Driver.ps1"
 . "$repo/Tools/Build/Actions.ps1"
@@ -62,6 +63,12 @@ if ($Command -eq 'Status') {
 }
 if ($TrustedProject -and $Command -ne 'Studio') { throw 'Use -TrustedProject only with Studio.' }
 if ($ReferenceDirectory -and $Command -ne 'Verify') { throw 'Use -ReferenceDirectory only with Verify.' }
+$comparison=$null
+if ($ReferenceDirectory) {
+    $comparison=Get-CosmicReference $ReferenceDirectory
+    $ReferenceDirectory=$comparison.Directory
+    $Sponza=$true
+}
 if ($SponzaSource) {
     $SponzaSource=(Get-Item -LiteralPath $SponzaSource).FullName
     if (![IO.File]::Exists("$SponzaSource/NewSponza_Main_Yup_003.fbx")) { throw 'Missing Sponza source FBX.' }
@@ -129,12 +136,13 @@ $phase='Failed'
 $launch=$null
 $artifact=$null
 try {
-    foreach ($key in 'NUGET_PACKAGES','DOTNET_CLI_HOME','DOTNET_NOLOGO','DOTNET_CLI_TELEMETRY_OPTOUT') {
+    foreach ($key in 'NUGET_PACKAGES','DOTNET_CLI_HOME','DOTNET_NOLOGO','DOTNET_CLI_TELEMETRY_OPTOUT','DOTNET_ADD_GLOBAL_TOOLS_TO_PATH') {
         $save[$key]=[Environment]::GetEnvironmentVariable($key)
     }
     $env:NUGET_PACKAGES=Join-Path $paths.Cache 'Packages'
     $env:DOTNET_CLI_HOME=Join-Path $paths.Cache 'Home'
     $env:DOTNET_NOLOGO='1'
+    $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH='0'
     $env:DOTNET_CLI_TELEMETRY_OPTOUT='1'
     $null=[IO.Directory]::CreateDirectory((Split-Path -Parent $transcript))
     $null=[IO.Directory]::CreateDirectory($paths.Reports)
