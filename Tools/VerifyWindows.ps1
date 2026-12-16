@@ -12,7 +12,8 @@ param(
     [switch] $Physics,
     [switch] $Studio,
     [string] $JoltSource,
-    [string] $FlecsSource
+    [string] $FlecsSource,
+    [switch] $Offline
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -36,6 +37,9 @@ if ($ReferenceDirectory) {
     foreach ($file in 'CosmicLightwell.exe','CosmicSandbox.exe') {
         if (!(Test-Path -LiteralPath "$reference\$file" -PathType Leaf)) { throw "Missing reference $file" }
     }
+}
+if ($Offline -and $Managed -and !(Test-Path -LiteralPath $PackageSource -PathType Container -ErrorAction SilentlyContinue)) {
+    throw 'Offline verification requires a local NuGet package directory.'
 }
 if ($Managed -and (Test-Path -LiteralPath $PackageSource -PathType Container -ErrorAction SilentlyContinue)) {
     $PackageSource = (Get-Item -LiteralPath $PackageSource).FullName
@@ -143,14 +147,14 @@ Invoke-CosmicVerification 'Native build' 'Build' {
 }
 if ($Physics) {
     Invoke-CosmicVerification 'Native physics and C17 consumer' 'Physics' {
-        & "$PSScriptRoot\BuildPhysics.ps1" -JoltSource $JoltSource -OutputDirectory "$out\Physics"
+        & "$PSScriptRoot\BuildPhysics.ps1" -Offline:$Offline -JoltSource $JoltSource -OutputDirectory "$out\Physics"
     }
     $results.Add('The [physics module](Physics/Native.xml) passed its native and allocation checks.')
     $results.Add('')
 }
 if ($Managed) {
     Invoke-CosmicVerification 'Managed player and MCP' 'Managed' {
-        & "$PSScriptRoot\BuildManaged.ps1" -Player -GraphicsBuild $graphics -PackageSource $PackageSource -Physics:$Physics -RelayOutput "$out\Relay"
+        & "$PSScriptRoot\BuildManaged.ps1" -Offline:$Offline -Player -GraphicsBuild $graphics -PackageSource $PackageSource -Physics:$Physics -RelayOutput "$out\Relay"
         $playerHash = (Get-FileHash -LiteralPath "$graphics\Release\CosmicOrbitHost.dll").Hash
         if ((Get-FileHash -LiteralPath (& "$PSScriptRoot\Build\Path.ps1" Managed "bin\Cosmic.Player\release\CosmicNative.dll")).Hash -ne $playerHash) {
             throw 'Mismatched native player module'
@@ -174,7 +178,7 @@ if ($Managed) {
 }
 if ($Switchyard) {
     Invoke-CosmicVerification 'Switchyard gameplay and assets' 'Gameplay' {
-        & "$PSScriptRoot\BuildSwitchyard.ps1" -OutputDirectory "$out\Gameplay" -Player -VerifyAssets -FlecsSource $FlecsSource
+        & "$PSScriptRoot\BuildSwitchyard.ps1" -Offline:$Offline -OutputDirectory "$out\Gameplay" -Player -VerifyAssets -FlecsSource $FlecsSource
     }
     $results.Add('The [game module](Gameplay/Native.xml) passed its native tests. See the [delivery ledger](Gameplay/Checks/Result.json).')
     $results.Add('')

@@ -60,6 +60,7 @@ function Invoke-CosmicVerificationRun {
     $folder=Join-Path $paths.Tests "Windows-$id"
     $options=@('-NoProfile','-File',"$repo/Tools/VerifyWindows.ps1",'-Studio','-Switchyard','-Build',$paths.Desktop,
                '-PackageSource',(Get-CosmicPackages),'-OutputDirectory',$folder)
+    if ($Offline) { $options+='-Offline' }
     if ($ReferenceDirectory) { $options+=@('-ReferenceDirectory',[IO.Path]::GetFullPath($ReferenceDirectory)) }
     Invoke-CosmicCommand pwsh $options
     return $folder

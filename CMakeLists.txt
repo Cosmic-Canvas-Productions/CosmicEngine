@@ -36,7 +36,7 @@ endif()
 
 find_package(Vulkan 1.3 REQUIRED)
 find_program(SLANGC slangc HINTS "$ENV{VULKAN_SDK}/Bin" REQUIRED)
-set(SPONZA_DIR "${CMAKE_SOURCE_DIR}/ArtExamples/main_sponza")
+set(SPONZA_DIR "${CMAKE_SOURCE_DIR}/ArtExamples/main_sponza" CACHE PATH "Read-only Sponza source directory")
 set(SPONZA_FBX "${SPONZA_DIR}/NewSponza_Main_Yup_003.fbx")
 option(COSMIC_SPONZA "Import the local Sponza scene and use it as the default" ${COSMIC_BUILD_SAMPLES})
 if(NOT COSMIC_BUILD_SAMPLES)
@@ -62,25 +62,7 @@ endif()
 cosmic_warnings(CosmicApplication)
 
 # Embed each SPIR-V entry point. The executable can run from any directory.
-function(cosmic_variant target source entry symbol definitions)
-    set(output "${CMAKE_CURRENT_BINARY_DIR}/shaders/${symbol}.h")
-    set(deps "${CMAKE_CURRENT_BINARY_DIR}/shaders/${symbol}.d")
-    add_custom_command(OUTPUT "${output}"
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/shaders"
-        COMMAND "${SLANGC}" "${CMAKE_CURRENT_SOURCE_DIR}/${source}"
-            -I "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Renderer"
-            -entry ${entry} -target spirv -profile spirv_1_5 -matrix-layout-column-major -default-image-format-unknown
-            ${definitions} -source-embed-style u32 -source-embed-name ${symbol} -o "${output}"
-            -depfile "${deps}"
-        # Slang leaves identical outputs untouched. Mark a successful compile
-        # as current so unrelated future builds do not repeat it.
-        COMMAND ${CMAKE_COMMAND} -E touch_nocreate "${output}"
-        DEPFILE "${deps}"
-        DEPENDS "${source}" "${SLANGC}" ${ARGN}
-        VERBATIM)
-    target_sources(${target} PRIVATE "${output}")
-    target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/shaders")
-endfunction()
+include(cmake/Shaders.cmake)
 
 function(cosmic_ray_variant target source entry symbol definitions)
     cosmic_variant(${target} ${source} ${entry} ${symbol}
@@ -323,6 +305,7 @@ endforeach()
 cosmic_shader(CosmicRenderer Engine/Renderer/Visibility.slang visibilityCS Engine/Renderer/InstanceData.slang)
 
 include(cmake/StandardShaders.cmake)
+cosmic_shader_inputs(CosmicRenderer)
 
 add_library(Cosmic::Renderer ALIAS CosmicRenderer)
 add_library(Cosmic::Cloth ALIAS CosmicCloth)
@@ -439,6 +422,7 @@ endif()
 cosmic_shader(CosmicSandbox Samples/Renderer/Studio.slang studioVS)
 cosmic_shader(CosmicSandbox Samples/Renderer/Studio.slang studioPS)
 cosmic_shader(CosmicSandbox Samples/Renderer/Luminance.slang luminancePS)
+cosmic_shader_inputs(CosmicSandbox)
 
 if(COSMIC_BUILD_TESTS)
     include(cmake/SampleTests.cmake)

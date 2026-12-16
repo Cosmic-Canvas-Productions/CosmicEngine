@@ -6,7 +6,8 @@ param(
     [string] $FlecsSource,
     [string] $OutputDirectory = (& "$PSScriptRoot\Build\Path.ps1" Tests ("Dispatch-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
     [switch] $VerifyAssets,
-    [switch] $Player
+    [switch] $Player,
+    [switch] $Offline
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -27,7 +28,11 @@ if ($FlecsSource) {
     $directory = (Get-Item -LiteralPath $FlecsSource).FullName
     $extra += "-DFETCHCONTENT_SOURCE_DIR_FLECS=$directory"
 }
-cmake -S "$root\Samples\Switchyard" -B $NativeBuild -A x64 -DBUILD_TESTING=ON @extra
+$networkFlags=@()
+if ($PSBoundParameters.ContainsKey('Offline')) {
+    $networkFlags+=if ($Offline) { '-DCOSMIC_OFFLINE=ON' } else { '-DCOSMIC_OFFLINE=OFF' }
+}
+cmake -S "$root\Samples\Switchyard" -B $NativeBuild -A x64 @networkFlags -DBUILD_TESTING=ON @extra
 if ($LASTEXITCODE) { throw 'Switchyard configuration failed.' }
 cmake --build $NativeBuild --config Release --parallel 1
 if ($LASTEXITCODE) { throw 'Switchyard module build failed.' }

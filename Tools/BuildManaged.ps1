@@ -9,7 +9,8 @@ param(
     [string] $RelayOutput,
     [string] $PhysicsBuild = (& "$PSScriptRoot\Build\Path.ps1" Physics),
     [string] $GraphicsBuild = (& "$PSScriptRoot\Build\Path.ps1" Desktop),
-    [ValidateRange(1,256)][int] $PhysicsLaunches = 4
+    [ValidateRange(1,256)][int] $PhysicsLaunches = 4,
+    [switch] $Offline
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -24,7 +25,11 @@ if ($Player -and -not (Test-Path -LiteralPath (Join-Path $GraphicsBuild 'CMakeCa
     throw 'Configure the desktop CMake build with COSMIC_DESKTOP_HOSTS enabled before building the player.'
 }
 
-cmake -S $root -B $NativeBuild -A x64 -DCOSMIC_SCENE_ONLY=ON -DCOSMIC_MANAGED=ON -DCOSMIC_BUILD_SAMPLES=OFF -DCOSMIC_BUILD_TESTS=ON
+$networkFlags=@()
+if ($PSBoundParameters.ContainsKey('Offline')) {
+    $networkFlags+=if ($Offline) { '-DCOSMIC_OFFLINE=ON' } else { '-DCOSMIC_OFFLINE=OFF' }
+}
+cmake -S $root -B $NativeBuild -A x64 @networkFlags -DCOSMIC_SCENE_ONLY=ON -DCOSMIC_MANAGED=ON -DCOSMIC_BUILD_SAMPLES=OFF -DCOSMIC_BUILD_TESTS=ON
 if ($LASTEXITCODE) { throw 'Scene configuration failed.' }
 cmake --build $NativeBuild --config Release --parallel 1
 if ($LASTEXITCODE) { throw 'Scene or native bridge build failed.' }

@@ -5,7 +5,8 @@ param(
     [string] $NativeBuild = (& "$PSScriptRoot\Build\Path.ps1" Physics),
     [string] $JoltSource,
     [ValidateSet('Debug','Release')] [string] $Configuration = 'Release',
-    [string] $OutputDirectory = (& "$PSScriptRoot\Build\Path.ps1" Tests ("PhysicsChecks-" + (Get-Date -Format 'yyyyMMdd-HHmmss')))
+    [string] $OutputDirectory = (& "$PSScriptRoot\Build\Path.ps1" Tests ("PhysicsChecks-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
+    [switch] $Offline
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -20,7 +21,11 @@ if ($JoltSource) {
     # Clear a previous local override when reusing the build directory.
     $extra += '-DFETCHCONTENT_SOURCE_DIR_JOLTPHYSICS='
 }
-cmake -S "$root\Engine\Physics" -B $NativeBuild -A x64 -DBUILD_TESTING=ON @extra
+$networkFlags=@()
+if ($PSBoundParameters.ContainsKey('Offline')) {
+    $networkFlags+=if ($Offline) { '-DCOSMIC_OFFLINE=ON' } else { '-DCOSMIC_OFFLINE=OFF' }
+}
+cmake -S "$root\Engine\Physics" -B $NativeBuild -A x64 @networkFlags -DBUILD_TESTING=ON @extra
 if ($LASTEXITCODE) { throw 'Physics configuration failed.' }
 cmake --build $NativeBuild --config $Configuration --parallel 1
 if ($LASTEXITCODE) { throw 'Physics module build failed.' }
