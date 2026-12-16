@@ -1,6 +1,6 @@
 # Authored scenes and runtime worlds
 
-[Orbit](Managed.md) demonstrates the full path. The [Observatory document](../Managed/Orbit/Observatory.scene.json) stores a model, lights, a camera and script attachments. The host resolves these against a specific asset library. Each play session starts from the same authored transforms. Scripts modify the play world. The [renderer adapter](../Engine/Scene/Publication.hpp) publishes the latest poses after simulation, once for all cameras.
+[Orbit](Managed.md) demonstrates the full path. The [Observatory document](../Samples/Games/Orbit/Observatory.scene.json) stores a model, lights, a camera and script attachments. The host resolves these against a specific asset library. Each play session starts from the same authored transforms. Scripts modify the play world. The [renderer adapter](../Engine/Scene/Publication.hpp) publishes the latest poses after simulation, once for all cameras.
 
 ## Native entry points
 
@@ -112,7 +112,7 @@ Object count and file size are independent limits. Large names, material lists a
 }
 ```
 
-This minimal data example has no camera. Use the complete [Observatory](../Managed/Orbit/Observatory.scene.json) for the player.
+This minimal data example has no camera. Use the complete [Observatory](../Samples/Games/Orbit/Observatory.scene.json) for the player.
 
 | Property | Interpretation |
 | --- | --- |
@@ -165,7 +165,7 @@ For example, this root object has Orbit's turntable script at half speed in reve
 | `object` | Decimal object ID string, or `"0"` for no target |
 | `text` | Up to 1,024 UTF-8 bytes with no embedded zero |
 
-The [native document](../Engine/Scene/ScriptFields.cpp) orders overrides by script and field ID. Up to 64 per script and 256 per object may be stored. Duplicate entries, detached scripts and missing object targets are rejected. Reading a scene needs no .NET runtime. The [managed schema](../Managed/Cosmic/ScriptFields.cs) checks the selected assembly's field types and ranges on edits and before play.
+The [native document](../Engine/Scene/ScriptFields.cpp) orders overrides by script and field ID. Up to 64 per script and 256 per object may be stored. Duplicate entries, detached scripts and missing object targets are rejected. Reading a scene needs no .NET runtime. The [managed schema](../Engine/Scripting/ScriptFields.cs) checks the selected assembly's field types and ranges on edits and before play.
 
 Use `setScriptFields` or `setScriptFieldsBatch` to replace all the overrides for each selected attachment in one edit. Empty lists restore the script's initializers. A batch accepts 1–1,024 unique object and script pairs. A failed entry leaves the document, revision and history unchanged. Removing an attachment removes its settings. Reordering attachments preserves them.
 
@@ -189,10 +189,10 @@ Build a `PickTicket` at request time with the edit revision, request ID, render 
 
 [Studio](Studio.md) distinguishes the startup document, a file explicitly opened by its owner, a saved copy and an automatic recovery checkpoint. A [game project](Projects.md) can have a default scene and additional scene files using the same catalog and component set. Opening an unrelated project creates a separate project session.
 
-- **Prepare and commit.** [SceneLoad](../Engine/Scene/SceneFile.cpp) builds an independent document and transform graph against the current catalog. The [managed client](../Managed/Cosmic/SceneFiles.cs) checks script compatibility. The editor can prepare its hierarchy before commit. Only the expected scene revision in edit mode can accept the prepared document. Commit changes the generation and begins a fresh history. An invalid or superseded candidate cannot replace the active scene.
+- **Prepare and commit.** [SceneLoad](../Engine/Scene/SceneFile.cpp) builds an independent document and transform graph against the current catalog. The [managed client](../Engine/Scripting/SceneFiles.cs) checks script compatibility. The editor can prepare its hierarchy before commit. Only the expected scene revision in edit mode can accept the prepared document. Commit changes the generation and begins a fresh history. An invalid or superseded candidate cannot replace the active scene.
 - **Capture.** [SceneCopy](../Engine/Scene/SceneFile.hpp) records the authored generation, content, last ID and object count. A page is limited to 256 objects with an additional payload threshold. A single large object can exceed that threshold. The host serializes pages outside the scene lock and stops if their source changes. Gameplay writes affect a separate world.
-- **Save.** [SceneStorage](../Managed/Tools/SceneStorage.cs) writes a unique temporary file, hashes and flushes it, then publishes it into a new name or replaces a reviewed version. Existing saves use a previous-version backup. An external modification can cause a conflict. An MCP save is a separate new file and leaves the human save point intact. Session-issued names and digests restrict which copies an agent can reopen.
-- **Recover.** [Recovery](../Managed/Studio/Recovery.cs) writes two rolling versions per interrupted session, excludes active owners and checks the content digest before loading. A recovered document requires a new file name. Only committed changes present in a completed checkpoint can be restored.
+- **Save.** [SceneStorage](../Tools/CommandLine/SceneStorage.cs) writes a unique temporary file, hashes and flushes it, then publishes it into a new name or replaces a reviewed version. Existing saves use a previous-version backup. An external modification can cause a conflict. An MCP save is a separate new file and leaves the human save point intact. Session-issued names and digests restrict which copies an agent can reopen.
+- **Recover.** [Recovery](../Studio/Editor/Recovery.cs) writes two rolling versions per interrupted session, excludes active owners and checks the content digest before loading. A recovered document requires a new file name. Only committed changes present in a completed checkpoint can be restored.
 
 ### Hierarchy updates
 

@@ -114,7 +114,7 @@ The full run also passed 16 physics tests, 38 bridge tests and four Switchyard t
 
 ### Corrections after the tested revision
 
-- The first clean run, at `e1538e7`, stopped when the Studio clock test produced the expected 180,000 ticks but measured 12,336 allocated bytes. The next full run passed the original test. A separate [measurement method](../Managed/StudioChecks/Program.cs) now keeps the same 100,000 calls and exact zero-byte assertion together. It passed in 100 fresh processes. Twelve runs with deliberate allocations all failed as expected. The engine clock itself is unchanged.
+- The first clean run, at `e1538e7`, stopped when the Studio clock test produced the expected 180,000 ticks but measured 12,336 allocated bytes. The next full run passed the original test. A separate [measurement method](../Tests/Managed/StudioChecks/Program.cs) now keeps the same 100,000 calls and exact zero-byte assertion together. It passed in 100 fresh processes. Twelve runs with deliberate allocations all failed as expected. The engine clock itself is unchanged.
 - The [pinned SDL source](../cmake/Dependencies.cmake) uses `SDL-3.4.22` as its revision. In the full run the original SDL build read Git metadata from the surrounding engine repository, generating an unresolved revision string. Both new configurations generated the pinned version. The [package check](../Tools/PackageRenderer.ps1) now rejects a missing or unresolved revision in the extracted header. If you supply a custom SDL tree with `-DFETCHCONTENT_SOURCE_DIR_SDL3=...`, provide its actual revision via `-DSDL_REVISION=...` when that tree lacks reliable metadata.
 
 ### Keeping work separate from build output

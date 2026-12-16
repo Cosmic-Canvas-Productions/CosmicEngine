@@ -29,10 +29,10 @@ cmake --build $GraphicsBuild --config Release --target CosmicStudioHost --parall
 if ($LASTEXITCODE) { throw 'Native Studio host build failed.' }
 $native = (Get-Item -LiteralPath "$GraphicsBuild\Release\CosmicStudioHost.dll").FullName
 foreach ($name in 'Orbit','Meridian','Relay') {
-    dotnet build "$root\Managed\$name\$name.csproj" --source $PackageSource -c Release -m:1 --disable-build-servers -p:UseSharedCompilation=false
+    dotnet build "$root\Samples\Games\$name\$name.csproj" --source $PackageSource -c Release -m:1 --disable-build-servers -p:UseSharedCompilation=false
     if ($LASTEXITCODE) { throw "Could not build $name." }
 }
-$project = Join-Path $root 'Managed\StudioChecks\Cosmic.StudioChecks.csproj'
+$project = Join-Path $root 'Tests\Managed\StudioChecks\Cosmic.StudioChecks.csproj'
 dotnet restore $project --source $PackageSource --locked-mode -m:1 --disable-parallel --disable-build-servers
 if ($LASTEXITCODE) { throw 'Could not restore Studio and its checks.' }
 dotnet build $project --no-restore -c Release -m:1 -p:UseSharedCompilation=false --disable-build-servers
@@ -61,14 +61,14 @@ Invoke-StudioCheck --handles
 Invoke-StudioCheck --png
 Invoke-StudioCheck --projects "$out\Projects"
 Invoke-StudioCheck --prefab-project "$out\PrefabProject"
-Invoke-StudioCheck --model-project "$root\Managed\Meridian\Assets\Source" "$out\ModelProject"
-Invoke-StudioCheck --model-editor "$root\Managed\Meridian\Assets\Source\Meridian.gltf" "$out\ModelEditor" "$out\StudioCache"
-Invoke-StudioCheck --model-library "$root\Managed\Meridian\Assets\Source" "$out\ModelLibrary" "$out\StudioCache"
+Invoke-StudioCheck --model-project "$root\Samples\Games\Meridian\Assets\Source" "$out\ModelProject"
+Invoke-StudioCheck --model-editor "$root\Samples\Games\Meridian\Assets\Source\Meridian.gltf" "$out\ModelEditor" "$out\StudioCache"
+Invoke-StudioCheck --model-library "$root\Samples\Games\Meridian\Assets\Source" "$out\ModelLibrary" "$out\StudioCache"
 Invoke-StudioCheck --project-editor "$out\ProjectEditor" "$out\StudioCache"
 Invoke-StudioCheck --prefab-editor "$out\PrefabEditor" "$out\StudioCache"
 Invoke-StudioCheck --project-agent "$bin\Cosmic.Studio\release\Cosmic.Studio.dll" "$out\ProjectAgent" "$out\StudioCache"
 Invoke-StudioCheck --checkpoint-agent "$bin\Cosmic.Studio\release\Cosmic.Studio.dll" "$out\CheckpointAgent" "$out\StudioCache"
-Invoke-StudioCheck --model-agent "$root\Managed\Meridian\Assets\Source" "$bin\Cosmic.Studio\release\Cosmic.Studio.dll" "$out\ModelAgent" "$out\StudioCache"
+Invoke-StudioCheck --model-agent "$root\Samples\Games\Meridian\Assets\Source" "$bin\Cosmic.Studio\release\Cosmic.Studio.dll" "$out\ModelAgent" "$out\StudioCache"
 Invoke-StudioCheck --prefab-agent "$bin\Cosmic.Studio\release\Cosmic.Studio.dll" "$out\PrefabAgent" "$out\StudioCache"
 Invoke-StudioCheck --export-tests "$out\Exports"
 Invoke-StudioCheck --export-agent "$bin\Cosmic.Studio\release\Cosmic.Studio.dll" "$out\ExportAgent" "$out\StudioCache"

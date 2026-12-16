@@ -4,7 +4,7 @@ Switchyard tests a single engine-owned game loop with C# controls, a native Flec
 
 ## What the tests can establish
 
-The [native simulation](../Samples/Switchyard/Switchyard.cpp) creates and retires ECS entities for individual shipments. Cosmic retains scene identity and owns the fixed clock. Every tick the native module supplies an immutable 256-byte frame to the [C# components](../Managed/Switchyard/Components.cs). The game maps active actors to a small pool of reusable presentation objects. Flecs handles stay inside the game DLL.
+The [native simulation](../Samples/Switchyard/Switchyard.cpp) creates and retires ECS entities for individual shipments. Cosmic retains scene identity and owns the fixed clock. Every tick the native module supplies an immutable 256-byte frame to the [C# components](../Samples/Games/Switchyard/Components.cs). The game maps active actors to a small pool of reusable presentation objects. Flecs handles stay inside the game DLL.
 
 The [tests](../Samples/Switchyard/Tests.cpp) use a separate timetable to predict the state. Every cart must enter its branch exactly once at twice the dispatch period and arrive at four periods. At a shared boundary a departure, a branch choice and a new arrival can fall on one tick. A round ends after 15 periods. Every actor has an ID above the range where a JSON number can represent every integer exactly. The scene and agent APIs keep persistent IDs as decimal strings.
 
@@ -12,9 +12,9 @@ The [tests](../Samples/Switchyard/Tests.cpp) use a separate timetable to predict
 | --- | --- | --- |
 | Native simulation | Sequential and concurrent worlds matched the schedule across order changes, resets, invalid input and checkpoint restores. A separate C17 client restored a running game. | [Native tests](../build/Windows-128/Gameplay/Native.xml) · [C client](../Samples/Switchyard/Client.c) |
 | Repeatability | The four native checks passed three times each in Release and under AddressSanitizer. | [Release](../build/core128/logs/rebuild1.log) · [AddressSanitizer](../build/core128/logs/rebuild2.log) |
-| C# integration | All 12,435 ticks of six schedules, 30 consecutive rounds totaling 64,800 ticks, 65,536 held ticks, parallel projects and invalid boards passed. | [Gameplay run](../build/Windows-128/Logs/Gameplay.log) · [Checks](../Managed/Checks/SwitchyardChecks.cs) |
+| C# integration | All 12,435 ticks of six schedules, 30 consecutive rounds totaling 64,800 ticks, 65,536 held ticks, parallel projects and invalid boards passed. | [Gameplay run](../build/Windows-128/Logs/Gameplay.log) · [Checks](../Tests/Managed/Checks/SwitchyardChecks.cs) |
 | Art | Regeneration reproduced the seven files. The model has 28 meshes, 138 primitives, 20 materials and three textures. There are 80,170 triangles in the meshes and 135,396 after instancing. | [Generator](../Tools/SwitchyardSource/Yard.cs) · [Geometry audit](../build/core128/CheckArt.py) · [Results](../build/core128/logs/art6.log) |
-| Agent | A client solved the standard and express rounds using live component observations. A centered switch earned 4/12. Only deliveries 3, 6, 9 and 11 were correct. | [Client](../Managed/Checks/SwitchyardAgent.cs) · [Completed board](../build/Windows-128/Switchyard/Checks/Complete.png) · [Neutral route](../build/Windows-128/Switchyard/Checks/Neutral.png) |
+| Agent | A client solved the standard and express rounds using live component observations. A centered switch earned 4/12. Only deliveries 3, 6, 9 and 11 were correct. | [Client](../Tests/Managed/Checks/SwitchyardAgent.cs) · [Completed board](../build/Windows-128/Switchyard/Checks/Complete.png) · [Neutral route](../build/Windows-128/Switchyard/Checks/Neutral.png) |
 | Packaged game | All 56 files survived extraction. The rebuilt scripts reproduced the solution and seven replay positions. A physical-key event injected through SDL dispatched the first cart at tick 14. | [Package log](../build/Windows-128/Logs/Switchyard.log) · [Ledger](../build/Windows-128/Switchyard/Checks/Result.json) · [Keyboard log](../build/Windows-128/Switchyard/Checks/Keyboard.log) |
 
 ## What a successful round means

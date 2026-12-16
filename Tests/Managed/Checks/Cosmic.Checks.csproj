@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../TestAssets/CharacterFixture.cs" Link="TestAssets/CharacterFixture.cs" />
+    <ProjectReference Include="../../../Engine/Scripting/Cosmic.csproj" />
+    <ProjectReference Include="../../../Samples/Games/Orbit/Orbit.csproj" />
+    <ProjectReference Include="../StateChecks/Cosmic.StateChecks.csproj" />
+    <PackageReference Include="ModelContextProtocol.Core" Version="[2.4.1]" />
+  </ItemGroup>
+</Project>

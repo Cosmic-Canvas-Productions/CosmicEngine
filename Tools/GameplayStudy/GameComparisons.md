@@ -17,7 +17,7 @@ cmake -S "$study/Dispatch" -B $build -A x64
 cmake --build $build --config Release --parallel 1
 ctest --test-dir $build -C Release --parallel 1 --output-on-failure
 python "$study/Dispatch/Batch.py" "$out-batches" "$out-batches.csv" --build $build
-& "$study/Dispatch/Measure.ps1" -Build $build -ManagedBin $managed -Assets "$PWD/Managed/Switchyard/Assets" -Checks $checks -OutputDirectory $out -VerifyGame -Render -Rounds 96 -Orders 6
+& "$study/Dispatch/Measure.ps1" -Build $build -ManagedBin $managed -Assets "$PWD/Samples/Games/Switchyard/Assets" -Checks $checks -OutputDirectory $out -VerifyGame -Render -Rounds 96 -Orders 6
 python "$study/Dispatch/Review.py" $out "$out/Summary.csv"
 ```
 

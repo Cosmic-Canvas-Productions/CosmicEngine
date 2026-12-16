@@ -41,7 +41,7 @@ $files = @(foreach ($file in 'Cosmic.Player.exe','Cosmic.Player.dll','Cosmic.dll
 })
 $project = @()
 if ($Meridian -or $Switchyard) {
-    $base = (Get-Item -LiteralPath "$PSScriptRoot\..\Managed\$game").FullName
+    $base = (Get-Item -LiteralPath "$PSScriptRoot\..\Samples\Games\$game").FullName
     $assembly = if ($Switchyard) { 'Switchyard.Game' } else { 'Meridian' }
     $scripts = (Get-Item -LiteralPath "$dir\..\..\$assembly\release\$assembly.dll").FullName
     $scene = "$base\Assets\Game.scene.json"

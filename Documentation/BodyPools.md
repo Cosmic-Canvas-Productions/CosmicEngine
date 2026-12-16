@@ -6,7 +6,7 @@ A marble can wait on a rack, enter the solver, roll across the table and return 
 
 ## Run Marble Rack
 
-Extract the [Studio kit](../build/Cosmic-206/Cosmic-Studio-Windows-x64.zip) into a new writable directory. Use PowerShell from that directory and the .NET 10 SDK. Run only trusted projects. The [example script](../Managed/MarbleRack/Rack.cs) controls the [scene](../Managed/MarbleRack/Game.scene.json). The first two commands build the game and inspect it without opening a window. The final command prints a local MCP configuration.
+Extract the [Studio kit](../build/Cosmic-206/Cosmic-Studio-Windows-x64.zip) into a new writable directory. Use PowerShell from that directory and the .NET 10 SDK. Run only trusted projects. The [example script](../Samples/Games/MarbleRack/Rack.cs) controls the [scene](../Samples/Games/MarbleRack/Game.scene.json). The first two commands build the game and inspect it without opening a window. The final command prints a local MCP configuration.
 
 ```powershell
 $rack = @{
@@ -30,13 +30,13 @@ Run `.\Project.ps1 @rack -Studio` to open the scene or `.\Project.ps1 @rack` to 
 3. Attach a script to manage the reserve. Give it an exposed `ObjectReference` for each marble. Resolve handles with `TryGetBody` in `IPlayReady.OnReady` and keep the starting `BodyPose` for each socket. Resolve the references again on every play.
 4. During **Play**, a body outside the solver shows **Suspended** in the live inspector. Select a child mesh to inspect its visual transform separately. Stopping a play restores the scene.
 
-[Start suspended in Studio](StudioSuspension.png) · [Paused inspector](StudioParked.png) · [C# body definitions](../Managed/Cosmic/Physics.cs)
+[Start suspended in Studio](StudioSuspension.png) · [Paused inspector](StudioParked.png) · [C# body definitions](../Engine/Scripting/Physics.cs)
 
 Authored bodies store the optional boolean `startSuspended` in the [scene file](ScenePhysics.md#file-format). In C#, combine `BodyFlags.StartSuspended` with the other body flags. The flag works on static, kinematic and dynamic bodies, including bodies added by a script at startup. Both initial velocities must be zero.
 
 ## Switch the active body
 
-The Rack script uses two handles. On the first tick of each 180-tick turn, it parks the previous marble with an explicit placement. It calls `Resume` without a placement to use the next marble’s existing socket. The impulse starts the new flight in the same step. This excerpt is part of the [full component](../Managed/MarbleRack/Rack.cs).
+The Rack script uses two handles. On the first tick of each 180-tick turn, it parks the previous marble with an explicit placement. It calls `Resume` without a placement to use the next marble’s existing socket. The impulse starts the new flight in the same step. This excerpt is part of the [full component](../Samples/Games/MarbleRack/Rack.cs).
 
 ```csharp
     public override void FixedUpdate(ScriptContext item)

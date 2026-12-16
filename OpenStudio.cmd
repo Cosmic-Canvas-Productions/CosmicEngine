@@ -8,4 +8,4 @@ if not exist "%program%" (
 )
 if not exist "%home%out\StudioScenes\" mkdir "%home%out\StudioScenes"
 if not exist "%home%out\StudioScenes\" exit /b 1
-start "" "%program%" --scene "%home%Managed\Relay\Assets\Game.scene.json" --catalog "%home%Managed\Orbit\Orbit.assets.json" --scripts "%home%out\Managed\bin\Relay\release\Relay.dll" --reload-scripts --save-directory "%home%out\StudioScenes" --cache "%home%out\StudioCache"
+start "" "%program%" --scene "%home%Samples\Games\Relay\Assets\Game.scene.json" --catalog "%home%Samples\Games\Orbit\Orbit.assets.json" --scripts "%home%out\Managed\bin\Relay\release\Relay.dll" --reload-scripts --save-directory "%home%out\StudioScenes" --cache "%home%out\StudioCache"

@@ -1,6 +1,6 @@
 # Milestone 125 verification
 
-Windows x64, 13 December 2026. This is the measurement record for [imported content](Content.md) and [Meridian](../Managed/Meridian). The test machine has an eight-core AMD Ryzen 7 5700X with 16 logical processors and a GeForce RTX 5070 Ti. For the whole engine see [overall progress](OverallProgress.md). The [core baseline](CoreEvidence.md) and [renderer evidence](RendererEvidence.md) cover earlier milestones.
+Windows x64, 13 December 2026. This is the measurement record for [imported content](Content.md) and [Meridian](../Samples/Games/Meridian). The test machine has an eight-core AMD Ryzen 7 5700X with 16 logical processors and a GeForce RTX 5070 Ti. For the whole engine see [overall progress](OverallProgress.md). The [core baseline](CoreEvidence.md) and [renderer evidence](RendererEvidence.md) cover earlier milestones.
 
 ## Independent checks
 
@@ -46,7 +46,7 @@ Use a Release build in the workspace. Each command creates new files. Change the
 
 The [source player](../build/core125/logs/meridian5.log) and [packed player](../build/core125/logs/meridian6.log) each ran 100 frames with Vulkan validation, an in-game reload and a separate headless replay. The 22 world matrices matched at tick 400. The [full-resolution image](Meridian.png) came from the source run. Its [SHA-256](../build/core125/photos.csv) matches the [packed capture](../build/core125/images/meridian6.png) byte for byte. The [imported Sponza courtyard](../build/core125/images/palace6.png) used a separate camera and lighting setup. After reloading its pack the [player](../build/core125/logs/palace6.log) matched 130 world matrices at tick 200. All three runs had zero reported validation errors and zero dropped simulation ticks.
 
-[Meridian's MCP check](../Managed/Checks/MeridianChecks.cs) detaches and reattaches a component, races an edit against a resource reload and solves the puzzle twice with different input histories. The two solutions agree on the world fingerprint `3270c5628df2935d`. Stopping play restores the authored poses. [One measured session](../build/core125/logs/mcpmer6.log) returned these 640 × 360 images over local stdio.
+[Meridian's MCP check](../Tests/Managed/Checks/MeridianChecks.cs) detaches and reattaches a component, races an edit against a resource reload and solves the puzzle twice with different input histories. The two solutions agree on the world fingerprint `3270c5628df2935d`. Stopping play restores the authored poses. [One measured session](../build/core125/logs/mcpmer6.log) returned these 640 × 360 images over local stdio.
 
 | Operation | Elapsed | Evidence |
 | --- | ---: | --- |
@@ -64,7 +64,7 @@ Initial GPU setup remains a separate cost. An [earlier launch](../build/core125/
 
 ### Continuous MCP session
 
-The [stress client](../Managed/Checks/ImportSoak.cs) ran the extracted starter with a private copy of Meridian. It kept the same stdio server alive for 375 seconds. Each cycle created and undid a group, raced two reloads at the same revision, checked the accepted library, solved the puzzle through tick 400, returned to the original poses, redid the group and deleted it. Each successful solve produced `3270c5628df2935d`. All 8,192 cycles completed, including 4,096 texture changes, 8,192 rejected competing requests and 2,048 rejected partial writes. Total work was [120,836 MCP calls and 3,276,800 ticks](../build/core125/logs/importSoak3.log). The final state query follows the last CSV row.
+The [stress client](../Tests/Managed/Checks/ImportSoak.cs) ran the extracted starter with a private copy of Meridian. It kept the same stdio server alive for 375 seconds. Each cycle created and undid a group, raced two reloads at the same revision, checked the accepted library, solved the puzzle through tick 400, returned to the original poses, redid the group and deleted it. Each successful solve produced `3270c5628df2935d`. All 8,192 cycles completed, including 4,096 texture changes, 8,192 rejected competing requests and 2,048 rejected partial writes. Total work was [120,836 MCP calls and 3,276,800 ticks](../build/core125/logs/importSoak3.log). The final state query follows the last CSV row.
 
 | Group | Cycles | Median reload pair | p99 | Slowest | Median private memory | Median handles |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -77,7 +77,7 @@ The [summary](../build/core125/ImportSession-5add6a8e80be48dcbe136909dd2c11ef/Su
 
 ## Live updates
 
-The [player check](../Managed/Checks/ImportedPlayer.cs) used a fresh project copy, a real C# player and Vulkan validation. It edited two source textures during play. Four changed layers occupied 4 MiB. All 13 meshes and 12 of 16 materials were reused. The worker decoded two images and baked no charts. A partial write failed without publishing either a screenshot or a timing file.
+The [player check](../Tests/Managed/Checks/ImportedPlayer.cs) used a fresh project copy, a real C# player and Vulkan validation. It edited two source textures during play. Four changed layers occupied 4 MiB. All 13 meshes and 12 of 16 materials were reused. The worker decoded two images and baked no charts. A partial write failed without publishing either a screenshot or a timing file.
 
 | Test | Worker preparation | Application thread | What the application waited for |
 | --- | ---: | ---: | --- |

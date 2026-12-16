@@ -10,7 +10,7 @@ $ErrorActionPreference = 'Stop'
 $root = (Get-Item -LiteralPath (Join-Path $PSScriptRoot '..')).FullName
 $bin = (& "$PSScriptRoot\Build\Path.ps1" Managed 'bin')
 $scripts = Join-Path $bin 'Switchyard.Game\release'
-$source = Join-Path $root 'Managed\Switchyard'
+$source = Join-Path $root 'Samples\Games\Switchyard'
 $kit = Join-Path $PSScriptRoot 'SwitchyardKit'
 if (Test-Path -LiteralPath $OutputDirectory) { throw 'Choose a new directory for the game and its tests.' }
 $out = (New-Item -ItemType Directory -Path $OutputDirectory).FullName

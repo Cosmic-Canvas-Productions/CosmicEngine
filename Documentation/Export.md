@@ -14,7 +14,7 @@ Use **File → Export game** in a trusted Cosmic project to make a local Windows
 4. Watch the five stages. Studio captures the scene, copies the player, compiles the saved scripts, verifies the candidate and publishes the folder. Use **Cancel** to interrupt preparation before publication.
 5. Choose **Open folder**, then launch `Play.exe`. Close it before replacing or moving its files. To keep an earlier build, give each export a fresh name.
 
-If compilation fails, correct the current source and build again. Export always compiles the saved files even if Studio has an older working assembly in memory. If the scene or sources changed, read the new state, review the edits and retry. A failed operation does not replace an older build. The [exporter](../Managed/Tools/Authoring/GameExport.cs) stages in a sibling directory and uses a final [directory move](https://learn.microsoft.com/en-us/dotnet/api/system.io.directory.move?view=net-10.0). Temporary directories may remain after a process crash or failed cleanup.
+If compilation fails, correct the current source and build again. Export always compiles the saved files even if Studio has an older working assembly in memory. If the scene or sources changed, read the new state, review the edits and retry. A failed operation does not replace an older build. The [exporter](../Tools/CommandLine/Authoring/GameExport.cs) stages in a sibling directory and uses a final [directory move](https://learn.microsoft.com/en-us/dotnet/api/system.io.directory.move?view=net-10.0). Temporary directories may remain after a process crash or failed cleanup.
 
 ## From PowerShell
 
@@ -41,7 +41,7 @@ Choose the export permission only for a trusted local project and a trusted clie
 2. Pass the exact `revision` and `sources` back to `studio_export_game`. If either changed, review the latest state before deciding what to export.
 3. The receipt includes a project-relative `directory`, `manifest` SHA-256, byte and file counts, player capabilities and elapsed time. The editor chooses a fresh name in `Builds`. A client cannot supply an export destination, overwrite a build or launch a game with these tools.
 
-Export permission is independent of `-AllowProjectAuthoring` and `-AllowCopies`. It authorizes building saved source. Reading individual files and editing scripts have a [separate permission](Projects.md). When a build fails, check the local console. See [the editor implementation](../Managed/Studio/GameExport.cs) and [the client checks](../Managed/StudioChecks/ExportAgent.cs).
+Export permission is independent of `-AllowProjectAuthoring` and `-AllowCopies`. It authorizes building saved source. Reading individual files and editing scripts have a [separate permission](Projects.md). When a build fails, check the local console. See [the editor implementation](../Studio/Editor/GameExport.cs) and [the client checks](../Tests/Managed/StudioChecks/ExportAgent.cs).
 
 ## What the folder contains
 
@@ -57,7 +57,7 @@ A placed [model](Models.md) or [prefab](Prefabs.md) is a scene hierarchy in the 
 
 The default game build omits game debug symbols using [C# code generation settings](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/compiler-options/code-generation). The package omits the editor, compiler, source project, undo history, recovery files and raw glTF inputs. Check custom code, asset metadata, dependency notices and any paths embedded in engine binaries before sharing a build. Arbitrary data files, reflection-only dependencies and dynamically located plug-ins need separate handling. A project can depend on external files even if the package check passes.
 
-The [script loader](../Managed/Cosmic/ScriptImage.cs) resolves dependencies in a dedicated [.NET load context](https://learn.microsoft.com/en-us/dotnet/core/dependency-loading/understanding-assemblyloadcontext). This is an assembly loading mechanism. It provides no isolation from a malicious script.
+The [script loader](../Engine/Scripting/ScriptImage.cs) resolves dependencies in a dedicated [.NET load context](https://learn.microsoft.com/en-us/dotnet/core/dependency-loading/understanding-assemblyloadcontext). This is an assembly loading mechanism. It provides no isolation from a malicious script.
 
 ## Player progress
 
@@ -65,7 +65,7 @@ A game can implement [versioned component checkpoints](Checkpoints.md). The expo
 
 ## Verification and replay
 
-`Play.exe --verify-build` checks [the manifest and file hashes](../Managed/Cosmic/BuiltGame.cs), loads the scripting API and game assembly, checks script definitions and saved fields, binds the CPU asset provider and compares the authored transforms. It checks solver availability when included. It runs without opening a Vulkan window or starting gameplay callbacks. It cannot certify GPU behavior, gameplay correctness, external dependencies or a machine you have yet to test.
+`Play.exe --verify-build` checks [the manifest and file hashes](../Engine/Scripting/BuiltGame.cs), loads the scripting API and game assembly, checks script definitions and saved fields, binds the CPU asset provider and compares the authored transforms. It checks solver availability when included. It runs without opening a Vulkan window or starting gameplay callbacks. It cannot certify GPU behavior, gameplay correctness, external dependencies or a machine you have yet to test.
 
 Ordinary startup checks the manifest, file lengths, scene and catalog hashes and the discovered script bundle. It avoids a second full SHA-256 pass over large packs. The game uses a per-project cache under `%LOCALAPPDATA%\Cosmic\Games`. The title comes from the project. Content and script override arguments are disabled on an exported game.
 

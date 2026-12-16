@@ -6,7 +6,7 @@
 *.cmd -text whitespace=cr-at-eol
 *.gltf -text
 **/packages.lock.json -text
-Managed/**/Assets/*.scene.json -text
+Samples/Games/**/Assets/*.scene.json -text
 
 *.bin binary
 *.clut binary

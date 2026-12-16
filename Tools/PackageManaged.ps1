@@ -13,8 +13,8 @@ $ErrorActionPreference = 'Stop'
 $root = (Get-Item -LiteralPath (Join-Path $PSScriptRoot '..')).FullName
 $managed = (& "$PSScriptRoot\Build\Path.ps1" Managed)
 $bin = Join-Path $managed 'bin'
-$source = Join-Path $root 'Managed\Orbit'
-$meridian = Join-Path $root 'Managed\Meridian'
+$source = Join-Path $root 'Samples\Games\Orbit'
+$meridian = Join-Path $root 'Samples\Games\Meridian'
 $kit = Join-Path $PSScriptRoot 'ManagedKit'
 $native = (Get-Item -LiteralPath (Join-Path $NativeKit 'share\Cosmic\licenses')).FullName
 if (Test-Path -LiteralPath $OutputDirectory) { throw 'Choose a new directory for the starter and its checks.' }
@@ -55,7 +55,7 @@ if ($Physics) {
         if ($projectName -eq 'Moonwake') { $files += 'Walnut.png' }
         foreach ($file in $files) {
             $inputFile = Join-Path "$bin\Cosmic.Tools\release\Templates\$projectName" $file
-            Assert-MatchingFiles $inputFile "$root\Managed\$projectName\Assets\Source\$file"
+            Assert-MatchingFiles $inputFile "$root\Samples\Games\$projectName\Assets\Source\$file"
             Copy-Item -LiteralPath $inputFile -Destination $art
         }
     }
@@ -94,7 +94,7 @@ foreach ($file in 'Meridian.gltf','Meridian.bin','Celadon.png','Ripple.png','Spu
     Copy-Item -LiteralPath "$meridian\Assets\Source\$file" -Destination "$stage\Meridian\Assets\Source"
 }
 if ($Physics) {
-    $relay = Join-Path $root 'Managed\Relay'
+    $relay = Join-Path $root 'Samples\Games\Relay'
     $gameBin = Join-Path $bin 'Relay\release'
     Assert-MatchingFiles "$player\Cosmic.dll" "$gameBin\Cosmic.dll"
     New-Item -ItemType Directory -Path "$stage\Relay\Compiled","$stage\Relay\Assets" | Out-Null
@@ -103,7 +103,7 @@ if ($Physics) {
     Copy-Item -LiteralPath "$relay\Relay.cs" -Destination "$stage\Relay"
     Copy-Item -LiteralPath "$relay\Assets\Game.scene.json" -Destination "$stage\Relay\Assets"
     Copy-Item -LiteralPath "$gameBin\Relay.dll","$gameBin\Lap.creplay" -Destination "$stage\Relay\Compiled"
-    $rack = Join-Path $root 'Managed\MarbleRack'
+    $rack = Join-Path $root 'Samples\Games\MarbleRack'
     New-Item -ItemType Directory -Path "$stage\MarbleRack" | Out-Null
     Copy-Item -LiteralPath "$kit\Game.csproj.in" -Destination "$stage\MarbleRack\Game.csproj"
     Copy-Item -LiteralPath "$rack\Rack.cs","$rack\Game.scene.json" -Destination "$stage\MarbleRack"

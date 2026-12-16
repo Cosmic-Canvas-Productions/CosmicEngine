@@ -36,7 +36,7 @@ foreach ($file in $shared) {
     Assert-StudioFiles "$source\$file" "$stage\bin\Cosmic.Tools\release\$file"
 }
 Assert-StudioFiles "$source\Jolt.txt" "$stage\licenses\Jolt.txt"
-Assert-StudioFiles "$source\AvalonEdit.txt" "$root\Managed\Studio\AvalonEdit.txt"
+Assert-StudioFiles "$source\AvalonEdit.txt" "$root\Studio\Editor\AvalonEdit.txt"
 Copy-Item -LiteralPath "$source\AvalonEdit.txt" -Destination "$stage\licenses\AvalonEdit.txt"
 Assert-StudioFiles "$source\Assets\Display.clut" "$root\Engine\Renderer\Display.clut"
 Assert-StudioFiles "$stage\Project.ps1" "$PSScriptRoot\ManagedKit\Project.ps1"

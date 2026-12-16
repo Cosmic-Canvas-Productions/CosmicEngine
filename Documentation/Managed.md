@@ -1,10 +1,10 @@
 # C# gameplay and local MCP tools
 
-**Start with [Orbit](../PlayOrbit.cmd).** This Windows x64 preview loads the [Observatory scene](../Managed/Orbit/Observatory.scene.json) and runs three [C# components](../Managed/Orbit/Orbit.cs). The game code supplies no window loop. Cosmic advances the simulation, calls the attached scripts, resolves the hierarchy and publishes one scene for Vulkan.
+**Start with [Orbit](../PlayOrbit.cmd).** This Windows x64 preview loads the [Observatory scene](../Samples/Games/Orbit/Observatory.scene.json) and runs three [C# components](../Samples/Games/Orbit/Orbit.cs). The game code supplies no window loop. Cosmic advances the simulation, calls the attached scripts, resolves the hierarchy and publishes one scene for Vulkan.
 
 ![The Orbit sample at tick 60, rendered by Cosmic](Orbit.png)
 
-**For a game with imported art**, launch [Meridian](../PlayMeridian.cmd). Use A/D and W/S to align the sun and moon beneath the red marker, then release both controls. Its [components](../Managed/Meridian/Meridian.cs) operate on a [saved scene](../Managed/Meridian/Assets/Game.scene.json) with [local glTF resources](../Managed/Meridian/Assets/Game.library.json). The same engine drives both samples. See the [content guide](Content.md) for your own projects.
+**For a game with imported art**, launch [Meridian](../PlayMeridian.cmd). Use A/D and W/S to align the sun and moon beneath the red marker, then release both controls. Its [components](../Samples/Games/Meridian/Meridian.cs) operate on a [saved scene](../Samples/Games/Meridian/Assets/Game.scene.json) with [local glTF resources](../Samples/Games/Meridian/Assets/Game.library.json). The same engine drives both samples. See the [content guide](Content.md) for your own projects.
 
 **For a new C# build**, use [script replacement](ScriptReload.md) in edit mode. Enable it when launching the server. A new play creates fresh behaviour instances. The host checks both sides of saved undo and redo commands before accepting a new schema. See [the measurements](ScriptReloadEvidence.md).
 
@@ -52,24 +52,24 @@ The current starter includes `PlayMeridian.cmd`, `NewGame.ps1`, [ExportGame.ps1]
 
 ```powershell
 $player = '.\build\managed\bin\Cosmic.Player\release\Cosmic.Player.exe'
-$game = '.\Managed\Meridian'
+$game = '.\Samples\Games\Meridian'
 $scripts = '.\build\managed\bin\Meridian\release\Meridian.dll'
 & $player --scene "$game\Assets\Game.scene.json" --library "$game\Assets\Game.library.json" --scripts $scripts --frames 100 --input "$game\Unlock.input.json" --verify --diagnostics
 ```
 
 In an interactive imported game, press **F5** after saving compatible changes to the chosen library or its art. The title reports the result. A failed edit leaves the accepted model active. Use `--reload-at 2` for one automated reload during an offscreen run. Allow enough frames for the worker to finish. New asset layouts require reopening the game. Restart after changing C#.
 
-The [input sequence](../Managed/Meridian/Unlock.input.json) is a JSON array of steps. Each entry supplies a positive `ticks` count. Optional `horizontal` and `vertical` axes range from −1 to 1. `held` and `taps` contain logical button names. See the [complete Reset example](../Managed/Meridian/Reset.input.json). Offscreen runs advance four fixed ticks per frame. Any remaining ticks have idle input. A recording exceeding the run length is rejected.
+The [input sequence](../Samples/Games/Meridian/Unlock.input.json) is a JSON array of steps. Each entry supplies a positive `ticks` count. Optional `horizontal` and `vertical` axes range from −1 to 1. `held` and `taps` contain logical button names. See the [complete Reset example](../Samples/Games/Meridian/Reset.input.json). Offscreen runs advance four fixed ticks per frame. Any remaining ticks have idle input. A recording exceeding the run length is rejected.
 
 ### Replaying an art change
 
 Record the `frame` in the diagnostic line beginning with `Asset reload`. Requesting an asynchronous load on the same frame can still install it at a different time. To reproduce the transition, supply `--apply-at N` and `--reload-from FILE` on a fresh offscreen run. The two libraries can be recipes, packs or one of each. They must have compatible mesh and material IDs, names and bindings. Use immutable copies for a repeatable comparison.
 
 ```powershell
-.\PlayMeridian.cmd --frames 100 --input .\Managed\Meridian\Unlock.input.json --apply-at 7 --reload-from .\Edits\Revised.cpack --capture .\After.png --diagnostics --verify
+.\PlayMeridian.cmd --frames 100 --input .\Samples\Games\Meridian\Unlock.input.json --apply-at 7 --reload-from .\Edits\Revised.cpack --capture .\After.png --diagnostics --verify
 ```
 
-This example starts with the original project and switches to your edited pack before frame 7 is rendered. To keep even the original art offline, invoke `Cosmic.Player.exe` directly with the normal scene, trusted scripts and `--library Original.cpack`. The [player test](../Managed/Checks/ImportedPlayer.cs) records a live edit, cooks the result and replays the transition with the two packs. Check the initial and accepted library digests, the frame, upload size, world state and final image.
+This example starts with the original project and switches to your edited pack before frame 7 is rendered. To keep even the original art offline, invoke `Cosmic.Player.exe` directly with the normal scene, trusted scripts and `--library Original.cpack`. The [player test](../Tests/Tests/Managed/Checks/ImportedPlayer.cs) records a live edit, cooks the result and replays the transition with the two packs. Check the initial and accepted library digests, the frame, upload size, world state and final image.
 
 Use a frame between 1 and the number of frames in the run. The player starts preparing a replacement at the beginning of the run and waits at frame N for up to 120 seconds for the worker. GPU installation is separate. `--reload-at N` instead starts asynchronous preparation at N and installs a result when ready. Choose one scheduling option per run. Omitting `--reload-from` reopens the current file. Both `--apply-at` and `--reload-from` require offscreen playback. A failed scheduled reload exits with an error and does not publish the requested image or timing CSV.
 
@@ -105,7 +105,7 @@ $player = '.\build\managed\bin\Cosmic.Player\release\Cosmic.Player.exe'
 
 To edit per-object settings without recompiling the script, see [script components](ScriptComponents.md). It includes a working C# example, inspector commands and matching MCP edits. Cosmic only persists fields the script author has exposed with a stable numeric ID.
 
-Put an exported, concrete `Behaviour` with a public parameterless constructor in a .NET 10 class library that references [Cosmic.csproj](../Managed/Cosmic/Cosmic.csproj). Give it a unique, nonzero 64-bit asset ID. The following component rotates its object relative to the authored pose.
+Put an exported, concrete `Behaviour` with a public parameterless constructor in a .NET 10 class library that references [Cosmic.csproj](../Engine/Scripting/Cosmic.csproj). Give it a unique, nonzero 64-bit asset ID. The following component rotates its object relative to the authored pose.
 
 ```csharp
 using Cosmic;
@@ -125,7 +125,7 @@ public sealed class Spinner : Behaviour
 }
 ```
 
-Add `"scripts": ["7001"]` to an object in a copy of the scene or supply the ordered IDs with `scene_scripts`. Run the player with `--scene PATH --scripts PATH_TO_TRUSTED_DLL`. The specified assembly replaces the default Orbit assembly, so it must provide all components used by that scene. To experiment in the sample project, add the class to `Managed/Orbit`, rebuild with `-Player` and open your own scene copy. The launcher accepts a scene file dragged onto [PlayOrbit.cmd](../PlayOrbit.cmd).
+Add `"scripts": ["7001"]` to an object in a copy of the scene or supply the ordered IDs with `scene_scripts`. Run the player with `--scene PATH --scripts PATH_TO_TRUSTED_DLL`. The specified assembly replaces the default Orbit assembly, so it must provide all components used by that scene. To experiment in the sample project, add the class to `Samples/Games/Orbit`, rebuild with `-Player` and open your own scene copy. The launcher accepts a scene file dragged onto [PlayOrbit.cmd](../PlayOrbit.cmd).
 
 **Only run assemblies you trust.** With the procedural provider the player loads the bundled Orbit assembly by default. Imported scenes only run components from an explicitly supplied assembly. The headless tools load no game code unless `--scripts` is supplied. Assemblies run with the privileges of the launching process. There is no script sandbox, execution time limit, live assembly replacement, package resolver for external script dependencies or isolation from arbitrary script side effects. A scene contains IDs, never a path that tells the host to load an assembly.
 
@@ -133,10 +133,10 @@ Add `"scripts": ["7001"]` to an object in a copy of the scene or supply the orde
 
 1. Cosmic validates the document, allocates a separate play world and orders objects by persistent ID. Components on one object follow the serialized attachment order. Each attachment gets its own instance.
 2. `OnStart` observes tick zero. Components implementing `IPlayReady` then receive `OnReady` after all starts have succeeded. These two passes share the initial world transforms. Each `FixedUpdate` receives a one-based tick, seconds, fixed delta, two movement axes and the current object ID and world generation. `Local` is writable. Later scripts on the same object see earlier local writes. `World` is the world pose at the beginning of the phase.
-3. [ScriptWorld](../Engine/Interop/ScriptWorld.cpp) dispatches one batch per active phase. The [managed dispatcher](../Managed/Cosmic/Scripting.cs) catches exceptions before crossing the ABI. Cosmic validates changed locals and commits the complete transform batch. One script failure aborts play and restores the editing world.
+3. [ScriptWorld](../Engine/Interop/ScriptWorld.cpp) dispatches one batch per active phase. The [managed dispatcher](../Engine/Scripting/Scripting.cs) catches exceptions before crossing the ABI. Cosmic validates changed locals and commits the complete transform batch. One script failure aborts play and restores the editing world.
 4. `OnStop` runs in reverse order for components whose startup completed. Shutdown continues after a cleanup exception. The original failure takes precedence. Dispose a `Project` explicitly to run this shutdown path. A finalizer never invokes user code. Recursive attempts to stop or dispose the same project from inside its callback fail. A behaviour can retain its owner without preventing an abandoned project from being collected.
 
-[NativeBindings.Prepare](../Managed/Cosmic/NativeBindings.cs) resolves a type's required native imports at startup on runtimes that support dynamic code. Cosmic uses it after checking the ABI. A [game with native simulation](../Managed/Switchyard/Dispatch.cs) can use it after checking the module version. Keep optional imports in a different type. A missing required entry point fails startup. This moves the one-time cost of binding away from the first fixed tick.
+[NativeBindings.Prepare](../Engine/Scripting/NativeBindings.cs) resolves a type's required native imports at startup on runtimes that support dynamic code. Cosmic uses it after checking the ABI. A [game with native simulation](../Samples/Games/Switchyard/Dispatch.cs) can use it after checking the module version. Keep optional imports in a different type. A missing required entry point fails startup. This moves the one-time cost of binding away from the first fixed tick.
 
 The [C interface](../Engine/Interop/ScriptABI.h) checks a version and structure sizes. [Source-generated P/Invoke](https://learn.microsoft.com/en-us/dotnet/standard/native-interop/pinvoke-source-generation) exchanges blittable records. The scoped `ScriptContext` expires at callback return. GLM column-major matrices map to `System.Numerics.Matrix4x4` row-vector convention using the same bytes. In C# translation is `M41` through `M43`. Transform an object-space point with `Vector3.Transform(point, context.World)`.
 
@@ -144,11 +144,11 @@ For a performance check, run `.\Tools\MeasureScriptSoak.ps1` after the managed b
 
 ### Shared state during play
 
-Use `context.Shared<T>()` for a class with a public parameterless constructor. All components in the same play session receive one instance per type. The [Meridian mechanism](../Managed/Meridian/Meridian.cs) uses it to coordinate the two dials, gears, controls and shutter. Starting a new play session constructs fresh state. The dispatcher disposes shared objects that implement `IDisposable` in reverse construction order after component shutdown, including when play aborts. Keep simulation state out of static fields.
+Use `context.Shared<T>()` for a class with a public parameterless constructor. All components in the same play session receive one instance per type. The [Meridian mechanism](../Samples/Games/Meridian/Meridian.cs) uses it to coordinate the two dials, gears, controls and shutter. Starting a new play session constructs fresh state. The dispatcher disposes shared objects that implement `IDisposable` in reverse construction order after component shutdown, including when play aborts. Keep simulation state out of static fields.
 
 ### Orbit assets
 
-The [Player host](../Player/Native/Player.cpp) uses the [procedural library](../Engine/Content/ProceduralGallery.cpp) shared with Lightwell. The first camera in document order is active. Each sample mesh uses one material. The player supplies its own daylight rig and supports up to 64 authored point lights. The [project catalog](../Managed/Orbit/Orbit.assets.json) maps stable IDs to provider keys. Use `--catalog FILE` for an alternative mapping of the same provider. A different library needs its own [provider bindings](AssetCatalog.md).
+The [Player host](../Player/Native/Player.cpp) uses the [procedural library](../Engine/Content/ProceduralGallery.cpp) shared with Lightwell. The first camera in document order is active. Each sample mesh uses one material. The player supplies its own daylight rig and supports up to 64 authored point lights. The [project catalog](../Samples/Games/Orbit/Orbit.assets.json) maps stable IDs to provider keys. Use `--catalog FILE` for an alternative mapping of the same provider. A different library needs its own [provider bindings](AssetCatalog.md).
 
 | Kind | Stable IDs |
 | --- | --- |
@@ -176,10 +176,10 @@ Omit `-Player` to build and test the tools without Vulkan or SDL. The first buil
 .\Tools\BuildManaged.ps1
 $tool = '.\build\managed\bin\Cosmic.Tools\release\Cosmic.Tools.exe'
 $game = '.\build\managed\bin\Orbit\release\Orbit.dll'
-& $tool --scene .\Managed\Orbit\Orbit.scene.json --scripts $game --ticks 60
+& $tool --scene .\Samples\Games\Orbit\Orbit.scene.json --scripts $game --ticks 60
 ```
 
-The small [four-object fixture](../Managed/Orbit/Orbit.scene.json) places the lantern near `(1.414, 1.25, -1.414)` metres at tick 60. The CLI prints at most 128 objects. Use paged MCP inspection for larger scenes.
+The small [four-object fixture](../Samples/Games/Orbit/Orbit.scene.json) places the lantern near `(1.414, 1.25, -1.414)` metres at tick 60. The CLI prints at most 128 objects. Use paged MCP inspection for larger scenes.
 
 ## Local MCP server
 
@@ -197,8 +197,8 @@ The server uses the [official C# MCP SDK](https://github.com/modelcontextprotoco
       "args": [
         "D:/CosmicEngineNew/build/managed/bin/Cosmic.Tools/release/Cosmic.Tools.dll",
         "--stdio",
-        "--scene", "D:/CosmicEngineNew/Managed/Orbit/Observatory.scene.json",
-        "--catalog", "D:/CosmicEngineNew/Managed/Orbit/Orbit.assets.json",
+        "--scene", "D:/CosmicEngineNew/Samples/Games/Orbit/Observatory.scene.json",
+        "--catalog", "D:/CosmicEngineNew/Samples/Games/Orbit/Orbit.assets.json",
         "--preview",
         "--preview-cache", "D:/CosmicEngineNew/build/managed/OrbitCache",
         "--scripts", "D:/CosmicEngineNew/build/managed/bin/Orbit/release/Orbit.dll",
@@ -209,7 +209,7 @@ The server uses the [official C# MCP SDK](https://github.com/modelcontextprotoco
 }
 ```
 
-The base server offers [28 tools](../Managed/Checks/McpChecks.cs), including inspection of saved script settings, [physics components](ScenePhysics.md#use-from-mcp) and [scene settings](ScenePhysics.md#scene-physics-settings). Registering scripts from a trusted assembly enables two field editing commands and `play_actions`. The catalog adds two tools. Each of `--preview` and `--save-directory DIR` enables one more, for **35 tools** with the configuration above. With a trusted script assembly, `--diagnostics` adds `play_logs`. Enabling `--reload-scripts` adds `scene_script_status` and `scene_reload_scripts`. It also keeps `play_observe` available because a later assembly can introduce live observations. Supplying a recording with `--replay FILE` adds `play_inputs` and `play_replay`. Omit `--scripts` and its value to inspect the project without loading any gameplay assembly. Without a catalog, asset references are still queryable but mesh and material availability is unchecked.
+The base server offers [28 tools](../Tests/Tests/Managed/Checks/McpChecks.cs), including inspection of saved script settings, [physics components](ScenePhysics.md#use-from-mcp) and [scene settings](ScenePhysics.md#scene-physics-settings). Registering scripts from a trusted assembly enables two field editing commands and `play_actions`. The catalog adds two tools. Each of `--preview` and `--save-directory DIR` enables one more, for **35 tools** with the configuration above. With a trusted script assembly, `--diagnostics` adds `play_logs`. Enabling `--reload-scripts` adds `scene_script_status` and `scene_reload_scripts`. It also keeps `play_observe` available because a later assembly can introduce live observations. Supplying a recording with `--replay FILE` adds `play_inputs` and `play_replay`. Omit `--scripts` and its value to inspect the project without loading any gameplay assembly. Without a catalog, asset references are still queryable but mesh and material availability is unchecked.
 
 | Purpose | Tools |
 | --- | --- |
@@ -232,7 +232,7 @@ Use `scene_assets` to discover meshes, materials and required slot counts. `scen
 
 ### Imported assets through MCP
 
-For Meridian replace the scene in the configuration above, use `--library` with the full path to `Managed/Meridian/Assets/Game.library.json` in place of the catalog, and supply `build/managed/bin/Meridian/release/Meridian.dll` as the trusted scripts. Use absolute paths throughout. The library adds four inspection tools to the catalog tool set, for 37 tools with registered scripts before optional previews and save-copy, or 39 with both. A recording brings this to 41. If the assembly declares any `[Observe]` fields, add one more tool for `play_observe`. For example, Switchyard with a library, preview and recording but no save directory offers 41 tools.
+For Meridian replace the scene in the configuration above, use `--library` with the full path to `Samples/Games/Meridian/Assets/Game.library.json` in place of the catalog, and supply `build/managed/bin/Meridian/release/Meridian.dll` as the trusted scripts. Use absolute paths throughout. The library adds four inspection tools to the catalog tool set, for 37 tools with registered scripts before optional previews and save-copy, or 39 with both. A recording brings this to 41. If the assembly declares any `[Observe]` fields, add one more tool for `play_observe`. For example, Switchyard with a library, preview and recording but no save directory offers 41 tools.
 
 Use [named buttons](Actions.md#drive-a-game-from-c-or-mcp) with `play_step`. Only the operator can choose a recording when starting the host. [Inspect or follow a recording](Actions.md#give-a-recording-to-an-agent) in ranges, branch from any tick or compare the final matrix fingerprint.
 
@@ -263,7 +263,7 @@ Use `scene_create_batch` to add 1–1,024 objects as a single undo action. Reque
 - A missing `local` defaults to identity. A supplied matrix uses the same 16-number layout as `scene_get`. The optional `components` object must include `mesh`, `camera` and `light`. Use null for absent parts. Supply `scripts` as an ordered array of decimal ID strings.
 - The response contains `state` and `ids` in input order. Use `state.revision` next. One invalid item rejects the entire group. Cycles, references to guessed future IDs, and unknown catalog bindings fail before publication. Undo removes the group and redo restores the same IDs.
 
-A C# authoring tool can use the same operation through [Project.CreateBatch](../Managed/Cosmic/Creation.cs). The return value is the first of a consecutive range of IDs.
+A C# authoring tool can use the same operation through [Project.CreateBatch](../Engine/Scripting/Creation.cs). The return value is the first of a consecutive range of IDs.
 
 ```csharp
 using Cosmic;
@@ -275,7 +275,7 @@ static ulong AddPair(Project project, Revision revision) =>
     ]);
 ```
 
-Keep the input arrays unchanged until the call returns. Native code borrows three pinned buffers during the call. The native bridge, managed engine and player must agree on [ABI version 37](../Managed/Cosmic/Native.cs). Use the complete matching build when updating a project.
+Keep the input arrays unchanged until the call returns. Native code borrows three pinned buffers during the call. The native bridge, managed engine and player must agree on [ABI version 37](../Engine/Scripting/Native.cs). Use the complete matching build when updating a project.
 
 ### Visual feedback
 
@@ -298,11 +298,11 @@ A useful first exercise is to duplicate the lapis sphere in Observatory.
 5. Call `scene_preview`, then `play_begin` and `play_step` for 60 ticks with optional `horizontal` and `vertical` values between −1 and 1. Each step call accepts 1–1,200 ticks. Preview that revision, call `play_end` and confirm that the original edit state returned.
 6. Call `scene_save_copy` and open the returned filename under the approved directory with `PlayOrbit.cmd`. The server cannot choose another destination or overwrite the source. Unsaved changes disappear when the server exits.
 
-[Managed checks](../Managed/Checks) exercise actual client and server processes, script failures, stale requests, conflicts and serialization. See [scene semantics](Scenes.md) for identity and history guarantees.
+[Managed checks](../Tests/Tests/Managed/Checks) exercise actual client and server processes, script failures, stale requests, conflicts and serialization. See [scene semantics](Scenes.md) for identity and history guarantees.
 
 ### Exercise a packaged server
 
-The [stress check](../Managed/Checks/McpStress.cs) runs the extracted starter in a separate process with its trusted `Game.dll`. Save and preview are disabled. Cycles alternate between a single object and the three-object [AddMoon example](../Tools/ManagedKit/AddMoon.json). Two position commands compete for the same revision. The check runs 60 fixed ticks, verifies the winning position and the floating component's effect on the object or its child, then deletes, undoes and redoes that edit. Each cycle starts from 138 objects and uses fresh IDs. The client reloads the catalog every 64 cycles and records server private bytes, working set and handle count.
+The [stress check](../Tests/Tests/Managed/Checks/McpStress.cs) runs the extracted starter in a separate process with its trusted `Game.dll`. Save and preview are disabled. Cycles alternate between a single object and the three-object [AddMoon example](../Tools/ManagedKit/AddMoon.json). Two position commands compete for the same revision. The check runs 60 fixed ticks, verifies the winning position and the floating component's effect on the object or its child, then deletes, undoes and redoes that edit. Each cycle starts from 138 objects and uses fresh IDs. The client reloads the catalog every 64 cycles and records server private bytes, working set and handle count.
 
 After building the managed checks, point `$starter` at an unmodified local copy. Give the check a new CSV path. A longer run can use up to 100,000 cycles within its ten-minute timeout. See [the recorded checks](CoreEvidence.md#long-running-mcp-session).
 
@@ -312,7 +312,7 @@ $starter = (Get-Item 'build\Windows-206\Starter\Extracted project Ω').FullName
 dotnet .\build\managed\bin\Cosmic.Checks\release\Cosmic.Checks.dll --mcp-stress $starter 8192 build\mcp-cycles.csv
 ```
 
-The [imported game stress check](../Managed/Checks/ImportSoak.cs) keeps a Meridian server open and edits a private project copy. Each cycle creates two objects, undoes the creation, submits competing reloads, solves the game over 400 ticks, ends play and checks redo and subtree deletion. It also alternates source textures and periodically tests a partial save. The output folder contains a CSV of reload times, process memory, handles and command counts. The case uses a trusted script assembly supplied on the command line.
+The [imported game stress check](../Tests/Tests/Managed/Checks/ImportSoak.cs) keeps a Meridian server open and edits a private project copy. Each cycle creates two objects, undoes the creation, submits competing reloads, solves the game over 400 ticks, ends play and checks redo and subtree deletion. It also alternates source textures and periodically tests a partial save. The output folder contains a CSV of reload times, process memory, handles and command counts. The case uses a trusted script assembly supplied on the command line.
 
 ```powershell
 & "$starter\Project.ps1" -Meridian -BuildOnly

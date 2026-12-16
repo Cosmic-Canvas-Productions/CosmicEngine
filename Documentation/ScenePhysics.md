@@ -25,7 +25,7 @@ A body must have no parent and a right-handed, orthonormal transform. Keep scale
 
 A mesh fit encloses the transformed local bounding boxes of mesh instances. It can leave gaps on an angled, curved or hollow model. The calculation uses conservative rounding. A centered fit checks the actual rounded pivot again. A flat mesh gets at least 0.01 m on each half axis. A fit outside the body limits has no suggested box. Moving the geometry after a fit can invalidate the proposal. Studio rechecks before applying it.
 
-[Imported geometry](Content.md) supplies its own bounds. For procedural assets, use a [version 2 catalog](../Managed/Orbit/Orbit.assets.json) with `bounds` on each mesh in minimum XYZ, maximum XYZ order. The player validates these entries against the mesh provider. A version 1 catalog still works for rendering. Fitting reports missing extents if any required mesh lacks bounds. An empty branch has zero meshes. Press **F** to frame the selected branch in Studio.
+[Imported geometry](Content.md) supplies its own bounds. For procedural assets, use a [version 2 catalog](../Samples/Games/Orbit/Orbit.assets.json) with `bounds` on each mesh in minimum XYZ, maximum XYZ order. The player validates these entries against the mesh provider. A version 1 catalog still works for rendering. Fitting reports missing extents if any required mesh lacks bounds. An empty branch has zero meshes. Press **F** to frame the selected branch in Studio.
 
 ## Run a scene without scripts
 
@@ -99,9 +99,9 @@ static void ChangeBall(Project project, ulong id)
 
 Use `Project.Bounds` for a measurement or `Project.FitBox` for the extent and suggested box. `Project.Group` moves one or more disjoint branches under a new root. A group can include a pivot and a body in the same command.
 
-The engine registers authored bodies before `OnStart`. Every script can call `item.Physics.TryGetAuthoredBody` during that callback. A script that calls `AddBody` on an occupied object will fail startup. Use `TryGetBody` once the solver exists in `OnReady`. After startup, send forces or kinematic targets through physics. Writing the same body's transform directly fails the play. Game scripts can read resulting contacts and poses in `AfterPhysics`. See the [beam component](../Managed/Tools/Templates/Beam.cs.in) for a complete example.
+The engine registers authored bodies before `OnStart`. Every script can call `item.Physics.TryGetAuthoredBody` during that callback. A script that calls `AddBody` on an occupied object will fail startup. Use `TryGetBody` once the solver exists in `OnReady`. After startup, send forces or kinematic targets through physics. Writing the same body's transform directly fails the play. Game scripts can read resulting contacts and poses in `AfterPhysics`. See the [beam component](../Tools/CommandLine/Templates/Beam.cs.in) for a complete example.
 
-For tools, `Project.PhysicsStatus`, `TryReadBody`, `CopyBodyPoses` and `CopyContacts` take a current play revision. Copy into caller-owned spans for repeated queries. See [body access](../Managed/Cosmic/BodyComponents.cs).
+For tools, `Project.PhysicsStatus`, `TryReadBody`, `CopyBodyPoses` and `CopyContacts` take a current play revision. Copy into caller-owned spans for repeated queries. See [body access](../Engine/Scripting/BodyComponents.cs).
 
 ## Use from MCP
 
@@ -116,7 +116,7 @@ A person and a local agent can work on the same document. Start a [shared Studio
 | Simulate | Call `play_begin`, `play_step`, `play_physics` and `play_end`. See the [suspended state and counters](BodyPools.md#work-with-mcp). Pause a running Studio game first for stable multi-page reads. |
 | Inspect a tick | Supply `id` for one body or use `offset` and `limit` up to 128. Use `contacts=true` for added and removed events. Rotations use XYZW quaternion order. The normal on an added contact points from the first object toward the second. |
 
-`scene_create_batch` also accepts body definitions at creation. Use `scene_undo` in edit mode to revert a command. [The protocol implementation](../Managed/Tools/PhysicsTools.cs) shares the project validation and command history with Studio. The [test results](ScenePhysicsEvidence.md) cover round trips, rejected edits, fitting, physics and collaboration.
+`scene_create_batch` also accepts body definitions at creation. Use `scene_undo` in edit mode to revert a command. [The protocol implementation](../Tools/CommandLine/PhysicsTools.cs) shares the project validation and command history with Studio. The [test results](ScenePhysicsEvidence.md) cover round trips, rejected edits, fitting, physics and collaboration.
 
 ## Scene physics settings
 
@@ -142,7 +142,7 @@ public override void OnStart(ScriptContext item)
 }
 ```
 
-[Balance](Balance.md) requires at least two substeps. Existing Balance projects can continue using their original script configuration. Update the [beam component](../Managed/Tools/Templates/Beam.cs.in) before saving settings in an older project. Relay still configures its own world.
+[Balance](Balance.md) requires at least two substeps. Existing Balance projects can continue using their original script configuration. Update the [beam component](../Tools/CommandLine/Templates/Beam.cs.in) before saving settings in an older project. Relay still configures its own world.
 
 ### Limits and defaults
 
@@ -178,4 +178,4 @@ dotnet $tool --scene .\Float.scene.json --ticks 360 --body 2
 
 - In MCP, call `scene_physics_settings` with the current `revision`. The reply shows `saved`, `settings` and, when there is a running solver, `active`. Active values can differ from the defaults in a script-configured scene.
 - In edit mode, call `scene_set_physics_settings` with `revision` and a patch such as `"settings":{"substeps":2}`. Missing or null members keep their current values. Specify the full three-component gravity vector when changing it. An empty patch saves the current values. To remove the settings, omit the patch and send `"clear":true`. Use the new revision for the next command. `studio_status` shows `physicsPanelOpen` and `physicsPending` for the shared window.
-- In C#, call [`Project.GetScenePhysics`, `SetScenePhysics` or `ActivePhysicsSettings`](../Managed/Cosmic/ScenePhysics.cs) with an up-to-date revision. `SetScenePhysics` takes the whole settings record. Pass `null` to remove it. In a running component, `item.Physics.Settings` reads the active solver settings.
+- In C#, call [`Project.GetScenePhysics`, `SetScenePhysics` or `ActivePhysicsSettings`](../Engine/Scripting/ScenePhysics.cs) with an up-to-date revision. `SetScenePhysics` takes the whole settings record. Pass `null` to remove it. In a running component, `item.Physics.Settings` reads the active solver settings.

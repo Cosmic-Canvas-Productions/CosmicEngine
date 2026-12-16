@@ -10,13 +10,13 @@ function Get-CosmicGraph([string] $Name) {
     if ($physics) { $jobs.Physics = @('CosmicPhysics') }
     if ($hostTools) {
         $jobs.Headless = @('CosmicHeadless')
-        $projects['Cosmic.Tools']='Managed/Tools/Cosmic.Tools.csproj'
+        $projects['Cosmic.Tools']='Tools/CommandLine/Cosmic.Tools.csproj'
     }
     if ($player) {
-        $projects['Cosmic.Player']='Managed/Player/Cosmic.Player.csproj'
+        $projects['Cosmic.Player']='Player/Managed/Cosmic.Player.csproj'
     }
     if ($studio) {
-        $projects['Cosmic.Studio']='Managed/Studio/Cosmic.Studio.csproj'
+        $projects['Cosmic.Studio']='Studio/Editor/Cosmic.Studio.csproj'
     }
     if ($studio -and $player) { $desktop.Add('CosmicDesktopHosts') }
     elseif ($studio) { $desktop.Add('CosmicEditorHost') }
@@ -30,7 +30,7 @@ function Get-CosmicGraph([string] $Name) {
         'Runtime' { $desktop.Add('CosmicRuntime') }
         'Renderer' { $desktop.Add('CosmicRenderer') }
         'SDK' { $desktop.Add('CosmicNativeSDK') }
-        'Scripting' { $projects['Cosmic']='Managed/Cosmic/Cosmic.csproj' }
+        'Scripting' { $projects['Cosmic']='Engine/Scripting/Cosmic.csproj' }
         'PhysicsTests' { $jobs.Physics=@() }
         'Lightwell' { $desktop.Add('CosmicLightwell') }
         'Sponza' { $desktop.Add('CosmicSandbox') }
@@ -38,20 +38,23 @@ function Get-CosmicGraph([string] $Name) {
         'RendererTests' { $desktop.Add('CosmicRendererChecks') }
         'Switchyard' {
             $jobs.Switchyard=@('Switchyard')
-            $projects['Switchyard.Game']='Managed/Switchyard/Switchyard.Game.csproj'
+            $projects['Switchyard.Game']='Samples/Games/Switchyard/Switchyard.Game.csproj'
         }
-        { $_ -in 'Relay','Meridian','Orbit' } { $projects[$Name]="Managed/$Name/$Name.csproj" }
-        { $_ -in 'ManagedTests','StudioTests' } { $projects['Cosmic.Checks']='Managed/Checks/Cosmic.Checks.csproj' }
-        'StudioTests' { $projects['Cosmic.StudioChecks']='Managed/StudioChecks/Cosmic.StudioChecks.csproj' }
+        { $_ -in 'Relay','Meridian','Orbit' } { $projects[$Name]="Samples/Games/$Name/$Name.csproj" }
+        { $_ -in 'ManagedTests','StudioTests' } { $projects['Cosmic.Checks']='Tests/Managed/Checks/Cosmic.Checks.csproj' }
+        'StudioTests' {
+            $projects['Cosmic.StudioChecks']='Tests/Managed/StudioChecks/Cosmic.StudioChecks.csproj'
+            $projects['Relay']='Samples/Games/Relay/Relay.csproj'
+        }
         'Windows' { $jobs.Desktop=@() }
     }
     if ($Name -eq 'StudioKit' -and $Command -eq 'Package') {
         $desktop[0] = if ($studio) { 'CosmicStudioPackage' } else { 'CosmicPlayerPackage' }
-        $projects['Cosmic.Checks']='Managed/Checks/Cosmic.Checks.csproj'
-        $projects['Relay']='Managed/Relay/Relay.csproj'
-        $projects['Meridian']='Managed/Meridian/Meridian.csproj'
+        $projects['Cosmic.Checks']='Tests/Managed/Checks/Cosmic.Checks.csproj'
+        $projects['Relay']='Samples/Games/Relay/Relay.csproj'
+        $projects['Meridian']='Samples/Games/Meridian/Meridian.csproj'
     }
-    if ($Command -eq 'Studio' -and !$TrustedProject) { $projects['Relay']='Managed/Relay/Relay.csproj' }
+    if ($Command -eq 'Studio' -and !$TrustedProject) { $projects['Relay']='Samples/Games/Relay/Relay.csproj' }
     if ($desktop.Count) { $jobs.Desktop=$desktop.ToArray() }
     if (!$jobs.Count -and !$projects.Count) { throw "Unknown build target $Name" }
     [pscustomobject]@{

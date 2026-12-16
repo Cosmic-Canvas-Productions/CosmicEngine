@@ -18,15 +18,15 @@ All 20 engine tests in the CPU configuration passed in [Release](../build/core14
 
 ## Scripts, command line and agents
 
-In [three plays without scripts](../build/core146/logs/physAuthored1.log), a dynamic sphere traversed a sensor, landed on tick 116 and reached the same final pose digest each time, `2953db2fa3a32641`. The [managed checks](../Managed/Checks/BodyChecks.cs) also start a game with both script-created and saved bodies. Duplicate registrations and two sources of motion for one body fail play. Stopping restores the clean edit scene. A rotated physics root moved its visual child and undo restored the branch.
+In [three plays without scripts](../build/core146/logs/physAuthored1.log), a dynamic sphere traversed a sensor, landed on tick 116 and reached the same final pose digest each time, `2953db2fa3a32641`. The [managed checks](../Tests/Managed/Checks/BodyChecks.cs) also start a game with both script-created and saved bodies. Duplicate registrations and two sources of motion for one body fail play. Stopping restores the clean edit scene. A rotated physics root moved its visual child and undo restored the branch.
 
-The [agent](../Managed/Checks/BodyClient.cs) ran three command-line probes and 65 MCP calls without a script assembly. Separately, [17 MCP calls](../Managed/Checks/BoundsChecks.cs) measured a model, replaced the catalog, handled missing bounds, fitted a box, created the physics root, simulated it and restored the scene. The [small two-body example](../build/core147/DropScene2/Result.txt) in the guide uses a different floor and starting height. It reports Y = 1.6846 m on tick 30 and Y = 0.249 m at rest on tick 360.
+The [agent](../Tests/Managed/Checks/BodyClient.cs) ran three command-line probes and 65 MCP calls without a script assembly. Separately, [17 MCP calls](../Tests/Managed/Checks/BoundsChecks.cs) measured a model, replaced the catalog, handled missing bounds, fitted a box, created the physics root, simulated it and restored the scene. The [small two-body example](../build/core147/DropScene2/Result.txt) in the guide uses a different floor and starting height. It reports Y = 1.6846 m on tick 30 and Y = 0.249 m at rest on tick 360.
 
 ## Callback allocations
 
 An earlier run occasionally measured 12,336 managed bytes while dispatching callbacks in the first play. The charge occurred after tick 1 and by tick 599. The controller sampled the current thread. It did not attribute the bytes to a particular runtime method. The test is deliberately sensitive to the first play.
 
-Repetition used fresh processes and rotated the order of alternatives. For each comparison, the checks, solver and native runtime DLLs are identical. The CSVs include their SHA-256 digests. Variant 3 is the baseline. Variant 4 prepares script types before starting play. Variants 7 and 8 request aggressive optimization for the managed [dispatcher entry point](../Managed/Cosmic/Scripting.cs). The last two implement the same change.
+Repetition used fresh processes and rotated the order of alternatives. For each comparison, the checks, solver and native runtime DLLs are identical. The CSVs include their SHA-256 digests. Variant 3 is the baseline. Variant 4 prepares script types before starting play. Variants 7 and 8 request aggressive optimization for the managed [dispatcher entry point](../Engine/Scripting/Scripting.cs). The last two implement the same change.
 
 | Runs reporting allocation | Baseline | Dispatcher change | Prepare script types |
 | --- | ---: | ---: | ---: |
@@ -39,7 +39,7 @@ The dispatcher change avoids walking and preparing every script type. The result
 
 ## The Studio inspector
 
-The [inspector test](../Managed/StudioChecks/BodyEditorTests.cs) sends real commands through a Studio shell. It checks all three collider overlays, 2,000 clipped line pairs, unrelated and conflicting edits, component removal during a draft, stale fit proposals, selection after grouping and save followed by another load. The [run log](../build/core147/logs/all1.log) includes expected errors, including a rejected negative radius, missing scripts and compiler failures. The tests check the state after each refusal.
+The [inspector test](../Tests/Managed/StudioChecks/BodyEditorTests.cs) sends real commands through a Studio shell. It checks all three collider overlays, 2,000 clipped line pairs, unrelated and conflicting edits, component removal during a draft, stale fit proposals, selection after grouping and save followed by another load. The [run log](../build/core147/logs/all1.log) includes expected errors, including a rejected negative radius, missing scripts and compiler failures. The tests check the state after each refusal.
 
 | View | What to look for |
 | --- | --- |
@@ -53,7 +53,7 @@ The workshop test starts with a separate copy of the Relay visuals, clears scrip
 
 ## A complete game made from the template
 
-Balance uses 267 scene objects, six saved bodies, seven script instances and a course controller shared within one play. The controls request tilt or braking. The ball moves through forces and contacts. [The C# controller](../Managed/StudioChecks/BalanceTests.cs) and [the MCP client](../Managed/StudioChecks/BalanceAgent.cs) observe the game at 12-tick intervals. Neither writes the ball pose.
+Balance uses 267 scene objects, six saved bodies, seven script instances and a course controller shared within one play. The controls request tilt or braking. The ball moves through forces and contacts. [The C# controller](../Tests/Managed/StudioChecks/BalanceTests.cs) and [the MCP client](../Tests/Managed/StudioChecks/BalanceAgent.cs) observe the game at 12-tick intervals. Neither writes the ball pose.
 
 | Check | Result |
 | --- | --- |
@@ -62,7 +62,7 @@ Balance uses 267 scene objects, six saved bodies, seven script instances and a c
 | [Extracted Studio kit](../build/core147/Kit1/Balance/Run.json) | The same controller reached the same final state. The [view audit](../build/core147/Sequence1.csv) covers 28 development and kit views across projects and games. |
 | [Exported player](../build/core147/Kit1/Balance/Standalone.log) | A [recording](../build/core147/Kit1/Balance/Run.creplay) drove 381 rendered frames and 1,524 fixed ticks. Zero dropped ticks or events. The [1080p result](../build/core147/Kit1/Balance/Standalone.png) agreed with the original [player image](../build/core144/Art5/Solve.png). Final pose digest `0b9f00c0a56f24ff`. |
 
-An early version changed the beam's velocity abruptly enough to launch the ball. The [component](../Managed/Tools/Templates/Beam.cs.in) now limits angular speed to 32°/s and acceleration to 110°/s². In three stress plays of 10,427 ticks each, the ball center stayed between 0.4268 and 0.4357 m above the local beam origin. Lateral displacement was zero in the measured runs. No callback allocation was recorded on the calling thread. The tests used tilt limits of 4°, 11° and 15°. They also moved a scoring station, exercised restart and rejected ten invalid course edits, including duplicate references, incompatible collision masks, missing markers and overlapping stations.
+An early version changed the beam's velocity abruptly enough to launch the ball. The [component](../Tools/CommandLine/Templates/Beam.cs.in) now limits angular speed to 32°/s and acceleration to 110°/s². In three stress plays of 10,427 ticks each, the ball center stayed between 0.4268 and 0.4357 m above the local beam origin. Lateral displacement was zero in the measured runs. No callback allocation was recorded on the calling thread. The tests used tilt limits of 4°, 11° and 15°. They also moved a scoring station, exercised restart and rejected ten invalid course edits, including duplicate references, incompatible collision masks, missing markers and overlapping stations.
 
 These checks cover the supplied materials, dimensions, solver settings and input sequences. They cannot establish stability for arbitrary edits. The recorded transform digest is a regression check on this platform. The files retain the input history so a later simulation can be compared at the same tick.
 
@@ -70,7 +70,7 @@ These checks cover the supplied materials, dimensions, solver settings and input
 
 The [export guide](Export.md) covers the editor, command line and opt-in MCP tools. The tests compare the exported scene and its dependencies with the state chosen at export. A manifest is a consistency check. It cannot establish the trustworthiness of a game or its author.
 
-- **Live scene.** An [export from a modified document](../Managed/StudioChecks/ExportTests.cs) includes a rename absent from the source file. The source scene, compiled game identity and undo history survive. The test game needs a separate managed dependency. Only that DLL and the game assembly end up in the Scripts directory. This fixture has 24 files. The simpler [Balance package](../build/core147/Kit1/Balance/Build.json) has 23.
+- **Live scene.** An [export from a modified document](../Tests/Managed/StudioChecks/ExportTests.cs) includes a rename absent from the source file. The source scene, compiled game identity and undo history survive. The test game needs a separate managed dependency. Only that DLL and the game assembly end up in the Scripts directory. This fixture has 24 files. The simpler [Balance package](../build/core147/Kit1/Balance/Build.json) has 23.
 - **Failed publication.** A new folder collision, missing dependency, invalid script schema, compile error, stale scene and changed source all prevent publication. Cancellation is exercised at scene copy, player copy, script build, verification and the final move. The [dialog test](../build/core147/logs/auditui4.log) also cancels a running compiler, exports successfully on a later attempt and undoes the original edit. See [the progress view](../build/core147/Panel4/Compiling.png) and [the result](../build/core147/Panel4/Published.png).
 - **Relocation and damage.** After moving the output folder the game still verifies. Flipping one bit in the script dependency, game assembly, scene or display transform causes verification to fail. The same applies to a duplicate manifest key, a path outside the game or an unknown launch field. Restoring the original bytes makes verification pass again.
 - **Agent permissions.** A [15-call test](../build/core147/logs/auditagent4.log) checks the absence of export tools by default, a deliberate compiler error, a live scene change and two builds with matching manifest hashes. The client receives a short error and no private compiler line. Full compiler output stays in the local editor. Trusted game code still runs with the local user's privileges.

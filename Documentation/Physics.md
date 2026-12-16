@@ -121,7 +121,7 @@ The host prepares the native bindings and the managed physics dispatch methods b
 
 ## Capacity and failure
 
-The [C# API](../Managed/Cosmic/Physics.cs) uses a single worker by default, including the caller. Supported settings include 1–16 workers and 1–8 substeps. Every world reserves its own command buffer, contact storage, scratch space and temporary allocation blocks. Default capacities are 4,096 commands, 4,096 pairs, 2,048 constraints, 1,024 contact events and 4 MiB of scratch space. Size them for peak simultaneous interactions, including sensor activity and substeps. The 65,536 body cap is an input limit. It does not imply a frame-rate guarantee.
+The [C# API](../Engine/Scripting/Physics.cs) uses a single worker by default, including the caller. Supported settings include 1–16 workers and 1–8 substeps. Every world reserves its own command buffer, contact storage, scratch space and temporary allocation blocks. Default capacities are 4,096 commands, 4,096 pairs, 2,048 constraints, 1,024 contact events and 4 MiB of scratch space. Size them for peak simultaneous interactions, including sensor activity and substeps. The 65,536 body cap is an input limit. It does not imply a frame-rate guarantee.
 
 Read `item.Physics.Stats` for active bodies, suspended bodies, membership changes this tick, events, peak scratch use and cumulative scratch and buffer fallbacks. A fallback can allocate. Investigate it with the [measurement tools](PhysicsEvidence.md) before increasing the budget. The [validation rules](../Engine/Physics/Validation.hpp) give exact limits on size, values, speeds and counts.
 

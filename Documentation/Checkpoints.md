@@ -14,11 +14,11 @@ A checkpoint keeps values that game scripts choose to write. It stays separate f
 
 Studio stores play data under the project's `UserData` directory. Keep it out of source control. The local operator can select a decimal slot from 0 to 4,294,967,295. A Studio session opened by an agent starts with the slot chosen at launch if one was supplied. The operator’s choice in the dialog does not grant an agent access.
 
-The [DeskFan motor](../Managed/Tools/Templates/Rotor.cs.in) stores its angle. Its speed comes from the current inspector settings. Earlier projects keep their existing scripts until you change them.
+The [DeskFan motor](../Tools/CommandLine/Templates/Rotor.cs.in) stores its angle. Its speed comes from the current inspector settings. Earlier projects keep their existing scripts until you change them.
 
 ## Choose what to save
 
-Implement [`ISaveState`](../Managed/Cosmic/SaveSnapshot.cs) on a behaviour. Use stable script and object IDs. For example, a counter can read an old 32-bit value and write a 64-bit replacement on the next save. Choose an unused script ID when adding the class to a project.
+Implement [`ISaveState`](../Engine/Scripting/SaveSnapshot.cs) on a behaviour. Use stable script and object IDs. For example, a counter can read an old 32-bit value and write a 64-bit replacement on the next save. Choose an unused script ID when adding the class to a project.
 
 ```csharp
 using Cosmic;
@@ -75,7 +75,7 @@ With `SaveOnExit`, the player captures the last successful state before calling 
 
 ### Save at a milestone
 
-The [Balance template](Balance.md#progress-between-launches) saves after each station. Its [Beam component](../Managed/Tools/Templates/Beam.cs.in) implements `ISaveState` and uses `[assembly: SaveOnCheckpoint(0)]` to opt in on exported, interactive launches. The slot belongs to the project. A component requests a save with `item.TryRequestCheckpoint()` in `FixedUpdate` or `AfterPhysics`. A successful return means the engine accepted the request for this tick. **Wait for the receipt before telling the player their progress was saved.**
+The [Balance template](Balance.md#progress-between-launches) saves after each station. Its [Beam component](../Tools/CommandLine/Templates/Beam.cs.in) implements `ISaveState` and uses `[assembly: SaveOnCheckpoint(0)]` to opt in on exported, interactive launches. The slot belongs to the project. A component requests a save with `item.TryRequestCheckpoint()` in `FixedUpdate` or `AfterPhysics`. A successful return means the engine accepted the request for this tick. **Wait for the receipt before telling the player their progress was saved.**
 
 | `item.Checkpoint.Phase` | How to handle it |
 | --- | --- |
@@ -129,14 +129,14 @@ Use `studio_status` and `studio_pause` to pause a live game. Use `play_step` to 
 
 ## Headless tools and custom hosts
 
-For a standalone headless scene, choose one existing directory, a game UUID in dashed form and a slot in decimal. Supply `--scene FILE --scripts TRUSTED.dll --game-id UUID --checkpoint-directory DIR --checkpoint-slot N` to the [command-line host](../Managed/Tools/Program.cs), plus the matching catalog or library if required.
+For a standalone headless scene, choose one existing directory, a game UUID in dashed form and a slot in decimal. Supply `--scene FILE --scripts TRUSTED.dll --game-id UUID --checkpoint-directory DIR --checkpoint-slot N` to the [command-line host](../Tools/CommandLine/Program.cs), plus the matching catalog or library if required.
 
 - `--checkpoint-info` prints a JSON description. It does not start play.
 - `--ticks N --write-checkpoint empty` creates the first generation if the slot is still empty. A successful write includes a receipt on standard error.
 - `--ticks N --resume-checkpoint` resumes without changing the slot. Append `--write-checkpoint VERSION` to publish an update if the directory contents still match what you inspected.
 - `--stdio` exposes the read and restore calls. `--allow-checkpoint-writes` adds the save call.
 
-A custom .NET host can open a [Project](../Managed/Cosmic/Project.cs) with a nonempty `Guid`. [CaptureState](../Managed/Cosmic/Checkpoints.cs) returns an immutable snapshot for a specific play revision. Commit the snapshot with the last revision returned by [GameSaveSlot.ReadAsync](../Managed/Cosmic/GameSaveSlot.cs). The buffer owns no references to the level or its C# instances. Disk work can continue after the game resumes or stops. Use `Project.Play(revision,snapshot)` in edit mode to start a new generation.
+A custom .NET host can open a [Project](../Engine/Scripting/Project.cs) with a nonempty `Guid`. [CaptureState](../Engine/Scripting/Checkpoints.cs) returns an immutable snapshot for a specific play revision. Commit the snapshot with the last revision returned by [GameSaveSlot.ReadAsync](../Engine/Scripting/GameSaveSlot.cs). The buffer owns no references to the level or its C# instances. Disk work can continue after the game resumes or stops. Use `Project.Play(revision,snapshot)` in edit mode to start a new generation.
 
 The default C# bounds are 65,536 records and 16 MiB including the header, directory and checksum. A custom host can lower the limits or raise them up to 1,048,576 records and 256 MiB. Keep large payloads and disk operations out of the fixed update. Allocation and copy cost at the capture boundary still depend on the state you choose to serialize.
 

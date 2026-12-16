@@ -35,7 +35,7 @@ Six ticks exceeded 8.33 ms across both builds, all in shuffled chains with one w
 
 ## Physics and the script host
 
-The [physics study](../build/core155/MotionStudy/Program.cs) ran the same starting bodies and solver options in a direct native API client and a managed [Project](../Managed/Cosmic/Project.cs). Each integrated step advances a tick, updates the game’s transforms and reads the solver statistics. A single component configures the solver during startup. This isolates integration overhead for an authored body set, without thousands of callbacks performing extra game logic.
+The [physics study](../build/core155/MotionStudy/Program.cs) ran the same starting bodies and solver options in a direct native API client and a managed [Project](../Engine/Scripting/Project.cs). Each integrated step advances a tick, updates the game’s transforms and reads the solver statistics. A single component configures the solver during startup. This isolates integration overhead for an authored body set, without thousands of callbacks performing extra game logic.
 
 | Motion | Dynamic bodies | Expected activity |
 | --- | ---: | --- |

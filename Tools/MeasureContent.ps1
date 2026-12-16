@@ -3,7 +3,7 @@
 [CmdletBinding()]
 param(
     [string] $Importer = (& "$PSScriptRoot\Build\Path.ps1" Desktop 'Release\CosmicImport.exe'),
-    [string] $Recipe = (Join-Path $PSScriptRoot '..\Managed\Meridian\Assets\Game.library.json'),
+    [string] $Recipe = (Join-Path $PSScriptRoot '..\Samples\Games\Meridian\Assets\Game.library.json'),
     [string] $OutputDirectory = (& "$PSScriptRoot\Build\Path.ps1" Tests ("content-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
     [ValidateRange(1,8)] [int[]] $Workers = @(1,4,8),
     [ValidateRange(1,20)] [int] $Repeat = 3,

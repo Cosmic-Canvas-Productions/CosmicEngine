@@ -66,7 +66,7 @@ Use `--bindings FILE` with the managed player or tool host, or `-Bindings FILE` 
 }
 ```
 
-The [source list](../Managed/Cosmic/GameActions.cs) and [native mapping](../Engine/Platform/Controls.cpp) use physical keyboard positions. `Key.W` means the position of W on a US keyboard. It is independent of text input and the active language.
+The [source list](../Engine/Scripting/GameActions.cs) and [native mapping](../Engine/Platform/Controls.cpp) use physical keyboard positions. `Key.W` means the position of W on a US keyboard. It is independent of text input and the active language.
 
 | Prefix | Accepted suffixes |
 | --- | --- |
@@ -119,7 +119,7 @@ Each request supplies the entire held set. A name missing from the next set is r
 
 ## Hand-authored input
 
-The player accepts a JSON array with `--input FILE --frames N` for offscreen simulation. One frame contains four ticks. The file is limited to 4 MiB. Each row gives the duration in ticks. Omitted axes default to zero and omitted button sets default to empty. A shorter recording leaves the remaining ticks idle. Use [the 804-tick Meridian recording](../Managed/Meridian/Reset.input.json) for a complete example.
+The player accepts a JSON array with `--input FILE --frames N` for offscreen simulation. One frame contains four ticks. The file is limited to 4 MiB. Each row gives the duration in ticks. Omitted axes default to zero and omitted button sets default to empty. A shorter recording leaves the remaining ticks idle. Use [the 804-tick Meridian recording](../Samples/Games/Meridian/Reset.input.json) for a complete example.
 
 ```json
 [
@@ -134,7 +134,7 @@ The player accepts a JSON array with `--input FILE --frames N` for offscreen sim
 Run the following from the engine checkout after building the managed player. The first command opens Meridian with alternate bindings. Turn the dials with IJKL or the arrow keys and press Space to reset. Exit with Esc. The second runs the recording through the player and a separate headless project. Choose fresh paths for both outputs.
 
 ```powershell
-.\PlayMeridian.cmd --bindings .\Managed\Meridian\Alternate.bindings.json --record .\Dial.creplay
+.\PlayMeridian.cmd --bindings .\Samples\Games\Meridian\Alternate.bindings.json --record .\Dial.creplay
 .\PlayMeridian.cmd --replay .\Dial.creplay --verify --capture .\Last.png
 ```
 
@@ -147,7 +147,7 @@ For an automated example, the hidden window simulates two held keys, a pause, a 
 
 A recording is created only on a successful run with at least one tick. Recording is opt-in. The maximum is 65,536 ticks, about 9 minutes 6 seconds at 120 Hz. The interactive player ends the session at the limit. The input buffer is allocated before play. The fixed update writes one 24-byte sample per tick without formatting or file I/O. Pauses, render attempts and elapsed wall time are excluded. Recording also works with a hand-authored input file.
 
-The [replay reader](../Managed/Cosmic/InputReplay.cs) checks the length, SHA-256, format version, sample rate, action dictionary, axis values and button masks. The file stores the two movement values as binary32 numbers and two 64-bit masks per tick. The action dictionary contains the declared button IDs and names. Physical bindings may differ on the playback machine. The checksum detects damaged files. It does not authenticate their creator.
+The [replay reader](../Engine/Scripting/InputReplay.cs) checks the length, SHA-256, format version, sample rate, action dictionary, axis values and button masks. The file stores the two movement values as binary32 numbers and two 64-bit masks per tick. The action dictionary contains the declared button IDs and names. Physical bindings may differ on the playback machine. The checksum detects damaged files. It does not authenticate their creator.
 
 Replay checks the final 64-bit fingerprint of the ordered world transforms. It can detect divergent poses and prevents a mismatching player run from publishing a capture. It does not compare controller hardware, every intermediate tick, arbitrary script data or pixels. The recording contains no scene, code or art. Reuse the same project and provide the same seeds and external inputs. For pixel comparisons, match the render schedule and [asset transition frame](Managed.md#replaying-an-art-change) as well.
 
@@ -158,8 +158,8 @@ Use the following commands in PowerShell after creating `Keys.creplay`. The firs
 ```powershell
 $bin = '.\build\managed\bin'
 $tools = "$bin\Cosmic.Tools\release\Cosmic.Tools.dll"
-$game = @('--scene','.\Managed\Meridian\Assets\Game.scene.json',
-          '--library','.\Managed\Meridian\Assets\Game.library.json',
+$game = @('--scene','.\Samples\Games\Meridian\Assets\Game.scene.json',
+          '--library','.\Samples\Games\Meridian\Assets\Game.library.json',
           '--scripts',"$bin\Meridian\release\Meridian.dll",
           '--replay','.\Keys.creplay')
 dotnet $tools @game

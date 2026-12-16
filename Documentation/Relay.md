@@ -23,7 +23,7 @@ The clock starts on your first movement input. Pads count on entry in the requir
 
 ## Inspect and change the marble
 
-The [scene](../Managed/Relay/Assets/Game.scene.json) stores the pads, gates, rails, camera and meshes. The [five script types](../Managed/Relay/Relay.cs) control gameplay. These commands use the .NET 10 SDK in a freshly extracted starter. They build your local scripts, inspect two points in the recording, reduce the driving force in a **new scene** and print a configuration for a local MCP client.
+The [scene](../Samples/Games/Relay/Assets/Game.scene.json) stores the pads, gates, rails, camera and meshes. The [five script types](../Samples/Games/Relay/Relay.cs) control gameplay. These commands use the .NET 10 SDK in a freshly extracted starter. They build your local scripts, inspect two points in the recording, reduce the driving force in a **new scene** and print a configuration for a local MCP client.
 
 ```powershell
 $relay = @{ GameDirectory = ".\Relay"; Catalog = ".\Game\Orbit.assets.json" }
@@ -49,7 +49,7 @@ The observation at tick 318 should report three pads. At tick 828 all six should
 | `Lamp` 5204 | The moving light follows the next target. Other lamps rise as the player completes a pad. These visuals have no physics bodies. |
 | `Gate` 5205 | Objects 26 and 52 move kinematic boxes to a target derived from the fixed clock, period and phase offset. |
 
-A shared course record belongs to one play. The game has 14 bodies and 27 script attachments in a 126-object scene. The same [marble data](../Managed/Relay/Relay.cs) is available to an inspector and to an agent through `play_observe`. Changing the worker count on the marble applies at the start of the next play. For another example, see [a falling ball](Physics.md#try-a-falling-ball).
+A shared course record belongs to one play. The game has 14 bodies and 27 script attachments in a 126-object scene. The same [marble data](../Samples/Games/Relay/Relay.cs) is available to an inspector and to an agent through `play_observe`. Changing the worker count on the marble applies at the start of the next play. For another example, see [a falling ball](Physics.md#try-a-falling-ball).
 
 ## Drive the game with an agent
 
@@ -60,4 +60,4 @@ Use the generated configuration with a trusted client. `-Diagnostics` permits ac
 3. Apply a short group of ticks with `play_step`. Read the new revision and observe again. Steer against the current velocity near a pad. Repeat until `Complete` is true. Use `play_logs` to check the six contact messages.
 4. Call `play_end` to return to the edit scene. Use the latest revision for any further change.
 
-The [reference client](../Managed/Checks/RelayAgent.cs) also removes pad 3 in a temporary session, checks that startup fails, reads the error and undoes the deletion before driving. [Verification results](PhysicsEvidence.md) cover the scripted and agent versions.
+The [reference client](../Tests/Managed/Checks/RelayAgent.cs) also removes pad 3 in a temporary session, checks that startup fails, reads the error and undoes the deletion before driving. [Verification results](PhysicsEvidence.md) cover the scripted and agent versions.

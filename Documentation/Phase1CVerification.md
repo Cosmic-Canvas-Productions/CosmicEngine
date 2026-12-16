@@ -24,6 +24,9 @@ A checked item requires evidence. Keep historical GPU pressure, the earlier isol
 
 ## Development checks
 
+- **C# relocation.** All 441 tracked paths from the previous Managed directory were accounted for. The 14 game scripts and 42 other game inputs, excluding project build files, matched their baseline Git blobs. The lifecycle, CLI and MCP checks passed. With 8,192 moving groups, a camera and four workers the 240-tick development run measured 0.8077 ms median and 1.1128 ms p95 with zero callback and thread bytes. Use the clean verification run for comparisons.
+- **Traversal.** The first grouped kit request after changing the native build graph took 18.175 s and still relinked two host DLLs. A follow-up desktop-only build reported up-to-date outputs in 6.56 s, down from 12.30 s of desktop work on the original unchanged kit. The report now counts new or changed native objects, libraries and linked images separately from C# compiler, shader and cook log entries.
+
 - **Host move.** Player now owns streaming, scene access and its native entry. Studio owns the viewport. The interop layer remains shared. The three hosts rebuilt, all 41 headless cases passed, and the same eight-frame Orbit run after the move produced the identical PNG (`BB00DBDC4155681E1BAE13B4C00BC7C1242EDB44FA555041FD9E3A184AB9D666`) and world hash `7311ba260c24083f`.
 
 - **Shared content and timing.** The first Lightwell compile exposed two missing enum type imports after the model separation. After fixing them, the simulation, renderer graph, standard, scene and performance recorder cases passed. The GPU comparison `renderer.lightwell` passed in 32.11 s across fresh, reloaded, inset and raster paths. Both desktop hosts built using the shared gallery without the board simulation. The SDK now exports the two libraries for native consumers.

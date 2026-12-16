@@ -2,8 +2,8 @@
 setlocal DisableDelayedExpansion
 set "bin=%~dp0out\Managed\bin"
 set "player=%bin%\Cosmic.Player\release\Cosmic.Player.exe"
-set "scene=%~dp0Managed\Relay\Assets\Game.scene.json"
-set "catalog=%~dp0Managed\Orbit\Orbit.assets.json"
+set "scene=%~dp0Samples\Games\Relay\Assets\Game.scene.json"
+set "catalog=%~dp0Samples\Games\Orbit\Orbit.assets.json"
 set "scripts=%bin%\Relay\release\Relay.dll"
 set "trace=%bin%\Relay\release\Lap.creplay"
 set "cache=%~dp0out\Managed\RelayCache"

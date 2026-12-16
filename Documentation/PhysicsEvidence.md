@@ -6,7 +6,7 @@ The [physics module](Physics.md) runs only for projects that register bodies. Th
 
 ## Try the game and repeat a lap
 
-[The playable project](../Managed/Relay) uses 126 scene objects, 27 C# instances, a dynamic sphere, the course and two moving gates. A [closed-loop driver](../Managed/Checks/RelayChecks.cs) reads the target, position and velocity every 12 ticks. It sends ordinary movement inputs through the same game API. It never writes poses or scores. Entering the six target sensors in order completes the course.
+[The playable project](../Samples/Games/Relay) uses 126 scene objects, 27 C# instances, a dynamic sphere, the course and two moving gates. A [closed-loop driver](../Tests/Managed/Checks/RelayChecks.cs) reads the target, position and velocity every 12 ticks. It sends ordinary movement inputs through the same game API. It never writes poses or scores. Entering the six target sensors in order completes the course.
 
 | Pad | 1 | 2 | 3 | 4 | 5 | 6 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -14,7 +14,7 @@ The [physics module](Physics.md) runs only for projects that register bodies. Th
 
 The marble hit a gate twice. The six-pad lap took 699 ticks or 5.825 s at 120 Hz. The recorded sequence includes the final steering interval and another 120 ticks for braking. At tick 828, the [player](../build/Windows-131/Relay/Recorded.log) and independent headless run agreed on all 126 world matrices. The world digest was `e1c28f9184922bb9`. The client replayed it with one, two, four and eight solver workers. It also checked that requesting a new lap clears the score, elapsed ticks and gate count.
 
-A second [client](../Managed/Checks/RelayAgent.cs) used an MCP connection to drive the same course. It exercised deletion of a required pad, a failed play, reading the error, undo and replay. The [extracted C# starter](../build/Windows-131/Logs/Starter.log) rebuilt the game. [The comparison](../build/core131/WindowsRelay.csv) checks the fresh recordings and images against the development build.
+A second [client](../Tests/Managed/Checks/RelayAgent.cs) used an MCP connection to drive the same course. It exercised deletion of a required pad, a failed play, reading the error, undo and replay. The [extracted C# starter](../build/Windows-131/Logs/Starter.log) rebuilt the game. [The comparison](../build/core131/WindowsRelay.csv) checks the fresh recordings and images against the development build.
 
 ## Native correctness
 
@@ -37,7 +37,7 @@ A second [client](../Managed/Checks/RelayAgent.cs) used an MCP connection to dri
 
 ## A 120 Hz tick under load
 
-A simulation tick has 8.33 ms. The [native probe](../Engine/Physics/Probe.cpp) times commands, stepping and pose and contact queries. The [C# project](../Managed/Checks/PhysicsScale.cs) uses a controller, one component on each body and 15 extra child transforms per dynamic body. The project includes native physics. Subtracting these measurements would not isolate script execution. Neither path draws a frame.
+A simulation tick has 8.33 ms. The [native probe](../Engine/Physics/Probe.cpp) times commands, stepping and pose and contact queries. The [C# project](../Tests/Managed/Checks/PhysicsScale.cs) uses a controller, one component on each body and 15 extra child transforms per dynamic body. The project includes native physics. Subtracting these measurements would not isolate script execution. Neither path draws a frame.
 
 Three workloads cover moving spheres that reverse impulse direction every 120 ticks, boxes stacked four high with sleep disabled and spheres allowed to sleep. Each uses a static floor. The largest project drives 4,096 dynamic bodies and 65,538 transforms. Solver workers vary from one to eight. The project permits four scene workers.
 

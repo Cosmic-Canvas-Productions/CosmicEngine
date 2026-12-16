@@ -77,7 +77,7 @@ The following table shows median managed allocations on the measured thread, in 
 | striped | Repeat | 5,767,488 | 5,767,488 | 5,767,488 | 5,767,488 |
 | striped | ResumeTick | 0 | 0 | 0 | 0 |
 
-The C# dispatcher now counts by script type and scatters instances into stable order. It reads the saved component values before startup. The state writer grows from the previous payload size when a restored image supplies a hint. It copies only used bytes when it needs a larger buffer. A hint can be stale when the format changes. The [checkpoint tests](../Managed/Checks/CheckpointChecks.cs) exercise a larger record on the next save.
+The C# dispatcher now counts by script type and scatters instances into stable order. It reads the saved component values before startup. The state writer grows from the previous payload size when a restored image supplies a hint. It copies only used bytes when it needs a larger buffer. A hint can be stale when the format changes. The [checkpoint tests](../Tests/Managed/Checks/CheckpointChecks.cs) exercise a larger record on the next save.
 
 ## Current timing distribution
 

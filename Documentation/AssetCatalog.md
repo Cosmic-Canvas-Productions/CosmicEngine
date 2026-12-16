@@ -1,6 +1,6 @@
 # Project asset catalogs
 
-[Observatory](../Managed/Orbit/Observatory.scene.json) stores a sphere as mesh `202` with material `305`. The [Orbit catalog](../Managed/Orbit/Orbit.assets.json) calls these resources Sphere and Lapis. It associates them with `gallery/globe` and `gallery/lapis`. The [native player](../Player/Native/Player.cpp) supplies the procedural model's current mesh and material keys. Cosmic resolves them into numeric slots once at binding time.
+[Observatory](../Samples/Games/Orbit/Observatory.scene.json) stores a sphere as mesh `202` with material `305`. The [Orbit catalog](../Samples/Games/Orbit/Orbit.assets.json) calls these resources Sphere and Lapis. It associates them with `gallery/globe` and `gallery/lapis`. The [native player](../Player/Native/Player.cpp) supplies the procedural model's current mesh and material keys. Cosmic resolves them into numeric slots once at binding time.
 
 | Identity | Example | Where it belongs |
 | --- | --- | --- |
@@ -35,7 +35,7 @@ IDs are nonzero 64-bit unsigned integers stored as canonical decimal strings. Th
 
 ## Format 2 and mesh bounds
 
-[Orbit’s catalog](../Managed/Orbit/Orbit.assets.json) uses `"cosmicAssets": 2`. Every mesh requires six finite numbers in `bounds`. Supply the minimum X, Y, Z followed by the maximum X, Y, Z, in mesh space. A flat axis may have identical limits. Materials have no bounds. Here is the unit sphere entry from the procedural gallery.
+[Orbit’s catalog](../Samples/Games/Orbit/Orbit.assets.json) uses `"cosmicAssets": 2`. Every mesh requires six finite numbers in `bounds`. Supply the minimum X, Y, Z followed by the maximum X, Y, Z, in mesh space. A flat axis may have identical limits. Materials have no bounds. Here is the unit sphere entry from the procedural gallery.
 
 ```json
 {"id":"202","name":"Sphere","source":"gallery/globe","slots":1,"bounds":[-0.5,-0.5,-0.5,0.5,0.5,0.5]}

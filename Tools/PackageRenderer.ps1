@@ -60,7 +60,7 @@ foreach ($notice in 'STB.txt','cgltf.txt','LICENSE_CC0') {
         throw "Missing importer notice $notice"
     }
 }
-$meridian = Join-Path $PSScriptRoot '..\Managed\Meridian\Assets'
+$meridian = Join-Path $PSScriptRoot '..\Samples\Games\Meridian\Assets'
 & "$extracted\bin\CosmicImport.exe" cook "$meridian\Game.library.json" "$destination\Meridian.cpack"
 if ($LASTEXITCODE) { throw 'Installed command-line import or verification failed.' }
 # Check the application, scene, content pipeline and renderer adapters

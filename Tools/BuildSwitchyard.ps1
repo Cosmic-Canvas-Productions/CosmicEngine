@@ -12,7 +12,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $root = (Get-Item -LiteralPath (Join-Path $PSScriptRoot '..')).FullName
 $bin = (& "$PSScriptRoot\Build\Path.ps1" Managed 'bin')
-$game = Join-Path $root 'Managed\Switchyard'
+$game = Join-Path $root 'Samples\Games\Switchyard'
 $assets = Join-Path $game 'Assets'
 $scriptBin = Join-Path $bin 'Switchyard.Game\release'
 $importer = Join-Path $bin 'Cosmic.Tools\release\CosmicImport.exe'

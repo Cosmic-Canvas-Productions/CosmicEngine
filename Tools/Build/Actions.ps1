@@ -34,7 +34,7 @@ function Invoke-CosmicTests($Graph) {
             Invoke-CosmicCommand $check @('--clock',$repo,$bin)
         } else {
             $checks="$bin/Cosmic.Checks/$managedConfig/Cosmic.Checks.dll"
-            Invoke-CosmicCommand dotnet @($checks,"$repo/Managed/Orbit/Orbit.scene.json",$folder,"$bin/Cosmic.Tools/$managedConfig/Cosmic.Tools.dll")
+            Invoke-CosmicCommand dotnet @($checks,"$repo/Samples/Games/Orbit/Orbit.scene.json",$folder,"$bin/Cosmic.Tools/$managedConfig/Cosmic.Tools.dll")
         }
         return
     }
@@ -75,7 +75,7 @@ function New-CosmicPackage {
     $lap=Join-Path $folder 'Lap'
     $null=[IO.Directory]::CreateDirectory($lap)
     Invoke-CosmicCommand dotnet @("$bin/Cosmic.Checks/release/Cosmic.Checks.dll",'--relay',
-        "$repo/Managed/Relay/Assets/Game.scene.json","$repo/Managed/Orbit/Orbit.assets.json","$bin/Relay/release/Relay.dll",$lap)
+        "$repo/Samples/Games/Relay/Assets/Game.scene.json","$repo/Samples/Games/Orbit/Orbit.assets.json","$bin/Relay/release/Relay.dll",$lap)
     Copy-CosmicBinary "$lap/Lap.creplay" "$bin/Relay/release/Lap.creplay"
     Invoke-CosmicCommand pwsh @('-NoProfile','-File',"$repo/Tools/PackageManaged.ps1",'-NativeKit',$sdk,
         '-OutputDirectory',"$folder/Starter",'-Physics','-PackageOnly')
@@ -99,7 +99,7 @@ function Get-CosmicLaunch($Graph) {
         } else {
             $copyFolder=Join-Path $paths.Root 'StudioScenes'
             $null=[IO.Directory]::CreateDirectory($copyFolder)
-            $parameters+=@('--scene',"$repo/Managed/Relay/Assets/Game.scene.json",'--catalog',"$repo/Managed/Orbit/Orbit.assets.json",
+            $parameters+=@('--scene',"$repo/Samples/Games/Relay/Assets/Game.scene.json",'--catalog',"$repo/Samples/Games/Orbit/Orbit.assets.json",
                 '--scripts',"$bin/Relay/$managedConfig/Relay.dll",'--reload-scripts','--save-directory',$copyFolder)
         }
     } else {
@@ -109,12 +109,12 @@ function Get-CosmicLaunch($Graph) {
             Sponza { $program="$($paths.Desktop)/$nativeConfig/CosmicSandbox.exe" }
             Orbit { }
             Relay {
-                $parameters+=@('--scene',"$repo/Managed/Relay/Assets/Game.scene.json",'--catalog',"$repo/Managed/Orbit/Orbit.assets.json",
+                $parameters+=@('--scene',"$repo/Samples/Games/Relay/Assets/Game.scene.json",'--catalog',"$repo/Samples/Games/Orbit/Orbit.assets.json",
                     '--scripts',"$bin/Relay/$managedConfig/Relay.dll")
             }
             { $_ -in 'Meridian','Switchyard' } {
                 $assembly=if ($Sample -eq 'Switchyard') {'Switchyard.Game'} else {'Meridian'}
-                $parameters+=@('--scene',"$repo/Managed/$Sample/Assets/Game.scene.json",'--library',"$repo/Managed/$Sample/Assets/Game.library.json",
+                $parameters+=@('--scene',"$repo/Samples/Games/$Sample/Assets/Game.scene.json",'--library',"$repo/Samples/Games/$Sample/Assets/Game.library.json",
                     '--scripts',"$bin/$assembly/$managedConfig/$assembly.dll")
             }
             Starline {

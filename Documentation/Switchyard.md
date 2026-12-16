@@ -20,9 +20,9 @@ The brass frame marks the selected destination. The mechanical sign above the de
 
 ## What changes during play
 
-[Cosmic](EngineCore.md) owns time, input, script lifetimes, persistent objects, transforms and rendering. Seven C# component types on the [imported board](../Managed/Switchyard/Assets/Game.scene.json) connect to a small [C++ module](../Samples/Switchyard/Switchyard.cpp). Flecs 4.2.0 is a private dependency of that module. The [earlier storage comparison](GameplayEvidence.md) motivated this trial.
+[Cosmic](EngineCore.md) owns time, input, script lifetimes, persistent objects, transforms and rendering. Seven C# component types on the [imported board](../Samples/Games/Switchyard/Assets/Game.scene.json) connect to a small [C++ module](../Samples/Switchyard/Switchyard.cpp). Flecs 4.2.0 is a private dependency of that module. The [earlier storage comparison](GameplayEvidence.md) motivated this trial.
 
-- **Register.** On startup the [controller](../Managed/Switchyard/Components.cs) opens a separate simulation through a [per-play service](../Managed/Switchyard/Dispatch.cs). The turnout, route selector, freight, delivery indicators, clock hand and score display register their roles. After every `OnStart` returns, `IPlayReady.OnReady` checks the board and places the first cart. A missing slot or duplicate aborts startup and releases the session.
+- **Register.** On startup the [controller](../Samples/Games/Switchyard/Components.cs) opens a separate simulation through a [per-play service](../Samples/Games/Switchyard/Dispatch.cs). The turnout, route selector, freight, delivery indicators, clock hand and score display register their roles. After every `OnStart` returns, `IPlayReady.OnReady` checks the board and places the first cart. A missing slot or duplicate aborts startup and releases the session.
 - **Advance.** The first component to read a new tick sends the gate and button edges to the module. All components use the same 256-byte result for that tick. A held start button cannot restart a finished round. Reset wins over a simultaneous start.
 - **Simulate.** Flecs owns the moving actors and runs systems for progress, branch selection and delivery. A cart takes two intervals to reach the junction. The chosen branch becomes a component and stays fixed for two more intervals. Delivery updates the ledger and destroys the actor. Families use an indexed table of shared defaults.
 - **Publish.** The engine owns four display slots for each freight type. A slot can be reused as soon as its previous occupant leaves. New carts receive new 64-bit actor IDs, even on a reset. Scripts update transforms only when the corresponding visual state changes. The renderer never sees a Flecs entity.
@@ -32,7 +32,7 @@ The game has two [editable fields](ScriptComponents.md) on object `1`, script `5
 
 ## Inspect a decision
 
-Use PowerShell 7 from the extracted game folder. Rebuilding the C# project requires the .NET 10 SDK. Use only trusted scripts and native libraries. The commands below play the [supplied solution](../Managed/Switchyard/Express.input.json) offscreen and record it to a new file.
+Use PowerShell 7 from the extracted game folder. Rebuilding the C# project requires the .NET 10 SDK. Use only trusted scripts and native libraries. The commands below play the [supplied solution](../Samples/Games/Switchyard/Express.input.json) offscreen and record it to a new file.
 
 ```powershell
 $game = (Get-Item .\Switchyard).FullName
@@ -56,7 +56,7 @@ An [MCP client](Managed.md#local-mcp-server) can make each choice without knowin
 4. Read the next decision with the returned revision. When `Next` reaches zero, advance twice `TicksPerCart` to deliver the final cars.
 5. Read `Score`, `Delivered` and `CorrectMask`. A perfect ledger has all twelve bits set, or 4095. Use `scene_preview` to see the result and `play_end` to restore the edit state.
 
-The [stdio client test](../Managed/Checks/SwitchyardAgent.cs) plays two different manifests this way. It also checks stale reads, reset, undo and replay. Preview renders a frozen pose in a separate process. The game window and server each have their own session.
+The [stdio client test](../Tests/Managed/Checks/SwitchyardAgent.cs) plays two different manifests this way. It also checks stale reads, reset, undo and replay. Preview renders a frozen pose in a separate process. The game window and server each have their own session.
 
 ## Build from source
 

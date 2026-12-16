@@ -21,17 +21,18 @@ if ($Physics) {
     $license = (Get-Item -LiteralPath "$PhysicsBuild\Jolt.txt").FullName
 }
 if ($Player -and -not (Test-Path -LiteralPath (Join-Path $GraphicsBuild 'CMakeCache.txt'))) {
-    throw 'Configure a full CMake build with COSMIC_BUILD_SAMPLES enabled before building the player.'
+    throw 'Configure the desktop CMake build with COSMIC_DESKTOP_HOSTS enabled before building the player.'
 }
 
-cmake -S $root -B $NativeBuild -A x64 -DCOSMIC_SCENE_ONLY=ON -DCOSMIC_MANAGED=ON -DCOSMIC_BUILD_SAMPLES=ON
+cmake -S $root -B $NativeBuild -A x64 -DCOSMIC_SCENE_ONLY=ON -DCOSMIC_MANAGED=ON -DCOSMIC_BUILD_SAMPLES=OFF -DCOSMIC_BUILD_TESTS=ON
 if ($LASTEXITCODE) { throw 'Scene configuration failed.' }
 cmake --build $NativeBuild --config Release --parallel 1
 if ($LASTEXITCODE) { throw 'Scene or native bridge build failed.' }
 ctest --test-dir $NativeBuild -C Release --parallel 1 --output-on-failure
 if ($LASTEXITCODE) { throw 'Native core or scene checks failed.' }
 foreach ($name in 'Tools','Checks') {
-    $project = Join-Path $root "Managed\$name\Cosmic.$name.csproj"
+    $project = if ($name -eq 'Tools') { Join-Path $root 'Tools\CommandLine\Cosmic.Tools.csproj' }
+               else { Join-Path $root 'Tests\Managed\Checks\Cosmic.Checks.csproj' }
     dotnet restore $project --source $PackageSource --locked-mode -m:1 --disable-parallel --disable-build-servers
     if ($LASTEXITCODE) { throw "Restore failed for $name." }
     dotnet build $project -c Release -m:1 --no-restore -p:UseSharedCompilation=false --disable-build-servers
@@ -42,11 +43,11 @@ foreach ($name in 'Tools','Checks') {
 $hostDll = Join-Path $bin 'Cosmic.Tools\release\Cosmic.Tools.dll'
 $importer = Join-Path $NativeBuild 'Release\CosmicImport.exe'
 Copy-Item -LiteralPath $importer -Destination "$bin\Cosmic.Tools\release"
-$meridian = Join-Path $root 'Managed\Meridian'
+$meridian = Join-Path $root 'Samples\Games\Meridian'
 $scripts = Join-Path $bin 'Meridian\release\Meridian.dll'
 dotnet build "$meridian\Meridian.csproj" --source $PackageSource -c Release -m:1 --disable-build-servers -p:UseSharedCompilation=false
 if ($LASTEXITCODE) { throw 'Meridian game scripts failed to build.' }
-$scene = Join-Path $root 'Managed\Orbit\Orbit.scene.json'
+$scene = Join-Path $root 'Samples\Games\Orbit\Orbit.scene.json'
 dotnet "$bin\Cosmic.Checks\release\Cosmic.Checks.dll" $scene $output $hostDll
 if ($LASTEXITCODE) { throw 'Managed lifecycle or MCP checks failed.' }
 dotnet "$bin\Cosmic.Checks\release\Cosmic.Checks.dll" --profile-checks $output
@@ -104,7 +105,7 @@ Write-Host "Local tool host is ready at $hostDll"
 if ($Player) {
     cmake --build $GraphicsBuild --config Release --target CosmicOrbitHost --parallel 1
     if ($LASTEXITCODE) { throw 'Native game player build failed.' }
-    $project = Join-Path $root 'Managed\Player\Cosmic.Player.csproj'
+    $project = Join-Path $root 'Player\Managed\Cosmic.Player.csproj'
     dotnet restore $project --source $PackageSource -m:1 --disable-parallel --disable-build-servers
     if ($LASTEXITCODE) { throw 'Player restore failed.' }
     dotnet build $project -c Release -m:1 --no-restore -p:UseSharedCompilation=false --disable-build-servers
@@ -126,7 +127,7 @@ if ($Player) {
     if ($LASTEXITCODE) { throw 'Headless Meridian gameplay checks failed.' }
 }
 if ($Physics) {
-    $project = "$root\Managed\Relay\Relay.csproj"
+    $project = "$root\Samples\Games\Relay\Relay.csproj"
     dotnet build $project --source $PackageSource -c Release -m:1 --disable-build-servers -p:UseSharedCompilation=false
     if ($LASTEXITCODE) { throw 'Relay scripts failed to build.' }
     if (!$RelayOutput) { $RelayOutput = Join-Path $output ('Relay-' + [guid]::NewGuid().ToString('N')) }

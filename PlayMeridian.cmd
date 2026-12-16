@@ -3,7 +3,7 @@ setlocal DisableDelayedExpansion
 set "bin=%~dp0out\Managed\bin"
 set "game=%bin%\Cosmic.Player\release\Cosmic.Player.exe"
 set "scripts=%bin%\Meridian\release\Meridian.dll"
-set "project=%~dp0Managed\Meridian"
+set "project=%~dp0Samples\Games\Meridian"
 set "cache=%~dp0out\Managed\MeridianCache"
 if not exist "%game%" goto missing
 if not exist "%scripts%" goto missing

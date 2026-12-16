@@ -25,8 +25,8 @@ if ($StarterDirectory) {
     $launcher = "$project\PlayRelay.cmd"
     & "$project\Project.ps1" -GameDirectory $game -Catalog $catalog -BuildOnly
 } else {
-    $game = "$root\Managed\Relay"
-    $catalog = "$root\Managed\Orbit\Orbit.assets.json"
+    $game = "$root\Samples\Games\Relay"
+    $catalog = "$root\Samples\Games\Orbit\Orbit.assets.json"
     $bundled = "$bin\Relay\release"
     $scripts = "$bundled\Relay.dll"
     $launcher = "$root\PlayRelay.cmd"

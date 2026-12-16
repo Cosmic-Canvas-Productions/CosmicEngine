@@ -67,7 +67,7 @@ add_test(NAME sdk.rig COMMAND CosmicRigConsumer)
 set_tests_properties(sdk.character sdk.rig PROPERTIES TIMEOUT 90)
 add_test(NAME sdk.streaming COMMAND CosmicStreamConsumer)
 set_tests_properties(sdk.streaming PROPERTIES TIMEOUT 90)
-add_test(NAME sdk.catalog COMMAND CosmicCatalogConsumer "${CMAKE_CURRENT_SOURCE_DIR}/../../Managed/Orbit/Orbit.assets.json")
+add_test(NAME sdk.catalog COMMAND CosmicCatalogConsumer "${CMAKE_CURRENT_SOURCE_DIR}/../../Samples/Games/Orbit/Orbit.assets.json")
 set_tests_properties(sdk.playback sdk.scene sdk.catalog PROPERTIES TIMEOUT 30 ENVIRONMENT "SDL_VIDEO_DRIVER=invalid-driver")
 if(COSMIC_SDK_GPU_CHECKS)
     # This case opens hidden SDL windows and attaches virtual pads. Keep

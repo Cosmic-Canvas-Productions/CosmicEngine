@@ -14,7 +14,7 @@ $reading.state
 Get-Content .\Yard.log
 ```
 
-Look for `Yard ready period=144 manifest=0` on object 1, script 5101, phase `Ready` and tick 0. No dispatch input was sent. The board remains at rest. In a real round the controller also reports dispatch, reset and each delivery. A wrong route is a warning. A missing cart prevents the controller from starting. See the [component](../Managed/Switchyard/Components.cs) and [agent test](../Managed/Checks/SwitchyardAgent.cs).
+Look for `Yard ready period=144 manifest=0` on object 1, script 5101, phase `Ready` and tick 0. No dispatch input was sent. The board remains at rest. In a real round the controller also reports dispatch, reset and each delivery. A wrong route is a warning. A missing cart prevents the controller from starting. See the [component](../Samples/Games/Switchyard/Components.cs) and [agent test](../Tests/Managed/Checks/SwitchyardAgent.cs).
 
 To see the same game in the player, run `.\Project.ps1 -GameDirectory $game -Diagnostics`. At exit the player prints one line per record, including failed play. In the headless tools, each diagnostic page is compact JSON on the error stream following `Cosmic diagnostics `. Standard output contains the requested result only after a successful stop. A failed component may also cause ordinary error text on the error stream.
 
@@ -40,7 +40,7 @@ public sealed class Checkpoint : Behaviour
 
 Call `item.Log` during `OnStart`, `OnReady` or `FixedUpdate`. `Info`, `Warning` and `Error` are severity levels. A call to `Log` does not stop play. An exception marks the corresponding record as failed. Use [observations](ScriptComponents.md) for continuously changing values and events for changes worth investigating. Keep private data, credentials and large payloads out of messages.
 
-The [C# handler](../Managed/Cosmic/Diagnostics.cs) accepts text, booleans and values supporting `ISpanFormattable`. Interpolated numbers use invariant culture. The handler writes directly into a fixed buffer. Once it fills, later arguments can be skipped. Avoid side effects inside interpolation. Building a string first, accessing the decoded message or writing to a console can allocate.
+The [C# handler](../Engine/Scripting/Diagnostics.cs) accepts text, booleans and values supporting `ISpanFormattable`. Interpolated numbers use invariant culture. The handler writes directly into a fixed buffer. Once it fills, later arguments can be skipped. Avoid side effects inside interpolation. Building a string first, accessing the decoded message or writing to a console can allocate.
 
 ## Read the log from MCP
 
@@ -51,7 +51,7 @@ Generate a configuration for a **trusted** client with `.\Project.ps1 -GameDirec
 3. On a failed edit or play command, read again and inspect `failed`, `phase`, `generation`, `tick`, `objectId` and `script`. Use the response’s `state` to get the current scene revision. A record describes the event when it happened, even if the scene is now in edit mode.
 4. A nonzero `missed` means older events were overwritten. Start a new cursor when reconnecting to a new host. Cursors from other sessions and cursors ahead of the log are rejected. Readers never consume one another’s messages.
 
-For example, the [host](../Managed/Tools/DiagnosticTools.cs) returns sequence, time and large IDs as decimal strings. Treat `next` as an opaque token. A restart loses the ring. Store any evidence you need outside the host while the project is still open.
+For example, the [host](../Tools/CommandLine/DiagnosticTools.cs) returns sequence, time and large IDs as decimal strings. Treat `next` as an opaque token. A restart loses the ring. Store any evidence you need outside the host while the project is still open.
 
 ## Read from the C# host
 

@@ -48,7 +48,7 @@ The project owns its scene, scripts and asset catalog. Editing this copy leaves 
 - **Change the ball.** Select **Ivory ball** and adjust friction or bounce in [Rigid body](ScenePhysics.md). Keep a dynamic, solid sphere with positive gravity and free rotation. Its collider and visible mesh are separate. Changing the radius leaves the model and guide clearance for you to adjust.
 - **Change the rules.** Press **Ctrl+E** and open `Scripts\Beam.cs`. Find `settled` in `AfterPhysics` to change scoring tolerances. Save the source and build with **Ctrl+Shift+B**. The editor keeps scene undo and code undo separate.
 
-The beam, front guide and rear guide are kinematic boxes. The two end stops are static. Only the ball is dynamic. [Beam.cs](../Managed/Tools/Templates/Beam.cs.in) drives the three moving boxes around a common axis, limiting angular speed and acceleration to avoid launching the ball on abrupt reversals. It reads the resulting poses after physics. [Markers.cs](../Managed/Tools/Templates/Markers.cs.in) shares course progress with the pointers and counters.
+The beam, front guide and rear guide are kinematic boxes. The two end stops are static. Only the ball is dynamic. [Beam.cs](../Tools/CommandLine/Templates/Beam.cs.in) drives the three moving boxes around a common axis, limiting angular speed and acceleration to avoid launching the ball on abrupt reversals. It reads the resulting poses after physics. [Markers.cs](../Tools/CommandLine/Templates/Markers.cs.in) shares course progress with the pointers and counters.
 
 ## Drive it through MCP
 
@@ -58,6 +58,6 @@ Use the [shared editor guide](Studio.md#work-with-an-agent) to run a local clien
 .\Project.ps1 -Studio -TrustedProject .\Counterweight -McpConfig
 ```
 
-Read `scene_status`, call `play_begin` and pass the new revision to `play_observe` with `id="1"` and `script="1"`. The beam exposes Score, Target, Position, Speed, Angle, Progress, Complete and ElapsedTicks. Call `play_step` with horizontal input, held actions and a tick count. Reuse the revision from each reply. Read `play_physics` for the six bodies. Call `play_end` to return to the saved poses. Inspect [the client](../Managed/StudioChecks/BalanceAgent.cs) and [the controller](../Managed/StudioChecks/BalanceTests.cs) to see a complete game driven through observations.
+Read `scene_status`, call `play_begin` and pass the new revision to `play_observe` with `id="1"` and `script="1"`. The beam exposes Score, Target, Position, Speed, Angle, Progress, Complete and ElapsedTicks. Call `play_step` with horizontal input, held actions and a tick count. Reuse the revision from each reply. Read `play_physics` for the six bodies. Call `play_end` to return to the saved poses. Inspect [the client](../Tests/Managed/StudioChecks/BalanceAgent.cs) and [the controller](../Tests/Managed/StudioChecks/BalanceTests.cs) to see a complete game driven through observations.
 
 The [local checks](ScenePhysicsEvidence.md) compare independent C# and MCP runs, a recorded play and the exported player. These results cover the shipped starting scene. Altering the course or physics can make a particular recording or controller fail.

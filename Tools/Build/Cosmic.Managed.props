@@ -1,0 +1,15 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- The build report carries provenance. A documentation commit must
+         not split a previously matched Studio/Player API pair. -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <EnableSourceLink>false</EnableSourceLink>
+    <Optimize Condition="'$(Configuration)' == 'Development'">true</Optimize>
+    <DefineConstants Condition="'$(Configuration)' == 'Development'">$(DefineConstants);TRACE;COSMIC_DEVELOPMENT</DefineConstants>
+    <ArtifactsPath Condition="'$(ArtifactsPath)' == ''">$(MSBuildThisFileDirectory)../../out/Managed</ArtifactsPath>
+  </PropertyGroup>
+</Project>

@@ -21,7 +21,7 @@ The second command prints JSON for your [local MCP client](Managed.md#local-mcp-
 4. Call `scene_script_status` again. The new `onDisk` should differ from `active`. Call `scene_reload_scripts` with `revision` set to `state.revision` and `onDisk` copied exactly from that status. Check `changed` and the new `active`. Use the new `state.revision` in the next command.
 5. Repeat the 120-tick check. The drive now makes half a turn in one second instead of a quarter turn. The first element of its world matrix changes from approximately **0.453** to **−0.892** in this unedited scene. End play.
 
-[The example behaviour](../Managed/Orbit/Orbit.cs) uses its default rate only when the scene has no saved override for field 1 of script 1001. Changing a C# initializer keeps authored values intact. To return to the original build, restore the line, rebuild and repeat the status and reload calls.
+[The example behaviour](../Samples/Games/Orbit/Orbit.cs) uses its default rate only when the scene has no saved override for field 1 of script 1001. Changing a C# initializer keeps authored values intact. To return to the original build, restore the line, rebuild and repeat the status and reload calls.
 
 ## What changes
 
@@ -33,13 +33,13 @@ The second command prints JSON for your [local MCP client](Managed.md#local-mcp-
 | Incompatible build or concurrent edit | The previous build stays active. Keep any intervening edits. Read status again and fix the mismatch before retrying. |
 | First play of a new build | Initializers, game rules and external files can still fail. Inspect [script diagnostics](ScriptDiagnostics.md). A play failure restores the edit world. It does not roll back an accepted assembly. |
 
-Use `--stdio --scripts PATH --reload-scripts` when starting [Cosmic.Tools](../Managed/Tools) directly. Add `--diagnostics` to read `play_logs`. Neither flag permits arbitrary client paths. A host without replacement enabled keeps its original assembly until exit. A standalone player requires a restart to pick up a code change.
+Use `--stdio --scripts PATH --reload-scripts` when starting [Cosmic.Tools](../Tools/CommandLine) directly. Add `--diagnostics` to read `play_logs`. Neither flag permits arbitrary client paths. A host without replacement enabled keeps its original assembly until exit. A standalone player requires a restart to pick up a code change.
 
 ## Compatibility rules
 
 - Keep the entry assembly name and [script IDs](ScriptComponents.md) stable. For a simple rename keep the same field ID. Use [FormerField](ScriptComponents.md#change-a-saved-field) for an explicit ID change or a lossless conversion between integers and floats. The native session checks field kinds and numeric ranges against current attachments and the data needed by retained undo and redo commands. Deleting a component may leave its previous data in history.
 - Keep the operator’s [action bindings](Actions.md) valid. If a recording is configured, its action list must still match. A build may change gameplay even when its schema is compatible. Recheck recorded poses after changing logic.
-- The [loader](../Managed/Tools/ScriptSource.cs) reads the entry DLL and its statically referenced sibling managed DLLs, up to 256 MiB combined. It shares the host’s Cosmic API and resolves private dependencies inside a collectible load context. Keep private dependencies next to the game. Dynamic plugin discovery and package restoration are outside this workflow.
+- The [loader](../Tools/CommandLine/ScriptSource.cs) reads the entry DLL and its statically referenced sibling managed DLLs, up to 256 MiB combined. It shares the host’s Cosmic API and resolves private dependencies inside a collectible load context. Keep private dependencies next to the game. Dynamic plugin discovery and package restoration are outside this workflow.
 - Replace a complete build and then request a status check. A managed digest covers the files actually read. It does not make a series of independent file replacements atomic. Publish interdependent outputs together.
 - Restart the host after changing the SDK, a native module or the project path. The loader separately checks the adjacent native imports it knows about. It does not migrate native state or track arbitrary libraries loaded by game code.
 
@@ -49,4 +49,4 @@ Stop background work, release resources and unsubscribe external events before l
 
 The host reports an exception from an unloading handler through `unloadErrors`. The new build can already be active. Read status before deciding to retry. An unload handler which blocks can delay the caller, even while the scene stays available to other commands. Keep unload handlers short.
 
-A custom .NET host can call [`Project.ReloadScripts(expected, assembly)`](../Managed/Cosmic/ReloadScripts.cs) between plays. It owns assembly loading, dependency resolution, binding and recording checks, and retirement of the previous context. Use the same native and managed ABI. See [the verification report](ScriptReloadEvidence.md) for the rejection tests, timing distribution and limits.
+A custom .NET host can call [`Project.ReloadScripts(expected, assembly)`](../Engine/Scripting/ReloadScripts.cs) between plays. It owns assembly loading, dependency resolution, binding and recording checks, and retirement of the previous context. Use the same native and managed ABI. See [the verification report](ScriptReloadEvidence.md) for the rejection tests, timing distribution and limits.

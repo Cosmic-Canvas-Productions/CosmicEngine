@@ -97,7 +97,7 @@ The last command prints JSON for an MCP client. The client starts a new shared S
 | Share play | Use `studio_resume` with the current paused revision. To pause real-time play with the person’s agreement, pass the current run token to `studio_pause`. An earlier run token cannot stop a later play session. |
 | Preserve a scene | `scene_save_copy` writes a new scene and returns a file name. It leaves the human editor’s save point unchanged. With a clean stopped world and the person’s agreement, use `studio_open_copy` with that file and the latest revision. The host checks the contents and limits this to its most recent 32 copies. |
 
-A connected user can keep editing after the client disconnects. Closing the window ends the shared session. The [command implementation](../Managed/Studio/StudioCommands.cs) and [agent exercises](../Managed/StudioChecks/AgentTests.cs) show the expected tokens and error cases.
+A connected user can keep editing after the client disconnects. Closing the window ends the shared session. The [command implementation](../Studio/Editor/StudioCommands.cs) and [agent exercises](../Tests/Managed/StudioChecks/AgentTests.cs) show the expected tokens and error cases.
 
 ## Build from this checkout
 

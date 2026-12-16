@@ -23,7 +23,7 @@ The [native Release suite](../build/core198/logs/testReleasecpu1.log) passed twi
 
 1. The loader stages a separate revision. A worker validates every dependency and builds the new catalog, model and resource streams. Previous IDs retain their kinds and material slot counts.
 2. While the user reviews the selection, Studio keeps its private staged copy. The MCP review holds a bounded proposal and discards the temporary copy. Committing through that connection requires restaging with the same model ID and obtaining the exact reviewed digest.
-3. Before publication the [project service](../Managed/Tools/Authoring/ProjectModels.cs) checks the source recipe under a cooperating writer lock. It verifies all previous and new dependencies, including a same-size modification with the original timestamp. Unreviewed extra files are refused. A changed scene revision invalidates the command.
+3. Before publication the [project service](../Tools/CommandLine/Authoring/ProjectModels.cs) checks the source recipe under a cooperating writer lock. It verifies all previous and new dependencies, including a same-size modification with the original timestamp. Unreviewed extra files are refused. A changed scene revision invalidates the command.
 4. The command moves the reviewed directory and replaces the recipe with a backup. Only then does the session activate the catalog. A failed operation before replacement leaves the old recipe valid. An interruption can leave an unreferenced source folder. The file operations cannot provide one atomic filesystem transaction for the whole tree.
 5. Placing copies changes the scene independently. Undoing placement removes all new objects and restores the previous document content. It retains the ID high-water mark. Saving that value prevents an old ID from being issued again. A separate scene save is needed to persist placements.
 
@@ -31,11 +31,11 @@ The [project dialog](../build/core187/logs/auditpanel2.log) checked rejected set
 
 ## Human and agent access
 
-The [MCP fixture](../Managed/StudioChecks/ModelAgent.cs) opens three Studio processes with different capabilities. Each can inspect and place accepted models. The importer can also inspect `Incoming`, review and publish a new source. Only the exporter can package a game. No session gets script authoring, prefab writes, checkpoint access or arbitrary save destinations from its model permission.
+The [MCP fixture](../Tests/Managed/StudioChecks/ModelAgent.cs) opens three Studio processes with different capabilities. Each can inspect and place accepted models. The importer can also inspect `Incoming`, review and publish a new source. Only the exporter can package a game. No session gets script authoring, prefab writes, checkpoint access or arbitrary save destinations from its model permission.
 
 The [development session](../build/core199/logs/auditagentModels1.log) tested a source replacement with identical size and timestamp, mismatched and consumed review receipts, changed revisions, independent placement, undo, playback and reopening. The import lived in the library across processes. The scene itself stayed unchanged on disk. Each client rebuilt the same edit, attached the game’s existing movement component and ran it for 92 fixed ticks.
 
-The [export check](../Managed/StudioChecks/ModelExport.cs) moved the game out of the project and ran it with recorded input, then replayed the recording. The [player](../build/core199/ModelAgent1/Player.log), [replay](../build/core199/ModelAgent1/Playback.log) and Studio reached the same world digest `3402e60df1ebdf94`. The two [standalone](../build/core199/ModelAgent1/Player.png) [frames](../build/core199/ModelAgent1/Playback.png) matched at 1920 × 1080 with zero reported validation errors. The test checks the player pixels against its own replay. The Studio viewport uses separate display and camera settings.
+The [export check](../Tests/Managed/StudioChecks/ModelExport.cs) moved the game out of the project and ran it with recorded input, then replayed the recording. The [player](../build/core199/ModelAgent1/Player.log), [replay](../build/core199/ModelAgent1/Playback.log) and Studio reached the same world digest `3402e60df1ebdf94`. The two [standalone](../build/core199/ModelAgent1/Player.png) [frames](../build/core199/ModelAgent1/Playback.png) matched at 1920 × 1080 with zero reported validation errors. The test checks the player pixels against its own replay. The Studio viewport uses separate display and camera settings.
 
 ## Cost of adding another source
 
