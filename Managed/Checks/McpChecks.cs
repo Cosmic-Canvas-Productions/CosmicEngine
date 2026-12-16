@@ -15,7 +15,7 @@ internal static class McpChecks
                                    bool library = false, bool preview = false, bool copies = false, bool replay = false,
                                    bool observations = false, bool diagnostics = false, bool reload = false,
                                    bool checkpoints = false, bool write = false,
-                                   bool gameState = false, bool levels = false)
+                                   bool gameState = false, bool levels = false, bool ui = false)
     {
         HashSet<string> expected = new(StringComparer.Ordinal)
         {
@@ -33,6 +33,9 @@ internal static class McpChecks
                                         "scene_patch_script_fields", "play_actions"]);
         if (preview) expected.Add("scene_preview");
         if (observations) expected.UnionWith(["play_observe", "play_observe_batch"]);
+        // A reloadable server advertises the tool before a UI script is loaded.
+        // A fixed assembly must actually define an IGameUI component.
+        if (reload || ui) expected.Add("play_ui");
         if (diagnostics) expected.UnionWith(["play_logs", "play_timings", "play_timing_summary", "play_set_profiling"]);
         if (reload) expected.UnionWith(["scene_script_status","scene_reload_scripts","play_game_state"]);
         if (replay) expected.UnionWith(["play_inputs", "play_replay"]);

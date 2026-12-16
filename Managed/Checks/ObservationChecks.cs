@@ -263,7 +263,7 @@ internal static class ObservationChecks
             StandardErrorLines = Console.Error.WriteLine
         }), cancellationToken: token);
         var inventory = await client.ListToolsAsync(cancellationToken: token);
-        McpChecks.Inventory(inventory.Select(t => t.Name), scripts: true, observations: true);
+        McpChecks.Inventory(inventory.Select(t => t.Name), scripts: true, observations: true, ui: true);
         async Task<JsonElement> Call(string name, Dictionary<string,object?>? data = null, bool ok = true)
         {
             var result = await client.CallToolAsync(name, data, cancellationToken: token);
@@ -279,9 +279,13 @@ internal static class ObservationChecks
               schema.GetProperty("schema").GetArrayLength() == 2, "Mixed live and saved values");
         var edit = Stamp(schema.GetProperty("state"));
         await Read(edit, false);
+        await Call("play_ui", new() { ["revision"]=edit }, false);
         await Call("scene_set_script_fields",new() { ["revision"]=edit, ["id"]="1", ["script"]="2160",
             ["values"]=new[] { new { field=4, integer=42 } } },false);
         var play = Stamp(await Call("play_begin",new() { ["revision"]=edit }));
+        // The script assembly declares UI types but this level has no UI instances.
+        // Refusing a read must leave the current revision usable by play_step.
+        await Call("play_ui", new() { ["revision"]=play }, false);
         var stamp = Stamp(await Call("play_step",new() { ["revision"]=play, ["ticks"]=43 }));
         await Read(play,false);
         var current = await Read(stamp,true);

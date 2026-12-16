@@ -100,7 +100,7 @@ internal static partial class BodyChecks
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(90));
         await using var agent=await SceneClient.Connect("dotnet",[Path.GetFullPath(tools),"--scene",
             Path.Combine(root,"Orchard1.scene.json"),"--scripts",typeof(Orchard).Assembly.Location,
-            "--replay",Path.Combine(root,"Orchard1.creplay"),"--stdio"],timeout.Token);
+            "--replay",Path.Combine(root,"Orchard1.creplay"),"--stdio"],timeout.Token,ui:true);
         Dictionary<string,object?> Args()=>new(){ ["revision"]=agent.Revision };
         async Task<JsonElement> Read(string? template=null,string? id=null,int offset=0,int limit=32)
         {

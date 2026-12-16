@@ -136,7 +136,7 @@ internal static class ReplayChecks
         }), cancellationToken: token);
         var inventory = await client.ListToolsAsync(cancellationToken: token);
         McpChecks.Inventory(inventory.Select(t => t.Name), scripts: true, library: library != null, replay: true,
-                            observations: library == null);
+                            observations: library == null, ui: library == null);
         async Task<CallToolResult> Send(string tool, Dictionary<string, object?>? data = null) =>
             await client.CallToolAsync(tool, data, cancellationToken: token);
         async Task<JsonElement> Call(string tool, Dictionary<string, object?>? data = null)

@@ -218,7 +218,7 @@ internal static class FieldChecks
             StandardErrorLines = Console.Error.WriteLine
         }), cancellationToken: token);
         var tools = await client.ListToolsAsync(cancellationToken: token);
-        McpChecks.Inventory(tools.Select(tool => tool.Name), scripts: trusted, copies: true, observations: trusted);
+        McpChecks.Inventory(tools.Select(tool => tool.Name), scripts: trusted, copies: true, observations: trusted, ui: trusted);
         async Task<CallToolResult> Send(string name, Dictionary<string,object?>? values = null) =>
             await client.CallToolAsync(name, values, cancellationToken: token);
         async Task<JsonElement> Call(string name, Dictionary<string,object?>? values = null)

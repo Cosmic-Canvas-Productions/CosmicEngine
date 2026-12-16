@@ -75,9 +75,9 @@ internal static class CheckpointClient
         // Full inventory verification distinguishes metadata and restore
         // access from write permission and from the scene-copy directory.
         await using (var off = await SceneClient.Connect("dotnet",
-            [..common,"--stdio","--save-directory",root],cancel))
+            [..common,"--stdio","--save-directory",root],cancel,ui:true))
             calls += off.Calls;
-        await using var read = await SceneClient.Connect("dotnet",[ ..common,..slot,"--stdio" ],cancel);
+        await using var read = await SceneClient.Connect("dotnet",[ ..common,..slot,"--stdio" ],cancel,ui:true);
         var info = await read.Call(inspect);
         Check(info.GetProperty("version").GetString()==version && !info.GetProperty("writable").GetBoolean(),
               "Read client gained write access");
@@ -94,7 +94,7 @@ internal static class CheckpointClient
               "MCP play did not resume");
         await read.Change("play_end");
 
-        await using var writer = await SceneClient.Connect("dotnet",[ ..common,..slot,"--stdio","--allow-checkpoint-writes" ],cancel);
+        await using var writer = await SceneClient.Connect("dotnet",[ ..common,..slot,"--stdio","--allow-checkpoint-writes" ],cancel,ui:true);
         await writer.ExpectFailure(save,new(){["revision"]=writer.Revision,["version"]=version});
         await writer.Change(load,new(){["version"]=version});
         string stale = writer.Revision;

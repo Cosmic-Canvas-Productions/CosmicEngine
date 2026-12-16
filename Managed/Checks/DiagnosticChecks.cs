@@ -391,7 +391,7 @@ internal static class DiagnosticChecks
                 StandardErrorLines = Console.Error.WriteLine
             }),cancellationToken:token);
             var inventory = await client.ListToolsAsync(cancellationToken:token);
-            McpChecks.Inventory(inventory.Select(t => t.Name),scripts:true,observations:true,diagnostics:true);
+            McpChecks.Inventory(inventory.Select(t => t.Name),scripts:true,observations:true,diagnostics:true,ui:true);
             async Task<JsonElement> Call(string name, Dictionary<string,object?>? data = null, bool ok = true)
             {
                 var response = await client.CallToolAsync(name,data,cancellationToken:token);

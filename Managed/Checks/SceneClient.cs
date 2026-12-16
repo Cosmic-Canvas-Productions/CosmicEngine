@@ -18,7 +18,7 @@ internal sealed class SceneClient : IAsyncDisposable
     private SceneClient(McpClient client, CancellationToken token) => (this.client,this.token)=(client,token);
 
     internal static async Task<SceneClient> Connect(string command, string[] arguments, CancellationToken token,
-        bool gameState=false,bool levels=false,bool? observed=null)
+        bool gameState=false,bool levels=false,bool? observed=null,bool ui=false)
     {
         var client = await McpClient.CreateAsync(new StdioClientTransport(new()
         {
@@ -34,7 +34,7 @@ internal sealed class SceneClient : IAsyncDisposable
                 library:Option("--library"),preview:Option("--preview"),copies:Option("--save-directory"),
                 replay:Option("--replay"),observations:observed ?? Option("--scripts"),diagnostics:Option("--diagnostics"),
                 reload:Option("--reload-scripts"),checkpoints:Option("--checkpoint-slot"),
-                write:Option("--allow-checkpoint-writes"),gameState:gameState,levels:levels);
+                write:Option("--allow-checkpoint-writes"),gameState:gameState,levels:levels,ui:ui);
             await scene.Refresh();
             return scene;
         }

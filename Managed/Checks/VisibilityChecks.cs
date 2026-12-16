@@ -158,7 +158,7 @@ internal static class VisibilityChecks
         Local(empty,file,replay);
         using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(60));
         await using var agent=await SceneClient.Connect("dotnet",[Path.GetFullPath(tools),"--scene",file,
-            "--scripts",typeof(DisplayProbe).Assembly.Location,"--replay",replay,"--stdio"],limit.Token);
+            "--scripts",typeof(DisplayProbe).Assembly.Location,"--replay",replay,"--stdio"],limit.Token,ui:true);
         async Task<JsonElement> Get() =>
             (await agent.Call("scene_get",new(){ ["id"]="3" })).GetProperty("objects")[0];
         await agent.Change("play_begin");
