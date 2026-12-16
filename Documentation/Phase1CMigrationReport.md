@@ -1,6 +1,6 @@
 # Cosmic Engine · Phase 1C migration report
 
-**In progress · 16 December 2026, 22:55 Athens time**
+**In progress · 16 December 2026, 23:06 Athens time**
 Work is on `codex/phase-1c`. The protected starting point is `baseline-phase-1b` at `034d9f9`. The local Phase 1B candidate is still the known-good fallback.
 
 This is the running migration log. Update the status and append a dated entry after each milestone, material failure or change in direction. Keep measured results separate from planned checks. Times below are local to the development machine. Logs under `out/` belong to this workspace and are excluded from Git.
@@ -12,10 +12,10 @@ This is the running migration log. Update the status and append a dated entry af
 | Area | Evidence to date | Next check |
 | --- | --- | --- |
 | Preservation | Mid-run check matched 165,193 protected files, 2,242 hashes and all 137 snapshots | Recheck after integrated verification |
-| Source migration | Player, Engine, Studio, Tools, Tests, Templates and Samples were separated. All 20 SDK tests and the prior Lightwell client passed | Compare exported targets and public APIs against Phase 1B |
+| Source migration | All 20 SDK tests and previous Lightwell client passed. All 596 SDK headers, 15 original targets, 159 C# public types and 3,737 declared members retained. Nine Player pairs checked | Compare game methods across regenerated exports |
 | Daily builds | Independent targets and offline inputs work. A repeat StudioKit build did no compilation, linking, shader or asset work | Inspect final integrated build records |
-| Runtime and agents | Run `be0eb807` at `da646bd` passed 13 Windows stages and 137 of 148 native cases | Remaining native cases, archive checksums, game trials and Starline |
-| Engine selection and upgrades | Four historical installations identified. Both 224 upgrade trials passed. Relative glTF and GLB dependency checks passed | Repeat against the integrated clean package |
+| Runtime and agents | [15 Windows stages](../out/Clean/out/Tests/Windows-be0eb807c5094b1586b9c9343376d543/Verification.md), 148 native cases including 95 GPU, 41 headless, 16 physics and 4 Switchyard cases passed | Replay selected render cases on private binaries and exercise installed games |
+| Engine selection and upgrades | Four historical installations identified. A two-level project with the same version but a different engine pin upgraded into a separate copy. All 35 original files were preserved | Repeat protocol checks against the final kit and upgrade a copy of Phase 1B Starline |
 | Storage | [23.219 GiB](../out/Logs/storageNativeNearEnd.log) of new output. 665.34 GiB free, no redirected entries | Measure the Starline recording and packages against the 40 GiB warning and 50 GiB budget |
 
 ## Migration log
@@ -286,6 +286,24 @@ At 134 of 148 native cases the wet-surface numeric test passed. A separate byte 
 The first 137 native cases passed. CTest clipped two historical reports at 1,024 bytes. The [capture comparison](../Tests/RendererEvidence.py) can now verify and read the complete CTest log when the case set, timestamps and other outputs agree. A deliberate in-memory diagnostic change was rejected. The previously clipped software comparison agrees in full. Two moving-light captures differ slightly. The repeated cases will use the same commands as the suite and private copies of the original and new executables.
 
 `git diff baseline-phase-1b da646bd -- Engine/Renderer Engine/Assets` is empty. The only change in `Samples/Renderer` is the benchmark header and its namespace. The disk check reported 23.219 GiB under `out`. The private rendering trials will share a single copy of the seven cooked input files.
+
+### 16 December · 22:59 · Numerical differences narrowed before the last cases
+
+The first 143 native cases passed. Uncut CTest output now agrees for both previously clipped reports, including sky motion. Of the 41 reference cases finished through sky motion, two reported different execution times and two reported slightly different measurements for wet surfaces and a tracked object. Both met their existing thresholds. The planned [private replay commands](../out/Logs/RendererTrials/) use the same test scripts as Phase 1B and verify input hashes. No threshold was changed.
+
+The [package record](Phase1CVerification.md#package-identity) identifies the exact clean revision and Studio, scripting and compiler fingerprints. Local links to the original and new evidence resolved in the source guides and ledger.
+
+### 16 December · 23:02 · Windows verification passed, separate exact image check found differences
+
+All 15 stages in the [clean Windows run](../out/Clean/out/Tests/Windows-be0eb807c5094b1586b9c9343376d543/Verification.md) passed. The driver rechecked its inputs before publishing completion. [Independent evidence](../out/Logs/windowsAuditFinal.json) matched all 148 native cases and labels, 95 GPU cases, 41 headless, 16 physics and 4 Switchyard checks, all 134 Studio images, 41 data files and 300 live steps. All [15 receipts](../out/Logs/allCompletedReceipts.log) matched when rehashed with `4ab07ae`. The [older reader](../out/Logs/cacheOldReader.log) failed to match the build receipt after the GPU cache appeared. No receipt or prior result was edited.
+
+The native cases took [2,736.67 s against 2,169.75 s](../out/Logs/NativeCaseTimes.json) in Phase 1B. Nineteen were more than ten seconds slower and two more than ten seconds faster. The [separate strict image comparison](../out/Logs/RendererEvidence.json) exited with a difference. All 109 PNGs and 897 of 908 linear images were byte-identical. Nine of the eleven changed files had a maximum channel difference below 0.00005. The two larger differences came from the tracked lamp and wet path reference. The render tests passed their original numerical criteria. Isolated repeats follow.
+
+### 16 December · 23:06 · Alternating visibility tests and fresh kit verification
+
+Setup followed launch order. Starting with 1C, software and automatic setup took 52.33 and 28.89 s. Starting with 1B in fresh folders, they took 51.24 and 27.56 s. All subsequent launches took 1.92 to 3.63 s. All 16 launches verified 51 frames with the same expected receivers and GPU memory. The [timings](Phase1CVerification.md#setup-time-on-repeated-launches) isolate first use on this machine. They do not determine the driver or application cause.
+
+[Freshly extracted](../out/Logs/installFinal.log) private SDK and Studio installations matched all 653 and 131 files. Studio verified five templates and 67 hashes. The [public API](../out/Logs/finalAPI.log) matched 159 exported types and 3,737 declared members despite a different DLL fingerprint. The three matched Player layouts passed and all six mismatched combinations were refused. The seven original and current cooked Sponza inputs now have [matching hashes](../out/Benchmarks/Wet/Inputs.txt) for the repeated image trials.
 
 ## Boundaries and recovery
 

@@ -24,6 +24,77 @@ On 16 December 2026 the clean local `codex/phase-1b` branch ended at `034d9f9b91
 
 A checked item requires evidence. Keep historical GPU pressure, the earlier isolated importer failure, startup and camera-cut timing and single-machine coverage visible in the final report.
 
+## Package identity
+
+The [Windows run](../out/Clean/out/Tests/Windows-be0eb807c5094b1586b9c9343376d543/Verification.md) used the separate clean checkout at `da646bd8caa92053efbd0934a6d37c85972529bd` with offline dependencies. It reused up-to-date build intermediates across the focused corrections. The first compilation in that tree is described in the [migration report](Phase1CMigrationReport.md). The final build stage took 19.1 seconds and did not regenerate shaders or Sponza. Treat this as an incremental build time.
+
+| Property | Verified installation |
+| --- | --- |
+| Version | `0.1.0-dev.1`, development channel, build 1, Windows x64 Release |
+| Studio content ID | `44ECF6BD8CA020361F996F14D1F566EEE3C05D726F009262DE62E3F4024DF685` |
+| Scripting assembly SHA-256 | `C58885826BDF37DDD0E5522AE7A55DBFDEF61C445E3D7C6C3BB037DF22D05564` |
+| Toolchain | .NET SDK 10.0.403, CMake 4.4.4, MSVC 19.51.36260.0 |
+| Slang SHA-256 | `306CF17C6B9C795ECF7B5D951414E6A41AE0E6D1442E94EB8E965524A82D702D` |
+
+The content ID identifies the installation. Separately compare the archive SHA-256 before extraction and verify the installed files with `Tools/StudioInfo.ps1 -Kit $kit -Verify`. Trust the source of the package before executing its contents. A matching local digest establishes consistency with a known build.
+
+The source branch subsequently gained documentation, evidence readers, tests and a [checkpoint reader fix](Phase1CBuild.md#dependency-inputs-and-checkpoints). None of these changes rebuilds or re-labels the installation. Review `git diff --name-status da646bd HEAD` to distinguish these changes from the package revision.
+
+The [fresh extraction](../out/Logs/installFinal.log) compared every file to its archive. The native SDK had 653 files and Studio had 131. Studio inspection verified 67 payload hashes and five templates. The [API and layout results](../out/Logs/finalAPI.log) matched 159 exported types and 3,737 declared members. The Phase 1B and Phase 1C scripting assemblies have different hashes. Review the project association and rebuild scripts on a separate copy when moving between them.
+
+Three generations of Player still report script ABI 50. Across the nine managed and native combinations with 120, 144 and 152 byte settings, all three matching pairs reached argument validation. All six mismatches were rejected before the test could load a game.
+
+### Interrupted Studio stage
+
+An attempt to create a Desk Fan project failed with access denied on a temporary directory. The cause remains unknown. The same dialog passed two isolated trials, and 24 further creations succeeded with normal permissions. A separate occupied destination was refused without changing its manifest. The [failed attempt](../out/Clean/out/Tests/Windows-be0eb807c5094b1586b9c9343376d543/Attempt-Studio-0b644f7c500c447c9dd21c0cadccbdb3/) remains available. The driver revalidated the five completed stages before resuming the Studio stage. That stage passed in 748.9 s. The separate [installed Studio check](../out/Clean/out/Tests/Windows-be0eb807c5094b1586b9c9343376d543/Logs/StudioKit.log) passed in 529.5 s.
+
+## Windows results
+
+The [15 Windows stages](../out/Clean/out/Tests/Windows-be0eb807c5094b1586b9c9343376d543/Verification.md) passed. The [independent comparison](../out/Logs/windowsAuditFinal.json) matched the test names and labels against Phase 1B. The native suite passed 148 cases, including all 95 GPU cases and all 45 reference cases. The separate headless, physics and Switchyard configurations passed 41, 16 and four cases. The comparison also rechecked the five archives, the sample captures, Studio output and the SDK interface.
+
+The native SDK retained 596 public headers and 15 existing exported targets. The two additions were `Cosmic::Diagnostics` and `Cosmic::Gallery`. The private benchmarking example moved into the shared diagnostics library. The kit grew from 650 files and 121,671,300 bytes to 653 files and 123,816,176 bytes. The SDK passed all 20 tests. An unchanged Phase 1B Lightwell consumer also built against the new package.
+
+The [case timings](../out/Logs/NativeCaseTimes.json) totaled 2,736.67 s against 2,169.75 s in Phase 1B, an increase of 566.92 s or 26.1%. Nineteen cases took more than ten additional seconds and two took more than ten seconds less. The largest increases were Sponza streaming (+60.20 s), surface GI (+56.09 s) and software visibility (+49.41 s). The native suite includes repeated process starts, shader and pipeline setup, validation and file access. Only the dedicated frame measurements below describe steady rendering.
+
+All [15 stage checksums](../out/Logs/allCompletedReceipts.log) matched when re-read with `4ab07ae`. The original [reader](../out/Logs/cacheOldReader.log) included a cache the sandbox created after compilation, which would have blocked a later resume. Tests covering changes to the binaries, the cache and unknown files passed. The original resume happened before the renderer wrote this cache. Completed runs remain protected against resumption.
+
+### Setup time on repeated launches
+
+The original software visibility test spent 3.510 s in setup in Phase 1B and 52.840 s in 1C. Automatic mode took 2.001 s and 29.388 s. Both modes then finished their 51 verified frames in under 80 ms. To test order effects, I ran the same verified executables on private copies, first [starting with Phase 1C](../out/Benchmarks/Visibility/Times.csv) and then [starting with Phase 1B](../out/Benchmarks/VisibilityReverse/Times.csv) from fresh folders. The [commands and comparison readers](../out/Logs/RendererTrials/) are retained locally. No shared GPU cache was cleared.
+
+Each entry shows the build, setup seconds and **total** milliseconds for 51 frames. All launches passed. Software mode used 31,597,312 GPU bytes and automatic mode used 31,609,104 bytes throughout. Both modes had 768 receivers.
+
+| Mode | First | Second | Third | Fourth |
+| --- | ---: | ---: | ---: | ---: |
+| software | 1C · 52.330 s / 92.0 ms | 1B · 3.486 s / 47.3 ms | 1B · 3.566 s / 50.2 ms | 1C · 3.631 s / 51.9 ms |
+| automatic | 1C · 28.890 s / 75.3 ms | 1B · 2.023 s / 49.3 ms | 1B · 1.972 s / 54.4 ms | 1C · 1.979 s / 50.8 ms |
+| software | 1B · 51.242 s / 96.9 ms | 1C · 3.605 s / 46.9 ms | 1C · 3.450 s / 47.4 ms | 1B · 3.427 s / 43.6 ms |
+| automatic | 1B · 27.559 s / 99.8 ms | 1C · 2.175 s / 51.2 ms | 1C · 1.921 s / 50.5 ms | 1B · 2.121 s / 56.7 ms |
+
+The slow setup followed the first launch for each mode in both orders. These measurements do not identify the responsible subsystem. No further changes were made to the renderer. The cost remains relevant to cold starts, and the two checks cannot explain the entire suite time difference.
+
+### Exact image comparison
+
+The extra [byte comparison](../out/Logs/RendererEvidence.json) returned a difference. All 109 PNGs and 897 of 908 OpenEXR files matched exactly. Each run produced 1,031,253,814 bytes. The 11 remaining pairs had identical headers and dimensions. Errors below use unscaled linear RGB values. Relative L1 divides the sum of absolute differences by the sum of the absolute Phase 1B values. No threshold was changed to accept these differences.
+
+| Capture | Changed channels | Mean absolute | Maximum | Relative L1 |
+| --- | ---: | ---: | ---: | ---: |
+| `focus-back-sharp.exr` | 2,253 / 442,368 | 5.636e-11 | 9.537e-07 | 3.286e-10 |
+| `focus-lamps.exr` | 9,929 / 442,368 | 3.557e-10 | 3.815e-06 | 4.906e-09 |
+| `fog-check-clear.exr` | 1,044 / 248,832 | 1.657e-10 | 1.669e-06 | 4.348e-10 |
+| `fog-check-lit.exr` | 822 / 248,832 | 1.516e-10 | 1.311e-06 | 3.774e-10 |
+| `pane-cache.exr` | 736 / 248,832 | 2.177e-11 | 1.676e-07 | 1.934e-10 |
+| `sampling-still-adaptive.exr` | 614 / 250,635 | 5e-11 | 2.384e-07 | 2.055e-10 |
+| `shutter/closed.exr` | 2,441 / 442,368 | 9.007e-11 | 5.96e-07 | 2.899e-10 |
+| `tracking/hall-live.exr` | 10,678 / 338,688 | 5.55e-09 | 4.53e-05 | 1.482e-08 |
+| `tracking/lamps-ref.exr` | 310,357 / 338,688 | 6.126e-06 | 0.05852 | 2.116e-05 |
+| `wet-check-dry.exr` | 1,363 / 248,832 | 7.761e-11 | 4.768e-07 | 5.128e-10 |
+| `wet-check-paths.exr` | 76,734 / 248,832 | 6.157e-07 | 0.006308 | 4.724e-06 |
+
+The [complete logs](../out/Logs/RendererFullMeasurements.json) matched for 39 of 43 nonempty reference reports. Two more reports differed only in timing. Wet-floor log error went from 0.103081 to 0.103084. Tracked lamps changed from 0.0971519 to 0.0971526 normalized L1. Daylight and software relighting emitted no diagnostics. Two apparent differences in [XML](../out/Logs/RendererMeasurements.json) disappeared when using the uncut reports.
+
+The [generated header comparison](../out/Logs/ShaderComparison.json) found the same 115 active shader headers, generated header and display lookup table. Two historical unused headers stayed in the old build tree. No source under `Engine/Renderer` or `Engine/Assets` changed between `baseline-phase-1b` and `da646bd`. The three changed lines in `Samples/Renderer/Main.cpp` concern only the moved benchmark class.
+
 ## Lightwell and Sponza
 
 [The 284 and Phase 1C comparison](../out/Clean/out/Tests/Windows-be0eb807c5094b1586b9c9343376d543/Comparison/summary.csv) ran on a GeForce RTX 5070 Ti, driver 616.64. Each sample alternated the reference and the candidate three times at 1920 × 1080 with immediate presentation and 365 frames per launch. [Phase 1B](../build/Phase1B/Windows/Comparison/summary.csv) provides a previous measurement on this machine. Only the 284 and 1C rows are paired in this run.
@@ -68,6 +139,12 @@ python -B Tests/RendererEvidence.py --baseline-results "$baseline/Results.xml" -
 ```
 
 The reader uses CTest’s local start time and the original report’s write time to exclude older captures. It compares 908 OpenEXR files and 109 PNGs by relative output name and SHA-256. It also reports a fingerprint for each normalized inventory and compares the output of the 45 reference tests after normalizing build paths and temporary folder names. A changed diagnostic is reported separately from the file comparison. It disregards random folder IDs and retains both occurrences of each restart image. A missing file, an unexpected inventory or a changed hash needs investigation. Changes to unique linear captures include mean absolute, maximum and relative L1 errors across all RGB channels. The reader accepts the engine's uncompressed RGB scanlines from this archive. It flags truncated diagnostics because CTest clips long output after 1,024 bytes in these runs. Use `--full-logs` while both original `Testing/Temporary/LastTest.log` files are available to compare the uncut reports too. The timestamp, case list and untruncated outputs must match the corresponding XML. A byte difference returns a failure even if the original numeric test passed. A different driver or device may render different bytes.
+
+## Two installations with the same version
+
+The [two-level Desk Fan trial](../out/Logs/TwoPinsUpgrade.json) used real Studio kits from the integration runs. Both identified themselves as `0.1.0-dev.1` and had the same script API. Their content IDs began with `853E0226` and `44ECF6BD`. The plan covered 19 entries and 633,910 bytes, with the original Library left in place. Opening the original against the new kit required migration. After reviewing the exact plan, the new kit compiled, exported and verified a separate copy under a path containing spaces, an ampersand and a Greek character.
+
+The copy retained the project GUID, both levels, the creator ID and all 13 copied input files other than the changed sidecar. All 35 original files still had their old hashes and timestamps. The [four compatibility results](../out/Logs/pairedLive.log) reported `exact` on both intended pairs and `migration-required` on the two cross-pairings. This demonstrates why matching version strings alone cannot select an installation.
 
 ## Starline comparison
 
