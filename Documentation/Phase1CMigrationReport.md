@@ -1,6 +1,6 @@
 # Cosmic Engine · Phase 1C migration report
 
-**In progress · 16 December 2026, 21:00 Athens time**
+**In progress · 16 December 2026, 21:09 Athens time**
 Work is on `codex/phase-1c`. The protected starting point is `baseline-phase-1b` at `034d9f9`. The local Phase 1B candidate is still the known-good fallback.
 
 This is the running migration log. Update the status and append a dated entry after each milestone, material failure or change in direction. Keep measured results separate from planned checks. Times below are local to the development machine. Logs under `out/` belong to this workspace and are excluded from Git.
@@ -14,7 +14,7 @@ This is the running migration log. Update the status and append a dated entry af
 | Preservation | Mid-run check matched 165,193 protected files, 2,242 hashes and all 137 snapshots | Recheck after integrated verification |
 | Source migration | Player, Engine, Studio, Tools, Tests, Templates and Samples have their own responsibilities | Native build passed. SDK consumer checks pending |
 | Daily builds | Independent targets and offline inputs work. A repeat StudioKit build did no compilation, linking, shader or asset work | Inspect final integrated build records |
-| Runtime and agents | Native build, 41 headless, physics, Player, MCP and Switchyard passed. Long-path recovery repaired and retested | Repeat integrated verification, packaging and full Starline |
+| Runtime and agents | Corrected Windows run passed 5 of 15 stages. All five digests rechecked. Long-path recovery repaired and retested | Complete Studio, SDK, comparison, native regressions and full Starline |
 | Engine selection and upgrades | Four historical installations identified. Both 224 upgrade trials passed. Relative glTF and GLB dependency checks passed | Repeat against the integrated clean package |
 | Storage | New output measured 11.12 GiB during the corrected run. Drive D had 677.48 GiB free | Track growth against the 40 GiB warning and 50 GiB budget |
 
@@ -136,6 +136,18 @@ The [independent Starline reader](../Tests/StarlineEvidence.py) read the archive
 ### 16 December · 21:00 · Default build configurations verified
 
 A targeted default Core test selected RelWithDebInfo and all ten checks passed in 3.72 s after the build. Its 301 configuration-specific files occupied 276,086,232 bytes. A separate default Scripting build compiled one optimized C# API with `COSMIC_DEVELOPMENT`. The pre-existing Release library and Release API kept their original SHA-256 values. No additional shader, game export or cook work was observed. See `out/Logs/developmentProbe.log`. All new output, including the isolated verification checkout and failed evidence, measured 11.116 GiB with 677.48 GiB free and no redirected entries.
+
+### 16 December · 21:04 · Five corrected stages and a real upgrade plan
+
+The managed Player and MCP stage passed in 364.0 s. Both command-line and agent replays matched, including 65,536 ticks. Meridian completed four solutions. Relay solved 6/6 in 699 ticks with world `e1c28f9184922bb9` at one, two, four and eight workers. Physics agreement took 6.3 s across eight workloads and six closest-hit comparisons. Switchyard took 46.2 s, solved 12/12 deliveries at tick 2,160 with 129 matrices and matched world `94125ecafc8b73e9`. All five stage digests were independently rechecked after the Studio host began building. See `out/Logs/firstFiveRechecked.log`.
+
+The trusted reader inspected Phase 1B Starline as legacy project format 1 with scene, content and motion format 2. A read-only comparison against the trial kit returned `rebuild-required` because the API hash changed. A metadata-only plan preserved the GUID and excluded `Builds`, `Library`, `bin` and `obj`. The proposed destination remained absent. See `out/Logs/InspectStarline1B.json`, `oldStarlineCheck.json` and `oldStarlinePlan.json`. The [private upgrade trial](../Tests/StarlineUpgrade.py) will verify the reviewed copy with the final kit.
+
+### 16 December · 21:09 · Historical fixtures and documentation paths
+
+[PriorGames](../Tests/PriorGames.ps1) checked 34 original project files, their checksum list, six harness sources and 72 isolated export files. All 113 entries matched. The independent small fixture accepted a fresh preparation and exact reuse, then refused a location inside history, an occupied destination and a modified project input. See `out/Logs/priorInputs.log` and `out/Logs/legacyProbe.log`. The [save trial](../Tests/StarlineContinuity.py) uses a private, explicitly selected checkpoint tree. The final game trials still require the new kit and player.
+
+A case-sensitive path audit found 2,112 references to source paths with no missing or incorrectly capitalized destinations. There were no case collisions across 1,434 current source entries. A separate heading check matched 111 references in the main handoff and migration guides. These checks exclude historical paths and packaged guide templates that resolve only after installation. Studio has passed script repair, concurrent edit protection, compiler cancellation, 131 prefab library calls and the Windows file-lock publication test.
 
 ## Boundaries and recovery
 

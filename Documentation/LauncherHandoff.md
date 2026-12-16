@@ -1,5 +1,7 @@
 # Cosmic Hub launcher handoff
 
+For versioned kits, use the [Phase 1C Hub contract](Phase1CCompatibility.md#hub-integration-boundary) and [protocol 1 commands](Phase1CCompatibility.md#protocol-1-reference). These cover trusted inspection, exact installation selection, separate upgrade copies and correlated launch status. Keep the 171 and 224 workflows below for historical installations. Never infer a legacy installation from a failed descriptor check.
+
 **Start at `D:\CosmicEngineNew\Hub\START HERE.md`.** The root-level folder holds a ready-to-use Studio 224 installation, four examples, five template pictures and the current guide for the launcher agent. This document keeps the original build 171 compatibility notes for reference.
 
 ## Start here, launcher agent

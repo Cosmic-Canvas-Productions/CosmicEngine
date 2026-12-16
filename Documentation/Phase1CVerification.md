@@ -49,6 +49,32 @@ $kit = Join-Path $windows 'StudioKit\Studio & games Ω'
 python -B Tests/StarlineEvidence.py --baseline $baseline --starline $starline --kit $kit
 ```
 
+### Trial upgrade of an existing game
+
+[The migration trial](../Tests/StarlineUpgrade.py) executes trusted scripts, a private export and Studio. Supply a trusted Phase 1B Starline run and a separately verified Phase 1C kit. Reuse the paths in the previous example and choose a fresh work folder.
+
+```powershell
+$trial = 'D:\Runs\UpgradeStarline'
+python -B Tests/StarlineUpgrade.py --trusted-baseline $baseline --trusted-kit $kit --output $trial
+```
+
+The trial creates a private fixture from the 61 verified archive members. It checks the source GUID, engine identity, API hashes, destination and plan before confirming a copy. It compares all 61 original files and verifies every input in the copy twice. Studio must report ready. The exported player uses no checkpoints and must reproduce the known 6,420-tick route, poses, UI and stereo mix. No Hub association is changed. The fixture's original metadata can declare audio and character data. Its C# game UI requires a playback check. A source maintainer can explicitly record `game-ui` in the sidecar after review.
+
+### Original games and save continuity
+
+The [earlier game trials](../Tests/PriorGames.ps1) and [cross-version Starline check](../Tests/StarlineContinuity.py) require the trusted local historical inputs. They are optional when working from a Git-only checkout. Choose a fresh private destination. The historical root contains the Phase 1B run, Windows 284, core270 and core286. It is read-only throughout these tests. The copied C# sources, PowerShell and Python test harnesses and player executables will run.
+
+```powershell
+$history = 'D:\CosmicEngineNew\build'
+$prior = 'D:\Runs\EarlierGames'
+.\Tests\PriorGames.ps1 -TrustedHistory $history -TrustedKit $kit -OutputDirectory $prior
+python -B Tests/StarlineContinuity.py --history $history --trusted-original-copy "$prior\Historic\Starline" --trusted-player "$starline\Candidate\Starline" --output 'D:\Runs\StarlineSaves'
+```
+
+`-InputsOnly` prepares and checks 34 project files, their checksum list, six harness sources and 72 original export files. `-UsePreparedInputs` rechecks a trusted unused fixture before starting the game trials. A fully used test directory will contain additional files and must be retained as evidence. Run the prior games test before the continuity check to supply the original Starline player copy.
+
+Moonwake and Sunspire run from private folders with explicit cache and save locations. Compare the newly exported and archived replays, Sunspire's three simulations, 14 Studio captures, five rendered save checks and archived slot recovery. The separate Starline test alternates the old and new programs over five generations, then resumes another copy of the archived tick 6,120 slot. No real player profile is required.
+
 ## Development checks
 
 - **Default configuration.** The default `Test -Suite Core` produced RelWithDebInfo native outputs and passed all ten CPU checks. The default `Build -Target Scripting` compiled one optimized .NET Development API with `COSMIC_DEVELOPMENT`. SHA-256 fingerprints of the existing Release core library and scripting API stayed unchanged. See `out/Logs/developmentProbe.log` and the two `Development-*.json` receipts.
