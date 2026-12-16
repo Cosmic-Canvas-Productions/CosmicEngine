@@ -1,5 +1,7 @@
 # Cosmic Engine handoff · 16 December 2026
 
+**Current discussion · [Phase 1B handoff](Phase1BHandoff.md).** Phase 1A is complete. Phase 1B is proposed and implementation is paused. Continue in `D:\CosmicEngineNew`. The [roadmap](Roadmap.md) records the longer-term plan.
+
 **Start with [overall progress](OverallProgress.md).** Cosmic manages execution. Human developers and agents using MCP share validated scene commands. Keep Sponza, Lightwell, Orbit, Meridian, Switchyard, Relay, Marble Rack, Balance, Highline, Moonwake and Sunspire working. Continue the engine core. Leave rendering research and visual polish for a separate pass unless a regression blocks the work.
 
 **New checkout** · Follow [Building from Git](BuildingFromGit.md). Use `-DCOSMIC_SPONZA=OFF` when the original art is unavailable. The [private repository](https://github.com/Cosmic-Canvas-Productions/CosmicEngine) includes source and asset inventories. Local `build/` links and exported players on this page refer to the old workspace. Keep authored material and the separate `CosmicRecovery` folder outside disposable build directories.
@@ -48,7 +50,7 @@
 
 **Phase 1A** · A fresh bare clone verified `main` and the annotated `baseline-284` tag. The [full run](../build/Phase1A/Windows2/Verification.md) at `f93bc66` passed all 14 stages, all 144 native tests, both sample comparisons and all five package checks. The follow-up commits isolate the clock test and correct SDL revision metadata. Their [focused checks](BuildingFromGit.md#clean-windows-checks) passed. Full repeat builds on those commits were deferred to conserve space.
 
-**Restore before integrating.** Read the external `CosmicRecovery` guide. The local [integration inventory](../Recovery/Phase1A/Integration.csv) lists 76 UI and recorder paths. Keep the clock check in `Managed/StudioChecks/Program.cs` when merging UI test registration. The recorder’s standalone `Tests/Film.cpp` needs a distinct path from the engine’s water film test. Review both changes to `Managed/Player/CaptureAuthored.cs`. Keep development sources, art and outputs separate when restoring. Hub is excluded.
+**Check local files before restoring.** The 76 UI and recorder paths in the [integration inventory](../Recovery/Phase1A/Integration.csv) were present at handoff. If material is missing, consult `D:\CosmicRecovery\README.md` and restore into a separate location for comparison. Preserve the clock check, SDL packaging check and renderer film test as described in the [integration notes](Phase1BHandoff.md#conflicts-to-resolve-explicitly). Hub is excluded.
 
 **Starline** · The [playable game](../Exports/Starline/Play.exe), [ZIP](../Exports/Starline-Windows-x64.zip), [video with sound](../Exports/Starline.mp4) and [verification report](../build/core286/Ready1/README.md) are ready. Two exports matched. The completed run earned 11,200 points. Tests include 668 disk restores, five separate launches repeated twice and comparisons with Studio and headless MCP.
 

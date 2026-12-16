@@ -1,0 +1,138 @@
+# Cosmic Engine development roadmap
+
+**16 December 2026 · Phase 1A complete · Phase 1B proposed**
+
+Cosmic is a general-purpose 3D engine for high-end games. Creators build scenes in Cosmic Studio, attach C# components and let the engine manage execution. People and authorized agents should be able to work on the same project through Studio and the Model Context Protocol (MCP).
+
+The engine targets Windows first, with C++23, Vulkan, Slang and C# scripting. The roadmap describes the proposed order of development. The [overall progress report](OverallProgress.md) records what has shipped internally, what has been measured and which risks remain open.
+
+| Phase | Goal | Status |
+| --- | --- | --- |
+| [1. Consolidation](#phase-1-consolidation) | Build and export Starline from one engine source tree | 1A complete. 1B and 1C proposed |
+| [2. Engine foundations](#phase-2-engine-foundations) | Keep large projects responsive under load | Proposed |
+| [3. Cosmic Studio](#phase-3-cosmic-studio) | Give people and agents a complete authoring workflow | Proposed |
+| [4. Gameplay systems](#phase-4-gameplay-systems) | Support more complex commercial games | Proposed |
+| [5. Rendering](#phase-5-rendering) | Scale visual quality across hardware and scene sizes | Proposed |
+| [6. Flagship game](#phase-6-flagship-game) | Prove the workflow with a polished playable slice | Proposed |
+| [7. Distribution](#phase-7-distribution) | Prepare Cosmic Engine 1.0 for public release | Proposed |
+
+## Starting point
+
+Cosmic can already create, run and export small Windows games. Studio 284 is the verified editor baseline. Starline demonstrates capabilities that still live in separate development trees.
+
+| Area | Available today |
+| --- | --- |
+| Runtime | Engine-owned lifecycle, windowing, input, 120 Hz fixed simulation, pause, stepping and replay |
+| Diagnostics | Logs, allocation tracking, timing data and CPU and GPU memory reporting |
+| Scenes and assets | Object IDs, hierarchies, prefabs, serialization, asset catalogs, cooked content, saves and level streaming |
+| Gameplay | C# components, Jolt physics, character animation, sound and runtime object reuse |
+| Graphics | Vulkan renderer, Sponza scene and Lightwell game |
+| Authoring | Studio viewport, hierarchy, inspector, play controls, undo, MCP editing and standalone exports |
+| Separate development work | In-game UI, recording and the Starline preview. Cosmic Hub has its own workspace and development owner |
+
+## Phase 1. Consolidation
+
+### 1A. Repository and preservation — complete
+
+- Published the private Git repository and preserved Studio 284 under the `baseline-284` tag.
+- Verified the source checkout and preserved the original artwork, newer development work, projects and playable exports.
+- Removed disposable build output and retained all 137 historical snapshot directories.
+
+The [source and build guide](BuildingFromGit.md) covers the verified baseline. Some artwork and local projects still require the recovery set. Both recovery copies currently share drive D, so a drive failure remains a risk.
+
+### 1B. Unify the engine — proposed next
+
+1. Integrate the game UI into the runtime, C# API, Studio, player and tests. Preserve the existing clock allocation check.
+2. Integrate recording on top of the UI changes. Keep the recorder test separate from the renderer's existing film test.
+3. Bring the editable Starline project into the standard project structure. Preserve its scripts, assets, UI, replay and export behavior.
+4. Verify each integration separately, then run Starline through the combined editor and player. Keep the original projects and verified players available for comparison.
+
+Review the changes file by file. The development trees share some files and omit parts of the main documentation. The main repository should become the authoritative source for the integrated engine.
+
+### 1C. Standardize development — proposed
+
+- Define clear boundaries between runtime, editor, tools, samples and tests.
+- Standardize dependency versions, incremental builds and the location of generated files.
+- Define retention and automatic cleanup rules for disposable build output. Protect authored projects, snapshots, recovery data and release packages.
+- Define engine and project versioning, upgrade behavior and compatibility checks.
+- Agree on the [Cosmic Hub integration contract](LauncherHandoff.md) for identifying engine versions, opening projects and reporting launch failures. Keep Hub development independent.
+
+**Milestone.** From a fresh checkout with documented prerequisites and sample assets, build the integrated engine, open Starline in Studio, edit it and export a working standalone game. Verify the existing scenes and games alongside it.
+
+## Phase 2. Engine foundations
+
+Build on the [current engine core](EngineCore.md) and establish performance budgets using representative projects.
+
+- **Scheduling and memory.** Improve multithreaded job scheduling, allocators, resource ownership and lifetime guarantees. Track memory peaks and missed simulation deadlines.
+- **Scenes and ECS.** Define world and scene lifetimes. Compare Flecs with the current storage using the [same gameplay workloads](GameplayEvidence.md), including hierarchy edits, object churn, C# access and publishing render state. Choose the architecture from the results.
+- **Streaming.** Improve asynchronous asset loading, cancellation, recovery and GPU uploads under explicit CPU and GPU memory budgets.
+- **Scripting and persistence.** Measure C# and native interoperability costs. Verify serialization, version migration and recovery on larger projects.
+- **Diagnostics.** Integrate CPU, GPU and memory profiling with crash reports. Investigate the outstanding graphics stability issues.
+
+**Milestone.** Large scenes stay within documented memory and timing budgets during cold startup, rapid camera changes, object bursts and level transitions. Failed loads preserve the previous playable scene.
+
+## Phase 3. Cosmic Studio
+
+Develop the [existing editor](Studio.md) into a complete game creation environment.
+
+- Dockable workspaces, scene and game views, hierarchy, inspector and content browser.
+- Material editing, prefab workflows, animation tools, physics debugging and a game UI designer.
+- Integrated profiler, console, project settings and build manager.
+- Reliable undo, redo, autosave, crash recovery and project upgrades.
+
+**Shared human and agent workflows.** Expose major editor operations through one command system. Studio and authorized MCP clients should use the same project state, permissions, validation, revision checks and undo history. Test concurrent edits, stale requests and recovery from interrupted operations.
+
+**Milestone.** A person or an authorized agent can create, edit, play, save, reopen and export the same game using public tools without changing engine source.
+
+## Phase 4. Gameplay systems
+
+| Area | Proposed capabilities |
+| --- | --- |
+| Animation | State machines, blend trees, inverse kinematics, root motion and retargeting |
+| Physics | Advanced character controllers, vehicles, constraints and destruction |
+| AI | Navigation meshes, pathfinding, behavior trees and perception |
+| Audio | Spatial audio, mixing and environmental effects |
+| Input | Advanced mapping, controllers and local multiplayer |
+| Game UI | Responsive layouts, styling, animation and localization |
+| Worlds | Large-world management, streaming and partitioning |
+| Networking | Replication, prediction and dedicated servers |
+
+**Milestone.** Playable projects exercise these systems together through the public C# API. Verify their behavior across pause, restart, save, reload, scene changes and standalone export.
+
+## Phase 5. Rendering
+
+Preserve the [existing rendering architecture](RenderingArchitecture.md) during core development. Address measured integration costs and correctness issues as they arise. Schedule major visual features once the engine and authoring tools can support them.
+
+- Advanced global illumination, virtualized geometry and virtual texturing.
+- Terrain, vegetation, volumetric clouds, atmosphere and water.
+- Hair, skin, character shading, GPU-driven particles and visual effects.
+- Temporal reconstruction, upscaling, cinematic cameras and post-processing.
+
+**Milestone.** Demonstrate the visual gains in playable scenes, with image comparisons, frame times, memory costs and scalable quality settings across representative GPUs.
+
+## Phase 6. Flagship game
+
+The proposed flagship is a polished **third-person action-adventure vertical slice** built entirely in Cosmic. It should combine a detailed environment, animated characters, combat, enemy AI, interactive physics, streamed areas, cinematics, menus, inventory, saving, lighting and sound.
+
+Continue building smaller playable examples during earlier phases. Use the flagship to expose problems that isolated tests miss.
+
+**Milestone.** Create the slice through Studio, C# and MCP, then export it and complete a full playthrough on a clean Windows installation.
+
+## Phase 7. Distribution
+
+- Connect Cosmic Hub to engine installation, updates, version selection and project launching.
+- Deliver project templates, package and plugin management, a documented public C# API and creator guides.
+- Test clean installations, upgrades and exported games on multiple drivers and hardware configurations, including a GPU without hardware ray tracing.
+- Review redistribution rights for dependencies and sample assets. Prepare Windows releases first, followed by Linux and other platforms.
+
+**Milestone.** Release Cosmic Engine 1.0 when creators can install it, make a project, upgrade it and distribute a working game using the published tools and documentation.
+
+## Principles for every phase
+
+- Measure performance from the start. Report cold and warm runs, slow frames, peak memory and the hardware used.
+- Keep Sponza, Lightwell, Relay, Moonwake, Sunspire and Starline working. Compare visuals, simulation results and exported behavior.
+- Maintain one authoritative engine source tree. Use established libraries where they provide measurable engineering value.
+- Design creator-facing features for both people and authorized agents.
+- Include tests, diagnostics and documentation with major features. Prefer focused checks during development and full verification at integration milestones.
+- Keep generated files separate from authored work. Track build storage and clean up disposable outputs after retaining the evidence needed for comparison.
+- Prioritize engine architecture, performance and editor usability. Let demonstrated game requirements guide renderer expansion.
