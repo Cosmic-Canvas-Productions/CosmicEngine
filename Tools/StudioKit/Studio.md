@@ -120,6 +120,8 @@ Press **F5**. The first marble moves, then returns to its socket as the other st
 
 ## Export a game
 
+After exporting, [record the game](OfflineRecording.md) with its controls, UI, simulation timing and stereo mix.
+
 In an open trusted project, stop play and finish inspector and script edits. Choose **File → Export game** or **Ctrl+Shift+E**. Select a new folder name. The default destination is the project’s `Builds` folder. Choose **Export game** and then **Open folder**. Run `Play.exe` from the complete folder.
 
 Studio includes applied scene edits, even if the current scene has not been saved. It compiles the saved C# files and checks the package separately. An edit that invalidates the build cancels publication. Refresh, review the project and retry. A successful export leaves the editor, project files and undo history in place. The command-line export in `README.md` uses files on disk.

@@ -13,11 +13,11 @@
 #include <Managed/GameOverlay.hpp>
 #include <Scene/Publication.hpp>
 
+#include "Film.hpp"
 #include "../Common/Benchmark.hpp"
 #include "../Common/ManagedScene.hpp"
 #include "../Lightwell/Gallery.hpp"
 
-#include <algorithm>
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -93,6 +93,7 @@ struct Settings {
     managed::GameOverlay::Read readUi;
     int32_t (*hitUi)(void*,int32_t,int32_t,float,float);
     int32_t tapX,tapY;
+    const player::FilmSettings* film;
     enum : uint32_t { Validate = 1, Raster = 2, WindowCheck = 4, Diagnostics = 8, Library = 16, ApplyAt = 32,
                       Inspect = 64, HasSolver = 128, Authored = 256, LiveReplay = 512 };
 };
@@ -100,7 +101,7 @@ struct Report {
     uint64_t frames{}, ticks{}, retries{}, dropped{}, digest{};
 };
 static_assert(sizeof(PlayerProfile) == 56 && offsetof(PlayerProfile,page) == 16);
-static_assert(sizeof(Settings) == 144 && offsetof(Settings,tapX)==136 && offsetof(Settings,readUi)==120 && offsetof(Settings,motion)==112 && offsetof(Settings,runtime)==96 && offsetof(Settings,pools)==80 && sizeof(Report) == 40 && sizeof(CosmicInput) == 8);
+static_assert(sizeof(Settings) == 152 && offsetof(Settings,film)==144 && offsetof(Settings,tapX)==136 && offsetof(Settings,readUi)==120 && offsetof(Settings,motion)==112 && offsetof(Settings,runtime)==96 && offsetof(Settings,pools)==80 && sizeof(Report) == 40 && sizeof(CosmicInput) == 8);
 static_assert(sizeof(CosmicTickInput) == 24 && sizeof(ActionBinding) == 4);
 using Clock = std::chrono::steady_clock;
 using Ms = std::chrono::duration<double,std::milli>;
@@ -306,6 +307,15 @@ Report play(const char* source, const char* catalog, const char* capture, const 
     const bool diagnostics = (settings.flags & Settings::Diagnostics) != 0;
     const bool authored = (settings.flags & Settings::Authored) != 0;
     const bool liveReplay = (settings.flags & Settings::LiveReplay) != 0;
+    const auto* film=settings.film;
+    if (film) {
+        film->validate(settings.width,settings.height,settings.frames);
+        if (liveReplay || authored || check || capture || csv || settings.reloadFrame ||
+            settings.reloadSource || (settings.flags&Settings::Inspect))
+            throw std::invalid_argument("Film capture requires offscreen gameplay");
+    }
+    const uint32_t frameTicks=film ? film->step : 4u;
+    const uint32_t maxFrames=film ? 65536u : 16384u;
     if (liveReplay && (check || !settings.inputTicks || csv || settings.reloadFrame || settings.reloadSource ||
                        settings.recording || (settings.flags & Settings::Inspect)))
         throw std::invalid_argument("Invalid live replay settings");
@@ -331,11 +341,13 @@ Report play(const char* source, const char* catalog, const char* capture, const 
         ((applyAt || settings.reloadSource) && (check || !settings.reloadFrame)) ||
         (settings.reloadFrame && (!library || settings.reloadFrame > settings.frames ||
                                   (!applyAt && settings.reloadFrame == settings.frames))) ||
-        settings.frames > 16384 || (settings.inputTicks && (!settings.inputs || check ||
-             settings.inputTicks > settings.frames*4 || (settings.inputTicks+3)/4 != settings.frames)) ||
+        settings.frames > maxFrames || (settings.inputTicks && (!settings.inputs || check ||
+             settings.inputTicks>65536 || settings.inputTicks > settings.frames*frameTicks ||
+             (settings.inputTicks+frameTicks-1)/frameTicks != settings.frames)) ||
+        (film && !settings.inputTicks && settings.frames*frameTicks>65536) ||
         bool(settings.recordingCapacity) != bool(settings.recording) ||
         settings.recordingCapacity > 65536 ||
-        (settings.recording && settings.recordingCapacity < settings.frames*4) ||
+        (settings.recording && settings.recordingCapacity < settings.frames*frameTicks) ||
         (settings.flags & ~1023u) || settings.bindingCount > 68*16 ||
         (settings.bindingCount && !settings.bindings) ||
         (check && settings.frames < 6) || (capture && !settings.frames))
@@ -409,9 +421,11 @@ Report play(const char* source, const char* catalog, const char* capture, const 
     Application app({.title = settings.title ? settings.title : title,
                      .width = int(settings.width),.height = int(settings.height),.mode = mode,
                      .schedule = {{120,12,settings.inputTicks ? settings.inputTicks : settings.recordingCapacity},
-                                  settings.frames && !liveReplay ? 4u : 0u},
+                                  settings.frames && !liveReplay ? frameTicks : 0u},
                      .frameLimit = liveReplay ? 0u : settings.frames,
                      .gamepad = mode == WindowMode::Interactive});
+    std::optional<player::FilmWriter> writer;
+    if (film) writer.emplace(*film,settings.width,settings.height,settings.frames);
     const auto loading = Clock::now();
     PlayerAssets assets(scene,fromUtf8(catalog),library,runtime ? managed::playerLibrary(*runtime) : nullptr,
                         stream,settings.motion,diagnostics,runtime ? managed::playerCharacter(*runtime) : nullptr);
@@ -608,7 +622,10 @@ Report play(const char* source, const char* catalog, const char* capture, const 
                                          frame.index+1==settings.frames;
         const char* path=finished ? capture : nullptr;
         const auto start = csv ? Clock::now() : Clock::time_point{};
-        if (!renderer->render(view,assets.target(),path)) return FrameResult::Retry;
+        if (writer) {
+            renderer->renderDisplay(view,assets.target(),writer->pixels());
+            writer->submit(frame.index+1);
+        } else if (!renderer->render(view,assets.target(),path)) return FrameResult::Retry;
         if (diagnostics && finished && stream) {
             // Exclude the journey hash. A direct restore can reach the same
             // poses and camera with a different process-local visit history.
@@ -646,9 +663,16 @@ Report play(const char* source, const char* catalog, const char* capture, const 
             throw std::runtime_error("Live replay ended before the last input settled");
     } else if (settings.frames) {
         const auto expected = authored ? 0 : settings.inputTicks ? settings.inputTicks :
-                              uint64_t(settings.frames)*4 - (check ? 7 : 0);
+                              uint64_t(settings.frames)*frameTicks - (check ? 7 : 0);
         if (stats.frames != settings.frames || stats.fixedTicks != expected || stats.droppedTicks || stats.droppedEvents)
             throw std::runtime_error("Missed frames, ticks or input in the scripted player");
+    }
+    if (writer) {
+        auto filmStats=writer->finish();
+        if (diagnostics)
+            std::cout << "Film frames=" << filmStats.frames << " step=" << frameTicks << " workers=" << film->workers
+                      << " pngBytes=" << filmStats.bytes << " pixelBytes=" << filmStats.pixelBytes
+                      << " encoderWaitNs=" << filmStats.waitNs << std::endl;
     }
     result.frames = stats.frames;
     result.ticks = stats.fixedTicks;

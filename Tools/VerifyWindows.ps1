@@ -259,6 +259,11 @@ if ($Studio) {
         $results.Add('The [audio monitor](Studio/AudioEditor/Playing.png) and MCP checked two sounds. The exported player and replay produced identical [48 kHz stereo samples](StudioKit/AudioAgent/Player.wav). Saving at tick 68 and reopening during a gain ramp reproduced all 64,000 frames. [Audio checks](StudioKit/AudioAgent/After.log) include the independent headless comparison.')
         $results.Add('The [game controls](Studio/UiEditor/Active.png) changed with C# state in Studio. An agent read the [commands](StudioKit/UiAgent/Commands.json) and operated both buttons. A [hidden player](StudioKit/UiAgent/Window.png) accepted a pointer tap and [replay](StudioKit/UiAgent/Replay.png) reproduced the final UI and world hashes.')
     }
+    Invoke-CosmicVerification 'Offline recording with the extracted Studio players' 'Film' {
+        $kit = Join-Path "$out\StudioKit" ('Studio & games ' + [char]0x03a9)
+        & "$PSScriptRoot\TestFilm.ps1" -Runtime $kit -OutputDirectory "$out\StudioKit"
+        $results.Add('The [offline recorder](Logs/Film.log) matched the [music](StudioKit/Film/Music/Film.json) and [controls](StudioKit/Film/Panel/Film.json) examples at five supported rates. The checks include exact image and audio hashes, partial final frames and quota failures.')
+    }
     $results.Add('')
 }
 if ($Switchyard) {
@@ -310,6 +315,7 @@ Invoke-CosmicVerification 'Full native test suite' 'Tests' {
         if ($cases.name -notcontains $name) { throw "Missing test $name" }
     }
     if ($ReferenceDirectory -and $cases.name -notcontains 'renderer.visibility.1') { throw 'Missing Sponza tests' }
+    if ($cases.name -notcontains 'player.film') { throw 'Missing player recorder tests' }
     $gpu = @($suite.SelectNodes("testcase/properties/property[@name='cmake_labels']") |
         Where-Object { $_.value -match '\bgpu\b' }).Count
     if (!$gpu) { throw 'Missing GPU tests' }

@@ -18,7 +18,7 @@ internal static unsafe partial class Program
                                             uint BindingCount, uint RecordingCapacity, nint Recording, nint Title,
                                             nint Profile, nint Pools, uint PoolCount, uint Reserved,
                                             nint Runtime=0, nint Drive=0, nint Motion=0, nint ReadUi=0, nint HitUi=0,
-                                            int TapX=-1,int TapY=-1);
+                                            int TapX=-1,int TapY=-1,nint Film=0);
     private readonly record struct Step(uint Ticks, Vector2 Move, string[]? Held, string[]? Taps);
     [StructLayout(LayoutKind.Sequential)]
     private readonly record struct Report(ulong Frames, ulong Ticks, ulong Retries, ulong Dropped, ulong Digest);
@@ -97,7 +97,7 @@ internal static unsafe partial class Program
 
     // Expand once on the pinned heap. Fixed ticks index immutable input
     // directly, including across render retries. Unspecified tail is idle.
-    private static (Step[], TickInput[]) ReadInput(string? path, uint frames, bool unattended, GameActions actions)
+    private static (Step[], TickInput[]) ReadInput(string? path, uint frames, uint frameTicks, bool unattended, GameActions actions)
     {
         if (path == null) return ([], []);
         if (!unattended || frames == 0) throw new ArgumentException("Use --input with offscreen --frames");
@@ -105,7 +105,7 @@ internal static unsafe partial class Program
         if (file.Length is < 2 or > 4 * 1024 * 1024) throw new ArgumentException("Invalid input recording size");
         using var recording = JsonDocument.Parse(file, new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
         var root = recording.RootElement;
-        int ticks = checked((int)frames * 4);
+        int ticks = checked((int)(frames*frameTicks));
         if (root.ValueKind != JsonValueKind.Array || root.GetArrayLength() < 1 || root.GetArrayLength() > ticks)
             throw new ArgumentException($"Supply between 1 and {ticks} input steps");
         static string[] Names(JsonElement list)
@@ -157,6 +157,8 @@ internal static unsafe partial class Program
             string? assembly = null, capture = null, cache = null, csv = null, input = null, reloadSource = null, bindings = null;
             string? recording = null, playback = null;
             string? audio=null, audioOutput=null;
+            string? filmFolder=null;
+            uint? fps=null,writers=null,imagesMiB=null,pixelsMiB=null;
             bool mute=false;
             var progress = new SaveOptions();
             var stream = new StreamOptions();
@@ -211,6 +213,11 @@ internal static unsafe partial class Program
                     case "--audio" when audio==null: audio=Path.GetFullPath(Value()); break;
                     case "--audio-out" when audioOutput==null: audioOutput=Path.GetFullPath(Value()); break;
                     case "--mute": mute=true; break;
+                    case "--film" when filmFolder==null: filmFolder=Path.GetFullPath(Value()); break;
+                    case "--film-fps" when fps==null: fps=Number(Value(),InputReplay.Hertz); break;
+                    case "--film-workers" when writers==null: writers=Number(Value(),4); break;
+                    case "--film-images-mib" when imagesMiB==null: imagesMiB=Number(Value(),1048576); break;
+                    case "--film-pixels-mib" when pixelsMiB==null: pixelsMiB=Number(Value(),2048); break;
                     case "--motion-limit-mib" when motion.Motion==null: motion.Motion=Number(Value(),65536); break;
                     case "--solver-limit-mib" when motion.Solver==null: motion.Solver=Number(Value(),65536); break;
                     case "--stream-index" when stream.Index==null: stream.Index=Path.GetFullPath(Value()); break;
@@ -261,7 +268,7 @@ internal static unsafe partial class Program
                     case "--capture": capture = Path.GetFullPath(Value()); break;
                     case "--pipeline-cache": cache = Path.GetFullPath(Value()); break;
                     case "--benchmark-csv": csv = Path.GetFullPath(Value()); break;
-                    case "--frames": frames = Number(Value(), 16384); break;
+                    case "--frames": frames = Number(Value(), InputReplay.MaximumTicks); break;
                     case "--size":
                         (width,height)=ImageSize(Value());
                         break;
@@ -290,6 +297,16 @@ internal static unsafe partial class Program
                 }
             }
             bool liveReplay=flags.HasFlag(Mode.LiveReplay);
+            uint frameTicks=FilmCapture.Step(filmFolder,fps,writers,imagesMiB,pixelsMiB);
+            if (filmFolder!=null)
+            {
+                if (liveReplay || flags.HasFlag(Mode.WindowCheck) || snapshot || reloadFrame!=0 || reloadSource!=null ||
+                    recording!=null || audioOutput!=null || capture!=null || csv!=null || (frames==0 && playback==null))
+                    throw new ArgumentException("Use --film with --frames or --replay. It writes its own images, controls and audio.");
+                verify=true;
+            }
+            if (frames*frameTicks>InputReplay.MaximumTicks)
+                throw new ArgumentException("Requested duration exceeds 65536 simulation ticks");
             if (audio!=null && (snapshot || reloadFrame!=0))
                 throw new ArgumentException("Audio requires gameplay and a fixed asset provider");
             if (audioOutput!=null && (audio==null || liveReplay || flags.HasFlag(Mode.WindowCheck) ||
@@ -333,7 +350,7 @@ internal static unsafe partial class Program
             if (levels!=null && reloadFrame!=0) throw new ArgumentException("Registered levels use one shared asset provider");
             motion.Resolve(stream,flags.HasFlag(Mode.Imported),catalog,reloadFrame!=0,snapshot,levels!=null);
             var save = progress.Open(built,trusted,assembly != null,frames == 0,
-                                     recording != null || playback != null,snapshot,!verify && !flags.HasFlag(Mode.WindowCheck));
+                                     recording != null || playback != null || filmFolder!=null,snapshot,!verify && !flags.HasFlag(Mode.WindowCheck));
             if (progress.Info) return 0;
             var open=motion.Opener ?? stream.Select(levels,flags.HasFlag(Mode.Imported),catalog,built==null ? null : save?.Restore?.LevelId);
             if (built!=null) cache??=GameCache(built.Id);
@@ -343,17 +360,21 @@ internal static unsafe partial class Program
             using var gameRun=levels==null && motion.File==null && audio==null ? null :
                 Project.OpenPlayer(built?.Id ?? save?.Game ?? Guid.Empty,scene,trusted,diagnostics,catalog,flags.HasFlag(Mode.Imported),levels,open);
             if (audio!=null) LoadSounds(gameRun!,audio,audioHash);
-            using var waveform=audioOutput==null ? null : new SoundCapture(audioOutput);
             string? loadedAudioHash=gameRun?.Sounds?.FileHash;
-            var driver=gameRun==null ? null : new PlayerDriver(gameRun,diagnostics,
-                liveReplay || (frames==0 && playback==null), recording!=null) { Capture=waveform };
             var dispatcher=gameRun?.PlayerBindings.Scripts ?? new Dispatcher(trusted,diagnostics);
             var controllers=dispatcher.AnimationTypes;
             var lifetime=gameRun?.PlayerBindings.Owner;
             save?.Prepare(dispatcher);
             var actions = bindings == null ? dispatcher.Actions : dispatcher.Actions.WithBindings(bindings);
             var replay = playback == null ? null : InputReplay.Load(playback, actions);
-            if (replay != null) frames = (uint)(replay.Ticks + 3) / 4;
+            if (replay != null) frames = ((uint)replay.Ticks + frameTicks-1) / frameTicks;
+            using var film=filmFolder==null ? null : new FilmCapture(filmFolder,width,height,frames,frameTicks,
+                                                                       writers,imagesMiB,pixelsMiB,cache,timings);
+            if (film!=null && audio!=null) audioOutput=film.Audio;
+            bool produceInput=recording!=null || (film!=null && replay==null);
+            using var waveform=audioOutput==null ? null : new SoundCapture(audioOutput);
+            var driver=gameRun==null ? null : new PlayerDriver(gameRun,diagnostics,
+                liveReplay || (frames==0 && playback==null),produceInput) { Capture=waveform };
             if (reloadSource != null && (reloadFrame == 0 || flags.HasFlag(Mode.WindowCheck)))
                 throw new ArgumentException("--reload-from requires an offscreen scheduled reload");
             if (reloadFrame != 0)
@@ -374,10 +395,10 @@ internal static unsafe partial class Program
             if (csv != null) stagedCsv = Path.Combine(Path.GetDirectoryName(csv)!, $"Orbit-{Guid.NewGuid():N}.csv");
             if (capture!=null) staged=StageImage(capture,frames);
             byte[]? replacement = reloadSource == null ? null : Encoding.UTF8.GetBytes(reloadSource + '\0');
-            var (steps, authored) = ReadInput(input, frames, !snapshot && !flags.HasFlag(Mode.WindowCheck), actions);
+            var (steps, authored) = ReadInput(input, frames, frameTicks, !snapshot && !flags.HasFlag(Mode.WindowCheck), actions);
             ReadOnlySpan<TickInput> inputs = replay == null ? authored : replay.Samples;
-            var recorded = recording == null ? Array.Empty<TickInput>() :
-                GC.AllocateArray<TickInput>(frames != 0 ? (int)frames * 4 : InputReplay.MaximumTicks, pinned: true);
+            var recorded = !produceInput ? Array.Empty<TickInput>() :
+                GC.AllocateArray<TickInput>(frames != 0 ? (int)(frames*frameTicks) : InputReplay.MaximumTicks, pinned: true);
             var controls = actions.Compile();
             var history=mode==ProfileMode.Off ? Array.Empty<TickSample>() :
                 GC.AllocateArray<TickSample>(Project.ProfileHistory,pinned:true);
@@ -407,9 +428,11 @@ internal static unsafe partial class Program
                 fixed (Native.PoolRule* rules = dispatcher.PoolRules)
                 fixed (ulong* scripts = controllers)
                 fixed (byte* rig = motion.PathBytes)
+                fixed (byte* folder = film?.Folder)
                 {
                     PlayerProfile profile=new() { Mode=mode,Capacity=(uint)history.Length,Ticks=records };
                     var animation=motion.Describe(rig,scripts,controllers.Length,false);
+                    var filmSettings=film==null ? default : film.Settings(folder);
                     var settings = new Settings(width, height, frames, flags, reloadFrame, (uint)inputs.Length,
                                                 (nint)data, (nint)file, (nint)map, (uint)controls.Length,
                                                 (uint)recorded.Length, (nint)trace, (nint)name,
@@ -420,7 +443,8 @@ internal static unsafe partial class Program
                                                 driver==null ? 0 : (nint)(delegate* unmanaged[Cdecl]<nint,RunPhase,TickInput*,ulong*,int>)&PlayerDriver.Drive,
                                                 rig==null && scripts==null ? 0 : (nint)(&animation),
                                                 !dispatcher.HasUI ? 0 : (nint)(delegate* unmanaged[Cdecl]<nint,UiBuffer*,int>)&ReadUI,
-                                                !dispatcher.HasUI ? 0 : (nint)(delegate* unmanaged[Cdecl]<nint,int,int,float,float,int>)&HitUI,tapX,tapY);
+                                                !dispatcher.HasUI ? 0 : (nint)(delegate* unmanaged[Cdecl]<nint,int,int,float,float,int>)&HitUI,tapX,tapY,
+                                                film==null ? 0 : (nint)(&filmSettings));
                     int code = cosmic_player_run(scene, catalog, staged, cache, stagedCsv, in settings,
                                                 driver==null ? &Dispatcher.Dispatch : null,
                                                 GCHandle.ToIntPtr(handle), out report, error, 1024);
@@ -458,7 +482,7 @@ internal static unsafe partial class Program
             if (flags.HasFlag(Mode.Validate)) Console.WriteLine("Validation errors: 0");
             if (replay != null && (report.Digest != replay.ExpectedWorld || report.Ticks != (ulong)replay.Ticks))
                 throw new InvalidOperationException($"Replay diverged. Expected world {replay.ExpectedWorld:x16} after {replay.Ticks} ticks");
-            var traceResult = recording == null ? null :
+            var traceResult = !produceInput ? null :
                 InputReplay.Capture(actions, recorded.AsSpan(0, checked((int)report.Ticks)), report.Digest);
             // A level activation can replace the dispatcher, even during
             // startup. Only the final committed world owns the exit snapshot.
@@ -491,7 +515,8 @@ internal static unsafe partial class Program
                 staged = null;
                 Console.WriteLine($"Saved {capture}");
             }
-            waveform?.Publish(report.Ticks);
+            waveform?.Publish(report.Ticks,film==null);
+            film?.Publish(replay??traceResult!,game,mix,completed.ExitUI);
             save?.Publish(final,report.Ticks);
             return 0;
         }

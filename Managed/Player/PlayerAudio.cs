@@ -58,7 +58,7 @@ internal static unsafe partial class Program
             ++ticks;
         }
 
-        internal void Publish(ulong expected)
+        internal void Publish(ulong expected,bool announce)
         {
             if (ticks==0 || ticks!=expected) throw new InvalidDataException("Audio capture missed a tick");
             uint frames=checked((uint)ticks*SoundCatalog.FramesPerTick);
@@ -89,7 +89,7 @@ internal static unsafe partial class Program
             stream.Dispose();
             File.Move(temporary,target);
             saved=true;
-            Console.WriteLine($"Saved {frames} stereo frames to {target}");
+            if (announce) Console.WriteLine($"Saved {frames} stereo frames to {target}");
         }
 
         public void Dispose()

@@ -76,6 +76,8 @@ A trusted diagnostics client can read `play_timing_summary`, supply `capture.ver
 
 ## Controls and recordings
 
+Use the [offline recording guide](OfflineRecording.md) to render an exported game to a timed PNG sequence with its input replay and synchronized audio.
+
 The player reads WASD, the arrow keys, the first available gamepad's D-pad and its left stick. **F7** or **Pause** pauses and resumes. **Space** also pauses unless you bind it to a game action. **F6** advances a single simulation tick when paused. Press **Esc** to exit. You can connect and disconnect a gamepad while playing.
 
 Meridian's **Reset** action is bound to R, the middle mouse button and the north gamepad button. The alternative below uses IJKL or arrows to turn, and Space, right mouse or the right trigger to reset. Omit `-Bindings` to use the defaults.

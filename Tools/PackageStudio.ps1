@@ -44,6 +44,7 @@ Assert-StudioFiles "$stage\ExportGame.ps1" "$PSScriptRoot\ManagedKit\ExportGame.
 Assert-StudioFiles "$stage\ImportAudio.ps1" "$PSScriptRoot\ManagedKit\ImportAudio.ps1"
 Assert-StudioFiles "$stage\AudioGames.md" "$root\Documentation\AudioGames.md"
 Assert-StudioFiles "$stage\GameUI.md" "$root\Documentation\GameUI.md"
+Assert-StudioFiles "$stage\OfflineRecording.md" "$root\Documentation\OfflineRecording.md"
 foreach ($file in $shared + @('Cosmic.Studio.exe','Cosmic.Studio.dll','Cosmic.Studio.runtimeconfig.json',
                              'Cosmic.Studio.deps.json','CosmicNative.dll','Assets\Display.clut',
                              'ICSharpCode.AvalonEdit.dll')) {

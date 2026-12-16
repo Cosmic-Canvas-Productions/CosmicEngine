@@ -79,6 +79,7 @@ Copy-Item -LiteralPath "$kit\Play.cmd","$kit\PlayMeridian.cmd","$kit\Project.ps1
 Copy-Item -LiteralPath "$root\Documentation\CharacterGames.md","$root\Documentation\Animation.md","$root\Documentation\Content.md" -Destination $stage
 Copy-Item -LiteralPath "$root\Documentation\AudioGames.md" -Destination $stage
 Copy-Item -LiteralPath "$root\Documentation\GameUI.md" -Destination $stage
+Copy-Item -LiteralPath "$root\Documentation\OfflineRecording.md" -Destination $stage
 $example = New-Item -ItemType Directory -Path "$stage\examples\Mica"
 Copy-Item -LiteralPath "$root\Tools\CharacterStudy\Mica.py","$root\Tools\CharacterStudy\Aster.py" -Destination $example.FullName
 New-Item -ItemType Directory -Path "$stage\Templates","$stage\Meridian\Compiled","$stage\Meridian\Assets\Source" | Out-Null
