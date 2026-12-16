@@ -84,6 +84,38 @@ void analog() {
     check(controls.current().buttons == ActionState{0,0,8} && controls.current().horizontal == 0,"Rebinding");
 }
 
+void capturedPointer() {
+    Application app({.width=320,.height=180,.mode=WindowMode::Hidden,.schedule={{120,12},3},.frameLimit=4});
+    auto window=SDL_GetWindowID(app.window());
+    Controls controls(bindings);
+    ApplicationCallbacks game;
+    game.controls=&controls;
+    unsigned raw{},captured{};
+    auto click=[&]() { mouse(window,SDL_BUTTON_LEFT,true); mouse(window,SDL_BUTTON_LEFT,false); };
+    game.start=[&] { click(); };
+    game.input=[&](const SDL_Event& event) { if (event.type==SDL_EVENT_MOUSE_BUTTON_DOWN) ++raw; };
+    game.capture=[&](const SDL_Event& event) {
+        if (event.type!=SDL_EVENT_MOUSE_BUTTON_DOWN || event.button.button!=SDL_BUTTON_LEFT || captured==2)
+            return false;
+        controls.tap(64);
+        ++captured;
+        return true;
+    };
+    game.frame.fixedUpdate=[&](const FixedTime& time) {
+        auto pulses=time.tick==1 || time.tick==4 ? high : time.tick==7 ? 2ull : 0ull;
+        check(controls.current().buttons==ActionState{0,pulses,pulses},"Forwarded or repeated a UI click");
+    };
+    game.frame.render=[&](const FrameTime& frame) {
+        if (frame.index<2 && !frame.attempt) {
+            click();
+            return FrameResult::Retry;
+        }
+        return FrameResult::Complete;
+    };
+    const auto stats=app.run(game);
+    check(raw==3 && captured==2 && stats.fixedTicks==12 && stats.retries==2,"UI capture delivery");
+}
+
 void keyboardAndMouse() {
     Application app({.width=320,.height=180,.mode=WindowMode::Hidden,.schedule={{120,12},3},.frameLimit=8});
     const auto id = SDL_GetWindowID(app.window());
@@ -276,6 +308,7 @@ int main() try {
     SDL_SetMainReady();
     analog();
     keyboardAndMouse();
+    capturedPointer();
     gamepads();
     std::cout << "Fixed input, focus, retry, pause, overflow, radial stick, triggers and virtual hotplug passed\n";
     return 0;

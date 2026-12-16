@@ -239,9 +239,10 @@ internal sealed unsafe partial class Dispatcher
             call->RowCount != 0 || call->BindingCount != 0 || call->FieldCount != 0 || call->BodyCount != 0 ||
             call->Rows != null || call->Bindings != null || call->Fields != null ||
             call->Bodies != null || call->Physics != null || call->Updates != null ||
-            (scope.Sounds==null && scope.Writer is not { Requested:true }))
+            (scope.Sounds==null && ui==null && scope.Writer is not { Requested:true }))
             throw new InvalidOperationException("Invalid tick confirmation");
         scope.Sounds?.Commit(GameTime(call->Tick));
+        ui?.Commit();
         if (scope.Writer is not { Requested:true } writer) return;
         // A save requested on an entry tick belongs to the settled world.
         // On failed activation this is the surviving outgoing world.

@@ -176,6 +176,7 @@ internal sealed unsafe partial class Dispatcher
         hasReadyHandlers=source.hasReadyHandlers;
         hasPhysicsHandlers=source.hasPhysicsHandlers;
         hasAnimationTypes=source.hasAnimationTypes;
+        hasUiTypes=source.hasUiTypes;
         AnimationTypes=source.AnimationTypes;
         scope.Character=source.scope.Character;
         soundEngine=source.soundEngine;

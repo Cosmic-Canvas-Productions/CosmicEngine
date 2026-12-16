@@ -17,7 +17,8 @@ internal static unsafe partial class Program
                                             uint InputTicks, nint Inputs, nint ReloadSource, nint Bindings,
                                             uint BindingCount, uint RecordingCapacity, nint Recording, nint Title,
                                             nint Profile, nint Pools, uint PoolCount, uint Reserved,
-                                            nint Runtime=0, nint Drive=0, nint Motion=0);
+                                            nint Runtime=0, nint Drive=0, nint Motion=0, nint ReadUi=0, nint HitUi=0,
+                                            int TapX=-1,int TapY=-1);
     private readonly record struct Step(uint Ticks, Vector2 Move, string[]? Held, string[]? Taps);
     [StructLayout(LayoutKind.Sequential)]
     private readonly record struct Report(ulong Frames, ulong Ticks, ulong Retries, ulong Dropped, ulong Digest);
@@ -34,7 +35,8 @@ internal static unsafe partial class Program
     private static void Verify(string scene, string catalog, Mode flags, Report report,
                                System.Reflection.Assembly? trusted, Step[] steps, GameActions actions, InputReplay? replay,
                                PlayerSave? save, SaveSnapshot? captured,LevelLibrary? levels,Project.PlayerLibraryOpener? open,
-                               string? audio,string? audioHash,SoundReport? mix)
+                               string? audio,string? audioHash,SoundReport? mix,UiSummary? ui,
+                               int tapX,int tapY,int width,int height)
     {
         bool imported = flags.HasFlag(Mode.Imported);
         using var project=Project.OpenPlayer(save?.Game ?? Guid.Empty,scene,trusted,false,catalog,imported,levels,open);
@@ -54,7 +56,15 @@ internal static unsafe partial class Program
             Vector2 move = new(Axis("MoveRight") - Axis("MoveLeft"), Axis("MoveUp") - Axis("MoveDown"));
             string[] held = actions.Buttons.Where(Held).Select(a => a.Name).ToArray();
             string[] taps = actions.Buttons.Where(a => a.Controls.Contains("Key.Space")).Select(a => a.Name).ToArray();
-            project.Advance(project.State.Revision, 13, move, project.Actions.Sample(held));
+            if (tapX<0) project.Advance(project.State.Revision,13,move,project.Actions.Sample(held));
+            else
+            {
+                project.Advance(project.State.Revision,9,move,project.Actions.Sample(held));
+                int action=project.HitTestUI(project.State.Revision,width,height,tapX+.5f,tapY+.5f);
+                if (action==0) throw new InvalidOperationException("The headless window tap missed");
+                var input=project.Actions.Sample(held) with { Pulses=ButtonState.Mask(action) };
+                project.Advance(project.State.Revision,4,move,input);
+            }
             project.Advance(project.State.Revision, (uint)report.Ticks - 13, default, project.Actions.Sample(taps: taps));
         }
         else
@@ -73,6 +83,8 @@ internal static unsafe partial class Program
             throw new InvalidOperationException("The headless and rendered worlds disagree");
         if (captured != null) CompareCheckpoint(captured,project.CaptureState(state.Revision));
         VerifySound(project,mix);
+        if (project.ReadUI(state.Revision)!=ui)
+            throw new InvalidOperationException("The headless and rendered game UI disagree");
         Console.WriteLine($"Headless replay matched all {state.Count} world matrices at tick {report.Ticks}");
     }
 
@@ -152,6 +164,7 @@ internal static unsafe partial class Program
             ProfileMode mode=ProfileMode.Off;
             string? timings=null;
             uint frames = 0, width = 1280, height = 720, reloadFrame = 0;
+            int tapX=-1,tapY=-1;
             Mode flags = 0;
             bool verify = false, snapshot = false, provider = false;
             bool inspect=GameHost && args is ["--verify-build"];
@@ -266,6 +279,11 @@ internal static unsafe partial class Program
                         timings=TickCapture.CheckDestination(Value());
                         break;
                     case "--window-check": flags |= Mode.WindowCheck; break;
+                    case "--window-tap" when tapX<0:
+                        if (!int.TryParse(Value(),NumberStyles.None,CultureInfo.InvariantCulture,out tapX) ||
+                            !int.TryParse(Value(),NumberStyles.None,CultureInfo.InvariantCulture,out tapY))
+                            throw new ArgumentException("Supply two nonnegative pixel coordinates");
+                        break;
                     case "--verify": verify = true; break;
                     case "--snapshot": snapshot = true; break;
                     default: throw new ArgumentException($"Unknown argument {args[i]}");
@@ -281,6 +299,8 @@ internal static unsafe partial class Program
                 throw new ArgumentException("Live replay uses elapsed time. Frame benchmarks, window checks and scheduled reloads require fixed frames.");
             if (flags.HasFlag(Mode.WindowCheck) && frames < 6)
                 throw new ArgumentException("--window-check requires at least six frames");
+            if (tapX>=0 && (!flags.HasFlag(Mode.WindowCheck) || tapX>=width || tapY>=height))
+                throw new ArgumentException("Use --window-tap X Y inside a --window-check viewport");
             if (recording != null && (snapshot || File.Exists(recording) || Directory.Exists(recording) ||
                 !Directory.Exists(Path.GetDirectoryName(recording)) ||
                 !Path.GetExtension(recording).Equals(".creplay", StringComparison.OrdinalIgnoreCase)))
@@ -398,7 +418,9 @@ internal static unsafe partial class Program
                                                 driver==null ? (uint)dispatcher.PoolRules.Length : 0,0,
                                                 lifetime?.DangerousGetHandle() ?? 0,
                                                 driver==null ? 0 : (nint)(delegate* unmanaged[Cdecl]<nint,RunPhase,TickInput*,ulong*,int>)&PlayerDriver.Drive,
-                                                rig==null && scripts==null ? 0 : (nint)(&animation));
+                                                rig==null && scripts==null ? 0 : (nint)(&animation),
+                                                !dispatcher.HasUI ? 0 : (nint)(delegate* unmanaged[Cdecl]<nint,UiBuffer*,int>)&ReadUI,
+                                                !dispatcher.HasUI ? 0 : (nint)(delegate* unmanaged[Cdecl]<nint,int,int,float,float,int>)&HitUI,tapX,tapY);
                     int code = cosmic_player_run(scene, catalog, staged, cache, stagedCsv, in settings,
                                                 driver==null ? &Dispatcher.Dispatch : null,
                                                 GCHandle.ToIntPtr(handle), out report, error, 1024);
@@ -440,13 +462,17 @@ internal static unsafe partial class Program
                 InputReplay.Capture(actions, recorded.AsSpan(0, checked((int)report.Ticks)), report.Digest);
             // A level activation can replace the dispatcher, even during
             // startup. Only the final committed world owns the exit snapshot.
-            var final=gameRun==null ? dispatcher.ExitSnapshot : gameRun.PlayerBindings.Scripts.ExitSnapshot;
+            var completed=gameRun==null ? dispatcher : gameRun.PlayerBindings.Scripts;
+            var final=completed.ExitSnapshot;
+            if (completed.ExitUI is { } ui)
+                Console.WriteLine($"Game UI tick={ui.Tick} hash={ui.Hash:x16} commands={ui.Commands} text={ui.TextUnits} buttons={ui.Buttons}");
             if (verify)
             {
                 // Release the player and its retained pages before the independent pass.
                 gameRun?.Dispose();
                 Verify(scene, reloadSource ?? catalog, flags, report, trusted, steps, actions,
-                       frames == 0 ? traceResult : replay,save,final,levels,open,audio,loadedAudioHash,mix);
+                       frames == 0 ? traceResult : replay,save,final,levels,open,audio,loadedAudioHash,mix,completed.ExitUI,
+                       tapX,tapY,(int)width,(int)height);
             }
             if (recording != null)
             {

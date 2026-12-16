@@ -30,7 +30,8 @@ static_assert(uint32_t(LogPhase::None)==COSMIC_LOG_GENERAL && uint32_t(LogPhase:
               uint32_t(LogPhase::Start)==COSMIC_LOG_START && uint32_t(LogPhase::Ready)==COSMIC_LOG_READY &&
               uint32_t(LogPhase::FixedUpdate)==COSMIC_LOG_FIXED && uint32_t(LogPhase::Stop)==COSMIC_LOG_STOP &&
               uint32_t(LogPhase::Dispose)==COSMIC_LOG_DISPOSE && uint32_t(LogPhase::Commit)==COSMIC_LOG_COMMIT &&
-              uint32_t(LogPhase::Physics)==COSMIC_LOG_PHYSICS && uint32_t(LogPhase::AfterPhysics)==COSMIC_LOG_AFTER_PHYSICS);
+              uint32_t(LogPhase::Physics)==COSMIC_LOG_PHYSICS && uint32_t(LogPhase::AfterPhysics)==COSMIC_LOG_AFTER_PHYSICS &&
+              uint32_t(LogPhase::GameUI)==COSMIC_LOG_GAME_UI);
 
 // This token lives on the dispatch stack. Bindings, phase and object
 // identity are host-owned. A writable script row cannot spoof its ID in
@@ -42,9 +43,9 @@ struct ScriptWorld::Journal {
 
     bool accepts(uint32_t stage) const noexcept {
         if (phase==0) return stage==COSMIC_LOG_BIND || stage==COSMIC_LOG_START || stage==COSMIC_LOG_READY ||
-                             stage==COSMIC_LOG_PHYSICS;
+                             stage==COSMIC_LOG_PHYSICS || stage==COSMIC_LOG_GAME_UI;
         if (phase==1) return stage==COSMIC_LOG_FIXED || stage==COSMIC_LOG_PHYSICS ||
-                             stage==COSMIC_LOG_AFTER_PHYSICS;
+                             stage==COSMIC_LOG_AFTER_PHYSICS || stage==COSMIC_LOG_GAME_UI;
         return stage==COSMIC_LOG_STOP || stage==COSMIC_LOG_DISPOSE;
     }
 

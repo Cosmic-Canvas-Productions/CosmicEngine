@@ -35,6 +35,7 @@ public:
     // Application drives these for the attached map. Native adapters can
     // also feed events explicitly and advance once per fixed update.
     void apply(const SDL_Event& event) noexcept;
+    void tap(unsigned action) { buttons.tap(action); }
     void cancel() noexcept;
     void discardPulses() noexcept { buttons.discardPulses(); }
     void advance() noexcept;

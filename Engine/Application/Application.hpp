@@ -37,6 +37,9 @@ struct ApplicationCallbacks {
     // Borrowed for run(). All systems see one immutable value from
     // Controls::current() throughout a single fixed update.
     Controls* controls{};
+    // Give UI a chance to consume pointer input before the physical map.
+    // The raw observer above still sees the event exactly once.
+    std::function<bool(const SDL_Event&)> capture;
 };
 
 struct RunStats {

@@ -64,6 +64,8 @@ dotnet "$bin\Cosmic.Checks\release\Cosmic.Checks.dll" --animation-checks $output
 if ($LASTEXITCODE) { throw 'Animation controller checks failed.' }
 dotnet "$bin\Cosmic.Checks\release\Cosmic.Checks.dll" --sound-checks $output
 if ($LASTEXITCODE) { throw 'Sound bank, mixer, checkpoint and level checks failed.' }
+dotnet "$bin\Cosmic.Checks\release\Cosmic.Checks.dll" --ui-checks $output
+if ($LASTEXITCODE) { throw 'In-game canvas, interaction and continuation checks failed.' }
 dotnet "$bin\Cosmic.Checks\release\Cosmic.Checks.dll" --character-checks $output $hostDll
 if ($LASTEXITCODE) { throw 'Character project checks failed.' }
 dotnet "$bin\Cosmic.Checks\release\Cosmic.Checks.dll" --prefab-checks $output

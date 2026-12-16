@@ -10,6 +10,7 @@
 #include <Managed/PlayerScene.hpp>
 #include <Managed/PlayerStream.hpp>
 #include <Managed/TickProfiler.hpp>
+#include <Managed/GameOverlay.hpp>
 #include <Scene/Publication.hpp>
 
 #include "../Common/Benchmark.hpp"
@@ -89,6 +90,9 @@ struct Settings {
     CosmicRuntime* runtime;
     PlayerDrive drive;
     const MotionSettings* motion;
+    managed::GameOverlay::Read readUi;
+    int32_t (*hitUi)(void*,int32_t,int32_t,float,float);
+    int32_t tapX,tapY;
     enum : uint32_t { Validate = 1, Raster = 2, WindowCheck = 4, Diagnostics = 8, Library = 16, ApplyAt = 32,
                       Inspect = 64, HasSolver = 128, Authored = 256, LiveReplay = 512 };
 };
@@ -96,7 +100,7 @@ struct Report {
     uint64_t frames{}, ticks{}, retries{}, dropped{}, digest{};
 };
 static_assert(sizeof(PlayerProfile) == 56 && offsetof(PlayerProfile,page) == 16);
-static_assert(sizeof(Settings) == 120 && offsetof(Settings,motion)==112 && offsetof(Settings,runtime)==96 && offsetof(Settings,pools)==80 && sizeof(Report) == 40 && sizeof(CosmicInput) == 8);
+static_assert(sizeof(Settings) == 144 && offsetof(Settings,tapX)==136 && offsetof(Settings,readUi)==120 && offsetof(Settings,motion)==112 && offsetof(Settings,runtime)==96 && offsetof(Settings,pools)==80 && sizeof(Report) == 40 && sizeof(CosmicInput) == 8);
 static_assert(sizeof(CosmicTickInput) == 24 && sizeof(ActionBinding) == 4);
 using Clock = std::chrono::steady_clock;
 using Ms = std::chrono::duration<double,std::milli>;
@@ -129,6 +133,25 @@ void pushKey(SDL_Window* window, SDL_Scancode code, bool down) {
     event.key.scancode = code;
     event.key.down = down;
     if (!SDL_PushEvent(&event)) throw std::runtime_error(SDL_GetError());
+}
+
+// A hidden test window takes the same pointer route as a real click.
+// Specify a pixel in the requested output, then send SDL window coordinates.
+void checkPointer(SDL_Window* window,const Settings& settings) {
+    int w{},h{};
+    if (!SDL_GetWindowSize(window,&w,&h) || w<=0 || h<=0)
+        throw std::runtime_error("No test window for the UI tap");
+    SDL_Event event{};
+    event.button.windowID=SDL_GetWindowID(window);
+    event.button.button=SDL_BUTTON_LEFT;
+    event.button.clicks=1;
+    event.button.x=(float(settings.tapX)+.5f)*float(w)/float(settings.width);
+    event.button.y=(float(settings.tapY)+.5f)*float(h)/float(settings.height);
+    for (bool down:{true,false}) {
+        event.button.type=down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+        event.button.down=down;
+        if (!SDL_PushEvent(&event)) throw std::runtime_error(SDL_GetError());
+    }
 }
 
 // Exercise the same SDL, action and script input path as a keyboard user.
@@ -286,6 +309,13 @@ Report play(const char* source, const char* catalog, const char* capture, const 
     if (liveReplay && (check || !settings.inputTicks || csv || settings.reloadFrame || settings.reloadSource ||
                        settings.recording || (settings.flags & Settings::Inspect)))
         throw std::invalid_argument("Invalid live replay settings");
+    if (bool(settings.readUi)!=bool(settings.hitUi) ||
+        (settings.readUi && (!context || authored || (settings.flags&Settings::Inspect))))
+        throw std::invalid_argument("Invalid game UI settings");
+    const bool tap=settings.tapX!=-1 || settings.tapY!=-1;
+    if (tap && (!check || !settings.hitUi || uint32_t(settings.tapX)>=settings.width ||
+                uint32_t(settings.tapY)>=settings.height))
+        throw std::invalid_argument("A window tap needs a game UI and a point inside the test window");
     if (authored) {
         // Only the saved scene and its asset provider participate. This
         // route cannot create a script world, step physics or activate pools.
@@ -429,6 +459,25 @@ Report play(const char* source, const char* catalog, const char* capture, const 
 
     ApplicationCallbacks game;
     if (app.window()) game.controls = &controls;
+    managed::GameOverlay overlay;
+    bool capturedTap=false;
+    if (settings.hitUi && app.window() && !settings.inputTicks) game.capture=[&](const SDL_Event& event) {
+        if (event.type!=SDL_EVENT_MOUSE_BUTTON_DOWN || event.button.button!=SDL_BUTTON_LEFT) return false;
+        int w{},h{},pw{},ph{};
+        if (!SDL_GetWindowSize(app.window(),&w,&h) || !SDL_GetWindowSizeInPixels(app.window(),&pw,&ph) ||
+            w<=0 || h<=0 || pw<=0 || ph<=0) return false;
+        const auto action=settings.hitUi(context,pw,ph,event.button.x*float(pw)/float(w),
+                                         event.button.y*float(ph)/float(h));
+        if (action<0 || action>64) throw std::runtime_error("Invalid UI pointer result");
+        if (action) {
+            controls.tap(unsigned(action));
+            if (tap) {
+                capturedTap=true;
+                if (diagnostics) std::cout << "Window tap action=" << action << std::endl;
+            }
+        }
+        return action!=0;
+    };
     sc::Entity camera;
     uint64_t generation{};
     Report result;
@@ -515,6 +564,7 @@ Report play(const char* source, const char* catalog, const char* capture, const 
             }
         }
         if (check) checkInput(app.window(),frame.index,spaceBound);
+        if (tap && frame.index==3) checkPointer(app.window(),settings);
     };
     if (!authored) game.frame.fixedUpdate = [&](const FixedTime& time) {
         CosmicTickInput step;
@@ -544,6 +594,7 @@ Report play(const char* source, const char* catalog, const char* capture, const 
         }
         assets.publish(world);
         if (assets.characters) assets.animate(context);
+        if (settings.readUi) overlay.read(settings.readUi,context);
     };
     game.frame.render = [&](const FrameTime& frame) {
         View view{};
@@ -552,6 +603,7 @@ Report play(const char* source, const char* catalog, const char* capture, const 
         view.cut = cut;
         view.resetTransport=restartLighting;
         sample::illuminate(view,assets.lights());
+        if (settings.readUi) overlay.attach(view);
         const bool finished=liveReplay ? app.simulation().atTickLimit() && !frame.held :
                                          frame.index+1==settings.frames;
         const char* path=finished ? capture : nullptr;
@@ -584,6 +636,7 @@ Report play(const char* source, const char* catalog, const char* capture, const 
         throw;
     }
     renderer->waitIdle();
+    if (tap && !capturedTap) throw std::runtime_error("The window tap missed the game UI");
     if (settings.reloadFrame && (!reloaded || assets.imported->pending()))
         throw std::runtime_error("The scheduled asset reload failed or did not finish within the frame limit");
     if (csv) timing.report(fromUtf8(csv),mode == WindowMode::Offscreen);

@@ -291,6 +291,13 @@ internal sealed unsafe partial class Dispatcher
                 CheckAnimationType(type,script.PoolSize);
                 hasAnimationTypes=true;
             }
+            if (typeof(IGameUI).IsAssignableFrom(type))
+            {
+                hasUiTypes=true;
+                if (RuntimeFeature.IsDynamicCodeCompiled)
+                    foreach (var target in type.GetInterfaceMap(typeof(IGameUI)).TargetMethods)
+                        RuntimeHelpers.PrepareMethod(target.MethodHandle);
+            }
             hasReadyHandlers |= typeof(IPlayReady).IsAssignableFrom(type);
             hasPhysicsHandlers |= typeof(IAfterPhysics).IsAssignableFrom(type);
             types.Add(script.Id,new(type,RegisterFields(script.Id,type),script.PoolSize,types.Count));
@@ -386,7 +393,8 @@ internal sealed unsafe partial class Dispatcher
                 return 0;
             }
             target.Invoke(call);
-            return call->Phase == 1 && target.scope.Writer is { Requested:true } ? Native.NotifyCommit : 0;
+            return call->Phase == 1 && (target.ui!=null || target.scope.Writer is { Requested:true })
+                ? Native.NotifyCommit : 0;
         }
         catch (Exception error)
         {
@@ -441,6 +449,8 @@ internal sealed unsafe partial class Dispatcher
             ReleaseWatches();
             saved = [];
             actors = [];
+            ExitUI=ui?.Current.Describe();
+            ui = null;
             capacityHint = 0;
             instances = [];
             generation = 0;
@@ -494,6 +504,7 @@ internal sealed unsafe partial class Dispatcher
                 }
                 binding = uint.MaxValue;
                 if (hasAnimationTypes) BindAnimations(call,ref binding);
+                if (hasUiTypes) BindUI();
                 if (gameLayout!=null) scope.Progress??=new GameValues(gameLayout,null);
                 if (soundEngine!=null) StartSound();
                 if (saveGroups.Count!=0 || RestoreOnStart!=null || gameLayout!=null || scope.Sounds!=null)
@@ -544,6 +555,11 @@ internal sealed unsafe partial class Dispatcher
             scope.Sounds?.Start(RestoreOnStart!=null);
             scope.Spawns?.CaptureChildren(call);
             scope.Spawns?.Track(call);
+            if (ui!=null)
+            {
+                DrawUI(call);
+                ui.Commit();
+            }
             if (scope.Spawns==null && scope.Physics==null && call->Updates!=null)
             {
                 var offer=call->Updates;
@@ -650,6 +666,7 @@ internal sealed unsafe partial class Dispatcher
                 physics.Advance(call);
                 physics.Notify(call,scope,time);
             }
+            if (ui!=null) DrawUI(call);
             if (measure) AllocatedBytes += GC.GetAllocatedBytesForCurrentThread() - before;
         }
     }

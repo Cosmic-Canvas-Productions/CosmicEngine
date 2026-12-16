@@ -283,6 +283,11 @@ internal static class Program
             SoundChecks.Run(soundOutput);
             return 0;
         }
+        if (args is ["--ui-checks",var uiOutput])
+        {
+            UserInterfaceChecks.Run(uiOutput);
+            return 0;
+        }
         if (args.Length == 2 && args[0] == "--animation-checks")
         {
             AnimationChecks.Run(args[1]);

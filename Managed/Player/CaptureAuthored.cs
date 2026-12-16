@@ -12,7 +12,7 @@ internal static unsafe partial class Program
         Native.VerifyLayout(cosmic_player_version());
         if (sizeof(Settings) != cosmic_player_settings_size() || sizeof(Report) != 40 || sizeof(Vector2) != 8 ||
             sizeof(TickInput) != 24 || sizeof(ControlBinding) != 4 || sizeof(PlayerProfile)!=56 ||
-            sizeof(MotionSettings)!=48 || sizeof(CharacterFrame)!=48)
+            sizeof(MotionSettings)!=48 || sizeof(CharacterFrame)!=48 || sizeof(UiBuffer)!=24 || sizeof(UiCommand)!=64)
             throw new NotSupportedException("Incompatible player layout");
     }
 
@@ -69,7 +69,7 @@ internal static unsafe partial class Program
             throw new ArgumentException("Use distinct pipeline cache and PNG paths");
         CheckLayout();
         staged=StageImage(capture,frames);
-        Settings settings=new() { Width=width,Height=height,Frames=frames,Flags=flags };
+        Settings settings=new() { Width=width,Height=height,Frames=frames,Flags=flags,TapX=-1,TapY=-1 };
         byte* error=stackalloc byte[1024];
         int code=cosmic_player_run(scene,assets,staged,cache,null,in settings,null,0,
                                    out var report,error,1024);

@@ -87,6 +87,12 @@ if(COSMIC_BUILD_SAMPLES)
     configure_file(Managed/Orbit/Orbit.assets.json "${orbit_fixture}/Orbit.assets.json" COPYONLY)
     cosmic_scene_test(catalog SceneCatalog "${orbit_fixture}/Orbit.assets.json")
     if(COSMIC_MANAGED)
+        add_executable(CosmicGameOverlayTests Tests/GameOverlay.cpp)
+        target_link_libraries(CosmicGameOverlayTests PRIVATE Cosmic::Scene Cosmic::Canvas)
+        cosmic_warnings(CosmicGameOverlayTests)
+        add_test(NAME ui.overlay COMMAND CosmicGameOverlayTests)
+        set_tests_properties(ui.overlay PROPERTIES TIMEOUT 60 LABELS "cpu;headless")
+
         # Exercise the actual DLL boundary without requiring the .NET SDK.
         add_executable(CosmicScriptBridgeTests Tests/ScriptBridge.c)
         target_compile_features(CosmicScriptBridgeTests PRIVATE c_std_17)

@@ -39,7 +39,7 @@ public sealed class TickCapture
             phase switch
             {
                 LogPhase.None=>id==0 && script==0 && cost==0,
-                LogPhase.FixedUpdate or LogPhase.AfterPhysics=>id!=0 && script!=0,
+                LogPhase.FixedUpdate or LogPhase.AfterPhysics or LogPhase.GameUI=>id!=0 && script!=0,
                 _=>false
             };
         ulong previous=0;
@@ -158,7 +158,7 @@ public sealed class TickCapture
         LogPhase Phase(int i)=>fields[i] switch
         {
             "None"=>LogPhase.None,"FixedUpdate"=>LogPhase.FixedUpdate,
-            "AfterPhysics"=>LogPhase.AfterPhysics,_=>throw Bad(i)
+            "AfterPhysics"=>LogPhase.AfterPhysics,"GameUI"=>LogPhase.GameUI,_=>throw Bad(i)
         };
         var mode=fields[4] switch
         {

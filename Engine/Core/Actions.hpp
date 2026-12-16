@@ -84,6 +84,12 @@ public:
             }
         }
     }
+    // A logical tap is independent of every physical hold on this action.
+    void tap(unsigned action) {
+        const auto mask=ActionState::mask(action);
+        pressed|=mask;
+        released|=mask;
+    }
     // Focus loss, minimization or a dropped input queue cancels taps.
     // Re-pressing before the next tick still reports both transitions.
     void cancel() noexcept {

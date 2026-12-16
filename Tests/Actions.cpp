@@ -50,6 +50,16 @@ void boundaries() {
     map.discardPulses();
     const auto held = map.step();
     check(held.down(1) && held.down(64) && held.wentDown(64) && !held.wentUp(1));
+    map.tap(64);
+    map.tap(64);
+    map.tap(2);
+    reject([&] { map.tap(0); });
+    reject([&] { map.tap(65); });
+    check(map.step()==ActionState{first|high,high|2,high|2});
+    check(map.step()==ActionState{first|high,0,0});
+    map.tap(3);
+    map.discardPulses();
+    check(map.step()==ActionState{first|high,0,0});
     for (auto bad : {ActionBinding{0,1},ActionBinding{1024,1},ActionBinding{1,0},ActionBinding{1,65},
                      ActionBinding{2,64}}) {
         reject([&] { map.bind(std::array{ActionBinding{2,64},bad}); });

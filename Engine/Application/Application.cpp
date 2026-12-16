@@ -122,7 +122,7 @@ RunStats Application::drive(const ApplicationCallbacks& callbacks) {
             }
             for (const auto& event : host.input) {
                 if (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) keys.apply(event.key);
-                if (mapped) callbacks.controls->apply(event);
+                if (mapped && (!callbacks.capture || !callbacks.capture(event))) callbacks.controls->apply(event);
                 if (callbacks.input) callbacks.input(event);
                 if (exiting) break;
             }
@@ -188,6 +188,7 @@ const char* phaseName(LogPhase phase) noexcept {
     case LogPhase::Commit: return "Commit";
     case LogPhase::Physics: return "Physics";
     case LogPhase::AfterPhysics: return "AfterPhysics";
+    case LogPhase::GameUI: return "GameUI";
     default: return "None";
     }
 }

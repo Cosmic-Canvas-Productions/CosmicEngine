@@ -8,7 +8,7 @@ using System.Text.Unicode;
 namespace Cosmic;
 
 public enum LogLevel : uint { Info, Warning, Error }
-public enum LogPhase : uint { None, Bind, Start, Ready, FixedUpdate, Stop, Dispose, Commit, Physics, AfterPhysics }
+public enum LogPhase : uint { None, Bind, Start, Ready, FixedUpdate, Stop, Dispose, Commit, Physics, AfterPhysics, GameUI }
 
 // A record owns its bytes. Reading a page does not create strings, box
 // fields or retain a native pointer. Decode text only when displaying it.

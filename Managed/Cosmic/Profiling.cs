@@ -242,7 +242,11 @@ internal sealed unsafe partial class Dispatcher
             try { InvokeBehaviours(call,time); }
             finally { metrics.fixedNs = ScriptTimer.Elapsed(start); }
 
-            if (scope.Physics is not { } physics) return;
+            if (scope.Physics is not { } physics)
+            {
+                if (ui!=null) ProfileUI(call);
+                return;
+            }
             metrics.commands = physics.Queued;
             start = Stopwatch.GetTimestamp();
             try { physics.Advance(call); }
@@ -259,6 +263,7 @@ internal sealed unsafe partial class Dispatcher
             start = Stopwatch.GetTimestamp();
             try { physics.Notify(call,scope,time); }
             finally { metrics.afterNs = ScriptTimer.Elapsed(start); }
+            if (ui!=null) ProfileUI(call);
         }
         finally
         {

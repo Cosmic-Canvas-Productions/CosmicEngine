@@ -38,7 +38,7 @@ private:
 
 enum class Severity { Info, Warning, Error };
 
-enum class LogPhase : uint8_t { None, Bind, Start, Ready, FixedUpdate, Stop, Dispose, Commit, Physics, AfterPhysics };
+enum class LogPhase : uint8_t { None, Bind, Start, Ready, FixedUpdate, Stop, Dispose, Commit, Physics, AfterPhysics, GameUI };
 
 // No borrowed references or pointers. The source remains meaningful after
 // the corresponding play session ends or the edited scene changes.
