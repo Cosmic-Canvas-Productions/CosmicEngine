@@ -224,8 +224,8 @@ To regenerate the tables and independent 8-bit reference patches on the pinned s
 
 ```powershell
 & "C:\Program Files\Blender Foundation\Blender 5.2\5.2\python\bin\python.exe" Tools/BakeDisplay.py
-cmake -S . -B build -A x64
-ctest --test-dir build -C Release -R "renderer.(photometry|display_reference)" -V
+cmake -S . -B out/Build/win-x64/Desktop -A x64
+ctest --test-dir out/Build/win-x64/Desktop -C Release -R "renderer.(photometry|display_reference)" -V
 ```
 
 The chart tests bypass lens effects. The following errors are absolute differences from the OCIO processor in 8-bit channel values. GPU figures come from the captured swapchain on the RTX 5070 Ti. The larger offline suite includes randomized saturated and HDR probes.

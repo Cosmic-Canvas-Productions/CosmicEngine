@@ -4,7 +4,7 @@ Cosmic separates **authoring data** from **render resources**. A scene records o
 
 ## Create and cook a project
 
-Use `bin\CosmicImport.exe` from the extracted Windows SDK. In a source build the executable is under `build\Release`. The C# kit keeps it in `bin\Cosmic.Tools\release`. It runs without a window or graphics device.
+Use `bin\CosmicImport.exe` from the extracted Windows SDK. In a source build the executable is under `out\Build\win-x64\Desktop\Release`. The C# kit keeps it in `bin\Cosmic.Tools\release`. It runs without a window or graphics device.
 
 ```powershell
 $importer = '.\bin\CosmicImport.exe'

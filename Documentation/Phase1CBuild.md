@@ -2,11 +2,70 @@
 
 [Decisions](Phase1C.md) · [Verification](Phase1CVerification.md) · [Existing build guide](BuildingFromGit.md)
 
+## Available commands
+
+Run these in PowerShell 7.4 or newer in a trusted checkout. Start with [building from Git](BuildingFromGit.md) for the toolchain. `Doctor` lists tools found on PATH. The selected build is the definitive test of versions, headers and libraries.
+
+| Purpose | Examples |
+| --- | --- |
+| Inspect without compiling | `.\Cosmic.ps1 Doctor`, `.\Cosmic.ps1 Status -Json`, `.\Cosmic.ps1 Plan -Target StudioKit -Offline` |
+| Configure or narrow a native tree | `.\Cosmic.ps1 Configure -Target Renderer`, `cmake --preset samples` or `cmake --preset reference` |
+| Build only the requested product and dependencies | `.\Cosmic.ps1 Build -Target Player -Configuration Release -Explain` |
+| Launch a trusted development build | `.\Cosmic.ps1 Run -Sample Relay`, `.\Cosmic.ps1 Studio` or `.\Cosmic.ps1 Studio -TrustedProject 'D:\Games\Workshop'` |
+| Check a feature | `.\Cosmic.ps1 Test -Suite Player`, `.\Cosmic.ps1 Test -Suite Starline -Offline` |
+| Inspect and run affected suites | `.\Cosmic.ps1 Plan -Affected`, then `.\Cosmic.ps1 Test -Affected` |
+| Assemble a fresh package | `.\Cosmic.ps1 Package -Target SDK`, `-Target Player` for the managed starter, or `-Target Studio` for the matched Studio ZIP |
+| Run integration once | `.\Cosmic.ps1 Verify -Full -Offline -Json`, adding the art and separate reference for visual comparison |
+| Review storage | `.\Cosmic.ps1 Storage -Json`, `.\Cosmic.ps1 Clean -Preview` |
+
+### Scope and configuration
+
+- Targets include `Core`, `Scene`, `Headless`, `Runtime`, `Renderer`, `Physics`, `Scripting`, `CLI`, `MCP`, `Player`, `Studio`, `StudioKit` and `SDK`. The sample targets are `Lightwell`, `Sponza`, `Orbit`, `Relay`, `Meridian`, `Switchyard` and `Starline`. Use `Windows` to request the full desktop tree. Sample names are also accepted by `Run -Sample`.
+- `Build -Target Studio` builds editor dependencies. `Studio` as a launch command selects the complete kit for export and the Relay game for a default scene. The standalone Player omits bundled Orbit inputs. Use `Run -Sample Orbit` to include them. CLI and MCP share authoring, validation and transport. Only the CLI has one-shot project creation and upgrade commands.
+- `Development` maps to optimized `RelWithDebInfo` for native code and optimized `Development` with `COSMIC_DEVELOPMENT` for .NET. Debug and Release are explicit. Packages, full verification and Starline use Release. Check the configuration-specific paths before launching an executable by hand. The existing `.cmd` launchers generally use a prepared Release copy. See [the launch definitions](../Tools/Build/Actions.ps1).
+- `Test -Suite` supports `BuildPolicy`, `Shader`, `Core`, `Headless`, `Physics`, `Renderer`, `Recorder`, `Lightwell`, `Player`, `Managed`, `MCP`, `Studio` and `Starline`. The focused renderer suite checks graph, scene, standard and performance recording tests. The Lightwell suite runs the simulation. The Studio suite checks handles, image decoding and clock behavior. The full integration run includes the interactive editor and GPU comparisons. Starline's focused test checks its complete recorded route, world, UI, audio and replay in a small raster viewport.
+- `-Affected` considers staged, unstaged and untracked paths relative to HEAD. [Path rules](../Tools/Build/Graph.ps1) select a focused set and combine shared build prerequisites. A documentation-only change selects no tests. If the change spans a runtime boundary, opt into integration explicitly. After a commit select the intended suites directly.
+- `-Explain` shows native configuration differences and commands. `-Json` writes machine-readable plans or results. The latest build record in `out/Reports/LastBuild.json` includes the ID, duration, output growth, forecast, work counters, command list, log and revision when available. Check the process exit code and stderr on failure. A failed operation can have a partial report. Native counts reflect changed build outputs. Managed, shader and cook counters are derived from supported log lines. Nested verification has its own detailed logs and test records. A cache hit is reported separately from a cook or game export.
+
+### Generated files
+
+| Area under `out/` | Purpose |
+| --- | --- |
+| `Build/win-x64/{Core,Headless,Desktop,Physics,Switchyard}` | Reusable native trees with configuration-specific products |
+| `Managed/bin/<project>/<configuration>` and `Managed/obj` | .NET products and intermediates. Each host receives its matching native DLL. |
+| `Cache/Dependencies`, `Cache/Packages`, `Cache/Home` | Pinned input archives, extracted NuGet packages and CLI home |
+| `Cache/Starline` | Private preparation mirrors and fingerprinted exports |
+| `Staging`, `Tests` and `Benchmarks` | Opt-in packages, verification runs and measurement output |
+| `Temporary/BuildLogs` and `Reports` | Build transcripts, receipts and last operation summary |
+
+A driver lease serializes builds in this output root. A second request fails without starting a compiler. Direct CMake and IDE requests do not take that lease. Avoid simultaneous writers. Current cleanup can only list previous successful build logs at least seven days old whose receipt, length, modification time and SHA-256 still match and that are available for exclusive read. It never removes anything. The storage forecast covers the selected checkout. Include separate checkouts and recording directories in any drive-wide estimate.
+
+### Dependency inputs and checkpoints
+
+[Inputs.json](../Dependencies/Inputs.json) records the verified source archives and local NuGet feed. Place each approved file under `out/Cache/Dependencies/<key>` with its listed path and SHA-256. The native loader checks cached inputs, serializes acquisition and rejects damage or a missing file in offline mode. Package restore uses the local feed when complete. In online mode a missing feed permits NuGet's normal source. Keep `packages.lock.json` files with their projects. If a binary is damaged, preserve it for inspection and restore a verified input before retrying. Do not copy entire compiler trees between machines.
+
+A clean Git checkout running `Verify -Full -Offline` records private stage checkpoints. Keep the revision, actual source, options, toolchain, reference, package feed and hardware fixed. The driver uses its own `out/Tests/Windows-<id>` folder. Only the original 32-digit hexadecimal run ID is accepted. For example, after a failed reference run use the same paths and the ID from the failed run.
+
+```powershell
+$runId = 'replace-with-the-original-run-id'
+.\Cosmic.ps1 Verify -Full -Offline -Resume $runId -SponzaSource $art -ReferenceDirectory $reference
+```
+
+The [checkpoint verifier](../Tools/Build/Checkpoints.ps1) rehashes the inputs, completed stage evidence, relevant binaries and logs before reusing a result. It rejects changed evidence and completed runs. It moves only the interrupted stage's known outputs and prior report into a new `Attempt-…` folder, retains the original checkpoint there, and runs that stage and its remaining dependents again. If interrupted between stages the most recent stage can run again. A new source revision, different configuration, missing checkpoint or failed verification of earlier outputs calls for a fresh run. The records are local recovery aids. They are not publisher signatures.
+
+### Incremental probes
+
+[Incremental.ps1](../Tests/Incremental.ps1) creates a private source subset and checks dependency scope under Development, including a deliberate C++ error, a missing archive and a game-only C# edit. Its output stays under `out/Tests`.
+
+[ShaderIncremental.ps1](../Tests/ShaderIncremental.ps1) compiles two small variants with the production rules. Each variant keeps its dependency file, recipe and completion stamp separate from its generated header. One integrity scan per requested shader target detects a missing or damaged header or dependency file. An identical Slang result advances the stamp while leaving a native consumer up to date.
+
+[Starline preparation](../Tools/Build/Starline.ps1) separates generated art from script and scene changes. The driver checks the prepared project's inputs before updating its private source mirror. It verifies the complete Player tree before reuse. An incomplete attempt is retained and a later request chooses a fresh sibling. Damaged completed entries stop the operation for review. The strict integrated [sample verification](../Samples/Starline/Verify.ps1) also compares generated scripts, the authored scene, playback, images, exports and optionally the recording.
+
 ## Developer workflow
 
 The root `Cosmic.ps1` coordinates PowerShell, CMake, CTest, MSBuild, .NET and Slang. Visual Studio and direct compiler project workflows stay available. Put tracked orchestration under `Tools/Build`. The root ignore rule `/build*/` also catches `BuildScripts` on Windows.
 
-The intended entry points cover environment checks, configuration, target builds, status, launches, tests, verification, packaging, storage and cleanup preview. A request explains selected dependencies, reuse, invalidation, time and space. A human summary and structured records should give a developer or an authorized agent the same facts. Scope agent requests to validated operations and targets. Reading status never grants build, execution, export or cleanup access.
+The entry points cover environment checks, configuration, target builds, status, launches, tests, verification, packaging, storage and cleanup preview. A request explains selected dependencies, reuse, invalidation, time and space. A human summary and structured records should give a developer or an authorized agent the same facts. Scope agent requests to validated operations and targets. Reading status never grants build, execution, export or cleanup access.
 
 | Target | Inputs | Keep off the ordinary path |
 | --- | --- | --- |

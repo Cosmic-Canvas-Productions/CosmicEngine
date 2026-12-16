@@ -50,4 +50,4 @@ The device uses [SDL's playback stream](https://wiki.libsdl.org/SDL3/SDL_OpenAud
 
 ## Tests
 
-In the source tree, run `ctest --test-dir build -C Release -R "^audio[.]" --output-on-failure` with your build directory. The CPU configuration exercises decoding, mixing, checkpoints, queue recovery and two-thread handoff. A desktop build also checks a file-backed SDL device against the original stereo frames and opens and closes a virtual device during playback. These tests deliberately avoid system speakers.
+In the source tree, run `ctest --test-dir out/Build/win-x64/Desktop -C Release -R "^audio[.]" --output-on-failure` with your build directory. The CPU configuration exercises decoding, mixing, checkpoints, queue recovery and two-thread handoff. A desktop build also checks a file-backed SDL device against the original stereo frames and opens and closes a virtual device during playback. These tests deliberately avoid system speakers.

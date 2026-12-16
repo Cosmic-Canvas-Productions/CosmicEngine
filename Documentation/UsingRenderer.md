@@ -9,13 +9,13 @@
 Use the engine [build prerequisites](../README.md) including the C++23 toolchain, CMake, Vulkan SDK with Slang and a Vulkan 1.3 driver. Run from the engine root.
 
 ```powershell
-cmake -S Samples/Lightwell -B build/lightwell -A x64
-cmake --build build/lightwell --config Release --target CosmicLightwell --parallel 1
-cmake --install build/lightwell --config Release --prefix build/Lightwell-Windows-x64
-.\build\Lightwell-Windows-x64\CosmicLightwell.exe
+cmake -S Samples/Lightwell -B out/Build/win-x64/Lightwell -A x64
+cmake --build out/Build/win-x64/Lightwell --config Release --target CosmicLightwell --parallel 1
+cmake --install out/Build/win-x64/Lightwell --config Release --prefix out/Staging/Lightwell-Windows-x64
+.\out\Staging\Lightwell-Windows-x64\CosmicLightwell.exe
 ```
 
-The normal engine build also produces `build/GalleryDemo/Release/CosmicLightwell.exe`. The standalone install contains the executable, `Assets/Gallery.level`, `Assets/Display.clut` and third-party notices. Keep these together. A parent CMake project controls its own MSVC runtime selection.
+The normal engine build also produces `out/Build/win-x64/Desktop/GalleryDemo/Release/CosmicLightwell.exe`. The standalone install contains the executable, `Assets/Gallery.level`, `Assets/Display.clut` and third-party notices. Keep these together. A parent CMake project controls its own MSVC runtime selection.
 
 **Click on the board** to steer the marble toward a point or use **WASD**. Roll through the glowing rings in order. Steer around posts and use WASD to interrupt a move. **C** changes cameras and controls follow the current camera. **Tab** opens a clickable overhead view. **Shift + Tab** changes its angle. **V** swaps the board, textures and meshes while keeping the score, camera and marble in place. Start directly on the red board with `--style carnelian`. **Space** pauses. **F6** runs one simulation tick while paused. **R** reloads the file and resets the marble. **Esc** exits. Edit the installed `Assets/Gallery.level` while playing, then press **R**. A malformed replacement leaves the current session active and puts the error in the title. All coordinates are meters. The level format is specific to this game.
 
@@ -135,17 +135,17 @@ Use `recreateSurface()` to explicitly request the same recovery path. Multiple r
 Use `--present-timing` on either sample to request driver feedback during a benchmark. These are elapsed times between presentation stages on the same swapchain. They complement the CPU frame interval and GPU pass timings. They cannot establish input latency or the time at which the whole image reaches a player.
 
 ```powershell
-./build/Release/CosmicSandbox.exe --benchmark-csv build/windows.csv --present-timing --present fifo --size 1920x1080 --frames 915 --tour --fps 30 --quality high --cut-sampling adaptive
+./out/Build/win-x64/Desktop/Release/CosmicSandbox.exe --benchmark-csv out/windows.csv --present-timing --present fifo --size 1920x1080 --frames 915 --tour --fps 30 --quality high --cut-sampling adaptive
 ./Tools/MeasureRenderer.ps1 -Presentation fifo -PresentTiming -AdaptiveCuts -Frames 915 -Profile Play,Detail -Repeat 2
 ```
 
 To pool repeated runs, assign a new output directory to the measurement script. The [summary tool](../Tools/SummarizeRenderer.ps1) reads individual frame samples. It keeps directories separate and rejects duplicate rounds, missing rows and incompatible settings within a profile.
 
 ```powershell
-./Tools/MeasureRenderer.ps1 -OutputDirectory build/Pacing -Presentation fifo -PresentTiming -AdaptiveCuts -Frames 915 -Profile Play,Detail -Repeat 2
-$summary = ./Tools/SummarizeRenderer.ps1 build/Pacing -Pass cosmic.gather
+./Tools/MeasureRenderer.ps1 -OutputDirectory out/Pacing -Presentation fifo -PresentTiming -AdaptiveCuts -Frames 915 -Profile Play,Detail -Repeat 2
+$summary = ./Tools/SummarizeRenderer.ps1 out/Pacing -Pass cosmic.gather
 $summary | Format-Table Profile,Steady,FrameP95Ms,GpuP95Ms,CutPeakMaxMs,FirstPixelOutCount,FirstPixelOutP95Ms
-$summary | Export-Csv build/Pacing/Pooled.csv -NoTypeInformation
+$summary | Export-Csv out/Pacing/Pooled.csv -NoTypeInformation
 ```
 
 `Results.csv` records each run's arguments, adapter, driver, actual presentation mode and executable SHA-256. `Assets.csv` lists the cooked Sponza files found alongside the executable or one directory up, hashed after the runs. Compare these fingerprints when changing machines. Older logs can lack driver or hash fields.
@@ -197,7 +197,7 @@ renderer.waitIdle();
 The same `render`, `renderViews`, `sceneStats`, `memoryStats` and `onTimings` calls work for this primary target. A zero target means the primary image. `info().offscreen` stays true, `surfaceRevision` stays zero, and `targetRevision` tracks allocations. Use the resize overload with explicit dimensions. Calls to `presentMode()`, `recreateSurface()` and the window resize overload throw `std::logic_error`. A changed size restarts temporal history. The example's last PNG is the first frame at the new size.
 
 ```powershell
-.\build\Release\CosmicSandbox.exe --offscreen --size 1920x1080 --frames 45 --tour --sky atmosphere --fabric banners --breeze 3.8 2.3 --garden both --inset --capture build\two-views.png
+.\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe --offscreen --size 1920x1080 --frames 45 --tour --sky atmosphere --fabric banners --breeze 3.8 2.3 --garden both --inset --capture out\two-views.png
 .\Tools\MeasureRenderer.ps1 -Presentation offscreen -Profile Garden -Frames 300
 ```
 
@@ -311,7 +311,7 @@ Remap every saved viewport and rebuild any layers that reference one. Discard pe
 - Interactive `--recover-device` permits **one** restart after `DeviceLost` during frame submission. A second loss or any failure to create the replacement ends the session. Errors outside the frame submission path propagate to the host.
 - With a fixed frame count use `--restart-every N` to recreate a healthy device every N frames. This test never asks the OS or driver to reset the GPU.
 
-Run `ctest --test-dir build -C Release -R "renderer.(graph|restart)" --output-on-failure`. [Simulated reports](../Tests/FaultTracker.cpp) exercise unavailable extensions, partial records, skipped markers and invalid driver data. [Restart tests](../Tests/CompareRestarts.cmake) compare clean and restored images. A [three-camera test](../Tests/Viewports.cpp) checks handles, histories, timing, selection and failed attempts with SDL video disabled. Only an actual driver fault can establish recovery under those conditions.
+Run `ctest --test-dir out/Build/win-x64/Desktop -C Release -R "renderer.(graph|restart)" --output-on-failure`. [Simulated reports](../Tests/FaultTracker.cpp) exercise unavailable extensions, partial records, skipped markers and invalid driver data. [Restart tests](../Tests/CompareRestarts.cmake) compare clean and restored images. A [three-camera test](../Tests/Viewports.cpp) checks handles, histories, timing, selection and failed attempts with SDL video disabled. Only an actual driver fault can establish recovery under those conditions.
 
 ## Picking on the GPU
 
@@ -342,10 +342,10 @@ The [pointer helper](../Samples/Common/Pointer.hpp) converts SDL window coordina
 ## Verify the boundary
 
 ```powershell
-$game = ".\build\Lightwell-Windows-x64\CosmicLightwell.exe"
+$game = ".\out\Staging\Lightwell-Windows-x64\CosmicLightwell.exe"
 & $game --self-test
 $env:VK_LAYER_VALIDATE_SYNC = "1"
-& $game --cycles 24 --capture build/Lightwell-Restart.png
+& $game --cycles 24 --capture out/Lightwell-Restart.png
 & $game --replace --frames 252 --size 480x270
 & $game --click-test
 & $game --raster --smoke
@@ -355,4 +355,4 @@ $env:VK_LAYER_VALIDATE_SYNC = "1"
 
 The CPU test checks the file, rolling motion, rail and post collisions and the ordered targets. The Vulkan smoke test needs the validation layer. The test attempts invalid input before the first submission. Each 36-frame cycle exercises empty and populated scenes, moves the player, changes the viewport twice, switches cameras, replaces markers, reloads the level, renews the window surface and holds the initial view for 12 frames. It also checks failed cuts and stale input during convergence. The allocation check samples the same point before the final screenshot in every cycle. The benchmark runs a repeatable motion script at 30 simulation samples per second with a camera cut every 120 frames and requests immediate presentation. It reports frame and pass percentiles without writing captures by default. Pass `--benchmark-csv timeline.csv` to retain each frame. The `Cpu` columns give consecutive millisecond intervals inside the renderer. `CpuWait` covers the frame fence, `CpuResults` covers completed queries and readback, `CpuPose` includes camera preparation and `CpuSurfaces` includes deferred bindings and GI. `CpuAcquire`, `CpuSubmit` and `CpuPresent` may include driver waits. The `cosmic.` columns measure GPU execution between timestamps. In a game enable `RendererOptions::onTimings` for the GPU passes and query `sceneStats().host` after submission for the CPU intervals.
 
-The engine CTest suite includes `renderer.standard`, `simulation.lightwell` and [`renderer.lightwell`](../Tests/CompareLightwell.cmake). The last test compares a clean launch against two cycles, checks that the marble, light, table and warm surfaces are visible, and repeats the lifecycle with rays disabled. The [library test](../Tests/CompareLibraries.cmake) uses `--replace` to alternate between valid and malformed libraries. It checks both board styles against clean launches and verifies the swapchain stays alive. The [picking test](../Tests/Picking.cpp) checks occlusion, texture coverage, transparent layers, selection after deletion, resize and queue saturation. `renderer.click` uses that path to steer the marble into the first ring. Run `ctest --test-dir build -C Release -R "lightwell|renderer.(standard|libraries|click|picking)" --output-on-failure` after building the full tree.
+The engine CTest suite includes `renderer.standard`, `simulation.lightwell` and [`renderer.lightwell`](../Tests/CompareLightwell.cmake). The last test compares a clean launch against two cycles, checks that the marble, light, table and warm surfaces are visible, and repeats the lifecycle with rays disabled. The [library test](../Tests/CompareLibraries.cmake) uses `--replace` to alternate between valid and malformed libraries. It checks both board styles against clean launches and verifies the swapchain stays alive. The [picking test](../Tests/Picking.cpp) checks occlusion, texture coverage, transparent layers, selection after deletion, resize and queue saturation. `renderer.click` uses that path to steer the marble into the first ring. Run `ctest --test-dir out/Build/win-x64/Desktop -C Release -R "lightwell|renderer.(standard|libraries|click|picking)" --output-on-failure` after building the full tree.

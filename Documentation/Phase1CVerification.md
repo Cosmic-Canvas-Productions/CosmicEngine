@@ -16,7 +16,7 @@ On 16 December 2026 the clean local `codex/phase-1b` branch ended at `034d9f9b91
 
 - [x] Record decisions, preserve the baseline and check historical input identities.
 - [x] Isolate development and verification output. Check dependency reuse and storage preview.
-- [ ] Exercise independent builds, unchanged requests, dependency edits and error handling.
+- [x] Exercise independent builds, unchanged requests, dependency edits and error handling.
 - [ ] Check the migrated Player, engine, Studio, CLI, MCP, SDK, templates and games.
 - [x] Verify installation descriptors, legacy readers, pinned choices, unsupported input and a reversible upgrade.
 - [x] Verify launch status and permission boundaries.
@@ -25,6 +25,8 @@ On 16 December 2026 the clean local `codex/phase-1b` branch ended at `034d9f9b91
 A checked item requires evidence. Keep historical GPU pressure, the earlier isolated importer failure, startup and camera-cut timing and single-machine coverage visible in the final report.
 
 ## Development checks
+
+- **Development dependencies.** The [isolated probe](../Tests/Incremental.ps1) verified that documentation, implementation and public header edits compiled zero, one and two native sources, respectively. A missing static library required one archive step and no compilation. The deliberate compile failure, recovery and subsequent no-op passed. An Orbit-only edit compiled one game and kept the public API hash. See `out/Logs/incProbe1.log`.
 
 - **Selective work.** [The shader probe](../Tests/ShaderIncremental.ps1) passed eight stages. The entire renderer adopted separate completion stamps for 112 shaders while preserving all generated header hashes and timestamps. No native recompilation or link was needed. The unchanged follow-up took 5.359 s. The [build driver](../Cosmic.ps1) also refused a concurrent request while serving a verified Starline cache hit in 15.664 s. See the [migration report](Phase1CMigrationReport.md) for measurements and log names.
 

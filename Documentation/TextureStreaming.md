@@ -7,9 +7,9 @@ The renderer keeps a smaller version of every texture available and streams high
 From the repository root, after a [Release build](../README.md#build-on-windows), run
 
 ```powershell
-$app = ".\build\Release\CosmicSandbox.exe"
+$app = ".\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe"
 & $app --tour --sky atmosphere --fabric both --garden both --breeze 3.8 2.3 --texture-mib 256 --upload-kib 2048
-& $app --view 1 --texture-mib 128 --wait-textures --offscreen --frames 45 --capture build/streamed.exr
+& $app --view 1 --texture-mib 128 --wait-textures --offscreen --frames 45 --capture out/streamed.exr
 ```
 
 * `--texture-mib` sets the byte budget for all streamed texture **texels**, including the mip chains and a replacement slot when necessary. Use `--benchmark` for actual [allocation statistics](UsingRenderer.md#allocation-limits-and-error-recovery). Driver alignment, frame resources, readback, staging and the permanent mips are additional.
@@ -41,9 +41,9 @@ Full resolution for all 32 pairs uses 853.33 MiB of image texels without streami
 On GPUs with [Vulkan BC texture compression](https://docs.vulkan.org/spec/latest/chapters/features.html), prepare the optional BC7 archive and select it at launch.
 
 ```powershell
-cmake -S . -B build -A x64 -DCOSMIC_SPONZA=ON -DCOSMIC_COOK_BC7=ON
-cmake --build build --config Release --target CosmicSandbox --parallel 1
-./build/Release/CosmicSandbox.exe --tour --garden both --fabric both --breeze 3.8 2.3 --sky atmosphere --texture-format bc7 --texture-mib 256
+cmake --preset reference
+cmake --build out/Build/win-x64/Desktop --config Release --target CosmicSandbox --parallel 1
+./out/Build/win-x64/Desktop/Release/CosmicSandbox.exe --tour --garden both --fabric both --breeze 3.8 2.3 --sky atmosphere --texture-format bc7 --texture-mib 256
 ```
 
 The build option defaults to off. It fetches a [pinned encoder and decoder](https://github.com/richgel999/bc7enc_rdo/tree/b9438627eef73a1157e84201b6fa6eb2ffd6d9f0) with an archive checksum. The [cooker](../Tools/BakeTextureBlocks.cpp) writes `Assets/Sponza.cbc7`. The uncompressed scene and fallback data still ship with this sample. The compressed file **adds** 213.34 MiB on disk. A request on unsupported hardware or with a missing archive fails explicitly. Omit the format option or choose `--texture-format rgba8` for the portable path.
@@ -92,7 +92,7 @@ The full BC7 budget kept all demanded pairs after loading. The smaller budget us
 
 ```powershell
 $scene = '--benchmark --present immediate --tour --fps 30 --meter auto --fog .003 --quality high --size 1920x1080 --frames 915 --first-frame 17 --garden both --fabric both --breeze 3.8 2.3 --sky atmosphere --cut-sampling adaptive --upload-kib 2048'.Split(' ')
-./build/Release/CosmicSandbox.exe @scene --texture-format bc7 --texture-mib 256 --benchmark-csv build/garden-bc7.csv
+./out/Build/win-x64/Desktop/Release/CosmicSandbox.exe @scene --texture-format bc7 --texture-mib 256 --benchmark-csv out/garden-bc7.csv
 ```
 
 ## Streaming an intermediate mip
@@ -100,7 +100,7 @@ $scene = '--benchmark --present immediate --tour --fps 30 --meter auto --fog .00
 Reserving space for mip 1 lets a small detail pool keep more material pairs above the permanent resolution. In Sponza this means **1024² color and 512² surface** between the permanent pair and the full 2048² and 1024² pair. Use the same command with and without `--texture-half-mib` to compare.
 
 ```powershell
-./build/Release/CosmicSandbox.exe --tour --garden both --fabric both --sky atmosphere --texture-format bc7 --texture-mib 96 --texture-half-mib 34 --upload-kib 2048
+./out/Build/win-x64/Desktop/Release/CosmicSandbox.exe --tour --garden both --fabric both --sky atmosphere --texture-format bc7 --texture-mib 96 --texture-half-mib 34 --upload-kib 2048
 ```
 
 The intermediate share comes **out of** the total detail limit. It includes a replacement slot when necessary. Only complete pairs fit. Any remaining whole slots in the budget go to the full pool. A layer can have just one published address. Two cutout layers stay at full resolution throughout these examples.
@@ -160,10 +160,10 @@ The [original global reset](../build/flow121-errors.csv) produced two large erro
 
 ```powershell
 $scene = '--offscreen --size 960x540 --frames 80 --first-frame 136 --fps 30 --tour --inset --garden both --fabric both --sky atmosphere --breeze 3.8 2.3 --ev100 10 --quality high --no-optics --rays hardware --texture-format bc7 --upload-kib 2048'.Split(' ')
-./build/Release/CosmicSandbox.exe @scene --texture-mib 256 --wait-textures --sequence-exr build/all-pairs
-./build/Release/CosmicSandbox.exe @scene --texture-mib 96 --sequence-exr build/full-and-coarse
-./build/Release/CosmicSandbox.exe @scene --texture-mib 96 --texture-half-mib 20 --sequence-exr build/half-20
-./build/Release/CosmicSandbox.exe @scene --texture-mib 96 --texture-half-mib 34 --sequence-exr build/half-34
+./out/Build/win-x64/Desktop/Release/CosmicSandbox.exe @scene --texture-mib 256 --wait-textures --sequence-exr out/all-pairs
+./out/Build/win-x64/Desktop/Release/CosmicSandbox.exe @scene --texture-mib 96 --sequence-exr out/full-and-coarse
+./out/Build/win-x64/Desktop/Release/CosmicSandbox.exe @scene --texture-mib 96 --texture-half-mib 20 --sequence-exr out/half-20
+./out/Build/win-x64/Desktop/Release/CosmicSandbox.exe @scene --texture-mib 96 --texture-half-mib 34 --sequence-exr out/half-34
 ```
 
 These capture runs include readback. Use them to measure image error. Arrival times depend on the storage device and the CPU worker. Use `--benchmark-csv` without capture to investigate frame times.
@@ -205,7 +205,7 @@ For cooked BC7, set `input->encoding = cosmic::TextureEncoding::BC7` before crea
 
 ## Inspect a streaming run
 
-Use `--benchmark-csv build/stream.csv` with `--tour --frames 360 --texture-mib 256`. The counters correspond to that frame's submission.
+Use `--benchmark-csv out/stream.csv` with `--tour --frames 360 --texture-mib 256`. The counters correspond to that frame's submission.
 
 | CSV fields | Meaning |
 | --- | --- |
@@ -224,9 +224,9 @@ A normal upload's new mapping appears on the following submission. For a play be
 This pair of runs starts 110 frames into the tour. Repeat in reverse order to reduce ordering bias. For the palace omit the garden, fabric, breeze and sky switches. Run in PowerShell from the checkout root.
 
 ```powershell
-$scene = '--offscreen --tour --fps 30 --meter auto --fog .003 --quality high --size 1920x1080 --frames 360 --first-frame 110 --pipeline-cache build/bench/Streaming --garden both --fabric both --breeze 3.8 2.3 --sky atmosphere'.Split(' ')
-./build/Release/CosmicSandbox.exe @scene --benchmark-csv build/garden-resident.csv
-./build/Release/CosmicSandbox.exe @scene --texture-mib 256 --upload-kib 2048 --benchmark-csv build/garden-stream.csv
+$scene = '--offscreen --tour --fps 30 --meter auto --fog .003 --quality high --size 1920x1080 --frames 360 --first-frame 110 --pipeline-cache out/bench/Streaming --garden both --fabric both --breeze 3.8 2.3 --sky atmosphere'.Split(' ')
+./out/Build/win-x64/Desktop/Release/CosmicSandbox.exe @scene --benchmark-csv out/garden-resident.csv
+./out/Build/win-x64/Desktop/Release/CosmicSandbox.exe @scene --texture-mib 256 --upload-kib 2048 --benchmark-csv out/garden-stream.csv
 ```
 
 With the same 30 Hz simulation on an RTX 5070 Ti, the following results pool the steady rows of two runs per mode. Detail transfers and replacements count all 720 frames. The 256 MiB budget fits eight pairs and a staging slot. Initial pinned cutouts are excluded from transfers.
@@ -244,4 +244,4 @@ The [CPU queue](../Engine/Renderer/TextureQueue.cpp) projects conservative draw 
 
 Each publication covers both maps of a layer at one of three resolutions. Sparse physical pages, arbitrary mip ranges, multiple simultaneous disk requests and streamed mesh data remain future work. The sample estimates demand in a shader. It does not require hardware sampler feedback. For background see the [texture streamer overview](https://dev.epicgames.com/documentation/en-us/unreal-engine/texture-streaming-overview-for-unreal-engine), [Khronos texture sampling](https://docs.vulkan.org/spec/latest/chapters/textures.html) and [Vulkan synchronization examples](https://docs.vulkan.org/guide/latest/synchronization_examples.html).
 
-Run `ctest --test-dir build -C Release -R "renderer.(standard|streaming|blockEncoder)" --output-on-failure`. [Portable tests](../Tests/TextureStreaming.cpp) check cancellation, two-camera publication, pinning, failures, budgets, occlusion and resize. [Sponza comparisons](../Tests/CompareStreaming.cmake) check disk reads, animated materials and the shutter reference. [Tier comparisons](../Tests/CompareTiers.cmake) compare local lighting updates with a full rebuild after changes in both directions. When the cooker is enabled, [codec checks](../Tests/BlockEncoder.cpp) decode synthetic images, validate the disk format and inject corruption. [GPU tests](../Tests/CompareBlocks.cmake) check opacity, transfer chunking, replacement pressure and lit HDR error.
+Run `ctest --test-dir out/Build/win-x64/Desktop -C Release -R "renderer.(standard|streaming|blockEncoder)" --output-on-failure`. [Portable tests](../Tests/TextureStreaming.cpp) check cancellation, two-camera publication, pinning, failures, budgets, occlusion and resize. [Sponza comparisons](../Tests/CompareStreaming.cmake) check disk reads, animated materials and the shutter reference. [Tier comparisons](../Tests/CompareTiers.cmake) compare local lighting updates with a full rebuild after changes in both directions. When the cooker is enabled, [codec checks](../Tests/BlockEncoder.cpp) decode synthetic images, validate the disk format and inject corruption. [GPU tests](../Tests/CompareBlocks.cmake) check opacity, transfer chunking, replacement pressure and lit HDR error.

@@ -69,30 +69,26 @@ The [original project](../build/core286/Starline14/Game.cosmicproject), original
 
 ## Build and verify
 
-Use PowerShell from `D:\CosmicEngineNew`. The current build uses Visual Studio 2026 x64 and the Vulkan SDK. Reuse its dependency cache. Multi-worker MSBuild has stalled on this machine, so these commands use one worker.
+Use PowerShell 7.4 or newer in `D:\CosmicEngineNew`. Reuse the local cache and a single MSBuild worker. Keep the 284 visual reference and all prior verification output read-only. The [build guide](BuildingFromGit.md) covers a clean checkout.
 
 ```powershell
-cmake -S . -B build -A x64 -DCOSMIC_BUILD_SAMPLES=ON -DCOSMIC_SPONZA=ON -DCOSMIC_COOK_BC7=ON
-cmake --build build --config Release --parallel 1
-ctest --test-dir build -C Release --output-on-failure -R '^(core\.|scene\.|content\.|application\.|performance\.|simulation\.lightwell|renderer\.(graph|standard|scene|picking|player(\.raster)?|click|inset\.click|lightwell|smoke|headless\.smoke))'
-.\build\Release\CosmicMeasureCore.exe --window
-.\build\GalleryDemo\Release\CosmicLightwell.exe --runtime-check 4 --diagnostics
-.\Tools\BuildPhysics.ps1 -JoltSource build\core131\Dependencies\JoltPhysics-5.7.0
-.\Tools\BuildManaged.ps1 -Player -Physics
-.\PlayMeridian.cmd --check
-.\Tools\BuildSwitchyard.ps1 -Player -VerifyAssets -FlecsSource build\core124\sceneTest\flecs-4.2.0
-.\Tools\BuildStudio.ps1 -Switchyard
-.\PlaySwitchyard.cmd --check
-.\PlayRelay.cmd --check
+.\Cosmic.ps1 Status
+.\Cosmic.ps1 Plan -Affected -Offline
+.\Cosmic.ps1 Test -Affected -Offline
+.\Cosmic.ps1 Build -Target StudioKit -Configuration Release -Offline
+.\Cosmic.ps1 Test -Suite Player -Configuration Release -Offline
+.\Cosmic.ps1 Storage
 ```
 
-For full Windows verification use a fresh output directory and the prior native baseline. [VerifyWindows.ps1](../Tools/VerifyWindows.ps1) includes the editor, managed player, extracted SDK and game checks, comparison captures, full sequential CTest run and binary hashes. Add `-PackageSource` for a local NuGet cache. The Flecs source below is the local unpacked 4.2.0 release. Omit `-FlecsSource` and its path to use the pinned download on another machine. The same option applies to the Jolt 5.7.0 source through `-JoltSource`. Avoid simultaneous GPU benchmarks.
+Choose focused checks for the current edit. For full Windows verification use a separate run and leave the GPU available.
 
 ```powershell
-.\Tools\VerifyWindows.ps1 -Studio -JoltSource build\core131\Dependencies\JoltPhysics-5.7.0 -Switchyard -FlecsSource build\core124\sceneTest\flecs-4.2.0 -Cycles 4 -ReferenceDirectory build\snapshots\206-physics-pools\Runnable -OutputDirectory build\VerifyNext
+$reference = 'D:\CosmicEngineNew\build\snapshots\284-sound-and-scenery\Runnable'
+$art = 'D:\CosmicEngineNew\ArtExamples\main_sponza'
+.\Cosmic.ps1 Verify -Full -Offline -SponzaSource $art -ReferenceDirectory $reference
 ```
 
-**Use the fresh executable** at `build\GalleryDemo\Release\CosmicLightwell.exe --edit --inset` when testing changes. [EditBoard.cmd](../EditBoard.cmd) prefers the installed player, which can be older. [Showcase.cmd](../Showcase.cmd) and [Evening.cmd](../Evening.cmd) run Sponza. Its canonical asset is the user’s `ArtExamples/main_sponza/NewSponza_Main_Yup_003.fbx`. Preserve the source art and user-edited levels.
+Use `.\Cosmic.ps1 Run -Sample Lightwell -Configuration Release -Offline` or `.\out\Build\win-x64\Desktop\GalleryDemo\Release\CosmicLightwell.exe --edit --inset` after a Release build. [EditBoard.cmd](../EditBoard.cmd) can prefer an installed player. A staged player may predate the change being checked.
 
 ## Renderer baseline and remaining risks
 

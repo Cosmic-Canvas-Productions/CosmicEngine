@@ -66,8 +66,8 @@ The game owns serialization, hierarchy propagation, undo and the mapping from as
 ## Verification
 
 ```powershell
-ctest --test-dir build -C Release -R '^renderer\.(scene|picking|click|inset\.click|libraries|lightwell)$' --output-on-failure
-./build/Release/CosmicSceneTests.exe --benchmark-extraction
+ctest --test-dir out/Build/win-x64/Desktop -C Release -R '^renderer\.(scene|picking|click|inset\.click|libraries|lightwell)$' --output-on-failure
+./out/Build/win-x64/Desktop/Release/CosmicSceneTests.exe --benchmark-extraction
 ```
 
 [CPU checks](../Tests/SceneExtraction.cpp) cover sparse and dense motion, repeated edits, a rejected worker batch, stable revisions, reversed order, deletion, mesh replacement and restoration. [GPU tests](../Tests/Picking.cpp) defer pick consumption while deleting, reloading, restoring and replacing the target.

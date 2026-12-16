@@ -1,5 +1,7 @@
 # Cosmic Engine
 
+The [running Phase 1C migration report](Documentation/Phase1CMigrationReport.md) records the current checkout, verification milestones, issues and disk use. Use `.\Cosmic.ps1 Doctor` and `.\Cosmic.ps1 Plan -Target Studio` to inspect the local setup. All new build output belongs under `out/`.
+
 **[Phase 1C decisions and implementation](Documentation/Phase1C.md)** · [Build and storage](Documentation/Phase1CBuild.md) · [Engine versions, upgrades and Hub](Documentation/Phase1CCompatibility.md) · [Verification ledger](Documentation/Phase1CVerification.md)
 
 **[Build from a fresh Git checkout](Documentation/BuildingFromGit.md)** for the CPU core, Lightwell, Studio or the full Sponza comparison. Links to Windows kits, captures and playable exports in this workspace refer to local files.
@@ -53,17 +55,17 @@ The [Windows starter](build/Phase1B/RC/Archives/Cosmic-Managed-Windows-x64.zip) 
 Build the simulation, playback controls and diagnostics tests without the Vulkan SDK, Slang, SDL or scene assets in a separate build directory.
 
 ```powershell
-cmake -S . -B build/core -A x64 -DCOSMIC_CORE_ONLY=ON
-cmake --build build/core --config Release --parallel 1
-ctest --test-dir build/core -C Release --output-on-failure
+cmake -S . -B out/Build/win-x64/Core -A x64 -DCOSMIC_CORE_ONLY=ON
+cmake --build out/Build/win-x64/Core --config Release --parallel 1
+ctest --test-dir out/Build/win-x64/Core -C Release --output-on-failure
 ```
 
 For the core and scene tests with GLM and yyjson, use a separate CPU build. Add `-DCOSMIC_CONTENT=ON` for the CPU importer and cooker. Add `-DCOSMIC_MANAGED=ON` to include content and test the scripting DLL with a [C17 client](Tests/ScriptBridge.c). The native tests run without .NET.
 
 ```powershell
-cmake -S . -B build/scene -A x64 -DCOSMIC_SCENE_ONLY=ON
-cmake --build build/scene --config Release --parallel 1
-ctest --test-dir build/scene -C Release --output-on-failure
+cmake -S . -B out/Build/win-x64/Scene -A x64 -DCOSMIC_SCENE_ONLY=ON
+cmake --build out/Build/win-x64/Scene --config Release --parallel 1
+ctest --test-dir out/Build/win-x64/Scene -C Release --output-on-failure
 ```
 
 An exported [Balance](Documentation/Balance.md#progress-between-launches) game can now continue from the last station. The [gameplay checks](Documentation/GameplayCheckpoints.md) include separate player launches and a failed tick immediately after a successful save. See the [startup and allocation comparison](Documentation/PlayStartupEvidence.md).
@@ -96,7 +98,7 @@ Sponza 2022 by Frank Meinl and Anton Kaplanyan, Intel Sample Library. See the [c
 
 ## Try the renderer in a separate game
 
-[Lightwell](Documentation/UsingRenderer.md) uses the standard rendering library and a separate level. Run `.\build\GalleryDemo\Release\CosmicLightwell.exe` after a full build. To test on another Windows x64 machine, extract the standalone player produced by [the packaging script](Documentation/LocalSDK.md) and run `.\CosmicLightwell.exe --runtime-check 4`. Move the blue marble through the glowing rings by clicking or with **WASD**, switch cameras with **C**, change board styles with **V** and reload with **R**. You can also build Lightwell on its own without the Sponza files. Open [EditBoard.cmd](EditBoard.cmd) or press **F2** in Lightwell to [edit the level](Documentation/UsingRenderer.md#edit-a-level). Press **Enter** to play or return to editing.
+[Lightwell](Documentation/UsingRenderer.md) uses the standard rendering library and a separate level. Run `.\out\Build\win-x64\Desktop\GalleryDemo\Release\CosmicLightwell.exe` after a full build. To test on another Windows x64 machine, extract the standalone player produced by [the packaging script](Documentation/LocalSDK.md) and run `.\CosmicLightwell.exe --runtime-check 4`. Move the blue marble through the glowing rings by clicking or with **WASD**, switch cameras with **C**, change board styles with **V** and reload with **R**. You can also build Lightwell on its own without the Sponza files. Open [EditBoard.cmd](EditBoard.cmd) or press **F2** in Lightwell to [edit the level](Documentation/UsingRenderer.md#edit-a-level). Press **Enter** to play or return to editing.
 
 For a local Windows x64 development kit, see [packaging and verification](Documentation/UsingRenderer.md#precompiled-windows-kit). A separate CMake project can link the Release libraries without building the engine or shaders.
 
@@ -110,7 +112,7 @@ To run the Windows checks together, use [VerifyWindows.ps1](Tools/VerifyWindows.
 
 Double-click `Showcase.cmd` for the moving garden scene. Left-click a surface to inspect its name, primitive, position and depth in the title bar. Shift-click to include glass. Press **Tab** to toggle a [second camera](Documentation/UsingRenderer.md#several-cameras-in-one-frame) and **Shift + Tab** to cycle its angle. Both views support picking. Drag with the right mouse button to take over, press **F** to rejoin the tour, or use **H** to change the light.
 
-Run `.\build\Release\CosmicSandbox.exe` for the default scene. You need a Vulkan 1.3 graphics driver. The executable finds the `Assets` folder beside it or one directory up, independently of the working directory. The camera flies freely through geometry. The [grouped gather](Documentation/Transport.md#grouped-indirect-lighting) automatically batches similar indirect rays on supported GPUs. For [temporal upscaling](Documentation/Transport.md#temporal-upscaling) at 1440p, try `--size 2560x1440 --render-scale .6666667`. The default renders at native resolution. Try `--fabric both --fog 0.003 --wet 0.53 --puddles 0.85` for the [optional textiles](Documentation/Transport.md#cutout-materials) and their reflections.
+Run `.\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe` for the default scene. You need a Vulkan 1.3 graphics driver. The executable finds the `Assets` folder beside it or one directory up, independently of the working directory. The camera flies freely through geometry. The [grouped gather](Documentation/Transport.md#grouped-indirect-lighting) automatically batches similar indirect rays on supported GPUs. For [temporal upscaling](Documentation/Transport.md#temporal-upscaling) at 1440p, try `--size 2560x1440 --render-scale .6666667`. The default renders at native resolution. Try `--fabric both --fog 0.003 --wet 0.53 --puddles 0.85` for the [optional textiles](Documentation/Transport.md#cutout-materials) and their reflections.
 
 | Input | Action |
 | --- | --- |
@@ -136,7 +138,7 @@ Run `.\build\Release\CosmicSandbox.exe` for the default scene. You need a Vulkan
 
 ## Build on Windows
 
-Use a recent Visual Studio installation with Desktop development with C++, CMake 3.28 or newer with a matching Visual Studio generator, and a [Vulkan SDK](https://vulkan.lunarg.com/sdk/home#windows) containing `slangc`, Vulkan headers and the validation layer. The first configure downloads versioned source archives for [SDL3](https://github.com/libsdl-org/SDL), [GLM](https://github.com/g-truc/glm) and [Vulkan Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator). Checksums are in [Dependencies.cmake](cmake/Dependencies.cmake). [Scene.cmake](cmake/Scene.cmake) pins the JSON parser and license by SHA-256.
+Use a recent Visual Studio installation with Desktop development with C++, CMake 3.28 or newer with a matching Visual Studio generator, and a [Vulkan SDK](https://vulkan.lunarg.com/sdk/home#windows) containing `slangc`, Vulkan headers and the validation layer. The first configure downloads versioned source archives for [SDL3](https://github.com/libsdl-org/SDL), [GLM](https://github.com/g-truc/glm) and [Vulkan Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator). The [dependency inventory](Dependencies/Inputs.json) records the hashes, versions, consumers and licenses. [CMake](cmake/Inputs.cmake) checks each archive before use.
 
 The renderer builds [SPIRV-Reflect](https://github.com/KhronosGroup/SPIRV-Reflect) from the SDK's `Source/SPIRV-Reflect` directory to check display shader interfaces. If your SDK omits those sources, point `-DCOSMIC_SPIRV_REFLECT_DIR=...` at a SPIRV-Reflect source checkout.
 
@@ -145,9 +147,9 @@ Keep the original `ArtExamples/main_sponza/NewSponza_Main_Yup_003.fbx`, `texture
 From PowerShell in the repository root, run
 
 ```powershell
-cmake -S . -B build -A x64 -DCOSMIC_SPONZA=ON
-cmake --build build --config Release --target CosmicSandbox CosmicGraphTests CosmicSceneTests --parallel 1
-.\build\Release\CosmicSandbox.exe
+cmake --preset reference
+cmake --build out/Build/win-x64/Desktop --config Release --target CosmicSandbox CosmicGraphTests CosmicSceneTests --parallel 1
+.\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe
 ```
 
 The tested toolchain used Visual Studio 2026, CMake 4.4.4 and Vulkan SDK 1.4.363.0. CMake generates shader headers from the Slang sources. Rebuilding after editing a shader updates the executable.
@@ -155,58 +157,58 @@ The tested toolchain used Visual Studio 2026, CMake 4.4.4 and Vulkan SDK 1.4.363
 ## Lighting studies
 
 ```powershell
-.\build\Release\CosmicSandbox.exe --lighting golden --fog 0.006 --wet 0.53 --puddles 0.85
-.\build\Release\CosmicSandbox.exe --tour --fps 30 --quality high --meter auto --fog 0.003
-.\build\Release\CosmicSandbox.exe --tour --benchmark --frames 900 --fps 30 --size 2560x1440
-.\build\Release\CosmicSandbox.exe --path-trace --spp 4 --frames 128 --size 512x288 --capture build/reference.exr
+.\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe --lighting golden --fog 0.006 --wet 0.53 --puddles 0.85
+.\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe --tour --fps 30 --quality high --meter auto --fog 0.003
+.\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe --tour --benchmark --frames 900 --fps 30 --size 2560x1440
+.\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe --path-trace --spp 4 --frames 128 --size 512x288 --capture out/reference.exr
 ```
 
 For the [balcony garden](Documentation/Transport.md#foliage-and-flowers), add `--garden both --at 26.5 --lighting golden --sky atmosphere --meter auto`. Add [`--breeze 3.8 2.3`](Documentation/Deformation.md#courtyard-wind) to animate the branches, leaves, flowers and fruit. The optional geometry leaves the imported FBX and its baked files unchanged.
 
 The default deferred path enables filtered GI when supported. Use `--rays off --gi off` for the shadow-map and image-based lighting path. Use a fixed `--ev100` to compare different lighting algorithms.
 
-For [path-traced animation](Documentation/Transport.md#animated-path-traced-exposures), combine `--path-trace --subframes 16 --spp 4` with `--fps 24 --shutter-angle 180 --tour --frames 24 --sequence-exr build/path-take`. Each image integrates 64 paths per pixel across 16 camera and scene evaluations. Add `--garden both --fabric both --breeze 3.8 2.3` for moving plants and cloth.
+For [path-traced animation](Documentation/Transport.md#animated-path-traced-exposures), combine `--path-trace --subframes 16 --spp 4` with `--fps 24 --shutter-angle 180 --tour --frames 24 --sequence-exr out/path-take`. Each image integrates 64 paths per pixel across 16 camera and scene evaluations. Add `--garden both --fabric both --breeze 3.8 2.3` for moving plants and cloth.
 
-For a [focus pull](Documentation/Transport.md#photographic-camera) between the near column and rear arcade, use `--at 7.5 --focal-mm 45 --f-stop 1.4 --focus 2 --rack-focus 12 4 --blades 7`. Use `--tour --fps 30 --shutter-angle 180` for a 1/60 s [motion exposure](Documentation/Transport.md#shutter-and-exposure-time). Add `--frames 90 --sequence-exr build/take` to save three seconds of linear frames. The sandbox saves [driver pipelines](Documentation/Renderer.md#pipeline-startup-and-storage) beside the program for faster restarts.
+For a [focus pull](Documentation/Transport.md#photographic-camera) between the near column and rear arcade, use `--at 7.5 --focal-mm 45 --f-stop 1.4 --focus 2 --rack-focus 12 4 --blades 7`. Use `--tour --fps 30 --shutter-angle 180` for a 1/60 s [motion exposure](Documentation/Transport.md#shutter-and-exposure-time). Add `--frames 90 --sequence-exr out/take` to save three seconds of linear frames. The sandbox saves [driver pipelines](Documentation/Renderer.md#pipeline-startup-and-storage) beside the program for faster restarts.
 
 ## Validate and capture
 
 ```powershell
-ctest --test-dir build -C Release --output-on-failure
-.\build\Release\CosmicSandbox.exe --validation --capture build/preview.png
-.\build\Release\CosmicSandbox.exe --validation --profile --view 1 --capture build/culled.png
-.\build\Release\CosmicSandbox.exe --direct --view 1 --capture build/direct.png
-.\build\Release\CosmicSandbox.exe --profile --column --capture build/column.png
-.\build\Release\CosmicSandbox.exe --profile --luminance --capture build/luminance-preview.png
-.\build\Release\CosmicSandbox.exe --view 3 --capture build/arcade.png
-.\build\Release\CosmicSandbox.exe --frames 16 --tonemap aces --capture build/lighting-aces.png
-.\build\Release\CosmicSandbox.exe --frames 16 --tonemap agx --capture build/lighting-agx.png
-.\build\Release\CosmicSandbox.exe --view 3 --ev100 6 --sun-lux 0 --sky-lux 0 --capture build/lamps.png
-.\build\Release\CosmicSandbox.exe --debug photometry --capture build/meter.png
-.\build\Release\CosmicSandbox.exe --color-chart --tonemap agx --capture build/agx-chart.png
-.\build\Release\CosmicSandbox.exe --visibility --debug ids --capture build/triangles.png
-.\build\Release\CosmicSandbox.exe --debug normal --capture build/normals.png
-.\build\Release\CosmicSandbox.exe --gbuffer --capture build/gbuffer.png
-.\build\Release\CosmicSandbox.exe --debug ao --frames 16 --capture build/ambient.png
-.\build\Release\CosmicSandbox.exe --debug hiz --capture build/pyramid.png
-.\build\Release\CosmicSandbox.exe --ao spatial --ao-radius 0.6
-.\build\Release\CosmicSandbox.exe --ao off
-.\build\Release\CosmicSandbox.exe --forward
-.\build\Release\CosmicSandbox.exe --forward --no-msaa
-.\build\Release\CosmicSandbox.exe --orrery
+ctest --test-dir out/Build/win-x64/Desktop -C Release --output-on-failure
+.\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe --validation --capture out/preview.png
+.\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe --validation --profile --view 1 --capture out/culled.png
+.\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe --direct --view 1 --capture out/direct.png
+.\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe --profile --column --capture out/column.png
+.\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe --profile --luminance --capture out/luminance-preview.png
+.\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe --view 3 --capture out/arcade.png
+.\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe --frames 16 --tonemap aces --capture out/lighting-aces.png
+.\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe --frames 16 --tonemap agx --capture out/lighting-agx.png
+.\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe --view 3 --ev100 6 --sun-lux 0 --sky-lux 0 --capture out/lamps.png
+.\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe --debug photometry --capture out/meter.png
+.\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe --color-chart --tonemap agx --capture out/agx-chart.png
+.\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe --visibility --debug ids --capture out/triangles.png
+.\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe --debug normal --capture out/normals.png
+.\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe --gbuffer --capture out/gbuffer.png
+.\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe --debug ao --frames 16 --capture out/ambient.png
+.\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe --debug hiz --capture out/pyramid.png
+.\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe --ao spatial --ao-radius 0.6
+.\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe --ao off
+.\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe --forward
+.\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe --forward --no-msaa
+.\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe --orrery
 ```
 
-The CPU tests cover 507 frame graph configurations, physical water layers, reversed depth, instance handles, material overrides, transformed bounds, motion history, frustum planes, batch limits and hardware fallbacks. Run them separately with `ctest --test-dir build -C Release -L cpu`.
+The CPU tests cover 507 frame graph configurations, physical water layers, reversed depth, instance handles, material overrides, transformed bounds, motion history, frustum planes, batch limits and hardware fallbacks. Run them separately with `ctest --test-dir out/Build/win-x64/Desktop -C Release -L cpu`.
 
-The GPU smoke tests cover the default deferred courtyard, forward rendering with 4× MSAA when available, the single-sample forward gallery, camera and instance velocity, the procedural orrery and a [custom display pass](Samples/Renderer/Luminance.slang). Each smoke test presents 24 frames, resizes from 640×360 to 960×600, moves the camera and checks capture size and colors. The display test changes pipelines with frames in flight and verifies recovery after rejected replacements. Tests use hidden windows, a desktop session, swapchain readback and the Khronos validation layer with `VK_LAYER_VALIDATE_SYNC=1`. Use `ctest --test-dir build -C Release -V` to see device and sample counts.
+The GPU smoke tests cover the default deferred courtyard, forward rendering with 4× MSAA when available, the single-sample forward gallery, camera and instance velocity, the procedural orrery and a [custom display pass](Samples/Renderer/Luminance.slang). Each smoke test presents 24 frames, resizes from 640×360 to 960×600, moves the camera and checks capture size and colors. The display test changes pipelines with frames in flight and verifies recovery after rejected replacements. Tests use hidden windows, a desktop session, swapchain readback and the Khronos validation layer with `VK_LAYER_VALIDATE_SYNC=1`. Use `ctest --test-dir out/Build/win-x64/Desktop -C Release -V` to see device and sample counts.
 
-Run `ctest --test-dir build -C Release -R "renderer.(photometry|display_reference)" -V` to check point-light falloff, sky normalization, exposure and 512 OpenColorIO patches per display view.
+Run `ctest --test-dir out/Build/win-x64/Desktop -C Release -R "renderer.(photometry|display_reference)" -V` to check point-light falloff, sky normalization, exposure and 512 OpenColorIO patches per display view.
 
-The Sponza AO tests check the depth pyramid, isolate direct and emissive lighting and compare spatial and temporal GTAO against a CPU ray reference. The history test covers camera movement, cuts, resize and disocclusion. Use `ctest --test-dir build -C Release -R renderer.ao -V` to see the results.
+The Sponza AO tests check the depth pyramid, isolate direct and emissive lighting and compare spatial and temporal GTAO against a CPU ray reference. The history test covers camera movement, cuts, resize and disocclusion. Use `ctest --test-dir out/Build/win-x64/Desktop -C Release -R renderer.ao -V` to see the results.
 
 The Sponza build also runs `renderer.instances`. It duplicates a column, moves it, removes it and reuses the slot. The test compares five captures, including the shadow of a column outside the camera frustum. It checks shadow invalidation and verifies that steady frames upload zero scene records.
 
-Sponza uses GPU frustum culling and indexed indirect drawing on supported devices. Use `--direct` for the unculled reference or `--fixed-indirect` to exercise the fallback without GPU draw counts. The three `renderer.visibility` tests compare captures from these paths, automatic selection and normal rendering without diagnostics on the same GPU. They also compare visibility resolve against conventional G-buffer rasterization and verify the courtyard triangle colors across submission modes when supported. Run them with `ctest --test-dir build -C Release -R renderer.visibility -V`.
+Sponza uses GPU frustum culling and indexed indirect drawing on supported devices. Use `--direct` for the unculled reference or `--fixed-indirect` to exercise the fallback without GPU draw counts. The three `renderer.visibility` tests compare captures from these paths, automatic selection and normal rendering without diagnostics on the same GPU. They also compare visibility resolve against conventional G-buffer rasterization and verify the courtyard triangle colors across submission modes when supported. Run them with `ctest --test-dir out/Build/win-x64/Desktop -C Release -R renderer.visibility -V`.
 
 Run [MeasureRenderer.ps1](Tools/MeasureRenderer.ps1) for the repeatable 1080p and 1440p timing scenarios in the [progress report](Documentation/RendererProgress.md). Use `-Repeat 2` to repeat every workload. Both the sandbox and Lightwell accept `--benchmark-csv output.csv` to record frame times, pass times, first presentation work and mid-run camera cuts. Timelines are written after rendering finishes. Use [`--offscreen`](Documentation/UsingRenderer.md#rendering-without-a-window) for images, sequences or benchmarks without SDL video or a swapchain. The measurement script accepts `-Presentation immediate`, `fifo`, `mailbox` or `offscreen`. On a window, add [`-PresentTiming`](Documentation/UsingRenderer.md#measuring-presentation-timing) for driver feedback. Both applications expose `--present-timing` and `--present fifo`, `mailbox` or `immediate`.
 
@@ -229,7 +231,7 @@ For a complete local Release check, start with the configured Windows x64 build 
 For just the Sponza sandbox, use the normal CMake install.
 
 ```powershell
-cmake --install build --config Release --prefix build/CosmicSandbox-Windows-x64
+cmake --install out/Build/win-x64/Desktop --config Release --prefix out/Staging/CosmicSandbox-Windows-x64
 ```
 
 The default install includes the imported scene and lighting caches, display tables and supplied credits for local testing. Use a separate build directory with `-DCOSMIC_SPONZA=OFF` for an engine sample without those assets. The [renderer design](Documentation/Renderer.md) records the current limits, ECS recommendation and next milestones.

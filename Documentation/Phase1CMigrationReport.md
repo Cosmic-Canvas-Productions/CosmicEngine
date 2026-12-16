@@ -1,6 +1,6 @@
 # Cosmic Engine · Phase 1C migration report
 
-**In progress · 16 December 2026, 20:03 Athens time**
+**In progress · 16 December 2026, 20:20 Athens time**
 Work is on `codex/phase-1c`. The protected starting point is `baseline-phase-1b` at `034d9f9`. The local Phase 1B candidate is still the known-good fallback.
 
 This is the running migration log. Update the status and append a dated entry after each milestone, material failure or change in direction. Keep measured results separate from planned checks. Times below are local to the development machine. Logs under `out/` belong to this workspace and are excluded from Git.
@@ -12,11 +12,11 @@ This is the running migration log. Update the status and append a dated entry af
 | Area | Evidence to date | Next check |
 | --- | --- | --- |
 | Preservation | Baseline recorded for 165,193 protected files and 2,242 hashes | Recheck after integrated verification |
-| Source migration | Player, Engine, Studio, Tools, Tests, Templates and Samples have their own responsibilities | Clean source build and SDK consumer checks |
-| Daily builds | Independent targets and offline inputs work. A repeat StudioKit build did no compilation, linking, shader or asset work | Clean checkout and controlled source edits |
+| Source migration | Player, Engine, Studio, Tools, Tests, Templates and Samples have their own responsibilities | Native build passed. SDK consumer checks pending |
+| Daily builds | Independent targets and offline inputs work. A repeat StudioKit build did no compilation, linking, shader or asset work | Inspect final integrated build records |
 | Runtime and agents | Targeted CPU, physics, renderer, recorder, managed, Studio and MCP checks passed | Full Windows and Starline regression runs |
-| Engine selection and upgrades | Four historical installations identified. A 224 game upgraded and exported in a private copy | Repeat against the integrated clean package |
-| Storage | New output measured 3.63 GiB after focused playback. Drive D had about 685 GiB free | Track growth against the 40 GiB warning and 50 GiB budget |
+| Engine selection and upgrades | Four historical installations identified. Both 224 upgrade trials passed. Relative glTF and GLB dependency checks passed | Repeat against the integrated clean package |
+| Storage | New output measured 6.91 GiB after packaging the corrected test kit | Track growth against the 40 GiB warning and 50 GiB budget |
 
 ## Migration log
 
@@ -54,6 +54,28 @@ The [build policy suite](../Tests/BuildPolicy.ps1) now tests affected-file selec
 ### 16 December · 20:03 · Verification guards
 
 All 55 build-policy checks passed, including a verification checkpoint round trip, rejection of a changed configuration and same-size evidence edit, and retention of an earlier failed log and partial product. Completed runs cannot be resumed. The next check is an intentional interruption in a small standalone fixture before commissioning the clean integrated build. See `out/Logs/checkpointTest.log`.
+
+### 16 December · 20:07 · Clean integrated verification started
+
+In the small verification fixture, only the deliberately failed identity check reran. The earlier build log retained its timestamp and the failed attempt stayed available. See `out/Logs/checkpointFlow.log`. The isolated local Git checkout at `out/Clean` contains `51c752e` and 23 independently verified dependency archives (101,003,785 bytes). It uses the original Sponza inputs without duplicating them. The 15-stage run began at 20:05 under `out/Clean/out/Tests/Windows-2e8673ed92d6471aa0191728635e2f4c`. Native compilation is in progress. Active commands in the source guides now use `out/`. A targeted scan found all 1,093 local source references.
+
+### 16 December · 20:11 · Controlled edits and recovery passed
+
+[The Development probe](../Tests/Incremental.ps1) used a fresh source subset outside the active and clean trees. A documentation edit triggered no compilation. A private implementation edit compiled one source and a shared header edit compiled exactly two consumers. Moving the generated library aside recreated only the archive. A deliberate C++ error recorded failure. Correcting it compiled just the affected source, then the unchanged request ran without compiling. The first C# build compiled the API and Orbit, a repeat compiled neither and an Orbit edit recompiled only Orbit with the same API hash. See `out/Logs/incProbe1.log`. Timings overlapped the clean native build, so use the work counts for this comparison. All 112 renderer shader variants have built in the clean tree. New output was 4.50 GiB at 20:10.
+
+### 16 December · 20:12 · Relative model URI regression reproduced
+
+A private Meridian model with the valid dependency `./Meridian.bin` imported through the native development path. The new inspection code rejected that dependency and blocked installed creation. The clean `51c752e` verification remains isolated. The correction will cover local URI decoding, unsafe paths and the successful installed workflow before sign-off.
+
+### 16 December · 20:17 · Clean native build and physics passed
+
+The first clean native build took 564.1 s. The separate physics and C17 consumer stage took 42.0 s. The native log recorded two Sponza imports. Both `SponzaAssets` and `SponzaBlocks` had independently generated the FBX rule. In the revised primary configuration only `SponzaAssets.vcxproj` owns the rule. `SponzaBlocks` still works as a named dependency. Confirm the cooked hashes against 284. The corrected loose inspection accepted the Meridian fixture, Moonwake and Highline. See `out/Logs/modelCli.log` and `out/Logs/sponzaRules.json`. Output was 6.18 GiB at 20:16.
+
+### 16 December · 20:20 · Installed import and compatibility corrected
+
+The packaged test of the changes in `0537162` passed the expanded protocol checks in 59.78 s. It imported Meridian with `./Meridian.bin`, found escaped dots and GLB dependencies and rejected unsafe paths, a truncated GLB, missing buffers and the wrong model owner. Five template pins, historical discovery, independent upgrade and playback (94 matrices at tick 80), deliberate failure, launch correlation and installation damage checks all passed. See `out/Logs/compat02.log` and `out/Tests/Compatibility/Check-02`. This interim package was built from the modified development tree before committing the change.
+
+The Player and Studio host libraries enter the desktop directory after the native build. Checkpoints now assign each to its producing stage. All 60 policy checks passed, including altered hosts and an unexpected binary. See `956a4f4` and `out/Logs/checkpointHosts.log`. All 138 source hashes (3,695,166,152 bytes) and seven cooked hashes (1,141,539,276 bytes) from the first clean Sponza build matched 284. See `out/Logs/sponzaFirst.log`. Recheck after `0a67b03`, which gives one target ownership of the import and narrows cook invalidation.
 
 ## Boundaries and recovery
 

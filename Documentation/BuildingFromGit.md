@@ -1,16 +1,16 @@
 # Building Cosmic from Git
 
-**Phase 1B availability.** This guide's remote `main` example refers to the published Phase 1A baseline. The [Phase 1B candidate](Phase1B.md) is on the local `codex/phase-1b` branch. Use a checkout containing those commits for the [Starline sample](../Samples/Starline/README.md), game UI and offline recording.
+Phase 1C is local on `codex/phase-1c`. The [migration report](Phase1CMigrationReport.md) identifies verified revisions. The previous `codex/phase-1b` branch, `baseline-phase-1b` and remote `main` remain separate. Use a checkout containing `Cosmic.ps1` and `Engine/Version.json` for these commands.
 
-Start with a **new Windows x64 checkout**. The C++ engine, renderer, Slang shaders, C# API, editor, MCP tools, test programs and sample sources are in Git. Choose a build below. The CPU build and the procedural graphics build both work without original Sponza artwork.
+For an isolated build from the development machine, choose an unused destination and copy from the local repository. A developer already on the right branch can build in place.
 
 ```powershell
-git clone --branch main https://github.com/Cosmic-Canvas-Productions/CosmicEngine.git CosmicEngine
-Set-Location CosmicEngine
+git clone --no-hardlinks --single-branch --branch codex/phase-1c D:\CosmicEngineNew D:\CosmicValidation
+Set-Location D:\CosmicValidation
 git status --short --branch
 ```
 
-Run the remaining commands in PowerShell from that directory. Use an account with access to the private repository. If a command fails, check its output before proceeding. Only open trusted game projects and C# code.
+Run the remaining commands from that checkout. Only open trusted game projects and code. New output goes under `out/`. Existing `build/` folders in the development workspace contain unique projects and exports. Keep them intact.
 
 ## Toolchain
 
@@ -24,83 +24,95 @@ The reference machine used Visual Studio 2026, CMake 4.4.4, Vulkan SDK 1.4.363.0
 
 ## 1. Check the core in isolation
 
-This runs the clock, input actions, scheduling, playback, diagnostics and audio tests. It has no graphics, external assets or .NET dependency.
+The root driver uses PowerShell 7.4 or newer. The core suite exercises clock, input, scheduling, playback, diagnostics and audio. It needs no graphics SDK, .NET SDK, original art or external dependencies.
 
 ```powershell
-cmake -S . -B build/core -A x64 -DCOSMIC_CORE_ONLY=ON
-cmake --build build/core --config Release --parallel 1
-ctest --test-dir build/core -C Release --output-on-failure --no-tests=error
+.\Cosmic.ps1 Doctor
+.\Cosmic.ps1 Plan -Suite Core
+.\Cosmic.ps1 Test -Suite Core -Configuration Release
 ```
 
-## 2. Configure one graphics build
+The corresponding low-level commands are `cmake --preset core`, `cmake --build --preset core` and `ctest --test-dir out/Build/win-x64/Core -C Release --output-on-failure --no-tests=error`. Use `Test -Suite Headless` to include the scene, content and native scripting bridge.
+
+## 2. Choose a working target
+
+```powershell
+.\Cosmic.ps1 Build -Target Scripting
+.\Cosmic.ps1 Build -Target Player
+.\Cosmic.ps1 Build -Target Studio
+.\Cosmic.ps1 Build -Target MCP
+.\Cosmic.ps1 Build -Target StudioKit -Configuration Release
+.\Cosmic.ps1 Run -Sample Lightwell -Configuration Release
+```
+
+Choose the command you need. StudioKit assembles the matched hosts and dependencies. Packaging is separate. Use `.\Cosmic.ps1 Studio` for the Relay example, or `.\Cosmic.ps1 Studio -TrustedProject 'D:\Games\My project'` for a trusted development project. Pinned installations and standalone exports retain their own launch paths. See [project compatibility](Phase1CCompatibility.md).
 
 ### Without Sponza
 
-For contributors working from Git alone, this selects the procedural sandbox and keeps Lightwell. The full editor and game development path uses the same graphics build directory.
+The renderer, Player and Studio can build with samples disabled. For the procedural sandbox and Lightwell from Git alone, use the `samples` preset. Keep one MSBuild worker.
 
 ```powershell
-cmake -S . -B build -A x64 -DCOSMIC_SPONZA=OFF
+cmake --preset samples
+cmake --build out/Build/win-x64/Desktop --config Release --parallel 1
+ctest --test-dir out/Build/win-x64/Desktop -C Release -L cpu --output-on-failure --no-tests=error
 ```
+
+The two executables are `out\Build\win-x64\Desktop\Release\CosmicSandbox.exe` and `out\Build\win-x64\Desktop\GalleryDemo\Release\CosmicLightwell.exe`. CMake locates assets relative to its output.
 
 ### With the 284 visual reference
 
-Use a fresh checkout for comparisons. Supply a local copy of the original `ArtExamples/main_sponza` directory. Keep the FBX, credit file, textures and lighting data together. The [source inventory](../Tools/Sponza284/Sources.csv) lists 138 files, 3,695,166,152 bytes in total. It contains paths, sizes and SHA-256 hashes. Obtain the files separately from the project owner.
-
-```text
-ArtExamples/main_sponza/
-    NewSponza_Main_Yup_003.fbx
-    credits_license.txt
-    textures/
-        kloppenheim_05_4k.hdr
-        ... 135 PNG files
-```
+Keep the original art outside generated output. The [source inventory](../Tools/Sponza284/Sources.csv) lists 138 files totalling 3,695,166,152 bytes. It covers the FBX, credit file, lighting HDR and 135 PNGs. Obtain the artwork separately from its owner. The [read-only checker](../Tools/TestSponza284.ps1) validates it before use.
 
 ```powershell
-.\Tools\TestSponza284.ps1
-cmake -S . -B build -A x64 -DCOSMIC_BUILD_SAMPLES=ON -DCOSMIC_SPONZA=ON -DCOSMIC_COOK_BC7=ON
+$art = 'D:\CosmicEngineNew\ArtExamples\main_sponza'
+.\Tools\TestSponza284.ps1 -SourceDirectory $art
+.\Cosmic.ps1 Build -Target Sponza -SponzaSource $art -Configuration Release
+.\Tools\TestSponza284.ps1 -CookedDirectory .\out\Build\win-x64\Desktop\Assets
 ```
 
-The [read-only checker](../Tools/TestSponza284.ps1) accepts `-SourceDirectory` to check a candidate folder before copying. The build always reads the directory above. Preserve extra originals separately. Only the listed inputs are checked.
+When the art is present at `ArtExamples/main_sponza` in this checkout, `-Sponza` selects the standard location. For direct CMake use `cmake --preset reference -DSPONZA_DIR:PATH="$art"`. The [seven cooked files](../Tools/Sponza284/Cooked.csv) can change with the toolchain. Investigate differences before replacing a reference.
 
-## 3. Build and test
+## 3. Test, verify and package
 
-For native development, compile the configured targets and run the CPU tests first.
-
-```powershell
-cmake --build build --config Release --parallel 1
-ctest --test-dir build -C Release -L cpu --output-on-failure --no-tests=error
-```
-
-Launch `.\build\Release\CosmicSandbox.exe` or `.\build\GalleryDemo\Release\CosmicLightwell.exe`. For the 284 Sponza configuration, compare the [seven cooked files](../Tools/Sponza284/Cooked.csv) after building. A different toolchain can change output bytes. Investigate any difference before replacing a reference.
+Choose focused checks first. A planned request describes the dependency graph and estimated storage. `-Affected` compares staged, unstaged and untracked paths to HEAD. It is a selection aid. Large integration changes still require explicit cross-host checks.
 
 ```powershell
-.\Tools\TestSponza284.ps1 -CookedDirectory .\build\Assets
+.\Cosmic.ps1 Plan -Affected
+.\Cosmic.ps1 Test -Affected
+.\Cosmic.ps1 Test -Suite Studio -Configuration Release
+.\Cosmic.ps1 Test -Suite Starline
+.\Cosmic.ps1 Storage
+.\Cosmic.ps1 Clean -Preview
 ```
 
 ### Full editor, player and package verification
 
-After configuring graphics you can go directly to [VerifyWindows.ps1](../Tools/VerifyWindows.ps1). It builds the native targets too. Run one verification at a time and leave the desktop and GPU available. The switches include Jolt physics, C# scripts, the player, Studio and shared MCP sessions, the Switchyard Flecs pilot, exported games and SDK checks.
+Run `.\Cosmic.ps1 Verify -Full` to build and check the native engine, Jolt, the scripting bridge, Switchyard, Studio, CLI, MCP, SDK, extracted kits and exports. Keep the desktop and GPU available. For the 284 reference comparison on the integration machine, use the original art and separate runnable reference as read-only inputs.
 
 ```powershell
-.\Tools\VerifyWindows.ps1 -Studio -Switchyard -Cycles 4
+$reference = 'D:\CosmicEngineNew\build\snapshots\284-sound-and-scenery\Runnable'
+$result = .\Cosmic.ps1 Verify -Full -SponzaSource $art -ReferenceDirectory $reference -Offline -Json |
+    ConvertFrom-Json
+$windows = $result.artifact
+Get-Content -LiteralPath "$windows\Verification.md"
 ```
 
-Each run writes a fresh `build/Windows-<timestamp>` folder. Open `Verification.md` there to find logs, native test results, hashes and the five ZIP packages. The [Studio launcher](../OpenStudio.cmd) opens Relay from the source build after verification. Press **F5** for Play. See [projects](Projects.md) and [agent access](Studio.md#work-with-an-agent).
+`-Offline` requires a populated cache. See [dependency inputs and checkpoints](Phase1CBuild.md). Each integration run creates `out/Tests/Windows-<id>`. The report links logs, test results and checksums for five ZIP files. [VerifyWindows.ps1](../Tools/VerifyWindows.ps1) remains available directly for custom configurations.
 
-For the additional Starline checks, use [Verify.ps1](../Samples/Starline/Verify.ps1) with the native SDK and Studio extracted from the **same run**. [The sample guide](../Samples/Starline/README.md#verify-the-sample) covers the optional full recording. Keep the Git revision fixed while building the managed player and Studio. A changed revision can change the hash of `Cosmic.dll`.
+For the additional Starline checks, use [Verify.ps1](../Samples/Starline/Verify.ps1) with the native SDK and Studio extracted from the **same run**. [The sample guide](../Samples/Starline/README.md#verify-the-sample) covers full recording. Keep the checkout fixed throughout. Release metadata records the Git revision separately from the public scripting API.
 
-For a combined local candidate, follow [the reproduction steps](Phase1B.md#reproduce-the-checks). The package script checks seven ZIP files and the relocation test replays a fresh export. The SDK can also put the current Git revision in `Game.dll`. The test checks the ordinary export and, when needed, separately reproduces the original revision metadata for byte comparison.
-
-For the optional image comparison, add `-ReferenceDirectory` with a separate preserved directory containing `CosmicSandbox.exe`, `CosmicLightwell.exe` and their matching `Assets`. Use it with the Sponza configuration. The reference is an input to the comparison only.
+Use [PackageCandidate.ps1](../Tools/PackageCandidate.ps1) and [TestCandidate.ps1](../Tools/TestCandidate.ps1) for the combined seven-archive candidate and relocated replay. Keep the package, its evidence and its exact producing revision together. The game SDK can record Git metadata in `Game.dll`. The comparison test checks ordinary export and, when needed, separately reproduces the original revision for byte comparison.
 
 ## Inputs and local files
 
-- Graphics and scene builds download pinned source dependencies on first use. Check [graphics](../cmake/Dependencies.cmake), [scene](../cmake/Scene.cmake), [import](../cmake/Content.cmake) and [BC7](../cmake/TextureCooker.cmake) for the download locations and expected hashes. The display table is checked in.
+- [Pinned inputs](../Dependencies/Inputs.json) list versions, consumers, licenses and SHA-256 digests. Graphics and scene builds download required archives on first use. Check [graphics](../cmake/Dependencies.cmake), [scene](../cmake/Scene.cmake), [import](../cmake/Content.cmake) and [BC7](../cmake/TextureCooker.cmake) for the download locations and expected hashes. The display table is checked in.
 - Full verification also restores NuGet packages and fetches [Jolt](../Engine/Physics/CMakeLists.txt) and [Flecs](../Samples/Switchyard/CMakeLists.txt). The verification script accepts `-PackageSource`, `-JoltSource` and `-FlecsSource` for separately verified local inputs.
 - `build/`, `Recovery/`, `Hub/`, `ArtExamples/`, generated caches and playable exports stay local. Historical links to these paths in the [progress report](OverallProgress.md) describe the development machine. A clone has its own build results. On the integrated branch, the Starline generators, UI and recorder are tracked. Preparation recreates the generated assets using the selected kit.
 - In the original development workspace, `build/` still contains unique development projects. Preserve it. Use a fresh checkout for experiments and changes to build configuration.
 
 ## Clean Windows checks
+
+These earlier measurements describe the baseline. For the Phase 1C results, use the [current ledger](Phase1CVerification.md).
 
 The results from 16 December 2026 cover one Windows x64 machine with an RTX 5070 Ti. The native counts below exclude the separate physics, managed bridge and Switchyard suites.
 
@@ -119,7 +131,7 @@ The full run also passed 16 physics tests, 38 bridge tests and four Switchyard t
 
 ### Keeping work separate from build output
 
-Use `build/` only for generated files in a **fresh clone**. Keep authored games, art, one-off generators and reference captures in separately backed up locations. Version an editable project before investing work in it. The original development directory used `build/` for some of this work. Replacing it with a clone alone would lose those projects and records.
+Use `out/` for new generated files. Keep authored games, art, one-off generators and reference captures in separately backed up locations. Version an editable project before investing work in it. The original development directory used `build/` for some of this work. Replacing it with a clone alone would lose those projects and records.
 
 ## Recover the original source
 

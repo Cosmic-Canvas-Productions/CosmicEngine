@@ -24,13 +24,15 @@
 
 Extract the [local C# starter](../build/Cosmic-206/Cosmic-Managed-Windows-x64.zip) to a writable folder. With the .NET 10 runtime and a compatible Vulkan driver, double-click `Play.cmd` to visit Orbit or `PlayMeridian.cmd` to play the imported puzzle. With the .NET 10 SDK, change `Game\Orbit.cs` and run `.\Project.ps1` from the extracted directory. This builds your game against the bundled Cosmic library and opens it. The scene and catalog in `Game` are editable.
 
-Run `.\Play.cmd --check` from the extracted directory for a 15-frame offscreen run followed by an independent headless replay. Both starter launchers share a disposable `Cache` folder. In a source checkout, [PlayOrbit.cmd](../PlayOrbit.cmd) uses `build\managed\OrbitCache`. A first run can take longer while the driver compiles the shaders. See [launch measurements](CoreEvidence.md#launch-time).
+Run `.\Play.cmd --check` from the extracted directory for a 15-frame offscreen run followed by an independent headless replay. Both starter launchers share a disposable `Cache` folder. In a source checkout, [PlayOrbit.cmd](../PlayOrbit.cmd) uses `out\Managed\OrbitCache`. A first run can take longer while the driver compiles the shaders. See [launch measurements](CoreEvidence.md#launch-time).
 
 Run `.\Project.ps1 -BuildOnly` followed by `.\Project.ps1 -McpConfig -Preview -AllowCopies` to print the local server configuration. Use `.\Project.ps1 -McpConfig -WithoutScripts` for inspection without loading your game code. The [starter guide](../Tools/ManagedKit/README.md) covers these switches. This is a local development preview.
 
 ### Build from the engine source
 
-Use the .NET 10 SDK and the [Windows C++ toolchain](../README.md#build-on-windows). Run from the engine directory in PowerShell. The graphics build may be an existing configured project with samples enabled. To configure one without Sponza, use a separate directory and pass that path to `-GraphicsBuild`.
+For daily work, choose a [focused build](Phase1CBuild.md). Use `.\Cosmic.ps1 Build -Target CLI` for command-line operations, `.\Cosmic.ps1 Build -Target MCP` for the dedicated stdio host, or `.\Cosmic.ps1 Build -Target StudioKit -Configuration Release` for matched Release tools, Studio and Player. The standalone Player target omits the Orbit example. Use `.\Cosmic.ps1 Run -Sample Orbit` to launch that example.
+
+Use the .NET 10 SDK and the [Windows C++ toolchain](../README.md#build-on-windows). Run from the engine directory in PowerShell. For the combined script below, first configure the graphics tree with `cmake --preset desktop` if it does not exist. You can also pass a separate configured path to `-GraphicsBuild`.
 
 ```powershell
 .\Tools\BuildManaged.ps1 -Player
@@ -43,7 +45,8 @@ The [build script](../Tools/BuildManaged.ps1) creates a separate CPU-only native
 To package a new starter after building the player and [native kit](LocalSDK.md), point [PackageManaged.ps1](../Tools/PackageManaged.ps1) at the extracted SDK for its license files. The script checks the extracted bytes, builds the example games and tests four MCP configurations. It also generates a separate project, attaches a script and exercises save-copy and cooking. The default run checks rendered images and independent replay. `-SkipGpu` omits rendering.
 
 ```powershell
-.\Tools\PackageManaged.ps1 -NativeKit '.\build\Windows-206\Native\Extracted kit'
+$windows = (Get-Item '.\out\Tests\Windows-<id>').FullName   # Select a completed matching run
+.\Tools\PackageManaged.ps1 -NativeKit "$windows\Native\Extracted kit"
 ```
 
 ### Imported game projects
@@ -51,9 +54,9 @@ To package a new starter after building the player and [native kit](LocalSDK.md)
 The current starter includes `PlayMeridian.cmd`, `NewGame.ps1`, [ExportGame.ps1](Export.md#from-powershell) and the command-line importer. Use [Balance](Balance.md) for a project with an authored physics scene and attached scripts. See [the standalone guide](../Tools/ManagedKit/README.md#start-a-game-from-your-own-art). To run a custom project from this checkout, supply a scene and exactly one resource provider. `--library` accepts a recipe or a cooked pack. `--catalog` uses the Orbit procedural model. Only pass trusted assemblies to `--scripts`.
 
 ```powershell
-$player = '.\build\managed\bin\Cosmic.Player\release\Cosmic.Player.exe'
+$player = '.\out\Managed\bin\Cosmic.Player\release\Cosmic.Player.exe'
 $game = '.\Samples\Games\Meridian'
-$scripts = '.\build\managed\bin\Meridian\release\Meridian.dll'
+$scripts = '.\out\Managed\bin\Meridian\release\Meridian.dll'
 & $player --scene "$game\Assets\Game.scene.json" --library "$game\Assets\Game.library.json" --scripts $scripts --frames 100 --input "$game\Unlock.input.json" --verify --diagnostics
 ```
 
@@ -94,9 +97,9 @@ Use `--bindings FILE` to replace physical controls by name. `--record NEW.crepla
 For a repeatable offscreen run, use a new filename. Fifteen frames advance 60 ticks. The final image above uses these settings.
 
 ```powershell
-$player = '.\build\managed\bin\Cosmic.Player\release\Cosmic.Player.exe'
-& $player --frames 15 --size 1920x1080 --validation --verify --diagnostics --capture build\Orbit.png
-& $player --frames 365 --size 1920x1080 --benchmark-csv build\Orbit.csv --verify
+$player = '.\out\Managed\bin\Cosmic.Player\release\Cosmic.Player.exe'
+& $player --frames 15 --size 1920x1080 --validation --verify --diagnostics --capture out\Orbit.png
+& $player --frames 365 --size 1920x1080 --benchmark-csv out\Orbit.csv --verify
 ```
 
 `--verify` independently replays the selected trusted scripts and input using a headless project. It checks the tick count and a digest over every element of every world matrix. Script side effects can occur twice. `--window-check` uses a hidden window and injects movement, pause, a single step and resume through SDL. Supply at least six frames. `--raster` disables ray tracing. The [measurement guide](CoreEvidence.md) distinguishes offscreen submission from presentation.
@@ -174,8 +177,8 @@ Omit `-Player` to build and test the tools without Vulkan or SDL. The first buil
 
 ```powershell
 .\Tools\BuildManaged.ps1
-$tool = '.\build\managed\bin\Cosmic.Tools\release\Cosmic.Tools.exe'
-$game = '.\build\managed\bin\Orbit\release\Orbit.dll'
+$tool = '.\out\Managed\bin\Cosmic.Tools\release\Cosmic.Tools.exe'
+$game = '.\out\Managed\bin\Orbit\release\Orbit.dll'
 & $tool --scene .\Samples\Games\Orbit\Orbit.scene.json --scripts $game --ticks 60
 ```
 
@@ -187,7 +190,7 @@ In an imported game the [model tools](Models.md#place-and-import-through-mcp) li
 
 Trusted project launches can also [inspect and place project prefabs](Prefabs.md#use-from-mcp). Add `--allow-prefab-writes` to the trusted project stdio launch to grant the separate `prefab_capture` command.
 
-The server uses the [official C# MCP SDK](https://github.com/modelcontextprotocol/csharp-sdk) with a [pinned Core package](https://www.nuget.org/packages/ModelContextProtocol.Core/2.4.1). Launch it as a local stdio process from a compatible client. No network listener or automatic registration is involved. A launch opens one in-memory project. It does not attach to an existing game window. The following example enables the bundled preview player and permits saving copies in the existing `build/managed` directory.
+The dedicated `Cosmic.MCP` host accepts a stdio session only. The original `Cosmic.Tools --stdio` path remains supported. Both share the same transport and authoring services. The server uses the [official C# MCP SDK](https://github.com/modelcontextprotocol/csharp-sdk) with a [pinned Core package](https://www.nuget.org/packages/ModelContextProtocol.Core/2.4.1). Launch it as a local stdio process from a compatible client. No network listener or automatic registration is involved. A launch opens one in-memory project. It does not attach to an existing game window. The following example enables the bundled preview player and permits saving copies in the existing `out/Managed` directory.
 
 ```json
 {
@@ -195,14 +198,14 @@ The server uses the [official C# MCP SDK](https://github.com/modelcontextprotoco
     "cosmic": {
       "command": "dotnet",
       "args": [
-        "D:/CosmicEngineNew/build/managed/bin/Cosmic.Tools/release/Cosmic.Tools.dll",
+        "D:/CosmicEngineNew/out/Managed/bin/Cosmic.MCP/release/Cosmic.MCP.dll",
         "--stdio",
         "--scene", "D:/CosmicEngineNew/Samples/Games/Orbit/Observatory.scene.json",
         "--catalog", "D:/CosmicEngineNew/Samples/Games/Orbit/Orbit.assets.json",
         "--preview",
-        "--preview-cache", "D:/CosmicEngineNew/build/managed/OrbitCache",
-        "--scripts", "D:/CosmicEngineNew/build/managed/bin/Orbit/release/Orbit.dll",
-        "--save-directory", "D:/CosmicEngineNew/build/managed"
+        "--preview-cache", "D:/CosmicEngineNew/out/Managed/OrbitCache",
+        "--scripts", "D:/CosmicEngineNew/out/Managed/bin/Orbit/release/Orbit.dll",
+        "--save-directory", "D:/CosmicEngineNew/out/Managed"
       ]
     }
   }
@@ -232,7 +235,7 @@ Use `scene_assets` to discover meshes, materials and required slot counts. `scen
 
 ### Imported assets through MCP
 
-For Meridian replace the scene in the configuration above, use `--library` with the full path to `Samples/Games/Meridian/Assets/Game.library.json` in place of the catalog, and supply `build/managed/bin/Meridian/release/Meridian.dll` as the trusted scripts. Use absolute paths throughout. The library adds four inspection tools to the catalog tool set, for 37 tools with registered scripts before optional previews and save-copy, or 39 with both. A recording brings this to 41. If the assembly declares any `[Observe]` fields, add one more tool for `play_observe`. For example, Switchyard with a library, preview and recording but no save directory offers 41 tools.
+For Meridian replace the scene in the configuration above, use `--library` with the full path to `Samples/Games/Meridian/Assets/Game.library.json` in place of the catalog, and supply `out/Managed/bin/Meridian/release/Meridian.dll` as the trusted scripts. Use absolute paths throughout. The library adds four inspection tools to the catalog tool set, for 37 tools with registered scripts before optional previews and save-copy, or 39 with both. A recording brings this to 41. If the assembly declares any `[Observe]` fields, add one more tool for `play_observe`. For example, Switchyard with a library, preview and recording but no save directory offers 41 tools.
 
 Use [named buttons](Actions.md#drive-a-game-from-c-or-mcp) with `play_step`. Only the operator can choose a recording when starting the host. [Inspect or follow a recording](Actions.md#give-a-recording-to-an-agent) in ranges, branch from any tick or compare the final matrix fingerprint.
 
@@ -307,16 +310,16 @@ The [stress check](../Tests/Managed/Checks/McpStress.cs) runs the extracted star
 After building the managed checks, point `$starter` at an unmodified local copy. Give the check a new CSV path. A longer run can use up to 100,000 cycles within its ten-minute timeout. See [the recorded checks](CoreEvidence.md#long-running-mcp-session).
 
 ```powershell
-$starter = (Get-Item 'build\Windows-206\Starter\Extracted project Ω').FullName
+$starter = (Get-Item 'D:\My Games\Fresh extracted managed starter').FullName
 & "$starter\Project.ps1" -BuildOnly
-dotnet .\build\managed\bin\Cosmic.Checks\release\Cosmic.Checks.dll --mcp-stress $starter 8192 build\mcp-cycles.csv
+dotnet .\out\Managed\bin\Cosmic.Checks\release\Cosmic.Checks.dll --mcp-stress $starter 8192 out\mcp-cycles.csv
 ```
 
 The [imported game stress check](../Tests/Managed/Checks/ImportSoak.cs) keeps a Meridian server open and edits a private project copy. Each cycle creates two objects, undoes the creation, submits competing reloads, solves the game over 400 ticks, ends play and checks redo and subtree deletion. It also alternates source textures and periodically tests a partial save. The output folder contains a CSV of reload times, process memory, handles and command counts. The case uses a trusted script assembly supplied on the command line.
 
 ```powershell
 & "$starter\Project.ps1" -Meridian -BuildOnly
-$checks = '.\build\managed\bin\Cosmic.Checks\release\Cosmic.Checks.dll'
+$checks = '.\out\Managed\bin\Cosmic.Checks\release\Cosmic.Checks.dll'
 $scripts = "$starter\Meridian\bin\Release\net10.0\Game.dll"
 $tools = "$starter\bin\Cosmic.Tools\release\Cosmic.Tools.dll"
 dotnet $checks --import-soak "$starter\Meridian\Assets" $scripts $tools 2048 build

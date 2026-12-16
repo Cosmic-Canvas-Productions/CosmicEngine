@@ -7,12 +7,12 @@ The renderer shares the Y-up Sponza FBX between rasterization, world-space ray q
 Run these commands from the repository root in PowerShell. Use different output paths for comparisons.
 
 ```powershell
-$sample = ".\build\Release\CosmicSandbox.exe"
-& $sample --quality high --frames 64 --size 1920x1080 --fog 0.003 --capture build/courtyard.png
-& $sample --lighting golden --fog 0.006 --wet 0.53 --puddles 0.85 --frames 64 --capture build/evening.png
-& $sample --view 3 --lighting night --lamps mesh --meter auto --frames 64 --capture build/lamps.png
-& $sample --gi cache --taa on --ev100 11 --size 512x288 --frames 64 --capture build/realtime.exr
-& $sample --path-trace --spp 4 --ev100 11 --size 512x288 --frames 128 --capture build/reference.exr
+$sample = ".\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe"
+& $sample --quality high --frames 64 --size 1920x1080 --fog 0.003 --capture out/courtyard.png
+& $sample --lighting golden --fog 0.006 --wet 0.53 --puddles 0.85 --frames 64 --capture out/evening.png
+& $sample --view 3 --lighting night --lamps mesh --meter auto --frames 64 --capture out/lamps.png
+& $sample --gi cache --taa on --ev100 11 --size 512x288 --frames 64 --capture out/realtime.exr
+& $sample --path-trace --spp 4 --ev100 11 --size 512x288 --frames 128 --capture out/reference.exr
 ```
 
 For linear comparisons specify the same EV100, exposure compensation, camera, lighting and dimensions. Presets choose different exposures for sky IBL and the darker occluded courtyard. Allow several dozen frames for the image and world caches to settle. The first frame deliberately spends more rays. Use `--validation` for correctness runs, then repeat without it for performance measurements.
@@ -35,7 +35,7 @@ For linear comparisons specify the same EV100, exposure compensation, camera, li
 | `--aperture-mm`, `--focus` | Set the shared camera's physical aperture **radius** in millimeters and focus plane in meters. Zero aperture gives a pinhole |
 | `--eye X Y Z --target X Y Z --fov 67` | Place the camera in world meters with a vertical field of view in degrees |
 | `--tour --fps 30`, `--at 8` | Run five six-second camera shots at a fixed timestep, start at a time in seconds, or use `--at` alone for a still |
-| `--frames 900 --sequence build/tour` | Write one numbered PNG per rendered frame. Supply an empty destination or a new directory |
+| `--frames 900 --sequence out/tour` | Write one numbered PNG per rendered frame. Supply an empty destination or a new directory |
 | `--benchmark`, `--profile` | Report GPU timestamp distributions or inspect individual passes. The benchmark separates cuts, warm-up and steady frames |
 | `--capture name.png` | Save the final SDR image including the active display transform |
 | `--capture name.exr` | Save exposed linear RGB including focus blur, before bloom and metering, using the [camera precision](#solar-disk-and-camera-range) or progressive FP32 |
@@ -63,7 +63,7 @@ The 22 lanterns in the FBX each contain eight diffuser triangles and 368 bulb tr
 
 When tracing is off, the [CPU projection](../Engine/Renderer/EmitterProjection.cpp) computes area centroids for flat groups. For curved details it projects the clamped cosine onto Legendre terms through degree two and checks the fit against the original triangle normals in 26 directions. Unsupported shapes stay on triangle integration. [The shader](../Engine/Renderer/EmitterProjection.slang) estimates the solid angle of each group at the receiver and evaluates the material and participating medium along the flux-weighted direction. It blends into 48 actual triangle samples near the light, near the tangent plane and for narrow specular responses, including the water coating. At close range a small physical patch can occupy much of the hemisphere. For sources with up to 512 triangles the shader transitions to direct integration of the spherical image. It bisects long great-circle edges up to four times, weights each directional sample by the solid angle of its spherical triangle and computes the medium path length from the emitting plane. This estimates unoccluded direct illumination. Hardware and software rays continue to test visibility at sampled emitter points.
 
-[The raster-light test](../Tests/CompareRasterLights.cmake) isolates the arcade, a nearby lamp, wet paving and textiles without daylight. It compares linear HDR output against both the previous 24-sample rule and a 512-sample reference. Reproduce the latter at a small extent with `--rays off --view 3 --sky-lux 0 --sun-lux 0 --ev100 6 --taa off --no-optics --size 480x270 --raster-light-samples 512 --frames 1 --capture build/lamps-dense.exr`.
+[The raster-light test](../Tests/CompareRasterLights.cmake) isolates the arcade, a nearby lamp, wet paving and textiles without daylight. It compares linear HDR output against both the previous 24-sample rule and a 512-sample reference. Reproduce the latter at a small extent with `--rays off --view 3 --sky-lux 0 --sun-lux 0 --ev100 6 --taa off --no-optics --size 480x270 --raster-light-samples 512 --frames 1 --capture out/lamps-dense.exr`.
 
 The path tracer chooses triangles uniformly by area over the entire emitter. It converts the area density to solid angle using distance squared divided by A times the emitting cosine. An explicit connection and a continuation that reaches the lamp use [complementary MIS weights](https://www.pbr-book.org/4ed/Light_Transport_I_Surface_Reflection/A_Better_Path_Tracer). This also applies at scattering events in fog. For interactive GI, the direct-light estimator accounts for lamp hits. Glossy and diffuse rays stop on emitters and receive the medium contribution up to that point. Each filtered result therefore contains a single estimate of direct lamp emission.
 
@@ -90,8 +90,8 @@ absorption = 1 - R - T
 [Ray queries](../Engine/Renderer/Trace.slang) keep panes on a separate mask. Explicit connections multiply transmission at each crossing. Indirect rays and the path tracer sample reflection or transmission proportional to their energy. A straight transmission preserves the previous directional sampling density and light vertex. A mirror turn has no competing direct light sample. A path is limited to 16 pane events, separate from the reference bounce budget.
 
 ```powershell
-& $sample --eye -1.7 2.4 -4.5 --target -1.7 2.4 -6.2 --fov 40 --ev100 8.6 --frames 64 --capture build/window.png
-& $sample --eye 2.5 2.2 4.93 --target 2.19 2.9 6.18 --fov 43 --ev100 8.5 --frames 64 --capture build/arch.png
+& $sample --eye -1.7 2.4 -4.5 --target -1.7 2.4 -6.2 --fov 40 --ev100 8.6 --frames 64 --capture out/window.png
+& $sample --eye 2.5 2.2 4.93 --target 2.19 2.9 6.18 --fov 43 --ev100 8.5 --frames 64 --capture out/arch.png
 ```
 
 The [glass test](../Tests/PaneChecks.cpp) compares `--debug glass` at 320 × 128 with explicit ray splitting and internal absorption. `--debug pane-hit` encodes first-surface reflection, transmission and the combined shadow connection through all panes up to the receiver in RGB. The stack test checks the number of layers at every visible pixel and compares reflections with the path tracer. To see the unattenuated receiver use `--glass-ior 1 --glass-absorption 0`.
@@ -101,9 +101,9 @@ The [glass test](../Tests/PaneChecks.cpp) compares `--debug glass` at 320 × 128
 The default `--sky panorama` preserves the imported Kloppenheim lighting. Choose `--sky atmosphere` to couple daylight to a spherical Earth model. The same source drives surface illumination, shadow rays, sky appearance, reflections and scattering in local fog. These commands exercise the physical sky from inside and above the courtyard.
 
 ```powershell
-& $sample --sky atmosphere --fog 0.003 --frames 64 --capture build/sky.png
-& $sample --sky atmosphere --lighting morning --meter auto --frames 64 --capture build/arcades.png
-& $sample --sky atmosphere --eye 0 25 0 --target 1 25.25 0 --sun-angle 3 2 --ev100 11 --capture build/horizon.png
+& $sample --sky atmosphere --fog 0.003 --frames 64 --capture out/sky.png
+& $sample --sky atmosphere --lighting morning --meter auto --frames 64 --capture out/arcades.png
+& $sample --sky atmosphere --eye 0 25 0 --target 1 25.25 0 --sun-angle 3 2 --ev100 11 --capture out/horizon.png
 ```
 
 | Physical control | Interpretation |
@@ -156,8 +156,8 @@ Compare `--debug filtered-sun` and `--debug sun-reference` at the same timestamp
 
 ```powershell
 $motion = '--sun-time', '2026-06-21T11:24:00Z', '--day-rate', '960', '--fps', '30', '--frames', '26', '--size', '451x257'
-& $sample @motion --debug filtered-sun --capture build/shadow.exr
-& $sample @motion --debug sun-reference --capture build/shadow-reference.exr
+& $sample @motion --debug filtered-sun --capture out/shadow.exr
+& $sample @motion --debug sun-reference --capture out/shadow-reference.exr
 ```
 
 [Direct lighting](../Engine/Renderer/Standard/CacheGather.slang) predicts penumbras with a cross of five samples from the previous visibility field. A moving receiver follows its own velocity. For predicted edges or points outside the prior frame the disk budget rises to 4, 8 or 16 rays for Balanced, High or Ultra. At solar travel above 0.05 radii per frame, High and Ultra use 12 and 24. This decision happens before tracing the first ray, so the first few samples cannot bias the estimate by ending it early. The indirect sampling control is independent.
@@ -172,7 +172,7 @@ The [penumbra regression](../Tests/ComparePenumbra.cmake) checks fast and slow s
 
 ```powershell
 & $sample --clouds 0.60 --wind 14 -5 --fog 0.003 --meter auto --tour
-& $sample --clouds 0.84 --debug cloud-shadow --size 256x256 --capture build/beam.exr
+& $sample --clouds 0.84 --debug cloud-shadow --size 256x256 --capture out/beam.exr
 & $sample --clouds 0.50 --eye 0 25 0 --target 1 25.72 0 --fov 66 --sun-angle 16 24 --ev100 13.25
 ```
 
@@ -198,8 +198,8 @@ At fixed sun direction each small wind step reprojects the sky from the scatteri
 ```powershell
 $weather = '--sun-time', '2026-06-21T11:24:00Z', '--day-rate', '480', '--clouds', '.55', '--wind', '3.8', '2.3'
 & $sample @weather --garden both --fabric banners --breeze 3.8 2.3 --fog .003 --tour --meter auto --local-exposure .9
-& $sample @weather --debug sky --size 768x384 --frames 33 --fps 30 --capture build/sky-motion.exr
-& $sample @weather --debug sky --size 768x384 --frames 33 --fps 30 --sky-update full --capture build/sky-full.exr
+& $sample @weather --debug sky --size 768x384 --frames 33 --fps 30 --capture out/sky-motion.exr
+& $sample @weather --debug sky --size 768x384 --frames 33 --fps 30 --sky-update full --capture out/sky-full.exr
 ```
 
 When solar direction changes, reusing the previous sky color would drag a bright halo behind the sun. [Sky](../Engine/Renderer/Vulkan/Sky.cpp) instead stores the opacity, distance and height moments, ambient weight and four integrals of self-shadowing for each direction. These fields use two pairs of RGBA16F textures, 40 MiB in total, allocated on the first animated solar sky with clouds. Their horizontal orientation stays fixed until the next complete integration. Wind advects the fields with bicubic filtering. With no wind the stored columns stay in place.
@@ -227,9 +227,9 @@ Let `L(v)` denote the loss and `Lavg` its average. For a Schlick interface with 
 Direct lights and the path tracer evaluate both lobes. The real-time gather uses its glossy channel for single reflection, and its broad channel for recycled energy plus the substrate. The surface cache retains the hemispherical mean for view-independent propagation. Over wet stone this model applies to the exposed fraction. The covered fraction uses the separate dielectric film.
 
 ```powershell
-& $sample --debug furnace --size 384x192 --capture build/furnace.exr
-& $sample --debug reciprocity --size 384x192 --capture build/swap.exr
-ctest --test-dir build -C Release -R renderer.furnace -V
+& $sample --debug furnace --size 384x192 --capture out/furnace.exr
+& $sample --debug reciprocity --size 384x192 --capture out/swap.exr
+ctest --test-dir out/Build/win-x64/Desktop -C Release -R renderer.furnace -V
 ```
 
 [The GPU charts](../Engine/Renderer/Standard/MaterialChart.slang) use 24 × 12 tiles. Each 16 × 16 furnace tile integrates 8,192 pairs of cosine and visible-normal directions across one view cosine and roughness. Red is a perfect conductor, green is a white dielectric and blue is a conductor with F0 of 0.72. The [comparison](../Tests/FurnaceChecks.cpp) uses an independent double-precision [spherical cap integral](https://diglib.eg.org/items/987213c5-5430-482a-80e5-a488327e3829). In the second chart, transposing a tile exchanges light and view at fixed relative azimuth and roughness. Compare linear EXRs to preserve values above one.
@@ -257,7 +257,7 @@ The standard shader ABI reserves [SPIR-V specialization ID](https://docs.shader-
 ## Textile reflection and transmission
 
 ```powershell
-& $sample --fabric both --sky atmosphere --fog 0.003 --at 8.6 --frames 48 --capture build/brocade.png
+& $sample --fabric both --sky atmosphere --fog 0.003 --at 8.6 --frames 48 --capture out/brocade.png
 & $sample --fabric shade --eye 1.94 2.4 -0.5 --target 2.16 7.5 0 --fov 55 --ev100 11
 ```
 
@@ -276,7 +276,7 @@ Use `--debug sheet-furnace` and `--debug sheet-reciprocity` at 384 × 192. RGB c
 ## Foliage and flowers
 
 ```powershell
-& $sample --garden both --at 26.5 --lighting golden --sky atmosphere --meter auto --frames 48 --capture build/balcony.png
+& $sample --garden both --at 26.5 --lighting golden --sky atmosphere --meter auto --frames 48 --capture out/balcony.png
 & $sample --garden citrus --eye 2.71 1.64 0.62 --target 4.25 1.42 1.84 --fov 66 --meter auto
 & $sample --garden ivy --eye 1.63 5.7 1.08 --target 3.21 5.6 2.76 --fov 56 --meter auto
 ```
@@ -301,9 +301,9 @@ Use `--debug leaf-optics` at 384 × 192 for RGB reflection, transmission and abs
 Use `--rays software` to create the device without hardware ray-tracing features, including on an RT-capable GPU. The reference then runs as 8×8 Vulkan compute groups with a 32-bit RGBA storage image. Lighting and fog use the same triangle traversal. Software raster lighting defaults to direct visibility plus the panorama. Add `--gi cache` to run surface transport as well. In automatic mode, a device without ray queries normally selects the raster fallback. An explicit reference, GI or ray geometry request can select software traversal.
 
 ```powershell
-& $sample --rays software --path-trace --spp 1 --frames 32 --size 384x216 --capture build/software.exr
-& $sample --rays hardware --path-trace --spp 1 --frames 32 --size 384x216 --capture build/hardware.exr
-& $sample --rays software --debug ray-hit --size 320x180 --capture build/hits.exr
+& $sample --rays software --path-trace --spp 1 --frames 32 --size 384x216 --capture out/software.exr
+& $sample --rays hardware --path-trace --spp 1 --frames 32 --size 384x216 --capture out/hardware.exr
+& $sample --rays software --debug ray-hit --size 320x180 --capture out/hits.exr
 ```
 
 [TriangleHierarchy](../Engine/Assets/TriangleHierarchy.cpp) partitions mesh-local triangles by a binned surface-area heuristic on all three axes. [BakeSurfaces](../Tools/BakeSurfaces.cpp) also produces `Sponza.cbvh`. The loader checks mesh identity, ranges, child containment, reachability, primitive coverage and stack limits before upload. The two-level structure follows the [PBRT BVH discussion](https://pbr-book.org/4ed/Primitives_and_Intersection_Acceleration/Bounding_Volume_Hierarchies). Mesh nodes share one static buffer. An [instance tree](../Engine/Renderer/Vulkan/SoftwareWorld.cpp) is rebuilt in a fenced frame slot on edits. The inverse affine ray transform leaves direction length intact so the world-space ray parameter stays comparable across instances.
@@ -358,8 +358,8 @@ The [Vulkan cache](../Engine/Renderer/Vulkan/SurfaceCache.cpp) appends the affec
 
 ```powershell
 & $sample --animate-column --fps 30 --frames 120 --gi cache --profile --benchmark
-& $sample --animate-column --scene-time 0.75 --frames 64 --capture build/held.exr
-& $sample --animate-column --scene-time 0.75 --path-trace --spp 4 --frames 128 --capture build/held-ref.exr
+& $sample --animate-column --scene-time 0.75 --frames 64 --capture out/held.exr
+& $sample --animate-column --scene-time 0.75 --path-trace --spp 4 --frames 128 --capture out/held-ref.exr
 ```
 
 The duplicate column follows a four-second loop through the courtyard. A mesh can also [change shape](Deformation.md) with its transform held fixed. Space pauses the animation. `--scene-time` holds the simulation at a specified second independently of the camera timeline. The default progressive renderer freezes the scene while it accumulates samples. For an animated shutter, use [explicit subframes](#animated-path-traced-exposures).
@@ -407,7 +407,7 @@ To compare both backends, run the same camera with each `--gather` setting and k
 For a performance check on the RTX 5070 Ti, I measured the first six seconds of the tour at 2560×1440 High, with 8 warm-up frames out of 180. The command below uses the moving set. Remove the garden, fabric and breeze flags for the supplied architecture alone. Compare separate runs after the pipeline cache has warmed up.
 
 ```powershell
-.\build\Release\CosmicSandbox.exe --benchmark --present immediate --tour --fps 30 --frames 180 --size 2560x1440 --quality high --meter auto --fog .003 --garden both --fabric both --breeze 3.8 2.3 --gather grouped
+.\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe --benchmark --present immediate --tour --fps 30 --frames 180 --size 2560x1440 --quality high --meter auto --fog .003 --garden both --fabric both --breeze 3.8 2.3 --gather grouped
 ```
 
 | Scene | Median GPU, fragment | Median GPU, grouped | Grouped gather alone | Grouped, CPU prepare through present |
@@ -436,7 +436,7 @@ Use `--debug ray-budget --frames 48` to see the actual last-frame allocation. Tu
 For a 2560×1440 output with a 1707×960 deferred input, try
 
 ```powershell
-.\build\Release\CosmicSandbox.exe --size 2560x1440 --render-scale .6666667 --tour --fps 30 --shutter-angle 180 --fog .003 --meter auto
+.\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe --size 2560x1440 --render-scale .6666667 --tour --fps 30 --shutter-angle 180 --fog .003 --meter auto
 ```
 
 Set `RendererOptions::renderScale` from 0.5 to 1. [Change it while playing](UsingRenderer.md#changing-resolution-while-playing) using **U** or **Shift + U**. Each internal dimension rounds separately to the nearest pixel. The default 1 keeps native resolution. A smaller value requires a lit deferred view with temporal AA and filterable HDR color. Visibility, G-buffer, AO, camera lighting and the fog grid scale with the input. The projection preserves the output aspect ratio. The surface cache and shadow map keep their own resolutions. When switching to the reference integrator with **P**, it always runs at the full output size. Resize and path switches rebuild the targets and clear history.
@@ -464,7 +464,7 @@ The implementation follows [PBRT's path tracer](https://pbr-book.org/4ed/Light_T
 Press **J** to toggle the paving override. It preserves the FBX and selects upward-facing triangles of the stone bound to `floor_1stfloor_01`, including the gallery where that material recurs. `--debug surface` shows perceptual roughness, metalness and encoded coverage in RGB. The following camera looks along the reflections.
 
 ```powershell
-& $sample --eye 7.5 0.62 -0.5 --target -6 1.32 0 --fov 67 --wet 0.61 --puddles 0.88 --film-roughness 0.085 --ev100 10 --frames 64 --capture build/water.png
+& $sample --eye 7.5 0.62 -0.5 --target -6 1.32 0 --fov 67 --wet 0.61 --puddles 0.88 --film-roughness 0.085 --ev100 10 --frames 64 --capture out/water.png
 ```
 
 | Parameter | Default | Meaning |
@@ -516,9 +516,9 @@ A uniform sun with angular radius `r` and direct normal illuminance `E` has radi
 The [camera model](../Engine/Renderer/Photography.hpp) describes a thin lens with a vertical film gate. Millimeters are used at the command line for optical lengths and meters for scene distances. The C++ helpers take meters. Both cameras default to a pinhole. Try a focus pull across the pillars and a six-blade lamp study.
 
 ```powershell
-.\build\Release\CosmicSandbox.exe --at 7.5 --focal-mm 45 --f-stop 1.4 --focus 2 --rack-focus 12 4 --blades 7
-.\build\Release\CosmicSandbox.exe --view 3 --lighting blue --focus 1.1 --aperture-mm 68 --blades 6 --blade-angle 17
-.\build\Release\CosmicSandbox.exe --at 9.4 --focal-mm 38 --f-stop 2 --shutter 0.008 --iso 100 --focus 5
+.\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe --at 7.5 --focal-mm 45 --f-stop 1.4 --focus 2 --rack-focus 12 4 --blades 7
+.\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe --view 3 --lighting blue --focus 1.1 --aperture-mm 68 --blades 6 --blade-angle 17
+.\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe --at 9.4 --focal-mm 38 --f-stop 2 --shutter 0.008 --iso 100 --focus 5
 ```
 
 | Input | Effect |
@@ -553,15 +553,15 @@ The raster filter caps the equivalent radius at 24, 48 or 64 pixels for Balanced
 For a 180° shutter in a 30 fps shot, run
 
 ```powershell
-.\build\Release\CosmicSandbox.exe --tour --fps 30 --shutter-angle 180 --fog 0.003
-.\build\Release\CosmicSandbox.exe --at 7.5 --fps 30 --shutter-angle 180 --frames 48 --capture build/arc.exr
-.\build\Release\CosmicSandbox.exe --at 7.5 --fps 30 --shutter-angle 180 --path-trace --spp 8 --frames 64 --capture build/arc-path.exr
+.\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe --tour --fps 30 --shutter-angle 180 --fog 0.003
+.\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe --at 7.5 --fps 30 --shutter-angle 180 --frames 48 --capture out/arc.exr
+.\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe --at 7.5 --fps 30 --shutter-angle 180 --path-trace --spp 8 --frames 64 --capture out/arc-path.exr
 ```
 
 - `--shutter-angle` accepts 0 to 360 degrees. It controls motion only. A 180° opening spans half a frame, or 1/60 s at 30 fps. The default is zero.
 - For photographic exposure, use `--f-stop 2.8 --shutter 0.008 --iso 100`. The duration in seconds sets both EV100 and blur. Blur is limited to one frame even on a shorter frame interval. Choose duration or angle. With only ISO and aperture, exposure assumes 1/125 s and blur stays off.
 - `--at` without `--tour` holds the scene still for accumulation. It also samples the preceding camera pose on that shot, so the resulting still includes motion. At a cut, no trajectory crosses into the preceding shot. Without a track or movement there is no blur.
-- `--tour --fps 30 --frames 90 --sequence-exr build/take` writes 90 exposed linear files starting at `frame-000000.exr`. Choose an empty output range. The sandbox checks every destination before rendering and refuses to replace existing frames. Use `--capture-lens` to include optics and metering or `--sequence` for display PNGs.
+- `--tour --fps 30 --frames 90 --sequence-exr out/take` writes 90 exposed linear files starting at `frame-000000.exr`. Choose an empty output range. The sandbox checks every destination before rendering and refuses to replace existing frames. Use `--capture-lens` to include optics and metering or `--sequence` for display PNGs.
 
 Enable `RendererOptions::motionBlur` and supply a frame fraction in `View::shutter`. The [raster implementation](../Engine/Renderer/MotionBlur.slang) follows the tile and neighborhood velocity approach of [Guertin, McGuire and Nowrouzezahrai](https://research.nvidia.com/sites/default/files/pubs/2013-11_A-Fast-and/Guertin2013MotionBlur-small.pdf). Deferred motion includes rigid instances. Forward motion and fixed-time studies reproject the camera from axial depth. Distant sky rays respond to rotation. Subtract the projection jitter difference before integrating a centered, uniform shutter. Reject nearer taps with incompatible trajectories and test the dominant moving foreground separately. The maximum radius is 16, 32 or 48 pixels with 8, 16 or 32 sample pairs on Balanced, High or Ultra.
 
@@ -574,14 +574,14 @@ The raster pass integrates the resolved image after defocus, before exposure ada
 Use this mode to check temporal reconstruction or render a take with moving objects, shadows and reflections. For a photograph centered at one second in the simulation, run
 
 ```powershell
-$sample = ".\build\Release\CosmicSandbox.exe"
-& $sample --path-trace --spp 8 --subframes 32 --fps 30 --shutter-angle 180 --fabric both --breeze 3.8 2.3 --scene-time 1 --eye 5.2 4.12 -.53 --target 3.92 4.49 -2.37 --fov 64 --size 960x540 --capture build/banner.exr
+$sample = ".\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe"
+& $sample --path-trace --spp 8 --subframes 32 --fps 30 --shutter-angle 180 --fabric both --breeze 3.8 2.3 --scene-time 1 --eye 5.2 4.12 -.53 --target 3.92 4.49 -2.37 --fov 64 --size 960x540 --capture out/banner.exr
 ```
 
 For 24 successive pictures at 24 fps with 64 samples per pixel in each image, run
 
 ```powershell
-& $sample --path-trace --spp 4 --subframes 16 --fps 24 --shutter-angle 180 --tour --at 24 --garden both --fabric both --breeze 3.8 2.3 --first-frame 0 --frames 24 --size 960x540 --sequence-exr build/descent
+& $sample --path-trace --spp 4 --subframes 16 --fps 24 --shutter-angle 180 --tour --at 24 --garden both --fabric both --breeze 3.8 2.3 --first-frame 0 --frames 24 --size 960x540 --sequence-exr out/descent
 ```
 
 - `--subframes N` divides the open interval into 1–65,536 equal strata per output image. Each scene evaluation traces `--spp` paths per pixel. More strata help fast or curved movement. With zero duration all strata evaluate one instant. This lets a sequence integrate a high sample count at each successive animation pose.
@@ -618,7 +618,7 @@ The [lens pass](../Engine/Renderer/Optics.slang) redistributes HDR light across 
 Try the noon courtyard with the sunlit paving and shaded arcade in the same frame. Press **B** to compare local exposure with global exposure. **M** independently bypasses the meter. Keep the shot still when comparing ACES and AgX with **T**.
 
 ```powershell
-.\build\Release\CosmicSandbox.exe --size 1600x900 --quality high --fabric banners --garden both --sky atmosphere --fog .003 --meter auto --local-exposure 1
+.\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe --size 1600x900 --quality high --fabric banners --garden both --sky atmosphere --fog .003 --meter auto --local-exposure 1
 ```
 
 | Parameter | Default | Effect |

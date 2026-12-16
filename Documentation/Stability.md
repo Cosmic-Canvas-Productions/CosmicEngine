@@ -7,8 +7,8 @@ Use the [short timing runs](../Tools/MeasureRenderer.ps1) for performance compar
 In PowerShell at the repository root, use a fresh filename and a build with Sponza. This command runs 20 complete camera loops with animated plants, fabric, the atmosphere and a second viewport. The primary view and inset share the [texture budget](TextureStreaming.md). The 30 Hz rate controls the simulation. The actual elapsed time depends on the GPU, disk, validation and other workloads.
 
 ```powershell
-$csv = "build/tour-$(Get-Date -Format yyyyMMdd-HHmmss).csv"
-./build/Release/CosmicSandbox.exe --validation --size 1280x720 --quality high --offscreen --tour --fps 30 --meter auto --fog .003 --sky atmosphere --fabric both --garden both --breeze 3.8 2.3 --inset --texture-mib 256 --upload-kib 2048 --soak-csv $csv --soak-interval 900 --frames 18000
+$csv = "out/tour-$(Get-Date -Format yyyyMMdd-HHmmss).csv"
+./out/Build/win-x64/Desktop/Release/CosmicSandbox.exe --validation --size 1280x720 --quality high --offscreen --tour --fps 30 --meter auto --fog .003 --sky atmosphere --fabric both --garden both --breeze 3.8 2.3 --inset --texture-mib 256 --upload-kib 2048 --soak-csv $csv --soak-interval 900 --frames 18000
 if ($LASTEXITCODE) { throw 'Renderer failed' }
 ./Tools/ReadSoak.ps1 $csv -ExpectedFrames 18000 -Cameras 2 -SkipIntervals 1
 ```
@@ -32,13 +32,13 @@ Use a separate build to check the engine's C++ code with [MSVC AddressSanitizer]
 ```powershell
 where.exe clang_rt.asan_dynamic-x86_64.dll
 if ($LASTEXITCODE) { throw 'Open an x64 developer shell with MSVC AddressSanitizer installed' }
-cmake -S . -B build/asan -A x64 -DCOSMIC_SPONZA=OFF -DCOSMIC_COOK_BC7=OFF `
+cmake -S . -B out/Build/win-x64/ASan -A x64 -DCOSMIC_SPONZA=OFF -DCOSMIC_COOK_BC7=OFF `
     "-DCMAKE_CXX_FLAGS_RELEASE:STRING=/O2 /Ob2 /DNDEBUG /fsanitize=address /Z7" `
     "-DCMAKE_EXE_LINKER_FLAGS_RELEASE:STRING=/DEBUG:FULL /INCREMENTAL:NO /OPT:REF /OPT:ICF"
 if ($LASTEXITCODE) { throw 'Configuration failed' }
-cmake --build build/asan --config Release --target CosmicStandardTests CosmicGraphTests CosmicSceneTests --parallel 1
+cmake --build out/Build/win-x64/ASan --config Release --target CosmicStandardTests CosmicGraphTests CosmicSceneTests --parallel 1
 if ($LASTEXITCODE) { throw 'Build failed' }
-ctest --test-dir build/asan -C Release -V -R '^renderer[.](standard|graph|scene|spotlights|streaming|picking|pressure|sun[.]storage)$'
+ctest --test-dir out/Build/win-x64/ASan -C Release -V -R '^renderer[.](standard|graph|scene|spotlights|streaming|picking|pressure|sun[.]storage)$'
 if ($LASTEXITCODE) { throw 'Memory checks failed' }
 ```
 
@@ -51,8 +51,8 @@ This configuration instruments C++ including the renderer, engine libraries and 
 On 12 December 2026 the full garden ran through **120 loops** with Vulkan validation enabled on an RTX 5070 Ti. The [CSV](../build/long106.csv) and [exit log](../build/long106.log) belong to the same run. To repeat it, build the Sponza assets with `-DCOSMIC_COOK_BC7=ON`, then use these settings.
 
 ```powershell
-$csv = "build/hour-$(Get-Date -Format yyyyMMdd-HHmmss).csv"
-./build/Release/CosmicSandbox.exe --validation --size 1280x720 --quality high --offscreen --tour --fps 30 --meter auto --fog .003 --sky atmosphere --fabric both --garden both --breeze 3.8 2.3 --inset --texture-mib 96 --texture-format bc7 --cut-sampling adaptive --upload-kib 2048 --soak-csv $csv --soak-interval 900 --frames 108000
+$csv = "out/hour-$(Get-Date -Format yyyyMMdd-HHmmss).csv"
+./out/Build/win-x64/Desktop/Release/CosmicSandbox.exe --validation --size 1280x720 --quality high --offscreen --tour --fps 30 --meter auto --fog .003 --sky atmosphere --fabric both --garden both --breeze 3.8 2.3 --inset --texture-mib 96 --texture-format bc7 --cut-sampling adaptive --upload-kib 2048 --soak-csv $csv --soak-interval 900 --frames 108000
 if ($LASTEXITCODE) { throw 'Renderer failed' }
 ./Tools/ReadSoak.ps1 $csv -ExpectedFrames 108000 -Cameras 2 -SkipIntervals 1
 ```

@@ -25,9 +25,9 @@ Use `-Attach` to append a registered script, optionally setting fields in the sa
 In a source build, the same interface is available on [Cosmic.Tools](../Tools/Authoring/Inspector.cs). Supply a scene and its provider for asset checks. Paths, including the trusted DLL, come from the operator.
 
 ```powershell
-$tool = '.\build\managed\bin\Cosmic.Tools\release\Cosmic.Tools.exe'
+$tool = '.\out\Managed\bin\Cosmic.Tools\release\Cosmic.Tools.exe'
 $orbit = @('--scene','Samples\Games\Orbit\Observatory.scene.json','--catalog','Samples\Games\Orbit\Orbit.assets.json',
-           '--scripts','build\managed\bin\Orbit\release\Orbit.dll')
+           '--scripts','out\Managed\bin\Orbit\release\Orbit.dll')
 & $tool @orbit --inspect --object 1 --component 1001 --set 'Rate=-1.5' --save-as .\Reverse.scene.json
 .\PlayOrbit.cmd .\Reverse.scene.json
 ```

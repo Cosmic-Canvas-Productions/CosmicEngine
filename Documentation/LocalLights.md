@@ -9,7 +9,7 @@ The standard renderer accepts 64 local sources, including [mesh emitters](Transp
 Launch [the evening study](../Evening.cmd) after a [Release build](../README.md#build-on-windows). Use right mouse to look around and WASD with Q and E to move. K turns the camera-mounted light on and off in a `--spot` or `--flashlight` scene. The inset sees the same lighting as the primary camera. The light stays attached to the primary camera.
 
 ```powershell
-$app = ".\build\Release\CosmicSandbox.exe"
+$app = ".\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe"
 & $app --lighting night --lamp-scale .25 --fog .004 --flashlight 1700 --wet .72 --puddles .88
 & $app --lighting blue --fog .006 --spot 1820 -12.7 3.92 1.28 -14.97 2.43 0 10 23 2880
 ```
@@ -63,7 +63,7 @@ The finite emitter has directional radiance `I f(direction) / (π r²)`. [Surfac
 The scene, spotlight, panel and normal tests run without Sponza. The moving-light and HDR sequence tests use the supplied FBX.
 
 ```powershell
-ctest --test-dir build -C Release -R '^renderer\.(scene|spotlights|stationary|emitters\.near|normals|mobile\..*|software\..*|temporal\.hdr)$' -V
+ctest --test-dir out/Build/win-x64/Desktop -C Release -R '^renderer\.(scene|spotlights|stationary|emitters\.near|normals|mobile\..*|software\..*|temporal\.hdr)$' -V
 ```
 
 * [Numerical integration](../Tests/RenderScene.cpp) spans beams from 0.00055° to 90° outer half angle. The largest relative flux error was 2.31 × 10⁻⁷ or less in the Release test.

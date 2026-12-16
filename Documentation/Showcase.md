@@ -13,8 +13,8 @@ Use **U** to change the [render scale](UsingRenderer.md#changing-resolution-whil
 The [capture script](../Tools/CaptureShowcase.ps1) runs the renderer without an interactive window. It needs FFmpeg with libx264 and ffprobe on the path. From the repository root in PowerShell, run either command with a fresh output directory.
 
 ```powershell
-.\Tools\CaptureShowcase.ps1 -OutputDirectory build\Showcase
-.\Tools\CaptureShowcase.ps1 -Take Silk,Twilight -Size 1280x720 -Quality high -OutputDirectory build\Details
+.\Tools\CaptureShowcase.ps1 -OutputDirectory out\Showcase
+.\Tools\CaptureShowcase.ps1 -Take Silk,Twilight -Size 1280x720 -Quality high -OutputDirectory out\Details
 ```
 
 Open `Cosmic-Sponza.mp4` inside the chosen folder. The default edit contains 1,050 frames at 30 Hz, or 35 seconds. Rendering time depends on the GPU and disk. Each take keeps its PNG frames, renderer log and encoded clip alongside the final movie. Allow several GB of space for a 1080p run. The script refuses to reuse an existing destination.
@@ -38,9 +38,9 @@ The [README image](Sponza-Twilight.png) is frame 65 of Twilight, including the p
 A take's `Options` and the shared `common` settings describe every input. For example, take frame 66 from the gallery with this command. Run all 67 frames so that the motion and lighting histories see the same camera path.
 
 ```powershell
-$sample = '.\build\Release\CosmicSandbox.exe'
+$sample = '.\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe'
 $scene = '--sky', 'atmosphere', '--garden', 'both', '--fabric', 'banners', '--breeze', '3.8', '2.3', '--meter', 'auto', '--local-exposure', '.9'
-& $sample @scene --quality ultra --size 1920x1080 --fps 30 --frames 67 --tour --at 18.2 --sun-angle -168 47 --sky-kelvin 7900 --sun-kelvin 4400 --fog .004 --shutter-angle 108 --exposure -.35 --capture build/gallery.png
+& $sample @scene --quality ultra --size 1920x1080 --fps 30 --frames 67 --tour --at 18.2 --sun-angle -168 47 --sky-kelvin 7900 --sun-kelvin 4400 --fog .004 --shutter-angle 108 --exposure -.35 --capture out/gallery.png
 ```
 
 For linear measurements, change the output extension to `.exr` and review the [exposure and optics controls](Transport.md#exposure-and-optics). For asset credits see the [Sponza terms](../ArtExamples/main_sponza/credits_license.txt).

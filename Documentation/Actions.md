@@ -156,7 +156,7 @@ Replay checks the final 64-bit fingerprint of the ordered world transforms. It c
 Use the following commands in PowerShell after creating `Keys.creplay`. The first checks the recording without opening a graphics device. The last starts the stdio server with read access to that recording.
 
 ```powershell
-$bin = '.\build\managed\bin'
+$bin = '.\out\Managed\bin'
 $tools = "$bin\Cosmic.Tools\release\Cosmic.Tools.dll"
 $game = @('--scene','.\Samples\Games\Meridian\Assets\Game.scene.json',
           '--library','.\Samples\Games\Meridian\Assets\Game.library.json',

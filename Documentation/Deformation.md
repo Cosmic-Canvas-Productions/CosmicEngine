@@ -3,10 +3,10 @@
 The same indexed mesh drives the visible surface, depth, shadow casters, ray intersections, global illumination and motion vectors. Try the close view first. The sun catches the raised folds and passes through the cutouts onto the masonry.
 
 ```powershell
-$sample = ".\build\Release\CosmicSandbox.exe"
+$sample = ".\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe"
 & $sample --fabric both --breeze 3.8 2.3 --quality high --meter auto --fog .003 --eye 5.2 4.12 -.53 --target 3.92 4.49 -2.37 --fov 64
-& $sample --fabric both --breeze 3.8 2.3 --fps 30 --frames 53 --meter auto --fog .003 --eye 1.94 2.4 -.5 --target 2.16 7.5 0 --fov 55 --capture build/canopy.png
-& $sample --fabric both --breeze 3.8 2.3 --fps 30 --frames 180 --shutter-angle 180 --meter auto --tour --sequence build/brocade
+& $sample --fabric both --breeze 3.8 2.3 --fps 30 --frames 53 --meter auto --fog .003 --eye 1.94 2.4 -.5 --target 2.16 7.5 0 --fov 55 --capture out/canopy.png
+& $sample --fabric both --breeze 3.8 2.3 --fps 30 --frames 180 --shutter-angle 180 --meter auto --tour --sequence out/brocade
 ```
 
 `--breeze X Z` gives the horizontal courtyard wind in world meters per second. The accepted magnitude is at most 12 m/s. A zero breeze keeps the original meshes and instancing. `--wind X Z` independently sets cloud advection at altitude. Press Space to pause. `--scene-time 1.5` holds the scene at 1.5 seconds while moving the camera or accumulating a reference image. The first automated frame is at zero seconds unless `--at` sets the starting time. The 31st frame at 30 Hz is at one second.
@@ -74,7 +74,7 @@ Here `inverseBind[j]` maps mesh bind coordinates into the joint's bind frame and
 ```powershell
 & $sample --garden both --breeze 3.8 2.3 --quality high --meter auto --eye 2.71 1.64 .62 --target 4.25 1.42 1.84 --fov 66
 & $sample --garden both --breeze 3.8 2.3 --quality high --meter auto --eye 1.63 5.7 1.08 --target 3.21 5.6 2.76 --fov 56
-& $sample --garden both --fabric both --breeze 3.8 2.3 --scene-time 1 --frames 48 --meter auto --fog .003 --capture build/garden.png
+& $sample --garden both --fabric both --breeze 3.8 2.3 --scene-time 1 --frames 48 --meter auto --fog .003 --capture out/garden.png
 ```
 
 The [plant generator](../Samples/Renderer/Garden.cpp) builds an ordered hierarchy along the authored growth curves. Two joints bend a shoot, and the same weights that shape its rings locate the next fork. A leaf turns at its stem and twists along the blade. Fruit, stalk and calyx move as one piece. The hanging vines inherit their balcony arch. Ceramics, trunks, roots and fallen pieces stay fixed. A still garden uses six shared mesh assets. With wind enabled each of the 15 placements has its own pose.
@@ -115,7 +115,7 @@ Between physics ticks the sample interpolates the last two solved poses. Normal 
 ## Verification
 
 ```powershell
-ctest --test-dir build -C Release --output-on-failure -R "simulation.cloth|renderer.(graph|deformation|fabric|refresh|tracking)"
+ctest --test-dir out/Build/win-x64/Desktop -C Release --output-on-failure -R "simulation.cloth|renderer.(graph|deformation|fabric|refresh|tracking)"
 & $sample --validation --profile --fabric both --breeze 3.8 2.3 --frames 12 --quality high
 & $sample --benchmark --tour --present immediate --fabric both --breeze 3.8 2.3 --quality high --fps 30 --frames 300 --size 2560x1440 --meter auto --fog .003
 ```

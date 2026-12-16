@@ -108,10 +108,10 @@ The [script log](ScriptDiagnostics.md) records the active play generation, tick,
 Run the [CPU-only build](../README.md#engine-core) without a graphics toolchain. With a normal Release build, run these additional checks from the engine root.
 
 ```powershell
-cmake --build build --config Release --parallel 1
-ctest --test-dir build -C Release --output-on-failure -R '^(core\.|scene\.|content\.|application\.|performance\.|simulation\.lightwell|renderer\.(player|click|inset\.click|lightwell|smoke|headless\.smoke))'
-.\build\Release\CosmicMeasureCore.exe --window
-.\build\GalleryDemo\Release\CosmicLightwell.exe --runtime-check 4 --diagnostics
+cmake --build out/Build/win-x64/Desktop --config Release --parallel 1
+ctest --test-dir out/Build/win-x64/Desktop -C Release --output-on-failure -R '^(core\.|scene\.|content\.|application\.|performance\.|simulation\.lightwell|renderer\.(player|click|inset\.click|lightwell|smoke|headless\.smoke))'
+.\out\Build\win-x64\Desktop\Release\CosmicMeasureCore.exe --window
+.\out\Build\win-x64\Desktop\GalleryDemo\Release\CosmicLightwell.exe --runtime-check 4 --diagnostics
 ```
 
 [MeasureCore](../Tools/MeasureCore.cpp) reports distributions of batch averages, validates callback and key counts and checks for tracked allocations after warm-up. It measures the scheduler in isolation, the offscreen host and optionally a hidden window with one injected keyboard event per frame. Run the full GPU suite serially. Use the [standalone package verification](UsingRenderer.md#precompiled-windows-kit) to test the installed headers and precompiled libraries separately.
