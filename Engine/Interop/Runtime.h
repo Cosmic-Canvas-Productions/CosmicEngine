@@ -269,6 +269,12 @@ COSMIC_API int32_t cosmic_set_profile(CosmicRuntime* owner, CosmicStamp stamp, u
 // readers keep their own cursors. Stop and failed ticks retain data.
 COSMIC_API int32_t cosmic_read_profile(CosmicRuntime* owner, uint64_t after, CosmicTickSample* entries,
                                       uint32_t capacity, CosmicProfilePage* page);
+// JSON pages for the authorized host. An initial read uses session=after=0.
+// Up to 64 events, UTF-8 bytes without a terminator. No file or network IO.
+COSMIC_API int32_t cosmic_read_telemetry(CosmicRuntime* owner, uint64_t session, uint64_t after,
+                                        uint32_t limit, uint8_t* output, uint32_t capacity, uint32_t* written);
+COSMIC_API int32_t cosmic_set_telemetry(CosmicRuntime* owner, uint64_t session, uint64_t version,
+                                       uint32_t enabled, uint32_t clear);
 COSMIC_API int32_t cosmic_asset(CosmicRuntime* owner, uint32_t index, CosmicAsset* output);
 COSMIC_API int32_t cosmic_asset_users(CosmicRuntime* owner, uint32_t kind, uint64_t id, uint32_t offset,
                                       uint64_t* items, uint32_t capacity, uint32_t* written, uint32_t* next);

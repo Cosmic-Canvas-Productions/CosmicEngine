@@ -1,4 +1,5 @@
 #include "PlayerStream.hpp"
+#include <Core/Telemetry.hpp>
 
 #include <chrono>
 #include <iostream>
@@ -10,6 +11,7 @@ LevelAssetsPtr PlayerStream::Readers::read(const StreamPack& pack, const scene::
                                           const LevelAssetsPtr& previous, std::stop_token cancel) {
     // A speculative read must never stall cancellation behind another one.
     std::unique_lock lock(gate,std::try_to_lock);
+    trace::Span read(trace::Kind::AssetRead);
     return pack.prepare(scene,previous,cancel,lock.owns_lock() ? &workers : nullptr);
 }
 
@@ -23,7 +25,10 @@ PlayerStream::PlayerStream(scene::Session& scene, StreamPack store, uint64_t sta
     const auto combined=pack.together();
     warmed=combined.payload && combined.payload<=preloadLimit && combined.payload<=pack.payloadLimit() &&
            combined.upload<=uploadLimit;
-    active=warmed ? pack.prepareTogether({},&readers->workers) : selectFirst(scene);
+    if (warmed) {
+        trace::Span read(trace::Kind::AssetRead,0,"preload");
+        active=pack.prepareTogether({},&readers->workers);
+    } else active=selectFirst(scene);
     if (active->meshes().empty()) throw std::invalid_argument("The initial streamed level needs geometry");
     if (LevelUpload::requiredBytes(*active)>uploadLimit)
         throw std::length_error("Initial model upload exceeds the level limit");
@@ -31,6 +36,7 @@ PlayerStream::PlayerStream(scene::Session& scene, StreamPack store, uint64_t sta
 
 LevelAssetsPtr PlayerStream::selectFirst(const scene::Session& scene) const {
     if (restoring) {
+        trace::Span read(trace::Kind::AssetRead,restoring,"restore");
         auto level=pack.prepareLevel(restoring,active,{},&readers->workers);
         if (!level->meshes().empty()) return level;
         // A camera-only destination still needs one valid render model.
@@ -159,6 +165,7 @@ void PlayerStream::commit(const scene::Session& scene, Request& request) {
         return;
     }
     if (device && replace) {
+        trace::Span install(trace::Kind::GraphicsInstall);
         if (!request.upload) throw std::invalid_argument("Missing level upload");
         try { binding().replace(*device,scene,*request.upload); }
         catch (const DeviceLost&) {
@@ -173,11 +180,16 @@ void PlayerStream::commit(const scene::Session& scene, Request& request) {
     // Keep its leases charged during the next transition.
     restoring=0;
     if (replace) active=request.next;
-    if (reporting) report(request.usage,request.upload ? request.upload->uploadBytes() : 0,
-        std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count());
+    report(request.usage,request.upload ? request.upload->uploadBytes() : 0,
+        reporting ? std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count() : 0);
 }
 
 void PlayerStream::report(const StreamUsage& usage, uint64_t upload, double milliseconds) const noexcept {
+    trace::sample(trace::Kind::AssetBytes,usage.bytesRead);
+    trace::sample(trace::Kind::RetainedAssets,payloadBytes());
+    trace::sample(trace::Kind::AssetPeak,pack.peakBytes());
+    trace::sample(trace::Kind::AssetReuse,usage.reusedBytes);
+    trace::sample(trace::Kind::UploadBytes,upload);
     if (!reporting || !device) return;
     try {
         std::cout << "Level assets read=" << usage.bytesRead << " reused=" << usage.reusedBytes

@@ -5,6 +5,7 @@
 #include <Content/CharacterScene.hpp>
 #include <Content/RenderAssets.hpp>
 #include <Core/Paths.hpp>
+#include <Platform/PublishFile.hpp>
 #include <Interop/ScriptWorld.hpp>
 #include <Interop/GameView.hpp>
 #include "PlayerScene.hpp"
@@ -610,6 +611,9 @@ Report play(const char* source, const char* catalog, const char* capture, const 
         if (settings.readUi) overlay.read(settings.readUi,context);
     };
     game.frame.render = [&](const FrameTime& frame) {
+        auto viewContext = trace::current();
+        viewContext.ids.world = generation;
+        trace::Binding display(viewContext);
         View view{};
         view.setCamera(sc::cameraPose(current(),camera));
         view.time = float(app.simulation().seconds());
@@ -686,10 +690,11 @@ extern "C" __declspec(dllexport) uint32_t cosmic_player_settings_size() { return
 
 // No exceptions or ownership cross the native boundary. The managed entry
 // point stays on the main thread for the lifetime of the SDL application.
-extern "C" __declspec(dllexport) int32_t cosmic_player_run(
+static int32_t runPlayer(
         const char* source, const char* catalog, const char* capture, const char* cache, const char* csv,
         const Settings* settings,
-        CosmicDispatch callback, void* context, Report* output, char* error, uint32_t length) noexcept {
+        CosmicDispatch callback, void* context, Report* output, char* error, uint32_t length,
+        const char* telemetryPath) noexcept {
     // The managed driver writes its own summary on return. Flush the
     // native streams first, including any shutdown diagnostics, so the
     // two runtimes cannot interleave partial lines in a redirected log.
@@ -704,6 +709,12 @@ extern "C" __declspec(dllexport) int32_t cosmic_player_run(
     };
     try {
         if (!settings || !output) throw std::invalid_argument("Missing player configuration");
+        std::optional<trace::Recorder> standalone;
+        const auto retained = settings->runtime ? managed::playerRecorder(*settings->runtime) : nullptr;
+        auto& recorder = retained ? *retained : standalone.emplace(trace::Recorder::maxCapacity);
+        trace::Binding bound(recorder);
+        // Indexed players can start capture while opening the first model pages.
+        if (telemetryPath && !recorder.enabled()) recorder.configure(0,true);
         managed::TickProfiler local(std::pmr::get_default_resource());
         auto& profiler=settings->runtime ? managed::playerProfiler(*settings->runtime) : local;
         auto* profile=settings->profile;
@@ -717,11 +728,16 @@ extern "C" __declspec(dllexport) int32_t cosmic_player_run(
         // the tick path. A failed tick is useful evidence on early exit.
         const auto finish=[&] {
             if (profile) profile->page=profiler.read(0,{profile->ticks,profile->capacity});
+            if (telemetryPath) {
+                recorder.configure(1,false);
+                platform::writeNew(fromUtf8(telemetryPath),trace::json(recorder,0,trace::Recorder::maxCapacity));
+            }
         };
         try {
             *output = play(source,catalog,capture,cache,csv,*settings,callback,context,profiler);
         } catch (...) {
-            finish();
+            try { finish(); }
+            catch (...) { std::fputs("Could not save final player diagnostics\n",stderr); }
             throw;
         }
         finish();
@@ -730,4 +746,19 @@ extern "C" __declspec(dllexport) int32_t cosmic_player_run(
     } catch (const std::exception& e) { fail(e.what()); }
     catch (...) { fail("Unexpected native player failure"); }
     return 1;
+}
+
+// Keep the ordinary entry point and settings layout for existing hosts.
+extern "C" __declspec(dllexport) int32_t cosmic_player_run(
+        const char* source, const char* catalog, const char* capture, const char* cache, const char* csv,
+        const Settings* settings, CosmicDispatch callback, void* context, Report* output,
+        char* error, uint32_t length) noexcept {
+    return runPlayer(source,catalog,capture,cache,csv,settings,callback,context,output,error,length,nullptr);
+}
+
+extern "C" __declspec(dllexport) int32_t cosmic_player_trace(
+        const char* source, const char* catalog, const char* capture, const char* cache, const char* csv,
+        const Settings* settings, CosmicDispatch callback, void* context, Report* output,
+        char* error, uint32_t length, const char* telemetryPath) noexcept {
+    return runPlayer(source,catalog,capture,cache,csv,settings,callback,context,output,error,length,telemetryPath);
 }

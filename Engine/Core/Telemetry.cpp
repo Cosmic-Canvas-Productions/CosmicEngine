@@ -5,18 +5,33 @@
 #include <exception>
 #include <limits>
 #include <stdexcept>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <psapi.h>
+#endif
 
 namespace cosmic::trace {
 namespace {
 constexpr auto relaxed = std::memory_order_relaxed;
 constexpr std::array names{
     "frame", "render", "fixed", "gameplay", "batch", "dispatchDelay", "worker", "join",
-    "rendererSetup", "pipeline", "graphicsInstall", "assetRead", "levelPrepare", "levelActivate",
+    "rendererSetup", "pipeline", "graphicsInstall", "assetOpen", "assetRead", "levelPrepare", "levelActivate",
     "gpuFrame", "gpuPass", "allocatorActive", "allocatorReserved", "driverLocal", "driverBudget",
-    "workingSet", "privateCommit", "managedAllocation", "assetBytes", "uploadBytes", "retainedAssets"
+    "workingSet", "privateCommit", "managedAllocation", "assetBytes", "uploadBytes", "retainedAssets",
+    "assetPeak", "assetReuse"
 };
 static_assert(names.size() == size_t(Kind::Count));
-std::atomic_uint64_t sessions{1};
+uint64_t nextSession() noexcept {
+    // Give independent process launches distinct origins without recording
+    // any workstation, user or path information in a capture.
+    static std::atomic_uint64_t sessions{uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count())};
+    return sessions.fetch_add(1,relaxed);
+}
 std::atomic_uint32_t threads{1};
 thread_local Context active;
 
@@ -41,7 +56,7 @@ Unit unit(Kind kind) noexcept {
 }
 
 Recorder::Recorder(size_t capacity)
-    : id(sessions.fetch_add(1,relaxed)), originNs(clockNs()), limit(capacity) {
+    : id(nextSession()), originNs(clockNs()), limit(capacity) {
     if (!capacity || capacity > maxCapacity) throw std::invalid_argument("Invalid telemetry capacity");
 }
 
@@ -121,13 +136,34 @@ void Recorder::sample(Ids ids, Kind kind, uint64_t value, std::string_view label
     append({control.load(relaxed),0},ids,kind,value,false,label,false);
 }
 
+void Recorder::resolve(Ticket key, Kind kind, uint64_t value, std::string_view label) noexcept {
+    if (accepts(key)) append({key.control,0},key.ids,kind,value,false,label,false);
+}
+
+Ticket ticket() noexcept { return active.recorder ? active.recorder->ticket(active.ids) : Ticket{}; }
+
+void sampleProcess(Ticket key) noexcept {
+#ifdef _WIN32
+    if (!active.recorder || !active.recorder->accepts(key)) return;
+    PROCESS_MEMORY_COUNTERS_EX state{};
+    state.cb = sizeof(state);
+    if (GetProcessMemoryInfo(GetCurrentProcess(),reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&state),state.cb)) {
+        active.recorder->resolve(key,Kind::WorkingSet,state.WorkingSetSize);
+        active.recorder->resolve(key,Kind::PrivateCommit,state.PrivateUsage);
+    }
+#else
+    (void)key; // Unsupported counters stay absent.
+#endif
+}
+
 Context current() noexcept { return active; }
 Binding::Binding(Context context) noexcept : previous(active) { active = context; }
 Binding::~Binding() { active = previous; }
 
-Span::Span(Kind type, uint64_t value, std::string_view description) noexcept
-    : context(active), started(active.recorder ? active.recorder->start() : Recorder::Start{}),
-      detail(value), label(description), exceptions(active.recorder ? std::uncaught_exceptions() : 0), kind(type) {}
+Span::Span(Kind type, uint64_t value, std::string_view description, bool observe) noexcept
+    : context(observe ? active : Context{}),
+      started(context.recorder ? context.recorder->start() : Recorder::Start{}),
+      detail(value), label(description), exceptions(context.recorder ? std::uncaught_exceptions() : 0), kind(type) {}
 
 Span::~Span() {
     if (context.recorder)

@@ -5,6 +5,7 @@
 #include <Content/ModelUpload.hpp>
 #include <Content/CharacterScene.hpp>
 #include <Interop/GameOverlay.hpp>
+#include <Core/Telemetry.hpp>
 
 struct CosmicViewSource {
     std::shared_ptr<const cosmic::scene::AssetCatalog> catalog;
@@ -27,7 +28,20 @@ struct CosmicViewport final {
     CosmicViewFrame draw(const CosmicViewRequest& request, std::span<uint32_t> pixels);
     cosmic::managed::GameOverlay overlay;
 
+    void observe(const std::shared_ptr<cosmic::trace::Recorder>& recorder, CosmicStamp scene) noexcept {
+        if (telemetry != recorder) observationIds.frame = 0;
+        telemetry = recorder;
+        observationIds.world = scene.generation;
+        observationIds.tick = scene.tick;
+    }
+    cosmic::trace::Context observation(bool drawing) noexcept {
+        if (drawing) ++observationIds.frame;
+        return {telemetry.get(),observationIds};
+    }
+
 private:
+    std::shared_ptr<cosmic::trace::Recorder> telemetry;
+    cosmic::trace::Ids observationIds{};
     cosmic::RendererOptions options;
     cosmic::OffscreenTarget size{};
     std::shared_ptr<const cosmic::scene::AssetCatalog> catalog;

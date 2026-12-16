@@ -1,4 +1,5 @@
 #include "ScriptWorld.hpp"
+#include <Core/Telemetry.hpp>
 #include "FieldBridge.h"
 #include <Core/Utf8.h>
 #include <Scene/PoseStream.h>
@@ -332,7 +333,26 @@ void ScriptWorld::fixedUpdate(FixedTime time, CosmicInput input, ActionSample bu
     last = time;
     const auto actions = ActionState::advance(previousButtons,buttons);
     previousButtons = actions.held;
+    auto observation = trace::current();
+    observation.ids.world = generation;
+    observation.ids.tick = time.tick;
+    trace::Binding binding(observation);
+    trace::Span gameplay(trace::Kind::Gameplay);
+    // Detailed tracing can reuse an existing tick capture or request just
+    // the phase metrics for this tick without enabling per-script timers.
+    const auto key = trace::ticket();
+    if (!key) {
+        invoke(1,input,actions,sample);
+        return;
+    }
+    CosmicTickSample temporary{};
+    if (!sample) {
+        temporary.mode = COSMIC_PROFILE_PHASES;
+        sample = &temporary;
+    }
     invoke(1,input,actions,sample);
+    if (sample->callbacks.flags & COSMIC_PROFILE_MANAGED)
+        observation.recorder->resolve(key,trace::Kind::ManagedAllocation,sample->callbacks.managedBytes);
 }
 
 void ScriptWorld::stop(scene::Session::RetiredWorld* retired) {

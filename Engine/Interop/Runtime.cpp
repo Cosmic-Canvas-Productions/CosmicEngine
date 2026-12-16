@@ -13,6 +13,7 @@
 #include <Content/Character.hpp>
 #include <Content/LevelAssets.hpp>
 #include <Core/Paths.hpp>
+#include <Core/Telemetry.hpp>
 #include <Platform/PublishFile.hpp>
 #include <Scene/SceneFile.hpp>
 #include <Scene/VisualBoundsIndex.hpp>
@@ -149,6 +150,14 @@ struct CosmicRuntime {
     TrackingResource storage;
     std::optional<DiagnosticLog> log;
     managed::TickProfiler profiler{&storage};
+    // A prepared level or the viewport can outlive a project operation.
+    // Share only the measurement sink, never a borrow of the world.
+#ifdef COSMIC_PLAYER
+    static constexpr size_t traceCapacity = trace::Recorder::maxCapacity;
+#else
+    static constexpr size_t traceCapacity = 8192;
+#endif
+    std::shared_ptr<trace::Recorder> telemetry = std::make_shared<trace::Recorder>(traceCapacity);
     Session session;
     std::unique_ptr<Play> play;
     const uint32_t workerLimit;
@@ -202,20 +211,36 @@ content::LibraryPtr playerLibrary(const CosmicRuntime& owner) noexcept { return 
 content::CharacterPtr playerCharacter(const CosmicRuntime& owner) noexcept { return owner.character; }
 PlayerStream* playerStream(CosmicRuntime& owner) noexcept { return owner.stream.get(); }
 TickProfiler& playerProfiler(CosmicRuntime& owner) noexcept { return owner.profiler; }
+std::shared_ptr<trace::Recorder> playerRecorder(CosmicRuntime& owner) noexcept { return owner.telemetry; }
 } // namespace cosmic::managed
 
-extern "C" __declspec(dllexport) int32_t cosmic_player_open_indexed_level(
+static int32_t openIndexedPlayer(
     const char* path, const char* file, const char* index, uint64_t payload, uint64_t upload, uint64_t gpu,
-    uint64_t preload, uint32_t workerLimit, uint32_t resumeOrdinal, CosmicRuntime** output) noexcept {
+    uint64_t preload, uint32_t workerLimit, uint32_t resumeOrdinal, CosmicRuntime** output, bool capture) noexcept {
     if (output) *output=nullptr;
     return protect([&] {
         require(output && workerLimit && workerLimit<=64 && payload && upload && gpu,"Invalid player stream limits");
         auto owner=std::make_unique<CosmicRuntime>(pathOf(path),nullptr,workerLimit);
+        trace::Binding bound(*owner->telemetry);
+        if (capture) owner->telemetry->configure(0,true);
+        trace::Span open(trace::Kind::AssetOpen);
         auto pack=content::StreamPack::open(pathOf(file),pathOf(index),payload);
         owner->stream=std::make_unique<managed::PlayerStream>(owner->session,std::move(pack),upload,gpu,
                                                               preload,std::min(workerLimit,8u),resumeOrdinal);
         *output=owner.release();
     });
+}
+
+extern "C" __declspec(dllexport) int32_t cosmic_player_open_indexed_level(
+    const char* path, const char* file, const char* index, uint64_t payload, uint64_t upload, uint64_t gpu,
+    uint64_t preload, uint32_t workerLimit, uint32_t resumeOrdinal, CosmicRuntime** output) noexcept {
+    return openIndexedPlayer(path,file,index,payload,upload,gpu,preload,workerLimit,resumeOrdinal,output,false);
+}
+
+extern "C" __declspec(dllexport) int32_t cosmic_player_trace_indexed_level(
+    const char* path, const char* file, const char* index, uint64_t payload, uint64_t upload, uint64_t gpu,
+    uint64_t preload, uint32_t workerLimit, uint32_t resumeOrdinal, CosmicRuntime** output) noexcept {
+    return openIndexedPlayer(path,file,index,payload,upload,gpu,preload,workerLimit,resumeOrdinal,output,true);
 }
 #endif
 
@@ -321,6 +346,8 @@ struct CosmicLoad {
 struct CosmicSceneLoad { SceneLoad plan; };
 struct CosmicLevel {
     managed::PreparedPlay plan;
+    std::shared_ptr<trace::Recorder> telemetry;
+    trace::Ids ids;
     std::optional<uint32_t> characterSlots{};
 #ifdef COSMIC_PLAYER
     std::optional<managed::PlayerStream::Request> request{};
@@ -399,6 +426,13 @@ int32_t accessScene(CosmicRuntime* owner, auto operation) noexcept {
         require(owner && !owner->busy,"Invalid or recursive scene call");
         owner->busy = true;
         struct Guard { bool& busy; ~Guard() { busy = false; } } guard{owner->busy};
+        const auto sink = owner->telemetry;
+        const auto parent = trace::current();
+        const auto stamp = owner->stamp();
+        trace::Ids ids = parent.recorder == sink.get() ? parent.ids : trace::Ids{};
+        ids.world = stamp.generation;
+        ids.tick = stamp.tick;
+        trace::Binding binding(*sink,ids);
         operation(owner->current());
     });
 }
@@ -496,6 +530,7 @@ int32_t cosmic_view_sync(CosmicRuntime* owner, CosmicViewport* view, const Cosmi
         require(view && source && gesture,"Missing viewport input or source destination");
         require(!owner->character,"A character project requires animation-aware viewport synchronization");
         *source = view->sync(session,owner->library,owner->stamp(),*gesture).release();
+        view->observe(owner->telemetry,owner->stamp());
     });
 }
 
@@ -505,6 +540,7 @@ int32_t cosmic_view_sync_motion(CosmicRuntime* owner,CosmicViewport* view,const 
     return accessScene(owner,[&](Session& session) {
         require(owner->character && view && source && gesture && animation,"Missing character viewport input");
         *source=view->sync(session,owner->library,owner->stamp(),*gesture,owner->character,animation).release();
+        view->observe(owner->telemetry,owner->stamp());
     });
 }
 
@@ -518,6 +554,7 @@ int32_t cosmic_view_ui(CosmicViewport* view,const void* commands,uint32_t count,
 int32_t cosmic_view_build(CosmicViewport* view, const CosmicViewSource* source, uint32_t width, uint32_t height) {
     return protect([&] {
         require(view && source,"Missing view or source");
+        trace::Binding binding(view->observation(false));
         view->build(*source,{width,height});
     });
 }
@@ -528,6 +565,8 @@ int32_t cosmic_view_draw(CosmicViewport* view, const CosmicViewRequest* request,
                          uint32_t count, CosmicViewFrame* output) {
     return protect([&] {
         require(view && request && pixels && output,"Missing display buffer or view arguments");
+        trace::Binding binding(view->observation(true));
+        trace::Span render(trace::Kind::Render);
         *output = view->draw(*request,{pixels,count});
     });
 }
@@ -729,6 +768,28 @@ int32_t cosmic_read_profile(CosmicRuntime* owner, uint64_t after, CosmicTickSamp
     });
 }
 
+int32_t cosmic_read_telemetry(CosmicRuntime* owner, uint64_t session, uint64_t after,
+                              uint32_t limit, uint8_t* output, uint32_t capacity, uint32_t* written) {
+    if (written) *written = 0;
+    return accessScene(owner,[&](Session&) {
+        require(written && output && limit <= 64,"Invalid telemetry page");
+        require((!session && !after) || owner->telemetry->session() == session,"Stale telemetry cursor");
+        auto text = trace::json(*owner->telemetry,after,limit);
+        require(text.size() <= capacity,"Telemetry output is too small");
+        std::memcpy(output,text.data(),text.size());
+        *written = uint32_t(text.size());
+    });
+}
+
+int32_t cosmic_set_telemetry(CosmicRuntime* owner, uint64_t session, uint64_t version,
+                             uint32_t enabled, uint32_t clear) {
+    return accessScene(owner,[&](Session&) {
+        require(owner->telemetry->session() == session,"Stale telemetry session");
+        require(enabled <= 1 && clear <= 1,"Invalid telemetry options");
+        owner->telemetry->configure(version,enabled != 0,clear != 0);
+    });
+}
+
 int32_t cosmic_read_log(CosmicRuntime* owner, uint64_t after, CosmicLogEntry* entries,
                         uint32_t capacity, CosmicLogPage* output) {
     return accessScene(owner,[&](Session&) {
@@ -843,7 +904,9 @@ int32_t cosmic_scene_prepare(CosmicSceneLoad* load, const uint8_t* data, uint32_
 int32_t cosmic_scene_commit(CosmicRuntime* owner, CosmicSceneLoad* load) {
     return accessScene(owner,[&](Session& scene) {
         require(load,"Missing scene load");
+        auto next = std::make_shared<trace::Recorder>(CosmicRuntime::traceCapacity);
         load->plan.commit(scene);
+        owner->telemetry = std::move(next);
         owner->log.reset();
         owner->profiler.reset();
     });
@@ -867,7 +930,8 @@ int32_t cosmic_level_begin(CosmicRuntime* owner, CosmicStamp stamp, const Cosmic
 #ifdef COSMIC_PLAYER
         if (owner->stream) assets=owner->stream->payloadBytes();
 #endif
-        std::unique_ptr<CosmicLevel> level(new CosmicLevel{managed::PreparedPlay(active,owner->workerLimit,assets,limits)});
+        std::unique_ptr<CosmicLevel> level(new CosmicLevel{managed::PreparedPlay(active,owner->workerLimit,assets,limits),
+                                                         owner->telemetry,trace::current().ids});
         if (owner->character) level->characterSlots=owner->characterSlots;
 #ifdef COSMIC_PLAYER
         if (owner->stream) level->request.emplace(*owner->stream,limits ? limits->assetBytes : UINT64_MAX);
@@ -883,6 +947,8 @@ int32_t cosmic_level_prepare(CosmicLevel* load, const uint8_t* data, uint32_t si
     return protect([&] {
         require(load && data && size && info && count<=Document::maxObjects &&
                 poolCount<=Document::maxObjects && bool(pools)==bool(poolCount),"Invalid level request");
+        trace::Binding binding(*load->telemetry,load->ids);
+        trace::Span prepare(trace::Kind::LevelPrepare,size);
         const auto schema=readRules(rules,count);
         *info=load->plan.prepare({reinterpret_cast<const char*>(data),size},schema,{pools,poolCount});
 #ifdef COSMIC_PLAYER
@@ -915,6 +981,7 @@ int32_t cosmic_level_activate(CosmicRuntime* owner, CosmicStamp stamp, CosmicLev
                               CosmicDispatch dispatch, void* context, uint32_t* previousFailed) {
     return command(owner,stamp,[&](Session& active) {
         require(load && dispatch && previousFailed,"Invalid level activation");
+        trace::Span activate(trace::Kind::LevelActivate);
         if (!owner->play) {
             if (!owner->log) owner->log.emplace(256,&owner->storage);
             owner->index.releaseWorkers();

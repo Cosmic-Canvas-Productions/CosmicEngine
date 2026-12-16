@@ -323,6 +323,7 @@ struct Renderer::Impl {
     ViewportState primary;
     std::vector<std::unique_ptr<ViewportState>> viewports;
     uint64_t serial{};
+    uint64_t sampledSession{}, sampledMode{}, sampledSerial{};
     ViewportState& lookup(ViewportHandle id) const;
     VkExtent2D checkedExtent(uint32_t width, uint32_t height) const;
     const TimingCallback& timings(const ViewportState& vp) const { return &vp == &primary ? onTimings : vp.timings; }
@@ -418,7 +419,8 @@ struct Renderer::Impl {
     void setDisplayPass(DisplayPass pass, VkFormat target);
     void composite(const ViewportState& vp, Frame& frame, const BackBuffer& output, const View& view);
     void record(ViewportState& vp, Frame& frame, const BackBuffer& output, const View& view,
-                std::span<const Draw> draws, const vk::FrameGraph& compiled, const streaming::TextureQueue::Chunk& upload);
+                std::span<const Draw> draws, const vk::FrameGraph& compiled, const streaming::TextureQueue::Chunk& upload,
+                bool timed);
     void save(const ViewportState& vp, const char* filename, Capture type, const View& view, const Frame& frame);
     void validate(const ViewportState& vp, const View& view, std::span<const Draw> draws,
                   const RenderScene* world, size_t priorPicks = 0) const;
@@ -428,6 +430,7 @@ struct Renderer::Impl {
 
 void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry, ShaderPair shaders,
                           RendererOptions options, VkFormat inheritedFormat) {
+    trace::Span setup(trace::Kind::RendererSetup);
     if (geometry.vertices.empty() || geometry.indices.empty() || geometry.indices.size() > UINT32_MAX ||
         std::ranges::max(geometry.indices) >= geometry.vertices.size())
         throw std::invalid_argument("Invalid indexed geometry");
@@ -733,7 +736,10 @@ void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
     }
     // No command recording or accessor may observe a partially filled
     // batch. Owners already hold all layouts and survive every worker.
-    batch.finish(options.pipelineWorkers,options.profile || bool(options.onTimings));
+    {
+        trace::Span pipelines(trace::Kind::Pipeline,options.pipelineWorkers);
+        batch.finish(options.pipelineWorkers,options.profile || bool(options.onTimings));
+    }
     if (primary.reference && !pathTracer.pipeline)
         throw std::invalid_argument("Path tracing requires lit mode and 32-bit floating-point targets");
     layout.setLayoutCount = 1;
@@ -1332,12 +1338,13 @@ void Renderer::Impl::composite(const ViewportState& vp, Frame& frame, const Back
 }
 
 void Renderer::Impl::record(ViewportState& vp, Frame& frame, const BackBuffer& output, const View& view,
-                            std::span<const Draw> draws, const vk::FrameGraph& compiled, const streaming::TextureQueue::Chunk& upload) {
+                            std::span<const Draw> draws, const vk::FrameGraph& compiled, const streaming::TextureQueue::Chunk& upload,
+                            bool timed) {
     using Command = vk::FrameGraph::Command;
     const auto& plan = compiled.plan();
     frame.display = post;
     auto cmd = frame.cmd;
-    if (profile || timings(vp)) frame.profiler.begin(cmd,plan);
+    if (timed) frame.profiler.begin(cmd,plan);
     if (vp.offscreen && !frame.outputReady)
         vk::prepareSample(cmd,frame.targets.texture.handle,0,rg::Access::Undefined);
     const auto& targets = frame.targets.ao;
@@ -1509,7 +1516,7 @@ void Renderer::Impl::record(ViewportState& vp, Frame& frame, const BackBuffer& o
             break; // The graph transitions the image and makes readback visible to the host.
         }
         if (labels) device.endLabel(cmd);
-        if (profile || timings(vp)) frame.profiler.mark(cmd, i + 1);
+        if (timed) frame.profiler.mark(cmd, i + 1);
     }
 }
 
@@ -1607,7 +1614,8 @@ void Renderer::Impl::validate(const ViewportState& vp, const View& view, std::sp
 bool Renderer::Impl::render(ViewportState& vp, const View& view, std::span<const Draw> draws, const char* capture,
                             RenderScene* world, CameraBatch* batch, std::span<uint32_t> outputPixels) {
     using Clock = std::chrono::steady_clock;
-    const bool timed = profile || timings(vp);
+    auto observation = trace::ticket();
+    const bool timed = profile || timings(vp) || (observation && device.timestampBits);
     auto last = timed ? Clock::now() : Clock::time_point{};
     HostTimings host;
     auto stamp = [&](double& interval) {
@@ -1858,7 +1866,7 @@ bool Renderer::Impl::render(ViewportState& vp, const View& view, std::span<const
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     check(vkBeginCommandBuffer(frame.cmd, &begin), "Begin frame");
-    record(vp, frame, output, view, draws, compiled, upload);
+    record(vp, frame, output, view, draws, compiled, upload, timed);
     check(vkEndCommandBuffer(frame.cmd), "End frame");
     stamp(host.record);
 
@@ -1883,7 +1891,17 @@ bool Renderer::Impl::render(ViewportState& vp, const View& view, std::span<const
     serial = pending.submissionId;
     device.faults.submitted();
     frame.outputReady = vp.offscreen;
-    if (timed) frame.profiler.submitted(compiled.plan());
+    observation.ids.submission = serial;
+    if (timed) frame.profiler.submitted(compiled.plan(),observation);
+    // Capture the first submission even if a Studio session starts midway
+    // through play, then sample at most once per 120 submissions per binding.
+    if (observation && (sampledSession != observation.session || sampledMode != observation.control ||
+                        serial - sampledSerial >= 120)) {
+        vk::PassProfiler::sampleMemory(device,observation);
+        sampledSession = observation.session;
+        sampledMode = observation.control;
+        sampledSerial = serial;
+    }
     if (compiled.inspect()) frame.indirect.submitted();
     if (feedback && !vp.reference) frame.feedback.submitted(*world,view);
     if (materials.physical) materials.physical.submitted();

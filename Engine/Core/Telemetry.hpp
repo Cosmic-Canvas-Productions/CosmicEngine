@@ -16,9 +16,9 @@ namespace cosmic::trace {
 // A device duration is a measurement at resolution time, never a CPU span.
 enum class Kind : uint8_t {
     Frame, Render, Fixed, Gameplay, Batch, DispatchDelay, Worker, Join,
-    RendererSetup, Pipeline, GraphicsInstall, AssetRead, LevelPrepare, LevelActivate,
+    RendererSetup, Pipeline, GraphicsInstall, AssetOpen, AssetRead, LevelPrepare, LevelActivate,
     GpuFrame, GpuPass, Allocation, Reserved, DriverLocal, DriverBudget, WorkingSet,
-    PrivateCommit, ManagedAllocation, AssetBytes, UploadBytes, RetainedAssets, Count
+    PrivateCommit, ManagedAllocation, AssetBytes, UploadBytes, RetainedAssets, AssetPeak, AssetReuse, Count
 };
 enum class Unit : uint8_t { Span, Nanoseconds, Bytes };
 std::string_view name(Kind kind) noexcept;
@@ -48,6 +48,13 @@ struct Counter {
     uint64_t count{}, last{}, failures{};
 };
 
+// Stable metadata for asynchronous results. No borrowed recorder pointer.
+struct Ticket {
+    uint64_t session{}, control{};
+    Ids ids;
+    explicit operator bool() const noexcept { return (control & 1) != 0; }
+};
+
 class Span;
 class Recorder final {
 public:
@@ -72,6 +79,11 @@ public:
     void finish(Start start, Ids ids, Kind kind, uint64_t value = 0, bool failed = false,
                 std::string_view label = {}) noexcept;
     void sample(Ids ids, Kind kind, uint64_t value, std::string_view label = {}) noexcept;
+    Ticket ticket(Ids ids) const noexcept { return {id,control.load(std::memory_order_relaxed),ids}; }
+    bool accepts(Ticket key) const noexcept {
+        return key && key.session == id && key.control == control.load(std::memory_order_relaxed);
+    }
+    void resolve(Ticket key, Kind kind, uint64_t value, std::string_view label = {}) noexcept;
 private:
     struct Totals { std::atomic_uint64_t count{}, last{}, failures{}; };
     void append(Start start, Ids ids, Kind kind, uint64_t value, bool failed,
@@ -93,6 +105,8 @@ struct Context {
     Ids ids;
 };
 Context current() noexcept;
+Ticket ticket() noexcept;
+void sampleProcess(Ticket key) noexcept;
 
 class Binding final {
 public:
@@ -109,7 +123,7 @@ private:
 // duration. The recorder copies a bounded label when the event is published.
 class Span final {
 public:
-    explicit Span(Kind kind, uint64_t value = 0, std::string_view label = {}) noexcept;
+    explicit Span(Kind kind, uint64_t value = 0, std::string_view label = {}, bool observe = true) noexcept;
     ~Span();
     Span(const Span&) = delete;
     Span& operator=(const Span&) = delete;

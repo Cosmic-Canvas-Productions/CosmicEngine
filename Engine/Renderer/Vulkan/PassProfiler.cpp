@@ -1,8 +1,28 @@
 #include "PassProfiler.hpp"
+#include "HeapStats.hpp"
 
+#include <cmath>
 #include <iostream>
 
 namespace cosmic::vk {
+
+void PassProfiler::sampleMemory(const Device& device, trace::Ticket key) {
+    auto* recorder = trace::current().recorder;
+    if (!recorder || !recorder->accepts(key)) return;
+    uint64_t active{}, reserved{}, local{}, budget{};
+    visitHeapStats(device,[&](const HeapMemory& heap) {
+        active += heap.allocated;
+        reserved += heap.reserved;
+        if (heap.deviceLocal) { local += heap.usage; budget += heap.budget; }
+    });
+    recorder->resolve(key,trace::Kind::Allocation,active);
+    recorder->resolve(key,trace::Kind::Reserved,reserved);
+    if (device.reportsBudget()) {
+        recorder->resolve(key,trace::Kind::DriverLocal,local);
+        recorder->resolve(key,trace::Kind::DriverBudget,budget);
+    }
+    trace::sampleProcess(key);
+}
 
 PassProfiler::~PassProfiler() {
     if (pool) vkDestroyQueryPool(gpu, pool, nullptr);
@@ -43,15 +63,25 @@ void PassProfiler::resolve(Device& device, bool print, const TimingCallback& onT
     device.faults.check(vkGetQueryPoolResults(gpu, pool, 0, count, ticks.size() * sizeof(uint64_t), ticks.data(),
                                 sizeof(uint64_t), VK_QUERY_RESULT_64_BIT), "Read pass timestamps");
     if (print) std::cout << "GPU intervals (ms)";
+    auto* recorder = trace::current().recorder;
+    const bool tracing = recorder && recorder->accepts(origin);
+    double totalMs{};
     intervals.clear();
     for (size_t i = 0; i < pending->steps.size(); ++i) {
         const auto elapsed = (ticks[i + 1] - ticks[i]) & mask;
         const double ms = double(elapsed) * milliseconds;
         const auto& name = pending->steps[i].name;
+        if (tracing) {
+            totalMs += ms;
+            recorder->resolve(origin,trace::Kind::GpuPass,uint64_t(std::llround(ms * 1e6)),name);
+        }
         if (print) std::cout << "  " << name << '=' << ms;
         if (onTimings) intervals.push_back({name, ms});
     }
     if (print) std::cout << '\n';
+    if (tracing)
+        recorder->resolve(origin,trace::Kind::GpuFrame,uint64_t(std::llround(totalMs * 1e6)));
+    origin = {};
     pending = nullptr;
     if (onTimings) onTimings(intervals);
 }

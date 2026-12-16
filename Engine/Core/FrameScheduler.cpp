@@ -64,10 +64,13 @@ FrameResult FrameScheduler::advance(std::chrono::nanoseconds elapsed, const Fram
     if (phase != Phase::Idle) throw std::logic_error("Frame scheduler is busy or failed");
     if (elapsed.count() < 0 || !callbacks.render) throw std::invalid_argument("Invalid frame interval or render callback");
     auto context = trace::current();
-    context.ids.frame = frame.index + 1;
+    // Managed level play can nest a single-tick scheduler inside the
+    // application clock. Keep the enclosing frame and count its work once.
+    const bool outer = !context.ids.frame;
+    if (outer) context.ids.frame = frame.index + 1;
     context.ids.tick = clock.ticks();
     trace::Binding bind(context);
-    trace::Span attempt(trace::Kind::Frame,frame.attempt);
+    trace::Span attempt(trace::Kind::Frame,frame.attempt,{},outer);
     try {
         if (!pending()) {
             phase = Phase::Begin;
@@ -89,7 +92,7 @@ FrameResult FrameScheduler::advance(std::chrono::nanoseconds elapsed, const Fram
                     else (void)clock.advanceTicks(1);
                     context.ids.tick = clock.ticks();
                     trace::Binding fixedContext(context);
-                    trace::Span step(trace::Kind::Fixed);
+                    trace::Span step(trace::Kind::Fixed,0,{},outer);
                     callbacks.fixedUpdate({clock.ticks(),clock.seconds(),clock.stepSeconds()});
                     if (frame.held) {
                         // Only the prefix through this tick was simulated.
@@ -112,7 +115,7 @@ FrameResult FrameScheduler::advance(std::chrono::nanoseconds elapsed, const Fram
         phase = Phase::Processing;
         const auto result = [&] {
             trace::Binding renderContext(context);
-            trace::Span render(trace::Kind::Render,frame.attempt);
+            trace::Span render(trace::Kind::Render,frame.attempt,{},outer);
             return callbacks.render(frame);
         }();
         switch (result) {

@@ -2,6 +2,7 @@
 
 #include <Interop/Runtime.h>
 #include <Interop/TickProfiler.hpp>
+#include <Core/Telemetry.hpp>
 #include <Content/Character.hpp>
 #include <Scene/Session.hpp>
 
@@ -15,4 +16,7 @@ scene::Session& playerScene(CosmicRuntime&) noexcept;
 content::LibraryPtr playerLibrary(const CosmicRuntime&) noexcept;
 content::CharacterPtr playerCharacter(const CosmicRuntime&) noexcept;
 TickProfiler& playerProfiler(CosmicRuntime&) noexcept;
+// Inspection commits multiple scenes inside the managed driver callback.
+// The outer player scope must retain the original sink through every commit.
+std::shared_ptr<trace::Recorder> playerRecorder(CosmicRuntime&) noexcept;
 } // namespace cosmic::managed

@@ -29,6 +29,10 @@ internal static unsafe partial class Program
     private static partial int cosmic_player_run(string scene, string catalog, string? capture, string? cache, string? csv, in Settings settings,
         delegate* unmanaged[Cdecl]<nint, Native.Call*, int> callback, nint context,
         out Report report, byte* error, uint length);
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int cosmic_player_trace(string scene, string catalog, string? capture, string? cache, string? csv, in Settings settings,
+        delegate* unmanaged[Cdecl]<nint, Native.Call*, int> callback, nint context,
+        out Report report, byte* error, uint length, string telemetryPath);
 
     // Independent replay through the headless project. Compare every bit of
     // every world transform, including children with no attached scripts.
@@ -165,6 +169,7 @@ internal static unsafe partial class Program
             var motion = new MotionOptions();
             ProfileMode mode=ProfileMode.Off;
             string? timings=null;
+            string? telemetryPath=null;
             uint frames = 0, width = 1280, height = 720, reloadFrame = 0;
             int tapX=-1,tapY=-1;
             Mode flags = 0;
@@ -268,6 +273,7 @@ internal static unsafe partial class Program
                     case "--capture": capture = Path.GetFullPath(Value()); break;
                     case "--pipeline-cache": cache = Path.GetFullPath(Value()); break;
                     case "--benchmark-csv": csv = Path.GetFullPath(Value()); break;
+                    case "--trace" when telemetryPath==null: telemetryPath=Path.GetFullPath(Value()); break;
                     case "--frames": frames = Number(Value(), InputReplay.MaximumTicks); break;
                     case "--size":
                         (width,height)=ImageSize(Value());
@@ -330,6 +336,12 @@ internal static unsafe partial class Program
                 throw new ArgumentException("Use --profile with --profile-csv and distinct output files");
             if (mode!=ProfileMode.Off && (progress.Info || snapshot))
                 throw new ArgumentException("Tick profiling requires game execution");
+            if (telemetryPath!=null && (progress.Info ||
+                !telemetryPath.EndsWith(".json",StringComparison.OrdinalIgnoreCase) ||
+                !Directory.Exists(Path.GetDirectoryName(telemetryPath)) || Path.Exists(telemetryPath) ||
+                new[]{cache,capture,csv,timings,filmFolder,recording,audioOutput}
+                    .Contains(telemetryPath,StringComparer.OrdinalIgnoreCase)))
+                throw new ArgumentException("Use --trace with a new, distinct .json path in an existing directory");
             CheckLayout();
             var trusted = built!=null ? LoadBuild(built) : snapshot ? null :
                 assembly != null ? AssemblyLoadContext.Default.LoadFromAssemblyPath(assembly) :
@@ -352,6 +364,7 @@ internal static unsafe partial class Program
             var save = progress.Open(built,trusted,assembly != null,frames == 0,
                                      recording != null || playback != null || filmFolder!=null,snapshot,!verify && !flags.HasFlag(Mode.WindowCheck));
             if (progress.Info) return 0;
+            stream.TraceFirstOpen=telemetryPath!=null;
             var open=motion.Opener ?? stream.Select(levels,flags.HasFlag(Mode.Imported),catalog,built==null ? null : save?.Restore?.LevelId);
             if (built!=null) cache??=GameCache(built.Id);
             byte[]? title=built==null ? null : Encoding.UTF8.GetBytes(built.Name+'\0');
@@ -445,9 +458,11 @@ internal static unsafe partial class Program
                                                 !dispatcher.HasUI ? 0 : (nint)(delegate* unmanaged[Cdecl]<nint,UiBuffer*,int>)&ReadUI,
                                                 !dispatcher.HasUI ? 0 : (nint)(delegate* unmanaged[Cdecl]<nint,int,int,float,float,int>)&HitUI,tapX,tapY,
                                                 film==null ? 0 : (nint)(&filmSettings));
-                    int code = cosmic_player_run(scene, catalog, staged, cache, stagedCsv, in settings,
-                                                driver==null ? &Dispatcher.Dispatch : null,
-                                                GCHandle.ToIntPtr(handle), out report, error, 1024);
+                    int code = telemetryPath == null
+                        ? cosmic_player_run(scene, catalog, staged, cache, stagedCsv, in settings,
+                            driver==null ? &Dispatcher.Dispatch : null, GCHandle.ToIntPtr(handle), out report, error, 1024)
+                        : cosmic_player_trace(scene, catalog, staged, cache, stagedCsv, in settings,
+                            driver==null ? &Dispatcher.Dispatch : null, GCHandle.ToIntPtr(handle), out report, error, 1024,telemetryPath);
                     if (code!=0 && profile.Page.Count>0)
                     {
                         try { ReportTicks(timings,history,profile,false); }

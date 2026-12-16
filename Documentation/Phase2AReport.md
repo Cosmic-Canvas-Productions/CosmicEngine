@@ -1,6 +1,6 @@
 # Cosmic Engine · Phase 2A implementation report
 
-Last updated 17 December · 01:35 Athens time
+Last updated 17 December · 01:50 Athens time
 
 **In progress on `codex/phase-2a`.** The local tag `baseline-phase-1c` and GitHub branch `codex/phase-1c` identify the starting source at `6674e31`. The [verified Phase 1C payload](Phase1CVerification.md#package-identity) came from `da646bd`. Preserve the original output, art, projects, saves, exports, historical builds, Hub and verification evidence. New measurements use private directories under `out/`.
 
@@ -15,8 +15,8 @@ Cosmic owns the measurement format and supports optional external profilers. Des
 | 2A.1 | Baselines, calibration and comparison | Passed · [Repeatability and policy](Benchmarks/Phase2A.1.json) |
 | 2A.2 | Capture format and lifecycle | Passed · [Native sample](../out/Benchmarks/P2A-Core/core.json) and [external trace](../out/Benchmarks/P2A-Core/events.json) |
 | 2A.3 | CPU, jobs and fixed simulation | Passed · [Workload results](Benchmarks/Phase2A.3.json) |
-| 2A.4 | GPU, memory and streaming | Planned |
-| 2A.5 | Shared inspection in Studio and MCP | Planned |
+| 2A.4 | GPU, memory and streaming | Passed · [Starline](../out/Benchmarks/P2A-Trace01/Verified.json), [Sunspire and Moonwake](../out/Benchmarks/P2A-Travel03/Verified.json) |
+| 2A.5 | Shared inspection in Studio and MCP | In progress · shared trace access and inspection |
 | 2A.6 | Local failure diagnostics | Planned |
 | 2A.7 | Focused improvements and verification | Planned |
 
@@ -51,3 +51,25 @@ The [13 CPU-side tool tests](../out/Logs/2aTraceCore.log) include cursor gaps, i
 The new `Test -Suite Performance` path passed the [native and Python checks](../out/Temporary/BuildLogs/8e4d0af14dec40b9a9a4040de852fef7.log). Four discarded-return warnings in test code were corrected. The [full CPU rerun](../out/Temporary/BuildLogs/eb0994d919184536867a209b2cd69589.log) compiled without warnings and passed all 11 cases. A render retry did not repeat gameplay. Failed batches reported failure, every helper inherited the right world and tick, and the next batch still completed.
 
 [Six rotated rounds](Benchmarks/Phase2A.3.json) of a synthetic 65,536-slot workload covered one and four workers, each with no session, counters and full tracing. The 4,608 measured ticks allocated no C++ memory, missed no 120 Hz deadlines and produced one final hash. Paired median differences for counters were −1.075 and −0.15 µs versus no session. Full tracing measured +0.50 and −1.00 µs. The spread covers small effects in both directions. The no-session case uses the instrumented binary. These measurements do not establish a speedup over 1C.
+
+### 17 December · 01:41 · Renderer checks and storage
+
+All four [renderer checks](../out/Logs/2aRenderer01.log) passed. This was the first build of the Sponza scene test in the primary development tree with its active sample configuration. It depends on `SponzaAssets`. The build performed five asset operations, adding 1,217,796,013 bytes including the test binaries. Total development output reached 34.74 GiB. Keep the 1C clean tree and its cooked reference separate. The new path attaches GPU passes to their original submission and samples heap and process memory at bounded intervals. There is no queue drain for telemetry. The Player and cross-checks are next.
+
+### 17 December · 01:44 · Starline replay and GPU correlation
+
+The focused 480 × 270 Release check completed with validation in 93.60 seconds. It reused all shaders, ran two asset operations and made one private export. The 6,420 ticks produced 2,568,000 stereo frames. The original and current game assemblies have different SDK revision stamps. The source and API hashes match and the trusted method comparison matched all 52 bodies and signatures. Keep assembly identity explicit in performance comparisons.
+
+The [720p trace check](../out/Benchmarks/P2A-Trace01/Verified.json) validated all 1,605 frames, 6,420 ticks and 315 final world matrices, the HUD, audio and image against the reference. All 44,941 GPU pass measurements matched the CSV with a worst difference of zero nanoseconds. The 13,912,337-byte trace holds 69,115 events, including 14 samples each for allocator usage and reservation, driver usage and budget, working set and private commit. Validation reported zero errors. Streaming needs a separate multi-level workload.
+
+### 17 December · 01:48 · First travel run and follow-up checks
+
+Copied the 34 verified Moonwake and Sunspire source files into a private fixture. Both indexed Sunspire exports passed the east route at 640 × 360, with four background preparations, 1,592 ticks, 63 matching final matrices and zero validation errors per run. Each mode matched its own historical PNG. Those two historical PNG hashes differ. On demand installed graphics four times. Preload skipped all four installs. The Moonwake run matched 60 matrices, 1,848 ticks and the historical 720p PNG.
+
+The first version recorded initial payload bytes but started the detailed capture after the player read the index. Extended the opt-in path to cover index opening and the first model read and added reuse and payload peak samples. The ordinary entry points are unchanged. The incremental Player check passed with 138 Orbit matrices and no validation errors. [Travel assertions](../Tests/TelemetryTravel.py) compare the new events with the independent player diagnostics.
+
+### 17 December · 01:50 · Corrected a multi-level verification lifetime bug
+
+The second private Sunspire export exposed a native access violation during `--verify-build`. The inspection driver commits a new scene for each registered level, replacing its recorder. The outer player scope had borrowed that recorder across the callback. It now holds a strong reference until the scope ends. The affected V1 and V2 test exports stay excluded from acceptance and use.
+
+[Retest evidence](../out/Benchmarks/P2A-Travel03/Verified.json) covers fresh V3 exports and [18 additional inspections](../out/Logs/2aPlayer03.log), six per game and mode. All passed. The 20,492 on-demand events, 20,382 preload events and 23,602 Moonwake events include every completed GPU frame. The first model read is inside index opening. All five sets of payload, peak, reuse and upload values in each Sunspire trace match the player diagnostics. Peak CPU payload reached 81,547,116 bytes on demand and 84,682,192 bytes preloaded. These are validation runs. Use validation-off measurements for performance decisions.

@@ -1,4 +1,5 @@
 #include "Device.hpp"
+#include "HeapStats.hpp"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
@@ -208,23 +209,10 @@ void Device::init(SDL_Window* window, bool validate, bool multisample, bool allo
 }
 
 MemoryStats Device::memoryStats() const {
-    // Keep driver telemetry on demand. VMA's allocation policy is unchanged.
-    VkPhysicalDeviceMemoryBudgetPropertiesEXT budget{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
-    VkPhysicalDeviceMemoryProperties2 props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2};
-    if (memoryBudget) props.pNext = &budget;
-    vkGetPhysicalDeviceMemoryProperties2(gpu, &props);
-    VmaBudget totals[VK_MAX_MEMORY_HEAPS]{};
-    vmaGetHeapBudgets(allocator, totals);
     MemoryStats result;
     result.driverBudget = memoryBudget;
     result.allocationLimit = allocationLimit;
-    for (uint32_t i = 0; i < props.memoryProperties.memoryHeapCount; ++i) {
-        const auto& heap = props.memoryProperties.memoryHeaps[i];
-        const auto& stats = totals[i].statistics;
-        result.heaps.push_back({heap.size, stats.allocationBytes, stats.blockBytes,
-            stats.allocationCount, stats.blockCount, bool(heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT),
-            budget.heapUsage[i], budget.heapBudget[i]});
-    }
+    visitHeapStats(*this, [&](const HeapMemory& heap) { result.heaps.push_back(heap); });
     return result;
 }
 

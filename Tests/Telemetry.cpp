@@ -42,6 +42,7 @@ void controls() {
     invalid([&] { (void)recorder.read(1,{}); });
     invalid([&] { (void)json(recorder,0,Recorder::maxCapacity + 1); });
     const auto start = recorder.start();
+    const auto submitted = recorder.ticket({1,2,3,44});
     for (uint32_t i = 1; i <= 5; ++i) recorder.sample({1,i,3,4},Kind::UploadBytes,i);
     std::array<Event,2> rows{};
     const auto a = recorder.read(0,rows);
@@ -54,6 +55,11 @@ void controls() {
     require(recorder.read(0,{}).latest == 5, "Stop discarded or changed samples");
     recorder.configure(2,true,true);
     recorder.finish(start,{},Kind::Batch);
+    recorder.resolve(submitted,Kind::GpuPass,13);
+    Recorder other;
+    other.configure(0,true);
+    other.resolve(submitted,Kind::GpuPass,13);
+    require(!other.read(0,{}).latest, "Cross-session GPU event");
     require(recorder.read(0,{}).missed == 5 && !recorder.read(0,{}).retained, "Old work crossed reset");
     recorder.configure(3,false,true);
     require(recorder.counter(Kind::UploadBytes).count == 6, "Lost disabled counter");
