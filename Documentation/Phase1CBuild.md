@@ -53,9 +53,15 @@ $runId = 'replace-with-the-original-run-id'
 
 The [checkpoint verifier](../Tools/Build/Checkpoints.ps1) rehashes the inputs, completed stage evidence, relevant binaries and logs before reusing a result. It rejects changed evidence and completed runs. It moves only the interrupted stage's known outputs and prior report into a new `Attempt-…` folder, retains the original checkpoint there, and runs that stage and its remaining dependents again. If interrupted between stages the most recent stage can run again. A new source revision, different configuration, missing checkpoint or failed verification of earlier outputs calls for a fresh run. The records are local recovery aids. They are not publisher signatures.
 
+### Reference comparisons
+
+Pass a trusted, read-only `-ReferenceDirectory` when comparing Lightwell and Sponza. The driver selects the Sponza graph and matches BC7 compression to the reference assets. The [preflight](../Tools/Build/Reference.ps1) checks the two executables, display lookup table, level and cooked scene inputs. Use `-SponzaSource` to point a clean checkout at the artist's original input directory. A missing reference input or incompatible direct CMake configuration fails before compilation. A reference without BC7 requires a build area free of previous BC7 data.
+
 ### Incremental probes
 
 [Incremental.ps1](../Tests/Incremental.ps1) creates a private source subset and checks dependency scope under Development, including a deliberate C++ error, a missing archive and a game-only C# edit. Its output stays under `out/Tests`.
+
+[ReleaseIdentity.ps1](../Tests/ReleaseIdentity.ps1) builds only the C# API in two temporary checkout roots. It checks both the Release assembly and its portable symbols. Supply `-CompareTo .\out\Managed\bin\Cosmic\release\Cosmic.dll` to include an existing build of the same revision. [Shared MSBuild settings](../Tools/Build/Cosmic.Managed.props) normalize the Release source path and disable automatic embedding of untracked files. The same source bytes produce matching scripting fingerprints with the same SDK and compiler settings in either checkout. Development and Debug retain local source paths. Exact installation fingerprints still include binaries, metadata and source provenance.
 
 [ShaderIncremental.ps1](../Tests/ShaderIncremental.ps1) compiles two small variants with the production rules. Each variant keeps its dependency file, recipe and completion stamp separate from its generated header. One integrity scan per requested shader target detects a missing or damaged header or dependency file. An identical Slang result advances the stamp while leaving a native consumer up to date.
 

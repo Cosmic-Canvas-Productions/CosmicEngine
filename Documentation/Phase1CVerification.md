@@ -24,6 +24,20 @@ On 16 December 2026 the clean local `codex/phase-1b` branch ended at `034d9f9b91
 
 A checked item requires evidence. Keep historical GPU pressure, the earlier isolated importer failure, startup and camera-cut timing and single-machine coverage visible in the final report.
 
+## Comparing two verification runs
+
+Run these optional migration checks from a trusted source tree in PowerShell 7.4 or newer. Supply two complete local Windows folders. Both need their full Studio, sample comparison and test evidence. The API test loads only trusted engine assemblies. The [evidence comparison](../Tests/MigrationEvidence.py) reads files and outputs JSON. It never launches a game.
+
+```powershell
+$baseline = 'D:\CosmicEngineNew\build\Phase1B\Windows'
+$windows = 'D:\Runs\Windows'
+$api = 'StudioKit\Studio & games Ω\bin\Cosmic.Tools\release\Cosmic.dll'
+.\Tests\ScriptApi.ps1 -TrustedBaseline (Join-Path $baseline $api) -TrustedCandidate (Join-Path $windows $api)
+python -B Tests/MigrationEvidence.py --baseline $baseline --windows $windows
+```
+
+The comparison checks the Phase 1B case names and labels, Studio files and live steps, sample captures, archive hashes and completion of the 15 stages. It reads timings and GPU memory from the individual benchmark runs. Timing changes require interpretation on the same hardware. Signature and membership comparisons supplement gameplay, layout, save and MCP checks.
+
 ## Development checks
 
 - **Development dependencies.** The [isolated probe](../Tests/Incremental.ps1) verified that documentation, implementation and public header edits compiled zero, one and two native sources, respectively. A missing static library required one archive step and no compilation. The deliberate compile failure, recovery and subsequent no-op passed. An Orbit-only edit compiled one game and kept the public API hash. See `out/Logs/incProbe1.log`.

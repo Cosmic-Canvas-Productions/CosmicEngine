@@ -1,6 +1,6 @@
 # Cosmic Engine · Phase 1C migration report
 
-**In progress · 16 December 2026, 20:20 Athens time**
+**In progress · 16 December 2026, 20:29 Athens time**
 Work is on `codex/phase-1c`. The protected starting point is `baseline-phase-1b` at `034d9f9`. The local Phase 1B candidate is still the known-good fallback.
 
 This is the running migration log. Update the status and append a dated entry after each milestone, material failure or change in direction. Keep measured results separate from planned checks. Times below are local to the development machine. Logs under `out/` belong to this workspace and are excluded from Git.
@@ -76,6 +76,18 @@ The first clean native build took 564.1 s. The separate physics and C17 consumer
 The packaged test of the changes in `0537162` passed the expanded protocol checks in 59.78 s. It imported Meridian with `./Meridian.bin`, found escaped dots and GLB dependencies and rejected unsafe paths, a truncated GLB, missing buffers and the wrong model owner. Five template pins, historical discovery, independent upgrade and playback (94 matrices at tick 80), deliberate failure, launch correlation and installation damage checks all passed. See `out/Logs/compat02.log` and `out/Tests/Compatibility/Check-02`. This interim package was built from the modified development tree before committing the change.
 
 The Player and Studio host libraries enter the desktop directory after the native build. Checkpoints now assign each to its producing stage. All 60 policy checks passed, including altered hosts and an unexpected binary. See `956a4f4` and `out/Logs/checkpointHosts.log`. All 138 source hashes (3,695,166,152 bytes) and seven cooked hashes (1,141,539,276 bytes) from the first clean Sponza build matched 284. See `out/Logs/sponzaFirst.log`. Recheck after `0a67b03`, which gives one target ownership of the import and narrows cook invalidation.
+
+### 16 December · 20:24 · Public scripting and Player layouts compared
+
+[The script API check](../Tests/ScriptApi.ps1) matched 159 exported types and 3,737 declared members against Phase 1B. The assembly bytes differ. In the scripting sources only two additional internal friend assemblies were needed for the Authoring and Transport split. The check correctly distinguished the older 284 API. The [Player pairing matrix](../Tools/TestPlayerCompatibility.py) passed all nine combinations of the 120, 144 and 152 byte layouts. See `out/Logs/apiTrial.log` and `out/Logs/abiTrial.log`.
+
+[The Windows evidence reader](../Tests/MigrationEvidence.py) passed a self-check on the old results, including the 134 images, 41 data files and 300 live steps. The first clean run passed 41 native bridge cases. Once the Player host was present the original build checkpoint no longer matched. The revised reader reproduced the initial native digest using exactly the same files. No running verification files were modified. See `out/Logs/checkpointRealHosts.log`. Private copies of 34 Moonwake and Sunspire source files match the Phase 1B inventory digest and all 72 historical export files for the two games and Starline are isolated. Measured output was 7.46 GiB before making these copies.
+
+### 16 December · 20:29 · Clean Player, MCP, physics and Switchyard passed
+
+Managed Player and MCP passed in 613.6 s including the initial headless build. The native and managed tick comparison passed in 6.1 s. Switchyard passed in 112.8 s, including the first Flecs build, four tests, 64,800 ticks across 30 dispatches and all restart poses. Studio is running. The [reference preflight](../Tools/Build/Reference.ps1) now detects missing sample assets and mismatched BC7 settings. All 66 build-policy checks and the ten 284 reference inputs passed. See `out/Logs/referencePolicy.log`.
+
+The same 64 scripting source files initially produced different DLL hashes in the primary and clean directories. Embedded paths were normalized, then the symbol comparison identified 62 extra embedded source records in untracked copies. [The new test](../Tests/ReleaseIdentity.ps1) matched the primary Release build, a private source copy and a relocated Unicode copy after disabling automatic untracked source embedding for Release. Scripting DLL `C58885826BDF37DDD0E5522AE7A55DBFDEF61C445E3D7C6C3BB037DF22D05564`, symbols `6106CBDE73737CC587A0EDF1F53562FD46EB57DD0A47F274EA638527758A6B07`. See `out/Logs/releaseIdentity2.log`. The installed payload ID still accounts for binaries and provenance.
 
 ## Boundaries and recovery
 
