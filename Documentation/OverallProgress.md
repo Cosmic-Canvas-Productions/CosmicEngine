@@ -1,5 +1,7 @@
 # Cosmic Engine · Overall progress
 
+**[Phase 1C decisions](Phase1C.md)** cover incremental restructuring, independent builds, controlled storage, engine selection, copy upgrades and Hub. See [verified work and remaining checks](Phase1CVerification.md).
+
 **16 December 2026 · [Phase 1B complete locally](Phase1B.md)** · [Local work log](../build/Phase1B/README.md) · [Phase 1A verification](BuildingFromGit.md#clean-windows-checks)
 
 The [private repository](https://github.com/Cosmic-Canvas-Productions/CosmicEngine) holds the engine source and the [original Studio 284 baseline](https://github.com/Cosmic-Canvas-Productions/CosmicEngine/tree/baseline-284). A fresh download matched all tracked files. The full Windows run at `f93bc66` passed 14 stages and 144 native tests. Two later fixes to a test and SDK packaging passed focused checks. [Phase 1B](Phase1B.md#verification) then passed 15 Windows stages, including 148 native cases and 95 GPU cases.

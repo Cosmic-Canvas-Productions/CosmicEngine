@@ -1,6 +1,6 @@
 # Cosmic Engine handoff · 16 December 2026
 
-**[Phase 1B is complete locally](Phase1B.md).** Work stopped at the release candidate on `codex/phase-1b` in `D:\CosmicEngineNew`. The [original plan](Phase1BHandoff.md), [local work log](../build/Phase1B/README.md) and [roadmap](Roadmap.md) give the sequence and scope. No merge or public release has been made. Wait for the owner's next instruction before starting Phase 1C.
+**[Phase 1C was approved through verification](Phase1C.md).** Read the [decisions](Phase1C.md), [build and storage plan](Phase1CBuild.md), [compatibility and Hub contract](Phase1CCompatibility.md) and [current verification ledger](Phase1CVerification.md) first. Work is on `codex/phase-1c` in `D:\CosmicEngineNew`. The [completed Phase 1B candidate](Phase1B.md) and its [local log](../build/Phase1B/README.md) remain protected. Keep new output in `out/`. No merge or public release has been requested.
 
 **Start with [overall progress](OverallProgress.md).** Cosmic manages execution. Human developers and agents using MCP share validated scene commands. Keep Sponza, Lightwell, Orbit, Meridian, Switchyard, Relay, Marble Rack, Balance, Highline, Moonwake and Sunspire working. Continue the engine core. Leave rendering research and visual polish for a separate pass unless a regression blocks the work.
 

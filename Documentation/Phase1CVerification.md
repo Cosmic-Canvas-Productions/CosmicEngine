@@ -1,0 +1,23 @@
+# Phase 1C verification ledger
+
+[Design and decisions](Phase1C.md) · [Build and storage](Phase1CBuild.md) · [Versions, migration and Hub](Phase1CCompatibility.md)
+
+## Baseline
+
+On 16 December 2026 the clean local `codex/phase-1b` branch ended at `034d9f9b9182d1faf6f2c9ec3f7a33de511f68ab`. The annotated `baseline-phase-1b` tag points there. Work continues on `codex/phase-1c`. The original source, local main, 284 reference, Studio 224 and Phase 1B candidate are separate from new output.
+
+- The read-only [preservation check](../build/Phase1B/Preservation.py) matched 165,193 protected file records and 2,242 checksums. Drive D began at 739,450,245,120 bytes free.
+- The Studio 224, 284 and Phase 1B file lists, byte counts, SHA-256 digests and payload IDs matched across 48, 59 and 59 entries. Studio 224 lacks character project support. All three declare project format 1.
+- The [previous Windows run](../build/Phase1B/Windows/Verification.md) passed 15 stages and 148 native cases including 95 GPU cases. The additional bridge, physics and Switchyard configurations had 41, 16 and four cases. [Starline](Phase1B.md#starline) passed 23 stages with 6,420 perfect-course ticks, 668 restores, 40 Studio and headless observations, 3,210 recorded frames and 2,568,000 stereo frames. These are comparison values from Phase 1B.
+
+## Acceptance checklist
+
+- [x] Record decisions, preserve the baseline and check historical input identities.
+- [ ] Isolate development and verification output. Check dependency reuse and storage preview.
+- [ ] Exercise independent builds, unchanged requests, dependency edits and error handling.
+- [ ] Check the migrated Player, engine, Studio, CLI, MCP, SDK, templates and games.
+- [ ] Verify installation descriptors, legacy readers, pinned choices, unsupported input and a reversible upgrade.
+- [ ] Verify launch status and permission boundaries.
+- [ ] Run clean Windows, SDK and Starline checks. Compare behavior and performance, report failures and recheck preservation.
+
+A checked item requires evidence. Keep historical GPU pressure, the earlier isolated importer failure, startup and camera-cut timing and single-machine coverage visible in the final report.

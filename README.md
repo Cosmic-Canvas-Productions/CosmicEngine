@@ -1,5 +1,7 @@
 # Cosmic Engine
 
+**[Phase 1C decisions and implementation](Documentation/Phase1C.md)** · [Build and storage](Documentation/Phase1CBuild.md) · [Engine versions, upgrades and Hub](Documentation/Phase1CCompatibility.md) · [Verification ledger](Documentation/Phase1CVerification.md)
+
 **[Build from a fresh Git checkout](Documentation/BuildingFromGit.md)** for the CPU core, Lightwell, Studio or the full Sponza comparison. Links to Windows kits, captures and playable exports in this workspace refer to local files.
 
 **[Phase 1B](Documentation/Phase1B.md)** brings [game UI](Documentation/GameUI.md), [offline recording](Documentation/OfflineRecording.md) and [editable Starline](Samples/Starline/README.md) into one source tree. On the integration machine, use the [local candidate](build/Phase1B/RC/README.md) to play with a private save folder or launch Studio with Starline.
