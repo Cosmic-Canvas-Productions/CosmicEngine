@@ -1,6 +1,6 @@
 # Cosmic Engine · Phase 1C migration report
 
-**In progress · 16 December 2026, 22:52 Athens time**
+**In progress · 16 December 2026, 22:55 Athens time**
 Work is on `codex/phase-1c`. The protected starting point is `baseline-phase-1b` at `034d9f9`. The local Phase 1B candidate is still the known-good fallback.
 
 This is the running migration log. Update the status and append a dated entry after each milestone, material failure or change in direction. Keep measured results separate from planned checks. Times below are local to the development machine. Logs under `out/` belong to this workspace and are excluded from Git.
@@ -12,11 +12,11 @@ This is the running migration log. Update the status and append a dated entry af
 | Area | Evidence to date | Next check |
 | --- | --- | --- |
 | Preservation | Mid-run check matched 165,193 protected files, 2,242 hashes and all 137 snapshots | Recheck after integrated verification |
-| Source migration | Player, Engine, Studio, Tools, Tests, Templates and Samples have their own responsibilities | 20 SDK tests and unchanged Phase 1B Lightwell consumer passed |
+| Source migration | Player, Engine, Studio, Tools, Tests, Templates and Samples were separated. All 20 SDK tests and the prior Lightwell client passed | Compare exported targets and public APIs against Phase 1B |
 | Daily builds | Independent targets and offline inputs work. A repeat StudioKit build did no compilation, linking, shader or asset work | Inspect final integrated build records |
-| Runtime and agents | Run `be0eb807` at `da646bd` passed 13 Windows stages through the sample comparison | Full native suite, archive hashes, compatibility and Starline |
+| Runtime and agents | Run `be0eb807` at `da646bd` passed 13 Windows stages and 137 of 148 native cases | Remaining native cases, archive checksums, game trials and Starline |
 | Engine selection and upgrades | Four historical installations identified. Both 224 upgrade trials passed. Relative glTF and GLB dependency checks passed | Repeat against the integrated clean package |
-| Storage | New output measured 22.411 GiB during native tests. Drive D had 666.15 GiB free | Track growth against the 40 GiB warning and 50 GiB budget |
+| Storage | [23.219 GiB](../out/Logs/storageNativeNearEnd.log) of new output. 665.34 GiB free, no redirected entries | Measure the Starline recording and packages against the 40 GiB warning and 50 GiB budget |
 
 ## Migration log
 
@@ -280,6 +280,12 @@ A native application wrote a Vulkan cache after the build checkpoint. A disposab
 The corrected [checkpoint reader](../Tools/Build/Checkpoints.ps1) rehashed [all completed products and logs](../out/Logs/activeReceipts13.log) against the untouched run in 46.2 s. The [build policy test](../out/Logs/buildPolicyCache-0.json) passed without compiling, linking or cooking. It covers the legitimate GPU cache, its temporary write, an unexpected DLL, a cache in the wrong folder and changes to separately built hosts. The package source remains `da646bd`.
 
 At 134 of 148 native cases the wet-surface numeric test passed. A separate byte check found differences in the dry and traced images. On the traced image the mean absolute difference was 6.16 × 10⁻⁷ and the largest channel difference was 0.00631. The filtered image matched. The reference reader detected an altered hash and a missing repeated image, and reported zero changes when reading each file against itself. The full file audit and an isolated repeat with both binaries are pending.
+
+### 16 December · 22:55 · Uncut renderer output and disk use
+
+The first 137 native cases passed. CTest clipped two historical reports at 1,024 bytes. The [capture comparison](../Tests/RendererEvidence.py) can now verify and read the complete CTest log when the case set, timestamps and other outputs agree. A deliberate in-memory diagnostic change was rejected. The previously clipped software comparison agrees in full. Two moving-light captures differ slightly. The repeated cases will use the same commands as the suite and private copies of the original and new executables.
+
+`git diff baseline-phase-1b da646bd -- Engine/Renderer Engine/Assets` is empty. The only change in `Samples/Renderer` is the benchmark header and its namespace. The disk check reported 23.219 GiB under `out`. The private rendering trials will share a single copy of the seven cooked input files.
 
 ## Boundaries and recovery
 

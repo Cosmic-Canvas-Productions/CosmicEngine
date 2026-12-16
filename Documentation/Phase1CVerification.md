@@ -59,6 +59,16 @@ python -B Tests/MigrationEvidence.py --baseline $baseline --windows $windows
 
 The comparison checks the Phase 1B case names and labels, SDK files and exported targets, Studio files and live steps, sample captures, archive hashes and completion of the 15 stages. It reads timings and GPU memory from the individual benchmark runs. Timing changes require interpretation on the same hardware. Signature and membership comparisons supplement gameplay, layout, save and MCP checks.
 
+### Checking the original renderer outputs
+
+[RendererEvidence.py](../Tests/RendererEvidence.py) compares PNG and OpenEXR contents independently of the aggregate measurements. Use the original local build trees on the same machine before repeating any render tests there. Supply each run’s actual CTest XML and native binary directory. Here the historical desktop build directory is `build` and the isolated one is `out/Clean/out/Build/win-x64/Desktop`.
+
+```powershell
+python -B Tests/RendererEvidence.py --baseline-results "$baseline/Results.xml" --baseline-build build --results "$windows/Results.xml" --build out/Clean/out/Build/win-x64/Desktop --full-logs
+```
+
+The reader uses CTest’s local start time and the original report’s write time to exclude older captures. It compares 908 OpenEXR files and 109 PNGs by relative output name and SHA-256. It also reports a fingerprint for each normalized inventory and compares the output of the 45 reference tests after normalizing build paths and temporary folder names. A changed diagnostic is reported separately from the file comparison. It disregards random folder IDs and retains both occurrences of each restart image. A missing file, an unexpected inventory or a changed hash needs investigation. Changes to unique linear captures include mean absolute, maximum and relative L1 errors across all RGB channels. The reader accepts the engine's uncompressed RGB scanlines from this archive. It flags truncated diagnostics because CTest clips long output after 1,024 bytes in these runs. Use `--full-logs` while both original `Testing/Temporary/LastTest.log` files are available to compare the uncut reports too. The timestamp, case list and untruncated outputs must match the corresponding XML. A byte difference returns a failure even if the original numeric test passed. A different driver or device may render different bytes.
+
 ## Starline comparison
 
 [The Starline evidence reader](../Tests/StarlineEvidence.py) compares a completed 23-stage run to the local Phase 1B run. It reads the archives and files in place. It does not execute game code or extract a second take. Use a candidate with the same reference GPU and strict image comparisons enabled. The proof covers all eight routes, callbacks, replay inputs, contacts, Studio observations and pictures, private restore counts, the exact installation pin, editable sources and published game. The standalone comparison reads all 18 player images and 17 WAV files, including the pointer replay. Each five-launch restore run retains a complete script profile of 6,420 ticks. The reader checks sequence, binding count, callback bytes and failures for every tick. It compares both recording manifests and rehashes every recorded image, audio track and input recording. Startup, frame distributions and peak memory are retained for review.
