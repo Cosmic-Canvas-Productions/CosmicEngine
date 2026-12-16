@@ -15,6 +15,8 @@ public partial class Shell
     private Revision last;
     private Pose? orbit;
     private DisplayFrame shown;
+    private UiTarget[] displayedTargets=[];
+    private int displayedButtons;
     private WriteableBitmap? bitmap;
     private Vector2? pick;
     private Revision pickStamp;
@@ -94,7 +96,7 @@ public partial class Shell
             (pick!=null || probe!=null ? DisplayRequest.Pick : 0u) | (cut ? DisplayRequest.Cut : 0u);
         var request = new DisplayRequest(ViewWidth,ViewHeight,flags,cut || snapshot ? 8u : state.Playing || drag!=null || gesture!=null || probe!=null ? 1u : 3u,
             orbit.GetValueOrDefault(),probe?.Point ?? pick.GetValueOrDefault());
-        if (!renderer.Submit(new(request,state.Revision,cameraVersion,state.Playing,probe?.Id ?? 0,preview)))
+        if (!renderer.Submit(new(request,state.Revision,cameraVersion,state.Playing,probe?.Id ?? 0,preview,game)))
         {
             deferredView=true;
             return;
@@ -148,6 +150,12 @@ public partial class Shell
         bitmap.WritePixels(new Int32Rect(0,0,w,h),pixels,w*4,0);
         Loading.Visibility=Visibility.Collapsed;
         shown=frame;
+        displayedButtons=(request.Flags&DisplayRequest.Free)!=0 ? 0 : job.Targets.Length;
+        if (displayedButtons!=0)
+        {
+            if (displayedTargets.Length<displayedButtons) displayedTargets=new UiTarget[GameUI.CommandLimit];
+            job.Targets.Span.CopyTo(displayedTargets);
+        }
         DisplayMilliseconds=milliseconds;
         displayedVersion=job.View;
         if (!state.Playing || !statsPlaying || !player.Stream.Running ||
@@ -241,6 +249,16 @@ public partial class Shell
         MouseButton.XButton1=>515, MouseButton.XButton2=>516, _=>0
     };
 
+    internal int ButtonAt(Point position)
+    {
+        var region=Region();
+        if (bitmap==null || displayedButtons==0 || region.Width<=0 || region.Height<=0 ||
+            displayedVersion!=cameraVersion || shown.Stamp.Generation!=state.Revision.Generation) return 0;
+        return UiTarget.Hit(displayedTargets.AsSpan(0,displayedButtons),bitmap.PixelWidth,bitmap.PixelHeight,
+            (float)((position.X-region.X)*bitmap.PixelWidth/region.Width),
+            (float)((position.Y-region.Y)*bitmap.PixelHeight/region.Height));
+    }
+
     private void PointerDown(object sender,MouseButtonEventArgs e)
     {
         Viewport.Focus();
@@ -248,7 +266,13 @@ public partial class Shell
         anchor=e.GetPosition(Viewport);
         if (state.Playing && game)
         {
-            player.Stream.Key(MouseCode(e.ChangedButton),true);
+            int action=e.ChangedButton==MouseButton.Left ? ButtonAt(anchor) : 0;
+            if (action!=0)
+            {
+                player.Stream.Tap(shown.Stamp.Generation,action);
+                e.Handled=true;
+            }
+            else player.Stream.Key(MouseCode(e.ChangedButton),true);
             Viewport.CaptureMouse();
         }
         else if (e.ChangedButton==MouseButton.Left && !state.Playing)

@@ -137,6 +137,8 @@ In Balance, hold **A** or **D** to tilt the beam toward the illuminated station.
 
 [Generate Mica, a clockwork courier](CharacterGames.md), or bring your own skinned glTF. The character project includes an editable C# controller. The guide shows how to blend clips, inspect the pose clock through Studio and MCP and export a standalone game.
 
+[Import and mix sound](AudioGames.md) to play music and effects from C# and monitor them through MCP. [Draw interactive game controls](GameUI.md) to add a live dial, a numeric display and two buttons. Each guide includes a complete script for a new Desk Fan project.
+
 ## Climb and jump in Highline
 
 From a kit with physics, create a working copy and use PowerShell 7 to play it. Keep your own work outside the installation.

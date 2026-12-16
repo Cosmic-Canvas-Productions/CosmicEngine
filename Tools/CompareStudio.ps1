@@ -33,6 +33,7 @@ $views = [ordered]@{
     SceneryAgent = 'Straight','Blend','Turn','Player','Replay'
     AudioEditor = 'Bank','Playing','Small'
     AudioAgent = 'Desk','Player','Replay','Before','After'
+    UiAgent = 'Active','Reverse','Stopped','Window','Replay'
     Route = 'Start','Evening','Moving','Back','Finish','LongStep','Across',
             'Player60','Player108','Player180','Player240','Playback',
             'Save/Before','Save/Restored','Save/Returned','Resume/Restored','Resume/Returned'
@@ -49,6 +50,7 @@ $files = @(
     'SceneryAgent/Input.json','SceneryAgent/Cursors.json','SceneryAgent/Harbor.creplay'
     'AudioAgent/Mix.json','AudioAgent/Music.creplay','AudioAgent/Player.wav','AudioAgent/Replay.wav'
     'AudioAgent/Before.wav','AudioAgent/After.wav'
+    'UiAgent/Commands.json','UiAgent/Controls.creplay'
     'Route/Expected.json'
     foreach ($tick in 60,108,180,240) {
         "Route/Input$tick.json"

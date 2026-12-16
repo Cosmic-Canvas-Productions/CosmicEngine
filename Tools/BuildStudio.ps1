@@ -40,8 +40,12 @@ if ($LASTEXITCODE) { throw 'Studio build failed.' }
 
 # The editor hosts the scene and renderer in one native module. Do not mix
 # project handles with the headless runtime or ship the test harness.
+$playerApi = (Get-FileHash -LiteralPath "$bin\Cosmic.Player\release\Cosmic.dll").Hash
 foreach ($name in 'Cosmic.Studio','Cosmic.StudioChecks') {
     $target = Join-Path $bin "$name\release"
+    if ((Get-FileHash -LiteralPath "$target\Cosmic.dll").Hash -ne $playerApi) {
+        throw 'Studio and the player use different Cosmic.dll builds. Run BuildManaged.ps1 -Player -Physics at the same revision before testing exports.'
+    }
     Copy-Item -LiteralPath $native -Destination "$target\CosmicNative.dll"
     Copy-Item -LiteralPath $physics,$license -Destination $target
     if ((Get-FileHash "$target\Assets\Display.clut").Hash -ne (Get-FileHash "$root\Engine\Renderer\Display.clut").Hash) {
@@ -90,6 +94,7 @@ Invoke-StudioCheck --scenery-editor "$out\SceneryEditor" "$out\StudioCache"
 Invoke-StudioCheck --character-agent "$bin\Cosmic.Studio\release\Cosmic.Studio.dll" "$out\CharacterAgent" "$out\StudioCache"
 Invoke-StudioCheck --scenery-agent "$bin\Cosmic.Studio\release\Cosmic.Studio.dll" "$out\SceneryAgent" "$out\StudioCache"
 & "$PSScriptRoot\TestAudioProject.ps1" -Runtime "$root\build\managed" -OutputDirectory $out
+& "$PSScriptRoot\TestGameUI.ps1" -Runtime "$root\build\managed" -OutputDirectory $out
 Invoke-StudioCheck --display-panel "$out\Visibility" "$out\StudioCache"
 Invoke-StudioCheck --path-panel $root $bin "$out\Trajectory" "$out\StudioCache"
 Invoke-StudioCheck --timing-studio $root $bin "$out\Timing" "$out\StudioCache"

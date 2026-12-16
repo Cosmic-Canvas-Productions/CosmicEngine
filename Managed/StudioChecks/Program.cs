@@ -230,6 +230,22 @@ internal static partial class Checks
                 StageRoute(Path.GetFullPath(stageRoot)).GetAwaiter().GetResult();
                 return 0;
             }
+            if (args is ["--ui-agent",var uiEntry,var deckProject,var deckRoot,var deckCache])
+            {
+                UiAgent(Path.GetFullPath(deckRoot),Path.GetFullPath(uiEntry),Path.GetFullPath(deckProject),
+                    Path.GetFullPath(deckCache)).GetAwaiter().GetResult();
+                return 0;
+            }
+            if (args is ["--ui-kit",var readPanel,var publishPanel,var panelKit])
+            {
+                UiAgent(Path.GetFullPath(panelKit),config:readPanel,exportConfig:publishPanel).GetAwaiter().GetResult();
+                return 0;
+            }
+            if (args is ["--ui-editor",var panelProject,var panelOutput,var uiTestCache])
+            {
+                UiEditor(Path.GetFullPath(panelProject),Path.GetFullPath(panelOutput),Path.GetFullPath(uiTestCache));
+                return 0;
+            }
             if (args is ["--audio-agent",var soundEntry,var soundProject,var audioRoot,var audioCache])
             {
                 AudioAgent(Path.GetFullPath(audioRoot),Path.GetFullPath(soundEntry),Path.GetFullPath(soundProject),

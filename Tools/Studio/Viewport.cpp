@@ -201,6 +201,7 @@ CosmicViewFrame CosmicViewport::draw(const CosmicViewRequest& request, std::span
         view.resetTransport = false;
     }
     if (pick) view.pick = PickRequest{{request.u,request.v},++token};
+    if (!(request.flags&COSMIC_VIEW_ORBIT)) overlay.attach(view);
     renderer->renderDisplay(view,target,pixels);
     restartLighting = false;
     cut = false;

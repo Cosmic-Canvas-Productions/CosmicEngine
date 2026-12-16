@@ -508,6 +508,13 @@ int32_t cosmic_view_sync_motion(CosmicRuntime* owner,CosmicViewport* view,const 
     });
 }
 
+int32_t cosmic_view_ui(CosmicViewport* view,const void* commands,uint32_t count,const void* text,uint32_t units) {
+    return protect([&] {
+        require(view,"Missing UI viewport");
+        view->overlay.assign(commands,count,text,units);
+    });
+}
+
 int32_t cosmic_view_build(CosmicViewport* view, const CosmicViewSource* source, uint32_t width, uint32_t height) {
     return protect([&] {
         require(view && source,"Missing view or source");

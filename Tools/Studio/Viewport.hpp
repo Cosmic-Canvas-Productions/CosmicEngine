@@ -4,6 +4,7 @@
 #include "DragPreview.hpp"
 #include <Content/ModelUpload.hpp>
 #include <Content/CharacterScene.hpp>
+#include <Managed/GameOverlay.hpp>
 
 struct CosmicViewSource {
     std::shared_ptr<const cosmic::scene::AssetCatalog> catalog;
@@ -24,6 +25,7 @@ struct CosmicViewport final {
                                           const CosmicViewMotion* animation=nullptr);
     void build(const CosmicViewSource& input, cosmic::OffscreenTarget output);
     CosmicViewFrame draw(const CosmicViewRequest& request, std::span<uint32_t> pixels);
+    cosmic::managed::GameOverlay overlay;
 
 private:
     cosmic::RendererOptions options;

@@ -40,6 +40,7 @@ internal sealed partial class SceneTools
             if (output == null && method.Name is nameof(SaveCopy) or nameof(LoadLevel)) continue;
             if (!LevelEditing && project.GameLevels.Count==0 && method.Name==nameof(LevelStatus)) continue;
             if (method.Name==nameof(AudioStatus) && project.Sounds==null) continue;
+            if (method.Name==nameof(GameInterface) && scriptUpdates==null && !project.HasUI) continue;
             if (Checkpoints == null &&
                 method.Name is nameof(CheckpointStatus) or nameof(RestoreCheckpoint)) continue;
             if (Checkpoints?.Writable != true && method.Name == nameof(SaveCheckpoint)) continue;

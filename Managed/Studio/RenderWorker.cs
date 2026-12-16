@@ -9,7 +9,7 @@ namespace Cosmic.Studio;
 internal sealed class RenderWorker : IDisposable
 {
     internal readonly record struct Job(DisplayRequest Request, Revision Stamp, ulong View, bool Playing, ulong Probe,
-        DragPose Gesture);
+        DragPose Gesture,bool Game,ReadOnlyMemory<UiTarget> Targets=default);
     private readonly Thread worker;
     private readonly bool prepareProject;
     private readonly AutoResetEvent ready = new(false);
@@ -96,9 +96,11 @@ internal sealed class RenderWorker : IDisposable
                     var request = pending.Request;
                     int count = checked((int)(request.Width*request.Height));
                     if (pixels.Length!=count) pixels = GC.AllocateUninitializedArray<uint>(count,pinned:true);
-                    display.Sync(project,request,stop.Token,pending.Gesture);
+                    display.Sync(project,request,stop.Token,pending.Gesture,pending.Game);
                     if (stop.IsCancellationRequested) break;
                     frame = display.Draw(request,pixels);
+                    // The view retains ownership until Present returns.
+                    pending=pending with { Targets=display.Targets };
                     elapsed = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
                     dispatcher.InvokeAsync(completed,DispatcherPriority.Render);
                 }

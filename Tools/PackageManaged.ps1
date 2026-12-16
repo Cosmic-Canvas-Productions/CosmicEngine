@@ -78,6 +78,7 @@ Copy-Item -LiteralPath "$kit\Play.cmd","$kit\PlayMeridian.cmd","$kit\Project.ps1
                        "$kit\ImportAudio.ps1","$kit\README.md","$kit\AddMoon.json","$root\Documentation\GameLevels.md" -Destination $stage
 Copy-Item -LiteralPath "$root\Documentation\CharacterGames.md","$root\Documentation\Animation.md","$root\Documentation\Content.md" -Destination $stage
 Copy-Item -LiteralPath "$root\Documentation\AudioGames.md" -Destination $stage
+Copy-Item -LiteralPath "$root\Documentation\GameUI.md" -Destination $stage
 $example = New-Item -ItemType Directory -Path "$stage\examples\Mica"
 Copy-Item -LiteralPath "$root\Tools\CharacterStudy\Mica.py","$root\Tools\CharacterStudy\Aster.py" -Destination $example.FullName
 New-Item -ItemType Directory -Path "$stage\Templates","$stage\Meridian\Compiled","$stage\Meridian\Assets\Source" | Out-Null
@@ -157,6 +158,7 @@ $checks = Join-Path $bin 'Cosmic.Checks\release\Cosmic.Checks.dll'
 & "$PSScriptRoot\TestLevelGuide.ps1" -Kit $extracted -Checks $checks -OutputDirectory "$out\LevelGuide"
 & "$PSScriptRoot\TestCharacterGuide.ps1" -Kit $extracted -Checks $checks -OutputDirectory "$out\CharacterGuide"
 & "$PSScriptRoot\TestAudioProject.ps1" -Runtime $extracted -OutputDirectory "$out\AudioGuide" -Packaged -ManagedOnly
+& "$PSScriptRoot\TestGameUI.ps1" -Runtime $extracted -OutputDirectory "$out\UiGuide" -Packaged -ManagedOnly
 if ($Physics) {
     & "$PSScriptRoot\TestRelay.ps1" -Bin $bin -OutputDirectory "$out\Relay" -StarterDirectory $extracted -Player:(!$SkipGpu)
     & "$PSScriptRoot\TestMarbleRack.ps1" -Kit $extracted -Checks $checks -OutputDirectory "$out\MarbleRack" -Player:(!$SkipGpu)

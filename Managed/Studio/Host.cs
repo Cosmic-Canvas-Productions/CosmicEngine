@@ -32,7 +32,7 @@ internal static unsafe partial class Host
     internal static void Verify()
     {
         if (sizeof(Pose) != 40 || sizeof(DisplayRequest) != 64 || sizeof(DisplayFrame) != 80 ||
-            sizeof(ViewMotion)!=40 || sizeof(CharacterFrame)!=48 ||
+            sizeof(ViewMotion)!=40 || sizeof(CharacterFrame)!=48 || sizeof(UiCommand)!=64 ||
             sizeof(Batch) != 40 || sizeof(ControlBinding) != 4 || sizeof(TickInput) != 24 || sizeof(DragPose)!=96)
             throw new InvalidOperationException("Mismatched Studio ABI");
     }
@@ -43,6 +43,8 @@ internal static unsafe partial class Host
         in DragPose gesture, out nint source);
     [LibraryImport(Library)] internal static partial int cosmic_view_sync_motion(RuntimeHandle owner,nint view,
         in DragPose gesture,in ViewMotion animation,out nint source);
+    [LibraryImport(Library)] internal static partial int cosmic_view_ui(nint view,UiCommand* commands,
+        uint count,char* text,uint units);
     [LibraryImport(Library)] internal static partial int cosmic_view_build(nint view, nint source, uint width, uint height);
     [LibraryImport(Library)] internal static partial void cosmic_view_release(nint source);
     [LibraryImport(Library)] internal static partial int cosmic_view_draw(nint view, in DisplayRequest request, uint* pixels,
@@ -64,19 +66,43 @@ internal sealed unsafe class Display : IDisposable
 {
     private nint view;
     private DragPose preview;
-    private readonly Func<RuntimeHandle,nint> publish;
     private readonly GameAnimation? limits;
-    private readonly Func<RuntimeHandle,Cosmic.Dispatcher,ulong,nint>? publishAnimated;
+    private readonly Func<RuntimeHandle,Cosmic.Dispatcher,ulong,nint> publish;
+    private UiTarget[] targets=[];
+    private bool hasUI,showUI;
+    internal ReadOnlyMemory<UiTarget> Targets { get; private set; }
     private CharacterFrame[] frames=[];
 
     internal Display(Options options)
     {
         Host.Verify();
-        publish = Publish;
+        publish=PublishFrame;
         limits=options.Workspace?.Animation;
-        if (limits!=null) publishAnimated=PublishMotion;
         Native.Check(Host.cosmic_view_create((options.Validation ? 1u : 0u) | (options.Raster ? 2u : 0u),
             options.Cache,AppContext.BaseDirectory,out view));
+    }
+
+    private nint PublishFrame(RuntimeHandle owner,Cosmic.Dispatcher scripts,ulong tick)
+    {
+        var frame=showUI ? scripts.ActiveUI : null;
+        Targets=default;
+        if (frame!=null)
+        {
+            fixed (UiCommand* commands=frame.Commands)
+            fixed (char* text=frame.Text)
+                Native.Check(Host.cosmic_view_ui(view,commands,(uint)frame.Commands.Length,text,(uint)frame.Text.Length));
+            var buttons=frame.Targets;
+            if (targets.Length<buttons.Length) targets=new UiTarget[GameUI.CommandLimit];
+            buttons.CopyTo(targets);
+            Targets=targets.AsMemory(0,buttons.Length);
+            hasUI=true;
+        }
+        else if (hasUI)
+        {
+            Native.Check(Host.cosmic_view_ui(view,null,0,null,0));
+            hasUI=false;
+        }
+        return limits==null ? Publish(owner) : PublishMotion(owner,scripts,tick);
     }
 
     private nint Publish(RuntimeHandle owner)
@@ -103,15 +129,16 @@ internal sealed unsafe class Display : IDisposable
         }
     }
 
-    internal void Sync(Project project, DisplayRequest request, CancellationToken stop = default, DragPose gesture = default)
+    internal void Sync(Project project, DisplayRequest request, CancellationToken stop = default,
+                       DragPose gesture = default,bool gameView=true)
     {
         ObjectDisposedException.ThrowIf(view == 0,this);
         preview=gesture;
+        showUI=gameView && (request.Flags&DisplayRequest.Free)==0;
         for (int attempt = 0; attempt < 4; ++attempt)
         {
             stop.ThrowIfCancellationRequested();
-            nint source = publishAnimated==null ? project.WithSceneHandle(publish) :
-                project.WithAnimationHandle(publishAnimated);
+            nint source=project.WithAnimationHandle(publish);
             if (source == 0) return;
             try { Native.Check(Host.cosmic_view_build(view,source,request.Width,request.Height)); }
             finally { Host.cosmic_view_release(source); }

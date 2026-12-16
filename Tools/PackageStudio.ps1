@@ -43,6 +43,7 @@ Assert-StudioFiles "$stage\NewGame.ps1" "$PSScriptRoot\ManagedKit\NewGame.ps1"
 Assert-StudioFiles "$stage\ExportGame.ps1" "$PSScriptRoot\ManagedKit\ExportGame.ps1"
 Assert-StudioFiles "$stage\ImportAudio.ps1" "$PSScriptRoot\ManagedKit\ImportAudio.ps1"
 Assert-StudioFiles "$stage\AudioGames.md" "$root\Documentation\AudioGames.md"
+Assert-StudioFiles "$stage\GameUI.md" "$root\Documentation\GameUI.md"
 foreach ($file in $shared + @('Cosmic.Studio.exe','Cosmic.Studio.dll','Cosmic.Studio.runtimeconfig.json',
                              'Cosmic.Studio.deps.json','CosmicNative.dll','Assets\Display.clut',
                              'ICSharpCode.AvalonEdit.dll')) {
@@ -135,6 +136,7 @@ function Test-CharacterProject([string]$name,[string]$folder,[string]$kind,[uint
 Test-CharacterProject Sail 'Cloth sail' character 1 3
 Test-CharacterProject Harbor 'Harbor & kites' scenery 4 1
 & "$PSScriptRoot\TestAudioProject.ps1" -Runtime $extracted -OutputDirectory $out -Packaged
+& "$PSScriptRoot\TestGameUI.ps1" -Runtime $extracted -OutputDirectory $out -Packaged
 $exportGame = Join-Path $out 'Windows fan'
 & "$extracted\NewGame.ps1" -Template DeskFan -Destination $exportGame -Name 'Workshop' | Out-Null
 $exportConfig = Join-Path $out 'ExportConfig.json'

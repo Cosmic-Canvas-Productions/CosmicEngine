@@ -236,7 +236,7 @@ if ($Studio) {
         Register-CosmicArchive 'StudioKit\Cosmic-Studio-Windows-x64.zip'
         & "$PSScriptRoot\CompareStudio.ps1" -Development "$out\Studio" -Packaged "$out\StudioKit" -OutputDirectory "$out\StudioComparison"
         $compared = Get-Content -LiteralPath "$out\StudioComparison\Summary.json" -Raw | ConvertFrom-Json
-        if ($compared.Images -ne 129 -or $compared.OtherFiles -ne 39 -or $compared.LiveSteps -ne 300) {
+        if ($compared.Images -ne 134 -or $compared.OtherFiles -ne 41 -or $compared.LiveSteps -ne 300) {
             throw 'The packaged Studio comparison did not cover all recorded cases.'
         }
         foreach ($file in 'Landing.png','Peak.png','Arc.png','Jump.png') {
@@ -257,6 +257,7 @@ if ($Studio) {
         $results.Add('The [character importer](Studio/CharacterEditor/Character.png) opened a translated skeleton. The [live inspector](Studio/CharacterEditor/Blend.png) and [MCP agent](StudioKit/CharacterAgent/Cursors.json) read both clips during a paused blend. The [standalone player](StudioKit/CharacterAgent/Player.png) and [replay](StudioKit/CharacterAgent/Replay.png) agreed at tick 76. Both character files were checked against the selected project revision.')
         $results.Add('The [scenery importer](Studio/SceneryEditor/Performer.png) kept the actor and two rigid props in an editable hierarchy. The [agent](StudioKit/SceneryAgent/Cursors.json) played a [half blend](StudioKit/SceneryAgent/Blend.png) with one pose slot. The [game](StudioKit/SceneryAgent/Player.png) and [replay](StudioKit/SceneryAgent/Replay.png) matched at tick 80.')
         $results.Add('The [audio monitor](Studio/AudioEditor/Playing.png) and MCP checked two sounds. The exported player and replay produced identical [48 kHz stereo samples](StudioKit/AudioAgent/Player.wav). Saving at tick 68 and reopening during a gain ramp reproduced all 64,000 frames. [Audio checks](StudioKit/AudioAgent/After.log) include the independent headless comparison.')
+        $results.Add('The [game controls](Studio/UiEditor/Active.png) changed with C# state in Studio. An agent read the [commands](StudioKit/UiAgent/Commands.json) and operated both buttons. A [hidden player](StudioKit/UiAgent/Window.png) accepted a pointer tap and [replay](StudioKit/UiAgent/Replay.png) reproduced the final UI and world hashes.')
     }
     $results.Add('')
 }
@@ -305,7 +306,7 @@ Invoke-CosmicVerification 'Full native test suite' 'Tests' {
     if ($cases.Count -ne [int]$suite.tests -or [int]$suite.failures -or [int]$suite.skipped -or [int]$suite.disabled) {
         throw 'Incomplete CTest run'
     }
-    foreach ($name in 'core.clock','core.actions','audio.clip','audio.mixer','audio.transport','audio.output','application.controls','scene.transforms','scene.fields','scene.timeline','scene.level','scene.population','scene.motion','scene.scripts','scene.visibility.raster','scene.visibility.software','scene.visibility.automatic','animation.rig','content.character','content.character-view','content.character-gpu','content.import','content.derived','content.codecs','content.reload','content.streaming','content.stream-gpu','simulation.lightwell','renderer.lightwell') {
+    foreach ($name in 'core.clock','core.actions','audio.clip','audio.mixer','audio.transport','audio.output','ui.canvas','ui.text','ui.graphics','application.controls','scene.transforms','scene.fields','scene.timeline','scene.level','scene.population','scene.motion','scene.scripts','scene.visibility.raster','scene.visibility.software','scene.visibility.automatic','animation.rig','content.character','content.character-view','content.character-gpu','content.import','content.derived','content.codecs','content.reload','content.streaming','content.stream-gpu','simulation.lightwell','renderer.lightwell') {
         if ($cases.name -notcontains $name) { throw "Missing test $name" }
     }
     if ($ReferenceDirectory -and $cases.name -notcontains 'renderer.visibility.1') { throw 'Missing Sponza tests' }

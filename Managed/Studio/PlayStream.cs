@@ -10,6 +10,7 @@ internal sealed class PlayStream(Project project, SceneTools tools) : IDisposabl
 {
     private readonly object input = new();
     private PlayClock? clock;
+    private ulong taps,tapGeneration;
     private Revision expected;
     private string? run;
     private volatile bool running;
@@ -76,6 +77,7 @@ internal sealed class PlayStream(Project project, SceneTools tools) : IDisposabl
             run = null;
             lock (input)
             {
+                taps=0;
                 clock?.Dispose();
                 clock = null;
             }
@@ -83,7 +85,18 @@ internal sealed class PlayStream(Project project, SceneTools tools) : IDisposabl
     }
 
     internal void Key(uint source, bool down) { lock (input) clock?.Key(source,down); }
-    internal void Cancel() { lock (input) clock?.Cancel(); }
+    internal void Tap(ulong generation,int action)
+    {
+        lock (input)
+        {
+            if (clock==null) return;
+            if (tapGeneration!=generation) taps=0;
+            tapGeneration=generation;
+            taps|=ButtonState.Mask(action);
+        }
+    }
+
+    internal void Cancel() { lock (input) { taps=0; clock?.Cancel(); } }
 
     internal Batch Advance(long nanoseconds)
     {
@@ -109,7 +122,20 @@ internal sealed class PlayStream(Project project, SceneTools tools) : IDisposabl
                     return new(0,0,8_333_334,default);
                 }
                 Batch batch;
-                lock (input) batch = clock!.Plan(nanoseconds);
+                lock (input)
+                {
+                    batch=clock!.Plan(nanoseconds);
+                    if (batch.Count!=0 && taps!=0)
+                    {
+                        if (state.Revision.Generation==tapGeneration)
+                        {
+                            var sample=batch.Sample;
+                            var pressed=sample.Buttons with { Pulses=sample.Buttons.Pulses|taps };
+                            batch=batch with { Sample=sample with { Buttons=pressed } };
+                        }
+                        taps=0;
+                    }
+                }
                 if (batch.Count == 0) return batch;
                 if (project.GameLevels.Count!=0)
                 {

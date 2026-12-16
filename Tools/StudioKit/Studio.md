@@ -48,6 +48,8 @@ A project holds editable sources in its root and `Scripts`, content in `Assets`,
 
 Choose **Import a character** in the new project dialog. The [character walkthrough](CharacterGames.md) includes a sample GLB generator, controls, a C# component and instructions for independent actors and MCP inspection.
 
+[Import and mix sound](AudioGames.md) to play music and effects from C# and monitor them through MCP. [Draw interactive game controls](GameUI.md) to add a live dial, a numeric display and two buttons. Each guide includes a complete script for a new Desk Fan project.
+
 ## Play Highline
 
 Press **Ctrl+N**, choose **Highline** and create a project in a new folder. Press **F5** and click the Game view. Hold **D** to move right. Press **Space** near the edge of the first gap. Run up the slope, jump to the moving platform and jump again to the last deck. Light the three signals in order. **A** moves left, **W** and **S** move across the width of the deck, and **R** restarts. On a controller, move with the left stick, jump with the south button and restart with the north button.

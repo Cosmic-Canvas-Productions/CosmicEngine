@@ -340,6 +340,9 @@ try
             }
             throw;
         }
+        if (diagnostics && project.ExitUI is { } ui)
+            Console.Error.WriteLine(FormattableString.Invariant(
+                $"Game UI tick={ui.Tick} hash={ui.Hash:x16} commands={ui.Commands} text={ui.TextUnits} buttons={ui.Buttons}"));
         if (diagnostics && project.LastSound is { } report)
             Console.Error.WriteLine(FormattableString.Invariant(
                 $"Audio ticks={report.Ticks} hash={report.Hash:x16} peak={report.Peak:G9} clipped={report.Clipped} ignored={report.Ignored}"));
