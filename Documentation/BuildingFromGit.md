@@ -1,5 +1,7 @@
 # Building Cosmic from Git
 
+**Phase 1B availability.** This guide's remote `main` example refers to the published Phase 1A baseline. The [Phase 1B candidate](Phase1B.md) is on the local `codex/phase-1b` branch. Use a checkout containing those commits for the [Starline sample](../Samples/Starline/README.md), game UI and offline recording.
+
 Start with a **new Windows x64 checkout**. The C++ engine, renderer, Slang shaders, C# API, editor, MCP tools, test programs and sample sources are in Git. Choose a build below. The CPU build and the procedural graphics build both work without original Sponza artwork.
 
 ```powershell
@@ -85,13 +87,17 @@ After configuring graphics you can go directly to [VerifyWindows.ps1](../Tools/V
 
 Each run writes a fresh `build/Windows-<timestamp>` folder. Open `Verification.md` there to find logs, native test results, hashes and the five ZIP packages. The [Studio launcher](../OpenStudio.cmd) opens Relay from the source build after verification. Press **F5** for Play. See [projects](Projects.md) and [agent access](Studio.md#work-with-an-agent).
 
+For the additional Starline checks, use [Verify.ps1](../Samples/Starline/Verify.ps1) with the native SDK and Studio extracted from the **same run**. [The sample guide](../Samples/Starline/README.md#verify-the-sample) covers the optional full recording. Keep the Git revision fixed while building the managed player and Studio. A changed revision can change the hash of `Cosmic.dll`.
+
+For a combined local candidate, follow [the reproduction steps](Phase1B.md#reproduce-the-checks). The package script checks seven ZIP files and the relocation test replays a fresh export. The SDK can also put the current Git revision in `Game.dll`. The test checks the ordinary export and, when needed, separately reproduces the original revision metadata for byte comparison.
+
 For the optional image comparison, add `-ReferenceDirectory` with a separate preserved directory containing `CosmicSandbox.exe`, `CosmicLightwell.exe` and their matching `Assets`. Use it with the Sponza configuration. The reference is an input to the comparison only.
 
 ## Inputs and local files
 
 - Graphics and scene builds download pinned source dependencies on first use. Check [graphics](../cmake/Dependencies.cmake), [scene](../cmake/Scene.cmake), [import](../cmake/Content.cmake) and [BC7](../cmake/TextureCooker.cmake) for the download locations and expected hashes. The display table is checked in.
 - Full verification also restores NuGet packages and fetches [Jolt](../Engine/Physics/CMakeLists.txt) and [Flecs](../Samples/Switchyard/CMakeLists.txt). The verification script accepts `-PackageSource`, `-JoltSource` and `-FlecsSource` for separately verified local inputs.
-- `build/`, `Recovery/`, `Hub/`, `ArtExamples/`, generated caches and playable exports stay local. Historical links to these paths in the [progress report](OverallProgress.md) describe the development machine. A clone has its own build results. The Starline preview, UI and recorder have separate development copies.
+- `build/`, `Recovery/`, `Hub/`, `ArtExamples/`, generated caches and playable exports stay local. Historical links to these paths in the [progress report](OverallProgress.md) describe the development machine. A clone has its own build results. On the integrated branch, the Starline generators, UI and recorder are tracked. Preparation recreates the generated assets using the selected kit.
 - In the original development workspace, `build/` still contains unique development projects. Preserve it. Use a fresh checkout for experiments and changes to build configuration.
 
 ## Clean Windows checks

@@ -1,10 +1,10 @@
 # Cosmic Engine · Overall progress
 
-**16 December 2026 · Phase 1A** · [Build and test results](BuildingFromGit.md#clean-windows-checks) · [Local progress log](../build/Phase1A/README.md)
+**16 December 2026 · [Phase 1B complete locally](Phase1B.md)** · [Local work log](../build/Phase1B/README.md) · [Phase 1A verification](BuildingFromGit.md#clean-windows-checks)
 
-The [private repository](https://github.com/Cosmic-Canvas-Productions/CosmicEngine) holds the engine source and the [original Studio 284 baseline](https://github.com/Cosmic-Canvas-Productions/CosmicEngine/tree/baseline-284). A fresh download matched all tracked files. The full Windows run at `f93bc66` passed 14 stages and 144 native tests. Two later fixes to a test and SDK packaging passed focused checks. Full repeat builds were deferred to conserve disk space.
+The [private repository](https://github.com/Cosmic-Canvas-Productions/CosmicEngine) holds the engine source and the [original Studio 284 baseline](https://github.com/Cosmic-Canvas-Productions/CosmicEngine/tree/baseline-284). A fresh download matched all tracked files. The full Windows run at `f93bc66` passed 14 stages and 144 native tests. Two later fixes to a test and SDK packaging passed focused checks. [Phase 1B](Phase1B.md#verification) then passed 15 Windows stages, including 148 native cases and 95 GPU cases.
 
-**Keep the separate recovery copy.** A Git clone alone cannot restore the original Sponza artwork, the Starline preview, UI and recorder development, the playable builds or the historical comparison data. The `CosmicRecovery` directory is outside the original source folder. The same drive holds both copies. Hub has a separate owner-managed copy. Links to `build/`, `Recovery/` and exported games on this page refer to the original workspace.
+**Keep the separate recovery copy.** The integrated branch includes Starline source, game UI and recording. The original Sponza artwork, earlier development trees, playable builds and historical comparisons still require local files. The `CosmicRecovery` directory is outside the original source folder. The same drive holds both copies. Hub has a separate owner-managed copy. Links to `build/`, `Recovery/` and exported games on this page refer to the original workspace.
 
 **Cosmic is ready for local development and playable prototypes.** Large scene changes, cold startup, occasional slow frames and hardware coverage still need work before a public release.
 
@@ -14,15 +14,16 @@ The [private repository](https://github.com/Cosmic-Canvas-Productions/CosmicEngi
 
 **You can already make and export a small Windows game.** Start from a Studio template or a [model](Models.md) or an [animated character](CharacterGames.md), attach C# components, place [prefabs](Prefabs.md), set up [physics](ScenePhysics.md), add [sound](AudioGames.md) and [levels](GameLevels.md) and [export a player](Export.md). The engine owns startup, input, 120 Hz simulation, rendering and shutdown. An authorized MCP client can share the same scene, revision checks and undo history with a person in Studio.
 
-[**Play Starline**](../Exports/Starline/Play.exe) · [Watch the full run with sound](../Exports/Starline.mp4) · [Windows ZIP](../Exports/Starline-Windows-x64.zip) · [Verification and timings](../build/core286/Ready1/README.md)
+[**Play Starline with isolated saves**](../build/Phase1B/RC/Play%20Starline.cmd) · [Open the sample in Studio](../build/Phase1B/RC/Open%20Starline.cmd) · [Watch the original run](../Exports/Starline.mp4) · [Original export](../Exports/Starline-Windows-x64.zip) · [Candidate results](Phase1B.md#starline)
 
-Guide Mica through three sectors in Aster Station. Press **Space** to start and jump, **A/D** to change lanes and **P** to pause. Collect at least 24 of 36 stars. The exported game uses a development player with in-game UI and recording support. Studio 284 remains the current verified editor kit.
+Guide Mica through three sectors in Aster Station. Press **Space** to start and jump, **A/D** to change lanes and **P** to pause. Collect at least 24 of 36 stars. Use the matched [Studio kit](../build/Phase1B/RC/Archives/Cosmic-Studio-Windows-x64.zip) and [editable game](../build/Phase1B/RC/Archives/Starline-Editable.zip) to edit, export or record. Studio 284 remains the comparison baseline.
 
 Try [**Sunspire**](../Exports/Sunspire/Play.exe) for three connected levels and saved progress or [**Moonwake**](../Exports/Moonwake/Play.exe) for runtime object reuse. Keep each whole game folder together. To make a fresh project, extract the [**Windows Studio kit**](../build/Cosmic-284/Cosmic-Studio-Windows-x64.zip), open Studio and press **Ctrl+N**. The five templates are Desk fan, Balance, Highline, Moonwake and Empty. Only open projects and scripts you trust.
 
 | Build | What you can rely on | Evidence |
 | --- | --- | --- |
-| 284 | Current Windows build. Includes sound from C#, Studio audio monitoring, character animation with scenery, level streaming, physics, profiling, saves and MCP. | [14 verification stages](../build/Windows-284/Verification.md) and [144 native tests](../build/Windows-284/Results.xml), including 94 GPU cases |
+| Phase 1B | Local Windows candidate with the game canvas, C# controls, shared Studio and MCP operations, recording and editable Starline. | [Run it](../build/Phase1B/RC/README.md) · [Checks and measurements](Phase1B.md) |
+| 284 | Historical Windows reference. Includes sound from C#, Studio audio monitoring, character animation with scenery, level streaming, physics, profiling, saves and MCP. | [14 verification stages](../build/Windows-284/Verification.md) and [144 native tests](../build/Windows-284/Results.xml), including 94 GPU cases |
 | Sunspire | Three playable levels built with the 269 tools. Separate from the built-in templates. | [Open in Studio](../build/Cosmic-Studio-LevelsPreview/OpenSunspire.cmd) and [read the test report](../build/core270/Ready1/README.md) |
 | Hub | The launcher workspace has its own Studio 224 installation. Keep that installation together while developing the launcher. | [Launcher integration notes](LauncherHandoff.md) |
 | Mica | Generate the courier from the example in the kit. Import it in Studio and control three clips from C#. | [Tutorial](CharacterGames.md), [inspector](../build/core279/micaeditor20/Wave.png) and [gameplay checks](../build/core279/README.md) |
@@ -32,9 +33,9 @@ Try [**Sunspire**](../Exports/Sunspire/Play.exe) for three connected levels and 
 
 **Travel time still depends on the memory budget.** Sunspire can save, close, reopen in another area and finish. The optional indexed loader can keep all three levels ready with 81 MiB for CPU assets and 81 MiB for upload data. With 78 MiB and 75 MiB respectively, it has to replace graphics resources at a gate. In a [separate measurement](../build/core275/Profile9/Run.log) with validation off, the four ray-traced transitions took 97–130 ms on demand and [0.2–2.9 ms preloaded](../build/core275/Profile10/Run.log). A [validation run](../build/core275/Profile6/Run.log) took 1.38–1.44 seconds on demand. These two limits exclude the rest of the process and GPU driver. See the [measured requirements](../build/core273/Agent2/Plan.json) and the [streaming tests](../build/core273/README.md).
 
-**Starline verification is complete.** The player, replay and automatic save run produced identical final images and sound. Two runs across five separate launches also matched each other. The resumed image differed slightly from uninterrupted play while state and sound agreed. At 1080p on one RTX 5070 Ti, median GPU time was 4.82 ms with ray queries and 1.52 ms with raster rendering. Both used a warm cache. [Timings and limitations](../build/core286/Ready1/README.md#frame-times) cover the cold start and offscreen test conditions.
+**Original Starline verification.** The player, replay and automatic save run produced identical final images and sound. Two runs across five separate launches also matched each other. The resumed image differed slightly from uninterrupted play while state and sound agreed. At 1080p on one RTX 5070 Ti, median GPU time was 4.82 ms with ray queries and 1.52 ms with raster rendering. Both used a warm cache. [Timings and limitations](../build/core286/Ready1/README.md#frame-times) cover the cold start and offscreen test conditions.
 
-**Game UI and recording are still separate from the main branch.** The [game UI tests](../build/core285/README.md), [control panel](../build/core285/Guide44/UiEditor/Active.png) and [C# guide](../build/core285/Work/Documentation/GameUI.md) belong to the development build. Full Windows packaging for that UI is still open. Asset upload delays, memory use, the earlier driver crash, other hardware and redistribution remain unverified for wider release. See the [gameplay study](../build/core274/README.md) and [transform measurements](../build/core276/README.md).
+**The integrated Windows kit includes [game UI](GameUI.md) and [offline recording](OfflineRecording.md).** Compare the [original UI checks](../build/core285/README.md) with the [combined results](Phase1B.md). Asset upload delays, memory use, the earlier driver crash, other hardware and redistribution remain open for wider release. See the [gameplay study](../build/core274/README.md) and [transform measurements](../build/core276/README.md).
 
 ## Try the Studio preview
 
@@ -63,7 +64,9 @@ The earlier [Relay preview](../build/Cosmic-Studio-Preview/OpenRelay.cmd) remain
 
 ## Verified local builds
 
-[Studio and projects](../build/Cosmic-284/Cosmic-Studio-Windows-x64.zip) · [Windows C# starter](../build/Cosmic-284/Cosmic-Managed-Windows-x64.zip) · [Native SDK](../build/Cosmic-284/Cosmic-Windows-x64-Release.zip) · [Lightwell](../build/Cosmic-284/Lightwell-Windows-x64.zip) · [Switchyard](../build/Cosmic-284/Switchyard-Windows-x64.zip) · [SHA-256 checksums](../build/Cosmic-284/SHA256SUMS.txt) · [Verification](../build/Windows-284/Verification.md)
+**Phase 1B local candidate** · [Launch and edit Starline](../build/Phase1B/RC/README.md) · [Seven ZIP files](../build/Phase1B/RC/Archives/) · [Checksums](../build/Phase1B/RC/SHA256SUMS.txt) · [Results and rollback](Phase1B.md)
+
+**Windows 284 reference** · [Studio and projects](../build/Cosmic-284/Cosmic-Studio-Windows-x64.zip) · [Windows C# starter](../build/Cosmic-284/Cosmic-Managed-Windows-x64.zip) · [Native SDK](../build/Cosmic-284/Cosmic-Windows-x64-Release.zip) · [Lightwell](../build/Cosmic-284/Lightwell-Windows-x64.zip) · [Switchyard](../build/Cosmic-284/Switchyard-Windows-x64.zip) · [SHA-256 checksums](../build/Cosmic-284/SHA256SUMS.txt) · [Verification](../build/Windows-284/Verification.md)
 
 [Play Relay](../PlayRelay.cmd) · [Play Switchyard](../PlaySwitchyard.cmd) · [Play Meridian](../PlayMeridian.cmd) · [Play Orbit](../PlayOrbit.cmd) · [Explore Sponza](../Showcase.cmd) · [Edit Lightwell](../EditBoard.cmd) · [Build instructions](../README.md)
 
@@ -169,6 +172,8 @@ The [milestone 127 editing stress test](../build/core127/History1.csv) and [Addr
 - All ten native checks passed in [Release](../build/core131/Native11/Native.xml), [Debug](../build/core131/Native10/Native.xml) and [AddressSanitizer](../build/core131/logs/testReleasememory15.log). [C# checks](../build/core131/logs/callbacks16.log) exercised failure recovery and waking resting bodies. Reducing the contact tolerance brought the worst floor overlap in the test from 2 cm to 1.01 mm.
 
 ### Verification status
+
+- [Phase 1B](Phase1B.md#verification) passed 15 Windows stages and 23 Starline stages. The development editor and extracted kit matched across 134 images, 41 data files and 300 live steps. All 168 shared outputs matched 284. The [relocated kit](../build/Phase1B/Logs/Relocation.log) opened the sample, exported and replayed the game. The 3,210-frame capture and its stereo soundtrack matched the original recording.
 
 - [Windows 284](../build/Windows-284/Verification.md) passed 14 stages and [144 of 144 native tests](../build/Windows-284/Results.xml), plus [16 physics cases](../build/Windows-284/Physics/Native.xml) and [Switchyard](../build/Windows-284/Gameplay/Native.xml). The [five archives](../build/Cosmic-284/SHA256SUMS.txt) and [binaries](../build/Windows-284/Binaries.csv) were checked at the end.
 - [Studio and the extracted kit](../build/Windows-284/StudioComparison/Summary.json) matched across [129 captures and 39 other files](../build/Windows-284/StudioComparison/Sequence.csv) and [300 live steps](../build/Windows-284/StudioComparison/Live.csv). [Sponza and Lightwell](../build/Windows-284/Comparison/captures.csv) matched the 206 reference. All seven [cooked assets](../build/core284/Cooked.csv) matched the earlier hashes.

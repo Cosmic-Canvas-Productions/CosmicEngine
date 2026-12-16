@@ -1,5 +1,7 @@
 # Cosmic Engine · Phase 1B handoff
 
+> **Archived plan.** The owner subsequently approved Phase 1B. The [integration report](Phase1B.md) and [local run log](../build/Phase1B/README.md) record the completed work. The original discussion and proposed sequence follow for reference.
+
 **16 December 2026 · Phase 1A complete · Phase 1B discussed only**
 
 **Resume in discussion mode.** The owner asked to plan the integration and hand it off. No implementation branch, engine changes, builds or test runs have started for Phase 1B. Unless the owner gives a new instruction to proceed, answer questions and keep the workspace unchanged. The roadmap and the sequence below are proposals.

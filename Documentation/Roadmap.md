@@ -1,6 +1,6 @@
 # Cosmic Engine development roadmap
 
-**16 December 2026 · Phase 1A complete · Phase 1B proposed**
+**16 December 2026 · Phases 1A and 1B complete locally · Phase 1C proposed**
 
 Cosmic is a general-purpose 3D engine for high-end games. Creators build scenes in Cosmic Studio, attach C# components and let the engine manage execution. People and authorized agents should be able to work on the same project through Studio and the Model Context Protocol (MCP).
 
@@ -8,7 +8,7 @@ The engine targets Windows first, with C++23, Vulkan, Slang and C# scripting. Th
 
 | Phase | Goal | Status |
 | --- | --- | --- |
-| [1. Consolidation](#phase-1-consolidation) | Build and export Starline from one engine source tree | 1A complete. 1B and 1C proposed |
+| [1. Consolidation](#phase-1-consolidation) | Build and export Starline from one engine source tree | 1A complete. [1B verified locally](Phase1B.md). 1C proposed |
 | [2. Engine foundations](#phase-2-engine-foundations) | Keep large projects responsive under load | Proposed |
 | [3. Cosmic Studio](#phase-3-cosmic-studio) | Give people and agents a complete authoring workflow | Proposed |
 | [4. Gameplay systems](#phase-4-gameplay-systems) | Support more complex commercial games | Proposed |
@@ -18,17 +18,17 @@ The engine targets Windows first, with C++23, Vulkan, Slang and C# scripting. Th
 
 ## Starting point
 
-Cosmic can already create, run and export small Windows games. Studio 284 is the verified editor baseline. Starline demonstrates capabilities that still live in separate development trees.
+Cosmic can already create, run and export small Windows games. Studio 284 is the verified editor baseline. [Starline](../Samples/Starline/README.md) now exercises UI, recording and export on the integrated branch.
 
 | Area | Available today |
 | --- | --- |
 | Runtime | Engine-owned lifecycle, windowing, input, 120 Hz fixed simulation, pause, stepping and replay |
 | Diagnostics | Logs, allocation tracking, timing data and CPU and GPU memory reporting |
 | Scenes and assets | Object IDs, hierarchies, prefabs, serialization, asset catalogs, cooked content, saves and level streaming |
-| Gameplay | C# components, Jolt physics, character animation, sound and runtime object reuse |
+| Gameplay | C# components, Jolt physics, character animation, sound, game UI and runtime object reuse |
 | Graphics | Vulkan renderer, Sponza scene and Lightwell game |
-| Authoring | Studio viewport, hierarchy, inspector, play controls, undo, MCP editing and standalone exports |
-| Separate development work | In-game UI, recording and the Starline preview. Cosmic Hub has its own workspace and development owner |
+| Authoring | Studio viewport, hierarchy, inspector, play controls, undo, MCP editing, standalone exports and offline recording |
+| Separate development work | Cosmic Hub has its own workspace and development owner |
 
 ## Phase 1. Consolidation
 
@@ -40,14 +40,14 @@ Cosmic can already create, run and export small Windows games. Studio 284 is the
 
 The [source and build guide](BuildingFromGit.md) covers the verified baseline. Some artwork and local projects still require the recovery set. Both recovery copies currently share drive D, so a drive failure remains a risk.
 
-### 1B. Unify the engine — proposed next
+### 1B. Unify the engine — complete locally
 
-1. Integrate the game UI into the runtime, C# API, Studio, player and tests. Preserve the existing clock allocation check.
-2. Integrate recording on top of the UI changes. Keep the recorder test separate from the renderer's existing film test.
-3. Bring the editable Starline project into the standard project structure. Preserve its scripts, assets, UI, replay and export behavior.
-4. Verify each integration separately, then run Starline through the combined editor and player. Keep the original projects and verified players available for comparison.
+1. Integrated game UI into the runtime, C# API, Studio, player and tests. Retained the existing clock allocation check.
+2. Integrated offline recording and kept its checks separate from the water renderer test.
+3. Added the editable [Starline sample](../Samples/Starline/README.md), retaining the original scripts, assets, UI, replay and export behavior.
+4. Verified each stage and ran Starline through the combined editor and player. Preserved the original projects and players for comparison.
 
-Review the changes file by file. The development trees share some files and omit parts of the main documentation. The main repository should become the authoritative source for the integrated engine.
+The [integration report](Phase1B.md) records the verified source, package results and rollback procedure. The [original handoff](Phase1BHandoff.md) preserves the plan. The reference workspaces remain intact.
 
 ### 1C. Standardize development — proposed
 
