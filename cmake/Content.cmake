@@ -29,8 +29,23 @@ function(cosmic_cook_signature)
         Engine/Scene/AssetCatalog.hpp Engine/Scene/AssetCatalog.cpp Engine/Scene/Json.h
         Engine/Scene/Prefab.hpp Engine/Core/Utf8.h
         cmake/Core.cmake cmake/Dependencies.cmake cmake/Scene.cmake
-        cmake/Content.cmake cmake/Storage.cmake CMakeLists.txt)
+        cmake/Content.cmake cmake/Storage.cmake cmake/Animation.cmake cmake/Inputs.cmake)
     set(id "${CMAKE_SYSTEM_NAME}|${CMAKE_SYSTEM_PROCESSOR}|${CMAKE_GENERATOR_PLATFORM}|${CMAKE_C_COMPILER_ID}|${CMAKE_C_COMPILER_VERSION}|${CMAKE_C_FLAGS}|${CMAKE_CXX_COMPILER_ID}|${CMAKE_CXX_COMPILER_VERSION}|${CMAKE_CXX_FLAGS}")
+    string(APPEND id "|${CMAKE_CXX_EXTENSIONS}|${CMAKE_MSVC_RUNTIME_LIBRARY}")
+    # Hash the actual pinned conversion inputs. An unrelated renderer or
+    # sample target change in the root build file must not recook game data.
+    set(lockfile "${CMAKE_CURRENT_SOURCE_DIR}/Dependencies/Inputs.json")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${lockfile}")
+    file(READ "${lockfile}" inventory)
+    string(JSON count LENGTH "${inventory}")
+    math(EXPR last "${count} - 1")
+    foreach(index RANGE ${last})
+        string(JSON key MEMBER "${inventory}" ${index})
+        if(key MATCHES "^(import-deps/|yyjson-|downloads/(glm|blake3)-)")
+            string(JSON sha GET "${inventory}" "${key}" sha256)
+            string(APPEND id "|${key}|${sha}")
+        endif()
+    endforeach()
     foreach(file IN LISTS inputs)
         if(NOT file MATCHES "^[$]<")
             set(path "${CMAKE_CURRENT_SOURCE_DIR}/${file}")

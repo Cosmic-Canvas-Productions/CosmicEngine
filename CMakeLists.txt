@@ -407,13 +407,23 @@ if(COSMIC_SPONZA)
         COMMAND BakeTextureTail "${SPONZA_CACHE}" "${TAIL_CACHE}"
         DEPENDS BakeTextureTail "${SPONZA_CACHE}"
         COMMENT "Baking resident mips and layer fingerprints for Sponza" VERBATIM)
-    add_custom_target(SponzaAssets DEPENDS "${SPONZA_CACHE}" "${SKY_CACHE}" "${CARD_CACHE}" "${BVH_CACHE}" "${TAIL_CACHE}")
-    add_dependencies(CosmicSandbox SponzaAssets)
+    set(sponza_outputs "${SPONZA_CACHE}" "${SKY_CACHE}" "${CARD_CACHE}" "${BVH_CACHE}" "${TAIL_CACHE}")
     target_compile_definitions(CosmicSandbox PRIVATE COSMIC_SPONZA=1)
 endif()
 option(COSMIC_COOK_BC7 "Cook compressed mip chains for the sample" OFF)
 if(COSMIC_COOK_BC7)
     include(cmake/TextureCooker.cmake)
+endif()
+if(COSMIC_SPONZA)
+    # Give the import and each dependent bake exactly one generated project.
+    # Two independent custom targets otherwise import the same FBX twice in
+    # Visual Studio, and may race when built by a parallel generator.
+    add_custom_target(SponzaAssets DEPENDS ${sponza_outputs})
+    add_dependencies(CosmicSandbox SponzaAssets)
+    if(COSMIC_COOK_BC7)
+        add_custom_target(SponzaBlocks)
+        add_dependencies(SponzaBlocks SponzaAssets)
+    endif()
 endif()
 target_link_libraries(CosmicSandbox PRIVATE CosmicDiagnostics CosmicApplication CosmicRenderer CosmicCloth SponzaMaps SDL3::SDL3)
 if(WIN32)

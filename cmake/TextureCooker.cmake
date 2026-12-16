@@ -21,8 +21,7 @@ if(COSMIC_SPONZA)
         COMMAND "${CMAKE_COMMAND}" -E rename "${BLOCK_CACHE}.tmp" "${BLOCK_CACHE}"
         DEPENDS BakeTextureBlocks "${SPONZA_CACHE}" "${TAIL_CACHE}"
         COMMENT "Baking BC7 color and surface mip chains" VERBATIM)
-    add_custom_target(SponzaBlocks DEPENDS "${BLOCK_CACHE}")
-    add_dependencies(CosmicSandbox SponzaBlocks)
+    list(APPEND sponza_outputs "${BLOCK_CACHE}")
     # Custom procedural parameters can produce a new pair at load time.
     target_compile_definitions(CosmicSandbox PRIVATE COSMIC_COOK_BC7=1)
     target_link_libraries(CosmicSandbox PRIVATE CosmicBlockEncoder)
