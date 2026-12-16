@@ -10,6 +10,8 @@ import struct
 import sys
 from PlayerProcess import run_player
 
+# A redirected Windows console may default to a legacy code page.
+sys.stdout.reconfigure(encoding='utf-8')
 if not __debug__:
     sys.exit('Run without -O')
 parser=argparse.ArgumentParser()

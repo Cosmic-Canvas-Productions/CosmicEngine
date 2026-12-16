@@ -10,6 +10,7 @@ import subprocess
 import sys
 import zipfile
 
+sys.stdout.reconfigure(encoding='utf-8')
 if not __debug__:
     sys.exit('Run without -O')
 args=argparse.ArgumentParser(description=__doc__)

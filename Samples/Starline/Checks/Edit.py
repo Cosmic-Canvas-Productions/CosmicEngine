@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 from Studio import Agent, require
 
 
@@ -119,6 +120,7 @@ def run(studio, source, out):
 
 
 if __name__ == '__main__':
+    sys.stdout.reconfigure(encoding='utf-8')
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('studio', type=Path)
     parser.add_argument('project', type=Path)

@@ -8,6 +8,8 @@ import math
 import statistics
 import subprocess
 import sys
+
+sys.stdout.reconfigure(encoding='utf-8')
 if not __debug__ or sys.byteorder!='little':
     sys.exit('Run on Windows x64 without -O')
 args=argparse.ArgumentParser(description=__doc__)
