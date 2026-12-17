@@ -81,7 +81,7 @@ void compare(const LinearCapture& omni, const LinearCapture& spot, const View& v
             "Spotlight crossed its cutoff or changed beam shape");
 }
 
-void chartTest(RenderPath path, RayMode ray, bool cache) {
+void chartTest(RenderPath path, RayMode ray, bool cache, unsigned workers, bool persist) {
     auto model = card();
     auto geometry = model.geometry();
     geometry.localLights = path == RenderPath::GBuffer ? LocalLights::Spheres : LocalLights::Mixed;
@@ -97,7 +97,8 @@ void chartTest(RenderPath path, RayMode ray, bool cache) {
     opts.optics = opts.multisample = opts.denoise = false;
     opts.validate = true;
     opts.reference = {8,0,365};
-    opts.pipelineCacheDirectory = "SpotlightPipelines";
+    opts.pipelineWorkers = workers;
+    if (persist) opts.pipelineCacheDirectory = "SpotlightPipelines";
     // Keep the last completed stage available to CTest even on a
     // process failure during driver initialization or shutdown.
     std::cout << "Creating spotlight renderer, path " << int(path) << " rays " << int(ray) << std::endl;
@@ -286,13 +287,13 @@ void checkStationaryLights() {
     require(Renderer::validationErrors() == 0,"Vulkan errors while reusing stationary lighting");
 }
 
-void checkSpotlights() {
+void checkSpotlights(unsigned workers, bool persist) {
     SDL_SetMainReady();
     if (!SDL_Init(0)) throw std::runtime_error(SDL_GetError());
-    chartTest(RenderPath::Forward,RayMode::Off,false);
-    chartTest(RenderPath::GBuffer,RayMode::Off,false);
-    chartTest(RenderPath::Visibility,RayMode::Automatic,true);
-    chartTest(RenderPath::Visibility,RayMode::Software,false);
+    chartTest(RenderPath::Forward,RayMode::Off,false,workers,persist);
+    chartTest(RenderPath::GBuffer,RayMode::Off,false,workers,persist);
+    chartTest(RenderPath::Visibility,RayMode::Automatic,true,workers,persist);
+    chartTest(RenderPath::Visibility,RayMode::Software,false,workers,persist);
     std::cout << "Spotlight renderers released" << std::endl;
     SDL_Quit();
     require(Renderer::validationErrors() == 0,"Vulkan errors while rendering spotlights");

@@ -10,6 +10,8 @@
 
 #include <Renderer/Vulkan/PipelineBlob.hpp>
 #include <Renderer/Vulkan/PipelineBatch.hpp>
+#include <Renderer/Vulkan/PipelineProbe.hpp>
+#include <thread>
 
 #include <algorithm>
 #include <sstream>
@@ -72,6 +74,25 @@ void workerLifetime() {
 
 void pipelineBuilds() {
     using namespace cosmic::vk::pipeline_jobs;
+    struct Sink final : Probe {
+        void batch(size_t,unsigned,uint32_t,uint32_t,uint32_t,std::span<const uint8_t>) override {}
+        void begin(size_t,std::string_view,bool,uint64_t,uint64_t) override {}
+        void end(size_t,bool) noexcept override {}
+    } first,second;
+    require(!Observe::active(),"Unexpected pipeline observer");
+    {
+        Observe outer(first);
+        {
+            Observe inner(second);
+            require(Observe::active()==&second,"Nested pipeline observer lost");
+            bool isolated=false;
+            std::thread other([&] { isolated=Observe::active()==nullptr; });
+            other.join();
+            require(isolated,"Pipeline observer leaked to another construction thread");
+        }
+        require(Observe::active()==&first,"Prior pipeline observer lost");
+    }
+    require(!Observe::active(),"Pipeline observer retained after scope exit");
     require(execute({},0)==0,"Empty pipeline batch created workers");
     rejects("At most 16",[]{ execute({},17); });
     for (unsigned workers : {0u,1u,2u,6u,16u}) {

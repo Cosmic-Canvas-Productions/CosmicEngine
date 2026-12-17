@@ -1,4 +1,6 @@
 #include <Renderer/StandardModel.hpp>
+#include <Assets/Environment.hpp>
+#include <Core/Telemetry.hpp>
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -42,7 +44,7 @@ struct File {
     }
 };
 
-void exercise(SDL_Window& window, RayMode mode, bool cache) {
+void exercise(SDL_Window& window, RayMode mode, bool cache, unsigned workers, bool persist) {
     const auto model = panels(cache);
     const auto geometry = model.geometry();
     const auto programs = shaders(geometry);
@@ -55,7 +57,8 @@ void exercise(SDL_Window& window, RayMode mode, bool cache) {
     opts.gi = cache ? GlobalIllumination::SurfaceCache : GlobalIllumination::Environment;
     opts.surfaceBudgetMiB = 16;
     opts.present = PresentMode::Immediate;
-    opts.pipelineCacheDirectory = "PressurePipelines";
+    opts.pipelineWorkers = workers;
+    if (persist) opts.pipelineCacheDirectory = "PressurePipelines";
     if (mode == RayMode::Off) {
         opts.allocationLimit = 1;
         try {
@@ -135,14 +138,50 @@ void exercise(SDL_Window& window, RayMode mode, bool cache) {
     // partially staged viewport. The old session must remain byte-stable.
     if (!cache && mode == RayMode::Off) {
         const auto candidate = panels(false);
+        // An explicitly owned environment forces the complete storage and
+        // upload cost, even when its pixels match the built-in sky. Keep
+        // all five independent refusal points and the wide viewport test.
+        const auto environment = Environment::uniform();
+        const auto independent = candidate.geometry(&environment);
         for (uint64_t allowance : std::array<uint64_t,5>{1,16384,initial/2,initial-1,initial+1}) {
             const auto prior = renderer.sceneStats();
             const auto live = bytes();
-            refuse(live+allowance,[&] { renderer.replaceGeometry(candidate.geometry(),programs); });
+            refuse(live+allowance,[&] { renderer.replaceGeometry(independent,programs); });
             require(live == bytes(),"Rejected library leaked active bytes");
             submit(*small);
             require(renderer.sceneStats().viewPhase == prior.viewPhase+1,"Failed library reset the view");
             require(capture() == baseline,"Rejected replacement changed presentation");
+        }
+
+        // The default environment is shared. Measure the actual overlap
+        // while both libraries are alive, then require a clean refusal
+        // one byte below the measured publication size on this adapter.
+        {
+            const auto live = bytes();
+            const auto prior = renderer.info().geometryRevision;
+            trace::Recorder recorder(512);
+            recorder.configure(0,true);
+            trace::Binding binding(recorder);
+            renderer.setAllocationLimit(live+resident-1);
+            renderer.replaceGeometry(geometry,programs);
+            renderer.setAllocationLimit(0);
+            std::array<trace::Event,512> events;
+            const auto page=recorder.read(0,events);
+            uint64_t overlap{};
+            for (const auto& event : std::span(events).first(page.count))
+                if (event.kind==trace::Kind::Allocation && std::string_view(event.label.data())=="geometryOverlap")
+                    overlap=event.value;
+            require(!page.missed && overlap>live && overlap<live+resident &&
+                    renderer.info().geometryRevision==prior+1,"Missing or oversized shared sky overlap");
+            std::cout << "Shared sky overlap " << overlap << " bytes, cold library threshold "
+                      << live+initial-1 << " bytes, two full views " << live+resident << " bytes\n";
+            submit(*small);
+            require(capture()==baseline,"Shared sky changed the image");
+            const auto current=bytes();
+            const auto boundary=current+(overlap-live);
+            const auto access=refuse(boundary-1,[&] { renderer.replaceGeometry(geometry,programs); });
+            require(access==boundary && current==bytes() && capture()==baseline,
+                    "Shared sky refusal missed the allocation boundary or changed the old view");
         }
 
         // Staging the entire library has a transient peak during texture
@@ -153,7 +192,7 @@ void exercise(SDL_Window& window, RayMode mode, bool cache) {
         const auto live = bytes();
         const auto prior = renderer.info();
         const auto ceiling = live+initial+(live-initial)*2/3;
-        const auto access = refuse(ceiling,[&] { renderer.replaceGeometry(candidate.geometry(),programs); });
+        const auto access = refuse(ceiling,[&] { renderer.replaceGeometry(independent,programs); });
         require(access > ceiling && bytes() == live &&
                 renderer.info().surfaceRevision == prior.surfaceRevision &&
                 renderer.info().targetRevision == prior.targetRevision,
@@ -227,7 +266,7 @@ void exercise(SDL_Window& window, RayMode mode, bool cache) {
 }
 } // namespace
 
-void checkPressure() {
+void checkPressure(unsigned workers, bool persist) {
     SDL_SetMainReady();
     if (!SDL_Init(SDL_INIT_VIDEO)) throw std::runtime_error(SDL_GetError());
     for (auto mode : {RayMode::Off,RayMode::Automatic,RayMode::Software}) {
@@ -235,8 +274,8 @@ void checkPressure() {
         std::unique_ptr<SDL_Window,decltype(&SDL_DestroyWindow)> window(
             SDL_CreateWindow("Memory recovery",320,192,flags),SDL_DestroyWindow);
         if (!window) throw std::runtime_error(SDL_GetError());
-        exercise(*window,mode,false);
-        if (mode == RayMode::Automatic) exercise(*window,mode,true);
+        exercise(*window,mode,false,workers,persist);
+        if (mode == RayMode::Automatic) exercise(*window,mode,true,workers,persist);
     }
     SDL_Quit();
     if (Renderer::validationErrors()) throw std::runtime_error("Memory recovery validation errors");

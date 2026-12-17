@@ -10,6 +10,7 @@
 namespace cosmic::vk {
 
 namespace pipeline_jobs {
+class Probe;
 struct Job {
     size_t bytes;
     std::function<void()> build;
@@ -34,6 +35,7 @@ public:
 
 private:
     Device& device;
+    pipeline_jobs::Probe* observer{};
     std::vector<pipeline_jobs::Job> jobs;
 };
 } // namespace cosmic::vk

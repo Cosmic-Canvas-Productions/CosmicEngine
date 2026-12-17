@@ -1,4 +1,5 @@
 #include <Assets/Environment.hpp>
+#include "PipelineInspection.hpp"
 #include <Renderer/StandardModel.hpp>
 #include <Renderer/EmitterProjection.hpp>
 #include <glm/gtc/packing.hpp>
@@ -321,7 +322,7 @@ void environment() {
 void checkLightwell(const std::filesystem::path& directory);
 void checkLibrary(const std::filesystem::path& directory);
 void checkPicking();
-void checkPressure();
+void checkPressure(unsigned workers=0, bool persist=true);
 void checkSunMap();
 void checkViewports();
 void checkPresentation();
@@ -329,7 +330,7 @@ void checkHeadless();
 void checkDeviceRestart();
 void checkTextureQueue();
 void checkStreaming();
-void checkSpotlights();
+void checkSpotlights(unsigned workers=0, bool persist=true);
 void checkStationaryLights();
 void checkNearEmitters();
 void checkNormalFrames();
@@ -339,6 +340,10 @@ void traceTestFailures();
 int main(int argc, char** argv) {
     traceTestFailures();
     try {
+        if (argc==5 && std::string_view(argv[1])=="--inspect-pipelines") {
+            cosmic::tests::exercisePipelines(argv[2],argv[3],argv[4],checkPressure,checkSpotlights);
+            return 0;
+        }
         if (argc == 3 && std::string_view(argv[1]) == "--check-lightwell") {
             checkLightwell(argv[2]);
             return 0;

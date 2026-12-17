@@ -1,8 +1,8 @@
 # Cosmic Engine · Phase 2 overnight report
 
-Last updated 17 December · 06:21 Athens time
+Last updated 17 December · 06:28 Athens time
 
-**In progress · 2G.** [Soak and Studio](Phase2G.md) passed. Investigating historical graphics stability and confirming integration.
+**In progress · 2G.** 22 graphics launches, 464 refusals, 80 fault-test cases, script, Studio and MCP soak passed. Sustained camera and game travel next.
 
 [Phase 2A results](Phase2AReport.md) · [Roadmap](Roadmap.md#phase-2-engine-foundations) · [Build guide](Phase1CBuild.md)
 
@@ -16,7 +16,7 @@ Last updated 17 December · 06:21 Athens time
 | 2D | Background preparation and safe level changes | [Verified](Phase2D.md) · 28 of 28 candidate entries prepared. Warm native median 0.346 ms, maximum combined interruption 6.961 ms. |
 | 2E | World storage and ECS comparison | [Verified](Phase2E.md) · paired native and managed results. One extended slowdown retained for 2G investigation. |
 | 2F | C# interoperability, persistence and recovery | [Verified](Phase2F.md) · fixed batches, reload, four scene versions, 24 original saves and checkpoint recovery passed. |
-| 2G | Stability, compatibility and integrated verification | [Soak and Studio](Phase2G.md) passed. Investigating historical graphics stability and confirming integration. |
+| 2G | Stability, compatibility and integrated verification | 22 graphics launches, 464 refusals, 80 fault-test cases, script, Studio and MCP soak passed. Sustained camera and game travel next. |
 
 ## Scope and acceptance
 
@@ -179,3 +179,11 @@ Eight long processes supplied 30,720 measured ticks and 15,360 from restored sav
 ### 17 December · 06:21 · Studio process and overlapping MCP requests
 
 The [real Studio host](../out/Tests/P2G-Studio01/RoundTrips/RoundTrips.json) passed 894 MCP calls over 96 measured and three warm cycles. An initial [64 contested cycles](../out/Tests/P2G-Studio02/RoundTrips/Races.json) showed how quickly a local client could pause. Strengthened the test to require real-time advancement and reject the previous token during each new run. [128 contested cycles and 1,664 calls](../out/Tests/P2G-Studio03/RoundTrips/Races.json) passed. There were 119 two-tick and nine three-tick winners. Studio advanced 1 to 18 more ticks before pause. [The ordinary round trip](../out/Tests/P2G-Studio04/RoundTrips/RoundTrips.json) passed again. [Phase 2G](Phase2G.md) includes repeat instructions. Next up are controlled pressure, spotlight and software path tests.
+
+### 17 December · 06:25 · Reproduced a pressure-test failure
+
+[Two CPU passes](../out/Logs/p2gPipeline01.log) covered nested and isolated pipeline recording. The [spotlight pilot](../out/Logs/p2gProbe02.log) passed. The [instrumented](../out/Logs/p2gProbe01.log) and [ordinary](../out/Logs/p2gProbePlain01.log) pressure tests both failed on the fourth library allowance. A replacement expected to throw actually succeeded. Initial inspection shows the old test prices a second copy of the default lighting maps even though 2D can now reuse them. Testing the exact byte threshold and a separate environment with the same pixels. All original refusal points and image checks remain required.
+
+### 17 December · 06:28 · Pressure threshold explained, renderer matrix and save recovery passed
+
+The [ordinary](../out/Logs/p2gPressurePlain02.log) and [instrumented](../out/Logs/p2gPressure02.log) checks measured 178,688,016 active bytes for the shared exchange, below the old 193,231,135-byte threshold. Setting the limit to 178,688,015 refused the next allocation and retained identical pixels. Independently owned maps with the same pixels still force all five original refusals. Kept the wide partial viewport and recovery checks. [All 22 serial launches](../out/Tests/P2G-Graphics01/Report.json) passed with synchronization validation, 464 deliberate refusals, 66 pipeline batches, 492 matched starts and finishes, stable adapter and shader identities under one, three and six workers, file cache off and on. Both deep software traversal and headless recovery passed twice. No recurrence of the older crashes. The original causes remain unproven. [16 repetitions each](../out/Logs/p2gInterruptions01.log) covered detached storage, archive corruption, slots, three abrupt process exits per recovery run and damaged content. Preparing the sustained camera and background travel exercises.
