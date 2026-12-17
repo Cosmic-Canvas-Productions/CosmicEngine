@@ -11,6 +11,7 @@
 #include "DeformationStream.hpp"
 #include "FrameGraph.hpp"
 #include "PassProfiler.hpp"
+#include "HeapStats.hpp"
 #include "Picking.hpp"
 #include "Metering.hpp"
 #include "Materials.hpp"
@@ -447,6 +448,7 @@ void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
                              options.path != RenderPath::Forward &&
                              !shaders.rays.lighting.empty() && !shaders.rays.overlay.empty();
     if (!device.handle) {
+        trace::Span startupStage(trace::Kind::RenderStage,0,"device");
         device.init(host, options.validate, options.multisample, requestRays, options.diagnostics, options.presentTiming);
         device.allocationLimit = options.allocationLimit;
         device.pipelines.init(device.handle,device.gpu,options.pipelineCacheDirectory,options.profile || bool(options.onTimings));
@@ -544,7 +546,12 @@ void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
         std::cout << "GPU timestamps unavailable on this queue\n";
     colorChart = options.colorChart;
     {
-        const auto data = readDisplayTables(options.applicationDirectory);
+        const auto data = [&] {
+            trace::Span read(trace::Kind::RenderStage,0,"displayTables");
+            auto words = readDisplayTables(options.applicationDirectory);
+            read.value(words.size()*sizeof(uint32_t));
+            return words;
+        }();
         const VkBufferUsageFlags input = trace && !software ? VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
             VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR : 0;
         const vk::Device::StaticUpload streams[] = {
@@ -552,6 +559,8 @@ void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
             {indices, std::as_bytes(geometry.indices), VK_BUFFER_USAGE_INDEX_BUFFER_BIT | input},
             {tables, std::as_bytes(std::span(data)), 0}
         };
+        trace::Span upload(trace::Kind::RenderStage,streams[0].bytes.size()+streams[1].bytes.size()+
+                           streams[2].bytes.size(),"staticUpload");
         device.uploadStatic(streams);
     }
     indexCount = static_cast<uint32_t>(geometry.indices.size());
@@ -605,7 +614,10 @@ void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
     if (textured) {
         if (options.clouds && !options.atmosphere)
             throw std::invalid_argument("Clouds require atmospheric lighting");
-        materials.init(geometry,options.atmosphere,options.clouds,!(trace && shaders.rays.tracedSun));
+        {
+            trace::Span stage(trace::Kind::RenderStage,0,"materials");
+            materials.init(geometry,options.atmosphere,options.clouds,!(trace && shaders.rays.tracedSun));
+        }
         materialCheck = shaders.validateMaterials;
         supportsPicking = vk::Picking::supported(device.gpu);
         sceneDataLayout = vk::SceneBuffers::createLayout(device);
@@ -616,6 +628,7 @@ void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
             sets[2] = deferredLayout = vk::createDeferredLayout(device, drawStreams);
             layout.setLayoutCount = 3;
             if (trace) {
+                trace::Span stage(trace::Kind::RenderStage,0,"rayScene");
                 tracing.init(device, vertices.handle, indices.handle, geometry, count, useCache,
                              filterLight ? vk::LightingFilter::bindingCount : 0, software, grouped);
                 sets[3] = tracing.layout;
@@ -658,9 +671,11 @@ void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
             throw std::invalid_argument("Volumetric fog requires deferred lighting and 3D storage images");
         fog.init(device, batch, {sets, layout.setLayoutCount}, useCache, quality, count, software && trace);
     }
-    if (useCache)
+    if (useCache) {
+        trace::Span stage(trace::Kind::RenderStage,0,"surfaceCache");
         cache.init(device,batch,sets,geometry,shaders.rays,fog.tile,quality,options.localSurfaceUpdates,
                    options.surfaceBudgetMiB,software);
+    }
     if (filterLight) {
         if (grouped) filter.queue.init(device,batch,sets,shaders.rays);
         filter.init(device, batch, sceneLayout, shaders.rays);
@@ -2112,6 +2127,13 @@ void Renderer::replaceGeometry(Geometry geometry, ShaderPair shaders) {
     next->serial = impl->serial;
     next->primary.stats.submissionId = impl->primary.stats.submissionId;
     next->geometryRevision = impl->geometryRevision+1;
+    if (const auto key=trace::ticket()) {
+        // Both bindings still exist here. This measures the allocation
+        // overlap at publication, excluding any earlier temporary peaks.
+        uint64_t overlap{};
+        vk::visitHeapStats(graphics->device,[&](const HeapMemory& heap) { overlap+=heap.allocated; });
+        trace::current().recorder->resolve(key,trace::Kind::Allocation,overlap,"geometryOverlap");
+    }
     impl.swap(next);
 }
 

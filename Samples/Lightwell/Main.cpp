@@ -4,6 +4,7 @@
 #include "../Common/Pointer.hpp"
 #include "../Common/Inset.hpp"
 #include <Application/Application.hpp>
+#include <Diagnostics/RunTrace.hpp>
 #include <Core/Paths.hpp>
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -30,7 +31,7 @@ static_assert(Board::hertz % scriptedHz == 0);
 constexpr auto ticksPerFrame = Board::hertz / scriptedHz;
 
 struct Options {
-    fs::path level, benchmarkFile;
+    fs::path level, benchmarkFile, traceFile;
     std::string capture;
     cosmic::RendererOptions renderer;
     uint32_t width = 1280, height = 720, frames = 32, cycles{}, camera{};
@@ -78,6 +79,10 @@ Options parse(int argc, char** argv) {
             opts.frames = positive(next(),65536);
             opts.frameLimit = true;
         } else if (flag == "--benchmark") opts.benchmark = true;
+        else if (flag == "--trace" && opts.traceFile.empty()) {
+            opts.traceFile = cosmic::pathFromUtf8(next());
+            if (opts.traceFile.empty()) throw std::invalid_argument("Missing --trace destination");
+        }
         else if (flag == "--benchmark-csv") {
             opts.benchmark = true;
             opts.benchmarkFile = cosmic::pathFromUtf8(next());
@@ -157,6 +162,8 @@ Options parse(int argc, char** argv) {
     if (opts.editChecks && (opts.edit || opts.test || opts.selfTest || opts.replace || opts.frameLimit ||
         opts.benchmark || opts.clickTest || opts.renderer.pathTrace || !opts.capture.empty()))
         throw std::invalid_argument("Run --edit-check separately from other tests");
+    if (!opts.traceFile.empty() && (opts.editChecks || opts.selfTest))
+        throw std::invalid_argument("Use --trace with the running application");
     return opts;
 }
 
@@ -860,7 +867,7 @@ int main(int argc, char** argv) {
             std::cout << "Validation errors: 0\n";
             return 0;
         }
-        run(options);
+        cosmic::diagnostics::runWithTrace(options.traceFile,[&] { run(options); });
         if (options.renderer.validate) {
             const auto errors = cosmic::Renderer::validationErrors();
             std::cout << "Validation errors: " << errors << '\n';

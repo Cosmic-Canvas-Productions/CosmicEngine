@@ -1,6 +1,6 @@
 # Cosmic Engine · Phase 2A implementation report
 
-Last updated 17 December · 02:03 Athens time
+Last updated 17 December · 02:14 Athens time
 
 **In progress on `codex/phase-2a`.** The local tag `baseline-phase-1c` and GitHub branch `codex/phase-1c` identify the starting source at `6674e31`. The [verified Phase 1C payload](Phase1CVerification.md#package-identity) came from `da646bd`. Preserve the original output, art, projects, saves, exports, historical builds, Hub and verification evidence. New measurements use private directories under `out/`.
 
@@ -18,7 +18,7 @@ Cosmic owns the measurement format and supports optional external profilers. Des
 | 2A.4 | GPU, memory and streaming | Passed · [Starline](../out/Benchmarks/P2A-Trace01/Verified.json), [Sunspire and Moonwake](../out/Benchmarks/P2A-Travel03/Verified.json) |
 | 2A.5 | Shared inspection in Studio and MCP | Passed · [live viewport](../out/Logs/2aViewport01.log), [control and export checks](../out/Logs/2aStudio02.log) |
 | 2A.6 | Local failure diagnostics | Passed · [isolated failure checks](../out/Temporary/BuildLogs/933a4d47e86140d290564e931f41b5ea.log), [real Player](../out/Logs/2aPerfJournal02.log) |
-| 2A.7 | Focused improvements and verification | Planned |
+| 2A.7 | Focused improvements and verification | In progress · both scene controls passed, four Sunspire crossings measured |
 
 ## Journal
 
@@ -95,3 +95,11 @@ The first monitored Orbit verification mixed the last renderer context with the 
 The [performance and failure checks](../out/Temporary/BuildLogs/933a4d47e86140d290564e931f41b5ea.log) passed. The report test forces the second runtime past 256 events and checks the rendering session stays intact. The four connected reports were 14,629–17,127 bytes. Real Orbit checks passed with the supervisor alone and with detailed recording. The last rendered frame is 8 at tick 32, verified independently at step 32. GPU submission 8 is identifiable. CPU retries and subframes now have explicit labels and do not replace the last completed frame.
 
 A missing scene produced one [failed native Player event](../out/Benchmarks/P2A-OrbitWatch04/Failure.json). An occupied destination failed before engine initialization without disturbing the file. [Process and replay results](../out/Logs/2aPerfJournal02.log) preserve distinctions between the two failures. Device loss uses a test signal and the Vulkan mock suite. No live device was forced to fail.
+
+### 17 December · 02:14 · Tours calibrated and level installation isolated
+
+[Lightwell and Sponza](../out/Benchmarks/P2A-Scenes01/Lightwell/Verified.json) now support the same bounded trace as the engine. A 365-frame check of each of the board, uniform tour and adaptive tour matched 43,435 pass intervals exactly against the CSV. There were 1,460 fixed steps in Lightwell. Each tour had four memory samples. Rebuilding the two samples compiled one application source each. Moving optional trace and CSV argument handling earlier in the parser resolved the MSVC nesting limit without changing defaults.
+
+Separate repeatability trials used the verified 1C programs, independent caches, four alternating warmed pairs and two validation images per scene. All primary metrics were within their predeclared limits. The paired median change in slowest cut was −0.035 ms in [Sponza](../out/Benchmarks/P2A-Control-Sponza/Verdict.json) and −0.308 ms in [Lightwell](../out/Benchmarks/P2A-Control-Lightwell/Verdict.json). On Sponza the historical gather pass rose from about 2.94 ms steady to 11.71 ms on a cut. Adaptive cuts have a different image, so they will be evaluated separately.
+
+[Sunspire before the change](../out/Benchmarks/P2A-Install04/Demand/Player.log) matched all 63 matrices and the historical image. Four graphics installations took 103.56, 100.90, 120.28 and 101.08 ms. Each reread and uploaded 7,301,384 bytes of the same display tables. Measure storage at publication, static transfers and activation latency before deciding whether to reuse that resource. The surface cache alone took 52–64 ms per crossing in this run.

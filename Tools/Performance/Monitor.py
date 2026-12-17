@@ -25,7 +25,7 @@ PHASES = ("", "started", "completed", "failed", "sample", "warning", "error", "s
           "deviceLost", "adapter", "driver", "retry", "subframe")
 LOG_PHASES = ("none", "bind", "start", "ready", "fixedUpdate", "stop", "dispose", "commit",
               "physics", "afterPhysics", "gameUI")
-KINDS = frozenset(("frame render fixed gameplay batch dispatchDelay worker join playerRun rendererSetup pipeline "
+KINDS = frozenset(("frame render fixed gameplay batch dispatchDelay worker join playerRun rendererSetup renderStage pipeline pipelineJob "
                    "graphicsInstall assetOpen assetRead levelPrepare levelActivate gpuFrame allocatorActive "
                    "allocatorReserved driverLocal driverBudget workingSet privateCommit managedAllocation "
                    "assetBytes uploadBytes retainedAssets assetPeak assetReuse engine").split())

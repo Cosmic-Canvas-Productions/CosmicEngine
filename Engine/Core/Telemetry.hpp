@@ -16,7 +16,7 @@ namespace cosmic::trace {
 // A device duration is a measurement at resolution time, never a CPU span.
 enum class Kind : uint8_t {
     Frame, Render, Fixed, Gameplay, Batch, DispatchDelay, Worker, Join,
-    PlayerRun, RendererSetup, Pipeline, GraphicsInstall, AssetOpen, AssetRead, LevelPrepare, LevelActivate,
+    PlayerRun, RendererSetup, RenderStage, Pipeline, PipelineJob, GraphicsInstall, AssetOpen, AssetRead, LevelPrepare, LevelActivate,
     GpuFrame, GpuPass, Allocation, Reserved, DriverLocal, DriverBudget, WorkingSet,
     PrivateCommit, ManagedAllocation, AssetBytes, UploadBytes, RetainedAssets, AssetPeak, AssetReuse, Count
 };

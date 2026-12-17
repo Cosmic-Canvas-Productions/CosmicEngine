@@ -20,7 +20,8 @@ namespace {
 constexpr auto relaxed = std::memory_order_relaxed;
 constexpr std::array names{
     "frame", "render", "fixed", "gameplay", "batch", "dispatchDelay", "worker", "join",
-    "playerRun", "rendererSetup", "pipeline", "graphicsInstall", "assetOpen", "assetRead", "levelPrepare", "levelActivate",
+    "playerRun", "rendererSetup", "renderStage", "pipeline", "pipelineJob", "graphicsInstall",
+    "assetOpen", "assetRead", "levelPrepare", "levelActivate",
     "gpuFrame", "gpuPass", "allocatorActive", "allocatorReserved", "driverLocal", "driverBudget",
     "workingSet", "privateCommit", "managedAllocation", "assetBytes", "uploadBytes", "retainedAssets",
     "assetPeak", "assetReuse"

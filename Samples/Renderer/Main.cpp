@@ -9,6 +9,7 @@
 #include <SDL3/SDL_main.h>
 #include "ColumnDemo.hpp"
 #include <Diagnostics/Benchmark.hpp>
+#include <Diagnostics/RunTrace.hpp>
 #include "SoakRun.hpp"
 #include "../Common/Pointer.hpp"
 #include "../Common/Inset.hpp"
@@ -63,7 +64,7 @@ struct Options {
     int restartEvery{};
     bool recoverDevice{};
     bool benchmark{};
-    std::filesystem::path benchmarkFile, soakFile;
+    std::filesystem::path benchmarkFile, soakFile, traceFile;
     unsigned soakInterval{};
     bool persistPipelines = true;
     bool indexedLayers = true;
@@ -109,6 +110,21 @@ Options parse(int argc, char** argv) {
     auto real = [&](std::string_view input) { return parseReal(input,0.f); };
     for (int i = 1; i < argc; ++i) {
         const std::string_view flag = argv[i];
+        // Consume capture controls independently of the scene option chain.
+        if (flag == "--trace") {
+            if (i + 1 >= argc || !options.traceFile.empty())
+                throw std::invalid_argument("Provide exactly one --trace destination");
+            options.traceFile = cosmic::pathFromUtf8(argv[++i]);
+            if (options.traceFile.empty()) throw std::invalid_argument("Missing --trace destination");
+            continue;
+        }
+        if (flag == "--benchmark-csv" && i + 1 < argc) {
+            options.benchmark = true;
+            options.benchmarkFile = cosmic::pathFromUtf8(argv[++i]);
+            if (options.benchmarkFile.extension() != ".csv")
+                throw std::invalid_argument("Provide a .csv path for --benchmark-csv");
+            continue;
+        }
         if (flag == "--smoke")
             options.smoke = options.renderer.validate = true;
         else if (flag == "--restart-every" && i + 1 < argc)
@@ -131,12 +147,6 @@ Options parse(int argc, char** argv) {
         }
         else if (flag == "--soak-interval" && i + 1 < argc)
             options.soakInterval = integer(argv[++i],1,60000);
-        else if (flag == "--benchmark-csv" && i + 1 < argc) {
-            options.benchmark = true;
-            options.benchmarkFile = cosmic::pathFromUtf8(argv[++i]);
-            if (options.benchmarkFile.extension() != ".csv")
-                throw std::invalid_argument("Provide a .csv path for --benchmark-csv");
-        }
         else if ((flag == "--pick" || flag == "--pick-glass") && i + 2 < argc) {
             glm::vec2 uv{real(argv[i+1]),real(argv[i+2])};
             if (uv.x < 0 || uv.y < 0 || uv.x >= 1 || uv.y >= 1)
@@ -660,7 +670,7 @@ Options parse(int argc, char** argv) {
         else if (flag == "--capture" && i + 1 < argc)
             options.capture = argv[++i];
         else
-            throw std::invalid_argument("Usage: CosmicSandbox [--offscreen] [--orrery] [--garden off|citrus|ivy|both] [--leaf-thickness scale] [--fabric off|banners|shade|both] [--fabric-transmission fraction] [--breeze X Z] [--view 1|2|3] [--validation] [--diagnostics] [--restart-every N] [--recover-device] [--forward|--visibility|--gbuffer] [--debug ids|base|normal|surface|velocity|depth|ao|ao-raw|edges|hiz|history|direct|photometry|sun|ray-depth|ray-normal|ray-hit|ray-ids|caster-hit|sky|sky-diffuse|sky-reflection|cloud-shadow|furnace|reciprocity|sheet-furnace|sheet-reciprocity|leaf-furnace|leaf-reciprocity|leaf-optics|emitters|glass|pane-hit|lamps|coverage|cache-albedo|cache-direct|cache-indirect|cache|diffuse|reflections|light-history|variance|filtered-sun|sun-reference|ray-budget|fog|transmittance] [--gi auto|off|cache] [--sampling fixed|adaptive] [--cut-sampling uniform|adaptive] [--gather auto|grouped|fragment] [--no-denoise] [--taa auto|on|off] [--render-scale 0.5..1] [--quality balanced|high|ultra] [--sampling fixed|adaptive] [--gather auto|fragment|grouped] [--cache-update local|full] [--card-layers indexed|full] [--texture-mib n] [--texture-half-mib n] [--texture-format rgba8|bc7] [--upload-kib n] [--texture-priority feedback|bounds] [--wait-textures] [--cache-mib n] [--cpu-skinning] [--rays auto|off|hardware|software] [--path-trace] [--spp n] [--subframes n] [--sample-offset n] [--bounces n] [--seed n] [--focus meters] [--rack-focus endMeters seconds] [--aperture-mm radius|--f-stop n] [--focal-mm n] [--sensor-mm height] [--shutter seconds|--shutter-angle degrees] [--iso n] [--blades count] [--blade-angle degrees] [--iris-aspect n] [--size WIDTHxHEIGHT] [--tour] [--at seconds] [--animate-column] [--scene-time seconds] [--fps n] [--eye X Y Z --target X Y Z] [--fov degrees] [--sequence directory|--sequence-exr directory] [--benchmark] [--benchmark-csv file | --soak-csv file [--soak-interval frames]] [--ao off|spatial|temporal] [--ao-radius meters] [--tonemap aces|agx|filmic|neutral] [--bloom fraction] [--bloom-angle degrees] [--vignette fraction] [--sharpness n] [--white-balance kelvin] [--tint n] [--capture-lens] [--no-optics] [--meter manual|auto] [--local-exposure strength] [--local-contrast shadows highlights] [--meter-key gray] [--meter-center weight] [--meter-percentiles low high] [--meter-range minEV maxEV] [--meter-speeds up down] [--ev100 n] [--exposure stops] [--wet coverage] [--puddles amount] [--film-roughness n] [--film-normal n] [--film-ior n] [--film-mm thickness] [--film-absorption R G B] [--fog extinction] [--fog-base m] [--fog-falloff n] [--fog-g n] [--fog-range radius] [--fog-center X Y Z] [--fog-albedo R G B] [--lighting noon|morning|golden|blue|night] [--sky panorama|atmosphere] [--sky-update auto|full] [--sun-time YYYY-MM-DDTHH:MM:SSZ] [--site latitude longitude] [--north degrees] [--day-rate scale] [--clouds coverage] [--cloud-base m] [--cloud-depth m] [--cloud-extinction sigma] [--cloud-offset X Z] [--wind X Z] [--aerosol scale] [--aerosol-g g] [--ozone DU] [--sky-altitude m] [--source-lux lx] [--ground-albedo R G B] [--single-scatter] [--sun-angle azimuth elevation] [--sun-diameter degrees] [--sun-kelvin n] [--sky-kelvin n] [--sky-rotation degrees] [--sun-lux n] [--sky-lux n] [--lamp-scale n] [--lamps mesh|sphere] [--flashlight lumens] [--spot lumens x y z tx ty tz innerDeg outerDeg kelvin] [--raster-light-samples 0..512] [--decal-opacity fraction] [--glass-layers 1|2|3] [--glass-ior n] [--glass-mm n] [--glass-absorption inverse-meters] [--color-chart] [--frames n] [--first-frame n] [--no-msaa] [--present fifo|mailbox|immediate] [--profile] [--no-target-reuse] [--pipeline-cache directory|--no-pipeline-cache] [--pipeline-workers n] [--direct|--fixed-indirect] [--column] [--luminance] [--inset] [--smoke] [--capture file.png|file.exr]");
+            throw std::invalid_argument("Usage: CosmicSandbox [--offscreen] [--orrery] [--garden off|citrus|ivy|both] [--leaf-thickness scale] [--fabric off|banners|shade|both] [--fabric-transmission fraction] [--breeze X Z] [--view 1|2|3] [--validation] [--diagnostics] [--restart-every N] [--recover-device] [--forward|--visibility|--gbuffer] [--debug ids|base|normal|surface|velocity|depth|ao|ao-raw|edges|hiz|history|direct|photometry|sun|ray-depth|ray-normal|ray-hit|ray-ids|caster-hit|sky|sky-diffuse|sky-reflection|cloud-shadow|furnace|reciprocity|sheet-furnace|sheet-reciprocity|leaf-furnace|leaf-reciprocity|leaf-optics|emitters|glass|pane-hit|lamps|coverage|cache-albedo|cache-direct|cache-indirect|cache|diffuse|reflections|light-history|variance|filtered-sun|sun-reference|ray-budget|fog|transmittance] [--gi auto|off|cache] [--sampling fixed|adaptive] [--cut-sampling uniform|adaptive] [--gather auto|grouped|fragment] [--no-denoise] [--taa auto|on|off] [--render-scale 0.5..1] [--quality balanced|high|ultra] [--sampling fixed|adaptive] [--gather auto|fragment|grouped] [--cache-update local|full] [--card-layers indexed|full] [--texture-mib n] [--texture-half-mib n] [--texture-format rgba8|bc7] [--upload-kib n] [--texture-priority feedback|bounds] [--wait-textures] [--cache-mib n] [--cpu-skinning] [--rays auto|off|hardware|software] [--path-trace] [--spp n] [--subframes n] [--sample-offset n] [--bounces n] [--seed n] [--focus meters] [--rack-focus endMeters seconds] [--aperture-mm radius|--f-stop n] [--focal-mm n] [--sensor-mm height] [--shutter seconds|--shutter-angle degrees] [--iso n] [--blades count] [--blade-angle degrees] [--iris-aspect n] [--size WIDTHxHEIGHT] [--tour] [--at seconds] [--animate-column] [--scene-time seconds] [--fps n] [--eye X Y Z --target X Y Z] [--fov degrees] [--sequence directory|--sequence-exr directory] [--benchmark] [--trace file.json] [--benchmark-csv file | --soak-csv file [--soak-interval frames]] [--ao off|spatial|temporal] [--ao-radius meters] [--tonemap aces|agx|filmic|neutral] [--bloom fraction] [--bloom-angle degrees] [--vignette fraction] [--sharpness n] [--white-balance kelvin] [--tint n] [--capture-lens] [--no-optics] [--meter manual|auto] [--local-exposure strength] [--local-contrast shadows highlights] [--meter-key gray] [--meter-center weight] [--meter-percentiles low high] [--meter-range minEV maxEV] [--meter-speeds up down] [--ev100 n] [--exposure stops] [--wet coverage] [--puddles amount] [--film-roughness n] [--film-normal n] [--film-ior n] [--film-mm thickness] [--film-absorption R G B] [--fog extinction] [--fog-base m] [--fog-falloff n] [--fog-g n] [--fog-range radius] [--fog-center X Y Z] [--fog-albedo R G B] [--lighting noon|morning|golden|blue|night] [--sky panorama|atmosphere] [--sky-update auto|full] [--sun-time YYYY-MM-DDTHH:MM:SSZ] [--site latitude longitude] [--north degrees] [--day-rate scale] [--clouds coverage] [--cloud-base m] [--cloud-depth m] [--cloud-extinction sigma] [--cloud-offset X Z] [--wind X Z] [--aerosol scale] [--aerosol-g g] [--ozone DU] [--sky-altitude m] [--source-lux lx] [--ground-albedo R G B] [--single-scatter] [--sun-angle azimuth elevation] [--sun-diameter degrees] [--sun-kelvin n] [--sky-kelvin n] [--sky-rotation degrees] [--sun-lux n] [--sky-lux n] [--lamp-scale n] [--lamps mesh|sphere] [--flashlight lumens] [--spot lumens x y z tx ty tz innerDeg outerDeg kelvin] [--raster-light-samples 0..512] [--decal-opacity fraction] [--glass-layers 1|2|3] [--glass-ior n] [--glass-mm n] [--glass-absorption inverse-meters] [--color-chart] [--frames n] [--first-frame n] [--no-msaa] [--present fifo|mailbox|immediate] [--profile] [--no-target-reuse] [--pipeline-cache directory|--no-pipeline-cache] [--pipeline-workers n] [--direct|--fixed-indirect] [--column] [--luminance] [--inset] [--smoke] [--capture file.png|file.exr]");
     }
     if (options.wind != glm::vec2(0) && options.lights.air.clouds.coverage <= 0)
         throw std::invalid_argument("--wind requires a positive --clouds coverage");
@@ -1600,7 +1610,7 @@ int main(int argc, char** argv) {
             if (auto base = SDL_GetBasePath())
                 options.renderer.pipelineCacheDirectory = cosmic::pathFromUtf8(base) / "PipelineCache";
         }
-        run(options);
+        cosmic::diagnostics::runWithTrace(options.traceFile,[&] { run(options); });
         if (options.renderer.validate) {
             const auto errors = cosmic::Renderer::validationErrors();
             std::cout << "Validation errors: " << errors << '\n';

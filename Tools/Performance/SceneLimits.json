@@ -1,0 +1,6 @@
+{
+  "steadyMedianMs": {"absolute": 0.20, "relative": 0.05, "reason": "Persistent frame cost. Allow at least 0.2 ms and 5 percent."},
+  "steadyP99Ms": {"absolute": 0.50, "relative": 0.10, "reason": "Rare frame spikes. Allow at least 6 percent of the 120 FPS interval."},
+  "gpuP99Ms": {"absolute": 0.50, "relative": 0.10, "reason": "Use the same floor for completed GPU work. Keep CPU and GPU intervals separate."},
+  "cutMaxMs": {"absolute": 1.0, "relative": 0.08, "reason": "Use worst transition per tour. Flag repeatable changes above 1 ms and 8 percent. Show each cut and each deadline miss."}
+}
