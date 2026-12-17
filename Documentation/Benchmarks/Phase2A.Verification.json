@@ -1,0 +1,312 @@
+{
+  "schema": 1,
+  "platform": "Windows x64 Release",
+  "validationSource": "303dddcf88f7afa89d959b2679e29c1b71e2cf14",
+  "baselineSource": "6674e31",
+  "baselineWindowsPayload": "da646bd",
+  "windows": {
+    "run": "Windows-dd09d5f51c464a929152daab6a0c9ac6",
+    "passed": 14,
+    "checkpoints": {
+      "Build": {
+        "seconds": 17.0,
+        "sha256": "d089c959d81b96d9705619409ab865b5d4ff52c951f577b7bfc3e2c6a6821225"
+      },
+      "Physics": {
+        "seconds": 9.7,
+        "sha256": "2104a5d5306cd12ef8ea48a2e3aff4ed85f4c3881009bf1a989ef244fa4d0029"
+      },
+      "Managed": {
+        "seconds": 293.9,
+        "sha256": "0e3f4c6a23c2c97892cd61913a92c27ae87342b6b247c9300c4259f23e3c79a7"
+      },
+      "PhysicsRows": {
+        "seconds": 5.8,
+        "sha256": "22c30b90643f6b0517e695d6ea0746fe4ecbf471f39a9c5c224ccc590e270cc1"
+      },
+      "Gameplay": {
+        "seconds": 92.7,
+        "sha256": "dd9675ae26b05581bdb37b2bfe8b0b4491de42a8f9840ae6a3e3bded1297b6e9"
+      },
+      "Studio": {
+        "seconds": 753.5,
+        "sha256": "fb921ee388e05d6824b68363243a641220541d28cdcc00f8242537f5703dd7ce"
+      },
+      "Identity": {
+        "seconds": 0.7,
+        "sha256": "96ce06491d866237821aa195b946186aec42b8ce6f22a3bbc6e18ae458555eda"
+      },
+      "Native": {
+        "seconds": 199.9,
+        "sha256": "de57da819a4097357713e5db40308078ed41f5348bb145673a10039e6020ddfe"
+      },
+      "Starter": {
+        "seconds": 292.8,
+        "sha256": "685f2c432c17858fbbd62aaac47fb366e767bb4ef90992bba7461b05805b4fc4"
+      },
+      "StudioKit": {
+        "seconds": 535.8,
+        "sha256": "fb7fa73cded2651775a899f9b6d4511912f9588d4fb4fa6b1722b069659d5ccd"
+      },
+      "Film": {
+        "seconds": 16.5,
+        "sha256": "98592d0a51a67754396aa6e4648b4e078019c77af6810ee58680e20dfdad718a"
+      },
+      "Switchyard": {
+        "seconds": 47.0,
+        "sha256": "5d56773b12ae90b2aaea8175622a2a731502ac41a48c860e42837b309b12372c"
+      },
+      "Tests": {
+        "seconds": 2616.3,
+        "sha256": "08300aed0b5858b2d22c00439436bb7d7ea2a5eae9ac195256ee4708196610b6"
+      },
+      "Hashes": {
+        "seconds": 1.1,
+        "sha256": "f6ff3e0a243b32ed0b64c76b4dea0c933ea1f4553dcd27603d2db21d1f64184a"
+      }
+    },
+    "tests": {
+      "native": {
+        "tests": 149,
+        "gpuCases": 95,
+        "sha256": "2fc271b90203ed6bf8ddf69f89ac23b3642ac90d88ae6abc023afe7e4ca15a79"
+      },
+      "physics": {
+        "tests": 16,
+        "gpuCases": 0,
+        "sha256": "2f22d4362e4ff4b61ca759bacb0cbe40f2b6933c7e919a3d008942c636dccecc"
+      },
+      "switchyard": {
+        "tests": 4,
+        "gpuCases": 0,
+        "sha256": "4f76cb085ab121052c995d237beaa380b46b06853e336cf35dad4b03bf32c60f"
+      },
+      "headless": 42,
+      "sdk": 20
+    },
+    "studio": {
+      "Images": 134,
+      "OtherFiles": 41,
+      "LiveSteps": 300
+    },
+    "verifiedBinaries": 100,
+    "archiveSha256": {
+      "Cosmic-Windows-x64-Release.zip": "682cb36c6feaf9f8f833d902dfa51f0665e751c895c71af9497c9fa32432b9a3",
+      "Lightwell-Windows-x64.zip": "2db49b588992762a28afa9d4c280638fbede4fe4fa70cf7b4984277d2e8386dd",
+      "Cosmic-Managed-Windows-x64.zip": "a15ad3c4708f97d9e4913c3996089a03ba1816d600c1d58a94740b05f122144f",
+      "Cosmic-Studio-Windows-x64.zip": "686bce67c028bd2969b5f2144b2a2030081847ba2fba9ab2f0a366fc23ec5b92",
+      "Switchyard-Windows-x64.zip": "fea62a273b8b3319a5c9ef6d2b3c742a1de2fa99bb8c8b37328ef47c20d80311"
+    },
+    "checkpointSha256": "afa2e0cd627fb5e176529d799407392d7d1366bc843ab1dad65366ed9ba8712e",
+    "buildSeconds": 4967.469,
+    "addedBytes": 8189779822,
+    "totalBytesAfter": 49391629296
+  },
+  "pairedWorkloads": {
+    "Starline": {
+      "result": "within",
+      "metrics": 5,
+      "reference": "da646bd",
+      "candidate": "937c3cf"
+    },
+    "Lightwell": {
+      "result": "within",
+      "metrics": 4,
+      "reference": "da646bd",
+      "candidate": "937c3cf"
+    },
+    "Sponza": {
+      "result": "within",
+      "metrics": 4,
+      "reference": "da646bd",
+      "candidate": "937c3cf"
+    },
+    "Sunspire": {
+      "result": "within",
+      "metrics": 4,
+      "reference": "a616e66",
+      "candidate": "bff2637"
+    }
+  },
+  "Switchyard": {
+    "schema": 1,
+    "frames": 540,
+    "ticks": 2160,
+    "objects": 129,
+    "deliveries": 12,
+    "events": 27619,
+    "passComparisons": 19441,
+    "maxGpuDifferenceNs": 0,
+    "traceSha256": "9a650dab749e502995123d3bdf994d86daffb5cded55a98cef086db8f25f290b",
+    "imageSha256": "e0d00f1dee4b6457ee41a3be7fb33b84c67a02d0ddce3be43e2e0667d262af2e",
+    "replaySha256": "0a70049f23f28589914e06d3948d3d4fc0fd4e64a01a7f6ddf50fa805d9d4e61",
+    "world": "94125ecafc8b73e9"
+  },
+  "Starline": {
+    "passed": 23,
+    "courseSha256": "15a514654190fdc4af63bdc0f7d88fa184086f18381a422d4e7cb39ad6f43b23",
+    "stageSha256": "dd53c141d5d9de45008927aa0c5383a5ea84adcb474a7fce2e34cd8be7c74e19",
+    "totalUpdates": 58895,
+    "diskRestores": 668,
+    "comparisons": 8449,
+    "posePairs": 2661435,
+    "contactFrames": 93136,
+    "matchesReference": {
+      "direct": true,
+      "resumed": true
+    },
+    "packagedRuns": {
+      "Cold Speed": {
+        "intervalMs": {
+          "count": 1596,
+          "median": 4.8504000000000005,
+          "p95": 6.2228,
+          "p99": 6.9683,
+          "maximum": 8.8925
+        },
+        "over120Hz": 1,
+        "over60Hz": 0,
+        "firstSubmissionMs": 3311.86
+      },
+      "Performance720 Speed": {
+        "intervalMs": {
+          "count": 1596,
+          "median": 2.31205,
+          "p95": 2.8093,
+          "p99": 3.051,
+          "maximum": 5.0518
+        },
+        "over120Hz": 0,
+        "over60Hz": 0,
+        "firstSubmissionMs": 325.123
+      },
+      "Performance720 Raster": {
+        "intervalMs": {
+          "count": 1596,
+          "median": 0.8624499999999999,
+          "p95": 1.1126,
+          "p99": 1.2583,
+          "maximum": 4.3075
+        },
+        "over120Hz": 0,
+        "over60Hz": 0,
+        "firstSubmissionMs": 4444.6
+      },
+      "Performance1080 Speed": {
+        "intervalMs": {
+          "count": 1596,
+          "median": 4.7955000000000005,
+          "p95": 6.0453,
+          "p99": 6.6299,
+          "maximum": 7.3934
+        },
+        "over120Hz": 0,
+        "over60Hz": 0,
+        "firstSubmissionMs": 333.981
+      },
+      "Performance1080 Raster": {
+        "intervalMs": {
+          "count": 1596,
+          "median": 1.5511499999999998,
+          "p95": 1.8554,
+          "p99": 2.0476,
+          "maximum": 4.2187
+        },
+        "over120Hz": 0,
+        "over60Hz": 0,
+        "firstSubmissionMs": 296.689
+      }
+    },
+    "Film": {
+      "frameCount": 3210,
+      "width": 1920,
+      "height": 1080,
+      "fps": 60,
+      "ticks": 6420,
+      "distinct": 3210,
+      "audioFrames": 2568000,
+      "audioHash": "0721557e73ea6d14",
+      "audioSha256": "ae9f2c679d190788d6b0338b3e185b04777def4941e46cf72b70455ec015fa59",
+      "inputSha256": "bfa861949869bb0262fae14433e3758b0de46b6da0540d0be02fe95adcd9d867",
+      "world": "855d044b8be0ca72",
+      "ui": "4973812069183f4c",
+      "imageBytes": 4876332942,
+      "manifest": "338bf7f793d028dd529e0f66f769ce3d79c219bd6a0a05ff097690f7f341e20b"
+    },
+    "StationFilm": {
+      "frameCount": 24,
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "ticks": 96,
+      "distinct": 24,
+      "audioFrames": 38400,
+      "audioHash": "505659c1c3a6d20b",
+      "audioSha256": "670be6fb3ed1b195e7d258a6888d5876a8d31049b5e171e2e14a543d1cf725b9",
+      "inputSha256": "cf768b00e57fddd93b8e3bc44f47cb57e1d38119bee8c2b0ff3bd29a05a38924",
+      "world": "1580cf1807e62aa6",
+      "ui": "2c00a9bd5be76309",
+      "imageBytes": 17956443,
+      "manifest": "ef0013b0076e5ee2c0c42a96003913f2aa10fbd3af425c7d8029f91b825c0be9"
+    },
+    "validatedCapture": {
+      "traceSha256": "fe4a4edaa70a2723a9a9bd27450548e95040fd2678cdc08c5e7cf1c598f166c7",
+      "image": "c38f61acc79e089345cee6d1b97dd86468d16a423fbaf958247294606154ec3b",
+      "records": 69130,
+      "passChecks": 44941,
+      "worstPassErrorNs": 0,
+      "frames": 1605,
+      "ticks": 6420,
+      "pipelineJobs": [
+        "skin",
+        "visibility",
+        "cutoutVisibility",
+        "resolve",
+        "overlay",
+        "lighting"
+      ]
+    }
+  },
+  "legacy": {
+    "Moonwake": {
+      "ticks": 1848,
+      "matrices": 60,
+      "world": "4c5c911ff4fa9bce",
+      "imageSha256": "92c1f427c0373b1c773745574ee21c16c86f43bb23166e243a317096418f9275"
+    },
+    "Sunspire": {
+      "ticks": 1592,
+      "matrices": 63,
+      "world": "86eb81680d9bf89f",
+      "imageSha256": "3f1529c551a907e90c2b98b06563618d201adac088e4fd02eec9f8d4ab086427",
+      "savesPerRoute": 52,
+      "comparisonsPerRoute": 1378,
+      "saveImageSha256": {
+        "Continuous": "3f1529c551a907e90c2b98b06563618d201adac088e4fd02eec9f8d4ab086427",
+        "Daybreak": "e88408573ce7ceb6dc8f5c9a4c8b30cef31ad781207bdd97eec6fa7d9e3997d0",
+        "InFlight": "9eb05dbbef9c0a928cb686c46d2df2bfd33626440712d41a16ea99b0009b0358",
+        "Jump": "ba7430df587987f800ac94b272ffcd476a743abf90758f8204ad20ad770b7a6b",
+        "Tide": "fb2aec1e4ba02cc90ca682807961f90da36a439bb085f98d36dab6ad6f546b60"
+      }
+    }
+  },
+  "preservation": {
+    "protectedRecords": 165193,
+    "hashedRecords": 2242,
+    "phase1cArchiveFiles": 7,
+    "phase1cChecksums": 11,
+    "phase1cStarlineFiles": 24,
+    "phase1cEditableFiles": 62,
+    "phase1cStudioFiles": 131,
+    "originalSponzaAssets": 7,
+    "originalLightwellAssets": 2
+  },
+  "storage": {
+    "initialBytes": 36060007606,
+    "finalBytesAtAudit": 56202130893,
+    "addedBytes": 20142123287,
+    "originalStagingBytes": 2500675986,
+    "originalCleanBytes": 24841106617,
+    "freeBytesAtAudit": 683087060992
+  }
+}

@@ -1,6 +1,6 @@
 # Cosmic Engine
 
-**[Phase 2A performance and diagnostics](Documentation/Phase2A.md)** · [Implementation and verification report](Documentation/Phase2AReport.md) · [Measured workloads](Documentation/Benchmarks/)
+**[Phase 2A performance and diagnostics](Documentation/Phase2A.md) passed local Windows verification.** [Implementation and verification report](Documentation/Phase2AReport.md) · [Measured workloads](Documentation/Benchmarks/)
 
 **Phase 1C passed local verification.** [Play Starline with isolated saves](out/Staging/Phase1C-RC/Play%20Starline.cmd) · [Open Starline in Studio](out/Staging/Phase1C-RC/Open%20Starline.cmd) · [Candidate instructions](out/Staging/Phase1C-RC/README.md) · [Archive checksums](out/Staging/Phase1C-RC/SHA256SUMS.txt)
 

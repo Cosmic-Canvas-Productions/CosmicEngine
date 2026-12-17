@@ -1,8 +1,27 @@
 # Cosmic Engine · Phase 2A implementation report
 
-Last updated 17 December · 02:45 Athens time
+Last updated 17 December · 04:19 Athens time
 
-**In progress on `codex/phase-2a`.** The local tag `baseline-phase-1c` and GitHub branch `codex/phase-1c` identify the starting source at `6674e31`. The [verified Phase 1C payload](Phase1CVerification.md#package-identity) came from `da646bd`. Preserve the original output, art, projects, saves, exports, historical builds, Hub and verification evidence. New measurements use private directories under `out/`.
+**Complete and verified locally on `codex/phase-2a`.** The Windows run used `303dddc`. The changes after verification are documentation and measurement records. The local tag `baseline-phase-1c` identifies the starting source at `6674e31`. The [verified Phase 1C payload](Phase1CVerification.md#package-identity) came from `da646bd`.
+
+[Verification summary](Benchmarks/Phase2A.Verification.json) · [Windows ledger](../out/Tests/Windows-dd09d5f51c464a929152daab6a0c9ac6/Verification.md) · [Starline verification](../out/Tests/P2A-StarlineFinal01/Stages.csv) · [Preservation inventory](../out/Logs/2aFinalPreservation01.log)
+
+All 14 Windows stages passed, including 149 native tests with 95 GPU cases. The installed and development editors matched 134 captures, 41 files and 300 live steps. Switchyard, Moonwake, Sunspire and all 23 Starline stages passed. The [local Phase 2A Studio kit](../out/Tests/Windows-dd09d5f51c464a929152daab6a0c9ac6/StudioKit/Studio%20%26%20games%20%CE%A9/) and [Starline test export](../out/Tests/P2A-StarlineFinal01/Candidate/Starline/) are private verification copies. The Phase 1C installation remains in place. The final development output was 56.20 GB (52.34 GiB). No artifacts were published.
+
+## What the measurements show
+
+On this Windows PC with a GeForce RTX 5070 Ti, all **17 primary metrics across four workloads stayed within their predeclared limits**. Each series compared four warmed pairs after separately recording first use. These results apply to the measured settings on this machine. A regression verdict does not guarantee a frame rate. Timing is in milliseconds unless marked otherwise.
+
+| Workload | Candidate result | Interpretation |
+| --- | --- | --- |
+| [Starline](Benchmarks/Phase2A.Starline.json) at 1080p offscreen | Median interval 4.72 ms, p99 6.68 ms. All 6,384 steady intervals under 8.33 ms. | The fixed-library Player now requests six startup pipeline jobs instead of seven. [Cold launches](Benchmarks/Phase2A.Startup.json) varied by seconds. Submission is separate from visible presentation. |
+| [Lightwell](Benchmarks/Phase2A.Lightwell.json) at 1080p | Steady p99 8.03 ms. Four of 1,416 steady frames and all 12 cuts missed 120 FPS. | All measured steady frames and cuts met the 60 FPS interval. |
+| [Sponza](Benchmarks/Phase2A.Sponza.json) at 1080p | Steady p99 12.79 ms. The longest cut was 20.89 ms. | All eight cuts missed 60 FPS. [Adaptive sampling with 75% render scale](Benchmarks/Phase2A.Quality.json) brought all eight under 16.67 ms. Every cut still missed 120 FPS. Defaults are unchanged. |
+| [Sunspire](Benchmarks/Phase2A.Sunspire.json) on demand | Median activation 94.69 ms. Each crossing saved 7,301,384 upload bytes. | Reusing immutable display tables saved 29,205,536 static upload bytes over four crossings. Activation still stalls. The two measured time improvements were smaller than the timing tolerance. |
+
+Here, each reported p99 is the median of the four per-run p99s. Starline, Sponza and Lightwell used the preserved 1C reference. Sunspire compared two instrumented 2A builds to isolate graphics replacement. A [720p tracing study](Benchmarks/Phase2A.TraceCost.json) measured an added 0.0054 ms median interval, 0.0650 ms p99 and 17.2 MiB of peak working set as median paired changes. Capture stays off by default.
+
+Use the [operating guide](Phase2A.md) for reproduction, Studio and MCP controls, trace export, bounded storage and failure reporting. Crash exercises covered isolated exits and simulated device loss. They did not induce a physical GPU failure. The [Windows results](../out/Tests/Windows-dd09d5f51c464a929152daab6a0c9ac6/Verification.md) and other `out/` links point to local evidence. [Compact summaries](Benchmarks/) are tracked in Git.
 
 ## Decisions
 
@@ -18,7 +37,7 @@ Cosmic owns the measurement format and supports optional external profilers. Des
 | 2A.4 | GPU, memory and streaming | Passed · [Starline](../out/Benchmarks/P2A-Trace01/Verified.json), [Sunspire and Moonwake](../out/Benchmarks/P2A-Travel03/Verified.json) |
 | 2A.5 | Shared inspection in Studio and MCP | Passed · [live viewport](../out/Logs/2aViewport01.log), [control and export checks](../out/Logs/2aStudio02.log) |
 | 2A.6 | Local failure diagnostics | Passed · [isolated failure checks](../out/Temporary/BuildLogs/933a4d47e86140d290564e931f41b5ea.log), [real Player](../out/Logs/2aPerfJournal02.log) |
-| 2A.7 | Focused improvements and verification | In progress · all four primary comparisons and focused suites passed, full Windows integration next |
+| 2A.7 | Focused improvements and verification | Passed · [17 metrics, 14 Windows stages, historical games and 23 Starline stages](Benchmarks/Phase2A.Verification.json) |
 
 ## Journal
 
@@ -154,4 +173,132 @@ On the [same Sponza build](Benchmarks/Phase2A.Quality.json), median cut cost fel
 
 [Focused checks](../out/Logs/2aMoreCases01.log) passed for Performance, Managed, MCP, BuildPolicy and Shader. The [performance suite](../out/Temporary/BuildLogs/19bc818d430949d1a68ca1d9607eec4e.log) covered 18 Python tests and isolated process failures. [Managed checks](../out/Temporary/BuildLogs/b9a1b3d369f04769b4268c681b9c7303.log) passed concurrent readers, mode races and overwrite reporting. [MCP](../out/Temporary/BuildLogs/02cbab80d2044abd8af3d95eb72aebae.log) advertised 41 tools in its tested stdio mode. The [quick CPU example](../out/Benchmarks/P2A-CoreFinal01/Jobs.json) reproduced the final hash over 4,608 measured ticks with zero simulation deadline misses. [Orbit and its supervisor](../out/Logs/2aMoreCases02.log) passed again, including failed scene startup and preservation of an existing capture.
 
-The integrated offline run checks the clean Git revision and the content of completed stages. To keep those checkpoints reusable, updates during the run will go into the local [Windows progress log](../out/Reports/Phase2A-Verification.md) and then join this journal. The paired Sponza and Lightwell comparisons above cover the reference workload. Keep the 1C clean tree and original installation untouched.
+The integrated offline run checks the clean Git revision and the content of completed stages. Updates during the run went into the local [Windows progress log](../out/Reports/Phase2A-Verification.md) and then joined this journal. The paired Sponza and Lightwell comparisons above cover the reference workload. Keep the 1C clean tree and original installation untouched.
+
+### 17 December · 02:45 · Windows checkpoints began
+
+Local revision `303dddc` launched the [offline Release run](../out/Temporary/BuildLogs/dd09d5f51c464a929152daab6a0c9ac6.log) with Sponza, Studio, physics and Switchyard. The driver selected a new [verification directory](../out/Tests/Windows-dd09d5f51c464a929152daab6a0c9ac6/) and enabled checkpoints. The 14 GiB projection brought estimated peak use to 52.372 GiB, starting from 38.372 GiB. The explicit storage override is limited to this verification. No cleanup was requested. Reference comparisons were already run in their own paired suites.
+
+### 17 December · 02:46 · First integration stages passed
+
+The [Windows ledger](../out/Tests/Windows-dd09d5f51c464a929152daab6a0c9ac6/Verification.md) reports a 17.0 s desktop build pass and a 9.7 s physics stage. All [16 physics cases](../out/Tests/Windows-dd09d5f51c464a929152daab6a0c9ac6/Logs/Physics.log) passed, including determinism, parallel execution and allocation checks. The C17 consumer built. The managed Player and MCP stage is now using the separate headless build.
+
+### 17 December · 02:49 · Managed stress tests preserved state across worker counts
+
+The [managed log](../out/Tests/Windows-dd09d5f51c464a929152daab6a0c9ac6/Logs/Managed.log) shows zero callback bytes over 65,536 diagnostic updates and 65,536 page reads. A 16,384-instance scene resumed at tick 12 with 32,770 objects. One, two and four physics workers reached tick 16,800 with pose digest `6be5e6555447ffe7`. Tests also covered rollback of script failures and 200 ticks of checkpoint recovery through the CLI and MCP. The stage is still running.
+
+### 17 December · 02:52 · Managed, headless and cross-language agreement passed
+
+All 42 headless cases passed, including `core.telemetry`. The [Player and MCP stage](../out/Tests/Windows-dd09d5f51c464a929152daab6a0c9ac6/Logs/Managed.log) completed in 293.9 s. Meridian solved four times. Both the CLI and MCP reproduced the 804-tick recording. An unchanged reload reused 13 meshes and 16 materials with no image decoding. Relay delivered all six objectives, with replay digest `e1c28f9184922bb9` on one, two, four and eight workers. The [native and managed comparison](../out/Tests/Windows-dd09d5f51c464a929152daab6a0c9ac6/Logs/PhysicsRows.log) matched eight physics workloads and six shape-query traces.
+
+### 17 December · 02:53 · Switchyard gameplay and assets passed
+
+[Switchyard](../out/Tests/Windows-dd09d5f51c464a929152daab6a0c9ac6/Logs/Gameplay.log) passed four native tests and completed its source and cooked 2,160-tick runs. The Player, CLI and agent agreed on all 12 deliveries and 129 world matrices. Live MCP play delivered 12 of 12 on both the standard and express routes. The neutral control accepted the expected four. The negative case retained the controller error after rollback. The editor integration stage has started.
+
+### 17 December · 02:56 · Editor recovery and shared sessions passed their checks
+
+The [development editor](../out/Tests/Windows-dd09d5f51c464a929152daab6a0c9ac6/Logs/Studio.log) decoded 47 captures, recovered a deliberately damaged cache entry and passed creation with every template. Local checkpoint play resumed at tick 121 and continued to 241. Conflicting edits and changes on disk were rejected. Two processes matched three views per restored pose in 91 calls. A packaged model matched the Studio world at tick 92. Project, model and prefab clients exercised 176, 198 and 130 calls, respectively. Export, viewport and other editor cases continue.
+
+### 17 December · 02:59 · Export, recovery and level management passed their checks
+
+Two private exports matched. The editor recovered after an interrupted process and corruption of the newest checkpoint, including a separate live window. The storage tests passed 64 publication conflicts and recovery at a 376-character path. Balance and Moonwake reproduced their world digests in MCP. Cross-level checks retained exact 64-bit values. The level workspace and MCP cases verified editor conflicts, independent rights, canceled changes, undo, save, reopen and replay. [Editor log](../out/Tests/Windows-dd09d5f51c464a929152daab6a0c9ac6/Logs/Studio.log). The last storage reading was 39.248 GiB with no redirected entries.
+
+### 17 December · 03:02 · Streaming and character checks passed in Studio
+
+The [development editor](../out/Tests/Windows-dd09d5f51c464a929152daab6a0c9ac6/Logs/Studio.log) completed three Shift round trips. Readers and writers restored identical frames. A streamed model matched Studio after two crossings and 240 ticks. Budget checks covered five malformed and two undersized limits. The character stage completed 10,585 state comparisons from 145 starts. The character and Harbor exports matched replay. Missing and dummy audio drivers both produced `c1be3385b3017bf4` across three starts, mutes, retries and pauses each.
+
+### 17 December · 03:06 · Development Studio and binary identity stages passed
+
+[Studio](../out/Tests/Windows-dd09d5f51c464a929152daab6a0c9ac6/Logs/Studio.log) passed in 753.5 s. Human and MCP readers agreed on the engine pages. A stale clear failed and a stopped trace saved without overwriting an existing file. Studio's clock test advanced 180,000 ticks in 100,000 calls with zero managed bytes. Viewport picking, resize, asset reloads and play passed. Studio MCP sessions made 244, 187, 178 and 182 calls for Relay, Orbit, Meridian and Switchyard. The first pair advertised 60 tools each and the second pair 64 each, including the trace tools. [100 binary identities](../out/Tests/Windows-dd09d5f51c464a929152daab6a0c9ac6/Binaries.csv) are pinned for the final hash comparison. The first SDK archive is in the verification directory.
+
+### 17 December · 03:09 · Extracted native SDK and Lightwell passed
+
+All 656 files matched after SDK extraction. [SDK checks](../out/Tests/Windows-dd09d5f51c464a929152daab6a0c9ac6/Logs/Native.log) passed 20 of 20, including graphics, streaming, character rendering, reload and picking. Both Lightwell runs completed 7,200 physics steps and met the ordered targets. The native packaging stage took 199.9 s. Managed verification has moved to the extracted starter and external game.
+
+### 17 December · 03:15 · Managed starter and external game passed
+
+[Starter verification](../out/Tests/Windows-dd09d5f51c464a929152daab6a0c9ac6/Logs/Starter.log) took 292.8 s. The 106-file starter and a newly created 21-file game passed. The rebuilt game matched the bundled image. The save test preserved the last valid record through injected startup, update, serialization, cleanup and comparison failures. A resumed 32-frame image matched the fresh 32-frame reference from the same starting angle. The 64-frame continuous control had the same pose with different accumulated rendering history. The [1C test](../out/Clean/out/Tests/Windows-be0eb807c5094b1586b9c9343376d543/Logs/Starter.log) reported the same difference. A later failed tick preserved the accepted checkpoint and 16 resumed ticks matched continuous play. The extracted Studio install verified five templates and 67 file hashes.
+
+### 17 December · 03:18 · Extracted games matched Studio and independent replays
+
+[Installed Studio and generated MCP settings](../out/Tests/Windows-dd09d5f51c464a929152daab6a0c9ac6/Logs/StudioKit.log) passed Shift's four worlds, live and scripted replay checks, six damaged builds and save recovery. A streamed export matched Studio over two crossings, then restored directly and returned. Animation matched independent controls through a mid-fade resume. Audio matched 64,000 stereo frames across a mid-fade save. The UI matched through pointer input, recorded input, MCP and headless play. Packaging and cross-build comparisons are continuing.
+
+### 17 December · 03:22 · Exported gameplay and installed trace checks advanced
+
+The [installed clients](../out/Tests/Windows-dd09d5f51c464a929152daab6a0c9ac6/Logs/StudioKit.log) passed 91 checkpoint calls and 134 prefab calls. Balance matched 1,524 recorded ticks, three saves and four launches after completion. Reset and fresh captures were byte-identical. Highline matched 932 ticks and all ten observations. Moonwake recovered the three waves and its restart. The installed Studio viewport recorded 578 intervals in 16 submissions during a shared agent session. The last storage reading was 43.640 GiB. No cleanup or changes to the earlier staged games were required.
+
+### 17 December · 03:24 · Twelve Windows stages passed, including package comparisons
+
+The [installed Studio kit](../out/Tests/Windows-dd09d5f51c464a929152daab6a0c9ac6/Logs/StudioKit.log) passed in 535.8 s with 131 files verified. [Matched against the development build](../out/Tests/Windows-dd09d5f51c464a929152daab6a0c9ac6/StudioComparison/Summary.json), all 134 captures, 41 data files and 300 live steps agreed. [Offline film](../out/Tests/Windows-dd09d5f51c464a929152daab6a0c9ac6/Logs/Film.log) matched two games at five frame rates, including audio, UI and partial last frames. [Extracted Switchyard](../out/Tests/Windows-dd09d5f51c464a929152daab6a0c9ac6/Logs/Switchyard.log) passed after the scripts were rebuilt. The [full native suite](../out/Tests/Windows-dd09d5f51c464a929152daab6a0c9ac6/Logs/Tests.log) is running 149 tests serially. The remaining Windows stage rechecks binaries and archive checksums.
+
+### 17 December · 03:28 · First 82 native cases passed
+
+The [serial Windows suite](../out/Tests/Windows-dd09d5f51c464a929152daab6a0c9ac6/Logs/Tests.log) passed its first 82 cases. This includes `core.telemetry`, all scene visibility paths, storage recovery, film, the performance recorder, character and streaming GPU cases, renderer pressure with synchronization validation, multiple viewports, restart, soak, raster fallback, presentation and benchmark summaries. The standard pressure case does not reproduce the historical extreme-load incident. No stress run outside the ordinary suite was launched.
+
+### 17 December · 03:33 · Pipeline, display and reference rendering tests passed
+
+[Native cases 83–101](../out/Tests/Windows-dd09d5f51c464a929152daab6a0c9ac6/Logs/Tests.log) passed. Coverage includes performance budgets, benchmark feedback, Lightwell, window restart, library replacement, pipelines, display reference output, motion, ambient occlusion history, rays, path tracing and surface global illumination. The fixed-library Player change is intentionally narrow. The reference renderer remains available to other paths. Budget test success does not imply a sustained 120 FPS for the workload tours.
+
+### 17 December · 03:38 · Software rendering and material checks passed
+
+Cases 102–107 passed for fog, lens effects, metering, wet surfaces, software rendering and fabric. Software rendering took 136.18 s. These durations cover entire validation cases. The last storage check found 45.008 GiB under `out/`, 643.52 GiB free and no redirected entries.
+
+### 17 December · 03:43 · Reference rendering checks reached 115 of 149
+
+Atmosphere, weather, the furnace test, sheets, solar lighting, raster lights, emitters and glass all passed. All 115 completed native checks have passed in the same [Windows run](../out/Tests/Windows-dd09d5f51c464a929152daab6a0c9ac6/Verification.md). The reference scene cases are being run one at a time to avoid overlapping GPU work.
+
+### 17 December · 03:47 · Camera and sampling reference checks passed
+
+Tests 116–121 passed, covering defocus, shutter, upscaling, sampling, renderer memory and a Sponza restart. All 121 completed cases passed on the first integrated attempt. Sponza streaming is next. The earlier quality observations remain separate from this correctness run.
+
+### 17 December · 03:51 · Sponza streaming, texture tiers and temporal HDR passed
+
+The native suite passed cases 122–125. Sponza streaming covered local and full cache updates and shuttered path tracing under an upload limit. Tier checks included edge tiles and incomplete block rows. The compressed-block and temporal HDR comparisons passed. All 125 completed tests passed. The original clean comparison and the new development tree remain separate.
+
+### 17 December · 03:56 · Lighting and motion checks reached 132 of 149
+
+[Checks 126–132](../out/Tests/Windows-dd09d5f51c464a929152daab6a0c9ac6/Logs/Tests.log) passed. Coverage included an attached moving light against a 512-sample reference, software relighting, refresh, sunlit and shaded decals, foliage and motion tracking. Deformation and skinning are still in the queue. No failed or skipped cases have appeared.
+
+### 17 December · 04:01 · Deformation, skinning, exposure and layers passed
+
+Tests 133–136 passed. The skinning reference cross-checked CPU and GPU poses across both traversal backends. Exposure compared an explicit shutter against the mean of independent path traces at matching sample indices, including a cut and a closed-shutter restart. Layer tests covered both queues. The following gather comparison exercises a pass identified in the separate Sponza investigation.
+
+### 17 December · 04:05 · Seven native cases remained after the Sponza inset check
+
+Tests 137–142 passed. Indirect lighting, daylight, local exposure, penumbra, sky motion and the Sponza inset view all cleared their reference checks. Plan for the final verification is to cross-check the native XML, checkpoint records, 100 binaries and five archives, then use the same verified kits for private Switchyard, Moonwake, Sunspire and Starline checks.
+
+### 17 December · 04:08 · All 14 Windows stages passed
+
+[Full Release verification](../out/Tests/Windows-dd09d5f51c464a929152daab6a0c9ac6/Verification.md) of `303dddc` completed in 4,967.47 s on the first attempt with no resume. [All 149 native cases](../out/Tests/Windows-dd09d5f51c464a929152daab6a0c9ac6/Results.xml) passed with no failures, skips or disabled tests. They included 95 GPU cases. The native suite took 2,616.15 s. It closed with motion, photometry, reference ambient occlusion, velocity and all three Sponza visibility cases. Checkpoints marked the run complete. A second read verified 100 binary hashes, [five archives](../out/Tests/Windows-dd09d5f51c464a929152daab6a0c9ac6/SHA256SUMS.txt), the three XML suites and the cross-build results.
+
+The [build receipt](../out/Logs/2aWindowsFull01.log) reports 191 source compilations across native targets, zero shader compilations and zero cooks. The run added 8,189,779,822 bytes and left 49,391,629,296 bytes (46.000 GiB) under `out/`. Source and checkpoint identities remained stable. Game-specific verification continues separately with the extracted kits.
+
+### 17 December · 04:09 · Switchyard capture matched every frame and pass
+
+A [fresh replay](../out/Logs/2aFinalYard01.log) used the development Player and verified packed library at 960 × 540 with validation enabled. Both image hashes, the 12 deliveries and all 129 matrices matched. The [27,619-event recording](../out/Benchmarks/P2A-Yard01/Verified.json) retained every event for 540 frames and 2,160 ticks. The GPU frame values and 19,441 pass comparisons matched the CSV with a worst difference of zero nanoseconds. There were no managed callback allocations, retries, dropped ticks or validation errors. The next checks use isolated copies of the original Moonwake and Sunspire inputs.
+
+### 17 December · 04:10 · Historical and new Moonwake and Sunspire games matched
+
+[PriorGames](../out/Logs/2aFinalLegacy01.log) passed. The harness verified 34 original project files, prepared a private 113-file input set and checked the inputs again afterward. Historical and rebuilt Moonwake matched 1,848 ticks, 60 matrices, world `4c5c911ff4fa9bce` and the reference image. Historical and rebuilt Sunspire matched 1,592 ticks, 63 matrices, world `86eb81680d9bf89f` and the reference image. Each route covered 52 saves and 1,378 comparisons. Studio completed 251 requests and 14 views. Five checkpoint images and both existing slot histories matched. The test detected no silent pin on the original projects.
+
+[Starline verification](../out/Logs/2aFinalStarline01.log) is using the extracted Phase 2A kits with rendering, recording and reference comparisons enabled in a new destination. Starting output was 46.844 GiB.
+
+### 17 December · 04:12 · Starline builds, authoring and route comparison passed
+
+The [first 15 stages](../out/Tests/P2A-StarlineFinal01/Stages.csv) passed for Starline. The freshly extracted project contained 62 files. Eight gameplay harness routes included 97 airborne saves. Four headless routes and their four Studio counterparts completed. The [trace comparison](../out/Tests/P2A-StarlineFinal01/Logs/Trace.log) counted 35,383 updates, 454 restarts, 6,326 comparisons, 1,992,690 pose pairs, 892 RPC calls and 40 UI and audio checks. [Both exports](../out/Tests/P2A-StarlineFinal01/Logs/Assemblies.log) matched across 24 files totaling 86,632,742 bytes. The first 1080p run reached tick 6,420 with the expected world, UI and audio.
+
+### 17 December · 04:15 · Starline course and station film passed
+
+[Starline](../out/Tests/P2A-StarlineFinal01/Course.json) passed 58,895 updates, 668 disk restores, 8,449 comparisons, 2,661,435 pose pairs and 93,136 contact frames. The original direct and resumed images both matched. All four 720p and 1080p ray-query and raster trials finished with the same world, HUD and audio. Each later trial had 1,596 steady intervals and no misses at either frame target. The separate first 1080p ray-query run recorded one 120 Hz miss at 8.8925 ms and no 60 Hz misses. First submission took 3,311.86 ms on first use and 333.981 ms on the later 1080p ray-query run. These are isolated playback tests. Use the paired study above for regression decisions.
+
+The [24-frame station movie](../out/Tests/P2A-StarlineFinal01/StationFilm.json) matched the 1C hashes at 720p and 30 FPS with 38,400 stereo frames. The long 1080p recording and its audit are the last two Starline stages.
+
+### 17 December · 04:16 · Preservation inventories matched
+
+[The historical audit](../out/Logs/2aFinalPreservation01.log) repeated the initial checks and matched all 165,193 protected records and 2,242 hashes. Coverage includes snapshots, recovery data, project descriptors, artwork, exports and the files listed by the existing preservation procedure. [The Phase 1C reference audit](../out/Logs/2aFinalReferences01.log) verified all 11 release checksums including seven archives, 24 game files, 62 editable project files and 131 Studio files. The original Starline payload, scripts, assets and replay matched the control. The preserved Sponza and Lightwell programs and all nine runtime input entries matched their calibration hashes. Verification read these inputs without installing or upgrading the originals.
+
+### 17 December · 04:19 · Phase 2A complete · Starline recording and independent audit passed
+
+[All 23 Starline stages](../out/Tests/P2A-StarlineFinal01/Stages.csv) passed in the private extracted installation. The [full recording audit](../out/Tests/P2A-StarlineFinal01/Film.json) validated 3,210 distinct images at 1920 × 1080 and 60 FPS, 6,420 ticks, the final world and HUD, 2,568,000 stereo frames, the recorded controls and the complete frame manifest. The game and station manifests, controls and audio hashes matched the preserved 1C results. Image payload was 4,876,332,942 bytes. This is offline recording. The encoded frame rate does not measure live gameplay speed.
+
+[The final verification summary](Benchmarks/Phase2A.Verification.json) records the inputs, stage identities, coverage, isolated game runs and hashes. The final [storage inventory](../out/Reports/Phase2A-Storage.json) counted 56,202,130,893 bytes (56.20 GB or 52.34 GiB) under `out/`, an increase of 20,142,123,287 bytes (18.76 GiB). The previous clean and staged trees kept the same byte totals. Free space was 636.17 GiB with no redirected entries. Storage warnings and defaults are unchanged. The run did not remove prior evidence, publish a kit or start Phase 2B.
