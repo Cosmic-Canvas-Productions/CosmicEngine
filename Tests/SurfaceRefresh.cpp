@@ -431,6 +431,45 @@ void layerIntervals() {
             rejected = true;
         }
         verify(rejected,"Invalid layer triangle was accepted");
+        if (axis==0) {
+            for (auto& vertex : vertices) vertex.position[axis]*=.4f;
+            std::array<SurfaceAtlas::Request,160> requests;
+            requests.fill(request);
+            const auto many=SurfaceAtlas::bake(vertices,indices,requests);
+            source.surfaces=&many;
+            constexpr uint64_t allowance=8ull<<20;
+            Index::Batch reverse;
+            verify(reverse.begin(many,vertices,indices,UINT32_MAX,allowance,{}) &&
+                   reverse.tasks()>1 && reverse.scratchBytes()<=allowance,"Page split did not fit");
+            auto scalar=index.build(many,vertices,indices,UINT32_MAX);
+            for (auto i=reverse.tasks();i;--i) reverse.run(i-1,{});
+            Index parallel;
+            std::vector<uint32_t> batched;
+            verify(reverse.finish(parallel,batched,{}) && parallel.cells()==requests.size() &&
+                   batched==scalar,"Reordered page jobs changed packed offsets");
+            // Tight output capacity forces deterministic scalar prefix selection.
+            const SurfacePlan tight{uint32_t(many.words.size()*4+512),false,true};
+            auto prefix=index.build(many,vertices,indices,tight.storageRange);
+            verify(!prefix.empty() && prefix!=scalar,"Bad tight chart fixture");
+            const auto midway=uint32_t((many.words.size()+scalar.size())*2);
+            Index::Batch partial;
+            verify(partial.begin(many,vertices,indices,midway,allowance,{}),"Missing partial page trial");
+            for (auto i=partial.tasks();i;--i) partial.run(i-1,{});
+            auto clipped=index.build(many,vertices,indices,midway);
+            verify(partial.finish(parallel,batched,{}) && parallel.cells()==index.cells() &&
+                   batched==clipped && clipped!=scalar,"Partial page selection changed with order");
+            for (auto n : {2u,4u,8u}) {
+                JobScheduler jobs(n);
+                for (auto selected : {SurfacePlan{UINT32_MAX,false,true},tight}) {
+                    const auto baseline=cards::PreparedSurface::requiredBytes(source,selected);
+                    for (auto extra : {uint64_t(0),allowance}) {
+                        auto prepared=cards::PreparedSurface::build(source,selected,jobs,baseline+extra);
+                        verify(prepared && prepared->upload()==(selected==tight ? prefix : scalar) &&
+                               prepared->bytes()<=baseline,"Worker order or scratch budget changed surface tables");
+                    }
+                }
+            }
+        }
     }
     std::cout << "Surface layer intervals, 255 layers, all axes and fallback transforms passed\n";
 }

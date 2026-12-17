@@ -1,6 +1,7 @@
 #include "PreparedSurface.hpp"
 #include <Core/JobScheduler.hpp>
 #include <Core/Telemetry.hpp>
+#include <optional>
 
 namespace cosmic::cards {
 
@@ -41,24 +42,46 @@ std::shared_ptr<const PreparedSurface> PreparedSurface::build(const Geometry& ge
     result->indexCount=geometry.indices.size();
     auto lookup=std::make_shared<SurfaceLookup>();
     trace::Span prepare(trace::Kind::RenderStage,estimate,"prepareSurface");
-    // Run the longer index first on the caller. Workers touch disjoint
-    // outputs and borrow only the immutable upload through the join.
-    const auto outcome=jobs.parallelFor(size_t(plan.coverage)+size_t(plan.layers),
+    std::optional<LayerIndex::Batch> pages;
+    std::optional<trace::Span> split;
+    if (plan.layers && jobs.concurrency()>1 && limit>estimate) {
+        split.emplace(trace::Kind::RenderStage,0,"layerPages");
+        if (!pages.emplace().begin(*geometry.surfaces,geometry.vertices,geometry.indices,
+                                   plan.storageRange,limit-estimate,cancel)) {
+            pages.reset();
+            split.reset();
+        } else {
+            split->value(pages->tasks());
+            trace::sample(trace::Kind::ResourceBytes,pages->scratchBytes(),"layerScratch");
+        }
+    }
+    const auto scalar=[&] {
+        trace::Span index(trace::Kind::RenderStage,0,"prepareLayers");
+        result->words=lookup->layers.build(*geometry.surfaces,geometry.vertices,geometry.indices,
+                                           plan.storageRange,cancel);
+        index.value(result->words.size()*sizeof(uint32_t));
+    };
+    // Coverage and page jobs share one admission. Borrow immutable source
+    // spans only until the join and never recursively enter the scheduler.
+    const auto tasks=pages ? pages->tasks() : size_t(plan.layers);
+    const auto outcome=jobs.parallelFor(size_t(plan.coverage)+tasks,
         [&](size_t i,const JobContext&) {
-            if (plan.layers && !i) {
-                trace::Span index(trace::Kind::RenderStage,0,"prepareLayers");
-                result->words=lookup->layers.build(*geometry.surfaces,geometry.vertices,geometry.indices,
-                                                  plan.storageRange,cancel);
-                index.value(result->words.size()*sizeof(uint32_t));
-            } else {
+            if (plan.coverage && i==0) {
                 trace::Span coverage(trace::Kind::RenderStage,0,"prepareCoverage");
                 lookup->coverage.build(*geometry.surfaces,geometry.vertices,geometry.indices,cancel);
                 coverage.value(lookup->coverage.bytes());
-            }
+            } else if (pages) pages->run(i-size_t(plan.coverage),cancel);
+            else scalar();
         },JobPriority::Background,cancel);
     if (outcome==JobResult::Busy) return {};
     if (outcome!=JobResult::Complete || cancel.stop_requested())
         throw std::runtime_error("Surface preparation cancelled");
+    if (pages) {
+        const bool fit=pages->finish(lookup->layers,result->words,cancel);
+        pages.reset();
+        split.reset();
+        if (!fit) scalar();
+    }
     result->search=std::move(lookup);
     if (result->bytes()>limit) return {};
     prepare.value(result->bytes());

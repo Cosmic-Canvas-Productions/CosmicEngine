@@ -1,8 +1,8 @@
 # Cosmic Engine · Phase 2 overnight report
 
-Last updated 17 December · 05:13 Athens time
+Last updated 17 December · 05:15 Athens time
 
-**In progress · 2D.** All eight warm native activations under 8.33 ms. Working on cold and short-lead crossings
+**In progress · 2D.** Retaining the verified transfer checkpoint while testing a faster bounded index
 
 [Phase 2A results](Phase2AReport.md) · [Roadmap](Roadmap.md#phase-2-engine-foundations) · [Build guide](Phase1CBuild.md)
 
@@ -13,7 +13,7 @@ Last updated 17 December · 05:13 Athens time
 | 2A | Profiling and repeatable comparisons | Verified at `303dddc`, report at `584ccef` |
 | 2B | Scheduling and worker coordination | [Verified](Phase2B.md) · 24 stress repetitions and 12,288 paired ticks passed. |
 | 2C | Allocation budgets, ownership and lifetimes | [Verified](Phase2C.md) · bounded scratch, repeated lifetimes, memory inspection and GPU recovery passed. |
-| 2D | Background preparation and safe level changes | All eight warm native activations under 8.33 ms. Working on cold and short-lead crossings |
+| 2D | Background preparation and safe level changes | Retaining the verified transfer checkpoint while testing a faster bounded index |
 | 2E | World storage and ECS comparison | Pending |
 | 2F | C# interoperability, persistence and recovery | Pending |
 | 2G | Stability, compatibility and integrated verification | Pending |
@@ -87,3 +87,7 @@ Both GPU checks passed, including ray queries with synchronization validation. T
 ### 17 December · 05:13 · Bounded transfers passed
 
 `P2D-Stage03` passed two warm pairs and two cold cache runs, plus both GPU rendering checks. Mesh and atlas transfers retain their staging memory until the existing graphics drain. Maximum warm preparation step fell to 6.30 ms. Warm native activation measured 7.31 ms median and 7.68 ms worst against 98.16 and 125.77 ms. The full managed call reached 11.20 ms. Frame p99 improved from 99.18 to 13.43 ms including the final screenshot. One cold activation took 18.28 ms. Parallel page evaluation is next, with deterministic assembly and a bounded scalar fallback.
+
+### 17 December · 05:15 · Short-lead experiment caught a fallback
+
+`e54cb13` preserves the verified GPU transfer implementation. The first page split passed unit tests and exact output on ten replays, but `P2D-Pages04` showed it rebuilding the whole index sequentially after exhausting temporary storage. Across 16 warm crossings, native activation regressed to 11.59 ms median and 18.10 ms worst. This experiment is excluded. I am testing bounded temporary capacity with deterministic output selection and a test at a deliberately partial chart limit.
