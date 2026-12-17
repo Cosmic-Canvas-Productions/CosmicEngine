@@ -1,9 +1,9 @@
 #pragma once
 
 #include <Content/LevelView.hpp>
+#include <Core/JobScheduler.hpp>
 #include <Core/WorkBatch.hpp>
 
-#include <mutex>
 #include <optional>
 
 namespace cosmic::managed {
@@ -13,11 +13,14 @@ namespace cosmic::managed {
 // has gone away. Neither a scene nor a graphics pointer escapes into them.
 class PlayerStream final {
     struct Readers {
-        std::mutex gate;
-        WorkBatch workers;
-        explicit Readers(unsigned concurrency) : workers(concurrency) {}
+        JobScheduler scheduler;
+        WorkBatch workers, background;
+        explicit Readers(unsigned concurrency)
+            : scheduler(concurrency), workers(scheduler,JobPriority::Normal),
+              background(scheduler,JobPriority::Background) {}
         content::LevelAssetsPtr read(const content::StreamPack& pack, const scene::Document& scene,
-                                    const content::LevelAssetsPtr& previous, std::stop_token cancel);
+                                    const content::LevelAssetsPtr& previous, std::stop_token cancel,
+                                    bool speculative = false);
     };
 
 public:

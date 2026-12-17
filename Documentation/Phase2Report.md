@@ -1,0 +1,51 @@
+# Cosmic Engine · Phase 2 overnight report
+
+Last updated 17 December · 04:37 Athens time
+
+**In progress · 2C.** Auditing temporary allocations, budgets, GPU fences and memory reporting.
+
+[Phase 2A results](Phase2AReport.md) · [Roadmap](Roadmap.md#phase-2-engine-foundations) · [Build guide](Phase1CBuild.md)
+
+## Progress
+
+| Phase | Deliverable | Current result |
+| --- | --- | --- |
+| 2A | Profiling and repeatable comparisons | Verified at `303dddc`, report at `584ccef` |
+| 2B | Scheduling and worker coordination | [Verified](Phase2B.md) · 24 stress repetitions and 12,288 paired ticks passed. |
+| 2C | Allocation budgets, ownership and lifetimes | Pending |
+| 2D | Background preparation and safe level changes | Pending |
+| 2E | World storage and ECS comparison | Pending |
+| 2F | C# interoperability, persistence and recovery | Pending |
+| 2G | Stability, compatibility and integrated verification | Pending |
+
+## Scope and acceptance
+
+Continue autonomously through the remaining engine foundations. Stop before Phase 3. Preserve existing behavior, the earlier kits, snapshots, artwork, exports, projects, saves, recovery copies and the independent Hub workspace. Use local checkpoints on `codex/phase-2`. Keep build and test output in fresh locations under `out/` and reuse the configured trees. Monitor total output against 75, 85 and 90 GB review points and a 100 GB ceiling. Never delete earlier evidence to make room.
+
+Use the 120 Hz fixed simulation, identical replay inputs, correctness checks and matched timing experiments. Measure CPU, GPU and memory separately. Report target misses independently from regression verdicts. Repeat suspicious results. A confirmed significant regression, broken compatibility or data loss prevents acceptance. Favor the existing implementation when the replacement fails these checks. Keep GPU runs serial. Use focused tests between milestones and full Windows verification for the final candidate.
+
+## Journal
+
+### 17 December · 04:25 · Start
+
+The checkout was clean at `584ccef`. Created local tag `baseline-phase-2a` and branch `codex/phase-2`. The [previous inventory](../out/Reports/Phase2A-Storage.json) counted 56.20 GB of output. Baseline verification is running. The first targets are contention, safe worker lifetimes and preserving the synchronous `WorkBatch` contract. Phase 2A measured 94.69 ms median activation for on-demand Sunspire travel. The layer index took 40.07 ms at the median in the first 16 warmed candidate crossings. Use this workload to check the later streaming changes.
+
+### 17 December · 04:27 · Worker inventory and unchanged CPU control
+
+The [preservation check](../out/Logs/p2Start.log) matched 165,193 protected records and 2,242 hashes. The [unchanged control](../out/Benchmarks/P2B-Control01/Jobs.json) measured 4,608 ticks with the same hash and no missed deadlines. Output started at 56.202 GB.
+
+The current `WorkBatch` allocates its helper team once, rejects overlap and waits for every helper before returning an exception. Scripted transforms, visual bounds, indexed readers, content loaders and pipeline compilation each create separate teams. A texture queue, reload owner and physics module have independent scheduling needs. Preserve their ownership and avoid changing the proven small fixed-tick path blindly. The first new pool will support multiple callers, dependencies, explicit priorities, bounded admission, cooperative cancellation and joined completion. Measure contention, one and several lanes, deterministic outputs and steady-state allocations before broad adoption.
+
+### 17 December · 04:31 · First scheduler build
+
+Implemented a fixed-size CPU team, dependency graphs, priorities, a reserved frame slot, cancellation and draining shutdown. Each submission borrows caller data only until its jobs join. The [first Core build](../out/Logs/p2bCore01.log) caught an MSVC capture error for a local constant graph in a test. Changed that declaration and started the incremental retry. For the paired CPU comparison, keep the old hot path when new dispatch costs repeatedly exceed the larger of 10%, twice the paired median absolute deviation and 15 µs for median or 50 µs for p99. Require exact hashes and zero missed 120 Hz deadlines independently.
+
+### 17 December · 04:34 · Paired CPU result and first adopters
+
+All 12 [Core tests](../out/Logs/p2bCore02.log) passed. The [first paired run](../out/Benchmarks/P2B-Worker01/Jobs.json) covered 4,096 ticks in alternating order. Every run reached `4998783142752506661`, with zero measured allocations and no missed 120 Hz deadlines. Median paired changes were −0.05 µs with one worker and +2.425 µs with four. Paired p99 changes were −3.4 and −1.05 µs. No threshold crossed. The new reader validates order, hashes, tick counts and deadlines. Its Python suite passed 19 tests.
+
+Pipelines now use bounded dynamic lanes. Indexed page readers use the same persistent team for normal and background batches, avoiding the old try-lock fallback when reads overlap. Kept dedicated fixed-update teams. Renderer and Player validation is under way. Added deterministic priority tests and eight concurrent clients sharing the adapters.
+
+### 17 December · 04:37 · Worker milestone verified
+
+[Phase 2B implementation and reproduction](Phase2B.md). [Core](../out/Logs/p2bCore03.log), [Performance](../out/Logs/p2bPerf01.log), [renderer](../out/Logs/p2bRenderer01.log) and [Player](../out/Logs/p2bPlayer01.log) passed. [24 scheduler repetitions](../out/Logs/p2bRepeat01.log) covered priority selection, simultaneous clients and shutdown. [Three content runs](../out/Logs/p2bLevels01.log) preserved the foreground bytes and released speculative leases. Orbit matched all 138 matrices, zero validation errors. All three CPU comparisons passed, 12,288 ticks total. A slower serial reference after compilation recovered on the [quiet repeat](../out/Benchmarks/P2B-Worker03/Jobs.json). The renderer dependency graph recooked two assets in the build tree. Use focused native targets between milestone builds. Output measured 56.206 GB.

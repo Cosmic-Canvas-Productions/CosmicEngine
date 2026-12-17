@@ -10,6 +10,7 @@ from measurements import calibrate, compare, identity, load, order, record, save
 from Trace import convert, summary
 from Summary import compact
 from Travel import stages
+import Workers
 
 REFERENCE = {"revision": "1C", "sha256": "a2" * 32}
 LIMITS = {"stepMs": {"absolute": .25, "relative": .05, "reason": "Control sample"},
@@ -108,6 +109,31 @@ class Travel(unittest.TestCase):
             save(double / "Trace.json", dict(events=[*events, events[0]]))
             with self.assertRaises(ValueError):
                 stages(double, visits)
+
+
+class WorkersTest(unittest.TestCase):
+    def test_pairs(self):
+        sample = {"batch": {"p99": 51000}, "pool": {"p99": 105000}}
+        self.assertTrue(Workers.differences([sample]*8, "p99")["slower"])
+        lines = ["Round,Workers,Mode,Tick,ElapsedNs,Hash\n"]
+        for w in (1, 4):
+            for r in range(8):
+                for mode in (("pool", "batch") if r % 2 else ("batch", "pool")):
+                    for t in range(1, 129):
+                        lines.append(f"{r},{w},{mode},{t},90000,{Workers.HASH}\n")
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "control.csv"
+
+            def measure(rows):
+                path.write_text("".join(rows), encoding="utf-8")
+                return Workers.compare(path)
+
+            self.assertFalse(measure(lines)["review"])
+            self.assertTrue(measure(lines[:-1] + [lines[-1].replace(",90000,", ",8400000,")])["review"])
+            for variant in (lines[:-1], lines + lines[-1:], lines[:1] + lines[2:4] + lines[1:2] + lines[4:],
+                            lines[:-1] + [lines[-1].replace(Workers.HASH, "0")]):
+                with self.assertRaises(ValueError):
+                    measure(variant)
 
 
 class Performance(unittest.TestCase):

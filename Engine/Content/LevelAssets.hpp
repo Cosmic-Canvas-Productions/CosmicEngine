@@ -118,8 +118,8 @@ public:
 
     // Validate all references, reserve only missing physical streams, then
     // read and verify them. Failure never invalidates an existing selection.
-    // An optional worker team is borrowed exclusively for this call. Large
-    // loads can verify independent physical pages concurrently.
+    // Worker teams are borrowed for this call. Dedicated WorkBatch teams
+    // need exclusive access. Shared scheduler adapters allow overlap.
     LevelAssetsPtr prepare(const scene::Document& scene, const LevelAssetsPtr& previous = {},
                            std::stop_token cancel = {}, WorkBatch* workers = nullptr) const;
 private:

@@ -1,5 +1,6 @@
 find_package(Threads REQUIRED)
 add_library(CosmicCore STATIC Engine/Core/WorkBatch.hpp Engine/Core/WorkBatch.cpp
+    Engine/Core/JobScheduler.hpp Engine/Core/JobScheduler.cpp
     Engine/Core/Actions.hpp
     Engine/Core/Paths.hpp
     Engine/Core/Diagnostics.hpp Engine/Core/Diagnostics.cpp
@@ -38,4 +39,5 @@ if(COSMIC_BUILD_TESTS)
     cosmic_core_test(CosmicPlaybackTests core.playback Tests/Playback.cpp)
     cosmic_core_test(CosmicDiagnosticsTests core.diagnostics Tests/Diagnostics.cpp)
     cosmic_core_test(CosmicTelemetryTests core.telemetry Tests/Telemetry.cpp)
+    cosmic_core_test(CosmicJobTests core.jobs Tests/JobScheduler.cpp)
 endif()

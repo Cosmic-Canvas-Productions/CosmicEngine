@@ -1,7 +1,7 @@
 #include "PipelineBatch.hpp"
 
 #include <algorithm>
-#include <Core/WorkBatch.hpp>
+#include <Core/JobScheduler.hpp>
 #include <Core/Telemetry.hpp>
 #include <chrono>
 #include <iostream>
@@ -17,9 +17,12 @@ unsigned pipeline_jobs::execute(std::span<Job> jobs, unsigned workers) {
     // Start larger shaders first so expensive traversal variants overlap.
     // The calling thread is a worker too, including on a serial build.
     std::stable_sort(jobs.begin(),jobs.end(),[](const Job& a, const Job& b) { return a.bytes > b.bytes; });
-    WorkBatch batch(count);
-    batch.run(jobs.size(),[&](size_t i) { jobs[i].build(); });
-    return batch.concurrency();
+    JobScheduler team(count);
+    const auto result=team.parallelFor(jobs.size(),[&](size_t i,const JobContext&) {
+        jobs[i].build();
+    },JobPriority::Frame);
+    if (result!=JobResult::Complete) throw std::runtime_error("Pipeline compilation stopped");
+    return team.concurrency();
 }
 
 void PipelineBatch::graphics(VkPipeline& out, VkPipelineLayout layout, VkFormat format, ShaderPair shaders,

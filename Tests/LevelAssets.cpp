@@ -1,5 +1,6 @@
 #include "ContentFixture.hpp"
 #include <Content/LevelAssets.hpp>
+#include <Core/JobScheduler.hpp>
 
 #include <algorithm>
 #include <array>
@@ -310,6 +311,33 @@ void parallel() {
           live->materials()[1].data->color==source->material(2)->data->color &&
           !store.prepare(all,live,{},&workers)->usage().bytesRead,"Parallel recovery changed pixels");
     std::cout << "Parallel cancellation won " << cancelled << " of 8 races. Full recovery passed.\n";
+
+    // A speculative loader can overlap a foreground load without a second
+    // helper team. Both keep independent page leases, including on failure.
+    auto shared=cc::StreamPack::open(f.pack,index,2*size);
+    cosmic::JobScheduler pool(4);
+    cosmic::WorkBatch background(pool,cosmic::JobPriority::Background);
+    cosmic::WorkBatch foreground(pool,cosmic::JobPriority::Normal);
+    for (unsigned i=0;i<8;++i) {
+        std::stop_source stop;
+        auto loading=std::async(std::launch::async,[&] {
+            return shared.prepare(all,{},stop.get_token(),&background);
+        });
+        if (i%2) stop.request_stop();
+        const auto playing=shared.prepare(all,{},{},&foreground);
+        try {
+            auto next=loading.get();
+            check(next->materials()[0].data->surface==live->materials()[0].data->surface &&
+                  shared.activeBytes()==2*size,"Speculative load lost its lease or changed content");
+        } catch (const std::runtime_error& issue) {
+            check(stop.stop_requested() && std::string_view(issue.what())=="Content load cancelled",
+                  "Unexpected speculative failure");
+        }
+        check(shared.activeBytes()==size && playing->materials()[1].data->color==live->materials()[1].data->color,
+              "Concurrent cancellation corrupted the foreground lease");
+    }
+    check(!shared.activeBytes() && pool.stats().completed>=12 && pool.stats().peakHelpers<=3,
+          "Page batches skipped the shared team or leaked leases");
 }
 
 void faults() {

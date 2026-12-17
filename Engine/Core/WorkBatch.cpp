@@ -1,4 +1,5 @@
 #include "WorkBatch.hpp"
+#include "JobScheduler.hpp"
 #include "Telemetry.hpp"
 
 #include <atomic>
@@ -15,6 +16,8 @@
 namespace cosmic {
 
 struct WorkBatch::State {
+    JobScheduler* shared{};
+    JobPriority priority{};
     std::mutex mutex;
     std::condition_variable ready, finished;
     std::vector<std::jthread> workers;
@@ -100,14 +103,28 @@ WorkBatch::WorkBatch(unsigned concurrency) : state(std::make_unique<State>()) {
     }
 }
 
+WorkBatch::WorkBatch(JobScheduler& scheduler, JobPriority priority) : state(std::make_unique<State>()) {
+    if (priority>JobPriority::Background) throw std::invalid_argument("Invalid batch priority");
+    state->shared=&scheduler;
+    state->priority=priority;
+}
+
 WorkBatch::~WorkBatch() = default;
 
 unsigned WorkBatch::concurrency() const noexcept {
-    return unsigned(state->workers.size()+1);
+    return state->shared ? state->shared->concurrency() : unsigned(state->workers.size()+1);
 }
 
 void WorkBatch::run(size_t count, std::function<void(size_t)> job) {
     auto& s = *state;
+    if (s.shared) {
+        if (!count) return;
+        if (!job) throw std::invalid_argument("Missing batch job");
+        const auto result=s.shared->parallelFor(count,[&](size_t i,const JobContext&) { job(i); },s.priority);
+        if (result==JobResult::Busy) throw std::runtime_error("Worker queue is full");
+        if (result!=JobResult::Complete) throw std::runtime_error("Worker team stopped");
+        return;
+    }
     if (s.active.test_and_set()) throw std::logic_error("Overlapping work batches");
     struct Release {
         std::atomic_flag& flag;

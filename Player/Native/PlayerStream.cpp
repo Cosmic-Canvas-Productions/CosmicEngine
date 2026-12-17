@@ -8,11 +8,11 @@ namespace cosmic::managed {
 using namespace content;
 
 LevelAssetsPtr PlayerStream::Readers::read(const StreamPack& pack, const scene::Document& scene,
-                                          const LevelAssetsPtr& previous, std::stop_token cancel) {
-    // A speculative read must never stall cancellation behind another one.
-    std::unique_lock lock(gate,std::try_to_lock);
+                                          const LevelAssetsPtr& previous, std::stop_token cancel, bool speculative) {
+    // Each reader owns its handles and keeps making progress on its caller.
+    // Concurrent requests share a bounded set of helpers.
     trace::Span read(trace::Kind::AssetRead);
-    return pack.prepare(scene,previous,cancel,lock.owns_lock() ? &workers : nullptr);
+    return pack.prepare(scene,previous,cancel,speculative ? &background : &workers);
 }
 
 PlayerStream::PlayerStream(scene::Session& scene, StreamPack store, uint64_t stagingLimit,
@@ -56,7 +56,7 @@ uint64_t PlayerStream::Request::prepare(const scene::Document& scene, std::stop_
         ready=true;
         return 0;
     }
-    next=readers->read(pack,scene,source,cancel);
+    next=readers->read(pack,scene,source,cancel,true);
     usage=next->usage();
     const auto overlap=source->usage().residentBytes+usage.addedBytes();
     if (overlap>payloadLimit) throw std::length_error("Overlapping assets exceed the level budget");
