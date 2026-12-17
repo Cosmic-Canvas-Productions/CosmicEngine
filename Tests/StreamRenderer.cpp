@@ -134,12 +134,21 @@ void exercise(bool rays) {
         for (int i=0;i<32;++i) {
             progress=live.prepare(renderer,next,slice);
             if (progress.stage==Step::Ready) break;
-            check(capture(a)==expected,"Retry disturbed the active level");
+            live.publish(a);
+            check(renderer.render(start,live.target()),"Retry disturbed the active level");
         }
         check(progress.stage==Step::Ready,"Retry did not finish");
+        const auto leases=renderer.memoryStats().frameLeases;
+        check(leases>0,"No live frames during exchange");
         live.replace(renderer,b,next);
         check(!next.pending() && !renderer.usesGeometry(key) &&
               renderer.usesGeometry(live.target().geometryKey()),"Failed to exchange bindings");
+        check(renderer.memoryStats().frameLeases==leases,"Retiring frames disappeared at publication");
+        live.publish(b);
+        check(renderer.render(start,live.target()) && renderer.memoryStats().frameLeases==leases+1,
+              "New submission overtook a retired frame");
+        check(renderer.render(start,live.target()) && renderer.memoryStats().frameLeases==2,
+              "Retired frames outlived their fence");
         bool consumed=false;
         try { live.replace(renderer,b,next); }
         catch (const std::logic_error&) { consumed=true; }

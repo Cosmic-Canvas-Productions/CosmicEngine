@@ -1,8 +1,8 @@
 # Cosmic Engine · Phase 2 overnight report
 
-Last updated 17 December · 05:15 Athens time
+Last updated 17 December · 05:21 Athens time
 
-**In progress · 2D.** Retaining the verified transfer checkpoint while testing a faster bounded index
+**In progress · 2D.** Retirement verified. Improving coverage on the shortest transitions
 
 [Phase 2A results](Phase2AReport.md) · [Roadmap](Roadmap.md#phase-2-engine-foundations) · [Build guide](Phase1CBuild.md)
 
@@ -13,7 +13,7 @@ Last updated 17 December · 05:15 Athens time
 | 2A | Profiling and repeatable comparisons | Verified at `303dddc`, report at `584ccef` |
 | 2B | Scheduling and worker coordination | [Verified](Phase2B.md) · 24 stress repetitions and 12,288 paired ticks passed. |
 | 2C | Allocation budgets, ownership and lifetimes | [Verified](Phase2C.md) · bounded scratch, repeated lifetimes, memory inspection and GPU recovery passed. |
-| 2D | Background preparation and safe level changes | Retaining the verified transfer checkpoint while testing a faster bounded index |
+| 2D | Background preparation and safe level changes | Retirement verified. Improving coverage on the shortest transitions |
 | 2E | World storage and ECS comparison | Pending |
 | 2F | C# interoperability, persistence and recovery | Pending |
 | 2G | Stability, compatibility and integrated verification | Pending |
@@ -91,3 +91,11 @@ Both GPU checks passed, including ray queries with synchronization validation. T
 ### 17 December · 05:15 · Short-lead experiment caught a fallback
 
 `e54cb13` preserves the verified GPU transfer implementation. The first page split passed unit tests and exact output on ten replays, but `P2D-Pages04` showed it rebuilding the whole index sequentially after exhausting temporary storage. Across 16 warm crossings, native activation regressed to 11.59 ms median and 18.10 ms worst. This experiment is excluded. I am testing bounded temporary capacity with deterministic output selection and a test at a deliberately partial chart limit.
+
+### 17 December · 05:17 · Index correction verified
+
+`d6dab1b` passed byte-for-byte comparisons across 2, 4 and 8 workers, reverse page order, a partial chart and zero extra capacity. In `P2D-Pages05` the observed working scratch peaked at 11,332,700 bytes within the separate allowance. Median surface work fell to 26.44 ms, all eight warm bindings were prepared and cold activation peaked at 7.94 ms. Warm worst was 10.73 ms. Ten matched control launches established an unchanged comparison policy in `P2D-Control02`. Development output is 57.466 GB. Next I am testing retirement of one previous binding using a graphics queue fence.
+
+### 17 December · 05:21 · Fenced retirement passed
+
+`P2D-Retire06` passed four warm pairs, two cold-cache launches, the frozen policy and a fresh audit of every replay. Fully prepared native activations measured 0.348 ms median and 1.139 ms worst. They covered 13 of 16 warm entries. Across all entries, native median dropped from 99.85 to 0.36 ms and frame p99 from 100.64 to 7.93 ms. The following frame never exceeded 4.84 ms. Three partial warm entries still blocked up to 18.85 ms including managed work and load wait. A cold crossing took 24.35 ms. The next test allows two disjoint batches in flight while retaining one submission and at most 16 MiB per texture frame.

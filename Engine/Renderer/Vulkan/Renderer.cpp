@@ -340,6 +340,11 @@ struct Renderer::Impl {
     // One candidate owned by the active binding. It retains only device
     // objects and a library key between calls.
     std::unique_ptr<Impl> preparing;
+    // At most one previous binding. Its fence covers the last submission
+    // that can access its pipelines, descriptor sets and frame storage.
+    std::unique_ptr<Impl> retiring;
+    VkFence retirement{};
+    bool retired{};
     struct Origin {
         uint64_t geometry{}, surface{}, limit{}, targets{};
         uint32_t width{}, height{};
@@ -432,7 +437,9 @@ struct Renderer::Impl {
                (materials.stream || vp.previousTextures == geometryRevision);
     }
     void prepareLayers(const ViewportState& vp, Frame& frame, const View& view) const;
-    void resolveResults();
+    void resolveResults(const TimingCallback* inherited = nullptr);
+    bool markRetirement();
+    void collectRetirement();
     uint64_t frameLeases() const noexcept;
     void releaseTargets(ViewportState& vp);
     void releaseSurface();
@@ -928,7 +935,7 @@ void Renderer::Impl::destroyView(ViewportState& vp) {
 Renderer::Impl::~Impl() {
     if (!gpu)
         return;
-    const auto completion = vkDeviceWaitIdle(gpu);
+    const auto completion = retired ? VK_SUCCESS : vkDeviceWaitIdle(gpu);
     if (!device.faults.lost() && completion == VK_ERROR_DEVICE_LOST) {
         try {
             device.faults.observe(completion,"Drain device during teardown");
@@ -936,7 +943,7 @@ Renderer::Impl::~Impl() {
             std::cerr << error.what() << '\n';
         }
     }
-    if (completion == VK_SUCCESS && !device.faults.lost()) {
+    if (!retired && completion == VK_SUCCESS && !device.faults.lost()) {
         try {
             resolveResults();
         } catch (const std::exception& error) {
@@ -944,6 +951,7 @@ Renderer::Impl::~Impl() {
             std::cerr << "GPU result check failed: " << error.what() << '\n';
         }
     }
+    vkDestroyFence(gpu,retirement,nullptr);
     destroyView(primary);
     for (auto& vp : viewports) destroyView(*vp);
     releaseSurface();
@@ -984,7 +992,7 @@ Renderer::Impl::~Impl() {
 }
 
 uint64_t Renderer::Impl::frameLeases() const noexcept {
-    uint64_t count{};
+    uint64_t count=retiring ? retiring->frameLeases() : 0;
     auto visit=[&](const ViewportState& vp) {
         for (const auto& frame : vp.frames) count+=bool(frame.display);
     };
@@ -993,7 +1001,42 @@ uint64_t Renderer::Impl::frameLeases() const noexcept {
     return count;
 }
 
-void Renderer::Impl::resolveResults() {
+bool Renderer::Impl::markRetirement() {
+    if (retiring || materials.stream || !viewports.empty()) return false;
+    if (device.allocationLimit) {
+        uint64_t used{};
+        vk::visitHeapStats(device,[&](const HeapMemory& heap) { used+=heap.allocated; });
+        if (used>device.allocationLimit/2) return false;
+    }
+    // This marker is ordered after all previous graphics work. The
+    // swapchain, present semaphores and their views move to the new owner.
+    VkFenceCreateInfo info{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    VkFence marker{};
+    const auto created=vkCreateFence(gpu,&info,nullptr,&marker);
+    if (created==VK_ERROR_OUT_OF_HOST_MEMORY || created==VK_ERROR_OUT_OF_DEVICE_MEMORY) return false;
+    device.faults.check(created,"Create level retirement fence");
+    const VkSubmitInfo2 submit{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
+    const auto result=vkQueueSubmit2(device.queue,1,&submit,marker);
+    if (result!=VK_SUCCESS) {
+        vkDestroyFence(gpu,marker,nullptr);
+        device.faults.check(result,"Fence previous level");
+    }
+    retirement=marker;
+    return true;
+}
+
+void Renderer::Impl::collectRetirement() {
+    if (!retiring) return;
+    trace::Span release(trace::Kind::RenderStage,retiring->frameLeases(),"retireBinding");
+    device.faults.check(vkWaitForFences(gpu,1,&retiring->retirement,VK_TRUE,UINT64_MAX),
+                        "Finish previous level");
+    auto old=std::move(retiring);
+    old->retired=true;
+    old->resolveResults(&onTimings);
+}
+
+void Renderer::Impl::resolveResults(const TimingCallback* inherited) {
+    collectRetirement();
     materials.collectPatch();
     auto collect = [&](ViewportState& vp) {
         for (size_t i = 0; i < vp.frames.size(); ++i) {
@@ -1001,7 +1044,7 @@ void Renderer::Impl::resolveResults() {
             // All callers have drained this queue or waited on its last
             // submission. Release leases even for cameras that stop drawing.
             frame.display.reset();
-            frame.profiler.resolve(device,profile,timings(vp));
+            frame.profiler.resolve(device,profile,inherited && &vp==&primary ? *inherited : timings(vp));
             frame.indirect.resolve(device,culling);
             frame.pick.resolve(device);
         }
@@ -1692,6 +1735,9 @@ bool Renderer::Impl::render(ViewportState& vp, const View& view, std::span<const
         last = now;
     };
     if (!batch) validate(vp,view,draws,world);
+    // Give the old queue work the first new frame to finish. Reclaim it
+    // before resolving any newer timing samples or reusing another slot.
+    if (retiring && serial!=retiring->serial) collectRetirement();
     device.faults.begin(serial+1,vp.handle.id,vp.reference);
     const bool shared = batch && batch->transported && !vp.reference;
     using Sun = vk::FrameGraph::Sun;
@@ -2132,6 +2178,7 @@ void Renderer::discardGeometry() noexcept {
 
 GeometryProgress Renderer::prepareGeometry(Geometry geometry, ShaderPair shaders, bool analysed, uint64_t budget) {
     auto& active=*impl;
+    active.collectRetirement();
     auto& pending=active.preparing;
     auto& device=graphics->device;
     device.faults.requireActive();
@@ -2217,9 +2264,7 @@ void Renderer::replaceGeometry(Geometry geometry, ShaderPair shaders) {
 void Renderer::installGeometry(Geometry geometry, ShaderPair shaders, bool prepared) {
     if (impl->pendingPresent)
         throw std::runtime_error("Cannot replace geometry after a presentation failure. Recreate the renderer.");
-    // All workers and queue results from the previous library must finish
-    // before changing the device's active shader specialization.
-    waitIdle();
+    impl->device.faults.requireActive();
     auto options = graphics->requested;
     options.pathTrace = impl->primary.reference;
     options.renderScale = impl->primary.renderScale;
@@ -2227,6 +2272,10 @@ void Renderer::installGeometry(Geometry geometry, ShaderPair shaders, bool prepa
     if (!prepared || (next && (next->library!=geometry.library || next->origin!=impl->preparationOrigin())))
         next.reset();
     if (!next) next=std::make_unique<Impl>(*graphics);
+    // Only the complete resident player binding can overlap. All other
+    // exchanges retain the original synchronous drain and rollback path.
+    const bool ready=next->initialized && next->stagedTargets;
+    if (!ready) waitIdle();
     vk::RenderProfile& profile = graphics->device;
     const auto previous = profile;
     profile=next->initialized ? next->preparedProfile : graphics->startup;
@@ -2235,7 +2284,14 @@ void Renderer::installGeometry(Geometry geometry, ShaderPair shaders, bool prepa
             next->init(impl->window,impl->primary.requested,std::move(geometry),shaders,std::move(options),impl->format);
         else {
             trace::Span preparedBinding(trace::Kind::RenderStage,next->stagedTargets ? 2 : 1,"preparedBinding");
-            // waitIdle above covers both command buffers on our one queue.
+            // Validate both upload completions before publication without
+            // draining the later live-world draws queued behind them.
+            for (auto* transfer : {&next->meshTransfer,&next->surfaceTransfer}) {
+                if (!*transfer || !(*transfer)->submitted) continue;
+                impl->device.faults.check(vkWaitForFences(impl->gpu,1,&(*transfer)->done,VK_TRUE,UINT64_MAX),
+                                           "Complete prepared level transfers");
+                (*transfer)->submitted=false;
+            }
             next->meshTransfer.reset();
             next->surfaceTransfer.reset();
         }
@@ -2266,6 +2322,7 @@ void Renderer::installGeometry(Geometry geometry, ShaderPair shaders, bool prepa
         next->presentation = impl->presentation;
         const bool presentable = !impl->presentation.invalid && impl->swapchain && impl->format == next->format;
         if (!next->stagedTargets) next->prepareTargets(*impl);
+        if (ready && !impl->markRetirement()) waitIdle();
         if (presentable) {
             next->activeMode = impl->activeMode;
             next->canCapture = impl->canCapture;
@@ -2291,6 +2348,7 @@ void Renderer::installGeometry(Geometry geometry, ShaderPair shaders, bool prepa
         trace::current().recorder->resolve(key,trace::Kind::Allocation,overlap,"geometryOverlap");
     }
     impl.swap(next);
+    if (next->retirement) impl->retiring=std::move(next);
 }
 
 bool Renderer::usesGeometry(const GeometryKey& library) const noexcept {
@@ -2409,7 +2467,10 @@ void Renderer::resize(OffscreenTarget output) {
     impl->primary.requested = impl->checkedExtent(output.width,output.height);
 }
 void Renderer::setAllocationLimit(uint64_t bytes) {
-    if (graphics->device.allocationLimit!=bytes) discardGeometry();
+    if (graphics->device.allocationLimit!=bytes) {
+        discardGeometry();
+        impl->collectRetirement();
+    }
     graphics->requested.allocationLimit = bytes;
     graphics->device.allocationLimit = bytes;
 }
