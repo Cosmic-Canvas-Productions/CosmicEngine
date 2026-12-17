@@ -8,13 +8,34 @@
 
 namespace cosmic::vk {
 
+// Immutable after setup. Descriptor sets, samplers, shadows and dynamic
+// atmosphere remain per binding. The renderer drains before last release.
+struct LightingMaps final {
+    explicit LightingMaps(Device& owner) : device(owner) {}
+    LightingMaps(const LightingMaps&)=delete;
+    ~LightingMaps() {
+        device.destroy(distribution);
+        device.destroy(sky);
+        device.destroy(brdf);
+    }
+    Device& device;
+    Environment::Header header{};
+    Image sky,brdf;
+    Buffer distribution;
+};
+
 // Textures and the persistent sun shadow survive swapchain resizes.
 class Materials {
 public:
     explicit Materials(Device& owner);
     Materials(const Materials&) = delete;
     ~Materials();
-    void init(const Geometry& geometry, bool atmosphere, bool clouds, bool sunMap);
+    void init(const Geometry& geometry, bool atmosphere, bool clouds, bool sunMap,
+              std::shared_ptr<LightingMaps> reuse = {});
+    // At most one outstanding copy for this unpublished binding. Poll the
+    // fence before touching staging again. Only resident RGBA arrays apply.
+    uint64_t prepareLayers(const Geometry& geometry, uint64_t byteLimit);
+    bool layersReady() const noexcept { return layerCount && uploaded==2ull*layerCount && !pending; }
     void recordShadow(VkCommandBuffer cmd, VkBuffer vertices, VkBuffer indices, std::span<const Draw> draws,
                       VkPipelineLayout sceneLayout, VkDescriptorSet sceneData);
     std::unique_ptr<streaming::TextureQueue> stream;
@@ -31,6 +52,7 @@ public:
     VkDescriptorSet set{};
     VkPipeline shadowPipeline{}, cutoutShadow{};
     Environment::Header environment;
+    std::shared_ptr<LightingMaps> lighting;
     uint32_t layerCount{};
     Sky physical;
 
@@ -39,10 +61,12 @@ private:
     struct PatchUpload;
     std::unique_ptr<PatchUpload> pending;
     void retirePatch(bool wait);
+    void describe(const Geometry& geometry);
+    uint64_t uploaded{};
     uint32_t colorSide{}, surfaceSide{};
     VkDescriptorPool pool{};
     VkSampler sampler{}, depthSampler{}, skySampler{};
-    Image color, surface, shadow, sky, brdf, lowColor, lowSurface, halfColor, halfSurface, opacity;
+    Image color, surface, shadow, lowColor, lowSurface, halfColor, halfSurface, opacity;
 };
 
 } // namespace cosmic::vk

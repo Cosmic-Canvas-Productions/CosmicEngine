@@ -30,7 +30,7 @@ struct Push {
 
 void SurfaceCache::init(Device& device, PipelineBatch& batch, std::span<const VkDescriptorSetLayout> sets, const Geometry& geometry,
                         const RayShaders& shaders, uint32_t volumeTile, RayQuality quality, bool localUpdates, uint32_t budgetMiB,
-                        bool softwareTracing) {
+                        bool softwareTracing, Device::StaticTransfer* transfer) {
     const auto& atlas = *geometry.surfaces;
     local = localUpdates;
     preparation={device.maxStorageRange,local,shaders.indexedLayers};
@@ -88,7 +88,7 @@ void SurfaceCache::init(Device& device, PipelineBatch& batch, std::span<const Vk
     const Device::StaticUpload streams[] = {{atlasData, std::as_bytes(std::span(upload)), 0}};
     {
         trace::Span stage(trace::Kind::RenderStage,streams[0].bytes.size(),"surfaceUpload");
-        device.uploadStatic(streams);
+        device.uploadStatic(streams,transfer);
     }
     traceBuffer(device,atlasData,"surfaceAtlas");
     traceBuffer(device,medium,"medium");

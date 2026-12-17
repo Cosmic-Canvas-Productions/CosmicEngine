@@ -116,12 +116,24 @@ LevelView::LevelView(Renderer& renderer, const scene::Session& scene, LevelUploa
     adopt(initial,scene);
 }
 
+GeometryProgress LevelView::prepare(Renderer& renderer, const LevelUpload& incoming, uint64_t budget,
+                                    bool analysed) const {
+    if (!renderer.usesGeometry(target().geometryKey()) || !incoming.pending())
+        throw std::invalid_argument("Invalid prefetch binding");
+    const auto data=analysed ? incoming.geometry() : incoming.staging.model->geometry();
+    return renderer.prepareGeometry(data,standard::shaders(data),analysed,budget);
+}
+
+void LevelView::cancel(Renderer& renderer) const noexcept {
+    if (renderer.usesGeometry(target().geometryKey())) renderer.discardGeometry();
+}
+
 void LevelView::replace(Renderer& renderer, const scene::Session& scene, LevelUpload& incoming) {
     if (!renderer.usesGeometry(target().geometryKey()))
         throw std::invalid_argument("Cannot replace another renderer's level");
     incoming.publish(scene);
     const auto data=incoming.geometry();
-    renderer.replaceGeometry(data,standard::shaders(data));
+    renderer.installGeometry(data,standard::shaders(data),true);
     adopt(incoming,scene);
 }
 

@@ -1,8 +1,8 @@
 # Cosmic Engine · Phase 2 overnight report
 
-Last updated 17 December · 04:59 Athens time
+Last updated 17 December · 05:13 Athens time
 
-**In progress · 2D.** CPU preparation verified. Warm median activation fell from 100.64 ms to 46.90 ms. GPU work in progress.
+**In progress · 2D.** All eight warm native activations under 8.33 ms. Working on cold and short-lead crossings
 
 [Phase 2A results](Phase2AReport.md) · [Roadmap](Roadmap.md#phase-2-engine-foundations) · [Build guide](Phase1CBuild.md)
 
@@ -13,7 +13,7 @@ Last updated 17 December · 04:59 Athens time
 | 2A | Profiling and repeatable comparisons | Verified at `303dddc`, report at `584ccef` |
 | 2B | Scheduling and worker coordination | [Verified](Phase2B.md) · 24 stress repetitions and 12,288 paired ticks passed. |
 | 2C | Allocation budgets, ownership and lifetimes | [Verified](Phase2C.md) · bounded scratch, repeated lifetimes, memory inspection and GPU recovery passed. |
-| 2D | Background preparation and safe level changes | CPU preparation verified. Warm median activation fell from 100.64 ms to 46.90 ms. GPU work in progress. |
+| 2D | Background preparation and safe level changes | All eight warm native activations under 8.33 ms. Working on cold and short-lead crossings |
 | 2E | World storage and ECS comparison | Pending |
 | 2F | C# interoperability, persistence and recovery | Pending |
 | 2G | Stability, compatibility and integrated verification | Pending |
@@ -75,3 +75,15 @@ Phase 2C checkpoint `be7bc83` is the fresh comparison build. Copied and verified
 ### 17 December · 04:59 · First measured improvement
 
 [CPU comparison](../out/Benchmarks/P2D-Surface01/Series.json) with two alternating warmed pairs, eight crossings per side, plus separate cache warm-ups. Median native activation fell from 100.637 ms to 46.899 ms. The full managed activation median fell from 102.136 ms to 47.769 ms. Maximum wait for preparation rose from 0.882 ms to 4.529 ms. Median native preparation grew from 22.589 ms to 68.644 ms. Peak prepared lookup and upload storage was 19,990,360 bytes. The eight warmed crossings consumed all eight prepared results. Gameplay and final pixels matched. [Graph and GPU tests](../out/Logs/p2dGraph01.log) and the [ray path](../out/Logs/p2dRays01.log) passed. This remains above both transition targets. The next steps are bounded texture batches on the graphics owner, reuse of uniform environment resources and staged installation before commit.
+
+### 17 December · 05:05 · Render-owner preparation
+
+The CPU preparation checkpoint is `ca56549`. The next experiment limits texture copies to 16 MiB per render step and other geometry uploads to 32 MiB. The active binding remains in control until publication. I added tests for abandonment, budget changes, retries, intermediate frames and partial commits. Validation is running.
+
+### 17 December · 05:09 · First staged travel result
+
+Both GPU checks passed, including ray queries with synchronization validation. The first export comparison rejected a different embedded Git revision in the managed game assembly. I fixed the revision for the unchanged private test script, reverified the exports and kept the strict binary check. `P2D-Stage02b` then passed all six replays, with zero dropped events or ticks, exact final image, matrices and world. Across eight warm crossings per build, native activation dropped from 105.24 ms median and 118.29 ms worst to 6.82 ms and 9.70 ms. Overlap fell from 465,145,728 to 447,549,312 bytes. A preparation step still took up to 13.45 ms, including waits on previous graphics work. I am separating those waits and measuring the complete frame.
+
+### 17 December · 05:13 · Bounded transfers passed
+
+`P2D-Stage03` passed two warm pairs and two cold cache runs, plus both GPU rendering checks. Mesh and atlas transfers retain their staging memory until the existing graphics drain. Maximum warm preparation step fell to 6.30 ms. Warm native activation measured 7.31 ms median and 7.68 ms worst against 98.16 and 125.77 ms. The full managed call reached 11.20 ms. Frame p99 improved from 99.18 to 13.43 ms including the final screenshot. One cold activation took 18.28 ms. Parallel page evaluation is next, with deterministic assembly and a bounded scalar fallback.

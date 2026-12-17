@@ -4,6 +4,8 @@
 #include <Core/JobScheduler.hpp>
 #include <Core/WorkBatch.hpp>
 
+#include <atomic>
+#include <mutex>
 #include <optional>
 
 namespace cosmic::managed {
@@ -12,9 +14,25 @@ namespace cosmic::managed {
 // Requests may finish or be abandoned on another thread, after the player
 // has gone away. Neither a scene nor a graphics pointer escapes into them.
 class PlayerStream final {
+    // The request owns its upload. A render step may borrow it for that
+    // frame only. Neither supersession nor cancellation can pin a level in
+    // the mailbox, even when the owner stops pumping or shuts down.
+    struct Pending {
+        content::LevelUpload upload;
+        std::weak_ptr<const content::LevelAssets> source;
+        std::stop_token cancel;
+        std::atomic<bool> analysed{};
+        bool finished{}; // owner only
+        Pending(const content::LevelAssetsPtr& next, const content::LevelAssetsPtr& active,
+                uint64_t limit, std::stop_token stop)
+            : upload(next,limit,stop), source(active), cancel(stop) {}
+    };
     struct Readers {
         JobScheduler scheduler;
         WorkBatch workers, background;
+        std::mutex gate;
+        uint64_t epoch{};
+        std::weak_ptr<Pending> pending;
         explicit Readers(unsigned concurrency)
             : scheduler(concurrency), workers(scheduler,JobPriority::Normal),
               background(scheduler,JobPriority::Background) {}
@@ -34,7 +52,8 @@ public:
         content::StreamUsage usage;
         uint32_t restoring;
         bool render, replace{}, ready{};
-        std::optional<content::LevelUpload> upload;
+        uint64_t epoch{};
+        std::shared_ptr<Pending> pending;
 
     public:
         Request(const PlayerStream& player, uint64_t limit);
@@ -54,6 +73,7 @@ public:
     content::LevelUpload initial() const;
     void attach(Renderer& renderer, const scene::Session& scene, content::LevelUpload& first, bool diagnostics);
     void detach() noexcept;
+    void pump();
     void commit(const scene::Session& scene, Request& request);
     content::LevelView& binding();
     void checkDevice() const;
@@ -67,7 +87,7 @@ private:
     std::optional<content::LevelUpload> restoredUpload;
     uint32_t restoring;
     Renderer* device{};
-    bool reporting{}, warmed{};
+    bool reporting{}, warmed{}, hasCandidate{};
     std::exception_ptr terminal;
     content::LevelAssetsPtr selectFirst(const scene::Session& scene) const;
     void report(const content::StreamUsage& usage, uint64_t upload, double milliseconds) const noexcept;

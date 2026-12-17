@@ -54,6 +54,12 @@ public:
     RenderScene& target() const noexcept { return *live.target; }
     std::span<const PointLight> lights() const noexcept;
     ExtractionStats publish(const scene::Session& scene, WorkBatch* workers = nullptr);
+    // On the graphics owner between frames. The caller retains the upload,
+    // may cancel at any step and may still replace synchronously. Until
+    // analysis joins, only immutable texture arrays may be inspected.
+    GeometryProgress prepare(Renderer& renderer, const LevelUpload& incoming, uint64_t budget,
+                             bool analysed = true) const;
+    void cancel(Renderer& renderer) const noexcept;
     // Stages the candidate and then exchanges bindings without allocation.
     // On success incoming retains the retired binding and staging buffers
     // for deferred destruction, and must never be installed again.

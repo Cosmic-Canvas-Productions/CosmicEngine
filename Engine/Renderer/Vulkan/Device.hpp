@@ -121,7 +121,20 @@ public:
         // Optional range of the source appended twice (bind and prior).
         VkDeviceSize tailOffset{}, tailBytes{};
     };
-    void uploadStatic(std::span<const StaticUpload> streams);
+    // Unpublished geometry can keep the staging storage and fence until
+    // publication. All destinations must outlive the transfer.
+    struct StaticTransfer {
+        Device* owner{};
+        Buffer staging;
+        VkCommandPool pool{};
+        VkFence done{};
+        bool submitted{};
+        StaticTransfer() = default;
+        StaticTransfer(const StaticTransfer&) = delete;
+        StaticTransfer& operator=(const StaticTransfer&) = delete;
+        ~StaticTransfer();
+    };
+    void uploadStatic(std::span<const StaticUpload> streams, StaticTransfer* pending = nullptr);
     void image(Image& out, VkExtent2D extent, VkFormat format, VkImageUsageFlags usage,
                VkSampleCountFlagBits samples, uint32_t levels = 1, uint32_t depth = 1);
     VkImageView defaultView(VkImage image, const VkImageCreateInfo& info);

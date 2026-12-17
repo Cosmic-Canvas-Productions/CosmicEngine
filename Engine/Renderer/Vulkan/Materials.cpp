@@ -234,8 +234,7 @@ struct Transfer {
         submitUpload();
     }
 
-    void upload(Image& out, TextureArray input, uint32_t layers, VkFormat format) {
-        const auto side = input.size;
+    void createArray(Image& out, uint32_t side, uint32_t layers, VkFormat format) {
         const auto levels = uint32_t(std::bit_width(side));
         VkFormatProperties features{};
         vkGetPhysicalDeviceFormatProperties(device.gpu, format, &features);
@@ -244,6 +243,11 @@ struct Transfer {
         if ((features.optimalTilingFeatures & required) != required)
             throw std::runtime_error("Need linear blit support for RGBA8 textures");
         create(out, side, side, levels, layers, format, VK_IMAGE_VIEW_TYPE_2D_ARRAY);
+    }
+
+    void upload(Image& out, TextureArray input, uint32_t layers, VkFormat format) {
+        const auto side=input.size;
+        createArray(out,side,layers,format);
         const size_t bytes = size_t(side)*side*4;
         for (uint32_t layer = 0; layer < layers; ++layer)
             uploadLayer(out,layer,side,input.rgba.subspan(bytes*layer,bytes));
@@ -387,7 +391,7 @@ void Materials::replace(std::span<const TexturePatch> patches) {
     pending = std::move(upload);
 }
 
-void Materials::init(const Geometry& geometry, bool atmosphere, bool clouds, bool sunMap) {
+void Materials::describe(const Geometry& geometry) {
     const auto limit = device.limits.maxImageDimension2D;
     if (geometry.baseColor.size > limit || geometry.surface.size > limit)
         throw std::invalid_argument("Material array exceeds device texture dimensions");
@@ -402,13 +406,67 @@ void Materials::init(const Geometry& geometry, bool atmosphere, bool clouds, boo
         geometry.surface.rgba.size() != layers * surfaceBytes)
         throw std::invalid_argument("Material array size mismatch");
 
+    if (layerCount && (layers!=layerCount || colorSide!=geometry.baseColor.size ||
+                       surfaceSide!=geometry.surface.size || geometry.textures))
+        throw std::invalid_argument("Prepared texture layout changed");
     layerCount = layers;
     colorSide = geometry.baseColor.size;
     surfaceSide = geometry.surface.size;
+}
+
+uint64_t Materials::prepareLayers(const Geometry& geometry, uint64_t byteLimit) {
+    if (geometry.textures || geometry.surface.size!=geometry.baseColor.size || set)
+        throw std::invalid_argument("Only unpublished resident arrays can be prepared");
+    describe(geometry);
+    const uint64_t stride=uint64_t(colorSide)*colorSide*4;
+    if (byteLimit<stride) throw std::length_error("Layer exceeds the frame transfer budget");
+    collectPatch();
+    if (pending || layersReady()) return 0;
+    // Limit both submitted bytes and blit commands even for tiny layers.
+    const uint64_t count=std::min<uint64_t>({byteLimit/stride,2ull*layerCount-uploaded,32});
+    const auto bytes=count*stride;
+    auto upload=std::make_unique<PatchUpload>(device);
+    auto& transfer=upload->transfer;
+    if (!uploaded) {
+        transfer.createArray(color,colorSide,layerCount,VK_FORMAT_R8G8B8A8_SRGB);
+        transfer.createArray(surface,surfaceSide,layerCount,VK_FORMAT_R8G8B8A8_UNORM);
+    }
+    transfer.init(size_t(bytes));
+    transfer.beginUpload();
+    for (uint64_t i=0;i<count;++i) {
+        const auto index=uploaded+i;
+        const auto layer=uint32_t(index%layerCount);
+        const bool paint=index<layerCount;
+        const auto input=paint ? geometry.baseColor.rgba : geometry.surface.rgba;
+        const auto output=paint ? color.handle : surface.handle;
+        const auto offset=i*stride;
+        check(vmaCopyMemoryToAllocation(device.allocator,input.data()+layer*stride,transfer.staging.allocation,
+                                       offset,stride),"Stage level texture batch");
+        uploadRows(device,transfer.cmd,transfer.staging.handle,output,layer,colorSide,0,colorSide,true,offset);
+    }
+    transfer.submitUpload(upload->done);
+    pending=std::move(upload);
+    uploaded+=count;
+    return bytes;
+}
+
+void Materials::init(const Geometry& geometry, bool atmosphere, bool clouds, bool sunMap,
+                     std::shared_ptr<LightingMaps> reuse) {
+    describe(geometry);
+    if (pending) retirePatch(true);
+    const auto limit=device.limits.maxImageDimension2D;
+    const auto layers=layerCount;
+    const size_t colorBytes=size_t(colorSide)*colorSide*4;
+    const size_t surfaceBytes=size_t(surfaceSide)*surfaceSide*4;
     Transfer transfer{device};
-    if (!geometry.environment) throw std::invalid_argument("Textured scenes require environment lighting");
-    environment = geometry.environment->header;
-    auto bytes = std::max({colorBytes,surfaceBytes,sizeof(uint32_t)*Environment::cubeWords});
+    if (!reuse && !geometry.environment) throw std::invalid_argument("Textured scenes require environment lighting");
+    if (reuse && (&reuse->device!=&device || !reuse->brdf.view || (!atmosphere && !reuse->sky.view)))
+        throw std::invalid_argument("Incompatible environment maps");
+    lighting=reuse ? reuse : std::make_shared<LightingMaps>(device);
+    auto& sky=lighting->sky;
+    auto& brdf=lighting->brdf;
+    auto bytes = std::max(colorBytes,surfaceBytes);
+    if (!reuse) bytes=std::max(bytes,sizeof(uint32_t)*Environment::cubeWords);
     if (geometry.textures) {
         const auto& source = *geometry.textures;
         if (source.encoding == TextureEncoding::BC7 && !device.bcTextures)
@@ -419,11 +477,26 @@ void Materials::init(const Geometry& geometry, bool atmosphere, bool clouds, boo
         if (stream->stats().pinned)
             bytes = std::max({bytes,size_t(stream->imageBytes(source.colorSide)),size_t(stream->imageBytes(source.surfaceSide))});
     }
-    transfer.init(bytes);
-    if (!atmosphere) transfer.uploadEnvironment(sky, geometry.environment->radiance, true);
-    transfer.uploadEnvironment(brdf, geometry.environment->brdf, false);
-    transfer.upload(stream ? lowColor : color, geometry.baseColor, layers, VK_FORMAT_R8G8B8A8_SRGB);
-    transfer.upload(stream ? lowSurface : surface, geometry.surface, layers, VK_FORMAT_R8G8B8A8_UNORM);
+    if (!reuse || !layersReady()) transfer.init(bytes);
+    if (!reuse) {
+        lighting->header=geometry.environment->header;
+        if (!atmosphere) transfer.uploadEnvironment(sky, geometry.environment->radiance, true);
+        transfer.uploadEnvironment(brdf, geometry.environment->brdf, false);
+    }
+    environment=lighting->header;
+    if (!uploaded) {
+        transfer.upload(stream ? lowColor : color, geometry.baseColor, layers, VK_FORMAT_R8G8B8A8_SRGB);
+        transfer.upload(stream ? lowSurface : surface, geometry.surface, layers, VK_FORMAT_R8G8B8A8_UNORM);
+    } else {
+        // A direct crossing can arrive before all speculative copies.
+        // Only finish the missing layers. The prior fence has completed.
+        for (auto index=uploaded;index<2ull*layers;++index) {
+            const auto layer=uint32_t(index%layers);
+            const bool paint=index<layers;
+            const auto input=paint ? geometry.baseColor.rgba : geometry.surface.rgba;
+            transfer.uploadLayer(paint ? color : surface,layer,colorSide,input.subspan(layer*colorBytes,colorBytes));
+        }
+    }
     if (stream) transfer.initializePool(color,surface,opacity,halfColor,halfSurface,*stream);
     if (sunMap)
         device.image(shadow, {shadowSize, shadowSize}, device.depthFormat,
@@ -609,8 +682,6 @@ Materials::~Materials() {
     vkDestroySampler(device.handle, sampler, nullptr);
     vkDestroySampler(device.handle, depthSampler, nullptr);
     vkDestroySampler(device.handle, skySampler, nullptr);
-    device.destroy(sky);
-    device.destroy(brdf);
     device.destroy(color);
     device.destroy(surface);
     device.destroy(lowColor);

@@ -35,7 +35,7 @@ class SurfaceCache {
 public:
     void init(Device& device, PipelineBatch& batch, std::span<const VkDescriptorSetLayout> sets, const Geometry& geometry,
               const RayShaders& shaders, uint32_t volumeTile, RayQuality quality, bool localUpdates, uint32_t budgetMiB,
-              bool softwareTracing);
+              bool softwareTracing, Device::StaticTransfer* transfer = nullptr);
     void prepare(Device& device, SurfaceFrame& frame, VkDescriptorSet set, const RenderScene& scene,
                  std::span<const Draw> draws, const Lighting& lighting, const Fog& layer,
                  const streaming::TextureQueue* textures, const LightState* motionHistory);

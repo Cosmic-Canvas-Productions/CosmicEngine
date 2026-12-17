@@ -50,7 +50,13 @@ PlayerStream::Request::Request(const PlayerStream& player, uint64_t limit)
     : pack(player.pack), readers(player.readers), source(player.active),
       payloadLimit(limit), uploadLimit(player.uploadLimit),
       surfaces(player.device ? player.device->surfacePlan() : SurfacePlan{}),
-      restoring(player.restoring), render(bool(player.device)) {}
+      restoring(player.restoring), render(bool(player.device)) {
+    if (render && source && !restoring) {
+        std::lock_guard lock(readers->gate);
+        epoch=++readers->epoch;
+        readers->pending.reset();
+    }
+}
 
 uint64_t PlayerStream::Request::prepare(const scene::Document& scene, std::stop_token cancel) {
     if (restoring) pack.verifyLevel(restoring,scene,cancel);
@@ -68,11 +74,17 @@ uint64_t PlayerStream::Request::prepare(const scene::Document& scene, std::stop_
         if (LevelUpload::requiredBytes(*next)>uploadLimit)
             throw std::length_error("Contiguous model upload exceeds the level limit");
         if (render) {
-            upload.emplace(next,uploadLimit,cancel);
+            auto input=std::make_shared<Pending>(next,source,uploadLimit,cancel);
+            if (epoch && !cancel.stop_requested()) {
+                std::lock_guard lock(readers->gate);
+                if (epoch==readers->epoch) readers->pending=input;
+            }
             // Derived search data is separate from the contiguous source
             // streams. Never retain more than one upload or 96 MiB of it.
             const auto allowance=std::min<uint64_t>(uploadLimit,96ull<<20);
-            upload->prepareSurface(surfaces,readers->scheduler,allowance,cancel);
+            input->upload.prepareSurface(surfaces,readers->scheduler,allowance,cancel);
+            input->analysed.store(true,std::memory_order_release);
+            pending=std::move(input);
         }
     }
     if (cancel.stop_requested()) throw std::runtime_error("Level preparation cancelled");
@@ -144,6 +156,7 @@ void PlayerStream::attach(Renderer& renderer, const scene::Session& scene, Level
 
 void PlayerStream::detach() noexcept {
     device=nullptr;
+    hasCandidate=false;
     view.reset();
     restoredUpload.reset();
 }
@@ -156,6 +169,46 @@ LevelView& PlayerStream::binding() {
     checkDevice();
     if (!view) throw std::logic_error("Missing player graphics");
     return *view;
+}
+
+void PlayerStream::pump() {
+    if (!device || !view || warmed || restoring) return;
+    checkDevice();
+    std::shared_ptr<Pending> input;
+    {
+        std::lock_guard lock(readers->gate);
+        input=readers->pending.lock();
+    }
+    if (!input || input->cancel.stop_requested() || input->source.lock()!=active) {
+        if (hasCandidate) view->cancel(*device);
+        hasCandidate=false;
+        return;
+    }
+    if (input->finished) return;
+    trace::Span step(trace::Kind::RenderStage,0,"streamStep");
+    try {
+        // Model streams are immutable before publication. Derived surfaces
+        // are read only after acquiring the worker's completion flag.
+        const auto progress=view->prepare(*device,input->upload,32ull<<20,
+                                          input->analysed.load(std::memory_order_acquire));
+        step.value(progress.bytes);
+        hasCandidate=true;
+        input->finished=progress.stage==GeometryStage::Ready || progress.stage==GeometryStage::Direct;
+        return;
+    } catch (const DeviceLost&) {
+        step.failure();
+        terminal=std::current_exception();
+        throw;
+    } catch (const std::exception& e) {
+        if (reporting) std::cerr << "Level preparation deferred to activation: " << e.what() << '\n';
+    }
+    // A speculative failure (including a corrupt candidate) must never
+    // tear down the current world. The checked activation transaction
+    // reports a persistent failure through the normal level request.
+    step.failure();
+    view->cancel(*device);
+    hasCandidate=false;
+    input->finished=true;
 }
 
 void PlayerStream::commit(const scene::Session& scene, Request& request) {
@@ -175,8 +228,8 @@ void PlayerStream::commit(const scene::Session& scene, Request& request) {
     }
     if (device && replace) {
         trace::Span install(trace::Kind::GraphicsInstall);
-        if (!request.upload) throw std::invalid_argument("Missing level upload");
-        try { binding().replace(*device,scene,*request.upload); }
+        if (!request.pending) throw std::invalid_argument("Missing level upload");
+        try { binding().replace(*device,scene,request.pending->upload); }
         catch (const DeviceLost&) {
             // Game code may recover from an ordinary failed level. A lost
             // device must still terminate the driver at the same boundary.
@@ -189,7 +242,8 @@ void PlayerStream::commit(const scene::Session& scene, Request& request) {
     // Keep its leases charged during the next transition.
     restoring=0;
     if (replace) active=request.next;
-    report(request.usage,request.upload ? request.upload->uploadBytes() : 0,
+    if (replace) hasCandidate=false;
+    report(request.usage,request.pending ? request.pending->upload.uploadBytes() : 0,
         reporting ? std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count() : 0);
 }
 

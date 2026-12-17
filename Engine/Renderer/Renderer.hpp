@@ -53,6 +53,12 @@ struct GeometryIdentity final {};
 using GeometryKey = std::shared_ptr<const GeometryIdentity>;
 
 namespace cards { class PreparedSurface; }
+namespace content { class LevelView; }
+enum class GeometryStage : uint8_t { Direct, Waiting, Textures, Library, Ready };
+struct GeometryProgress {
+    GeometryStage stage{};
+    uint64_t bytes{};
+};
 struct SurfacePlan {
     uint32_t storageRange{};
     bool coverage{}, layers{};
@@ -733,6 +739,10 @@ public:
 
 private:
     friend class RendererRestartPlan;
+    friend class content::LevelView;
+    GeometryProgress prepareGeometry(Geometry geometry, ShaderPair shaders, bool analysed, uint64_t budget);
+    void discardGeometry() noexcept;
+    void installGeometry(Geometry geometry, ShaderPair shaders, bool prepared);
     struct Graphics;
     struct Impl;
     std::unique_ptr<Graphics> graphics;

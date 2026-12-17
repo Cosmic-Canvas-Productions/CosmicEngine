@@ -99,11 +99,16 @@ void RayFrame::destroy(Device& device) {
 }
 
 void RayScene::init(Device& device, VkBuffer vertexBuffer, VkBuffer indexBuffer, const Geometry& source,
-                    uint32_t frames, bool cache, uint32_t filterImages, bool software, bool grouped) {
-    const SkyDistribution distribution(*source.environment);
-    const auto bytes = std::as_bytes(std::span(distribution.entries));
-    const Device::StaticUpload streams[] = {{skyDistribution, bytes, 0}};
-    device.uploadStatic(streams);
+                    uint32_t frames, bool cache, uint32_t filterImages, bool software, bool grouped,
+                    Buffer& sky) {
+    if (!sky.handle) {
+        if (!source.environment) throw std::invalid_argument("Missing sky distribution source");
+        const SkyDistribution distribution(*source.environment);
+        const auto bytes = std::as_bytes(std::span(distribution.entries));
+        const Device::StaticUpload streams[] = {{sky, bytes, 0}};
+        device.uploadStatic(streams);
+    }
+    skyDistribution=sky.handle;
     if (software) cpu.init(device, source);
     else {
         vertices = device.address(vertexBuffer);
@@ -162,7 +167,7 @@ void RayScene::initFrame(Device& device, RayFrame& frame) {
     alloc.pSetLayouts = &layout;
     check(vkAllocateDescriptorSets(device.handle, &alloc, &frame.set), "Allocate ray descriptor");
     if (cpu) cpu.bind(device, frame.set);
-    const VkDescriptorBufferInfo buffer{skyDistribution.handle, 0, VK_WHOLE_SIZE};
+    const VkDescriptorBufferInfo buffer{skyDistribution, 0, VK_WHOLE_SIZE};
     VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
     write.dstSet = frame.set;
     write.dstBinding = 2;
@@ -379,7 +384,7 @@ void RayScene::submitted(RayFrame& frame, const RenderScene& scene, SceneStats& 
 
 void RayScene::destroy(Device& device) {
     for (auto& entry : meshes) entry.second.bottom.destroy(device);
-    device.destroy(skyDistribution);
+    skyDistribution=VK_NULL_HANDLE;
     device.destroy(cpu.geometry);
     vkDestroyDescriptorPool(device.handle, pool, nullptr);
     vkDestroyDescriptorSetLayout(device.handle, layout, nullptr);

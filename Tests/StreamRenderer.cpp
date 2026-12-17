@@ -110,6 +110,33 @@ void exercise(bool rays) {
               "Rejected upload changed renderer ownership, revision or allocations");
         renderer.setAllocationLimit(0);
         check(capture(a)==expected,"Rejected level changed the visible frame");
+        constexpr uint64_t slice=32ull<<20;
+        using Step=cosmic::GeometryStage;
+        check(live.prepare(renderer,next,1).stage==Step::Direct,"Oversized layer scheduled");
+        auto progress=live.prepare(renderer,next,slice,false);
+        check(progress.stage==Step::Textures && progress.bytes && progress.bytes<=slice,
+              "Missing speculative texture upload");
+        live.cancel(renderer);
+        check(renderer.memoryStats().allocatedBytes()==before && capture(a)==expected,
+              "Cancelled upload leaked or changed the visible frame");
+        for (int i=0;i<32;++i) {
+            progress=live.prepare(renderer,next,slice);
+            check(progress.stage!=Step::Direct && progress.bytes<=slice && next.pending() &&
+                  renderer.usesGeometry(key) && renderer.info().geometryRevision==revision &&
+                  capture(a)==expected,"Prepared geometry affected the active level");
+            if (progress.stage==Step::Ready) break;
+        }
+        check(progress.stage==Step::Ready,"No publishable binding");
+        renderer.setAllocationLimit(before);
+        check(renderer.memoryStats().allocatedBytes()==before &&
+              live.prepare(renderer,next,slice).stage==Step::Direct,"Budget change retained prepared binding");
+        renderer.setAllocationLimit(0);
+        for (int i=0;i<32;++i) {
+            progress=live.prepare(renderer,next,slice);
+            if (progress.stage==Step::Ready) break;
+            check(capture(a)==expected,"Retry disturbed the active level");
+        }
+        check(progress.stage==Step::Ready,"Retry did not finish");
         live.replace(renderer,b,next);
         check(!next.pending() && !renderer.usesGeometry(key) &&
               renderer.usesGeometry(live.target().geometryKey()),"Failed to exchange bindings");
@@ -123,6 +150,8 @@ void exercise(bool rays) {
           "Retired CPU art still resident");
     {
         cc::LevelUpload home(pool.prepare(a.document(),live.assets()),stage);
+        check(live.prepare(renderer,home,32ull<<20,false).stage==cosmic::GeometryStage::Textures,
+              "Partial return did not begin");
         live.replace(renderer,a,home);
     }
     check(capture(a)==expected && capture(a)==expected,"Round trip changed visible pixels");

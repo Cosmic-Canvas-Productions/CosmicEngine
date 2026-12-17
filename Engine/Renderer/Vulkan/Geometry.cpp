@@ -1,11 +1,27 @@
 #include "Device.hpp"
 
 #include <cstring>
+#include <stdexcept>
 
 namespace cosmic::vk {
 
+Device::StaticTransfer::~StaticTransfer() {
+    if (!owner) return;
+    // The renderer normally drains the queue before destroying the
+    // candidate. Keep the staging memory safe on early exit too.
+    if (submitted && !owner->faults.lost())
+        vkWaitForFences(owner->handle,1,&done,VK_TRUE,UINT64_MAX);
+    vkDestroyFence(owner->handle,done,nullptr);
+    vkDestroyCommandPool(owner->handle,pool,nullptr);
+    owner->destroy(staging);
+}
+
 // Static streams go through one staging allocation and one startup submission.
-void Device::uploadStatic(std::span<const StaticUpload> streams) {
+void Device::uploadStatic(std::span<const StaticUpload> streams, StaticTransfer* pending) {
+    StaticTransfer immediate;
+    auto& batch=pending ? *pending : immediate;
+    if (batch.owner) throw std::logic_error("Static transfer already in flight");
+    batch.owner=this;
     constexpr auto usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     size_t size = 0;
     for (const auto& stream : streams) {
@@ -13,17 +29,6 @@ void Device::uploadStatic(std::span<const StaticUpload> streams) {
         size += stream.bytes.size();
     }
 
-    struct Batch {
-        Device& device;
-        Buffer staging;
-        VkCommandPool pool{};
-        VkFence done{};
-        ~Batch() {
-            vkDestroyFence(device.handle, done, nullptr);
-            vkDestroyCommandPool(device.handle, pool, nullptr);
-            device.destroy(staging);
-        }
-    } batch{*this, {}};
     buffer(batch.staging, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
     auto* mapped = static_cast<std::byte*>(batch.staging.mapped);
     for (const auto& stream : streams) {
@@ -80,6 +85,10 @@ void Device::uploadStatic(std::span<const StaticUpload> streams) {
     submit.commandBufferInfoCount = 1;
     submit.pCommandBufferInfos = &command;
     faults.check(vkQueueSubmit2(queue, 1, &submit, batch.done), "Submit mesh upload");
-    faults.check(vkWaitForFences(handle, 1, &batch.done, VK_TRUE, UINT64_MAX), "Wait for mesh upload");
+    batch.submitted=true;
+    if (!pending) {
+        faults.check(vkWaitForFences(handle, 1, &batch.done, VK_TRUE, UINT64_MAX), "Wait for mesh upload");
+        batch.submitted=false;
+    }
 }
 } // namespace cosmic::vk

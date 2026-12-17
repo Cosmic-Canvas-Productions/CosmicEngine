@@ -621,6 +621,7 @@ Report play(const char* source, const char* catalog, const char* capture, const 
         auto viewContext = trace::current();
         viewContext.ids.world = generation;
         trace::Binding display(viewContext);
+        if (stream) stream->pump();
         View view{};
         view.setCamera(sc::cameraPose(current(),camera));
         view.time = float(app.simulation().seconds());

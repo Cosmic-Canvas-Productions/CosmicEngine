@@ -37,18 +37,39 @@ def payload(folder):
 def stages(folder, visits):
     events = load(folder / "Trace.json")["events"]
     installs = [e for e in events if e["kind"] == "graphicsInstall"]
+    steps = [e for e in events if e["kind"] == "renderStage" and e.get("label") == "streamStep"]
+    require(len({e["frame"] for e in steps}) == len(steps) and
+            all(0 <= e["value"] <= 32 << 20 and e["world"] in {i["world"] for i in installs} for e in steps),
+            "Invalid transfer budget, duplicate frame or unbound transfer")
     for install, visit in zip(installs, visits, strict=True):
         require((int(install["frame"]), int(install["tick"])) == (visit["frame"], visit["worldTick"]) and
                 install["world"] == visit["worldId"],
                 "Graphics installation moved to another crossing")
         selected = [e for e in events if e["kind"] in ("renderStage", "allocatorActive")
                     and e.get("label") and inside(install, e)]
-        by_name = {e["label"]: e for e in selected}
-        require(len(selected) == len(by_name) and set(by_name) >=
-                {"staticUpload", "geometryOverlap", "materials", "surfaceCache", "rayScene"},
-                "Missing or duplicate stage at a crossing")
         require(all(e["frame"] == install["frame"] and e["tick"] == install["tick"] for e in selected),
                 "Stage belongs to a different crossing")
+        prior = [e for e in steps if e["world"] == install["world"]]
+        require(all(int(e["frame"]) < visit["frame"] and e["thread"] == install["thread"] and
+                    e["atNs"] + e["durationNs"] <= install["atNs"] for e in prior),
+                "Transfer belongs to a different crossing")
+        setup = [e for e in events if e["kind"] == "renderStage" and e.get("label") != "streamStep"
+                 and e.get("label") and any(inside(step, e) for step in prior)]
+        require(all(any(inside(step, e) and (step["frame"], step["world"], step["tick"]) ==
+                        (e["frame"], e["world"], e["tick"]) for step in prior) for e in setup),
+                "Prepared stage belongs to a different frame")
+        prepared = [e["value"] for e in selected if e["label"] == "preparedBinding"]
+        required = {"staticUpload", "materials", "surfaceCache", "rayScene"}
+        require((prepared in ([1], [2]) and required <= {e["label"] for e in setup}) or
+                (not prepared and required <= {e["label"] for e in selected}),
+                "Missing setup or unmatched prepared binding")
+        by_name = {e["label"]: e for e in selected + setup}
+        require(len(selected) + len(setup) == len(by_name) and
+                "geometryOverlap" in {e["label"] for e in selected}, "Missing or duplicate stage at a crossing")
+        visit.update(prepared=prepared[0] if prepared else 0,
+                     transferSteps=[dict(frame=int(e["frame"]), bytes=e["value"], ns=e["durationNs"])
+                                    for e in prior],
+                     preparedNs={e["label"]: e["durationNs"] for e in setup})
         visit.update(staticUploadBytes=by_name["staticUpload"]["value"],
                      overlapBytes=by_name["geometryOverlap"]["value"],
                      tableBytes=by_name.get("displayTables", {}).get("value", 0),

@@ -77,6 +77,34 @@ class TraceFormat(unittest.TestCase):
 
 
 class Travel(unittest.TestCase):
+    def test_prepared_binding(self):
+        setup = dict(frame="10", tick="35", world="8", thread=9, unit="span", kind="renderStage")
+        activation = dict(setup, frame="13", tick="45")
+        step = dict(setup, label="streamStep", atNs=10, durationNs=50, value=32 << 20)
+        stages_before = [dict(setup, label=label, atNs=11 + i, durationNs=2, value=5)
+                         for i, label in enumerate(("staticUpload", "materials", "surfaceCache", "rayScene"))]
+        marker = dict(activation, label="preparedBinding", atNs=81, durationNs=2, value=2)
+        events = [step, *stages_before, marker,
+                  dict(activation, kind="allocatorActive", label="geometryOverlap", atNs=90,
+                       durationNs=0, value=700, unit="bytes"),
+                  dict(activation, kind="graphicsInstall", atNs=80, durationNs=20)]
+        visit = dict(frame=13, worldTick=45, worldId="8", tick=73, activateNs=4_000_000)
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work)
+            for i, change in enumerate(({}, {"frame": "13"}, {"world": "9"}, {"value": (32 << 20) + 1},
+                                        {"durationNs": 1}, {"thread": 8}, {"tick": "36"})):
+                folder = path / str(i)
+                folder.mkdir()
+                save(folder / "Trace.json", dict(events=[dict(step, **change), *events[1:]]))
+                if change:
+                    with self.assertRaises(ValueError):
+                        stages(folder, [visit])
+                else:
+                    self.assertEqual(stages(folder, [visit])["staticUploadBytes"], 5)
+                    self.assertEqual(visit["prepared"], 2)
+                    self.assertNotIn("staticUpload", visit["stagesNs"])
+                    self.assertEqual(visit["preparedNs"]["staticUpload"], 2)
+
     def test_world_and_upload_association(self):
         events = []
         visits = []
