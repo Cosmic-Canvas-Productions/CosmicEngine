@@ -28,8 +28,8 @@ def check_pair(left, right):
     return a, b
 
 
-def compare_single(pairs):
-    """Review profiled pairs for the same large case across fresh processes."""
+def compare_single(pairs, *, profiled=True):
+    """Review pairs for the same large case across fresh processes."""
     groups = {"control": [], "candidate": []}
     expected = None
     used = set()
@@ -45,17 +45,22 @@ def compare_single(pairs):
             require(expected == state, "Changed case or outcome across matched pairs")
             warm, ticks = report["Warmup"], report["Ticks"]
             measured, history = report["Samples"][warm:], report["History"]
-            require(len(history) == ticks and all(
+            require(len(history) == (ticks if profiled else 0) and all(
                 h["Tick"] == warm + 1 + i and h["Rows"] == h["Bindings"] == report["Scripts"] and
                 0 <= h["Changes"] <= report["Scripts"] for i, h in enumerate(history)), "Incomplete history")
             require(all(x["Total"] > 0 and min(x["Native"].values()) >= 0 and x["Bytes"] == 0
-                        for x in measured), "Invalid tick or allocation")
+                        for seq in (measured, report["Repeat"]) for x in seq), "Invalid tick or allocation")
             ms = [x["Total"] * 1000 / report["Frequency"] for x in measured]
+            i = ms.index(max(ms))
+            worst = dict(tick=warm+i+1, ms=ms[i], native=measured[i]["Native"])
+            if profiled:
+                worst["profile"] = history[i]
             groups[key].append(dict(median=median(ms), first=median(ms[:ticks//2]), second=median(ms[ticks//2:]),
                                     save=report["SaveMs"], restore=report["RestoreMs"],
-                                    gen0=report["MeasuredCollections"], ms=ms,
+                                    gen0=report["MeasuredCollections"], ms=ms, worst=worst,
+                                    replayMaxMs=max(x["Total"] for x in report["Repeat"]) * 1000 / report["Frequency"],
                                     **{k[:-2]: median(t[k] for t in history) / 1e6
-                                       for k in ("PrepareNs", "DispatchNs", "CommitNs")}))
+                                       for k in ("PrepareNs", "DispatchNs", "CommitNs") if profiled}))
     result = {}
     for key, processes in groups.items():
         values = sorted(t for p in processes for t in p.pop("ms"))
@@ -104,10 +109,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pair", type=Path, nargs=2, action="append", required=True, metavar=("BEFORE", "AFTER"))
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--single", action="store_true", help="Compare profiled case directories directly")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--single", action="store_true", help="Compare profiled case directories directly")
+    mode.add_argument("--audit", action="store_true", help="Compare unprofiled audited cases directly")
     args = parser.parse_args()
-    summary = compare_single(args.pair) if args.single else compare(args.pair)
+    single = args.single or args.audit
+    summary = compare_single(args.pair, profiled=args.single) if single else compare(args.pair)
     with args.output.open("x", encoding="utf-8") as file:
         json.dump(summary, file, indent=2, allow_nan=False)
         file.write("\n")
-    print("Verified", 1 if args.single else len(summary["cases"]), "configurations with", len(args.pair), "matched blocks")
+    print("Verified", 1 if single else len(summary["cases"]), "configurations with", len(args.pair), "matched blocks")

@@ -1,8 +1,8 @@
 # Cosmic Engine · Phase 2 overnight report
 
-Last updated 17 December · 06:12 Athens time
+Last updated 17 December · 06:21 Athens time
 
-**In progress · 2G.** Establishing the integrated stability workload. Phase 2F checks passed.
+**In progress · 2G.** [Soak and Studio](Phase2G.md) passed. Investigating historical graphics stability and confirming integration.
 
 [Phase 2A results](Phase2AReport.md) · [Roadmap](Roadmap.md#phase-2-engine-foundations) · [Build guide](Phase1CBuild.md)
 
@@ -16,7 +16,7 @@ Last updated 17 December · 06:12 Athens time
 | 2D | Background preparation and safe level changes | [Verified](Phase2D.md) · 28 of 28 candidate entries prepared. Warm native median 0.346 ms, maximum combined interruption 6.961 ms. |
 | 2E | World storage and ECS comparison | [Verified](Phase2E.md) · paired native and managed results. One extended slowdown retained for 2G investigation. |
 | 2F | C# interoperability, persistence and recovery | [Verified](Phase2F.md) · fixed batches, reload, four scene versions, 24 original saves and checkpoint recovery passed. |
-| 2G | Stability, compatibility and integrated verification | Pending |
+| 2G | Stability, compatibility and integrated verification | [Soak and Studio](Phase2G.md) passed. Investigating historical graphics stability and confirming integration. |
 
 ## Scope and acceptance
 
@@ -163,3 +163,19 @@ The [45 headless checks](../out/Logs/p2fHeadless01.log) passed with direct and p
 ### 17 December · 06:12 · Phase 2F accepted
 
 [Managed and MCP suites](../out/Logs/p2fSeries05.log) passed with both sets of new checks enabled. [Phase 2F](Phase2F.md) records the opt-in fixed-update contract, profiling behavior, older v50 support, prepared script reload, byte-identical scene writes, component conversion and compatibility boundaries. Output measured 60.16 GB during the managed run. The next step is sustained combined validation, including a follow-up to the long update seen during 2E.
+
+### 17 December · 06:14 · Integrated stability checks underway
+
+2F is checkpointed at `56579f8`. The [first sustained case](../out/Benchmarks/P2G-Long01Scalar01/Report.json) ran 65,537 attached scripts through 3,840 measured ticks with a mid-run save, then replayed 1,920 ticks using another store. No measured collection and a worst measured update of 8.218 ms. The series alternates scalar and batched dispatch. A second series will drain the profiler in chunks to retain the timing of every tick within the existing bounded ring. Next come repeated Studio and MCP control, world and object lifetimes, failed writes, multi-level travel, graphics stability, Windows integration and the game and upgrade matrix.
+
+### 17 December · 06:17 · Sustained script timings and replay
+
+Eight long processes supplied 30,720 measured ticks and 15,360 from restored saves. The [uninstrumented comparisons](../out/Benchmarks/P2G-Long01Batch02/Comparison.json) gave scalar and batched medians of 4.645 and 4.256 ms, with 9.572 and 11.432 ms maxima. [Every profiled tick](../out/Benchmarks/P2G-Long02Batch02/Comparison.json) was retained in bounded chunks. Medians were 4.554 and 3.977 ms. One scalar tick took 20.304 ms, including 13.462 in commit. The worst batched tick took 10.512 ms. No measured collection or callback/caller allocation. The longest replay tick across all eight was 14.854 ms. All audited worlds, poses, checkpoints and saved payloads matched. The 206 ms incident did not recur here. Its original cause remains open.
+
+### 17 December · 06:19 · Simulated overnight session, scene churn and Studio control
+
+[Continuous play](../out/Tests/P2G-Soak01/Report.json) advanced 64 persistent walkers over 4,194,304 ticks on four workers. This is 9 h 42 min 33 s of simulated time at 120 Hz, accelerated. Every 262,144 ticks it committed and reread the save. A new one-worker session restored the midpoint and replayed 2,097,152 ticks. Every final payload and world `fe6af2629f287325` matched with no measured fixed callback allocations. The same process exercised 64 subtrees of 16,384 children, deletion, stale rejection, undo and redo, 2,048 loaded/empty scene pairs and collection of stopped scripts. Peak working set 101,990,400 bytes. [The Studio suite](../out/Logs/p2gStudio01.log) passed. [Relay contention](../out/Tests/P2G-Clocks01/Report.json) produced 1,521 manual and 527 Studio winners across 2,048 races at the shared command lock. The 4,096 play sessions and pauses and 2,048 restarts preserved the authored world `fa77e5824ea9b5c4`. The separate MCP transport run is underway.
+
+### 17 December · 06:21 · Studio process and overlapping MCP requests
+
+The [real Studio host](../out/Tests/P2G-Studio01/RoundTrips/RoundTrips.json) passed 894 MCP calls over 96 measured and three warm cycles. An initial [64 contested cycles](../out/Tests/P2G-Studio02/RoundTrips/Races.json) showed how quickly a local client could pause. Strengthened the test to require real-time advancement and reject the previous token during each new run. [128 contested cycles and 1,664 calls](../out/Tests/P2G-Studio03/RoundTrips/Races.json) passed. There were 119 two-tick and nine three-tick winners. Studio advanced 1 to 18 more ticks before pause. [The ordinary round trip](../out/Tests/P2G-Studio04/RoundTrips/RoundTrips.json) passed again. [Phase 2G](Phase2G.md) includes repeat instructions. Next up are controlled pressure, spotlight and software path tests.

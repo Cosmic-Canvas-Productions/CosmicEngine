@@ -14,8 +14,8 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
-if(($Count -band ($Count-1)) -or ($Ticks%2) -or ($Profile -and $Ticks -gt 256)){
-    throw 'Use a power of two for actors, even ticks, and at most 256 profiled ticks.'
+if(($Count -band ($Count-1)) -or ($Ticks%2)){
+    throw 'Use a power of two for actors and even ticks.'
 }
 if(Test-Path -LiteralPath $OutputDirectory){throw 'Use a new report directory.'}
 $bin=(Get-Item -LiteralPath $Bin).FullName

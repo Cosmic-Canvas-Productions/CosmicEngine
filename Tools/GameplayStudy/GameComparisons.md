@@ -80,3 +80,5 @@ dotnet build "$study/Components.csproj" -c Release -m:1 -p:CosmicBatch=true `
 ```
 
 Here `$study` points to `Tools/GameplayStudy/Components`. Compare both grids as above. Repeat with the order reversed and separate instrumented from uninstrumented trials. Record any runtime switches. See the [Phase 2F measurements](../../Documentation/Phase2F.md).
+
+For a sustained single case, run `Components.exe 3 4 65536 192 3840 profile FOLDER` once per binary and repeat in reverse order with new folders. This selects churn with the four-worker indexed store. The driver now drains the profiler between timed chunks without changing the engine ring. Compare these folders with `Compare.py --single`. Repeat with `audit` in place of `profile` and compare those folders with `Compare.py --audit`. The latter requires an empty history. Both modes check the resumed ticks for allocations and report the slowest measured tick and maximum replay time in each process. See the [stability results](../../Documentation/Phase2G.md#sustained-component-comparison).

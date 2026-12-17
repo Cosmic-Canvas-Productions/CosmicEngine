@@ -118,6 +118,25 @@ internal static class Program
     private static long Stamp()=>Stopwatch.GetTimestamp();
     private static double Ms(long value)=>value*1000.0/Stopwatch.Frequency;
 
+    // Drain the fixed-size profiler between timed chunks. A long study
+    // never needs a larger ring inside the engine. A checkpoint midway
+    // through the run may split a chunk at any even workload length.
+    private static void Measure(Project game, Span<Tick> samples, Span<TickSample> history)
+    {
+        if (history.IsEmpty)
+        {
+            Step(game,samples);
+            return;
+        }
+        for (int offset=0;offset<samples.Length;)
+        {
+            int count=Math.Min(Project.ProfileHistory,samples.Length-offset);
+            Step(game,samples.Slice(offset,count));
+            Check(game.ReadRecentProfile(history.Slice(offset,count)).Count==count,"Truncated phase trace");
+            offset+=count;
+        }
+    }
+
     private static object Exercise(Project game,int scripts,int warm,int ticks,bool audit,bool profile)
     {
         ulong edit=game.WorldDigest(game.State.Revision);
@@ -134,7 +153,7 @@ internal static class Program
         var resident=process.PrivateMemorySize64;
         long allocated=game.ScriptAllocatedBytes;
         var commits=GC.CollectionCount(0);
-        Step(game,samples.AsSpan(warm,ticks/2));
+        Measure(game,samples.AsSpan(warm,ticks/2),history.AsSpan(0,history.Length/2));
         long firstBytes=game.ScriptAllocatedBytes-allocated;
         int gc=GC.CollectionCount(0)-commits;
         long before=Stamp();
@@ -143,15 +162,17 @@ internal static class Program
         var mid=game.WorldDigest(game.State.Revision);
         allocated=game.ScriptAllocatedBytes;
         commits=GC.CollectionCount(0);
-        Step(game,samples.AsSpan(warm+ticks/2,ticks/2));
+        Measure(game,samples.AsSpan(warm+ticks/2,ticks/2),history.AsSpan(history.Length/2));
         long secondBytes=game.ScriptAllocatedBytes-allocated;
         gc+=GC.CollectionCount(0)-commits;
         if (profile)
         {
-            var count=game.ReadRecentProfile(history).Count;
-            Check(count==ticks && history[0].Tick==(ulong)(warm+1) && history[^1].Tick==(ulong)(warm+ticks) &&
-                history.All(s=>s.FailedStage==TickStage.Complete && s.Callbacks.ManagedBytes==0 && s.Bindings==scripts),
-                "Incomplete phase trace");
+            for (int i=0;i<ticks;++i)
+            {
+                ref readonly var s=ref history[i];
+                Check(s.Tick==(ulong)(warm+i+1) && s.FailedStage==TickStage.Complete &&
+                      s.Callbacks.ManagedBytes==0 && s.Bindings==scripts,"Incomplete phase trace");
+            }
             game.SetProfile(game.State.Revision,game.ReadProfile(0,[]).Version,ProfileMode.Off,true);
         }
         var end=game.WorldDigest(game.State.Revision);
@@ -206,7 +227,7 @@ internal static class Program
             int count=int.Parse(args[2]),warm=int.Parse(args[3]),ticks=int.Parse(args[4]);
             Check(kind<4 && variant<6 && count>=1024 && count<=65536 && BitOperations.IsPow2(count) &&
                 warm>=1 && warm<=256 && ticks>=2 && (ticks&1)==0 && ticks<=4096-warm &&
-                (args[5] is "audit" or "batch" || (args[5]=="profile" && ticks<=Project.ProfileHistory)) && !Path.Exists(args[6]),"Invalid workload or output");
+                args[5] is "audit" or "batch" or "profile" && !Path.Exists(args[6]),"Invalid workload or output");
             Current=new(kind,variant,count);
             string root=Directory.CreateDirectory(args[6]).FullName;
             string file=Path.Combine(root,"Yard.scene.json");

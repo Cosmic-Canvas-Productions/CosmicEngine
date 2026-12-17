@@ -323,6 +323,11 @@ internal static class Program
                              args[0].StartsWith("--id-batches",StringComparison.Ordinal));
             return 0;
         }
+        if (args.Length == 3 && args[0] == "--foundation-soak")
+        {
+            FoundationSoak.Run(args[1],int.Parse(args[2],System.Globalization.CultureInfo.InvariantCulture));
+            return 0;
+        }
         if (args.Length == 2 && args[0] == "--component-upgrades")
         {
             ComponentUpgradeChecks.Run(args[1]);

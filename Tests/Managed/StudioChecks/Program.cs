@@ -32,6 +32,12 @@ internal static partial class Checks
     {
         try
         {
+            if (args is ["--foundation-clocks",var clockRoot,var clockBin,var clockOutput,var clockCycles])
+            {
+                FoundationClocks(Path.GetFullPath(clockRoot),Path.GetFullPath(clockBin),Path.GetFullPath(clockOutput),
+                    int.Parse(clockCycles,System.Globalization.CultureInfo.InvariantCulture));
+                return 0;
+            }
             if (args is ["--cancel-startup",var cancelOutput,var cancelCache])
             {
                 CloseDuringStartup(Path.GetFullPath(cancelOutput),Path.GetFullPath(cancelCache));
@@ -44,10 +50,11 @@ internal static partial class Checks
                     args[4]=="isolated",args[4]=="faults").GetAwaiter().GetResult();
                 return 0;
             }
-            if (args is ["--roundtrip",var kitRoot,var kitBin,var studioHost,var folderPath,var trials])
+            if (args is ["--roundtrip" or "--transport-races",var kitRoot,var kitBin,var studioHost,var folderPath,var trials])
             {
                 Transport(Path.GetFullPath(kitRoot),Path.GetFullPath(kitBin),Path.GetFullPath(studioHost),
-                    Path.GetFullPath(folderPath),int.Parse(trials,System.Globalization.CultureInfo.InvariantCulture))
+                    Path.GetFullPath(folderPath),int.Parse(trials,System.Globalization.CultureInfo.InvariantCulture),
+                    args[0]=="--transport-races")
                     .GetAwaiter().GetResult();
                 return 0;
             }

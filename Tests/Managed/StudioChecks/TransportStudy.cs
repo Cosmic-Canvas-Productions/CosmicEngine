@@ -11,7 +11,7 @@ internal static partial class Checks
 {
     // Use normal stdio and one real Studio process. No readiness probes,
     // rendering skips, waits between calls or control over its dispatcher.
-    private static async Task Transport(string root,string bin,string host,string output,int trials)
+    private static async Task Transport(string root,string bin,string host,string output,int trials,bool races)
     {
         if (trials<1 || trials>1024 || Directory.Exists(output))
             throw new ArgumentException("Supply a new output directory and 1 to 1024 trials");
@@ -33,7 +33,7 @@ internal static partial class Checks
         double Elapsed(long start)=>Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         async Task<CallToolResult> Send(string name,Dictionary<string,object?>? args=null,bool reject=false)
         {
-            count++;
+            Interlocked.Increment(ref count);
             var result=await client.CallToolAsync(name,args,cancellationToken:token);
             if ((result.IsError==true)!=reject)
                 throw new InvalidOperationException(name+" unexpected response "+
@@ -46,6 +46,76 @@ internal static partial class Checks
         string view=initial.GetProperty("view").GetString()!;
         string revision=initial.GetProperty("state").GetProperty("revision").GetString()!;
         string selected=initial.GetProperty("state").GetProperty("selection").GetString()!;
+        if (races)
+        {
+            var runs=new HashSet<string>();
+            static string Revision(JsonElement state)=>state.GetProperty("revision").GetString()!;
+            static ulong Tick(JsonElement state)=>ulong.Parse(state.GetProperty("tick").GetString()!,
+                System.Globalization.CultureInfo.InvariantCulture);
+            string? previous=null;
+            async Task<CallToolResult> TryStep(string stamp,int ticks)
+            {
+                Interlocked.Increment(ref count);
+                return await client.CallToolAsync("play_step",new Dictionary<string,object?>
+                    {["revision"]=stamp,["ticks"]=ticks},cancellationToken:token);
+            }
+            for (int i=0;i<trials;++i)
+            {
+                var start=await Call("play_begin",new(){["revision"]=revision});
+                string stamp=Revision(start);
+                // Both commands must be in flight before awaiting the result.
+                // The independent read may see either complete state.
+                var read=Call("scene_status");
+                var steps=await Task.WhenAll(TryStep(stamp,2),TryStep(stamp,3));
+                var observed=await read;
+                int winner=steps[0].IsError==true ? 1 : 0;
+                Require(steps[winner].IsError!=true && steps[1-winner].IsError==true &&
+                    steps[1-winner].Content.OfType<TextContentBlock>().Any(x=>x.Text.Contains("Stale scene revision")),
+                    "Expected one accepted step and one stale MCP revision");
+                var complete=steps[winner].StructuredContent!.Value;
+                string changed=Revision(complete);
+                Require(complete.GetProperty("tick").GetString()==(winner==0 ? "2" : "3") &&
+                    (Revision(observed)==stamp || Revision(observed)==changed),"Torn MCP clock read");
+                var resumed=await Call("studio_resume",new(){["revision"]=changed});
+                string run=resumed.GetProperty("run").GetString()!;
+                Require(!string.IsNullOrEmpty(run) && runs.Add(run),"Repeated Studio run token");
+                if (previous!=null) await Send("studio_pause",new(){["run"]=previous},true);
+                previous=run;
+                // A fast local client can otherwise pause before the first
+                // continuous tick. Observe progress before issuing the race.
+                long started=Stopwatch.GetTimestamp();
+                JsonElement moving;
+                do
+                {
+                    await Task.Delay(10,token);
+                    moving=await Call("scene_status");
+                    Require(Stopwatch.GetElapsedTime(started)<TimeSpan.FromSeconds(10),
+                        "Studio real-time clock did not progress");
+                } while (Tick(moving)<=Tick(complete));
+                var during=Call("studio_status");
+                var snapshot=Call("scene_status");
+                var paused=await Call("studio_pause",new(){["run"]=run});
+                var seen=await during;
+                var saved=paused.GetProperty("state");
+                Require((await snapshot).GetProperty("playing").GetBoolean() &&
+                    seen.GetProperty("state").GetProperty("playing").GetBoolean() &&
+                    !paused.GetProperty("running").GetBoolean() && Tick(saved)>=Tick(moving),
+                    "Studio lost the shared play session");
+                await Send("studio_pause",new(){["run"]=run},true);
+                var stop=await Call("play_end",new(){["revision"]=Revision(saved)});
+                revision=Revision(stop);
+                var status=await Call("studio_status");
+                Require(!status.GetProperty("modified").GetBoolean() && !status.GetProperty("running").GetBoolean() &&
+                    !status.GetProperty("failed").GetBoolean() && Revision(status.GetProperty("state"))==revision &&
+                    !stop.GetProperty("playing").GetBoolean() && stop.GetProperty("selection").GetString()==selected,
+                    "Concurrent commands failed to restore the edit world");
+                rows.Add(new {cycle=i,winner,pausedAt=saved.GetProperty("tick").GetString()});
+            }
+            await using var file=File.Open(Path.Combine(output,"Races.json"),FileMode.CreateNew,FileAccess.Write);
+            await JsonSerializer.SerializeAsync(file,new {trials,count,rows},cancellationToken:token);
+            Console.Error.WriteLine($"Studio MCP contention passed. Calls={count} measured cycles={trials}");
+            return;
+        }
         Dictionary<string,object?> Request()=>new(){["revision"]=revision,["view"]=view};
         void CheckStatus(JsonElement status)
         {
