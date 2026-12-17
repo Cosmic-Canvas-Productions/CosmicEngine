@@ -90,3 +90,5 @@ The larger default-runtime test used 65,537 scripts and 131,073 objects. Six mat
 | [Churn](../out/Benchmarks/P2E-XL3Next10/Comparison.json) | 5.062 / 4.862 | 7.930 / 34.854 | 9.878 / 206.322 |
 
 [Trial 05](../out/Benchmarks/P2E-XL3Next05/Report.json) accounts for all 44 candidate churn ticks over 60 Hz and all 97 over 120 Hz. At tick 291, prepare, dispatch and commit took 26.257, 121.305 and 56.508 ms. The unchanged native game’s update alone took 65.741 ms, with no measured C++ or Flecs allocations on that tick. The other five candidate trials peaked at 7.33 ms or less when rounded to two decimals. The cause of the one extended slowdown is undetermined. Keep it in the distribution and investigate recurrence under sustained load. This is a correctness pass with a tail-latency caveat. The opt-in C++ binding’s paired performance is a separate result.
+
+The [sustained 2G follow-up](Phase2G.md#sustained-component-comparison) repeated the 65,537-script churn workload across eight processes with and without profiling. Across 30,720 measured ticks the longest was 20.304 ms. The 206.322 ms episode did not recur. Its cause is still open.

@@ -1,6 +1,6 @@
 # Cosmic Engine development roadmap
 
-**17 December 2026 · [Phase 2 local verification in progress](Phase2Report.md) · [Phase 1C verification](Phase1CVerification.md)**
+**17 December 2026 · [Phase 2 verified locally](Phase2Report.md) · [Phase 1C verification](Phase1CVerification.md)**
 
 Cosmic is a general-purpose 3D engine for high-end games. Creators build scenes in Cosmic Studio, attach C# components and let the engine manage execution. People and authorized agents should be able to work on the same project through Studio and the Model Context Protocol (MCP).
 
@@ -63,7 +63,7 @@ The [approved sequence](Phase1C.md) covers [builds and storage](Phase1CBuild.md)
 
 ## Phase 2. Engine foundations
 
-The [engine core](EngineCore.md) is measured on representative projects. The [Phase 2 report](Phase2Report.md) records local evidence, implementation decisions, verified configurations and open risks.
+The [engine core](EngineCore.md) passed local verification at `713bf80` on representative projects. All 17 frozen performance checks passed. The [stability results](Phase2G.md) record remaining frame budget misses and hardware limits. The [Phase 2 report](Phase2Report.md) records local evidence, implementation decisions, verified configurations and open risks.
 
 **[Phase 2A · Performance and diagnostics](Phase2A.md)** covers repeatable comparisons, the CPU and GPU trace, allocation and streaming measurements, Studio and MCP inspection, local failure reports and focused fixes. The [verification report](Phase2AReport.md) separates performance regressions from existing deadline misses. Keep the 120 Hz fixed simulation independent of the display rate.
 

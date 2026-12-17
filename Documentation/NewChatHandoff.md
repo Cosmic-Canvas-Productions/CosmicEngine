@@ -1,6 +1,6 @@
 # Cosmic Engine handoff · 17 December 2026
 
-**Phase 2 is in final local verification on `codex/phase-2`.** Start with the [live report](Phase2Report.md) and [stability ledger](Phase2G.md). The user authorized the remainder of Phase 2 only. Stop at that boundary. The earlier baseline is `baseline-phase-2a` at `584ccef`. All new checkpoints are local. Preserve the existing projects, exports, source art, installations and evidence.
+**Phase 2 passed local Windows verification on `codex/phase-2`.** The verified source is `713bf80`. Start with the [Phase 2 report](Phase2Report.md), [integration results](Phase2G.md) and [portable verification record](Benchmarks/Phase2G.Verification.json). The user authorized Phase 2 only. Phase 3 has not started. The previous baseline is `baseline-phase-2a` at `584ccef`. All new checkpoints are local. Preserve existing projects, exports, source art, installations and evidence.
 
 The [implementation](Roadmap.md#phase-2-engine-foundations) keeps the 120 Hz clock independent, uses bounded CPU work, prepares streamed levels while current gameplay continues and preserves the engine's object identity and edit history. Batched C# fixed updates and native pose bindings are opt-in. The managed API fingerprint changed. Keep exact pins on their original kit and use a reviewed upgrade copy to try a different kit. The Hub workspace is separate.
 
