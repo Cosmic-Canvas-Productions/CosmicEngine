@@ -1,8 +1,8 @@
 # Cosmic Engine · Phase 2 overnight report
 
-Last updated 17 December · 05:25 Athens time
+Last updated 17 December · 05:31 Athens time
 
-**In progress · 2E.** Auditing ownership, publication and scalable gameplay storage.
+**In progress · 2E.** 212 processes passed. Targeting high-density pose publication and stale references
 
 [Phase 2A results](Phase2AReport.md) · [Roadmap](Roadmap.md#phase-2-engine-foundations) · [Build guide](Phase1CBuild.md)
 
@@ -14,7 +14,7 @@ Last updated 17 December · 05:25 Athens time
 | 2B | Scheduling and worker coordination | [Verified](Phase2B.md) · 24 stress repetitions and 12,288 paired ticks passed. |
 | 2C | Allocation budgets, ownership and lifetimes | [Verified](Phase2C.md) · bounded scratch, repeated lifetimes, memory inspection and GPU recovery passed. |
 | 2D | Background preparation and safe level changes | [Verified](Phase2D.md) · 28 of 28 candidate entries prepared. Warm native median 0.346 ms, maximum combined interruption 6.961 ms. |
-| 2E | World storage and ECS comparison | Pending |
+| 2E | World storage and ECS comparison | 212 processes passed. Targeting high-density pose publication and stale references |
 | 2F | C# interoperability, persistence and recovery | Pending |
 | 2G | Stability, compatibility and integrated verification | Pending |
 
@@ -107,3 +107,11 @@ Both GPU checks passed, including ray queries with synchronization validation. T
 ### 17 December · 05:25 · Phase 2D verified
 
 Both Sunspire modes and Moonwake passed [separate Vulkan validation](../out/Benchmarks/P2D-Validation07/Verified.json) with exact historical images and no dropped ticks or managed fixed callback allocations. [Twelve fault-test repetitions](../out/Logs/p2dStreamFaults01.log), the [performance suite](../out/Logs/p2dPerformance01.log) and [managed suite](../out/Logs/p2dManaged01.log) passed. The [implementation report](Phase2D.md) records limits, misses and recovery. Starting the world and component-storage comparison with the existing gameplay study and Switchyard pilot.
+
+### 17 December · 05:28 · World baseline and scale limits
+
+Phase 2D checkpoint `3e8bd54` is local. The existing [seven storage and publication tests](../out/Logs/p2eStudy01.log) passed with the pinned Flecs 4.2.0 dependency and current headless scene core. The previous study accepts only powers of two through 65,536. The separate scale comparison adds decimal populations and checks the full serial state, publication and reconstructed next tick. Actors have IDs above 2⁵³. At 10,000 and 100,000 actors the display has one root and child each. The million-row test is simulation and packet extraction only. The authored document limit stays at 262,144.
+
+### 17 December · 05:31 · Three world comparisons verified
+
+[Four-worker hierarchy](../out/Benchmarks/P2E-Hierarchy01/Results.json), [single-worker hierarchy](../out/Benchmarks/P2E-Single01/Results.json) and [lightweight simulation](../out/Benchmarks/P2E-Simulation01/Results.json) passed 212 isolated processes and 14,720 measured ticks. At 100,000 dense actors the four-worker indexed backend took 0.398 ms for gameplay and 5.374 ms for Cosmic hierarchy publication. The two-level Flecs display cost 6.756 ms and used 139.3 MiB versus 74.6 MiB for the indexed hybrid. At one million lightweight actors, indexed Flecs was faster on dense and sparse populations. The packed array case won under churn and frequent overrides. No universal backend wins. Keeping Cosmic scene ownership and implementing a validated gameplay-to-scene pose binding, shared by either storage strategy.

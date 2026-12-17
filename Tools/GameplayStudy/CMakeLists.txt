@@ -59,3 +59,12 @@ foreach(backend IN ITEMS pools pools4 shared shared4 indexed indexed4)
     add_test(NAME gameplay.study.${backend} COMMAND CosmicGameplayStudy ${backend} --check)
     set_tests_properties(gameplay.study.${backend} PROPERTIES TIMEOUT 120)
 endforeach()
+
+foreach(variant IN ITEMS pools4-cosmic indexed4-cosmic indexed4-flecs shared4-flecs)
+    string(REPLACE "-" ";" args "${variant}")
+    list(GET args 0 backend)
+    list(GET args 1 graph)
+    add_test(NAME gameplay.study.scale.${variant}
+        COMMAND CosmicGameplayStudy ${backend} --scale churn 10000 4 12 ${graph})
+    set_tests_properties(gameplay.study.scale.${variant} PROPERTIES TIMEOUT 90)
+endforeach()

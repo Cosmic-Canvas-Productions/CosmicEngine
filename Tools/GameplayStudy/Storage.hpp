@@ -52,6 +52,7 @@ class Registry final {
     }
 public:
     static constexpr bool threaded = parallel;
+    flecs::world& runtime() noexcept { return world; }
     cosmic::WorkBatch* sharedWorkers() const noexcept { return nullptr; }
     explicit Registry(const Snapshot& start, bool individual) : models(start.models), ids(start.rows.size()) {
         if constexpr (inherit) {

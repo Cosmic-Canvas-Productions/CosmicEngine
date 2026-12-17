@@ -147,7 +147,9 @@ struct SkipPublish { void operator()(const Key&) const {} };
 
 template<class Store, class OnReplace = SkipPublish>
 void changes(Store& store, Mode mode, uint32_t count, uint32_t tick, uint64_t& last, OnReplace changed = {}) {
-    const auto slot = [=](uint32_t i) { return (tick*1009u+i*7919u)&(count-1); };
+    // Both the original power-of-two sizes and decimal scale populations
+    // are coprime to this stride. Modulo preserves the old permutation.
+    const auto slot = [=](uint32_t i) { return (tick*1009u+i*7919u)%count; };
     if (mode == Mode::Variants) {
         for (uint32_t i = 0; i < std::min(families,4u); ++i)
             store.retune((tick*4+i)%families,settings(4*tick+i+1024));

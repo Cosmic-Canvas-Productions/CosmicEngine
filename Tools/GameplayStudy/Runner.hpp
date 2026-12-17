@@ -2,6 +2,7 @@
 
 #include "Checkpoint.hpp"
 #include "Publication.hpp"
+#include "FlecsPublication.hpp"
 #include "Storage.hpp"
 #include "../../Tests/AllocationProbe.hpp"
 
@@ -59,10 +60,15 @@ class Trial final {
 public:
     Store store;
     std::unique_ptr<Publication> view;
-    Trial(Mode scenario, const Snapshot& start, bool graph, bool individual)
+    std::unique_ptr<FlecsPublication> hierarchy;
+    Trial(Mode scenario, const Snapshot& start, bool graph, bool individual, bool ecsGraph=false)
         : mode(scenario), count(uint32_t(start.rows.size())), last(start.last), tick(start.tick),
           out(count), store(start,individual) {
-        if (graph) view = std::make_unique<Publication>(start,Store::threaded,store.sharedWorkers());
+        if (ecsGraph) {
+            if constexpr (requires { store.runtime(); })
+                hierarchy=std::make_unique<FlecsPublication>(store.runtime(),start);
+            else throw std::invalid_argument("Flecs publication requires an ECS backend");
+        } else if (graph) view = std::make_unique<Publication>(start,Store::threaded,store.sharedWorkers());
     }
 
     Sample step(bool clear = false) {
@@ -73,14 +79,15 @@ public:
         const auto a = Clock::now();
         changes(store,mode,count,++tick,last,[this](const Key& key) {
             if (view) view->replace(key);
+            if (hierarchy) hierarchy->replace(key);
         });
         const auto b = Clock::now();
         store.update();
         const auto c = Clock::now();
         store.publish(out);
         const auto d = Clock::now();
-        const auto changed = view ? view->submit(out) : 0u;
-        const auto e = view ? Clock::now() : d;
+        const auto changed = view ? view->submit(out) : hierarchy ? hierarchy->submit(out) : 0u;
+        const auto e = view || hierarchy ? Clock::now() : d;
         return {ms(a,b),ms(b,c),ms(c,d),ms(d,e),ms(a,e),changed,store.flecsAllocations()-before,
                 allocations.load(std::memory_order_relaxed)-calls,bytes.load(std::memory_order_relaxed)-heap};
     }
@@ -104,6 +111,7 @@ public:
         }
         checkPackets(expected,out);
         if (view) view->verify(expected);
+        if (hierarchy) hierarchy->verify(expected);
     }
 };
 
@@ -218,8 +226,71 @@ inline uint32_t number(std::string_view input, uint32_t max) {
     return value;
 }
 
+// Deliberately separate from the authored-scene measurement. A million
+// lightweight gameplay rows need no scene objects or large temporary saves.
+template<class Store>
+void scale(std::span<char*> args) {
+    check(args.size()==8,"Use BACKEND --scale CASE COUNT WARMUP TICKS none|cosmic|flecs");
+    const auto selected=std::ranges::find(names,std::string_view(args[3]));
+    check(selected!=names.end(),"Unknown scale scenario");
+    const auto scenario=Mode(selected-names.begin());
+    const auto count=number(args[4],1'000'000);
+    const auto warmup=number(args[5],1000), ticks=number(args[6],10000);
+    const std::string_view graph=args[7];
+    check(count==10'000 || count==100'000 || count==1'000'000,"Use a supported scale population");
+    check(graph=="none" || (count<=100'000 && (graph=="cosmic" || graph=="flecs")),
+          "Large populations are simulation-only");
+    std::vector<Sample> samples(ticks);
+    auto input=make(scenario,count);
+    auto create=[&](const Snapshot& snapshot) {
+        return std::make_unique<Trial<Store>>(scenario,snapshot,graph=="cosmic",false,graph=="flecs");
+    };
+    const auto initial=privateBytes();
+    const auto a=Clock::now();
+    auto trial=create(input);
+    const auto b=Clock::now();
+    for (uint32_t i=0;i<warmup;++i) trial->step();
+    const auto warm=privateBytes();
+    watching.store(true);
+    for (auto& sample : samples) sample=trial->step();
+    watching.store(false);
+    const auto finish=privateBytes();
+    const auto tables=trial->store.tableCount();
+
+    auto saved=trial->read();
+    Reference oracle{std::move(input)};
+    for (uint32_t i=0;i<warmup+ticks;++i) oracle.step(scenario);
+    trial->verify(oracle.data,saved);
+    // Compare every field and pose against the serial oracle. The summary
+    // fingerprint also lets separate processes cross-check the outcome.
+    uint64_t signature=14695981039346656037ull;
+    auto mixField=[&](uint64_t word) { signature=(signature^word)*1099511628211ull; };
+    for (const auto& unit : saved.rows) {
+        mixField(unit.key.id);
+        mixField(unit.key.family);
+        mixField(unit.position.x);
+        mixField(unit.position.z);
+        mixField(unit.docked);
+        if (unit.cell) { mixField(unit.cell->charge); mixField(unit.cell->heat); }
+        if (unit.cargo) { mixField(unit.cargo->progress); mixField(unit.cargo->delivered); }
+    }
+    trial.reset();
+    trial=create(saved);
+    oracle.step(scenario);
+    trial->step();
+    trial->verify(oracle.data,trial->read());
+    std::cout << std::fixed << std::setprecision(6)
+              << "verified," << signature << ',' << saved.last << ',' << saved.tick << ',' << ms(a,b)
+              << ',' << initial << ',' << warm << ',' << finish << ',' << tables << '\n';
+    for (const auto& row : samples)
+        std::cout << "tick," << row.edit << ',' << row.systems << ',' << row.publication << ','
+                  << row.transform << ',' << row.total << ',' << row.changed << ',' << row.osCalls
+                  << ',' << row.cppCalls << ',' << row.cppBytes << '\n';
+}
+
 template<class Store>
 void execute(std::span<char*> args) {
+    if (args.size()>2 && std::string_view(args[2])=="--scale") return scale<Store>(args);
     if (args.size() == 3 && std::string_view(args[2]) == "--check") {
         for (uint32_t i = 0; i < names.size(); ++i) verify<Store>(Mode(i));
         return;
