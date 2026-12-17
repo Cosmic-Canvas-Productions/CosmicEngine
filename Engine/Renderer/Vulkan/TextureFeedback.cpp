@@ -48,7 +48,7 @@ void TextureFeedback::init(Device& device, PipelineBatch& batch, VkDescriptorSet
     create.pushConstantRangeCount = 1;
     create.pPushConstantRanges = &range;
     check(vkCreatePipelineLayout(device.handle,&create,nullptr,&layout),"Create texture feedback pipeline layout");
-    batch.compute(pipeline,layout,textureFeedbackCS);
+    batch.compute(pipeline,layout,textureFeedbackCS,"textureFeedback");
 }
 
 void TextureFeedback::allocate(Device& device, VkDescriptorPool pool, Frame& frame) {

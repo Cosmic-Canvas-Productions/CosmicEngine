@@ -1,5 +1,7 @@
 #include "SurfaceCache.hpp"
 #include "PipelineBatch.hpp"
+#include "HeapStats.hpp"
+#include <Core/Telemetry.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -31,7 +33,10 @@ void SurfaceCache::init(Device& device, PipelineBatch& batch, std::span<const Vk
                         bool softwareTracing) {
     const auto& atlas = *geometry.surfaces;
     local = localUpdates;
-    if (local) coverage.build(atlas,geometry.vertices,geometry.indices);
+    if (local) {
+        trace::Span stage(trace::Kind::RenderStage,0,"surfaceCoverage");
+        coverage.build(atlas,geometry.vertices,geometry.indices);
+    }
     // Bootstrap the entire field. Once established, distribute static
     // transport over complete workgroups, maintaining both ping-pong buffers.
     period = quality == RayQuality::Balanced ? 8u : quality == RayQuality::High ? 4u : 1u;
@@ -45,14 +50,14 @@ void SurfaceCache::init(Device& device, PipelineBatch& batch, std::span<const Vk
     check(vkCreatePipelineLayout(device.handle, &info, nullptr, &layout), "Create surface cache layout");
     software = softwareTracing;
     const VkPipelineCreateFlags flags = software ? VK_PIPELINE_CREATE_DISPATCH_BASE_BIT : 0;
-    batch.compute(capture, layout, shaders.surfaceCapture, flags);
-    batch.compute(update, layout, shaders.surfaceUpdate, flags);
+    batch.compute(capture, layout, shaders.surfaceCapture, "surfaceCapture", flags);
+    batch.compute(update, layout, shaders.surfaceUpdate, "surfaceTransport", flags);
     if (software && local && !shaders.selectReceivers.empty())
-        batch.compute(selectReceivers, layout, shaders.selectReceivers);
+        batch.compute(selectReceivers, layout, shaders.selectReceivers, "selectReceivers");
     dimension = volumeTile == 0 ? 1 : volumeTile <= 8 ? 128 : volumeTile <= 12 ? 96 : 64;
     if (volumeTile) {
         if (shaders.mediumUpdate.empty()) throw std::invalid_argument("Surface fog needs a medium transport shader");
-        batch.compute(probeUpdate, layout, shaders.mediumUpdate);
+        batch.compute(probeUpdate, layout, shaders.mediumUpdate, "mediumUpdate");
     }
     const auto probeBytes = 16ull * dimension * dimension * dimension;
     if (probeBytes > device.maxStorageRange) throw std::length_error("Medium probes exceed buffer range");
@@ -63,10 +68,18 @@ void SurfaceCache::init(Device& device, PipelineBatch& batch, std::span<const Vk
     ranges = atlas.ranges;
     std::vector<uint32_t> indexed;
     layers = {};
-    if (shaders.indexedLayers) indexed = layers.build(atlas,geometry.vertices,geometry.indices,device.maxStorageRange);
+    if (shaders.indexedLayers) {
+        trace::Span stage(trace::Kind::RenderStage,0,"layerIndex");
+        indexed = layers.build(atlas,geometry.vertices,geometry.indices,device.maxStorageRange);
+    }
     const auto& upload = indexed.empty() ? atlas.words : indexed;
     const Device::StaticUpload streams[] = {{atlasData, std::as_bytes(std::span(upload)), 0}};
-    device.uploadStatic(streams);
+    {
+        trace::Span stage(trace::Kind::RenderStage,streams[0].bytes.size(),"surfaceUpload");
+        device.uploadStatic(streams);
+    }
+    traceBuffer(device,atlasData,"surfaceAtlas");
+    traceBuffer(device,medium,"medium");
     // Defer allocation until the first raster submission supplies the
     // actual instance and material bindings. Path-only renders need none.
     pages = atlas.pages;

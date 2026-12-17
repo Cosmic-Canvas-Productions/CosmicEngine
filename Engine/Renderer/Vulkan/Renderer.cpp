@@ -564,9 +564,14 @@ void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
             {indices, std::as_bytes(geometry.indices), VK_BUFFER_USAGE_INDEX_BUFFER_BIT | input},
             {graphics.tables, std::as_bytes(std::span(data)), 0}
         };
-        trace::Span upload(trace::Kind::RenderStage,streams[0].bytes.size()+streams[1].bytes.size()+
-                           streams[2].bytes.size(),"staticUpload");
-        device.uploadStatic(std::span(streams).first(data.empty() ? 2 : 3));
+        {
+            trace::Span upload(trace::Kind::RenderStage,streams[0].bytes.size()+streams[1].bytes.size()+
+                               streams[2].bytes.size(),"staticUpload");
+            device.uploadStatic(std::span(streams).first(data.empty() ? 2 : 3));
+        }
+        vk::traceBuffer(device,vertices,"vertices");
+        vk::traceBuffer(device,indices,"indices");
+        if (!data.empty()) vk::traceBuffer(device,graphics.tables,"displayTables");
     }
     indexCount = static_cast<uint32_t>(geometry.indices.size());
 

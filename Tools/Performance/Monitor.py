@@ -28,7 +28,7 @@ LOG_PHASES = ("none", "bind", "start", "ready", "fixedUpdate", "stop", "dispose"
 KINDS = frozenset(("frame render fixed gameplay batch dispatchDelay worker join playerRun rendererSetup renderStage pipeline pipelineJob "
                    "graphicsInstall assetOpen assetRead levelPrepare levelActivate gpuFrame allocatorActive "
                    "allocatorReserved driverLocal driverBudget workingSet privateCommit managedAllocation "
-                   "assetBytes uploadBytes retainedAssets assetPeak assetReuse engine").split())
+                   "assetBytes uploadBytes retainedAssets assetPeak assetReuse resourceBytes engine").split())
 BYTES = frozenset(("allocatorActive allocatorReserved driverLocal driverBudget workingSet privateCommit "
                    "managedAllocation assetBytes uploadBytes retainedAssets assetPeak assetReuse").split())
 FILES = ("CosmicNative.dll", "CosmicPhysics.dll", "Cosmic.dll", "Cosmic.Player.dll", "Game.cosmicbuild",

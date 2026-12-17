@@ -4,6 +4,7 @@
 
 #include <functional>
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace cosmic::vk {
@@ -21,12 +22,14 @@ unsigned execute(std::span<Job> jobs, unsigned workers);
 
 // Scoped to renderer construction. Shader spans refer to the caller's
 // original bytecode, while temporary attachment format lists are copied.
+// Job labels must survive until finish(), just like the shader bytecode.
 class PipelineBatch {
 public:
     explicit PipelineBatch(Device& owner) : device(owner) {}
     void graphics(VkPipeline& out, VkPipelineLayout layout, VkFormat format, ShaderPair shaders,
-                  Raster pass, std::span<const VkFormat> targets = {});
-    void compute(VkPipeline& out, VkPipelineLayout layout, std::span<const uint32_t> shader, VkPipelineCreateFlags flags = 0);
+                  Raster pass, std::span<const VkFormat> targets = {}, std::string_view label = {});
+    void compute(VkPipeline& out, VkPipelineLayout layout, std::span<const uint32_t> shader,
+                 std::string_view label, VkPipelineCreateFlags flags = 0);
     void finish(unsigned workers, bool profile);
 
 private:

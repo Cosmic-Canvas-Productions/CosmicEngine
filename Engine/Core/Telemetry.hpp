@@ -18,7 +18,8 @@ enum class Kind : uint8_t {
     Frame, Render, Fixed, Gameplay, Batch, DispatchDelay, Worker, Join,
     PlayerRun, RendererSetup, RenderStage, Pipeline, PipelineJob, GraphicsInstall, AssetOpen, AssetRead, LevelPrepare, LevelActivate,
     GpuFrame, GpuPass, Allocation, Reserved, DriverLocal, DriverBudget, WorkingSet,
-    PrivateCommit, ManagedAllocation, AssetBytes, UploadBytes, RetainedAssets, AssetPeak, AssetReuse, Count
+    PrivateCommit, ManagedAllocation, AssetBytes, UploadBytes, RetainedAssets, AssetPeak, AssetReuse,
+    ResourceBytes, Count
 };
 enum class Unit : uint8_t { Span, Nanoseconds, Bytes };
 std::string_view name(Kind kind) noexcept;

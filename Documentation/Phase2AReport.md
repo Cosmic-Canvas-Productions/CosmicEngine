@@ -1,6 +1,6 @@
 # Cosmic Engine · Phase 2A implementation report
 
-Last updated 17 December · 02:18 Athens time
+Last updated 17 December · 02:24 Athens time
 
 **In progress on `codex/phase-2a`.** The local tag `baseline-phase-1c` and GitHub branch `codex/phase-1c` identify the starting source at `6674e31`. The [verified Phase 1C payload](Phase1CVerification.md#package-identity) came from `da646bd`. Preserve the original output, art, projects, saves, exports, historical builds, Hub and verification evidence. New measurements use private directories under `out/`.
 
@@ -111,3 +111,9 @@ A harness check caught a clock mismatch in the first control. Player ticks are c
 Moved the immutable display table to the owning renderer device. New devices still read and validate it. Replacement views reuse the same storage. A failed replacement leaves the old views and table intact. The [validation run](../out/Benchmarks/P2A-Travel05/Verified.json) passed all three exports, images and world checks. Every game retained zero managed fixed callback allocations. The candidate made one table read at startup and none at crossings, with 25,170,392 static transfer bytes at those crossings. Use the paired validation-off series for memory and latency conclusions. Both Sunspire builds have byte-identical scripts and data. The game compilation used the reference game revision, independent of engine identity.
 
 The comparison tests now reject disguised duplicate IDs, malformed policies and ambiguous numeric IDs. An early crash during a repeat fails even without a complete device description. All 16 checks passed. Output occupies 36.607 GiB with no redirected entries.
+
+### 17 December · 02:24 · Independent transfer and allocation measurements
+
+[Six focused GPU cases](../out/Logs/2aViewportPressure01.log) covered allocation failures with the original library still active, multiple live views, picking, presentation, headless restart and windowed restart. They passed in 137.41 seconds. The renderer suite also passed. Its dependencies rebaked the BC7 block cache once after the core library changed. The 1C reference tree was untouched.
+
+All four metrics in the [first paired series](../out/Benchmarks/P2A-Compare-Sunspire01/Verdict.json) passed. The paired median difference in per-run median activation was −9.54 ms, inside the 16.05 ms noise-based allowance. An additional exact test caught an eight-byte difference between transfer and allocation savings. Vulkan Memory Allocator now reports individual buffer allocations under `resourceBytes`, with the allocator totals kept separate. The [new validation run](../out/Benchmarks/P2A-Travel06/Verified.json) measured 7,301,392 bytes of display storage for the 7,301,384-byte data stream. It also named the individual shader jobs and separated coverage, layer indexing and transfer from the full surface-cache time. All three validation runs passed. Keep the first comparison and require the new paired test to match both independent values on every crossing.

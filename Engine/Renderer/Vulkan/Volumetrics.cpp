@@ -109,13 +109,13 @@ void Volumetrics::init(Device& device, PipelineBatch& batch, std::span<const VkD
     pipeline.pushConstantRangeCount = 1;
     pipeline.pPushConstantRanges = &range;
     check(vkCreatePipelineLayout(device.handle, &pipeline, nullptr, &layout), "Create volumetric pipeline layout");
-    if (software && cache) batch.compute(inject, layout, swcacheInjectCS);
-    else if (software) batch.compute(inject, layout, swrayInjectCS);
-    else if (cache) batch.compute(inject, layout, cacheInjectCS);
-    else if (sets.size() == 4) batch.compute(inject, layout, rayInjectCS);
-    else batch.compute(inject, layout, injectCS);
-    batch.compute(integrate, layout, integrateCS);
-    batch.graphics(resolve, layout, device.cameraFormat, {fullscreenVS, fogPS}, Raster::Display);
+    if (software && cache) batch.compute(inject, layout, swcacheInjectCS, "fogInject");
+    else if (software) batch.compute(inject, layout, swrayInjectCS, "fogInject");
+    else if (cache) batch.compute(inject, layout, cacheInjectCS, "fogInject");
+    else if (sets.size() == 4) batch.compute(inject, layout, rayInjectCS, "fogInject");
+    else batch.compute(inject, layout, injectCS, "fogInject");
+    batch.compute(integrate, layout, integrateCS, "fogIntegrate");
+    batch.graphics(resolve, layout, device.cameraFormat, {fullscreenVS, fogPS}, Raster::Display, {}, "fogResolve");
 }
 
 VkDescriptorSet Volumetrics::allocate(Device& device) const {

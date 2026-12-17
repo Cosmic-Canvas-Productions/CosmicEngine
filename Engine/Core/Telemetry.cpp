@@ -24,7 +24,7 @@ constexpr std::array names{
     "assetOpen", "assetRead", "levelPrepare", "levelActivate",
     "gpuFrame", "gpuPass", "allocatorActive", "allocatorReserved", "driverLocal", "driverBudget",
     "workingSet", "privateCommit", "managedAllocation", "assetBytes", "uploadBytes", "retainedAssets",
-    "assetPeak", "assetReuse"
+    "assetPeak", "assetReuse", "resourceBytes"
 };
 static_assert(names.size() == size_t(Kind::Count));
 uint64_t nextSession() noexcept {

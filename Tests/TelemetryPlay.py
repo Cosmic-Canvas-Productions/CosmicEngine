@@ -72,10 +72,15 @@ def verify(folder, reference):
     for kind in ("workingSet", "privateCommit", "allocatorActive", "allocatorReserved"):
         require(kinds[kind] and all(s["value"] > 0 for s in kinds[kind]), f"Missing {kind}")
     require(len(kinds["driverLocal"]) == len(kinds["driverBudget"]), "Partial driver measurement")
+    allocations = {e["label"]: e["value"] for e in kinds["resourceBytes"]}
+    require(len(allocations) == len(kinds["resourceBytes"]) and allocations["displayTables"] >= 2 * 97**3 * 4
+            and allocations["vertices"] and allocations["indices"], "Unexpected renderer allocations")
+    jobs = [e["label"] for e in kinds["pipelineJob"]]
+    require(jobs and not set(jobs).intersection({"compute", "graphics", ""}), "Unnamed pipeline jobs")
     return {"schema": 1, "traceSha256": digest(folder / "Trace.json"), "image": image,
             "records": report["records"], "counts": counts, "passChecks": len(discrepancies),
             "worstPassErrorNs": max(discrepancies), "frames": len(frames), "ticks": 6420,
-            "driverHeapTelemetry": bool(kinds["driverBudget"])}
+            "driverHeapTelemetry": bool(kinds["driverBudget"]), "allocations": allocations, "pipelineJobs": jobs}
 
 
 if __name__ == "__main__":

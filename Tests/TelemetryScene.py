@@ -48,7 +48,13 @@ def verify(folder, scene):
         errors.extend(abs(passes[frame][name] - value) for name, value in intervals.items())
     require(max(errors) <= 1, "GPU pass differs by more than 1 ns")
     require(len(by_kind["pipeline"]) == len(by_kind["rendererSetup"]) == 1, "Unexpected startup count")
+    resources = {e["label"]: e["value"] for e in by_kind["resourceBytes"]}
+    require(len(resources) == len(by_kind["resourceBytes"]) and resources["displayTables"] >= 2 * 97**3 * 4
+            and resources["vertices"] and resources["indices"], "Unexpected renderer allocations")
+    jobs = [e["label"] for e in by_kind["pipelineJob"]]
+    require(jobs and not set(jobs).intersection({"compute", "graphics", ""}), "Unnamed pipeline jobs")
     return dict(schema=1, scene=scene, traceSha256=digest(folder / "Trace.json"), records=report["records"],
+                allocations=resources, pipelineJobs=jobs,
                 passChecks=len(errors), worstErrorNs=max(errors), pipelineNs=by_kind["pipeline"][0]["durationNs"],
                 rendererSetupNs=by_kind["rendererSetup"][0]["durationNs"], frameHash=detail["frameHash"],
                 steady=detail["steady"], cuts=detail["cuts"], metrics=metrics)

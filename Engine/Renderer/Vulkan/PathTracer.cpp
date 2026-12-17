@@ -26,7 +26,7 @@ void PathTracer::init(Device& device, PipelineBatch& batch, VkPipelineLayout lay
         throw std::invalid_argument("Path tracing supports 1 to 8 samples per frame and 0 to 16 indirect bounces");
     settings = options;
     if (computeSets.empty()) {
-        batch.graphics(pipeline, layout, referenceFormat, {fullscreenVS, shader}, Raster::Display);
+        batch.graphics(pipeline, layout, referenceFormat, {fullscreenVS, shader}, Raster::Display, {}, "pathTrace");
     } else {
         const VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(ReferencePush)};
         VkPipelineLayoutCreateInfo info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
@@ -35,7 +35,7 @@ void PathTracer::init(Device& device, PipelineBatch& batch, VkPipelineLayout lay
         info.pushConstantRangeCount = 1;
         info.pPushConstantRanges = &range;
         check(vkCreatePipelineLayout(device.handle,&info,nullptr,&computeLayout),"Create software reference layout");
-        batch.compute(pipeline, computeLayout,shader);
+        batch.compute(pipeline, computeLayout,shader,"pathTrace");
     }
 }
 

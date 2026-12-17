@@ -53,9 +53,9 @@ void RayQueue::init(Device& device, PipelineBatch& batch, std::span<const VkDesc
     info.setLayoutCount = uint32_t(sets.size());
     info.pSetLayouts = sets.data();
     check(vkCreatePipelineLayout(device.handle,&info,nullptr,&layout),"Create ray queue layout");
-    batch.compute(classify,layout,shaders.classify);
-    batch.compute(base,layout,shaders.grouped);
-    batch.compute(film,layout,shaders.groupedFilm);
+    batch.compute(classify,layout,shaders.classify,"classify");
+    batch.compute(base,layout,shaders.grouped,"groupedGather");
+    batch.compute(film,layout,shaders.groupedFilm,"groupedGatherFilm");
 }
 
 void RayQueue::record(VkCommandBuffer cmd, VkExtent2D extent, VkBuffer work, const glm::mat4& camera,

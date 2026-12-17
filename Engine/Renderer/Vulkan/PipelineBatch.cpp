@@ -23,22 +23,23 @@ unsigned pipeline_jobs::execute(std::span<Job> jobs, unsigned workers) {
 }
 
 void PipelineBatch::graphics(VkPipeline& out, VkPipelineLayout layout, VkFormat format, ShaderPair shaders,
-                             Raster pass, std::span<const VkFormat> targets) {
+                             Raster pass, std::span<const VkFormat> targets, std::string_view label) {
     const auto size = shaders.vertex.size_bytes()+shaders.fragment.size_bytes()+shaders.shadowVertex.size_bytes();
-    jobs.push_back({size,[this,&out,layout,format,shaders,pass,size,
+    jobs.push_back({size,[this,&out,layout,format,shaders,pass,size,label,
                           outputs = std::vector<VkFormat>(targets.begin(),targets.end())] {
         static constexpr std::array names{"forward","blended","shadow","cutoutShadow","visibility","cutoutVisibility",
             "gBuffer","resolve","lighting","overlay","display","scatter","pick","decalHistory","canvas"};
         static_assert(names.size()==size_t(Raster::Canvas)+1);
-        trace::Span job(trace::Kind::PipelineJob,size,size_t(pass)<names.size() ? names[size_t(pass)] : "graphics");
+        const auto fallback = size_t(pass)<names.size() ? names[size_t(pass)] : "graphics";
+        trace::Span job(trace::Kind::PipelineJob,size,label.empty() ? fallback : label);
         out = device.pipeline(layout,format,shaders,pass,outputs);
     }});
 }
 
 void PipelineBatch::compute(VkPipeline& out, VkPipelineLayout layout, std::span<const uint32_t> shader,
-                            VkPipelineCreateFlags flags) {
-    jobs.push_back({shader.size_bytes(),[this,&out,layout,shader,flags] {
-        trace::Span job(trace::Kind::PipelineJob,shader.size_bytes(),"compute");
+                            std::string_view label, VkPipelineCreateFlags flags) {
+    jobs.push_back({shader.size_bytes(),[this,&out,layout,shader,label,flags] {
+        trace::Span job(trace::Kind::PipelineJob,shader.size_bytes(),label);
         out = device.computePipeline(layout,shader,flags);
     }});
 }

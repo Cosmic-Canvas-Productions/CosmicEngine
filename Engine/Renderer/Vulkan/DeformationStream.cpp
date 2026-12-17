@@ -79,7 +79,7 @@ void DeformationStream::initSkin(Device& device, PipelineBatch& batch, uint32_t 
     pipeline.setLayoutCount = 1;
     pipeline.pSetLayouts = &bindings;
     check(vkCreatePipelineLayout(device.handle,&pipeline,nullptr,&skinLayout),"Create skin pipeline layout");
-    batch.compute(skin,skinLayout,skinCS);
+    batch.compute(skin,skinLayout,skinCS,"skin");
 }
 
 void DeformationStream::initFrame(Device& device, PoseFrame& frame, VkBuffer vertices) const {

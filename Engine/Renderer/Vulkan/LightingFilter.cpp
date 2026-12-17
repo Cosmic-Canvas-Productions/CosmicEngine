@@ -82,13 +82,18 @@ void LightingFilter::init(Device& device, PipelineBatch& batch, VkPipelineLayout
     const std::span<const uint32_t> code[] = {shaders.gather, shaders.gatherDirect, reprojectLightPS, wavelet1PS, wavelet2PS, wavelet4PS, wavelet8PS};
     const uint32_t count[] = {shaders.gatherDirect.empty() ? 3u : 2u,1,4,3,2,2,2};
     const VkFormat formats[] = {hdrFormat, hdrFormat, hdrFormat, hdrFormat};
+    static constexpr std::array names{"gather","directLight","reprojectLight","wavelet1","wavelet2","wavelet4","wavelet8"};
+    static_assert(names.size()==std::size(code));
     for (size_t i = queue ? 1u : 0u; i < pipelines.size(); ++i)
-        if (!code[i].empty()) batch.graphics(pipelines[i], layout, hdrFormat, {fullscreenVS, code[i]}, Raster::Display, {formats, count[i]});
+        if (!code[i].empty()) batch.graphics(pipelines[i], layout, hdrFormat, {fullscreenVS, code[i]},
+                                             Raster::Display, {formats, count[i]}, names[i]);
     thinSheets = device.thinSheets;
     if (!queue && !shaders.gatherFilm.empty())
-        batch.graphics(gatherFilm, layout, hdrFormat, {fullscreenVS, shaders.gatherFilm}, Raster::Display, {formats, count[0]});
+        batch.graphics(gatherFilm, layout, hdrFormat, {fullscreenVS, shaders.gatherFilm},
+                       Raster::Display, {formats, count[0]}, "gatherFilm");
     if (!shaders.gatherDirect.empty() && !shaders.gatherDirectFilm.empty())
-        batch.graphics(gatherDirectFilm, layout, hdrFormat, {fullscreenVS, shaders.gatherDirectFilm}, Raster::Display);
+        batch.graphics(gatherDirectFilm, layout, hdrFormat, {fullscreenVS, shaders.gatherDirectFilm},
+                       Raster::Display, {}, "directLightFilm");
 }
 
 void LightingFilter::record(VkCommandBuffer cmd, FilterStep step, VkPipelineLayout layout, VkExtent2D extent,

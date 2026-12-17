@@ -246,6 +246,8 @@ void run(SDL_Window& window, RayMode mode) {
         unsigned uploads = 0, overlaps = 0;
         for (const auto& event : std::span(events).first(page.count)) {
             const std::string_view label(event.label.data());
+            require(event.kind != trace::Kind::ResourceBytes || label != "displayTables",
+                    "Display storage duplicated during library exchange");
             if (event.kind == trace::Kind::Allocation && label == "geometryOverlap")
                 overlaps += event.value > renderer.memoryStats().allocatedBytes();
             if (event.kind != trace::Kind::RenderStage) continue;
