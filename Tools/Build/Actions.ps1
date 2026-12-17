@@ -28,6 +28,10 @@ function Invoke-CosmicTests([string] $TargetName) {
     if ($target -eq 'PerformanceTests') {
         Invoke-CosmicCommand ctest @('--test-dir',$paths.Core,'-C',$nativeConfig,'--no-tests=error','--output-on-failure','-R','^core\.telemetry$')
         Invoke-CosmicCommand python @('-B',"$repo/Tests/Performance.py",'-v')
+        if ($IsWindows) {
+            $probe=Join-Path $paths.Core "$nativeConfig/CosmicTelemetryTests.exe"
+            Invoke-CosmicCommand python @('-B',"$repo/Tests/FailureReport.py",$probe,"$($paths.Tests)/Performance-$id")
+        }
         return
     }
     if ($target -in 'Shader','BuildPolicy') {

@@ -1,4 +1,5 @@
 #include "Diagnostics.hpp"
+#include "FailureJournal.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -62,6 +63,12 @@ DiagnosticLog::DiagnosticLog(size_t capacity, std::pmr::memory_resource* storage
 
 void DiagnosticLog::write(Severity severity, std::string_view category, std::string_view message,
                           LogSource source, bool shortened) {
+    if (failure::enabled() && severity!=Severity::Info) {
+        auto ids=trace::current().ids;
+        if (source.generation) { ids.world=source.generation; ids.tick=source.tick; }
+        failure::record(severity==Severity::Error ? failure::Phase::Error : failure::Phase::Warning,
+                        trace::Kind::Count,ids,uint64_t(source.phase));
+    }
     static_assert(LogRecord::categoryCapacity <= UINT8_MAX && LogRecord::messageCapacity <= UINT16_MAX);
     std::lock_guard lock(mutex);
     if (written == UINT64_MAX) throw std::overflow_error("Diagnostic sequence exhausted");

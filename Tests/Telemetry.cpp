@@ -1,4 +1,6 @@
 #include <Core/Telemetry.hpp>
+#include <Core/Diagnostics.hpp>
+#include <Core/FailureJournal.hpp>
 #include <Core/FrameScheduler.hpp>
 #include <Core/WorkBatch.hpp>
 #include "AllocationProbe.hpp"
@@ -7,6 +9,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -164,9 +167,16 @@ void scheduling() {
                 r.counter(Kind::Join).count == (helpers ? 2 : 0), "Queue delay and join counts");
         std::array<Event,64> events{};
         const auto page = r.read(0,events);
-        uint64_t completed{};
-        for (size_t i = 0; i < page.count; ++i)
+        uint64_t completed{}, frames{};
+        for (size_t i = 0; i < page.count; ++i) {
             if (events[i].kind == Kind::Worker) completed += events[i].value;
+            if (events[i].kind==Kind::Frame) {
+                require(events[i].ids.tick==2 && events[i].ids.frame==1 &&
+                        std::string_view(events[i].label.data())==(frames ? "" : "retry"),"Wrong frame attempt");
+                ++frames;
+            }
+        }
+        require(frames==2,"Lost frame attempt");
         require(completed == 256 && !page.missed, "Lost job counts");
         invalid([&] { work.run(64,[](size_t i) { if (i == 3) throw std::invalid_argument("worker"); }); });
         require(r.counter(Kind::Batch).failures == 1, "Missing failed batch");
@@ -245,10 +255,50 @@ void emit() {
     r.configure(1,false);
     std::cout << json(r,0,8) << '\n';
 }
+
+// Only this probe has a deliberate abrupt exit. No shutdown or trace flush
+// is possible. The supervisor must recover solely from committed records.
+int interruption(std::string_view command) {
+    using namespace cosmic;
+    Recorder recorder;
+    if (!failure::enabled()) return 74;
+    Binding bound(recorder,{41,123,7,9});
+    failure::signal(failure::Phase::Submitted,0,9);
+    sample(Kind::UploadBytes,8388608,"private-asset-name");
+    { Span frame(Kind::Frame); }
+    { Span fixed(Kind::Fixed); }
+    DiagnosticLog diagnostics;
+    diagnostics.write(Severity::Warning,"private-category","private-warning",{7,123,0,0,LogPhase::Commit});
+    for (unsigned i=0;i<512;++i) sample(Kind::AssetBytes,i);
+    if (command=="--journal-return") {
+        Recorder verifier;
+        Binding replay(verifier,{123,123,7,0});
+        for (unsigned i=0;i<300;++i) { Span frame(Kind::Frame); }
+        return 0;
+    }
+    Binding next(recorder,{42,124,7,10});
+    diagnostics.write(Severity::Error,"private-category","private-error",{7,124,0,0,LogPhase::FixedUpdate,true});
+    if (command=="--journal-error") {
+        Span update(Kind::Gameplay);
+        throw std::runtime_error("controlled failure");
+    }
+    if (command=="--journal-device") {
+        failure::signal(failure::Phase::DeviceLost,10,9);
+        return 2;
+    }
+    Span attempt(Kind::Frame);
+    Span job(Kind::Worker);
+    std::_Exit(73);
+}
 } // namespace
 
 int main(int argc, char** argv) {
     try {
+        if (argc==2) {
+            std::string_view mode(argv[1]);
+            if (mode=="--journal-exit" || mode=="--journal-error" ||
+                mode=="--journal-return" || mode=="--journal-device") return interruption(mode);
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--json") { emit(); return 0; }
         if (argc == 2 && std::string_view(argv[1]) == "--measure") { measure(); return 0; }
         controls();

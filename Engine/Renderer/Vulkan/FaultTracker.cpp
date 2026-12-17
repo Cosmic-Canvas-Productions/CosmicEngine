@@ -1,4 +1,5 @@
 #include "FaultTracker.hpp"
+#include <Core/FailureJournal.hpp>
 #include "Device.hpp"
 
 #include <algorithm>
@@ -107,6 +108,8 @@ void FaultTracker::identify(VkPhysicalDevice physical) {
     vendorId = props.properties.vendorID;
     deviceId = props.properties.deviceID;
     driverVersion = props.properties.driverVersion;
+    failure::signal(failure::Phase::Adapter,(uint64_t(vendorId)<<32) | deviceId);
+    failure::signal(failure::Phase::Driver,driverVersion);
 }
 
 void FaultTracker::load(VkDevice device, VkQueue graphics, const DiagnosticFeatures& enabled) {
@@ -169,6 +172,7 @@ VkResult FaultTracker::observe(VkResult result, const char* operation) {
     if (result != VK_ERROR_DEVICE_LOST) return result;
     requireActive();
     failed = true;
+    failure::signal(failure::Phase::DeviceLost,recording,lastSubmitted);
     throw DeviceLost(report(operation));
 }
 

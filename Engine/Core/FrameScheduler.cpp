@@ -120,12 +120,14 @@ FrameResult FrameScheduler::advance(std::chrono::nanoseconds elapsed, const Fram
         }();
         switch (result) {
         case FrameResult::Complete:
+            attempt.finishFrame(clock.ticks());
             ++frame.index;
             frame.attempt = 0;
             if (playback) playback->complete(*this);
             break;
         case FrameResult::Retry:
         case FrameResult::Subframe:
+            attempt.finishFrame(clock.ticks(),result==FrameResult::Retry ? "retry" : "subframe");
             ++frame.attempt;
             break;
         default:
@@ -134,6 +136,7 @@ FrameResult FrameScheduler::advance(std::chrono::nanoseconds elapsed, const Fram
         phase = Phase::Idle;
         return result;
     } catch (...) {
+        attempt.finishFrame(clock.ticks());
         phase = Phase::Failed;
         closePlayback();
         throw;

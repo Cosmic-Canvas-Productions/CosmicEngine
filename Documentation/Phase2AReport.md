@@ -1,6 +1,6 @@
 # Cosmic Engine · Phase 2A implementation report
 
-Last updated 17 December · 01:56 Athens time
+Last updated 17 December · 02:03 Athens time
 
 **In progress on `codex/phase-2a`.** The local tag `baseline-phase-1c` and GitHub branch `codex/phase-1c` identify the starting source at `6674e31`. The [verified Phase 1C payload](Phase1CVerification.md#package-identity) came from `da646bd`. Preserve the original output, art, projects, saves, exports, historical builds, Hub and verification evidence. New measurements use private directories under `out/`.
 
@@ -17,7 +17,7 @@ Cosmic owns the measurement format and supports optional external profilers. Des
 | 2A.3 | CPU, jobs and fixed simulation | Passed · [Workload results](Benchmarks/Phase2A.3.json) |
 | 2A.4 | GPU, memory and streaming | Passed · [Starline](../out/Benchmarks/P2A-Trace01/Verified.json), [Sunspire and Moonwake](../out/Benchmarks/P2A-Travel03/Verified.json) |
 | 2A.5 | Shared inspection in Studio and MCP | Passed · [live viewport](../out/Logs/2aViewport01.log), [control and export checks](../out/Logs/2aStudio02.log) |
-| 2A.6 | Local failure diagnostics | Planned |
+| 2A.6 | Local failure diagnostics | Passed · [isolated failure checks](../out/Temporary/BuildLogs/933a4d47e86140d290564e931f41b5ea.log), [real Player](../out/Logs/2aPerfJournal02.log) |
 | 2A.7 | Focused improvements and verification | Planned |
 
 ## Journal
@@ -83,3 +83,15 @@ The [managed suite and dedicated stdio test](../out/Logs/2aManaged02.log) and [s
 The [live Relay test](../out/Logs/2aViewport01.log) covered 250 calls, 578 GPU intervals in 16 submissions, a consistent replay image and document replacement. A stale cursor and mode change from the previous document failed. The focused Studio suite also passed recovery, clock, handles, PNG and launch checks.
 
 A compact-layout assertion caught the first event list expanding beyond its window. After constraining the lists to the viewport, both the [compact view](../out/Benchmarks/P2A-Studio02/CompactTrace.png) and [full view](../out/Benchmarks/P2A-Studio02/EngineTrace.png) passed. The WPF and MCP pages matched exactly. The [saved trace](../out/Benchmarks/P2A-Studio02/EngineSummary.json) has 1,200 events, zero missed and no failures. The exercise rejected a stale clear and a repeated save to the same file. It also checked the original 2,360 recorded and 20 unrecorded ticks. Added these checks to the focused Studio and managed suites.
+
+### 17 December · 02:02 · Isolated post-exit reporting
+
+The optional Windows supervisor gives the child a 64 KiB local memory mapping. A bounded journal stores numeric context and fixed stage names. It omits free text, command lines, paths, dump data and task payloads. Nothing is sent off the machine. The [first tests](../out/Logs/2aFailure01.log) covered normal return, a failed gameplay scope, simulated device loss, an abrupt exit without cleanup, a pre-engine failure and torn or foreign records. The abrupt-exit report retained the last completed frame and tick, outstanding work, error phase, memory and upload bytes through wraparound.
+
+The first monitored Orbit verification mixed the last renderer context with the later headless replay. The supervisor now retains [the rendering session and the final process activity separately](../out/Benchmarks/P2A-OrbitWatch03-Trace/Report.json). The engine-only build omitted Orbit's demo assembly as intended. Running the Player suite supplied the demo. Both monitored runs reproduced the unmonitored image, all 138 matrices and zero validation errors. The next check covers the final tick of a frame, retries and a native failure before the scene opens.
+
+### 17 December · 02:03 · Failure reporting and frame identities verified
+
+The [performance and failure checks](../out/Temporary/BuildLogs/933a4d47e86140d290564e931f41b5ea.log) passed. The report test forces the second runtime past 256 events and checks the rendering session stays intact. The four connected reports were 14,629–17,127 bytes. Real Orbit checks passed with the supervisor alone and with detailed recording. The last rendered frame is 8 at tick 32, verified independently at step 32. GPU submission 8 is identifiable. CPU retries and subframes now have explicit labels and do not replace the last completed frame.
+
+A missing scene produced one [failed native Player event](../out/Benchmarks/P2A-OrbitWatch04/Failure.json). An occupied destination failed before engine initialization without disturbing the file. [Process and replay results](../out/Logs/2aPerfJournal02.log) preserve distinctions between the two failures. Device loss uses a test signal and the Vulkan mock suite. No live device was forced to fail.

@@ -1,5 +1,6 @@
 #include "PassProfiler.hpp"
 #include "HeapStats.hpp"
+#include <Core/FailureJournal.hpp>
 
 #include <cmath>
 #include <iostream>
@@ -8,7 +9,7 @@ namespace cosmic::vk {
 
 void PassProfiler::sampleMemory(const Device& device, trace::Ticket key) {
     auto* recorder = trace::current().recorder;
-    if (!recorder || !recorder->accepts(key)) return;
+    if (!recorder || (!recorder->accepts(key) && !failure::enabled())) return;
     uint64_t active{}, reserved{}, local{}, budget{};
     visitHeapStats(device,[&](const HeapMemory& heap) {
         active += heap.allocated;

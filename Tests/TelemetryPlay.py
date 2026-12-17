@@ -45,6 +45,8 @@ def verify(folder, reference):
     for kind in ("frame", "render", "gpuFrame"):
         samples = kinds[kind]
         require(sorted(int(e["frame"]) for e in samples) == list(range(1, 1606)), f"Invalid {kind} frames")
+        require(all(int(e["frame"]) * 4 == int(e["tick"]) for e in samples), f"Invalid {kind} tick")
+    require(len(kinds["playerRun"]) == 1, "Missing native Player lifetime")
     durations = {}
     observed = defaultdict(Counter)
     for event in kinds["gpuFrame"] + kinds["gpuPass"]:

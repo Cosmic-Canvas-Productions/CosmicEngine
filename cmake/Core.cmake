@@ -4,6 +4,7 @@ add_library(CosmicCore STATIC Engine/Core/WorkBatch.hpp Engine/Core/WorkBatch.cp
     Engine/Core/Paths.hpp
     Engine/Core/Diagnostics.hpp Engine/Core/Diagnostics.cpp
     Engine/Core/Telemetry.hpp Engine/Core/Telemetry.cpp Engine/Core/TraceOutput.cpp
+    Engine/Core/FailureJournal.hpp Engine/Core/FailureJournal.cpp
     Engine/Core/Playback.hpp Engine/Core/Playback.cpp
     Engine/Core/FixedStepClock.hpp Engine/Core/FixedStepClock.cpp
     Engine/Core/FrameScheduler.hpp Engine/Core/FrameScheduler.cpp)

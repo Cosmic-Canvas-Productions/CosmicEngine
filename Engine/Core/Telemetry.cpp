@@ -1,4 +1,5 @@
 #include "Telemetry.hpp"
+#include "FailureJournal.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -19,7 +20,7 @@ namespace {
 constexpr auto relaxed = std::memory_order_relaxed;
 constexpr std::array names{
     "frame", "render", "fixed", "gameplay", "batch", "dispatchDelay", "worker", "join",
-    "rendererSetup", "pipeline", "graphicsInstall", "assetOpen", "assetRead", "levelPrepare", "levelActivate",
+    "playerRun", "rendererSetup", "pipeline", "graphicsInstall", "assetOpen", "assetRead", "levelPrepare", "levelActivate",
     "gpuFrame", "gpuPass", "allocatorActive", "allocatorReserved", "driverLocal", "driverBudget",
     "workingSet", "privateCommit", "managedAllocation", "assetBytes", "uploadBytes", "retainedAssets",
     "assetPeak", "assetReuse"
@@ -58,13 +59,18 @@ Unit unit(Kind kind) noexcept {
 Recorder::Recorder(size_t capacity)
     : id(nextSession()), originNs(clockNs()), limit(capacity) {
     if (!capacity || capacity > maxCapacity) throw std::invalid_argument("Invalid telemetry capacity");
+    failure::connect();
+    if (failure::enabled()) {
+        Binding scope(*this);
+        sampleProcess(ticket({}));
+    }
 }
 
 uint64_t Recorder::nowNs() const noexcept { return clockNs() - originNs; }
 
 Recorder::Start Recorder::start() const noexcept {
     const auto mode = control.load(relaxed);
-    return {mode, (mode & 1) ? nowNs() : 0};
+    return {mode, (mode & 1) || failure::enabled() ? nowNs() : 0};
 }
 
 void Recorder::configure(uint64_t expected, bool enabled, bool clear) {
@@ -109,16 +115,25 @@ void Recorder::append(Start span, Ids ids, Kind kind, uint64_t value, bool faile
     c.last.store(value,relaxed);
     c.count.fetch_add(1,relaxed);
     if (failed) c.failures.fetch_add(1,relaxed);
-    if (!(span.control & 1)) return;
-
+    const bool journal=failure::enabled();
+    if (!(span.control & 1) && !journal) return;
     const auto end = nowNs();
+    const auto elapsed=duration && end>=span.atNs ? end-span.atNs : 0;
+    if (journal) {
+        using failure::Phase;
+        auto phase=failed ? Phase::Failed : duration ? Phase::Completed : Phase::Sample;
+        if (phase==Phase::Completed && kind==Kind::Frame && !label.empty())
+            phase=label=="retry" ? Phase::Retry : Phase::Subframe;
+        failure::record(phase,kind,ids,value,elapsed);
+    }
+    if (!(span.control & 1)) return;
     const auto thread = threadId();
     std::lock_guard lock(guard);
     // A worker can retire after stop, clear or a new capture. Its sample
     // must not cross that boundary or touch a released ring.
     if (span.control != control.load(relaxed) || last == std::numeric_limits<uint64_t>::max()) return;
     auto& event = events[size_t(last % limit)];
-    event = {++last, duration ? span.atNs : end, duration && end >= span.atNs ? end - span.atNs : 0,
+    event = {++last, duration ? span.atNs : end, elapsed,
              value,ids,thread,kind,failed,{}};
     const auto length = std::min(label.size(),event.label.size() - 1);
     for (size_t i = 0; i < length; ++i) {
@@ -138,13 +153,15 @@ void Recorder::sample(Ids ids, Kind kind, uint64_t value, std::string_view label
 
 void Recorder::resolve(Ticket key, Kind kind, uint64_t value, std::string_view label) noexcept {
     if (accepts(key)) append({key.control,0},key.ids,kind,value,false,label,false);
+    else if (!key && key.session==id && failure::enabled())
+        failure::record(failure::Phase::Sample,kind,key.ids,value);
 }
 
 Ticket ticket() noexcept { return active.recorder ? active.recorder->ticket(active.ids) : Ticket{}; }
 
 void sampleProcess(Ticket key) noexcept {
 #ifdef _WIN32
-    if (!active.recorder || !active.recorder->accepts(key)) return;
+    if (!active.recorder || (!active.recorder->accepts(key) && !failure::enabled())) return;
     PROCESS_MEMORY_COUNTERS_EX state{};
     state.cb = sizeof(state);
     if (GetProcessMemoryInfo(GetCurrentProcess(),reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&state),state.cb)) {
@@ -163,7 +180,10 @@ Binding::~Binding() { active = previous; }
 Span::Span(Kind type, uint64_t value, std::string_view description, bool observe) noexcept
     : context(observe ? active : Context{}),
       started(context.recorder ? context.recorder->start() : Recorder::Start{}),
-      detail(value), label(description), exceptions(context.recorder ? std::uncaught_exceptions() : 0), kind(type) {}
+      detail(value), label(description), exceptions(context.recorder ? std::uncaught_exceptions() : 0), kind(type) {
+    if (context.recorder && failure::enabled())
+        failure::record(failure::Phase::Started,kind,context.ids,detail);
+}
 
 Span::~Span() {
     if (context.recorder)

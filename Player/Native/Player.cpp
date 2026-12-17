@@ -734,6 +734,7 @@ static int32_t runPlayer(
             }
         };
         try {
+            trace::Span session(trace::Kind::PlayerRun);
             *output = play(source,catalog,capture,cache,csv,*settings,callback,context,profiler);
         } catch (...) {
             try { finish(); }

@@ -1,5 +1,6 @@
 #include <Renderer/Renderer.hpp>
 #include <Core/Paths.hpp>
+#include <Core/FailureJournal.hpp>
 #include <Renderer/RendererRestart.hpp>
 #include "Device.hpp"
 #include "CanvasPass.hpp"
@@ -1892,10 +1893,11 @@ bool Renderer::Impl::render(ViewportState& vp, const View& view, std::span<const
     device.faults.submitted();
     frame.outputReady = vp.offscreen;
     observation.ids.submission = serial;
+    if (failure::enabled()) failure::record(failure::Phase::Submitted,trace::Kind::Count,observation.ids);
     if (timed) frame.profiler.submitted(compiled.plan(),observation);
     // Capture the first submission even if a Studio session starts midway
     // through play, then sample at most once per 120 submissions per binding.
-    if (observation && (sampledSession != observation.session || sampledMode != observation.control ||
+    if ((observation || failure::enabled()) && (sampledSession != observation.session || sampledMode != observation.control ||
                         serial - sampledSerial >= 120)) {
         vk::PassProfiler::sampleMemory(device,observation);
         sampledSession = observation.session;
