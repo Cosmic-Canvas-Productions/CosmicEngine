@@ -1,8 +1,8 @@
 # Cosmic Engine · Phase 2 overnight report
 
-Last updated 17 December · 05:31 Athens time
+Last updated 17 December · 05:47 Athens time
 
-**In progress · 2E.** 212 processes passed. Targeting high-density pose publication and stale references
+**In progress · 2F.** Reviewing script dispatch, reload and persistence with the Phase 2E comparison as the control.
 
 [Phase 2A results](Phase2AReport.md) · [Roadmap](Roadmap.md#phase-2-engine-foundations) · [Build guide](Phase1CBuild.md)
 
@@ -14,7 +14,7 @@ Last updated 17 December · 05:31 Athens time
 | 2B | Scheduling and worker coordination | [Verified](Phase2B.md) · 24 stress repetitions and 12,288 paired ticks passed. |
 | 2C | Allocation budgets, ownership and lifetimes | [Verified](Phase2C.md) · bounded scratch, repeated lifetimes, memory inspection and GPU recovery passed. |
 | 2D | Background preparation and safe level changes | [Verified](Phase2D.md) · 28 of 28 candidate entries prepared. Warm native median 0.346 ms, maximum combined interruption 6.961 ms. |
-| 2E | World storage and ECS comparison | 212 processes passed. Targeting high-density pose publication and stale references |
+| 2E | World storage and ECS comparison | [Verified](Phase2E.md) · paired native and managed results. One extended slowdown retained for 2G investigation. |
 | 2F | C# interoperability, persistence and recovery | Pending |
 | 2G | Stability, compatibility and integrated verification | Pending |
 
@@ -115,3 +115,19 @@ Phase 2D checkpoint `3e8bd54` is local. The existing [seven storage and publicat
 ### 17 December · 05:31 · Three world comparisons verified
 
 [Four-worker hierarchy](../out/Benchmarks/P2E-Hierarchy01/Results.json), [single-worker hierarchy](../out/Benchmarks/P2E-Single01/Results.json) and [lightweight simulation](../out/Benchmarks/P2E-Simulation01/Results.json) passed 212 isolated processes and 14,720 measured ticks. At 100,000 dense actors the four-worker indexed backend took 0.398 ms for gameplay and 5.374 ms for Cosmic hierarchy publication. The two-level Flecs display cost 6.756 ms and used 139.3 MiB versus 74.6 MiB for the indexed hybrid. At one million lightweight actors, indexed Flecs was faster on dense and sparse populations. The packed array case won under churn and frequent overrides. No universal backend wins. Keeping Cosmic scene ownership and implementing a validated gameplay-to-scene pose binding, shared by either storage strategy.
+
+### 17 December · 05:37 · Compiled bindings and rollback tests
+
+The scale comparison is preserved at `49d1a59`. The new SDK pose binding accepts translation or matrix rows, verifies the world and binding stamp, and only changes visible actors once all affected transforms validate. [Transform, binding and motion tests](../out/Logs/p2ePoseTests01.log) passed with 1, 2, 4 and 8 workers. Across [64 paired launches](../out/Benchmarks/P2E-Bound01/Results.json), indexed dense ticks at 100,000 actors fell from 5.124 to 4.026 ms median. Sparse ticks increased from 0.124 to 0.147 ms. Testing a compact input set for sparse activity and the managed component workload.
+
+### 17 December · 05:41 · Paired publication measurements and headless tests
+
+[128 alternating launches](../out/Benchmarks/P2E-Bound02/Summary.json) with 12,800 measured ticks passed state and changed-actor checks. For 100,000 dense indexed actors, the new binding reduced the median from 4.788 to 4.074 ms and p99 from 6.334 to 5.259 ms. The compact sparse case used 59.8 MiB instead of 61.3 MiB and cost an extra 0.010 ms at the median. The existing edit path stays available, especially for sparse or variant-heavy worlds. All 13 study tests and [45 headless tests](../out/Logs/p2eHeadless02.log) passed. Added a packaged SDK consumer for the final Windows verification.
+
+### 17 December · 05:44 · Managed state and real game checks
+
+The [managed suite](../out/Logs/p2eManaged02.log) and [two passes of all four Switchyard tests](../out/Logs/p2eSwitchyard01.log) passed. Two [matched C# blocks](../out/Benchmarks/P2E-CsNext02/Comparison.json) covered 96 processes, 9,600 measured updates and 4,800 restored updates. All scene hashes, saved payloads, midpoints, final worlds and changed-row counts agreed. Four additional 65,537-script runs agreed on the dense and churn cases. No measured caller, callback or repeat callback bytes and no measured Gen 0 collections. The short C# timings varied in both managed dispatch and native publication. Repeating in both run orders with optimized JIT from startup and a longer warmup to isolate the cause.
+
+### 17 December · 05:47 · World architecture verified
+
+[Phase 2E](Phase2E.md) preserves Cosmic ownership, with opt-in native pose bindings and workload-specific gameplay storage. The [optimized managed grid](../out/Benchmarks/P2E-CsNext04/Comparison.json) passed, as did six default-runtime pairs each for [dense](../out/Benchmarks/P2E-XL0Next10/Comparison.json) and [churn](../out/Benchmarks/P2E-XL3Next10/Comparison.json) at 131,073 objects. Median totals were 4.212 to 4.141 ms and 5.062 to 4.862 ms respectively. One churn trial accounts for all 44 candidate ticks over 60 Hz. At tick 291 all stages slowed together, peaking at 206.322 ms overall. Five subsequent candidate runs peaked below 7.34 ms. This outlier remains in the results, with recurrence checks planned in 2G.

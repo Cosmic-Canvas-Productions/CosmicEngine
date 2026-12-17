@@ -4,20 +4,20 @@ This standalone program asks where Cosmic should keep frequently changing gamepl
 
 ## Build and check
 
-Run these commands from the checkout in PowerShell 7. Point `$kit` at an extracted Windows native SDK containing `lib/cmake/Cosmic`. Use a Release kit that includes the version 2 scene API. CMake downloads the pinned Flecs archive and verifies its SHA-256. For offline builds, pass `-DFETCHCONTENT_SOURCE_DIR_FLECS=<path>` for a verified local copy of those sources.
+Run these commands from the checkout in PowerShell 7. Point `$kit` at an extracted Windows native SDK containing `lib/cmake/Cosmic`. For this revision use a Release kit containing `Scene/PoseBindings.hpp`. Older kits still support the earlier study at `49d1a59`. CMake downloads the pinned Flecs archive and verifies its SHA-256. For offline builds, pass `-DFETCHCONTENT_SOURCE_DIR_FLECS=<path>` for a verified local copy of those sources.
 
 ```powershell
-$kit = (Resolve-Path 'build/Windows-128/Native/Extracted kit').Path
-$out = 'build/GameplayStudy'
+$kit = (Resolve-Path $env:COSMIC_KIT).Path
+$out = 'out/Build/win-x64/GameplayStudyKit'
 cmake -S Tools/GameplayStudy -B $out -A x64 "-DCMAKE_PREFIX_PATH=$kit"
-cmake --build $out --config Release --target CosmicGameplayStudy --parallel 1
+cmake --build $out --config Release --target CosmicGameplayStudy CosmicSaveStudy --parallel 1
 ctest --test-dir $out -C Release --output-on-failure --repeat until-fail:3
 ```
 
 To compile the engine core directly, use a fresh build directory and `-DCOSMIC_GAMEPLAY_FROM_SOURCE=ON`. This uses the headless scene dependencies. For AddressSanitizer, compile C and C++ with the same sanitizer settings and use the matching Visual Studio x64 developer shell. For example, use the following configuration and repeat the build and CTest commands above with the new `$out`.
 
 ```powershell
-$out = 'build/GameplaySanitized'
+$out = 'out/Build/win-x64/GameplaySanitized'
 cmake -S Tools/GameplayStudy -B $out -A x64 -DCOSMIC_GAMEPLAY_FROM_SOURCE=ON `
     '-DCMAKE_EXE_LINKER_FLAGS_RELEASE=/INCREMENTAL:NO /DEBUG /OPT:REF /OPT:ICF' `
     '-DCMAKE_CXX_FLAGS_RELEASE=/O2 /DNDEBUG /fsanitize=address /Z7' `
@@ -70,3 +70,32 @@ $measure = './Tools/GameplayStudy/Measure.ps1'
 - Allocation counters cover C++ allocation operators across threads and Flecs OS allocation calls during the measured ticks. They cannot establish zero total process allocations. The test excludes editor commands, scripting, physics, the renderer and display timing.
 
 See the [earlier transform study](../../Documentation/CoreEvidence.md#scene-storage) for the separate decision to keep the compiled transform graph.
+
+## Phase 2E scale comparison
+
+Set `COSMIC_KIT` to the extracted SDK directory for the kit build above. To build just the study from current source, first prepare the matching offline dependencies and Switchyard source checkout. In either case keep the Release executable fixed throughout a run. Reuse an existing CMake directory only with the same compiler, configuration and source mode.
+
+```powershell
+$out = 'out/Build/win-x64/GameplayStudy'
+$flecs = (Resolve-Path 'out/Build/win-x64/Switchyard/_deps/flecs-src').Path
+cmake -S Tools/GameplayStudy -B $out -G 'Visual Studio 18 2026' -A x64 `
+    -DCOSMIC_GAMEPLAY_FROM_SOURCE=ON -DCOSMIC_BUILD_TESTS=OFF -DCOSMIC_OFFLINE=ON `
+    "-DCOSMIC_DEPENDENCY_CACHE=$PWD/out/Cache/Dependencies" "-DFETCHCONTENT_SOURCE_DIR_FLECS=$flecs"
+cmake --build $out --config Release --target CosmicGameplayStudy --parallel 1
+ctest --test-dir $out -C Release -R '^gameplay.study.' --no-tests=error --output-on-failure
+$label = 'MyBinding01'
+python Tools/GameplayStudy/Scale.py --suite binding --name $label --revision (git rev-parse HEAD) `
+    --warmup 10 --ticks 100 --repeats 4
+python Tools/GameplayStudy/ReviewScale.py "out/Benchmarks/$label" "out/Benchmarks/$label/Summary.json"
+```
+
+Use a fresh label per comparison. For a different binary pass `--program <path>`. Use an accurate source label for a modified checkout. The four suites cover different costs.
+
+| Suite | Population | Work measured |
+| --- | --- | --- |
+| `simulation` | 10k, 100k and 1M | Gameplay, structural changes and packet extraction. No scene nodes. |
+| `single` | 10k and 100k | One-worker gameplay plus display hierarchies. |
+| `hierarchy` | 10k and 100k | Four-worker gameplay with Cosmic or an experimental Flecs display hierarchy, including inherited variants. |
+| `binding` | 10k and 100k | Same four-worker gameplay and Cosmic hierarchy with the general edit adapter or precompiled pose bindings. |
+
+The scale command is separate from the original power-of-two checkpoint benchmark. It uses decimal counts and compares a full reconstructed state plus a further tick. Each display has an actor proxy and child. No GPU or actual drawing is timed. The case order reverses on successive launches. Review verifies the plan, process order, raw row digests, tick accounting, changed-row counts, IDs and outcome equality before combining timings. Compare like cases within one suite. The private byte delta includes runtime and allocator effects across setup and warmup. Keep warmed timing, allocation counts, retained capacity and process growth separate. See [the decision and measured limits](../../Documentation/Phase2E.md).

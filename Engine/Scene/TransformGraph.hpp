@@ -116,6 +116,10 @@ private:
 
     friend class Session;
     friend struct PoseStream;
+    friend class PoseBindings;
+    enum class Write : uint8_t { Skip, Compare, Replace };
+    template<class Select, class Load>
+    uint32_t applyRows(std::span<const uint32_t> rowBySlot, Select&& select, Load&& load, WorkBatch* workers);
     explicit TransformGraph(std::pmr::memory_resource& memory);
     std::unique_ptr<TransformGraph> forkPlay();
     void exchangeScratch(TransformGraph& other) noexcept;

@@ -1,6 +1,7 @@
 #include "TransformGraph.hpp"
 #include "SlotSet.hpp"
 #include "PoseStream.h"
+#include "PoseBindings.hpp"
 #include "Session.hpp"
 
 #include <Core/WorkBatch.hpp>
@@ -24,6 +25,7 @@ namespace cosmic::scene {
 namespace {
 constexpr uint32_t blockSize = 512;
 
+template<class T=TransformGraph>
 uint64_t nextGeneration() {
     static std::atomic_uint64_t serial{};
     auto old = serial.load(std::memory_order_relaxed);
@@ -819,65 +821,73 @@ uint32_t PoseStream::apply(Session& session,uint64_t generation,WorkBatch* worke
         written.size()!=(size_t(writable)+63)/64 || stride<sizeof(glm::mat4) ||
         offset>stride-sizeof(glm::mat4) || writable>rows.size()/stride)
         throw std::invalid_argument("Invalid local pose mapping");
-    if (graph.version==UINT64_MAX) throw std::overflow_error("Scene revision exhausted");
-
-    using State=TransformGraph::State;
-    constexpr auto none=TransformGraph::none;
-    const auto load=[&](uint32_t row) noexcept {
+    using Write=TransformGraph::Write;
+    return graph.applyRows(rowBySlot,[&](uint32_t row) noexcept {
+        return row<writable && (written[row/64]&(uint64_t{1}<<(row%64))) ? Write::Compare : Write::Skip;
+    },[&](uint32_t row,const glm::mat4&) noexcept {
         glm::mat4 value;
         std::memcpy(&value,rows.data()+row*stride+offset,sizeof(value));
         return value;
-    };
+    },workers);
+}
+
+// The bridge and native gameplay use the same validated staging kernel.
+// Selection may reject stale identities. Loading an already selected row
+// must be nonthrowing since child locals are read again during commit.
+template<class Select, class Load>
+uint32_t TransformGraph::applyRows(std::span<const uint32_t> rowBySlot, Select&& select, Load&& load,
+                                   WorkBatch* workers) {
+    static_assert(std::is_nothrow_invocable_r_v<glm::mat4,Load,uint32_t,const glm::mat4&>);
+    if (version==UINT64_MAX) throw std::overflow_error("Scene revision exhausted");
     try {
-        graph.orderedRanges(workers,[&](uint32_t slot) {
+        orderedRanges(workers,[&](uint32_t slot) {
             const auto row=rowBySlot[slot];
-            const auto parent=graph.links[slot].parent;
-            auto& visit=graph.visits[slot];
-            const auto& original=graph.locals[slot];
-            const bool supplied=row<writable && (written[row/64]&(uint64_t{1}<<(row%64)));
-            const auto proposed=supplied ? load(row) : original;
-            if (supplied && !equal(original,proposed)) {
+            const auto parent=links[slot].parent;
+            auto& visit=visits[slot];
+            const auto& original=locals[slot];
+            const auto operation=row==none ? Write::Skip : select(row);
+            const auto proposed=operation==Write::Skip ? original : load(row,original);
+            if (operation==Write::Replace || (operation==Write::Compare && !PoseStream::equal(original,proposed))) {
                 validate(proposed);
                 visit.edit=row;
             }
-            if (visit.edit==none && (parent==none || graph.visits[parent].state==State::Clean)) {
-                graph.staged[slot]=graph.worlds[slot];
+            if (visit.edit==none && (parent==none || visits[parent].state==State::Clean)) {
+                staged[slot]=worlds[slot];
                 return;
             }
             visit.state=State::Pending;
             const auto& local=visit.edit==none ? original : proposed;
-            if (parent==none) graph.staged[slot]=local;
+            if (parent==none) staged[slot]=local;
             else {
-                graph.staged[slot]=compose(graph.staged[parent],local);
-                validate(graph.staged[slot]);
+                staged[slot]=compose(staged[parent],local);
+                validate(staged[slot]);
             }
         });
     } catch (...) {
         // A worker can reject a descendant after a sibling finished.
         // Leave the previous matrices and change list entirely intact.
-        std::ranges::fill(graph.visits,TransformGraph::Visit{});
+        std::ranges::fill(visits,TransformGraph::Visit{});
         throw;
     }
 
     // The pending list is preallocated for the complete generation.
     // The old public state remains untouched until every worker joined.
-    auto& pending=graph.pending;
     pending.clear();
     uint32_t count{};
-    for (uint32_t slot=0;slot<graph.size();++slot) {
-        auto& visit=graph.visits[slot];
+    for (uint32_t slot=0;slot<size();++slot) {
+        auto& visit=visits[slot];
         if (visit.state==State::Clean) continue;
         pending.push_back(slot);
         if (visit.edit!=none) {
             ++count;
-            graph.locals[slot]=graph.links[slot].parent==none ? graph.staged[slot] : load(visit.edit);
+            locals[slot]=links[slot].parent==none ? staged[slot] : load(visit.edit,locals[slot]);
         }
         visit={};
     }
     if (count) {
-        graph.worlds.swap(graph.staged);
-        graph.published.swap(pending);
-        ++graph.version;
+        worlds.swap(staged);
+        published.swap(pending);
+        ++version;
     }
     return count;
 }
@@ -1020,6 +1030,122 @@ void TransformGraph::apply(std::span<const TransformEdit> batch, std::optional<u
     clearScratch();
     published.swap(pending);
     ++version;
+}
+
+PoseBindings::PoseBindings(const TransformGraph& graph, uint32_t rowCount, std::span<const Binding> bindings)
+    : token(nextGeneration<PoseBindings>()), generation(graph.generation()) {
+    if (bindings.size()>rowCount || rowCount>graph.size())
+        throw std::invalid_argument("Invalid pose binding capacity");
+    rows.resize(rowCount);
+    active.reserve(bindings.size());
+    replacements.reserve(bindings.size());
+    bySlot.assign(graph.size(),UINT32_MAX);
+    for (const auto& entry : bindings) {
+        if (entry.row>=rowCount || !entry.actor || !graph.contains(entry.target))
+            throw std::invalid_argument("Invalid pose binding");
+        const auto slot=entry.target.slot;
+        auto& row=rows[entry.row];
+        if (row.expected || bySlot[slot]!=UINT32_MAX)
+            throw std::invalid_argument("Repeated pose target or source row");
+        row={entry.actor,entry.actor,slot,false};
+        bySlot[slot]=entry.row;
+        active.push_back(entry.row);
+    }
+    // Mapping a small subset should not force a full graph walk. The
+    // ordinary edit path already expands affected descendants efficiently.
+    if (active.size()<=graph.size()/8) {
+        std::vector<uint32_t>{}.swap(bySlot);
+        edits.reserve(active.size());
+    } else std::vector<uint32_t>{}.swap(active);
+}
+
+PoseBindings::Stamp PoseBindings::stamp(const TransformGraph& graph) const {
+    if (generation!=graph.generation()) throw std::logic_error("Stale pose world");
+    return {token,generation,graph.revision()};
+}
+
+ObjectId PoseBindings::published(uint32_t row) const {
+    if (row>=rows.size() || !rows[row].expected) throw std::invalid_argument("Unmapped pose row");
+    return rows[row].visible;
+}
+
+void PoseBindings::replace(uint32_t row, ObjectId expected, ObjectId next) {
+    if (!expected || !next || expected==next || row>=rows.size() || rows[row].expected!=expected)
+        throw std::invalid_argument("Invalid pose actor replacement");
+    token=nextGeneration<PoseBindings>();
+    auto& binding=rows[row];
+    if (!binding.pending) replacements.push_back(row);
+    binding.pending=true;
+    binding.expected=next;
+}
+
+uint64_t PoseBindings::reservedBytes() const noexcept {
+    return rows.capacity()*sizeof(Row)+edits.capacity()*sizeof(TransformEdit)+
+           (bySlot.capacity()+active.capacity()+replacements.capacity())*sizeof(uint32_t);
+}
+
+template<class T>
+uint32_t PoseBindings::submit(TransformGraph& graph, Stamp expected, std::span<const T> values,
+                              WorkBatch* workers) {
+    if (stamp(graph)!=expected) throw std::logic_error("Stale pose publication");
+    if (values.size()!=rows.size()) throw std::invalid_argument("Wrong pose row count");
+    using Write=TransformGraph::Write;
+    const auto select=[&](uint32_t i) {
+        const auto& row=rows[i];
+        if (values[i].actor!=row.expected) throw std::invalid_argument("Stale gameplay actor");
+        return row.pending ? Write::Replace : Write::Compare;
+    };
+    const auto load=[&](uint32_t i,[[maybe_unused]] const glm::mat4& original) noexcept {
+        if constexpr (std::is_same_v<T,Translation>) {
+            auto result=original;
+            result[3]=glm::vec4(values[i].local,1);
+            return result;
+        } else return values[i].local;
+    };
+    uint32_t count{};
+    if (bySlot.empty()) {
+        edits.clear();
+        for (auto i : active) {
+            const auto operation=select(i);
+            const auto slot=rows[i].target;
+            const auto& original=graph.locals[slot];
+            if constexpr (std::is_same_v<T,Translation>) {
+                if (operation==Write::Compare && glm::vec3(original[3])==values[i].local) continue;
+            } else if (operation==Write::Compare && PoseStream::equal(original,values[i].local)) continue;
+            edits.push_back({{generation,slot},load(i,original),{}});
+        }
+        graph.apply(edits,expected.revision,workers);
+        count=uint32_t(edits.size());
+    } else count=graph.applyRows(bySlot,select,load,workers);
+    for (auto i : replacements) {
+        auto& row=rows[i];
+        row.visible=row.expected;
+        row.pending=false;
+    }
+    replacements.clear();
+    return count;
+}
+
+uint32_t PoseBindings::publish(TransformGraph& graph, Stamp expected, std::span<const Translation> values,
+                               WorkBatch* workers) {
+    return submit(graph,expected,values,workers);
+}
+
+uint32_t PoseBindings::publish(TransformGraph& graph, Stamp expected, std::span<const Matrix> values,
+                               WorkBatch* workers) {
+    return submit(graph,expected,values,workers);
+}
+
+uint32_t PoseBindings::publish(Session& play, Stamp expected, std::span<const Translation> values,
+                               WorkBatch* workers) {
+    if (!play.simulation) throw std::logic_error("No play session for poses");
+    return submit(*play.simulation,expected,values,workers);
+}
+
+uint32_t PoseBindings::publish(Session& play, Stamp expected, std::span<const Matrix> values,
+                               WorkBatch* workers) {
+    if (!play.simulation) throw std::logic_error("No play session for poses");
+    return submit(*play.simulation,expected,values,workers);
 }
 
 } // namespace cosmic::scene

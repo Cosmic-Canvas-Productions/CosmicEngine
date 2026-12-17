@@ -4,7 +4,7 @@ set(yyjson_dir "${CMAKE_CURRENT_BINARY_DIR}/yyjson-0.13.0")
 cosmic_sources(yyjson-0.13.0 yyjson.c yyjson.h LICENSE)
 
 add_library(CosmicScene STATIC
-    Engine/Scene/TransformGraph.hpp Engine/Scene/TransformGraph.cpp Engine/Scene/PoseStream.h
+    Engine/Scene/TransformGraph.hpp Engine/Scene/TransformGraph.cpp Engine/Scene/PoseStream.h Engine/Scene/PoseBindings.hpp
     Engine/Scene/Document.hpp Engine/Scene/Document.cpp Engine/Scene/Json.h Engine/Scene/AssetIds.hpp
     Engine/Core/RigidBody.h Engine/Core/BodyRules.hpp
     Engine/Scene/Body.hpp Engine/Scene/Body.cpp
@@ -48,6 +48,7 @@ if(COSMIC_BUILD_TESTS)
         set_tests_properties(scene.${name} PROPERTIES TIMEOUT 60 LABELS cpu)
     endfunction()
     cosmic_scene_test(transforms TransformGraph)
+    cosmic_scene_test(bindings PoseBindings)
     add_executable(CosmicMeasureTransforms Tools/MeasureTransforms.cpp)
     target_link_libraries(CosmicMeasureTransforms PRIVATE Cosmic::Scene)
     cosmic_warnings(CosmicMeasureTransforms)

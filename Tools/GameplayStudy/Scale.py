@@ -24,6 +24,11 @@ def cases(suite):
                 if mode == "variants":
                     configs += [("shared4", "cosmic"), ("shared4", "flecs")]
                 yield count, mode, configs
+    elif suite == "binding":
+        for count in (10000, 100000):
+            for mode in MODES:
+                yield count, mode, [(store, graph) for store in ("pools4", "indexed4")
+                                    for graph in ("cosmic", "bound")]
     elif suite == "simulation":
         for count in (10000, 100000, 1000000):
             for mode in MODES:
@@ -104,7 +109,7 @@ if __name__ == "__main__":
     parser.add_argument("--name", required=True)
     parser.add_argument("--revision", required=True)
     parser.add_argument("--compiler", default="MSVC Release")
-    parser.add_argument("--suite", choices=["hierarchy", "simulation", "single"], required=True)
+    parser.add_argument("--suite", choices=["hierarchy", "simulation", "single", "binding"], required=True)
     parser.add_argument("--repeats", type=int, default=2)
     parser.add_argument("--warmup", type=int, default=10)
     parser.add_argument("--ticks", type=int, default=100)

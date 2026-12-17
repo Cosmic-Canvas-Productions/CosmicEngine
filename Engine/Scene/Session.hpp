@@ -268,6 +268,7 @@ private:
     friend class SceneLoad;
     friend class LevelLoad;
     friend struct PoseStream;
+    friend class PoseBindings;
     template<class Slots> void collectPlaySlots(Slots& result) const;
     Session(Document scene, size_t historyBudget, std::shared_ptr<std::pmr::memory_resource> storage);
     void enterLevel(Revision expected, std::span<const PlayReserve> requests, size_t byteLimit,

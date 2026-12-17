@@ -61,14 +61,14 @@ public:
     Store store;
     std::unique_ptr<Publication> view;
     std::unique_ptr<FlecsPublication> hierarchy;
-    Trial(Mode scenario, const Snapshot& start, bool graph, bool individual, bool ecsGraph=false)
+    Trial(Mode scenario, const Snapshot& start, bool graph, bool individual, bool ecsGraph=false, bool bind=false)
         : mode(scenario), count(uint32_t(start.rows.size())), last(start.last), tick(start.tick),
           out(count), store(start,individual) {
         if (ecsGraph) {
             if constexpr (requires { store.runtime(); })
                 hierarchy=std::make_unique<FlecsPublication>(store.runtime(),start);
             else throw std::invalid_argument("Flecs publication requires an ECS backend");
-        } else if (graph) view = std::make_unique<Publication>(start,Store::threaded,store.sharedWorkers());
+        } else if (graph) view = std::make_unique<Publication>(start,Store::threaded,store.sharedWorkers(),bind);
     }
 
     Sample step(bool clear = false) {
@@ -230,7 +230,7 @@ inline uint32_t number(std::string_view input, uint32_t max) {
 // lightweight gameplay rows need no scene objects or large temporary saves.
 template<class Store>
 void scale(std::span<char*> args) {
-    check(args.size()==8,"Use BACKEND --scale CASE COUNT WARMUP TICKS none|cosmic|flecs");
+    check(args.size()==8,"Use BACKEND --scale CASE COUNT WARMUP TICKS none|cosmic|flecs|bound");
     const auto selected=std::ranges::find(names,std::string_view(args[3]));
     check(selected!=names.end(),"Unknown scale scenario");
     const auto scenario=Mode(selected-names.begin());
@@ -238,12 +238,13 @@ void scale(std::span<char*> args) {
     const auto warmup=number(args[5],1000), ticks=number(args[6],10000);
     const std::string_view graph=args[7];
     check(count==10'000 || count==100'000 || count==1'000'000,"Use a supported scale population");
-    check(graph=="none" || (count<=100'000 && (graph=="cosmic" || graph=="flecs")),
+    check(graph=="none" || (count<=100'000 && (graph=="cosmic" || graph=="flecs" || graph=="bound")),
           "Large populations are simulation-only");
     std::vector<Sample> samples(ticks);
     auto input=make(scenario,count);
     auto create=[&](const Snapshot& snapshot) {
-        return std::make_unique<Trial<Store>>(scenario,snapshot,graph=="cosmic",false,graph=="flecs");
+        return std::make_unique<Trial<Store>>(scenario,snapshot,graph=="cosmic" || graph=="bound",
+                                              false,graph=="flecs",graph=="bound");
     };
     const auto initial=privateBytes();
     const auto a=Clock::now();

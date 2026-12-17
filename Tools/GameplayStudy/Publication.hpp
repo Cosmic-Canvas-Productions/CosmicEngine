@@ -2,6 +2,7 @@
 
 #include <Core/WorkBatch.hpp>
 #include <Scene/TransformGraph.hpp>
+#include <Scene/PoseBindings.hpp>
 #include "Scenario.hpp"
 #include <limits>
 #include <memory>
@@ -13,6 +14,7 @@ namespace study {
 // happens to inherit the exact same pose as the previous occupant.
 class Publication final {
     using Graph = cosmic::scene::TransformGraph;
+    using Map = cosmic::scene::PoseBindings;
     std::unique_ptr<cosmic::WorkBatch> owned;
     cosmic::WorkBatch* workers;
     std::unique_ptr<Graph> graph;
@@ -20,7 +22,14 @@ class Publication final {
     std::vector<Packet> accepted;
     std::vector<uint64_t> expected;
     std::vector<cosmic::scene::TransformEdit> edits;
+    std::unique_ptr<Map> bound;
+    std::vector<Map::Translation> positions;
+    std::vector<uint32_t> rowByActor;
+    uint32_t count;
     uint64_t highWater;
+    uint32_t rowFor(uint32_t slot) const {
+        return rowByActor.empty() ? slot : rowByActor.at(slot);
+    }
 
     static glm::mat4 pose(const Packet& p) {
         glm::mat4 m(1);
@@ -36,8 +45,12 @@ class Publication final {
     }
 
 public:
-    Publication(const Snapshot& start, bool threaded, cosmic::WorkBatch* shared)
-        : workers(shared), accepted(start.rows.size()), expected(start.rows.size()), highWater(start.last) {
+    Publication(const Snapshot& start, bool threaded, cosmic::WorkBatch* shared, bool bind=false)
+        : workers(shared), count(uint32_t(start.rows.size())), highWater(start.last) {
+        if (!bind) {
+            accepted.resize(start.rows.size());
+            expected.resize(start.rows.size());
+        }
         if (threaded && !shared) {
             owned = std::make_unique<cosmic::WorkBatch>(4);
             workers = owned.get();
@@ -53,21 +66,49 @@ public:
             transforms.push_back({id+1,id,fixture()});
             if (unit.motor) {
                 active.push_back(slot);
-                expected[slot] = p.id;
+                if (!bind) expected[slot] = p.id;
             }
-            accepted[slot] = p;
+            if (!bind) accepted[slot] = p;
         }
-        edits.reserve(active.size());
+        if (!bind) edits.reserve(active.size());
         graph = std::make_unique<Graph>(transforms);
+        if (bind) {
+            std::vector<Map::Binding> entries;
+            entries.reserve(active.size());
+            positions.resize(active.size());
+            if (active.size()!=count) rowByActor.resize(count,UINT32_MAX);
+            for (uint32_t row=0;row<active.size();++row) {
+                const auto slot=active[row];
+                if (!rowByActor.empty()) rowByActor[slot]=row;
+                entries.push_back({row,start.rows[slot].key.id,graph->at(2*slot)});
+            }
+            bound=std::make_unique<Map>(*graph,uint32_t(positions.size()),entries);
+        }
     }
 
     void replace(const Key& key) {
+        if (bound) {
+            check(key.id>highWater,"Bad replacement identity");
+            const auto row=rowFor(key.slot);
+            bound->replace(row,bound->published(row),key.id);
+            highWater=key.id;
+            return;
+        }
         check(key.slot < expected.size() && expected[key.slot] && key.id > highWater,
               "Invalid publication replacement");
         expected[key.slot] = highWater = key.id;
     }
 
     uint32_t submit(std::span<const Packet> out) {
+        if (bound) {
+            check(count==out.size(),"Wrong pose packet count");
+            const auto stamp=bound->stamp(*graph);
+            for (size_t row=0;row<active.size();++row) {
+                const auto& value=out[active[row]];
+                positions[row]={value.id,{value.x,0,value.z}};
+            }
+            return bound->publish(*graph,stamp,positions,workers);
+        }
         check(out.size() == accepted.size(),"Invalid packet count");
         edits.clear();
         const auto generation = graph->generation();
@@ -89,7 +130,8 @@ public:
 
     void verify(const Snapshot& state) const {
         const auto matrices = graph->matrices();
-        check(state.rows.size() == accepted.size() && matrices.size() == 2*accepted.size(),
+        check(state.rows.size() == count &&
+              matrices.size() == 2*state.rows.size(),
               "Published graph size changed");
         for (const auto& row : state.rows) {
             const auto slot = row.key.slot;
@@ -97,7 +139,8 @@ public:
             auto child = fixture();
             child[3].x += p.x;
             child[3].z += p.z;
-            check(accepted[slot] == p && matrices[2*slot] == pose(p) && matrices[2*slot+1] == child,
+            const bool valid=bound ? (!row.motor || bound->published(rowFor(slot))==p.id) : accepted[slot]==p;
+            check(valid && matrices[2*slot] == pose(p) && matrices[2*slot+1] == child,
                   "Published a wrong actor or world transform");
         }
     }

@@ -52,3 +52,16 @@ Each process runs one workload on one implementation with one or four workers. I
 - Churn toggles docking on one actor in 128, changes conveyor behavior on one in 256 and replaces a gameplay ID on one in 1,024.
 
 The reviewer reports the median of process medians, the pooled P99 and all steps beyond a 120 Hz interval. Treat that interval as context. A real game also needs time for input, physics, audio, graphics and engine work. Allocation totals cover managed callbacks, the measured calling thread, instrumented C++ allocations and Flecs counters in the study, each with its own scope.
+
+## Comparing engine revisions
+
+[Compare.py](Components/Compare.py) accepts matched `Measure.ps1` directories. The current source-mode study can build `CosmicYardStudy` alongside `CosmicGameplayStudy` in the same standalone build tree. For a native-only change copy and hash-check the same managed driver and game DLLs in both directories, then replace only the engine library in the candidate copy. For a managed change retain separate runtime directories. Record compiler, runtime, power settings if changed and the binary hashes. Use fresh output directories for every measurement and rotate which binary runs first.
+
+```powershell
+$study = "$PWD/Tools/GameplayStudy/Components"
+$results = "$PWD/out/Benchmarks"
+python "$study/Compare.py" --pair "$results/Before01" "$results/After01" `
+    --pair "$results/Before02" "$results/After02" --output "$results/After02/Comparison.json"
+```
+
+The comparison reruns each grid’s reviewer and checks the authored file, midpoint, final state, script count, saved payload and per-tick change history across binaries. The grid summary includes medians across matched blocks. Its p99 entry is the median of the individual grid p99s. Run the same command with `--single` for repeated profiled single cases, directing each pair to the two case directories containing `Report.json`. That mode uses the median of process medians, pools individual measured ticks for p99, and keeps both halves of each trial. Cold, default-tiered, optimized-from-start and longer-warmup runs each need their own comparison.
