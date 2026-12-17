@@ -176,6 +176,39 @@ def check_library(tool, kit, work):
     print("Imported library, relative glTF and GLB dependencies and unsafe paths passed", flush=True)
 
 
+def compare_plan(development, kit, work, source, destination, reviewed):
+    """Compare the development CLI with the reviewed target without running game code."""
+    before = inventory(source)
+    review = query(development, "--plan-upgrade", source, "--kit", kit, "--destination", destination,
+                   status="planned")
+    require(review == reviewed, "Loose and installed planners disagreed on the same inputs")
+    original = query(development, "--inspect-project", source, status="legacy")["project"]
+    plan = reviewed["plan"]
+    require(original["id"] == plan["projectId"] and original["apiHash"] == plan["oldApi"],
+            "A reviewed upgrade lost the project or API identity")
+    # Work only on fresh fixtures. These malformed files must never reach
+    # compilation, migration or the caller's original project.
+    cases = (
+        ("future", "Assets/Game.scene.json", b'{"cosmicScene":99}', "unsupported"),
+        ("duplicate", "Assets/Game.scene.json", b'{"cosmicScene":1,"cosmicScene":2}', "review-required"),
+        ("missing", "Assets/Game.scene.json", None, "missing-dependency"),
+        ("level", "Assets/Levels/7.scene.json", b'{"cosmicScene":99}', "unsupported"),
+    )
+    for label, relative, replacement, status in cases:
+        fixture = work / ("Rejected " + label)
+        shutil.copytree(source, fixture, ignore=None if replacement is not None else
+                        lambda folder, names: [Path(relative).name] if Path(folder) == source / Path(relative).parent else [])
+        if replacement is not None:
+            (fixture / relative).write_bytes(replacement)
+        state = inventory(fixture)
+        query(development, "--inspect-project", fixture, status=status, error=True)
+        query(development, "--plan-upgrade", fixture, "--kit", kit, "--destination", destination,
+              status=status, error=True)
+        require(not destination.exists() and inventory(fixture) == state, "Rejected upgrade touched project data")
+    require(inventory(source) == before and not destination.exists(), "Plan verification changed the source")
+    print("Both planners agreed. Rejected future, duplicate, missing and unsupported level files", flush=True)
+
+
 def upgrade(tool, kit, work, source, options):
     legacy = work/"Legacy Ω"
     if options.trusted_224:
@@ -212,6 +245,8 @@ def upgrade(tool, kit, work, source, options):
     args = [legacy, "--kit", kit, "--destination", dest]
     review = query(tool, "--plan-upgrade", *args, status="planned")
     write(work/"Review.json", review)
+    if options.development:
+        compare_plan(options.development, kit, work, legacy, dest, review)
     confirm = ["--confirm", review["planId"]]
     require(not dest.exists() and inventory(legacy) == before, "Planning touched source or destination")
     query(tool, "--upgrade-copy", *args, *confirm, error=True)

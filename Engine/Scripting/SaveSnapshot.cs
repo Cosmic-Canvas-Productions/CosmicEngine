@@ -49,7 +49,7 @@ internal readonly struct SaveRow(SaveKey key, uint version, int offset, int leng
 // Immutable records with space outside the exposed payload for the native
 // header, directory and checksum. The same snapshot can be committed again
 // without asking any gameplay object to serialize a second time.
-public sealed class SaveSnapshot
+public sealed partial class SaveSnapshot
 {
     internal readonly SaveRow[] Rows;
     internal readonly byte[] Buffer;
@@ -124,7 +124,7 @@ public interface ISaveState
     void ReadState(ref StateReader reader, uint version, ulong savedTick);
 }
 
-public sealed class SaveBuilder
+public sealed partial class SaveBuilder
 {
     private readonly Guid game;
     private readonly ulong tick;

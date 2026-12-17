@@ -484,6 +484,10 @@ std::unique_ptr<TransformGraph> Document::compile(std::pmr::memory_resource* mem
 
 std::string Document::encode() const {
     (void)compile();
+    return encodeValidated();
+}
+
+std::string Document::encodeValidated() const {
     unsigned version = physics ? 4 : 1;
     if (!physics) for (const auto& object : objects) {
         if (object.body) { version=3; break; }

@@ -116,6 +116,9 @@ public:
         return expanded() ? display->pool->scene : authored;
     }
     ObjectId authoredLastId() const noexcept { return authored.lastId; }
+    // Persist the validated edit world. Use SceneCopy for paged capture
+    // during play or when writing away from the session's owning thread.
+    void saveNew(Revision expected, const std::filesystem::path& path) const;
     // Frozen geometry, lights and cameras from the current edit or play
     // world. Omit scripts so rendering the copy cannot advance gameplay.
     Document snapshot() const;

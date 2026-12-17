@@ -1,8 +1,8 @@
 # Cosmic Engine · Phase 2 overnight report
 
-Last updated 17 December · 06:00 Athens time
+Last updated 17 December · 06:12 Athens time
 
-**In progress · 2F.** Script updates and reload verified. Working on large scenes, saved-state upgrades and recovery.
+**In progress · 2G.** Establishing the integrated stability workload. Phase 2F checks passed.
 
 [Phase 2A results](Phase2AReport.md) · [Roadmap](Roadmap.md#phase-2-engine-foundations) · [Build guide](Phase1CBuild.md)
 
@@ -15,7 +15,7 @@ Last updated 17 December · 06:00 Athens time
 | 2C | Allocation budgets, ownership and lifetimes | [Verified](Phase2C.md) · bounded scratch, repeated lifetimes, memory inspection and GPU recovery passed. |
 | 2D | Background preparation and safe level changes | [Verified](Phase2D.md) · 28 of 28 candidate entries prepared. Warm native median 0.346 ms, maximum combined interruption 6.961 ms. |
 | 2E | World storage and ECS comparison | [Verified](Phase2E.md) · paired native and managed results. One extended slowdown retained for 2G investigation. |
-| 2F | C# interoperability, persistence and recovery | Script updates and reload verified. Working on large scenes, saved-state upgrades and recovery. |
+| 2F | C# interoperability, persistence and recovery | [Verified](Phase2F.md) · fixed batches, reload, four scene versions, 24 original saves and checkpoint recovery passed. |
 | 2G | Stability, compatibility and integrated verification | Pending |
 
 ## Scope and acceptance
@@ -147,3 +147,19 @@ The new mixed test initially exceeded the existing 1,024-object creation limit. 
 ### 17 December · 06:00 · Reload verification completed
 
 [Managed checks](../out/Logs/p2fManaged03.log) and [local plus MCP replacement tests](../out/Logs/p2fReload01.log) passed. There was one winner per race across 64 pairs. The new one-use prepared replacement rejected cancellation, a conflicting callback, foreign, discarded and stale attempts. A batched replacement ran 4,096 ticks and unloaded. Retired managed code was collected after a separate 65,536-tick test. MCP ran 64 replacement cycles and failure recovery in 584 calls. A blocked unload handler did not block the scene. The optimized-from-start [comparison grid](../out/Benchmarks/P2F-CsNext06/Comparison.json) also passed. The existing [native save control](../out/Logs/p2fDocumentControl01.log) is preserved for matched large-scene tests.
+
+### 17 December · 06:05 · Validated scene save comparison
+
+The [45 headless checks](../out/Logs/p2fHeadless01.log) passed with direct and paged session writers. Standalone mutable documents still compile and validate before encoding. The [four paired trials](../out/Benchmarks/P2F-Documents01/summary.csv) each opened 262,144 objects, changed 1,024 roots, undid and redid them, saved and reopened the scene, checked every local and world transform, then exercised the 64 MiB boundary. Save median fell from 226.285 to 201.654 ms (10.9%). Load medians were 235.176 and 235.200 ms. All eight outputs were 56,420,458 bytes with SHA-256 `86ce66bae7a22a93ca6ca6e660868598d410143c647deac3b516b4d831057afb`. The process peak was already set by loading. No process memory reduction claimed.
+
+### 17 December · 06:07 · Versioned upgrades and original save continuations
+
+[Managed checks](../out/Logs/p2fManaged04.log) and [existing save tests](../out/Logs/p2fState01.log) passed. The [detached upgrade](../out/Logs/p2fUpgrade02.log) changed 65,532 of 65,536 records while preserving level, owner-zero, already current and opaque records. A bounded growth allowance reduced managed allocation from 10,748,688 to 5,505,584 bytes. Covered future versions, truncated or trailing data, cancellation, stale writes and a cross-session replay with IDs above 2⁵³. [All 24 old continuations](../out/Tests/P2F-Legacy01/Continuations.csv) matched both historical manifests after 240 ticks on each of six backends. Original checkpoints remained hash-identical. Verifying project and catalog rejection paths next.
+
+### 17 December · 06:11 · Scene readers, project preflight and checkpoint clients
+
+[Scene compatibility](../out/Logs/p2fUpgrade03.log) read all four scene versions and rejected missing assets, scripts and parents, damaged data and stale input without replacing the open project. [Installed and checkout preflight](../out/Logs/p2fPreflight01.log) agreed on a private legacy copy and rejected future, duplicate, missing and invalid level cases. The new API fingerprint requires an explicit reviewed copy for old pins. Actual copy upgrades with the matching final installed-kit layout remain in 2G. [15 CLI commands and 26 MCP calls](../out/Logs/p2fState02.log) covered checkpoint permissions, stale clients and recovery. Restored 435 continuation points across 29 four-level files, rejected 13 starts, tested 27 writer boundaries, 8,192 live holds and 16 write bursts.
+
+### 17 December · 06:12 · Phase 2F accepted
+
+[Managed and MCP suites](../out/Logs/p2fSeries05.log) passed with both sets of new checks enabled. [Phase 2F](Phase2F.md) records the opt-in fixed-update contract, profiling behavior, older v50 support, prepared script reload, byte-identical scene writes, component conversion and compatibility boundaries. Output measured 60.16 GB during the managed run. The next step is sustained combined validation, including a follow-up to the long update seen during 2E.

@@ -1443,7 +1443,7 @@ int32_t cosmic_patch_fields_batch(CosmicRuntime* owner, CosmicStamp stamp, const
 int32_t cosmic_save_new(CosmicRuntime* owner, CosmicStamp stamp, const char* path) {
     return command(owner,stamp,[&](Session& session) {
         require(!session.playing(),"Exit play before saving the authored scene");
-        session.document().saveNew(pathOf(path));
+        session.saveNew(session.revision(),pathOf(path));
     });
 }
 

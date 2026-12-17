@@ -3,11 +3,13 @@
 param(
     [string] $Checks = (& "$PSScriptRoot\Build\Path.ps1" Managed 'bin\Cosmic.Checks\release\Cosmic.Checks.dll'),
     [string] $ReferenceChecks,
+    [switch] $RequireIdenticalOutput,
     [string] $OutputDirectory = (& "$PSScriptRoot\Build\Path.ps1" Tests ("scene-files-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
     [ValidateRange(1,20)] [int] $Repeat = 3
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+if ($RequireIdenticalOutput -and !$ReferenceChecks) { throw 'Supply a reference to check identical output.' }
 $root = (New-Item -ItemType Directory -Path $OutputDirectory).FullName
 $programs = [ordered]@{}
 if ($ReferenceChecks) { $programs['before'] = (Get-Item -LiteralPath $ReferenceChecks).FullName }
@@ -64,6 +66,9 @@ foreach ($file in $files) {
     }
 }
 $trials | Export-Csv -NoTypeInformation -LiteralPath "$root\trials.csv"
+if ($RequireIdenticalOutput -and $hashes['before'] -cne $hashes['after']) {
+    throw "Authored scene bytes changed between builds. See $root\trials.csv"
+}
 $summary = foreach ($phase in $programs.Keys) {
     $rows = @($trials | Where-Object Build -eq $phase)
     if ($rows.Count -ne $Repeat) { throw "Incomplete measurement for $phase" }

@@ -70,6 +70,10 @@ dotnet "$bin\Cosmic.Checks\release\Cosmic.Checks.dll" --id-batches "$identityOut
 if ($LASTEXITCODE) { throw 'Batch observation checks failed.' }
 dotnet "$bin\Cosmic.Checks\release\Cosmic.Checks.dll" --save-checks $output
 if ($LASTEXITCODE) { throw 'Managed game save checks failed.' }
+dotnet "$bin\Cosmic.Checks\release\Cosmic.Checks.dll" --component-upgrades $output
+if ($LASTEXITCODE) { throw 'Component save migration checks failed.' }
+dotnet "$bin\Cosmic.Checks\release\Cosmic.Checks.dll" --fixed-batches $output
+if ($LASTEXITCODE) { throw 'Fixed batch dispatch checks failed.' }
 dotnet "$bin\Cosmic.Checks\release\Cosmic.Checks.dll" --animation-checks $output
 if ($LASTEXITCODE) { throw 'Animation controller checks failed.' }
 dotnet "$bin\Cosmic.Checks\release\Cosmic.Checks.dll" --sound-checks $output

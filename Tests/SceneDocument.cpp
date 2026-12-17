@@ -1,5 +1,6 @@
 #include "SceneFixture.hpp"
 #include <Core/WorkBatch.hpp>
+#include <Scene/SceneFile.hpp>
 #include <Scene/Session.hpp>
 
 #include <algorithm>
@@ -221,8 +222,24 @@ void files() {
     auto session = Session::load(path);
     check(session.document().encode() == loaded && session.world().size() == first.objects.size(),"Session load changed data");
     reject<fs::filesystem_error>([&] { Document{}.saveNew(path); });
+    reject<fs::filesystem_error>([&] { session.saveNew(session.revision(),path); });
     check(Document::load(path).encode() == loaded,"Existing scene changed");
     check(fs::remove(path),"Could not clean test scene");
+    const auto stamp=session.revision();
+    reject([&] { session.saveNew({stamp.generation,stamp.edit+1},path); });
+    session.enterPlay(stamp);
+    reject([&] { session.saveNew(session.revision(),path); });
+    check(!fs::exists(path),"Rejected session published a file");
+    SceneCopy pages(session);
+    while (!pages.append(session)) {}
+    session.leavePlay(session.revision());
+    session.saveNew(session.revision(),path);
+    {
+        std::ifstream input(path,std::ios::binary);
+        std::string bytes{std::istreambuf_iterator<char>(input),std::istreambuf_iterator<char>()};
+        check(bytes==loaded && pages.encode()==bytes,"Validated session and document writers differ");
+    }
+    check(fs::remove(path),"Could not clean saved session");
     reject<std::runtime_error>([&] { (void)Document::load(path); });
     auto cyclic = first.encode();
     const auto start = cyclic.find(R"("parent": "1")");

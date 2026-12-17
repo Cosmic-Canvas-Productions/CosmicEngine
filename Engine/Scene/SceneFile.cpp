@@ -1,4 +1,5 @@
 #include "SceneFile.hpp"
+#include <Platform/PublishFile.hpp>
 
 #include <algorithm>
 #include <stdexcept>
@@ -100,6 +101,14 @@ const Document& SceneCopy::document() const {
     return copied;
 }
 
-std::string SceneCopy::encode() const { return document().encode(); }
+// Every edit validates the source objects against the compiled hierarchy.
+// A page sequence can only complete for one immutable authored state.
+// Rebuilding a second play-capable graph here doubled peak graph storage.
+std::string SceneCopy::encode() const { return document().encodeValidated(); }
+
+void Session::saveNew(Revision expected, const std::filesystem::path& path) const {
+    require(expected);
+    platform::writeNew(path,authored.encodeValidated());
+}
 
 } // namespace cosmic::scene

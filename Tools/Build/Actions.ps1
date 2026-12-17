@@ -85,6 +85,7 @@ function Invoke-CosmicTests([string] $TargetName) {
             if ($target -eq 'ManagedTests') {
                 Invoke-CosmicCommand dotnet @($checks,'--diagnostic-checks',$folder,"$bin/$entry/$managedConfig/$entry.dll")
                 Invoke-CosmicCommand dotnet @($checks,'--fixed-batches',$folder)
+                Invoke-CosmicCommand dotnet @($checks,'--component-upgrades',$folder)
             }
         }
         return

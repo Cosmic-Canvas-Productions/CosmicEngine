@@ -132,8 +132,12 @@ private:
     // Both public load paths validate the hierarchy exactly once. A session
     // keeps its compiled graph and a plain document discards it.
     friend class Session;
+    friend class SceneCopy;
     friend class SceneLoad;
     friend class LevelLoad;
+    // Only the owning session and its complete immutable copy already
+    // have a validated hierarchy. Mutable documents must use encode().
+    std::string encodeValidated() const;
     static Document parseLevel(std::string_view json,const LevelLimits& limits,
                                LevelCost& usage,std::stop_token cancel);
     static Document parseBytes(std::string_view json);

@@ -65,3 +65,18 @@ python "$study/Compare.py" --pair "$results/Before01" "$results/After01" `
 ```
 
 The comparison reruns each grid’s reviewer and checks the authored file, midpoint, final state, script count, saved payload and per-tick change history across binaries. The grid summary includes medians across matched blocks. Its p99 entry is the median of the individual grid p99s. Run the same command with `--single` for repeated profiled single cases, directing each pair to the two case directories containing `Report.json`. That mode uses the median of process medians, pools individual measured ticks for p99, and keeps both halves of each trial. Cold, default-tiered, optimized-from-start and longer-warmup runs each need their own comparison.
+
+## Comparing fixed dispatch
+
+The default Components build runs one `FixedUpdate` per actor. For the other side of a pair use the same release runtime and `CosmicYardStudy.dll`. Compile a second copy in a fresh directory with `-p:CosmicBatch=true`. This changes the actor entry point to `IFixedBatch`. The two builds share the same simulation, per-actor persistence and replay checks. Use both sets of commands from the component study, giving each binary its own output directory.
+
+```powershell
+$batch = "$PWD/out/Tests/ComponentsBatch01"
+dotnet build "$study/Components.csproj" -c Release -m:1 -p:CosmicBatch=true `
+    "-p:RuntimeBin=$managed/Cosmic.Checks/release" "-p:StudyBin=$build/Release" `
+    "-p:BaseIntermediateOutputPath=$batch/obj/" -o $batch
+& "$study/Measure.ps1" -Bin $batch -OutputDirectory "$PWD/out/Benchmarks/ComponentsBatch01" `
+    -Count 65536 -Warmup 96 -Ticks 192 -Orders 6
+```
+
+Here `$study` points to `Tools/GameplayStudy/Components`. Compare both grids as above. Repeat with the order reversed and separate instrumented from uninstrumented trials. Record any runtime switches. See the [Phase 2F measurements](../../Documentation/Phase2F.md).

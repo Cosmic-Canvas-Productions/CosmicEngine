@@ -323,6 +323,11 @@ internal static class Program
                              args[0].StartsWith("--id-batches",StringComparison.Ordinal));
             return 0;
         }
+        if (args.Length == 2 && args[0] == "--component-upgrades")
+        {
+            ComponentUpgradeChecks.Run(args[1]);
+            return 0;
+        }
         if (args.Length == 2 && args[0] == "--fixed-batches")
         {
             Directory.CreateDirectory(args[1]);
