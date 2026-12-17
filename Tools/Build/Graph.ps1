@@ -91,7 +91,8 @@ function Select-CosmicSuites([string[]] $ChangedFiles) {
     $selected = foreach ($path in $ChangedFiles) {
         switch -Regex ($path.Replace('\','/')) {
             '\.md$|^Documentation/' { continue }
-            '^Tools/Performance/|^Tests/Performance.*\.py$' { 'Performance'; continue }
+            '^Tools/Performance/|^Tests/(Performance.*|FailureReport|Telemetry(Play|Scene|Travel))\.py$' { 'Performance'; continue }
+            '^Engine/Core/(FailureJournal|TraceOutput|Telemetry)\.|^Tests/Telemetry\.cpp$' { 'Core'; 'Performance'; continue }
             '^Engine/Core/|^Tests/(Core|Actions|Playback|FrameScheduler|Diagnostics|Telemetry)\.' { 'Core'; continue }
             '^Engine/Physics/|^Tests/Physics' { 'Physics'; continue }
             '^Player/Recording/|^Tests/PlayerFilm' { 'Recorder'; continue }

@@ -1,0 +1,6 @@
+{
+  "activationMedianMs": {"absolute": 4.0, "relative": 0.06, "reason": "A repeatable half-frame at 120 Hz on the median of four entries matters. Allow 6 percent on longer installations."},
+  "activationWorstMs": {"absolute": 8.0, "relative": 0.10, "reason": "Check the longest crossing separately with a one-frame floor and a wider allowance for individual stalls."},
+  "maxOverlapBytes": {"absolute": 0, "relative": 0, "reason": "Use actual live renderer allocation bytes before publishing the replacement. Expect exact repeatability for this replay on the same device."},
+  "staticUploadBytes": {"absolute": 0, "relative": 0, "reason": "Traffic on the four graphics installations is deterministic. Exclude initial startup and other material or texture uploads."}
+}

@@ -66,6 +66,12 @@ class TraceFormat(unittest.TestCase):
         with self.assertRaises(ValueError):
             summary(self.data)
 
+    def test_numeric_identity(self):
+        for value in (1, "01", " 1", "١", "+1", "0x1", "18446744073709551616"):
+            self.data["events"][0]["frame"] = value
+            with self.assertRaises(ValueError):
+                summary(self.data)
+
 
 class Performance(unittest.TestCase):
     def setUp(self):
@@ -104,6 +110,25 @@ class Performance(unittest.TestCase):
         self.assertEqual(compare(a, self.policy, b)["status"], "inconclusive")
         self.assertEqual(compare(a, self.policy, observations(identical=True))["status"], "inconclusive")
 
+    def test_duplicate_identity(self):
+        a = observations(step=1)
+        b = observations(step=1)
+        b["runs"][1]["id"] = a["runs"][3]["id"].upper()
+        self.assertEqual(compare(a, self.policy, b)["status"], "inconclusive")
+        b = observations(step=1)
+        b["id"] = a["id"].upper()
+        self.assertEqual(compare(a, self.policy, b)["status"], "inconclusive")
+        b = observations(step=1)
+        b["id"] = b["runs"][0]["id"]
+        self.assertEqual(compare(b, self.policy)["status"], "inconclusive")
+
+    def test_malformed_policy(self):
+        for change in (dict(minPairs=-2), dict(minPairs=True), dict(minPairs=3), dict(calibration="unknown"),
+                       dict(schema=True)):
+            self.assertEqual(compare(observations(), {**self.policy, **change})["status"], "inconclusive")
+        self.policy["metrics"]["stepMs"]["reason"] = ""
+        self.assertEqual(compare(observations(), self.policy)["status"], "inconclusive")
+
     def test_single_spike(self):
         a = observations()
         a["runs"][1]["metrics"]["stepMs"] = 100
@@ -137,6 +162,11 @@ class Performance(unittest.TestCase):
         a["runs"][0] = dict(a["runs"][0], failure="crash")
         self.assertEqual(compare(a, self.policy)["status"], "failed")
         self.assertEqual(compare({"failure": "no frames"}, self.policy)["status"], "failed")
+        self.assertEqual(compare(observations(step=1), self.policy, {"failure": "no frames"})["status"], "failed")
+        failed = observations(identical=True)
+        failed["runs"][1]["failure"] = "verification failed"
+        with self.assertRaises(ValueError):
+            calibrate(failed, LIMITS)
 
     def test_freeze(self):
         with self.assertRaises(ValueError):

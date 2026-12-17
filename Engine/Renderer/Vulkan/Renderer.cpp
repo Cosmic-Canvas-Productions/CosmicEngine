@@ -317,6 +317,10 @@ struct Renderer::Graphics {
     RendererOptions requested;
     vk::RenderProfile startup;
     vk::PickStream picks;
+    // The display transform is immutable for this device. Both libraries
+    // can reference it while replaceGeometry stages the next set of views.
+    vk::Buffer tables;
+    ~Graphics() { device.destroy(tables); }
 };
 
 struct Renderer::Impl {
@@ -338,7 +342,7 @@ struct Renderer::Impl {
     MaterialCheck materialCheck{};
     VkDevice gpu{};
     SDL_Window* window{};
-    vk::Buffer vertices, indices, pixels, tables;
+    vk::Buffer vertices, indices, pixels;
     vk::DeformationStream poses;
     vk::Picking picking;
     vk::TextureFeedback feedback;
@@ -547,6 +551,7 @@ void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
     colorChart = options.colorChart;
     {
         const auto data = [&] {
+            if (graphics.tables.handle) return std::vector<uint32_t>{};
             trace::Span read(trace::Kind::RenderStage,0,"displayTables");
             auto words = readDisplayTables(options.applicationDirectory);
             read.value(words.size()*sizeof(uint32_t));
@@ -557,11 +562,11 @@ void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
         const vk::Device::StaticUpload streams[] = {
             poses.stream(vertices,geometry.vertices,VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | input),
             {indices, std::as_bytes(geometry.indices), VK_BUFFER_USAGE_INDEX_BUFFER_BIT | input},
-            {tables, std::as_bytes(std::span(data)), 0}
+            {graphics.tables, std::as_bytes(std::span(data)), 0}
         };
         trace::Span upload(trace::Kind::RenderStage,streams[0].bytes.size()+streams[1].bytes.size()+
                            streams[2].bytes.size(),"staticUpload");
-        device.uploadStatic(streams);
+        device.uploadStatic(std::span(streams).first(data.empty() ? 2 : 3));
     }
     indexCount = static_cast<uint32_t>(geometry.indices.size());
 
@@ -941,7 +946,6 @@ Renderer::Impl::~Impl() {
     vkDestroySampler(gpu, sampler, nullptr);
     tracing.destroy(device);
     device.destroy(indices);
-    device.destroy(tables);
     device.destroy(vertices);
 }
 
@@ -1037,7 +1041,7 @@ void Renderer::Impl::createTargets(ViewportState& vp, Frame& frame, const vk::Fr
     write.descriptorCount = 1;
     write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     write.pImageInfo = &texture;
-    VkDescriptorBufferInfo lut{tables.handle, 0, VK_WHOLE_SIZE};
+    VkDescriptorBufferInfo lut{graphics.tables.handle, 0, VK_WHOLE_SIZE};
     VkWriteDescriptorSet storage{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
     storage.dstSet = frame.sampledColor;
     storage.dstBinding = 1;

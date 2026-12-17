@@ -1,3 +1,4 @@
+#include <Core/Telemetry.hpp>
 #include <Renderer/StandardModel.hpp>
 #include <Renderer/RendererRestart.hpp>
 #define SDL_MAIN_HANDLED
@@ -234,7 +235,29 @@ void run(SDL_Window& window, RayMode mode) {
     renderer.setRenderScale(c,.5f);
     renderer.setRenderScale(1.f);
     renderer.recreateSurface();
-    renderer.replaceGeometry(replacement.geometry(),programs);
+    {
+        trace::Recorder recorder(512);
+        recorder.configure(0,true);
+        trace::Binding binding(recorder);
+        const auto changed = replacement.geometry();
+        renderer.replaceGeometry(changed,programs);
+        std::array<trace::Event,512> events;
+        const auto page = recorder.read(0,events);
+        unsigned uploads = 0, overlaps = 0;
+        for (const auto& event : std::span(events).first(page.count)) {
+            const std::string_view label(event.label.data());
+            if (event.kind == trace::Kind::Allocation && label == "geometryOverlap")
+                overlaps += event.value > renderer.memoryStats().allocatedBytes();
+            if (event.kind != trace::Kind::RenderStage) continue;
+            require(label != "displayTables","Display tables reopened during library exchange");
+            if (label == "staticUpload") {
+                require(event.value == changed.vertices.size_bytes()+changed.indices.size_bytes(),
+                        "Extra static transfer during library exchange");
+                ++uploads;
+            }
+        }
+        require(!page.missed && uploads == 1 && overlaps == 1,"Missing exchange measurements");
+    }
     require(renderer.info().renderScale == 1.f && renderer.viewportInfo(c).renderScale == .5f &&
             !renderer.viewportInfo(c).ready && renderer.viewportInfo(c).width == 171 &&
             !renderer.viewportInfo(a).ready && renderer.info().surfaceRevision == surface,

@@ -80,10 +80,16 @@ def check(folder, history, validation):
                   peakBytes=max(int(a["peak"]) for a in assets),
                   maxUploadBytes=max(int(a["upload"]) for a in assets),
                   maxGraphicsBytes=max(int(a["gpu"]) for a in assets), visits=[])
+    previous_tick = 0
     for i, (visit, load_info, asset) in enumerate(zip(visits, loads, assets[1:], strict=True)):
         start, commit = (events[k][i] for k in ("levelPrepare", "levelActivate"))
         frame = (int(visit["tick"]) + 3) // 4
-        require(int(commit["frame"]) == frame and start["world"] == commit["world"] != "0"
+        # Player reports a cumulative tick. The native world has its own clock
+        # and a new identity on each successful level publication.
+        world_tick = int(visit["tick"]) - previous_tick
+        previous_tick = int(visit["tick"])
+        require(int(commit["tick"]) == world_tick and
+                int(commit["frame"]) == frame and start["world"] == commit["world"] != "0"
                 and int(start["frame"]) <= frame and start["thread"] != commit["thread"]
                 and start["atNs"] + start["durationNs"] <= commit["atNs"], "Invalid preparation ordering")
         require(visit["result"] == "Entered" and load_info["workerRan"] == "True", "Missing worker or commit")
@@ -93,7 +99,7 @@ def check(folder, history, validation):
             require(inside(start, events["assetRead"][i + 1]) and inside(commit, events["graphicsInstall"][i]),
                     "Wrong read or graphics span")
         result["visits"].append(dict(id=int(visit["id"]), frame=frame, tick=int(visit["tick"]),
-                                    prepareNs=start["durationNs"], waitMs=float(visit["waitMs"]),
+                                    worldTick=world_tick, worldId=commit["world"], prepareNs=start["durationNs"], waitMs=float(visit["waitMs"]),
                                     activateNs=commit["durationNs"], totalActivationMs=float(visit["activateMs"]),
                                     installNs=0 if preload else events["graphicsInstall"][i]["durationNs"],
                                     readBytes=int(asset["read"]), uploadBytes=int(asset["upload"])))

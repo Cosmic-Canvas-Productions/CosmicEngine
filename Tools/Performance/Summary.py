@@ -8,9 +8,21 @@ def compact(data):
     records = []
     for trial in data.get("firstUse", []) + data["runs"]:
         fields = trial.get("details", {})
-        records.append(dict(side=trial["side"], metrics=trial.get("metrics"),
-            misses={k: v for k, v in fields.get("steadyIntervalMs", {}).items() if k.startswith("over")},
-            cacheBytes=fields.get("cacheBytes"), pipelineHits=fields.get("pipelineHits")))
+        item = dict(side=trial["side"], metrics=trial.get("metrics"),
+                    cacheBytes=fields.get("cacheBytes"), pipelineHits=fields.get("pipelineHits"))
+        for key in ("steadyIntervalMs", "driverTotalMs", "peakBytes", "maxUploadBytes"):
+            if key in fields:
+                item[key] = fields[key]
+        if "cuts" in fields:
+            item.update(steadyFrameMs=fields["steady"]["FrameMs"], cutFrames=fields["cutFrames"],
+                        cutFrameMs=fields["cuts"]["FrameMs"], cutGpuMs=fields["cuts"]["GpuMs"]["samples"],
+                        gatherMs=fields["cuts"]["cosmic.gather"]["samples"],
+                        steadyGatherMedianMs=fields["steady"]["cosmic.gather"]["median"])
+        if "visits" in fields:
+            item["crossings"] = {key: [visit[key] for visit in fields["visits"]]
+                                 for key in ("frame", "worldTick", "activateNs", "installNs", "overlapBytes",
+                                             "staticUploadBytes", "tableBytes")}
+        records.append(item)
     return {"seriesId": data["id"], "startedUtc": data.get("startedUtc"),
             "privateCachePreparations": len(data.get("firstUse", [])), "observations": records}
 

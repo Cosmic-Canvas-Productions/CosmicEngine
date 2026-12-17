@@ -77,10 +77,22 @@ def record(evidence, side, metrics, outcome, details=None):
     evidence["runs"].append(item)
 
 
+def observation_id(value):
+    require(isinstance(value, str), "Invalid observation ID")
+    parsed = uuid.UUID(value)
+    require(parsed.int != 0, "Empty observation ID")
+    return parsed.hex
+
+
+def sha256(value):
+    return isinstance(value, str) and len(value) == 64 and len(bytes.fromhex(value)) == 32
+
+
 def check_context(evidence):
-    require(isinstance(evidence, dict) and evidence.get("schema") == 1, "Unknown measurement format")
+    require(isinstance(evidence, dict) and type(evidence.get("schema")) is int and
+            evidence["schema"] == 1, "Unknown measurement format")
     require(isinstance(evidence["workload"], str) and evidence["workload"], "Expected workload")
-    uuid.UUID(evidence["id"])
+    seen = {observation_id(evidence["id"])}
     pairs = evidence["pairs"]
     require(type(pairs) == int and 2 <= pairs <= 32 and pairs % 2 == 0, "Unbalanced pair count")
     context = evidence["context"]
@@ -91,14 +103,14 @@ def check_context(evidence):
                   "resolution", "quality", "driver", "instrumentation"):
         require(context.get(field) not in (None, "", [], {}), f"Missing context.{field}")
     for value in builds.values():
-        require(value["revision"] and len(bytes.fromhex(value["sha256"])) == 32, "Missing build identity")
+        require(isinstance(value["revision"], str) and value["revision"].strip() and
+                sha256(value["sha256"]), "Missing build identity")
     require(isinstance(evidence["expected"], dict) and evidence["expected"], "Missing correctness check")
     require(isinstance(evidence["runs"], list), "Missing observations")
-    seen = set()
     for run in evidence["runs"]:
-        uuid.UUID(run["id"])
-        require(run["id"] not in seen, "Repeated observation")
-        seen.add(run["id"])
+        item = observation_id(run["id"])
+        require(item not in seen, "Repeated observation")
+        seen.add(item)
         require(run.get("side") in builds, "Invalid build label")
         if "context" in run:
             require(run["context"] == context, "Mismatched run context")
@@ -111,7 +123,8 @@ def columns(evidence):
     fields = runs[0]["metrics"]
     require(isinstance(fields, dict) and fields, "Missing metrics")
     for run in runs:
-        require(run["outcome"] == evidence["expected"], "Cannot calibrate against incorrect output")
+        require("failure" not in run and identity(run["outcome"]) == identity(evidence["expected"]),
+                "Cannot calibrate against incorrect output")
         require(set(run["metrics"]) == set(fields), "Inconsistent metric set")
         require(all(finite(x) for x in run["metrics"].values()), "Nonfinite or negative metric")
     for name in sorted(fields):
@@ -141,14 +154,17 @@ def calibrate(evidence, limits):
 
 def assess(evidence, policy):
     check_context(evidence)
-    require(policy["schema"] == 1, "Unknown policy format")
+    require(type(policy["schema"]) is int and policy["schema"] == 1 and
+            sha256(policy["calibration"]), "Unknown policy or missing calibration")
+    n = policy["minPairs"]
+    require(type(n) is int and 2 <= n <= 32 and n % 2 == 0, "Invalid policy pair count")
     for key in ("workload", "context", "expected"):
-        require(evidence[key] == policy[key], f"Different {key}. Repeat under matched conditions.")
+        require(identity(evidence[key]) == identity(policy[key]), f"Different {key}. Repeat under matched conditions.")
     require(evidence["builds"]["reference"] == policy["reference"], "Reference build changed")
     if "failure" in evidence:
         return {"status": "failed", "reason": evidence["failure"]}
     for i, run in enumerate(evidence["runs"], 1):
-        if "failure" in run or ("outcome" in run and run["outcome"] != evidence["expected"]):
+        if "failure" in run or ("outcome" in run and identity(run["outcome"]) != identity(evidence["expected"])):
             return {"status": "failed", "reason": f"Incorrect output or failure in run {i}",
                     "failure": run.get("failure", run.get("outcome"))}
     require(evidence["pairs"] >= policy["minPairs"], "Too few pairs for this policy")
@@ -156,7 +172,8 @@ def assess(evidence, policy):
     flagged = []
     for key, a, b in columns(evidence):
         limit = policy["metrics"][key]
-        require(all(finite(limit[k]) for k in ("absolute", "relative", "repeatability")), "Bad allowance")
+        require(all(finite(limit[k]) for k in ("absolute", "relative", "repeatability")) and
+                isinstance(limit["reason"], str) and limit["reason"].strip(), "Bad allowance")
         delta = [y - x for x, y in zip(a, b)]
         base = statistics.median(a)
         # Compare matched run differences. Never pool unrelated frame distributions.
@@ -181,8 +198,12 @@ def compare(first, policy, repeat=None):
                   "status": initial["status"], "initial": initial}
         if repeat is None or initial["status"] == "failed":
             return result
+        if isinstance(repeat, dict) and repeat.get("failure"):
+            result.update(status="failed", confirmation={"status": "failed", "reason": repeat["failure"]},
+                          repeat=identity(repeat))
+            return result
         require(first["builds"] == repeat["builds"], "Different candidate in repeat")
-        require(first["id"] != repeat["id"] and check_context(first).isdisjoint(check_context(repeat)),
+        require(check_context(first).isdisjoint(check_context(repeat)),
                 "Repeat must use an independent series")
         second = assess(repeat, policy)
         result.update(repeat=identity(repeat), confirmation=second)

@@ -1,6 +1,6 @@
 # Cosmic Engine · Phase 2A implementation report
 
-Last updated 17 December · 02:14 Athens time
+Last updated 17 December · 02:18 Athens time
 
 **In progress on `codex/phase-2a`.** The local tag `baseline-phase-1c` and GitHub branch `codex/phase-1c` identify the starting source at `6674e31`. The [verified Phase 1C payload](Phase1CVerification.md#package-identity) came from `da646bd`. Preserve the original output, art, projects, saves, exports, historical builds, Hub and verification evidence. New measurements use private directories under `out/`.
 
@@ -103,3 +103,11 @@ A missing scene produced one [failed native Player event](../out/Benchmarks/P2A-
 Separate repeatability trials used the verified 1C programs, independent caches, four alternating warmed pairs and two validation images per scene. All primary metrics were within their predeclared limits. The paired median change in slowest cut was −0.035 ms in [Sponza](../out/Benchmarks/P2A-Control-Sponza/Verdict.json) and −0.308 ms in [Lightwell](../out/Benchmarks/P2A-Control-Lightwell/Verdict.json). On Sponza the historical gather pass rose from about 2.94 ms steady to 11.71 ms on a cut. Adaptive cuts have a different image, so they will be evaluated separately.
 
 [Sunspire before the change](../out/Benchmarks/P2A-Install04/Demand/Player.log) matched all 63 matrices and the historical image. Four graphics installations took 103.56, 100.90, 120.28 and 101.08 ms. Each reread and uploaded 7,301,384 bytes of the same display tables. Measure storage at publication, static transfers and activation latency before deciding whether to reuse that resource. The surface cache alone took 52–64 ms per crossing in this run.
+
+### 17 December · 02:18 · Sunspire control and resource lifetime
+
+A harness check caught a clock mismatch in the first control. Player ticks are cumulative (226, 685, 900, 1,346). Each published world has its own clock (226, 459, 215, 446 at the corresponding exits). The revised check matches frame, both clocks, world and nested installation. [Ten fresh reference trials](../out/Benchmarks/P2A-Control-Sunspire02/Series.json) showed exactly 54,375,928 static transfer bytes across the four crossings and 472,447,120 bytes of maximum live allocation at publication. Both byte tolerances are zero. [Time tolerances](../out/Benchmarks/P2A-Control-Sunspire02/Policy.json) include the measured noise.
+
+Moved the immutable display table to the owning renderer device. New devices still read and validate it. Replacement views reuse the same storage. A failed replacement leaves the old views and table intact. The [validation run](../out/Benchmarks/P2A-Travel05/Verified.json) passed all three exports, images and world checks. Every game retained zero managed fixed callback allocations. The candidate made one table read at startup and none at crossings, with 25,170,392 static transfer bytes at those crossings. Use the paired validation-off series for memory and latency conclusions. Both Sunspire builds have byte-identical scripts and data. The game compilation used the reference game revision, independent of engine identity.
+
+The comparison tests now reject disguised duplicate IDs, malformed policies and ambiguous numeric IDs. An early crash during a repeat fails even without a complete device description. All 16 checks passed. Output occupies 36.607 GiB with no redirected entries.

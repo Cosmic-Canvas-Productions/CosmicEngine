@@ -16,13 +16,15 @@ def uint(value):
 
 
 def sequence(text):
-    require(type(text) is str and text.isascii() and text.isdecimal() and len(text) <= 20,
+    require(type(text) is str and len(text) <= 20 and text.isascii() and text.isdecimal() and
+            (text == "0" or not text.startswith("0")),
             "Expected decimal ID string")
     return uint(int(text))
 
 
 def validate(data):
-    require(data["schema"] == 1 and type(data["enabled"]) is bool, "Unknown trace format")
+    require(type(data["schema"]) is int and data["schema"] == 1 and type(data["enabled"]) is bool,
+            "Unknown trace format")
     require(sequence(data["session"]) > 0, "Invalid session")
     sequence(data["version"])
     latest, after, missed = (sequence(data[k]) for k in ("latest", "next", "missed"))
