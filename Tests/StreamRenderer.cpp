@@ -113,9 +113,12 @@ void exercise(bool rays) {
         constexpr uint64_t slice=32ull<<20;
         using Step=cosmic::GeometryStage;
         check(live.prepare(renderer,next,1).stage==Step::Direct,"Oversized layer scheduled");
-        auto progress=live.prepare(renderer,next,slice,false);
-        check(progress.stage==Step::Textures && progress.bytes && progress.bytes<=slice,
-              "Missing speculative texture upload");
+        const auto side=next.geometry().baseColor.size;
+        const auto oneLayer=uint64_t(side)*side*4;
+        auto progress=live.prepare(renderer,next,oneLayer,false);
+        check(progress.stage==Step::Textures && progress.bytes==oneLayer,"Missing speculative texture upload");
+        progress=live.prepare(renderer,next,oneLayer,false);
+        check(progress.stage==Step::Textures && progress.bytes==oneLayer,"Second texture slot stalled");
         live.cancel(renderer);
         check(renderer.memoryStats().allocatedBytes()==before && capture(a)==expected,
               "Cancelled upload leaked or changed the visible frame");
@@ -159,7 +162,8 @@ void exercise(bool rays) {
           "Retired CPU art still resident");
     {
         cc::LevelUpload home(pool.prepare(a.document(),live.assets()),stage);
-        check(live.prepare(renderer,home,32ull<<20,false).stage==cosmic::GeometryStage::Textures,
+        const auto side=home.geometry().baseColor.size;
+        check(live.prepare(renderer,home,uint64_t(side)*side*4,false).stage==cosmic::GeometryStage::Textures,
               "Partial return did not begin");
         live.replace(renderer,a,home);
     }

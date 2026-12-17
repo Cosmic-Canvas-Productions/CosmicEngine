@@ -1,8 +1,8 @@
 # Cosmic Engine · Phase 2 overnight report
 
-Last updated 17 December · 05:21 Athens time
+Last updated 17 December · 05:25 Athens time
 
-**In progress · 2D.** Retirement verified. Improving coverage on the shortest transitions
+**In progress · 2E.** Auditing ownership, publication and scalable gameplay storage.
 
 [Phase 2A results](Phase2AReport.md) · [Roadmap](Roadmap.md#phase-2-engine-foundations) · [Build guide](Phase1CBuild.md)
 
@@ -13,7 +13,7 @@ Last updated 17 December · 05:21 Athens time
 | 2A | Profiling and repeatable comparisons | Verified at `303dddc`, report at `584ccef` |
 | 2B | Scheduling and worker coordination | [Verified](Phase2B.md) · 24 stress repetitions and 12,288 paired ticks passed. |
 | 2C | Allocation budgets, ownership and lifetimes | [Verified](Phase2C.md) · bounded scratch, repeated lifetimes, memory inspection and GPU recovery passed. |
-| 2D | Background preparation and safe level changes | Retirement verified. Improving coverage on the shortest transitions |
+| 2D | Background preparation and safe level changes | [Verified](Phase2D.md) · 28 of 28 candidate entries prepared. Warm native median 0.346 ms, maximum combined interruption 6.961 ms. |
 | 2E | World storage and ECS comparison | Pending |
 | 2F | C# interoperability, persistence and recovery | Pending |
 | 2G | Stability, compatibility and integrated verification | Pending |
@@ -99,3 +99,11 @@ Both GPU checks passed, including ray queries with synchronization validation. T
 ### 17 December · 05:21 · Fenced retirement passed
 
 `P2D-Retire06` passed four warm pairs, two cold-cache launches, the frozen policy and a fresh audit of every replay. Fully prepared native activations measured 0.348 ms median and 1.139 ms worst. They covered 13 of 16 warm entries. Across all entries, native median dropped from 99.85 to 0.36 ms and frame p99 from 100.64 to 7.93 ms. The following frame never exceeded 4.84 ms. Three partial warm entries still blocked up to 18.85 ms including managed work and load wait. A cold crossing took 24.35 ms. The next test allows two disjoint batches in flight while retaining one submission and at most 16 MiB per texture frame.
+
+### 17 December · 05:24 · All 28 candidate crossings prepared
+
+[Six warm pairs and two cold cache launches](../out/Benchmarks/P2D-Double07/Series.json) passed the [frozen policy](../out/Benchmarks/P2D-Double07/Verdict07.json) and [independent replay audit](../out/Benchmarks/P2D-Double07/Proof07.json). All 24 warm candidate crossings and all four cold crossings had a complete binding. Warm native activation fell from 102.707 to 0.346 ms median, worst 1.262 ms. Including managed work and preparation wait, worst blocking was 6.961 ms. Frame p99 moved from 100.859 to 7.302 ms. Seven crossing frames missed 120 Hz, none missed 60 Hz. The six warm frames above 16.67 ms were the six final screenshot frames. Maximum overlap decreased by 17,596,416 bytes. Running separate validation and fault suites.
+
+### 17 December · 05:25 · Phase 2D verified
+
+Both Sunspire modes and Moonwake passed [separate Vulkan validation](../out/Benchmarks/P2D-Validation07/Verified.json) with exact historical images and no dropped ticks or managed fixed callback allocations. [Twelve fault-test repetitions](../out/Logs/p2dStreamFaults01.log), the [performance suite](../out/Logs/p2dPerformance01.log) and [managed suite](../out/Logs/p2dManaged01.log) passed. The [implementation report](Phase2D.md) records limits, misses and recovery. Starting the world and component-storage comparison with the existing gameplay study and Switchyard pilot.

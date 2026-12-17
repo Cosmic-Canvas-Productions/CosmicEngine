@@ -73,7 +73,7 @@ public:
     content::LevelUpload initial() const;
     void attach(Renderer& renderer, const scene::Session& scene, content::LevelUpload& first, bool diagnostics);
     void detach() noexcept;
-    void pump();
+    void pump(uint64_t frame);
     void commit(const scene::Session& scene, Request& request);
     content::LevelView& binding();
     void checkDevice() const;
@@ -88,6 +88,7 @@ private:
     uint32_t restoring;
     Renderer* device{};
     bool reporting{}, warmed{}, hasCandidate{};
+    uint64_t lastPump{UINT64_MAX};
     std::exception_ptr terminal;
     content::LevelAssetsPtr selectFirst(const scene::Session& scene) const;
     void report(const content::StreamUsage& usage, uint64_t upload, double milliseconds) const noexcept;

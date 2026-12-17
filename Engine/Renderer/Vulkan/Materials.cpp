@@ -414,14 +414,24 @@ void Materials::describe(const Geometry& geometry) {
     surfaceSide = geometry.surface.size;
 }
 
+void Materials::collectLayers(bool wait) {
+    for (auto& copy : loading) if (copy) {
+        const auto status=wait ? vkWaitForFences(device.handle,1,&copy->done,VK_TRUE,UINT64_MAX)
+                               : vkGetFenceStatus(device.handle,copy->done);
+        if (!wait && status==VK_NOT_READY) continue;
+        device.faults.check(status,"Finish speculative texture copy");
+        copy.reset();
+    }
+}
+
 uint64_t Materials::prepareLayers(const Geometry& geometry, uint64_t byteLimit) {
     if (geometry.textures || geometry.surface.size!=geometry.baseColor.size || set)
         throw std::invalid_argument("Only unpublished resident arrays can be prepared");
     describe(geometry);
     const uint64_t stride=uint64_t(colorSide)*colorSide*4;
     if (byteLimit<stride) throw std::length_error("Layer exceeds the frame transfer budget");
-    collectPatch();
-    if (pending || layersReady()) return 0;
+    collectLayers(false);
+    if (uploaded==2ull*layerCount || (loading[0] && loading[1])) return 0;
     // Limit both submitted bytes and blit commands even for tiny layers.
     const uint64_t count=std::min<uint64_t>({byteLimit/stride,2ull*layerCount-uploaded,32});
     const auto bytes=count*stride;
@@ -445,7 +455,7 @@ uint64_t Materials::prepareLayers(const Geometry& geometry, uint64_t byteLimit) 
         uploadRows(device,transfer.cmd,transfer.staging.handle,output,layer,colorSide,0,colorSide,true,offset);
     }
     transfer.submitUpload(upload->done);
-    pending=std::move(upload);
+    loading[loading[0] ? 1 : 0]=std::move(upload);
     uploaded+=count;
     return bytes;
 }
@@ -453,7 +463,7 @@ uint64_t Materials::prepareLayers(const Geometry& geometry, uint64_t byteLimit) 
 void Materials::init(const Geometry& geometry, bool atmosphere, bool clouds, bool sunMap,
                      std::shared_ptr<LightingMaps> reuse) {
     describe(geometry);
-    if (pending) retirePatch(true);
+    collectLayers(true);
     const auto limit=device.limits.maxImageDimension2D;
     const auto layers=layerCount;
     const size_t colorBytes=size_t(colorSide)*colorSide*4;

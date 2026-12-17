@@ -171,8 +171,9 @@ LevelView& PlayerStream::binding() {
     return *view;
 }
 
-void PlayerStream::pump() {
-    if (!device || !view || warmed || restoring) return;
+void PlayerStream::pump(uint64_t frame) {
+    if (!device || !view || warmed || restoring || lastPump==frame) return;
+    lastPump=frame;
     checkDevice();
     std::shared_ptr<Pending> input;
     {

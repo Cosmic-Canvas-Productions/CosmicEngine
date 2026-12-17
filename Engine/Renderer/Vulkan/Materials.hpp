@@ -32,10 +32,10 @@ public:
     ~Materials();
     void init(const Geometry& geometry, bool atmosphere, bool clouds, bool sunMap,
               std::shared_ptr<LightingMaps> reuse = {});
-    // At most one outstanding copy for this unpublished binding. Poll the
-    // fence before touching staging again. Only resident RGBA arrays apply.
+    // At most two outstanding transfers, each to disjoint array layers.
+    // Reclaim each slot only when its own fence signals.
     uint64_t prepareLayers(const Geometry& geometry, uint64_t byteLimit);
-    bool layersReady() const noexcept { return layerCount && uploaded==2ull*layerCount && !pending; }
+    bool layersReady() const noexcept { return layerCount && uploaded==2ull*layerCount && !loading[0] && !loading[1]; }
     void recordShadow(VkCommandBuffer cmd, VkBuffer vertices, VkBuffer indices, std::span<const Draw> draws,
                       VkPipelineLayout sceneLayout, VkDescriptorSet sceneData);
     std::unique_ptr<streaming::TextureQueue> stream;
@@ -60,6 +60,8 @@ private:
     Device& device;
     struct PatchUpload;
     std::unique_ptr<PatchUpload> pending;
+    std::unique_ptr<PatchUpload> loading[2];
+    void collectLayers(bool wait);
     void retirePatch(bool wait);
     void describe(const Geometry& geometry);
     uint64_t uploaded{};
