@@ -451,7 +451,14 @@ Report play(const char* source, const char* catalog, const char* capture, const 
     if (cache) options.pipelineCacheDirectory = fromUtf8(cache);
     auto createRenderer = [&] {
         const auto geometry = assets.geometry();
-        const auto shaders = standard::shaders(geometry);
+        auto shaders = standard::shaders(geometry);
+        // A managed game with a fixed library never enters the reference
+        // integrator. Keep the ray-query / software lighting paths. Streamed
+        // games and reloadable previews can install other libraries later.
+        if (runtime && !stream && !options.pathTrace) {
+            shaders.rays.reference = {};
+            shaders.software.reference = {};
+        }
         return app.window()
             ? std::make_unique<Renderer>(*app.window(),geometry,shaders,options)
             : std::make_unique<Renderer>(OffscreenTarget{settings.width,settings.height},geometry,shaders,options);

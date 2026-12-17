@@ -1,0 +1,718 @@
+{
+  "schema": 1,
+  "milestone": "Phase 2A.7 Sunspire",
+  "builds": {
+    "reference": {
+      "revision": "a616e66",
+      "sha256": "d8abc12a751b586484fb998b796f8555d75a089da198561d0c08cf534d06b0c8"
+    },
+    "candidate": {
+      "revision": "bff2637",
+      "sha256": "5f15e9f4faa66002c60bbc6b03263e5b0bc0f1299275d7c3bf37479752f70781"
+    }
+  },
+  "policy": {
+    "schema": 1,
+    "workload": "Sunspire",
+    "context": {
+      "hardware": {
+        "cpu": "AMD64 Family 25 Model 33 Stepping 2, AuthenticAMD",
+        "logicalCpus": 16,
+        "os": "Windows-11-10.0.26300-SP0",
+        "gpu": "NVIDIA GeForce RTX 5070 Ti"
+      },
+      "configuration": "Release",
+      "workers": "Player defaults",
+      "presentation": "offscreen",
+      "cache": "separate warmed application caches",
+      "resolution": "640x360",
+      "inputs": {
+        "Assets/Display.clut": "5a139dd79d6e546aaec5ad112fbda5c90df8e69d21072fe13198e6a6cdcb6243",
+        "Assets/Game.cindex": "b9269f3ddce23aad426624f75dc93190874358f0923fb0bfc102648987a636d7",
+        "Assets/Game.cpack": "8b18ff37182d44033d14af248f4c04fff1f680ac7133c3f424ff6cf356e393ae",
+        "Assets/Game.levels.json": "7b63ba40502a6e9ec9910cd06278d9c32af2d7cd2c03f525639efad7c1c933f6",
+        "Assets/Game.scene.json": "d098214dbaa2bf01413015f66bbc7d458cd45722e7e776ac303a13dabef1dc4a",
+        "Scripts/Game.dll": "fb9970c5f64529e2f7d2138e4b9ad97c7c02285e7bb2514a52fe90c804343347",
+        "Assets/Levels/1.scene.json": "c9194cfabb5f47480a178527e679d87a01d982e53d89f42ac05677da4628ecf7",
+        "Assets/Levels/2.scene.json": "3638976a95003d355f5cc41ca530649fc4b7b6acd89b1b998b182083043f01f8",
+        "sources": "443FE048EADC362F3D0E3AF28DF1D134E96AABEB853FFFBD698403649604B876",
+        "scripts": "fb9970c5f64529e2f7d2138e4b9ad97c7c02285e7bb2514a52fe90c804343347",
+        "native": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "project": "fb10253f-6088-4837-9b40-bf81ac78c14f"
+      },
+      "quality": "Sunspire on-demand ray queries",
+      "instrumentation": "benchmark-csv, diagnostics, trace",
+      "validation": false,
+      "tape": "e6bdaf0ee25feaa1e83439e5d13c65be61e04267ff4c296be4a180c9546baa9e",
+      "harness": "69759ff16ab795127e50c29154ab95cea3ed1498d731460d64a91c0416580c3f",
+      "driver": "NVIDIA 616.64 | vendor 4318 device 11269 version 2584739840"
+    },
+    "expected": {
+      "world": "520f8bc36e6a83d7",
+      "image": "cbed633bdad95e66a64397a7e8872b2f191e5d115044d2f36f1466d67e2f87b8",
+      "ticks": 1592,
+      "frames": 398,
+      "entries": [
+        226,
+        685,
+        900,
+        1346
+      ]
+    },
+    "reference": {
+      "revision": "a616e66",
+      "sha256": "d8abc12a751b586484fb998b796f8555d75a089da198561d0c08cf534d06b0c8"
+    },
+    "calibration": "2c249bdf078b630bd9a683993543f4e38e7b2a4182321812dac2c27d9e30ddb2",
+    "minPairs": 4,
+    "metrics": {
+      "activationMedianMs": {
+        "absolute": 4.0,
+        "relative": 0.06,
+        "reason": "A repeatable half-frame at 120 Hz on the median of four entries matters. Allow 6 percent on longer installations.",
+        "repeatability": 8.0242
+      },
+      "activationWorstMs": {
+        "absolute": 8.0,
+        "relative": 0.1,
+        "reason": "Check the longest crossing separately with a one-frame floor and a wider allowance for individual stalls.",
+        "repeatability": 11.01905
+      },
+      "maxOverlapBytes": {
+        "absolute": 0,
+        "relative": 0,
+        "reason": "Use actual live renderer allocation bytes before publishing the replacement. Expect exact repeatability for this replay on the same device.",
+        "repeatability": 0.0
+      },
+      "staticUploadBytes": {
+        "absolute": 0,
+        "relative": 0,
+        "reason": "Traffic on the four graphics installations is deterministic. Exclude initial startup and other material or texture uploads.",
+        "repeatability": 0.0
+      }
+    }
+  },
+  "comparison": {
+    "schema": 1,
+    "policy": "bfa63c084485c97eac7fd60adffbc0015021f1e7652f66c3080ef14802a801be",
+    "first": "078eeba703b6dccdf1d1b1f6d09f31c93c83b9c1009b3b35005407d9a511ccfd",
+    "status": "within",
+    "initial": {
+      "status": "within",
+      "suspect": [],
+      "metrics": {
+        "activationMedianMs": {
+          "reference": 103.067125,
+          "candidate": 94.68854999999999,
+          "pairedDelta": -8.265275000000003,
+          "allowance": 16.0484,
+          "exceeds": false,
+          "pairs": 4
+        },
+        "activationWorstMs": {
+          "reference": 105.90965,
+          "candidate": 104.84100000000001,
+          "pairedDelta": -0.5241000000000042,
+          "allowance": 22.0381,
+          "exceeds": false,
+          "pairs": 4
+        },
+        "maxOverlapBytes": {
+          "reference": 472447120.0,
+          "candidate": 465145728.0,
+          "pairedDelta": -7301392.0,
+          "allowance": 0,
+          "exceeds": false,
+          "pairs": 4
+        },
+        "staticUploadBytes": {
+          "reference": 54375928.0,
+          "candidate": 25170392.0,
+          "pairedDelta": -29205536.0,
+          "allowance": 0,
+          "exceeds": false,
+          "pairs": 4
+        }
+      }
+    }
+  },
+  "measurements": [
+    {
+      "seriesId": "8387001d5b8c4163bd34fd69552eccc1",
+      "startedUtc": "2026-12-17T00:24:47Z",
+      "privateCachePreparations": 2,
+      "observations": [
+        {
+          "side": "reference",
+          "metrics": {
+            "activationMedianMs": 103.22874999999999,
+            "activationWorstMs": 105.1629,
+            "maxOverlapBytes": 472447120,
+            "staticUploadBytes": 54375928
+          },
+          "cacheBytes": 0,
+          "pipelineHits": 116,
+          "peakBytes": 81547116,
+          "maxUploadBytes": 78306180,
+          "crossings": {
+            "frame": [
+              57,
+              172,
+              225,
+              337
+            ],
+            "worldTick": [
+              226,
+              459,
+              215,
+              446
+            ],
+            "activateNs": [
+              94030600,
+              103169900,
+              105162900,
+              103287600
+            ],
+            "installNs": [
+              93056300,
+              102954100,
+              105005500,
+              103114300
+            ],
+            "overlapBytes": [
+              469189840,
+              462116304,
+              472447120,
+              466508944
+            ],
+            "staticUploadBytes": [
+              11975288,
+              15046072,
+              12308496,
+              15046072
+            ],
+            "tableBytes": [
+              7301384,
+              7301384,
+              7301384,
+              7301384
+            ]
+          }
+        },
+        {
+          "side": "candidate",
+          "metrics": {
+            "activationMedianMs": 91.85345000000001,
+            "activationWorstMs": 93.5894,
+            "maxOverlapBytes": 465145728,
+            "staticUploadBytes": 25170392
+          },
+          "cacheBytes": 0,
+          "pipelineHits": 116,
+          "peakBytes": 81547116,
+          "maxUploadBytes": 78306180,
+          "crossings": {
+            "frame": [
+              57,
+              172,
+              225,
+              337
+            ],
+            "worldTick": [
+              226,
+              459,
+              215,
+              446
+            ],
+            "activateNs": [
+              84366200,
+              93589400,
+              90191500,
+              93515400
+            ],
+            "installNs": [
+              83359300,
+              93433400,
+              90040700,
+              93318200
+            ],
+            "overlapBytes": [
+              461888448,
+              454814912,
+              465145728,
+              459207552
+            ],
+            "staticUploadBytes": [
+              4673904,
+              7744688,
+              5007112,
+              7744688
+            ],
+            "tableBytes": [
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "side": "reference",
+          "metrics": {
+            "activationMedianMs": 102.99515,
+            "activationWorstMs": 106.0747,
+            "maxOverlapBytes": 472447120,
+            "staticUploadBytes": 54375928
+          },
+          "cacheBytes": 6026005,
+          "pipelineHits": 145,
+          "peakBytes": 81547116,
+          "maxUploadBytes": 78306180,
+          "crossings": {
+            "frame": [
+              57,
+              172,
+              225,
+              337
+            ],
+            "worldTick": [
+              226,
+              459,
+              215,
+              446
+            ],
+            "activateNs": [
+              93057200,
+              101813100,
+              106074700,
+              104177200
+            ],
+            "installNs": [
+              92107300,
+              101653600,
+              105924800,
+              103988100
+            ],
+            "overlapBytes": [
+              469189840,
+              462116304,
+              472447120,
+              466508944
+            ],
+            "staticUploadBytes": [
+              11975288,
+              15046072,
+              12308496,
+              15046072
+            ],
+            "tableBytes": [
+              7301384,
+              7301384,
+              7301384,
+              7301384
+            ]
+          }
+        },
+        {
+          "side": "candidate",
+          "metrics": {
+            "activationMedianMs": 93.80825,
+            "activationWorstMs": 100.2378,
+            "maxOverlapBytes": 465145728,
+            "staticUploadBytes": 25170392
+          },
+          "cacheBytes": 6026005,
+          "pipelineHits": 145,
+          "peakBytes": 81547116,
+          "maxUploadBytes": 78306180,
+          "crossings": {
+            "frame": [
+              57,
+              172,
+              225,
+              337
+            ],
+            "worldTick": [
+              226,
+              459,
+              215,
+              446
+            ],
+            "activateNs": [
+              85002200,
+              93107800,
+              100237800,
+              94508700
+            ],
+            "installNs": [
+              83988600,
+              92937400,
+              100079600,
+              94297900
+            ],
+            "overlapBytes": [
+              461888448,
+              454814912,
+              465145728,
+              459207552
+            ],
+            "staticUploadBytes": [
+              4673904,
+              7744688,
+              5007112,
+              7744688
+            ],
+            "tableBytes": [
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "side": "candidate",
+          "metrics": {
+            "activationMedianMs": 94.14135,
+            "activationWorstMs": 102.0981,
+            "maxOverlapBytes": 465145728,
+            "staticUploadBytes": 25170392
+          },
+          "cacheBytes": 6026005,
+          "pipelineHits": 145,
+          "peakBytes": 81547116,
+          "maxUploadBytes": 78306180,
+          "crossings": {
+            "frame": [
+              57,
+              172,
+              225,
+              337
+            ],
+            "worldTick": [
+              226,
+              459,
+              215,
+              446
+            ],
+            "activateNs": [
+              83983200,
+              94249100,
+              102098100,
+              94033600
+            ],
+            "installNs": [
+              82860900,
+              94078300,
+              101865700,
+              93827400
+            ],
+            "overlapBytes": [
+              461888448,
+              454814912,
+              465145728,
+              459207552
+            ],
+            "staticUploadBytes": [
+              4673904,
+              7744688,
+              5007112,
+              7744688
+            ],
+            "tableBytes": [
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "side": "reference",
+          "metrics": {
+            "activationMedianMs": 102.4629,
+            "activationWorstMs": 106.6389,
+            "maxOverlapBytes": 472447120,
+            "staticUploadBytes": 54375928
+          },
+          "cacheBytes": 6026005,
+          "pipelineHits": 145,
+          "peakBytes": 81547116,
+          "maxUploadBytes": 78306180,
+          "crossings": {
+            "frame": [
+              57,
+              172,
+              225,
+              337
+            ],
+            "worldTick": [
+              226,
+              459,
+              215,
+              446
+            ],
+            "activateNs": [
+              91380700,
+              106638900,
+              102340500,
+              102585300
+            ],
+            "installNs": [
+              90446700,
+              106482300,
+              102187100,
+              102394000
+            ],
+            "overlapBytes": [
+              469189840,
+              462116304,
+              472447120,
+              466508944
+            ],
+            "staticUploadBytes": [
+              11975288,
+              15046072,
+              12308496,
+              15046072
+            ],
+            "tableBytes": [
+              7301384,
+              7301384,
+              7301384,
+              7301384
+            ]
+          }
+        },
+        {
+          "side": "reference",
+          "metrics": {
+            "activationMedianMs": 103.44475,
+            "activationWorstMs": 105.7446,
+            "maxOverlapBytes": 472447120,
+            "staticUploadBytes": 54375928
+          },
+          "cacheBytes": 6026005,
+          "pipelineHits": 145,
+          "peakBytes": 81547116,
+          "maxUploadBytes": 78306180,
+          "crossings": {
+            "frame": [
+              57,
+              172,
+              225,
+              337
+            ],
+            "worldTick": [
+              226,
+              459,
+              215,
+              446
+            ],
+            "activateNs": [
+              93332600,
+              105744600,
+              104254300,
+              102635200
+            ],
+            "installNs": [
+              92283900,
+              105571400,
+              104094800,
+              102410500
+            ],
+            "overlapBytes": [
+              469189840,
+              462116304,
+              472447120,
+              466508944
+            ],
+            "staticUploadBytes": [
+              11975288,
+              15046072,
+              12308496,
+              15046072
+            ],
+            "tableBytes": [
+              7301384,
+              7301384,
+              7301384,
+              7301384
+            ]
+          }
+        },
+        {
+          "side": "candidate",
+          "metrics": {
+            "activationMedianMs": 95.23575,
+            "activationWorstMs": 129.7954,
+            "maxOverlapBytes": 465145728,
+            "staticUploadBytes": 25170392
+          },
+          "cacheBytes": 6026005,
+          "pipelineHits": 145,
+          "peakBytes": 81547116,
+          "maxUploadBytes": 78306180,
+          "crossings": {
+            "frame": [
+              57,
+              172,
+              225,
+              337
+            ],
+            "worldTick": [
+              226,
+              459,
+              215,
+              446
+            ],
+            "activateNs": [
+              84062000,
+              93239100,
+              129795400,
+              97232400
+            ],
+            "installNs": [
+              83112400,
+              93082900,
+              129637900,
+              97034000
+            ],
+            "overlapBytes": [
+              461888448,
+              454814912,
+              465145728,
+              459207552
+            ],
+            "staticUploadBytes": [
+              4673904,
+              7744688,
+              5007112,
+              7744688
+            ],
+            "tableBytes": [
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "side": "candidate",
+          "metrics": {
+            "activationMedianMs": 97.36015,
+            "activationWorstMs": 107.5839,
+            "maxOverlapBytes": 465145728,
+            "staticUploadBytes": 25170392
+          },
+          "cacheBytes": 6026005,
+          "pipelineHits": 145,
+          "peakBytes": 81547116,
+          "maxUploadBytes": 78306180,
+          "crossings": {
+            "frame": [
+              57,
+              172,
+              225,
+              337
+            ],
+            "worldTick": [
+              226,
+              459,
+              215,
+              446
+            ],
+            "activateNs": [
+              83332400,
+              98864600,
+              107583900,
+              95855700
+            ],
+            "installNs": [
+              82332400,
+              98682700,
+              107386100,
+              95650300
+            ],
+            "overlapBytes": [
+              461888448,
+              454814912,
+              465145728,
+              459207552
+            ],
+            "staticUploadBytes": [
+              4673904,
+              7744688,
+              5007112,
+              7744688
+            ],
+            "tableBytes": [
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "side": "reference",
+          "metrics": {
+            "activationMedianMs": 103.1391,
+            "activationWorstMs": 104.0913,
+            "maxOverlapBytes": 472447120,
+            "staticUploadBytes": 54375928
+          },
+          "cacheBytes": 6026005,
+          "pipelineHits": 145,
+          "peakBytes": 81547116,
+          "maxUploadBytes": 78306180,
+          "crossings": {
+            "frame": [
+              57,
+              172,
+              225,
+              337
+            ],
+            "worldTick": [
+              226,
+              459,
+              215,
+              446
+            ],
+            "activateNs": [
+              97708500,
+              103947600,
+              104091300,
+              102330600
+            ],
+            "installNs": [
+              96410800,
+              103773300,
+              103907300,
+              102143100
+            ],
+            "overlapBytes": [
+              469189840,
+              462116304,
+              472447120,
+              466508944
+            ],
+            "staticUploadBytes": [
+              11975288,
+              15046072,
+              12308496,
+              15046072
+            ],
+            "tableBytes": [
+              7301384,
+              7301384,
+              7301384,
+              7301384
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

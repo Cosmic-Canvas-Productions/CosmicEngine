@@ -1,6 +1,6 @@
 # Cosmic Engine · Phase 2A implementation report
 
-Last updated 17 December · 02:24 Athens time
+Last updated 17 December · 02:28 Athens time
 
 **In progress on `codex/phase-2a`.** The local tag `baseline-phase-1c` and GitHub branch `codex/phase-1c` identify the starting source at `6674e31`. The [verified Phase 1C payload](Phase1CVerification.md#package-identity) came from `da646bd`. Preserve the original output, art, projects, saves, exports, historical builds, Hub and verification evidence. New measurements use private directories under `out/`.
 
@@ -117,3 +117,13 @@ The comparison tests now reject disguised duplicate IDs, malformed policies and 
 [Six focused GPU cases](../out/Logs/2aViewportPressure01.log) covered allocation failures with the original library still active, multiple live views, picking, presentation, headless restart and windowed restart. They passed in 137.41 seconds. The renderer suite also passed. Its dependencies rebaked the BC7 block cache once after the core library changed. The 1C reference tree was untouched.
 
 All four metrics in the [first paired series](../out/Benchmarks/P2A-Compare-Sunspire01/Verdict.json) passed. The paired median difference in per-run median activation was −9.54 ms, inside the 16.05 ms noise-based allowance. An additional exact test caught an eight-byte difference between transfer and allocation savings. Vulkan Memory Allocator now reports individual buffer allocations under `resourceBytes`, with the allocator totals kept separate. The [new validation run](../out/Benchmarks/P2A-Travel06/Verified.json) measured 7,301,392 bytes of display storage for the 7,301,384-byte data stream. It also named the individual shader jobs and separated coverage, layer indexing and transfer from the full surface-cache time. All three validation runs passed. Keep the first comparison and require the new paired test to match both independent values on every crossing.
+
+### 17 December · 02:28 · Matched travel proof and startup investigation
+
+The [Sunspire comparison](Benchmarks/Phase2A.Sunspire.json) passed against the unchanged travel policy. [Twenty matched crossings](../out/Benchmarks/P2A-Compare-Sunspire02/Proof.json), including both private cache preparations, each saved 7,301,384 transfer bytes and exactly one measured 7,301,392-byte device allocation. That is 29,205,536 fewer static transfer bytes per replay. The median paired difference in median activation was −8.27 ms. The allowance was 16.05 ms. One activation reached 129.80 ms with 73.64 ms in the layer index. Run an extra series to check that outlier.
+
+The [separate mode check](../out/Benchmarks/P2A-TravelModes06/Verified.json) saw total activation times of 88.56–94.78 ms on demand and 0.159–2.912 ms preloaded. Preloading raised peak retained payload by 3,135,076 bytes and increased the initial upload. It requires its own CPU, GPU and upload budgets. The defaults and historical images are unchanged.
+
+[Starline's normal build](../out/Logs/2aStarline02.log) passed. The private [timing export](../out/Benchmarks/P2A-Fixture01/Verified.json) matched all 52 game methods, then matched the entire original compiled game and all candidate engine files by SHA-256. The game SDK revision is pinned only in this test, leaving both inputs unchanged. Corrected an import collision with the game-specific trace checker before launching the first probe.
+
+With independent empty application caches, [the eight-frame startup probe](../out/Benchmarks/P2A-Startup01/Summary.json) measured 3,776.49 ms then 392.70 ms to first submission. The queued pipeline batch took 2,891.44 and 52.49 ms. Four warmed launches reported 19/19 hits each. The longest first-use job was the reference integrator at 2,874.59 ms, overlapping the 2,813.10 ms overlay and 2,170.26 ms lighting jobs. Fixed-library managed games cannot switch to reference rendering. Check whether omitting only that job preserves output, worker coverage and all other pipelines.
