@@ -34,6 +34,8 @@ $orbit = @('--scene','Samples\Games\Orbit\Observatory.scene.json','--catalog','S
 
 ## Write a component
 
+For large groups of adjacent instances, see [batched fixed updates](Phase2F.md#fixed-updates). A component may implement `IFixedBatch` instead of overriding `FixedUpdate`. Ordinary components need no change.
+
 This example moves a root object to follow a second object's world position. Root objects have no parent, so their local and world translations share the same coordinates. Place this class in your game's project. Attach script `7002` to the follower, give `Target` a valid object ID and set `Offset` if needed.
 
 ```csharp

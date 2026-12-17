@@ -122,6 +122,45 @@ def check_pins(tool, kit, work, options):
     return source, info
 
 
+def check_previous_pin(tool, kit, work, previous):
+    """Two trusted builds with the same label, distinct content IDs and differing script APIs."""
+    earlier = cli(previous)
+    source = work / "Original pin Ω"
+    dest = work / "Migrated pin Ω"
+    run(["dotnet", earlier, "--create-project", source, "--name", "Pin check", "--template", "desk-fan"])
+    before = inventory(source)
+    original = read(source / "Game.cosmicversion")
+    old = original["preferredEngine"]
+    new = query(tool, "--engine-info", status="verified")["installation"]
+    require(old["version"] == new["engine"]["version"] and old["contentId"] != new["contentId"],
+            "Expected two different kits with the same display label")
+    query(earlier, "--check-compatibility", source, "--kit", previous, status="exact")
+    for operation in ("edit", "play", "export", "record", "mcp"):
+        decision = query(tool, "--check-compatibility", source, "--kit", kit, "--operation", operation,
+                         status="migration-required")["result"]
+        require(not decision["canOpen"] and decision["mayUpgrade"], "A matching label bypassed an exact pin")
+    args = [source, "--kit", kit, "--destination", dest]
+    review = query(tool, "--plan-upgrade", *args, status="planned")
+    plan = review["plan"]
+    require(plan["projectId"] == original["projectId"] and plan["contentId"] == new["contentId"] and
+            plan["oldApi"] == original["requirements"]["apiHash"] and plan["oldApi"] != plan["newApi"] and
+            not dest.exists() and inventory(source) == before, "Incorrect copy plan or altered original")
+    write(work / "PinReview.json", review)
+    receipt = query(tool, "--upgrade-copy", *args, "--confirm", review["planId"],
+                    "--trust-project", status="published")["result"]
+    migrated = read(dest / "Game.cosmicversion")
+    require(read(Path(receipt["evidence"]) / "Validated.json") == receipt and
+            receipt["planId"] == review["planId"] and receipt["contentId"] == new["contentId"] and
+            migrated["preferredEngine"]["contentId"] == new["contentId"] and migrated["policy"] == "pinned" and
+            migrated["requirements"]["apiHash"] == plan["newApi"] and
+            migrated["createdWith"] == original["createdWith"] == old and
+            migrated["projectId"] == receipt["projectId"] == original["projectId"], "Broken pin lineage")
+    query(tool, "--check-compatibility", dest, "--kit", kit, status="exact")
+    query(earlier, "--check-compatibility", source, "--kit", previous, status="exact")
+    require(inventory(source) == before, "Migrating a separate copy changed the pinned original")
+    print("Verified same-label migration", old["version"], old["contentId"], new["contentId"], flush=True)
+
+
 def check_library(tool, kit, work):
     # Reproduce valid input accepted by the native importer. Stay on private
     # copies while testing metadata-only discovery of malformed dependencies.
@@ -393,14 +432,21 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--archive", action="append", default=[], type=Path, help="Read-only historical kit check")
     parser.add_argument("--trusted-224", type=Path, help="Use verified 224 to create the legacy fixture")
+    parser.add_argument("--trusted-previous", type=Path,
+                        help="Also test an earlier trusted kit with the same label and a different API")
     parser.add_argument("--development", type=Path, help="Trusted loose Cosmic.Tools.dll")
     options = parser.parse_args()
     kit = options.trusted_kit.resolve(strict=True)
     work = options.output.resolve()
     require(not work.is_relative_to(kit), "Keep test data outside the installation")
+    if options.trusted_previous:
+        previous = options.trusted_previous.resolve(strict=True)
+        require(not work.is_relative_to(previous), "Keep test data outside the previous installation")
     work.mkdir(parents=True)
     tool = cli(kit)
     source, info = check_pins(tool, kit, work, options)
+    if options.trusted_previous:
+        check_previous_pin(tool, kit, work, previous)
     check_library(tool, kit, work)
     dest, broken = upgrade(tool, kit, work, source, options)
     launch(kit, work, dest, broken, info)

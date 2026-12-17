@@ -1,6 +1,6 @@
 # Cosmic Engine development roadmap
 
-**16 December 2026 · Phase 1 consolidation complete locally · [Phase 1C verification](Phase1CVerification.md)**
+**17 December 2026 · [Phase 2 local verification in progress](Phase2Report.md) · [Phase 1C verification](Phase1CVerification.md)**
 
 Cosmic is a general-purpose 3D engine for high-end games. Creators build scenes in Cosmic Studio, attach C# components and let the engine manage execution. People and authorized agents should be able to work on the same project through Studio and the Model Context Protocol (MCP).
 
@@ -9,7 +9,7 @@ The engine targets Windows first, with C++23, Vulkan, Slang and C# scripting. Th
 | Phase | Goal | Status |
 | --- | --- | --- |
 | [1. Consolidation](#phase-1-consolidation) | Build and export Starline from one engine source tree | 1A complete. [1B verified locally](Phase1B.md). [1C verified locally](Phase1CVerification.md) |
-| [2. Engine foundations](#phase-2-engine-foundations) | Keep large projects responsive under load | Proposed |
+| [2. Engine foundations](#phase-2-engine-foundations) | Keep large projects responsive under load | [2A–2F verified, 2G in progress](Phase2Report.md) |
 | [3. Cosmic Studio](#phase-3-cosmic-studio) | Give people and agents a complete authoring workflow | Proposed |
 | [4. Gameplay systems](#phase-4-gameplay-systems) | Support more complex commercial games | Proposed |
 | [5. Rendering](#phase-5-rendering) | Scale visual quality across hardware and scene sizes | Proposed |
@@ -63,15 +63,16 @@ The [approved sequence](Phase1C.md) covers [builds and storage](Phase1CBuild.md)
 
 ## Phase 2. Engine foundations
 
-Build on the [current engine core](EngineCore.md) and establish performance budgets using representative projects.
+The [engine core](EngineCore.md) is measured on representative projects. The [Phase 2 report](Phase2Report.md) records local evidence, implementation decisions, verified configurations and open risks.
 
 **[Phase 2A · Performance and diagnostics](Phase2A.md)** covers repeatable comparisons, the CPU and GPU trace, allocation and streaming measurements, Studio and MCP inspection, local failure reports and focused fixes. The [verification report](Phase2AReport.md) separates performance regressions from existing deadline misses. Keep the 120 Hz fixed simulation independent of the display rate.
 
-- **Scheduling and memory.** Improve multithreaded job scheduling, allocators, resource ownership and lifetime guarantees. Track memory peaks and missed simulation deadlines.
-- **Scenes and ECS.** Define world and scene lifetimes. Compare Flecs with the current storage using the [same gameplay workloads](GameplayEvidence.md), including hierarchy edits, object churn, C# access and publishing render state. Choose the architecture from the results.
-- **Streaming.** Improve asynchronous asset loading, cancellation, recovery and GPU uploads under explicit CPU and GPU memory budgets.
-- **Scripting and persistence.** Measure C# and native interoperability costs. Verify serialization, version migration and recovery on larger projects.
-- **Diagnostics.** Integrate CPU, GPU and memory profiling with crash reports. Investigate the outstanding graphics stability issues.
+- **[2B · Scheduling](Phase2B.md)** coordinates bounded jobs, priorities, prerequisites, cancellation and shutdown. Tests compare results across worker counts.
+- **[2C · Memory](Phase2C.md)** defines owners and lifetimes, scoped scratch allocation, completion-based GPU release, budgets and Studio and MCP observations.
+- **[2D · Streaming](Phase2D.md)** prepares requested assets and graphics resources in advance, publishes a validated destination and retires completed work. Activation and total interruption are measured independently.
+- **[2E · World storage](Phase2E.md)** keeps stable scene IDs and history in Cosmic. Games can simulate in packed arrays or their own ECS and publish selected poses. See the [gameplay comparisons](GameplayEvidence.md).
+- **[2F · Scripting and persistence](Phase2F.md)** adds optional batch dispatch, prepared reload, validated scene writes and explicit save upgrades. Existing projects keep their compatibility contract.
+- **[2G · Integration and stability](Phase2G.md)** combines long-running simulation, contested Studio and MCP commands, failed writes, camera cuts, renderer recovery, comparison runs and packaged game checks.
 
 **Milestone.** Large scenes stay within documented memory and timing budgets during cold startup, rapid camera changes, object bursts and level transitions. Failed loads preserve the previous playable scene.
 

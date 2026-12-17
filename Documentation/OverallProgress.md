@@ -1,5 +1,7 @@
 # Cosmic Engine · Overall progress
 
+**17 December 2026 · Phase 2 integration in progress.** The [current report](Phase2Report.md) links the implementation, measurement and recovery checks. [Phase 2A](Phase2AReport.md) remains the previous verified baseline. Keep its artifacts and the earlier kits intact. Project pins continue to select a matching engine and API. Hub stays in its independent workspace.
+
 **16 December 2026 · Phase 1C passed local verification.** The [migration report](Phase1CMigrationReport.md) and [verification ledger](Phase1CVerification.md) record the source revision, checks, measurements and open issues. The [new local candidate](../out/Staging/Phase1C-RC/README.md) uses the matched `0.1.0-dev.1` Studio, native SDK and editable Starline project.
 
 **[Phase 1C decisions](Phase1C.md)** cover incremental restructuring, independent builds, controlled storage, engine selection, copy upgrades and Hub. See the [build guide](Phase1CBuild.md) and [versioning and Hub contract](Phase1CCompatibility.md).

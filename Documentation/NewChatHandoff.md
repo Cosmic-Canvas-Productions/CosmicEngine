@@ -1,10 +1,16 @@
-# Cosmic Engine handoff · 16 December 2026
+# Cosmic Engine handoff · 17 December 2026
+
+**Phase 2 is in final local verification on `codex/phase-2`.** Start with the [live report](Phase2Report.md) and [stability ledger](Phase2G.md). The user authorized the remainder of Phase 2 only. Stop at that boundary. The earlier baseline is `baseline-phase-2a` at `584ccef`. All new checkpoints are local. Preserve the existing projects, exports, source art, installations and evidence.
+
+The [implementation](Roadmap.md#phase-2-engine-foundations) keeps the 120 Hz clock independent, uses bounded CPU work, prepares streamed levels while current gameplay continues and preserves the engine's object identity and edit history. Batched C# fixed updates and native pose bindings are opt-in. The managed API fingerprint changed. Keep exact pins on their original kit and use a reviewed upgrade copy to try a different kit. The Hub workspace is separate.
+
+## Preserved Phase 1 baseline
 
 **Phase 1C complete locally.** [Latest migration report](Phase1CMigrationReport.md) · [Release candidate and private launchers](../out/Staging/Phase1C-RC/README.md) · [Windows evidence](../out/Clean/out/Tests/Windows-be0eb807c5094b1586b9c9343376d543/Verification.md) · [Starline stages](../out/Clean/out/Tests/Starline-Final/Stages.csv)
 
-The installed payload came from the clean revision `da646bd`. Later commits add verification code, a checkpoint fix and documentation. Preserve the staged candidate and evidence under `out/`, the older installations, local projects, saves, original exports and the entire `build/` tree. Never use blanket cleanup. Phase 2 has not started.
+The installed Phase 1C payload came from the clean revision `da646bd`. Later commits add verification code, a checkpoint fix and documentation. Preserve the staged candidate and evidence under `out/`, the older installations, local projects, saves, original exports and the entire `build/` tree. Never use blanket cleanup.
 
-Read the [decisions](Phase1C.md), [build and storage plan](Phase1CBuild.md), [compatibility and Hub contract](Phase1CCompatibility.md) and [current verification ledger](Phase1CVerification.md) first. Work is on `codex/phase-1c` in `D:\CosmicEngineNew`. The [completed Phase 1B candidate](Phase1B.md) and its [local log](../build/Phase1B/README.md) remain protected. Keep new output in `out/`. No merge or public release has been requested.
+The [decisions](Phase1C.md), [build and storage plan](Phase1CBuild.md), [compatibility and Hub contract](Phase1CCompatibility.md) and [Phase 1C verification ledger](Phase1CVerification.md) record work on `codex/phase-1c` in `D:\CosmicEngineNew`. The [completed Phase 1B candidate](Phase1B.md) and its [local log](../build/Phase1B/README.md) remain protected. Keep new output in `out/`. No merge or public release has been requested.
 
 **Start with [overall progress](OverallProgress.md).** Cosmic manages execution. Human developers and agents using MCP share validated scene commands. Keep Sponza, Lightwell, Orbit, Meridian, Switchyard, Relay, Marble Rack, Balance, Highline, Moonwake and Sunspire working. Continue the engine core. Leave rendering research and visual polish for a separate pass unless a regression blocks the work.
 

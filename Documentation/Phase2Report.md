@@ -1,8 +1,8 @@
 # Cosmic Engine · Phase 2 overnight report
 
-Last updated 17 December · 06:28 Athens time
+Last updated 17 December · 06:43 Athens time
 
-**In progress · 2G.** 22 graphics launches, 464 refusals, 80 fault-test cases, script, Studio and MCP soak passed. Sustained camera and game travel next.
+**In progress · 2G.** [Open the live Windows journal for current updates](../out/Reports/Phase2G-Verification.md). The verifier checks the same clean Git revision at the start and end. Results from the journal will be merged here afterward.
 
 [Phase 2A results](Phase2AReport.md) · [Roadmap](Roadmap.md#phase-2-engine-foundations) · [Build guide](Phase1CBuild.md)
 
@@ -16,7 +16,7 @@ Last updated 17 December · 06:28 Athens time
 | 2D | Background preparation and safe level changes | [Verified](Phase2D.md) · 28 of 28 candidate entries prepared. Warm native median 0.346 ms, maximum combined interruption 6.961 ms. |
 | 2E | World storage and ECS comparison | [Verified](Phase2E.md) · paired native and managed results. One extended slowdown retained for 2G investigation. |
 | 2F | C# interoperability, persistence and recovery | [Verified](Phase2F.md) · fixed batches, reload, four scene versions, 24 original saves and checkpoint recovery passed. |
-| 2G | Stability, compatibility and integrated verification | 22 graphics launches, 464 refusals, 80 fault-test cases, script, Studio and MCP soak passed. Sustained camera and game travel next. |
+| 2G | Stability, compatibility and integrated verification | [Live Windows verification](../out/Reports/Phase2G-Verification.md) · 17 performance checks passed. |
 
 ## Scope and acceptance
 
@@ -187,3 +187,19 @@ The [real Studio host](../out/Tests/P2G-Studio01/RoundTrips/RoundTrips.json) pas
 ### 17 December · 06:28 · Pressure threshold explained, renderer matrix and save recovery passed
 
 The [ordinary](../out/Logs/p2gPressurePlain02.log) and [instrumented](../out/Logs/p2gPressure02.log) checks measured 178,688,016 active bytes for the shared exchange, below the old 193,231,135-byte threshold. Setting the limit to 178,688,015 refused the next allocation and retained identical pixels. Independently owned maps with the same pixels still force all five original refusals. Kept the wide partial viewport and recovery checks. [All 22 serial launches](../out/Tests/P2G-Graphics01/Report.json) passed with synchronization validation, 464 deliberate refusals, 66 pipeline batches, 492 matched starts and finishes, stable adapter and shader identities under one, three and six workers, file cache off and on. Both deep software traversal and headless recovery passed twice. No recurrence of the older crashes. The original causes remain unproven. [16 repetitions each](../out/Logs/p2gInterruptions01.log) covered detached storage, archive corruption, slots, three abrupt process exits per recovery run and damaged content. Preparing the sustained camera and background travel exercises.
+
+### 17 December · 06:34 · Camera cuts, streamed textures and matched games
+
+The [hardware Sponza run](../out/Logs/p2gTour01.log) covered 12,000 frames, 24,000 submissions, 666 cuts and 15,932 MiB uploaded. All 40 windows reported the same 530 active allocations, 16 blocks and 884,359,488 active bytes. No failed transfers or validation errors. The 150.376 ms maximum was in the first interval. This is a validation workload with a 640 × 360 view plus inset. [Raster](../out/Logs/p2gTravelGPU01.log) and [ray-traced](../out/Logs/p2gTravelRay01.log) level swaps passed failed upload, cancellation, pixel and steady allocation checks. [Three fresh exports](../out/Logs/p2gExport01.log) use the current runtime API for validation. Separate [Starline](../out/Logs/p2gTimingFixture02.log) and [Sunspire](../out/Logs/p2gTimingFixture03.log) benchmarks verified the original game scripts and assets with the current runtime. The software-traced camera tour is running now.
+
+### 17 December · 06:37 · Sponza, Lightwell and streamed game integrity
+
+The [software fallback](../out/Logs/p2gTour02.log) rendered 1,440 frames at 320 × 180 with 39 cuts and 2,060 MiB transferred. Every sample showed 534,367,376 active bytes, 58 allocations and 11 blocks. No transfer or validation failure. Average GPU time 112.378 ms under validation, well over a real-time frame. [Sunspire on demand and preloaded](../out/Benchmarks/P2G-Validation01/Verified.json) reached tick 1,592, world `520f8bc36e6a83d7`. Moonwake reached tick 1,848, world `4c5c911ff4fa9bce`. All historical images, final transforms and zero-allocation checks passed. [Lightwell](Benchmarks/Phase2G.Lightwell.json) and [Sponza](Benchmarks/Phase2G.Sponza.json) passed all eight frozen performance checks in four paired blocks each. Steady p99 was 7.670 ms and 12.977 ms. Sponza camera cuts still exceed a 60 Hz frame. Measuring Starline and Sunspire next.
+
+### 17 December · 06:40 · Seventeen comparisons within limits
+
+All four workloads completed without a repeat. Starline p99 was 6.622 ms with 318,982,144 bytes peak working set as the median across four candidate processes. [Sunspire replay](../out/Benchmarks/P2G-Sunspire01/Proof.json) confirmed 28 prepared arrivals across six warm runs and one cold run. Warm native activation fell from 92.391 to 0.293 ms median. The maximum measured interruption was 6.156 ms. Six of 24 warm crossing frames exceeded 8.33 ms and none exceeded 16.67 ms. Preparing the checkpoint for Windows verification.
+
+### 17 December · 06:43 · API checks and the Windows checkpoint
+
+[Reflection checks](../out/Logs/p2gScriptAPI01.log) retained all 159 previous public types and 2,764 public or protected declarations. Reverse and strict negative controls rejected differences. Added migration coverage for earlier pins with the same label. [All 17 paired results](Phase2G.md#current-games-and-paired-timing) are recorded. Total output was 61.515 GB with 631.21 GiB free. A 14 GiB working allowance for the full check projects about 76.55 GB. Review at 75 GB, then bound follow-up checks separately. The Windows verifier requires a clean source revision throughout, so the [local Windows journal](../out/Reports/Phase2G-Verification.md) will carry updates until the run ends.

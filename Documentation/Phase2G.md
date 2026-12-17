@@ -71,3 +71,46 @@ These results demonstrate local recovery. The earlier driver crash, spotlight in
 ### Process exit and interrupted data
 
 [Sixteen repetitions each](../out/Logs/p2gInterruptions01.log) passed for archive integrity, slot operations, the save bridge, content streaming and fresh-process recovery. The [interruption fixture](../Tests/RestartSave.cmake) uses real abrupt exits after a partial write, after flushing an unpublished generation and after publication. The previous valid generation survived incomplete writes. The published generation survived the next process start. All 48 intentional exits returned the expected code. Corruption fixtures operate on disposable test data.
+
+## Rapid camera changes and streaming
+
+Both Sponza tours used synchronization validation, offscreen cameras, a 192 MiB texture setting and independent pipeline cache directories. The shot rate advances the recorded camera path, with a six-second shot. These are accelerated camera and memory exercises. Validation and the different camera configurations preclude a direct hardware/software speed comparison.
+
+| Measure | [Vulkan ray queries](../out/Logs/p2gTour01.log) | [Software traversal](../out/Logs/p2gTour02.log) |
+| --- | ---: | ---: |
+| View and shot sampling | 640 × 360 with inset, 3 FPS | 320 × 180, 6 FPS |
+| Frames / camera submissions | 12,000 / 24,000 | 1,440 / 1,440 |
+| Cuts / sampling windows | 666 / 40 | 39 / 12 |
+| Uploaded MiB | 15,932 | 2,060 |
+| Promotions / evictions / cancellations | 485 / 479 / 1,139 | 91 / 85 / 99 |
+| Active bytes, constant at every sample | 884,359,488 | 534,367,376 |
+| Allocations / blocks, constant | 530 / 16 | 58 / 11 |
+| Worst interval p95 / maximum frame ms | 13.473 / 150.376 | 155.490 / 169.324 |
+| Failed transfers / validation errors | 0 / 0 | 0 / 0 |
+
+The 150.376 ms hardware peak occurred in the first interval. Software tracing under validation was particularly slow. Neither result supports a universal frame deadline claim. The first exercise overlapped private fixture preparation and the second overlapped CPU work. Use the separate paired runs for regression assessment. The exact options and input hashes are adjacent to the [hardware](../out/Benchmarks/P2G-Tour01/Series.csv) and [software](../out/Benchmarks/P2G-Tour02/Series.csv) CSV files. [ReadSoak.ps1](../Tools/ReadSoak.ps1) checks continuity, camera counts, errors and memory intervals.
+
+[Raster passes](../out/Logs/p2gTravelGPU01.log) and [ray-enabled exchange](../out/Logs/p2gTravelRay01.log) checked incomplete uploads, cancellation, retry, return pixels and restored steady allocation totals.
+
+## Current games and paired timing
+
+Three [instrumented game runs](../out/Benchmarks/P2G-Validation01/Verified.json) used freshly compiled scripts on the candidate. Validation and headless replay agreed for both Sunspire loading policies at tick 1,592 (398 frames and final world `520f8bc36e6a83d7`) and Moonwake at tick 1,848 (462 frames, `4c5c911ff4fa9bce`). The [trace check](../out/Logs/p2gTravelValidation01.log) covered 20,742, 20,416 and 23,636 events respectively. Compare images within each policy. Preloading changes the image digest relative to demand loading.
+
+For timings, the candidate was `912c734`. The [Starline](../out/Logs/p2gTimingFixture02.log) and [Sunspire](../out/Logs/p2gTimingFixture03.log) comparisons instead keep game content and game assembly hashes identical between engines. The older assembly runs on the current host. The paired controls were the same Phase 1C binaries used to calibrate 2A for the tours and Starline. For Sunspire, the 2D control `be7bc83` has the matching telemetry contract. Four paired blocks per workload, six for Sunspire. First use is separate. All 17 checks were within the previously frozen allowances on the first attempt. No thresholds changed.
+
+| Workload and portable record | Statistic, ms | Reference | Current | Additional observation |
+| --- | --- | ---: | ---: | --- |
+| [Lightwell](Benchmarks/Phase2G.Lightwell.json) | Steady frame p99 | 7.658 | 7.670 | Five of 1,416 steady frames exceeded 8.33 ms. Worst cut 10.177 ms. |
+| [Sponza](Benchmarks/Phase2G.Sponza.json) | Steady frame p99 | 12.945 | 12.977 | All 1,420 steady frames exceeded 8.33 ms, none exceeded 16.67 ms. Worst cut 22.102 ms. |
+| [Starline](Benchmarks/Phase2G.Starline.json) | Frame interval p99 | 6.670 | 6.622 | All 6,384 steady intervals under 8.33 ms. Maximum 8.203 ms. |
+| [Sunspire](Benchmarks/Phase2G.Sunspire.json) | Median native activation | 92.721 | 0.302 | Peak graphics overlap fell from 465,145,728 to 447,549,312 bytes at equal static uploads. |
+
+The table shows medians of per-process statistics. Paired differences in the JSON are calculated within a block before taking the median. Tour cuts are excluded from steady frames. Sponza's median process maximum was 21.394 ms, above a 60 Hz frame budget. Starline's median interval was 4.722 ms. The median process peak was 318,982,144 bytes. First submission measured 304.394 ms warm and 367.369 ms on the separate first use with a new application cache. These numbers do not establish cold driver startup latency. For raw per-launch data see [Lightwell](../out/Benchmarks/P2G-Lightwell01/Series.json), [Sponza](../out/Benchmarks/P2G-Sponza01/Series.json), [Starline](../out/Benchmarks/P2G-Starline01/Series.json) and [Sunspire](../out/Benchmarks/P2G-Sunspire01/Series.json).
+
+[Sunspire's per-crossing audit](../out/Benchmarks/P2G-Sunspire01/Proof.json) confirmed complete preparation at every candidate entry, including four first-use entries and 24 warm entries. Across the 24 warm crossings, median native activation fell from 92.391 to 0.293 ms, with a candidate maximum of 1.129 ms. Including synchronous waiting, median interruption was 0.334 ms and maximum 6.156 ms. Preparation itself took a median 40.656 ms off the critical path. Whole crossing frames peaked at 14.038 ms, six over 8.33 ms and none over 16.67 ms. Across all warm frames p99 fell from 94.320 to 5.657 ms. Six frames still exceeded 16.67 ms with a 37.671 ms peak. This distinction matters when budgeting capture and presentation.
+
+## Script compatibility
+
+The default [assembly comparison](../Tests/ScriptApi.ps1) still checks all declarations on exported types. The optional `-AllowApiAdditions` requires the earlier exported types and public or protected declarations to remain, including method signatures, parameter names, defaults and literal constants. It allows private implementation changes. This is a reflection check. Native ABI, runtime behavior and project-copy checks are separate.
+
+[Comparing the verified Phase 2A kit to the release checkout](../out/Logs/p2gScriptAPI01.log) retained 159 exported types and 2,764 public or protected declarations, now 165 and 2,824. Two current copies matched in strict mode with 3,824 declared members. The old and new assemblies failed strict equality as expected. Running the additions check in reverse rejected a removed declaration. [Project checks](../Tests/Compatibility.py) accept `--trusted-previous` for a previous verified kit with the same display label and a different API. They require a separate reviewed copy, preserved identity and creation history, unchanged original files and an exact pin for each project in its own kit.

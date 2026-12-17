@@ -145,4 +145,10 @@ A `cosmic::scene::Publication` takes mesh and material ID arrays in the current 
 
 For catalog binding, load an `AssetCatalog` from a version 1 JSON file containing `cosmicAssets`, `meshes` and `materials`. Each record supplies a nonzero decimal string `id`, a display `name` and a provider key `source`. Meshes also supply a positive integer `slots`. Pass the session, observed revision, catalog, mesh slots and material source keys to `Publication::bind` to validate the entire replacement, including undo and redo. Retain the returned publication for subsequent updates. See `include/Scene/AssetCatalog.hpp` and `include/Scene/Publication.hpp`.
 
+### Publishing poses from game-owned storage
+
+Include `<Scene/PoseBindings.hpp>` and link `Cosmic::Scene`. Resolve the target entities in the current play world. Construct `cosmic::scene::PoseBindings` once with the row count and a unique target for each mapped row. Each binding contains a row, a nonzero game actor ID and its target. Freeze the complete translation or matrix row array for the duration of a publication. Unmapped rows are ignored.
+
+Obtain `bindings.stamp(graph)` immediately before submitting the array to `bindings.publish`. The translation overload preserves each local basis. If the owner of a row changes, call `replace(row, expectedActor, newActor)` before taking the stamp. The previous actor stays visible until a successful publication. A stale stamp or invalid packet leaves all prior poses and visible IDs intact. Rebuild the bindings when the play world changes. Persist game IDs and scene object IDs. Entity handles are valid only in the world that created them.
+
 Treat this as a local development build. Public release still needs a distribution and licensing review. Keep the included credits with the runtime.

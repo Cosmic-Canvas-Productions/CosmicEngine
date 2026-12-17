@@ -1,5 +1,7 @@
 # Change a C# game between plays
 
+Hosts can use [prepared script replacement](Phase2F.md#replacement) to compile metadata before taking the project lock for publication. The existing `ReloadScripts` convenience call uses the same revision, ownership and history checks.
+
 Use this to test a code change without reopening the project. The tool host keeps the current scene, selection, overrides, undo and redo history, and MCP connection. A new play creates fresh behaviour instances. A running play keeps its code until you stop it.
 
 **Load only projects you trust.** The operator chooses a game DLL when starting the host. A client cannot supply a path through the reload tools. Code in that directory still runs with the host’s privileges. Keeping a build digest prevents accidental substitution during a request. It does not authenticate the publisher.

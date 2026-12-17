@@ -1,5 +1,7 @@
 # Cosmic engine core
 
+The [Phase 2 report](Phase2Report.md) links the [scheduler](Phase2B.md), [temporary memory and resource lifetimes](Phase2C.md), [prepared travel](Phase2D.md) and [world storage decision](Phase2E.md). Use [Phase 2F](Phase2F.md) for batch scripting and detached upgrades. [Phase 2G](Phase2G.md) covers the integrated checks.
+
 Cosmic manages execution. [Lightwell](../Samples/Lightwell/Main.cpp) and [Sponza](../Samples/Renderer/Main.cpp) supply native callbacks. [Orbit](Managed.md) and [Meridian](Content.md) load scenes with attached C# components. Their native host and the headless tools reuse the same script driver, transform evaluation and [scene operations](Scenes.md). [Studio](Studio.md) hosts the editor. The optional [Jolt module](Physics.md) runs gameplay physics on the fixed clock. [Game levels](GameLevels.md) share progress and one game tick across scene changes.
 
 ## Ownership

@@ -1,5 +1,7 @@
 # Game-triggered checkpoints
 
+Use [component upgrades](Phase2F.md#saved-components) for an explicit saved-state schema change. The game validates the detached snapshot before choosing whether to commit with the original slot revision.
+
 [Balance](Balance.md#progress-between-launches) saves progress at three stations. This exercise joins the [save archive and local slots](CheckpointEvidence.md), fixed-step execution and the exported Windows player. Use [the guide](Checkpoints.md#save-at-a-milestone) for the public C# API and [the measurements](PlayStartupEvidence.md) for the larger workloads.
 
 ## When a save becomes eligible

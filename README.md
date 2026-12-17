@@ -1,5 +1,7 @@
 # Cosmic Engine
 
+**[Phase 2 engine foundations](Documentation/Phase2Report.md) are in final local verification.** [Scheduling](Documentation/Phase2B.md) · [Memory](Documentation/Phase2C.md) · [Streaming](Documentation/Phase2D.md) · [World and ECS](Documentation/Phase2E.md) · [Scripts and persistence](Documentation/Phase2F.md) · [Stability checks](Documentation/Phase2G.md)
+
 **[Phase 2A performance and diagnostics](Documentation/Phase2A.md) passed local Windows verification.** [Implementation and verification report](Documentation/Phase2AReport.md) · [Measured workloads](Documentation/Benchmarks/)
 
 **Phase 1C passed local verification.** [Play Starline with isolated saves](out/Staging/Phase1C-RC/Play%20Starline.cmd) · [Open Starline in Studio](out/Staging/Phase1C-RC/Open%20Starline.cmd) · [Candidate instructions](out/Staging/Phase1C-RC/README.md) · [Archive checksums](out/Staging/Phase1C-RC/SHA256SUMS.txt)
