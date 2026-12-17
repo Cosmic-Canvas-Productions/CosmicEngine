@@ -126,7 +126,12 @@ public sealed unsafe partial class Project : IDisposable
             }
             // The first Play, editor read and command-line export must see
             // the same keys as a later Open or script replacement.
-            if (dispatcher.HasMigrations) PublishScripts(State.Revision,new PreparedScripts(dispatcher));
+            if (dispatcher.HasMigrations)
+            {
+                var stamp=State.Revision;
+                using var prepared=new PreparedScripts(gate,stamp,dispatcher);
+                PublishScripts(stamp,prepared);
+            }
         }
         catch { owner.Dispose(); throw; }
     }

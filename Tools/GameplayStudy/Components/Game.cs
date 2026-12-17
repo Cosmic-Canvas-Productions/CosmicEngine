@@ -122,6 +122,9 @@ public sealed class YardClock : Behaviour,ISaveState
 // rotated child whose world pose is managed by Cosmic's own hierarchy.
 [Script(8002)]
 public sealed class Carrier : Behaviour,IPlayReady
+#if COSMIC_COMPONENT_BATCH
+    ,IFixedBatch
+#endif
 {
     private Simulation game=null!;
     private int slot;
@@ -134,7 +137,23 @@ public sealed class Carrier : Behaviour,IPlayReady
     }
 
     public void OnReady(ScriptContext item)=>Publish(item);
+#if COSMIC_COMPONENT_BATCH
+    public void FixedUpdateBatch(FixedBatch batch)
+    {
+        ulong tick=batch.GameTick;
+        for (int i=0;i<batch.Count;++i)
+        {
+            var carrier=batch.Component<Carrier>(i);
+            ref readonly var row=ref game.Get(carrier.slot,tick);
+            if (carrier.accepted==row) continue;
+            if (row.Id<=1ul<<53) throw new InvalidDataException("Truncated gameplay ID");
+            batch.Local(i)=Matrix4x4.CreateTranslation(row.X,0,row.Z);
+            carrier.accepted=row;
+        }
+    }
+#else
     public override void FixedUpdate(ScriptContext item)=>Publish(item);
+#endif
 
     private void Publish(ScriptContext item)
     {

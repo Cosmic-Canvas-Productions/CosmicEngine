@@ -84,6 +84,7 @@ function Invoke-CosmicTests([string] $TargetName) {
             Invoke-CosmicCommand dotnet ($parameters+@("$repo/Samples/Games/Orbit/Orbit.scene.json",$folder,"$bin/$entry/$managedConfig/$entry.dll"))
             if ($target -eq 'ManagedTests') {
                 Invoke-CosmicCommand dotnet @($checks,'--diagnostic-checks',$folder,"$bin/$entry/$managedConfig/$entry.dll")
+                Invoke-CosmicCommand dotnet @($checks,'--fixed-batches',$folder)
             }
         }
         return

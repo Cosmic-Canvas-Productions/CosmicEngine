@@ -237,6 +237,9 @@ typedef struct CosmicBounds {
 
 // Zero denotes success. Copy the thread-local error string immediately.
 COSMIC_API uint32_t cosmic_version(void);
+// Additional phase-0 flags supported by this host. Treat a missing
+// export on older v50 hosts as zero. The v50 call layout is unchanged.
+COSMIC_API uint32_t cosmic_script_options(void);
 COSMIC_API const char* cosmic_error(void);
 COSMIC_API int32_t cosmic_open(const char* path, const char* catalog, uint32_t workerLimit, CosmicRuntime** output);
 COSMIC_API int32_t cosmic_open_library(const char* path, const char* library, uint32_t workerLimit, CosmicRuntime** output);

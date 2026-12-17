@@ -82,6 +82,55 @@ internal static class ReloadChecks
         finally { next.Unload(); }
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference Prepared(Project game, string blank, string root, Assembly original)
+    {
+        var next=new AssemblyLoadContext("Batch",isCollectible:true);
+        var conflict=new AssemblyLoadContext("Conflicting",isCollectible:true);
+        try
+        {
+            var weak=new WeakReference(next,true);
+            next.LoadFromAssemblyPath(Gears(root,"FAST"));
+            conflict.LoadFromAssemblyPath(Gears(root,"STANDARD"));
+            var code=next.LoadFromAssemblyPath(Drive(root,"BATCH"));
+            var bad=conflict.LoadFromAssemblyPath(Drive(root,"CONFLICT"));
+            Revision Now()=>game.State.Revision;
+            var before=game.State;
+            var stamp=before.Revision;
+            try { game.PrepareScripts(stamp,code,new(true)); throw new Exception("Cancelled candidate compiled"); }
+            catch (OperationCanceledException) {}
+            try { game.PrepareScripts(stamp,bad); throw new Exception("Ambiguous fixed update accepted"); }
+            catch (ArgumentException error) when (error.Message.Contains("cannot override",StringComparison.Ordinal)) {}
+            using (var discarded=game.PrepareScripts(stamp,code))
+            {
+                discarded.Dispose();
+                Reject(()=>game.PublishScripts(stamp,discarded),"discarded");
+            }
+            using var peer=new Project(blank,null,true);
+            using var stale=game.PrepareScripts(stamp,code);
+            using var candidate=Task.Run(()=>game.PrepareScripts(stamp,code)).GetAwaiter().GetResult();
+            Check(candidate.Origin==stamp && candidate.ScriptTypes.Count==1 &&
+                  candidate.Actions.Buttons[0].Controls[0]=="Key.E","Wrong candidate metadata");
+            Reject(()=>peer.PublishScripts(stamp,candidate),"project");
+            Check(before==game.State,"Failed preparation changed the active project");
+            game.PublishScripts(stamp,candidate);
+            Reject(()=>game.PublishScripts(stamp,candidate),"already used");
+            Reject(()=>game.PublishScripts(Now(),stale),"stale");
+            Reject(()=>game.PublishScripts(stamp,stale),"stale");
+            Reject(()=>game.PublishScripts(stamp,stale),"already used");
+            var committed=game.State;
+            Check(committed.CanRedo && committed.Revision.Edit==stamp.Edit+1,"Duplicate script commit");
+            game.Play(Now());
+            game.Advance(Now(),4096);
+            Check(game.Find(1).Local.M41==4096*15 && game.ScriptAllocatedBytes==0,
+                  "Batched reload changed state or allocated");
+            game.Stop(Now());
+            game.ReloadScripts(Now(),original);
+            return weak;
+        }
+        finally { next.Unload(); conflict.Unload(); }
+    }
+
     private static void Local(string root, string work)
     {
         string blank = Path.Combine(work,"Empty.scene.json");
@@ -139,6 +188,14 @@ internal static class ReloadChecks
             Check(game.ReadDiagnostics(0,logs).Count == 3 && logs[0].Message == "Started version=1" &&
                   logs[1].Message == "Started version=2" && logs[2].Message == logs[0].Message,
                   "Script replacement erased the log or reused the wrong game");
+            var batch=Prepared(game,blank,root,entry);
+            for (int i=0;i<12 && batch.IsAlive;++i)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+            }
+            Check(!batch.IsAlive,"A prepared or retired batch pinned a game assembly");
+            Console.WriteLine("Prepared reload kept the previous build on cancellation, conflict, foreign, discarded and stale attempts");
             Console.WriteLine("C# reload kept six field types, undo/redo and script logs. Retired code and observation readers collected after 65536 ticks. All 64 races had one winner.");
         }
         finally { original.Unload(); narrow.Unload(); }

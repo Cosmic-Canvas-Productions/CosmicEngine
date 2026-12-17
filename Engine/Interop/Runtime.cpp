@@ -515,6 +515,7 @@ void outlinePage(const Document& scene, uint32_t offset, CosmicOutlineItem* outp
 extern "C" {
 
 uint32_t cosmic_version() { return COSMIC_SCRIPT_VERSION; }
+uint32_t cosmic_script_options() { return COSMIC_IDLE_FIXED; }
 const char* cosmic_error() { return failure; }
 
 #ifdef COSMIC_STUDIO

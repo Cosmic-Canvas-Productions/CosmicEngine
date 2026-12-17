@@ -877,6 +877,62 @@ void matrixChanges() {
     std::cout << "Checked " << total << " matrix lane writes including signed zero and nonfinite values\n";
 }
 
+void idleUpdates() {
+    struct Probe {
+        uint32_t flags, calls{};
+        uint64_t stopped{};
+        static int32_t batch(void* data,const CosmicCall* call) {
+            auto& p=*static_cast<Probe*>(data);
+            if (call->phase==0) {
+                if (!call->startup || call->startup->flags) return 1;
+                call->startup->flags=p.flags;
+                call->rows[0].local.m[12]=12;
+            } else if (call->phase==1) {
+                ++p.calls;
+                if (call->rows[0].local.m[12]!=12 ||
+                    ((p.flags&COSMIC_IDLE_FIXED) && !call->metrics)) return 1;
+            } else if (call->phase==2) p.stopped=call->tick;
+            else return 1;
+            return 0;
+        }
+    };
+    constexpr uint32_t both=COSMIC_IDLE_FIXED | COSMIC_STOP_HEADER;
+    constexpr uint32_t count=4096, ticks=512;
+    for (const uint32_t flags : std::array<uint32_t,4>{COSMIC_STOP_HEADER,both,
+                                                        COSMIC_IDLE_FIXED,both | COSMIC_EVERY_COMMIT}) {
+        Document doc{count};
+        for (uint32_t i=1;i<=count;++i) {
+            Object item{{i,0},"Passive"};
+            item.scripts.push_back(71);
+            doc.objects.push_back(std::move(item));
+        }
+        Session scene(std::move(doc));
+        Probe probe{flags};
+        managed::ScriptWorld play(scene,&Probe::batch,&probe,1);
+        bool failed=false;
+        try { play.start(); } catch (const std::runtime_error&) { failed=true; }
+        check(failed==(flags!=both && flags!=COSMIC_STOP_HEADER),"Invalid idle startup accepted");
+        if (failed) {
+            check(!scene.playing(),"Failed idle start leaked the play world");
+            continue;
+        }
+        const auto revision=scene.world().revision();
+        for (uint32_t i=1;i<=ticks;++i) {
+            CosmicTickSample data{};
+            data.mode=i==ticks ? COSMIC_PROFILE_SCRIPTS : COSMIC_PROFILE_PHASES;
+            const auto observed=i==ticks || i==ticks/2;
+            play.fixedUpdate({i,i/120.,1./120.},{},{},observed ? &data : nullptr);
+            check(!observed || (data.tick==i && data.bindings==count && data.rows==count &&
+                               data.failedStage==COSMIC_STAGE_COMPLETE),"Unobserved idle profile");
+        }
+        check(scene.world().revision()==revision,"Idle world changed");
+        play.stop();
+        check(probe.calls==(flags==both ? 2 : ticks) && probe.stopped==ticks && !scene.playing(),
+              "Passive callback count or clock changed");
+    }
+    std::cout << "Idle worlds kept start, profile and stop callbacks, omitting 510 of 512 updates\n";
+}
+
 // Startup tracking is independent of fixed updates. A client can ask
 // for a compact stop callback, a sparse start, both, or neither.
 void startupOptions() {
@@ -1444,6 +1500,7 @@ int main() {
         trackedScripts();
         denseScripts();
         startupOptions();
+        idleUpdates();
         trackedPools();
         structuralFailures();
         catalogAllocations();

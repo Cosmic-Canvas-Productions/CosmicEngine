@@ -109,8 +109,8 @@ internal sealed class ScriptSource : IDisposable
             token.ThrowIfCancellationRequested();
             build = new Build(image);
             token.ThrowIfCancellationRequested();
-            scripts = project.PrepareScripts(stamp,build.Assembly);
-            return scripts.Dispatcher.Actions;
+            scripts = project.PrepareScripts(stamp,build.Assembly,token);
+            return scripts.Actions;
         }
 
         // Called once under the command gate. Everything after the native
@@ -134,6 +134,7 @@ internal sealed class ScriptSource : IDisposable
         {
             if (disposed) return;
             disposed = true;
+            scripts?.Dispose();
             if (build != null && !build.Retire()) Interlocked.Increment(ref source.retirementErrors);
             build = null;
             scripts = null;

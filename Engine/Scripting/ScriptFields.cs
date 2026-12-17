@@ -250,12 +250,21 @@ internal sealed unsafe partial class Dispatcher
     private void CheckBindings(Native.Call* call, ref uint index)
     {
         uint cursor = 0;
+        bool passiveOnly=true, scalarOnly=true;
+        Registration? registration=null;
+        ulong previous=0;
         for (uint i = 0; i < call->BindingCount; ++i)
         {
             index = i;
             ref readonly var binding = ref call->Bindings[i];
-            if (!types.TryGetValue(binding.Script,out var registration))
-                throw new InvalidOperationException($"No trusted component registered for script asset {binding.Script}");
+            if (registration==null || previous!=binding.Script)
+            {
+                if (!types.TryGetValue(binding.Script,out registration))
+                    throw new InvalidOperationException($"No trusted component registered for script asset {binding.Script}");
+                previous=binding.Script;
+                passiveOnly &= registration.Update==UpdateKind.Passive;
+                scalarOnly &= registration.Update==UpdateKind.Scalar;
+            }
             if (call->Rows == null || binding.Row >= call->RowCount || binding.FieldCount > call->FieldCount - cursor ||
                 (binding.FieldCount != 0 && call->Fields == null))
                 throw new InvalidOperationException("Invalid startup binding range");
@@ -276,6 +285,7 @@ internal sealed unsafe partial class Dispatcher
         }
         index = uint.MaxValue;
         if (cursor != call->FieldCount) throw new InvalidOperationException("Unclaimed script fields");
+        PlanUpdates(call,scalarOnly,passiveOnly);
     }
 
     private void BindFields(Behaviour instance, Native.Field* fields, uint count)

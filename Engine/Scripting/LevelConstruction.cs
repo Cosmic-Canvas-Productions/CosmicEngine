@@ -8,7 +8,7 @@ internal sealed unsafe partial class Dispatcher
 {
     // One lazy factory per registration, shared by simultaneous loads of
     // this assembly. No process-wide Type cache can pin a reloaded game.
-    private sealed record Registration(Type Type, Group? Observed, int PoolSize, int Index)
+    private sealed record Registration(Type Type, Group? Observed, int PoolSize, int Index, UpdateKind Update)
     {
         internal readonly Lazy<Func<Behaviour>> Constructor = new(()=>Compile(Type));
 

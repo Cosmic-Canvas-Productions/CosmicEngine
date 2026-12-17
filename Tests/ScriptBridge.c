@@ -795,6 +795,7 @@ static int checkScene(const char* path) {
     uint64_t created = 0;
     CosmicStamp edit, play;
     VERIFY(cosmic_version() == COSMIC_SCRIPT_VERSION);
+    VERIFY((cosmic_script_options() & COSMIC_IDLE_FIXED) != 0);
     VERIFY(!checkPrefabs(path));
     VERIFY(!checkProfile(path));
     VERIFY(!checkMemory(path));

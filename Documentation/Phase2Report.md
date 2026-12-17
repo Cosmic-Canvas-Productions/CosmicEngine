@@ -1,8 +1,8 @@
 # Cosmic Engine · Phase 2 overnight report
 
-Last updated 17 December · 05:47 Athens time
+Last updated 17 December · 06:00 Athens time
 
-**In progress · 2F.** Reviewing script dispatch, reload and persistence with the Phase 2E comparison as the control.
+**In progress · 2F.** Script updates and reload verified. Working on large scenes, saved-state upgrades and recovery.
 
 [Phase 2A results](Phase2AReport.md) · [Roadmap](Roadmap.md#phase-2-engine-foundations) · [Build guide](Phase1CBuild.md)
 
@@ -15,7 +15,7 @@ Last updated 17 December · 05:47 Athens time
 | 2C | Allocation budgets, ownership and lifetimes | [Verified](Phase2C.md) · bounded scratch, repeated lifetimes, memory inspection and GPU recovery passed. |
 | 2D | Background preparation and safe level changes | [Verified](Phase2D.md) · 28 of 28 candidate entries prepared. Warm native median 0.346 ms, maximum combined interruption 6.961 ms. |
 | 2E | World storage and ECS comparison | [Verified](Phase2E.md) · paired native and managed results. One extended slowdown retained for 2G investigation. |
-| 2F | C# interoperability, persistence and recovery | Pending |
+| 2F | C# interoperability, persistence and recovery | Script updates and reload verified. Working on large scenes, saved-state upgrades and recovery. |
 | 2G | Stability, compatibility and integrated verification | Pending |
 
 ## Scope and acceptance
@@ -131,3 +131,19 @@ The [managed suite](../out/Logs/p2eManaged02.log) and [two passes of all four Sw
 ### 17 December · 05:47 · World architecture verified
 
 [Phase 2E](Phase2E.md) preserves Cosmic ownership, with opt-in native pose bindings and workload-specific gameplay storage. The [optimized managed grid](../out/Benchmarks/P2E-CsNext04/Comparison.json) passed, as did six default-runtime pairs each for [dense](../out/Benchmarks/P2E-XL0Next10/Comparison.json) and [churn](../out/Benchmarks/P2E-XL3Next10/Comparison.json) at 131,073 objects. Median totals were 4.212 to 4.141 ms and 5.062 to 4.862 ms respectively. One churn trial accounts for all 44 candidate ticks over 60 Hz. At tick 291 all stages slowed together, peaking at 206.322 ms overall. Five subsequent candidate runs peaked below 7.34 ms. This outlier remains in the results, with recurrence checks planned in 2G.
+
+### 17 December · 05:49 · Script and persistence inventory
+
+Phase 2E is saved at `daa66c0`. The native bridge already uses one callback per ordinary tick and an optional confirmation. The larger cost in repeated components is building and dispatching individual managed contexts. Designing opt-in batch callbacks for consecutive attachments, compiled at bind time with stable order and scoped references. Levels with only passive attachments can skip unobserved updates once both sides agree. Existing games, profiled frames, physics, pooled actors, audio, UI, checkpoints and older libraries need explicit compatibility checks. After dispatch, verify reload transactions, large scenes, storage recovery and migrations.
+
+### 17 December · 05:53 · Idle callback negotiation and managed batches
+
+[Two passes of the native tests](../out/Logs/p2fIdle01.log) covered the v50 C boundary and script allocations. An opted-in passive world with 4,096 attachments skipped 510 of 512 fixed callbacks while honoring both profiled ticks and the final clock. [Existing managed checks](../out/Logs/p2fManaged01.log) passed. Two [matched grid blocks](../out/Benchmarks/P2F-CsNext02/Comparison.json) covered 96 processes, 18,432 measured updates and 9,216 restored updates. At 8,192 dense indexed actors and four workers, batches reduced the median total from 0.918 to 0.440 ms and managed dispatch from 0.676 to 0.202 ms. Per-tick pose changes, saved data and all worlds matched with zero measured managed allocations or collections. Longer and larger tests are next.
+
+### 17 December · 05:58 · First-tick allocation, older hosts and longer gameplay
+
+The new mixed test initially exceeded the existing 1,024-object creation limit. It now issues four legal batches. A cold comparison of two `FixedTime` values then exposed 88 bytes of lazy comparer initialization. Repeating with and without record equality isolated it to the first tick. Direct typed equality and hashing preserve value semantics. The optional native capability import initially broke prelink on an older v50 host, so the probe now lives outside required imports. The [current](../out/Logs/p2fFixed05.log) and [older native host](../out/Logs/p2fPreviousHost02.log) both passed exact equality, zero-allocation checks, all profiler modes, inactive pool gaps, level activation, exception attribution, rollback and restart. At 65,537 scripts and four workers, four paired trials gave [dense](../out/Benchmarks/P2F-XL0Next04/Comparison.json) 3.716 to 3.195 ms median and [churn](../out/Benchmarks/P2F-XL3Next04/Comparison.json) 4.207 to 3.725 ms. The [unprofiled grid](../out/Benchmarks/P2F-CsNext04/Comparison.json) confirms a benefit at 8,192 actors.
+
+### 17 December · 06:00 · Reload verification completed
+
+[Managed checks](../out/Logs/p2fManaged03.log) and [local plus MCP replacement tests](../out/Logs/p2fReload01.log) passed. There was one winner per race across 64 pairs. The new one-use prepared replacement rejected cancellation, a conflicting callback, foreign, discarded and stale attempts. A batched replacement ran 4,096 ticks and unloaded. Retired managed code was collected after a separate 65,536-tick test. MCP ran 64 replacement cycles and failure recovery in 584 calls. A blocked unload handler did not block the scene. The optimized-from-start [comparison grid](../out/Benchmarks/P2F-CsNext06/Comparison.json) also passed. The existing [native save control](../out/Logs/p2fDocumentControl01.log) is preserved for matched large-scene tests.

@@ -67,7 +67,7 @@ private:
     std::pmr::vector<uint32_t> rowBySlot{storage};
     uint64_t rowRevision{}, displayRevision{};
     uint32_t tracking{};
-    bool reuseRows{}, preparedRows{}, stopHeader{}, everyCommit{};
+    bool reuseRows{}, preparedRows{}, stopHeader{}, everyCommit{}, idleFixed{};
     std::pmr::vector<CosmicRow> rows{storage};
     std::pmr::vector<CosmicRowVisibility> visibility{storage};
     std::pmr::vector<scene::VisibilityEdit> displayEdits{storage};

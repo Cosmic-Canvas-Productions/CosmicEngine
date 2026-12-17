@@ -323,6 +323,14 @@ internal static class Program
                              args[0].StartsWith("--id-batches",StringComparison.Ordinal));
             return 0;
         }
+        if (args.Length == 2 && args[0] == "--fixed-batches")
+        {
+            Directory.CreateDirectory(args[1]);
+            var empty=Path.Combine(args[1],"Batches-"+Guid.NewGuid().ToString("N")+".json");
+            File.WriteAllText(empty,"{\"cosmicScene\":1,\"lastId\":\"0\",\"objects\":[]}");
+            FixedBatchChecks.Run(empty);
+            return 0;
+        }
         if (args.Length == 2 && args[0] == "--profile-checks")
         {
             Directory.CreateDirectory(args[1]);

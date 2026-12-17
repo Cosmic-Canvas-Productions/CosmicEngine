@@ -98,8 +98,14 @@ typedef struct CosmicRowUpdates {
 
    COSMIC_EVERY_COMMIT requests one committed header on each successful
    fixed tick, including levels without any scripted objects. Returning
-   COSMIC_NOTIFY_COMMIT on the same tick still yields a single header. */
-enum { COSMIC_START_WRITES=1u, COSMIC_STOP_HEADER=2u, COSMIC_EVERY_COMMIT=4u };
+   COSMIC_NOTIFY_COMMIT on the same tick still yields a single header.
+
+   COSMIC_IDLE_FIXED allows a host to omit phase 1 on unobserved ticks.
+   The caller promises no fixed-step work, side effects or required input.
+   Requires COSMIC_STOP_HEADER and no bodies, pools or COSMIC_EVERY_COMMIT.
+   Profiling and detailed tracing can still request individual callbacks.
+   Only set optional flags returned by cosmic_script_options when present. */
+enum { COSMIC_START_WRITES=1u, COSMIC_STOP_HEADER=2u, COSMIC_EVERY_COMMIT=4u, COSMIC_IDLE_FIXED=8u };
 typedef struct CosmicStartup {
     uint64_t* words;
     uint32_t rows, flags;

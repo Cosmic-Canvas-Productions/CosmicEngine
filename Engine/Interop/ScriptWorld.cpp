@@ -416,6 +416,9 @@ void ScriptWorld::invoke(uint32_t phase, CosmicInput input, ActionState buttons,
     }
     const auto& graph = session.world();
     if (generation != graph.generation()) throw std::logic_error("Stale script generation");
+    // The owner has already advanced the fixed clock and input edges.
+    // An observed tick still crosses the ABI and reports its real costs.
+    if (phase==1 && idleFixed && !sample) return;
     if (phase==2 && stopHeader) {
         Journal journal{*this,phase};
         CosmicCall final{};
@@ -547,8 +550,11 @@ void ScriptWorld::invoke(uint32_t phase, CosmicInput input, ActionState buttons,
     if (generation != session.world().generation()) throw std::logic_error("Changed script generation");
     const bool sparseStart=phase==0 && (startup.flags&COSMIC_START_WRITES);
     if (phase==0) {
-        constexpr auto valid=uint32_t(COSMIC_START_WRITES | COSMIC_STOP_HEADER | COSMIC_EVERY_COMMIT);
+        constexpr auto valid=uint32_t(COSMIC_START_WRITES | COSMIC_STOP_HEADER | COSMIC_EVERY_COMMIT | COSMIC_IDLE_FIXED);
+        const bool idle=(startup.flags&COSMIC_IDLE_FIXED)!=0;
         if (startup.rows!=writable || (startup.flags & ~valid) ||
+            (idle && (!(startup.flags&COSMIC_STOP_HEADER) || (startup.flags&COSMIC_EVERY_COMMIT) ||
+                      !bodies.empty() || !spawns.empty())) ||
             startup.words!=(offer ? changed.data() : nullptr) || (sparseStart && !offer) ||
             (offer && writable%64 && (changed.back()>>(writable%64)))) {
             journal.failure(LogPhase::Commit,"Invalid startup tracking");
@@ -556,6 +562,7 @@ void ScriptWorld::invoke(uint32_t phase, CosmicInput input, ActionState buttons,
         }
         stopHeader=(startup.flags&COSMIC_STOP_HEADER)!=0;
         everyCommit=(startup.flags&COSMIC_EVERY_COMMIT)!=0;
+        idleFixed=idle;
     }
     if ((offer && (updates.words || updates.rows!=writable || updates.enabled>COSMIC_TRACK_SCRIPTS ||
                    (updates.enabled==COSMIC_TRACK_POOLS && spawns.empty()) ||

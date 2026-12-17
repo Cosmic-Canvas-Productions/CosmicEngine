@@ -21,7 +21,18 @@ public sealed class ScriptAttribute(ulong id) : Attribute
     public int PoolSize { get; set; }
 }
 
-public readonly record struct FixedTime(ulong Tick, double Seconds, double DeltaSeconds);
+public readonly record struct FixedTime(ulong Tick, double Seconds, double DeltaSeconds)
+{
+    // The synthesized record methods initialize generic comparers on the
+    // first use in a callback. Keep their value semantics and hash layout.
+    public bool Equals(FixedTime other) => Tick==other.Tick &&
+        Seconds.Equals(other.Seconds) && DeltaSeconds.Equals(other.DeltaSeconds);
+    public override int GetHashCode()
+    {
+        const int factor=-1521134295;
+        return unchecked((Tick.GetHashCode()*factor+Seconds.GetHashCode())*factor+DeltaSeconds.GetHashCode());
+    }
+}
 public readonly record struct ScriptType(ulong Id, string Name)
 {
     public int PoolSize { get; init; }
@@ -302,11 +313,11 @@ internal sealed unsafe partial class Dispatcher
             }
             hasReadyHandlers |= typeof(IPlayReady).IsAssignableFrom(type);
             hasPhysicsHandlers |= typeof(IAfterPhysics).IsAssignableFrom(type);
-            types.Add(script.Id,new(type,RegisterFields(script.Id,type),script.PoolSize,types.Count));
             // A standalone game uses a noncollectible script load context.
             // Prepare it under the same rules as an editor reload, before
             // lazy assembly resolution can charge the first fixed tick.
-            if (RuntimeFeature.IsDynamicCodeCompiled) PrepareFixedUpdate(type);
+            var update=PrepareFixedUpdate(type);
+            types.Add(script.Id,new(type,RegisterFields(script.Id,type),script.PoolSize,types.Count,update));
             if (RuntimeFeature.IsDynamicCodeCompiled && typeof(ISpawnListener).IsAssignableFrom(type))
                 foreach (var target in type.GetInterfaceMap(typeof(ISpawnListener)).TargetMethods)
                     RuntimeHelpers.PrepareMethod(target.MethodHandle);
@@ -335,17 +346,25 @@ internal sealed unsafe partial class Dispatcher
     // FixedUpdate. Resolve the real virtual target here so the first
     // tick does not pay for binding that reference. A same-named
     // overload or a hiding member is not the callback we dispatch.
-    private static void PrepareFixedUpdate(Type script)
+    private static UpdateKind PrepareFixedUpdate(Type script)
     {
+        bool batch=typeof(IFixedBatch).IsAssignableFrom(script);
         const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly;
         for (Type? type = script; type != null && type != typeof(Behaviour); type = type.BaseType)
             foreach (var method in type.GetMethods(flags))
                 if (method.IsVirtual && method.Name == nameof(Behaviour.FixedUpdate) &&
                     method.GetBaseDefinition().DeclaringType == typeof(Behaviour))
                 {
-                    RuntimeHelpers.PrepareMethod(method.MethodHandle);
-                    return;
+                    if (batch)
+                        throw new ArgumentException($"A batched script cannot override FixedUpdate ({script.FullName})");
+                    if (RuntimeFeature.IsDynamicCodeCompiled) RuntimeHelpers.PrepareMethod(method.MethodHandle);
+                    return UpdateKind.Scalar;
                 }
+        if (!batch) return UpdateKind.Passive;
+        if (RuntimeFeature.IsDynamicCodeCompiled)
+            foreach (var target in script.GetInterfaceMap(typeof(IFixedBatch)).TargetMethods)
+                RuntimeHelpers.PrepareMethod(target.MethodHandle);
+        return UpdateKind.Batch;
     }
 
     // BindState already read each version. Prepare the writer once per
@@ -455,6 +474,7 @@ internal sealed unsafe partial class Dispatcher
             ui = null;
             capacityHint = 0;
             instances = [];
+            updateEnds=null;
             generation = 0;
             return;
         }
@@ -489,6 +509,8 @@ internal sealed unsafe partial class Dispatcher
                 var batch=prepared ? initializers : null;
                 initializers=null;
                 uint first = 0;
+                Registration? registration=null;
+                ulong previous=0;
                 for (uint i = 0; i < instances.Length; ++i)
                 {
                     binding = i;
@@ -496,7 +518,11 @@ internal sealed unsafe partial class Dispatcher
                     if (batch!=null && batch[i] is { } factory) instances[i]=Construct(factory);
                     else
                     {
-                        var registration = types[link.Script];
+                        if (registration==null || previous!=link.Script)
+                        {
+                            registration=types[link.Script];
+                            previous=link.Script;
+                        }
                         if (!prepared) registration.Observed?.AddSlot(call->Rows[link.Row].Id,(int)i);
                         instances[i] = (Behaviour)Activator.CreateInstance(registration.Type)!;
                     }
@@ -571,6 +597,7 @@ internal sealed unsafe partial class Dispatcher
                 scope.TrackedScripts=offer->Rows;
                 offer->Enabled=Native.TrackScripts;
             }
+            OfferIdleTicks(call);
         }
     }
 
@@ -625,11 +652,38 @@ internal sealed unsafe partial class Dispatcher
             writable=call->Start->Rows;
             mask=call->Start->Words;
         }
+        var ends=call->Phase==1 ? updateEnds : null;
+        if (ends is { Length:0 })
+        {
+            if (call->ProfileMode!=ProfileMode.Scripts) return;
+            ends=null;
+        }
         int i = book?.Next(0) ?? 0;
         try
         {
             for (; i < instances.Length; i=book?.Next(i+1) ?? i+1)
             {
+                if (ends!=null && ends[i]!=0)
+                {
+                    int end=ends[i];
+                    if (instances[i] is IFixedBatch handler)
+                    {
+                        if (book!=null)
+                        {
+                            int active=i+1;
+                            while (active<end && book.Invoked(active)) ++active;
+                            end=active;
+                        }
+                        InvokeBatch(handler,call,time,writable,mask,i,end,ref i);
+                        i=end-1;
+                        continue;
+                    }
+                    if (call->ProfileMode!=ProfileMode.Scripts)
+                    {
+                        i=end-1;
+                        continue;
+                    }
+                }
                 var row = call->Bindings[i].Row;
                 if (row >= writable) throw new InvalidOperationException("Invalid script slot");
                 var context = new ScriptContext(ref call->Rows[row], call->Visibility, row, generation, time, call->Move, scope, rows,

@@ -7,6 +7,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <DisableRuntimeMarshalling>true</DisableRuntimeMarshalling>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <DefineConstants Condition="'$(CosmicBatch)' == 'true'">$(DefineConstants);COSMIC_COMPONENT_BATCH</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="Cosmic" HintPath="$(RuntimeBin)/Cosmic.dll" />

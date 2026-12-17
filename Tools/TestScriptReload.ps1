@@ -19,7 +19,7 @@ if ($ResourceMiB) {
     $stream = [IO.File]::Open("$root\Resource.bin",'CreateNew','Write','None')
     try { $stream.SetLength($ResourceMiB * 1MB) } finally { $stream.Dispose() }
 }
-foreach ($version in 'STANDARD','FAST','FIRST','REVISED','NARROW','OTHER_INPUT','DUPLICATE','FAULT') {
+foreach ($version in 'STANDARD','FAST','FIRST','REVISED','NARROW','OTHER_INPUT','DUPLICATE','FAULT','BATCH','CONFLICT') {
     $project = (New-Item -ItemType Directory -Path "$root\$version").FullName
     Copy-Item -LiteralPath "$here\Probe.csproj.in" -Destination "$project\Probe.csproj"
     Copy-Item -LiteralPath "$here\Gear.cs","$here\Drive.cs" -Destination $project

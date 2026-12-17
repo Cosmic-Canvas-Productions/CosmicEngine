@@ -13,6 +13,9 @@ namespace Reloadable;
 
 [Script(6101)]
 public sealed class Driver : Behaviour
+#if BATCH || CONFLICT
+    ,IFixedBatch
+#endif
 {
     // All versions use the same persistent IDs. The new name must bind
     // old values, even where an old value is reachable only through redo.
@@ -73,6 +76,22 @@ public sealed class Driver : Behaviour
         if (Target.IsSet) item.Local.M42 = item.WorldOf(Target).M42;
     }
 
+#if BATCH || CONFLICT
+    public void FixedUpdateBatch(FixedBatch batch)
+    {
+        for (int i=0;i<batch.Count;++i)
+        {
+            var member=batch.Component<Driver>(i);
+            var item=batch.Context(i);
+            int step=member.Speed;
+            if (item.Buttons.Down(1)) step*=2;
+            if (member.Enabled && member.Gain==0.1f && member.Offset.X==3)
+                item.Local.M41+=Gearbox.Drive.Apply(step);
+            member.Distance=item.Local.M41;
+        }
+    }
+#endif
+#if !BATCH
     public override void FixedUpdate(ScriptContext item)
     {
 #if REVISED
@@ -89,6 +108,7 @@ public sealed class Driver : Behaviour
             item.Local.M41 += Gearbox.Drive.Apply(step);
         Distance = item.Local.M41;
     }
+#endif
 }
 
 #if DUPLICATE
