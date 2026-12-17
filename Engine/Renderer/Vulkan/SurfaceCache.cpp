@@ -33,9 +33,20 @@ void SurfaceCache::init(Device& device, PipelineBatch& batch, std::span<const Vk
                         bool softwareTracing) {
     const auto& atlas = *geometry.surfaces;
     local = localUpdates;
-    if (local) {
+    preparation={device.maxStorageRange,local,shaders.indexedLayers};
+    const auto* prepared=geometry.preparedSurface.get();
+    if (prepared && !prepared->matches(geometry,preparation)) prepared=nullptr;
+    std::shared_ptr<cards::SurfaceLookup> direct;
+    if (prepared) {
+        lookup=prepared->lookup();
+        trace::sample(trace::Kind::ResourceBytes,prepared->bytes(),"preparedSurface");
+    } else {
+        direct=std::make_shared<cards::SurfaceLookup>();
+        lookup=direct;
+    }
+    if (local && direct) {
         trace::Span stage(trace::Kind::RenderStage,0,"surfaceCoverage");
-        coverage.build(atlas,geometry.vertices,geometry.indices);
+        direct->coverage.build(atlas,geometry.vertices,geometry.indices);
     }
     // Bootstrap the entire field. Once established, distribute static
     // transport over complete workgroups, maintaining both ping-pong buffers.
@@ -66,12 +77,13 @@ void SurfaceCache::init(Device& device, PipelineBatch& batch, std::span<const Vk
     device.localBuffer(medium, probeBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     if (volumeTile) std::cout << "Medium: " << dimension << "^3 probes, " << probeBytes / 1048576.0 << " MiB\n";
     ranges = atlas.ranges;
-    std::vector<uint32_t> indexed;
-    layers = {};
-    if (shaders.indexedLayers) {
+    std::vector<uint32_t> built;
+    if (shaders.indexedLayers && direct) {
         trace::Span stage(trace::Kind::RenderStage,0,"layerIndex");
-        indexed = layers.build(atlas,geometry.vertices,geometry.indices,device.maxStorageRange);
+        built = direct->layers.build(atlas,geometry.vertices,geometry.indices,device.maxStorageRange);
     }
+    const auto& layers=lookup->layers;
+    const auto& indexed=prepared ? prepared->upload() : built;
     const auto& upload = indexed.empty() ? atlas.words : indexed;
     const Device::StaticUpload streams[] = {{atlasData, std::as_bytes(std::span(upload)), 0}};
     {
@@ -164,7 +176,7 @@ void SurfaceCache::map(Device& device, SurfaceFrame& frame, const RenderScene& s
         // buffer. Use bit 31 to select the bind-pose chart at a ray hit.
         const bool posed = scene.deformation() && scene.deformation()->section(draw.primitiveIndex);
         if (posed) frame.posed += count;
-        const auto projection = layers.projection(r,draw.primitiveIndex,scene.records()[draw.instanceSlot],
+        const auto projection = lookup->layers.projection(r,draw.primitiveIndex,scene.records()[draw.instanceSlot],
                                                   !posed && sides == 1);
         // Each entry occupies at least 32 bytes in a 32-bit range.
         // Bit 31 identifies receivers with no valid prior lighting.
@@ -185,7 +197,7 @@ void SurfaceCache::map(Device& device, SurfaceFrame& frame, const RenderScene& s
         // old position. Invalidate those visibility links before replay.
         lit.clear();
         if (!posed && !changes.lights.empty() && (prune || replay)) {
-            coverage.selectLights(lit,draw.primitiveIndex,transform,sides == 2,draw.masked,changes.lights);
+            lookup->coverage.selectLights(lit,draw.primitiveIndex,transform,sides == 2,draw.masked,changes.lights);
             if (replay)
                 for (auto index : lit) table[first+index].z |= 1u << 17;
         }
@@ -198,7 +210,7 @@ void SurfaceCache::map(Device& device, SurfaceFrame& frame, const RenderScene& s
                 texels += count;
             } else {
                 if (changes.local) {
-                    coverage.select(selected,draw.primitiveIndex,transform,sides == 2,draw.masked,changes.beams);
+                    lookup->coverage.select(selected,draw.primitiveIndex,transform,sides == 2,draw.masked,changes.beams);
                     if (!lit.empty()) {
                         const auto split = selected.size();
                         selected.insert(selected.end(),lit.begin(),lit.end());

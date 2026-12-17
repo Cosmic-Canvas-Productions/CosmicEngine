@@ -71,16 +71,22 @@ bool append(std::vector<uint32_t>& words, size_t limit, uint32_t cell, std::span
 }
 } // namespace
 
+size_t LayerIndex::wordCapacity(size_t words, uint32_t maxBytes) noexcept {
+    // Keep at most eight extra MiB. A 24-bit pointer addresses 2^26 words.
+    const size_t limit = std::min<size_t>(maxBytes/4,1u<<26);
+    if (!words || words>=limit) return 0;
+    return std::min(limit,words+std::min<size_t>(2u<<20,words/4+1024));
+}
+
 std::vector<uint32_t> LayerIndex::build(const SurfaceAtlas& atlas, std::span<const Vertex> vertices,
-                                        std::span<const uint32_t> indices, uint32_t maxBytes) {
+                                        std::span<const uint32_t> indices, uint32_t maxBytes, std::stop_token cancel) {
     accelerated = 0;
     extent.clear();
     const auto& src = atlas.words;
-    // Keep at most eight extra MiB. A 24-bit pointer addresses 2^26 words.
-    const size_t limit = std::min<size_t>(maxBytes/4,1u<<26);
-    if (src.empty() || src.size() >= limit) return {};
+    if (cancel.stop_requested()) throw std::runtime_error("Surface preparation cancelled");
+    const auto capacity=wordCapacity(src.size(),maxBytes);
+    if (!capacity) return {};
     std::vector<uint32_t> dst;
-    const auto capacity = std::min(limit,src.size()+std::min<size_t>(2u<<20,src.size()/4+1024));
     dst.reserve(capacity);
     dst.assign(src.begin(),src.end());
     std::vector<float> bounds(atlas.ranges.size(),-1.f);
@@ -89,6 +95,7 @@ std::vector<uint32_t> LayerIndex::build(const SurfaceAtlas& atlas, std::span<con
     // Only modify the disjoint pages produced by SurfaceAtlas::pack.
     // Custom layouts can alias pages or leave gaps. Preserve them verbatim.
     for (size_t primitive = 0; primitive < atlas.ranges.size(); ++primitive) {
+        if (cancel.stop_requested()) throw std::runtime_error("Surface preparation cancelled");
         const auto& range = atlas.ranges[primitive];
         const auto mesh = range.mesh;
         if (range.projection != cursor) return {};
@@ -105,6 +112,7 @@ std::vector<uint32_t> LayerIndex::build(const SurfaceAtlas& atlas, std::span<con
             if (first != cursor || tiles > range.samples-cursor) return {};
             cursor += size_t(tiles);
             for (unsigned tile = 0; tile < tiles; ++tile) {
+                if (!(tile&63) && cancel.stop_requested()) throw std::runtime_error("Surface preparation cancelled");
                 const auto page = src[first+tile];
                 if (!page) continue;
                 if (page != cursor || pageArea > range.samples-cursor) return {};

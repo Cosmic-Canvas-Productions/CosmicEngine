@@ -292,11 +292,25 @@ Changes compare(std::span<const Pose> previous, std::span<const InstanceData> cu
     return changes;
 }
 
-void Coverage::build(const SurfaceAtlas& atlas, std::span<const Vertex> vertices, std::span<const uint32_t> indices) {
+uint64_t Coverage::requiredBytes(const SurfaceAtlas& atlas) {
+    uint64_t total{};
+    for (const auto& range : atlas.ranges) {
+        if (range.count>SurfaceAtlas::maxTexels || range.samples>atlas.words.size() ||
+            range.count>(atlas.words.size()-range.samples)/2)
+            throw std::invalid_argument("Invalid primitive for card refresh");
+        if (range.count) total+=2u*std::bit_ceil((range.count+samplesPerLeaf-1)/samplesPerLeaf);
+        if (total>UINT32_MAX) throw std::length_error("Surface coverage index too large");
+    }
+    return total*sizeof(Bounds)+atlas.ranges.size()*sizeof(Tree);
+}
+
+void Coverage::build(const SurfaceAtlas& atlas, std::span<const Vertex> vertices, std::span<const uint32_t> indices,
+                     std::stop_token cancel) {
+    if (cancel.stop_requested()) throw std::runtime_error("Surface preparation cancelled");
     nodes.clear();
     trees.clear();
     trees.reserve(atlas.ranges.size());
-    nodes.reserve(size_t(atlas.texels)*3/samplesPerLeaf);
+    nodes.reserve((requiredBytes(atlas)-atlas.ranges.size()*sizeof(Tree))/sizeof(Bounds));
     for (const auto& range : atlas.ranges) {
         if (range.samples > atlas.words.size() || range.count > (atlas.words.size()-range.samples)/2 ||
             range.mesh.firstIndex > indices.size() || range.mesh.indexCount > indices.size()-range.mesh.firstIndex ||
@@ -314,6 +328,7 @@ void Coverage::build(const SurfaceAtlas& atlas, std::span<const Vertex> vertices
         auto node = nodes.data()+first;
         const auto stream = indices.subspan(range.mesh.firstIndex,range.mesh.indexCount);
         for (uint32_t j = 0; j < range.count; ++j) {
+            if (!(j&4095) && cancel.stop_requested()) throw std::runtime_error("Surface preparation cancelled");
             const size_t pair = size_t(range.samples)+2*j;
             const auto t = atlas.words[pair];
             if (t >= stream.size()/3) throw std::invalid_argument("Invalid surface triangle");

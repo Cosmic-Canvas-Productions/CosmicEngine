@@ -30,6 +30,7 @@ public:
         std::shared_ptr<Readers> readers;
         content::LevelAssetsPtr source, next;
         uint64_t payloadLimit, uploadLimit;
+        SurfacePlan surfaces;
         content::StreamUsage usage;
         uint32_t restoring;
         bool render, replace{}, ready{};

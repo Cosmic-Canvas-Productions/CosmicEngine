@@ -4,8 +4,7 @@
 #include <Assets/SurfaceAtlas.hpp>
 #include <Renderer/RenderScene.hpp>
 #include <Renderer/Lighting.hpp>
-#include <Renderer/SurfaceRefresh.hpp>
-#include <Renderer/SurfaceLayers.hpp>
+#include <Renderer/PreparedSurface.hpp>
 #include <Renderer/TextureQueue.hpp>
 #include <array>
 #include <memory>
@@ -50,6 +49,7 @@ public:
     void submitted(const RenderScene& scene, const SurfaceFrame& frame, SceneStats& stats);
     void destroy(Device& device);
     explicit operator bool() const { return update != VK_NULL_HANDLE; }
+    SurfacePlan plan() const noexcept { return preparation; }
     VkBuffer surfaceBuffer() const { return storage ? storage->surfaces.handle : VK_NULL_HANDLE; }
     VkBuffer mediumBuffer() const { return medium.handle; }
     VkBuffer output() const { return storage ? storage->lighting[write].handle : VK_NULL_HANDLE; }
@@ -82,8 +82,8 @@ private:
         uint32_t first{}, groups{}, texels{};
         bool partial{};
     } selection;
-    cards::Coverage coverage;
-    cards::LayerIndex layers;
+    SurfacePlan preparation;
+    std::shared_ptr<const cards::SurfaceLookup> lookup;
     std::vector<cards::Pose> poses, pending;
     uint64_t topology{};
     uint64_t movingLights{};

@@ -1,6 +1,7 @@
 #include "PlayerStream.hpp"
 #include <Core/Telemetry.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <iostream>
 
@@ -47,7 +48,9 @@ LevelAssetsPtr PlayerStream::selectFirst(const scene::Session& scene) const {
 
 PlayerStream::Request::Request(const PlayerStream& player, uint64_t limit)
     : pack(player.pack), readers(player.readers), source(player.active),
-      payloadLimit(limit), uploadLimit(player.uploadLimit), restoring(player.restoring), render(bool(player.device)) {}
+      payloadLimit(limit), uploadLimit(player.uploadLimit),
+      surfaces(player.device ? player.device->surfacePlan() : SurfacePlan{}),
+      restoring(player.restoring), render(bool(player.device)) {}
 
 uint64_t PlayerStream::Request::prepare(const scene::Document& scene, std::stop_token cancel) {
     if (restoring) pack.verifyLevel(restoring,scene,cancel);
@@ -64,7 +67,13 @@ uint64_t PlayerStream::Request::prepare(const scene::Document& scene, std::stop_
     if (replace) {
         if (LevelUpload::requiredBytes(*next)>uploadLimit)
             throw std::length_error("Contiguous model upload exceeds the level limit");
-        if (render) upload.emplace(next,uploadLimit,cancel);
+        if (render) {
+            upload.emplace(next,uploadLimit,cancel);
+            // Derived search data is separate from the contiguous source
+            // streams. Never retain more than one upload or 96 MiB of it.
+            const auto allowance=std::min<uint64_t>(uploadLimit,96ull<<20);
+            upload->prepareSurface(surfaces,readers->scheduler,allowance,cancel);
+        }
     }
     if (cancel.stop_requested()) throw std::runtime_error("Level preparation cancelled");
     ready=true;

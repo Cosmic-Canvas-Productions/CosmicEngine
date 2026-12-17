@@ -2,6 +2,7 @@
 #include <Application/Application.hpp>
 #include <Content/LevelView.hpp>
 #include <Core/Telemetry.hpp>
+#include <Core/JobScheduler.hpp>
 #include <Renderer/Standard.hpp>
 #include <SDL3/SDL_main.h>
 
@@ -91,6 +92,11 @@ void exercise(bool rays) {
         auto landing=pool.prepare(b.document(),live.assets());
         check(pool.activeBytes()==full && landing->usage().reusedMeshes==1,"Shared mesh missing");
         cc::LevelUpload next(std::move(landing),stage);
+        cosmic::JobScheduler jobs(4);
+        const auto plan=renderer.surfacePlan();
+        check(!next.prepareSurface(plan,jobs,0),"Zero preparation budget ignored");
+        const auto derived=next.prepareSurface(plan,jobs,128ull<<20);
+        check(bool(derived)==bool(next.geometry().preparedSurface),"Inconsistent surface analysis");
         reject([&] { live.replace(renderer,a,next); });
         check(next.pending() && renderer.usesGeometry(key),"Mismatched scene was published");
         renderer.setAllocationLimit(before);

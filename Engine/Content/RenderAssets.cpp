@@ -2,6 +2,7 @@
 
 #include "ModelUpload.hpp"
 #include "LevelView.hpp"
+#include <Renderer/PreparedSurface.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -82,7 +83,15 @@ LevelUpload::LevelUpload(LevelAssetsPtr selection, uint64_t uploadLimit, std::st
 
 cosmic::Geometry LevelUpload::geometry() const & {
     if (!pending()) throw std::logic_error("No pending level upload");
-    return staging.model->geometry();
+    auto result=staging.model->geometry();
+    result.preparedSurface=surface;
+    return result;
+}
+
+uint64_t LevelUpload::prepareSurface(SurfacePlan plan, JobScheduler& jobs, uint64_t limit, std::stop_token cancel) {
+    if (surface) throw std::logic_error("Surface analysis already prepared");
+    surface=cards::PreparedSurface::build(geometry(),plan,jobs,limit,cancel);
+    return surface ? surface->bytes() : 0;
 }
 
 void LevelUpload::publish(const scene::Session& scene) {

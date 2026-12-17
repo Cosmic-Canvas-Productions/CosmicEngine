@@ -1,5 +1,7 @@
 #include <Renderer/SurfaceRefresh.hpp>
 #include <Renderer/SurfaceLayers.hpp>
+#include <Renderer/PreparedSurface.hpp>
+#include <Core/JobScheduler.hpp>
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/packing.hpp>
@@ -351,6 +353,33 @@ void layerIntervals() {
         verify((atlas.words[page] >> 24) == 255 && atlas.words[page+1] == 255,"Bad deep cell fixture");
         Index index;
         auto upload = index.build(atlas,vertices,indices,UINT32_MAX);
+        Geometry source{vertices,indices};
+        source.library=std::make_shared<const GeometryIdentity>();
+        source.surfaces=&atlas;
+        const SurfacePlan plan{UINT32_MAX,true,true};
+        const auto limit=cards::PreparedSurface::requiredBytes(source,plan);
+        for (auto n : {1u,2u,4u}) {
+            JobScheduler jobs(n);
+            verify(limit>0 && !cards::PreparedSurface::build(source,plan,jobs,limit-1) &&
+                   !jobs.stats().accepted,"Admitted oversized surface work");
+            auto prepared=cards::PreparedSurface::build(source,plan,jobs,limit);
+            verify(prepared && prepared->matches(source,plan) && prepared->bytes()<=limit &&
+                   prepared->upload()==upload && prepared->lookup()->layers.cells()==index.cells() &&
+                   prepared->lookup()->coverage.bytes()>0,"Different prepared surface");
+            auto other=source;
+            other.library=std::make_shared<const GeometryIdentity>();
+            verify(!prepared->matches(other,plan) && !prepared->matches(source,{1024,true,true}) &&
+                   !prepared->matches(source,{UINT32_MAX,false,true}),"Stale geometry accepted");
+            other=source;
+            other.indices=other.indices.subspan(1);
+            verify(!prepared->matches(other,plan),"Different stream accepted");
+            std::stop_source cancel;
+            cancel.request_stop();
+            bool stopped=false;
+            try { (void)cards::PreparedSurface::build(source,plan,jobs,limit,cancel.get_token()); }
+            catch (const std::runtime_error&) { stopped=true; }
+            verify(stopped && jobs.stats().accepted==1 && !jobs.stats().active,"Surface cancellation failed");
+        }
         verify(index.cells() == 1 && upload.size() > atlas.words.size(),"Missing depth index");
         verify(!upload[page+1] && upload[page+2] == atlas.words[page+2],"Empty or single layer was corrupted");
         const auto table = upload[page]*4;

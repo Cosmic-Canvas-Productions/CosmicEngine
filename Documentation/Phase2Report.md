@@ -1,8 +1,8 @@
 # Cosmic Engine · Phase 2 overnight report
 
-Last updated 17 December · 04:49 Athens time
+Last updated 17 December · 04:59 Athens time
 
-**In progress · 2D.** Measuring Sunspire preparation, transfer and activation separately.
+**In progress · 2D.** CPU preparation verified. Warm median activation fell from 100.64 ms to 46.90 ms. GPU work in progress.
 
 [Phase 2A results](Phase2AReport.md) · [Roadmap](Roadmap.md#phase-2-engine-foundations) · [Build guide](Phase1CBuild.md)
 
@@ -13,7 +13,7 @@ Last updated 17 December · 04:49 Athens time
 | 2A | Profiling and repeatable comparisons | Verified at `303dddc`, report at `584ccef` |
 | 2B | Scheduling and worker coordination | [Verified](Phase2B.md) · 24 stress repetitions and 12,288 paired ticks passed. |
 | 2C | Allocation budgets, ownership and lifetimes | [Verified](Phase2C.md) · bounded scratch, repeated lifetimes, memory inspection and GPU recovery passed. |
-| 2D | Background preparation and safe level changes | Pending |
+| 2D | Background preparation and safe level changes | CPU preparation verified. Warm median activation fell from 100.64 ms to 46.90 ms. GPU work in progress. |
 | 2E | World storage and ECS comparison | Pending |
 | 2F | C# interoperability, persistence and recovery | Pending |
 | 2G | Stability, compatibility and integrated verification | Pending |
@@ -65,3 +65,13 @@ Seven temporary argument lists now use the per-runtime arena. Multi-camera valid
 ### 17 December · 04:49 · Memory milestone verified
 
 [Implementation and ownership guide](Phase2C.md). [Real command tests](../out/Logs/p2cBridgeEvidence02.log) verified 512 edits with one 64 KiB page. All 128 stopped states returned to 159,744 tracked bytes. Four 4,096-object bursts peaked at 327,680 scratch bytes and returned to zero. Exact and insufficient level limits, native script hot allocations, a 262,144-object hierarchy, the [ray path](../out/Logs/p2cRays01.log), [Managed](../out/Logs/p2cManaged02.log), [MCP](../out/Logs/p2cMCP02.log) and [Studio](../out/Logs/p2cStudio02.log) passed. Output was 56.217 GB. Next compare the 2A Sunspire fixtures with bounded CPU prework and graphics preparation while retaining exact visual, failure and cancellation checks.
+
+### 17 December · 04:55 · Sunspire control and worker preparation
+
+Phase 2C checkpoint `be7bc83` is the fresh comparison build. Copied and verified [34 fixture inputs](../out/Logs/p2dFixtures01.log). The first export rejected an absent API folder. Added the matching API binary to each private copy and [verified the three-level export](../out/Logs/p2dExport02.log). Its native module hashes to the compiled 2C Player. The 2A private export used a different script artifact hash, so use the new fixed fixture path on both sides.
+
+[Six unchanged control runs](../out/Benchmarks/P2D-Control01/Series.json) matched all 1,592 ticks, 398 frames, crossings and final pixels per replay. Activation medians ranged from 98.42 to 111.79 ms. New CPU surface preparation runs coverage and indexing on independent background lanes. It checks cancellation, immutable library identity, source spans, capabilities and estimated bytes. The separately tracked derived buffer cap is the smaller of one upload and 96 MiB. Testing the exact and insufficient limits, interleaved loads and the direct fallback.
+
+### 17 December · 04:59 · First measured improvement
+
+[CPU comparison](../out/Benchmarks/P2D-Surface01/Series.json) with two alternating warmed pairs, eight crossings per side, plus separate cache warm-ups. Median native activation fell from 100.637 ms to 46.899 ms. The full managed activation median fell from 102.136 ms to 47.769 ms. Maximum wait for preparation rose from 0.882 ms to 4.529 ms. Median native preparation grew from 22.589 ms to 68.644 ms. Peak prepared lookup and upload storage was 19,990,360 bytes. The eight warmed crossings consumed all eight prepared results. Gameplay and final pixels matched. [Graph and GPU tests](../out/Logs/p2dGraph01.log) and the [ray path](../out/Logs/p2dRays01.log) passed. This remains above both transition targets. The next steps are bounded texture batches on the graphics owner, reuse of uniform environment resources and staged installation before commit.

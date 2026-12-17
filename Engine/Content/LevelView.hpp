@@ -3,6 +3,7 @@
 #include <Content/LevelAssets.hpp>
 #include <Content/ModelUpload.hpp>
 
+namespace cosmic { class JobScheduler; }
 namespace cosmic::content {
 
 // CPU staging for one blocking graphics installation. Payload leases and
@@ -20,12 +21,17 @@ public:
     cosmic::Geometry geometry() const && = delete;
     uint64_t uploadBytes() const noexcept { return bytes; }
     bool pending() const noexcept { return !consumed && staging.model!=nullptr; }
+    // Optional derived data has its own cap. Omit it on tightly budgeted
+    // machines. The original blocking renderer remains available.
+    uint64_t prepareSurface(SurfacePlan plan, JobScheduler& jobs, uint64_t limit,
+                            std::stop_token cancel = {});
     // Exercise the same binding and extraction as a graphics install
     // without starting Vulkan or mutating a live target.
     void checkScene(const scene::Session& scene) { publish(scene); }
 private:
     friend class LevelView;
     ModelUpload staging;
+    std::shared_ptr<const cards::PreparedSurface> surface;
     LevelAssetsPtr resources;
     uint64_t bytes{};
     bool consumed{};

@@ -118,6 +118,7 @@ add_library(CosmicRenderer STATIC
     Engine/Renderer/ImageStorage.cpp
     Engine/Renderer/SurfaceRefresh.cpp
     Engine/Renderer/SurfaceLayers.cpp
+    Engine/Renderer/PreparedSurface.cpp
     Engine/Renderer/TextureStreaming.hpp
     Engine/Renderer/TextureQueue.cpp
     Engine/Renderer/TextureQueue.hpp

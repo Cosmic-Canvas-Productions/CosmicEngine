@@ -2290,6 +2290,7 @@ uint32_t Renderer::readPresentationTimings(std::span<PresentTiming> output) {
     return impl->presentClock.read(impl->device,impl->swapchain,impl->surfaceRevision,output);
 }
 bool Renderer::usesSurfaceCache() const { return bool(impl->cache); }
+SurfacePlan Renderer::surfacePlan() const noexcept { return impl->cache.plan(); }
 bool Renderer::canPathTrace() const { return impl->pathTracer.pipeline != VK_NULL_HANDLE; }
 void Renderer::setPathTracing(bool enabled) {
     if (enabled && !canPathTrace()) throw std::invalid_argument("Path tracing unavailable");

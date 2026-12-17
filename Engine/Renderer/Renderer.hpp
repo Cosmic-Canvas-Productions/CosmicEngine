@@ -52,6 +52,13 @@ enum class LocalLights : uint32_t { Mixed, Spheres, Meshes };
 struct GeometryIdentity final {};
 using GeometryKey = std::shared_ptr<const GeometryIdentity>;
 
+namespace cards { class PreparedSurface; }
+struct SurfacePlan {
+    uint32_t storageRange{};
+    bool coverage{}, layers{};
+    bool operator==(const SurfacePlan&) const = default;
+};
+
 struct Geometry {
     std::span<const Vertex> vertices;
     std::span<const uint32_t> indices;
@@ -73,6 +80,9 @@ struct Geometry {
     // When present the two texture arrays contain resident low mips.
     // The source is copied during creation and supplies finer layers.
     std::shared_ptr<const TextureSource> textures{};
+    // Optional CPU analysis for this immutable library. A renderer with
+    // different features or limits computes its own analysis instead.
+    std::shared_ptr<const cards::PreparedSurface> preparedSurface{};
 };
 
 struct DeferredShaders {
@@ -667,6 +677,7 @@ public:
     // Windowed renderer only. Actual mode after a successful frame.
     PresentMode presentMode() const;
     bool usesSurfaceCache() const;
+    SurfacePlan surfacePlan() const noexcept;
     bool canPathTrace() const;
     void setPathTracing(bool enabled);
     // Set between frames. Applies on the next raster submission. A new

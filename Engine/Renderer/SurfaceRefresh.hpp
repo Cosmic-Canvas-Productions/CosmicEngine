@@ -1,5 +1,7 @@
 #pragma once
 
+#include <stop_token>
+
 #include <Renderer/RenderScene.hpp>
 #include <Assets/SurfaceAtlas.hpp>
 #include <array>
@@ -78,7 +80,10 @@ Changes compare(std::span<const Pose> previous, std::span<const InstanceData> cu
 // invocations per sample, so the same tree supports both mesh layouts.
 class Coverage {
 public:
-    void build(const SurfaceAtlas& atlas, std::span<const Vertex> vertices, std::span<const uint32_t> indices);
+    void build(const SurfaceAtlas& atlas, std::span<const Vertex> vertices, std::span<const uint32_t> indices,
+               std::stop_token cancel = {});
+    static uint64_t requiredBytes(const SurfaceAtlas& atlas);
+    uint64_t bytes() const noexcept { return trees.capacity()*sizeof(Tree)+nodes.capacity()*sizeof(Bounds); }
     // Returns unique indices of affected workgroups within this primitive.
     void select(std::vector<uint32_t>& result, uint32_t primitive, const glm::mat4& world,
                 bool paired, bool masked, std::span<const Beam> beams) const;
