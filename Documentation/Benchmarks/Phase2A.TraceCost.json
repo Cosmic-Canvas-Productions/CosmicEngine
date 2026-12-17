@@ -1,0 +1,361 @@
+{
+  "schema": 1,
+  "revision": "937c3cf",
+  "build": "f78fedb8868795a1c82a09ad7a2e51c420cd2f3c8c7d696b83eb86de1b9b3606",
+  "inputs": "ca88d1580b12f8c2f4d4f81cffaaea82b581859a6684a039d9ea6dde5e34b5da",
+  "harness": "7f83d1d8bb5e4a9ff95a2b70cb798afac1005ab7c85b881015210e0aad208b9a",
+  "startedUtc": "2026-12-17T00:41:55Z",
+  "cpu": "AMD64 Family 25 Model 33 Stepping 2, AuthenticAMD",
+  "logicalCpus": 16,
+  "os": "Windows-11-10.0.26300-SP0",
+  "configuration": "Release",
+  "resolution": "1280x720",
+  "presentation": "offscreen",
+  "quality": "ray-query",
+  "validation": false,
+  "verification": true,
+  "referenceImage": "c38f61acc79e089345cee6d1b97dd86468d16a423fbaf958247294606154ec3b",
+  "firstUse": [
+    {
+      "traced": false,
+      "metrics": {
+        "intervalMedianMs": 2.3219000000000003,
+        "intervalP99Ms": 3.1389,
+        "processMs": 7960.494400002062,
+        "peakWorkingSetBytes": 564424704,
+        "peakCommitBytes": 790065152
+      },
+      "steadyIntervalMs": {
+        "count": 1596,
+        "median": 2.3219000000000003,
+        "max": 5.7393,
+        "p95": 2.8357,
+        "p99": 3.1389,
+        "over60Hz": 0,
+        "over120Hz": 0
+      },
+      "traceBytes": 0,
+      "passChecks": 0,
+      "events": 0,
+      "gpu": "NVIDIA GeForce RTX 5070 Ti",
+      "driver": "NVIDIA 616.64 | vendor 4318 device 11269 version 2584739840",
+      "cacheBytes": 0,
+      "hits": 0,
+      "frames": "5e7da21b797d40685ab09f4fae9b5528140428623d7f450495df73f209c52e07",
+      "trace": null
+    },
+    {
+      "traced": true,
+      "metrics": {
+        "intervalMedianMs": 2.3216,
+        "intervalP99Ms": 3.1128,
+        "processMs": 4982.415700003912,
+        "peakWorkingSetBytes": 349712384,
+        "peakCommitBytes": 743018496
+      },
+      "steadyIntervalMs": {
+        "count": 1596,
+        "median": 2.3216,
+        "max": 5.1292,
+        "p95": 2.8381,
+        "p99": 3.1128,
+        "over60Hz": 0,
+        "over120Hz": 0
+      },
+      "traceBytes": 13556367,
+      "passChecks": 43336,
+      "events": 67525,
+      "gpu": "NVIDIA GeForce RTX 5070 Ti",
+      "driver": "NVIDIA 616.64 | vendor 4318 device 11269 version 2584739840",
+      "cacheBytes": 0,
+      "hits": 0,
+      "frames": "055dff692ffec9171ab02b58692623ef4e5bd832fdefab98091e4950ba159d35",
+      "trace": "aff5c2492e2552406b3b2d4c2dc6e5faab52f4738245583e1e224e633c406735"
+    }
+  ],
+  "runs": [
+    {
+      "traced": false,
+      "metrics": {
+        "intervalMedianMs": 2.29325,
+        "intervalP99Ms": 3.2916,
+        "processMs": 4926.119399999152,
+        "peakWorkingSetBytes": 313393152,
+        "peakCommitBytes": 705089536
+      },
+      "steadyIntervalMs": {
+        "count": 1596,
+        "median": 2.29325,
+        "max": 5.5153,
+        "p95": 2.9488,
+        "p99": 3.2916,
+        "over60Hz": 0,
+        "over120Hz": 0
+      },
+      "traceBytes": 0,
+      "passChecks": 0,
+      "events": 0,
+      "gpu": "NVIDIA GeForce RTX 5070 Ti",
+      "driver": "NVIDIA 616.64 | vendor 4318 device 11269 version 2584739840",
+      "cacheBytes": 1359557,
+      "hits": 18,
+      "frames": "aeff5056b0c84e36209315559918bc4c443a775f9179dab4776a1a0134445a38",
+      "trace": null
+    },
+    {
+      "traced": true,
+      "metrics": {
+        "intervalMedianMs": 2.35595,
+        "intervalP99Ms": 3.3647,
+        "processMs": 4953.389499998593,
+        "peakWorkingSetBytes": 331472896,
+        "peakCommitBytes": 718610432
+      },
+      "steadyIntervalMs": {
+        "count": 1596,
+        "median": 2.35595,
+        "max": 4.8822,
+        "p95": 3.0232,
+        "p99": 3.3647,
+        "over60Hz": 0,
+        "over120Hz": 0
+      },
+      "traceBytes": 13555455,
+      "passChecks": 43336,
+      "events": 67525,
+      "gpu": "NVIDIA GeForce RTX 5070 Ti",
+      "driver": "NVIDIA 616.64 | vendor 4318 device 11269 version 2584739840",
+      "cacheBytes": 1359557,
+      "hits": 18,
+      "frames": "f78c0ac886da3975b07ddb8acbd34ad6d4c35e557ec1799c46cd8a3501598afd",
+      "trace": "df78b1ee06cd619a361f05113ac3c16b64a70e3b84c7dc7f6c24340cc824f3ce"
+    },
+    {
+      "traced": true,
+      "metrics": {
+        "intervalMedianMs": 2.3369999999999997,
+        "intervalP99Ms": 3.5663,
+        "processMs": 5042.122900005779,
+        "peakWorkingSetBytes": 331239424,
+        "peakCommitBytes": 718090240
+      },
+      "steadyIntervalMs": {
+        "count": 1596,
+        "median": 2.3369999999999997,
+        "max": 5.0487,
+        "p95": 3.0811,
+        "p99": 3.5663,
+        "over60Hz": 0,
+        "over120Hz": 0
+      },
+      "traceBytes": 13555818,
+      "passChecks": 43336,
+      "events": 67525,
+      "gpu": "NVIDIA GeForce RTX 5070 Ti",
+      "driver": "NVIDIA 616.64 | vendor 4318 device 11269 version 2584739840",
+      "cacheBytes": 1359557,
+      "hits": 18,
+      "frames": "4b3d022736fb1ecd49473915ecbe8caf463c7f13dae279ed73813e6086253105",
+      "trace": "c97cdc4872c995f26d2be5adc9b98486a34a5a729a79aa85f2f5cd76abe8497b"
+    },
+    {
+      "traced": false,
+      "metrics": {
+        "intervalMedianMs": 2.3352500000000003,
+        "intervalP99Ms": 3.3203,
+        "processMs": 4905.744600000617,
+        "peakWorkingSetBytes": 312983552,
+        "peakCommitBytes": 702492672
+      },
+      "steadyIntervalMs": {
+        "count": 1596,
+        "median": 2.3352500000000003,
+        "max": 4.5413,
+        "p95": 3.0185,
+        "p99": 3.3203,
+        "over60Hz": 0,
+        "over120Hz": 0
+      },
+      "traceBytes": 0,
+      "passChecks": 0,
+      "events": 0,
+      "gpu": "NVIDIA GeForce RTX 5070 Ti",
+      "driver": "NVIDIA 616.64 | vendor 4318 device 11269 version 2584739840",
+      "cacheBytes": 1359557,
+      "hits": 18,
+      "frames": "5bd80a3c9e078ff9e0d21c5e2b3c1ba189b8f18ac0de5ee33d2e5af5434433a1",
+      "trace": null
+    },
+    {
+      "traced": false,
+      "metrics": {
+        "intervalMedianMs": 2.3310000000000004,
+        "intervalP99Ms": 3.5415,
+        "processMs": 4882.712300001003,
+        "peakWorkingSetBytes": 313606144,
+        "peakCommitBytes": 707952640
+      },
+      "steadyIntervalMs": {
+        "count": 1596,
+        "median": 2.3310000000000004,
+        "max": 4.7941,
+        "p95": 3.1041,
+        "p99": 3.5415,
+        "over60Hz": 0,
+        "over120Hz": 0
+      },
+      "traceBytes": 0,
+      "passChecks": 0,
+      "events": 0,
+      "gpu": "NVIDIA GeForce RTX 5070 Ti",
+      "driver": "NVIDIA 616.64 | vendor 4318 device 11269 version 2584739840",
+      "cacheBytes": 1359557,
+      "hits": 18,
+      "frames": "d04d463b3a9a2fa949259bc06a2df4aadb8bfde3df8cf0fc831f6bad62700f01",
+      "trace": null
+    },
+    {
+      "traced": true,
+      "metrics": {
+        "intervalMedianMs": 2.3373,
+        "intervalP99Ms": 3.5316,
+        "processMs": 4998.751900006027,
+        "peakWorkingSetBytes": 331595776,
+        "peakCommitBytes": 721510400
+      },
+      "steadyIntervalMs": {
+        "count": 1596,
+        "median": 2.3373,
+        "max": 6.1692,
+        "p95": 3.1769,
+        "p99": 3.5316,
+        "over60Hz": 0,
+        "over120Hz": 0
+      },
+      "traceBytes": 13554991,
+      "passChecks": 43336,
+      "events": 67525,
+      "gpu": "NVIDIA GeForce RTX 5070 Ti",
+      "driver": "NVIDIA 616.64 | vendor 4318 device 11269 version 2584739840",
+      "cacheBytes": 1359557,
+      "hits": 18,
+      "frames": "0ac297e9a01c3c90180e1717b215ad717b4fc5533f93437d455567dd00d0fbb6",
+      "trace": "dfede260e5937907fda394cca843ded728f3360bca5483bc3e0004e474a273f0"
+    },
+    {
+      "traced": true,
+      "metrics": {
+        "intervalMedianMs": 2.3253500000000003,
+        "intervalP99Ms": 3.2481,
+        "processMs": 4850.293999996211,
+        "peakWorkingSetBytes": 330776576,
+        "peakCommitBytes": 722608128
+      },
+      "steadyIntervalMs": {
+        "count": 1596,
+        "median": 2.3253500000000003,
+        "max": 4.6055,
+        "p95": 2.932,
+        "p99": 3.2481,
+        "over60Hz": 0,
+        "over120Hz": 0
+      },
+      "traceBytes": 13554467,
+      "passChecks": 43336,
+      "events": 67525,
+      "gpu": "NVIDIA GeForce RTX 5070 Ti",
+      "driver": "NVIDIA 616.64 | vendor 4318 device 11269 version 2584739840",
+      "cacheBytes": 1359557,
+      "hits": 18,
+      "frames": "684f8c0d93acec48d3e8d074615ad0c86bc33aabbc66d7e8b17752a35442125d",
+      "trace": "33b8e80efdd9bd703e7d213a37c1e9c57bd144abe8ca55a29e28c5155fffcf68"
+    },
+    {
+      "traced": false,
+      "metrics": {
+        "intervalMedianMs": 2.3209,
+        "intervalP99Ms": 3.1913,
+        "processMs": 4794.83959999925,
+        "peakWorkingSetBytes": 313655296,
+        "peakCommitBytes": 706633728
+      },
+      "steadyIntervalMs": {
+        "count": 1596,
+        "median": 2.3209,
+        "max": 4.5475,
+        "p95": 2.8687,
+        "p99": 3.1913,
+        "over60Hz": 0,
+        "over120Hz": 0
+      },
+      "traceBytes": 0,
+      "passChecks": 0,
+      "events": 0,
+      "gpu": "NVIDIA GeForce RTX 5070 Ti",
+      "driver": "NVIDIA 616.64 | vendor 4318 device 11269 version 2584739840",
+      "cacheBytes": 1359557,
+      "hits": 18,
+      "frames": "8cf60230ee004f3b646f26de8a5ffc8ea4fb9b6573cdb16ef6de585d77d4b45e",
+      "trace": null
+    }
+  ],
+  "gpu": "NVIDIA GeForce RTX 5070 Ti",
+  "driver": "NVIDIA 616.64 | vendor 4318 device 11269 version 2584739840",
+  "paired": {
+    "intervalMedianMs": {
+      "counters": 2.32595,
+      "detailed": 2.33715,
+      "changes": [
+        0.06269999999999998,
+        0.0017499999999994742,
+        0.006299999999999528,
+        0.004450000000000287
+      ],
+      "medianChange": 0.005374999999999908
+    },
+    "intervalP99Ms": {
+      "counters": 3.30595,
+      "detailed": 3.44815,
+      "changes": [
+        0.07310000000000016,
+        0.246,
+        -0.00990000000000002,
+        0.05679999999999996
+      ],
+      "medianChange": 0.06495000000000006
+    },
+    "processMs": {
+      "counters": 4894.22845000081,
+      "detailed": 4976.07070000231,
+      "changes": [
+        27.2700999994413,
+        136.3783000051626,
+        116.03960000502411,
+        55.454399996961
+      ],
+      "medianChange": 85.74700000099256
+    },
+    "peakWorkingSetBytes": {
+      "counters": 313499648.0,
+      "detailed": 331356160.0,
+      "changes": [
+        18079744,
+        18255872,
+        17989632,
+        17121280
+      ],
+      "medianChange": 18034688.0
+    },
+    "peakCommitBytes": {
+      "counters": 705861632.0,
+      "detailed": 720060416.0,
+      "changes": [
+        13520896,
+        15597568,
+        13557760,
+        15974400
+      ],
+      "medianChange": 14577664.0
+    }
+  }
+}

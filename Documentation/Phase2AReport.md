@@ -1,6 +1,6 @@
 # Cosmic Engine · Phase 2A implementation report
 
-Last updated 17 December · 02:28 Athens time
+Last updated 17 December · 02:45 Athens time
 
 **In progress on `codex/phase-2a`.** The local tag `baseline-phase-1c` and GitHub branch `codex/phase-1c` identify the starting source at `6674e31`. The [verified Phase 1C payload](Phase1CVerification.md#package-identity) came from `da646bd`. Preserve the original output, art, projects, saves, exports, historical builds, Hub and verification evidence. New measurements use private directories under `out/`.
 
@@ -18,7 +18,7 @@ Cosmic owns the measurement format and supports optional external profilers. Des
 | 2A.4 | GPU, memory and streaming | Passed · [Starline](../out/Benchmarks/P2A-Trace01/Verified.json), [Sunspire and Moonwake](../out/Benchmarks/P2A-Travel03/Verified.json) |
 | 2A.5 | Shared inspection in Studio and MCP | Passed · [live viewport](../out/Logs/2aViewport01.log), [control and export checks](../out/Logs/2aStudio02.log) |
 | 2A.6 | Local failure diagnostics | Passed · [isolated failure checks](../out/Temporary/BuildLogs/933a4d47e86140d290564e931f41b5ea.log), [real Player](../out/Logs/2aPerfJournal02.log) |
-| 2A.7 | Focused improvements and verification | In progress · both scene controls passed, four Sunspire crossings measured |
+| 2A.7 | Focused improvements and verification | In progress · all four primary comparisons and focused suites passed, full Windows integration next |
 
 ## Journal
 
@@ -127,3 +127,31 @@ The [separate mode check](../out/Benchmarks/P2A-TravelModes06/Verified.json) saw
 [Starline's normal build](../out/Logs/2aStarline02.log) passed. The private [timing export](../out/Benchmarks/P2A-Fixture01/Verified.json) matched all 52 game methods, then matched the entire original compiled game and all candidate engine files by SHA-256. The game SDK revision is pinned only in this test, leaving both inputs unchanged. Corrected an import collision with the game-specific trace checker before launching the first probe.
 
 With independent empty application caches, [the eight-frame startup probe](../out/Benchmarks/P2A-Startup01/Summary.json) measured 3,776.49 ms then 392.70 ms to first submission. The queued pipeline batch took 2,891.44 and 52.49 ms. Four warmed launches reported 19/19 hits each. The longest first-use job was the reference integrator at 2,874.59 ms, overlapping the 2,813.10 ms overlay and 2,170.26 ms lighting jobs. Fixed-library managed games cannot switch to reference rendering. Check whether omitting only that job preserves output, worker coverage and all other pipelines.
+
+### 17 December · 02:33 · Startup work removed, travel repeated and Starline accepted
+
+The [fresh second Sunspire series](../out/Benchmarks/P2A-Compare-Sunspire03/Verdict.json) stayed within the same policy. The 129.80 ms activation did not recur. Four warmed candidate maxima were 94.46–97.15 ms. [Across both series](../out/Benchmarks/P2A-Compare-Sunspire03/Proof.json), all 40 matched crossings passed both exact byte checks. Median layer-index construction was 40.07 ms and surface upload was 2.83 ms among the first 16 warmed candidate crossings. The on-demand activation budget remains unresolved.
+
+The [startup check](Benchmarks/Phase2A.Startup.json) verified that only `pathTrace` was removed in the fixed-library managed game. Starline now creates six queued jobs and 18 total pipelines on the test device. The reference renderer remains available to other clients. All twelve short probes matched image, world, HUD and audio. First use changed from 3,776.49 to 3,344.50 ms and the four warmed medians from 323.16 to 329.30 ms. Driver caches were left intact. The proof is one eliminated job. Cold startup variability remains.
+
+The normal candidate [built one C++ source and reused the art](../out/Logs/2aStarline03.log). The [separate comparison fixture](../out/Benchmarks/P2A-Fixture02/Verified.json) passed its byte checks. The [full 1080p comparison](Benchmarks/Phase2A.Starline.json) passed all five limits against `da646bd`. Paired changes were −11.75 ms to warm first submission, −0.0092 ms median interval, +0.0131 ms interval p99, +0.0616 ms GPU p99 and −3,440,640 bytes of peak working set. [Validation with the normal export](../out/Benchmarks/P2A-Trace03/Verified.json) matched the original 720p image and all 44,941 pass durations exactly. The Windows desktop build is reusing the existing tree at 37.87 GiB total output. The driver forecasts 41.87 GiB, above the 40 GiB warning and within the 50 GiB allowance.
+
+### 17 December · 02:40 · Default-quality tours passed and Windows coverage expanded
+
+The [Windows Release build](../out/Logs/2aWindowsNative01.log) compiled 59 sources, performed one asset operation and reused every shader. It added 355,904,178 bytes, bringing development output to 38.20 GiB. No compiler warnings or errors were reported. The owner authorized crossing the 50 GiB planning allowance for necessary verification while avoiding excessive use. Keep the existing warning and default policy unchanged. The full offline verification will use the explicit override for this run with a fresh destination and a projected total well below 100 GB. The isolated 1C kits, source projects and recovery areas remain protected.
+
+Each default tour passed all four predeclared limits and its validation image. [Sponza](Benchmarks/Phase2A.Sponza.json) had 1,420 warmed candidate steady frames across four paired runs. All met 60 FPS and missed 120 FPS. All eight cuts exceeded 16.67 ms, with a worst frame of 20.89 ms. The median of per-run steady p99s was 12.79 ms. [Lightwell](Benchmarks/Phase2A.Lightwell.json) had four 120 Hz misses among 1,416 steady frames and no 60 Hz misses. Its 12 cuts missed 120 Hz but all met 60 Hz. The repeatability checks and deadlines answer different questions.
+
+Added a [user and engineering guide](Phase2A.md), a comparison of quality presets, a live gameplay check of capture overhead, and build-policy checks for CPU-only tools. Eighteen Python controls passed locally. Next verify quality settings separately, measure the cost of detailed tracing and run the Windows integration stages.
+
+### 17 December · 02:43 · Quality choices and real capture overhead measured
+
+On the [same Sponza build](Benchmarks/Phase2A.Quality.json), median cut cost fell from 19.89 ms to 16.25 ms with adaptive sampling, then 10.69 ms with adaptive sampling at 1440 × 810 internal resolution and 1080p output. The corresponding GPU gather medians were 11.15, 7.76 and 4.47 ms. Cuts missing 60 Hz fell from eight of eight to four and then zero. Every cut still missed 120 Hz. At the lower scale, 316 of 1,420 steady intervals exceeded 8.33 ms. Each setting has its own separately checked image. Existing defaults stay in place. [Trace checks](../out/Logs/2aScenes03.log) matched 43,435 pass durations across Sponza, adaptive Sponza and Lightwell with zero error.
+
+[Starline capture overhead](Benchmarks/Phase2A.TraceCost.json) used one 720p offscreen export with two empty-cache launches and four warmed off/on pairs in alternating order. All ten replays verified. Each detailed run contained 67,525 events including 43,336 compared GPU pass durations with Vulkan validation off. Median paired changes were +0.005375 ms for median interval, +0.06495 ms for p99, +85.747 ms over the process lifetime including file output, +18,034,688 bytes of peak working set and +14,577,664 bytes of peak commit. The five individual traces are about 13.56 MB each. The two initial runs are kept separate.
+
+### 17 December · 02:45 · Release suites and recovery checks passed before integration
+
+[Focused checks](../out/Logs/2aMoreCases01.log) passed for Performance, Managed, MCP, BuildPolicy and Shader. The [performance suite](../out/Temporary/BuildLogs/19bc818d430949d1a68ca1d9607eec4e.log) covered 18 Python tests and isolated process failures. [Managed checks](../out/Temporary/BuildLogs/b9a1b3d369f04769b4268c681b9c7303.log) passed concurrent readers, mode races and overwrite reporting. [MCP](../out/Temporary/BuildLogs/02cbab80d2044abd8af3d95eb72aebae.log) advertised 41 tools in its tested stdio mode. The [quick CPU example](../out/Benchmarks/P2A-CoreFinal01/Jobs.json) reproduced the final hash over 4,608 measured ticks with zero simulation deadline misses. [Orbit and its supervisor](../out/Logs/2aMoreCases02.log) passed again, including failed scene startup and preservation of an existing capture.
+
+The integrated offline run checks the clean Git revision and the content of completed stages. To keep those checkpoints reusable, updates during the run will go into the local [Windows progress log](../out/Reports/Phase2A-Verification.md) and then join this journal. The paired Sponza and Lightwell comparisons above cover the reference workload. Keep the 1C clean tree and original installation untouched.

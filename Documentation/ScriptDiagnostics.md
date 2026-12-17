@@ -1,5 +1,7 @@
 # Finding a script failure
 
+For frame, worker, GPU and memory context around a failed script, use the [shared Studio and MCP engine trace](Phase2A.md#studio-and-mcp). To collect evidence when the game cannot flush its own trace, use the [Windows supervisor](Phase2A.md#local-failure-reports).
+
 When a component fails, Cosmic stops play and restores the authored scene. The project keeps a short log of what happened. It can identify the object, script and tick that failed even when the object’s play instance no longer exists.
 
 ## Follow a game from PowerShell

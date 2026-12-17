@@ -65,6 +65,8 @@ The [approved sequence](Phase1C.md) covers [builds and storage](Phase1CBuild.md)
 
 Build on the [current engine core](EngineCore.md) and establish performance budgets using representative projects.
 
+**[Phase 2A · Performance and diagnostics](Phase2A.md)** covers repeatable comparisons, the CPU and GPU trace, allocation and streaming measurements, Studio and MCP inspection, local failure reports and focused fixes. The [verification report](Phase2AReport.md) separates performance regressions from existing deadline misses. Keep the 120 Hz fixed simulation independent of the display rate.
+
 - **Scheduling and memory.** Improve multithreaded job scheduling, allocators, resource ownership and lifetime guarantees. Track memory peaks and missed simulation deadlines.
 - **Scenes and ECS.** Define world and scene lifetimes. Compare Flecs with the current storage using the [same gameplay workloads](GameplayEvidence.md), including hierarchy edits, object churn, C# access and publishing render state. Choose the architecture from the results.
 - **Streaming.** Improve asynchronous asset loading, cancellation, recovery and GPU uploads under explicit CPU and GPU memory budgets.

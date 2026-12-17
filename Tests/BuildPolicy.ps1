@@ -65,6 +65,14 @@ Assert-Rule ((Select-CosmicSuites @('Samples/Starline/Scripts/Boots.cs')) -eq 'S
 Assert-Rule ((Select-CosmicSuites @('Player/Managed/Program.cs')) -eq 'Player') 'player change'
 Assert-Rule ((Select-CosmicSuites @('Player/Recording/Film.cpp')) -eq 'Recorder') 'recorder change'
 Assert-Rule ((Select-CosmicSuites @('Tools/MCP/Program.cs')) -eq 'MCP') 'agent host change'
+$probe=Get-CosmicGraph (Get-CosmicSuite 'Performance')
+Assert-Rule ($probe.Native.Count -eq 1 -and $probe.Native.Core.Count -eq 1 -and
+    $probe.Native.Core[0] -eq 'CosmicTelemetryTests' -and !$probe.Managed.Count) 'CPU-only performance target'
+$telemetry=@(Select-CosmicSuites @('Engine/Core/Telemetry.cpp','Engine/Core/FailureJournal.hpp','Tests/Telemetry.cpp'))
+Assert-Rule (($telemetry -join ',') -eq 'Core,Performance') 'recorder changes include the comparison controls'
+$performance=@(Select-CosmicSuites @('Tools/Performance/Trace.py','Tests/TravelComparison.py','Tests/StartupComparison.py',
+                                   'Tests/FailureReport.py','Tests/TelemetryPlay.py','Tests/TelemetryScene.py'))
+Assert-Rule (($performance -join ',') -eq 'Performance') 'trace tool changes avoid desktop builds'
 $choices=@(Select-CosmicSuites @('Engine/Scripting/Project.cs','Studio/Editor/Program.cs','Tools/MCP/Program.cs'))
 Assert-Rule (($choices -join ',') -ceq 'Managed,MCP,Studio') 'shared API selects all managed suites once'
 $graphs=@(foreach ($choice in $choices) { Get-CosmicGraph (Get-CosmicSuite $choice) })

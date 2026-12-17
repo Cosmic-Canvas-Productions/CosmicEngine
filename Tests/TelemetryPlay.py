@@ -10,16 +10,17 @@ from measurements import digest, load, require, save
 from Trace import summary
 
 
-def verify(folder, reference):
+def verify(folder, reference, validation=True):
     trace = load(folder / "Trace.json")
     report = summary(trace)
     require(report["completeHistory"] and not report["failedEvents"] and not trace["enabled"], "Incomplete session")
     log = (folder / "Player.log").read_text(encoding="utf-8-sig", errors="replace")
     for marker in ("Starline frames=1605 ticks=6420 retries=0 droppedTicks=0 world=855d044b8be0ca72",
                    "Game UI tick=6420 hash=4973812069183f4c", "Audio ticks=6420 hash=0721557e73ea6d14",
-                   "Managed fixed callback bytes=0", "Headless replay matched all 315 world matrices at tick 6420",
-                   "Validation errors: 0"):
+                   "Managed fixed callback bytes=0", "Headless replay matched all 315 world matrices at tick 6420"):
         require(marker in log, f"Missing {marker}")
+    require(("Validation errors: 0" in log) == validation and "VUID-" not in log and "Validation Error" not in log,
+            "Unexpected validation result")
     image = digest(folder / "Finish.png")
     if reference:
         require(image == load(reference)["player"]["direct"].lower(), "Reference image mismatch")

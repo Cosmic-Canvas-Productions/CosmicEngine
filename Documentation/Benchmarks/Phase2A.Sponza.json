@@ -1,0 +1,683 @@
+{
+  "schema": 1,
+  "milestone": "Phase 2A.7 Sponza",
+  "builds": {
+    "reference": {
+      "revision": "da646bd",
+      "sha256": "5e929f4c553a619180dee677513521050f4f2614af23545cdb6ff8fbb32884a8"
+    },
+    "candidate": {
+      "revision": "937c3cf",
+      "sha256": "c0e681c9d0602663a66f1ed20ed92dc2433c2c78b301dc99a450599d380aae08"
+    }
+  },
+  "policy": {
+    "schema": 1,
+    "workload": "Sponza",
+    "context": {
+      "hardware": {
+        "cpu": "AMD64 Family 25 Model 33 Stepping 2, AuthenticAMD",
+        "logicalCpus": 16,
+        "os": "Windows-11-10.0.26300-SP0",
+        "gpu": "NVIDIA GeForce RTX 5070 Ti"
+      },
+      "configuration": "Release",
+      "workers": "Engine defaults",
+      "presentation": "immediate",
+      "cache": "separate warmed application caches",
+      "resolution": "1920x1080",
+      "inputs": {
+        "Display.clut": "5a139dd79d6e546aaec5ad112fbda5c90df8e69d21072fe13198e6a6cdcb6243",
+        "Sponza.cscene": "14ebc1e7f66c464f9143b7a4a6ddf4100f20d0b4b4afb48e97c0bead4af530f5",
+        "Sponza.ctail": "8fe8825173395b81c89817c7ae939c5f9a85b90e010756dafd2e87e5797e9e73",
+        "Sponza.ccards": "265b11a8429827f13a7118eed312eee26f7426421a160cd18d29f330344aa55f",
+        "Sponza.cbvh": "837bf165c910165c5df59066897dbce8f622d348159ea26e7916d7e4d3b92c91",
+        "Kloppenheim.cibl": "4f46ddb253676cb83d03bef3cdf072562a03f988e1a8413be13a09ff858a7093",
+        "Sponza.cbc7": "0ec1dc7f3b85d9f823077423c5acf9246b174441b4559830fafa96e521748914"
+      },
+      "quality": "uniform",
+      "arguments": [
+        "--size",
+        "1920x1080",
+        "--present",
+        "immediate",
+        "--frames",
+        "365",
+        "--tour",
+        "--fps",
+        "30",
+        "--quality",
+        "high",
+        "--meter",
+        "auto",
+        "--fog",
+        ".003",
+        "--cut-sampling",
+        "uniform"
+      ],
+      "instrumentation": "benchmark-csv",
+      "validation": false,
+      "harness": "ce0b7c33c9c101f8260418963806f6db355c57c7faa4bf09459fe878ef899d1d",
+      "driver": "NVIDIA 616.64 | vendor 4318 device 11269 version 2584739840",
+      "validatedImage": "0959dd6b330b406ff7700b6dc21cec6cc6f4fdee157bc6318705806a9d94ca39"
+    },
+    "expected": {
+      "timeline": "b5cb5dca22a6ff46e8eb6f12778f3ba3d1bf47b98c50c7e06bec08e6ddbcb3c6"
+    },
+    "reference": {
+      "revision": "da646bd",
+      "sha256": "5e929f4c553a619180dee677513521050f4f2614af23545cdb6ff8fbb32884a8"
+    },
+    "calibration": "b30ee63ec48ca2e6bbc4d052a6c6c1a1d5c86b33d4f43b3b60a188e8bd374ace",
+    "minPairs": 4,
+    "metrics": {
+      "cutMaxMs": {
+        "absolute": 1.0,
+        "relative": 0.08,
+        "reason": "Use worst transition per tour. Flag repeatable changes above 1 ms and 8 percent. Show each cut and each deadline miss.",
+        "repeatability": 0.24279999999999902
+      },
+      "gpuP99Ms": {
+        "absolute": 0.5,
+        "relative": 0.1,
+        "reason": "Use the same floor for completed GPU work. Keep CPU and GPU intervals separate.",
+        "repeatability": 0.027488000000000845
+      },
+      "steadyMedianMs": {
+        "absolute": 0.2,
+        "relative": 0.05,
+        "reason": "Persistent frame cost. Allow at least 0.2 ms and 5 percent.",
+        "repeatability": 0.06200000000000028
+      },
+      "steadyP99Ms": {
+        "absolute": 0.5,
+        "relative": 0.1,
+        "reason": "Rare frame spikes. Allow at least 6 percent of the 120 FPS interval.",
+        "repeatability": 0.044950000000000045
+      }
+    }
+  },
+  "comparison": {
+    "schema": 1,
+    "policy": "b731c2d830a063a5448a9e659d854b53436195bec5093a00f0fbb38482c1bcce",
+    "first": "f15686f9554fcc20e87da09be7df25042234e0b64fead74dfde95e09edeecf04",
+    "status": "within",
+    "initial": {
+      "status": "within",
+      "suspect": [],
+      "metrics": {
+        "cutMaxMs": {
+          "reference": 20.2771,
+          "candidate": 20.5681,
+          "pairedDelta": 0.2909999999999986,
+          "allowance": 1.622168,
+          "exceeds": false,
+          "pairs": 4
+        },
+        "gpuP99Ms": {
+          "reference": 11.141872,
+          "candidate": 11.043600000000001,
+          "pairedDelta": -0.03171199999999974,
+          "allowance": 1.1141872,
+          "exceeds": false,
+          "pairs": 4
+        },
+        "steadyMedianMs": {
+          "reference": 11.239650000000001,
+          "candidate": 11.243649999999999,
+          "pairedDelta": -0.014100000000000001,
+          "allowance": 0.5619825,
+          "exceeds": false,
+          "pairs": 4
+        },
+        "steadyP99Ms": {
+          "reference": 12.7376,
+          "candidate": 12.789100000000001,
+          "pairedDelta": 0.05150000000000077,
+          "allowance": 1.2737600000000002,
+          "exceeds": false,
+          "pairs": 4
+        }
+      }
+    }
+  },
+  "measurements": [
+    {
+      "seriesId": "a76009a2126c4af381a2092a055eb4a7",
+      "startedUtc": "2026-12-17T00:37:13Z",
+      "privateCachePreparations": 2,
+      "observations": [
+        {
+          "side": "reference",
+          "metrics": {
+            "steadyMedianMs": 11.2627,
+            "steadyP99Ms": 13.6205,
+            "gpuP99Ms": 11.869504,
+            "cutMaxMs": 20.3526
+          },
+          "cacheBytes": 0,
+          "pipelineHits": 0,
+          "steadyIntervalMs": {
+            "count": 355,
+            "median": 11.2798,
+            "max": 13.8092,
+            "p95": 12.849,
+            "p99": 13.6357,
+            "over60Hz": 0,
+            "over120Hz": 355
+          },
+          "steadyFrameMs": {
+            "count": 355,
+            "median": 11.2627,
+            "max": 13.7842,
+            "p95": 12.8265,
+            "p99": 13.6205,
+            "over60Hz": 0,
+            "over120Hz": 355
+          },
+          "cutFrames": [
+            181,
+            361
+          ],
+          "cutFrameMs": {
+            "count": 2,
+            "median": 19.426000000000002,
+            "max": 20.3526,
+            "samples": [
+              20.3526,
+              18.4994
+            ],
+            "over60Hz": 2,
+            "over120Hz": 2
+          },
+          "cutGpuMs": [
+            18.689344,
+            17.045408
+          ],
+          "gatherMs": [
+            11.127904,
+            11.111168
+          ],
+          "steadyGatherMedianMs": 2.920512
+        },
+        {
+          "side": "candidate",
+          "metrics": {
+            "steadyMedianMs": 11.0027,
+            "steadyP99Ms": 12.6118,
+            "gpuP99Ms": 10.927648,
+            "cutMaxMs": 20.1701
+          },
+          "cacheBytes": 0,
+          "pipelineHits": 0,
+          "steadyIntervalMs": {
+            "count": 355,
+            "median": 11.0113,
+            "max": 12.923,
+            "p95": 11.9408,
+            "p99": 12.6326,
+            "over60Hz": 0,
+            "over120Hz": 355
+          },
+          "steadyFrameMs": {
+            "count": 355,
+            "median": 11.0027,
+            "max": 12.9026,
+            "p95": 11.9293,
+            "p99": 12.6118,
+            "over60Hz": 0,
+            "over120Hz": 355
+          },
+          "cutFrames": [
+            181,
+            361
+          ],
+          "cutFrameMs": {
+            "count": 2,
+            "median": 19.4173,
+            "max": 20.1701,
+            "samples": [
+              20.1701,
+              18.6645
+            ],
+            "over60Hz": 2,
+            "over120Hz": 2
+          },
+          "cutGpuMs": [
+            18.649184,
+            17.106144
+          ],
+          "gatherMs": [
+            11.06752,
+            11.160768
+          ],
+          "steadyGatherMedianMs": 2.899552
+        },
+        {
+          "side": "reference",
+          "metrics": {
+            "steadyMedianMs": 11.0623,
+            "steadyP99Ms": 12.6462,
+            "gpuP99Ms": 10.981248,
+            "cutMaxMs": 20.0861
+          },
+          "cacheBytes": 6355794,
+          "pipelineHits": 36,
+          "steadyIntervalMs": {
+            "count": 355,
+            "median": 11.075,
+            "max": 12.7335,
+            "p95": 12.2797,
+            "p99": 12.6581,
+            "over60Hz": 0,
+            "over120Hz": 355
+          },
+          "steadyFrameMs": {
+            "count": 355,
+            "median": 11.0623,
+            "max": 12.7214,
+            "p95": 12.2613,
+            "p99": 12.6462,
+            "over60Hz": 0,
+            "over120Hz": 355
+          },
+          "cutFrames": [
+            181,
+            361
+          ],
+          "cutFrameMs": {
+            "count": 2,
+            "median": 19.28595,
+            "max": 20.0861,
+            "samples": [
+              20.0861,
+              18.4858
+            ],
+            "over60Hz": 2,
+            "over120Hz": 2
+          },
+          "cutGpuMs": [
+            18.734816,
+            17.081952
+          ],
+          "gatherMs": [
+            11.129376,
+            11.140832
+          ],
+          "steadyGatherMedianMs": 2.913632
+        },
+        {
+          "side": "candidate",
+          "metrics": {
+            "steadyMedianMs": 11.3616,
+            "steadyP99Ms": 13.0984,
+            "gpuP99Ms": 11.061184,
+            "cutMaxMs": 20.8908
+          },
+          "cacheBytes": 6355794,
+          "pipelineHits": 36,
+          "steadyIntervalMs": {
+            "count": 355,
+            "median": 11.3763,
+            "max": 13.631,
+            "p95": 12.2132,
+            "p99": 13.1166,
+            "over60Hz": 0,
+            "over120Hz": 355
+          },
+          "steadyFrameMs": {
+            "count": 355,
+            "median": 11.3616,
+            "max": 13.6066,
+            "p95": 12.1951,
+            "p99": 13.0984,
+            "over60Hz": 0,
+            "over120Hz": 355
+          },
+          "cutFrames": [
+            181,
+            361
+          ],
+          "cutFrameMs": {
+            "count": 2,
+            "median": 20.01025,
+            "max": 20.8908,
+            "samples": [
+              20.8908,
+              19.1297
+            ],
+            "over60Hz": 2,
+            "over120Hz": 2
+          },
+          "cutGpuMs": [
+            19.174208,
+            17.423456
+          ],
+          "gatherMs": [
+            11.14784,
+            11.45392
+          ],
+          "steadyGatherMedianMs": 2.943936
+        },
+        {
+          "side": "candidate",
+          "metrics": {
+            "steadyMedianMs": 11.3393,
+            "steadyP99Ms": 12.8466,
+            "gpuP99Ms": 11.197248,
+            "cutMaxMs": 20.6587
+          },
+          "cacheBytes": 6355794,
+          "pipelineHits": 36,
+          "steadyIntervalMs": {
+            "count": 355,
+            "median": 11.3561,
+            "max": 12.9618,
+            "p95": 12.2755,
+            "p99": 12.8628,
+            "over60Hz": 0,
+            "over120Hz": 355
+          },
+          "steadyFrameMs": {
+            "count": 355,
+            "median": 11.3393,
+            "max": 12.9464,
+            "p95": 12.2583,
+            "p99": 12.8466,
+            "over60Hz": 0,
+            "over120Hz": 355
+          },
+          "cutFrames": [
+            181,
+            361
+          ],
+          "cutFrameMs": {
+            "count": 2,
+            "median": 20.0407,
+            "max": 20.6587,
+            "samples": [
+              20.6587,
+              19.4227
+            ],
+            "over60Hz": 2,
+            "over120Hz": 2
+          },
+          "cutGpuMs": [
+            19.417344,
+            18.002304
+          ],
+          "gatherMs": [
+            11.516512,
+            12.034208
+          ],
+          "steadyGatherMedianMs": 2.947488
+        },
+        {
+          "side": "reference",
+          "metrics": {
+            "steadyMedianMs": 11.3874,
+            "steadyP99Ms": 12.7805,
+            "gpuP99Ms": 11.280128,
+            "cutMaxMs": 20.2865
+          },
+          "cacheBytes": 6355794,
+          "pipelineHits": 36,
+          "steadyIntervalMs": {
+            "count": 355,
+            "median": 11.406,
+            "max": 13.6378,
+            "p95": 12.5081,
+            "p99": 12.7951,
+            "over60Hz": 0,
+            "over120Hz": 355
+          },
+          "steadyFrameMs": {
+            "count": 355,
+            "median": 11.3874,
+            "max": 13.6238,
+            "p95": 12.4815,
+            "p99": 12.7805,
+            "over60Hz": 0,
+            "over120Hz": 355
+          },
+          "cutFrames": [
+            181,
+            361
+          ],
+          "cutFrameMs": {
+            "count": 2,
+            "median": 19.7534,
+            "max": 20.2865,
+            "samples": [
+              20.2865,
+              19.2203
+            ],
+            "over60Hz": 2,
+            "over120Hz": 2
+          },
+          "cutGpuMs": [
+            18.75456,
+            17.748832
+          ],
+          "gatherMs": [
+            11.119424,
+            11.160096
+          ],
+          "steadyGatherMedianMs": 2.939488
+        },
+        {
+          "side": "reference",
+          "metrics": {
+            "steadyMedianMs": 11.3512,
+            "steadyP99Ms": 13.1006,
+            "gpuP99Ms": 11.277184,
+            "cutMaxMs": 21.0646
+          },
+          "cacheBytes": 6355794,
+          "pipelineHits": 36,
+          "steadyIntervalMs": {
+            "count": 355,
+            "median": 11.3638,
+            "max": 13.4389,
+            "p95": 12.2194,
+            "p99": 13.1188,
+            "over60Hz": 0,
+            "over120Hz": 355
+          },
+          "steadyFrameMs": {
+            "count": 355,
+            "median": 11.3512,
+            "max": 13.4221,
+            "p95": 12.2067,
+            "p99": 13.1006,
+            "over60Hz": 0,
+            "over120Hz": 355
+          },
+          "cutFrames": [
+            181,
+            361
+          ],
+          "cutFrameMs": {
+            "count": 2,
+            "median": 19.91235,
+            "max": 21.0646,
+            "samples": [
+              21.0646,
+              18.7601
+            ],
+            "over60Hz": 2,
+            "over120Hz": 2
+          },
+          "cutGpuMs": [
+            19.55728,
+            17.430016
+          ],
+          "gatherMs": [
+            11.91808,
+            11.463808
+          ],
+          "steadyGatherMedianMs": 2.94
+        },
+        {
+          "side": "candidate",
+          "metrics": {
+            "steadyMedianMs": 11.1093,
+            "steadyP99Ms": 12.5327,
+            "gpuP99Ms": 10.968064,
+            "cutMaxMs": 20.3645
+          },
+          "cacheBytes": 6355794,
+          "pipelineHits": 36,
+          "steadyIntervalMs": {
+            "count": 355,
+            "median": 11.1244,
+            "max": 12.7847,
+            "p95": 12.0357,
+            "p99": 12.5419,
+            "over60Hz": 0,
+            "over120Hz": 355
+          },
+          "steadyFrameMs": {
+            "count": 355,
+            "median": 11.1093,
+            "max": 12.7708,
+            "p95": 12.012,
+            "p99": 12.5327,
+            "over60Hz": 0,
+            "over120Hz": 355
+          },
+          "cutFrames": [
+            181,
+            361
+          ],
+          "cutFrameMs": {
+            "count": 2,
+            "median": 19.5184,
+            "max": 20.3645,
+            "samples": [
+              20.3645,
+              18.6723
+            ],
+            "over60Hz": 2,
+            "over120Hz": 2
+          },
+          "cutGpuMs": [
+            18.760192,
+            17.114944
+          ],
+          "gatherMs": [
+            11.123104,
+            11.148896
+          ],
+          "steadyGatherMedianMs": 2.910496
+        },
+        {
+          "side": "candidate",
+          "metrics": {
+            "steadyMedianMs": 11.148,
+            "steadyP99Ms": 12.7316,
+            "gpuP99Ms": 11.026016,
+            "cutMaxMs": 20.4775
+          },
+          "cacheBytes": 6355794,
+          "pipelineHits": 36,
+          "steadyIntervalMs": {
+            "count": 355,
+            "median": 11.1633,
+            "max": 13.0695,
+            "p95": 11.9291,
+            "p99": 12.7588,
+            "over60Hz": 0,
+            "over120Hz": 355
+          },
+          "steadyFrameMs": {
+            "count": 355,
+            "median": 11.148,
+            "max": 13.0459,
+            "p95": 11.919,
+            "p99": 12.7316,
+            "over60Hz": 0,
+            "over120Hz": 355
+          },
+          "cutFrames": [
+            181,
+            361
+          ],
+          "cutFrameMs": {
+            "count": 2,
+            "median": 19.56245,
+            "max": 20.4775,
+            "samples": [
+              20.4775,
+              18.6474
+            ],
+            "over60Hz": 2,
+            "over120Hz": 2
+          },
+          "cutGpuMs": [
+            18.70912,
+            17.113696
+          ],
+          "gatherMs": [
+            11.091456,
+            11.158912
+          ],
+          "steadyGatherMedianMs": 2.905376
+        },
+        {
+          "side": "reference",
+          "metrics": {
+            "steadyMedianMs": 11.1281,
+            "steadyP99Ms": 12.6947,
+            "gpuP99Ms": 11.00656,
+            "cutMaxMs": 20.2677
+          },
+          "cacheBytes": 6355794,
+          "pipelineHits": 36,
+          "steadyIntervalMs": {
+            "count": 355,
+            "median": 11.1441,
+            "max": 12.9378,
+            "p95": 11.8909,
+            "p99": 12.7119,
+            "over60Hz": 0,
+            "over120Hz": 355
+          },
+          "steadyFrameMs": {
+            "count": 355,
+            "median": 11.1281,
+            "max": 12.9222,
+            "p95": 11.8835,
+            "p99": 12.6947,
+            "over60Hz": 0,
+            "over120Hz": 355
+          },
+          "cutFrames": [
+            181,
+            361
+          ],
+          "cutFrameMs": {
+            "count": 2,
+            "median": 19.481749999999998,
+            "max": 20.2677,
+            "samples": [
+              20.2677,
+              18.6958
+            ],
+            "over60Hz": 2,
+            "over120Hz": 2
+          },
+          "cutGpuMs": [
+            18.770944,
+            17.149536
+          ],
+          "gatherMs": [
+            11.149088,
+            11.175456
+          ],
+          "steadyGatherMedianMs": 2.911008
+        }
+      ]
+    }
+  ]
+}

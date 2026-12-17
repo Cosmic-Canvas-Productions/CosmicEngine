@@ -1,0 +1,401 @@
+{
+  "schema": 1,
+  "build": {
+    "revision": "937c3cf",
+    "sha256": "c0e681c9d0602663a66f1ed20ed92dc2433c2c78b301dc99a450599d380aae08"
+  },
+  "context": {
+    "hardware": {
+      "cpu": "AMD64 Family 25 Model 33 Stepping 2, AuthenticAMD",
+      "logicalCpus": 16,
+      "os": "Windows-11-10.0.26300-SP0",
+      "gpu": "NVIDIA GeForce RTX 5070 Ti"
+    },
+    "configuration": "Release",
+    "workers": "Engine defaults",
+    "presentation": "immediate",
+    "cache": "separate warmed application caches",
+    "resolution": "1920x1080",
+    "inputs": {
+      "Display.clut": "5a139dd79d6e546aaec5ad112fbda5c90df8e69d21072fe13198e6a6cdcb6243",
+      "Sponza.cscene": "14ebc1e7f66c464f9143b7a4a6ddf4100f20d0b4b4afb48e97c0bead4af530f5",
+      "Sponza.ctail": "8fe8825173395b81c89817c7ae939c5f9a85b90e010756dafd2e87e5797e9e73",
+      "Sponza.ccards": "265b11a8429827f13a7118eed312eee26f7426421a160cd18d29f330344aa55f",
+      "Sponza.cbvh": "837bf165c910165c5df59066897dbce8f622d348159ea26e7916d7e4d3b92c91",
+      "Kloppenheim.cibl": "4f46ddb253676cb83d03bef3cdf072562a03f988e1a8413be13a09ff858a7093",
+      "Sponza.cbc7": "0ec1dc7f3b85d9f823077423c5acf9246b174441b4559830fafa96e521748914"
+    },
+    "instrumentation": "benchmark-csv",
+    "validation": false,
+    "harness": "ce0b7c33c9c101f8260418963806f6db355c57c7faa4bf09459fe878ef899d1d",
+    "driver": "NVIDIA 616.64 | vendor 4318 device 11269 version 2584739840"
+  },
+  "timeline": {
+    "timeline": "b5cb5dca22a6ff46e8eb6f12778f3ba3d1bf47b98c50c7e06bec08e6ddbcb3c6"
+  },
+  "presets": {
+    "uniform": {
+      "series": "f15686f9554fcc20e87da09be7df25042234e0b64fead74dfde95e09edeecf04",
+      "runs": 4,
+      "validatedImage": "0959dd6b330b406ff7700b6dc21cec6cc6f4fdee157bc6318705806a9d94ca39",
+      "arguments": [
+        "--size",
+        "1920x1080",
+        "--present",
+        "immediate",
+        "--frames",
+        "365",
+        "--tour",
+        "--fps",
+        "30",
+        "--quality",
+        "high",
+        "--meter",
+        "auto",
+        "--fog",
+        ".003",
+        "--cut-sampling",
+        "uniform"
+      ],
+      "steady": {
+        "FrameMs": {
+          "count": 1420,
+          "over60Hz": 0,
+          "over120Hz": 1420,
+          "medianOfMedians": 11.243649999999999,
+          "medianOfP99": 12.789100000000001,
+          "worst": 13.6066
+        },
+        "GpuMs": {
+          "count": 1420,
+          "over60Hz": 0,
+          "over120Hz": 1420,
+          "medianOfMedians": 9.610240000000001,
+          "medianOfP99": 11.043600000000001,
+          "worst": 11.6384
+        },
+        "cosmic.gather": {
+          "count": 1420,
+          "medianOfMedians": 2.927216,
+          "medianOfP99": 4.433552000000001,
+          "worst": 5.108672
+        },
+        "cosmic.directLight": {
+          "count": 1420,
+          "medianOfMedians": 1.4593759999999998,
+          "medianOfP99": 1.750656,
+          "worst": 2.245856
+        }
+      },
+      "cuts": {
+        "FrameMs": {
+          "count": 8,
+          "median": 19.8936,
+          "max": 20.8908,
+          "samples": [
+            20.8908,
+            19.1297,
+            20.6587,
+            19.4227,
+            20.3645,
+            18.6723,
+            20.4775,
+            18.6474
+          ],
+          "over60Hz": 8,
+          "over120Hz": 8
+        },
+        "GpuMs": {
+          "count": 8,
+          "median": 18.355711999999997,
+          "max": 19.417344,
+          "samples": [
+            19.174208,
+            17.423456,
+            19.417344,
+            18.002304,
+            18.760192,
+            17.114944,
+            18.70912,
+            17.113696
+          ],
+          "over60Hz": 8,
+          "over120Hz": 8
+        },
+        "cosmic.gather": {
+          "count": 8,
+          "median": 11.153904,
+          "max": 12.034208,
+          "samples": [
+            11.14784,
+            11.45392,
+            11.516512,
+            12.034208,
+            11.123104,
+            11.148896,
+            11.091456,
+            11.158912
+          ]
+        },
+        "cosmic.directLight": {
+          "count": 8,
+          "median": 2.292752,
+          "max": 2.780224,
+          "samples": [
+            2.75824,
+            1.823136,
+            2.772736,
+            1.827264,
+            2.780224,
+            1.824032,
+            2.7632,
+            1.81648
+          ]
+        }
+      }
+    },
+    "adaptive": {
+      "series": "ab885418c9d2004029220d5a76dbfc6093d185ca9282efb5696f255bf45d3a5d",
+      "runs": 4,
+      "validatedImage": "b4b0a9fe4a0c023fea03a9fcf3582253e97b0b1e48be9022f6d6021eaea38d7c",
+      "arguments": [
+        "--size",
+        "1920x1080",
+        "--present",
+        "immediate",
+        "--frames",
+        "365",
+        "--tour",
+        "--fps",
+        "30",
+        "--quality",
+        "high",
+        "--meter",
+        "auto",
+        "--fog",
+        ".003",
+        "--cut-sampling",
+        "adaptive"
+      ],
+      "steady": {
+        "FrameMs": {
+          "count": 1420,
+          "over60Hz": 0,
+          "over120Hz": 1420,
+          "medianOfMedians": 11.5366,
+          "medianOfP99": 13.2731,
+          "worst": 13.8535
+        },
+        "GpuMs": {
+          "count": 1420,
+          "over60Hz": 0,
+          "over120Hz": 1420,
+          "medianOfMedians": 9.860656,
+          "medianOfP99": 11.432128,
+          "worst": 12.168
+        },
+        "cosmic.gather": {
+          "count": 1420,
+          "medianOfMedians": 2.947584,
+          "medianOfP99": 4.685904000000001,
+          "worst": 5.703552
+        },
+        "cosmic.directLight": {
+          "count": 1420,
+          "medianOfMedians": 1.457024,
+          "medianOfP99": 1.9601920000000002,
+          "worst": 2.371776
+        }
+      },
+      "cuts": {
+        "FrameMs": {
+          "count": 8,
+          "median": 16.2496,
+          "max": 18.8167,
+          "samples": [
+            18.8167,
+            14.7334,
+            18.4159,
+            15.1017,
+            17.7179,
+            14.5323,
+            17.3975,
+            14.6148
+          ],
+          "over60Hz": 4,
+          "over120Hz": 8
+        },
+        "GpuMs": {
+          "count": 8,
+          "median": 14.57328,
+          "max": 16.757184,
+          "samples": [
+            16.757184,
+            12.98208,
+            15.925536,
+            13.457824,
+            16.329504,
+            12.978496,
+            15.688736,
+            13.007104
+          ],
+          "over60Hz": 1,
+          "over120Hz": 8
+        },
+        "cosmic.gather": {
+          "count": 8,
+          "median": 7.761984,
+          "max": 8.720928,
+          "samples": [
+            8.071296,
+            7.011584,
+            8.034144,
+            7.489824,
+            8.720928,
+            7.005984,
+            8.070208,
+            7.048192
+          ]
+        },
+        "cosmic.directLight": {
+          "count": 8,
+          "median": 2.288832,
+          "max": 3.62384,
+          "samples": [
+            3.62384,
+            1.82448,
+            2.752224,
+            1.82544,
+            2.767936,
+            1.82544,
+            2.767584,
+            1.824544
+          ]
+        }
+      }
+    },
+    "scaled": {
+      "series": "6acc4f235fa74c918db2a805d433bb9b66aa4ef3d5792fc1af1c065562614b84",
+      "runs": 4,
+      "validatedImage": "2b7759482a5bdedf67c4eb5e20ab5ae0f49c1290422bea171355523136f6280a",
+      "arguments": [
+        "--size",
+        "1920x1080",
+        "--present",
+        "immediate",
+        "--frames",
+        "365",
+        "--tour",
+        "--fps",
+        "30",
+        "--quality",
+        "high",
+        "--meter",
+        "auto",
+        "--fog",
+        ".003",
+        "--cut-sampling",
+        "adaptive",
+        "--render-scale",
+        ".75"
+      ],
+      "steady": {
+        "FrameMs": {
+          "count": 1420,
+          "over60Hz": 0,
+          "over120Hz": 316,
+          "medianOfMedians": 8.032350000000001,
+          "medianOfP99": 9.2514,
+          "worst": 9.7089
+        },
+        "GpuMs": {
+          "count": 1420,
+          "over60Hz": 0,
+          "over120Hz": 0,
+          "medianOfMedians": 6.4129760000000005,
+          "medianOfP99": 7.675904,
+          "worst": 8.14192
+        },
+        "cosmic.gather": {
+          "count": 1420,
+          "medianOfMedians": 1.6772960000000001,
+          "medianOfP99": 2.5073920000000003,
+          "worst": 3.20832
+        },
+        "cosmic.directLight": {
+          "count": 1420,
+          "medianOfMedians": 0.835888,
+          "medianOfP99": 0.898128,
+          "worst": 1.222144
+        }
+      },
+      "cuts": {
+        "FrameMs": {
+          "count": 8,
+          "median": 10.68645,
+          "max": 11.8423,
+          "samples": [
+            11.6201,
+            10.2624,
+            11.8423,
+            9.7448,
+            11.1105,
+            9.4735,
+            11.2447,
+            9.5941
+          ],
+          "over60Hz": 0,
+          "over120Hz": 8
+        },
+        "GpuMs": {
+          "count": 8,
+          "median": 9.213951999999999,
+          "max": 10.317888,
+          "samples": [
+            10.204352,
+            8.78576,
+            10.317888,
+            8.321472,
+            9.649568,
+            7.949664,
+            9.642144,
+            7.935264
+          ],
+          "over60Hz": 0,
+          "over120Hz": 5
+        },
+        "cosmic.gather": {
+          "count": 8,
+          "median": 4.4662880000000005,
+          "max": 5.320864,
+          "samples": [
+            5.193824,
+            4.291296,
+            5.320864,
+            4.010048,
+            4.64128,
+            3.999936,
+            4.642816,
+            3.991648
+          ]
+        },
+        "cosmic.directLight": {
+          "count": 8,
+          "median": 1.4789439999999998,
+          "max": 1.578112,
+          "samples": [
+            1.578112,
+            1.047776,
+            1.56608,
+            1.391808,
+            1.5776,
+            1.04848,
+            1.570432,
+            1.043456
+          ]
+        }
+      }
+    }
+  },
+  "interpretation": "Separate image checks at 480x270. Compare costs across quality settings only. Use the paired policy to compare revisions at the same quality."
+}

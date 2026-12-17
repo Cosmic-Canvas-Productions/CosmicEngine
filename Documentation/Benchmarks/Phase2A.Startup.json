@@ -1,0 +1,387 @@
+{
+  "schema": 1,
+  "context": {
+    "inputs": "3476f0264f5d5726f8cb737e831b5efdbc30b7feb8b82194abce1445568b7cc6",
+    "cpu": "AMD64 Family 25 Model 33 Stepping 2, AuthenticAMD",
+    "os": "Windows-11-10.0.26300-SP0",
+    "logicalCpus": 16,
+    "configuration": "Release",
+    "harness": "b59ab6fe7cd371d8b50b6af98158c11dcef354e4db21edb56809f298724b490f",
+    "order": [
+      "A",
+      "B",
+      "B",
+      "A",
+      "A",
+      "B"
+    ],
+    "flags": [
+      "--size",
+      "1920x1080",
+      "--frames",
+      "8",
+      "--no-checkpoints",
+      "--verify",
+      "--diagnostics"
+    ],
+    "instrumentation": "diagnostics, trace, benchmark-csv",
+    "systemCaches": "untouched",
+    "presentation": "offscreen",
+    "validation": false,
+    "gpu": "NVIDIA GeForce RTX 5070 Ti",
+    "driver": "NVIDIA 616.64 | vendor 4318 device 11269 version 2584739840",
+    "world": "441fb4a91c1a53f3",
+    "audio": "35fda47faf161c7a",
+    "ui": "2c00a9bd5be76309",
+    "image": "b2ea25a283c0d2b9a732851dd8af7ba1aff2aefe05df9daf9b2380784fc91627"
+  },
+  "controlJobs": {
+    "lighting": 507228,
+    "overlay": 478336,
+    "pathTrace": 450220,
+    "resolve": 37232,
+    "skin": 8640,
+    "cutoutVisibility": 4372,
+    "visibility": 2708
+  },
+  "candidateJobs": {
+    "lighting": 507228,
+    "overlay": 478336,
+    "resolve": 37232,
+    "skin": 8640,
+    "cutoutVisibility": 4372,
+    "visibility": 2708
+  },
+  "control": {
+    "revision": "bff2637",
+    "build": "b6944dfa2e903a6dd01b678ce6a6148d346b86bda646100dfd0a96ed6f024ce4",
+    "evidence": "ce104f520ff77a34c4995e481fcbf65eae1063692337b70b07b20f932c033af0",
+    "startedUtc": "2026-12-17T00:27:08Z",
+    "warm": {
+      "firstSubmitMs": {
+        "count": 4,
+        "median": 323.16499999999996,
+        "max": 326.947,
+        "samples": [
+          325.952,
+          318.642,
+          320.378,
+          326.947
+        ]
+      },
+      "setupMs": {
+        "count": 4,
+        "median": 264.1891,
+        "max": 267.6395,
+        "samples": [
+          265.6128,
+          257.6193,
+          262.7654,
+          267.6395
+        ]
+      },
+      "pipelineWallMs": {
+        "count": 4,
+        "median": 4.0703,
+        "max": 4.6149,
+        "samples": [
+          4.0654,
+          4.6149,
+          4.0752,
+          4.0086
+        ]
+      },
+      "driverTotalMs": {
+        "count": 4,
+        "median": 10.6101,
+        "max": 13.2854,
+        "samples": [
+          10.381,
+          13.2854,
+          10.1874,
+          10.8392
+        ]
+      }
+    },
+    "launches": [
+      {
+        "firstSubmitMs": 3776.49,
+        "initializationMs": 3685.5,
+        "pipelineWallMs": 2891.4438,
+        "driverTotalMs": 8557.44,
+        "cacheBytes": 0,
+        "hits": 0,
+        "total": 19,
+        "reported": 19,
+        "jobMs": {
+          "lighting": 2170.2597,
+          "overlay": 2813.0969,
+          "pathTrace": 2874.5931,
+          "resolve": 100.9258,
+          "skin": 44.2007,
+          "cutoutVisibility": 16.8314,
+          "visibility": 13.4881
+        }
+      },
+      {
+        "firstSubmitMs": 392.704,
+        "initializationMs": 332.542,
+        "pipelineWallMs": 52.4872,
+        "driverTotalMs": 319.469,
+        "cacheBytes": 0,
+        "hits": 0,
+        "total": 19,
+        "reported": 19,
+        "jobMs": {
+          "lighting": 51.4882,
+          "overlay": 51.4006,
+          "pathTrace": 51.6458,
+          "resolve": 18.3108,
+          "skin": 49.179,
+          "cutoutVisibility": 50.1102,
+          "visibility": 32.8528
+        }
+      },
+      {
+        "firstSubmitMs": 325.952,
+        "initializationMs": 265.941,
+        "pipelineWallMs": 4.0654,
+        "driverTotalMs": 10.381,
+        "cacheBytes": 1785626,
+        "hits": 19,
+        "total": 19,
+        "reported": 19,
+        "jobMs": {
+          "lighting": 2.2298,
+          "overlay": 3.1675,
+          "pathTrace": 3.0738,
+          "resolve": 0.827,
+          "skin": 0.4448,
+          "cutoutVisibility": 0.6623,
+          "visibility": 0.3574
+        }
+      },
+      {
+        "firstSubmitMs": 318.642,
+        "initializationMs": 257.938,
+        "pipelineWallMs": 4.6149,
+        "driverTotalMs": 13.2854,
+        "cacheBytes": 1785626,
+        "hits": 19,
+        "total": 19,
+        "reported": 19,
+        "jobMs": {
+          "lighting": 3.1268,
+          "overlay": 3.7896,
+          "pathTrace": 3.6489,
+          "resolve": 0.9565,
+          "skin": 0.4089,
+          "cutoutVisibility": 0.9075,
+          "visibility": 0.6303
+        }
+      },
+      {
+        "firstSubmitMs": 320.378,
+        "initializationMs": 263.156,
+        "pipelineWallMs": 4.0752,
+        "driverTotalMs": 10.1874,
+        "cacheBytes": 1785626,
+        "hits": 19,
+        "total": 19,
+        "reported": 19,
+        "jobMs": {
+          "lighting": 2.4654,
+          "overlay": 3.134,
+          "pathTrace": 3.0259,
+          "resolve": 0.4206,
+          "skin": 0.3464,
+          "cutoutVisibility": 0.6001,
+          "visibility": 0.4149
+        }
+      },
+      {
+        "firstSubmitMs": 326.947,
+        "initializationMs": 267.941,
+        "pipelineWallMs": 4.0086,
+        "driverTotalMs": 10.8392,
+        "cacheBytes": 1785626,
+        "hits": 19,
+        "total": 19,
+        "reported": 19,
+        "jobMs": {
+          "lighting": 2.6634,
+          "overlay": 3.1411,
+          "pathTrace": 2.7447,
+          "resolve": 0.8146,
+          "skin": 0.3213,
+          "cutoutVisibility": 0.7028,
+          "visibility": 0.4656
+        }
+      }
+    ]
+  },
+  "candidate": {
+    "revision": "937c3cf",
+    "build": "afaa1423fd1eba132e1f51228a826d74bd111dd9770e1d9a617ba7d7a8d15cf5",
+    "evidence": "77f58b95c02b7eb8bf14377d186327ca94364c1b3f9f6071f8c0a33f72514613",
+    "startedUtc": "2026-12-17T00:30:30Z",
+    "warm": {
+      "firstSubmitMs": {
+        "count": 4,
+        "median": 329.3005,
+        "max": 335.151,
+        "samples": [
+          324.925,
+          333.676,
+          335.151,
+          316.79
+        ]
+      },
+      "setupMs": {
+        "count": 4,
+        "median": 267.93565,
+        "max": 272.1048,
+        "samples": [
+          264.6732,
+          271.1981,
+          272.1048,
+          257.4469
+        ]
+      },
+      "pipelineWallMs": {
+        "count": 4,
+        "median": 4.30155,
+        "max": 4.7896,
+        "samples": [
+          3.623,
+          4.0991,
+          4.7896,
+          4.504
+        ]
+      },
+      "driverTotalMs": {
+        "count": 4,
+        "median": 8.05995,
+        "max": 8.8524,
+        "samples": [
+          7.0417,
+          8.1133,
+          8.0066,
+          8.8524
+        ]
+      }
+    },
+    "launches": [
+      {
+        "firstSubmitMs": 3344.5,
+        "initializationMs": 3265.69,
+        "pipelineWallMs": 2487.222,
+        "driverTotalMs": 5026.33,
+        "cacheBytes": 0,
+        "hits": 0,
+        "total": 18,
+        "reported": 18,
+        "jobMs": {
+          "lighting": 1848.4805,
+          "overlay": 2485.9019,
+          "resolve": 107.9456,
+          "skin": 43.3966,
+          "cutoutVisibility": 16.2492,
+          "visibility": 14.7484
+        }
+      },
+      {
+        "firstSubmitMs": 364.54,
+        "initializationMs": 304.408,
+        "pipelineWallMs": 29.145,
+        "driverTotalMs": 129.648,
+        "cacheBytes": 0,
+        "hits": 0,
+        "total": 18,
+        "reported": 18,
+        "jobMs": {
+          "lighting": 28.447,
+          "overlay": 26.0327,
+          "resolve": 15.8772,
+          "skin": 2.4493,
+          "cutoutVisibility": 15.7044,
+          "visibility": 25.0256
+        }
+      },
+      {
+        "firstSubmitMs": 324.925,
+        "initializationMs": 265.004,
+        "pipelineWallMs": 3.623,
+        "driverTotalMs": 7.0417,
+        "cacheBytes": 1359570,
+        "hits": 18,
+        "total": 18,
+        "reported": 18,
+        "jobMs": {
+          "lighting": 2.2769,
+          "overlay": 2.8215,
+          "resolve": 0.4153,
+          "skin": 0.2825,
+          "cutoutVisibility": 0.4945,
+          "visibility": 0.4211
+        }
+      },
+      {
+        "firstSubmitMs": 333.676,
+        "initializationMs": 271.647,
+        "pipelineWallMs": 4.0991,
+        "driverTotalMs": 8.1133,
+        "cacheBytes": 1359570,
+        "hits": 18,
+        "total": 18,
+        "reported": 18,
+        "jobMs": {
+          "lighting": 2.6943,
+          "overlay": 3.2616,
+          "resolve": 0.44,
+          "skin": 0.3291,
+          "cutoutVisibility": 0.6041,
+          "visibility": 0.4883
+        }
+      },
+      {
+        "firstSubmitMs": 335.151,
+        "initializationMs": 272.445,
+        "pipelineWallMs": 4.7896,
+        "driverTotalMs": 8.0066,
+        "cacheBytes": 1359570,
+        "hits": 18,
+        "total": 18,
+        "reported": 18,
+        "jobMs": {
+          "lighting": 2.3392,
+          "overlay": 3.7542,
+          "resolve": 0.4099,
+          "skin": 0.3231,
+          "cutoutVisibility": 0.3468,
+          "visibility": 0.4798
+        }
+      },
+      {
+        "firstSubmitMs": 316.79,
+        "initializationMs": 257.76,
+        "pipelineWallMs": 4.504,
+        "driverTotalMs": 8.8524,
+        "cacheBytes": 1359570,
+        "hits": 18,
+        "total": 18,
+        "reported": 18,
+        "jobMs": {
+          "lighting": 2.897,
+          "overlay": 3.2755,
+          "resolve": 0.7057,
+          "skin": 0.5832,
+          "cutoutVisibility": 0.7913,
+          "visibility": 0.615
+        }
+      }
+    ]
+  },
+  "removed": "pathTrace",
+  "interpretation": "Equivalent idle frames and one fewer pipeline. The OS and driver caches were untouched. Empty application caches alone cannot verify a cold-start time improvement."
+}

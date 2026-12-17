@@ -1,8 +1,10 @@
 # Cosmic Engine
 
+**[Phase 2A performance and diagnostics](Documentation/Phase2A.md)** · [Implementation and verification report](Documentation/Phase2AReport.md) · [Measured workloads](Documentation/Benchmarks/)
+
 **Phase 1C passed local verification.** [Play Starline with isolated saves](out/Staging/Phase1C-RC/Play%20Starline.cmd) · [Open Starline in Studio](out/Staging/Phase1C-RC/Open%20Starline.cmd) · [Candidate instructions](out/Staging/Phase1C-RC/README.md) · [Archive checksums](out/Staging/Phase1C-RC/SHA256SUMS.txt)
 
-The [Phase 1C migration report](Documentation/Phase1CMigrationReport.md) records the current checkout, verification milestones, issues and disk use. Use `.\Cosmic.ps1 Doctor` and `.\Cosmic.ps1 Plan -Target Studio` to inspect the local setup. All new build output belongs under `out/`.
+The [Phase 1C migration report](Documentation/Phase1CMigrationReport.md) records the migration, verification milestones, issues and disk use. Use `.\Cosmic.ps1 Doctor` and `.\Cosmic.ps1 Plan -Target Studio` to inspect the local setup. All new build output belongs under `out/`.
 
 **[Phase 1C decisions and implementation](Documentation/Phase1C.md)** · [Build and storage](Documentation/Phase1CBuild.md) · [Engine versions, upgrades and Hub](Documentation/Phase1CCompatibility.md) · [Verification ledger](Documentation/Phase1CVerification.md)
 

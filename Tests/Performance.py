@@ -8,6 +8,8 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools/Performance"))
 from measurements import calibrate, compare, identity, load, order, record, save, series, summarize
 from Trace import convert, summary
+from Summary import compact
+from Travel import stages
 
 REFERENCE = {"revision": "1C", "sha256": "a2" * 32}
 LIMITS = {"stepMs": {"absolute": .25, "relative": .05, "reason": "Control sample"},
@@ -73,6 +75,41 @@ class TraceFormat(unittest.TestCase):
                 summary(self.data)
 
 
+class Travel(unittest.TestCase):
+    def test_world_and_upload_association(self):
+        events = []
+        visits = []
+        for i in range(4):
+            common = dict(frame=str(100 * (i+1)), tick="40", world=str(i+1), thread=1)
+            for name in ("staticUpload", "materials", "surfaceCache", "rayScene", "geometryOverlap"):
+                memory = name == "geometryOverlap"
+                events.append(dict(**common, kind="allocatorActive" if memory else "renderStage",
+                                   label=name, atNs=i*1000 + 1, durationNs=0 if memory else 5,
+                                   unit="bytes" if memory else "span", value=100 + i))
+            events.append(dict(**common, kind="graphicsInstall", atNs=i*1000, durationNs=100))
+            visits.append(dict(frame=int(common["frame"]), worldTick=40, worldId=common["world"],
+                               tick=400*(i+1), activateNs=10_000_000 + i*2_000_000))
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work)
+            save(path / "Trace.json", dict(events=events))
+            self.assertEqual(stages(path, visits), dict(activationMedianMs=13, activationWorstMs=16,
+                            maxOverlapBytes=103, staticUploadBytes=406))
+            self.assertEqual([v["tableBytes"] for v in visits], [0] * 4)
+            visits[-1]["worldId"] = visits[0]["worldId"]
+            with self.assertRaises(ValueError):
+                stages(path, visits)
+            visits[-1]["worldId"] = "4"
+            visits[-1]["worldTick"] = visits[-1]["tick"]
+            with self.assertRaises(ValueError):
+                stages(path, visits)
+            visits[-1]["worldTick"] = 40
+            double = path / "duplicate"
+            double.mkdir()
+            save(double / "Trace.json", dict(events=[*events, events[0]]))
+            with self.assertRaises(ValueError):
+                stages(double, visits)
+
+
 class Performance(unittest.TestCase):
     def setUp(self):
         self.policy = calibrate(observations(identical=True), LIMITS)
@@ -128,6 +165,18 @@ class Performance(unittest.TestCase):
             self.assertEqual(compare(observations(), {**self.policy, **change})["status"], "inconclusive")
         self.policy["metrics"]["stepMs"]["reason"] = ""
         self.assertEqual(compare(observations(), self.policy)["status"], "inconclusive")
+
+    def test_milestone(self):
+        series_data = observations()
+        fields = dict(path="private", cacheBytes=12, pipelineHits=1,
+                      steadyIntervalMs=summarize([10, 5], deadlines=(60, 120)))
+        series_data["runs"][0]["details"] = fields
+        series_data["firstUse"] = [dict(side="reference", details=dict(cacheBytes=0))]
+        saved = compact(series_data)
+        self.assertEqual(saved["privateCachePreparations"], 1)
+        self.assertEqual(saved["observations"][1]["steadyIntervalMs"]["over120Hz"], 1)
+        self.assertNotIn("path", saved["observations"][1])
+        self.assertEqual(saved["observations"][0]["cacheBytes"], 0)
 
     def test_single_spike(self):
         a = observations()
