@@ -49,6 +49,18 @@ struct Counter {
     uint64_t count{}, last{}, failures{};
 };
 
+// Coherent off-thread readback. A sample is tied to a recorder, world and
+// successful submission. It carries no Vulkan object or host pointer.
+struct DeviceSample {
+    uint64_t allocated{}, reserved{}, limit{}, driverLocal{}, driverBudget{}, frameLeases{};
+    uint64_t submission{}, world{}, atNs{};
+    bool reportsBudget{};
+};
+struct MemoryReading {
+    DeviceSample device;
+    uint64_t traceBytes{};
+};
+
 // Stable metadata for asynchronous results. No borrowed recorder pointer.
 struct Ticket {
     uint64_t session{}, control{};
@@ -70,6 +82,8 @@ public:
     void configure(uint64_t expectedVersion, bool enabled, bool clear = false);
     Page read(uint64_t after, std::span<Event> output) const;
     Counter counter(Kind kind) const noexcept;
+    void observeMemory(Ticket key, DeviceSample sample) noexcept;
+    MemoryReading memory() const noexcept;
     bool enabled() const noexcept { return (control.load(std::memory_order_relaxed) & 1) != 0; }
     uint64_t session() const noexcept { return id; }
     uint64_t nowNs() const noexcept;
@@ -94,6 +108,7 @@ private:
     std::atomic_uint64_t control{};
     std::array<Totals, size_t(Kind::Count)> counters{};
     mutable std::mutex guard;
+    DeviceSample latestDevice{};
     std::unique_ptr<Event[]> events;
     uint64_t last{};
     size_t retained{};

@@ -1,6 +1,7 @@
 #include "ContentFixture.hpp"
 #include <Application/Application.hpp>
 #include <Content/LevelView.hpp>
+#include <Core/Telemetry.hpp>
 #include <Renderer/Standard.hpp>
 #include <SDL3/SDL_main.h>
 
@@ -45,10 +46,26 @@ void exercise(bool rays) {
     options.antialiasing=cosmic::AntiAliasing::Off;
     options.optics=false;
     const auto geometry=first->geometry();
+    cosmic::trace::Recorder recorder(128);
+    cosmic::trace::Binding binding(recorder,{1,2,7,0});
     cosmic::Renderer renderer(cosmic::OffscreenTarget{320,180},geometry,cosmic::standard::shaders(geometry),options);
     cc::LevelView live(renderer,a,*first);
     check(!first->pending(),"Initial upload was not consumed");
     first.reset();
+
+    // The disabled recorder still exposes bounded device accounting. A
+    // successful submit pins the pipeline until the queue is known idle.
+    live.publish(a);
+    cosmic::View start{};
+    start.setCamera(sc::cameraPose(a,a.world().find(camera)));
+    check(renderer.render(start,live.target()),"No initial asynchronous submission");
+    const auto sample=recorder.memory();
+    check(!sample.traceBytes && sample.device.submission && sample.device.world==7 &&
+          sample.device.frameLeases==1 && sample.device.allocated &&
+          sample.device.reserved>=sample.device.allocated &&
+          renderer.memoryStats().frameLeases==1,"Missing display lease or GPU memory reading");
+    renderer.waitIdle();
+    check(renderer.memoryStats().frameLeases==0,"Pipeline remained pinned after queue drain");
 
     const auto capture=[&](const sc::Session& room) {
         live.publish(room);
@@ -62,6 +79,7 @@ void exercise(bool rays) {
         const auto path=cosmic::pathToUtf8(file);
         check(renderer.render(view,live.target(),path.c_str()),"Missing streaming frame");
         renderer.waitIdle();
+        check(renderer.memoryStats().frameLeases==0,"Capture leaked a display lease");
         return read(file);
     };
     const auto expected=capture(a);

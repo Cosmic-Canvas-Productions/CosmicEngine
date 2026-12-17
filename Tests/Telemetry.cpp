@@ -28,6 +28,40 @@ template<class T> void invalid(T action) {
     throw std::runtime_error("Expected request to fail");
 }
 
+void memorySnapshots() {
+    Recorder recorder(17),other(17);
+    auto key=recorder.ticket({9,2,7,5});
+    require(!recorder.memory().traceBytes && !recorder.memory().device.submission,"Unexpected GPU reading");
+    recorder.observeMemory(key,{100,120,200,400,700,1});
+    auto first=recorder.memory();
+    require(!first.traceBytes && first.device.world==7 && first.device.submission==5 &&
+            first.device.allocated==100 && first.device.frameLeases==1 && !recorder.read(0,{}).latest,
+            "Reading memory enabled trace or lost the submission");
+    recorder.configure(0,true);
+    recorder.observeMemory(key,{900});
+    recorder.observeMemory(other.ticket({0,0,1,1}),{800});
+    recorder.observeMemory(recorder.ticket({1,1,1,0}),{700});
+    require(recorder.memory().device.allocated==100 && recorder.memory().traceBytes==17*sizeof(Event),
+            "Invalid ticket updated GPU memory");
+    std::atomic_bool done{};
+    std::jthread submit([&] {
+        for (uint64_t i=6;i<10006;++i)
+            recorder.observeMemory(recorder.ticket({i,i,i,i}),{i,2*i,0,0,0,i});
+        done=true;
+    });
+    do {
+        const auto device=recorder.memory().device;
+        if (device.submission==5) continue;
+        require(device.allocated==device.submission && device.world==device.allocated &&
+                device.reserved==2*device.allocated && device.frameLeases==device.allocated,
+                "Torn memory sample");
+    } while (!done);
+    submit.join();
+    recorder.configure(1,false,true);
+    require(!recorder.memory().traceBytes && recorder.memory().device.submission==10005,
+            "Clearing events changed the most recent memory observation");
+}
+
 void controls() {
     invalid([] { Recorder empty(0); });
     invalid([] { Recorder huge(Recorder::maxCapacity + 1); });
@@ -302,6 +336,7 @@ int main(int argc, char** argv) {
         if (argc == 2 && std::string_view(argv[1]) == "--json") { emit(); return 0; }
         if (argc == 2 && std::string_view(argv[1]) == "--measure") { measure(); return 0; }
         controls();
+        memorySnapshots();
         steady();
         writers();
         scheduling();

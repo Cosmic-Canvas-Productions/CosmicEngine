@@ -19,7 +19,7 @@ public:
     void submitted(const rg::Plan& plan, trace::Ticket key) {
         if (pool) { pending = &plan; origin = key; }
     }
-    static void sampleMemory(const Device& device, trace::Ticket key);
+    static void sampleMemory(const Device& device, trace::Ticket key, uint64_t frameLeases);
     void mark(VkCommandBuffer cmd, size_t index);
     void resolve(Device& device, bool print, const TimingCallback& onTimings);
 private:

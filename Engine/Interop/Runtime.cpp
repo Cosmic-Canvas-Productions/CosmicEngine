@@ -13,6 +13,7 @@
 #include <Content/Character.hpp>
 #include <Content/LevelAssets.hpp>
 #include <Core/Paths.hpp>
+#include <Core/ScratchArena.hpp>
 #include <Core/Telemetry.hpp>
 #include <Platform/PublishFile.hpp>
 #include <Scene/SceneFile.hpp>
@@ -148,6 +149,9 @@ struct CosmicRuntime {
     // Allocate on first play. Keep entries through abort, stop and restart.
     // An inspector that only reads authored scenes needs no ring.
     TrackingResource storage;
+    // Only the scene owner stages command arguments here. Session edits
+    // copy durable values into the document and its own undo records.
+    ScratchArena edits{Session::defaultHistoryBudget,64*1024};
     std::optional<DiagnosticLog> log;
     managed::TickProfiler profiler{&storage};
     // A prepared level or the viewport can outlive a project operation.
@@ -471,9 +475,9 @@ int32_t changeFields(CosmicRuntime* owner, CosmicStamp stamp, const Record* edit
             total += edit.fieldCount;
         }
         // All views remain stable. Only text needs its own payload.
-        std::vector<ScriptField> values;
+        std::pmr::vector<ScriptField> values{&owner->edits};
         values.reserve(total);
-        std::vector<Change> changes;
+        std::pmr::vector<Change> changes{&owner->edits};
         changes.reserve(count);
         for (const auto& edit : batch) {
             const auto first = values.size();
@@ -765,6 +769,35 @@ int32_t cosmic_read_profile(CosmicRuntime* owner, uint64_t after, CosmicTickSamp
     return accessScene(owner,[&](Session&) {
         require(output && capacity<=COSMIC_PROFILE_PAGE && (!capacity || entries),"Invalid profile page");
         *output=owner->profiler.read(after,{entries,capacity});
+    });
+}
+
+int32_t cosmic_read_memory(CosmicRuntime* owner, uint32_t size, CosmicMemory* output) {
+    return accessScene(owner,[&](Session& session) {
+        require(output && size==sizeof(CosmicMemory),"Invalid memory snapshot");
+        const auto tracked=owner->storage.stats();
+        const auto scratch=owner->edits.stats();
+        const auto trace=owner->telemetry->memory();
+        const auto& gpu=trace.device;
+        const auto now=owner->telemetry->nowNs();
+        uint64_t payload=owner->library ? owner->library->stats().payloadBytes : 0;
+        uint64_t active{},peak{},limit{};
+#ifdef COSMIC_PLAYER
+        if (owner->stream) {
+            payload=owner->stream->payloadBytes();
+            const auto& store=owner->stream->store();
+            active=store.activeBytes();
+            peak=store.peakBytes();
+            limit=store.payloadLimit();
+        }
+#endif
+        *output={owner->stamp().generation,session.world().size(),tracked.bytes,tracked.peakBytes,
+                 tracked.allocations,tracked.totalAllocations,tracked.failures,
+                 scratch.liveBytes,scratch.peakLive,scratch.reservedBytes,owner->edits.limit(),
+                 scratch.requests,scratch.upstreamAllocations,scratch.failures,
+                 session.historyBytes(),session.historyLimit(),trace.traceBytes,payload,active,peak,limit,
+                 gpu.submission,gpu.world,gpu.submission && now>=gpu.atNs ? now-gpu.atNs : 0,
+                 gpu.allocated,gpu.reserved,gpu.limit,gpu.driverLocal,gpu.driverBudget,gpu.reportsBudget,gpu.frameLeases};
     });
 }
 
@@ -1489,7 +1522,7 @@ int32_t cosmic_group(CosmicRuntime* owner, CosmicStamp stamp, const char* name, 
     return command(owner,stamp,[&](Session& session) {
         require(name && members && rootId && count && count<=1024,"Expected 1 to 1024 scene group members and a name");
         require(!session.playing(),"Cannot edit while playing");
-        std::vector<Entity> targets;
+        std::pmr::vector<Entity> targets{&owner->edits};
         targets.reserve(count);
         for (auto id : std::span(members,count)) targets.push_back(resolve(session,id));
         std::optional<glm::mat4> world;
@@ -1560,10 +1593,10 @@ int32_t cosmic_instantiate(CosmicRuntime* owner, CosmicStamp stamp, const uint8_
         const auto width=prefab->info.inputCount;
         require((targets || !targetCount) && targetCount==uint64_t(count)*width &&
                 targetCount<=Session::defaultHistoryBudget/sizeof(ScriptField),"Wrong number of prefab targets");
-        std::vector<Entity> bindings;
+        std::pmr::vector<Entity> bindings{&owner->edits};
         bindings.reserve(targetCount);
         for (uint32_t i=0; i<targetCount; ++i) bindings.push_back(resolve(session,targets[i]));
-        std::vector<PrefabPlacement> items;
+        std::pmr::vector<PrefabPlacement> items{&owner->edits};
         items.reserve(count);
         for (uint32_t i=0; i<count; ++i) {
             const auto& p=placements[i];
@@ -1620,7 +1653,7 @@ int32_t cosmic_set_bodies(CosmicRuntime* owner, CosmicStamp stamp, const CosmicB
     return command(owner,stamp,[&](Session& session) {
         require(items && count && count<=1024,"Expected 1 to 1024 physics body edits");
         require(!session.playing(),"Cannot edit while playing");
-        std::vector<BodyEdit> changes;
+        std::pmr::vector<BodyEdit> changes{&owner->edits};
         changes.reserve(count);
         for (const auto& entry : std::span(items,count)) {
             require(!entry.reserved && entry.present<=1,"Invalid physics component flags");
@@ -1633,7 +1666,8 @@ int32_t cosmic_set_bodies(CosmicRuntime* owner, CosmicStamp stamp, const CosmicB
 int32_t cosmic_transforms(CosmicRuntime* owner, CosmicStamp stamp, const CosmicTransform* items, uint32_t count) {
     return command(owner,stamp,[&](Session& session) {
         require(items && count && count <= session.world().size(),"Invalid transform count");
-        std::vector<Transform> poses;
+        static_assert(Document::maxObjects*sizeof(Transform)<=Session::defaultHistoryBudget);
+        std::pmr::vector<Transform> poses{&owner->edits};
         poses.reserve(count);
         for (const auto& item : std::span(items,count))
             poses.push_back({item.id,item.parent,std::bit_cast<glm::mat4>(item.local)});

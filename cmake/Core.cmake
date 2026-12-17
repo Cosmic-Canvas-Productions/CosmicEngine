@@ -4,6 +4,7 @@ add_library(CosmicCore STATIC Engine/Core/WorkBatch.hpp Engine/Core/WorkBatch.cp
     Engine/Core/Actions.hpp
     Engine/Core/Paths.hpp
     Engine/Core/Diagnostics.hpp Engine/Core/Diagnostics.cpp
+    Engine/Core/ScratchArena.hpp Engine/Core/ScratchArena.cpp
     Engine/Core/Telemetry.hpp Engine/Core/Telemetry.cpp Engine/Core/TraceOutput.cpp
     Engine/Core/FailureJournal.hpp Engine/Core/FailureJournal.cpp
     Engine/Core/Playback.hpp Engine/Core/Playback.cpp
@@ -40,4 +41,5 @@ if(COSMIC_BUILD_TESTS)
     cosmic_core_test(CosmicDiagnosticsTests core.diagnostics Tests/Diagnostics.cpp)
     cosmic_core_test(CosmicTelemetryTests core.telemetry Tests/Telemetry.cpp)
     cosmic_core_test(CosmicJobTests core.jobs Tests/JobScheduler.cpp)
+    cosmic_core_test(CosmicScratchTests core.scratch Tests/ScratchArena.cpp)
 endif()

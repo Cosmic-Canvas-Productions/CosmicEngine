@@ -93,7 +93,7 @@ function Select-CosmicSuites([string[]] $ChangedFiles) {
             '\.md$|^Documentation/' { continue }
             '^Tools/Performance/|^Tests/(Performance.*|FailureReport|Telemetry(Play|Scene|Travel)|(Travel|Startup)Comparison)\.py$' { 'Performance'; continue }
             '^Engine/Core/(FailureJournal|TraceOutput|Telemetry)\.|^Tests/Telemetry\.cpp$' { 'Core'; 'Performance'; continue }
-            '^Engine/Core/|^Tests/(Core|Actions|Playback|FrameScheduler|JobScheduler|Diagnostics|Telemetry)\.' { 'Core'; continue }
+            '^Engine/Core/|^Tests/(Core|Actions|Playback|FrameScheduler|JobScheduler|ScratchArena|Diagnostics|Telemetry)\.' { 'Core'; continue }
             '^Engine/Physics/|^Tests/Physics' { 'Physics'; continue }
             '^Player/Recording/|^Tests/PlayerFilm' { 'Recorder'; continue }
             '^Player/|^Samples/Games/Orbit/' { 'Player'; continue }

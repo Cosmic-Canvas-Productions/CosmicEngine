@@ -43,6 +43,7 @@ public:
     PlayerStream(scene::Session& scene, content::StreamPack store, uint64_t stagingLimit,
                  uint64_t deviceLimit, uint64_t preloadLimit, unsigned workers, uint32_t resumeOrdinal);
     uint64_t payloadBytes() const noexcept { return active ? active->usage().residentBytes : 0; }
+    const content::StreamPack& store() const noexcept { return pack; }
     uint64_t deviceLimit() const noexcept { return gpuLimit; }
 
     // Inspect an exported game without running scripts or creating Vulkan.

@@ -153,6 +153,7 @@ public:
     bool canUndo() const noexcept { return !playing() && cursor != 0; }
     bool canRedo() const noexcept { return !playing() && cursor < history.size(); }
     size_t historyBytes() const noexcept { return retained; }
+    size_t historyLimit() const noexcept { return budget; }
 
     // Optional strict mesh/material validation. Installing a catalog is
     // an edit-mode operation. Existing undo and redo must remain valid.

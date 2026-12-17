@@ -12,6 +12,7 @@
 // Compile as a client of the DLL. C++ and C# agree on sizes separately.
 // Check offsets of the borrowed pointers here and read data through them.
 _Static_assert(offsetof(CosmicCall, rows) == 48, "script row pointer");
+_Static_assert(sizeof(CosmicMemory)==31*sizeof(uint64_t),"memory snapshot layout");
 _Static_assert(sizeof(CosmicTickInput) == 24 && offsetof(CosmicTickInput,held) == 8 &&
                offsetof(CosmicTickInput,pulses) == 16, "recorded tick layout");
 _Static_assert(offsetof(CosmicCreation, scripts) == 136, "attachment pointer");
@@ -668,6 +669,111 @@ failed:
     return 1;
 }
 
+static int32_t idleScript(void* context,const CosmicCall* call) {
+    (void)context;
+    (void)call;
+    return 0;
+}
+
+static int checkMemory(const char* path) {
+    CosmicRuntime* runtime=NULL;
+    CosmicStatus state={0};
+    CosmicStatus checked={0};
+    CosmicObject item={0};
+    CosmicTransform change={0};
+    CosmicMemory warm={0},current={0};
+    CosmicInput input={0};
+    VERIFY(!cosmic_open(path,NULL,2,&runtime) && !cosmic_status(runtime,&state));
+    VERIFY(cosmic_read_memory(runtime,0,&warm) && cosmic_read_memory(runtime,sizeof(warm),NULL));
+    VERIFY(!cosmic_status(runtime,&checked) && !memcmp(&checked.stamp,&state.stamp,sizeof(CosmicStamp)));
+    VERIFY(!cosmic_read_memory(runtime,sizeof(warm),&warm) && !warm.scratch && !warm.scratchReserved &&
+           !warm.gpuSubmission && !warm.trace && warm.objects==4 && warm.historyLimit && warm.scratchLimit);
+    VERIFY(!cosmic_object(runtime,1,0,&item));
+    change.id=item.id;
+    change.parent=item.parent;
+    change.local=item.local;
+    for (unsigned i=0;i<512;++i) {
+        change.local.m[12]=item.local.m[12]+(float)(1+i%2);
+        VERIFY(!cosmic_status(runtime,&state) && !cosmic_transforms(runtime,state.stamp,&change,1));
+        VERIFY(!cosmic_status(runtime,&state) && !cosmic_undo(runtime,state.stamp));
+        VERIFY(!cosmic_status(runtime,&state) && !cosmic_redo(runtime,state.stamp));
+        VERIFY(!cosmic_read_memory(runtime,sizeof(current),&current));
+        if (!i) warm=current;
+        VERIFY(!current.scratch && current.scratchReserved==warm.scratchReserved &&
+               current.scratchAllocations==warm.scratchAllocations && !current.scratchFailures &&
+               current.scratchPeak && current.scratchReserved<=current.scratchLimit &&
+               current.history && current.history<=current.historyLimit);
+    }
+    VERIFY(current.scratchRequests>=512 && current.scratchAllocations==1);
+    change.id=UINT64_MAX;
+    VERIFY(!cosmic_status(runtime,&state) && cosmic_transforms(runtime,state.stamp,&change,1));
+    VERIFY(!cosmic_read_memory(runtime,sizeof(warm),&warm) && !warm.scratch && warm.history==current.history);
+    for (unsigned i=0;i<128;++i) {
+        VERIFY(!cosmic_play(runtime,state.stamp,idleScript,&current));
+        VERIFY(!cosmic_status(runtime,&state) && !cosmic_advance(runtime,state.stamp,4,input));
+        VERIFY(!cosmic_status(runtime,&state) && state.stamp.tick==4 && !cosmic_stop(runtime,state.stamp));
+        VERIFY(!cosmic_status(runtime,&state) && !cosmic_read_memory(runtime,sizeof(current),&current));
+        if (!i) warm=current;
+        VERIFY(current.tracked==warm.tracked && current.blocks==warm.blocks && !current.failures &&
+               !current.scratch && current.history==warm.history && !state.stamp.tick && !(state.flags&1));
+    }
+    printf("512 transform/undo/redo cycles, 128 play cycles. Scratch reserved %llu, upstream %llu, stopped bytes %llu.\n",
+           (unsigned long long)current.scratchReserved,(unsigned long long)current.scratchAllocations,
+           (unsigned long long)current.tracked);
+    cosmic_close(runtime);
+    return 0;
+failed:
+    cosmic_close(runtime);
+    return 1;
+}
+
+static int checkBursts(const char* path) {
+    enum { width=1024, batches=4, total=width*batches };
+    CosmicRuntime* runtime=NULL;
+    CosmicStatus state={0};
+    CosmicMemory use={0};
+    CosmicCreation* items=calloc(width,sizeof(CosmicCreation));
+    CosmicTransform* poses=calloc(total,sizeof(CosmicTransform));
+    VERIFY(items && poses && !cosmic_open(path,NULL,2,&runtime));
+    for (unsigned i=0;i<width;++i) {
+        items[i].parentIndex=UINT32_MAX;
+        items[i].name="Burst";
+        items[i].nameBytes=5;
+        items[i].local.m[0]=items[i].local.m[5]=items[i].local.m[10]=items[i].local.m[15]=1;
+    }
+    for (unsigned round=0;round<4;++round) {
+        for (unsigned batch=0;batch<batches;++batch) {
+            uint64_t first=0;
+            VERIFY(!cosmic_status(runtime,&state));
+            VERIFY(!cosmic_create_batch(runtime,state.stamp,items,width,&first));
+            for (unsigned i=0;i<width;++i) {
+                CosmicTransform* pose=poses+batch*width+i;
+                pose->id=first+i;
+                pose->local=items[i].local;
+                pose->local.m[12]=(float)(1+i);
+            }
+        }
+        VERIFY(!cosmic_status(runtime,&state) && state.count==total+4);
+        VERIFY(!cosmic_transforms(runtime,state.stamp,poses,total));
+        VERIFY(!cosmic_read_memory(runtime,sizeof(use),&use) && use.scratchPeak>=total*sizeof(CosmicTransform) &&
+               !use.scratch && use.scratchReserved<=65536 && !use.scratchFailures);
+        for (unsigned i=0;i<=batches;++i)
+            VERIFY(!cosmic_status(runtime,&state) && !cosmic_undo(runtime,state.stamp));
+        VERIFY(!cosmic_status(runtime,&state) && state.count==4);
+    }
+    printf("Four 4096-object bursts, scratch peak %llu, reserved after return %llu.\n",
+           (unsigned long long)use.scratchPeak,(unsigned long long)use.scratchReserved);
+    cosmic_close(runtime);
+    free(poses);
+    free(items);
+    return 0;
+failed:
+    cosmic_close(runtime);
+    free(poses);
+    free(items);
+    return 1;
+}
+
 static int checkScene(const char* path) {
     struct Probe test = {0};
     CosmicLogEntry log[COSMIC_LOG_PAGE+1];
@@ -691,6 +797,8 @@ static int checkScene(const char* path) {
     VERIFY(cosmic_version() == COSMIC_SCRIPT_VERSION);
     VERIFY(!checkPrefabs(path));
     VERIFY(!checkProfile(path));
+    VERIFY(!checkMemory(path));
+    VERIFY(!checkBursts(path));
     VERIFY(!checkPools(path));
     VERIFY(!checkLevels(path));
     VERIFY(!cosmic_open(path,NULL,1,&runtime) && runtime != NULL);

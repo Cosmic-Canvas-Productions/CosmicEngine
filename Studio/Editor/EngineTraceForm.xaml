@@ -118,7 +118,12 @@
           <TextBlock Name="Origin" Margin="0,5,0,0" TextWrapping="Wrap" TextTrimming="None" Style="{StaticResource Hint}"/>
         </StackPanel>
       </Border>
-      <TextBlock Grid.Row="4" Name="Status" Style="{StaticResource Hint}" TextWrapping="Wrap" TextTrimming="None"/>
+      <StackPanel Grid.Row="4">
+        <TextBlock Name="MemoryInfo" Margin="0,0,0,5" TextWrapping="Wrap" TextTrimming="None"
+                   AutomationProperties.Name="Engine memory and budgets" Foreground="#C5D8E9"
+                   ToolTipService.ShowDuration="30000"/>
+        <TextBlock Name="Status" Style="{StaticResource Hint}" TextWrapping="Wrap" TextTrimming="None"/>
+      </StackPanel>
     </Grid>
     </Border>
   </ScrollViewer>

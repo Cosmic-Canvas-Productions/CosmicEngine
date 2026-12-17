@@ -2,6 +2,7 @@ using ModelContextProtocol;
 using ModelContextProtocol.Server;
 using System.Buffers;
 using System.ComponentModel;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -14,10 +15,44 @@ internal sealed record TraceEvent(string Sequence, uint Thread, string Kind, str
     [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Label = null);
 internal sealed record EngineTrace(int Schema, string Session, string Version, bool Enabled, string Next,
     string Latest, string Missed, int Retained, int Capacity, TraceCounter[] Counters, TraceEvent[] Events);
-internal sealed record EngineTracePage(Snapshot State, string Version, string Next, string Tail, bool More, EngineTrace Capture);
+internal sealed record TrackedMemory(ulong Bytes, ulong PeakBytes, ulong Blocks, ulong Allocations, ulong Failures);
+internal sealed record CommandScratch(ulong LiveBytes, ulong PeakBytes, ulong ReservedBytes, ulong LimitBytes,
+    ulong Requests, ulong Allocations, ulong Failures);
+internal sealed record StreamingMemory(ulong ActiveBytes, ulong PeakBytes, ulong LimitBytes);
+internal sealed record DeviceMemory(string Submission, string World, ulong AgeNs, ulong ActiveBytes,
+    ulong ReservedBytes, ulong? LimitBytes, ulong? DriverLocalBytes, ulong? DriverBudgetBytes, ulong FrameLeases);
+internal sealed record MemoryReport(string World, ulong Objects, TrackedMemory Runtime, CommandScratch Scratch,
+    ulong HistoryBytes, ulong HistoryLimitBytes, ulong TraceBytes, ulong AssetPayloadBytes,
+    StreamingMemory? Streaming, DeviceMemory? Gpu);
+internal sealed record EngineTracePage(Snapshot State, string Version, string Next, string Tail, bool More,
+    EngineTrace Capture, MemoryReport Memory);
 
 internal sealed partial class SceneTools
 {
+    [StructLayout(LayoutKind.Sequential)]
+    private readonly record struct NativeUsage(
+        ulong World, ulong Objects, ulong Tracked, ulong TrackedPeak, ulong Blocks, ulong Allocations, ulong Failures,
+        ulong Scratch, ulong ScratchPeak, ulong ScratchReserved, ulong ScratchLimit, ulong ScratchRequests,
+        ulong ScratchAllocations, ulong ScratchFailures, ulong History, ulong HistoryLimit, ulong Trace,
+        ulong AssetPayload, ulong StreamActive, ulong StreamPeak, ulong StreamLimit,
+        ulong GpuSubmission, ulong GpuWorld, ulong GpuAgeNs, ulong GpuActive, ulong GpuReserved, ulong GpuLimit,
+        ulong GpuLocal, ulong GpuBudget, ulong GpuReportsBudget, ulong FrameLeases)
+    {
+        internal MemoryReport Snapshot()=>new(World.ToString(CultureInfo.InvariantCulture),Objects,
+            new(Tracked,TrackedPeak,Blocks,Allocations,Failures),
+            new(Scratch,ScratchPeak,ScratchReserved,ScratchLimit,ScratchRequests,ScratchAllocations,ScratchFailures),
+            History,HistoryLimit,Trace,AssetPayload,
+            StreamLimit==0 ? null : new(StreamActive,StreamPeak,StreamLimit),
+            GpuSubmission==0 ? null : new(GpuSubmission.ToString(CultureInfo.InvariantCulture),
+                GpuWorld.ToString(CultureInfo.InvariantCulture),GpuAgeNs,GpuActive,GpuReserved,
+                GpuLimit==0 ? null : GpuLimit,GpuReportsBudget==0 ? null : GpuLocal,
+                GpuReportsBudget==0 ? null : GpuBudget,FrameLeases));
+    }
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    [LibraryImport("CosmicNative")]
+    private static partial int cosmic_read_memory(RuntimeHandle owner, uint size, out NativeUsage output);
+
     // Keep host diagnostics out of the public script contract. The native
     // side holds the owner gate only long enough to copy a bounded page.
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
@@ -51,25 +86,26 @@ internal sealed partial class SceneTools
         byte[] buffer=ArrayPool<byte>.Shared.Rent(capacity);
         try
         {
-            uint written=project.WithSceneHandle(handle=>
+            var (written,memory)=project.WithSceneHandle(handle=>
             {
                 fixed (byte* bytes=buffer)
                 {
                     Native.Check(cosmic_read_telemetry(handle,recorder,after,(uint)limit,bytes,capacity,out uint size));
-                    return size;
+                    Native.Check(cosmic_read_memory(handle,(uint)sizeof(NativeUsage),out var usage));
+                    return (size,usage);
                 }
             });
             var data=JsonSerializer.Deserialize<EngineTrace>(buffer.AsSpan(0,checked((int)written)),JsonSerializerOptions.Web);
             if (data?.Schema!=1) throw new InvalidOperationException("Unsupported trace schema");
             string prefix=session+".trace."+data.Session;
             return new(Describe(project.State),prefix+".mode."+data.Version,prefix+".seq."+data.Next,
-                prefix+".seq."+data.Latest,data.Next!=data.Latest,data);
+                prefix+".seq."+data.Latest,data.Next!=data.Latest,data,memory.Snapshot());
         }
         finally { ArrayPool<byte>.Shared.Return(buffer,clearArray:true); }
     }
 
     [McpServerTool(Name="play_trace", ReadOnly=true, OpenWorld=false, UseStructuredContent=true)]
-    [Description("Inspect engine counters and up to 64 events without stepping. Omit cursor for oldest, use next to continue or tail to follow new events. Limit 0 reads status only. Capture.missed counts skipped events including clears. CPU spans use atNs and durationNs. GPU and memory values use unit ns or bytes at observation time. No samples means unavailable. IDs are decimal strings, zero when unassociated. Give version to play_set_trace.")]
+    [Description("Inspect engine counters, memory and up to 64 events without stepping. Limit 0 reads status and memory only. Memory reports scoped runtime allocations, command scratch, undo, trace, assets and the latest GPU submission with sample age. Categories overlap. Null means unavailable or uncapped. Omit cursor for oldest, use next to continue or tail to follow new events. Capture.missed counts skipped events including clears. CPU spans use atNs and durationNs. GPU and memory samples use ns or bytes. IDs are decimal strings, zero when unassociated. Give version to play_set_trace.")]
     public EngineTracePage ReadTrace(string? cursor=null, int limit=32) => Access(() =>
     {
         var (recorder,after)=cursor==null ? (0UL,0UL) : ParseTraceToken(cursor,".seq.");

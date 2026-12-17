@@ -24,6 +24,16 @@ typedef struct CosmicSceneLoad CosmicSceneLoad;
 typedef struct CosmicLevel CosmicLevel;
 typedef struct CosmicSceneCopy CosmicSceneCopy;
 typedef struct CosmicStamp { uint64_t generation, revision, tick; } CosmicStamp;
+/* Read-only engine diagnostics, all sizes in bytes. Zero gpuSubmission means
+   no device sample. A zero GPU or streaming limit means no application cap.
+   The driver figures are valid only when gpuReportsBudget is nonzero. */
+typedef struct CosmicMemory {
+    uint64_t world, objects, tracked, trackedPeak, blocks, allocations, failures;
+    uint64_t scratch, scratchPeak, scratchReserved, scratchLimit, scratchRequests, scratchAllocations, scratchFailures;
+    uint64_t history, historyLimit, trace, assetPayload, streamActive, streamPeak, streamLimit;
+    uint64_t gpuSubmission, gpuWorld, gpuAgeNs, gpuActive, gpuReserved, gpuLimit;
+    uint64_t gpuLocal, gpuBudget, gpuReportsBudget, frameLeases;
+} CosmicMemory;
 /* One marker (field and kind both zero) per attached type, followed by
    saved fields, sorted by script ID, field ID and former kind. The
    current field (target zero) leads aliases of the same ID. Each alias
@@ -269,6 +279,7 @@ COSMIC_API int32_t cosmic_set_profile(CosmicRuntime* owner, CosmicStamp stamp, u
 // readers keep their own cursors. Stop and failed ticks retain data.
 COSMIC_API int32_t cosmic_read_profile(CosmicRuntime* owner, uint64_t after, CosmicTickSample* entries,
                                       uint32_t capacity, CosmicProfilePage* page);
+COSMIC_API int32_t cosmic_read_memory(CosmicRuntime* owner, uint32_t size, CosmicMemory* output);
 // JSON pages for the authorized host. An initial read uses session=after=0.
 // Up to 64 events, UTF-8 bytes without a terminator. No file or network IO.
 COSMIC_API int32_t cosmic_read_telemetry(CosmicRuntime* owner, uint64_t session, uint64_t after,

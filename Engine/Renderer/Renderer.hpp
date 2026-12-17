@@ -506,6 +506,7 @@ struct MemoryStats {
     std::vector<HeapMemory> heaps;
     std::vector<AttachmentMemory> attachments;
     uint64_t allocationLimit{};
+    uint64_t frameLeases{}; // Display pipeline references held until confirmed GPU completion.
     uint64_t allocatedBytes() const {
         uint64_t bytes = 0;
         for (const auto& heap : heaps) bytes += heap.allocated;

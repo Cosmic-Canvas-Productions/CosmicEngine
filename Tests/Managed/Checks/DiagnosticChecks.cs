@@ -416,6 +416,12 @@ internal static class DiagnosticChecks
             await Logs(cursor,33,false);
             const string trace="play_trace", setTrace="play_set_trace";
             var fresh=await Call(trace,new(){ ["limit"]=0 });
+            var memory=fresh.GetProperty("memory");
+            Check(memory.GetProperty("historyLimitBytes").GetUInt64()>0 &&
+                  memory.GetProperty("scratch").GetProperty("limitBytes").GetUInt64()>0 &&
+                  memory.GetProperty("traceBytes").GetUInt64()==0 &&
+                  (!memory.TryGetProperty("gpu",out var device) || device.ValueKind==JsonValueKind.Null),
+                  "Invalid memory baseline before trace capture");
             string start=Read(fresh,"next"), original=Read(fresh,"version");
             Check(!fresh.GetProperty("capture").GetProperty("enabled").GetBoolean() &&
                   Read(fresh,"tail")==start && Stamp(fresh.GetProperty("state"))==edit, "Trace started enabled");
@@ -428,6 +434,8 @@ internal static class DiagnosticChecks
                 new Dictionary<string,object?> { ["version"]=original,["enabled"]=true },cancellationToken:token)));
             Check(contested.Count(r=>r.IsError==true)==1,"Stale concurrent trace change was accepted");
             var tracing=contested.Single(r=>r.IsError!=true).StructuredContent!.Value;
+            Check(tracing.GetProperty("memory").GetProperty("traceBytes").GetUInt64()>0,
+                  "Missing trace ring allocation");
             Check(Stamp(tracing.GetProperty("state"))==edit && tracing.GetProperty("capture").GetProperty("enabled").GetBoolean(),
                   "Arming trace changed play state");
             const string sample = "play_timings", configure = "play_set_profiling", summary = "play_timing_summary";

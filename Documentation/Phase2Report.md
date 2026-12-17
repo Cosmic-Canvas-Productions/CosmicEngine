@@ -1,8 +1,8 @@
 # Cosmic Engine · Phase 2 overnight report
 
-Last updated 17 December · 04:37 Athens time
+Last updated 17 December · 04:49 Athens time
 
-**In progress · 2C.** Auditing temporary allocations, budgets, GPU fences and memory reporting.
+**In progress · 2D.** Measuring Sunspire preparation, transfer and activation separately.
 
 [Phase 2A results](Phase2AReport.md) · [Roadmap](Roadmap.md#phase-2-engine-foundations) · [Build guide](Phase1CBuild.md)
 
@@ -12,7 +12,7 @@ Last updated 17 December · 04:37 Athens time
 | --- | --- | --- |
 | 2A | Profiling and repeatable comparisons | Verified at `303dddc`, report at `584ccef` |
 | 2B | Scheduling and worker coordination | [Verified](Phase2B.md) · 24 stress repetitions and 12,288 paired ticks passed. |
-| 2C | Allocation budgets, ownership and lifetimes | Pending |
+| 2C | Allocation budgets, ownership and lifetimes | [Verified](Phase2C.md) · bounded scratch, repeated lifetimes, memory inspection and GPU recovery passed. |
 | 2D | Background preparation and safe level changes | Pending |
 | 2E | World storage and ECS comparison | Pending |
 | 2F | C# interoperability, persistence and recovery | Pending |
@@ -49,3 +49,19 @@ Pipelines now use bounded dynamic lanes. Indexed page readers use the same persi
 ### 17 December · 04:37 · Worker milestone verified
 
 [Phase 2B implementation and reproduction](Phase2B.md). [Core](../out/Logs/p2bCore03.log), [Performance](../out/Logs/p2bPerf01.log), [renderer](../out/Logs/p2bRenderer01.log) and [Player](../out/Logs/p2bPlayer01.log) passed. [24 scheduler repetitions](../out/Logs/p2bRepeat01.log) covered priority selection, simultaneous clients and shutdown. [Three content runs](../out/Logs/p2bLevels01.log) preserved the foreground bytes and released speculative leases. Orbit matched all 138 matrices, zero validation errors. All three CPU comparisons passed, 12,288 ticks total. A slower serial reference after compilation recovered on the [quiet repeat](../out/Benchmarks/P2B-Worker03/Jobs.json). The renderer dependency graph recooked two assets in the build tree. Use focused native targets between milestone builds. Output measured 56.206 GB.
+
+### 17 December · 04:40 · Memory audit and allocation control
+
+Saved Phase 2B locally at `93c6feb`. Existing PMR tracking covers runtime services. Indexed content has a shared reservation limit, Vulkan checks allocation requirements against the device cap, and frame slots already guard display pipelines. Reuse these contracts. Focus the first changes on temporary command and camera lists, idle retirement and paired memory inspection.
+
+The [13-test Core suite](../out/Logs/p2cCore01.log) passed. The [allocation control](../out/Logs/p2cScratch01.log) staged 2,048 synthetic pose and ID batches. The reference requested 4,096 upstream allocations. The reusable arena took one on the first pass and zero on the warm pass, with 45,056 live bytes at peak in a 65,536-byte page. Identical hash `4073983340410234880`. This measures temporary storage only. Tests also cover over-alignment, exhaustion, injected upstream failure, 4,096 jobs under a shared budget and cancellation after a failed job.
+
+### 17 December · 04:46 · Real GPU leases and shared inspection path
+
+The [offscreen Vulkan check](../out/Logs/p2cGPU01.log) passed. One submitted frame pinned the display pipeline and an idle queue released it. A deliberately insufficient GPU cap preserved the live binding, revision and reference image. The test also required a nonempty GPU sample with event recording disabled. Both [desktop hosts](../out/Logs/p2cHosts01.log) compiled.
+
+Seven temporary argument lists now use the per-runtime arena. Multi-camera validation uses bounded stack storage. The existing Studio trace panel and MCP `play_trace` share read-only runtime, scratch, history, trace, asset and device memory data. Samples include submission, world and age. Added stress tests for concurrent sampling, 512 edits with undo and redo, and 128 play cycles.
+
+### 17 December · 04:49 · Memory milestone verified
+
+[Implementation and ownership guide](Phase2C.md). [Real command tests](../out/Logs/p2cBridgeEvidence02.log) verified 512 edits with one 64 KiB page. All 128 stopped states returned to 159,744 tracked bytes. Four 4,096-object bursts peaked at 327,680 scratch bytes and returned to zero. Exact and insufficient level limits, native script hot allocations, a 262,144-object hierarchy, the [ray path](../out/Logs/p2cRays01.log), [Managed](../out/Logs/p2cManaged02.log), [MCP](../out/Logs/p2cMCP02.log) and [Studio](../out/Logs/p2cStudio02.log) passed. Output was 56.217 GB. Next compare the 2A Sunspire fixtures with bounded CPU prework and graphics preparation while retaining exact visual, failure and cancellation checks.

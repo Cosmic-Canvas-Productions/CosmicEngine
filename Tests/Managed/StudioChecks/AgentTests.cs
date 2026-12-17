@@ -231,6 +231,12 @@ internal static partial class Checks
         await Change("play_end");
         await Capture("Stopped");
         var engineStop=await Call("play_set_trace",new(){ ["version"]=Setting(engineTrace),["enabled"]=false });
+        var usage=engineStop.GetProperty("memory");
+        var device=usage.GetProperty("gpu");
+        Require(usage.GetProperty("traceBytes").GetUInt64()>0 && device.GetProperty("activeBytes").GetUInt64()>0 &&
+            device.GetProperty("reservedBytes").GetUInt64()>=device.GetProperty("activeBytes").GetUInt64() &&
+            device.GetProperty("submission").GetString()!="0" && device.GetProperty("frameLeases").GetUInt64()>0,
+            "Studio and agent memory snapshots lost the viewport sample");
         var counters=engineStop.GetProperty("capture").GetProperty("counters").EnumerateArray()
             .ToDictionary(c=>c.GetProperty("kind").GetString()!,c=>ulong.Parse(c.GetProperty("count").GetString()!,
                 System.Globalization.CultureInfo.InvariantCulture));

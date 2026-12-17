@@ -103,6 +103,21 @@ Page Recorder::read(uint64_t after, std::span<Event> output) const {
     return {id,mode >> 1,first + count,last,first - after,count,retained,limit,bool(mode & 1)};
 }
 
+void Recorder::observeMemory(Ticket key, DeviceSample sample) noexcept {
+    if (key.session!=id || !key.ids.submission) return;
+    std::lock_guard lock(guard);
+    if (key.control!=control.load(relaxed)) return;
+    sample.submission=key.ids.submission;
+    sample.world=key.ids.world;
+    sample.atNs=nowNs();
+    latestDevice=sample;
+}
+
+MemoryReading Recorder::memory() const noexcept {
+    std::lock_guard lock(guard);
+    return {latestDevice,events ? limit*sizeof(Event) : 0};
+}
+
 Counter Recorder::counter(Kind kind) const noexcept {
     if (kind >= Kind::Count) return {};
     const auto& c = counters[size_t(kind)];

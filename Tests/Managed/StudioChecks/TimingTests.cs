@@ -31,8 +31,12 @@ internal static partial class Checks
                 case "start":
                     Press(engine.Refresh);
                     Require(!engine.Displayed.Capture.Enabled && !engine.Save.IsEnabled,"Expected empty engine history");
+                    Require(engine.Displayed.Memory.TraceBytes==0 && engine.MemoryInfo.Text.Contains("Tracked CPU") &&
+                        engine.MemoryInfo.ToolTip is string hint && hint.Contains("Command scratch"),
+                        "Studio memory accounting missing before recording");
                     Press(engine.Toggle);
                     Require(engine.Displayed.Capture.Enabled,"Could not start engine trace");
+                    Require(engine.Displayed.Memory.TraceBytes>0,"Trace storage was not reflected in the Studio panel");
                     break;
                 case "inspect":
                     Press(engine.Refresh);

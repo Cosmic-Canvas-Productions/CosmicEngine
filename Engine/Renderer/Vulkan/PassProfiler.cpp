@@ -7,15 +7,18 @@
 
 namespace cosmic::vk {
 
-void PassProfiler::sampleMemory(const Device& device, trace::Ticket key) {
+void PassProfiler::sampleMemory(const Device& device, trace::Ticket key, uint64_t frameLeases) {
     auto* recorder = trace::current().recorder;
-    if (!recorder || (!recorder->accepts(key) && !failure::enabled())) return;
+    if (!recorder || key.session!=recorder->session()) return;
     uint64_t active{}, reserved{}, local{}, budget{};
     visitHeapStats(device,[&](const HeapMemory& heap) {
         active += heap.allocated;
         reserved += heap.reserved;
         if (heap.deviceLocal) { local += heap.usage; budget += heap.budget; }
     });
+    recorder->observeMemory(key,{active,reserved,device.allocationLimit,local,budget,frameLeases,
+                                 0,0,0,device.reportsBudget()});
+    if (!recorder->accepts(key) && !failure::enabled()) return;
     recorder->resolve(key,trace::Kind::Allocation,active);
     recorder->resolve(key,trace::Kind::Reserved,reserved);
     if (device.reportsBudget()) {

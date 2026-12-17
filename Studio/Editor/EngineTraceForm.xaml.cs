@@ -84,6 +84,37 @@ internal partial class EngineTraceForm : UserControl
 
     private void ReadLatest()=>Update(()=>tools.TraceWindow());
 
+    private void DescribeMemory(MemoryReport memory)
+    {
+        static string Size(ulong n) => n switch
+        {
+            <1024 => $"{n} B",
+            <1048576 => $"{n/1024.0:N1} KiB",
+            _ => $"{n/1048576.0:N1} MiB",
+        };
+        var cpu=memory.Runtime;
+        var scratch=memory.Scratch;
+        string gpu="GPU awaiting sample";
+        string extra="";
+        if (memory.Gpu is { } device)
+        {
+            gpu=$"GPU {Size(device.ActiveBytes)}";
+            if (device.LimitBytes is ulong cap) gpu+=$" / {Size(cap)}";
+            gpu+=$" ({device.AgeNs/1000000.0:N0} ms ago)";
+            extra=$"\nGPU world {device.World} · submission {device.Submission} · {Size(device.ReservedBytes)} reserved"+
+                  $" · {device.FrameLeases} display leases";
+            if (device.DriverBudgetBytes is ulong budget && device.DriverLocalBytes is ulong local)
+                extra+=$"\nDriver local usage {Size(local)} / {Size(budget)}";
+        }
+        MemoryInfo.Text=$"Tracked CPU {Size(cpu.Bytes)}   ·   Undo {Size(memory.HistoryBytes)} / {Size(memory.HistoryLimitBytes)}"+
+            $"   ·   Assets {Size(memory.AssetPayloadBytes)}   ·   {gpu}";
+        MemoryInfo.ToolTip=$"World {memory.World} · {memory.Objects:N0} objects · memory categories can overlap"+
+            $"\nRuntime peak {Size(cpu.PeakBytes)} · {cpu.Blocks:N0} active blocks · {cpu.Failures:N0} failures"+
+            $"\nCommand scratch {Size(scratch.ReservedBytes)} reserved · peak {Size(scratch.PeakBytes)} / {Size(scratch.LimitBytes)}"+
+            $"\n{scratch.Requests:N0} requests · {scratch.Allocations:N0} upstream allocations · {scratch.Failures:N0} failures"+
+            $"\nTrace ring {Size(memory.TraceBytes)}"+extra;
+    }
+
     private void Change(bool enabled,bool clear)=>Update(()=>
     {
         tools.SetTrace(Displayed.Version,enabled,clear);
@@ -99,6 +130,7 @@ internal partial class EngineTraceForm : UserControl
             Events.SelectedIndex=-1;
             Counters.SelectedIndex=-1;
             page=next;
+            DescribeMemory(next.Memory);
             Mode.Text=data.Enabled ? "Recording" : "Stopped";
             Toggle.Content=data.Enabled ? "Stop recording" : "Start recording";
             Toggle.IsEnabled=true;
@@ -128,6 +160,8 @@ internal partial class EngineTraceForm : UserControl
         catch (Exception error)
         {
             Toggle.IsEnabled=Clear.IsEnabled=Save.IsEnabled=Next.IsEnabled=Previous.IsEnabled=false;
+            MemoryInfo.Text="";
+            MemoryInfo.ToolTip=null;
             Mode.Text="Refresh required";
             Warn(error.Message);
         }

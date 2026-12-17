@@ -412,6 +412,7 @@ struct Renderer::Impl {
     }
     void prepareLayers(const ViewportState& vp, Frame& frame, const View& view) const;
     void resolveResults();
+    uint64_t frameLeases() const noexcept;
     void releaseTargets(ViewportState& vp);
     void releaseSurface();
     bool refreshSurface();
@@ -954,11 +955,24 @@ Renderer::Impl::~Impl() {
     device.destroy(vertices);
 }
 
+uint64_t Renderer::Impl::frameLeases() const noexcept {
+    uint64_t count{};
+    auto visit=[&](const ViewportState& vp) {
+        for (const auto& frame : vp.frames) count+=bool(frame.display);
+    };
+    visit(primary);
+    for (const auto& vp : viewports) visit(*vp);
+    return count;
+}
+
 void Renderer::Impl::resolveResults() {
     materials.collectPatch();
     auto collect = [&](ViewportState& vp) {
         for (size_t i = 0; i < vp.frames.size(); ++i) {
             auto& frame = vp.frames[(vp.nextFrame + i) % vp.frames.size()];
+            // All callers have drained this queue or waited on its last
+            // submission. Release leases even for cameras that stop drawing.
+            frame.display.reset();
             frame.profiler.resolve(device,profile,timings(vp));
             frame.indirect.resolve(device,culling);
             frame.pick.resolve(device);
@@ -1728,6 +1742,7 @@ bool Renderer::Impl::render(ViewportState& vp, const View& view, std::span<const
     auto& frame = vp.frames[vp.nextFrame];
     stamp(host.setup);
     device.faults.check(vkWaitForFences(gpu, 1, &frame.completed, VK_TRUE, UINT64_MAX), "Wait for frame");
+    frame.display.reset();
     materials.collectPatch();
     stamp(host.wait);
     frame.profiler.resolve(device,profile,timings(vp));
@@ -1921,9 +1936,9 @@ bool Renderer::Impl::render(ViewportState& vp, const View& view, std::span<const
     if (timed) frame.profiler.submitted(compiled.plan(),observation);
     // Capture the first submission even if a Studio session starts midway
     // through play, then sample at most once per 120 submissions per binding.
-    if ((observation || failure::enabled()) && (sampledSession != observation.session || sampledMode != observation.control ||
+    if (observation.session && (sampledSession != observation.session || sampledMode != observation.control ||
                         serial - sampledSerial >= 120)) {
-        vk::PassProfiler::sampleMemory(device,observation);
+        vk::PassProfiler::sampleMemory(device,observation,frameLeases());
         sampledSession = observation.session;
         sampledMode = observation.control;
         sampledSerial = serial;
@@ -2315,8 +2330,11 @@ bool Renderer::renderViews(RenderScene& scene, std::span<const CameraRender> cam
     if (cameras.empty()) throw std::invalid_argument("No camera submissions");
     const auto draws = scene.draws();
     const auto& base = cameras.front().view;
-    std::vector<ViewportState*> slots;
-    slots.reserve(std::min<size_t>(cameras.size(),1+impl->viewports.size()));
+    // One primary target plus a uint8_t count of additional viewports.
+    // Staging a validated camera batch never allocates.
+    static_assert(sizeof(RendererOptions::viewportCapacity)==1);
+    std::array<ViewportState*,256> storage;
+    std::span<ViewportState*> slots{storage.data(),size_t(0)};
     size_t picks = 0;
     for (const auto& request : cameras) {
         auto& vp = request.target ? impl->lookup(request.target) : impl->primary;
@@ -2343,7 +2361,9 @@ bool Renderer::renderViews(RenderScene& scene, std::span<const CameraRender> cam
             if (&source == &vp || (!std::ranges::contains(slots,&source) && !viewportInfo(layer.source).ready))
                 throw std::invalid_argument("Missing camera texture for viewport layer");
         }
-        slots.push_back(&vp);
+        if (slots.size()==storage.size()) throw std::length_error("Too many camera targets");
+        storage[slots.size()]=&vp;
+        slots=std::span(storage).first(slots.size()+1);
     }
     // Resolve a pending resize before advancing *any* camera. A new
     // presentation format can invalidate previously published textures.
@@ -2451,6 +2471,7 @@ std::optional<PickResult> Renderer::pollPick() {
             const auto status = vkGetFenceStatus(impl->gpu,frame.completed);
             if (status == VK_NOT_READY) continue;
             impl->device.faults.check(status,"Poll pick completion");
+            frame.display.reset();
             frame.pick.resolve(impl->device);
         }
     };
@@ -2487,6 +2508,7 @@ void Renderer::retryTextures() {
 
 MemoryStats Renderer::memoryStats() const {
     auto result = impl->device.memoryStats();
+    result.frameLeases=impl->frameLeases();
     if (impl->primary.targetPlan) {
         result.width = impl->primary.extent.width;
         result.height = impl->primary.extent.height;
