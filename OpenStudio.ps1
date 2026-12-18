@@ -47,5 +47,6 @@ if ($NoUserPackages) { $arguments+='--no-user-packages' }
 if ($SafeMode) { $arguments+='--safe-mode' }
 if ($Validation) { $arguments+='--validation' }
 if ($Raster) { $arguments+='--raster' }
-& $exe @arguments
+# A GUI application can otherwise detach before PowerShell receives its exit code.
+& $exe @arguments | Out-Host
 if ($LASTEXITCODE) {throw "Studio stopped with exit code $LASTEXITCODE."}
