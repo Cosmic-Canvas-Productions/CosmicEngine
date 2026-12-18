@@ -1,6 +1,6 @@
 # Cosmic Engine development roadmap
 
-**17 December 2026 · [Phase 2 verified locally](Phase2Report.md) · [Phase 1C verification](Phase1CVerification.md)**
+**18 December 2026 · [Studio ready for local review](Phase3Report.md) · [Phase 2 verified locally](Phase2Report.md) · [Phase 1C verification](Phase1CVerification.md)**
 
 Cosmic is a general-purpose 3D engine for high-end games. Creators build scenes in Cosmic Studio, attach C# components and let the engine manage execution. People and authorized agents should be able to work on the same project through Studio and the Model Context Protocol (MCP).
 
@@ -9,8 +9,8 @@ The engine targets Windows first, with C++23, Vulkan, Slang and C# scripting. Th
 | Phase | Goal | Status |
 | --- | --- | --- |
 | [1. Consolidation](#phase-1-consolidation) | Build and export Starline from one engine source tree | 1A complete. [1B verified locally](Phase1B.md). [1C verified locally](Phase1CVerification.md) |
-| [2. Engine foundations](#phase-2-engine-foundations) | Keep large projects responsive under load | [2A–2F verified, 2G in progress](Phase2Report.md) |
-| [3. Cosmic Studio](#phase-3-cosmic-studio) | Give people and agents a complete authoring workflow | Proposed |
+| [2. Engine foundations](#phase-2-engine-foundations) | Keep large projects responsive under load | [2A–2G verified locally](Phase2Report.md) |
+| [3. Cosmic Studio](#phase-3-cosmic-studio) | Give people and agents a complete authoring workflow | [3A–3L Windows results](Phase3Report.md) · Awaiting owner review |
 | [4. Gameplay systems](#phase-4-gameplay-systems) | Support more complex commercial games | Proposed |
 | [5. Rendering](#phase-5-rendering) | Scale visual quality across hardware and scene sizes | Proposed |
 | [6. Flagship game](#phase-6-flagship-game) | Prove the workflow with a polished playable slice | Proposed |
@@ -78,16 +78,13 @@ The [engine core](EngineCore.md) passed local verification at `713bf80` on repre
 
 ## Phase 3. Cosmic Studio
 
-Develop the [existing editor](Studio.md) into a complete game creation environment.
+The [Phase 3 design notes](Phase3.md) separate the owner's decisions from proposed milestones and open questions. The selected direction combines open-source Avalonia, package-driven tools, a protected editor core and shared UI components and documents with separate desktop and game backends.
 
-- Dockable workspaces, scene and game views, hierarchy, inspector and content browser.
-- Material editing, prefab workflows, animation tools, physics debugging and a game UI designer.
-- Integrated profiler, console, project settings and build manager.
-- Reliable undo, redo, autosave, crash recovery and project upgrades.
+[Avalonia Studio](OrbitStudio.md) uses [12 · Orbit Dark](StudioConcepts/MainWorkspace/Round4/12-Orbit-Dark.png) and [14 · Component Stack](StudioConcepts/Inspector/14-Component-Stack-Refined.png). The [existing WPF editor](Studio.md) stays available. [Package and C# tools](StudioPackages.md) run behind the protected shell. The editor includes docked and floating views, project inspection and copy upgrades, component and asset editing, prefabs, levels, material graphs, animation, physics, the UI Designer, debugging, profiling and Windows export.
 
-**Shared human and agent workflows.** Expose major editor operations through one command system. Studio and authorized MCP clients should use the same project state, permissions, validation, revision checks and undo history. Test concurrent edits, stale requests and recovery from interrupted operations.
+**Acceptance criteria.** Share the live project, permissions, revision checks, undo history and validation between the desktop and authorized MCP clients. Creators should be able to create, edit, play, save, reopen and export the same game through public tools without changing engine source. Check concurrent changes and interrupted work on both paths.
 
-**Milestone.** A person or an authorized agent can create, edit, play, save, reopen and export the same game using public tools without changing engine source.
+**Windows result.** The [3A–3L assignment](Phase3Handoff.md#full-phase-3-assignment) reached the [integrated checks](Phase3Report.md) and [creator exercises](../Templates/Bellwater/README.md). Two independent Bellwater projects went from empty to exported game through Studio controls and authorized MCP. The checks include grouped undo, conflicts, interrupted work, reload safety, a real-time replay and the preserved game set. Review [measurements and remaining limits](Benchmarks/Phase3.Verification.json) on the tested hardware. The review point is before Phase 4.
 
 ## Phase 4. Gameplay systems
 

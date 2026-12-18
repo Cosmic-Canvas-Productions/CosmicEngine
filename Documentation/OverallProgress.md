@@ -1,5 +1,7 @@
 # Cosmic Engine · Overall progress
 
+**18 December 2026 · [Cosmic Studio 3A–3L](Phase3Report.md) reached Windows review.** The [Avalonia host](OrbitStudio.md) follows [Orbit Dark](StudioConcepts/MainWorkspace/Round4/12-Orbit-Dark.png) and [Inspector 14](StudioConcepts/Inspector/14-Component-Stack-Refined.png). The [WPF editor](Studio.md) remains available. Review the [original assignment](Phase3Handoff.md), [checks](OrbitVerification.md) and [performance and limitations](Phase3Report.md#review) before Phase 4.
+
 **17 December 2026 · Phase 2 passed local Windows verification.** The [Phase 2 report](Phase2Report.md) covers the scheduler, memory ownership, streaming, native pose bindings, C# batches, reload and persistence. [Integration results](Phase2G.md) include all 14 Windows stages, 152 native tests, 23 Starline stages and 17 paired performance checks. The [portable record](Benchmarks/Phase2G.Verification.json) identifies the verified kit and underlying runs. [Phase 2A](Phase2AReport.md) is the preserved baseline. The display version is unchanged. Check API and content fingerprints and upgrade a separate copy when required. Cosmic Hub remains a separate workspace.
 
 **16 December 2026 · Phase 1C passed local verification.** The [migration report](Phase1CMigrationReport.md) and [verification ledger](Phase1CVerification.md) record the source revision, checks, measurements and open issues. The [new local candidate](../out/Staging/Phase1C-RC/README.md) uses the matched `0.1.0-dev.1` Studio, native SDK and editable Starline project.
@@ -18,6 +20,10 @@ The [private repository](https://github.com/Cosmic-Canvas-Productions/CosmicEngi
 
 ## What works today
 
+[**Inspect Bellwater**](../out/Staging/Phase3-Review/Inspect%20Bellwater.cmd) · [**Play**](../out/Staging/Phase3-Review/Play%20Bellwater.cmd) · [Watch a crossing](../out/Staging/Phase3-Review/Watch%20crossing.cmd) · [Review ZIP](../out/Staging/Phase3-Review.zip) · [Player ZIP](../out/Staging/Phase3-Review-Bellwater.zip) · [Screenshots and measurements](StudioReview/README.md)
+
+Two automated creator exercises started empty and reached the same 349-object world. One used Studio controls and the other used authorized source edits and MCP. Both imported external art, used C# and physics, included nine synthesized sounds, drew a portable interface, saved, reopened and exported. Use Space to start, hold A or D for an outer lane and release to center. [Controls and credits](../Templates/Bellwater/README.md).
+
 **You can already make and export a small Windows game.** Start from a Studio template or a [model](Models.md) or an [animated character](CharacterGames.md), attach C# components, place [prefabs](Prefabs.md), set up [physics](ScenePhysics.md), add [sound](AudioGames.md) and [levels](GameLevels.md) and [export a player](Export.md). The engine owns startup, input, 120 Hz simulation, rendering and shutdown. An authorized MCP client can share the same scene, revision checks and undo history with a person in Studio.
 
 [**Play Starline with isolated saves**](../out/Staging/Phase1C-RC/Play%20Starline.cmd) · [Open the sample in Studio](../out/Staging/Phase1C-RC/Open%20Starline.cmd) · [Watch the original run](../Exports/Starline.mp4) · [Original export](../Exports/Starline-Windows-x64.zip) · [Candidate results](Phase1CVerification.md#starline-comparison)
@@ -28,6 +34,7 @@ Try [**Sunspire**](../Exports/Sunspire/Play.exe) for three connected levels and 
 
 | Build | What you can rely on | Evidence |
 | --- | --- | --- |
+| Phase 3 | Avalonia and WPF, packages, editor extensions, UI Designer, creator workflows and standalone replay. | [Windows](../out/Tests/Windows-06484985af564e51a32b4c3bb326dd89/Verification.md) · [Verification record](Benchmarks/Phase3.Verification.json) |
 | Phase 1C | Independent build targets, exact engine selection, copy upgrades and Hub launch status. | [Run it](../out/Staging/Phase1C-RC/README.md) · [Verification](Phase1CVerification.md) |
 | Phase 1B | Previous Windows candidate with the game canvas, C# controls, shared Studio and MCP operations, recording and editable Starline. | [Run it](../build/Phase1B/RC/README.md) · [Checks and measurements](Phase1B.md) |
 | 284 | Historical Windows reference. Includes sound from C#, Studio audio monitoring, character animation with scenery, level streaming, physics, profiling, saves and MCP. | [14 verification stages](../build/Windows-284/Verification.md) and [144 native tests](../build/Windows-284/Results.xml), including 94 GPU cases |

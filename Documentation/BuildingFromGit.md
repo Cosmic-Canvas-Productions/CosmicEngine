@@ -1,11 +1,11 @@
 # Building Cosmic from Git
 
-Phase 1C is local on `codex/phase-1c`. The [migration report](Phase1CMigrationReport.md) identifies verified revisions. The previous `codex/phase-1b` branch, `baseline-phase-1b` and remote `main` remain separate. Use a checkout containing `Cosmic.ps1` and `Engine/Version.json` for these commands.
+Use `codex/phase-3` for the [Avalonia and WPF review](Phase3Report.md). Its implementation checkpoint is `033b6e3` on top of the Phase 2 commit `f15065e`. Earlier phase branches and `main` remain separate. Use the [Studio checks](OrbitVerification.md) for the current toolchain and external fixtures. The [gallery and measurement snapshot](StudioReview/README.md) work from Git without a build.
 
-For an isolated build from the development machine, choose an unused destination and copy from the local repository. A developer already on the right branch can build in place.
+From an authenticated machine, choose an unused destination. A developer already on the right branch can build in place.
 
 ```powershell
-git clone --no-hardlinks --single-branch --branch codex/phase-1c D:\CosmicEngineNew D:\CosmicValidation
+git clone --single-branch --branch codex/phase-3 https://github.com/Cosmic-Canvas-Productions/CosmicEngine.git D:\CosmicValidation
 Set-Location D:\CosmicValidation
 git status --short --branch
 ```
