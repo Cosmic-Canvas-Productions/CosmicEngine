@@ -29,10 +29,10 @@ internal sealed partial class PackageStore
         Project=Path.TrimEndingDirectorySeparator(Path.GetFullPath(project));
         Profile=Path.TrimEndingDirectorySeparator(Path.GetFullPath(profile ?? DefaultProfile));
         if (Under(Profile,Project)) throw new InvalidDataException("A profile must be outside the game.");
-        // The CLI, WPF host and Avalonia host in an installation must resolve
+        // The CLI and Studio in an installation must resolve
         // identical immutable kit sources. A standalone/test host can carry
         // those beside its own executable.
-        string bundled=Path.Combine(GameWorkspace.RuntimeRoot,"bin","Cosmic.Orbit",GameWorkspace.HostConfiguration,"Packages","Kit");
+        string bundled=Path.Combine(GameWorkspace.RuntimeRoot,"bin","Cosmic.Studio",GameWorkspace.HostConfiguration,"Packages","Kit");
         string local=Path.Combine(AppContext.BaseDirectory,"Packages","Kit");
         Kit=Path.GetFullPath(kit ?? (Directory.Exists(local) ? local : bundled));
         Cache=CacheAt(Profile);

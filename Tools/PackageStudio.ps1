@@ -28,8 +28,6 @@ function Assert-StudioFiles([string] $First, [string] $Second) {
 }
 
 # Restrict inputs to the application, its dependencies and the display table.
-$target = Join-Path $stage 'bin\Cosmic.Studio\release'
-New-Item -ItemType Directory -Path "$target\Assets" | Out-Null
 $shared = 'Cosmic.dll','CosmicPhysics.dll','Cosmic.Authoring.dll','Cosmic.Transport.dll','ModelContextProtocol.Core.dll',
           'Microsoft.Extensions.AI.Abstractions.dll','Microsoft.Extensions.DependencyInjection.Abstractions.dll',
           'Microsoft.Extensions.Logging.Abstractions.dll'
@@ -37,8 +35,6 @@ foreach ($file in $shared) {
     Assert-StudioFiles "$source\$file" "$stage\bin\Cosmic.Tools\release\$file"
 }
 Assert-StudioFiles "$source\Jolt.txt" "$stage\licenses\Jolt.txt"
-Assert-StudioFiles "$source\AvalonEdit.txt" "$root\Studio\Editor\AvalonEdit.txt"
-Copy-Item -LiteralPath "$source\AvalonEdit.txt" -Destination "$stage\licenses\AvalonEdit.txt"
 Assert-StudioFiles "$source\Assets\Display.clut" "$root\Engine\Renderer\Display.clut"
 Assert-StudioFiles "$stage\Project.ps1" "$PSScriptRoot\ManagedKit\Project.ps1"
 Assert-StudioFiles "$stage\NewGame.ps1" "$PSScriptRoot\ManagedKit\NewGame.ps1"
@@ -47,13 +43,8 @@ Assert-StudioFiles "$stage\ImportAudio.ps1" "$PSScriptRoot\ManagedKit\ImportAudi
 Assert-StudioFiles "$stage\AudioGames.md" "$root\Documentation\AudioGames.md"
 Assert-StudioFiles "$stage\GameUI.md" "$root\Documentation\GameUI.md"
 Assert-StudioFiles "$stage\OfflineRecording.md" "$root\Documentation\OfflineRecording.md"
-foreach ($file in $shared + @('Cosmic.Studio.exe','Cosmic.Studio.dll','Cosmic.Studio.runtimeconfig.json',
-                             'Cosmic.Studio.deps.json','CosmicNative.dll','Assets\Display.clut',
-                             'ICSharpCode.AvalonEdit.dll')) {
-    Copy-Item -LiteralPath "$source\$file" -Destination "$target\$file"
-}
-Copy-Item -LiteralPath "$PSScriptRoot\StudioKit\OpenStudio.cmd","$PSScriptRoot\StudioKit\Studio.md" -Destination $stage
-& "$PSScriptRoot\StudioKit\StageOrbit.ps1" -Stage $stage -Bin $bin
+Assert-StudioFiles "$source\CosmicNative.dll" "$GraphicsBuild\Release\CosmicStudioHost.dll"
+& "$PSScriptRoot\StudioKit\StageStudio.ps1" -Stage $stage -Bin $bin
 $covers=Join-Path $stage 'bin\Cosmic.Tools\release\Previews'
 New-Item -ItemType Directory -Path $covers | Out-Null
 foreach ($id in 'desk-fan','balance','highline','moonwake','empty') {
@@ -71,10 +62,6 @@ foreach ($file in $files) {
 & "$PSScriptRoot\StudioInfo.ps1" -Kit $extracted -Verify
 if ($PackageOnly) { Write-Host "Verified archive $zip"; return }
 
-# Exercise the exact extracted Win64 dependencies and the shared engine host.
-& "$extracted\bin\OpenOrbit.cmd" --check "$out\OrbitLaunch"
-if ($LASTEXITCODE -or !(Test-Path -LiteralPath "$out\OrbitLaunch\Studio.png")) { throw 'Packaged Avalonia Studio launch failed.' }
-
 # Validate the actual launcher with its prebuilt game before any rebuild.
 # The --check variant writes an offscreen render without taking desktop focus.
 $script = Join-Path $extracted 'Project.ps1'
@@ -88,6 +75,13 @@ if ($base.mcpServers.cosmic.args -contains '--allow-project-authoring' -or
     $base.mcpServers.cosmic.args -contains '--allow-prefab-writes' -or
     $base.mcpServers.cosmic.args -contains '--allow-project-export' -or
     $base.mcpServers.cosmic.args -contains '--allow-project-copies') { throw 'Unexpected project permissions.' }
+$readOnly=& $script -Studio -TrustedProject $desk -McpConfig -McpReadOnly | ConvertFrom-Json
+$compat=& $script -Studio -Avalonia -TrustedProject $desk -McpConfig -McpReadOnly | ConvertFrom-Json
+if ($readOnly.mcpServers.cosmic.args -notcontains '--mcp-read-only' -or
+    ($readOnly.mcpServers.cosmic.args -join [char]0) -cne ($compat.mcpServers.cosmic.args -join [char]0) -or
+    $readOnly.mcpServers.cosmic.args[0] -ne "$extracted\bin\Cosmic.Studio\release\Cosmic.Studio.dll") {
+    throw 'The default read-only Studio configuration must select the single installed editor.'
+}
 $copies = & $script -Studio -TrustedProject "$desk\Game.cosmicproject" -McpConfig -AllowCopies | ConvertFrom-Json
 if ($copies.mcpServers.cosmic.args -notcontains '--allow-project-copies' -or
     $copies.mcpServers.cosmic.args -contains '--allow-project-export' -or

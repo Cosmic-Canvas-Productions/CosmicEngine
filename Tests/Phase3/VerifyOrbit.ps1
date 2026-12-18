@@ -26,8 +26,7 @@ $env:DOTNET_CLI_TELEMETRY_OPTOUT='1'
 $env:DOTNET_NOLOGO='1'
 $bin="$root/out/Managed/bin"
 $driver="$bin/Cosmic.OrbitChecks/release/Cosmic.OrbitChecks.dll"
-$wpf="$bin/Cosmic.StudioChecks/release/Cosmic.StudioChecks.dll"
-$orbit="$bin/Cosmic.Orbit/release"
+$orbit="$bin/Cosmic.Studio/release"
 $fixture="$root/out/Phase3/External"
 $events=[Collections.Generic.List[object]]::new()
 $issues=[Collections.Generic.List[string]]::new()
@@ -35,7 +34,7 @@ $drive=[IO.DriveInfo]::new([IO.Path]::GetPathRoot($dest))
 $start=$drive.AvailableFreeSpace
 $timer=[Diagnostics.Stopwatch]::StartNew()
 $null=New-Item -ItemType Directory -Path "$dest/Logs"
-$files=@($driver,$wpf,"$bin/Cosmic.Player/release/Cosmic.Player.dll")
+$files=@($driver,"$bin/Cosmic.Player/release/Cosmic.Player.dll")
 foreach ($leaf in 'Cosmic.Studio.dll','CosmicNative.dll','Cosmic.Authoring.dll','Cosmic.dll','Cosmic.UI.dll',
     'Cosmic.Editor.UI.dll','Cosmic.Editor.Avalonia.dll','CosmicPhysics.dll','Cosmic.Transport.dll') {
     $runtime="$orbit/$leaf"
@@ -245,7 +244,6 @@ try {
     }
     Invoke-OrbitGroup Profiler {Invoke-OrbitCase Profiler @('--profiler-test',$root,"$dest/Profiler")}
     Invoke-OrbitGroup Timing {
-        Invoke-OrbitCase WPF (@($wpf,'--pair')+$common+@('--check',"$dest/WPF"))
         Invoke-OrbitCase Orbit (@('--pair')+$common+@('--check',"$dest/Orbit"))
         Invoke-OrbitCase Lifetime (@('--lifetime',$Cycles,$Frames)+$common+@('--validation','--check',"$dest/Lifetime"))
     }

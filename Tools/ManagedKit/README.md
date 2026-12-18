@@ -234,7 +234,7 @@ Over MCP, `scene_script_fields` lists the available observations. After `play_be
 
 An agent can use `scene_list` to choose the mesh, `scene_scripts` to attach script `"1"`, `scene_set_script_fields` to set its speed and `scene_save_copy` to save a new document. Supply the returned filename to `-Scene`.
 
-The new game also has a project ID and a `Game.cosmicproject` file. In the Studio kit, use `.\Project.ps1 -Studio -TrustedProject ..\MyGame` to edit the project. Open **Ctrl+I** to place another copy of the imported model or review additional art. Save the scene to keep the placements. **Ctrl+P** opens the prefab library for objects with scripts, physics and references. See `Studio.md` in the Studio kit.
+The new game also has a project ID and a `Game.cosmicproject` file. In the Studio kit, use `.\Project.ps1 -Studio -TrustedProject ..\MyGame` to edit the project. Drag another copy from Project into Scene or use **Assets → Import glTF or GLB** to review additional art. Save the scene to keep the placements. **Ctrl+P** opens the prefab library for objects with scripts, physics and references. See `Studio.md` in the Studio kit.
 
 ### Reopen an imported game
 
@@ -373,7 +373,7 @@ A build that would invalidate the scene, either side of a retained edit, the con
 
 Restart the host when changing the SDK, native libraries or the project path. Static data, running behaviour instances and native state are outside the replacement contract. The standalone player still requires a restart after a C# change.
 
-The separate Studio kit includes a Windows visual editor. When using that kit, read `Studio.md` and double-click `OpenStudio.cmd` to inspect Relay, change an object or attach a script. The commands in this guide also work without Studio.
+The separate Studio kit includes a Windows visual editor. When using that kit, read `Studio.md` and double-click `OpenStudio.cmd` to create or inspect a project. Launch the Relay sample with `.\Project.ps1 -Studio -GameDirectory .\Relay -ReloadScripts`. The commands in this guide also work without Studio.
 
 This is a local development build. Scripts run with full process privileges. Live migration during play and animated glTF remain future work. Public distribution is pending further testing and review. Keep the dependency notices in `licenses`.
 

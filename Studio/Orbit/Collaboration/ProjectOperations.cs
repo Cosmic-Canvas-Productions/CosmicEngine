@@ -155,6 +155,7 @@ internal sealed partial class OrbitAgent
     {
         if (string.IsNullOrWhiteSpace(sources)) throw new McpException("Supply the inspected source digest.");
         streaming?.Validate();
+        ExportStep? phase=null;
         try
         {
             var task=await Ui(()=>
@@ -163,7 +164,8 @@ internal sealed partial class OrbitAgent
                 Link.ConfirmSave(revision);
                 var path=game.NextExport();
                 Link.Target("Builds/"+Path.GetFileName(path));
-                return host.ExportTo(path,cancellationToken,revision,sources,streaming,Link,profile);
+                return host.ExportTo(path,cancellationToken,revision,sources,streaming,Link,profile,
+                    Session.Options.Check==null ? null : step=>phase=step);
             },cancellationToken);
             var result=await task;
             string relative="Builds/"+Path.GetFileName(result.Directory);
@@ -173,7 +175,13 @@ internal sealed partial class OrbitAgent
         }
         catch (McpException) {throw;}
         catch (OperationCanceledException) {throw;}
-        catch (Exception e) {throw new McpException("Windows export failed. Check Activity in Studio.",e);}
+        catch (Exception e)
+        {
+            // Diagnostics may contain source text and local paths. The test
+            // transcript gets only the phase and the numeric failure code.
+            if (phase.HasValue) Console.Error.WriteLine($"Export check failed during {phase} (0x{e.HResult:X8})");
+            throw new McpException("Windows export failed. Check Activity in Studio.");
+        }
     }
 
     [McpServerTool(Name="studio_build_profiles",ReadOnly=true,OpenWorld=false,UseStructuredContent=true)]

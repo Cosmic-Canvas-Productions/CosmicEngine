@@ -1,6 +1,6 @@
 # Cosmic Hub launcher handoff
 
-For versioned kits, use the [Phase 1C Hub contract](Phase1CCompatibility.md#hub-integration-boundary) and [protocol 1 commands](Phase1CCompatibility.md#protocol-1-reference). These cover trusted inspection, exact installation selection, separate upgrade copies and correlated launch status. Keep the 171 and 224 workflows below for historical installations. Never infer a legacy installation from a failed descriptor check.
+[Current kits](StudioInstallation.md) use `bin/Cosmic.Studio/release/Cosmic.Studio.exe` for the Avalonia editor. The `studio-avalonia` capability identifies this layout. `OpenStudio.cmd` opens the project chooser. See the [Hub contract](Phase1CCompatibility.md#hub-integration-boundary) and [protocol 1 commands](Phase1CCompatibility.md#protocol-1-reference) for trusted inspection, exact installation selection, separate upgrade copies and correlated launch status. Keep the 171 and 224 workflows below for historical installations. Never infer a legacy installation from a failed descriptor check.
 
 **Start at `D:\CosmicEngineNew\Hub\START HERE.md`.** The root-level folder holds a ready-to-use Studio 224 installation, four examples, five template pictures and the current guide for the launcher agent. This document keeps the original build 171 compatibility notes for reference.
 
@@ -10,9 +10,11 @@ Build a standalone desktop launcher for Cosmic Engine. A creator should be able 
 
 **Work independently.** Use `D:\CosmicEngineNew\Hub\Launcher` for the new app, tests and build outputs. The installation and examples next to it are dedicated test inputs. Engine work continues outside `Hub`. You can finish the launcher without compiling Cosmic.
 
-I recommend C# on .NET 10 with WPF for the first Windows release. Keep project reading, installation discovery, launch and persistence independent of the UI for later ports. Studio is a separate process with its own WPF shell, Vulkan viewport and engine-managed game loop. Hub does not need a renderer, a native engine binding or a second project compiler.
+Keep project reading, installation discovery, launch and persistence independent of the launcher UI. Studio is a separate process with its own Avalonia shell, Vulkan viewport and engine-managed game loop. Hub does not need a renderer, a native engine binding or a second project compiler.
 
 ## Use a fixed build
+
+The rest of this handoff describes archived installations. Follow the kit-specific requirements and launcher behavior below only for those versions.
 
 - Engine root is `D:\CosmicEngineNew`. Copy the [Studio ZIP](../build/Cosmic-171/Cosmic-Studio-Windows-x64.zip) into your own workspace or extract it there. Its [checksum list](../build/Cosmic-171/SHA256SUMS.txt) and [matching source snapshot](../build/snapshots/171-balance-checkpoints/README.md) stay fixed while engine development continues.
 - The package is `build\Cosmic-171\Cosmic-Studio-Windows-x64.zip` at the engine root. SHA-256 is `25CFD0F77F3407BE0318B1EA4C287A7C58379FC3C1B35B0023FDCE277522620D`.

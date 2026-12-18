@@ -134,7 +134,7 @@ function Invoke-CosmicManaged($Graph) {
         Invoke-CosmicCommand cmake @('--install',$paths.Desktop,'--config',$nativeConfig,'--component','CosmicGameData','--prefix',$paths.Managed)
         if ($Graph.Physics) { Copy-CosmicBinary "$($paths.Physics)/Jolt.txt" "$($paths.Managed)/licenses/Jolt.txt" }
         $identities = @(foreach ($key in $Graph.Managed.Keys) {
-            if ($key -in 'Cosmic.Player','Cosmic.Studio','Cosmic.Orbit','Cosmic.Tools','Cosmic.MCP') {
+            if ($key -in 'Cosmic.Player','Cosmic.Studio','Cosmic.Tools','Cosmic.MCP') {
                 (Get-FileHash -LiteralPath "$($paths.Managed)/bin/$key/$managedConfig/Cosmic.dll").Hash
             }
         })

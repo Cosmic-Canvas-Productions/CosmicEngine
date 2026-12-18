@@ -16,7 +16,7 @@
   "capabilities": [
     "catalog", "library", "character", "physics", "audio", "prefabs",
     "levels", "checkpoints", "game-ui", "import-model", "authored-capture",
-    "play", "export", "record", "mcp", "mcp-stdio", "launch-status", "project-version", "copy-upgrade"
+    "play", "export", "record", "mcp", "mcp-stdio", "launch-status", "studio-avalonia", "project-version", "copy-upgrade"
   ],
   "validatedPatchBases": []
 }

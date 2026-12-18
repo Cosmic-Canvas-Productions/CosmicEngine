@@ -28,7 +28,7 @@ function Read-VerifiedKit {
     return $report.installation.contentId
 }
 $before=Read-VerifiedKit
-$orbit=[IO.Path]::GetFullPath("$dest/bin/Cosmic.Orbit/release")
+$orbit=[IO.Path]::GetFullPath("$dest/bin/Cosmic.Studio/release")
 $target=[IO.Path]::GetFullPath("$dest/Verification/OrbitChecks/release")
 $entries=@()
 foreach ($item in (Get-ChildItem -LiteralPath $orbit -File -Recurse)) {

@@ -26,17 +26,17 @@ dotnet build "$qa\Accessibility.csproj" -c Release -m:1 -nr:false
 & "$qa\PlayerAudit.ps1" -Creators CreatorsCheck -Name BaseCheck -Review ReviewCheck
 ```
 
-Read each run under `out/Phase3`. CheckDelivery compares files and paths. Verify checks inspection, Play, Pause, Step, Resume, Stop or the generated MCP configuration and refusals of scene writes, source health inspection and package operations. The collaboration check edits only the review copy in its new test directory. It combines Windows UI Automation, Enter and Escape directed to the test process and the Studio stdio service. One local coordinate should change on disk. A second process checks the saved scene. Frontend uses two disposable copies. One loads a loose sample with only the Avalonia app folder and a private copy of the base .NET runtime. The other intentionally omits WPF files from a verified kit to check that installation validation rejects the change. The installed package exercises use the same test and kit hashes as the creator run.
+Read each run under `out/Phase3`. CheckDelivery compares files and paths. Verify checks inspection, Play, Pause, Step, Resume, Stop or the generated MCP configuration and refusals of scene writes, source health inspection and package operations. The collaboration check edits only the review copy in its new test directory. It combines Windows UI Automation, Enter and Escape directed to the test process and the Studio stdio service. One local coordinate should change on disk. A second process checks the saved scene. Frontend uses two disposable copies. One loads a loose sample with only the Avalonia app folder and a private copy of the base .NET runtime. The other intentionally omits the Avalonia Win32 dependency from a verified kit to check that installation validation rejects the change. The installed package exercises use the same test and kit hashes as the creator run.
 
 PlayerAudit requires the Visual Studio C++ tools with dumpbin, and the .NET runtime that matches the installed host. It checks managed references, P/Invoke targets, native imports and runtime manifests for the two independently authored exports. It creates a private copy of just the base runtime in local scratch space. It checks a full replay on the ZIP, including paths of loaded modules, all world matrices, image and stereo audio. The private runtime stays local. A single PC with a compiler and drivers installed cannot prove clean-machine portability.
 
-## Compare the two editors
+## Measure the installed editor
 
-Use `$archive` from the same Windows verification as the creator exercises. This step also uses the WPF and Avalonia test binaries built by the Studio suite. Keep other GPU clients quiet. The four pairs alternate order.
+Use `$archive` from the same Windows verification as the creator exercises. The Studio test driver uses the editor assemblies extracted from that archive. Keep other GPU clients quiet during the four trials.
 
 ```powershell
-& "$qa\PairInstalled.ps1" -Archive $archive -Name PairedCheck
-& "$qa\AnalyzePairs.ps1" -Run '.\out\Phase3\PairedCheck'
+& "$qa\MeasureInstalled.ps1" -Archive $archive -Name InstalledTiming
+& "$qa\AnalyzeInstalled.ps1" -Run '.\out\Phase3\InstalledTiming'
 ```
 
 See `Runs.json`, `Status.json` and `Comparison.json`. Inspect the individual trials as well as the pooled results. The window timing is not physical scanout.

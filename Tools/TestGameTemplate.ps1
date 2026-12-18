@@ -5,8 +5,7 @@ param(
     [Parameter(Mandatory)] [string] $Kit,
     [Parameter(Mandatory)] [string] $Checks,
     [Parameter(Mandatory)] [string] $OutputDirectory,
-    [Parameter(Mandatory)] [ValidateSet('Highline','Moonwake')] [string] $Template,
-    [switch] $Avalonia
+    [Parameter(Mandatory)] [ValidateSet('Highline','Moonwake')] [string] $Template
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -21,8 +20,7 @@ $proof = Join-Path $out $Template
 $player = Join-Path $out "$Template player"
 $report = & "$root\NewGame.ps1" -Template $Template -Name $Template -Destination $game
 if ($report.file -ne (Join-Path $game 'Game.cosmicproject')) { throw 'Unexpected game project.' }
-$options=if ($Avalonia) {@{Avalonia=$true;StudioCache="$out\StudioCache"}} else {@{}}
-& "$root\Project.ps1" -Studio -TrustedProject $game -McpConfig @options | Set-Content -LiteralPath $settings -Encoding utf8
+& "$root\Project.ps1" -Studio -TrustedProject $game -McpConfig -StudioCache "$out\StudioCache" | Set-Content -LiteralPath $settings -Encoding utf8
 & $studio $mode $settings $proof
 if ($LASTEXITCODE) { throw "The packaged $Template project and editor disagreed." }
 $shipment = & "$root\ExportGame.ps1" -TrustedProject $game -Destination $player

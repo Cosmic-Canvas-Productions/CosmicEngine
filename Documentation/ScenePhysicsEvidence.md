@@ -39,7 +39,7 @@ The dispatcher change avoids walking and preparing every script type. The result
 
 ## The Studio inspector
 
-The [inspector test](../Tests/Managed/StudioChecks/BodyEditorTests.cs) sends real commands through a Studio shell. It checks all three collider overlays, 2,000 clipped line pairs, unrelated and conflicting edits, component removal during a draft, stale fit proposals, selection after grouping and save followed by another load. The [run log](../build/core147/logs/all1.log) includes expected errors, including a rejected negative radius, missing scripts and compiler failures. The tests check the state after each refusal.
+The [inspector test](https://github.com/Cosmic-Canvas-Productions/CosmicEngine/blob/618496d8ef7be5a54ca1d06ffc0bc0d770ba2c1d/Tests/Managed/StudioChecks/BodyEditorTests.cs) sends real commands through a Studio shell. It checks all three collider overlays, 2,000 clipped line pairs, unrelated and conflicting edits, component removal during a draft, stale fit proposals, selection after grouping and save followed by another load. The [run log](../build/core147/logs/all1.log) includes expected errors, including a rejected negative radius, missing scripts and compiler failures. The tests check the state after each refusal.
 
 | View | What to look for |
 | --- | --- |

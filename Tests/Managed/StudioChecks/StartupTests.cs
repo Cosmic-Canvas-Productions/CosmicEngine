@@ -23,12 +23,10 @@ internal static partial class Checks
         var scene=File.ReadAllBytes(game.Scene);
         string lease=Path.Combine(game.Root,".authoring.cosmic-lock");
         string check=Path.Combine(output,"Opening");
-        var options=Options.Read(["--project",game.Manifest,"--trust-project","--check",check,"--cache",cache,"--validation"]);
-        using var source=new ScriptSource(game.AssemblyPath,deferred:true);
-        using var project=source.Open(game.Scene,game.Assets,null);
-        var tools=new SceneTools(project,null,null,project.Actions,null,source);
+        string[] arguments=["--project",game.Manifest,"--trust-project","--check",check,"--cache",cache,"--validation",
+            "--profile",Path.Combine(output,"Profile"),"--no-user-packages"];
         int heartbeat=0;
-        var timer=new System.Windows.Threading.DispatcherTimer
+        var timer=new Avalonia.Threading.DispatcherTimer
         {
             Interval=TimeSpan.FromMilliseconds(20)
         };
@@ -40,10 +38,13 @@ internal static partial class Checks
                 observed=true;
             if (!observed && Stopwatch.GetElapsedTime(start)<TimeSpan.FromSeconds(15)) return;
             timer.Stop();
-            System.Windows.Application.Current.Shutdown();
+            if (Avalonia.Application.Current?.ApplicationLifetime is not
+                Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime lifetime)
+                throw new InvalidOperationException("No desktop lifetime during startup");
+            lifetime.Shutdown();
         };
         timer.Start();
-        int code=Cosmic.Studio.Program.Run(options,project,tools);
+        int code=Cosmic.Studio.Program.Launch(arguments);
         timer.Stop();
         Require(code==0 && observed && !File.Exists(lease) && !File.Exists(Path.Combine(check,"Studio.png")) &&
             !File.Exists(Path.Combine(game.Cache,"ScriptBuilds","Accepted.json")),
@@ -59,8 +60,7 @@ internal static partial class Checks
     }
 
     // One window stays alive while another project starts. Use the same
-    // arguments as File > New project. Only this test adds the hidden
-    // check output, validation and a fresh stdio connection.
+    // arguments as a trusted project launcher with its own status and transport.
     private sealed record StartupResult(string Stage,double ConnectedMs,double StateMs,double ImageMs,
         int Objects,string FrameSha256,long CacheBytes);
 
@@ -79,17 +79,21 @@ internal static partial class Checks
         string[] project=["--project",game.Manifest,"--trust-project"];
 
         var origin=Options.Read([..parent,"--stdio","--save-directory",output]);
-        var first=Shell.ProjectStart(origin,game);
-        Require(Path.GetFileName(first.FileName)=="Cosmic.Studio.exe" && !first.UseShellExecute &&
-            first.ArgumentList.SequenceEqual([..project,"--cache",cache]),"Unexpected child flags or permissions");
+        Require(!origin.LocalSoundOutput && Options.Read(parent).LocalSoundOutput &&
+            !Options.Read([..parent,"--check",Path.Combine(output,"Offline")]).LocalSoundOutput,
+            "Only an interactive launch should open a local audio device");
+        var next=StartRequest.Next(origin,false);
+        Require(Path.GetFileName(next.FileName)=="Cosmic.Studio.exe" && !next.UseShellExecute &&
+            next.ArgumentList.SequenceEqual(["--start"]),"Unexpected child flags or permissions");
         var projectSource=Options.Read([..project,"--stdio","--allow-project-copies","--allow-project-authoring"]);
         Require(projectSource.Cache==game.ViewCache && projectSource.LaunchCache==null &&
-            Shell.ProjectStart(projectSource,game).ArgumentList.SequenceEqual(project),
+            StartRequest.Next(projectSource,false).ArgumentList.SequenceEqual(["--start"]),
             "An implicit cache or MCP permissions escaped the project");
-        var explicitCache=Options.Read([..first.ArgumentList,"--stdio","--allow-project-authoring"]);
+        string[] shared=[..project,"--cache",cache];
+        var explicitCache=Options.Read([..shared,"--stdio","--allow-project-authoring"]);
         Require(explicitCache.LaunchCache==cache &&
-            Shell.ProjectStart(explicitCache,game).ArgumentList.SequenceEqual(first.ArgumentList),
-            "A second project did not keep the explicit cache");
+            StartRequest.Next(explicitCache,true).ArgumentList.SequenceEqual(["--start","--safe-mode"]),
+            "Recovery start propagated trust or project-specific state");
         using var limit=new CancellationTokenSource(TimeSpan.FromMinutes(6));
         var token=limit.Token;
         List<StartupResult> rows=[];
@@ -163,7 +167,7 @@ internal static partial class Checks
             void Running()=>Require(!token.IsCancellationRequested,"Studio session timed out");
             string? snapshot=Blob(cache);
             DateTime? timestamp=snapshot==null ? null : File.GetLastWriteTimeUtc(snapshot);
-            string[] child=isolated ? project : [..first.ArgumentList];
+            string[] child=isolated ? project : shared;
             string dir=isolated ? game.ViewCache : cache;
             await using (var fan=await Open("Created",child,94,dir)) Running();
             if (!isolated) Require(!Directory.Exists(game.ViewCache),"Unexpected project-local pipeline store");
@@ -207,7 +211,7 @@ internal static partial class Checks
             // or let the server observe a partially initialized scene.
             using (var bad=new StreamWriter(new FileStream(Path.Combine(game.Scripts,"Broken.cs"),FileMode.CreateNew,FileAccess.Write)))
                 bad.WriteLine("#error Intentional startup failure");
-            await using (var old=await Open("LastGood",[..first.ArgumentList],94,cache))
+            await using (var old=await Open("LastGood",shared,94,cache))
                 Require(rows[^1].FrameSha256==rows[1].FrameSha256,"Fallback build changed the scene");
             string file=Path.Combine(output,"File in the way");
             File.WriteAllText(file,"Keep this file");

@@ -157,7 +157,7 @@ internal sealed partial class ExternalTest
     }
     void StartShared(bool reopen)
     {
-        var start=new ProcessStartInfo(Path.GetFullPath("Fresh/Studio/bin/Cosmic.Orbit/release/Cosmic.Studio.exe"))
+        var start=new ProcessStartInfo(Path.GetFullPath("Fresh/Studio/bin/Cosmic.Studio/release/Cosmic.Studio.exe"))
         {
             WorkingDirectory=Path.GetFullPath("Fresh"),UseShellExecute=false,CreateNoWindow=true,
             RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,

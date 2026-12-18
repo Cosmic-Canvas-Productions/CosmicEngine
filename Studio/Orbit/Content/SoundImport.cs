@@ -7,6 +7,12 @@ using System.ComponentModel;
 namespace Cosmic.Studio;
 internal sealed partial class Session
 {
+    private void ConfigureSoundOutput()
+    {
+        Player.Stream.AllowOutput=Project.Sounds!=null && Options.LocalSoundOutput;
+        Player.Stream.EnableOutput(Player.Stream.AllowOutput);
+    }
+
     internal async Task<WaveReview> SoundBank(string revision,WaveSource[] waves,uint voices,string? expected,
         CancellationToken cancel,AgentLink? link=null)
     {
@@ -26,8 +32,7 @@ internal sealed partial class Session
             target:game.AudioFile,estimate:800L<<20,exclusive:true,revision:revision,
             summary:r=>$"{r.Clips.Length} clips · {r.Voices} voices · {r.DecodedBytes:N0} bytes",parent:link?.Parent);
         if (!install) return bank;
-        Player.Stream.AllowOutput=Options.Check==null;
-        Player.Stream.EnableOutput(Player.Stream.AllowOutput);
+        ConfigureSoundOutput();
         if (link==null) Activity.Record("Studio","Installed audio",bank.FileHash,ActivityState.Saved,bank.Revision,game.AudioFile);
         Refresh();
         Report($"Installed {bank.Clips.Length} sound(s) · Assets/Audio");

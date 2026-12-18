@@ -79,7 +79,7 @@ The entry points cover environment checks, configuration, target builds, status,
 | Target | Inputs | Keep off the ordinary path |
 | --- | --- | --- |
 | Core | Clock, scheduler, input, diagnostics and CPU libraries | Graphics SDKs, .NET, sample art |
-| Scene and headless services | Scene data, storage, scripting bridge and required importers | WPF, renderer and a GPU |
+| Scene and headless services | Scene data, storage, scripting bridge and required importers | Studio, renderer and a GPU |
 | Renderer and native runtime | C++ libraries, SDL, Vulkan, Slang and required generated resources | C# build and game-specific cooks |
 | Physics | Private Jolt module and ABI | Unrelated engine and sample builds |
 | Scripting, CLI and MCP | Public API, shared authoring and selected host | Editor UI and sample checks |

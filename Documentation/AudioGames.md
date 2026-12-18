@@ -88,7 +88,7 @@ public sealed class Rotor : Behaviour, ISaveState
 }
 ```
 
-Run `.\Project.ps1 -GameDirectory .\Music` for continuous playback. In the Studio kit use `.\Project.ps1 -Studio -TrustedProject .\Music`, open **Audio** in the status bar and press **F5** in the editor. Use **F7** to pause and **F6** to step. The local output switch changes listening only. Studio sessions started through MCP, automated checks, headless tools and frame captures use offline mixing.
+Run `.\Project.ps1 -GameDirectory .\Music` for continuous playback. In the Studio kit use `.\Project.ps1 -Studio -TrustedProject .\Music`, open **Tools → Audio monitor** and press **F5** in the editor. Use **F7** to pause and **F6** to step. The local output switch changes listening only. Studio sessions started through MCP, automated checks, headless tools and frame captures use offline mixing.
 
 Each object has one named voice shared by its scripts. `Play` starts or replaces that voice. `Adjust`, `Pause`, `Resume` and `Stop` act on it. Use `OneShot` for independent overlapping sounds. A gain of 1 is unity and the range is 0–4. Pan runs from −1 left to +1 right. Fade lengths and starting offsets count 48 kHz sample frames. One fixed tick is 400 frames. `Volume` changes a bus and `Master` changes the whole mix. Buses are Effects, Music and Interface. Check `item.Sound.Available` in reusable scripts that also run without an audio bank.
 

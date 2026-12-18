@@ -110,13 +110,22 @@ internal sealed partial class OrbitAgent
         };
         using var limit=CancellationTokenSource.CreateLinkedTokenSource(cancellationToken,Session.Token);
         limit.CancelAfter(TimeSpan.FromSeconds(15));
-        var job=await Ui(()=>
+        if (!(point.X>=0 && point.X<1 && point.Y>=0 && point.Y<1))
+            throw new McpException("Pick inside the image.");
+        // An acknowledged scene edit may still be queued for rendering.
+        // Wait just like studio_frame, validating the original tokens on
+        // every pass so a camera move or edit can never retarget the pick.
+        Task<SurfaceHit>? job;
+        while ((job=await Ui(()=>
         {
             var scene=Resolve(view);
             if (Session.Tools.Status().Revision!=revision || scene.Game || Session.State.Playing)
                 throw new McpException("Use the current Scene revision.");
-            return scene.Probe(point,true);
-        },limit.Token);
+            if (scene.Failed) throw new McpException("The view could not render.");
+            return scene.Loaded && scene.Displayed==scene.CameraVersion && scene.Shown.Stamp==Session.Project.State.Revision
+                ? scene.Probe(point,true) : null;
+        },limit.Token))==null)
+            await Task.Delay(20,limit.Token);
         var hit=await job.WaitAsync(limit.Token);
         return await Ui(()=>
         {

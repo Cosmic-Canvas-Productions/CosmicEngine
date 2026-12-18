@@ -5,8 +5,6 @@ using System.Diagnostics;
 using System.Numerics;
 using System.Text;
 using System.Text.Json;
-using System.Windows;
-using System.Windows.Controls;
 
 namespace Cosmic.StudioChecks;
 
@@ -68,8 +66,6 @@ internal static partial class Checks
         var scene=Path.Combine(output,"Outline.scene.json");
         WriteHierarchy(scene,count);
         using var project = new Project(scene);
-        var tools = new SceneTools(project,output,null,project.Actions,null);
-        var options = new Options(scene,null,null,null,false,null,output,null,null,false,false,false);
 
         var snapshot=Outline.Load(project);
         Require(snapshot.Objects.Count==count && snapshot.RootCount==(count+7)/8,"Wrong hierarchy shape");
@@ -115,78 +111,31 @@ internal static partial class Checks
             Measure("outline",i,Index);
             if (i%2!=0) Measure("full",i,All);
         }
-        var app=new Application { ShutdownMode=ShutdownMode.OnExplicitShutdown };
-        Shell? test=null;
-        Measure("initial",0,()=>
+        var visible=new Hierarchy(snapshot,[],"");
+        for (int i=0;i<128;i++)
         {
-            test=new Shell(options,project,tools,periodicUpdates:false);
-            test.Measure(new Size(1400,850));
-            test.Arrange(new Rect(0,0,1400,850));
-            test.UpdateLayout();
-        });
-        using (var shell=test!)
-        {
-            var tree=(ListBox)shell.FindName("SceneTree");
-            var list=(IndexedItems<TreeRow>)tree.ItemsSource;
-            Require(tree.Items.Count==count && !shell.Unsaved,"Initial tree mismatch");
-            int initial=list.Realized;
-            Require(tree.ItemContainerGenerator.ContainerFromIndex(0) is HierarchyCell firstCell &&
-                firstCell.Disclosure(new(10,10)) && !firstCell.Disclosure(new(38,10)) &&
-                System.Windows.Automation.AutomationProperties.GetName(firstCell)==list[0].Tip,
-                "The hierarchy lost its disclosure arrow or accessible label");
-            for (int i=0;i<128;i++)
-            {
-                int index=(i*7919+2)%count;
-                Measure("select",i,()=>
-                {
-                    tree.SelectedIndex=index;
-                    shell.UpdateLayout();
-                });
-                Require(!shell.Unsaved && ReferenceEquals(list,tree.ItemsSource) && project.State.Selection==(ulong)(index+1),
-                    "Selection rebuilt or dirtied the hierarchy");
-            }
-            Console.WriteLine($"Realized {initial} initial rows, {list.Realized} after 128 selections and {shell.RealizedParents} parent choices");
-            if (count>=65536)
-                Require(initial<256 && list.Realized<count/2 && shell.RealizedParents<512,
-                    "The controls materialized unrelated scene objects");
-            var item=project.Find(project.State.Selection);
-            var search=(TextBox)shell.FindName("Search");
-            var oldFirst=list[0];
-            Measure("lookup",0,()=> { search.Text="#"+item.Id; shell.UpdateLayout(); });
-            Require(tree.Items.Count==1 && tree.SelectedItem is TreeRow row && row.Id==item.Id &&
-                ((System.Collections.IList)tree.ItemsSource).IndexOf(oldFirst)<0,"A filtered list retained a stale row");
-            Measure("lookup",1,()=> { search.Text="NODE \u03a9 "+count; FinishSearch(shell); shell.UpdateLayout(); });
-            Require(tree.Items.Count==1 && ((TreeRow)tree.Items[0]).Id==(ulong)count,"Unicode name filter failed");
-            search.Text="";
-            shell.UpdateLayout();
-            Require(project.State.Selection==item.Id && tree.SelectedItem is TreeRow current && current.Id==item.Id,
-                "Filtering changed the authored selection");
-            var folded=new Hierarchy(snapshot,[1],"");
-            Require(folded.Items.Count==count-7 && folded.Find(2)<0 && folded.Find(1)==0 &&
-                folded.Find(9)==1 && folded.Items[0].Arrow.Length!=0,"Collapsed branch lost its position");
-            var filtered=new Hierarchy(snapshot,[1],"#2");
-            Require(filtered.Find(2)==0 && filtered.Items.Count==1 && filtered.Items[0].Id==2,"Filter missed a collapsed object");
-            tree.SelectedIndex=0;
-            var left=System.Windows.Input.Key.Left;
-            var right=System.Windows.Input.Key.Right;
-            Require(shell.NavigateBranch(left) && tree.Items.Count==count-7 && !shell.NavigateBranch(left),
-                "Keyboard collapse lost the root");
-            Require(shell.NavigateBranch(right) && tree.Items.Count==count && shell.NavigateBranch(right) &&
-                project.State.Selection==2 && shell.NavigateBranch(left) && project.State.Selection==1,
-                "Keyboard child or parent selection failed");
-            Require(shell.NavigateBranch(System.Windows.Input.Key.F2) && !shell.Unsaved,"F2 dirtied the document");
-            tree.SelectedIndex=(int)item.Id-1;
-            project.Transform(project.State.Revision,item.Id,item.Parent,Matrix4x4.CreateTranslation(3,2,1));
-            var moved=Outline.Read(project);
-            Require(moved.Outline==original.Outline && moved.Content!=original.Content,"Pose invalidated the hierarchy");
-            project.Undo(project.State.Revision);
-            Require(Outline.Read(project).SavedState==original.SavedState,"Saved marker lost on undo");
-            project.Rename(project.State.Revision,item.Id,"Revised");
-            Require(Outline.Read(project).Outline!=original.Outline && Outline.Load(project).Objects[item.Id].Name=="Revised",
-                "Rename missed by outline");
+            int index=(int)((long)i*(count-1)/127);
+            var row=visible.Items[index];
+            Require(row.Id==(ulong)(index+1) && visible.Find(row.Id)==index &&
+                ReferenceEquals(row,visible.Items[index]),"Tree row identity changed");
         }
-        app.Shutdown();
+        var unicode=new Hierarchy(snapshot,[],"Ω "+count);
+        Require(unicode.Items.Count==1 && unicode.Items[0].Id==(ulong)count,"Unicode name filter failed");
+        var folded=new Hierarchy(snapshot,[1],"");
+        Require(folded.Items.Count==count-7 && folded.Find(2)<0 && folded.Find(1)==0 &&
+            folded.Find(9)==1 && folded.Items[0].Arrow.Length!=0,"Collapsed branch lost its position");
+        var filtered=new Hierarchy(snapshot,[1],"#2");
+        Require(filtered.Find(2)==0 && filtered.Items.Count==1 && filtered.Items[0].Id==2,"Filter missed a collapsed object");
+        var item=project.At((uint)count-1);
+        project.Transform(project.State.Revision,item.Id,item.Parent,Matrix4x4.CreateTranslation(3,2,1));
+        var moved=Outline.Read(project);
+        Require(moved.Outline==original.Outline && moved.Content!=original.Content,"Pose invalidated the hierarchy");
+        project.Undo(project.State.Revision);
+        Require(Outline.Read(project).SavedState==original.SavedState,"Saved marker lost on undo");
+        project.Rename(project.State.Revision,item.Id,"Revised");
+        Require(Outline.Read(project).Outline!=original.Outline && Outline.Load(project).Objects[item.Id].Name=="Revised",
+            "Rename missed by outline");
         File.WriteAllText(Path.Combine(output,"Outline.json"),JsonSerializer.Serialize(outputRows));
-        Console.WriteLine($"Outline validated {count} names, parents, Unicode, identity, 128 UI selections and undo");
+        Console.WriteLine($"Outline validated {count} names, parents, Unicode, identity, 128 indexed lookups and undo");
     }
 }

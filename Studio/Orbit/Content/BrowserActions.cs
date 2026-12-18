@@ -26,6 +26,8 @@ internal sealed partial class ProjectPane
         if (await PickModel() is { } path) await Import(path);
     }
 
+    internal bool Importing {get;private set;}
+    internal bool Reviewing {get;private set;}
     internal async Task Import(string path)
     {
         var owner=Owner;
@@ -69,9 +71,18 @@ internal sealed partial class ProjectPane
         dialog.KeyDown+=(_,e)=>{if (e.Key==Key.Escape) dialog.Close();else if (e.Key==Key.Return) Confirm();};
         await dialog.ShowDialog(owner);
         if (accepted==null) return;
-        var published=await Operations.Import(accepted.Value.Model,accepted.Value.Name,async r=>
-            await Ask(owner,"Review imported resources",ReviewText(r),"Cancel","Import") ==2,s.Token);
-        if (published!=null) {Browse(Shelf.Models);Focus(checked((int)published.Model.Index));}
+        Importing=true;
+        try
+        {
+            var published=await Operations.Import(accepted.Value.Model,accepted.Value.Name,async r=>
+            {
+                Reviewing=true;
+                try {return await Ask(owner,"Review imported resources",ReviewText(r),"Cancel","Import")==2;}
+                finally {Reviewing=false;}
+            },s.Token);
+            if (published!=null) {Browse(Shelf.Models);Focus(checked((int)published.Model.Index));}
+        }
+        finally {Importing=false;}
     }
 
     internal async Task Check()

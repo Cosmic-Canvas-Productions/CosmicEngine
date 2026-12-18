@@ -10,7 +10,9 @@ namespace Cosmic.Studio;
 
 internal sealed record OrbitStatus(Snapshot State,string View,bool Game,bool Running,bool Displayed,string? Run,
     string DroppedTicks,bool Modified,bool FilePending,string? InspectorTarget,int PendingSections,string[] Panels,
-    int Width,int Height,AgentCamera? Camera,bool Failed,bool Visible);
+    int Width,int Height,AgentCamera? Camera,bool Failed,bool Visible,StudioRuntime Runtime,
+    bool PhysicsPanelOpen,bool PhysicsPending,bool CheckpointPanelOpen,bool PrefabPanelOpen,bool PrefabBusy,
+    bool ModelPanelOpen,bool ModelBusy,bool ModelReviewOpen);
 internal sealed record GameplayStatus(Snapshot State,string? Active,string? Pending,string? PendingSources,
     string? Error,bool Building,bool Watching,bool Ready,string Next,string Clock,string? RecordedTicks,
     string? World,string? Result,bool Frozen);
@@ -70,7 +72,10 @@ internal sealed partial class OrbitAgent(StudioWindow host)
             run,s.Player.Stream.DroppedFor(s.Project.State.Revision).ToString(),s.Dirty,s.Writing,
             host.Inspector.Target==0 ? null : host.Inspector.Target.ToString(),s.Edits.Pending,PublicPanels().Select(x=>x.Id).ToArray(),
             v.Settings.Pixels.Width,v.Settings.Pixels.Height,v.Loaded ? AgentCamera.From(v.Shown.Camera) : null,
-            v.Failed,visible);
+            v.Failed,visible,Link.Runtime(),host.Dock.Find("physics")!=null,host.Physics.Dirty,
+            host.Dock.Find("debugger")!=null,host.Dock.Find("prefabs")!=null,host.Prefabs.Busy,
+            host.Dock.Find("project")!=null && host.ProjectPane.Category==Shelf.Models,
+            host.ProjectPane.Importing,host.ProjectPane.Reviewing);
     }
     [McpServerTool(Name="studio_status",ReadOnly=true,OpenWorld=false,UseStructuredContent=true)]
     [Description("Inspect the shared editor, camera token, clock, file status and pending draft count. Displayed means an exact frame is ready. Visible describes the tab. The default token follows Game during Play. Use studio_panels for other visible views. Draft contents are private.")]

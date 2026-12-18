@@ -41,7 +41,7 @@ Begin in the owning directory and use [the build guide](Phase1CBuild.md) to sele
 | `Samples/Orbit/Player.cpp` and `Engine/Managed/PlayerScene*`, `PlayerStream*` | [Player/Native](../Player/Native/) | Native game host, scene access and streaming. |
 | `Tools/Studio` | [Studio/Viewport](../Studio/Viewport/) | Native viewport, playback and drag previews. |
 | `Managed/Cosmic` | [Engine/Scripting](../Engine/Scripting/) | Public C# API. |
-| `Managed/Player` and `Managed/Studio` | [Player/Managed](../Player/Managed/) and [Studio/Editor](../Studio/Editor/) | Managed Player host and WPF editor. |
+| `Managed/Player` and `Managed/Studio` | [Player/Managed](../Player/Managed/) and [Studio/Editor](https://github.com/Cosmic-Canvas-Productions/CosmicEngine/tree/618496d8ef7be5a54ca1d06ffc0bc0d770ba2c1d/Studio/Editor) | Managed Player host and WPF editor. |
 | `Managed/Tools` | [Tools/Authoring](../Tools/Authoring/), [Tools/CommandLine](../Tools/CommandLine/), [Tools/MCP](../Tools/MCP/) and [shared transport](../Tools/MCP/Transport/) | Share project operations and permissions. Expose one-shot commands and a dedicated MCP process. |
 | `Managed/Tools/Templates` and the project and script inputs in `Tools/ManagedKit` | [Templates](../Templates/) | Template inputs for the selected installation. Kit launch scripts stay with the kit tooling. |
 | `Managed/Checks`, `StateChecks`, `StudioChecks` and `TestAssets` | [Tests/Managed](../Tests/Managed/) | Managed checks and shared fixtures. |

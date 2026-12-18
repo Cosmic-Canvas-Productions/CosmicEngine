@@ -33,7 +33,6 @@ internal static partial class Checks
     {
         try
         {
-            if (args is ["--pair",..var pairArgs]) return Pair(pairArgs);
             if (args is ["--foundation-clocks",var clockRoot,var clockBin,var clockOutput,var clockCycles])
             {
                 FoundationClocks(Path.GetFullPath(clockRoot),Path.GetFullPath(clockBin),Path.GetFullPath(clockOutput),
@@ -58,26 +57,6 @@ internal static partial class Checks
                     Path.GetFullPath(folderPath),int.Parse(trials,System.Globalization.CultureInfo.InvariantCulture),
                     args[0]=="--transport-races")
                     .GetAwaiter().GetResult();
-                return 0;
-            }
-            if (args is ["--readers",var sourceRoot,var outputBin])
-            {
-                ReaderTest(Path.GetFullPath(sourceRoot),Path.GetFullPath(outputBin));
-                return 0;
-            }
-            if (args is ["--draft-host",var hostRoot,var hostBin,var hostOutput])
-                return DraftHost(hostRoot,hostBin,hostOutput);
-            if (args is ["--drafts",var draftRoot,var draftBin,var draftOutput])
-            {
-                TestDrafts(Path.GetFullPath(draftRoot),Path.GetFullPath(draftBin),Path.GetFullPath(draftOutput))
-                    .GetAwaiter().GetResult();
-                return 0;
-            }
-            if (args is ["--timing-studio" or "--timing-host",var timeRoot,var timeBin,var timeOutput,var timeCache])
-            {
-                if (args[0]=="--timing-host") return TimingHost(timeRoot,timeBin,timeOutput,timeCache);
-                TimingStudio(Path.GetFullPath(timeRoot),Path.GetFullPath(timeBin),
-                    Path.GetFullPath(timeOutput),Path.GetFullPath(timeCache)).GetAwaiter().GetResult();
                 return 0;
             }
             if (args is ["--route-kit",var routeReader,var routeWriter,var routeKitOutput])
@@ -109,42 +88,6 @@ internal static partial class Checks
                     Path.GetFullPath(routeCache)).GetAwaiter().GetResult();
                 return 0;
             }
-            if (args is ["--game-progress-editor",var progressOutput,var progressCache])
-            {
-                EditorTest(Path.GetFullPath(progressOutput),Path.GetFullPath(progressCache),progress:true);
-                return 0;
-            }
-            if (args is ["--level-editor",var levelEditOutput,var levelEditCache])
-            {
-                EditorTest(Path.GetFullPath(levelEditOutput),Path.GetFullPath(levelEditCache),levels:true);
-                return 0;
-            }
-            if (args is ["--level-panel",var levelOutput,var levelCache])
-            {
-                LevelPanel(Path.GetFullPath(levelOutput),Path.GetFullPath(levelCache));
-                return 0;
-            }
-            if (args is ["--display-panel" or "--pool-panel",var visibilityOutput,var visibilityCache])
-            {
-                DisplayPanel(Path.GetFullPath(visibilityOutput),Path.GetFullPath(visibilityCache),args[0]=="--pool-panel");
-                return 0;
-            }
-            if (args is ["--query-panel" or "--path-panel",var queryRoot,var queryBin,var queryOutput,var queryCache])
-            {
-                ProbePanel(Path.GetFullPath(queryRoot),Path.GetFullPath(queryBin),
-                    Path.GetFullPath(queryOutput),Path.GetFullPath(queryCache),args[0]=="--path-panel");
-                return 0;
-            }
-            if (args is ["--body-editor",var bodyRoot,var bodyOutput,var bodyCache])
-            {
-                BodyEditorTest(Path.GetFullPath(bodyRoot),Path.GetFullPath(bodyOutput),Path.GetFullPath(bodyCache));
-                return 0;
-            }
-            if (args is ["--inspector",var inspectRoot,var inspectBin])
-            {
-                InspectValues(Path.GetFullPath(inspectRoot),Path.GetFullPath(inspectBin));
-                return 0;
-            }
             if (args is ["--png"]) { PngTest(); return 0; }
             if (args is ["--compare-png",var earlier,var later])
             {
@@ -153,18 +96,6 @@ internal static partial class Checks
             }
             if (args is ["--handles"]) { HandlesTest(); return 0; }
             if (args is ["--launch-feedback",var feedbackFolder]) { LaunchFeedback(Path.GetFullPath(feedbackFolder)); return 0; }
-            if (args is ["--bursts" or "--burst-view" or "--burst-arrival",var burstRoot, var runFolder, var extras, var cycles])
-            {
-                BurstStudy(burstRoot,runFolder,int.Parse(extras),int.Parse(cycles),args[0]!="--bursts",args[0]=="--burst-arrival");
-                return 0;
-            }
-            if (args is ["--membership",var branchOutput,var objects,var triesPerScene])
-            {
-                StructureStudy(Path.GetFullPath(branchOutput),
-                    int.Parse(objects,System.Globalization.CultureInfo.InvariantCulture),
-                    int.Parse(triesPerScene,System.Globalization.CultureInfo.InvariantCulture));
-                return 0;
-            }
             if (args is ["--highline",var highlineTool,var highlineFolder,var highlineCache])
             {
                 HighlineAgent(Path.GetFullPath(highlineFolder),Path.GetFullPath(highlineTool),
@@ -251,11 +182,6 @@ internal static partial class Checks
                 UiAgent(Path.GetFullPath(panelKit),config:readPanel,exportConfig:publishPanel).GetAwaiter().GetResult();
                 return 0;
             }
-            if (args is ["--ui-editor",var panelProject,var panelOutput,var uiTestCache])
-            {
-                UiEditor(Path.GetFullPath(panelProject),Path.GetFullPath(panelOutput),Path.GetFullPath(uiTestCache));
-                return 0;
-            }
             if (args is ["--audio-agent",var soundEntry,var soundProject,var audioRoot,var audioCache])
             {
                 AudioAgent(Path.GetFullPath(audioRoot),Path.GetFullPath(soundEntry),Path.GetFullPath(soundProject),
@@ -267,44 +193,19 @@ internal static partial class Checks
                 AudioAgent(Path.GetFullPath(audioKit),config:readSound,exportConfig:publishSound).GetAwaiter().GetResult();
                 return 0;
             }
-            if (args is ["--audio-device",var deviceProject])
-            {
-                AudioDevice(Path.GetFullPath(deviceProject));
-                return 0;
-            }
             if (args is ["--audio-editor",var soundsProject,var audioOutput])
             {
                 AudioEditor(Path.GetFullPath(soundsProject),Path.GetFullPath(audioOutput));
                 return 0;
             }
-            if (args is ["--character-dialog",var dialogRoot])
+            if (args is ["--ui-editor",var panelProject,var panelOutput,var uiTestCache])
             {
-                CharacterEditor(Path.GetFullPath(dialogRoot),null);
+                UiEditor(Path.GetFullPath(panelProject),Path.GetFullPath(panelOutput),Path.GetFullPath(uiTestCache));
                 return 0;
             }
-            if (args is ["--character-editor",var actorRoot,var actorDirectory])
+            if (args is ["--audio-device",var deviceProject])
             {
-                CharacterEditor(Path.GetFullPath(actorRoot),Path.GetFullPath(actorDirectory));
-                return 0;
-            }
-            if (args is ["--scenery-dialog",var propRoot])
-            {
-                CharacterEditor(Path.GetFullPath(propRoot),null,scenery:true);
-                return 0;
-            }
-            if (args is ["--scenery-editor",var mixedRoot,var mixedCache])
-            {
-                CharacterEditor(Path.GetFullPath(mixedRoot),Path.GetFullPath(mixedCache),scenery:true);
-                return 0;
-            }
-            if (args is ["--mica-dialog",var micaFile,var micaRoot])
-            {
-                CharacterEditor(Path.GetFullPath(micaRoot),null,Path.GetFullPath(micaFile));
-                return 0;
-            }
-            if (args is ["--mica-editor",var courierFile,var courierRoot,var courierCache])
-            {
-                CharacterEditor(Path.GetFullPath(courierRoot),Path.GetFullPath(courierCache),Path.GetFullPath(courierFile));
+                AudioDevice(Path.GetFullPath(deviceProject));
                 return 0;
             }
             if (args is ["--character-fixture" or "--scenery-fixture",var characterFolder])
@@ -335,11 +236,6 @@ internal static partial class Checks
             {
                 SceneryAgent(null,Path.GetFullPath(harborFolder),null,Path.GetFullPath(harborRead),
                     Path.GetFullPath(harborWrite)).GetAwaiter().GetResult();
-                return 0;
-            }
-            if (args is ["--streaming-editor",var streamRoot,var streamCache])
-            {
-                StreamingEditor(Path.GetFullPath(streamRoot),Path.GetFullPath(streamCache));
                 return 0;
             }
             if (args is ["--streaming-agent",var streamTool,var streamOutput,var streamAgentCache])
@@ -387,29 +283,9 @@ internal static partial class Checks
                     Path.GetFullPath(agentCache)).GetAwaiter().GetResult();
                 return 0;
             }
-            if (args is ["--project-editor",var editorFolder,var cacheFolder])
-            {
-                EditorTest(Path.GetFullPath(editorFolder),Path.GetFullPath(cacheFolder));
-                return 0;
-            }
-            if (args is ["--prefab-editor",var panelFolder,var panelCache])
-            {
-                EditorTest(Path.GetFullPath(panelFolder),Path.GetFullPath(panelCache),prefabs:true);
-                return 0;
-            }
             if (args is ["--prefab-costs",var studyPath,var samples] && int.TryParse(samples,out int placements))
             {
                 PrefabStudy(Path.GetFullPath(studyPath),placements).GetAwaiter().GetResult();
-                return 0;
-            }
-            if (args is ["--model-library",var libraryArt,var libraryTarget,var libraryCacheDir])
-            {
-                ModelEditor(Path.GetFullPath(libraryArt),Path.GetFullPath(libraryTarget),Path.GetFullPath(libraryCacheDir),library:true);
-                return 0;
-            }
-            if (args is ["--model-editor",var inputModel,var createdFolder,var createdCache])
-            {
-                ModelEditor(Path.GetFullPath(inputModel),Path.GetFullPath(createdFolder),Path.GetFullPath(createdCache));
                 return 0;
             }
             if (args is ["--model-project",var art,var destination])
@@ -434,22 +310,9 @@ internal static partial class Checks
                 RecoveryTest(Path.GetFullPath(recoveryBin),Path.GetFullPath(recoveryTest));
                 return 0;
             }
-            if (args is ["--frames",var basePath,var binaries,var folder,var projectName,var frames])
-            {
-                StudyFrames(Path.GetFullPath(basePath),Path.GetFullPath(binaries),Path.GetFullPath(folder),
-                    projectName,int.Parse(frames,System.Globalization.CultureInfo.InvariantCulture));
-                return 0;
-            }
             if (args is ["--poll",var scene,var rounds])
             {
                 PollingTest(scene,int.Parse(rounds,System.Globalization.CultureInfo.InvariantCulture));
-                return 0;
-            }
-            if (args is ["--close-child",var a,var b,var c])
-                return CloseChild(a,b,c);
-            if (args is ["--shutdown",var code,var runtime,var probe])
-            {
-                Shutdown(Path.GetFullPath(code),Path.GetFullPath(runtime),Path.GetFullPath(probe)).GetAwaiter().GetResult();
                 return 0;
             }
             if (args is ["--ranges",var changes]) { RangeChecks(changes); return 0; }
@@ -475,34 +338,7 @@ internal static partial class Checks
                 AgentKit(Path.GetFullPath(config),Path.GetFullPath(review),title).GetAwaiter().GetResult();
                 return 0;
             }
-            if (args is ["--tree-costs",var treeSource,var costDir,var tries])
-            {
-                TreeStudy(Path.GetFullPath(treeSource),Path.GetFullPath(costDir),
-                    int.Parse(tries,System.Globalization.CultureInfo.InvariantCulture));
-                return 0;
-            }
-            if (args is ["--document-costs",var site,var sourceFile,var report,var repeats])
-            {
-                DocumentStudy(Path.GetFullPath(site),Path.GetFullPath(sourceFile),Path.GetFullPath(report),
-                    int.Parse(repeats,System.Globalization.CultureInfo.InvariantCulture));
-                return 0;
-            }
-            if (args is ["--documents",var filesRoot,var filesBin,var filesOutput])
-            {
-                Documents(Path.GetFullPath(filesRoot),Path.GetFullPath(filesBin),Path.GetFullPath(filesOutput));
-                return 0;
-            }
-            if (args is ["--shell",var work,var app,var path])
-            {
-                ShellTest(Path.GetFullPath(work),Path.GetFullPath(app),Path.GetFullPath(path));
-                return 0;
-            }
-            if (args is ["--view",var root,var bin,var output])
-            {
-                View(Path.GetFullPath(root),Path.GetFullPath(bin),Path.GetFullPath(output));
-                return 0;
-            }
-            if (args.Length != 3 || args[0] != "--clock") throw new ArgumentException("Supply --clock followed by project and bin directories");
+            if (args.Length != 3 || args[0] != "--clock") throw new ArgumentException("Unknown Studio check or invalid arguments");
             Clock(Path.GetFullPath(args[1]),Path.GetFullPath(args[2]));
             return 0;
         }
@@ -533,20 +369,6 @@ internal static partial class Checks
 
     private static void Clock(string root, string bin)
     {
-        var notices=new NoticeList();
-        int changes=0, messages=0;
-        notices.CollectionChanged+=(_,_)=>++changes;
-        foreach (var size in new[]{0,1,2,63,255,1,256,257,65,2,0,512})
-        {
-            changes=0;
-            var group=new Notice[size];
-            for (int i=0;i<size;i++) group[i]=new Notice("Script",(++messages).ToString(),"",1);
-            notices.Append(group);
-            Require(notices.Count==Math.Min(messages,256) && changes<=(size>1 ? 1 : size*2),"Console updates were not batched");
-            for (int i=0;i<notices.Count;i++)
-                Require(notices[i].Summary==(messages-notices.Count+i+1).ToString(),"Lost the order of the console history");
-        }
-        Console.WriteLine($"Studio console retained the newest 256 of {messages} messages");
         var path = Path.Combine(bin,"Relay",Cosmic.Tools.GameWorkspace.HostConfiguration,"Relay.dll");
         using var source = new ScriptSource(path);
         string scene = Path.Combine(root,"Samples","Games","Relay","Assets","Game.scene.json");

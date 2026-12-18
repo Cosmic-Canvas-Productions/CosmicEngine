@@ -1,6 +1,6 @@
 # Relay · a C# physics game
 
-[Open the course in Studio](../OpenStudio.cmd) to inspect the scripts on the marble, edit a setting, play and undo. [Studio controls](Studio.md#take-a-first-lap) cover the game and scene views.
+In a prepared checkout use `.\OpenStudio.ps1 -Sample Relay -Raster` to inspect the scripts on the marble, edit a setting, play and undo. See [Studio controls](Studio.md#play-and-debug) for the Game and Scene views.
 
 [Play Relay from this checkout](../PlayRelay.cmd) or extract the [Windows C# starter](../build/Cosmic-206/Cosmic-Managed-Windows-x64.zip) and double-click `PlayRelay.cmd`. Use a compatible Vulkan driver and .NET 10 on Windows x64. Keep the extracted game with its assets and native libraries.
 

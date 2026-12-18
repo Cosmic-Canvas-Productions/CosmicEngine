@@ -6,10 +6,10 @@ Start a project from a local glTF or GLB file. Cosmic copies the model and its d
 
 The [Studio kit](OverallProgress.md#verified-local-builds) includes the Meridian source art. Extract the kit into a fresh folder. Use a separate writable folder for your project. The editor uses Vulkan and .NET 10 on Windows. You need the .NET 10 SDK to compile scripts. Only open projects you trust.
 
-1. Open Studio. Press **Ctrl+N** and choose **Import a model**. Set the project name to `Clock`, choose a parent folder and browse to `Meridian\Assets\Source\Meridian.gltf` in the extracted kit.
-2. Enter `0` for the glTF scene, `128` for texture size and `12` for chart density. Enter `Walnut instrument case` and `Engraved bezel` on separate lines in the mesh selection field. Keep strict import enabled by leaving **Allow material approximations** off.
-3. Choose **Import project**, review the two imported meshes and select **Open project**. The first C# build runs in the new editor. The original model and its textures can be moved after import.
-4. Open **Models…** in Assets, press **Ctrl+I** or use **File → Model library**. The library already includes the case and bezel under the project name. Choose **Import model…** and select the original `Meridian.gltf` again. Name this assembly `Meridian gear train`. Enter the seven mesh names shown below, one per line.
+1. Follow [Start from PowerShell](#start-from-powershell) to generate the Clock project from the included Meridian glTF file. Select only `Walnut instrument case` and `Engraved bezel` for the initial project.
+2. Run `OpenStudio.cmd`, choose **Inspect project…** and select the new folder. Review the project before choosing **Open trusted project**. The first C# build runs in Studio.
+3. The Project panel contains the case and bezel. Use **Assets → Import glTF or GLB** to add the rest of the model.
+4. Select `Meridian\Assets\Source\Meridian.gltf` again and name the assembly `Meridian gear train`. Use scene `0` and enter these seven mesh names separated by commas.
 
 ```text
 Solar dial
@@ -21,11 +21,11 @@ Eastern leaf
 Pole star
 ```
 
-![Choosing the second set of meshes in the model library](StudioModelImport.png)
+For placement, material assignment and repair instructions see [Import, place and repair art](Studio.md#import-place-and-repair-art).
 
-5. Choose **Review model**. Check the names, counts and any warnings. This assembly has 11 mesh instances and one additional group, making 12 objects. The source stays in a private staging folder during review. Use **Back** to change the selection. **Add to project** installs the reviewed files, updates the library and backs up the old recipe.
-6. Keep the new assembly selected. Leave the position at the origin and use **Place copy** to complete the clock. The hierarchy, local transforms, material assignments and repeated mesh references travel together. You can use the parent picker, set a custom group name, adjust the uniform scale and place multiple copies with spacing in the parent’s local axes.
-7. Select the placed group and attach the `Move` script in the inspector. Press **F5** and use the horizontal controls. Press **Esc** to return to the edit scene. Save with **Ctrl+S**. To keep the starting scene intact, use **Ctrl+Shift+S** to save a separate document. Use **Ctrl+Shift+E** to [export the game](Export.md).
+5. Choose **Review import**. Check the names, counts and warnings. This assembly has 11 mesh instances and one additional group, making 12 objects. The source stays in a private staging folder during review. **Import** installs the reviewed files, updates the library and backs up the old recipe.
+6. Place the new assembly at the origin to complete the clock. The hierarchy, local transforms, material assignments and repeated mesh references travel together.
+7. Select the placed group and attach the `Move` script in the inspector. Press **F5** and use the horizontal controls. Press **F5** to return to the edit scene. Save with **Ctrl+S**. To keep the starting scene intact, use **Ctrl+Shift+S** to save a separate document. Use **Build → Windows build profiles** to [export the game](Export.md).
 
 ![The review of the staged clock assembly](StudioModelReview.png)
 
@@ -42,7 +42,7 @@ Pole star
 
 ## Start from PowerShell
 
-Run the following in PowerShell 7 from the extracted Studio kit. Use a new destination. The same project API drives the creation dialog and this command. Creation alone does not compile or run C# code.
+Run the following in PowerShell 7 from the extracted Studio kit. Use a new destination. Creation alone does not compile or run C# code.
 
 ```powershell
 $clock = Join-Path (Get-Location) 'My clock'
@@ -52,7 +52,7 @@ $source = '.\Meridian\Assets\Source\Meridian.gltf'
     -Mesh 'Walnut instrument case','Engraved bezel'
 ```
 
-To open it visually, use **Ctrl+Shift+O** and select `Game.cosmicproject`. To connect an agent, generate one of the following [Studio MCP configurations](Studio.md#work-with-an-agent). The first can place accepted models. The second can also add model files.
+To open it visually, use **Ctrl+Shift+O** and select `Game.cosmicproject`. To connect an agent, generate one of the following [Studio MCP configurations](Studio.md#working-with-an-mcp-client). The first can place accepted models. The second can also add model files.
 
 ```powershell
 .\Project.ps1 -Studio -TrustedProject $clock -McpConfig

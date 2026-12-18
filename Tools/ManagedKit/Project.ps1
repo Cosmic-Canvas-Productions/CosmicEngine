@@ -7,6 +7,9 @@ param(
     [Parameter(ParameterSetName='Play')] [Parameter(ParameterSetName='Config')] [Parameter(ParameterSetName='Observe')] [switch] $Diagnostics,
     [Parameter(Mandatory,ParameterSetName='Config')] [switch] $McpConfig,
     [Parameter(Mandatory,ParameterSetName='Studio')] [Parameter(ParameterSetName='Config')] [switch] $Studio,
+    # Accepted for scripts made before the single Studio launcher.
+    # Accepted for scripts that selected the Avalonia preview explicitly.
+    # All Studio invocations use the same installed editor.
     [Parameter(ParameterSetName='Studio')] [Parameter(ParameterSetName='Config')] [switch] $Avalonia,
     [Parameter(ParameterSetName='Studio')] [Parameter(ParameterSetName='Config')] [string] $StudioCache,
     [Parameter(ParameterSetName='Config')] [switch] $McpReadOnly,
@@ -47,18 +50,17 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ($Meridian -and $GameDirectory) { throw 'Choose -Meridian or -GameDirectory.' }
 if (($Avalonia -or $StudioCache) -and !$Studio) {throw 'Use -Avalonia or -StudioCache with -Studio.'}
-if ($McpReadOnly -and !($Studio -and $Avalonia -and $McpConfig)) {throw 'Use -McpReadOnly with -Studio -Avalonia -McpConfig.'}
-if ($StudioProfile -and !$Avalonia -and (!$GameDirectory -or $McpConfig -or $Inspect -or $Observe -or $WithoutScripts)) {
-    throw 'Use -StudioProfile FOLDER with -Studio -Avalonia or when building a trusted -GameDirectory.'
+if ($McpReadOnly -and !($Studio -and $McpConfig)) {throw 'Use -McpReadOnly with -Studio -McpConfig.'}
+if ($StudioProfile -and !$Studio -and (!$GameDirectory -or $McpConfig -or $Inspect -or $Observe -or $WithoutScripts)) {
+    throw 'Use -StudioProfile FOLDER with -Studio or when building a trusted -GameDirectory.'
 }
 if ($Studio) {
-    $hostName=if ($Avalonia) {'Cosmic.Orbit'} else {'Cosmic.Studio'}
-    $editor=Join-Path $PSScriptRoot "bin\$hostName\release\Cosmic.Studio.exe"
+    $editor=Join-Path $PSScriptRoot "bin\Cosmic.Studio\release\Cosmic.Studio.exe"
     if (!(Test-Path -LiteralPath $editor -PathType Leaf)) { throw 'Use the Studio archive to run the Windows editor.' }
     $cache=if ($StudioCache) {$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($StudioCache)}
            else {Join-Path $PSScriptRoot 'StudioCache'}
     $editorArgs=@('--cache',$cache)
-    if ($Avalonia -and $StudioProfile) {
+    if ($StudioProfile) {
         $editorArgs+=@('--profile',$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($StudioProfile))
     }
     if ($McpReadOnly) { $editorArgs+='--mcp-read-only' }

@@ -76,8 +76,13 @@ function Invoke-CosmicTests([string] $TargetName) {
             Invoke-CosmicCommand $check @('--recovery',$bin,"$folder/Recovery")
             Invoke-CosmicCommand $check @('--png')
             Invoke-CosmicCommand $check @('--clock',$repo,$bin)
-            Invoke-CosmicCommand $check @('--timing-studio',$repo,$bin,"$folder/Timing","$folder/StudioCache")
-            Invoke-CosmicCommand dotnet @("$bin/Cosmic.OrbitChecks/$managedConfig/Cosmic.OrbitChecks.dll",'--edit',$repo,"$folder/OrbitEdit")
+            $ui="$bin/Cosmic.OrbitChecks/$managedConfig/Cosmic.OrbitChecks.dll"
+            $assets="$repo/Samples/Games/Meridian/Assets"
+            $null=[IO.Directory]::CreateDirectory("$folder/Scenes")
+            Invoke-CosmicCommand dotnet @($ui,'--pair','--scene',"$assets/Game.scene.json",'--library',"$assets/Game.library.json",
+                '--scripts',"$bin/Meridian/$managedConfig/Meridian.dll",'--reload-scripts','--cache',"$folder/StudioCache",
+                '--save-directory',"$folder/Scenes",'--check',"$folder/Timing",'--raster','--validation')
+            Invoke-CosmicCommand dotnet @($ui,'--edit',$repo,"$folder/OrbitEdit")
         } else {
             $checks="$bin/Cosmic.Checks/$managedConfig/Cosmic.Checks.dll"
             $entry=if ($target -eq 'MCPTests') { 'Cosmic.MCP' } else { 'Cosmic.Tools' }
@@ -155,14 +160,10 @@ function Get-CosmicLaunch($Graph) {
     $parameters=@()
     if ($Command -eq 'Studio') {
         $program="$bin/Cosmic.Studio/$managedConfig/Cosmic.Studio.exe"
-        $parameters=@('--cache',$cache)
         if ($TrustedProject) {
-            $parameters+=@('--project',(Get-Item -LiteralPath $TrustedProject).FullName,'--trust-project')
+            $parameters=@('--project',(Get-Item -LiteralPath $TrustedProject).FullName,'--trust-project','--cache',$cache)
         } else {
-            $copyFolder=Join-Path $paths.Root 'StudioScenes'
-            $null=[IO.Directory]::CreateDirectory($copyFolder)
-            $parameters+=@('--scene',"$repo/Samples/Games/Relay/Assets/Game.scene.json",'--catalog',"$repo/Samples/Games/Orbit/Orbit.assets.json",
-                '--scripts',"$bin/Relay/$managedConfig/Relay.dll",'--reload-scripts','--save-directory',$copyFolder)
+            $parameters=@('--start')
         }
     } else {
         $parameters=@('--pipeline-cache',$cache)

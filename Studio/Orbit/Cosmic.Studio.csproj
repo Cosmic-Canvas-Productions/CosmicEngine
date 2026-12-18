@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>Cosmic.Studio</AssemblyName>
+    <RootNamespace>Cosmic.Studio</RootNamespace>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DisableRuntimeMarshalling>true</DisableRuntimeMarshalling>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <CosmicGraphicsBuild Condition="'$(CosmicGraphicsBuild)' == ''">$(ArtifactsPath)/../Build/win-x64/Desktop</CosmicGraphicsBuild>
+    <CosmicPhysicsBuild Condition="'$(CosmicPhysicsBuild)' == ''">$(ArtifactsPath)/../Build/win-x64/Physics</CosmicPhysicsBuild>
+    <NativeConfiguration>$(Configuration)</NativeConfiguration>
+    <NativeConfiguration Condition="'$(Configuration)' == 'Development'">RelWithDebInfo</NativeConfiguration>
+    <CosmicWorkerBuild>$(CosmicGraphicsBuild)/Studio/Restricted/$(NativeConfiguration)</CosmicWorkerBuild>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Timeline/MotionCurve.cs" LogicalName="Cosmic.Motion" />
+    <EmbeddedResource Include="Timeline/Controller.cs.in" WithCulture="false" LogicalName="Cosmic.Controller" />
+    <EmbeddedResource Include="../../Templates/Inventory.cui" LogicalName="Cosmic.Inventory" />
+    <EmbeddedResource Include="../../Documentation/Studio.md" LogicalName="Guide.Studio" />
+    <EmbeddedResource Include="../../Documentation/StudioPackages.md" LogicalName="Guide.Packages" />
+    <EmbeddedResource Include="../../Templates/Bellwater/README.md" LogicalName="Guide.Bellwater" />
+    <EmbeddedResource Include="Designer/Screen.cs.in" WithCulture="false" LogicalName="Cosmic.Screen" />
+    <PackageReference Include="Avalonia.AvaloniaEdit" Version="[12.0.0]" />
+    <PackageReference Include="Avalonia.BuildServices" Version="[12.0.0]" ExcludeAssets="all" PrivateAssets="all" />
+    <PackageReference Include="Avalonia.Win32" Version="[12.2.2]" />
+    <PackageReference Include="Avalonia.Skia" Version="[12.2.2]" />
+    <PackageReference Include="Avalonia.HarfBuzz" Version="[12.2.2]" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="[12.2.2]" />
+    <ProjectReference Include="../../Tools/Authoring/Cosmic.Authoring.csproj" />
+    <ProjectReference Include="../../Tools/MCP/Transport/Cosmic.Transport.csproj" />
+    <ProjectReference Include="../../Engine/Scripting/Cosmic.csproj" />
+    <ProjectReference Include="../../Engine/UI/Portable/Cosmic.UI.csproj" />
+    <ProjectReference Include="../Api/Cosmic.Editor.UI.csproj" />
+    <ProjectReference Include="../Advanced/Cosmic.Editor.Avalonia.csproj" />
+    <None Include="../../Engine/Renderer/Display.clut" Link="Assets/Display.clut" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Notices.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../Packages/Kit/**/*" Link="Packages/Kit/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(CosmicWorkerBuild)/CosmicGuard.dll;$(CosmicWorkerBuild)/CosmicGuardCheck.exe" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(CosmicWorkerBuild)/CosmicBitmap.exe" Link="Packages/Kit/com.cosmic.bitmap/Worker/CosmicBitmap.exe" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(NuGetPackageRoot)/avalonia.angle.windows.natives/2.1.27548.20260419/LICENSE" Link="licenses/Orbit/ANGLE.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(NuGetPackageRoot)/skiasharp.nativeassets.win32/3.119.4/LICENSE.txt;$(NuGetPackageRoot)/skiasharp.nativeassets.win32/3.119.4/THIRD-PARTY-NOTICES.txt" Link="licenses/Orbit/Skia-%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(NuGetPackageRoot)/harfbuzzsharp.nativeassets.win32/8.3.1.3/LICENSE.txt;$(NuGetPackageRoot)/harfbuzzsharp.nativeassets.win32/8.3.1.3/THIRD-PARTY-NOTICES.txt" Link="licenses/Orbit/HarfBuzz-%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(CosmicPhysicsBuild)/$(NativeConfiguration)/CosmicPhysics.dll" Link="CosmicPhysics.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(CosmicPhysicsBuild)/Jolt.txt" Link="Jolt.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(CosmicGraphicsBuild)/$(NativeConfiguration)/CosmicStudioHost.dll" Link="CosmicNative.dll" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

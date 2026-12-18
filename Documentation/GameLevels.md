@@ -4,11 +4,11 @@ Start with a new **Desk fan** project and a matching Windows Studio kit. This ex
 
 ## Make the two rooms
 
-1. In Studio press **Ctrl+N**, choose **Desk fan** and create a project in a new folder. Choose **Camera** in the hierarchy. Its role here is simply to hold one copy of the script.
-2. Select **New C# script** in the Inspector. Name the class **ChangeShift** and leave attachment enabled. Replace the source with the complete example below. Keep the `[Script(...)]` ID assigned by Studio if it differs from `2`. Save, rebuild and confirm there is exactly one ChangeShift component on Camera. Press **Ctrl+S**.
-3. Press **Ctrl+L** or choose **File → Game levels**. Choose **New level**, select **Copy current scene**, name it **Night** and choose **Create level**. On a fresh project its ID is `1`. The original, called **Start**, keeps ID `0`. Creating a copy keeps the original open.
-4. Select **Night**, choose **Open level** and close the dialog. Select **Rotor** and change `DegreesPerSecond` from `45` to `-90`. Apply the edit and press **Ctrl+S**. Reopen **Game levels** and open **Start**.
-5. Press **F5**, then **Ctrl+Shift+G**. Choose **Pin values**. **Visits** should be 1. Press **Space** with the game viewport focused. The fan reverses, **Visits** becomes 2 and **NightTicks** increases. Holding the key keeps you in Night. Release and press it again to return. The night counter stops and **Visits** becomes 3.
+1. Open a [DeskFan project](Projects.md#your-first-component). Choose **Camera** in the hierarchy. Its role here is simply to hold one copy of the script.
+2. Choose **Tools → Edit C# scripts → New behavior**. Name the class **ChangeShift**. Replace the source with the complete example below. Keep the `[Script(...)]` ID assigned by Studio if it differs from `2`. Choose **Save and build**. Attach one ChangeShift component to Camera in Inspector and save the scene with **Ctrl+S**.
+3. Press **Ctrl+L**, name the level **Night** and choose **Copy current**. On a fresh project its ID is `1`. The original, called **Start**, keeps ID `0`. Creating a copy keeps the original open.
+4. Select **Night**, choose **Open level** in Levels. Select **Rotor** and change `DegreesPerSecond` from `45` to `-90`. Apply the edit and press **Ctrl+S**. Reopen **Levels** and open **Start**.
+5. Press **F5** and select **Camera** to inspect observed script values. **Visits** should be 1. Press **Space** with the game viewport focused. The fan reverses, **Visits** becomes 2 and **NightTicks** increases. Holding the key keeps you in Night. Release and press it again to return. The night counter stops and **Visits** becomes 3.
 
 ```csharp
 using Cosmic;
@@ -67,7 +67,7 @@ public sealed class ChangeShift : Behaviour
 
 In Studio return to Night. Press **F7** to pause, open **Checkpoints** and save a local slot. The save has three records, one each for the level, the rotor angle and the shared work log. Note the visits and night tick count. Stop play with **Esc**. Select the same slot and choose **Restore in play**. The night shift opens paused without adding another visit. Resume and return to Start.
 
-Use **File → Export game** to build a new folder. A fresh export begins in Start when no player save exists. Run `Play.exe`, press Space once, let the rotor spin backwards, then close the game normally. Start the same executable again. It should reopen in Night. The player uses its own local save location. Keep every file in the export together.
+Use [Build → Windows build profiles](Export.md) to build a new folder. A fresh export begins in Start when no player save exists. Run `Play.exe`, press Space once, let the rotor spin backwards, then close the game normally. Start the same executable again. It should reopen in Night. The player uses its own local save location. Keep every file in the export together.
 
 The sample asks the exported player to save after an accepted change. `TryRequestCheckpoint()` can return false when another write is in flight or the host has no active writer. The exit policy also saves the last successful state on clean exit. For a game that must show a save confirmation, check `item.Checkpoint` for completion and errors. A request alone does not establish that a file reached disk.
 
@@ -89,7 +89,7 @@ Only the last held-button state carries across a live crossing. Startup receives
 
 ## See where a level change spent time
 
-In **Game progress** (Ctrl+Shift+G), choose a level change below the observed fields. The newest entry follows play. Select an earlier one to keep it on screen until it leaves the last 32 attempts, or clear **Live updates** to hold the whole display. Each change shows its destination and the saved game clock. Point at the timings for more detail.
+Run the player with `--diagnostics` or request `play_levels` through MCP. Check the following timing fields for each transition.
 
 - **Lead** is how early the game requested preparation. A direct `TryEnter` has no lead.
 - **Setup** includes request setup, any wait for old resources to retire and scheduling. **Worker** measures loading and preparation on the worker, including I/O. Their sum is total preparation time.
@@ -102,7 +102,7 @@ Agents can pass `recent` from 0 to 32 to `play_levels`. `last` contains the most
 
 ## Stream model assets by level
 
-For an imported model project with at least one registered destination, open **Export game** and choose **Stream assets by level**. The project still uses one shared model library. The export adds `Assets/Game.cindex` beside the regular `Game.cpack`. The index lists the model pages each saved scene can use, including hidden objects, material overrides and reusable objects. Leave the option off to use the original loader. The editor keeps its editable library in either mode.
+For an imported model project with at least one registered destination, open **Build → Windows build profiles** and choose **Stream indexed levels**. The project still uses one shared model library. The export adds `Assets/Game.cindex` beside the regular `Game.cpack`. The index lists the model pages each saved scene can use, including hidden objects, material overrides and reusable objects. Leave the option off to use the original loader. The editor keeps its editable library in either mode.
 
 You can also export the saved version of your game from the kit. Replace the paths with your project and a fresh destination.
 
@@ -125,7 +125,7 @@ The player prints bytes for `largest`, `maxUpload`, `overlap` and `together` dur
 
 During play, `--diagnostics` reports actual page reads, reused bytes, the active CPU selection, the payload high-water mark, upload bytes, tracked graphics allocations and graphics installation time at each successful crossing. A full preload drops the CPU model arrays after startup. On demand, pages shared with the last installed selection can be reused. A destination that needs different bindings can still pause the game while the renderer installs them, especially with ray tracing. Use `TryPrepare` to get disk reads and CPU work out of the way early. Provide a visible model in Start for on-demand play.
 
-Studio measures the current edit and the saved levels when you enable streaming. The minimum sizes include shared model data once. Hover over the estimate to see which level IDs need the most memory. The mode updates as you edit the limits. A low CPU or upload limit keeps **Export game** disabled.
+Save the streaming profile and choose **Review build**. Check any CPU, upload, GPU or preload limit reported by the review before choosing **Export**. Include the start scene and at least one other level in a model library project.
 
 A client with `-AllowProjectExport` can copy `streamingDefaults` from `studio_export_info` into the optional `streaming` object of `studio_export_game`. Send all four integer fields `assetMiB`, `uploadMiB`, `gpuMiB` and `preloadMiB` along with the exact `revision` and `sources`. Omit `streaming` for a regular build. Both paths create a new folder. The player reads the chosen limits from its verified manifest and refuses command-line overrides. Pass `measureStreaming=true` to `studio_export_info` for `streamingCosts`. The response lists the exact bytes, the IDs that determine each minimum and the four rounded limits `minimumAssetMiB`, `minimumUploadMiB`, `preloadAssetMiB` and `preloadUploadMiB`. Measurement runs without compiling the project or writing a player. GPU capacity still requires a play test.
 

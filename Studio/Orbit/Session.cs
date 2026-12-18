@@ -28,6 +28,7 @@ internal sealed partial class Session : IDisposable
     internal readonly CancellationTokenSource Stop = new();
     internal CancellationToken Token => Stop.Token;
     internal bool Ready { get; private set; }
+    internal string? StartupIssue { get; private set; }
     internal bool Closed { get; private set; }
     internal bool Writing { get; private set; }
     internal bool Compiling {get; private set;}
@@ -108,8 +109,7 @@ internal sealed partial class Session : IDisposable
             Player=new(Project,Tools,e=>UIThread.UIThread.Post(()=>Error(e)),RequestFrame);
             Debugger=new(this,source);
             Tools.PlayingContinuously=()=>Player.Stream.Running;
-            Player.Stream.AllowOutput=Project.Sounds!=null && options.Check==null;
-            Player.Stream.EnableOutput(Player.Stream.AllowOutput);
+            ConfigureSoundOutput();
             Tools.Invalidated+=Invalidate;
             if (Options.Saves!=null && options.Check==null)
             {
@@ -138,12 +138,17 @@ internal sealed partial class Session : IDisposable
                 {
                     starting=Game.Start(Tools,Token);
                     var result=await starting;
-                    if (!result.Succeeded) Report(result.Issue+" "+result.Output,true);
+                    if (!result.Succeeded)
+                    {
+                        StartupIssue=result.Issue ?? "Scripts need repair";
+                        Report(StartupIssue+" "+result.Output,true);
+                    }
                 }
                 else Report("Safe mode · project compilation and optional tools disabled");
             }
             catch (Exception e) when (e is IOException or InvalidOperationException or InvalidDataException or System.Text.Json.JsonException)
             {
+                StartupIssue=e.Message;
                 Report("Project opened for repair · "+e.Message,true);
             }
             if (Closed) return;

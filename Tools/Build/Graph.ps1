@@ -17,8 +17,7 @@ function Get-CosmicGraph([string] $Name) {
         $projects['Cosmic.Player']='Player/Managed/Cosmic.Player.csproj'
     }
     if ($studio) {
-        $projects['Cosmic.Studio']='Studio/Editor/Cosmic.Studio.csproj'
-        $projects['Cosmic.Orbit']='Studio/Orbit/Cosmic.Orbit.csproj'
+        $projects['Cosmic.Studio']='Studio/Orbit/Cosmic.Studio.csproj'
     }
     if ($studio -and $player) { $desktop.Add('CosmicDesktopHosts') }
     elseif ($studio) { $desktop.Add('CosmicEditorHost') }
@@ -54,6 +53,7 @@ function Get-CosmicGraph([string] $Name) {
             }
             $projects['Cosmic.StudioChecks']='Tests/Managed/StudioChecks/Cosmic.StudioChecks.csproj'
             $projects['Cosmic.OrbitChecks']='Tests/Managed/OrbitChecks/Cosmic.OrbitChecks.csproj'
+            $projects['Meridian']='Samples/Games/Meridian/Meridian.csproj'
             $projects['Relay']='Samples/Games/Relay/Relay.csproj'
         }
         'Windows' { $jobs.Desktop=@() }
@@ -64,7 +64,6 @@ function Get-CosmicGraph([string] $Name) {
         $projects['Relay']='Samples/Games/Relay/Relay.csproj'
         $projects['Meridian']='Samples/Games/Meridian/Meridian.csproj'
     }
-    if ($Command -eq 'Studio' -and !$TrustedProject) { $projects['Relay']='Samples/Games/Relay/Relay.csproj' }
     if ($desktop.Count) { $jobs.Desktop=$desktop.ToArray() }
     if (!$jobs.Count -and !$projects.Count -and $Name -notin 'BuildPolicy','Shader') { throw "Unknown build target $Name" }
     [pscustomobject]@{
@@ -98,7 +97,7 @@ function Get-CosmicSuite([string] $Name) {
 function Select-CosmicSuites([string[]] $ChangedFiles) {
     $selected = foreach ($path in $ChangedFiles) {
         switch -Regex ($path.Replace('\','/')) {
-            '^Documentation/(OrbitStudio|StudioPackages)\.md$|^Templates/Bellwater/README\.md$' { 'Studio'; continue }
+            '^Documentation/(Studio|StudioPackages)\.md$|^Templates/Bellwater/README\.md$' { 'Studio'; continue }
             '\.md$|^Documentation/' { continue }
             '^Tools/Performance/|^Tests/(Performance.*|FailureReport|Telemetry(Play|Scene|Travel)|(Travel|Startup)Comparison)\.py$' { 'Performance'; continue }
             '^Engine/Core/(FailureJournal|TraceOutput|Telemetry)\.|^Tests/Telemetry\.cpp$' { 'Core'; 'Performance'; continue }
@@ -108,7 +107,7 @@ function Select-CosmicSuites([string[]] $ChangedFiles) {
             '^Player/|^Samples/Games/Orbit/' { 'Player'; continue }
             '^Engine/(Renderer|Diagnostics)/|^Tests/(RenderGraph|BenchmarkRecorder|Film)\.' { 'Renderer'; continue }
             '^Studio/|^Tests/Managed/(StudioChecks|OrbitChecks)/|^Tests/ViewportTransport/|^Tests/((Controls|StudioControllers)\.cpp|ControllerFixture\.hpp)$' { 'Studio'; continue }
-            '^OpenOrbit\.ps1$|^Tools/StudioKit/|^Tests/Phase3/|^Tests/Managed/TestAssets/CheckDesktop\.cs$' { 'Studio'; continue }
+            '^OpenStudio\.(cmd|ps1)$|^Tools/StudioKit/|^Tests/Phase3/|^Tests/Managed/TestAssets/CheckDesktop\.cs$' { 'Studio'; continue }
             '^Tools/ManagedKit/Project\.ps1$' { 'Managed'; 'Studio'; continue }
             '^Engine/UI/|^Tests/(Canvas|WindowsText)\.cpp$' { 'Managed'; 'Player'; 'Studio'; continue }
             '^Tools/MCP/' { 'MCP'; continue }

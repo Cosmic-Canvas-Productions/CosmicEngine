@@ -88,8 +88,8 @@ foreach ($replay in 'Crossing.creplay','Keyboard.creplay') {
     Copy-ReviewItem $run "$stage/Replays" $replay (Get-ReviewHash "$run/$replay")
 }
 $launch=@{
-    'Open Studio'='"%~dp0Studio\bin\Cosmic.Orbit\release\Cosmic.Studio.exe" --start'
-    'Inspect Bellwater'='"%~dp0Studio\bin\Cosmic.Orbit\release\Cosmic.Studio.exe" --inspect "%~dp0Bellwater" --raster'
+    'Open Studio'='"%~dp0Studio\bin\Cosmic.Studio\release\Cosmic.Studio.exe" --start'
+    'Inspect Bellwater'='"%~dp0Studio\bin\Cosmic.Studio\release\Cosmic.Studio.exe" --inspect "%~dp0Bellwater" --raster'
     'Play Bellwater'='"%~dp0Player\Play.exe" --raster'
     'Watch crossing'='"%~dp0Player\Play.exe" --raster --replay-live "%~dp0Replays\Crossing.creplay" --no-checkpoints'
 }
@@ -151,7 +151,7 @@ try {
     }
     # PowerShell returns immediately from an unpiped WinExe. Wait for the
     # actual GUI process, including renderer shutdown and validation.
-    $start=[Diagnostics.ProcessStartInfo]::new("$review/Studio/bin/Cosmic.Orbit/release/Cosmic.Studio.exe")
+    $start=[Diagnostics.ProcessStartInfo]::new("$review/Studio/bin/Cosmic.Studio/release/Cosmic.Studio.exe")
     $start.WorkingDirectory=$check
     $start.UseShellExecute=$false
     $start.CreateNoWindow=$true

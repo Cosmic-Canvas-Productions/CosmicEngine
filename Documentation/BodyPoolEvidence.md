@@ -4,7 +4,7 @@
 
 ## Membership and rollback
 
-[Scene validation](../Engine/Physics/Validation.hpp) requires a suspended body to start without linear or angular velocity. [Studio](StudioSuspension.png) clears those velocities when applying the setting. The [play inspector](StudioParked.png) distinguishes a parked body from one resting in the solver. [Editor tests](../Tests/Managed/StudioChecks/BodyEditorTests.cs) cover changes on each motion type, independent edits, conflicting changes, selection and undo.
+[Scene validation](../Engine/Physics/Validation.hpp) requires a suspended body to start without linear or angular velocity. [Studio](StudioSuspension.png) clears those velocities when applying the setting. The [play inspector](StudioParked.png) distinguishes a parked body from one resting in the solver. [Editor tests](https://github.com/Cosmic-Canvas-Productions/CosmicEngine/blob/618496d8ef7be5a54ca1d06ffc0bc0d770ba2c1d/Tests/Managed/StudioChecks/BodyEditorTests.cs) cover changes on each motion type, independent edits, conflicting changes, selection and undo.
 
 The [solver](../Engine/Physics/Physics.cpp) validates a batch and its proposed membership before modifying the live world. A transition has to be the first command for its slot. A resumed dynamic body can receive an impulse immediately. A kinematic target must wait until the following tick. Rejected inputs drop the staged changes, so a native caller can retry with the previous stamp. During gameplay an unhandled failure aborts that play session and preserves the authored world.
 

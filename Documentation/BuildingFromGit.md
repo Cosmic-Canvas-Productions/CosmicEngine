@@ -1,6 +1,6 @@
 # Building Cosmic from Git
 
-Use `codex/phase-3` for the [Avalonia and WPF review](Phase3Report.md). Its implementation checkpoint is `033b6e3` on top of the Phase 2 commit `f15065e`. Earlier phase branches and `main` remain separate. Use the [Studio checks](OrbitVerification.md) for the current toolchain and external fixtures. The [gallery and measurement snapshot](StudioReview/README.md) work from Git without a build.
+Use `codex/phase-3` for the [Windows review](Phase3Report.md). The Avalonia application builds as `Cosmic.Studio` and is the only editor. Earlier phase branches and `main` remain separate. Use the [Studio checks](OrbitVerification.md) for the current toolchain and external fixtures. The [gallery and measurement snapshot](StudioReview/README.md) work from Git without a build.
 
 From an authenticated machine, choose an unused destination. A developer already on the right branch can build in place.
 
@@ -45,7 +45,7 @@ The corresponding low-level commands are `cmake --preset core`, `cmake --build -
 .\Cosmic.ps1 Run -Sample Lightwell -Configuration Release
 ```
 
-Choose the command you need. StudioKit assembles the matched hosts and dependencies. Packaging is separate. Use `.\Cosmic.ps1 Studio` for the Relay example, or `.\Cosmic.ps1 Studio -TrustedProject 'D:\Games\My project'` for a trusted development project. Pinned installations and standalone exports retain their own launch paths. See [project compatibility](Phase1CCompatibility.md).
+Choose the command you need. StudioKit builds the editor, player and their dependencies. Packaging is separate. Use `.\Cosmic.ps1 Studio` for the project chooser, or `.\Cosmic.ps1 Studio -TrustedProject 'D:\Games\My project'` for a trusted development project. After the Release Studio suite, `.\OpenStudio.ps1 -Sample Relay -Raster` opens Relay without a rebuild. Pinned installations and standalone exports retain their own launch paths. See [project compatibility](Phase1CCompatibility.md).
 
 ### Without Sponza
 

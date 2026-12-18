@@ -1,6 +1,6 @@
 # Repeating the Windows Studio checks
 
-[Editor guide](OrbitStudio.md) · [Verification record](Phase3Report.md) · [Build guide](Phase1CBuild.md)
+[Editor guide](Studio.md) · [Verification record](Phase3Report.md) · [Build guide](Phase1CBuild.md)
 
 Run from a trusted checkout in PowerShell 7.4 or newer. Use the Windows toolchain in [Building from Git](BuildingFromGit.md), .NET 10 SDK, the Vulkan SDK including validation and Slang, a compatible GPU, Git and a real interactive desktop. The extended coverage includes real windows, mixed scale factors, worker processes, private project files, two interrupted processes and temporary local Git repositories. Keep other GPU workloads stopped. Let the checks move and close their windows without interference.
 
@@ -52,7 +52,7 @@ Use a fresh destination below out for each invocation. The [driver](../Tests/Pha
 .\Tests\Phase3\VerifyOrbit.ps1 -Destination out\Phase3\Timing01 -Group Timing -Cycles 120 -Frames 10800
 ```
 
-Read Inputs.json, Stages.json, Logs, Summary.json and each exercise directory. A deliberate interruption of an extension constructor exits with 37 and the interrupted scene process exits with 73. Both must pass the follow-up recovery checks. The timing runs compare 1280 × 720 raster Meridian views on the same display. Arrival is the time to an accepted bitmap. Lifetime reports managed allocation for the process, including desktop framework and test costs. Use `-Cycles 300 -Frames 108000` for about 30 minutes at 60 FPS after Play and Stop transitions. Memory and total CPU time are also sampled once a minute with their overhead included. Forced collections occur outside measured continuous rendering. The fixed simulation runs independently of display cadence.
+Read Inputs.json, Stages.json, Logs, Summary.json and each exercise directory. A deliberate interruption of an extension constructor exits with 37 and the interrupted scene process exits with 73. Both must pass the follow-up recovery checks. The timing runs measure 1280 × 720 raster Meridian views on the same display. Arrival is the time to an accepted bitmap. Lifetime reports managed allocation for the process, including desktop framework and test costs. Use `-Cycles 300 -Frames 108000` for about 30 minutes at 60 FPS after Play and Stop transitions. Memory and total CPU time are also sampled once a minute with their overhead included. Forced collections occur outside measured continuous rendering. The fixed simulation runs independently of display cadence.
 
 The Launch group opens Home and prepares a fresh copy of the Meridian sample. Each of six editor processes uses that project and its own output folder. Pass 0 incurs a project script build and seeds a local pipeline cache. The next five can reuse the project receipt and cache. Inspect `Launch/Launch.json` for hit flags. Windows process creation time includes loading .NET and setting up the test desktop. Ready means the later of workspace initialization and the first accepted Scene bitmap. First Play is measured separately after the opening screenshot, from the command to the first Game bitmap. Check mode suppresses audio device opening and recovery writes. These timings exclude physical display scanout.
 
@@ -69,6 +69,20 @@ Run the integrated `.\Cosmic.ps1 Verify -Full -Offline` once the focused checks 
 The script writes Stages.json and Match.json. Both game exports should also run by double-clicking Play.exe with Studio closed. Do not copy only the executable. Retain its accompanying runtime, content, licenses and manifest.
 
 The Studio exercise enters numeric positions through the public placement form and uses Inspector inputs, component searches, camera, physics, designer, script and build tools. It plays once using the same fixed input timeline as MCP for comparison. An independent real-time crossing uses the Game view's routed Space and movement key events and the debugger's recording controls. `Keyboard.json` records actual event ticks. A second standalone replay checks that recording against its world, HUD and audio. These are automated input tests.
+
+## Check a single-editor installation
+
+Point `$kit` at a trusted, freshly extracted Studio kit. From the repository root, run the following in PowerShell 7. The checks reserve new output directories and execute test project code. They verify the installation fingerprint, permissions, upgrade planning, invalid inputs, launch feedback and recovery from a failed copy upgrade. The package checks also remove the worker guard and insert a duplicate editor in disposable copies with recalculated fingerprints. Both copies must fail validation.
+
+```powershell
+$kit = Join-Path $windows 'StudioKit\Studio & games Ω'
+$tools = '.\out\Managed\bin\Cosmic.Tools\release\Cosmic.Tools.dll'
+python -B .\Tests\Compatibility.py --trusted-kit $kit --output .\out\Phase3\SingleCheck --development $tools
+```
+
+For the transition check add `--trusted-dual OLD_KIT` with a previous two-editor distribution that shares the script API. In a separate run and folder use `--trusted-previous OLD_KIT` for the older API. The optional `--archive DIR` reads historical metadata. `--trusted-224 DIR` executes an independently trusted installation to generate a disposable legacy game. The [delivery checks](../Tests/Phase3/Delivery/README.md) include a base-runtime launch, shared-session UI Automation, package loading, four installed performance runs and an independent player dependency audit.
+
+The project name and assembly are `Cosmic.Studio`. `Studio/Orbit` contains its source. `Cosmic.OrbitChecks` is the Avalonia UI test executable. The Orbit sample and its native player are separate from the editor.
 
 ## Reproduce the review ZIPs
 
@@ -98,4 +112,4 @@ $switchyard = Join-Path $windows 'Switchyard\Switchyard-Windows-x64.zip'
 
 [VerifyGames](../Tests/Phase3/VerifyGames.ps1) runs the existing Studio clients on the installed Avalonia host. `-TrustedHistory build` is only for a trusted, preserved Phase 1B working directory with its input manifest and checks. Omit it on a fresh machine and mark historical Moonwake and Sunspire unverified. For a focused repeat, add `-Game Relay,Meridian`. See the stage logs and `Summary.json`.
 
-The Starline reference run rebuilds the project, makes the editable archive, drives the original editor, verifies the player, and records the full replay. Allow at least 7 GiB free for the full recording beyond the other outputs. The exact reference images are machine-sensitive. Keep mismatches with the hardware and driver record. [VerifyStarline](../Tests/Phase3/VerifyStarline.ps1) opens a separate copy of the archive using the same kit, runs the original MCP routes on Avalonia, compares decoded frames with the WPF reference and verifies the exported player. Never reuse a reference directory from another installation.
+The Starline reference run rebuilds the project, makes the editable archive, drives Studio, verifies the player, and records the full replay. Allow at least 7 GiB free for the full recording beyond the other outputs. The exact reference images are machine-sensitive. Keep mismatches with the hardware and driver record. [VerifyStarline](../Tests/Phase3/VerifyStarline.ps1) opens a separate copy of the archive using the same kit, repeats the MCP routes in a fresh session, compares decoded frames with the first run and verifies the exported player. Never reuse a reference directory from another installation.

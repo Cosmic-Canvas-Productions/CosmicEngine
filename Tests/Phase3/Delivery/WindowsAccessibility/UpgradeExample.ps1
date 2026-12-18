@@ -44,7 +44,7 @@ $matched=dotnet $cli --project-health $dest|ConvertFrom-Json
 if($LASTEXITCODE -or !$matched.ready -or $matched.objects.Count -ne 349){throw 'Upgraded copy failed the project check'}
 $pin=Get-Content -LiteralPath "$dest/Game.cosmicversion" -Raw|ConvertFrom-Json
 if($pin.preferredEngine.contentId -cne $p.plan.contentId -or $pin.projectId -cne $initial.project){throw 'Wrong new pin or project identity'}
-$launch=[Diagnostics.ProcessStartInfo]::new("$kit/bin/Cosmic.Orbit/release/Cosmic.Studio.exe")
+$launch=[Diagnostics.ProcessStartInfo]::new("$kit/bin/Cosmic.Studio/release/Cosmic.Studio.exe")
 $launch.UseShellExecute=$false
 $launch.WorkingDirectory=$d
 $launch.RedirectStandardError=$true

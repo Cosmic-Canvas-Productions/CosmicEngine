@@ -1,24 +1,24 @@
 # Export a Windows game
 
-Use **File → Export game** in a trusted Cosmic project to make a local Windows x64 build. Copy the complete output folder to play it. Launch `Play.exe`. The player runs without Studio or the C# SDK. It needs the .NET 10 x64 runtime, the native Windows runtime dependencies and a compatible Vulkan driver. This is a [framework-dependent .NET application](https://learn.microsoft.com/en-us/dotnet/core/deploying/).
+Use **Build → Windows build profiles** in a trusted Cosmic project to make a local Windows x64 build. Copy the complete output folder to play it. Launch `Play.exe`. The player runs without Studio or the C# SDK. It needs the .NET 10 x64 runtime, the native Windows runtime dependencies and a compatible Vulkan driver. This is a [framework-dependent .NET application](https://learn.microsoft.com/en-us/dotnet/core/deploying/).
 
 **Only build and run trusted projects.** Compilation can execute project code. Verification loads assemblies. A SHA-256 digest can help identify modifications, but someone who replaces a game can also replace its manifest. Keep builds local while clean-machine testing, dependency review and distribution rights are outstanding.
 
-![The export dialog in Cosmic Studio](StudioExport.png)
+[Studio build and player instructions](Studio.md#profile-build-and-play-outside-studio)
 
 ## From Studio
 
-1. Open a [C# project](Projects.md), for example [Balance](Balance.md). Stop play and finish any outstanding edits in the inspector and code editor. Apply the scene changes you want. Save the C# files.
-2. Choose **File → Export game** or press **Ctrl+Shift+E**. Check the game name and whether the scene has unsaved edits. Studio exports the current applied scene, including changes you have yet to save. It leaves the scene file and undo history alone.
-3. Choose a **new game folder**. The default is under `Builds` in the project. You can specify another existing parent. Select **Export game**.
-4. Watch the five stages. Studio captures the scene, copies the player, compiles the saved scripts, verifies the candidate and publishes the folder. Use **Cancel** to interrupt preparation before publication.
-5. Choose **Open folder**, then launch `Play.exe`. Close it before replacing or moving its files. To keep an earlier build, give each export a fresh name.
+1. Open a [C# project](Projects.md), for example [Balance](Balance.md). Stop Play, finish outstanding edits in Inspector and save the scene and C# source.
+2. Choose **Build → Windows build profiles**. Select a profile and review its scene, audio, level, size and streaming requirements. **Save profile** writes changes to the shared project settings.
+3. Choose **Review build** and check the profile, scene and sources. A profile can require a saved scene. Resolve any problems before exporting.
+4. Choose **Export**. Studio prepares the game under a fresh name, builds the saved scripts, verifies the candidate and publishes the folder. Follow progress in Activity.
+5. Open the reported directory and launch `Play.exe`. Keep the whole directory together.
 
 If compilation fails, correct the current source and build again. Export always compiles the saved files even if Studio has an older working assembly in memory. If the scene or sources changed, read the new state, review the edits and retry. A failed operation does not replace an older build. The [exporter](../Tools/Authoring/Projects/GameExport.cs) stages in a sibling directory and uses a final [directory move](https://learn.microsoft.com/en-us/dotnet/api/system.io.directory.move?view=net-10.0). Temporary directories may remain after a process crash or failed cleanup.
 
 ## From PowerShell
 
-Extract the [Studio kit](../build/Cosmic-206/Cosmic-Studio-Windows-x64.zip) or [managed starter](../build/Cosmic-206/Cosmic-Managed-Windows-x64.zip) into a writable directory. Run this from the extracted kit with PowerShell 7 and the .NET 10 SDK. It creates a new project and a separate output directory. Both names must be available.
+Extract the [Studio kit](Studio.md#start-in-an-extracted-studio-kit) or [managed starter](../Tools/ManagedKit/README.md) into a writable directory. Run this from the extracted kit with PowerShell 7 and the .NET 10 SDK. It creates a new project and a separate output directory. Both names must be available.
 
 ```powershell
 .\NewGame.ps1 -Template Balance -Destination .\Counterweight -Name Counterweight
@@ -41,7 +41,7 @@ Choose the export permission only for a trusted local project and a trusted clie
 2. Pass the exact `revision` and `sources` back to `studio_export_game`. If either changed, review the latest state before deciding what to export.
 3. The receipt includes a project-relative `directory`, `manifest` SHA-256, byte and file counts, player capabilities and elapsed time. The editor chooses a fresh name in `Builds`. A client cannot supply an export destination, overwrite a build or launch a game with these tools.
 
-Export permission is independent of `-AllowProjectAuthoring` and `-AllowCopies`. It authorizes building saved source. Reading individual files and editing scripts have a [separate permission](Projects.md). When a build fails, check the local console. See [the editor implementation](../Studio/Editor/GameExport.cs) and [the client checks](../Tests/Managed/StudioChecks/ExportAgent.cs).
+Export permission is independent of `-AllowProjectAuthoring` and `-AllowCopies`. It authorizes building saved source. Reading individual files and editing scripts have a [separate permission](Projects.md). When a build fails, check the local console. See [the editor implementation](../Studio/Orbit/Projects/BuildPanel.cs) and [the client checks](../Tests/Managed/StudioChecks/ExportAgent.cs).
 
 ## What the folder contains
 

@@ -38,16 +38,18 @@ Assert-Rule ((Get-CosmicGraph MCP).Managed.Contains('Cosmic.MCP') -and
 Assert-Rule ((Get-CosmicGraph CLI).Managed.Contains('Cosmic.Tools') -and
     !(Get-CosmicGraph CLI).Managed.Contains('Cosmic.MCP')) 'independent CLI'
 Assert-Rule ((Get-CosmicGraph StudioKit).Managed.Contains('Cosmic.MCP')) 'kit includes dedicated agent'
-Assert-Rule ((Get-CosmicGraph StudioKit).Managed.Contains('Cosmic.Orbit') -and (Get-CosmicGraph StudioKit).Managed.Contains('Cosmic.Studio')) 'both desktop frontends'
-Assert-Rule (!(Get-CosmicGraph Player).Managed.Contains('Cosmic.Orbit')) 'no desktop in player'
+$studioGraph=(Get-CosmicGraph StudioKit).Managed
+Assert-Rule ($studioGraph['Cosmic.Studio'] -eq 'Studio/Orbit/Cosmic.Studio.csproj' -and
+    !$studioGraph.Contains('Cosmic.Orbit') -and !(Test-Path "$repo/Studio/Editor/Cosmic.Studio.csproj")) 'single Studio project'
+Assert-Rule (!(Get-CosmicGraph Player).Managed.Contains('Cosmic.Studio')) 'no desktop in player'
 foreach ($key in 'Core','Headless','Runtime','Player','CLI','MCP','Studio','StudioKit','Orbit','Meridian','Relay','Switchyard','Starline','StudioTests') {
     foreach ($project in (Get-CosmicGraph $key).Managed.Values) {
         if (![IO.File]::Exists((Join-Path $repo $project))) { throw "Missing $key project at $project" }
     }
 }
 foreach ($project in 'Tools/Authoring/Cosmic.Authoring.csproj','Tools/MCP/Transport/Cosmic.Transport.csproj',
-        'Tools/CommandLine/Cosmic.Tools.csproj','Tools/MCP/Cosmic.MCP.csproj','Studio/Editor/Cosmic.Studio.csproj',
-        'Studio/Orbit/Cosmic.Orbit.csproj','Studio/Api/Cosmic.Editor.UI.csproj','Studio/Advanced/Cosmic.Editor.Avalonia.csproj') {
+        'Tools/CommandLine/Cosmic.Tools.csproj','Tools/MCP/Cosmic.MCP.csproj',
+        'Studio/Orbit/Cosmic.Studio.csproj','Studio/Api/Cosmic.Editor.UI.csproj','Studio/Advanced/Cosmic.Editor.Avalonia.csproj') {
     $file=Join-Path $repo $project
     $model=[xml](Get-Content -LiteralPath $file -Raw)
     foreach ($reference in $model.SelectNodes('//ProjectReference')) {
@@ -63,12 +65,12 @@ Assert-Rule (!(Select-String -LiteralPath "$repo/cmake/Hosts.cmake" -Pattern 'Sa
 Assert-Rule (!(Get-CosmicGraph Scripting).Native.Count) 'independent scripting API'
 Assert-Rule (!(Get-CosmicGraph Runtime).Managed.Count) 'native runtime'
 Assert-Rule (@(Select-CosmicSuites @('README.md','Documentation/Phase1C.md')).Count -eq 0) 'documentation alone'
-foreach ($resource in 'Documentation/OrbitStudio.md','Documentation/StudioPackages.md','Templates/Bellwater/README.md') {
+foreach ($resource in 'Documentation/Studio.md','Documentation/StudioPackages.md','Templates/Bellwater/README.md') {
     Assert-Rule ((Select-CosmicSuites @($resource)) -eq 'Studio') 'embedded Studio guide'
 }
-Assert-Rule ((Select-CosmicSuites @('Studio/Editor/Program.cs')) -eq 'Studio') 'editor change'
+Assert-Rule ((Select-CosmicSuites @('Studio/Orbit/Program.cs')) -eq 'Studio') 'editor change'
 $desktopChanges=@(Select-CosmicSuites @('Tests/Phase3/StageReview.ps1','Tests/Managed/TestAssets/CheckDesktop.cs',
-    'OpenOrbit.ps1','Tools/StudioKit/StageGuides.ps1','Tests/Controls.cpp','Tests/StudioControllers.cpp','Tests/ControllerFixture.hpp'))
+    'OpenStudio.cmd','OpenStudio.ps1','Tools/StudioKit/StageGuides.ps1','Tests/Controls.cpp','Tests/StudioControllers.cpp','Tests/ControllerFixture.hpp'))
 Assert-Rule (($desktopChanges -join ',') -ceq 'Studio') 'desktop integration avoids unrelated targets'
 if ($IsWindows) {
     $controls=(Get-CosmicGraph StudioTests).Native.Desktop
@@ -88,7 +90,7 @@ Assert-Rule (($telemetry -join ',') -eq 'Core,Performance') 'recorder changes in
 $performance=@(Select-CosmicSuites @('Tools/Performance/Trace.py','Tests/TravelComparison.py','Tests/StartupComparison.py',
                                    'Tests/FailureReport.py','Tests/TelemetryPlay.py','Tests/TelemetryScene.py'))
 Assert-Rule (($performance -join ',') -eq 'Performance') 'trace tool changes avoid desktop builds'
-$choices=@(Select-CosmicSuites @('Engine/Scripting/Project.cs','Studio/Editor/Program.cs','Tools/MCP/Program.cs'))
+$choices=@(Select-CosmicSuites @('Engine/Scripting/Project.cs','Studio/Orbit/Program.cs','Tools/MCP/Program.cs'))
 Assert-Rule (($choices -join ',') -ceq 'Managed,MCP,Studio') 'shared API selects all managed suites once'
 $graphs=@(foreach ($choice in $choices) { Get-CosmicGraph (Get-CosmicSuite $choice) })
 $combined=Merge-CosmicTestGraphs $graphs
@@ -100,6 +102,22 @@ Assert-Rule ($all.Native.Headless.Count -eq 0 -and $all.Native.Physics.Count -eq
 $fixture=Join-Path $base "Tests/BuildPolicy-$([guid]::NewGuid().ToString('N'))"
 $logs=Join-Path $fixture 'Temporary/BuildLogs'
 $null=[IO.Directory]::CreateDirectory($logs)
+& {
+    $Command='Studio'
+    $managedConfig='release'
+    $paths=@{Managed="$fixture/Managed";Cache="$fixture/Cache"}
+    $folder=[IO.Directory]::CreateDirectory("$fixture/Managed/bin/Cosmic.Studio/release").FullName
+    $app=Join-Path $folder 'Cosmic.Studio.exe'
+    $null=New-Item -ItemType File -Path $app
+    $graph=Get-CosmicGraph Studio
+    $picker=Get-CosmicLaunch $graph
+    Assert-Rule ($picker.FileName -eq $app -and ($picker.ArgumentList -join ',') -ceq '--start') 'Studio starts with project inspection'
+    $TrustedProject=[IO.Directory]::CreateDirectory("$fixture/Games & projects Ω").FullName
+    $open=Get-CosmicLaunch $graph
+    Assert-Rule ($open.FileName -eq $app -and $open.ArgumentList[0] -ceq '--project' -and
+        $open.ArgumentList[1] -ceq $TrustedProject -and $open.ArgumentList[2] -ceq '--trust-project' -and
+        !$open.UseShellExecute) 'explicit trust on the same Studio executable'
+}
 & {
     $sample=Join-Path $fixture 'Comparison'
     $null=[IO.Directory]::CreateDirectory("$sample/Assets")

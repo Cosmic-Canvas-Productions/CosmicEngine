@@ -1,19 +1,19 @@
 # Create a game in Cosmic
 
-Start with [Cosmic Studio for Windows](../build/Cosmic-206/Cosmic-Studio-Windows-x64.zip), a writable folder and the .NET 10 SDK with Windows desktop support. Extract the entire archive and open `OpenStudio.cmd`. Existing projects can contain build steps and scripts that run with your account’s privileges. **Only open projects and builds you trust.**
+Start with a [current Cosmic Studio kit](Studio.md#start-in-an-extracted-studio-kit), a writable folder and the .NET 10 SDK. Open `OpenStudio.cmd`. Choose **New project** for an editable library of shapes and materials or use the kit scripts below to generate a template. Existing projects can contain build steps and scripts that run with your account's privileges. **Only open projects and builds you trust.**
 
-The first viewport can take a few seconds while Studio prepares Vulkan pipelines. The kit shares a disposable graphics cache across projects it launches. On the [test PC](EditingEvidence.md), the first view with an empty cache took about 14 seconds. With Relay already open, a newly created game reached its first image in about four seconds at the median. You can check the build status in Studio. Wait for the scripts to finish before pressing Play.
+Use **Inspect project…** to check the selected folder and its installation before deciding whether to run its code. Choose **Open trusted project** only for reviewed work. Wait for the initial script build and Vulkan pipelines before pressing Play.
 
-**Desk fan** is a short exercise with a single script. **[Balance](Balance.md)** is a complete editable game with [saved rigid bodies](ScenePhysics.md), a moving platform, scoring and player input. With **Empty**, start with a camera and add your own objects. Choose [Import a model](Models.md) to start with a local glTF or GLB file. Press **Ctrl+I** in an imported game to add models and build assemblies. Each choice creates a separate project. Use **Ctrl+Shift+E** to [export the game](Export.md) from a trusted project.
+The kit includes **DeskFan**, **[Balance](Balance.md)**, **Highline**, **Moonwake** and **Empty**. Use **Assets → Import glTF or GLB** in a project with an editable library to [add models](Models.md). Use **Build → Windows build profiles** to [export the game](Export.md).
 
 ## Your first component
 
-1. Use **Ctrl+N** in [Studio](Studio.md). Choose **Desk fan**, give the game a name and choose a new folder under an existing directory. The project opens in its own window. The first build and first graphics startup take longer than subsequent opens.
-2. Select **Rotor** in the hierarchy. Press **F5**. The five blades turn together because their parents descend from this object. Hold **A** to reverse or **D** to speed up. Press **F7** to pause and **F6** to step. Stop with **Esc**. The blades return to their authored positions.
-3. In the Inspector, enable the override beside **DegreesPerSecond**, enter `90` and choose **Apply settings**. Play again. With no keys held, the fan makes a quarter turn in one second. Stop and use **Ctrl+Z** to undo the override. Use **Ctrl+Y** if you want to keep it. **Ctrl+S** saves the active project scene.
-4. Open **Scripts** or press **Ctrl+E** and choose `Scripts/Rotor.cs`. Change the default from `45` to `75`. Use **Save and build** or **Ctrl+Shift+B**. Clear the override in the Inspector and apply the change before trying the new default. A saved override takes priority over the value in the source file.
+1. In PowerShell 7 at the extracted kit root run `.\NewGame.ps1 -Template DeskFan -Name Workshop -Destination ..\Workshop`. Choose a new destination. Inspect and open the Workshop folder in Studio.
+2. Select **Rotor** in the hierarchy. Press **F5**. The five blades turn together because their parents descend from this object. Hold **A** to reverse or **D** to speed up. Press **F7** to pause and **F6** to step. Stop with **F5**. The blades return to their authored positions.
+3. In Inspector, set **DegreesPerSecond** to `90` and press Enter. Play again. With no keys held, the fan makes a quarter turn in one second. Stop and use **Ctrl+Z** to undo the override. Use **Ctrl+Y** if you want to keep it. **Ctrl+S** saves the active project scene.
+4. With the override undone, open **Tools → Edit C# scripts** (Ctrl+Alt+S) and choose `Scripts/Rotor.cs`. Change the default from `45` to `75`. Use **Save and build**. A saved override takes priority over the value in the source file.
 
-![The desk fan project in Studio. Rotor is selected above the five blade assemblies and its exposed speed is visible at right.](Workshop.png)
+[Studio holds selection and edit history while you test changes.](Studio.md#play-and-debug)
 
 The [Rotor source](../Templates/Rotor.cs.in) has three identifiers. Keep them stable when renaming fields or classes.
 
@@ -25,15 +25,15 @@ The [Rotor source](../Templates/Rotor.cs.in) has three identifiers. Keep them st
 
 `OnStart` remembers the authored local pose. `FixedUpdate` receives the engine’s time and input for one tick. The motor advances by speed multiplied by the fixed delta and builds its rotation from the starting pose. Children inherit the new matrix through the hierarchy. See [field types and object links](ScriptComponents.md) and [input actions](Actions.md).
 
-Use **Checkpoints** beside Play to pause, save an angle and restore it in a new play session. A DeskFan export also restores its angle when launched interactively and writes it on clean exit. [Save and resume a game](Checkpoints.md) explains how to add the same behavior to your own scripts.
+Use **Local checkpoint** in the Play debugger (Ctrl+F7) to save an angle and restore it in a new play session. A DeskFan export also restores its angle when launched interactively and writes it on clean exit. [Save and resume a game](Checkpoints.md) explains how to add the same behavior to your own scripts.
 
 ## Add another behaviour
 
 When your project already has saved script settings, read the [field migration example](ScriptComponents.md#change-a-saved-field) before changing an exposed field ID or its type. Studio checks the active scene and the history it can still reach.
 
-Select an object, choose **New C# script** and name the class `Turntable`. Use a unique name starting with a capital ASCII letter. Leave **Attach after the build** selected to add the new component after compilation. The [generated component](../Templates/Behaviour.cs.in) turns around its local Y axis. Try attaching it to a new mesh in the Empty project. Avoid placing two components that both write the same transform on Rotor.
+Choose **Tools → Edit C# scripts → New behavior** and name the class `Turntable`. Use a unique name starting with a capital ASCII letter. Use **Save and build** and attach the new component to one selected object in Inspector. The [generated component](../Templates/Behaviour.cs.in) turns around its local Y axis. Try attaching it to a new mesh. Avoid placing two components that both write the same transform on Rotor.
 
-The source editor supports **Ctrl+F**, undo and **Ctrl+S**. Double-click a compiler diagnostic with a source position to move to that file and line. If you prefer your own editor, save there and choose **Build C#** in Studio. A changed file on disk must be reviewed before Studio can overwrite it. Scene undo removes the attachment and keeps the source file. Manage code changes in your source editor or version control.
+Use **Save and build** in the source editor. Follow a compiler diagnostic with a source position to move to that file and line. If you use an external editor, save there and choose **Build C#** in Play debugger. Review conflicting changes on disk before overwriting a source file. Scene undo removes the attachment and keeps the source file. Manage code changes in your source editor or version control.
 
 ![The C# editor with Rotor open, its speed and angle fields, and a successful build shown below.](StudioCode.png)
 
@@ -85,7 +85,7 @@ Use the configuration printed above only with a client you trust to read, modify
 2. Use `studio_script_source` with that path, digest and a zero offset. Follow each returned `next` cursor until the whole file is available. Replace the complete file through `studio_write_script` with the current revision, path, digest and content. To create a component instead, use `studio_create_script` with the revision, sources digest and a new class name.
 3. Read the status again. Call `studio_build_scripts` with the current revision and sources digest. Review `succeeded`, the diagnostics and `active`. A successful file write does not guarantee a successful build.
 4. Attach the returned script ID with `scene_scripts`. Supply the full ordered list of script IDs the object should retain. Use the latest scene revision.
-5. Call `play_begin`, `play_step`, `play_observe` and `play_end` to check the behaviour. Use [the shared viewport](Studio.md#work-with-an-agent) for visual confirmation.
+5. Call `play_begin`, `play_step`, `play_observe` and `play_end` to check the behaviour. Use [the shared viewport](Studio.md#working-with-an-mcp-client) for visual confirmation.
 
 If another person or client changed a file or scene while you were working, reread the affected state and reconcile the change. Do not retry a stale write with a fresh token and old contents.
 

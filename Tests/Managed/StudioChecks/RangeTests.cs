@@ -49,7 +49,7 @@ internal static partial class Checks
                     for (int i=0;i<prior.Items.Count;i++)
                     {
                         var row=prior.Items[i];
-                        Require(row==current.Items[i] && prior.Find(row.Id)==i,action+" mismatched WPF row "+i);
+                        Require(row==current.Items[i] && prior.Find(row.Id)==i,action+" mismatched hierarchy row "+i);
                         ++realized;
                     }
                 }

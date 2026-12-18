@@ -162,7 +162,8 @@ internal sealed partial class AgentLink
                 (latest!=state.Revision || (r.Tool=="scene_undo" ? undo : redo)==0))
                 throw new McpException("Only this connection's consecutive edits can be undone or redone. Review history in Studio.");
             r.Initial??=state;
-            if (r.Tool=="play_begin" && !state.Playing && latest==state.Revision)
+            if (r.Tool is "play_begin" or "studio_create_level" or "studio_rename_level" or "studio_build_scripts" &&
+                !state.Playing && latest==state.Revision)
                 r.Stamp=Outline.Read(s.Project).SavedState;
             if (state.Playing || !r.Grant.HasFlag(AgentAccess.Scene)) return;
             r.Stamp=Outline.Read(s.Project).SavedState;
@@ -180,6 +181,21 @@ internal sealed partial class AgentLink
             if (suspended is {} origin && origin.Run==s.Tools.RunIdentity && latest==origin.Edit &&
                 Outline.Read(s.Project).SavedState==origin.Stamp) latest=state.Revision;
             suspended=null;
+        }
+        // Publishing a level index changes the session token. Activating
+        // scripts can migrate field values in place, including the undo stack.
+        // Neither creates a new scene edit. Carry only the exact cursor that
+        // this client already held when the command committed under the lock.
+        if (r.Tool is "studio_create_level" or "studio_rename_level" or "studio_build_scripts" &&
+            r.Initial is {Playing:false} before && !state.Playing && before.Revision==latest)
+        {
+            var updated=Outline.Read(s.Project).SavedState;
+            if (updated==r.Stamp || r.Tool=="studio_build_scripts")
+            {
+                latest=state.Revision;
+                if (owned==r.Stamp) owned=updated;
+            }
+            return;
         }
         if (state.Playing || r.Initial?.Playing!=false || !r.Grant.HasFlag(AgentAccess.Scene)) return;
         var stamp=Outline.Read(s.Project).SavedState;

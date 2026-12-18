@@ -1,16 +1,16 @@
 # Save and resume a game
 
-A checkpoint keeps values that game scripts choose to write. It stays separate from the [editable scene and crash recovery](Studio.md#save-and-recover-scenes). The scripts, assets and level come from the current project. Cosmic applies saved values to matching component instances, then runs the ordinary startup callbacks.
+A checkpoint keeps values that game scripts choose to write. It stays separate from the [editable scene and crash recovery](Studio.md#scripts-project-health-and-recovery). The scripts, assets and level come from the current project. Cosmic applies saved values to matching component instances, then runs the ordinary startup callbacks.
 
 ## Try it in Studio
 
-1. Open a trusted [DeskFan project](Projects.md) or create one with **Ctrl+N**. Start play with **F5**. The C# component turns the rotor.
-2. Select **Checkpoints** beside the play controls. The running game pauses. Choose slot `0` and **Review slot**. The dialog shows the saved and live game ticks and the number of participating scripts.
-3. Choose **Save checkpoint**. If the slot already has a save, check its tick and choose **Save next version**. A stale scene tick or file version causes the operation to fail. Review again before retrying.
-4. Close the dialog. Use **Esc** to stop play. The editable rotor returns to its original position.
-5. Open **Checkpoints** again and choose **Restore in play**. The saved angle appears in a new, paused session. Close the panel and use **F6** to step or **F5** to continue.
+1. Open a trusted [DeskFan project](Projects.md#your-first-component). Start play with **F5**. The C# component turns the rotor.
+2. Press **F7** to pause and **Ctrl+F7** for **Play debugger**. Under **Local checkpoint** choose slot `0` and **Inspect**.
+3. Choose **Save slot**. Before replacing a save, check the reported tick. If another writer changed the slot, inspect again before retrying.
+4. Press **F5** to stop play. The editable rotor returns to its original position.
+5. Inspect the saved slot and choose **Restore**. The saved angle appears in a new, paused session. Use **F6** to step or **F7** to resume.
 
-![The DeskFan project paused after restoring a saved angle](StudioRestore.png)
+See [Play and debug](Studio.md#play-and-debug) for the controls and simulation limits.
 
 Studio stores play data under the project's `UserData` directory. Keep it out of source control. The local operator can select a decimal slot from 0 to 4,294,967,295. A Studio session opened by an agent starts with the slot chosen at launch if one was supplied. The operator’s choice in the dialog does not grant an agent access.
 

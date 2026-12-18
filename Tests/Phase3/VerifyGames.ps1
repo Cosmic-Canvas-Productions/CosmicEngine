@@ -32,7 +32,7 @@ $bin="$root/out/Managed/bin"
 $checks="$bin/Cosmic.StudioChecks/release/Cosmic.StudioChecks.exe"
 $compare="$bin/Cosmic.OrbitChecks/release/Cosmic.OrbitChecks.dll"
 $kit="$dest/Installed"
-$orbit=[IO.Path]::GetFullPath("$kit/bin/Cosmic.Orbit/release/Cosmic.Studio.dll")
+$orbit=[IO.Path]::GetFullPath("$kit/bin/Cosmic.Studio/release/Cosmic.Studio.dll")
 $launcher="$kit/Project.ps1"
 $cache="$dest/StudioCache"
 $events=[Collections.Generic.List[object]]::new()
@@ -87,7 +87,7 @@ foreach ($sample in 'Orbit','Relay','Meridian','MarbleRack','Switchyard') {
                 $yard="$dest/Yard/Switchyard"
                 $scripts="$yard/Compiled/Switchyard.Game.dll"
                 if ((Get-FileHash "$dest/Yard/bin/Cosmic.Player/release/Cosmic.dll").Hash -ne
-                    (Get-FileHash "$kit/bin/Cosmic.Orbit/release/Cosmic.dll").Hash) {throw 'Switchyard API mismatch.'}
+                    (Get-FileHash "$kit/bin/Cosmic.Studio/release/Cosmic.dll").Hash) {throw 'Switchyard API mismatch.'}
             } else {
                 $yard="$root/Samples/Games/Switchyard"
                 $scripts="$bin/Switchyard.Game/release/Switchyard.Game.dll"
@@ -105,7 +105,7 @@ foreach ($sample in 'Orbit','Relay','Meridian','MarbleRack','Switchyard') {
             }
             & $launcher @project -BuildOnly
             Confirm-GameExit "$sample build"
-            $json=& $launcher @project -Studio -Avalonia -McpConfig -AllowCopies -ReloadScripts -StudioCache $cache
+            $json=& $launcher @project -Studio -McpConfig -AllowCopies -ReloadScripts -StudioCache $cache
         }
         Save-GameConfig $sample ($json -join [Environment]::NewLine)
         & $checks --kit "$dest/$sample.json" "$dest/$sample" $sample
@@ -118,7 +118,7 @@ foreach ($sample in 'Orbit','Relay','Meridian','MarbleRack','Switchyard') {
 }
 foreach ($sample in 'Highline','Moonwake') {
     Invoke-GameCheck $sample {
-        & "$root/Tools/TestGameTemplate.ps1" -Kit $kit -Checks $checks -OutputDirectory $dest -Template $sample -Avalonia
+        & "$root/Tools/TestGameTemplate.ps1" -Kit $kit -Checks $checks -OutputDirectory $dest -Template $sample
         Confirm-GameExit "$sample template"
         Save-GameConfig $sample (Get-Content -LiteralPath "$dest/$sample.json" -Raw)
     }
@@ -126,7 +126,7 @@ foreach ($sample in 'Highline','Moonwake') {
 Invoke-GameCheck Balance {
     $gamePath="$dest/Balance & Θ"
     & "$kit/NewGame.ps1" -Template Balance -Destination $gamePath -Name Balance | Out-Null
-    $json=& $launcher -Studio -Avalonia -McpConfig -TrustedProject $gamePath -StudioCache $cache
+    $json=& $launcher -Studio -McpConfig -TrustedProject $gamePath -StudioCache $cache
     Save-GameConfig Balance ($json -join [Environment]::NewLine)
     & $checks --balance-kit "$dest/Balance.json" "$dest/Balance"
     Confirm-GameExit 'Balance client'

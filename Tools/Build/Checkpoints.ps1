@@ -153,7 +153,7 @@ function Get-VerificationStageDigest([string] $Name,[string] $ManagedRoot=(& "$P
         Studio {
             $items+=$hostFiles.Studio
             $items+=@("$managedRoot/bin/Cosmic.Studio/release","$managedRoot/bin/Cosmic.StudioChecks/release")
-            $items+=@("$managedRoot/bin/Cosmic.Orbit/release","$managedRoot/bin/Cosmic.OrbitChecks/release",
+            $items+=@("$managedRoot/bin/Cosmic.OrbitChecks/release",
                       "$graphics/Studio/Restricted/Release")
         }
     }

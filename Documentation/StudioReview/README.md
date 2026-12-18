@@ -1,8 +1,8 @@
 # Cosmic Studio on Windows
 
-[Phase 3 report](../Phase3Report.md) · [Editor guide](../OrbitStudio.md) · [Build from Git](../BuildingFromGit.md) · [Test instructions](../OrbitVerification.md)
+[Phase 3 report](../Phase3Report.md) · [Editor guide](../Studio.md) · [Build from Git](../BuildingFromGit.md) · [Test instructions](../OrbitVerification.md)
 
-These are original captures from the 18 December 2026 Windows verification. Open [index.html](index.html) from a local checkout for the keyboard-accessible gallery, four paired WPF and Avalonia runs, and the 30-minute frame history. Use the image links below when reading on GitHub.
+These are original captures from the first Windows verification on 18 December 2026. Open [index.html](index.html) from a local checkout for the keyboard-accessible gallery, four historical WPF and Avalonia comparisons, and the 30-minute frame history. Current builds ship only Avalonia. Use the image links below when reading on GitHub.
 
 ![Bellwater in the Avalonia editor with Skipper selected](Images/01-bellwater.png)
 

@@ -105,7 +105,7 @@ For tools, `Project.PhysicsStatus`, `TryReadBody`, `CopyBodyPoses` and `CopyCont
 
 ## Use from MCP
 
-A person and a local agent can work on the same document. Start a [shared Studio session](Studio.md#work-with-an-agent). Keep the revision from each reply. A revision includes the play tick. On a conflict, read the current state and reconcile the change first.
+A person and a local agent can work on the same document. Start a [shared Studio session](Studio.md#working-with-an-mcp-client). Keep the revision from each reply. A revision includes the play tick. On a conflict, read the current state and reconcile the change first.
 
 | Intent | Tool and arguments |
 | --- | --- |
@@ -120,7 +120,7 @@ A person and a local agent can work on the same document. Start a [shared Studio
 
 ## Scene physics settings
 
-Use **File → Scene physics** while editing. Check **Save settings in scene** to take ownership of the solver settings. Set the gravity and substeps, then choose **Apply settings**. Save the scene to keep the change. Undo restores the previous settings in one action.
+Use **Tools → Physics and contacts → Solver** while editing. Set the gravity and substeps, then choose **Save settings**. Save the scene to keep the change. Undo restores the previous settings in one action.
 
 ![Studio showing the saved physics options for a scene with gravity directed down the Y axis.](StudioSettings.png)
 

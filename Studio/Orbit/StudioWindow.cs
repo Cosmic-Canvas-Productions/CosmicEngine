@@ -26,6 +26,7 @@ internal sealed partial class StudioWindow : Window, IDisposable
     internal readonly LevelsPane Levels;
     internal readonly PrefabPane Prefabs;
     internal readonly DebuggerPane Debugger;
+    private SoundMonitor? audio;
     internal readonly MaterialPane Materials;
     internal readonly HealthPane Health;
     internal readonly BuildPanel Builds;
@@ -225,6 +226,14 @@ internal sealed partial class StudioWindow : Window, IDisposable
         Add("importAudio","Assets","Import WAVE sounds…",()=>Async(ProjectPane.ImportAudio),
             can:()=>Editing() && s.Game!=null && s.Project.Sounds==null && !Extensions.Safe);
         Add("sounds","Assets","Sound bank…",ProjectPane.SoundPicker,can:()=>s.Project.Sounds!=null);
+        Add("audio","Tools","Audio monitor",()=>
+        {
+            if (audio!=null) {audio.Activate();return;}
+            var monitor=new SoundMonitor(s.Project,s.Tools,s.Player.Stream);
+            monitor.Closed+=(_,_)=>audio=null;
+            monitor.Show(this);
+            audio=monitor;
+        },can:()=>s.Project.Sounds!=null);
         Add("refresh","Assets","Reimport assets",()=>Async(()=>ProjectPane.Operations.Reload(s.Token)),can:Editing);
         Add("dependencies","Assets","Preview and dependencies",ProjectPane.Details,can:()=>ProjectPane.Current!=null);
         Add("checkSources","Assets","Check source files",()=>Async(ProjectPane.Check),can:()=>s.Game?.EditableLibrary==true);
@@ -326,7 +335,7 @@ internal sealed partial class StudioWindow : Window, IDisposable
         s.Report("Exported "+path);
     }
     internal Task<ExportedGame> ExportTo(string path,CancellationToken cancel,string? expected=null,string? sources=null,
-        GameStreaming? streaming=null,AgentLink? agent=null,string? profile=null)
+        GameStreaming? streaming=null,AgentLink? agent=null,string? profile=null,Action<ExportStep>? progress=null)
     {
         var s=Session;
         if (Extensions.Safe) throw new InvalidOperationException("Reopen in normal mode before exporting.");
@@ -340,6 +349,7 @@ internal sealed partial class StudioWindow : Window, IDisposable
             job=>game.Export(s.Tools,revision,sources,path,job.Token,step=>
             {
                 if (step==ExportStep.Publish) agent?.Publishing();
+                progress?.Invoke(step);
                 job.Export(step);
             },streaming,profile,saved),cancel,actor:agent?.Actor ?? "Studio",target:path,parent:agent?.Parent,
             estimate:256L<<20,exclusive:true,revision:revision,
@@ -465,6 +475,7 @@ internal sealed partial class StudioWindow : Window, IDisposable
         disposed=true;
         timer.Stop();
         Session.Activity.Changed-=OnActivity;
+        audio?.Close();
         Workspaces.Dispose();
         Extensions.Dispose();
         Dock.Dispose();

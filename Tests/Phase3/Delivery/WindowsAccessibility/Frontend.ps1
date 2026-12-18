@@ -1,4 +1,4 @@
-# Compatibility evidence. Make two new copies under out without any WPF host.
+# Check the installed editor, a damaged copy and an isolated base runtime.
 # Never modify an existing installation or change a project pin.
 [CmdletBinding()]
 param(
@@ -39,30 +39,33 @@ $tool="$kit/bin/Cosmic.Tools/release/Cosmic.Tools.dll"
 $full=dotnet $tool --engine-info|ConvertFrom-Json
 $manifest=Get-Content -LiteralPath "$kit/CosmicStudio.json" -Raw|ConvertFrom-Json
 if($LASTEXITCODE -or $full.status -ne 'verified' -or $manifest.contentId -cne $full.installation.contentId){throw 'Use a verified kit.'}
-$graph=dotnet msbuild "$root/Studio/Orbit/Cosmic.Orbit.csproj" -nologo -p:Configuration=Release '-getItem:Compile,ProjectReference' '-getProperty:TargetFramework,UseWPF' |ConvertFrom-Json
+$graph=dotnet msbuild "$root/Studio/Orbit/Cosmic.Studio.csproj" -nologo -p:Configuration=Release '-getItem:Compile,ProjectReference' '-getProperty:TargetFramework,UseWPF' |ConvertFrom-Json
 if($LASTEXITCODE -or $graph.Properties.UseWPF -eq 'true'){throw 'Check .NET framework selection.'}
-$shared=@($graph.Items.Compile|Where-Object {$_.FullPath -like "$root\Studio\Editor\*"}|ForEach-Object {[IO.Path]::GetFileName($_.FullPath)}|Sort-Object)
+$oldInputs=@($graph.Items.Compile | Where-Object {$_.FullPath -like "$root\Studio\Editor\*"})
+$shared=@($graph.Items.Compile|Where-Object {$_.FullPath -like "$root\Studio\Orbit\Foundation\*"}|ForEach-Object {[IO.Path]::GetFileName($_.FullPath)}|Sort-Object)
 $refs=@($graph.Items.ProjectReference|ForEach-Object {[IO.Path]::GetFileName($_.FullPath)}|Sort-Object)
-if('Cosmic.Studio.csproj' -in $refs){throw 'A WPF project reference exists.'}
-$orbit='bin/Cosmic.Orbit/release'
-$wpf='bin/Cosmic.Studio/release'
-$desktop=Get-Content -LiteralPath "$kit/$orbit/Cosmic.Studio.runtimeconfig.json" -Raw|ConvertFrom-Json
-$legacy=Get-Content -LiteralPath "$kit/$wpf/Cosmic.Studio.runtimeconfig.json" -Raw|ConvertFrom-Json
-$runtime=$desktop.runtimeOptions.framework.name
-$both=$legacy.runtimeOptions.frameworks.name
-$direct=@(Read-HostReferences "$kit/$orbit/Cosmic.Studio.dll"|Sort-Object)
-$old=@(Read-HostReferences "$kit/$wpf/Cosmic.Studio.dll"|Sort-Object)
-if($runtime -ne 'Microsoft.NETCore.App' -or 'Microsoft.WindowsDesktop.App' -notin $both -or
-    'PresentationFramework' -in $direct -or 'PresentationFramework' -notin $old -or 'Avalonia.Controls' -notin $direct){
-    throw 'Check desktop references'
+if($oldInputs.Count -or 'Cosmic.Studio.csproj' -in $refs -or 'Host.cs' -notin $shared -or 'Recovery.cs' -notin $shared) {
+    throw 'Studio must own its host and recovery code.'
 }
-$omitted=@($manifest.files | Where-Object {$_.path.StartsWith("$wpf/")})
+$orbit='bin/Cosmic.Studio/release'
+$desktop=Get-Content -LiteralPath "$kit/$orbit/Cosmic.Studio.runtimeconfig.json" -Raw|ConvertFrom-Json
+$runtime=$desktop.runtimeOptions.framework.name
+$direct=@(Read-HostReferences "$kit/$orbit/Cosmic.Studio.dll"|Sort-Object)
 $independent=@($manifest.files | Where-Object {$_.path.StartsWith("$orbit/")})
-if(!$omitted.Count -or !$independent.Count){throw 'Expected a dual host kit'}
+$products=@($manifest.files.path -match '/Cosmic\.Studio\.(dll|exe)$')
+if($runtime -ne 'Microsoft.NETCore.App' -or $desktop.runtimeOptions.PSObject.Properties['frameworks'] -or
+    'studio-avalonia' -notin $full.installation.capabilities -or 'Avalonia.Controls' -notin $direct -or
+    ($direct -match '^(PresentationCore|PresentationFramework|ICSharpCode\.AvalonEdit|System\.Windows\.Forms)$') -or
+    ($manifest.files.path -match '^bin/Cosmic\.Orbit/|/ICSharpCode\.AvalonEdit\.dll$') -or
+    $products.Count -ne 2 -or "$orbit/Cosmic.Studio.dll" -notin $products -or "$orbit/Cosmic.Studio.exe" -notin $products) {
+    throw 'Expected a single, self-contained Studio application directory for the .NET runtime.'
+}
+$omitted=@($manifest.files | Where-Object path -eq "$orbit/Avalonia.Win32.dll")
+if($omitted.Count -ne 1){throw 'Missing Win32 dependency.'}
 $partial="$d/Partial"
 $solo="$d/Loose"
 foreach($file in $manifest.files){
-    if(!$file.path.StartsWith("$wpf/")){Copy-CheckedFile $file.path $partial $file.sha256}
+    if($file.path -ne $omitted[0].path){Copy-CheckedFile $file.path $partial $file.sha256}
 }
 Copy-CheckedFile 'CosmicStudio.json' $partial (Get-FileHash -LiteralPath "$kit/CosmicStudio.json").Hash
 $reject=dotnet $tool --engine-info --kit $partial |ConvertFrom-Json
@@ -74,7 +77,7 @@ $report=[ordered]@{
     target=$graph.Properties.TargetFramework
     references=$refs;sharedSource=$shared
     avalonia=[ordered]@{runtime=$runtime;direct=$direct;entries=$independent.Count}
-    wpf=[ordered]@{runtime=$both;direct=$old;entries=$omitted.Count}
+    editor=$products
     incompleteKit=[ordered]@{filesOmitted=$omitted.Count;result=$reject.status;exitCode=$exit}
     launched=$false
 }
@@ -85,7 +88,7 @@ if($Launch){
         $path=[IO.Path]::GetRelativePath($kit,$source.FullName)
         Copy-CheckedFile $path $solo (Get-FileHash -LiteralPath $source.FullName).Hash
     }
-    if([IO.Path]::Exists("$solo/bin/Cosmic.Studio") -or @(Get-ChildItem -LiteralPath "$solo/bin" -Directory).Count -ne 1){
+    if(![IO.Path]::Exists("$solo/bin/Cosmic.Studio") -or @(Get-ChildItem -LiteralPath "$solo/bin" -Directory).Count -ne 1){
         throw 'Unexpected sibling'
     }
     $start=[Diagnostics.ProcessStartInfo]::new("$solo/$orbit/Cosmic.Studio.exe")

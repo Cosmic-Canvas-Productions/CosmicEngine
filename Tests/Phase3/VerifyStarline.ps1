@@ -23,7 +23,7 @@ $env:NUGET_PACKAGES="$root/out/Cache/Packages"
 $env:DOTNET_CLI_TELEMETRY_OPTOUT='1'
 $env:DOTNET_NOLOGO='1'
 $tools="$kit/bin/Cosmic.Tools/release/Cosmic.Tools.dll"
-$studio="$kit/bin/Cosmic.Orbit/release/Cosmic.Studio.dll"
+$studio="$kit/bin/Cosmic.Studio/release/Cosmic.Studio.dll"
 $driver="$root/out/Managed/bin/Cosmic.OrbitChecks/release/Cosmic.OrbitChecks.dll"
 $archive="$ref/Starline-Editable.zip"
 $checks="$root/Samples/Starline/Checks"
@@ -48,7 +48,7 @@ $null=[IO.Directory]::CreateDirectory("$dest/Logs")
 $null=[IO.Directory]::CreateDirectory("$dest/Orbit")
 [IO.Compression.ZipFile]::ExtractToDirectory($archive,"$dest/Editable")
 $api=(Get-FileHash -LiteralPath "$game/API/Cosmic.dll").Hash
-if ($api -ne (Get-FileHash -LiteralPath "$kit/bin/Cosmic.Orbit/release/Cosmic.dll").Hash) {
+if ($api -ne (Get-FileHash -LiteralPath "$kit/bin/Cosmic.Studio/release/Cosmic.dll").Hash) {
     throw 'The packaged game and Avalonia host have different APIs.'
 }
 function Get-StarlineInputHashes {

@@ -1,7 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>
-    <UseWPF>true</UseWPF>
     <OutputType>Exe</OutputType>
     <AssemblyName>Cosmic.Studio.ExternalChecks</AssemblyName>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -11,4 +10,8 @@
     <UseSharedCompilation>false</UseSharedCompilation>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- The test client inspects an external process through Windows UI Automation. -->
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
+  </ItemGroup>
 </Project>

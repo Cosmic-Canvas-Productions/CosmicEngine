@@ -22,6 +22,7 @@ internal sealed partial class WorldView : IDisposable
     internal double LastDrawMs {get; private set;}
     internal double LastTransferMs {get; private set;}
     internal event Action<WorldView>? Presented;
+    internal event Action<Exception>? RenderFailed;
     internal Tool Mode {get; private set;}=Tool.Move;
     internal bool Snap {get; private set;}
     internal bool Failed {get; private set;}
@@ -256,6 +257,7 @@ internal sealed partial class WorldView : IDisposable
     private void Fail(Exception e)
     {
         Failed=true;
+        RenderFailed?.Invoke(e);
         loading.Text="Viewport unavailable · Home to retry";
         loading.IsVisible=true;
         session.Error(e);
@@ -328,6 +330,15 @@ internal sealed partial class WorldView : IDisposable
     }
 
     private static Vector2 Cursor(Point point)=>new((float)point.X,(float)point.Y);
+    internal int ButtonAt(Point point)
+    {
+        if (!Game || !Loaded || !session.State.Playing || Displayed!=CameraVersion ||
+            Shown.Stamp.Generation!=session.Project.State.Revision.Generation) return 0;
+        var uv=UV(point);
+        if (!(uv.X>=0 && uv.Y>=0 && uv.X<1 && uv.Y<1)) return 0;
+        return UiTarget.Hit(targets.AsSpan(0,buttons),renderWidth,renderHeight,uv.X*renderWidth,uv.Y*renderHeight);
+    }
+
     private void DownPointer(object? sender,PointerPressedEventArgs e)
     {
         if (navigationPointer!=null || gesture!=null || boxStart!=null) {e.Handled=true;return;}
@@ -344,7 +355,7 @@ internal sealed partial class WorldView : IDisposable
             CaptureGame();
             if (!Capturing || !session.Player.Stream.Running || Displayed!=CameraVersion ||
                 Shown.Stamp.Generation!=session.Project.State.Revision.Generation) return;
-            int button=props.IsLeftButtonPressed ? UiTarget.Hit(targets.AsSpan(0,buttons),renderWidth,renderHeight,uv.X*renderWidth,uv.Y*renderHeight) : 0;
+            int button=props.IsLeftButtonPressed ? ButtonAt(anchor) : 0;
             if (button!=0) session.Player.Stream.Tap(Shown.Stamp.Generation,button);
             else session.Player.Stream.Key(props.IsLeftButtonPressed ? 512u : props.IsMiddleButtonPressed ? 513u : 514u,true);
         }

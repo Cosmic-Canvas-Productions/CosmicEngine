@@ -14,9 +14,9 @@ Use **Inspect Bellwater.cmd** to review the project without running its code. Ch
 
 To inspect **Skipper**, select it in the Hierarchy and press **F**. Hold **Alt** and left-drag to orbit it. In Perspective, right-drag to turn in place. Keep the right button held and use **WASD** to fly, **Q** or **E** to descend or rise and the wheel to adjust speed. Middle-drag to pan. **Home** resets the view.
 
-Open [the interface](Bellwater/Assets/UI/Voyage.cui) in the UI Designer. [Skipper.cs](Bellwater/Scripts/Skipper.cs) contains gameplay and the handwritten part of the controller. Leave generated screen code in its own file. See [the editor guide](Studio/OrbitStudio.md) for recording, export and MCP permissions.
+Open [the interface](Bellwater/Assets/UI/Voyage.cui) in the UI Designer. [Skipper.cs](Bellwater/Scripts/Skipper.cs) contains gameplay and the handwritten part of the controller. Leave generated screen code in its own file. See [the editor guide](Studio/Studio.md) for recording, export and MCP permissions.
 
-**Open Studio.cmd** opens the project chooser. **Studio\OpenStudio.cmd** opens the original WPF sample workflow. Keep projects pinned to their matching installation. Always work on a copy when trying an upgrade.
+**Open Studio.cmd** and **Studio\OpenStudio.cmd** both open the same project chooser. Keep projects pinned to their matching installation. Always work on a copy when trying an upgrade.
 
 ## Reproduce the crossing
 

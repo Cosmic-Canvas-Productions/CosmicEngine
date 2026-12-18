@@ -172,19 +172,14 @@ function Get-CosmicBinaries {
         $files += "$bin\Cosmic.Checks\release\Cosmic.StateChecks.dll","$bin\Cosmic.Checks\release\Orbit.dll"
         if ($Physics) { $files += "$bin\Relay\release\Relay.dll" }
         if ($Studio) {
-            foreach ($target in 'Cosmic.Studio','Cosmic.StudioChecks') {
-                foreach ($file in 'Cosmic.dll','CosmicNative.dll','CosmicPhysics.dll','Cosmic.Authoring.dll','Cosmic.Transport.dll',"$target.dll","$target.exe") {
-                    $files += "$bin\$target\release\$file"
-                }
-            }
-            $files += "$bin\Cosmic.StudioChecks\release\Cosmic.Studio.dll","$bin\Orbit\release\Orbit.dll"
-            foreach ($target in 'Cosmic.Orbit','Cosmic.OrbitChecks') {
+            foreach ($target in 'Cosmic.Studio','Cosmic.StudioChecks','Cosmic.OrbitChecks') {
                 foreach ($file in 'Cosmic.dll','CosmicNative.dll','CosmicPhysics.dll','Cosmic.Authoring.dll','Cosmic.Transport.dll',
-                    'CosmicGuard.dll','Cosmic.Studio.dll','Cosmic.UI.dll','Cosmic.Editor.UI.dll','Cosmic.Editor.Avalonia.dll','Avalonia.Win32.dll') {
+                    'CosmicGuard.dll','Cosmic.Studio.dll','Cosmic.UI.dll','Cosmic.Editor.UI.dll','Cosmic.Editor.Avalonia.dll',
+                    'Avalonia.Win32.dll',"$target.dll","$target.exe" | Select-Object -Unique) {
                     $files += "$bin\$target\release\$file"
                 }
             }
-            $files += "$bin\Cosmic.Orbit\release\Cosmic.Studio.exe","$bin\Cosmic.OrbitChecks\release\Cosmic.OrbitChecks.dll"
+            $files += "$bin\Orbit\release\Orbit.dll"
         }
         if ($Switchyard) {
             $files += "$bin\Switchyard.Game\release\Switchyard.Game.dll","$bin\Switchyard.Game\release\Switchyard.dll"
@@ -249,7 +244,7 @@ if ($Studio) {
     Invoke-CosmicVerification 'Studio controls, viewport and shared MCP sessions' 'Studio' {
         & "$PSScriptRoot\BuildStudio.ps1" -GraphicsBuild $graphics -PackageSource $PackageSource -OutputDirectory "$out\Studio" -Switchyard:$Switchyard
         $bin = (& "$PSScriptRoot\Build\Path.ps1" Managed 'bin')
-        foreach ($target in 'Cosmic.Studio','Cosmic.StudioChecks') {
+        foreach ($target in 'Cosmic.Studio','Cosmic.StudioChecks','Cosmic.OrbitChecks') {
             foreach ($file in 'Cosmic.dll','CosmicPhysics.dll','Cosmic.Authoring.dll','Cosmic.Transport.dll') {
                 $expected = (Get-FileHash -LiteralPath "$bin\Cosmic.Tools\release\$file").Hash
                 if ((Get-FileHash -LiteralPath "$bin\$target\release\$file").Hash -ne $expected) {
@@ -262,10 +257,8 @@ if ($Studio) {
             }
         }
     }
-    $results.Add('The [Studio window](Studio/Relay/Review/Studio.png), [transform handles](Studio/Shell/Dragging.png) and MCP connection passed the editor checks.')
-    $results.Add('The [physics probe](Studio/Probe/Marble.png) measured the Relay marble in the [live viewport](Studio/Probe/Viewport.png), inspected a [trigger](Studio/Probe/Overlap.png) and rejected stale actions.')
-    $results.Add('The [physics inspector](Studio/BodyPanel/Committed.png) edited a saved body and [fit a box](Studio/BodyPanel/Fit.png) to a scaled branch. A [Windows export](Studio/ProjectEditor/Published.png) retained the open scene. Tests also covered cancellation, the saved files and MCP export permissions.')
-    $results.Add('A [new project](Studio/ProjectEditor/Initial.png) passed [C# editing](Studio/ProjectEditor/Code.png), [diagnostic navigation](Studio/ProjectEditor/Diagnostic.png), [play](Studio/ProjectEditor/Play.png) and [attachment](Studio/ProjectEditor/Attached.png).')
+    $results.Add('The [Studio window](Studio/Relay/Review/Studio.png), [navigation](Studio/Workbench/SceneNavigation/Navigation.json), continuous redraw, inspector, play debugger and MCP connection passed the [Windows editor checks](Studio/Workbench/Stages.json).')
+    $results.Add('The [hierarchy](Studio/Hierarchy/Outline.json) measured 65,536 objects. The [workbench summary](Studio/Workbench/Summary.json) covers recovery, packages, C# tools, physics, the UI Designer and exported players.')
     $results.Add('')
 }
 Invoke-CosmicVerification 'Binary identities' 'Identity' {
@@ -308,23 +301,21 @@ if ($Studio) {
         if ($compared.Images -ne 134 -or $compared.OtherFiles -ne 41 -or $compared.LiveSteps -ne 300) {
             throw 'The packaged Studio comparison did not cover all recorded cases.'
         }
-        foreach ($file in 'Landing.png','Peak.png','Arc.png','Jump.png') {
-            if (!(Test-Path -LiteralPath "$out\Studio\Trajectory\$file" -PathType Leaf)) {
-                throw "No Highline trajectory image for $file"
-            }
+        foreach ($file in 'SceneNavigation\Navigation.json','ViewportPaint\Studio.png','Physics-create.log') {
+            $folder=if ($file.EndsWith('.log')) { "$out\Studio\Workbench\Logs" } else { "$out\Studio\Workbench" }
+            if (!(Test-Path -LiteralPath "$folder\$file" -PathType Leaf)) {throw "Missing Studio evidence for $file"}
         }
-        $results.Add('The [local checkpoint panel](Studio/ProjectEditor/Paused.png) saved a paused game and [offered recovery](Studio/ProjectEditor/Recovery.png) after a damaged write. Two MCP sessions with distinct permissions reproduced [saved](StudioKit/CheckpointAgent/First.png) and [continued](StudioKit/CheckpointAgent/Continuous.png) poses before and after restoring progress.')
+        $results.Add('Two MCP sessions with distinct permissions reproduced [saved](StudioKit/CheckpointAgent/First.png) and [continued](StudioKit/CheckpointAgent/Continuous.png) poses before and after restoring progress.')
         $results.Add('The [project prefab checks](Logs/Studio.log) exercised capture and guarded replacement. Two MCP sessions built the same [fan assembly](StudioKit/PrefabAgent/WriteOriginal.png), [placed two more copies](StudioKit/PrefabAgent/ReadPlaced.png) and reproduced [play at tick 87](StudioKit/PrefabAgent/ReadRunning.png).')
-        $results.Add('The [project import form](Studio/ModelEditor/Import.png) created a new game from glTF. The [model library](Studio/ModelLibrary/Review.png) staged a second assembly and [placed two copies](Studio/ModelLibrary/Placed.png) in one edit. The packaged editor [reopened the model](StudioKit/ModelAgent/ReadPlaced.png) and [ran its C# script](StudioKit/ModelAgent/ReadRunning.png) without the import grant. A third session [exported the edited scene](StudioKit/ModelAgent/Build.json). The [standalone player](StudioKit/ModelAgent/Player.png) and the [replay](StudioKit/ModelAgent/Playback.png) reproduced the Studio pose at tick 92.')
-        $results.Add('The [scene settings panel](Studio/BodyPanel/Simulation.png) saved solver settings and preserved concurrent edits. The [editor](Studio/ProjectEditor/Migrated.png) upgraded stored script keys, kept undo and redo usable and left the old file untouched until an explicit save.')
-        $results.Add('The [Highline course](StudioKit/Highline/Jump.png) exercised slopes, steps, three jumps, a moving platform and three sensors. Its [path preview](Studio/Trajectory/Arc.png) and [landing](Studio/Trajectory/Landing.png) used a frozen physics tick. The C# and MCP runs matched the [exported game](StudioKit/Highline/Standalone.png), [simulation trace](StudioKit/Highline/Run.json) and [recording](StudioKit/Highline/Player.creplay). The [Studio installation descriptor](StudioKit/stage/CosmicStudio.json) lists all five templates and the files used to identify the installed kit.')
+        $results.Add('The packaged editor [reopened the model](StudioKit/ModelAgent/ReadPlaced.png) and [ran its C# script](StudioKit/ModelAgent/ReadRunning.png) without the import grant. A third session [exported the edited scene](StudioKit/ModelAgent/Build.json). The [standalone player](StudioKit/ModelAgent/Player.png) and the [replay](StudioKit/ModelAgent/Playback.png) reproduced the Studio pose at tick 92.')
+        $results.Add('The [Highline course](StudioKit/Highline/Jump.png) exercised slopes, steps, three jumps, a moving platform and three sensors. The C# and MCP runs matched the [exported game](StudioKit/Highline/Standalone.png), [simulation trace](StudioKit/Highline/Run.json) and [recording](StudioKit/Highline/Player.creplay). The [Studio installation descriptor](StudioKit/stage/CosmicStudio.json) lists all five templates and the files used to identify the installed kit.')
         $results.Add('The [Moonwake harbor](StudioKit/Moonwake/Pair.png) reused four lanterns for eighteen catches. [MCP](StudioKit/Moonwake/ReturnPool.json) and C# agreed on every sampled lifetime, score, pose and visibility flag. The [exported player](StudioKit/Moonwake/Standalone.png) reproduced the [input](StudioKit/Moonwake/Player.creplay), [result](StudioKit/Moonwake/Run.json) and [physics transitions](StudioKit/Moonwake/Player.csv).')
         $results.Add('The [Balance project](StudioKit/Balance/Tilt.png) reproduced the [input recording](StudioKit/Balance/Run.creplay), [result](StudioKit/Balance/Run.json) and five editor images. The [exported player](StudioKit/Balance/Standalone.png) replayed it at 1080p. A [glTF export](Starter/Exported.png) matched the edited project at tick 120.')
         $results.Add("The [extracted editor](StudioKit/Relay/Review/Studio.png) reproduced [$($compared.Images) fixed captures and $($compared.OtherFiles) data files](StudioComparison/Sequence.csv). A [migrated script](StudioKit/ProjectAgent/Migrated.png) reproduced the game after changing the speed field from a float to an integer. The [glTF project](StudioKit/Imported/Studio.png) started with compiled scripts.")
-        $results.Add("The [level manager](Studio/LevelEditor/Select.png) and [shared game values](Studio/GameProgress/Restored.png) passed the editor checks. The [second level](StudioKit/Route/Resume/Restored.png) reopened in a separate session. The exported player preserved the shared credit counter across a restart and returned to Start. The player matched the Studio world after each live replay and [$($compared.LiveSteps) committed steps](StudioComparison/Live.csv) agreed between builds. Real-time loading can change the number of frames presented while waiting.")
-        $results.Add('The [streaming panel](Studio/StreamPanel/Stream.png) measured the selected content. The [installed editor](StudioKit/StreamAgent/Return/Estimate.json) and development build agreed on the minimum CPU and upload limits. A checkpoint with a pending return opened directly on the [saved level](StudioKit/StreamAgent/Return/FirstFrame.png). Camera and pose hashes agreed at game tick 64. The [return image](StudioKit/StreamAgent/Return/Resume.png) and both save records matched continuous play at tick 240.')
-        $results.Add('The [character importer](Studio/CharacterEditor/Character.png) opened a translated skeleton. The [live inspector](Studio/CharacterEditor/Blend.png) and [MCP agent](StudioKit/CharacterAgent/Cursors.json) read both clips during a paused blend. The [standalone player](StudioKit/CharacterAgent/Player.png) and [replay](StudioKit/CharacterAgent/Replay.png) agreed at tick 76. Both character files were checked against the selected project revision.')
-        $results.Add('The [scenery importer](Studio/SceneryEditor/Performer.png) kept the actor and two rigid props in an editable hierarchy. The [agent](StudioKit/SceneryAgent/Cursors.json) played a [half blend](StudioKit/SceneryAgent/Blend.png) with one pose slot. The [game](StudioKit/SceneryAgent/Player.png) and [replay](StudioKit/SceneryAgent/Replay.png) matched at tick 80.')
+        $results.Add("The [second level](StudioKit/Route/Resume/Restored.png) reopened in a separate session. The exported player preserved the shared credit counter across a restart and returned to Start. The player matched the Studio world after each live replay and [$($compared.LiveSteps) committed steps](StudioComparison/Live.csv) agreed between builds. Real-time loading can change the number of frames presented while waiting.")
+        $results.Add('The [installed editor](StudioKit/StreamAgent/Return/Estimate.json) and development build agreed on the minimum CPU and upload limits. A checkpoint with a pending return opened directly on the [saved level](StudioKit/StreamAgent/Return/FirstFrame.png). Camera and pose hashes agreed at game tick 64. The [return image](StudioKit/StreamAgent/Return/Resume.png) and both save records matched continuous play at tick 240.')
+        $results.Add('The [MCP agent](StudioKit/CharacterAgent/Cursors.json) read both clips during a paused blend. The [standalone player](StudioKit/CharacterAgent/Player.png) and [replay](StudioKit/CharacterAgent/Replay.png) agreed at tick 76. Both character files were checked against the selected project revision.')
+        $results.Add('The [agent](StudioKit/SceneryAgent/Cursors.json) played a [half blend](StudioKit/SceneryAgent/Blend.png) with one pose slot. The [game](StudioKit/SceneryAgent/Player.png) and [replay](StudioKit/SceneryAgent/Replay.png) matched at tick 80.')
         $results.Add('The [audio monitor](Studio/AudioEditor/Playing.png) and MCP checked two sounds. The exported player and replay produced identical [48 kHz stereo samples](StudioKit/AudioAgent/Player.wav). Saving at tick 68 and reopening during a gain ramp reproduced all 64,000 frames. [Audio checks](StudioKit/AudioAgent/After.log) include the independent headless comparison.')
         $results.Add('The [game controls](Studio/UiEditor/Active.png) changed with C# state in Studio. An agent read the [commands](StudioKit/UiAgent/Commands.json) and operated both buttons. A [hidden player](StudioKit/UiAgent/Window.png) accepted a pointer tap and [replay](StudioKit/UiAgent/Replay.png) reproduced the final UI and world hashes.')
     }

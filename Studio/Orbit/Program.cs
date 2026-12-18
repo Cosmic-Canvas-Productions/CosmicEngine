@@ -9,6 +9,7 @@ using Cosmic.Tools;
 
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
 [assembly: InternalsVisibleTo("Cosmic.OrbitChecks")]
+[assembly: InternalsVisibleTo("Cosmic.StudioChecks")]
 
 namespace Cosmic.Studio;
 
@@ -17,6 +18,7 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)=>args switch
     {
+        _ when args.Contains("--launch-status") || args.Contains("--launch-id")=>Launch(args),
         ["package",..var command]=>Cosmic.Tools.Packages.PackageCli.Run(command).GetAwaiter().GetResult(),
         ["storage","--profile",var profile]=>StorageOverview.Run(profile),
         [] or ["--start",..] or ["--inspect",..]=>Start(args),
@@ -46,22 +48,31 @@ internal static class Program
     internal static int Launch(string[] args,Func<StudioWindow,Task>? check=null)
     {
         Console.SetOut(Console.Error);
+        LaunchStatus? launch=null;
         try
         {
+            launch=LaunchStatus.Begin(ref args);
             var options=Options.Read(args);
+            launch?.Opening(options);
             if (options.Check!=null)
             {
                 if (Path.Exists(options.Check)) throw new IOException("Please use a new check directory.");
                 Directory.CreateDirectory(options.Check);
             }
-            return Desktop(new(new Session(options),check));
+            return Desktop(new(new Session(options),check,launch:launch));
         }
-        catch (Exception e) {Console.Error.WriteLine(e);return 1;}
+        catch (Exception e)
+        {
+            launch?.Failed(e,"startup");
+            Console.Error.WriteLine(e);
+            return 1;
+        }
+        finally {launch?.Dispose();}
     }
 }
 
 internal sealed class OrbitApplication(Session? initial,Func<StudioWindow,Task>? check,
-    StartRequest? request=null,Func<ProjectStart,Task>? inspect=null):Application, IDisposable
+    StartRequest? request=null,Func<ProjectStart,Task>? inspect=null,LaunchStatus? launch=null):Application, IDisposable
 {
     private Session? current=initial;
     private StudioWindow? window;
@@ -136,6 +147,21 @@ internal sealed class OrbitApplication(Session? initial,Func<StudioWindow,Task>?
     private void Attach(IClassicDesktopStyleApplicationLifetime desktop,Session session)
     {
         window=new(session);
+        if (launch!=null)
+        {
+            // A saved layout can start in either viewport. Report only the
+            // first presented frame, independently of script compilation.
+            void FirstFrame(WorldView view)
+            {
+                window.Scene.Presented-=FirstFrame;
+                window.Game.Presented-=FirstFrame;
+                launch.Frame();
+            }
+            window.Scene.Presented+=FirstFrame;
+            window.Game.Presented+=FirstFrame;
+            window.Scene.RenderFailed+=error=>launch.Failed(error,"graphics");
+            window.Game.RenderFailed+=error=>launch.Failed(error,"graphics");
+        }
         desktop.MainWindow=window;
         if (session.Options.Check!=null || check!=null) window.ShowActivated=false;
         window.Opened+=async (_,_) =>
@@ -150,6 +176,7 @@ internal sealed class OrbitApplication(Session? initial,Func<StudioWindow,Task>?
                 session.Try(window.Workspaces.Start);
                 window.ServicesAt=System.Diagnostics.Stopwatch.GetTimestamp();
                 if (desktop.MainWindow==null || session.Closed) return;
+                launch?.Scripts(session.StartupIssue);
                 if (session.Options.Stdio) StartServer(desktop,session);
                 if (session.Options.Check is { } folder)
                 {
@@ -160,7 +187,7 @@ internal sealed class OrbitApplication(Session? initial,Func<StudioWindow,Task>?
                         await Task.Delay(20,timeout.Token);
                     }
                     await Dispatch.UIThread.InvokeAsync(()=>{},DispatcherPriority.Background);
-                    Console.Error.WriteLine($"Orbit ready  {session.Title} · {session.State.Count} objects · scale {window.RenderScaling} · {window.Screens.ScreenCount} display(s)");
+                    Console.Error.WriteLine($"Cosmic Studio ready  {session.Title} · {session.State.Count} objects · scale {window.RenderScaling} · {window.Screens.ScreenCount} display(s)");
                     // A UI evidence capture should include visible previews.
                     // Interactive launch and time to first scene are independent.
                     while (window.ProjectPane.Pictures.PendingTiles>0) await Task.Delay(10,timeout.Token);
@@ -173,6 +200,7 @@ internal sealed class OrbitApplication(Session? initial,Func<StudioWindow,Task>?
             }
             catch (Exception e)
             {
+                launch?.Failed(e,"startup");
                 Console.Error.WriteLine(e);
                 desktop.Shutdown(1);
             }

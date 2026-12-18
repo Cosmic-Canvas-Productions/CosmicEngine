@@ -1,111 +1,259 @@
-# Cosmic Studio
+# Cosmic Studio on Windows
 
-Studio is the Windows editor for Cosmic projects. It shows the scene through the engine’s Vulkan renderer. You can edit objects, attach C# behaviours, play, inspect results and return to the authored world. A connected MCP client can share that same session.
+[Phase 3 results](Phase3Report.md) · [Package Manager](StudioPackages.md)
 
-**[Open Studio with Relay](../OpenStudio.cmd)** from a built checkout, or extract the [Windows Studio kit](../build/Cosmic-206/Cosmic-Studio-Windows-x64.zip) and double-click `OpenStudio.cmd`. Keep the entire kit in a writable folder. Use Windows x64, the .NET 10 Desktop Runtime and a Vulkan 1.3 driver. Creating and building projects requires the .NET 10 SDK. The first launch prepares graphics pipelines. Wait for the course to appear before testing controls.
+## Start in a source checkout
 
-![The move tool previews a change to the marble. The authored position remains in the inspector until the gesture is committed.](Studio.png)
-
-## Take a first lap
-
-1. Press **F5**. Roll with **WASD** or the arrow keys. Use **Space** to brake on each pad under the moving light. Two gates sweep across the course. **R** clears the lap and leaves the ball in place.
-2. Press **F7** to pause. Use **F6** for one fixed step or **F7** to continue. Click the game view if the keys are going to another control. Press **Esc** to leave play.
-3. Select **Marble** or type `#1` in the hierarchy. Enable the override beside **Drive**. Try `20`, choose **Apply settings** and play again. Stop to return to the edit world. Undo the change with **Ctrl+Z**.
-4. To keep your own version, press **Ctrl+Shift+S** and choose a new file. The bundled scene stays available.
-
-The [course guide](Relay.md) explains the game rules and replay. To create a project from scratch, follow [Create a game in Cosmic](Projects.md).
-
-## Edit a scene
-
-| Task | Control |
-| --- | --- |
-| Select | Click a mesh or choose an object in the hierarchy. Click **Scene** for the editor camera or **Game** for the game camera. |
-| Navigate | Right-drag to orbit, middle-drag to pan and scroll to zoom. **F** frames the selected branch using its mesh bounds when available. **Home** resets the view. |
-| Search | **Ctrl+F** focuses the hierarchy. Type a name or an exact ID like `#42`. Enter or Down selects the first match. Esc clears the search. Use Left and Right on the tree to navigate branches. |
-| Create | **Insert** creates an empty object. **+ Child** adds one below the selection. Double-click a mesh under **Assets** to add it. |
-| Change an object | **F2** focuses its name. **Ctrl+D** duplicates a subtree. Delete removes it. Undo and redo with **Ctrl+Z** and **Ctrl+Y**. |
-| Manipulate | In edit mode, use **Q** to select, **W** to move, **E** to rotate or **R** to scale. Drag an axis and release to commit one edit. Esc cancels it. Hold Ctrl to snap to 0.25 units, 15° or 0.1 scale. |
-| Set values | Enter transform values in the Inspector and use **Apply transform**. Use **Apply settings** for script overrides. Double-click a material under Assets to change the selected mesh’s first slot. |
-| Add logic | Select an object and double-click a behaviour under **Scripts**. The Inspector also offers attachment controls. In a project, **New C# script** creates a source file. **Ctrl+E** opens the code editor. |
-| Reuse physics bodies | Select [**Start suspended**](BodyPools.md). The object stays visible while waiting outside the solver. While paused, inspect **State** to distinguish suspension from sleep. |
-| Add physics | Use **+ Rigid body** for a unit-scale rigid root. Use **+ Physics root** to wrap a scaled model or child. Box colliders offer **Fit mesh** and **Fit branch**. Toggle the collider overlay to inspect the proposed shape. See [physics authoring](ScenePhysics.md). |
-| Export | In a trusted project, stop play, apply any unfinished edits and save the C# source. **Ctrl+Shift+E** opens [Export game](Export.md). It can capture committed scene edits before you save them. |
-| Inspect a failure | Open **Console** to see messages, including the component, object, execution phase and tick. Double-click an object message to select the object when it still exists. See [script diagnostics](ScriptDiagnostics.md). |
-
-The viewport renders at 1280 × 720 and scales to the available space. Studio checks the scene and camera associated with a pick before using its result. An edit or camera change that arrives during a gesture can invalidate the preview. Repeat the operation against the current view.
-
-Use **File → Scene physics** for [gravity, solver steps and capacity](ScenePhysics.md#scene-physics-settings). Studio reviews conflicts when another editor changes the same setting. Applying a change adds one entry to the scene history. After **+ Physics root**, the hierarchy scrolls to the new parent. Clearing a search that hides the parent reveals the selection again.
-
-Use **Ctrl+N → Import a model** for a [game with your own art](Models.md). In an imported game, press **Ctrl+I** to review more sources and place models from the library. You can also use **Models…** in Assets. The library stores a model once. Each placement creates independent scene objects. Studio checks the project sources on open and can [reuse conversions](ContentCache.md) from the last session.
-
-Try **Ctrl+N → Balance** to [create a small physics game](Balance.md). The beam and guides are kinematic. The ball is dynamic. Select it in Play to see its motion in the inspector. Stop play to change friction or bounce. The official Relay sample creates bodies from scripts when Play starts. Its edit scene has no saved body components.
-
-## Keep unfinished edits
-
-Changing C# member names while keeping the same IDs preserves your saved script settings. For a different key or numeric type, use [FormerField](ScriptComponents.md#change-a-saved-field). The editor validates overrides in undo and redo before accepting a new assembly.
-
-Click a value to edit it. If you change the selection while a field is pending, the Inspector stays on the object you were editing. This also happens when a connected agent selects a new object. Apply the pending section or discard it to follow the selection again.
-
-If the scene changed, **Apply** checks each value you edited. For example, a rename can survive an independent position edit. Two edits to the same value require review. Check the latest object and the proposed change before confirming. If someone deletes the object, you can undo the deletion to recover the target.
-
-Save and Play use committed values. An unapplied field stays local to this window and has no recovery copy.
-
-## Save and recover scenes
-
-**Ctrl+Shift+N** creates a scene with one camera. **Ctrl+O** opens a scene using the current asset catalog and scripts. Stop play first. To change catalogs or source projects use **Ctrl+Shift+O** and open the project file. A project opens in its own window.
-
-- **Ctrl+S** updates the current writable document. In a new, recovered or bundled startup scene, Studio asks for a fresh file first. The default scene of a project you open can be updated in place. So can a file opened explicitly through the File menu.
-- **Ctrl+Shift+S** always writes a new file. If another program changed the current file, use this to preserve your version, then compare both documents.
-- Studio keeps the previous file in a uniquely named `.bak` next to the document. On a subsequent save it can remove its older backup after checking that the backup contents still match. Keep independent project backups or use version control.
-- Opening checks a candidate scene before switching. A failed parse, missing asset, incompatible script or intervening edit leaves the current document and history available. A successful open starts a new history.
-
-With an approved save directory, Studio writes a recovery checkpoint about two seconds after the last edit. During continuous editing it attempts one every 20 seconds. After an interruption, relaunch with the same project, startup scene and save directory. Choose **File → Restore scene**. Studio keeps two recent checkpoints per session and can fall back to the earlier one if the latest fails its checksum. It excludes active sessions. Save a recovered scene under a new name.
-
-Scene recovery files cover committed authored changes. They exclude the live simulation, unapplied inspector fields, unsaved code buffers and edits made after the last completed checkpoint. Choosing to discard changes on a normal close can remove that session’s checkpoints.
-
-## Reuse a group of objects
-
-Stop play, select a branch and press **Ctrl+P** in a trusted game project. Choose **New prefab** to save the selection and its descendants. To place a copy, select a library entry, choose the parent and supply any required targets. The entire placement is one undo step. Saving or replacing a prefab is a separate file operation. The [prefab guide](Prefabs.md) covers spacing, external references, recovery and MCP permissions.
-
-## Save a game in play
-
-In a trusted game project, **Checkpoints** opens the local play slots. It pauses a running game. Select a slot and choose **Review slot**. A game that implements `ISaveState` can write the current values to a new version. Stop play and choose **Restore in play** to start a paused session from the saved data. When resuming, the clock shows the overall game tick and the current session tick. Use the [DeskFan exercise](Checkpoints.md#try-it-in-studio) to try this with one component.
-
-Local controls do not grant writes to clients. A client with a configured slot can request its [status and restore](Checkpoints.md#share-a-checkpoint-with-an-agent). Enabling checkpoint writes authorizes new versions in that slot.
-
-## Work with an agent
-
-**Only use trusted local scripts and clients.** From inside the extracted Studio kit, generate a configuration for Relay.
+Use PowerShell 7 from the repository root. After restoring the engine prerequisites, `.\Cosmic.ps1 Test -Suite Studio -Configuration Release -Offline` builds and checks Cosmic Studio. Review `.\Cosmic.ps1 Storage -Json` before a build. On a working tree with intentionally retained outputs above the configured limit, add `-AllowLarge` to preserve those outputs and continue. `OpenStudio.cmd` opens the project chooser.
 
 ```powershell
-$relay = @{ GameDirectory = ".\Relay"; Catalog = ".\Game\Orbit.assets.json" }
-.\Project.ps1 @relay -BuildOnly
-.\Project.ps1 @relay -McpConfig -Studio -ReloadScripts -AllowCopies
+.\OpenStudio.ps1
+.\OpenStudio.ps1 -Sample Meridian -Raster
+.\OpenStudio.ps1 -Sample Relay -Raster
+.\OpenStudio.ps1 -InspectProject 'D:\MyGames\KnownGame'
+.\OpenStudio.ps1 -TrustedProject 'D:\MyGames\KnownGame' -Raster
 ```
 
-The last command prints JSON for an MCP client. The client starts a new shared Studio window over standard input and output. A previously opened window has its own independent session. Omit `-AllowCopies` to withhold copy and reopen tools and the recovery directory for this launch. Omit `-ReloadScripts` to keep the current scripts. See [project access](Projects.md#edit-code-through-mcp) for the separate permission to edit and build C# files. For an export under the project’s Builds directory, see [export permission](Export.md#from-an-mcp-client).
+Launch one at a time. Sample mode uses a separate save directory under out/Phase3/Interactive. Keep the original data as a reference. Use `-SafeMode` to suppress optional code and `-NoUserPackages` to check without personal tools. In the source examples below replace `.\bin` with `.\out\Managed\bin` when running from a checkout.
 
-| Operation | Procedure |
-| --- | --- |
-| Check current state | Call `studio_status`. Keep `state.revision`, `view` and, for real-time play, `run` as opaque strings. Check `inspectorTarget` and `pendingSections` before changing the selection. Review `modified` and `filePending` before switching scenes. |
-| Inspect the image | Pass the scene revision and view token to `studio_frame`. The PNG contains the viewport, excluding the desktop and inspector. Move the camera with `studio_camera`, then obtain the updated tokens. |
-| Pick | Use `studio_pick` with the current scene and view and normalized image coordinates. It reports an object ID. Call `scene_select` explicitly to select it. |
-| Edit | Give each scene command the latest revision. Read the current state and reconcile changes if the command is rejected. A human edit has the same revision checks. |
-| Place art | In an imported game, use `model_list` and `model_instantiate`. Only a client with `-AllowModelImports` can [review and add sources](Models.md#place-and-import-through-mcp) from `Incoming`. |
-| Reuse objects | In a trusted project, inspect the [prefab](Prefabs.md#use-from-mcp) with `prefab_inspect` and pass its digest with the scene revision to `prefab_instantiate`. Only a client with `-AllowPrefabWrites` can use `prefab_capture`. |
-| Reproduce a tick | `play_begin` starts paused for the agent. Use `play_step`, `play_observe`, `play_logs` and `play_end`. Request a frame while paused to inspect a particular tick. A paused capture starts a fresh lighting history. Intermediate views do not accumulate into that frame. |
-| Share play | Use `studio_resume` with the current paused revision. To pause real-time play with the person’s agreement, pass the current run token to `studio_pause`. An earlier run token cannot stop a later play session. |
-| Preserve a scene | `scene_save_copy` writes a new scene and returns a file name. It leaves the human editor’s save point unchanged. With a clean stopped world and the person’s agreement, use `studio_open_copy` with that file and the latest revision. The host checks the contents and limits this to its most recent 32 copies. |
+## Start in an extracted Studio kit
 
-A connected user can keep editing after the client disconnects. Closing the window ends the shared session. The [command implementation](../Studio/Editor/StudioCommands.cs) and [agent exercises](../Tests/Managed/StudioChecks/AgentTests.cs) show the expected tokens and error cases.
-
-## Build from this checkout
-
-Follow [the build instructions](../README.md) to prepare the C++ graphics build, physics module, managed projects and optional Switchyard game. Then run the Studio build from PowerShell in the repository root.
+Extract to a writable Windows x64 folder. Keep the kit together and store games in separate directories. Use a Vulkan 1.3 driver and the .NET 10 SDK for authoring. Double-click **OpenStudio.cmd** to create or inspect a project. From PowerShell in the kit directory, launch one of these commands.
 
 ```powershell
-.\Tools\BuildStudio.ps1 -Switchyard
-.\OpenStudio.cmd
+$studio = Resolve-Path .\bin\Cosmic.Studio\release\Cosmic.Studio.exe
+& $studio --start
+& $studio --inspect 'D:\MyGames\KnownGame'
+& $studio --project 'D:\MyGames\KnownGame' --trust-project --raster
 ```
 
-Omit `-Switchyard` if you have not built that game. The editor runs in a separate process from the player. The native SDK and native games can still build without the editor or .NET. Read the [editor checks](StudioEvidence.md) and [shared editing tests](EditingEvidence.md) for measurements and limits. See the [extracted kit guide](../Tools/StudioKit/Studio.md) for launch options.
+**New project** creates an empty scene and an editable library of shapes and materials. Choose a parent directory and a new folder name. **Inspect project…** reads the project report without loading its C# or running an importer. A project path without a trust flag also opens this report. Confirm the kit, shared files, local files and problems before proceeding. **Open trusted project** and `--trust-project` allow game code to execute. Review editor code separately. **Safe mode** or `--safe-mode` lets you diagnose package issues. Use `--no-user-packages` to test project independence and `--profile PATH` to isolate settings and local grants. Ctrl+Shift+O opens a separate project window with its own trust decision.
+
+Keep a pinned game with its original kit. For a supported upgrade choose **Plan upgrade copy…**, select an unused path and **Review plan**. Only use **Trust and validate copy** after reviewing the sources. The operation runs code in the new copy. Cancel before publication to keep the original and abandon the staging operation. If files change during review, inspect again. Keep the original until the upgraded game has passed your own checks.
+
+## Navigate
+
+| Action | Default |
+| --- | --- |
+| Search the offline Studio guide | F1. Search for a tool, feature or shortcut and choose a topic. |
+| Find a command | Ctrl+K. Search by label, provider or ID. Arrow keys select a result. Enter invokes it and Esc cancels. |
+| Play or Stop | F5 or the fixed triangle or square in the main window |
+| Pause or resume | F7 |
+| Advance one tick | F6 |
+| Release Game input | Shift+Esc. While captured ordinary keys go to the game. |
+| Open, save, save a new copy | Ctrl+O, Ctrl+S, Ctrl+Shift+S |
+| Undo and redo | Ctrl+Z and Ctrl+Y outside a text editor |
+| Scene tools | Q selects. W moves. E rotates. R scales. G toggles snap. Release the right mouse button to use these shortcuts. |
+| Scene camera | Right-drag to look around. Press F to frame a selection, then Alt+left-drag to orbit it. Home resets the view. |
+| Switch settings | Edit → Preferences or Ctrl+, |
+| Review jobs and requests | Window → Activity or click the status message |
+
+Select an object, edit its name or a component field and press Enter. Esc discards that field's draft. An incomplete draft stays on the original object. A conflicting edit keeps your draft available for review. Save and Play use committed values. Lock a selection with the padlock in any Inspector. Use the magnifier to reveal property search. Drag a compatible reference from Hierarchy or Project, or choose from the circular picker. Use Add Component to attach new behavior.
+
+## Arrange the workspace
+
+Drag a tab to the center of another group to join it, onto the header to reorder it, or to an edge to split. Drop outside a workspace to float. Hold Ctrl when dragging to move a whole tab group. Esc cancels a preview. Double-click a tab to maximize or restore its group. Floating windows accept their own splits. Closing a floating window returns its panels. Close a single tab from the panel menu. Window also offers keyboard commands for moving, splitting and returning panels.
+
+Use the layout selector to switch between working arrangements, lock movement, save a named personal preset or undo a revert. Studio remembers a working copy per preset, project ID and checkout location. Changing a tab, flying the camera or moving a window does not change the preset. **Update preset** writes a named personal preset. Built-in and package templates support **Save As**. Exported layouts carry relative splits, groups and provider choices. Import previews their contents. Windows that no longer fit an available display return to a visible screen. Use **Restore displays** after reconnecting.
+
+Open the Inspector's panel menu for the implementation on this tab, another Inspector alongside, checkout defaults and per-script preferences. Missing providers fall back to built-in controls. A game can optionally name reviewed project or kit providers in Settings/Inspectors.json with a panel ID and a components map keyed by script ID. For an example of a layout provider see [InspectorLayout.cs](../Templates/Editor/InspectorLayout.cs).
+
+Under Preferences choose a command and assign shortcuts, pin it to the left or right, or create a personal menu. Select a target tab for Scene pins. Duplicate and export shortcut profiles separately. Use the **Appearance & input** tab for contrast, label size, sensitivity and notification settings. Presentation data and security decisions are separate. By default the local profile lives in `%LOCALAPPDATA%\Cosmic\Studio`. A separate `--profile <directory>` must be outside the game.
+
+## Review work
+
+Activity groups each background job by actor and stage. Select an entry to inspect its latest details. Cancel is available during supported preparation steps. Publishing a verified export ends that cancellation window. Progress shows units or stages, independent of how much time each step needs. Console retains detailed session messages. **Since review** shows the local history since the last explicit marker. Reviewing does not approve any tool or resolve an outstanding request.
+
+## Navigate and preview
+
+**Look around.** In Perspective, hold the right mouse button and move the mouse to turn in place. Drag right to look right and up to look up. Keep holding the button and use WASD to fly, Q to descend and E to rise. Let go of the movement keys to keep looking from your new position. Release the button or press Esc to stop. A plain right-click opens the Scene menu.
+
+**Adjust travel speed.** While holding the right button, scroll to change the speed shown in the corner. Four wheel steps double or halve it. Each Scene view remembers its own speed. Hold Shift for a temporary fourfold boost. With the Scene focused, the arrow keys also move the perspective camera. To change how far the mouse turns the camera, open **Edit → Preferences → Appearance & input** and adjust **Scene navigation sensitivity**.
+
+**Inspect an object.** Select it and press F to frame it. Hold Alt and left-drag to orbit the new pivot. Middle-drag or Ctrl+Alt+left-drag to pan. Scroll to move closer or farther away, or Alt+right-drag up or right to zoom in. In Orthographic, right-drag also orbits.
+
+Choose **Window → New Scene view** to work on a second camera. Store one viewpoint per Scene with Ctrl+Alt+B and return with Alt+B. Use O to switch projection, or choose an axis under **Perspective → Align orthographic view**. Parallel projection uses a surface inspection shader. Lit, depth and direct-light views return to perspective. Select a camera and press Shift+C to inspect its field of view. Home leaves the preview.
+
+For exact framing choose **Perspective → Set Scene view…**. Enter the eye, target and up direction. Vertical FOV takes degrees or a value such as `0.91 rad`. A valid entry updates just this viewpoint. Use **Create → Camera from Scene view** to add it to the game.
+
+Use Q to pick or draw a box over mesh bounds centers. Ctrl or Shift extends the selection. I isolates the current branches in that view. It leaves the authored scene, other views and Play alone. With a single selection drag the move arrows, rotation arcs or scale handles. The center grip moves in the image plane or scales uniformly. Hold Ctrl for temporary snapping. The magnet or G toggles snapping. The Snap menu displays the current step. Use it or **Perspective → Navigation and snapping** to change the steps, choose local translation or arm a snap, then click another mesh. Surface snap places the pivot at the depth-tested sample. Vertex snap uses the nearest indexed vertex in the picked section of a static library mesh.
+
+**Preview** sets a Game view's independent render size, frame limit and diagnostic overlay. **Full screen** chooses the display. Shift+Esc releases input and returns a full-screen window to its tab. Main-window Play remains available.
+
+To try a gamepad, turn on **Game → Preview → Controller input**, start Play and click inside Game. The overlay shows whether SDL found a controller. The first available gamepad keeps control until disconnected. The left stick, D-pad, buttons and triggers use the game's input bindings. Only the focused Game view samples input. Moving focus, detaching the pane or pressing Shift+Esc releases capture. The setting lasts for this Studio session. Record and replay use fixed-tick actions. Game movement and Scene fly controls follow physical key positions across keyboard layouts.
+
+**Follow display** uses the Windows display mode under the view, up to 120 fps. Fixed limits of 15, 30, 60 and 120 fps are available per view. Lower the limit on a second view to save GPU time. All panels share the 120 Hz simulation. Studio renders visible views and can present identical Game requests from one readback. The FPS readout counts frames handed to Avalonia. The display and desktop compositor can show fewer frames. The GPU and memory numbers refer to the view's Vulkan renderer and exclude desktop composition and other renderers.
+
+## Select and edit groups
+
+Click the **Mesh Renderer** heading, then **Materials** to expand the list of slots. A material swatch uses the same preview as the Project browser. Drop a material onto an element or use its circular picker. Drag a bounded script value on its slider or enter a precise value in the text field. Escape cancels a drag. A dimmed slider and an empty field indicate a script default or mixed selection.
+
+Type a name or an exact ID such as `#18` in Hierarchy. Narrow a result with `t:camera`, `t:mesh`, `t:body`, `t:light`, `t:script` or `t:empty` followed by an optional name. Use Left and Right on an unfiltered branch. Shift-click or Shift+Up/Down extends a range. Ctrl-click toggles a member. Select up to 4,096 objects, edit up to 1,024 together. H toggles branch visibility in Scene and Shift+H reveals all. Game, saves and scripts keep their authored visibility.
+
+The lock keeps the entire selection in that Inspector. A mixed field shows a blank value with a hint. Change one axis and press Enter to keep all other axes intact. Esc cancels a draft or slider gesture. For a multiline field, use Ctrl+Enter. A warning records a conflict if another editor or MCP command changed the value in the meantime. Return to the object and resolve it before switching documents.
+
+Drag an object onto a compatible script target or use the circular picker and search by name or #ID. Selecting a component in **Add Component** attaches it. Typing in the search box is safe. For typed presentation in a trusted tool, see [PropDrawers.cs](../Templates/Editor/PropDrawers.cs) and the [editor API](../Studio/Api/Editor.cs).
+
+## Import, place and repair art
+
+In a trusted project with an editable library, use **Assets → Import glTF or GLB**. Pick a local glTF 2.0 scene, give it a name, optionally select an indexed scene and mesh names, then review the dependencies, approximations and cost before accepting. A model can include local .bin, PNG and JPEG files. Import publishes a project copy. Changing the original external export leaves that copy alone.
+
+Use the folder button, category menu or search with `t:mesh`, `t:material`, `t:model`, `t:script` or `t:file`. Enter in Search selects a result. Use arrows to move and Space to preview the asset and follow links between sources, materials, geometry and scene users. Drag on a preview to rotate it. Right-click for favorites and actions. Drag a mesh or model into Scene, holding Ctrl for snapping. Drag a material onto the target surface to paint its slot or a script onto an object to attach it. Undo applies to scene edits.
+
+To place exactly, right-click a mesh or model and choose **Place at coordinates…**. Enter a name, position, XYZ angles in degrees and scale. The matrix applies scale and then rolls around Z, pitches around X and turns around Y. For a row, increase **Copies** and set a world-space **Step** between origins. Three copies at X = −2 with a step of (2, 0, 0) land at −2, 0 and 2. Studio numbers their names, selects the first and records one Undo. The command checks for scene or asset changes before adding the batch.
+
+**Check source files** finds missing inputs and length changes. **Reimport assets** reads and validates the content. Use **Move source** on a model to move its dependencies or **Relink or replace** to publish an external replacement into a fresh folder. Keep the existing named mesh and material selections. The library stores a recipe backup. Unshared original inputs go to `SourceHistory` after a successful move. Check Activity for incomplete transfers. Inspect the active recipe and retained files first if a transfer was interrupted. Importing, moving and relinking sources are separate from scene Undo.
+
+**Assets → Manage storage** shows verified local thumbnails. Scan first, review the entries and pin any you want to keep. Automatic trimming requires explicit consent for each location. A cache entry needs verified ownership and known replacement inputs. Active, pinned or unverifiable data is protected. A CLI report using `Cosmic.Studio.exe storage --profile <existing Studio profile>` has no open project and treats inactive inputs as unavailable. Project sources, pinned dependencies, recovery folders and historical builds are outside this cleanup.
+
+**Shared packages** counts the file lengths in the profile’s content-addressed package directories once per digest. The project figure is a subset identified by the current lock, including the base of an embedded override. Unrelated projects can depend on the other downloads. Neither cleanup mode removes them. Partial scans flag inaccessible, linked or oversized trees. Missing entries refer to absent directories. Package restore performs the separate integrity check. These are logical file sizes and exclude filesystem overhead. Use `Cosmic.Tools.exe package storage --project <game> --profile <profile>` or the read-only `studio_storage` MCP tool to inspect the totals.
+
+## Build a world
+
+Use **Create → Camera from Scene view** (Ctrl+Alt+C) in a perspective view. Ctrl+Shift+C aligns the selected camera to the view, preserving the camera's field of view. **Point light above pivot** places a light two metres above the Scene target. Press Shift+C with a camera selected to preview it.
+
+Drag a Hierarchy branch onto another object to change its parent. Hold Shift to retain the local transform. The default retains the world transform. **Edit → Choose parent** includes a searchable object picker. Ctrl+G creates a group at the first branch pivot and Ctrl+Shift+G moves selected branches back to the root. Duplicate and Delete include descendants in one undo action. Overlapping selections count the shared branch once. Copied references between the selected branches point to the matching copies.
+
+1. Select the root and use Ctrl+P to open **Prefabs**. Choose **Capture selection**. A prefab stores a branch and its exposed values, including the input slots for objects outside the branch.
+2. Select a library asset, review the name, parent, position, spacing, scale and copies, and choose a target for every external slot. Use **Refresh** if the scene changed. **Place** creates independent, undoable copies. The stacked icon marks the root in Hierarchy.
+3. Edit a copy in Inspector. Select its root or a member, open Prefabs and choose **Overrides** to compare against the initial placement. Revert one property at a time. Deleted objects and a different set of attached scripts require a deliberate structural edit. **Replace** updates the library for future placements after review and retains a backup. [Prefab semantics](Prefabs.md) apply to both Studio and MCP.
+4. Save the scene. The optional `Settings/Placement` index is versioned by project-relative scene path and scene digest. Keep it with the project for comparisons in another checkout. The game and scene do not require the index. An external scene rewrite or an older editor can leave a new revision without comparison data. The authored changes themselves live in the scene.
+
+Use Ctrl+L for **Levels**. Enter a name, then **New level** creates a camera scene or **Copy current** registers a separate level with the committed scene contents. Open a row to edit it. Rename preserves the level ID. Save writes the active document under the registry guard. Save As on a registered scene creates a detached copy and leaves the original open with its current dirty state. Play uses the open level. Player export uses Start as the entry point. See [the level guide](GameLevels.md) for runtime transitions.
+
+## Play and debug
+
+F5 starts or stops the game. F7 pauses or resumes. F6 pauses and advances one tick. Ctrl+F7 opens the dockable **Play debugger**. Select an object in Hierarchy to inspect its runtime transform and declared `[Observe]` values. Inspection samples at most ten times per second while running. Pause to read a stable tick. Stop restores the edit selection and history.
+
+- **Record Play** starts a fresh game. Use **Finish** to pause at the current tick. Stop also finishes a valid recording. Save to a fresh `.replay` path. Input includes action pulses and steps on the 120 Hz clock, up to 65,536 ticks. **Open** and **Replay** use the open scene, its matching action names and current code. The comparison covers the engine world digest, including poses and visibility. A mismatch keeps the final frame available for inspection.
+- **Local checkpoint** uses the project's UserData directory. Enter a slot and **Inspect**. Pause an ordinary run before **Save slot**. Stop before **Restore**. Another writer invalidates the slot review. Restore starts a paused session with the saved game clock and the state written by participating scripts. Session ticks restart at zero. Transient physics may differ. MCP only receives the numbered slot designated at launch, with a separate write option.
+- **Selected changes** lets you capture local positions, whole local transforms or tuned numbers from a paused selection in the starting document. Stop, review, then **Apply to scene** for one undo step. Concurrent changes, conflicting drafts or another gameplay assembly invalidate the review. Discard drops the proposed changes.
+- In a trusted project, saving C# during Play schedules a background build. Pause, Step and Resume retain the active implementation. The latest candidate is checked after Stop. A failed build stays visible with diagnostics. **Build C#** requests a fresh build. **Restart Play** (Shift+F5) is explicit. MCP `studio_debug` reports the active and queued versions and the next action. See **Console** for the complete compiler output.
+
+To expose a tunable float, add the bundled `com.cosmic.tuning` package to the project and approve its runtime source. For a script with ID 9465 and `[Expose(1, Minimum=.125, Maximum=8)] public float Gain=1;`, read `PlayTuning.Sample(ctx, 9465, 1, Gain)` in FixedUpdate. Pause after a tick. Enter a temporary value in the live Inspector and choose **Set**. The next fixed update samples it. Stop clears the temporary value. The game uses its own value during recording, replay, reference runs and in the exported player. This opt-in API supports 2,048 sampled number fields per session.
+
+Open **Tools → Audio monitor** for a project with an installed sound bank. Select a clip to copy its C# playback expression. The trace shows the latest 48 kHz stereo block. Check voice usage, clipping and output underruns while playing or paused. Muting the local device preserves the mix. MCP and verification runs mix offline. Use **Assets → Import WAVE sounds** to create a bank.
+
+## Material graphs
+
+Open **Assets → Material graph** (Ctrl+Shift+M). **New** starts a shared pattern. **Fork** copies the current baked inputs of any opaque or masked project material, including imported glTF materials. **Open** loads a published graph. Select a node and press Enter in a field to apply, or Escape to cancel. Choose sRGB for color and linear for normal or PBR inputs. A Channel node selects one scalar from a texture. Alpha cutoff on Surface enables masking.
+
+Drag an output circle onto an input, or choose the source from the destination's list. Right-click a port to unlink. Drag nodes to move them, drag the background to pan, scroll to zoom, F to frame. Ctrl+Z and Ctrl+Y operate on the graph while it has focus. Rotate the preview by dragging. Click the shape button to choose a project mesh. A disconnected required input keeps the last good preview visible and blocks publishing.
+
+**Instance** adds a named material sharing the graph. Change a color or number on the instance to override it, or use **Inherit base value**. **Check GPU** runs the installed Vulkan SDK Slang compiler and a Vulkan compute comparison with CPU evaluation. **Publish** bakes all instances, keeps the graph, inputs and generated Slang under Assets/Materials, backs up the old library recipe and publishes stable material IDs. Assign them through Project as usual. Keep source revisions with the project. Exports include cooked surfaces.
+
+## Animation
+
+Open a trusted character project such as the Courier timeline exercise and select **Performer**. **Tools → Animation timeline** (Ctrl+Shift+T) opens below Scene. Choose **Open**, select **Platform wave** and click **Use selection** to retarget. New takes on rigid objects provide root and event tracks. Wheel zooms around the pointer and F fits the take. Scrub or use left and right arrows. Shift moves 12 ticks. Space auditions without starting Play. **Skeleton** can isolate a joint readout or hide the skeleton. The eye clears the preview.
+
+Double-click a track or use Enter to add or edit a key. Start root and clip tracks at tick 0. Fade lengths and source offsets are ticks at 120 Hz. Root keys are additive parent-space metres, local degrees and scale multipliers. Drag to move a key and Escape to cancel. Ctrl+Z and Ctrl+Y edit the take while it has focus. Click its name to set duration and repeat. Repeating takes wrap before the end tick. Use a matching final root key for a seamless loop.
+
+**Save + build** writes a versioned document under `Assets/Timelines` and builds a regular C# script. Use **Attach** to review any controller replacement and save the scene. The script clock, markers and root motion run on game ticks. To act on a marker, put `partial void OnMarker(ScriptContext item,string marker)` in a separate partial class with the generated namespace and class name. Editing the generated file itself will make Studio refuse to overwrite it. Script publication and attachment are separate operations. Scene undo restores the prior attachment and its saved fields.
+
+## Physics
+
+Choose **Tools → Physics and contacts** (Ctrl+Shift+P) or **Edit physics** in a Rigid Body card. The orange preview shows pending changes on the main Scene. Choose a box, sphere or Y capsule, set dimensions in metres and select Static, Kinematic or Dynamic motion. **Fit box** measures just a mesh or includes its descendants. Applying a scaled or parented visual creates a separate rigid root. Multi-selection replaces the displayed settings on all selected roots after review. The operation has one undo entry. Each mask must include the other object's layer. Lock rotation clears initial spin. A suspended body starts with zero velocity.
+
+**Solver** saves scene-wide settings. Leave settings cleared if a script configures the solver. In Play, the tab becomes read-only. Double-click a body to see its pose, linear velocity and angular velocity. Open **History** to inspect contact points, normals and pair IDs. The pink line shows 0.15 seconds of current linear velocity. Yellow lines mark recent contact normals. Trace ticks captures transitions in between presentations and follows recorded inputs. Turn it off to reduce inspection work. Hiding this panel stops collection.
+
+## UI Designer
+
+Open a trusted project, choose **UI Design** in the layout menu or **Tools → UI Designer** (Ctrl+Shift+U). **New** creates a blank screen or an inventory. **Open** lists `Assets/UI/*.cui`. A document name starts with an uppercase ASCII letter, uses letters, digits and underscores and fits 56 characters. The same stem identifies optional `.cstyle` and `.ctheme` companions in this directory.
+
+- **Visual**. Select a panel and click or drag a control from the palette. Drop coordinates are relative to the parent content box. A drop into a flow panel uses an overlay. A click adds to flow. Drag or use arrows to move, Shift for coarse moves, Alt+arrows or the bottom right handle to resize, Escape to cancel. The tree has order, reparent and remove commands. Use stable IDs to identify controls and edit display text independently.
+- **Properties**. Enter applies one field. An empty field removes its explicit value. Escape restores it. Ctrl+Z and Ctrl+Y on the canvas use UI document history. **Template** copies a panel into a reusable definition and **Use** adds a named instance. Choose **Editing instance** for overrides or **Editing template** to edit the shared original. A remaining override wins on that instance. Explicit layout, style and theme files save separately with Ctrl+S.
+- **Source**. The Layout selector chooses the screen, stylesheet or theme. XML and canvas share one buffer. Unrelated XML tokens and comments survive visual edits. An invalid edit keeps the most recent good preview and the draft. A saved external edit reloads while the buffer is clean. With pending input, **Review conflict** shows the competing versions. **Use disk** discards your draft. **Keep draft** keeps the current source for editing against the reviewed files. No overwrite occurs until Save.
+- **Preview**. Desktop uses Avalonia. Game uses the native presentation path with a 22-unit safe inset. The size selector includes portrait, ultrawide and UHD. **Default** selects a translation. **Animate** adds smooth ping-pong motion. The transport controls animate or step the preview independently of gameplay. In **Test**, Tab, Shift+Tab or arrows move focus and Enter tests an activation. The preview reports the action without sending game input. Use Play to exercise the actual game. Enable Game statistics to inspect the UI batch, text cache and GPU timing when supported.
+- **Publication**. Buttons bind to game action IDs 1–64. Use **Action** to create a declaration like `1 Equip Key.Space Pad.South` or define one in C#. Save the XML and choose **Publish**. This installs the kit's optional portable API if absent and writes `Scripts/Screen_Name.cs` with baked data and a stable script ID. Only the game component enters the player build. **Attach** adds the compiled behavior to one selected object. Save the scene separately. When changing a saved component or a companion, publish again before export. An editor-only AssetPicker in a game layout causes publication to fail with the dependency path.
+- **Behavior**. For the Inventory sample, put your own `public sealed partial class Screen_Inventory` in a different script. The generated class declares hooks for Start, Update, Activate and Overlay. For example, in Activate, call `surface.Bind("sun","Purchased")`. Localize first, then apply per-object bindings. **C# controls** lists trusted game assembly metadata named `Cosmic.UI.Control.Name`. Its value identifies a type with `public static byte[] Compose()` that returns a cooked component. Invocation requires an explicit action. Inspection is read only and never writes generated children into XML.
+
+See [Inventory](../Templates/Inventory.cui), [mixed behavior and a C# factory](../Templates/Inventory/Shop.cs) and [the matching editor extension](../Templates/Editor/InventoryTool.cs). The standard editor API calls `context.ReadScreen("Inventory")` and `view.Component(...)`. The host supplies the asset picker. This example needs a project containing Inventory and an explicit local editor code grant.
+
+**Building outside Studio.** The first screen publication installs `API/Cosmic.UI.dll`. The project compiler adds that reference to each build and export without rewriting `Game.csproj`. Games without the library retain their original inputs. To use a plain MSBuild invocation or enable completion in a standalone C# IDE, add the following item inside an `ItemGroup` in your own project. Custom build inputs require a trusted project and disable reuse of the standard build receipt.
+
+```xml
+<Reference Include="Cosmic.UI">
+  <HintPath>API/Cosmic.UI.dll</HintPath>
+  <Private>true</Private>
+</Reference>
+```
+
+### UI document reference
+
+The root is `<UI version="1">` with one root control. Include Style, Template, String or Animate declarations alongside it. Each control or Use has a stable id. Local identifiers may contain ASCII letters, digits, hyphens and underscores. Expanded paths join instances and local IDs with dots. Use `<Set target="name" text="Garnet" />` inside a Use. Precedence is instance override, control property, selected style, default. XML accepts no external references, executable markup or element text. Use a text attribute.
+
+| Setting | Meaning |
+| --- | --- |
+| Panel, Label, Button, Progress, AssetPicker | Portable subset. AssetPicker is desktop-only. |
+| flow, columns, gap, padding, margin, grow, overlay | Anchor, Row, Column or Grid. Growth shares remaining main-axis space by weight. An overlay uses the parent's content box. |
+| width, height, minWidth, maxWidth, minHeight, maxHeight, aspect | Design units, auto or percentage of slot. Auto fills its slot. Clamp to limits, then fit aspect, if specified. No intrinsic text sizing. |
+| x, y, anchorX, anchorY, pivotX, pivotY | Offset plus fractional slot anchor minus fractional item pivot. Clip is inherited from the nearest clipping ancestor, intersected with previous clips. |
+| fill, ink, radius, value | Straight #RRGGBB or #RRGGBBAA, or $name from Theme/Color. Progress ranges from 0 to 1. |
+| text, font, align, size, wrap, rtl, action, bind | Regular, Medium, Bold or Mono. Left, Center, Right and explicit wrap and RTL apply to labels. Button captions are centered. Binding names are supplied to GameSurface.Bind. |
+| String, Animate | String uses target, locale and text. Animate uses target, property, from, to and ticks, plus optional repeat and reverse. Properties include Value, InkOpacity, FillOpacity and Radius. |
+
+A Theme contains Color entries with id and value. A Styles file contains Style elements with id and presentation or layout attributes. See the [theme](../Templates/Inventory/Inventory.ctheme) and [style](../Templates/Inventory/Inventory.cstyle) examples. Layout depth is bounded to 32, with 2,048 expanded entries per document. Game command and text budgets apply to the entire frame. The binary loader accepts the original v1 and current v2 formats.
+
+## Scripts, project health and recovery
+
+**Tools → Edit C# scripts** (Ctrl+Alt+S) opens a source editor. Use **New behavior** for gameplay or **New tool** for separately trusted editor code. **Save and build** records the source before compiling. Follow compiler locations to fix errors. The last working assembly stays available after an unsuccessful build. During Play, a successful replacement waits for Stop. Generated files are read-only here. Keep handwritten partial classes in separate files.
+
+If a source changes elsewhere, **Compare** reviews the disk copy and local draft side by side. **Keep draft for editing** accepts the displayed disk version as your new base. A subsequent Save replaces that version. **Use disk** discards your draft. After interruption, **Recover…** in the source editor brings a private draft back for review. **File → Restore interrupted scene** opens recovered scene data separately so you can review it and save a new copy. **Later** hides the reminder. Keep the same checkout and profile to find local work.
+
+**File → Inspect project health** checks shared and private files. Put assets, source, settings, project metadata, dependencies, lockfiles and embedded packages in version control. Check generated files, caches, personal grants, local layouts, recovery and exports before staging. The optional Kit package **com.cosmic.git** supplies a local [repository provider](../Studio/Api/VersionControl.cs). Review and approve it in Package Manager, then inspect the repository from the health pane. Commit and push with your own Git client. A fresh checkout needs its own review of executable tools.
+
+## Profile, build and play outside Studio
+
+1. Open **Tools → Profiler**, choose **Record**, start Play and exercise the game. Stop recording before **Save JSON…**. Recording again replaces the previous capture. Frame timings concern the primary views and completed ticks. A full history evicts older samples. The worker, GPU and copy intervals can overlap. They do not measure display scanout.
+2. Save the level, then open **Build → Windows build profiles** or **Edit → Project settings**. Select a profile or duplicate one. Set the saved-scene policy, sound requirement, additional level and size limits. Use streaming budgets for supported library levels. **Save profile** updates the shared `ProjectSettings/Windows.json`. Commit this file with the project.
+3. **Review build** checks the current project against the profile. Resolve problems and review again after changes. **Export** builds and verifies a fresh Windows game. Keep its folder intact. With Studio closed, run `Play.exe` in the published folder. The player needs the .NET 10 runtime and a compatible Vulkan driver. For a worked example with the same C# and XML in both creation paths, see [Bellwater](../Templates/Bellwater/README.md).
+
+For automation on a reviewed game use the matching kit CLI. The export directory must be new. For a trusted project, `./Project.ps1 -GameDirectory PATH -BuildOnly` builds `bin/Release/net10.0/Game.dll` with the locked runtime sources and published UI library. Use `-StudioProfile FOLDER` on this command and on `ExportGame.ps1` when you have chosen a separate local package cache and trust profile. The corresponding CLI option is `--profile FOLDER`. A build includes trusted game code. Inspection with `--project-health` does not compile it.
+
+A project build must emit a fresh assembly named `Game.dll`. If the SDK reports success but you see a missing output error, check `AssemblyName` and the build targets in `Game.csproj`. Close tools holding an old file open before retrying. Studio checks the new dependencies before accepting the build.
+
+```powershell
+$tools = Resolve-Path .\bin\Cosmic.Tools\release\Cosmic.Tools.dll
+dotnet $tools --project-health 'D:\MyGames\KnownGame'
+dotnet $tools --export-project 'D:\MyGames\KnownGame' --destination 'D:\MyBuilds\KnownGame01' --build-profile Release
+```
+
+## Working with an MCP client
+
+The Windows Studio kit can generate a configuration for a trusted game. Run `./Project.ps1 -Studio -TrustedProject 'D:\MyGames\KnownGame' -McpConfig -McpReadOnly`. This prints JSON without launching the game. Starting the configured server executes trusted project code. Read-only restricts the client's tools. For a separate local profile and viewport cache use `-StudioProfile FOLDER` and `-StudioCache FOLDER`.
+
+`studio_status.view` follows the primary Scene camera while editing and Game during Play. At a paused tick, `studio_frame` captures the game camera with its HUD even when the Game tab is hidden. `displayed` means a frame matching the revision and camera is ready. `visible` reports whether the tab is showing. Capture preserves the user's tab and focus. Use `studio_panels` for the other visible camera tokens. `studio_pick` accepts either x,y or u,v on a visible editor camera. `studio_animations` reads the active rig, clip list and playback state at an exact revision.
+
+Use Studio as a stdio server with **one client per editor**. Start in the kit directory or use absolute paths. The executable also opens the working window. Only the protocol goes to standard output. Review the project before granting `--trust-project` as it can compile and execute gameplay code.
+
+```powershell
+$studio = Resolve-Path .\bin\Cosmic.Studio\release\Cosmic.Studio.exe
+& $studio --project D:\Games\Harbour --trust-project --stdio --mcp-read-only --allow-agent-workspaces --allow-agent-proposals
+```
+
+Set your client’s command to that executable and pass each argument separately. In this example the client can inspect the loaded project, use a temporary view and submit a group of positions for local review. Omit `--mcp-read-only` for direct scene authoring, Play controls and diagnostics. Writes to registered files and other privileged actions need explicit launch grants. `studio_session` reports the connection identity and current grants. Check discovery again after a local change. Studio checks permission on calls even if a client cached an old name.
+
+| Additional launch flag | Scope |
+| --- | --- |
+| `--allow-agent-proposals` | `studio_propose` submits up to 16 positions to the human reviewer. |
+| `--allow-agent-workspaces` | `studio_workspace` creates an independent camera for frame capture and picking. Viewing a trusted C# tool also needs editor source permission. |
+| `--allow-project-save` | Save an exact revision of the registered document when no other author has unsaved changes. |
+| `--allow-project-copies`, `--allow-level-writes`, `--allow-prefab-writes` | Distinct grants for copies, level registration and prefab files. |
+| `--allow-model-imports`, `--allow-audio-imports`, `--allow-material-writes` | Review and install models or WAVE sources from Incoming, or cook graphs into an editable library. |
+| `--allow-source-read` | Read saved gameplay, layout, material and timeline sources. Local drafts stay private. |
+| `--allow-project-build` | Build and activate game code, or stage it during Play. This executes project code. |
+| `--allow-project-authoring` | Read, write and build gameplay C#, XML screens and timeline controllers. Includes both grants above. |
+| `--allow-editor-authoring` with `--trust-editor-code` | Read, edit and reload project editor C#. This grants in-process execution. Use only with a trusted client. |
+| `--allow-package-changes` with `--package-registry DIR` | Preview and apply a project package change. Approval to run editor code stays local. |
+| `--checkpoint-slot N` with `--allow-checkpoint-writes` | Write to a specifically selected checkpoint slot. |
+| `--allow-repository-read` with source read access | Inspect a trusted provider's local repository report. |
+| `--allow-project-settings` with source read access | Update shared Windows profiles in a writable session. |
+| `--allow-project-export` | Review export inputs and publish to a fresh folder under Builds. This builds project code. |
+
+Use `studio_health` and `studio_build_profiles` with source read access. `studio_repository` additionally requires the repository grant. Review the current digest before `studio_write_profiles`. Include the same profile when calling `studio_export_info` and `studio_export_game`. The profiler exposes bounded read-only samples through `studio_profile_summary` and `studio_profile_frames` after the operator starts recording.
+
+**Review and control.** Open Agent activity, then Session controls to pause new calls, cancel preparation, revoke a grant or disconnect. Revocation does not reverse committed work. A proposed change stays pending until locally applied, declined or interrupted. Inspect the affected object and revision before Undo. Resolve outstanding problems individually. Opening the panel does not move the review marker. `studio_activity` reports this connection’s entries and counts. Repeated reads share an entry. Activity keeps bounded local history, not the contents of source arguments.
+
+**Authoring sequence.** Inspect the current revision with `scene_status` before writing. Inspect the exact target again after any conflict. Create a group with `scene_create_batch` and undo it with `scene_undo` while it remains this session’s last edit. Offer art under Incoming, review via `model_review`, then use its exact id and digest with `model_import`. Place one or more copies with `model_instantiate`. Use `studio_material_template` to create or fork a graph, edit the returned JSON, publish with `studio_publish_material` and pass a published material ID to `studio_assign`. Inspect the saved graph before updating. An installation of the first sound bank uses `studio_review_audio` and `studio_import_audio` with identical clip IDs, names, files, voice counts and the review fingerprint.
+
+Create a UI layout with `studio_write_screen`, generate a controller with `studio_publish_screen` and use `studio_timeline_template` and `studio_publish_timeline` for animation. Inspect the fresh source digest, call `studio_build_scripts`, check success and then attach via `studio_attach_screen` and `studio_review_timeline` / `studio_attach_timeline`. Use exact prior digests for existing files and `absent` only for first publication. A stale digest requires rereading the file. Recording uses `studio_replay` with action `record`, one or more `play_step` calls, then `finish` and `play_end`. Start action `replay` and compare the final world with `play_replay`. Review the stopped project with `studio_export_info` before `studio_export_game`. The [collaboration test](../Tests/Managed/OrbitChecks/CollaborationTests.cs) and [load test](../Tests/Managed/OrbitChecks/AgentLoad.cs) show the actual protocol calls and response fields.

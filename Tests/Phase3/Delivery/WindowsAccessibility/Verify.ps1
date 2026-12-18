@@ -44,7 +44,7 @@ if($Collaboration){'Isolated edit test'|Set-Content -LiteralPath "$d/Collaborati
 if($ReadOnlyMcp) {
     Push-Location -LiteralPath "$d/Fresh"
     try {
-        $json=& ".\Studio\Project.ps1" -Studio -Avalonia -TrustedProject "$PWD\Bellwater" -McpConfig -McpReadOnly -StudioProfile "$d/MCP Profile" -StudioCache "$d/Viewport Cache"
+        $json=& ".\Studio\Project.ps1" -Studio -TrustedProject "$PWD\Bellwater" -McpConfig -McpReadOnly -StudioProfile "$d/MCP Profile" -StudioCache "$d/Viewport Cache"
         $json|Set-Content -LiteralPath "$d/Mcp.json" -Encoding utf8
     }
     finally{Pop-Location}

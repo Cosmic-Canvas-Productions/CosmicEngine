@@ -19,7 +19,7 @@ if($LASTEXITCODE -or $meta.status -ne 'verified' -or $meta.installation.contentI
 $existing=(Get-FileHash -LiteralPath "$game/Scripts/Screen_Voyage.cs").Hash
 $xml=(Get-FileHash -LiteralPath "$game/Assets/UI/Voyage.cui").Hash
 $logic=(Get-FileHash -LiteralPath "$game/Scripts/Skipper.cs").Hash
-$ps=[Diagnostics.ProcessStartInfo]::new("$studio/bin/Cosmic.Orbit/release/Cosmic.Studio.exe")
+$ps=[Diagnostics.ProcessStartInfo]::new("$studio/bin/Cosmic.Studio/release/Cosmic.Studio.exe")
 $ps.WorkingDirectory=$d
 $ps.UseShellExecute=$false
 $ps.CreateNoWindow=$true

@@ -125,10 +125,10 @@ ctest --test-dir out/Build/win-x64/Desktop -C Release --output-on-failure -R '^(
 | Owner | Lifetime and work |
 | --- | --- |
 | [Project](../Engine/Scripting) | Owns one native session, accepted script bindings, diagnostics and the current play world. A project can load files in edit mode, begin play, step, leave play and open the next document. A window and its authorized client share this object. |
-| [Command service](../Tools/CommandLine) | Serializes scene changes, checks revisions and translates the same operations for WPF and MCP. It releases the command gate during long preparation and checks again before accepting a result. |
-| [Studio shell](../Studio/Editor/Shell.xaml.cs) | Owns UI controls, camera gestures, selection display, recovery and local dialogs. Stores object IDs and cached row data. A scene replacement invalidates old views. |
-| [Play stream](../Studio/Editor/PlayStream.cs) | Owns real-time advancement on a separate thread. [Playback](../Studio/Viewport/Playback.hpp) samples controls and uses the native clock. One engine tick advances scripts, optional [physics](Physics.md) and publication of poses. A paused game can advance by explicit steps. |
-| [Viewport](../Studio/Viewport/Viewport.cpp) | Captures a scene under the project gate. It owns GPU work on the render thread, retains shared immutable asset data and presents completed images to WPF. A camera move and a new scene generation have separate invalidation rules. |
+| [Command service](../Tools/CommandLine) | Serializes scene changes, checks revisions and translates the same operations for Studio and MCP. It releases the command gate during long preparation and checks again before accepting a result. |
+| [Studio shell](../Studio/Orbit/StudioWindow.cs) | Owns UI controls, camera gestures, selection display, recovery and local dialogs. Stores object IDs and cached row data. A scene replacement invalidates old views. |
+| [Play stream](../Studio/Orbit/Foundation/PlayStream.cs) | Owns real-time advancement on a separate thread. [Playback](../Studio/Viewport/Playback.hpp) samples controls and uses the native clock. One engine tick advances scripts, optional [physics](Physics.md) and publication of poses. A paused game can advance by explicit steps. |
+| [Viewport](../Studio/Viewport/Viewport.cpp) | Captures a scene under the project gate. It owns GPU work on the render thread, retains shared immutable asset data and presents completed images to the Avalonia views. A camera move and a new scene generation have separate invalidation rules. |
 | [Project compiler](../Tools/Authoring/Projects/ProjectCompiler.cs) | Invokes the SDK for a trusted project in an isolated output directory. The host checks a candidate assembly and scene compatibility before replacing active scripts in edit mode. See [project tests](ProjectEvidence.md). |
 
 A control operation can involve more than one identity. The scene revision rejects an edit from another document or tick. The view token checks the camera associated with an image or pick. A short-lived run token lets a client pause the intended real-time play session. A source digest keeps code builds and file writes tied to the reviewed inputs. None of these tokens is a substitute for trusting a project.
@@ -143,7 +143,7 @@ An MCP play begins paused so a caller can request a particular tick and inspect 
 
 The optional Studio host has a private native interface for the viewport, gestures, clock and hierarchy access. A scene handle belongs to the native module that created it. The Studio build places that combined module in its own application directory. The headless tools and the game player retain their own modules. Keep their files in the packaged layout.
 
-[Windows verification](../build/Windows-284/Verification.md) exercises the extracted SDK, game player, physics, optional gameplay module and Studio workflows. The WPF implementation, timer and file dialogs stay outside the portable core. Other platforms still require host work.
+[Windows verification](../build/Windows-284/Verification.md) exercises the extracted SDK, game player, physics, optional gameplay module and Studio workflows. The Avalonia implementation, timer and file dialogs stay outside the portable core. Other platforms still require host work.
 
 ## Authoring physics and exporting a game
 
@@ -179,7 +179,7 @@ The [scene session](../Engine/Scene/Session.cpp) keeps the authored document whi
 
 1. [Cosmic::Storage](../Engine/Storage/SaveArchive.hpp) reads and writes indexed records in a caller-supplied span. [Save slots](../Engine/Storage/SaveSlot.hpp) publish numbered local files under a game ID and reject a writer with a stale revision.
 2. [The C# runtime](../Engine/Scripting/Checkpoints.cs) matches participating scripts to stable keys, writes their chosen state and restores a new session before startup callbacks. A detached snapshot can outlive the session and its script assembly.
-3. [The player](../Player/Managed/PlayerSave.cs), [Studio](../Studio/Editor/PlayCheckpoints.cs) and [command tools](../Tools/Authoring/CheckpointTools.cs) decide when to take a snapshot, which slots they may access and when to wait for publication. The authoring document has a separate recovery policy.
+3. [The player](../Player/Managed/PlayerSave.cs), [Studio](../Studio/Orbit/Play/DebuggerPane.cs) and [command tools](../Tools/Authoring/CheckpointTools.cs) decide when to take a snapshot, which slots they may access and when to wait for publication. The authoring document has a separate recovery policy.
 
 The first version restores explicit script values. The level, component bindings and current asset catalog still come from the project. Restarted physics begins with the authored world. A game must define how to rebuild any extra live state it needs. See [measurements and recovery limits](CheckpointEvidence.md).
 
@@ -195,14 +195,14 @@ The first version restores explicit script values. The level, component bindings
 - The [session](../Engine/Scene/Session.cpp) validates one prototype against the current catalog and script rules. It accounts for every copy before committing one history entry. Parent links and script targets are fixed up for each placement. [AssetIds](../Engine/Scene/AssetIds.hpp) and immutable field payloads share unchanged storage across scene, history and prefab values.
 - [ABI 32](../Engine/Interop/Runtime.h) introduced capture, encode, decode, inspection and placement. ABI 33 reports a storage estimate for [managed handles](../Engine/Scripting/Prefabs.cs). The code that owns an asset controls its lifetime. Placed objects remain valid after the asset is released.
 - [The project library](../Tools/Authoring/Projects/PrefabLibrary.cs) checks the selected asset's content digest. An open session can retain [one decoded entry](../Tools/Authoring/Projects/PrefabCache.cs) up to a 24 MiB charge. That limit covers the idle cache. It excludes concurrent readers, active scene data, allocator overhead and temporary buffers.
-- [Studio](../Studio/Editor/Prefabs.cs) and [MCP](../Tools/Authoring/Projects/PrefabCommands.cs) both use this library. A new or updated file has separate authorization and conflict checks from an undoable scene placement. See the [walkthrough](Prefabs.md) and [measurements](PrefabEvidence.md).
+- [Studio](../Studio/Orbit/World/PrefabPane.cs) and [MCP](../Tools/Authoring/Projects/PrefabCommands.cs) both use this library. A new or updated file has separate authorization and conflict checks from an undoable scene placement. See the [walkthrough](Prefabs.md) and [measurements](PrefabEvidence.md).
 
 ## Importing reusable models
 
 - [Source selection](../Engine/Content/Selection.cpp) resolves the glTF scene, selected mesh names, material slots and hierarchy together. A [recipe](../Engine/Content/Recipe.cpp) with reusable assemblies carries a project ID, per-model ID and name and optionally a glTF scene index. Old recipes stay readable. The runtime pack keeps geometry, materials and dependency metadata. It omits the model placement index.
 - [The content loader](../Engine/Content/Library.cpp) stages a new source in private storage, checks the digests of prior inputs and prepares a candidate. The [runtime bridge](../Engine/Interop/Runtime.cpp) verifies the staged files again before accepting a synchronous publication callback. [The session](../Engine/Scene/Session.cpp) checks the expected revision, previous catalog and compatibility with the current scene and undo history. Fallible preparation precedes publication.
 - [Project models](../Tools/Authoring/Projects/ProjectModels.cs) install the prepared source directory and atomically replace the recipe under a project lease. Directory creation and recipe replacement are separate operations. The recipe selects the active inputs. Failed replacements can leave an unused model directory for recovery. No scene objects are created by accepting a library change.
-- [Studio review](../Studio/Editor/ModelReviewSession.cs) retains one prepared model while the user decides. [MCP](../Tools/Authoring/Projects/ModelCommands.cs) releases the staging directory and retains one review receipt. Both clients use the same project operations and revision checks. See [the workflow](Models.md) and [the verification report](ModelEvidence.md).
+- [Studio review](../Studio/Orbit/Content/AssetOperations.cs) retains one prepared model while the user decides. [MCP](../Tools/Authoring/Projects/ModelCommands.cs) releases the staging directory and retains one review receipt. Both clients use the same project operations and revision checks. See [the workflow](Models.md) and [the verification report](ModelEvidence.md).
 
 ### Source project cache
 

@@ -58,7 +58,19 @@ def check_pins(tool, kit, work, options):
     info = query(tool, "--engine-info", status="verified")["installation"]
     profile = info["engine"]
     require(profile["hubProtocol"] == 1 and "launch-status" in profile["capabilities"], "Missing Hub support")
-    require(info["contentId"] == read(kit/"CosmicStudio.json")["contentId"], "Inconsistent kit identity")
+    descriptor = read(kit/"CosmicStudio.json")
+    require(info["contentId"] == descriptor["contentId"], "Inconsistent kit identity")
+    files = {item["path"] for item in descriptor["files"]}
+    studio = "bin/Cosmic.Studio/release/"
+    require("studio-avalonia" in profile["capabilities"] and
+            {path for path in files if path.lower().endswith(("/cosmic.studio.exe", "/cosmic.studio.dll"))}
+            == {studio+"Cosmic.Studio.exe", studio+"Cosmic.Studio.dll"} and
+            all(studio+item in files for item in ("Avalonia.Controls.dll", "Avalonia.Win32.dll", "CosmicGuard.dll")) and
+            not any(path.startswith("bin/Cosmic.Orbit/") or path.endswith("ICSharpCode.AvalonEdit.dll") for path in files),
+            "Expected one Avalonia editor")
+    runtime = read(kit/studio/"Cosmic.Studio.runtimeconfig.json")["runtimeOptions"]
+    require(runtime["framework"]["name"] == "Microsoft.NETCore.App" and "frameworks" not in runtime,
+            "Unexpected editor runtime dependency")
     for archive in options.archive:
         old = query(tool, "--engine-info", "--kit", archive, status="archived")["installation"]
         print("Verified archived", old["label"], old["files"], old["contentId"], flush=True)
@@ -122,8 +134,12 @@ def check_pins(tool, kit, work, options):
     return source, info
 
 
-def check_previous_pin(tool, kit, work, previous):
-    """Two trusted builds with the same label, distinct content IDs and differing script APIs."""
+def check_previous_pin(tool, kit, work, previous, *, dual=False):
+    """Exercise exact pins even when the previous and current kits share an API."""
+    if dual:
+        prior = query(tool, "--engine-info", "--kit", previous, status="verified")["installation"]
+        require("studio-avalonia" not in prior["engine"]["capabilities"] and
+                (previous/"bin/Cosmic.Orbit/release/Cosmic.Studio.exe").is_file(), "Expected an earlier dual editor kit")
     earlier = cli(previous)
     source = work / "Original pin Ω"
     dest = work / "Migrated pin Ω"
@@ -143,7 +159,7 @@ def check_previous_pin(tool, kit, work, previous):
     review = query(tool, "--plan-upgrade", *args, status="planned")
     plan = review["plan"]
     require(plan["projectId"] == original["projectId"] and plan["contentId"] == new["contentId"] and
-            plan["oldApi"] == original["requirements"]["apiHash"] and plan["oldApi"] != plan["newApi"] and
+            plan["oldApi"] == original["requirements"]["apiHash"] and (plan["oldApi"] == plan["newApi"]) == dual and
             not dest.exists() and inventory(source) == before, "Incorrect copy plan or altered original")
     write(work / "PinReview.json", review)
     receipt = query(tool, "--upgrade-copy", *args, "--confirm", review["planId"],
@@ -421,9 +437,36 @@ def damaged(tool, kit, work):
     check_patches(tool, metadata, descriptor, work)
     metadata.write_bytes(data)
     descriptor.write_bytes(original)
+    # Recompute the catalog for malformed layouts. The product requirements
+    # should reject these even when every individual digest is correct.
+    def recatalog(items):
+        files = sorted(items, key=lambda item: item["path"])
+        lines = "".join(f'{item["sha256"]}  {item["path"]}\n' for item in files)
+        write(descriptor, json.loads(original) | {"files": files,
+              "contentId": hashlib.sha256(lines.encode()).hexdigest().upper()})
+        query(tool, "--engine-info", "--kit", probe, error=True, status="invalid")
+
+    files = read(descriptor)["files"]
+    missing = "bin/Cosmic.Studio/release/CosmicGuard.dll"
+    held = probe/"Held.dll"
+    (probe/missing).rename(held)
+    try:
+        recatalog(item for item in files if item["path"] != missing)
+    finally:
+        held.rename(probe/missing)
+    host, = (item for item in files if item["path"].endswith("/Cosmic.Studio.exe"))
+    extra = "bin/Cosmic.Orbit/release/Cosmic.Studio.exe"
+    (probe/extra).parent.mkdir(parents=True)
+    shutil.copyfile(probe/host["path"], probe/extra)
+    try:
+        recatalog(files + [host | {"path": extra}])
+    finally:
+        (probe/extra).unlink()
+        descriptor.write_bytes(original)
+    query(tool, "--engine-info", "--kit", probe, status="verified")
     (probe/"bin/Unexpected.txt").write_bytes(b"unexpected")
     query(tool, "--engine-info", "--kit", probe, error=True, status="invalid")
-    print("Rejected damaged descriptor, changed payload and unexpected file", flush=True)
+    print("Rejected damaged descriptor, changed payload, missing worker guard, duplicate editor and unexpected file", flush=True)
 
 
 def main():
@@ -432,21 +475,23 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--archive", action="append", default=[], type=Path, help="Read-only historical kit check")
     parser.add_argument("--trusted-224", type=Path, help="Use verified 224 to create the legacy fixture")
-    parser.add_argument("--trusted-previous", type=Path,
+    earlier = parser.add_mutually_exclusive_group()
+    earlier.add_argument("--trusted-dual", type=Path, help="Trusted earlier dual editor kit with the same script API")
+    earlier.add_argument("--trusted-previous", type=Path,
                         help="Also test an earlier trusted kit with the same label and a different API")
     parser.add_argument("--development", type=Path, help="Trusted loose Cosmic.Tools.dll")
     options = parser.parse_args()
     kit = options.trusted_kit.resolve(strict=True)
     work = options.output.resolve()
     require(not work.is_relative_to(kit), "Keep test data outside the installation")
-    if options.trusted_previous:
-        previous = options.trusted_previous.resolve(strict=True)
+    if options.trusted_previous or options.trusted_dual:
+        previous = (options.trusted_previous or options.trusted_dual).resolve(strict=True)
         require(not work.is_relative_to(previous), "Keep test data outside the previous installation")
     work.mkdir(parents=True)
     tool = cli(kit)
     source, info = check_pins(tool, kit, work, options)
-    if options.trusted_previous:
-        check_previous_pin(tool, kit, work, previous)
+    if options.trusted_previous or options.trusted_dual:
+        check_previous_pin(tool, kit, work, previous, dual=bool(options.trusted_dual))
     check_library(tool, kit, work)
     dest, broken = upgrade(tool, kit, work, source, options)
     launch(kit, work, dest, broken, info)

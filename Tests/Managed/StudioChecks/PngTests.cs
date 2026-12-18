@@ -2,8 +2,7 @@ using Cosmic.Studio;
 using System.Buffers.Binary;
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Windows.Media;
-using System.Windows.Media.Imaging;
+using SkiaSharp;
 
 namespace Cosmic.StudioChecks;
 
@@ -11,12 +10,10 @@ internal static partial class Checks
 {
     private static uint[] Rgb(Stream stream,out int w,out int h)
     {
-        var decoder=new PngBitmapDecoder(stream,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad);
-        var source=new FormatConvertedBitmap(decoder.Frames.Single(),PixelFormats.Bgr32,null,0);
-        w=source.PixelWidth;
-        h=source.PixelHeight;
-        uint[] pixels=new uint[checked(w*h)];
-        source.CopyPixels(pixels,w*4,0);
+        using var source=SKBitmap.Decode(stream) ?? throw new InvalidDataException("Unable to decode PNG");
+        w=source.Width;
+        h=source.Height;
+        uint[] pixels=source.Pixels.Select(color=>(uint)color).ToArray();
         for (int i=0;i<pixels.Length;i++) pixels[i]&=0xffffff;
         return pixels;
     }
@@ -41,7 +38,7 @@ internal static partial class Checks
     private static void PngTest()
     {
         // Check the CRC independently with the bitwise algorithm. Some
-        // readers intentionally ignore it. WIC decodes all color samples.
+        // readers intentionally ignore it. Skia decodes all color samples.
         static void ValidateChunk(ReadOnlySpan<byte> bytes,ReadOnlySpan<byte> type)
         {
             int length=BinaryPrimitives.ReadInt32BigEndian(bytes);

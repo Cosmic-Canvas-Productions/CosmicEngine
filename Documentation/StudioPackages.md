@@ -6,10 +6,10 @@
 
 In a trusted game, open **Window → Package Manager**. Choose **Create, customize and repair**, enter a lowercase reverse-domain ID and title, choose the runtime option for a gameplay library, then create a new folder. The default editor example contributes a Selection details window. Review its source, set an appropriate license and update the version before sharing. Folder inspection reads data. Packing creates a new archive. Registry creation scans one level of package folders and writes a new directory containing the archives and an index.
 
-Here is the same workflow in PowerShell from the checkout. Use a fresh directory for each run. Both the Tools and Avalonia DLLs accept the subcommand. Use the same CLI for preparation and application of a plan.
+Here is the same workflow in PowerShell from the checkout. Use a fresh directory for each run. Both the Tools and Studio DLLs accept the subcommand. Use the same CLI for preparation and application of a plan.
 
 ```powershell
-$cli = "out/Managed/bin/Cosmic.Orbit/release/Cosmic.Studio.dll"
+$cli = "out/Managed/bin/Cosmic.Studio/release/Cosmic.Studio.dll"
 $work = Join-Path $PWD ("out/Phase3/Team-" + [Guid]::NewGuid().ToString("N"))
 $null = [IO.Directory]::CreateDirectory($work)
 $game = Join-Path $work "Game"

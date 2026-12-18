@@ -18,21 +18,21 @@ foreach ($example in $examples) {
     [IO.File]::Copy("$root/$example",$target)
 }
 
-$body=[IO.File]::ReadAllText("$root/Documentation/OrbitStudio.md")
+$body=[IO.File]::ReadAllText("$root/Documentation/Studio.md")
 $body=$body.Remove($body.IndexOf('## Start in a source checkout'),$body.IndexOf('## Start in an extracted Studio kit')-$body.IndexOf('## Start in a source checkout'))
 $body=$body.Replace('[Phase 3 results](Phase3Report.md) · ','').Replace('[Prefab semantics](Prefabs.md)','Prefab semantics')
 $body=$body -replace ' The \[collaboration test\].*?response fields\.', ''
 $packages=[IO.File]::ReadAllText("$root/Documentation/StudioPackages.md")
-$packages=$packages -replace '(?m)^(\*\*Windows · format 1\*\*).*','$1 · [Open Studio](OrbitStudio.md)'
+$packages=$packages -replace '(?m)^(\*\*Windows · format 1\*\*).*','$1 · [Open Studio](Studio.md)'
 $packages=$packages.Replace('from the checkout','from the extracted kit').Replace('out/Managed/bin/','bin/').Replace('Join-Path $PWD ("out/Phase3/Team-', 'Join-Path $env:TEMP ("Cosmic-Team-')
-$packages=$packages.Replace('../Studio/Packages/Kit/','bin/Cosmic.Orbit/release/Packages/Kit/')
-$guides=@{'OrbitStudio.md'=$body;'StudioPackages.md'=$packages}
+$packages=$packages.Replace('../Studio/Packages/Kit/','bin/Cosmic.Studio/release/Packages/Kit/')
+$guides=@{'Studio.md'=$body;'StudioPackages.md'=$packages}
 foreach ($key in $guides.Keys) {
     $guide=$guides[$key]
     foreach ($example in $examples) { $guide=$guide.Replace("](../$example)","](examples/$example)") }
     [IO.File]::WriteAllText("$install/$key",$guide)
 }
-foreach ($key in @('OrbitStudio.md','StudioPackages.md','examples/Templates/Bellwater/README.md')) {
+foreach ($key in @('Studio.md','StudioPackages.md','examples/Templates/Bellwater/README.md')) {
     $directory=Split-Path -Parent "$install/$key"
     foreach ($match in [regex]::Matches([IO.File]::ReadAllText("$install/$key"),'\]\(([^)#]+)')) {
         $path=$match.Groups[1].Value
@@ -47,7 +47,7 @@ foreach ($key in @('OrbitStudio.md','StudioPackages.md','examples/Templates/Bell
 $intro=@'
 # Cosmic Studio for Windows
 
-Double-click **bin\OpenOrbit.cmd** to create or inspect a project in the Avalonia editor. See the [Studio guide](OrbitStudio.md), [Package Manager](StudioPackages.md) and [Bellwater example](examples/Templates/Bellwater/README.md). For the original Windows editor use [OpenStudio.cmd](Studio.md). Keep this installation with the games it creates.
+Double-click **OpenStudio.cmd** to create or inspect a project. See the [Studio guide](Studio.md), [Package Manager](StudioPackages.md) and [Bellwater example](examples/Templates/Bellwater/README.md). Keep this installation with the games it creates.
 
 '@
 $readme="$install/README.md"

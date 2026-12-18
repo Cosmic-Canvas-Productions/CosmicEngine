@@ -132,7 +132,7 @@ internal sealed class ReviewMcp : IDisposable
         var config=JsonSerializer.Deserialize<JsonElement>(File.ReadAllText("Mcp.json")).GetProperty("mcpServers").GetProperty("cosmic");
         var program=config.GetProperty("command").GetString()!;
         string[] args=config.GetProperty("args").EnumerateArray().Select(e=>e.GetString()!).ToArray();
-        string[] expected=[Normalize("Fresh/Studio/bin/Cosmic.Orbit/release/Cosmic.Studio.dll"),
+        string[] expected=[Normalize("Fresh/Studio/bin/Cosmic.Studio/release/Cosmic.Studio.dll"),
             "--project",Path.Combine(game,"Game.cosmicproject"),"--trust-project","--cache",Normalize("Viewport Cache"),
             "--profile",Normalize("MCP Profile"),"--mcp-read-only","--stdio"];
         Check(program=="dotnet" && args.SequenceEqual(expected,StringComparer.OrdinalIgnoreCase),

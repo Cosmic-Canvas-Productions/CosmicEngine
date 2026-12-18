@@ -1,6 +1,6 @@
 # Cosmic Engine
 
-**[Cosmic Studio 3A–3L](Documentation/Phase3Report.md) is ready for Windows review.** Start with [Avalonia Studio](Documentation/OrbitStudio.md), [package and C# tools](Documentation/StudioPackages.md) and the [Bellwater creator exercise](Templates/Bellwater/README.md). From a prepared checkout, run `.\OpenOrbit.ps1` in PowerShell 7 or `OpenStudio.cmd` for the existing WPF host. [Reproduce the Windows checks](Documentation/OrbitVerification.md) or [browse screenshots and timings](Documentation/StudioReview/README.md).
+**[Cosmic Studio 3A–3L](Documentation/Phase3Report.md) is ready for Windows review.** [Cosmic Studio](Documentation/Studio.md) uses Avalonia. From a prepared checkout, run `OpenStudio.cmd` or `.\OpenStudio.ps1` in PowerShell 7. Both open the project chooser. See [package and C# tools](Documentation/StudioPackages.md), [Bellwater](Templates/Bellwater/README.md), [verification](Documentation/OrbitVerification.md) and [screenshots and timings](Documentation/StudioReview/README.md).
 
 **[Phase 2 engine foundations](Documentation/Phase2Report.md) passed local Windows verification.** [Scheduling](Documentation/Phase2B.md) · [Memory](Documentation/Phase2C.md) · [Streaming](Documentation/Phase2D.md) · [World and ECS](Documentation/Phase2E.md) · [Scripts and persistence](Documentation/Phase2F.md) · [Stability checks](Documentation/Phase2G.md)
 
@@ -24,17 +24,17 @@ Cosmic is a Windows-first 3D game engine in C++23. **Sponza is the default scene
 
 Lightwell and Sponza use the same [application lifecycle and frame scheduler](Documentation/EngineCore.md). **Space** pauses Lightwell and **F6** advances one fixed tick while paused. Both samples accept `--diagnostics` to report frame retries and tracked application memory.
 
-[Open Cosmic Studio](OpenStudio.cmd) to edit Relay in the Windows editor, or extract the [matched Studio kit](out/Staging/Phase1C-RC/Archives/Cosmic-Studio-Windows-x64.zip). Use **F5** to play. Press **Ctrl+N** to [create a game and attach C# scripts](Documentation/Projects.md). See the [editor controls](Documentation/Studio.md), [shared MCP session](Documentation/Studio.md#work-with-an-agent), [editor checks](Documentation/StudioEvidence.md) and [project checks](Documentation/ProjectEvidence.md). Only open trusted projects and game code.
+From a built checkout, run `.\OpenStudio.ps1 -Sample Relay -Raster` to edit Relay. Press **F5** to play. To [create a game and attach C# scripts](Documentation/Projects.md), choose **New project** in the [Studio launcher](OpenStudio.cmd). Review projects before opening them with code execution enabled. See [controls](Documentation/Studio.md#navigate) and [MCP in the same session](Documentation/Studio.md#working-with-an-mcp-client).
 
-[Play Sunspire](Exports/Sunspire/Play.exe) or [open its Studio project](build/Cosmic-Studio-LevelsPreview/OpenSunspire.cmd). Move with **WASD**, jump with **Space** and enter a gate with **E**. Complete both islands and return to the observatory. Follow [the level guide](Documentation/GameLevels.md) to create a two-room game with shared progress in C#.
+[Play Sunspire](Exports/Sunspire/Play.exe) from the historical export. Move with **WASD**, jump with **Space** and enter a gate with **E**. Complete both islands and return to the observatory. Follow [the level guide](Documentation/GameLevels.md) to create a two-room game with shared progress in C#.
 
-[Animate Mica](Documentation/CharacterGames.md) in the matching Studio kit. Generate the example GLB, choose **Ctrl+N → Import a character** in Studio and use the attached C# component to blend between idle, walk and wave. See [native animation](Documentation/Animation.md) and [the verified character workflow](build/core279/README.md).
+[Animate Mica](Documentation/CharacterGames.md) in the matching Studio kit. Generate the example GLB, create a project with `NewGame.ps1 -Character`, then use the attached C# component to blend between idle, walk and wave. See [native animation](Documentation/Animation.md) and [the verified character workflow](build/core279/README.md).
 
 [Import and play sounds from C#](Documentation/AudioGames.md), inspect the live mix in Studio or through MCP, then [compare the exported samples](build/core284/README.md). [Aster Station](build/core281/Aster-Station.mp4) shows a character and rigid scenery from the same model.
 
 Use the **Highline** template for character movement or **Moonwake** for reusable gameplay objects. [Play the exported Moonwake game](Exports/Moonwake/Play.exe). Extract a complete Studio kit in a fresh directory and keep it separate from the launcher workspace.
 
-Choose **Balance** when creating a project to [play and change a game](Documentation/Balance.md) built with [scene physics](Documentation/ScenePhysics.md). Change gravity and solver steps in **File → Scene physics**. For a new C# field ID or numeric type, see [upgrading saved values](Documentation/ScriptComponents.md#change-a-saved-field). Use **File → Export game** to [make a local Windows player](Documentation/Export.md). The [checks](Documentation/ScenePhysicsEvidence.md) cover scene history, solver integration, agent permissions and replay of the exported game.
+Run `.\NewGame.ps1 -Template Balance -Name Balance -Destination ..\Balance` from the kit to [play and change a game](Documentation/Balance.md) built with [scene physics](Documentation/ScenePhysics.md). Open **Tools → Physics and contacts** for solver settings. For a new C# field ID or numeric type, see [upgrading saved values](Documentation/ScriptComponents.md#change-a-saved-field). Use **Build → Windows build profiles** to [make a local Windows player](Documentation/Export.md).
 
 Try [Marble Rack](Documentation/BodyPools.md) in the Studio kit to see two physics bodies alternate between a socket and the track. Change the impulse in the inspector or through MCP. [Compare the two simulation paths](Documentation/BodyPoolEvidence.md).
 
@@ -80,7 +80,7 @@ An exported [Balance](Documentation/Balance.md#progress-between-launches) game c
 
 [Save and resume](Documentation/Checkpoints.md) walks through a script-controlled checkpoint. Choose **Desk fan** and use **Checkpoints** beside Play in a project. See the [storage and recovery tests](Documentation/CheckpointEvidence.md) and [play startup measurements](Documentation/PlayMeasurements.md).
 
-To work with your own art, use **Ctrl+N → Import a model**. In the new project press **Ctrl+I** to [add models](Documentation/Models.md) and place copies. Studio and MCP share model IDs. Importing new files through MCP requires an explicit grant. Studio can [reuse imported assets](Documentation/ContentCache.md) after reopening a project.
+In a trusted project with an editable library, use **Assets → Import glTF or GLB** to [add models](Documentation/Studio.md#import-place-and-repair-art) and place copies. Studio and MCP share model IDs. Importing files through MCP requires an explicit grant. Studio can [reuse imported assets](Documentation/ContentCache.md) after reopening a project.
 
 In a game project, press **Ctrl+P** to save a [prefab](Documentation/Prefabs.md) or place copies. The Studio library and local MCP tools use the same scene commands. Each placement makes independent objects that can be undone together.
 

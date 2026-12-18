@@ -2,7 +2,7 @@ using Cosmic.Studio;
 using Cosmic.Tools;
 using System.IO;
 using System.Runtime.Loader;
-using System.Windows;
+using Avalonia.Controls;
 
 namespace Cosmic.StudioChecks;
 
@@ -15,7 +15,7 @@ internal static partial class Checks
         string? driver=Environment.GetEnvironmentVariable("SDL_AUDIO_DRIVER");
         Require(driver is "cosmic-missing-driver" or "dummy","A test audio driver is required");
         bool available=driver=="dummy";
-        var app=new Application { ShutdownMode=ShutdownMode.OnExplicitShutdown };
+        PrepareAudioUI();
         var game=GameWorkspace.Open(root);
         var assembly=AssemblyLoadContext.Default.LoadFromAssemblyPath(game.AssemblyPath);
         using var project=new Project(game.Id,game.Scene,assembly,true,catalogFile:game.Assets);
@@ -26,18 +26,17 @@ internal static partial class Checks
         string Now()=>tools.Status().Revision;
         void Inspect(bool live)
         {
-            panel.Collect();
-            panel.Display();
+            panel.RefreshMeter();
             Require(stream.Running==live,"Device failure changed the game clock");
             Require(panel.Listen.IsChecked==stream.OutputEnabled,"Output toggle disagrees with the device");
             if (live && available && stream.OutputEnabled)
             {
                 Require(project.SoundOutputFormat is { Driver:"dummy", Rate:>0, Channels:>0, BufferFrames:>0 } &&
-                    project.SoundOutput is { Failures:0 } && panel.Device.ToolTip is string hint && hint.Contains("dummy"),
+                    project.SoundOutput is { Failures:0 } && ToolTip.GetTip(panel.Device) is string hint && hint.Contains("dummy"),
                     "Expected the test device and its live statistics");
             }
             else Require(project.SoundOutputFormat==null && project.SoundOutput==null &&
-                    !panel.Device.Text.StartsWith("Underruns",StringComparison.Ordinal),"A closed output stayed active in Studio");
+                    panel.Device.Text is { } status && !status.StartsWith("Underruns",StringComparison.Ordinal),"A closed output stayed active in Studio");
         }
         tools.Play(Now());
         for (int pass=0;pass<3;++pass)
@@ -81,6 +80,6 @@ internal static partial class Checks
         tools.Stop(Now());
         Inspect(false);
         Console.WriteLine($"Studio output {driver} passed 3 starts, 3 mutes, 3 retries and 3 pauses at hash={result.Hash:x16}");
-        app.Shutdown();
+        panel.Close();
     }
 }

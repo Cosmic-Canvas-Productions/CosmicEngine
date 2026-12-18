@@ -8,10 +8,10 @@ python .\examples\Mica\Mica.py ..\Mica.glb --stage
 
 ## Start in Studio
 
-1. In edit mode press **Ctrl+N** and choose **Import a character**. Select a new project folder and the GLB. Keep the scene and skinned node fields empty to use the default scene and its only skin. For Mica, choose a texture size of 32 and reserve three pose slots.
-2. Review the joints, clips and import report. Open the project and select **Performer**. The **Browse** list shows clip indices, durations and track counts. Browsing leaves the saved component values intact.
-3. Press **F5**, click the Game view and try the controls below. The Inspector shows the target clip, current tick and blend. Pause the entire game with **F7** and step it with **F6** to see a blend one tick at a time.
-4. Press **Esc**. Set **StartClip** to 2 on **Performance**, apply the settings and save with **Ctrl+S**. Play again to start with Wave.
+1. From PowerShell 7 in the kit directory run `.\NewGame.ps1 -Character ..\Mica.glb -Name Courier -Destination ..\Courier -TextureSize 32 -PoseSlots 3`. This uses the default scene and its only skin.
+2. Run `.\OpenStudio.cmd`, choose **Inspect project…** and review the new Courier project. If you trust its code, choose **Open trusted project**. Select **Performer**. The [Animation timeline](Studio.md#animation) supports previewing motion outside Play.
+3. Press **F5**, click the Game view and try the controls below. Pause with **F7** and step with **F6** to see a blend one tick at a time.
+4. Press **F5** to stop. Set **StartClip** to 2 on **Performance**, apply the edit and save with **Ctrl+S**. Play again to start with Wave.
 
 | Action | Keyboard | Controller |
 | --- | --- | --- |

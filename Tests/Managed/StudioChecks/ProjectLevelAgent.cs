@@ -45,7 +45,7 @@ internal static partial class Checks
             var trusted=Options.Read(writer[1..]);
             Require(trusted.AllowLevelWrites && !trusted.AllowProjectExport && !trusted.AllowProjectCopies &&
                 !trusted.AllowProjectAuthoring && !trusted.AllowPrefabWrites && !trusted.AllowModelImports &&
-                !Shell.ProjectStart(trusted,game).ArgumentList.Contains(grant),
+                !StartRequest.Next(trusted,false).ArgumentList.Contains(grant),
                 "Level editing leaked into another capability or window");
         }
         else

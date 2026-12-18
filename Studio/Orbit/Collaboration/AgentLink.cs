@@ -17,6 +17,12 @@ internal enum AgentAccess
 
 internal sealed record ConnectionInfo(string Id,string ClientLabel,bool Paused,bool Connected,
     string[] Grants,string[] Active,int AwaitingReview,bool CanActivatePackages=false);
+// The format-1 studio_status contract reports the selected installation
+// separately from this connection's effective permissions.
+internal sealed record SessionGrants(bool Authoring,bool Copies,bool Export,bool Levels,bool Prefabs,
+    bool Models,bool ReadCheckpoints,bool WriteCheckpoints);
+internal sealed record StudioRuntime(string Version,string Channel,string? ContentId,int ScriptAbi,
+    int McpSchema,string[] Capabilities,string Selection,SessionGrants Granted);
 internal sealed record AgentReceipt(string Before,string After,bool Undoable,string[] Details,int Omitted);
 internal sealed record AgentRequestInfo(long Id,string Action,string Scope,string Target,bool Cancelling,bool Publishing);
 
@@ -30,6 +36,8 @@ internal sealed partial class AgentLink
     private readonly Dictionary<long,Request> calls=[];
     private readonly CancellationTokenSource disconnect=new();
     private readonly AsyncLocal<Request?> current=new();
+    private readonly EngineInstallation? kit;
+    private readonly string selection;
     private AgentAccess permissions;
     private bool paused,disconnected;
     private long next;
@@ -43,6 +51,10 @@ internal sealed partial class AgentLink
         this.host=host;
         s=host.Session;
         var o=s.Options;
+        kit=ProjectVersion.ActiveKit;
+        var pin=o.Workspace==null ? null : ProjectVersion.ReadFor(o.Workspace);
+        selection=o.Workspace==null ? "scene" : pin==null ? "legacy" :
+            kit==null ? "development" : pin.Matches(kit) ? "exact" : "compatible-patch";
         permissions=AgentAccess.Inspect;
         if (o.AllowProposals) permissions|=AgentAccess.Propose;
         if (o.AllowWorkspaces) permissions|=AgentAccess.Workspace;
@@ -87,6 +99,21 @@ internal sealed partial class AgentLink
     {
         lock (gate) return required!=AgentAccess.None && (Effective&required)==required;
     }
+    internal StudioRuntime Runtime()
+    {
+        lock (gate)
+        {
+            var profile=kit?.Engine ?? ReleaseProfile.Current;
+            var grants=Effective;
+            bool Allowed(AgentAccess flag)=>(grants&flag)==flag;
+            return new(profile.Version,profile.Channel,kit?.ContentId,profile.ScriptAbi,profile.McpSchema,
+                profile.Capabilities,selection,new(Allowed(AgentAccess.WriteSource),Allowed(AgentAccess.Copies),
+                    Allowed(AgentAccess.Export),Allowed(AgentAccess.Levels),Allowed(AgentAccess.Prefabs),
+                    Allowed(AgentAccess.Models),s.Options.CheckpointSlot!=null && Allowed(AgentAccess.Inspect),
+                    Allowed(AgentAccess.Checkpoint)));
+        }
+    }
+
     internal ConnectionInfo Describe()
     {
         lock(gate)

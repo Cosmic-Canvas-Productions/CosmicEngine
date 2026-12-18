@@ -10,7 +10,7 @@
 
 **For a script failure**, use the [diagnostic guide](ScriptDiagnostics.md). Read the object, component, tick and phase after Cosmic restores the scene. The command line keeps diagnostic output separate from requested JSON. See [measurements](DiagnosticEvidence.md).
 
-**To create a game**, use [Studio](Studio.md) on Windows. The [project tutorial](Projects.md) covers a new scene, C# components, compilation and live values in the inspector. An [MCP client](Studio.md#work-with-an-agent) can open a dedicated shared window. Granting access to source code requires an explicit option and a trusted client.
+**To create a game**, use [Studio](Studio.md) on Windows. The [project tutorial](Projects.md) covers a new scene, C# components, compilation and live values in the inspector. An [MCP client](Studio.md#working-with-an-mcp-client) can open a dedicated shared window. Granting access to source code requires an explicit option and a trusted client.
 
 **For reusable bodies**, run [Marble Rack](BodyPools.md) from the Studio or physics starter kit. Set **Start suspended** to keep an object out of collision detection until its script calls `Resume`. The object and its scripts stay in the scene. The native solver uses [physics ABI 2](../Engine/Physics/Physics.h).
 

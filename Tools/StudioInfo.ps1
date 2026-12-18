@@ -65,6 +65,22 @@ foreach ($endpoint in 'Cosmic.Studio/release/Cosmic.Studio.exe','Cosmic.Studio/r
     if ($paths -cnotcontains "bin/$endpoint") { throw "Missing Studio file $endpoint" }
 }
 
+# Preserve inspection of archived manifests while requiring the current
+# authoring kit to contain a single .NET Core Avalonia host.
+if (!$Verify -or ([IO.File]::Exists($metadataPath) -and
+    (Get-Content -LiteralPath $metadataPath -Raw | ConvertFrom-Json).capabilities -contains 'studio-avalonia')) {
+    if (@($paths -match '/Cosmic\.Studio\.(exe|dll)$').Count -ne 2 -or
+        ($paths -match '^bin/Cosmic\.Orbit/|/ICSharpCode\.AvalonEdit\.dll$')) {throw 'Expected one editor in the Studio kit.'}
+    foreach ($leaf in 'Cosmic.Studio.dll','Avalonia.Win32.dll','Avalonia.Skia.dll','Cosmic.Editor.UI.dll',
+        'Cosmic.Editor.Avalonia.dll','CosmicGuard.dll','Packages/Kit/com.cosmic.bitmap/Worker/CosmicBitmap.exe') {
+        if ($paths -cnotcontains "bin/Cosmic.Studio/release/$leaf") {throw "Missing Studio dependency $leaf"}
+    }
+    $options=(Get-Content -LiteralPath "$root/bin/Cosmic.Studio/release/Cosmic.Studio.runtimeconfig.json" -Raw | ConvertFrom-Json).runtimeOptions
+    if ($options.framework.name -cne 'Microsoft.NETCore.App' -or $options.PSObject.Properties['frameworks']) {
+        throw 'Studio must use only the .NET runtime.'
+    }
+}
+
 # Optional in installation format 1. This build bundles a known image
 # per template. The same file list already fingerprints the PNGs.
 foreach ($template in $templates) {

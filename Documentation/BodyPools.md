@@ -79,7 +79,7 @@ If a command is invalid, the managed host stops the failed play. Use the [script
 
 ## Work with MCP
 
-Use the generated configuration with a trusted local client. This opens a separate headless session. To share the editor session instead, use `.\Project.ps1 @rack -Studio -McpConfig` and follow the [Studio guide](Studio.md#work-with-an-agent).
+Use the generated configuration with a trusted local client. This opens a separate headless session. To share the editor session instead, use `.\Project.ps1 @rack -Studio -McpConfig` and follow the [Studio guide](Studio.md#working-with-an-mcp-client).
 
 1. Call `scene_status` and `scene_get`. Inspect the saved `body.startSuspended` flag. For a body change use `scene_set_bodies` with the complete definition and the current `revision`. Send zero initial velocities for a parked body.
 2. Call `play_begin`. Use the returned revision for `play_step` with `ticks` set to 180. Call `play_physics` and inspect IDs 2 and 3. Step once more using the latest revision. The suspended flag switches between the two marbles.

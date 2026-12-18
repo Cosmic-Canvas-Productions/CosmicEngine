@@ -4,6 +4,8 @@
 
 The [Phase 1C protocol](Phase1CCompatibility.md#protocol-1-reference) covers versioned kits, portable project requirements, copy upgrades and Studio readiness. Versioned packages fingerprint the additional `bin/Cosmic.Engine.json` file using the same descriptor algorithm.
 
+Current kits advertise `studio-avalonia` in their engine capabilities. The only Studio executable is `bin/Cosmic.Studio/release/Cosmic.Studio.exe`. Both the project chooser and MCP use this installation. The .NET 10 runtime suffices for the shell. Use the SDK for C# project builds. [Installation verification](../Tools/Authoring/Compatibility/EngineInstallation.cs) rejects duplicate editors and checks the native libraries, worker guard, bundled packages and shared assemblies. Install a new kit separately and use a reviewed upgrade copy to move a pinned game.
+
 ## Discover a kit without starting it
 
 Ask for the extracted kit root. Look for a regular file called `CosmicStudio.json` directly inside it. Read at most 65,536 bytes as strict UTF-8. Reject duplicate properties, malformed JSON, unknown format numbers and inconsistent field types. A published kit uses no byte order mark. The file provides no commands to run.

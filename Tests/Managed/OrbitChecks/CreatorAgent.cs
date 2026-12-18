@@ -9,7 +9,7 @@ internal static partial class Checks
 {
     private static async Task<AgentDriver> ConnectCreator(Crossing file,bool create,CancellationToken cancel)
     {
-        string binary=Path.Combine(GameWorkspace.RuntimeRoot,"bin","Cosmic.Orbit","release","Cosmic.Studio.dll");
+        string binary=Path.Combine(GameWorkspace.RuntimeRoot,"bin","Cosmic.Studio","release","Cosmic.Studio.dll");
         string[] grants=create ? ["--allow-project-authoring","--allow-model-imports","--allow-audio-imports","--allow-project-save"] :
             ["--allow-source-read","--allow-project-settings","--allow-project-export"];
         string[] flags=["--project",file.Root,"--trust-project","--raster","--cache",file.At("Cache"),

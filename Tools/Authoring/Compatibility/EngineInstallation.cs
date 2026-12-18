@@ -160,7 +160,27 @@ internal sealed record EngineInstallation(string Status,string Label,string Cont
             foreach (string shared in new[]{"Cosmic.Authoring.dll","Cosmic.Transport.dll"})
                 Require(Required(studio+shared).Sha256==Required(ToolsPath+shared).Sha256,"Inconsistent "+shared);
             const string orbit="bin/Cosmic.Orbit/release/";
-            if (ordered.Any(item=>item.Path.StartsWith(orbit,StringComparison.OrdinalIgnoreCase)))
+            if (profile.Capabilities.Contains("studio-avalonia"))
+            {
+                Require(!ordered.Any(item=>item.Path.StartsWith("bin/Cosmic.Orbit/",StringComparison.OrdinalIgnoreCase) ||
+                    item.Path.EndsWith("/ICSharpCode.AvalonEdit.dll",StringComparison.OrdinalIgnoreCase)) &&
+                    ordered.Count(item=>item.Path.EndsWith("/Cosmic.Studio.exe",StringComparison.OrdinalIgnoreCase))==1 &&
+                    ordered.Count(item=>item.Path.EndsWith("/Cosmic.Studio.dll",StringComparison.OrdinalIgnoreCase))==1,
+                    "Expected one Studio editor");
+                foreach (string host in new[]{"Cosmic.Studio.dll","Cosmic.Studio.deps.json","Cosmic.Studio.runtimeconfig.json",
+                    "Cosmic.UI.dll","Cosmic.Editor.UI.dll","Cosmic.Editor.Avalonia.dll","Avalonia.Win32.dll","Avalonia.Skia.dll",
+                    "Avalonia.Controls.dll","Avalonia.HarfBuzz.dll","AvaloniaEdit.dll","CosmicGuard.dll","CosmicGuardCheck.exe",
+                    "runtimes/win-x64/native/libSkiaSharp.dll","runtimes/win-x64/native/libHarfBuzzSharp.dll",
+                    "runtimes/win-x64/native/av_libglesv2.dll","Assets/Display.clut","Notices.txt",
+                    "Packages/Kit/com.cosmic.bitmap/package.json","Packages/Kit/com.cosmic.bitmap/Worker/CosmicBitmap.exe",
+                    "Packages/Kit/com.cosmic.git/package.json","Packages/Kit/com.cosmic.git/Editor/GitProvider.cs",
+                    "Packages/Kit/com.cosmic.selection/package.json","Packages/Kit/com.cosmic.selection/Editor/Selection.cs",
+                    "Packages/Kit/com.cosmic.tuning/package.json","Packages/Kit/com.cosmic.tuning/Runtime/PlayTuning.cs"})
+                    Required(studio+host);
+            }
+            // Previously distributed kits have an immutable fingerprint and
+            // may contain a second host. Verify both before a copy upgrade.
+            else if (ordered.Any(item=>item.Path.StartsWith(orbit,StringComparison.OrdinalIgnoreCase)))
             {
                 foreach (string shared in new[]{"Cosmic.dll","Cosmic.Authoring.dll","Cosmic.Transport.dll","CosmicNative.dll",
                     "CosmicPhysics.dll","Assets/Display.clut"})

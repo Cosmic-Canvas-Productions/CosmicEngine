@@ -9,7 +9,7 @@ namespace Cosmic.StudioChecks;
 internal static partial class Checks
 {
     // Use the real Studio simulation clock and the MCP tool entry points on
-    // the same Relay project. Transport and the WPF dispatcher are covered
+    // the same Relay project. Transport and the UI dispatcher are covered
     // separately so their latency cannot hide a race at the command lock.
     private static void FoundationClocks(string root,string bin,string output,int cycles)
     {

@@ -2,15 +2,13 @@
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>
     <OutputType>Exe</OutputType>
-    <DisableWinExeOutputInference>true</DisableWinExeOutputInference>
-    <UseWPF>true</UseWPF>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../TestAssets/StudioPair.cs" Link="TestAssets/StudioPair.cs" />
+    <PackageReference Include="Avalonia.BuildServices" Version="[12.0.0]" ExcludeAssets="all" PrivateAssets="all" />
     <Compile Include="../TestAssets/CheckDesktop.cs" Link="TestAssets/CheckDesktop.cs" />
     <Compile Include="../TestAssets/CharacterFixture.cs" Link="TestAssets/CharacterFixture.cs" />
-    <ProjectReference Include="../../../Studio/Editor/Cosmic.Studio.csproj" />
+    <ProjectReference Include="../../../Studio/Orbit/Cosmic.Studio.csproj" />
   </ItemGroup>
 </Project>

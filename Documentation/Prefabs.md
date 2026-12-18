@@ -6,11 +6,11 @@ A **prefab** stores one object with its descendants, local transforms, mesh and 
 
 ## Try it in Studio
 
-1. Open a [trusted project](Projects.md) or press Ctrl+N, choose **Desk fan** and create a project. Stop play with Esc before editing.
-2. Select **Rotor** in the hierarchy. Press Ctrl+P or use **File → Prefab library**. Choose **New prefab**, enter `Desk rotor` and click **Save prefab**. The project now contains `Prefabs/Desk rotor.cosmicprefab`.
-3. Select the new asset. Keep the existing Y and Z positions. For a pair of copies set **Copies** to `2`, X to `-1.85`, X spacing to `3.7`, **Scale** to `0.55` and the name to `Companion`. Choose **Place 2 copies**. The first new root becomes selected.
-4. Close the library. Press Ctrl+Z to remove both copies in one step and Ctrl+Y to restore them. Press F5 and hold A or D. Each motor runs its own script. Stop with Esc to return to the edit.
-5. [Save the scene](Studio.md#save-and-recover-scenes) to keep the placements. Saving the prefab alone leaves the scene file untouched.
+1. Create a [DeskFan project](Projects.md#your-first-component) and open it in [Studio](Studio.md). Stop Play before editing.
+2. Select **Rotor** in the hierarchy. Press Ctrl+P, choose **Capture selection…** and save the branch as `Desk rotor`. The project now contains `Prefabs/Desk rotor.cosmicprefab`.
+3. Select the new asset. Keep the existing Y and Z positions. For a pair of copies set **Copies** to `2`, X to `-1.85`, X spacing to `3.7`, **Scale** to `0.55` and the name to `Companion`. Choose **Place**.
+4. Close the library. Press Ctrl+Z to remove both copies in one step and Ctrl+Y to restore them. Press F5 and hold A or D. Each motor runs its own script. Stop with F5 to return to the edit.
+5. [Save the scene](Studio.md#scripts-project-health-and-recovery) to keep the placements. Saving the prefab alone leaves the scene file untouched.
 
 ![Studio placement controls for a pair of assemblies](StudioPrefabs.png)
 

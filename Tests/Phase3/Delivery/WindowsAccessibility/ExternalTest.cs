@@ -108,7 +108,7 @@ internal sealed partial class ExternalTest
     int Check()
     {
         var original=Snapshot();
-        var exe=Path.GetFullPath("Fresh/Studio/bin/Cosmic.Orbit/release/Cosmic.Studio.exe");
+        var exe=Path.GetFullPath("Fresh/Studio/bin/Cosmic.Studio/release/Cosmic.Studio.exe");
         var profile=Path.GetFullPath("Isolated profile");
         if(original.Count!=36 || Path.Exists(profile)) throw new InvalidDataException("Expected fresh extraction.");
         studio.StartInfo=new(exe)

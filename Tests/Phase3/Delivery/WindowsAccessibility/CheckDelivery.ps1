@@ -51,13 +51,13 @@ function Read-Archive([string]$Role,[string]$Zip,[string]$Folder,[string]$Expect
         manifest=(Get-FileHash -LiteralPath $fileList).Hash;portableText=@($rows|Where-Object pathsChecked).Count}
 }
 foreach($entry in @("Inspect Bellwater.cmd","Play Bellwater.cmd","Open Studio.cmd","Watch crossing.cmd",
-        "Studio/OpenStudio.cmd","Studio/bin/OpenOrbit.cmd","Studio/bin/Cosmic.Orbit/release/Notices.txt",
-        "Studio/bin/Cosmic.Orbit/release/licenses/Orbit/ANGLE.txt",
-        "Studio/bin/Cosmic.Orbit/release/licenses/Orbit/HarfBuzz-LICENSE.txt",
-        "Studio/bin/Cosmic.Orbit/release/licenses/Orbit/HarfBuzz-THIRD-PARTY-NOTICES.txt",
-        "Studio/bin/Cosmic.Orbit/release/licenses/Orbit/Skia-LICENSE.txt",
-        "Studio/bin/Cosmic.Orbit/release/licenses/Orbit/Skia-THIRD-PARTY-NOTICES.txt",
-        "Studio/OrbitStudio.md","Studio/StudioPackages.md","Studio/licenses","Player/licenses","Bellwater/Scripts/Skipper.cs",
+        "Studio/OpenStudio.cmd","Studio/bin/Cosmic.Studio/release/Notices.txt",
+        "Studio/bin/Cosmic.Studio/release/licenses/Orbit/ANGLE.txt",
+        "Studio/bin/Cosmic.Studio/release/licenses/Orbit/HarfBuzz-LICENSE.txt",
+        "Studio/bin/Cosmic.Studio/release/licenses/Orbit/HarfBuzz-THIRD-PARTY-NOTICES.txt",
+        "Studio/bin/Cosmic.Studio/release/licenses/Orbit/Skia-LICENSE.txt",
+        "Studio/bin/Cosmic.Studio/release/licenses/Orbit/Skia-THIRD-PARTY-NOTICES.txt",
+        "Studio/Studio.md","Studio/StudioPackages.md","Studio/licenses","Player/licenses","Bellwater/Scripts/Skipper.cs",
         "Bellwater/Assets/UI/Voyage.cui","Player/Play.exe","Replays/Crossing.creplay","Replays/Keyboard.creplay")){
     if(!(Test-Path -LiteralPath "$stage/$entry")){throw "Missing review artifact $entry"}
 }

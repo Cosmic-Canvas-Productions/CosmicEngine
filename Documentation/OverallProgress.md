@@ -1,6 +1,6 @@
 # Cosmic Engine · Overall progress
 
-**18 December 2026 · [Cosmic Studio 3A–3L](Phase3Report.md) reached Windows review.** The [Avalonia host](OrbitStudio.md) follows [Orbit Dark](StudioConcepts/MainWorkspace/Round4/12-Orbit-Dark.png) and [Inspector 14](StudioConcepts/Inspector/14-Component-Stack-Refined.png). The [WPF editor](Studio.md) remains available. Review the [original assignment](Phase3Handoff.md), [checks](OrbitVerification.md) and [performance and limitations](Phase3Report.md#review) before Phase 4.
+**18 December 2026 · [Cosmic Studio 3A–3L](Phase3Report.md) reached Windows review.** [Cosmic Studio](Studio.md) follows [Orbit Dark](StudioConcepts/MainWorkspace/Round4/12-Orbit-Dark.png) and [Inspector 14](StudioConcepts/Inspector/14-Component-Stack-Refined.png). The Avalonia application is the only editor. Review the [original assignment](Phase3Handoff.md), [checks](OrbitVerification.md) and [performance and limitations](Phase3Report.md#review) before Phase 4.
 
 **17 December 2026 · Phase 2 passed local Windows verification.** The [Phase 2 report](Phase2Report.md) covers the scheduler, memory ownership, streaming, native pose bindings, C# batches, reload and persistence. [Integration results](Phase2G.md) include all 14 Windows stages, 152 native tests, 23 Starline stages and 17 paired performance checks. The [portable record](Benchmarks/Phase2G.Verification.json) identifies the verified kit and underlying runs. [Phase 2A](Phase2AReport.md) is the preserved baseline. The display version is unchanged. Check API and content fingerprints and upgrade a separate copy when required. Cosmic Hub remains a separate workspace.
 
@@ -34,7 +34,7 @@ Try [**Sunspire**](../Exports/Sunspire/Play.exe) for three connected levels and 
 
 | Build | What you can rely on | Evidence |
 | --- | --- | --- |
-| Phase 3 | Avalonia and WPF, packages, editor extensions, UI Designer, creator workflows and standalone replay. | [Windows](../out/Tests/Windows-06484985af564e51a32b4c3bb326dd89/Verification.md) · [Verification record](Benchmarks/Phase3.Verification.json) |
+| Phase 3 original review | Paired measurements, packages, editor extensions, UI Designer, creator workflows and standalone replay. | [Windows](../out/Tests/Windows-06484985af564e51a32b4c3bb326dd89/Verification.md) · [Verification record](Benchmarks/Phase3.Verification.json) |
 | Phase 1C | Independent build targets, exact engine selection, copy upgrades and Hub launch status. | [Run it](../out/Staging/Phase1C-RC/README.md) · [Verification](Phase1CVerification.md) |
 | Phase 1B | Previous Windows candidate with the game canvas, C# controls, shared Studio and MCP operations, recording and editable Starline. | [Run it](../build/Phase1B/RC/README.md) · [Checks and measurements](Phase1B.md) |
 | 284 | Historical Windows reference. Includes sound from C#, Studio audio monitoring, character animation with scenery, level streaming, physics, profiling, saves and MCP. | [14 verification stages](../build/Windows-284/Verification.md) and [144 native tests](../build/Windows-284/Results.xml), including 94 GPU cases |
@@ -53,6 +53,8 @@ Try [**Sunspire**](../Exports/Sunspire/Play.exe) for three connected levels and 
 
 ## Try the Studio preview
 
+Use [the current Studio guide](Studio.md) for this checkout. The following preview notes, screenshots and shortcuts are historical and apply only to their named builds.
+
 **[Animate Mica](CharacterGames.md)** with the [284 Studio kit](../build/Cosmic-284/Cosmic-Studio-Windows-x64.zip). Generate the sample GLB, choose **Ctrl+N → Import a character**, select **Performer**, then press **F5**. Focus the Game view and press **Space** to change clips. Use **F7** and **F6** to inspect a blend one tick at a time. For a project with scenery, generate **Aster.glb** and keep the rigid scene in the import.
 
 **[Play Sunspire](../Exports/Sunspire/Play.exe)** or [edit it in Studio](../build/Cosmic-Studio-LevelsPreview/OpenSunspire.cmd). Press **F5** in Studio. Move with **WASD**, jump with **Space** and enter a gate with **E**. Complete Bloom and Tide in either order. The [controls guide](../build/Cosmic-Studio-LevelsPreview/README.md) covers saving and returning to the observatory.
@@ -61,7 +63,7 @@ Try [**Sunspire**](../Exports/Sunspire/Play.exe) for three connected levels and 
 
 **[Physics preview with Relay](../build/Cosmic-Studio-PhysicsPreview/OpenStudio.cmd)** is a separate development build. Press F5 and F7, select Marble, then open **Probe** with Ctrl+Shift+Q or the **tick profiler** with Ctrl+Shift+P. [All 95 files](../build/core219/Install1/Before.csv) matched the kit before and after the [MCP test](../build/core219/logs/preview1.log). A separate [recording](../build/core219/Install1/Relay/Play.png) and [replay](../build/core219/Install1/Relay/Replay.png) matched the packaged game at tick 180. Use a copy of your project when trying a newer build.
 
-**[Open Cosmic Studio with Relay](../OpenStudio.cmd)** from this built checkout or extract the [Windows Studio kit](../build/Cosmic-284/Cosmic-Studio-Windows-x64.zip) and double-click `OpenStudio.cmd`. Use a compatible Vulkan driver and the .NET 10 Desktop Runtime. Install the .NET 10 SDK for project creation and compilation.
+**[Windows Studio kit 284](../build/Cosmic-284/Cosmic-Studio-Windows-x64.zip)** opened Relay with `OpenStudio.cmd` and required the .NET 10 Desktop Runtime. For the current Relay example see [Relay](Relay.md).
 
 ![Cosmic Studio with Relay. The move tool previews the marble’s position, the hierarchy shows its children, and the inspector exposes the attached script.](Studio.png)
 
@@ -72,7 +74,7 @@ Try [**Sunspire**](../Exports/Sunspire/Play.exe) for three connected levels and 
 - **Use your own art.** Choose **Import a model** in the new project dialog. In an imported project press **Ctrl+I** to [add or place a model](Models.md).
 - **Reuse a branch.** In a project press **Ctrl+P** for the [prefab library](Prefabs.md). Place copies and undo them in a single step.
 - **Resume play.** In a new DeskFan project press F5, choose **Checkpoints** beside Play and [save the angle](Checkpoints.md#try-it-in-studio). Close the dialog, stop with Esc and restore into a paused session.
-- **Work with an agent.** [Start a shared session](Studio.md#work-with-an-agent). The client launches a separate window. Access to source code requires an additional [authoring permission](Projects.md#edit-code-through-mcp). [Export permission](Export.md#from-an-mcp-client) is separate.
+- **Work with an agent.** [Start a shared session](Studio.md#working-with-an-mcp-client). The client launches a separate window. Access to source code requires an additional [authoring permission](Projects.md#edit-code-through-mcp). [Export permission](Export.md#from-an-mcp-client) is separate.
 
 The earlier [Relay preview](../build/Cosmic-Studio-Preview/OpenRelay.cmd) remains separate. It uses its own files and lacks the newer project creation and recovery workflow.
 
