@@ -18,7 +18,7 @@ The engine targets Windows first, with C++23, Vulkan, Slang and C# scripting. Th
 
 ## Starting point
 
-Cosmic can already create, run and export small Windows games. Studio 284 is the verified editor baseline. [Starline](../Samples/Starline/README.md) now exercises UI, recording and export on the integrated branch.
+Cosmic can already create, run and export small Windows games. Studio 284 is the verified editor baseline. [Starline](../Samples/Starline/README.md) exercises UI, recording and export on `main`.
 
 | Area | Available today |
 | --- | --- |

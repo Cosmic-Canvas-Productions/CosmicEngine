@@ -6,7 +6,7 @@
 
 ## Baseline
 
-On 16 December 2026 the clean local `codex/phase-1b` branch ended at `034d9f9b9182d1faf6f2c9ec3f7a33de511f68ab`. The annotated `baseline-phase-1b` tag points there. The migration is on `codex/phase-1c`. The original source, local main, 284 reference, Studio 224 and Phase 1B candidate are separate from new output.
+The migration started on 16 December 2026 from the clean Phase 1B checkout at `034d9f9b9182d1faf6f2c9ec3f7a33de511f68ab`. The annotated `baseline-phase-1b` tag points there. The tag `baseline-phase-1c` preserves the completed migration. The original source, 284 reference, Studio 224 and Phase 1B candidate stayed separate from new output.
 
 - The read-only [preservation check](../build/Phase1B/Preservation.py) matched 165,193 protected file records and 2,242 checksums. Drive D began at 739,450,245,120 bytes free.
 - The Studio 224, 284 and Phase 1B file lists, byte counts, SHA-256 digests and payload IDs matched across 48, 59 and 59 entries. Studio 224 lacks character project support. All three declare project format 1.
@@ -46,7 +46,7 @@ $private = ".\out\Tests\Relocated & review Ω-$run"
 .\Tools\TestCandidate.ps1 -TrustedCandidate $candidate -OutputDirectory $private -StarlineVerification $starline -CompareReferenceImages
 ~~~
 
-For recovery, keep the [Phase 1B installation](../build/Phase1B/RC/README.md), the original project and its saves together. An upgrade writes to a new project directory. Reopen the original with its prior engine and use a private save folder when comparing versions. Preserve the local verification evidence and both candidates. This branch has not been merged or published.
+For recovery, keep the [Phase 1B installation](../build/Phase1B/RC/README.md), the original project and its saves together. An upgrade writes to a new project directory. Reopen the original with its prior engine and use a private save folder when comparing versions. Preserve the local verification evidence and both candidates.
 
 ## Package identity
 

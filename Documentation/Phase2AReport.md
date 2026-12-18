@@ -2,7 +2,7 @@
 
 Last updated 17 December · 04:19 Athens time
 
-**Complete and verified locally on `codex/phase-2a`.** The Windows run used `303dddc`. The changes after verification are documentation and measurement records. The local tag `baseline-phase-1c` identifies the starting source at `6674e31`. The [verified Phase 1C payload](Phase1CVerification.md#package-identity) came from `da646bd`.
+**Phase 2A passed local Windows verification.** The Windows run used `303dddc`. The tag `baseline-phase-2a` at `584ccef` includes the subsequent documentation and measurement records. The tag `baseline-phase-1c` identifies the starting source at `6674e31`. The [verified Phase 1C payload](Phase1CVerification.md#package-identity) came from `da646bd`.
 
 [Verification summary](Benchmarks/Phase2A.Verification.json) · [Windows ledger](../out/Tests/Windows-dd09d5f51c464a929152daab6a0c9ac6/Verification.md) · [Starline verification](../out/Tests/P2A-StarlineFinal01/Stages.csv) · [Preservation inventory](../out/Logs/2aFinalPreservation01.log)
 
@@ -43,7 +43,7 @@ Cosmic owns the measurement format and supports optional external profilers. Des
 
 ### 17 December · 01:25 · Baseline
 
-Started from a clean checkout. Created the local recovery tag and development branch. [The design review](../out/Reports/Phase2A-Plan.md) records the six choices and proposed acceptance checks. Use existing results to test the first comparisons before rebuilding. Keep raw diagnostic data local. No merge or publication is planned.
+Started from a clean checkout. Created the local recovery tag and development branch. [The design review](../out/Reports/Phase2A-Plan.md) records the six choices and proposed acceptance checks. Use existing results to test the first comparisons before rebuilding. Keep raw diagnostic data local. At this stage the plan covered local verification only.
 
 ### 17 December · 01:26 · Preflight passed
 

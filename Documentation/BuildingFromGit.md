@@ -1,16 +1,47 @@
 # Building Cosmic from Git
 
-Use `codex/phase-3` for the [Windows review](Phase3Report.md). The Avalonia application builds as `Cosmic.Studio` and is the only editor. Earlier phase branches and `main` remain separate. Use the [Studio checks](OrbitVerification.md) for the current toolchain and external fixtures. The [gallery and measurement snapshot](StudioReview/README.md) work from Git without a build.
+Use `main` for the [Windows review](Phase3Report.md). The Avalonia application builds as `Cosmic.Studio` and is the only editor. Use the [Studio checks](OrbitVerification.md) for the current toolchain and external fixtures. The [gallery and measurement snapshot](StudioReview/README.md) work from Git without a build.
 
-From an authenticated machine, choose an unused destination. A developer already on the right branch can build in place.
+From an authenticated machine, choose an unused destination. If you already have a checkout of `main`, you can build in place.
 
 ```powershell
-git clone --single-branch --branch codex/phase-3 https://github.com/Cosmic-Canvas-Productions/CosmicEngine.git D:\CosmicValidation
+git clone --single-branch --branch main https://github.com/Cosmic-Canvas-Productions/CosmicEngine.git D:\CosmicValidation
 Set-Location D:\CosmicValidation
 git status --short --branch
 ```
 
 Run the remaining commands from that checkout. Only open trusted game projects and code. New output goes under `out/`. Existing `build/` folders in the development workspace contain unique projects and exports. Keep them intact.
+
+## Milestone tags
+
+`main` is the only branch. Each [tag](https://github.com/Cosmic-Canvas-Productions/CosmicEngine/tags) below preserves a completed milestone, including its verification record. Use the commit in the relevant report when reproducing a specific binary. The report can follow the build by several commits.
+
+| Milestone | Source tag | Commit | What it preserves |
+| --- | --- | --- | --- |
+| 284 | [`baseline-284`](https://github.com/Cosmic-Canvas-Productions/CosmicEngine/tree/baseline-284) | `4cac64d` | Original Windows source and toolchain |
+| 1A | [`baseline-phase-1a`](https://github.com/Cosmic-Canvas-Productions/CosmicEngine/tree/baseline-phase-1a) | `76dfef3` | Clean Windows build and recovery checks |
+| 1B | [`baseline-phase-1b`](https://github.com/Cosmic-Canvas-Productions/CosmicEngine/tree/baseline-phase-1b) | `034d9f9` | Starline, game UI and recording |
+| 1C | [`baseline-phase-1c`](https://github.com/Cosmic-Canvas-Productions/CosmicEngine/tree/baseline-phase-1c) | `6674e31` | Source migration and installation compatibility |
+| 2A | [`baseline-phase-2a`](https://github.com/Cosmic-Canvas-Productions/CosmicEngine/tree/baseline-phase-2a) | `584ccef` | Performance measurements and diagnostics |
+| 2 | [`baseline-phase-2`](https://github.com/Cosmic-Canvas-Productions/CosmicEngine/tree/baseline-phase-2) | `f15065e` | Engine foundations and integrated Windows checks |
+| 3 | [`baseline-phase-3`](https://github.com/Cosmic-Canvas-Productions/CosmicEngine/tree/baseline-phase-3) | `7ab8867` | Single Avalonia editor, Bellwater export and Windows review |
+
+The [Phase 3 Windows release](https://github.com/Cosmic-Canvas-Productions/CosmicEngine/releases/tag/phase-3-studio-review) uses `phase-3-studio-review` at the same commit as `baseline-phase-3`. The packaged source is `54d6afa`. For the editor, editable Bellwater project and exported game together, download `Phase3-Studio.zip`. The separate editor and player are `Cosmic-Studio-Windows-x64.zip` and `Phase3-Studio-Bellwater.zip`. Compare the chosen archive with `SHA256SUMS.txt` before extracting it.
+
+You can inspect a milestone without switching away from `main`. These commands show the last Phase 2 commit and summarize the changes since then.
+
+```powershell
+git fetch --tags origin
+git log -1 --oneline baseline-phase-2
+git diff --stat baseline-phase-2 main
+```
+
+To build an older version, clone its tag into an unused folder. This creates a detached checkout with its own build output. Follow the build instructions for that revision and test with copies of projects and saves.
+
+```powershell
+git clone --single-branch --branch baseline-phase-2 https://github.com/Cosmic-Canvas-Productions/CosmicEngine.git D:\CosmicPhase2
+git -C D:\CosmicPhase2 rev-parse --short HEAD
+```
 
 ## Toolchain
 
@@ -107,7 +138,7 @@ Use [PackageCandidate.ps1](../Tools/PackageCandidate.ps1) and [TestCandidate.ps1
 
 - [Pinned inputs](../Dependencies/Inputs.json) list versions, consumers, licenses and SHA-256 digests. Graphics and scene builds download required archives on first use. Check [graphics](../cmake/Dependencies.cmake), [scene](../cmake/Scene.cmake), [import](../cmake/Content.cmake) and [BC7](../cmake/TextureCooker.cmake) for the download locations and expected hashes. The display table is checked in.
 - Full verification also restores NuGet packages and fetches [Jolt](../Engine/Physics/CMakeLists.txt) and [Flecs](../Samples/Switchyard/CMakeLists.txt). The verification script accepts `-PackageSource`, `-JoltSource` and `-FlecsSource` for separately verified local inputs.
-- `build/`, `Recovery/`, `Hub/`, `ArtExamples/`, generated caches and playable exports stay local. Historical links to these paths in the [progress report](OverallProgress.md) describe the development machine. A clone has its own build results. On the integrated branch, the Starline generators, UI and recorder are tracked. Preparation recreates the generated assets using the selected kit.
+- `build/`, `Recovery/`, `Hub/`, `ArtExamples/`, generated caches and playable exports stay outside the Git tree. Historical links to these paths in the [progress report](OverallProgress.md) describe the development machine. A clone has its own build results. `main` tracks the Starline generators, UI and recorder. Preparation recreates the generated assets using the selected kit.
 - In the original development workspace, `build/` still contains unique development projects. Preserve it. Use a fresh checkout for experiments and changes to build configuration.
 
 ## Clean Windows checks

@@ -1,5 +1,7 @@
 # Cosmic Engine
 
+Use `main` for development. The [milestone tags](Documentation/BuildingFromGit.md#milestone-tags) preserve each completed phase. To try Studio without building, download `Phase3-Studio.zip` from the [Windows release](https://github.com/Cosmic-Canvas-Productions/CosmicEngine/releases/tag/phase-3-studio-review), extract it and run `Open Studio.cmd`.
+
 **[Cosmic Studio 3A–3L](Documentation/Phase3Report.md) is ready for Windows review.** The [Avalonia application](Documentation/Studio.md) is the only editor. See the [single-editor Windows results](Documentation/Benchmarks/Phase3.Single.json). From a prepared checkout, run `OpenStudio.cmd` or `.\OpenStudio.ps1` in PowerShell 7. Both open the project chooser. See [package and C# tools](Documentation/StudioPackages.md), [Bellwater](Templates/Bellwater/README.md), [verification](Documentation/OrbitVerification.md) and [screenshots and timings](Documentation/StudioReview/README.md).
 
 **[Phase 2 engine foundations](Documentation/Phase2Report.md) passed local Windows verification.** [Scheduling](Documentation/Phase2B.md) · [Memory](Documentation/Phase2C.md) · [Streaming](Documentation/Phase2D.md) · [World and ECS](Documentation/Phase2E.md) · [Scripts and persistence](Documentation/Phase2F.md) · [Stability checks](Documentation/Phase2G.md)
@@ -12,7 +14,7 @@ The [Phase 1C migration report](Documentation/Phase1CMigrationReport.md) records
 
 **[Phase 1C decisions and implementation](Documentation/Phase1C.md)** · [Build and storage](Documentation/Phase1CBuild.md) · [Engine versions, upgrades and Hub](Documentation/Phase1CCompatibility.md) · [Verification ledger](Documentation/Phase1CVerification.md)
 
-**[Build from a fresh Git checkout](Documentation/BuildingFromGit.md)** for the CPU core, Lightwell, Studio or the full Sponza comparison. Links to Windows kits, captures and playable exports in this workspace refer to local files.
+**[Build from a fresh Git checkout](Documentation/BuildingFromGit.md)** for the CPU core, Lightwell, Studio or the full Sponza comparison. Links under `out/`, `build/` and `Exports/` refer to local files.
 
 **[Phase 1B](Documentation/Phase1B.md)** brings [game UI](Documentation/GameUI.md), [offline recording](Documentation/OfflineRecording.md) and [editable Starline](Samples/Starline/README.md) into one source tree. Keep the [previous candidate](build/Phase1B/RC/README.md) and its private saves available for recovery.
 

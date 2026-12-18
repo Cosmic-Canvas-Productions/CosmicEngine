@@ -2,7 +2,7 @@
 
 **Complete locally · 16 December 2026, 23:38 Athens time**
 
-The migration is on `codex/phase-1c`. The local Windows x64 candidate came from clean commit `da646bd`. Later commits cover verification, checkpoint handling and documentation. The protected starting point is `baseline-phase-1b` at `034d9f9`.
+The tag `baseline-phase-1c` preserves the completed migration at `6674e31`. The local Windows x64 candidate came from clean commit `da646bd`. Later commits cover verification, checkpoint handling and documentation. The protected starting point is `baseline-phase-1b` at `034d9f9`.
 
 [Play Starline with isolated saves](../out/Staging/Phase1C-RC/Play%20Starline.cmd) · [Open Starline in Studio](../out/Staging/Phase1C-RC/Open%20Starline.cmd) · [Candidate instructions](../out/Staging/Phase1C-RC/README.md) · [Checksums](../out/Staging/Phase1C-RC/SHA256SUMS.txt)
 
@@ -376,4 +376,4 @@ The closing source check matched all 14 moved game scripts and 42 other game inp
 
 ## Boundaries and recovery
 
-No edits to the separate Hub application, historical builds, original artwork, existing projects or playable exports are part of this migration. Keep the existing branch and tags available. A reviewed upgrade creates another project. Reopening the older project and its original installation remains the recovery path. No merge, upload or release is scheduled.
+No edits to the separate Hub application, historical builds, original artwork, existing projects or playable exports are part of this migration. The [milestone tags](BuildingFromGit.md#milestone-tags) preserve the source before and after the migration. A reviewed upgrade creates another project. Reopening the older project and its original installation remains the recovery path.

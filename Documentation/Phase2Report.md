@@ -2,7 +2,7 @@
 
 Last updated 17 December · 08:10 Athens time
 
-**Complete · Phase 2 verified locally.** [Windows results](../out/Tests/Windows-a8e7ec6eb33941b99800e721ecacfd9c/Verification.md) · [Portable evidence](Benchmarks/Phase2G.Verification.json) · [Final comparisons](#what-changed-for-game-teams) · [Preservation and limits](Phase2G.md#preservation-and-local-scope). Stopped before Phase 3.
+**Complete · Phase 2 verified locally.** The tag `baseline-phase-2` preserves the final report at `f15065e`. [Windows results](../out/Tests/Windows-a8e7ec6eb33941b99800e721ecacfd9c/Verification.md) · [Portable evidence](Benchmarks/Phase2G.Verification.json) · [Final comparisons](#what-changed-for-game-teams) · [Preservation and limits](Phase2G.md#preservation-and-local-scope). Stopped before Phase 3.
 
 [Phase 2A results](Phase2AReport.md) · [Roadmap](Roadmap.md#phase-2-engine-foundations) · [Build guide](Phase1CBuild.md)
 
@@ -38,7 +38,7 @@ All 17 frozen regression checks passed. The [full measurements](Phase2G.md) sepa
 
 ## Scope and acceptance
 
-Continue autonomously through the remaining engine foundations. Stop before Phase 3. Preserve existing behavior, the earlier kits, snapshots, artwork, exports, projects, saves, recovery copies and the independent Hub workspace. Use local checkpoints on `codex/phase-2`. Keep build and test output in fresh locations under `out/` and reuse the configured trees. Monitor total output against 75, 85 and 90 GB review points and a 100 GB ceiling. Never delete earlier evidence to make room.
+Continue autonomously through the remaining engine foundations. Stop before Phase 3. Preserve existing behavior, the earlier kits, snapshots, artwork, exports, projects, saves, recovery copies and the independent Hub workspace. Keep local checkpoints throughout Phase 2. Keep build and test output in fresh locations under `out/` and reuse the configured trees. Monitor total output against 75, 85 and 90 GB review points and a 100 GB ceiling. Never delete earlier evidence to make room.
 
 Use the 120 Hz fixed simulation, identical replay inputs, correctness checks and matched timing experiments. Measure CPU, GPU and memory separately. Report target misses independently from regression verdicts. Repeat suspicious results. A confirmed significant regression, broken compatibility or data loss prevents acceptance. Favor the existing implementation when the replacement fails these checks. Keep GPU runs serial. Use focused tests between milestones and full Windows verification for the final candidate.
 
@@ -46,7 +46,7 @@ Use the 120 Hz fixed simulation, identical replay inputs, correctness checks and
 
 ### 17 December · 04:25 · Start
 
-The checkout was clean at `584ccef`. Created local tag `baseline-phase-2a` and branch `codex/phase-2`. The [previous inventory](../out/Reports/Phase2A-Storage.json) counted 56.20 GB of output. Baseline verification is running. The first targets are contention, safe worker lifetimes and preserving the synchronous `WorkBatch` contract. Phase 2A measured 94.69 ms median activation for on-demand Sunspire travel. The layer index took 40.07 ms at the median in the first 16 warmed candidate crossings. Use this workload to check the later streaming changes.
+The checkout was clean at `584ccef`. Tagged the starting point `baseline-phase-2a` before beginning Phase 2. The [previous inventory](../out/Reports/Phase2A-Storage.json) counted 56.20 GB of output. Baseline verification is running. The first targets are contention, safe worker lifetimes and preserving the synchronous `WorkBatch` contract. Phase 2A measured 94.69 ms median activation for on-demand Sunspire travel. The layer index took 40.07 ms at the median in the first 16 warmed candidate crossings. Use this workload to check the later streaming changes.
 
 ### 17 December · 04:27 · Worker inventory and unchanged CPU control
 

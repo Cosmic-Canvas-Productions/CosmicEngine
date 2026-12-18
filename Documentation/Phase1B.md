@@ -3,7 +3,7 @@
 **16 December 2026 · Windows x64 · Local release candidate**
 [Original plan](Phase1BHandoff.md) · [Work log](../build/Phase1B/README.md) · [Windows checks](../build/Phase1B/Windows/Verification.md) · [Starline results](../build/Phase1B/Starline/Course.json)
 
-One Windows engine now opens, edits, plays, exports and records [Starline](../Samples/Starline/README.md). People in Studio and authorized MCP clients use the same project and play operations. The original course, artwork, sound, replay and saves remain compatible. The changes are local to `codex/phase-1b`. No merge, upload, Hub update or public distribution took place.
+One Windows engine now opens, edits, plays, exports and records [Starline](../Samples/Starline/README.md). People in Studio and authorized MCP clients use the same project and play operations. The original course, artwork, sound, replay and saves remain compatible. The tag `baseline-phase-1b` preserves the verified work. The original verification was local and left Hub unchanged.
 
 ## Use the candidate
 
@@ -120,7 +120,7 @@ The two five-launch runs profiled all 6,420 ticks and 57 bindings each. With scr
 
 ## Reproduce the checks
 
-Use [the build guide](BuildingFromGit.md) from a checkout containing this branch. Start from a configured Release graphics build. Use a short writable output path, and run GPU checks in sequence. The local comparison used original Sponza assets, the 284 reference and verified offline inputs. For a fresh build with those assets, adjust the following paths. Omit the reference switch when the historical comparison isn't available.
+Check out `baseline-phase-1b` in a [separate folder](BuildingFromGit.md#milestone-tags) and use that revision’s build guide. Start from a configured Release graphics build. Use a short writable output path, and run GPU checks in sequence. The local comparison used original Sponza assets, the 284 reference and verified offline inputs. For a fresh build with those assets, adjust the following paths. Omit the reference switch when the historical comparison isn't available.
 
 ~~~powershell
 $windows = 'D:\Runs\Windows'
@@ -144,8 +144,8 @@ The [sample guide](../Samples/Starline/README.md#verify-the-sample) covers prere
 
 The [preservation check](../build/Phase1B/Logs/PreservationFinal.log) matched 165,193 protected file paths, sizes and timestamps and 2,242 SHA-256 records. The checks include all 1,884 original project descriptors, the Sponza artwork, exports, the reference kit and development inputs. All 137 snapshot directories remain. [Phase 1B output](../build/Phase1B/Logs/DiskUseFinal.log) occupied 17.17 GiB, including the full take and diagnostic attempts. Drive D had 688.67 GiB free, down from 707.69 GiB before integration. Free space includes activity outside this folder.
 
-The local branch is `codex/phase-1b`. Neither `main` nor the `baseline-284` tag moved. For a runtime rollback use the preserved [284 kit](../build/Cosmic-284/Cosmic-Studio-Windows-x64.zip) and [original games](../Exports/README.md). Use a copy of each project and its saves with the appropriate kit. Studio 284 predates game UI and recording.
+The Phase 1B checkpoint is `baseline-phase-1b` at `034d9f9`. The original source is `baseline-284`. For a runtime rollback use the preserved [284 kit](../build/Cosmic-284/Cosmic-Studio-Windows-x64.zip) and [original games](../Exports/README.md). Use a copy of each project and its saves with the appropriate kit. Studio 284 predates game UI and recording.
 
-For a source rollback, preserve any additional work, switch a clean checkout to `main` at `76dfef3` and use separate build output. Keep this branch for review and recovery. The stage commits above allow individual reversions in reverse dependency order. Never clean the entire original build directory. It holds authored content and historical references.
+To recover the source from before Phase 1B, clone `baseline-phase-1a` at `76dfef3` into an unused directory and use separate build output. The stage commits above allow individual reversions in reverse dependency order. Never clean the entire original build directory. It holds authored content and historical references.
 
 **Review scope.** The previous graphics pressure crash remains unresolved. Different adapters, drivers and fonts, clean deployment and redistribution still need separate verification. Both recovery copies remain on drive D. A local integration pass does not establish public release readiness. Directory reorganization, ECS decisions, renderer research and Hub work remain outside Phase 1B.
