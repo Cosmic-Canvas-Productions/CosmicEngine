@@ -412,7 +412,10 @@ Report play(const char* source, const char* catalog, const char* capture, const 
         if (stream) stream->finishInspection(ordinal);
         return result;
     }
-    const auto mode = check ? WindowMode::Hidden : settings.frames ? WindowMode::Offscreen : WindowMode::Interactive;
+    // Both replay modes supply a frame count to validate the input buffer.
+    // Live playback ends when its last tick settles, on a visible swapchain.
+    const uint32_t frameLimit = liveReplay ? 0u : settings.frames;
+    const auto mode = check ? WindowMode::Hidden : frameLimit ? WindowMode::Offscreen : WindowMode::Interactive;
     Controls controls(std::span(settings.bindings,settings.bindingCount));
     const bool spaceBound = controls.bound(SDL_SCANCODE_SPACE);
     SDL_SetMainReady();
@@ -421,9 +424,9 @@ Report play(const char* source, const char* catalog, const char* capture, const 
     Application app({.title = settings.title ? settings.title : title,
                      .width = int(settings.width),.height = int(settings.height),.mode = mode,
                      .schedule = {{120,12,settings.inputTicks ? settings.inputTicks : settings.recordingCapacity},
-                                  settings.frames && !liveReplay ? frameTicks : 0u},
-                     .frameLimit = liveReplay ? 0u : settings.frames,
-                     .gamepad = mode == WindowMode::Interactive});
+                                  frameLimit ? frameTicks : 0u},
+                     .frameLimit = frameLimit,
+                     .gamepad = mode == WindowMode::Interactive && !liveReplay});
     std::optional<player::FilmWriter> writer;
     if (film) writer.emplace(*film,settings.width,settings.height,settings.frames);
     const auto loading = Clock::now();
@@ -479,7 +482,7 @@ Report play(const char* source, const char* catalog, const char* capture, const 
         std::cout << "Renderer ready initializationMs=" << Ms(Clock::now()-prepared).count() << std::endl;
 
     ApplicationCallbacks game;
-    if (app.window()) game.controls = &controls;
+    if (app.window() && !liveReplay) game.controls = &controls;
     managed::GameOverlay overlay;
     bool capturedTap=false;
     if (settings.hitUi && app.window() && !settings.inputTicks) game.capture=[&](const SDL_Event& event) {
@@ -523,6 +526,7 @@ Report play(const char* source, const char* catalog, const char* capture, const 
     bool cut = true;
     bool restartLighting=false;
     bool reloaded = false;
+    bool presentedLive = false;
     game.start = [&] {
         if (check) {
             pushKey(app.window(),SDL_SCANCODE_D,true);
@@ -549,6 +553,9 @@ Report play(const char* source, const char* catalog, const char* capture, const 
     };
     if (!authored) game.frame.begin = [&](const FrameTime& frame) {
         if (csv) begin = Clock::now();
+        // Show tick zero before consuming input. A held frame excludes initial
+        // swapchain and pipeline setup from the next simulation interval.
+        if (liveReplay && frame.index==0) app.holdSimulation();
         if (waiting) drive(RunPhase::Poll);
         const auto& keys = app.keyboard();
         if (keys.pressed(SDL_SCANCODE_F7) || keys.pressed(SDL_SCANCODE_PAUSE) ||
@@ -556,7 +563,7 @@ Report play(const char* source, const char* catalog, const char* capture, const 
             app.control(app.simulation().paused() ? SimulationCommand::Resume : SimulationCommand::Pause);
         if (keys.pressed(SDL_SCANCODE_F6) && app.simulation().paused() && !app.stepPending() &&
             !app.simulation().atTickLimit()) app.control(SimulationCommand::Step);
-        if (auto* content = assets.imported.get(); content && !runtime) {
+        if (auto* content = assets.imported.get(); content && !runtime && !liveReplay) {
             const bool scheduled = settings.reloadFrame && frame.index+1 == settings.reloadFrame;
             if (applyAt ? frame.index == 0 : (scheduled || (!settings.title && keys.pressed(SDL_SCANCODE_F5)))) {
                 if (alternative.empty()) (void)content->requestReload();
@@ -644,6 +651,17 @@ Report play(const char* source, const char* catalog, const char* capture, const 
             renderer->renderDisplay(view,assets.target(),writer->pixels());
             writer->submit(frame.index+1);
         } else if (!renderer->render(view,assets.target(),path)) return FrameResult::Retry;
+        if (liveReplay && !presentedLive) {
+            auto* window = app.window();
+            int width{}, height{};
+            if (window && !(SDL_GetWindowFlags(window) & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED)) &&
+                SDL_GetWindowSizeInPixels(window,&width,&height) && width>0 && height>0) {
+                presentedLive = true;
+                if (diagnostics)
+                    std::cout << "Live replay presented window size=" << width << "x" << height
+                              << " tick=" << app.simulation().ticks() << std::endl;
+            }
+        }
         if (diagnostics && finished && stream) {
             // Exclude the journey hash. A direct restore can reach the same
             // poses and camera with a different process-local visit history.
@@ -677,6 +695,7 @@ Report play(const char* source, const char* catalog, const char* capture, const 
     if (csv) timing.report(fromUtf8(csv),mode == WindowMode::Offscreen);
     if (settings.flags & Settings::Diagnostics) app.report(std::cout,stats);
     if (liveReplay) {
+        if (!presentedLive) throw std::runtime_error("Live replay did not present a visible frame");
         if (waiting || stats.fixedTicks!=settings.inputTicks || stats.droppedEvents)
             throw std::runtime_error("Live replay ended before the last input settled");
     } else if (settings.frames) {

@@ -46,6 +46,12 @@ internal static partial class Checks
             string image=Path.Combine(output,name+".png");
             string profile=Path.Combine(output,name+".csv");
             var log=await Run(name,true,[..options,"--capture",image,"--profile","scripts","--profile-csv",profile,..control]);
+            var windows=log.Split('\n',StringSplitOptions.TrimEntries)
+                .Where(line=>line.StartsWith("Live replay presented window size=",StringComparison.Ordinal)).ToArray();
+            Require(control.Contains("--replay-live")
+                    ? windows.Length==1 && windows[0].EndsWith(" tick=0",StringComparison.Ordinal)
+                    : windows.Length==0,
+                $"Unexpected first replay presentation for {name}. {log}");
             Require(log.Contains("world="+expected[total]) && log.Contains("Game level id=1 tick=60 result=Entered") &&
                 (total<180 || log.Contains("Game level id=0 tick=180 result=Entered")) &&
                 log.Contains($"Headless replay matched all {(total<180 ? 95 : 94)} world matrices at tick {total}") &&

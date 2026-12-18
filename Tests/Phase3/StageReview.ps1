@@ -145,8 +145,12 @@ try {
         --size 1280x720 --no-checkpoints --mute --pipeline-cache "$check/Cache" *> "$check/Live.log"
     if ($LASTEXITCODE) {throw 'Windowed replay failed. See Live.log.'}
     $live=Get-Content -LiteralPath "$check/Live.log" -Raw
+    if ($live -notmatch '(?m)^Live replay presented window size=[1-9][0-9]*x[1-9][0-9]* tick=0\r?$') {
+        throw 'Live replay did not present a visible frame at tick zero. See Live.log.'
+    }
+    $liveWindow=$Matches[0].TrimEnd()
     foreach ($phrase in "world=$($local.world)","Game UI tick=1200 hash=$($local.ui)",
-        'Headless replay matched all 349 world matrices at tick 1200','Validation errors: 0') {
+        'Headless replay matched all 349 world matrices at tick 1200','Validation errors: 0','droppedTicks=0') {
         if (!$live.Contains($phrase)) {throw "Missing $phrase in Live.log"}
     }
     # PowerShell returns immediately from an unpiped WinExe. Wait for the
@@ -179,6 +183,7 @@ $summary=[ordered]@{
     bundle=(Get-ReviewHash $bundle); bundleBytes=(Get-Item -LiteralPath $bundle).Length
     standalone=(Get-ReviewHash $single); standaloneBytes=(Get-Item -LiteralPath $single).Length
     playerFiles=$files.Count; playerBytes=$local.bytes; world=$local.world; hud=$local.ui; mix=$local.mix.hash
+    liveWindow=$liveWindow
     png=(Get-ReviewHash "$check/Win.png"); wav=(Get-ReviewHash "$check/Crossing.wav"); seconds=$timer.Elapsed.TotalSeconds
 }
 $summary | ConvertTo-Json | Set-Content -LiteralPath "$check/Review.json" -Encoding utf8
