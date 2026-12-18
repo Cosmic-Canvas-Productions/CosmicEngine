@@ -77,7 +77,7 @@ internal sealed class RenderQueue : IDisposable
             {
                 var match=other.Request;
                 if (!other.Retired && match.Draw==request.Draw && match.World==request.World && match.Style==request.Style &&
-                    match.Design==request.Design)
+                    match.Gesture==request.Gesture && match.Design==request.Design)
                 {
                     other.Sharing.Add(target);
                     return;

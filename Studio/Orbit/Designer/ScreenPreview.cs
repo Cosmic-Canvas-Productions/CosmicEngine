@@ -1,5 +1,3 @@
-using Avalonia.Media.Imaging;
-using Avalonia.Platform;
 using Avalonia.VisualTree;
 using Cosmic.UI;
 using Component=Cosmic.UI.Component;
@@ -35,8 +33,7 @@ internal sealed class ScreenPreview : IDisposable
     internal bool Profile {get;set;}
     internal CanvasStatistics LastStats {get;private set;}
     internal event Action? Presented;
-    private WriteableBitmap? bitmap;
-    private readonly Image image=new(){Stretch=Stretch.Fill,IsHitTestVisible=false};
+    private readonly FrameImage image=new(){Stretch=Stretch.Fill,IsHitTestVisible=false};
     private readonly Border slot=new(){UseLayoutRounding=false};
     private readonly TextBlock problem=Label("",18,Warn);
     private bool closed;
@@ -144,14 +141,7 @@ internal sealed class ScreenPreview : IDisposable
         if (Native && (Published==0 || result.Request.Camera>=Published) &&
             (result.Request.Camera==Serial || pane.Running) && Pixels==(width,height))
         {
-            if (bitmap==null || bitmap.PixelSize!=new PixelSize(width,height))
-            {
-                var old=bitmap;
-                bitmap=new(new(width,height),new(96,96),PixelFormat.Bgra8888,AlphaFormat.Opaque);
-                image.Source=bitmap;
-                old?.Dispose();
-            }
-            RenderQueue.Copy(bitmap,result.Pixels);
+            image.Present(new(width,height),result.Pixels);
             image.IsVisible=true;
             Published=result.Request.Camera;
             LastDrawMs=result.DrawMs;
@@ -163,8 +153,8 @@ internal sealed class ScreenPreview : IDisposable
     }
     internal void SaveImage(Stream output)
     {
-        if (bitmap==null || !Native || !Ready) throw new InvalidOperationException("Wait for a complete native frame.");
-        bitmap.Save(output,PngBitmapEncoderOptions.Default);
+        if (!image.HasFrame || !Native || !Ready) throw new InvalidOperationException("Wait for a complete native frame.");
+        image.Save(output);
     }
     private void Fail(Exception error)
     {
@@ -179,9 +169,7 @@ internal sealed class ScreenPreview : IDisposable
             host.Queue.Release(channel);
             channel=null;
         }
-        image.Source=null;
-        bitmap?.Dispose();
-        bitmap=null;
+        image.Release();
         Published=0;
         drawing=null;
     }

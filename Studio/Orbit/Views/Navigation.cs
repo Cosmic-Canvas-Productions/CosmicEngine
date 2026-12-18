@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Numerics;
 using Avalonia.Platform;
 using Avalonia.VisualTree;
 
@@ -12,11 +11,7 @@ internal sealed partial class Session
 
 internal sealed partial class WorldView
 {
-    private readonly HashSet<Key> motion=[];
-    private readonly DispatcherTimer navigation=new(){Interval=TimeSpan.FromMilliseconds(8)};
     private readonly DispatcherTimer release=new(){Interval=TimeSpan.FromSeconds(4)};
-    private long movement;
-    internal bool Flying=>motion.Count>0;
     internal bool Capturing=>session.InputOwner==this;
     internal Window? FullWindow {get;private set;}
     private string? fullDisplay;
@@ -81,44 +76,6 @@ internal sealed partial class WorldView
         false=>"No controller     Shift+Esc to release",
         _=>"Input captured     Shift+Esc to release"
     };
-    private void StopMotion()
-    {
-        motion.Clear();
-        navigation.Stop();
-        if (PreviewId==0 && !Game) modeBox.IsVisible=false;
-    }
-    private bool FlyKey(Key key,bool down)
-    {
-        if (drag!=1 || key is not (Key.W or Key.A or Key.S or Key.D or Key.Q or Key.E or Key.LeftShift or Key.RightShift))
-            return false;
-        if (!down) motion.Remove(key);
-        else if (motion.Add(key) && !navigation.IsEnabled)
-        {
-            movement=Stopwatch.GetTimestamp();
-            navigation.Start();
-        }
-        if (motion.Count==0) StopMotion();
-        return true;
-    }
-    private void Fly()
-    {
-        if (Camera() is not Pose pose || drag!=1 || !Area.IsFocused) {StopMotion();return;}
-        long now=Stopwatch.GetTimestamp();
-        float elapsed=Math.Min(.05f,(float)Stopwatch.GetElapsedTime(movement,now).TotalSeconds);
-        movement=now;
-        int KeyAxis(Key plus,Key minus)=>(motion.Contains(plus) ? 1 : 0)-(motion.Contains(minus) ? 1 : 0);
-        var forward=Vector3.Normalize(pose.Target-pose.Eye);
-        var right=Vector3.Normalize(Vector3.Cross(forward,pose.Up));
-        var up=Vector3.Cross(right,forward);
-        var direction=forward*KeyAxis(Key.W,Key.S)+right*KeyAxis(Key.D,Key.A)+up*KeyAxis(Key.E,Key.Q);
-        if (direction.LengthSquared()<.1f) return;
-        float speed=Settings.Speed*(motion.Contains(Key.LeftShift) || motion.Contains(Key.RightShift) ? 4 : 1);
-        var shift=Vector3.Normalize(direction)*(elapsed*speed);
-        SetCamera(pose with {Eye=pose.Eye+shift,Target=pose.Target+shift},false);
-        modeText.Text=$"Fly     {speed:g} m/s";
-        modeBox.IsVisible=true;
-    }
-
     internal void FullScreen(Screen display)
     {
         if (!Game || disposed || !Root.IsAttachedToVisualTree()) throw new InvalidOperationException("Open a Game tab first.");

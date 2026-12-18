@@ -97,6 +97,8 @@ internal static partial class Checks
             if (args is ["--lifetime",var cycles,var frames,..var lifetimeArgs])
                 return Program.Launch(lifetimeArgs,w=>Lifetime(w,int.Parse(cycles),int.Parse(frames)));
             if (args is ["--views",..var viewArgs]) return Program.Launch(viewArgs,Views);
+            if (args is ["--scene-navigation",..var navArgs]) return Program.Launch(navArgs,SceneNavigation);
+            if (args is ["--viewport-paint",..var paintArgs]) return Program.Launch(paintArgs,ViewportPaint);
             if (args is ["--preview-cache",var cacheDir]) return PreviewCapacity(Path.GetFullPath(cacheDir));
             if (args is ["--reference-gesture",..var pointerArgs]) return Program.Launch(pointerArgs,ReferenceGesture);
             if (args is ["--cadence",..var rateArgs]) return Program.Launch(rateArgs,Cadence);

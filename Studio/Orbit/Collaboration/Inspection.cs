@@ -15,7 +15,8 @@ internal sealed record AgentPanels(string Revision,AgentPanel[] Panels);
 internal sealed partial class WorldView
 {
     internal readonly string Instance=Guid.NewGuid().ToString("N");
-    internal bool HasActiveInput=>drag!=0 || gesture!=null || boxStart!=null || pick!=null || surfaceSnap || Capturing;
+    internal bool HasActiveInput=>Navigating || gesture!=null || boxStart!=null || pick!=null || surfaceSnap || Capturing ||
+        (Game && session.TransformSource!=null);
 }
 
 internal sealed partial class OrbitAgent

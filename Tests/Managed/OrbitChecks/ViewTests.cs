@@ -35,9 +35,12 @@ internal static partial class Checks
     private sealed class Mouse(Control surface,MouseButton button)
     {
         private readonly Pointer pointer=new(731,PointerType.Mouse,true);
-        private readonly PointerPointProperties held=button==MouseButton.Left ?
-            new(RawInputModifiers.LeftMouseButton,PointerUpdateKind.LeftButtonPressed) :
-            new(RawInputModifiers.RightMouseButton,PointerUpdateKind.RightButtonPressed);
+        private readonly PointerPointProperties held=button switch
+        {
+            MouseButton.Left=>new(RawInputModifiers.LeftMouseButton,PointerUpdateKind.LeftButtonPressed),
+            MouseButton.Middle=>new(RawInputModifiers.MiddleMouseButton,PointerUpdateKind.MiddleButtonPressed),
+            _=>new(RawInputModifiers.RightMouseButton,PointerUpdateKind.RightButtonPressed)
+        };
         private TopLevel Root=>TopLevel.GetTopLevel(surface)!;
         private Point At(Point local)=>surface.TranslatePoint(local,Root)!.Value;
         internal void Down(Point p,KeyModifiers mods=0)=>surface.RaiseEvent(
@@ -46,7 +49,15 @@ internal static partial class Checks
             new PointerEventArgs(InputElement.PointerMovedEvent,surface,pointer,Root,At(p),17,held,mods));
         internal void Up(Point p)=>surface.RaiseEvent(
             new PointerReleasedEventArgs(surface,pointer,Root,At(p),32,new PointerPointProperties(RawInputModifiers.None,
-                button==MouseButton.Left ? PointerUpdateKind.LeftButtonReleased : PointerUpdateKind.RightButtonReleased),0,button));
+                button switch
+                {
+                    MouseButton.Left=>PointerUpdateKind.LeftButtonReleased,
+                    MouseButton.Middle=>PointerUpdateKind.MiddleButtonReleased,
+                    _=>PointerUpdateKind.RightButtonReleased
+                }),0,button));
+        internal void Wheel(Point p,double steps,bool pressed=false)=>surface.RaiseEvent(
+            new PointerWheelEventArgs(surface,pointer,Root,At(p),25,pressed ? held : new(),0,new(0,steps)));
+        internal void LoseCapture()=>pointer.Capture(null);
     }
     private sealed class Pace
     {
@@ -140,13 +151,14 @@ internal static partial class Checks
             mouse.Move(center+new Point(31,9));
             mouse.Up(center+new Point(31,9));
             await Frame(custom);
-            Require(custom.Orbit!=bookmark,"Orbit did not move");
-            var orbited=custom.Orbit;
+            Require(custom.Orbit is {} look && look.Eye==bookmark!.Value.Eye && look.Target!=bookmark.Value.Target,
+                "Right mouse look moved the Scene camera position.");
+            var turned=custom.Orbit;
             mouse.Down(center);
             KeyPress(custom.Area,Key.W);
             await Task.Delay(170);
             mouse.Up(center);
-            Require(!custom.Flying && custom.Orbit!=orbited && custom.Mode==Tool.Move,"Fly or keyboard routing");
+            Require(!custom.Flying && custom.Orbit!=turned && custom.Mode==Tool.Move,"Fly or keyboard routing");
             custom.Recall();
             Require(custom.Orbit==bookmark,"Bookmark lost");
             custom.SetCamera(new(new(0,0,9),Vector3.Zero,Vector3.UnitY,.6f));
@@ -180,7 +192,7 @@ internal static partial class Checks
             double distance=.37/plane.WorldUnits(target,1);
             var end=origin+new Point(distance,0);
             select.Down(origin);
-            Write("Gizmo",await MeasureGizmo(custom,select,origin,distance,s));
+            Write("Gizmo",await MeasureDrag(custom,select,origin,distance,s));
             await Flush();
             KeyPress(custom.Area,Key.Escape);
             select.Up(end);
@@ -274,7 +286,7 @@ internal static partial class Checks
         }
     }
 
-    private static async Task<object> MeasureGizmo(WorldView view,Mouse mouse,Point origin,double distance,Session s)
+    private static async Task<object> MeasureDrag(WorldView view,Mouse mouse,Point origin,double distance,Session s)
     {
         const int warmup=20,trials=120;
         var revision=s.Project.State.Revision;
@@ -299,10 +311,10 @@ internal static partial class Checks
                 mouse.Move(next);
                 double ms=Stopwatch.GetElapsedTime(start).TotalMilliseconds;
                 long bytes=GC.GetAllocatedBytesForCurrentThread()-before;
-                Require(view.CameraVersion>previous,"Translation failed to update.");
+                Require(view.CameraVersion>previous,"Drag failed to update the view.");
                 await signal.Task.WaitAsync(TimeSpan.FromSeconds(5));
                 Require(s.Project.State.Revision==revision && view.Shown.Stamp==revision,
-                    "A drag preview committed before release.");
+                    "Drag changed the project before release.");
                 if (i<warmup) continue;
                 inputMs.Add(ms);
                 acceptedMs.Add(Stopwatch.GetElapsedTime(start,view.LastPresented).TotalMilliseconds);

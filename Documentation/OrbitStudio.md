@@ -43,7 +43,8 @@ Keep a pinned game with its original kit. For a supported upgrade choose **Plan 
 | Release Game input | Shift+Esc. While captured ordinary keys go to the game. |
 | Open, save, save a new copy | Ctrl+O, Ctrl+S, Ctrl+Shift+S |
 | Undo and redo | Ctrl+Z and Ctrl+Y outside a text editor |
-| Scene controls | Q selects. W moves. E rotates. R scales. G toggles snap. F frames selection. Home resets the view. |
+| Scene tools | Q selects. W moves. E rotates. R scales. G toggles snap. Release the right mouse button to use these shortcuts. |
+| Scene camera | Right-drag to look around. Press F to frame a selection, then Alt+left-drag to orbit it. Home resets the view. |
 | Switch settings | Edit → Preferences or Ctrl+, |
 | Review jobs and requests | Window → Activity or click the status message |
 
@@ -65,7 +66,13 @@ Activity groups each background job by actor and stage. Select an entry to inspe
 
 ## Navigate and preview
 
-Choose **Window → New Scene view** to work on a second camera. Right-drag to orbit, middle-drag to pan and use the wheel to dolly. Hold the right button and use WASD to fly, Q or E to descend or rise and Shift for faster travel. Store one viewpoint per Scene with Ctrl+Alt+B and return with Alt+B. Use O to switch projection, or choose an axis under **Perspective → Align orthographic view**. Parallel projection uses a surface inspection shader. Lit, depth and direct-light views return to perspective. Select a camera and press Shift+C to inspect its field of view. Home leaves the preview.
+**Look around.** In Perspective, hold the right mouse button and move the mouse to turn in place. Drag right to look right and up to look up. Keep holding the button and use WASD to fly, Q to descend and E to rise. Let go of the movement keys to keep looking from your new position. Release the button or press Esc to stop. A plain right-click opens the Scene menu.
+
+**Adjust travel speed.** While holding the right button, scroll to change the speed shown in the corner. Four wheel steps double or halve it. Each Scene view remembers its own speed. Hold Shift for a temporary fourfold boost. With the Scene focused, the arrow keys also move the perspective camera. To change how far the mouse turns the camera, open **Edit → Preferences → Appearance & input** and adjust **Scene navigation sensitivity**.
+
+**Inspect an object.** Select it and press F to frame it. Hold Alt and left-drag to orbit the new pivot. Middle-drag or Ctrl+Alt+left-drag to pan. Scroll to move closer or farther away, or Alt+right-drag up or right to zoom in. In Orthographic, right-drag also orbits.
+
+Choose **Window → New Scene view** to work on a second camera. Store one viewpoint per Scene with Ctrl+Alt+B and return with Alt+B. Use O to switch projection, or choose an axis under **Perspective → Align orthographic view**. Parallel projection uses a surface inspection shader. Lit, depth and direct-light views return to perspective. Select a camera and press Shift+C to inspect its field of view. Home leaves the preview.
 
 For exact framing choose **Perspective → Set Scene view…**. Enter the eye, target and up direction. Vertical FOV takes degrees or a value such as `0.91 rad`. A valid entry updates just this viewpoint. Use **Create → Camera from Scene view** to add it to the game.
 

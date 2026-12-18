@@ -137,6 +137,8 @@ try {
         }
     }
     Invoke-OrbitGroup Views {
+        Invoke-OrbitCase SceneNavigation (@('--scene-navigation')+$common+@('--validation','--check',"$dest/SceneNavigation"))
+        Invoke-OrbitCase ViewportPaint (@('--viewport-paint')+$common+@('--validation','--check',"$dest/ViewportPaint"))
         Invoke-OrbitCase Views (@('--views')+$common+@('--validation','--check',"$dest/Views"))
         Invoke-OrbitCase Cadence (@('--cadence')+$common+@('--check',"$dest/Cadence"))
     }

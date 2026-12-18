@@ -129,7 +129,7 @@ internal sealed partial class WorldView
         Steps("Move · m",Settings.Metres,[.01f,.05f,.1f,.25f,.5f,1,2,5,10],n=>Settings with {Metres=n});
         Steps("Rotate · degrees",Settings.Degrees,[1,5,10,15,30,45,90],n=>Settings with {Degrees=n});
         Steps("Scale",Settings.Scale,[.01f,.05f,.1f,.25f,.5f,1],n=>Settings with {Scale=n});
-        Steps("Fly speed · m/s",Settings.Speed,[.25f,1,2,4,8,16,32,64],n=>Settings with {Speed=n});
+        Steps($"Fly speed · {Settings.Speed:0.##} m/s",Settings.Speed,[.25f,1,2,4,8,16,32,64],n=>Settings with {Speed=n});
     }
 
     private void SceneBar()
@@ -154,7 +154,9 @@ internal sealed partial class WorldView
         snapping.Spacing=1;
         snapping.Margin=new(8,0,6,0);
         tools.Children.Add(snapping);
-        ToolMenu(Settings.Parallel ? "Orthographic" : "Perspective","View · camera, guides and renderer settings",menu=>
+        var navigationHint=Settings.Parallel ? "Right-drag to orbit" : "Right-drag to look · WASD to fly";
+        ToolMenu(Settings.Parallel ? "Orthographic" : "Perspective",
+            navigationHint+"\nF to frame · Alt+left-drag to orbit · Middle-drag to pan",menu=>
         {
             Option(menu,"Frame selection     F",FrameSelected,false,session.Selection.Count>0);
             Option(menu,"Set Scene view…",()=>_=session.TryAsync(EditCamera),false,!Settings.Parallel && Camera()!=null);
@@ -185,7 +187,7 @@ internal sealed partial class WorldView
                     Configure(Settings with {Shading=mode,Parallel=Settings.Parallel && !ViewOptions.NeedsPerspective(mode)}),
                     Settings.Shading==mode);
         });
-        tools.Children.Add(ActionButton("Frame",()=>session.Try(FrameSelected),"Frame selection   F",true));
+        tools.Children.Add(ActionButton("Frame",()=>session.Try(FrameSelected),"Frame selection and set orbit pivot   F",true));
         tools.Children.Add(ActionButton("Reset",()=>SetCamera(null),"Home",true));
     }
 
@@ -235,10 +237,11 @@ internal sealed partial class WorldView
     internal static Pose FromObject(SceneObject item)
     {
         if (item.Camera==null) throw new InvalidOperationException("Select an object with a camera.");
-        var pose=item.World;
-        return new(pose.Translation,pose.Translation-Vector3.Normalize(new(pose.M31,pose.M32,pose.M33)),
-            Vector3.Normalize(new(pose.M21,pose.M22,pose.M23)),item.Camera.VerticalFovRadians);
+        return CameraPose(item.World,item.Camera.VerticalFovRadians);
     }
+    private static Pose CameraPose(Matrix4x4 pose,float fov)=>
+        new(pose.Translation,pose.Translation-Vector3.Normalize(new(pose.M31,pose.M32,pose.M33)),
+            Vector3.Normalize(new(pose.M21,pose.M22,pose.M23)),fov);
     internal void PreviewCamera()
     {
         if (Game || session.Selection.Count!=1 || session.State.Playing)

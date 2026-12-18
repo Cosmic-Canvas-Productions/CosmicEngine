@@ -1,7 +1,5 @@
 using System.Diagnostics;
 using System.Numerics;
-using Avalonia.Media.Imaging;
-using Avalonia.Platform;
 using Avalonia.VisualTree;
 
 namespace Cosmic.Studio;
@@ -17,7 +15,7 @@ internal sealed partial class WorldView : IDisposable
     internal ulong CameraVersion {get; private set;}
     internal ulong Displayed {get; private set;}
     internal Pose? Orbit {get; private set;}
-    internal bool Loaded => bitmap!=null;
+    internal bool Loaded => image.HasFrame;
     internal int Presentations {get; private set;}
     internal long FirstPresented {get; private set;}
     internal long LastPresented {get; private set;}
@@ -32,20 +30,17 @@ internal sealed partial class WorldView : IDisposable
     private RenderQueue.Channel channel;
     private ulong epoch;
     private bool extendPick;
-    private readonly Image image=new(){Stretch=Stretch.Uniform};
+    private readonly FrameImage image=new(){Stretch=Stretch.Uniform};
     private readonly TextBlock loading=Label("Preparing Vulkan…",13,Muted);
     private readonly TextBlock info=Label("",12,Muted);
     private readonly StackPanel tools=Row();
     private readonly StackPanel viewMenus=Row();
     private readonly Gizmo overlay;
-    private WriteableBitmap? bitmap;
     private bool cut=true,dirty=true,disposed,playing;
     private Vector2? pick;
     private Revision pickStamp;
-    private Point anchor;
-    private int drag;
     private Manipulator? gesture;
-    private DragPose preview;
+    private DragPose preview,shownPreview;
     private string? gestureRevision;
     private UiTarget[] targets=[];
     private int buttons;
@@ -77,18 +72,19 @@ internal sealed partial class WorldView : IDisposable
         Area.LostFocus+=(_,_)=>ReleaseInput();
         Area.KeyDown+=(_,e)=>KeyEvent(e,true);
         Area.KeyUp+=(_,e)=>KeyEvent(e,false);
-        Area.PointerWheelChanged+=(_,e)=>
+        if (!Game)
         {
-            if (Game || Camera() is not Pose pose || gesture!=null) return;
-            var diff=pose.Eye-pose.Target;
-            float radius=Math.Clamp(diff.Length()*MathF.Exp((float)(-e.Delta.Y*NavigationSensitivity)*.16f),.15f,115);
-            SetCamera(pose with {Eye=pose.Target+Vector3.Normalize(diff)*radius},false);
-            e.Handled=true;
-        };
+            Area.PointerWheelChanged+=CameraWheel;
+            // End camera input before Avalonia turns a right release into
+            // ContextRequested. Only a plain right click should open the menu.
+            Area.AddHandler(InputElement.PointerReleasedEvent,ReleaseNavigation,
+                Avalonia.Interactivity.RoutingStrategies.Tunnel,true);
+        }
         Root.AttachedToVisualTree+=(_,_)=>Dispatch.UIThread.Post(Schedule,DispatcherPriority.Loaded);
         Root.PropertyChanged+=(_,e)=>{ if (e.Property==Visual.IsVisibleProperty) Schedule(); };
         Area.SizeChanged+=(_,_)=>{ CancelGesture(); overlay.InvalidateVisual(); Schedule(); };
         session.Tick+=Schedule;
+        if (game) session.TransformChanged+=GameTransformChanged;
         if (!Game) session.VisibilityChanged+=OnVisibility;
         session.Changed+=OnChanged;
     }
@@ -183,14 +179,18 @@ internal sealed partial class WorldView : IDisposable
         if (!dirty && Shown.Stamp==state.Revision && pick==null) return;
         if (SkipFrame(state)) return;
         bool snapshot=state.Playing && !session.Player.Stream.Running;
-        uint flags=(snapshot ? DisplayRequest.Snapshot : 0u) | (!Game && Orbit!=null ? DisplayRequest.Free : 0u) |
+        var source=Game ? session.TransformSource : this;
+        var transform=source?.preview ?? default;
+        if (state.Playing || transform.Expected!=state.Revision) transform=default;
+        var camera=Game && transform.Object!=0 ? source?.dragCamera?.At(transform.Local) : Orbit;
+        uint flags=(snapshot ? DisplayRequest.Snapshot : 0u) | (camera!=null ? DisplayRequest.Free : 0u) |
             (pick!=null && pendingProbe?.Box==null ? DisplayRequest.Pick : 0u) | (cut ? DisplayRequest.Cut : 0u) |
             (Settings.Parallel ? DisplayRequest.Orthographic : 0u);
         var request=new DisplayRequest((uint)renderWidth,(uint)renderHeight,flags,Settings.Shading!=Shading.Lit ? 1u :
             cut || snapshot ? 8u :
-            state.Playing || drag!=0 || gesture!=null ? 1u : 3u,Orbit.GetValueOrDefault(),pick.GetValueOrDefault());
+            state.Playing || Navigating || transform.Object!=0 ? 1u : 3u,camera.GetValueOrDefault(),pick.GetValueOrDefault());
         var pose=!state.Playing && gesture==null && Audition?.Root.Expected==state.Revision ? Audition : null;
-        queue.Submit(channel,new(request,state.Revision,CameraVersion,Game,pose?.Root ?? preview,Settings.Style|(profiling ? 65536u : 0),extendPick,
+        queue.Submit(channel,new(request,state.Revision,CameraVersion,Game,pose?.Root ?? transform,Settings.Style|(profiling ? 65536u : 0),extendPick,
             pickSequence,pendingProbe,state.Playing ? null : excluded,pose),reuseHidden:true);
         pendingProbe=null;
         cut=dirty=false;
@@ -230,17 +230,11 @@ internal sealed partial class WorldView : IDisposable
             return;
         }
         var start=Stopwatch.GetTimestamp();
-        if (bitmap==null || bitmap.PixelSize.Width!=renderWidth || bitmap.PixelSize.Height!=renderHeight)
-        {
-            var old=bitmap;
-            bitmap=new(new(renderWidth,renderHeight),new(96,96),PixelFormat.Bgra8888,AlphaFormat.Opaque);
-            image.Source=bitmap;
-            old?.Dispose();
-        }
-        RenderQueue.Copy(bitmap,result.Pixels);
+        image.Present(new(renderWidth,renderHeight),result.Pixels);
         LastTransferMs=Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         LastDrawMs=result.DrawMs;
         Shown=frame;
+        shownPreview=request.Gesture;
         DisplayedPose=request.Pose;
         Displayed=request.Camera;
         buttons=result.Targets.Length;
@@ -258,11 +252,7 @@ internal sealed partial class WorldView : IDisposable
         if (dirty || pick!=null) Schedule();
     }
 
-    internal void SaveImage(Stream output)
-    {
-        if (bitmap==null) throw new InvalidOperationException("The view has not rendered.");
-        bitmap.Save(output,PngBitmapEncoderOptions.Default);
-    }
+    internal void SaveImage(Stream output)=>image.Save(output);
     private void Fail(Exception e)
     {
         Failed=true;
@@ -281,6 +271,7 @@ internal sealed partial class WorldView : IDisposable
     internal void SetCamera(Pose? pose,bool reset=true)
     {
         if (Game && pose!=null) throw new InvalidOperationException("Choose a Scene view.");
+        if (reset && Navigating) EndNavigation();
         if (pose==null && Settings.Parallel)
         {
             Settings=Settings with {Parallel=false,Shading=Shading.Lit};
@@ -289,7 +280,8 @@ internal sealed partial class WorldView : IDisposable
         if (PreviewId!=0)
         {
             PreviewId=0;
-            modeBox.IsVisible=false;
+            if (Navigating) ShowNavigation();
+            else modeBox.IsVisible=false;
         }
         Orbit=pose;
         SettingsChanged?.Invoke();
@@ -338,8 +330,11 @@ internal sealed partial class WorldView : IDisposable
     private static Vector2 Cursor(Point point)=>new((float)point.X,(float)point.Y);
     private void DownPointer(object? sender,PointerPressedEventArgs e)
     {
+        if (navigationPointer!=null || gesture!=null || boxStart!=null) {e.Handled=true;return;}
+        suppressSceneMenu=false;
+        if (motion.Count!=0) StopMotion();
         Area.Focus();
-        anchor=e.GetPosition(Area);
+        var anchor=e.GetPosition(Area);
         var props=e.GetCurrentPoint(Area).Properties;
         var region=Region();
         if (!Loaded || !region.Contains(anchor) || anchor.X>=region.Right || anchor.Y>=region.Bottom) return;
@@ -353,6 +348,8 @@ internal sealed partial class WorldView : IDisposable
             if (button!=0) session.Player.Stream.Tap(Shown.Stamp.Generation,button);
             else session.Player.Stream.Key(props.IsLeftButtonPressed ? 512u : props.IsMiddleButtonPressed ? 513u : 514u,true);
         }
+        // Resolve camera modifiers before picking, snapping or hit-testing a handle.
+        else if (BeginNavigation(e,props,anchor)) {e.Handled=true;return;}
         else if (props.IsLeftButtonPressed && !session.State.Playing)
         {
             if (Displayed!=CameraVersion || Shown.Stamp!=session.Project.State.Revision) return;
@@ -376,6 +373,7 @@ internal sealed partial class WorldView : IDisposable
                         var item=session.Project.Find(session.Selection[^1]);
                         if (Mode==Tool.Scale && item.Body!=null) throw new InvalidOperationException("A rigid root needs unit scale.");
                         var parent=item.Parent==0 ? Matrix4x4.Identity : session.Project.Find(item.Parent).World;
+                        dragCamera=MovingCamera(item,parent);
                         gesture=new(overlay.Camera,item,parent,Mode,axis,Cursor(anchor),Settings.LocalMove);
                         gestureRevision=session.Tools.Status().Revision;
                         preview=new(Shown.Stamp,item.Id,item.Local);
@@ -391,7 +389,7 @@ internal sealed partial class WorldView : IDisposable
                 Schedule();
             }
         }
-        else if (props.IsRightButtonPressed || props.IsMiddleButtonPressed) drag=props.IsMiddleButtonPressed ? 2 : 1;
+        else return;
         e.Pointer.Capture(Area);
         e.Handled=true;
     }
@@ -413,31 +411,17 @@ internal sealed partial class WorldView : IDisposable
             if (local!=preview.Local)
             {
                 preview=preview with {Local=local};
-                SetCamera(Orbit,false);
+                ++CameraVersion;
+                dirty=true;
+                Schedule();
+                session.PreviewTransform(this,true);
             }
             return;
         }
-        if (drag==0 || Camera() is not Pose pose) return;
-        var delta=(current-anchor)*NavigationSensitivity;
-        anchor=current;
-        var diff=pose.Eye-pose.Target;
-        var forward=-Vector3.Normalize(diff);
-        var right=Vector3.Normalize(Vector3.Cross(forward,pose.Up));
-        var up=Vector3.Cross(right,forward);
-        if (drag==2 || !Flying && e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+        if (e.Pointer==navigationPointer)
         {
-            var pan=(-right*(float)delta.X+up*(float)delta.Y)*diff.Length()*
-                (2*MathF.Tan(pose.Fov*.5f)/(float)Math.Max(Region().Height,1));
-            SetCamera(pose with {Eye=pose.Eye+pan,Target=pose.Target+pan},false);
-        }
-        else
-        {
-            var adjust=Quaternion.CreateFromAxisAngle(Vector3.UnitY,(float)-delta.X*.008f)*
-                Quaternion.CreateFromAxisAngle(right,(float)-delta.Y*.008f);
-            var offset=Vector3.Transform(diff,adjust);
-            if (MathF.Abs(Vector3.Normalize(offset).Y)<.998f)
-                SetCamera(Flying ? pose with {Target=pose.Eye-offset,Up=Vector3.UnitY} :
-                    pose with {Eye=pose.Target+offset,Up=Vector3.UnitY},false);
+            MoveCamera(current,e.KeyModifiers);
+            e.Handled=true;
         }
     }
 
@@ -448,8 +432,7 @@ internal sealed partial class WorldView : IDisposable
         {
             var target=preview;
             var revision=gestureRevision!;
-            gesture=null;
-            preview=default;
+            EndTransform();
             session.Try(()=>
             {
                 var item=session.Project.Find(target.Object);
@@ -457,26 +440,22 @@ internal sealed partial class WorldView : IDisposable
                     session.Edit((tools,_)=>tools.TransformBatch(revision,
                         [new(item.Id.ToString(),item.Parent.ToString(),EditService.Matrix(target.Local))]));
             });
-            SetCamera(Orbit,false);
+            Schedule();
         }
         if (Capturing) session.Player.Stream.Key(e.InitialPressMouseButton switch
             {MouseButton.Left=>512u,MouseButton.Middle=>513u,_=>514u},false);
-        drag=0;
-        StopMotion();
         actionBox.IsVisible=false;
         e.Pointer.Capture(null);
     }
     private void CancelGesture()
     {
-        drag=0;
+        EndNavigation();
         if (boxStart!=null) {boxStart=null;overlay.InvalidateVisual();}
         surfaceSnap=false;
-        StopMotion();
         actionBox.IsVisible=false;
         if (gesture==null) return;
-        gesture=null;
-        preview=default;
-        SetCamera(Orbit,false);
+        EndTransform();
+        Schedule();
     }
     internal void ReleaseInput()
     {
@@ -488,6 +467,8 @@ internal sealed partial class WorldView : IDisposable
             modeBox.IsVisible=false;
         }
         CancelGesture();
+        // A key-up can go to the next window after focus leaves the Scene.
+        untilKeyUp.Clear();
     }
     private void KeyEvent(KeyEventArgs e,bool down)
     {
@@ -499,7 +480,7 @@ internal sealed partial class WorldView : IDisposable
             e.Handled=true;
             return;
         }
-        // Gameplay uses SDL scancodes. Text, menus and editor shortcuts keep
+        // Gameplay and flight follow physical keys. Text, menus and shortcuts keep
         // the logical key from the active keyboard layout.
         var physical=e.PhysicalKey==PhysicalKey.None ? e.Key : e.PhysicalKey.ToQwertyKey();
         if (Game && session.Player.Stream.Running && Area.IsFocused)
@@ -510,7 +491,7 @@ internal sealed partial class WorldView : IDisposable
             e.Handled=true;
             return;
         }
-        if (!Game && FlyKey(physical,down))
+        if (!Game && FlyKey(physical,down,e.KeyModifiers))
         {
             e.Handled=true;
             return;
@@ -518,7 +499,7 @@ internal sealed partial class WorldView : IDisposable
         if (!down) return;
         switch (e.Key)
         {
-            case Key.Escape when gesture!=null || drag!=0 || boxStart!=null || surfaceSnap: CancelGesture();break;
+            case Key.Escape when gesture!=null || Navigating || boxStart!=null || surfaceSnap: CancelGesture();break;
             default:return;
         }
         e.Handled=true;
@@ -590,7 +571,10 @@ internal sealed partial class WorldView : IDisposable
                 if (view.Shown.Stamp!=s.Project.State.Revision || !s.Tree.Objects.TryGetValue(s.Selection[^1],out _)) return;
                 item=s.Project.Find(s.Selection[^1]);
                 world=item.World;
-                if (view.gesture!=null) world=view.preview.Local*(item.Parent==0 ? Matrix4x4.Identity : s.Project.Find(item.Parent).World);
+                // Draw handles for the pixels on screen, even if a newer
+                // pointer sample is already queued on the graphics worker.
+                if (view.gesture!=null && view.shownPreview.Object==item.Id)
+                    world=view.shownPreview.Local*(item.Parent==0 ? Matrix4x4.Identity : s.Project.Find(item.Parent).World);
             }
             if (view.Settings.Guides) DrawGuides(dc,item,world);
             if (view.Settings.Guides && view.Physics==null && item.Body is {} body)
@@ -634,9 +618,10 @@ internal sealed partial class WorldView : IDisposable
         release.Stop();
         ExitFullScreen();
         session.Tick-=Schedule;
+        if (Game) session.TransformChanged-=GameTransformChanged;
         session.VisibilityChanged-=OnVisibility;
         session.Changed-=OnChanged;
         queue.Release(channel);
-        bitmap?.Dispose();
+        image.Release();
     }
 }
