@@ -1,0 +1,6813 @@
+{
+  "schema": 1,
+  "date": "2026-12-18",
+  "milestones": "3A–3L",
+  "branch": "codex/phase-3",
+  "revision": "07a06d89ad69f52a2b48860b8a2c1b759c4c1ee6",
+  "scope": "Use release for the delivered Windows editor, game and ZIP checksums. The full Windows run and performance measurements below use the top-level revision. The focused replay follow-up did not change Studio binaries.",
+  "release": {
+    "revision": "54d6afa5027a82c281b77bb9ef501b43a269e0a4",
+    "review": "Phase3-Studio",
+    "installation": "8FF233BF77046CD8C91507EE7B8254281D95947DB4F6BBA022DDF79C751A58A6",
+    "kit": {
+      "revision": "54d6afa5027a82c281b77bb9ef501b43a269e0a4",
+      "profile": {
+        "revision": "54d6afa5027a82c281b77bb9ef501b43a269e0a4",
+        "tree": "clean",
+        "configuration": "Release",
+        "dotnet": "10.0.403",
+        "cmake": "4.4.4",
+        "compiler": "MSVC 19.51.36260.0",
+        "slangSha256": "306CF17C6B9C795ECF7B5D951414E6A41AE0E6D1442E94EB8E965524A82D702D"
+      },
+      "firstId": "8F67E90B6F70915D91B7E7CB81F9E58D00AB5BD691E16699DB19F4FE178E6D82",
+      "releaseId": "8FF233BF77046CD8C91507EE7B8254281D95947DB4F6BBA022DDF79C751A58A6",
+      "firstFiles": 190,
+      "files": 190,
+      "fingerprinted": 110,
+      "different": [
+        {
+          "file": "CosmicStudio.json",
+          "first": "45504AEE929F65546AF5570C920CA2A9B95FA64FC2DE2F29E38068E74335FC69",
+          "now": "AA3CCC77618831F8A7EF1BBFCB5E7ED645D62D4F6B95B1AA6341935E26A0FA4C"
+        },
+        {
+          "file": "bin/Cosmic.Engine.json",
+          "first": "78D4F2A7653094CD6E3D5705B5D7532A5F264EE1BCDCB008A442C7CBCCFEF99C",
+          "now": "F04334A970B4A61CFD562E8FA22A0B4946E3E191505AE9938D4951BEDA8A6810"
+        },
+        {
+          "file": "bin/Cosmic.Player/release/CosmicNative.dll",
+          "first": "B8787652F25433238857335E6019808E1B50B95FBCCCE2E1F818D33196A95D6F",
+          "now": "3EFE946F65C9D65C6B65BB8BFFD8EAC306654EED476764459353CC306D351216"
+        }
+      ],
+      "sha256": "81FB64AFD68ECB82AE68979F2D8C7A32240F3991EA6CE0A1EC5EBB63BED36459",
+      "bytes": 60831825,
+      "unpackedBytes": 175786226,
+      "unmodifiedFiles": 187,
+      "editorAndStudioHostIdentical": true
+    },
+    "rule": "Compare every path and SHA-256 against the stage used for the complete Windows verification. Only the player host DLL, engine metadata and kit descriptor changed.",
+    "changes": {
+      "source": "Player/Native/Player.cpp",
+      "buildSeconds": 33.063,
+      "compiledSources": 1,
+      "relinkedTargets": 1,
+      "incrementalBytes": 9588,
+      "firstCheck": "The old player completed a live replay offscreen. The first windowed attempt included swapchain initialization in simulation time.",
+      "beforeHoldingClock": [
+        {
+          "test": "LastEntry",
+          "frames": 32,
+          "ticks": 60,
+          "retries": 0,
+          "dropped": 22,
+          "world": "6552d4b148c41622",
+          "matrices": 95,
+          "validationErrors": 0,
+          "presentation": {
+            "width": 1280,
+            "height": 720,
+            "tick": null
+          }
+        },
+        {
+          "test": "Through",
+          "frames": 123,
+          "ticks": 240,
+          "retries": 0,
+          "dropped": 27,
+          "world": "32e64edb769b34c8",
+          "matrices": 94,
+          "validationErrors": 0,
+          "presentation": {
+            "width": 1280,
+            "height": 720,
+            "tick": null
+          }
+        },
+        {
+          "test": "Playback",
+          "frames": 60,
+          "ticks": 240,
+          "retries": 0,
+          "dropped": 0,
+          "world": "32e64edb769b34c8",
+          "matrices": 94,
+          "validationErrors": 0
+        }
+      ],
+      "afterHoldingClock": [
+        {
+          "test": "LastEntry",
+          "frames": 38,
+          "ticks": 60,
+          "retries": 0,
+          "dropped": 0,
+          "world": "6552d4b148c41622",
+          "matrices": 95,
+          "validationErrors": 0,
+          "presentation": {
+            "width": 1280,
+            "height": 720,
+            "tick": 0
+          }
+        },
+        {
+          "test": "Through",
+          "frames": 128,
+          "ticks": 240,
+          "retries": 0,
+          "dropped": 0,
+          "world": "32e64edb769b34c8",
+          "matrices": 94,
+          "validationErrors": 0,
+          "presentation": {
+            "width": 1280,
+            "height": 720,
+            "tick": 0
+          }
+        },
+        {
+          "test": "Playback",
+          "frames": 60,
+          "ticks": 240,
+          "retries": 0,
+          "dropped": 0,
+          "world": "32e64edb769b34c8",
+          "matrices": 94,
+          "validationErrors": 0
+        }
+      ],
+      "routeSeconds": 104.2758592,
+      "validation": "Both live routes must present tick zero. The exported 1,200-tick replay must present tick zero and report zero lost ticks. Ordinary replay remains offscreen."
+    },
+    "creator": {
+      "run": "ReleaseCreators",
+      "seconds": 130.4045609,
+      "stages": [
+        {
+          "stage": "Older pinned game",
+          "exitCode": 0,
+          "seconds": 20.339955
+        },
+        {
+          "stage": "human create",
+          "exitCode": 0,
+          "seconds": 33.2330786
+        },
+        {
+          "stage": "human reopen",
+          "exitCode": 0,
+          "seconds": 31.5415022
+        },
+        {
+          "stage": "human kit build",
+          "exitCode": 0,
+          "seconds": 4.2330947
+        },
+        {
+          "stage": "human standalone",
+          "exitCode": 0,
+          "seconds": 2.1148465
+        },
+        {
+          "stage": "human keyboard recording",
+          "exitCode": 0,
+          "seconds": 1.8150581
+        },
+        {
+          "stage": "agent create",
+          "exitCode": 0,
+          "seconds": 17.3753805
+        },
+        {
+          "stage": "agent reopen",
+          "exitCode": 0,
+          "seconds": 11.635278
+        },
+        {
+          "stage": "agent kit build",
+          "exitCode": 0,
+          "seconds": 4.2828308
+        },
+        {
+          "stage": "agent standalone",
+          "exitCode": 0,
+          "seconds": 2.1777288
+        },
+        {
+          "stage": "Comparison",
+          "exitCode": 0,
+          "seconds": 1.1211714
+        }
+      ],
+      "totalStageSeconds": 129.86992460000002,
+      "studio": {
+        "world": "6f47ee0ace9ddd6b",
+        "ui": "9fdfbb5ddaaaef58",
+        "mix": {
+          "ticks": "1200",
+          "hash": "706b70f464278111",
+          "peak": 0.33032382,
+          "clipped": "0",
+          "ignored": "0",
+          "active": 0,
+          "releasing": 0,
+          "started": "8",
+          "restarted": "0",
+          "stolen": "0",
+          "refused": "0"
+        },
+        "files": 24,
+        "bytes": 70501233
+      },
+      "mcp": {
+        "world": "6f47ee0ace9ddd6b",
+        "ui": "b113158f755b216f",
+        "mix": {
+          "ticks": "1200",
+          "hash": "706b70f464278111",
+          "peak": 0.33032382,
+          "clipped": "0",
+          "ignored": "0",
+          "active": 0,
+          "releasing": 0,
+          "started": "8",
+          "restarted": "0",
+          "stolen": "0",
+          "refused": "0"
+        },
+        "files": 24,
+        "bytes": 70501233
+      },
+      "screenIds": [
+        "10980655793484034205",
+        "11799310993616588622"
+      ],
+      "sameAuthoredData": true,
+      "matchingInputs": [
+        {
+          "path": "Crossing.creplay",
+          "sha256": "9487FAE5AE4C0743650D30072D772791B5DA62C5448B87022260D013CB894114"
+        },
+        {
+          "path": "Player/Crossing.wav",
+          "sha256": "EF99B38346C2071A7A840DE183968F2224B1FCD8F77D299CD8AD3F4EB3C729F9"
+        },
+        {
+          "path": "Player/Win.png",
+          "sha256": "D6DCC89DA5D63630319C6B59FB52968E1BBCE6EEEF64C98EB1F6765B71DC08F4"
+        },
+        {
+          "path": "Bellwater/Assets/UI/Voyage.cui",
+          "sha256": "DB0D777FAE8070DD5857252B0D17B78B6458E5B6E7028D51D7847E74A0F8170B"
+        },
+        {
+          "path": "Bellwater/ProjectSettings/Windows.json",
+          "sha256": "B05A864FF0C1000271AA6C31015AD8B15F30AE316D59F746661590A0212326B2"
+        },
+        {
+          "path": "Bellwater/Assets/Audio/Game.caudio",
+          "sha256": "102FA5FBFD2453E10B689439C94722F22675391AE6E6D336A74DF9B454C7252A"
+        }
+      ],
+      "studioVersusMcp": [
+        {
+          "frame": "StartFrame.png",
+          "width": 1280,
+          "height": 720,
+          "different": 0,
+          "mean": 0,
+          "median": 0,
+          "p99": 0,
+          "worst": 0
+        },
+        {
+          "frame": "RacingFrame.png",
+          "width": 1280,
+          "height": 720,
+          "different": 0,
+          "mean": 0,
+          "median": 0,
+          "p99": 0,
+          "worst": 0
+        },
+        {
+          "frame": "WinFrame.png",
+          "width": 1280,
+          "height": 720,
+          "different": 0,
+          "mean": 0,
+          "median": 0,
+          "p99": 0,
+          "worst": 0
+        },
+        {
+          "frame": "ReplayFrame.png",
+          "width": 1280,
+          "height": 720,
+          "different": 0,
+          "mean": 0,
+          "median": 0,
+          "p99": 0,
+          "worst": 0
+        },
+        {
+          "frame": "Player/Win.png",
+          "width": 1280,
+          "height": 720,
+          "different": 0,
+          "mean": 0,
+          "median": 0,
+          "p99": 0,
+          "worst": 0
+        }
+      ],
+      "previewVersusExport": [
+        {
+          "frame": "WinFrame.png",
+          "width": 1280,
+          "height": 720,
+          "different": 205437,
+          "mean": 0.18218786168981482,
+          "median": 0,
+          "p99": 4,
+          "worst": 79
+        },
+        {
+          "frame": "WinFrame.png",
+          "width": 1280,
+          "height": 720,
+          "different": 205437,
+          "mean": 0.18218786168981482,
+          "median": 0,
+          "p99": 4,
+          "worst": 79
+        }
+      ],
+      "driverSeconds": 138.7901725
+    },
+    "reviewArchives": {
+      "installation": "8FF233BF77046CD8C91507EE7B8254281D95947DB4F6BBA022DDF79C751A58A6",
+      "archive": "81FB64AFD68ECB82AE68979F2D8C7A32240F3991EA6CE0A1EC5EBB63BED36459",
+      "sources": 36,
+      "objects": 349,
+      "bundle": "7B7B982DC31EAFF504F911ED5EBFCCB8F1B5DB1CD80708F83222EE84BF5BB0B2",
+      "bundleBytes": 120720330,
+      "standalone": "2184141E8CE68D6D828B60145D8936212432A1A2D9A62DCA76A0C7E87F47D804",
+      "standaloneBytes": 26403347,
+      "playerFiles": 24,
+      "playerBytes": 70501233,
+      "world": "6f47ee0ace9ddd6b",
+      "hud": "9fdfbb5ddaaaef58",
+      "mix": "706b70f464278111",
+      "liveWindow": "Live replay presented window size=1280x720 tick=0",
+      "png": "D6DCC89DA5D63630319C6B59FB52968E1BBCE6EEEF64C98EB1F6765B71DC08F4",
+      "wav": "EF99B38346C2071A7A840DE183968F2224B1FCD8F77D299CD8AD3F4EB3C729F9",
+      "seconds": 40.8845594
+    },
+    "player": {
+      "status": "Passed",
+      "exports": [
+        {
+          "role": "human",
+          "project": "83c41f7a-d251-4a68-9409-825a8f8eee9f",
+          "files": 24,
+          "managed": 4,
+          "native": 3,
+          "framework": "Microsoft.NETCore.App",
+          "runtime": "10.0.0",
+          "pinvoke": 156,
+          "imports": "61D05D1CEEE6B79FE1F8FF37A6D38DB3811EBB3A34E7F6EA04C0898C94A380A0",
+          "build": "68E58359B4ABF712027A2F35BA04F284FE23DD6157D72E0337CCA696048FA2F0"
+        },
+        {
+          "role": "agent",
+          "project": "65dea68f-98c5-40ef-b06a-92b560b57ba6",
+          "files": 24,
+          "managed": 4,
+          "native": 3,
+          "framework": "Microsoft.NETCore.App",
+          "runtime": "10.0.0",
+          "pinvoke": 156,
+          "imports": "165E3C6C8AC1691327D4943A15E6D13D9619C42BF88301190F69B9B6B8282D0C",
+          "build": "5A25616D25AB24038C5A2C8B805F3E276B2BAD8DA7ED1D36B1D8F5E86FD44C21"
+        }
+      ],
+      "standalone": "2184141E8CE68D6D828B60145D8936212432A1A2D9A62DCA76A0C7E87F47D804",
+      "framework": "Microsoft.NETCore.App",
+      "version": "10.0.14",
+      "coreOnly": true,
+      "modules": 102,
+      "samples": 63,
+      "seconds": 3.633328,
+      "ticks": 1200,
+      "world": "6f47ee0ace9ddd6b",
+      "png": "D6DCC89DA5D63630319C6B59FB52968E1BBCE6EEEF64C98EB1F6765B71DC08F4",
+      "wav": "EF99B38346C2071A7A840DE183968F2224B1FCD8F77D299CD8AD3F4EB3C729F9"
+    },
+    "zip": {
+      "status": "Passed",
+      "kit": "8FF233BF77046CD8C91507EE7B8254281D95947DB4F6BBA022DDF79C751A58A6",
+      "combined": {
+        "role": "Combined",
+        "sha256": "7B7B982DC31EAFF504F911ED5EBFCCB8F1B5DB1CD80708F83222EE84BF5BB0B2",
+        "files": 257,
+        "bytes": 120720330,
+        "expanded": 258643407,
+        "longestPath": "Studio/licenses/Microsoft.Extensions.DependencyInjection.Abstractions-10.0.14/microsoft.extensions.dependencyinjection.abstractions.nuspec",
+        "pathLength": 138,
+        "manifest": "C65EACA5FB572F6A77C1DE132C9EAF8CE54E7B66B680828579FD07E20C741AB7",
+        "portableText": 122
+      },
+      "standalone": {
+        "role": "Standalone",
+        "sha256": "2184141E8CE68D6D828B60145D8936212432A1A2D9A62DCA76A0C7E87F47D804",
+        "files": 24,
+        "bytes": 26403347,
+        "expanded": 70501233,
+        "longestPath": "licenses/VulkanMemoryAllocator.txt",
+        "pathLength": 34,
+        "manifest": "19313D1DCA0C036C8F2AF1BDC6FC2C1BA15F7CE00882F1CBFD264EC4AE46EBFE",
+        "portableText": 13
+      }
+    },
+    "playback": [
+      {
+        "test": "Live",
+        "frames": 606,
+        "ticks": 1200,
+        "retries": 0,
+        "dropped": 0,
+        "world": "6f47ee0ace9ddd6b",
+        "matrices": 349,
+        "validationErrors": 0,
+        "presentation": {
+          "width": 1280,
+          "height": 720,
+          "tick": 0
+        },
+        "mix": "706b70f464278111",
+        "hud": "9fdfbb5ddaaaef58"
+      },
+      {
+        "test": "Player",
+        "frames": 300,
+        "ticks": 1200,
+        "retries": 0,
+        "dropped": 0,
+        "world": "6f47ee0ace9ddd6b",
+        "matrices": 349,
+        "validationErrors": 0,
+        "mix": "706b70f464278111",
+        "hud": "9fdfbb5ddaaaef58"
+      }
+    ],
+    "gameLaunchers": [
+      {
+        "entry": "Play Bellwater.cmd",
+        "exit": 0,
+        "visibleMs": 1322.6753,
+        "elapsed": 6.5316877
+      },
+      {
+        "entry": "Watch crossing.cmd",
+        "exit": 0,
+        "visibleMs": 1067.7742,
+        "elapsed": 11.4203994
+      }
+    ],
+    "launcherCheck": "Locate the visible Bellwater window for a newly started Play.exe under the fresh extraction. Close interactive play after at least five seconds. Wait for recorded playback to exit itself and recheck all 257 file hashes.",
+    "matchedFirstRun": [
+      "world",
+      "mix",
+      "png",
+      "wav",
+      "sources",
+      "objects",
+      "playerFiles"
+    ],
+    "matchingFilesAcrossBuilds": 6,
+    "uiNote": "Screen IDs are generated per project. HUD hashes are checked within each project. Authored screen files and rendered images match across the two workflows.",
+    "packageParity": {
+      "newId": "8FF233BF77046CD8C91507EE7B8254281D95947DB4F6BBA022DDF79C751A58A6",
+      "native": "3EFE946F65C9D65C6B65BB8BFFD8EAC306654EED476764459353CC306D351216",
+      "editorFiles": 58,
+      "checked": 190,
+      "changed": [
+        "CosmicStudio.json",
+        "bin/Cosmic.Engine.json",
+        "bin/Cosmic.Player/release/CosmicNative.dll"
+      ]
+    },
+    "editorShortcuts": {
+      "result": "Passed",
+      "seconds": 18.2550302,
+      "launchers": [
+        "Open Studio.cmd",
+        "Inspect Bellwater.cmd",
+        "Studio/OpenStudio.cmd"
+      ],
+      "inspectionPreservedScene": true
+    }
+  },
+  "previousRevision": "618496d8ef7be5a54ca1d06ffc0bc0d770ba2c1d",
+  "platform": {
+    "system": "Windows x64 Release",
+    "cpu": "AMD Ryzen 7 5700X 8-Core Processor",
+    "logicalProcessors": 16,
+    "os": "10.0.26300.0",
+    "ubr": 10251,
+    "gpu": "NVIDIA GeForce RTX 5070 Ti, 616.64",
+    "sdk": "10.0.403",
+    "powershell": "7.6.9",
+    "avalonia": "12.2.2.0"
+  },
+  "source": {
+    "project": "Studio/Orbit/Cosmic.Studio.csproj",
+    "executable": "out/Managed/bin/Cosmic.Studio/release/Cosmic.Studio.exe",
+    "cleanSeconds": 28.36,
+    "buildWarnings": 0,
+    "buildErrors": 0,
+    "focusSeconds": 76.227,
+    "focusBytes": 82604141,
+    "activeXamlFiles": 0,
+    "activeProducts": [
+      {
+        "path": "Studio/Orbit/Cosmic.Studio.csproj",
+        "assembly": null
+      },
+      {
+        "path": "out/Managed/bin/Cosmic.OrbitChecks/release/Cosmic.Studio.exe",
+        "assembly": "17F925064DCB7C815E42CD7803C94A3E30593A90E5E3A80BAE488D23A34C5425"
+      },
+      {
+        "path": "out/Managed/bin/Cosmic.Studio/release/Cosmic.Studio.exe",
+        "assembly": "17F925064DCB7C815E42CD7803C94A3E30593A90E5E3A80BAE488D23A34C5425"
+      },
+      {
+        "path": "out/Managed/bin/Cosmic.StudioChecks/release/Cosmic.Studio.exe",
+        "assembly": "17F925064DCB7C815E42CD7803C94A3E30593A90E5E3A80BAE488D23A34C5425"
+      },
+      {
+        "path": "out/Staging/Phase3-Single/Studio/bin/Cosmic.Studio/release/Cosmic.Studio.exe",
+        "assembly": "17F925064DCB7C815E42CD7803C94A3E30593A90E5E3A80BAE488D23A34C5425"
+      },
+      {
+        "path": "out/Staging/Phase3-Studio/Studio/bin/Cosmic.Studio/release/Cosmic.Studio.exe",
+        "assembly": "17F925064DCB7C815E42CD7803C94A3E30593A90E5E3A80BAE488D23A34C5425"
+      }
+    ],
+    "buildPolicy": {
+      "result": "Passed",
+      "selection": [
+        "BuildPolicy",
+        "StudioTests"
+      ],
+      "staleLauncherExit": {
+        "cmd": 1,
+        "powershell": 1,
+        "previousDeps": "431B12D509A266E673BBEB576270B987A172CE168D49E5145DA08E6814FD0A2F"
+      }
+    },
+    "changeNote": "The complete Windows verification, editor measurements and original creator run used the revision at the top of this file. The delivered kit and final export use release.revision. The replay change received focused testing. All editor files match the full run. Later gallery and report updates leave the installed payloads unchanged."
+  },
+  "installation": {
+    "contentId": "8F67E90B6F70915D91B7E7CB81F9E58D00AB5BD691E16699DB19F4FE178E6D82",
+    "previous": "2791248654B020DCB02010280C92A893A6CBF20726C4856B5F114ABCEFB62A48",
+    "previousFiles": 126,
+    "files": 110,
+    "templates": 5,
+    "identical": 100,
+    "unchangedPlayerFiles": 11,
+    "changed": [
+      "OpenStudio.cmd",
+      "Project.ps1",
+      "bin/Cosmic.Engine.json",
+      "bin/Cosmic.Studio/release/Cosmic.Authoring.dll",
+      "bin/Cosmic.Studio/release/Cosmic.Studio.dll",
+      "bin/Cosmic.Studio/release/Cosmic.Transport.dll",
+      "bin/Cosmic.Tools/release/Cosmic.Authoring.dll",
+      "bin/Cosmic.Tools/release/Cosmic.MCP.dll",
+      "bin/Cosmic.Tools/release/Cosmic.Tools.dll",
+      "bin/Cosmic.Tools/release/Cosmic.Transport.dll"
+    ],
+    "hashes": {
+      "bin/Cosmic.Player/release/Cosmic.Player.dll": "5546C01CB1EA806430558B953AC21273665018B0D0BCA8B71BF874AD3ACC1FFC",
+      "bin/Cosmic.Player/release/Cosmic.dll": "B236CFE12F1A3C2B3EB61B4EB55551967009F0C5EECE45C62D29B3C5CDDE15B5",
+      "bin/Cosmic.Player/release/CosmicNative.dll": "B8787652F25433238857335E6019808E1B50B95FBCCCE2E1F818D33196A95D6F",
+      "bin/Cosmic.Player/release/CosmicPhysics.dll": "0256CA6A3D434BB5152033C3E557035161D20206AFC7EEFDD926EB44F25A5848",
+      "bin/Cosmic.Studio/release/Cosmic.Studio.dll": "17F925064DCB7C815E42CD7803C94A3E30593A90E5E3A80BAE488D23A34C5425",
+      "bin/Cosmic.Studio/release/Cosmic.dll": "B236CFE12F1A3C2B3EB61B4EB55551967009F0C5EECE45C62D29B3C5CDDE15B5",
+      "bin/Cosmic.Studio/release/CosmicNative.dll": "05FFC299A461C53FF3D5CA9DE9A4E62B338CE0BDD3208889F164399539D46BDC",
+      "bin/Cosmic.Studio/release/CosmicPhysics.dll": "0256CA6A3D434BB5152033C3E557035161D20206AFC7EEFDD926EB44F25A5848",
+      "bin/Cosmic.Tools/release/Cosmic.dll": "B236CFE12F1A3C2B3EB61B4EB55551967009F0C5EECE45C62D29B3C5CDDE15B5",
+      "bin/Cosmic.Tools/release/CosmicNative.dll": "93FA940F245EB474912BA1048D3E71C860C8EADBE47DB8DF88665D5FAD2BC6E5",
+      "bin/Cosmic.Tools/release/CosmicPhysics.dll": "0256CA6A3D434BB5152033C3E557035161D20206AFC7EEFDD926EB44F25A5848"
+    },
+    "comparedTo": "Phase3-Navigation"
+  },
+  "studioArchives": {
+    "previous": {
+      "contentId": "9004265CE853536762DCE98E55CDF47AB89CDE88E5554DD75C52979A2095D906",
+      "sha256": "36C6F6002BB69153276DCF367C8275C3364425934C3D798CFED490BFDEE229E9",
+      "archiveBytes": 78862183,
+      "files": 208,
+      "unpackedBytes": 233044595,
+      "launchers": [
+        "OpenStudio.cmd",
+        "bin/OpenOrbit.cmd"
+      ],
+      "editors": [
+        "bin/Cosmic.Orbit/release/Cosmic.Studio.exe",
+        "bin/Cosmic.Studio/release/Cosmic.Studio.exe"
+      ],
+      "templates": 5,
+      "run": "Phase3-Review"
+    },
+    "initial": {
+      "contentId": "8F67E90B6F70915D91B7E7CB81F9E58D00AB5BD691E16699DB19F4FE178E6D82",
+      "sha256": "3E4CCADDBF36C44CAD5A875634D1E3323FC6F2D28250E9A4A6037B7C821DAFEC",
+      "archiveBytes": 60831790,
+      "files": 190,
+      "unpackedBytes": 175786226,
+      "launchers": [
+        "OpenStudio.cmd"
+      ],
+      "editors": [
+        "bin/Cosmic.Studio/release/Cosmic.Studio.exe"
+      ],
+      "templates": 5,
+      "run": "Phase3-Single"
+    },
+    "current": {
+      "run": "Phase3-Studio",
+      "contentId": "8FF233BF77046CD8C91507EE7B8254281D95947DB4F6BBA022DDF79C751A58A6",
+      "sha256": "81FB64AFD68ECB82AE68979F2D8C7A32240F3991EA6CE0A1EC5EBB63BED36459",
+      "archiveBytes": 60831825,
+      "files": 190,
+      "unpackedBytes": 175786226,
+      "launchers": [
+        "OpenStudio.cmd"
+      ],
+      "editors": [
+        "bin/Cosmic.Studio/release/Cosmic.Studio.exe"
+      ],
+      "templates": 5
+    }
+  },
+  "windows": {
+    "run": "Windows-1ae4d515e7b543c4b0c990790eaef449",
+    "tests": [
+      {
+        "test": "Native build",
+        "status": "Passed",
+        "seconds": 11.6
+      },
+      {
+        "test": "Native physics and C17 consumer",
+        "status": "Passed",
+        "seconds": 9.1
+      },
+      {
+        "test": "Managed player and MCP",
+        "status": "Passed",
+        "seconds": 258.1
+      },
+      {
+        "test": "Native and managed physics tick agreement",
+        "status": "Passed",
+        "seconds": 6.1
+      },
+      {
+        "test": "Switchyard gameplay and assets",
+        "status": "Passed",
+        "seconds": 35.3
+      },
+      {
+        "test": "Studio controls, viewport and shared MCP sessions",
+        "status": "Passed",
+        "seconds": 1261.9
+      },
+      {
+        "test": "Binary identities",
+        "status": "Passed",
+        "seconds": 0.8
+      },
+      {
+        "test": "Native SDK and Lightwell",
+        "status": "Passed",
+        "seconds": 182.5
+      },
+      {
+        "test": "Managed starter and external game",
+        "status": "Passed",
+        "seconds": 289.2
+      },
+      {
+        "test": "Extracted Studio and generated MCP settings",
+        "status": "Passed",
+        "seconds": 625.9
+      },
+      {
+        "test": "Offline recording with the extracted Studio players",
+        "status": "Passed",
+        "seconds": 16.3
+      },
+      {
+        "test": "Extracted Switchyard and rebuilt scripts",
+        "status": "Passed",
+        "seconds": 50.3
+      },
+      {
+        "test": "Sample comparison",
+        "status": "Passed",
+        "seconds": 104.4
+      },
+      {
+        "test": "Full native test suite",
+        "status": "Passed",
+        "seconds": 2259.9
+      },
+      {
+        "test": "Final binary and archive checksums",
+        "status": "Passed",
+        "seconds": 7.3
+      }
+    ],
+    "ctest": {
+      "Physics/Native.xml": {
+        "tests": 16,
+        "failed": 0,
+        "disabled": 0,
+        "skipped": 0,
+        "seconds": 5
+      },
+      "Gameplay/Native.xml": {
+        "tests": 4,
+        "failed": 0,
+        "disabled": 0,
+        "skipped": 0,
+        "seconds": 3
+      },
+      "Results.xml": {
+        "tests": 153,
+        "failed": 0,
+        "disabled": 0,
+        "skipped": 0,
+        "seconds": 2259
+      }
+    },
+    "gpuCases": 95,
+    "archives": [
+      {
+        "file": "Native/Cosmic-Windows-x64-Release.zip",
+        "sha256": "956FBF4AE323659CBB71A5DC669500CF6A214FD9A660D39D75BEED41FC07BB07",
+        "bytes": 29194881
+      },
+      {
+        "file": "Native/Lightwell-Windows-x64.zip",
+        "sha256": "E18955EC4733E2DCB7E60385A135BA1DA22D058F19D0E3601B869221F6F51F33",
+        "bytes": 14652257
+      },
+      {
+        "file": "Starter/Cosmic-Managed-Windows-x64.zip",
+        "sha256": "1657B8A0C8AF48A20DA3C6AD28F72D0B4E9A6CF12E7FF67F8AED072A1BA72B47",
+        "bytes": 29619679
+      },
+      {
+        "file": "StudioKit/Cosmic-Studio-Windows-x64.zip",
+        "sha256": "3E4CCADDBF36C44CAD5A875634D1E3323FC6F2D28250E9A4A6037B7C821DAFEC",
+        "bytes": 60831790
+      },
+      {
+        "file": "Switchyard/Switchyard-Windows-x64.zip",
+        "sha256": "F16B8EF73F929C2B9CC6B6806B8A6F5A2DB449D6D444718FA32B1D1E91D48DA9",
+        "bytes": 28794338
+      }
+    ],
+    "binaries": 128,
+    "captures": [
+      {
+        "Scene": "board",
+        "SHA256": "B1BDC9D5A5836B6CBA9959F8BDD883976EED8DFF017443FACB32F1D60FC25D9D"
+      },
+      {
+        "Scene": "tour",
+        "SHA256": "35E68D7887BB220BDC1CFDB4CE5256757BBB6ACC76D23198CA35ECB31C804630"
+      },
+      {
+        "Scene": "cut",
+        "SHA256": "667CF87C3572C0DF5F316F86B9A28728DF7EF1913C5AC3C159A71327FE88F5C9"
+      }
+    ],
+    "comparison": [
+      {
+        "Sample": "Lightwell",
+        "Build": "before",
+        "Runs": 3,
+        "Frames": 365,
+        "Steady": 1062,
+        "CutSampling": null,
+        "FrameMedian": 5.499,
+        "Frame95": 6.3161,
+        "Frame99": 7.7578,
+        "FrameMax": 9.6499,
+        "MaxWithStartup": 35.7071,
+        "SteadyOver60Hz": 0,
+        "Scene95": 0.0096,
+        "Scene99": 0.0135,
+        "Interval95": 6.3237,
+        "IntervalOver60Hz": 0,
+        "GPU95": 6.1757,
+        "GPUOver60Hz": 0,
+        "Startup": 24,
+        "StartupMax": 35.7071,
+        "StartupOver60Hz": 3,
+        "Cuts": 9,
+        "CutMax": 5.9936,
+        "CutsOver60Hz": 0
+      },
+      {
+        "Sample": "Lightwell",
+        "Build": "after",
+        "Runs": 3,
+        "Frames": 365,
+        "Steady": 1062,
+        "CutSampling": null,
+        "FrameMedian": 5.5004,
+        "Frame95": 6.2644,
+        "Frame99": 7.6993,
+        "FrameMax": 9.6478,
+        "MaxWithStartup": 34.6015,
+        "SteadyOver60Hz": 0,
+        "Scene95": 0.0094,
+        "Scene99": 0.0127,
+        "Interval95": 6.2704,
+        "IntervalOver60Hz": 0,
+        "GPU95": 6.1921,
+        "GPUOver60Hz": 0,
+        "Startup": 24,
+        "StartupMax": 34.6015,
+        "StartupOver60Hz": 3,
+        "Cuts": 9,
+        "CutMax": 6.1835,
+        "CutsOver60Hz": 0
+      },
+      {
+        "Sample": "Sandbox",
+        "Build": "before",
+        "Runs": 3,
+        "Frames": 365,
+        "Steady": 1065,
+        "CutSampling": "uniform",
+        "FrameMedian": 10.1262,
+        "Frame95": 11.1784,
+        "Frame99": 12.3165,
+        "FrameMax": 20.9398,
+        "MaxWithStartup": 53.7895,
+        "SteadyOver60Hz": 6,
+        "Scene95": 0.004,
+        "Scene99": 0.0053,
+        "Interval95": 11.1862,
+        "IntervalOver60Hz": 6,
+        "GPU95": 11.056,
+        "GPUOver60Hz": 0,
+        "Startup": 24,
+        "StartupMax": 53.7895,
+        "StartupOver60Hz": 6,
+        "Cuts": 6,
+        "CutMax": 9.9768,
+        "CutsOver60Hz": 0
+      },
+      {
+        "Sample": "Sandbox",
+        "Build": "after",
+        "Runs": 3,
+        "Frames": 365,
+        "Steady": 1065,
+        "CutSampling": "uniform",
+        "FrameMedian": 10.1206,
+        "Frame95": 11.176,
+        "Frame99": 12.2283,
+        "FrameMax": 20.2608,
+        "MaxWithStartup": 48.7232,
+        "SteadyOver60Hz": 6,
+        "Scene95": 0.0035,
+        "Scene99": 0.0048,
+        "Interval95": 11.184,
+        "IntervalOver60Hz": 6,
+        "GPU95": 11.037,
+        "GPUOver60Hz": 0,
+        "Startup": 24,
+        "StartupMax": 48.7232,
+        "StartupOver60Hz": 6,
+        "Cuts": 6,
+        "CutMax": 10.3314,
+        "CutsOver60Hz": 0
+      }
+    ],
+    "editorParity": {
+      "Images": 134,
+      "OtherFiles": 41,
+      "LiveSteps": 300
+    },
+    "seconds": 5253.988,
+    "growthBytes": 8610128599,
+    "command": ".\\Cosmic.ps1 Verify -Full -SponzaSource ./ArtExamples/main_sponza -ReferenceDirectory ./build/snapshots/284-sound-and-scenery/Runnable -Configuration Release -Offline -AllowLarge",
+    "studio": {
+      "group": {
+        "status": "Passed",
+        "seconds": 580.0112664,
+        "stages": 53,
+        "requested": [
+          "Edit",
+          "UI",
+          "Packages",
+          "Extensions",
+          "Recovery",
+          "Shell",
+          "Views",
+          "Hierarchy",
+          "World",
+          "Play",
+          "Physics",
+          "Designer",
+          "Agent",
+          "Projects",
+          "Source",
+          "Build",
+          "Profiler",
+          "Timing"
+        ],
+        "interactive": false,
+        "issues": [],
+        "bytes": 1651790905,
+        "freeBefore": 582407335936,
+        "freeAfter": 580747239424
+      },
+      "camera": {
+        "tested": 17,
+        "eyeTravelDuringLook": 0,
+        "pivotTravelDuringOrbit": 0,
+        "lookMs": {
+          "n": 120,
+          "median": 2.6809,
+          "p99": 4.0568,
+          "worst": 4.1601
+        },
+        "orbitMs": {
+          "n": 120,
+          "median": 2.7593,
+          "p99": 4.1095,
+          "worst": 4.1239
+        }
+      },
+      "paint": {
+        "checked": 36,
+        "pixels": 13843936,
+        "stale": 0,
+        "play": {
+          "firstFrame": 6,
+          "lastFrame": 60,
+          "changedPixels": 24570
+        }
+      },
+      "mcp": [
+        {
+          "game": "Relay",
+          "tools": 75,
+          "calls": 387
+        },
+        {
+          "game": "Orbit",
+          "tools": 75,
+          "calls": 321
+        },
+        {
+          "game": "Meridian",
+          "tools": 79,
+          "calls": 338
+        },
+        {
+          "game": "Switchyard",
+          "tools": 79,
+          "calls": 318
+        }
+      ],
+      "inspector": {
+        "count": 65536,
+        "initial": 32,
+        "afterScroll": 4122,
+        "attached": 32,
+        "launchMs": 7174.2257,
+        "scrollBytes": 36275368,
+        "cells": 33,
+        "selectionAndLayoutMs": {
+          "n": 120,
+          "median": 5.7625,
+          "p99": 9.7947,
+          "worst": 21.9485
+        },
+        "searchAndLayoutMs": {
+          "n": 20,
+          "median": 11.6341,
+          "p99": null,
+          "worst": 21.7002
+        },
+        "backgroundSearchMs": {
+          "n": 100,
+          "median": 1.1214,
+          "p99": 1.6341,
+          "worst": 2.3828
+        },
+        "memoryStart": 1107501056,
+        "memoryEnd": 1336111104,
+        "bytesAllocated": 80646960
+      },
+      "meridian": {
+        "host": "Avalonia",
+        "scale": 1.5,
+        "game": "Meridian",
+        "viewport": "1280x720",
+        "raster": true,
+        "selectionWarmup": 20,
+        "trials": 120,
+        "selection": {
+          "ui": {
+            "Median": 1.93995,
+            "P99": 8.6153,
+            "Max": 20.4435
+          },
+          "arrival": {
+            "Median": 4.6706,
+            "P99": 11.6676,
+            "Max": 21.1176
+          },
+          "bytes": {
+            "Median": 44208,
+            "P99": 44736,
+            "Max": 44736
+          }
+        },
+        "edit": {
+          "ui": {
+            "Median": 1.1811,
+            "P99": 1.8622,
+            "Max": 2.408
+          },
+          "arrival": {
+            "Median": 4.0642499999999995,
+            "P99": 5.0289,
+            "Max": 5.3481
+          },
+          "bytes": {
+            "Median": 40464,
+            "P99": 40464,
+            "Max": 40712
+          }
+        },
+        "idleFrames": 0,
+        "idlePercent": 0.09765154563678893,
+        "playFirstMs": 51.3131,
+        "frames": 240,
+        "dropped": 0,
+        "interval": {
+          "Median": 16.6402,
+          "P99": 18.0505,
+          "Max": 40.327
+        },
+        "worker": {
+          "Median": 2.0618499999999997,
+          "P99": 2.746,
+          "Max": 25.7761
+        },
+        "transfer": {
+          "Median": 0.27545,
+          "P99": 0.671,
+          "Max": 0.9105
+        },
+        "memoryDelta": 46116864,
+        "peakWorkingSet": 439296000,
+        "heapDelta": 8150432
+      },
+      "play": {
+        "cycles": 32,
+        "frames": 1200,
+        "ticks": 2397,
+        "lost": 0,
+        "seconds": 19.9996947,
+        "hz": 60.00091591398143,
+        "cpuPercent": 2.4756237278962065,
+        "allocated": 10349368,
+        "bytesPerFrame": 8624.473333333333,
+        "above25ms": 1,
+        "above40ms": 0,
+        "launch": {
+          "n": 33,
+          "median": 23.3593,
+          "p99": null,
+          "worst": 62.528
+        },
+        "stop": {
+          "n": 33,
+          "median": 24.0294,
+          "p99": null,
+          "worst": 32.5819
+        },
+        "pacing": {
+          "count": 1200,
+          "medianMs": 16.6522,
+          "p99Ms": 17.9362,
+          "worstMs": 25.426
+        },
+        "draw": {
+          "count": 1200,
+          "medianMs": 3.16755,
+          "p99Ms": 4.3865,
+          "worstMs": 6.5992
+        },
+        "copy": {
+          "count": 1200,
+          "medianMs": 0.3099,
+          "p99Ms": 0.5447,
+          "worstMs": 0.7661
+        },
+        "samples": [
+          {
+            "stage": "Initial",
+            "timeSeconds": 4.21875,
+            "managed": 20007944,
+            "working": 482549760,
+            "peak": 507535360,
+            "privateBytes": 1212989440,
+            "handles": 988,
+            "threads": 105,
+            "allocation": 30911184,
+            "gen2": 3,
+            "allocations": 1,
+            "transfers": 0,
+            "delayedTransfers": 0,
+            "scene": 1,
+            "game": 0
+          },
+          {
+            "stage": "After 1",
+            "timeSeconds": 4.421875,
+            "managed": 20567280,
+            "working": 492957696,
+            "peak": 507535360,
+            "privateBytes": 1353437184,
+            "handles": 993,
+            "threads": 105,
+            "allocation": 32832856,
+            "gen2": 5,
+            "allocations": 1,
+            "transfers": 2,
+            "delayedTransfers": 0,
+            "scene": 2,
+            "game": 5
+          },
+          {
+            "stage": "After 20",
+            "timeSeconds": 7.5625,
+            "managed": 20580248,
+            "working": 504369152,
+            "peak": 515411968,
+            "privateBytes": 1497329664,
+            "handles": 994,
+            "threads": 105,
+            "allocation": 62471288,
+            "gen2": 7,
+            "allocations": 1,
+            "transfers": 40,
+            "delayedTransfers": 5,
+            "scene": 21,
+            "game": 101
+          },
+          {
+            "stage": "After 32",
+            "timeSeconds": 9.859375,
+            "managed": 20585752,
+            "working": 508071936,
+            "peak": 515411968,
+            "privateBytes": 1497755648,
+            "handles": 994,
+            "threads": 105,
+            "allocation": 81146216,
+            "gen2": 9,
+            "allocations": 1,
+            "transfers": 64,
+            "delayedTransfers": 10,
+            "scene": 33,
+            "game": 152
+          },
+          {
+            "stage": "Before sustained Play",
+            "timeSeconds": 12.25,
+            "managed": 22593560,
+            "working": 455667712,
+            "peak": 515411968,
+            "privateBytes": 1306378240,
+            "handles": 994,
+            "threads": 105,
+            "allocation": 83109920,
+            "gen2": 9,
+            "allocations": 1,
+            "transfers": 65,
+            "delayedTransfers": 10,
+            "scene": 33,
+            "game": 273
+          },
+          {
+            "stage": "After sustained Play",
+            "timeSeconds": 20.203125,
+            "managed": 32974704,
+            "working": 454680576,
+            "peak": 515411968,
+            "privateBytes": 1304330240,
+            "handles": 988,
+            "threads": 102,
+            "allocation": 93475640,
+            "gen2": 9,
+            "allocations": 1,
+            "transfers": 65,
+            "delayedTransfers": 10,
+            "scene": 33,
+            "game": 1473
+          },
+          {
+            "stage": "Returned to Edit",
+            "timeSeconds": 20.28125,
+            "managed": 20240600,
+            "working": 454754304,
+            "peak": 515411968,
+            "privateBytes": 1320353792,
+            "handles": 982,
+            "threads": 102,
+            "allocation": 94311048,
+            "gen2": 11,
+            "allocations": 1,
+            "transfers": 66,
+            "delayedTransfers": 10,
+            "scene": 34,
+            "game": 1473
+          }
+        ],
+        "messages": []
+      }
+    }
+  },
+  "creator": {
+    "run": "SingleCreators",
+    "review": "Phase3-Single",
+    "seconds": 125.0449816,
+    "stages": [
+      {
+        "stage": "Older pinned game",
+        "exitCode": 0,
+        "seconds": 19.9540989
+      },
+      {
+        "stage": "human create",
+        "exitCode": 0,
+        "seconds": 30.6042842
+      },
+      {
+        "stage": "human reopen",
+        "exitCode": 0,
+        "seconds": 31.0299578
+      },
+      {
+        "stage": "human kit build",
+        "exitCode": 0,
+        "seconds": 4.0314218
+      },
+      {
+        "stage": "human standalone",
+        "exitCode": 0,
+        "seconds": 2.0257692
+      },
+      {
+        "stage": "human keyboard recording",
+        "exitCode": 0,
+        "seconds": 1.8107738
+      },
+      {
+        "stage": "agent create",
+        "exitCode": 0,
+        "seconds": 16.9953925
+      },
+      {
+        "stage": "agent reopen",
+        "exitCode": 0,
+        "seconds": 11.0672563
+      },
+      {
+        "stage": "agent kit build",
+        "exitCode": 0,
+        "seconds": 4.0699804
+      },
+      {
+        "stage": "agent standalone",
+        "exitCode": 0,
+        "seconds": 2.0176106
+      },
+      {
+        "stage": "Comparison",
+        "exitCode": 0,
+        "seconds": 0.9740972
+      }
+    ],
+    "totalStageSeconds": 124.58064270000001,
+    "studio": {
+      "world": "6f47ee0ace9ddd6b",
+      "ui": "82923393ca0d9211",
+      "mix": {
+        "ticks": "1200",
+        "hash": "706b70f464278111",
+        "peak": 0.33032382,
+        "clipped": "0",
+        "ignored": "0",
+        "active": 0,
+        "releasing": 0,
+        "started": "8",
+        "restarted": "0",
+        "stolen": "0",
+        "refused": "0"
+      },
+      "files": 24,
+      "bytes": 70501233
+    },
+    "mcp": {
+      "world": "6f47ee0ace9ddd6b",
+      "ui": "8e228980b692fe64",
+      "mix": {
+        "ticks": "1200",
+        "hash": "706b70f464278111",
+        "peak": 0.33032382,
+        "clipped": "0",
+        "ignored": "0",
+        "active": 0,
+        "releasing": 0,
+        "started": "8",
+        "restarted": "0",
+        "stolen": "0",
+        "refused": "0"
+      },
+      "files": 24,
+      "bytes": 70501233
+    },
+    "screenIds": [
+      "12626949374723359628",
+      "11245110673064844369"
+    ],
+    "sameAuthoredData": true,
+    "matchingInputs": [
+      {
+        "path": "Crossing.creplay",
+        "sha256": "9487FAE5AE4C0743650D30072D772791B5DA62C5448B87022260D013CB894114"
+      },
+      {
+        "path": "Player/Crossing.wav",
+        "sha256": "EF99B38346C2071A7A840DE183968F2224B1FCD8F77D299CD8AD3F4EB3C729F9"
+      },
+      {
+        "path": "Player/Win.png",
+        "sha256": "D6DCC89DA5D63630319C6B59FB52968E1BBCE6EEEF64C98EB1F6765B71DC08F4"
+      },
+      {
+        "path": "Bellwater/Assets/UI/Voyage.cui",
+        "sha256": "DB0D777FAE8070DD5857252B0D17B78B6458E5B6E7028D51D7847E74A0F8170B"
+      },
+      {
+        "path": "Bellwater/ProjectSettings/Windows.json",
+        "sha256": "B05A864FF0C1000271AA6C31015AD8B15F30AE316D59F746661590A0212326B2"
+      },
+      {
+        "path": "Bellwater/Assets/Audio/Game.caudio",
+        "sha256": "102FA5FBFD2453E10B689439C94722F22675391AE6E6D336A74DF9B454C7252A"
+      }
+    ],
+    "studioVersusMcp": [
+      {
+        "frame": "StartFrame.png",
+        "width": 1280,
+        "height": 720,
+        "different": 0,
+        "mean": 0,
+        "median": 0,
+        "p99": 0,
+        "worst": 0
+      },
+      {
+        "frame": "RacingFrame.png",
+        "width": 1280,
+        "height": 720,
+        "different": 0,
+        "mean": 0,
+        "median": 0,
+        "p99": 0,
+        "worst": 0
+      },
+      {
+        "frame": "WinFrame.png",
+        "width": 1280,
+        "height": 720,
+        "different": 0,
+        "mean": 0,
+        "median": 0,
+        "p99": 0,
+        "worst": 0
+      },
+      {
+        "frame": "ReplayFrame.png",
+        "width": 1280,
+        "height": 720,
+        "different": 0,
+        "mean": 0,
+        "median": 0,
+        "p99": 0,
+        "worst": 0
+      },
+      {
+        "frame": "Player/Win.png",
+        "width": 1280,
+        "height": 720,
+        "different": 0,
+        "mean": 0,
+        "median": 0,
+        "p99": 0,
+        "worst": 0
+      }
+    ],
+    "previewVersusExport": [
+      {
+        "frame": "WinFrame.png",
+        "width": 1280,
+        "height": 720,
+        "different": 205437,
+        "mean": 0.18218786168981482,
+        "median": 0,
+        "p99": 4,
+        "worst": 79
+      },
+      {
+        "frame": "WinFrame.png",
+        "width": 1280,
+        "height": 720,
+        "different": 205437,
+        "mean": 0.18218786168981482,
+        "median": 0,
+        "p99": 4,
+        "worst": 79
+      }
+    ]
+  },
+  "installed": {
+    "review": {
+      "installation": "8F67E90B6F70915D91B7E7CB81F9E58D00AB5BD691E16699DB19F4FE178E6D82",
+      "archive": "3E4CCADDBF36C44CAD5A875634D1E3323FC6F2D28250E9A4A6037B7C821DAFEC",
+      "sources": 36,
+      "objects": 349,
+      "bundle": "E43F022F28A162A1436F8A2BE8AFFEDE51B551001EF830C77FEA99AD505147F2",
+      "bundleBytes": 120719777,
+      "standalone": "A4B87BFFBFBD7438A712BC839E16BA5396B182703033718EA782DE69B02C009F",
+      "standaloneBytes": 26403072,
+      "playerFiles": 24,
+      "playerBytes": 70501233,
+      "world": "6f47ee0ace9ddd6b",
+      "hud": "82923393ca0d9211",
+      "mix": "706b70f464278111",
+      "png": "D6DCC89DA5D63630319C6B59FB52968E1BBCE6EEEF64C98EB1F6765B71DC08F4",
+      "wav": "EF99B38346C2071A7A840DE183968F2224B1FCD8F77D299CD8AD3F4EB3C729F9",
+      "seconds": 35.8901137
+    },
+    "zip": {
+      "status": "Passed",
+      "kit": "8F67E90B6F70915D91B7E7CB81F9E58D00AB5BD691E16699DB19F4FE178E6D82",
+      "combined": {
+        "role": "Combined",
+        "sha256": "E43F022F28A162A1436F8A2BE8AFFEDE51B551001EF830C77FEA99AD505147F2",
+        "files": 257,
+        "bytes": 120719777,
+        "expanded": 258643407,
+        "longestPath": "Studio/licenses/Microsoft.Extensions.DependencyInjection.Abstractions-10.0.14/microsoft.extensions.dependencyinjection.abstractions.nuspec",
+        "pathLength": 138,
+        "manifest": "B078E037E7442D82ABDCD3547EA5EED32F3BFAF2FCF446AAFF493261DBB93D10",
+        "portableText": 122
+      },
+      "standalone": {
+        "role": "Standalone",
+        "sha256": "A4B87BFFBFBD7438A712BC839E16BA5396B182703033718EA782DE69B02C009F",
+        "files": 24,
+        "bytes": 26403072,
+        "expanded": 70501233,
+        "longestPath": "licenses/VulkanMemoryAllocator.txt",
+        "pathLength": 34,
+        "manifest": "C689ACDEFF03325EC2316690DC2A3B7B8AB9C808A8841FA9D7C5BF1248A93603",
+        "portableText": 13
+      }
+    },
+    "player": {
+      "status": "Passed",
+      "exports": [
+        {
+          "role": "human",
+          "project": "58abf03e-8d3e-4ce3-af1c-8ff13a28829f",
+          "files": 24,
+          "managed": 4,
+          "native": 3,
+          "framework": "Microsoft.NETCore.App",
+          "runtime": "10.0.0",
+          "pinvoke": 156,
+          "imports": "4A75276C33F758113AC159619402A4E7CCF8C7FF43AE3599AD6BEA273969A31E",
+          "build": "53951B15D768D26CFCDABA1BE75BC72AE8DF3AFDA46ADF83B7783CB69012788A"
+        },
+        {
+          "role": "agent",
+          "project": "ae2a92d6-2352-430c-abf5-2ba0622b1df6",
+          "files": 24,
+          "managed": 4,
+          "native": 3,
+          "framework": "Microsoft.NETCore.App",
+          "runtime": "10.0.0",
+          "pinvoke": 156,
+          "imports": "820C750E24A9F27C6B892D4E94A4C84CB622273D282563651570F701A1A122A6",
+          "build": "D779330E616F5B31CA1B8C4D3808DC976AF8DACE29E18F9A5163B66EADAE3001"
+        }
+      ],
+      "standalone": "A4B87BFFBFBD7438A712BC839E16BA5396B182703033718EA782DE69B02C009F",
+      "framework": "Microsoft.NETCore.App",
+      "version": "10.0.14",
+      "coreOnly": true,
+      "modules": 102,
+      "samples": 56,
+      "seconds": 3.3211241,
+      "ticks": 1200,
+      "world": "6f47ee0ace9ddd6b",
+      "png": "D6DCC89DA5D63630319C6B59FB52968E1BBCE6EEEF64C98EB1F6765B71DC08F4",
+      "wav": "EF99B38346C2071A7A840DE183968F2224B1FCD8F77D299CD8AD3F4EB3C729F9"
+    },
+    "shared": {
+      "status": "Passed",
+      "seconds": 35.7208152,
+      "checks": 38,
+      "files": 36,
+      "unchanged": 35,
+      "objects": 349,
+      "scene": "C410CC0D7608DB89118AA0E52AAA9A18FABCDFD15CCD3246569C6B99B4552EAF",
+      "rejected": 3,
+      "draft": 0.75,
+      "incoming": 0.25,
+      "committed": -0.5,
+      "reopened": true,
+      "kit": "8F67E90B6F70915D91B7E7CB81F9E58D00AB5BD691E16699DB19F4FE178E6D82",
+      "bundle": "E43F022F28A162A1436F8A2BE8AFFEDE51B551001EF830C77FEA99AD505147F2"
+    },
+    "readOnly": {
+      "status": "Passed",
+      "discovered": 55,
+      "rejected": 4,
+      "refused": [
+        "scene_position",
+        "studio_health",
+        "studio_package_apply",
+        "studio_package_activate"
+      ],
+      "connected": true,
+      "protocol": "2025-06-18",
+      "tools": [
+        "studio_session",
+        "studio_status",
+        "scene_status",
+        "studio_panels",
+        "studio_project"
+      ],
+      "objects": 349,
+      "grants": [
+        "Inspect"
+      ],
+      "preservedRevision": true,
+      "windowSurvivedDisconnect": true,
+      "seconds": 9.1443486,
+      "kit": "8F67E90B6F70915D91B7E7CB81F9E58D00AB5BD691E16699DB19F4FE178E6D82",
+      "bundle": "E43F022F28A162A1436F8A2BE8AFFEDE51B551001EF830C77FEA99AD505147F2"
+    },
+    "windowsUi": {
+      "status": "Passed",
+      "steps": 29,
+      "seconds": 21.898864,
+      "interactions": [
+        "Invoked Open trusted project",
+        "Invoked Play or Stop  F5",
+        "Invoked Pause or resume  F7",
+        "Invoked Step one tick  F6",
+        "Invoked Pause or resume  F7",
+        "Invoked Play or Stop  F5"
+      ],
+      "kit": "8F67E90B6F70915D91B7E7CB81F9E58D00AB5BD691E16699DB19F4FE178E6D82",
+      "bundle": "E43F022F28A162A1436F8A2BE8AFFEDE51B551001EF830C77FEA99AD505147F2"
+    },
+    "packages": [
+      {
+        "stage": "Packages",
+        "seconds": 4.1175314,
+        "exitCode": 0
+      },
+      {
+        "stage": "Manager",
+        "seconds": 19.7699316,
+        "exitCode": 0
+      },
+      {
+        "stage": "Worker",
+        "seconds": 31.0467253,
+        "exitCode": 0
+      },
+      {
+        "stage": "Folder",
+        "seconds": 20.1035427,
+        "exitCode": 0
+      },
+      {
+        "stage": "Embedded",
+        "seconds": 14.7813746,
+        "exitCode": 0
+      }
+    ],
+    "upgrade": {
+      "status": "Passed",
+      "source": "SingleEarlier",
+      "comparison": {
+        "replayed": true,
+        "world": "0f06e636ebe44f5b",
+        "ui": "8e6d41d257aba791",
+        "audio": "af9fd5ebfd78256d",
+        "ticks": 180,
+        "position": [
+          0,
+          0.50000006,
+          -6.372334
+        ],
+        "bells": 1
+      },
+      "from": "2791248654B020DCB02010280C92A893A6CBF20726C4856B5F114ABCEFB62A48",
+      "to": "8F67E90B6F70915D91B7E7CB81F9E58D00AB5BD691E16699DB19F4FE178E6D82",
+      "preservedProject": true,
+      "sources": 36,
+      "edits": [
+        "Assets/UI/Voyage.cui",
+        "Scripts/Skipper.cs"
+      ],
+      "savedSpeed": 4.25,
+      "subtitle": "HARBOUR RUN",
+      "objects": 349,
+      "playerTicks": 180,
+      "export": "922d83773b1184f166b23c79bf449528529cb08c5ef888dfa68cc33c8f029b3c",
+      "png": "0E8F43D5F26121029F0EEFEF847B6151CF22267A4D94DE72AFA75DFAA42498AF"
+    },
+    "frontend": {
+      "installation": "8F67E90B6F70915D91B7E7CB81F9E58D00AB5BD691E16699DB19F4FE178E6D82",
+      "target": "net10.0-windows",
+      "references": [
+        "Cosmic.Authoring.csproj",
+        "Cosmic.csproj",
+        "Cosmic.Editor.Avalonia.csproj",
+        "Cosmic.Editor.UI.csproj",
+        "Cosmic.Transport.csproj",
+        "Cosmic.UI.csproj"
+      ],
+      "sharedSource": [
+        "AnimationQuery.cs",
+        "Hierarchy.cs",
+        "Host.cs",
+        "LaunchStatus.cs",
+        "Manipulator.cs",
+        "NameSearch.cs",
+        "Options.cs",
+        "Outline.cs",
+        "OutlinePatch.cs",
+        "OutlineRanges.cs",
+        "PlayDeadline.cs",
+        "PlayStream.cs",
+        "Recovery.cs",
+        "ViewportPng.cs"
+      ],
+      "avalonia": {
+        "runtime": "Microsoft.NETCore.App",
+        "direct": [
+          "Avalonia.Base",
+          "Avalonia.Controls",
+          "Avalonia.HarfBuzz",
+          "Avalonia.Markup.Xaml",
+          "Avalonia.Skia",
+          "Avalonia.Themes.Fluent",
+          "Avalonia.Win32",
+          "AvaloniaEdit",
+          "Cosmic",
+          "Cosmic.Authoring",
+          "Cosmic.Editor.Avalonia",
+          "Cosmic.Editor.UI",
+          "Cosmic.Transport",
+          "Cosmic.UI",
+          "ModelContextProtocol.Core",
+          "SkiaSharp",
+          "System.Collections",
+          "System.Collections.Concurrent",
+          "System.ComponentModel",
+          "System.ComponentModel.Primitives",
+          "System.ComponentModel.TypeConverter",
+          "System.Console",
+          "System.Diagnostics.Process",
+          "System.IO.Compression",
+          "System.IO.FileSystem.DriveInfo",
+          "System.IO.FileSystem.Watcher",
+          "System.Linq",
+          "System.Memory",
+          "System.Numerics.Vectors",
+          "System.ObjectModel",
+          "System.Runtime",
+          "System.Runtime.InteropServices",
+          "System.Runtime.Intrinsics",
+          "System.Runtime.Loader",
+          "System.Security.Cryptography",
+          "System.Text.Encoding.Extensions",
+          "System.Text.Json",
+          "System.Text.RegularExpressions",
+          "System.Threading",
+          "System.Threading.Tasks.Parallel",
+          "System.Threading.Thread",
+          "System.Xml.ReaderWriter",
+          "System.Xml.XDocument"
+        ],
+        "entries": 58
+      },
+      "editor": [
+        "bin/Cosmic.Studio/release/Cosmic.Studio.dll",
+        "bin/Cosmic.Studio/release/Cosmic.Studio.exe"
+      ],
+      "incompleteKit": {
+        "filesOmitted": 1,
+        "result": "invalid",
+        "exitCode": 2
+      },
+      "launched": true,
+      "baseRuntime": {
+        "version": "10.0.14",
+        "coreOnly": true,
+        "modules": 158,
+        "samples": 80
+      },
+      "scene": "Meridian",
+      "objects": 22,
+      "sceneImage": "D98B6ED546D85EF1F0128700166ADD2E76857EEEB02C6C27DD25C23BAA5CC038",
+      "originalUnchanged": true
+    },
+    "timing": {
+      "info": {
+        "status": "Completed",
+        "kit": "8F67E90B6F70915D91B7E7CB81F9E58D00AB5BD691E16699DB19F4FE178E6D82",
+        "seconds": 60.9342498,
+        "runs": 4,
+        "drops": 0,
+        "redraws": 0
+      },
+      "note": "Four fresh Studio processes. Per process 20 warmups and 120 trials per gesture, 4 idle seconds, 30 Play warmups and 240 measured intervals. Pooled median and nearest-rank p99. Idle and memory use per-process values.",
+      "Avalonia": {
+        "selections": {
+          "uiMs": {
+            "n": 480,
+            "median": 1.58475,
+            "p99": 8.5281,
+            "max": 16.3872
+          },
+          "arrivalMs": {
+            "n": 480,
+            "median": 4.318,
+            "p99": 12.1539,
+            "max": 19.5278
+          },
+          "uiBytes": {
+            "n": 480,
+            "median": 44212,
+            "p99": 44440,
+            "max": 46776
+          }
+        },
+        "edits": {
+          "uiMs": {
+            "n": 480,
+            "median": 1.0728,
+            "p99": 1.8587,
+            "max": 2.4474
+          },
+          "arrivalMs": {
+            "n": 480,
+            "median": 3.97415,
+            "p99": 5.4181,
+            "max": 6.3488
+          },
+          "uiBytes": {
+            "n": 480,
+            "median": 40464,
+            "p99": 40808,
+            "max": 40896
+          }
+        },
+        "intervalsMs": {
+          "n": 960,
+          "median": 16.607,
+          "p99": 17.6754,
+          "max": 75.864
+        },
+        "above25ms": 2,
+        "idlePercent": {
+          "n": 4,
+          "median": 0.07324091036575897,
+          "p99": null,
+          "max": 0.09765411625755978
+        },
+        "peakBytes": {
+          "n": 4,
+          "median": 438716416,
+          "p99": null,
+          "max": 441077760
+        },
+        "redraws": 0,
+        "drops": 0
+      }
+    },
+    "cameraAndPresentation": {
+      "bellwater": {
+        "tested": 17,
+        "eyeTravelDuringLook": 0,
+        "pivotTravelDuringOrbit": 0,
+        "lookMs": {
+          "n": 120,
+          "median": 2.9781,
+          "p99": 3.9143,
+          "worst": 4.0763
+        },
+        "orbitMs": {
+          "n": 120,
+          "median": 3.0486,
+          "p99": 4.0908,
+          "worst": 4.1709
+        }
+      },
+      "meridianRay": {
+        "tested": 17,
+        "eyeTravelDuringLook": 0,
+        "pivotTravelDuringOrbit": 0,
+        "lookMs": {
+          "n": 120,
+          "median": 5.5742,
+          "p99": 7.2952,
+          "worst": 7.3048
+        },
+        "orbitMs": {
+          "n": 120,
+          "median": 5.6937,
+          "p99": 7.2823,
+          "worst": 7.3556
+        }
+      },
+      "meridianRaster": {
+        "checked": 36,
+        "pixels": 13843936,
+        "stale": 0,
+        "play": {
+          "firstFrame": 6,
+          "lastFrame": 60,
+          "changedPixels": 21912
+        }
+      }
+    },
+    "compatibility": {
+      "protocol": 1,
+      "installation": "8F67E90B6F70915D91B7E7CB81F9E58D00AB5BD691E16699DB19F4FE178E6D82",
+      "priorCounterpart": "2791248654B020DCB02010280C92A893A6CBF20726C4856B5F114ABCEFB62A48",
+      "earlierApiKit": "44ECF6BD8CA020361F996F14D1F566EEE3C05D726F009262DE62E3F4024DF685",
+      "archivedGeneration": 224,
+      "copyOnly": true,
+      "duplicateEditorRejected": true,
+      "missingGuardRejected": true,
+      "launchFeedbackChecked": true,
+      "changedInputsRejected": true
+    },
+    "shortcuts": [
+      "Open Studio.cmd",
+      "Inspect Bellwater.cmd",
+      "Studio/OpenStudio.cmd"
+    ],
+    "liveAndOffscreen": [
+      {
+        "test": "Live",
+        "frames": 7720,
+        "ticks": 1200,
+        "retries": 0,
+        "dropped": 0,
+        "world": "6f47ee0ace9ddd6b",
+        "matrices": 349,
+        "validationErrors": 0,
+        "mix": "706b70f464278111",
+        "hud": "82923393ca0d9211"
+      },
+      {
+        "test": "Player",
+        "frames": 300,
+        "ticks": 1200,
+        "retries": 0,
+        "dropped": 0,
+        "world": "6f47ee0ace9ddd6b",
+        "matrices": 349,
+        "validationErrors": 0,
+        "mix": "706b70f464278111",
+        "hud": "82923393ca0d9211"
+      }
+    ],
+    "playbackNote": "Both initial checks were offscreen, including the elapsed-time live request. See release.playback and release.gameLaunchers for corrected windowed playback.",
+    "inspectedFiles": {
+      "sets": 20,
+      "verifiedFiles": 38
+    },
+    "frameTimingFollowup": {
+      "note": "Meridian installed, 1280 × 720 raster, 150% scaling. Values in milliseconds. Indices include the 30 warmup intervals, starting at zero. Each three-array group covers raw intervals 49–53 and corresponding graphics worker and bitmap copy times. Follow-up trials ran four times per mode. Slow means above 25 ms. Timing association alone cannot establish cause.",
+      "original": [
+        {
+          "trial": 1,
+          "interval": 59.5752,
+          "over25": [
+            59.5752
+          ],
+          "dropped": 0,
+          "rawIndex": 51,
+          "peakMiB": 418.09765625
+        },
+        {
+          "trial": 2,
+          "interval": 75.864,
+          "over25": [
+            75.864
+          ],
+          "dropped": 0,
+          "rawIndex": 51,
+          "peakMiB": 418.6875
+        },
+        {
+          "trial": 3,
+          "interval": 22.8329,
+          "over25": [],
+          "dropped": 0,
+          "rawIndex": 51,
+          "peakMiB": 416.5703125
+        },
+        {
+          "trial": 4,
+          "interval": 20.3356,
+          "over25": [],
+          "dropped": 0,
+          "rawIndex": 51,
+          "peakMiB": 420.64453125
+        }
+      ],
+      "framesNearSpike": [
+        {
+          "intervals": [
+            16.9116,
+            16.3147,
+            59.5752,
+            6.7668,
+            16.8058
+          ],
+          "workers": [
+            2.0283,
+            1.9927,
+            2.2644,
+            1.724,
+            1.9087
+          ],
+          "copies": [
+            0.3833,
+            0.3935,
+            0.4412,
+            0.3698,
+            0.4032
+          ]
+        },
+        {
+          "intervals": [
+            16.3536,
+            16.9443,
+            75.864,
+            2.4575,
+            4.7585
+          ],
+          "workers": [
+            1.9471,
+            1.9006,
+            2.051,
+            2.0701,
+            1.7503
+          ],
+          "copies": [
+            0.3216,
+            0.285,
+            0.262,
+            0.2534,
+            0.2686
+          ]
+        },
+        {
+          "intervals": [
+            16.5404,
+            16.8528,
+            22.8329,
+            10.3216,
+            16.6363
+          ],
+          "workers": [
+            2.0003,
+            1.8593,
+            1.8303,
+            1.8534,
+            1.8882
+          ],
+          "copies": [
+            0.2535,
+            0.2546,
+            0.2837,
+            0.2363,
+            0.2311
+          ]
+        },
+        {
+          "intervals": [
+            16.4949,
+            16.557,
+            20.3356,
+            13.5052,
+            16.2048
+          ],
+          "workers": [
+            1.8494,
+            1.8603,
+            2.1384,
+            1.9639,
+            1.8068
+          ],
+          "copies": [
+            0.2402,
+            0.242,
+            0.2929,
+            0.2489,
+            0.2425
+          ]
+        }
+      ],
+      "followUps": [
+        {
+          "trial": 1,
+          "mode": "Safe",
+          "scale": 1.5,
+          "dropped": 0,
+          "peak": 19.3407,
+          "index": 151,
+          "peakWorker": 2.0437,
+          "peakCopy": 0.3267,
+          "slow": 0,
+          "p99": 18.0398,
+          "earlyRange": 16.9872,
+          "priorWorkspaceWrites": 0,
+          "millisecondsBeforeEnd": null
+        },
+        {
+          "trial": 2,
+          "mode": "Default",
+          "scale": 1.5,
+          "dropped": 0,
+          "peak": 34.7417,
+          "index": 260,
+          "peakWorker": 2.124,
+          "peakCopy": 0.3311,
+          "slow": 1,
+          "p99": 20.8304,
+          "earlyRange": 22.8944,
+          "priorWorkspaceWrites": 1,
+          "millisecondsBeforeEnd": 3716.9271
+        },
+        {
+          "trial": 3,
+          "mode": "Default",
+          "scale": 1.5,
+          "dropped": 0,
+          "peak": 33.72,
+          "index": 265,
+          "peakWorker": 2.254,
+          "peakCopy": 0.2448,
+          "slow": 1,
+          "p99": 17.7502,
+          "earlyRange": 19.9827,
+          "priorWorkspaceWrites": 1,
+          "millisecondsBeforeEnd": 3685.4673
+        },
+        {
+          "trial": 4,
+          "mode": "Safe",
+          "scale": 1.5,
+          "dropped": 0,
+          "peak": 17.8192,
+          "index": 268,
+          "peakWorker": 2.0771,
+          "peakCopy": 0.326,
+          "slow": 0,
+          "p99": 17.6548,
+          "earlyRange": 17.1663,
+          "priorWorkspaceWrites": 0,
+          "millisecondsBeforeEnd": null
+        },
+        {
+          "trial": 5,
+          "mode": "Default",
+          "scale": 1.5,
+          "dropped": 0,
+          "peak": 35.963,
+          "index": 268,
+          "peakWorker": 2.2131,
+          "peakCopy": 0.2564,
+          "slow": 1,
+          "p99": 18.6338,
+          "earlyRange": 22.2033,
+          "priorWorkspaceWrites": 1,
+          "millisecondsBeforeEnd": 3682.9197
+        },
+        {
+          "trial": 6,
+          "mode": "Safe",
+          "scale": 1.5,
+          "dropped": 0,
+          "peak": 17.8815,
+          "index": 55,
+          "peakWorker": 2.7755,
+          "peakCopy": 0.6121,
+          "slow": 0,
+          "p99": 17.6376,
+          "earlyRange": 17.8815,
+          "priorWorkspaceWrites": 0,
+          "millisecondsBeforeEnd": null
+        },
+        {
+          "trial": 7,
+          "mode": "Safe",
+          "scale": 1.5,
+          "dropped": 0,
+          "peak": 17.689,
+          "index": 201,
+          "peakWorker": 2.2283,
+          "peakCopy": 0.4003,
+          "slow": 0,
+          "p99": 17.4293,
+          "earlyRange": 16.9472,
+          "priorWorkspaceWrites": 0,
+          "millisecondsBeforeEnd": null
+        },
+        {
+          "trial": 8,
+          "mode": "Default",
+          "scale": 1.5,
+          "dropped": 0,
+          "peak": 23.2177,
+          "index": 51,
+          "peakWorker": 2.0882,
+          "peakCopy": 0.2856,
+          "slow": 0,
+          "p99": 20.4202,
+          "earlyRange": 23.2177,
+          "priorWorkspaceWrites": 1,
+          "millisecondsBeforeEnd": 3702.0217
+        }
+      ],
+      "previousAvalonia": [
+        {
+          "trial": 1,
+          "max": 22.4485,
+          "index": 51,
+          "earlyRange": 22.4485
+        },
+        {
+          "trial": 2,
+          "max": 22.2918,
+          "index": 49,
+          "earlyRange": 22.2918
+        },
+        {
+          "trial": 3,
+          "max": 29.8295,
+          "index": 51,
+          "earlyRange": 29.8295
+        },
+        {
+          "trial": 4,
+          "max": 21.7776,
+          "index": 50,
+          "earlyRange": 21.7776
+        }
+      ]
+    }
+  },
+  "prior": {
+    "source": "Phase3.Verification.json#deliveryChecks.paired",
+    "timing": {
+      "info": {
+        "status": "Completed",
+        "kit": "9004265CE853536762DCE98E55CDF47AB89CDE88E5554DD75C52979A2095D906",
+        "seconds": 135.1797106,
+        "runs": 8,
+        "drops": 0,
+        "redraws": 0
+      },
+      "note": "Four fresh processes per host, alternating first host. Per process 20 warmups and 120 trials per gesture, 4 idle seconds, 30 Play warmups and 240 measured intervals. Pooled median and nearest-rank p99. Idle and memory use per-process values.",
+      "WPF": {
+        "selections": {
+          "uiMs": {
+            "n": 480,
+            "median": 18.039,
+            "p99": 32.4508,
+            "max": 36.9195
+          },
+          "arrivalMs": {
+            "n": 480,
+            "median": 22.886699999999998,
+            "p99": 37.3842,
+            "max": 42.4596
+          },
+          "uiBytes": {
+            "n": 480,
+            "median": 1345172,
+            "p99": 1539912,
+            "max": 1540928
+          }
+        },
+        "edits": {
+          "uiMs": {
+            "n": 480,
+            "median": 14.39805,
+            "p99": 26.7907,
+            "max": 30.2262
+          },
+          "arrivalMs": {
+            "n": 480,
+            "median": 19.83255,
+            "p99": 33.2138,
+            "max": 45.7262
+          },
+          "uiBytes": {
+            "n": 480,
+            "median": 1310032,
+            "p99": 1356304,
+            "max": 1360496
+          }
+        },
+        "intervalsMs": {
+          "n": 960,
+          "median": 16.61,
+          "p99": 17.5768,
+          "max": 19.3975
+        },
+        "above25ms": 0,
+        "idlePercent": {
+          "n": 4,
+          "median": 1.9530304245939958,
+          "p99": null,
+          "max": 2.1484337402409546
+        },
+        "peakBytes": {
+          "n": 4,
+          "median": 393404416,
+          "p99": null,
+          "max": 394551296
+        },
+        "redraws": 0,
+        "drops": 0
+      },
+      "Avalonia": {
+        "selections": {
+          "uiMs": {
+            "n": 480,
+            "median": 1.5730499999999998,
+            "p99": 10.6574,
+            "max": 18.0979
+          },
+          "arrivalMs": {
+            "n": 480,
+            "median": 4.113149999999999,
+            "p99": 12.9705,
+            "max": 19.9838
+          },
+          "uiBytes": {
+            "n": 480,
+            "median": 44268,
+            "p99": 44440,
+            "max": 46776
+          }
+        },
+        "edits": {
+          "uiMs": {
+            "n": 480,
+            "median": 1.0743,
+            "p99": 1.481,
+            "max": 1.5765
+          },
+          "arrivalMs": {
+            "n": 480,
+            "median": 3.6719999999999997,
+            "p99": 4.4752,
+            "max": 5.6939
+          },
+          "uiBytes": {
+            "n": 480,
+            "median": 40416,
+            "p99": 40464,
+            "max": 40712
+          }
+        },
+        "intervalsMs": {
+          "n": 960,
+          "median": 16.610149999999997,
+          "p99": 17.4027,
+          "max": 29.8295
+        },
+        "above25ms": 1,
+        "idlePercent": {
+          "n": 4,
+          "median": 0.048821711047752875,
+          "p99": null,
+          "max": 0.048823547792394464
+        },
+        "peakBytes": {
+          "n": 4,
+          "median": 425287680,
+          "p99": null,
+          "max": 425447424
+        },
+        "redraws": 0,
+        "drops": 0
+      }
+    },
+    "images": {
+      "archivedEditor": "Windows-06484985af564e51a32b4c3bb326dd89",
+      "historical": {
+        "files": 175,
+        "exactData": 41,
+        "captures": 134,
+        "identicalPng": 30,
+        "identicalPixels": 116,
+        "pixels": 91195200,
+        "encodingOnly": 86,
+        "differentPixels": [
+          "Relay/Orbit.png",
+          "Orbit/Orbit.png",
+          "Meridian/Orbit.png",
+          "PrefabAgent/WriteOriginal.png",
+          "PrefabAgent/WritePlaced.png",
+          "PrefabAgent/WriteRunning.png",
+          "PrefabAgent/ReadOriginal.png",
+          "PrefabAgent/ReadPlaced.png",
+          "PrefabAgent/ReadRunning.png",
+          "ModelAgent/WritePlaced.png",
+          "ModelAgent/WriteRunning.png",
+          "ModelAgent/ReadPlaced.png",
+          "ModelAgent/ReadRunning.png",
+          "ModelAgent/ExportPlaced.png",
+          "ModelAgent/ExportRunning.png",
+          "AudioEditor/Bank.png",
+          "AudioEditor/Playing.png",
+          "AudioEditor/Small.png"
+        ]
+      },
+      "rgb": [
+        {
+          "file": "Relay/Orbit.png",
+          "sizeA": "1280x720",
+          "sizeB": "1280x720",
+          "difference": {
+            "pixels": 921600,
+            "change": 14228,
+            "countOverOne": 371,
+            "countOverFour": 41,
+            "countOver16": 2,
+            "alphaDiff": 0,
+            "average": 0.0062156394675925925,
+            "max": 30
+          }
+        },
+        {
+          "file": "Orbit/Orbit.png",
+          "sizeA": "1280x720",
+          "sizeB": "1280x720",
+          "difference": {
+            "pixels": 921600,
+            "change": 34767,
+            "countOverOne": 1175,
+            "countOverFour": 122,
+            "countOver16": 5,
+            "alphaDiff": 0,
+            "average": 0.016019965277777777,
+            "max": 50
+          }
+        },
+        {
+          "file": "Meridian/Orbit.png",
+          "sizeA": "1280x720",
+          "sizeB": "1280x720",
+          "difference": {
+            "pixels": 921600,
+            "change": 44553,
+            "countOverOne": 3947,
+            "countOverFour": 649,
+            "countOver16": 25,
+            "alphaDiff": 0,
+            "average": 0.023613642939814813,
+            "max": 34
+          }
+        },
+        {
+          "file": "PrefabAgent/WriteOriginal.png",
+          "sizeA": "1280x720",
+          "sizeB": "1280x720",
+          "difference": {
+            "pixels": 921600,
+            "change": 338293,
+            "countOverOne": 45082,
+            "countOverFour": 14712,
+            "countOver16": 2042,
+            "alphaDiff": 0,
+            "average": 0.31474645543981483,
+            "max": 199
+          }
+        },
+        {
+          "file": "PrefabAgent/WritePlaced.png",
+          "sizeA": "1280x720",
+          "sizeB": "1280x720",
+          "difference": {
+            "pixels": 921600,
+            "change": 551734,
+            "countOverOne": 117064,
+            "countOverFour": 36688,
+            "countOver16": 7871,
+            "alphaDiff": 0,
+            "average": 0.7332921006944444,
+            "max": 241
+          }
+        },
+        {
+          "file": "PrefabAgent/WriteRunning.png",
+          "sizeA": "1280x720",
+          "sizeB": "1280x720",
+          "difference": {
+            "pixels": 921600,
+            "change": 60119,
+            "countOverOne": 7870,
+            "countOverFour": 3100,
+            "countOver16": 509,
+            "alphaDiff": 0,
+            "average": 0.05588252314814815,
+            "max": 207
+          }
+        },
+        {
+          "file": "PrefabAgent/ReadOriginal.png",
+          "sizeA": "1280x720",
+          "sizeB": "1280x720",
+          "difference": {
+            "pixels": 921600,
+            "change": 338293,
+            "countOverOne": 45082,
+            "countOverFour": 14712,
+            "countOver16": 2042,
+            "alphaDiff": 0,
+            "average": 0.31474645543981483,
+            "max": 199
+          }
+        },
+        {
+          "file": "PrefabAgent/ReadPlaced.png",
+          "sizeA": "1280x720",
+          "sizeB": "1280x720",
+          "difference": {
+            "pixels": 921600,
+            "change": 551734,
+            "countOverOne": 117064,
+            "countOverFour": 36688,
+            "countOver16": 7871,
+            "alphaDiff": 0,
+            "average": 0.7332921006944444,
+            "max": 241
+          }
+        },
+        {
+          "file": "PrefabAgent/ReadRunning.png",
+          "sizeA": "1280x720",
+          "sizeB": "1280x720",
+          "difference": {
+            "pixels": 921600,
+            "change": 60119,
+            "countOverOne": 7870,
+            "countOverFour": 3100,
+            "countOver16": 509,
+            "alphaDiff": 0,
+            "average": 0.05588252314814815,
+            "max": 207
+          }
+        },
+        {
+          "file": "ModelAgent/WritePlaced.png",
+          "sizeA": "1280x720",
+          "sizeB": "1280x720",
+          "difference": {
+            "pixels": 921600,
+            "change": 65649,
+            "countOverOne": 31727,
+            "countOverFour": 18113,
+            "countOver16": 5870,
+            "alphaDiff": 0,
+            "average": 0.2952173755787037,
+            "max": 228
+          }
+        },
+        {
+          "file": "ModelAgent/WriteRunning.png",
+          "sizeA": "1280x720",
+          "sizeB": "1280x720",
+          "difference": {
+            "pixels": 921600,
+            "change": 7442,
+            "countOverOne": 1904,
+            "countOverFour": 632,
+            "countOver16": 128,
+            "alphaDiff": 0,
+            "average": 0.008986183449074075,
+            "max": 167
+          }
+        },
+        {
+          "file": "ModelAgent/ReadPlaced.png",
+          "sizeA": "1280x720",
+          "sizeB": "1280x720",
+          "difference": {
+            "pixels": 921600,
+            "change": 65649,
+            "countOverOne": 31727,
+            "countOverFour": 18113,
+            "countOver16": 5870,
+            "alphaDiff": 0,
+            "average": 0.2952173755787037,
+            "max": 228
+          }
+        },
+        {
+          "file": "ModelAgent/ReadRunning.png",
+          "sizeA": "1280x720",
+          "sizeB": "1280x720",
+          "difference": {
+            "pixels": 921600,
+            "change": 7442,
+            "countOverOne": 1904,
+            "countOverFour": 632,
+            "countOver16": 128,
+            "alphaDiff": 0,
+            "average": 0.008986183449074075,
+            "max": 167
+          }
+        },
+        {
+          "file": "ModelAgent/ExportPlaced.png",
+          "sizeA": "1280x720",
+          "sizeB": "1280x720",
+          "difference": {
+            "pixels": 921600,
+            "change": 65649,
+            "countOverOne": 31727,
+            "countOverFour": 18113,
+            "countOver16": 5870,
+            "alphaDiff": 0,
+            "average": 0.2952173755787037,
+            "max": 228
+          }
+        },
+        {
+          "file": "ModelAgent/ExportRunning.png",
+          "sizeA": "1280x720",
+          "sizeB": "1280x720",
+          "difference": {
+            "pixels": 921600,
+            "change": 7442,
+            "countOverOne": 1904,
+            "countOverFour": 632,
+            "countOver16": 128,
+            "alphaDiff": 0,
+            "average": 0.008986183449074075,
+            "max": 167
+          }
+        },
+        {
+          "file": "AudioEditor/Bank.png",
+          "sizeA": "790x510",
+          "sizeB": "790x510",
+          "difference": {
+            "pixels": 402900,
+            "change": 402900,
+            "countOverOne": 402900,
+            "countOverFour": 329057,
+            "countOver16": 96548,
+            "alphaDiff": 4524,
+            "average": 16.968285761562008,
+            "max": 225
+          }
+        },
+        {
+          "file": "AudioEditor/Playing.png",
+          "sizeA": "790x510",
+          "sizeB": "790x510",
+          "difference": {
+            "pixels": 402900,
+            "change": 402900,
+            "countOverOne": 402900,
+            "countOverFour": 329733,
+            "countOver16": 97322,
+            "alphaDiff": 4674,
+            "average": 17.04166377099363,
+            "max": 225
+          }
+        },
+        {
+          "file": "AudioEditor/Small.png",
+          "sizeA": "620x424",
+          "sizeB": "620x423",
+          "difference": null
+        }
+      ],
+      "liveSteps": 300,
+      "viewingAngles": [
+        {
+          "sample": "Relay",
+          "sha256": "98107E3D3B825B10F663A0785912A01F8E5901261CC83344FA4FD08304546552"
+        },
+        {
+          "sample": "Orbit",
+          "sha256": "FA189F5F5C58E1405305DD6D87FED863517DE0AE02105CEFA7C10EEA54A573FE"
+        },
+        {
+          "sample": "Meridian",
+          "sha256": "D6A3E7C7880DE83FEB9EEEC29596FDBB0C4D544049B8477799131DA33C715768"
+        }
+      ],
+      "comparisonKit": "Phase3-Navigation",
+      "readerChecks": [
+        {
+          "name": "PreviousAvalonia",
+          "fixture": "PrefabAgent",
+          "editorSha256": "F181FEECF677DCDFB4414E4D5E874559A10D93F6DA7B588A7DEB9E7B22990FE9",
+          "server": {
+            "name": "Cosmic",
+            "version": "0.1.0-dev.1"
+          },
+          "calls": 103,
+          "screens": {
+            "Original": {
+              "actual": "9CF278BD655598D0548C208F94688F335E5B5BED19E546F3F5DF953A1DB50ED9",
+              "expected": "9CF278BD655598D0548C208F94688F335E5B5BED19E546F3F5DF953A1DB50ED9",
+              "matched": true
+            },
+            "Placed": {
+              "actual": "A798140E7FC3100B31886F183AE7BC584902FDD9BCBEB425CE380CBCE08F6C1D",
+              "expected": "A798140E7FC3100B31886F183AE7BC584902FDD9BCBEB425CE380CBCE08F6C1D",
+              "matched": true
+            },
+            "Running": {
+              "actual": "7698303C228897301CDF154457B3FD7EEDAAEB7498A4438F86FB8E0D54874116",
+              "expected": "7698303C228897301CDF154457B3FD7EEDAAEB7498A4438F86FB8E0D54874116",
+              "matched": true
+            }
+          }
+        },
+        {
+          "name": "PreviousAvalonia",
+          "fixture": "ModelAgent",
+          "editorSha256": "F181FEECF677DCDFB4414E4D5E874559A10D93F6DA7B588A7DEB9E7B22990FE9",
+          "server": {
+            "name": "Cosmic",
+            "version": "0.1.0-dev.1"
+          },
+          "calls": 78,
+          "screens": {
+            "Initial": {
+              "actual": "A808A16BED8D3930D3687C17617C64A373CB4FB5F3A3EBFB6F461CA850E7E44A",
+              "expected": "A808A16BED8D3930D3687C17617C64A373CB4FB5F3A3EBFB6F461CA850E7E44A",
+              "matched": true
+            },
+            "Placed": {
+              "actual": "5B13C71E7AEEB0201350DB49745B12AD22777264D0B9B51A1C036C446FFBEB6F",
+              "expected": "5B13C71E7AEEB0201350DB49745B12AD22777264D0B9B51A1C036C446FFBEB6F",
+              "matched": true
+            },
+            "Running": {
+              "actual": "D8D21A084AAA72BF292292C67C1F26B6CAB8C8D1051FCF24BB7C333B997C7BE6",
+              "expected": "D8D21A084AAA72BF292292C67C1F26B6CAB8C8D1051FCF24BB7C333B997C7BE6",
+              "matched": true
+            }
+          }
+        },
+        {
+          "name": "Current",
+          "fixture": "PrefabAgent",
+          "editorSha256": "17F925064DCB7C815E42CD7803C94A3E30593A90E5E3A80BAE488D23A34C5425",
+          "server": {
+            "name": "Cosmic",
+            "version": "0.1.0-dev.1"
+          },
+          "calls": 106,
+          "screens": {
+            "Original": {
+              "actual": "9CF278BD655598D0548C208F94688F335E5B5BED19E546F3F5DF953A1DB50ED9",
+              "expected": "9CF278BD655598D0548C208F94688F335E5B5BED19E546F3F5DF953A1DB50ED9",
+              "matched": true
+            },
+            "Placed": {
+              "actual": "A798140E7FC3100B31886F183AE7BC584902FDD9BCBEB425CE380CBCE08F6C1D",
+              "expected": "A798140E7FC3100B31886F183AE7BC584902FDD9BCBEB425CE380CBCE08F6C1D",
+              "matched": true
+            },
+            "Running": {
+              "actual": "7698303C228897301CDF154457B3FD7EEDAAEB7498A4438F86FB8E0D54874116",
+              "expected": "7698303C228897301CDF154457B3FD7EEDAAEB7498A4438F86FB8E0D54874116",
+              "matched": true
+            }
+          }
+        },
+        {
+          "name": "Current",
+          "fixture": "ModelAgent",
+          "editorSha256": "17F925064DCB7C815E42CD7803C94A3E30593A90E5E3A80BAE488D23A34C5425",
+          "server": {
+            "name": "Cosmic",
+            "version": "0.1.0-dev.1"
+          },
+          "calls": 82,
+          "screens": {
+            "Initial": {
+              "actual": "A808A16BED8D3930D3687C17617C64A373CB4FB5F3A3EBFB6F461CA850E7E44A",
+              "expected": "A808A16BED8D3930D3687C17617C64A373CB4FB5F3A3EBFB6F461CA850E7E44A",
+              "matched": true
+            },
+            "Placed": {
+              "actual": "5B13C71E7AEEB0201350DB49745B12AD22777264D0B9B51A1C036C446FFBEB6F",
+              "expected": "5B13C71E7AEEB0201350DB49745B12AD22777264D0B9B51A1C036C446FFBEB6F",
+              "matched": true
+            },
+            "Running": {
+              "actual": "D8D21A084AAA72BF292292C67C1F26B6CAB8C8D1051FCF24BB7C333B997C7BE6",
+              "expected": "D8D21A084AAA72BF292292C67C1F26B6CAB8C8D1051FCF24BB7C333B997C7BE6",
+              "matched": true
+            }
+          }
+        }
+      ]
+    }
+  },
+  "screenshots": [
+    {
+      "file": "StudioReview/Followups/Meridian.png",
+      "sha256": "D98B6ED546D85EF1F0128700166ADD2E76857EEEB02C6C27DD25C23BAA5CC038",
+      "bytes": 964300,
+      "evidence": "out/Tests/Windows-1ae4d515e7b543c4b0c990790eaef449/Studio/Workbench/Views/Studio.png"
+    },
+    {
+      "file": "StudioReview/Images/01-bellwater.png",
+      "sha256": "058B0FEA78BA65DF3657EE186AA564622D46DBAA126BCB95DAC8DE4A029B1F40",
+      "bytes": 733996,
+      "evidence": "out/Phase3/ReleaseCreators/human/Create/Workspace.png"
+    },
+    {
+      "file": "StudioReview/Followups/AudioMonitor.png",
+      "sha256": "1AD3773EC91E61616778DB929CCAD3FC4AEA51CD4CB7597F67A172ED881C1DF4",
+      "bytes": 26903,
+      "evidence": "out/Tests/Windows-1ae4d515e7b543c4b0c990790eaef449/Studio/AudioEditor/Playing.png"
+    },
+    {
+      "file": "StudioReview/Images/16-winning-frame.png",
+      "sha256": "D6DCC89DA5D63630319C6B59FB52968E1BBCE6EEEF64C98EB1F6765B71DC08F4",
+      "bytes": 677629,
+      "evidence": "out/Phase3/Phase3-Studio/Win.png"
+    },
+    {
+      "file": "StudioReview/Followups/Code.png",
+      "sha256": "CECEC7EB33F22F7A6FD7BB04CE1D62C394317B4515FD6B0F28CC733965FE1B4F",
+      "bytes": 181654,
+      "evidence": "out/Phase3/ReleaseCreators/human/Create/Skipper.png"
+    },
+    {
+      "file": "StudioReview/Followups/GameViews.png",
+      "sha256": "251014BCA0433E99A5F26485076014540DCCE5EC7E3C7262A2041BCC3FC4BB5A",
+      "bytes": 950834,
+      "evidence": "out/Tests/Windows-1ae4d515e7b543c4b0c990790eaef449/Studio/Workbench/Views/DualGame.png"
+    },
+    {
+      "file": "StudioReview/Images/25-verified-extraction.png",
+      "sha256": "8659FD6D06EDA2D8BC82DC85A1BB02B197683FF3AAC21E12C0AE3BFF22D71106",
+      "bytes": 717870,
+      "evidence": "out/Phase3/Phase3-Studio/Window/Studio.png"
+    }
+  ],
+  "verificationScripts": "9e2e70d2c74c274f728573cd0ee1a02bf6dfbb7c",
+  "gallery": {
+    "file": "StudioReview/Single.html",
+    "version": "Chrome/160.0.8195.45",
+    "widths": [
+      1440,
+      950,
+      390,
+      320
+    ],
+    "images": 7,
+    "blocks": 30,
+    "requests": 32,
+    "remoteRequests": 0,
+    "keyboard": true,
+    "comparisonAndFrameControlsChecked": true
+  },
+  "extended": {
+    "run": "out/Phase3/Single01/ExtendedFinal",
+    "summary": {
+      "status": "Passed",
+      "seconds": 2548.4043355,
+      "stages": 78,
+      "requested": null,
+      "interactive": false,
+      "issues": [],
+      "bytes": 2296637142,
+      "freeBefore": 560604774400,
+      "freeAfter": 558272593920
+    },
+    "stages": [
+      {
+        "stage": "Edit",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 12.5332296
+      },
+      {
+        "stage": "Drag",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 9.2445795
+      },
+      {
+        "stage": "UI",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 8.1823018
+      },
+      {
+        "stage": "Packages",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 3.5666406
+      },
+      {
+        "stage": "PackageStudio",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 17.9348887
+      },
+      {
+        "stage": "Isolation",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 31.1014829
+      },
+      {
+        "stage": "Extension-unknown",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 6.5287118
+      },
+      {
+        "stage": "Extension-safe",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 3.1252222
+      },
+      {
+        "stage": "Extension-limited",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 7.5243028
+      },
+      {
+        "stage": "Extension-standard",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 14.9479896
+      },
+      {
+        "stage": "Extension-full",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 28.9942914
+      },
+      {
+        "stage": "ToolInterrupted",
+        "exitCode": 37,
+        "expected": 37,
+        "seconds": 7.9439639
+      },
+      {
+        "stage": "Tool-repair",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 2.5073303
+      },
+      {
+        "stage": "Tool-promote",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 15.9804018
+      },
+      {
+        "stage": "SceneInterrupted",
+        "exitCode": 73,
+        "expected": 73,
+        "seconds": 8.1715279
+      },
+      {
+        "stage": "Restore",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 5.5371614
+      },
+      {
+        "stage": "Dock",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 5.1788428
+      },
+      {
+        "stage": "Guide",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 4.7517765
+      },
+      {
+        "stage": "Workspace-design",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 16.9965942
+      },
+      {
+        "stage": "Workspace-copy",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 6.8454952
+      },
+      {
+        "stage": "Workspace-restart",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 4.636416
+      },
+      {
+        "stage": "Workspace-recover",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 5.1019428
+      },
+      {
+        "stage": "Workspace-recheck",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 2.6717361
+      },
+      {
+        "stage": "SceneNavigation",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 7.6497993
+      },
+      {
+        "stage": "ViewportPaint",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 8.3194277
+      },
+      {
+        "stage": "Views",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 25.1792409
+      },
+      {
+        "stage": "Cadence",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 24.2346644
+      },
+      {
+        "stage": "Inspector",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 14.6395176
+      },
+      {
+        "stage": "Content",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 11.1673243
+      },
+      {
+        "stage": "Capacity",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 1.2824573
+      },
+      {
+        "stage": "World-create",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 7.7451559
+      },
+      {
+        "stage": "World-reopen",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 3.3624561
+      },
+      {
+        "stage": "World-damaged",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 6.0545107
+      },
+      {
+        "stage": "Debug",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 23.6869646
+      },
+      {
+        "stage": "Shader",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 1.1958094
+      },
+      {
+        "stage": "Material-create",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 7.482941
+      },
+      {
+        "stage": "Material-ui",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 10.7174093
+      },
+      {
+        "stage": "Material-reopen",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 8.8057166
+      },
+      {
+        "stage": "Timeline-create",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 10.1899436
+      },
+      {
+        "stage": "Timeline-reopen",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 11.9665696
+      },
+      {
+        "stage": "Physics-create",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 7.5731147
+      },
+      {
+        "stage": "Physics-reopen",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 8.8310238
+      },
+      {
+        "stage": "Physics-relay",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 4.9115794
+      },
+      {
+        "stage": "Designer-create",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 23.7333015
+      },
+      {
+        "stage": "Designer-reopen",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 8.716988
+      },
+      {
+        "stage": "Designer-profile",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 5.3249204
+      },
+      {
+        "stage": "Designer-tool",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 3.7185395
+      },
+      {
+        "stage": "Museum-1280",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 1.1788599
+      },
+      {
+        "stage": "Overlay-1280",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 0.1897428
+      },
+      {
+        "stage": "Museum-1680",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 1.1536237
+      },
+      {
+        "stage": "Overlay-1680",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 0.1698969
+      },
+      {
+        "stage": "Agent",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 28.0382326
+      },
+      {
+        "stage": "AgentPlayer",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 1.6156861
+      },
+      {
+        "stage": "Load",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 41.4055825
+      },
+      {
+        "stage": "Health",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 0.6325978
+      },
+      {
+        "stage": "Startup",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 7.4976599
+      },
+      {
+        "stage": "Home",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 1.7926819
+      },
+      {
+        "stage": "Open-0",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 6.7349557
+      },
+      {
+        "stage": "Open-1",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 2.8698942
+      },
+      {
+        "stage": "Open-2",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 2.5632415
+      },
+      {
+        "stage": "Open-3",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 2.5811301
+      },
+      {
+        "stage": "Open-4",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 2.8134828
+      },
+      {
+        "stage": "Open-5",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 2.6084244
+      },
+      {
+        "stage": "Checkout",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 10.3382356
+      },
+      {
+        "stage": "Feature-folder",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 20.0833314
+      },
+      {
+        "stage": "Feature-package",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 14.0803905
+      },
+      {
+        "stage": "Feature-trust-required",
+        "exitCode": 1,
+        "expected": 1,
+        "seconds": 0.3298151
+      },
+      {
+        "stage": "Feature-grant-required",
+        "exitCode": 1,
+        "expected": 1,
+        "seconds": 0.2865733
+      },
+      {
+        "stage": "Feature-kit",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 3.2403136
+      },
+      {
+        "stage": "Feature-fresh-output",
+        "exitCode": 1,
+        "expected": 1,
+        "seconds": 3.4116614
+      },
+      {
+        "stage": "Feature-publish-in-use",
+        "exitCode": 1,
+        "expected": 1,
+        "seconds": 3.9018312
+      },
+      {
+        "stage": "Feature-rebuild",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 3.880175
+      },
+      {
+        "stage": "Source",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 17.0774659
+      },
+      {
+        "stage": "Build",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 19.4200542
+      },
+      {
+        "stage": "ProfilePlayer",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 1.3757316
+      },
+      {
+        "stage": "Profiler",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 32.8792183
+      },
+      {
+        "stage": "Orbit",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 15.0422544
+      },
+      {
+        "stage": "Lifetime",
+        "exitCode": 0,
+        "expected": 0,
+        "seconds": 1820.2578407
+      }
+    ],
+    "inspector": {
+      "count": 262144,
+      "initial": 32,
+      "afterScroll": 4246,
+      "attached": 32,
+      "launchMs": 7503.1176,
+      "scrollBytes": 36124256,
+      "cells": 33,
+      "selectionAndLayoutMs": {
+        "n": 120,
+        "median": 5.4108,
+        "p99": 9.3462,
+        "worst": 41.8215
+      },
+      "searchAndLayoutMs": {
+        "n": 20,
+        "median": 13.7933,
+        "p99": null,
+        "worst": 23.556
+      },
+      "backgroundSearchMs": {
+        "n": 100,
+        "median": 4.3121,
+        "p99": 9.0113,
+        "worst": 9.3507
+      },
+      "memoryStart": 1257410560,
+      "memoryEnd": 1492594688,
+      "bytesAllocated": 86369240
+    },
+    "sceneCamera": {
+      "tested": 17,
+      "eyeTravelDuringLook": 0,
+      "pivotTravelDuringOrbit": 0,
+      "lookMs": {
+        "n": 120,
+        "median": 2.8037,
+        "p99": 3.7147,
+        "worst": 3.7558
+      },
+      "orbitMs": {
+        "n": 120,
+        "median": 2.7369,
+        "p99": 3.6432,
+        "worst": 3.6724
+      }
+    },
+    "paint": {
+      "checked": 36,
+      "pixels": 13843936,
+      "stale": 0,
+      "play": {
+        "firstFrame": 6,
+        "lastFrame": 60,
+        "changedPixels": 21911
+      }
+    },
+    "launch": {
+      "firstReadyMs": 6227.203399999999,
+      "cachedReadyMedianMs": 2158.9613,
+      "cachedTrials": 5,
+      "peakBytes": 421593088,
+      "renderScale": 1.5
+    },
+    "mcp": {
+      "duration": 20.0100881,
+      "batches": 419,
+      "perSecond": 125.63662825652426,
+      "latencyMs": {
+        "n": 2514,
+        "median": 0.1631,
+        "p99": 0.6472,
+        "worst": 8.4108
+      }
+    },
+    "meridian": {
+      "host": "Avalonia",
+      "scale": 1.5,
+      "game": "Meridian",
+      "viewport": "1280x720",
+      "raster": true,
+      "selectionWarmup": 20,
+      "trials": 120,
+      "selection": {
+        "ui": {
+          "Median": 1.98325,
+          "P99": 9.0472,
+          "Max": 17.4011
+        },
+        "arrival": {
+          "Median": 4.9162,
+          "P99": 9.6588,
+          "Max": 18.2891
+        },
+        "bytes": {
+          "Median": 44148,
+          "P99": 44392,
+          "Max": 44392
+        }
+      },
+      "edit": {
+        "ui": {
+          "Median": 1.35305,
+          "P99": 1.9102,
+          "Max": 2.1339
+        },
+        "arrival": {
+          "Median": 4.3734,
+          "P99": 5.3408,
+          "Max": 5.7576
+        },
+        "bytes": {
+          "Median": 40440,
+          "P99": 40808,
+          "Max": 40808
+        }
+      },
+      "idleFrames": 0,
+      "idlePercent": 0,
+      "playFirstMs": 49.9437,
+      "frames": 240,
+      "dropped": 0,
+      "interval": {
+        "Median": 16.6053,
+        "P99": 17.819,
+        "Max": 30.1494
+      },
+      "worker": {
+        "Median": 1.86035,
+        "P99": 2.2771,
+        "Max": 2.7241
+      },
+      "transfer": {
+        "Median": 0.23725000000000002,
+        "P99": 0.5198,
+        "Max": 0.556
+      },
+      "memoryDelta": 47804416,
+      "peakWorkingSet": 438575104,
+      "heapDelta": 8548456
+    },
+    "play": {
+      "cycles": 120,
+      "frames": 108000,
+      "ticks": 216065,
+      "lost": 0,
+      "seconds": 1800.5666927,
+      "hz": 59.981116188510065,
+      "cpuPercent": 1.6725962475924678,
+      "allocated": 919223048,
+      "bytesPerFrame": 8511.324518518519,
+      "above25ms": 38,
+      "above40ms": 7,
+      "launch": {
+        "n": 121,
+        "median": 17.6234,
+        "p99": 44.8357,
+        "worst": 60.7071
+      },
+      "stop": {
+        "n": 121,
+        "median": 18.102,
+        "p99": 48.2181,
+        "worst": 222.1118
+      },
+      "pacing": {
+        "count": 108000,
+        "medianMs": 16.6395,
+        "p99Ms": 18.0175,
+        "worstMs": 52.6816
+      },
+      "draw": {
+        "count": 108000,
+        "medianMs": 3.0509,
+        "p99Ms": 4.4218,
+        "worstMs": 41.1105
+      },
+      "copy": {
+        "count": 108000,
+        "medianMs": 0.2678,
+        "p99Ms": 0.6697,
+        "worstMs": 3.0679
+      },
+      "samples": [
+        {
+          "stage": "Initial",
+          "timeSeconds": 4.25,
+          "managed": 22566064,
+          "working": 479318016,
+          "peak": 504279040,
+          "privateBytes": 1220366336,
+          "handles": 984,
+          "threads": 106,
+          "allocation": 33418416,
+          "gen2": 3,
+          "allocations": 1,
+          "transfers": 0,
+          "delayedTransfers": 0,
+          "scene": 1,
+          "game": 0
+        },
+        {
+          "stage": "After 1",
+          "timeSeconds": 4.40625,
+          "managed": 23109768,
+          "working": 489766912,
+          "peak": 504279040,
+          "privateBytes": 1378795520,
+          "handles": 992,
+          "threads": 106,
+          "allocation": 35326312,
+          "gen2": 5,
+          "allocations": 1,
+          "transfers": 2,
+          "delayedTransfers": 0,
+          "scene": 2,
+          "game": 5
+        },
+        {
+          "stage": "After 20",
+          "timeSeconds": 7.296875,
+          "managed": 23114424,
+          "working": 495935488,
+          "peak": 511664128,
+          "privateBytes": 1498525696,
+          "handles": 992,
+          "threads": 106,
+          "allocation": 64920672,
+          "gen2": 7,
+          "allocations": 1,
+          "transfers": 40,
+          "delayedTransfers": 6,
+          "scene": 21,
+          "game": 91
+        },
+        {
+          "stage": "After 40",
+          "timeSeconds": 11.359375,
+          "managed": 23115592,
+          "working": 458973184,
+          "peak": 511664128,
+          "privateBytes": 1322209280,
+          "handles": 992,
+          "threads": 106,
+          "allocation": 96039872,
+          "gen2": 9,
+          "allocations": 1,
+          "transfers": 80,
+          "delayedTransfers": 11,
+          "scene": 41,
+          "game": 184
+        },
+        {
+          "stage": "After 60",
+          "timeSeconds": 14.9375,
+          "managed": 23116648,
+          "working": 464502784,
+          "peak": 511664128,
+          "privateBytes": 1324834816,
+          "handles": 993,
+          "threads": 106,
+          "allocation": 127004752,
+          "gen2": 11,
+          "allocations": 1,
+          "transfers": 120,
+          "delayedTransfers": 13,
+          "scene": 61,
+          "game": 270
+        },
+        {
+          "stage": "After 80",
+          "timeSeconds": 16.875,
+          "managed": 23096128,
+          "working": 465031168,
+          "peak": 511664128,
+          "privateBytes": 1325371392,
+          "handles": 996,
+          "threads": 106,
+          "allocation": 157928080,
+          "gen2": 13,
+          "allocations": 1,
+          "transfers": 160,
+          "delayedTransfers": 15,
+          "scene": 81,
+          "game": 368
+        },
+        {
+          "stage": "After 100",
+          "timeSeconds": 18.359375,
+          "managed": 23081632,
+          "working": 459608064,
+          "peak": 511664128,
+          "privateBytes": 1321451520,
+          "handles": 996,
+          "threads": 106,
+          "allocation": 188813216,
+          "gen2": 15,
+          "allocations": 1,
+          "transfers": 200,
+          "delayedTransfers": 17,
+          "scene": 101,
+          "game": 465
+        },
+        {
+          "stage": "After 120",
+          "timeSeconds": 19.65625,
+          "managed": 23080696,
+          "working": 456663040,
+          "peak": 511664128,
+          "privateBytes": 1319923712,
+          "handles": 996,
+          "threads": 106,
+          "allocation": 219722992,
+          "gen2": 17,
+          "allocations": 1,
+          "transfers": 240,
+          "delayedTransfers": 20,
+          "scene": 121,
+          "game": 558
+        },
+        {
+          "stage": "Before sustained Play",
+          "timeSeconds": 20.53125,
+          "managed": 25040920,
+          "working": 454590464,
+          "peak": 511664128,
+          "privateBytes": 1312718848,
+          "handles": 998,
+          "threads": 106,
+          "allocation": 221655264,
+          "gen2": 17,
+          "allocations": 1,
+          "transfers": 241,
+          "delayedTransfers": 20,
+          "scene": 121,
+          "game": 680
+        },
+        {
+          "stage": "Sustained minute 1",
+          "timeSeconds": 37.09375,
+          "managed": 39271760,
+          "working": 457560064,
+          "peak": 511664128,
+          "privateBytes": 1312919552,
+          "handles": 981,
+          "threads": 97,
+          "allocation": 252074680,
+          "gen2": 17,
+          "allocations": 1,
+          "transfers": 241,
+          "delayedTransfers": 20,
+          "scene": 121,
+          "game": 4281
+        },
+        {
+          "stage": "Sustained minute 2",
+          "timeSeconds": 52.578125,
+          "managed": 36423432,
+          "working": 458469376,
+          "peak": 511664128,
+          "privateBytes": 1312903168,
+          "handles": 979,
+          "threads": 95,
+          "allocation": 282555432,
+          "gen2": 17,
+          "allocations": 1,
+          "transfers": 241,
+          "delayedTransfers": 20,
+          "scene": 121,
+          "game": 7882
+        },
+        {
+          "stage": "Sustained minute 3",
+          "timeSeconds": 67.96875,
+          "managed": 33642752,
+          "working": 457895936,
+          "peak": 511664128,
+          "privateBytes": 1312837632,
+          "handles": 979,
+          "threads": 95,
+          "allocation": 313070440,
+          "gen2": 17,
+          "allocations": 1,
+          "transfers": 241,
+          "delayedTransfers": 20,
+          "scene": 121,
+          "game": 11483
+        },
+        {
+          "stage": "Sustained minute 4",
+          "timeSeconds": 82.296875,
+          "managed": 30937832,
+          "working": 458670080,
+          "peak": 511664128,
+          "privateBytes": 1312894976,
+          "handles": 979,
+          "threads": 95,
+          "allocation": 343654912,
+          "gen2": 17,
+          "allocations": 1,
+          "transfers": 241,
+          "delayedTransfers": 20,
+          "scene": 121,
+          "game": 15071
+        },
+        {
+          "stage": "Sustained minute 5",
+          "timeSeconds": 97.296875,
+          "managed": 28809608,
+          "working": 459784192,
+          "peak": 511664128,
+          "privateBytes": 1312985088,
+          "handles": 988,
+          "threads": 98,
+          "allocation": 374786208,
+          "gen2": 17,
+          "allocations": 1,
+          "transfers": 241,
+          "delayedTransfers": 20,
+          "scene": 121,
+          "game": 18671
+        },
+        {
+          "stage": "Sustained minute 6",
+          "timeSeconds": 112.9375,
+          "managed": 26683752,
+          "working": 460038144,
+          "peak": 511664128,
+          "privateBytes": 1312948224,
+          "handles": 987,
+          "threads": 97,
+          "allocation": 405913984,
+          "gen2": 17,
+          "allocations": 1,
+          "transfers": 241,
+          "delayedTransfers": 20,
+          "scene": 121,
+          "game": 22272
+        },
+        {
+          "stage": "Sustained minute 7",
+          "timeSeconds": 128.046875,
+          "managed": 24535504,
+          "working": 460013568,
+          "peak": 511664128,
+          "privateBytes": 1312854016,
+          "handles": 981,
+          "threads": 95,
+          "allocation": 437028584,
+          "gen2": 17,
+          "allocations": 1,
+          "transfers": 241,
+          "delayedTransfers": 20,
+          "scene": 121,
+          "game": 25873
+        },
+        {
+          "stage": "Sustained minute 8",
+          "timeSeconds": 143.671875,
+          "managed": 39035984,
+          "working": 460763136,
+          "peak": 511664128,
+          "privateBytes": 1313538048,
+          "handles": 981,
+          "threads": 95,
+          "allocation": 468142456,
+          "gen2": 17,
+          "allocations": 1,
+          "transfers": 241,
+          "delayedTransfers": 20,
+          "scene": 121,
+          "game": 29474
+        },
+        {
+          "stage": "Sustained minute 9",
+          "timeSeconds": 159,
+          "managed": 36778760,
+          "working": 460898304,
+          "peak": 511664128,
+          "privateBytes": 1313632256,
+          "handles": 981,
+          "threads": 95,
+          "allocation": 499272400,
+          "gen2": 17,
+          "allocations": 1,
+          "transfers": 241,
+          "delayedTransfers": 20,
+          "scene": 121,
+          "game": 33075
+        },
+        {
+          "stage": "Sustained minute 10",
+          "timeSeconds": 173.171875,
+          "managed": 34624872,
+          "working": 460427264,
+          "peak": 511664128,
+          "privateBytes": 1312972800,
+          "handles": 983,
+          "threads": 96,
+          "allocation": 530382416,
+          "gen2": 17,
+          "allocations": 1,
+          "transfers": 241,
+          "delayedTransfers": 20,
+          "scene": 121,
+          "game": 36675
+        },
+        {
+          "stage": "Sustained minute 11",
+          "timeSeconds": 188.109375,
+          "managed": 30499248,
+          "working": 461348864,
+          "peak": 511664128,
+          "privateBytes": 1314070528,
+          "handles": 973,
+          "threads": 96,
+          "allocation": 561194704,
+          "gen2": 18,
+          "allocations": 1,
+          "transfers": 241,
+          "delayedTransfers": 20,
+          "scene": 121,
+          "game": 40276
+        },
+        {
+          "stage": "Sustained minute 12",
+          "timeSeconds": 204.078125,
+          "managed": 27857976,
+          "working": 461889536,
+          "peak": 511664128,
+          "privateBytes": 1314516992,
+          "handles": 968,
+          "threads": 95,
+          "allocation": 590842128,
+          "gen2": 18,
+          "allocations": 1,
+          "transfers": 241,
+          "delayedTransfers": 20,
+          "scene": 121,
+          "game": 43876
+        },
+        {
+          "stage": "Sustained minute 13",
+          "timeSeconds": 224.984375,
+          "managed": 24562824,
+          "working": 461029376,
+          "peak": 511664128,
+          "privateBytes": 1314107392,
+          "handles": 968,
+          "threads": 95,
+          "allocation": 620834408,
+          "gen2": 18,
+          "allocations": 1,
+          "transfers": 241,
+          "delayedTransfers": 20,
+          "scene": 121,
+          "game": 47476
+        },
+        {
+          "stage": "Sustained minute 14",
+          "timeSeconds": 242.140625,
+          "managed": 38369592,
+          "working": 461099008,
+          "peak": 511664128,
+          "privateBytes": 1333334016,
+          "handles": 970,
+          "threads": 95,
+          "allocation": 651266024,
+          "gen2": 18,
+          "allocations": 1,
+          "transfers": 241,
+          "delayedTransfers": 20,
+          "scene": 121,
+          "game": 51077
+        },
+        {
+          "stage": "Sustained minute 15",
+          "timeSeconds": 259.015625,
+          "managed": 35569240,
+          "working": 461893632,
+          "peak": 511664128,
+          "privateBytes": 1314107392,
+          "handles": 970,
+          "threads": 95,
+          "allocation": 681764920,
+          "gen2": 18,
+          "allocations": 1,
+          "transfers": 241,
+          "delayedTransfers": 20,
+          "scene": 121,
+          "game": 54678
+        },
+        {
+          "stage": "Sustained minute 16",
+          "timeSeconds": 274.953125,
+          "managed": 32754888,
+          "working": 461361152,
+          "peak": 511664128,
+          "privateBytes": 1314021376,
+          "handles": 970,
+          "threads": 95,
+          "allocation": 712257088,
+          "gen2": 18,
+          "allocations": 1,
+          "transfers": 241,
+          "delayedTransfers": 20,
+          "scene": 121,
+          "game": 58278
+        },
+        {
+          "stage": "Sustained minute 17",
+          "timeSeconds": 291.859375,
+          "managed": 30242688,
+          "working": 463450112,
+          "peak": 511664128,
+          "privateBytes": 1315229696,
+          "handles": 970,
+          "threads": 95,
+          "allocation": 743010808,
+          "gen2": 18,
+          "allocations": 1,
+          "transfers": 241,
+          "delayedTransfers": 20,
+          "scene": 121,
+          "game": 61879
+        },
+        {
+          "stage": "Sustained minute 18",
+          "timeSeconds": 307.6875,
+          "managed": 27300104,
+          "working": 462327808,
+          "peak": 511664128,
+          "privateBytes": 1314107392,
+          "handles": 970,
+          "threads": 95,
+          "allocation": 773514000,
+          "gen2": 18,
+          "allocations": 1,
+          "transfers": 241,
+          "delayedTransfers": 20,
+          "scene": 121,
+          "game": 65480
+        },
+        {
+          "stage": "Sustained minute 19",
+          "timeSeconds": 324.78125,
+          "managed": 24513760,
+          "working": 462385152,
+          "peak": 511664128,
+          "privateBytes": 1314160640,
+          "handles": 977,
+          "threads": 97,
+          "allocation": 804030792,
+          "gen2": 18,
+          "allocations": 1,
+          "transfers": 241,
+          "delayedTransfers": 20,
+          "scene": 121,
+          "game": 69078
+        },
+        {
+          "stage": "Sustained minute 20",
+          "timeSeconds": 340.640625,
+          "managed": 39014216,
+          "working": 462548992,
+          "peak": 511664128,
+          "privateBytes": 1314168832,
+          "handles": 972,
+          "threads": 96,
+          "allocation": 835146784,
+          "gen2": 18,
+          "allocations": 1,
+          "transfers": 241,
+          "delayedTransfers": 20,
+          "scene": 121,
+          "game": 72679
+        },
+        {
+          "stage": "Sustained minute 21",
+          "timeSeconds": 356.5625,
+          "managed": 36882576,
+          "working": 462139392,
+          "peak": 511664128,
+          "privateBytes": 1314234368,
+          "handles": 975,
+          "threads": 96,
+          "allocation": 866264904,
+          "gen2": 18,
+          "allocations": 1,
+          "transfers": 241,
+          "delayedTransfers": 20,
+          "scene": 121,
+          "game": 76279
+        },
+        {
+          "stage": "Sustained minute 22",
+          "timeSeconds": 372.28125,
+          "managed": 34414168,
+          "working": 462282752,
+          "peak": 511664128,
+          "privateBytes": 1314254848,
+          "handles": 975,
+          "threads": 96,
+          "allocation": 897045128,
+          "gen2": 18,
+          "allocations": 1,
+          "transfers": 241,
+          "delayedTransfers": 20,
+          "scene": 121,
+          "game": 79864
+        },
+        {
+          "stage": "Sustained minute 23",
+          "timeSeconds": 388.59375,
+          "managed": 32256600,
+          "working": 462348288,
+          "peak": 511664128,
+          "privateBytes": 1333424128,
+          "handles": 976,
+          "threads": 96,
+          "allocation": 928164456,
+          "gen2": 18,
+          "allocations": 1,
+          "transfers": 241,
+          "delayedTransfers": 20,
+          "scene": 121,
+          "game": 83465
+        },
+        {
+          "stage": "Sustained minute 24",
+          "timeSeconds": 404.484375,
+          "managed": 29418216,
+          "working": 463646720,
+          "peak": 511664128,
+          "privateBytes": 1314811904,
+          "handles": 970,
+          "threads": 95,
+          "allocation": 958724936,
+          "gen2": 18,
+          "allocations": 1,
+          "transfers": 241,
+          "delayedTransfers": 20,
+          "scene": 121,
+          "game": 87066
+        },
+        {
+          "stage": "Sustained minute 25",
+          "timeSeconds": 422.640625,
+          "managed": 25832744,
+          "working": 462630912,
+          "peak": 511664128,
+          "privateBytes": 1314725888,
+          "handles": 970,
+          "threads": 95,
+          "allocation": 988414808,
+          "gen2": 18,
+          "allocations": 1,
+          "transfers": 241,
+          "delayedTransfers": 20,
+          "scene": 121,
+          "game": 90667
+        },
+        {
+          "stage": "Sustained minute 26",
+          "timeSeconds": 440.6875,
+          "managed": 39589496,
+          "working": 462626816,
+          "peak": 511664128,
+          "privateBytes": 1316036608,
+          "handles": 970,
+          "threads": 95,
+          "allocation": 1018797272,
+          "gen2": 18,
+          "allocations": 1,
+          "transfers": 241,
+          "delayedTransfers": 20,
+          "scene": 121,
+          "game": 94267
+        },
+        {
+          "stage": "Sustained minute 27",
+          "timeSeconds": 457.328125,
+          "managed": 36772960,
+          "working": 462249984,
+          "peak": 511664128,
+          "privateBytes": 1315467264,
+          "handles": 970,
+          "threads": 95,
+          "allocation": 1049295000,
+          "gen2": 18,
+          "allocations": 1,
+          "transfers": 241,
+          "delayedTransfers": 20,
+          "scene": 121,
+          "game": 97868
+        },
+        {
+          "stage": "Sustained minute 28",
+          "timeSeconds": 472.53125,
+          "managed": 33977904,
+          "working": 462905344,
+          "peak": 511664128,
+          "privateBytes": 1315950592,
+          "handles": 970,
+          "threads": 95,
+          "allocation": 1079799472,
+          "gen2": 18,
+          "allocations": 1,
+          "transfers": 241,
+          "delayedTransfers": 20,
+          "scene": 121,
+          "game": 101468
+        },
+        {
+          "stage": "Sustained minute 29",
+          "timeSeconds": 487.6875,
+          "managed": 31169264,
+          "working": 463020032,
+          "peak": 511664128,
+          "privateBytes": 1315426304,
+          "handles": 968,
+          "threads": 95,
+          "allocation": 1110293208,
+          "gen2": 18,
+          "allocations": 1,
+          "transfers": 241,
+          "delayedTransfers": 20,
+          "scene": 121,
+          "game": 105069
+        },
+        {
+          "stage": "Sustained minute 30",
+          "timeSeconds": 502.34375,
+          "managed": 28375400,
+          "working": 377290752,
+          "peak": 511664128,
+          "privateBytes": 1316913152,
+          "handles": 968,
+          "threads": 95,
+          "allocation": 1140796808,
+          "gen2": 18,
+          "allocations": 1,
+          "transfers": 241,
+          "delayedTransfers": 20,
+          "scene": 121,
+          "game": 108670
+        },
+        {
+          "stage": "After sustained Play",
+          "timeSeconds": 502.390625,
+          "managed": 28481536,
+          "working": 376279040,
+          "peak": 511664128,
+          "privateBytes": 1315913728,
+          "handles": 973,
+          "threads": 96,
+          "allocation": 1140893792,
+          "gen2": 18,
+          "allocations": 1,
+          "transfers": 241,
+          "delayedTransfers": 20,
+          "scene": 121,
+          "game": 108680
+        },
+        {
+          "stage": "Returned to Edit",
+          "timeSeconds": 502.46875,
+          "managed": 22455440,
+          "working": 383328256,
+          "peak": 511664128,
+          "privateBytes": 1335328768,
+          "handles": 973,
+          "threads": 96,
+          "allocation": 1141728192,
+          "gen2": 20,
+          "allocations": 1,
+          "transfers": 242,
+          "delayedTransfers": 20,
+          "scene": 122,
+          "game": 108680
+        }
+      ],
+      "messages": []
+    },
+    "rawSeries": {
+      "frames": 108000,
+      "sourceSha256": "6B34F13D9718D87BD4A65C05D69ADC176A68A5DB91FDB9C6A8F486F5C46A5F2A",
+      "medianMs": 16.6395,
+      "p95Ms": 17.4445,
+      "p99Ms": 18.0175,
+      "p999Ms": 20.1931,
+      "p9999Ms": 37.1951,
+      "worstMs": 52.6816,
+      "slowestAndNeighbors": [
+        {
+          "index": 13175,
+          "spacingMs": 16.5635,
+          "drawMs": 2.9267,
+          "transferMs": 0.2932
+        },
+        {
+          "index": 13176,
+          "spacingMs": 48.2586,
+          "drawMs": 34.8605,
+          "transferMs": 0.2538
+        },
+        {
+          "index": 13177,
+          "spacingMs": 52.6816,
+          "drawMs": 37.4867,
+          "transferMs": 0.2746
+        },
+        {
+          "index": 13178,
+          "spacingMs": 41.2157,
+          "drawMs": 28.7288,
+          "transferMs": 0.3346
+        },
+        {
+          "index": 13179,
+          "spacingMs": 31.9985,
+          "drawMs": 27.2125,
+          "transferMs": 0.3368
+        }
+      ],
+      "blocksOf3600Frames": [
+        {
+          "firstIndex": 0,
+          "medianMs": 16.64655,
+          "p99Ms": 18.2143,
+          "worstMs": 22.3902,
+          "above25ms": 0
+        },
+        {
+          "firstIndex": 3600,
+          "medianMs": 16.6401,
+          "p99Ms": 18.1877,
+          "worstMs": 26.5883,
+          "above25ms": 1
+        },
+        {
+          "firstIndex": 7200,
+          "medianMs": 16.62185,
+          "p99Ms": 17.9068,
+          "worstMs": 27.2373,
+          "above25ms": 2
+        },
+        {
+          "firstIndex": 10800,
+          "medianMs": 16.64375,
+          "p99Ms": 18.2293,
+          "worstMs": 52.6816,
+          "above25ms": 10
+        },
+        {
+          "firstIndex": 14400,
+          "medianMs": 16.62615,
+          "p99Ms": 17.9421,
+          "worstMs": 21.1474,
+          "above25ms": 0
+        },
+        {
+          "firstIndex": 18000,
+          "medianMs": 16.63315,
+          "p99Ms": 18.1328,
+          "worstMs": 24.4165,
+          "above25ms": 0
+        },
+        {
+          "firstIndex": 21600,
+          "medianMs": 16.6306,
+          "p99Ms": 17.9483,
+          "worstMs": 21.276,
+          "above25ms": 0
+        },
+        {
+          "firstIndex": 25200,
+          "medianMs": 16.624,
+          "p99Ms": 17.9347,
+          "worstMs": 20.009,
+          "above25ms": 0
+        },
+        {
+          "firstIndex": 28800,
+          "medianMs": 16.63355,
+          "p99Ms": 18.01,
+          "worstMs": 26.769,
+          "above25ms": 1
+        },
+        {
+          "firstIndex": 32400,
+          "medianMs": 16.624,
+          "p99Ms": 17.6895,
+          "worstMs": 23.5366,
+          "above25ms": 0
+        },
+        {
+          "firstIndex": 36000,
+          "medianMs": 16.6319,
+          "p99Ms": 18.1415,
+          "worstMs": 37.1951,
+          "above25ms": 5
+        },
+        {
+          "firstIndex": 39600,
+          "medianMs": 16.6364,
+          "p99Ms": 18.0841,
+          "worstMs": 30.2416,
+          "above25ms": 1
+        },
+        {
+          "firstIndex": 43200,
+          "medianMs": 16.66605,
+          "p99Ms": 18.2095,
+          "worstMs": 24.2858,
+          "above25ms": 0
+        },
+        {
+          "firstIndex": 46800,
+          "medianMs": 16.65865,
+          "p99Ms": 17.9557,
+          "worstMs": 20.883,
+          "above25ms": 0
+        },
+        {
+          "firstIndex": 50400,
+          "medianMs": 16.66455,
+          "p99Ms": 17.8348,
+          "worstMs": 20.0967,
+          "above25ms": 0
+        },
+        {
+          "firstIndex": 54000,
+          "medianMs": 16.66335,
+          "p99Ms": 17.9216,
+          "worstMs": 26.3724,
+          "above25ms": 1
+        },
+        {
+          "firstIndex": 57600,
+          "medianMs": 16.6514,
+          "p99Ms": 18.2938,
+          "worstMs": 23.4811,
+          "above25ms": 0
+        },
+        {
+          "firstIndex": 61200,
+          "medianMs": 16.6579,
+          "p99Ms": 17.9817,
+          "worstMs": 19.5873,
+          "above25ms": 0
+        },
+        {
+          "firstIndex": 64800,
+          "medianMs": 16.656,
+          "p99Ms": 18.7684,
+          "worstMs": 37.3047,
+          "above25ms": 4
+        },
+        {
+          "firstIndex": 68400,
+          "medianMs": 16.63635,
+          "p99Ms": 17.8858,
+          "worstMs": 20.1957,
+          "above25ms": 0
+        },
+        {
+          "firstIndex": 72000,
+          "medianMs": 16.63855,
+          "p99Ms": 17.932,
+          "worstMs": 22.512,
+          "above25ms": 0
+        },
+        {
+          "firstIndex": 75600,
+          "medianMs": 16.6402,
+          "p99Ms": 18.3253,
+          "worstMs": 51.0375,
+          "above25ms": 13
+        },
+        {
+          "firstIndex": 79200,
+          "medianMs": 16.63715,
+          "p99Ms": 17.9698,
+          "worstMs": 23.9401,
+          "above25ms": 0
+        },
+        {
+          "firstIndex": 82800,
+          "medianMs": 16.6373,
+          "p99Ms": 18.0377,
+          "worstMs": 21.5045,
+          "above25ms": 0
+        },
+        {
+          "firstIndex": 86400,
+          "medianMs": 16.64335,
+          "p99Ms": 18.153,
+          "worstMs": 21.3189,
+          "above25ms": 0
+        },
+        {
+          "firstIndex": 90000,
+          "medianMs": 16.63255,
+          "p99Ms": 18.0105,
+          "worstMs": 21.9194,
+          "above25ms": 0
+        },
+        {
+          "firstIndex": 93600,
+          "medianMs": 16.66085,
+          "p99Ms": 17.7144,
+          "worstMs": 18.7761,
+          "above25ms": 0
+        },
+        {
+          "firstIndex": 97200,
+          "medianMs": 16.6308,
+          "p99Ms": 17.7677,
+          "worstMs": 24.9665,
+          "above25ms": 0
+        },
+        {
+          "firstIndex": 100800,
+          "medianMs": 16.6288,
+          "p99Ms": 17.7954,
+          "worstMs": 21.0228,
+          "above25ms": 0
+        },
+        {
+          "firstIndex": 104400,
+          "medianMs": 16.6362,
+          "p99Ms": 17.695,
+          "worstMs": 19.6636,
+          "above25ms": 0
+        }
+      ],
+      "managedEditDeltaBytes": -110624,
+      "workingEditDeltaBytes": -95989760,
+      "privateEditDeltaBytes": 114962432,
+      "privatePlayDeltaBytes": 3194880,
+      "workingPlayDeltaBytes": -78311424,
+      "handleDelta": -11,
+      "peakWorkingBytes": 511664128,
+      "renderers": 1,
+      "transfers": 242
+    },
+    "transitions": [
+      {
+        "task": "launches",
+        "n": 121,
+        "first": 60.7071,
+        "last": 15.9349,
+        "peak": 60.7071,
+        "worstTrial": 1,
+        "over50": 1,
+        "over100": 0
+      },
+      {
+        "task": "stops",
+        "n": 121,
+        "first": 29.9122,
+        "last": 17.6538,
+        "peak": 222.1118,
+        "worstTrial": 40,
+        "over50": 1,
+        "over100": 1
+      }
+    ],
+    "displays": {
+      "views": [
+        {
+          "displayName": "LU28R55",
+          "bounds": "0, 0, 3840, 2160",
+          "scaling": 1.5,
+          "hz": 60
+        },
+        {
+          "displayName": "S24D330",
+          "bounds": "-1920, 615, 1920, 1080",
+          "scaling": 1,
+          "hz": 60
+        }
+      ],
+      "revision": {
+        "generation": 1,
+        "edit": 1,
+        "tick": 0
+      },
+      "after": {
+        "generation": 1,
+        "edit": 16,
+        "tick": 0
+      },
+      "presentations": 488,
+      "failures": []
+    },
+    "gameViews": {
+      "screenCases": [
+        {
+          "displayName": "LU28R55",
+          "renderScaling": 1.5,
+          "hz": 60,
+          "seconds": 2.5574572,
+          "ticks": 307,
+          "missed": 0,
+          "cpuSeconds": 1.234375,
+          "pacing": {
+            "frameMs": {
+              "n": 150,
+              "median": 16.6999,
+              "p99": 22.6926,
+              "worst": 69.9326
+            },
+            "workerMs": {
+              "n": 151,
+              "median": 3.3495,
+              "p99": 4.4368,
+              "worst": 10.283
+            },
+            "copyMs": {
+              "n": 151,
+              "median": 0.2401,
+              "p99": 0.3672,
+              "worst": 0.5792
+            },
+            "totalMs": {
+              "n": 151,
+              "median": 3.8899,
+              "p99": 10.6179,
+              "worst": 57.011199999999995
+            },
+            "gpuMs": {
+              "n": 151,
+              "median": 1.0571519999999999,
+              "p99": 1.1734719999999998,
+              "worst": 1.1760640000000002
+            },
+            "hz": 59.016088493916506
+          },
+          "statistics": {
+            "submission": 240,
+            "allocated": 298421072,
+            "transientBytes": 94371840,
+            "gpuMs": 1.034848,
+            "fenceMs": 0.0098,
+            "captureMs": 1.4345,
+            "uploadCount": 0,
+            "pickDraws": 0,
+            "skinnedVertices": 0,
+            "viewPhase": 199
+          }
+        },
+        {
+          "displayName": "S24D330",
+          "renderScaling": 1,
+          "hz": 60,
+          "seconds": 2.5130214,
+          "ticks": 302,
+          "missed": 0,
+          "cpuSeconds": 1.171875,
+          "pacing": {
+            "frameMs": {
+              "n": 151,
+              "median": 16.7348,
+              "p99": 20.3804,
+              "worst": 20.6357
+            },
+            "workerMs": {
+              "n": 152,
+              "median": 3.1823,
+              "p99": 4.4806,
+              "worst": 4.4843
+            },
+            "copyMs": {
+              "n": 152,
+              "median": 0.2363,
+              "p99": 0.3691,
+              "worst": 0.3784
+            },
+            "totalMs": {
+              "n": 152,
+              "median": 3.816,
+              "p99": 8.3664,
+              "worst": 10.9903
+            },
+            "gpuMs": {
+              "n": 152,
+              "median": 1.053376,
+              "p99": 1.152768,
+              "worst": 1.16496
+            },
+            "hz": 60.373071195324066
+          },
+          "statistics": {
+            "submission": 422,
+            "allocated": 298421072,
+            "transientBytes": 94371840,
+            "gpuMs": 1.045952,
+            "fenceMs": 0.0151,
+            "captureMs": 1.4569,
+            "uploadCount": 0,
+            "pickDraws": 0,
+            "skinnedVertices": 0,
+            "viewPhase": 381
+          }
+        }
+      ],
+      "shared": 10,
+      "resizeRender": {
+        "frameMs": {
+          "n": 87,
+          "median": 16.5995,
+          "p99": null,
+          "worst": 32.313
+        },
+        "workerMs": {
+          "n": 88,
+          "median": 3.2467,
+          "p99": null,
+          "worst": 4.3834
+        },
+        "copyMs": {
+          "n": 88,
+          "median": 0.2547,
+          "p99": null,
+          "worst": 0.7698
+        },
+        "totalMs": {
+          "n": 88,
+          "median": 3.9551,
+          "p99": null,
+          "worst": 23.6676
+        },
+        "gpuMs": {
+          "n": 88,
+          "median": 1.042752,
+          "p99": null,
+          "worst": 1.125632
+        },
+        "hz": 59.2654961390573
+      },
+      "resizeLayout": {
+        "n": 32,
+        "median": 1.2743,
+        "p99": null,
+        "worst": 3.7157
+      },
+      "memoryMiB": {
+        "startMemory": 2471.5078125,
+        "endMemory": 1762.75390625
+      },
+      "hidden": 488
+    },
+    "gizmo": {
+      "warmup": 20,
+      "trials": 120,
+      "count": 22,
+      "size": "HD",
+      "metres": 0.25,
+      "inputMs": {
+        "n": 120,
+        "median": 0.062,
+        "p99": 0.1495,
+        "worst": 0.1871
+      },
+      "arrivalMs": {
+        "n": 120,
+        "median": 2.1015,
+        "p99": 3.4322,
+        "worst": 3.5492
+      },
+      "routedBytes": {
+        "n": 120,
+        "median": 712,
+        "p99": 1176,
+        "worst": 1176
+      },
+      "renderer": {
+        "frameMs": {
+          "n": 119,
+          "median": 2.9915,
+          "p99": 4.4607,
+          "worst": 4.762
+        },
+        "workerMs": {
+          "n": 120,
+          "median": 1.7458,
+          "p99": 2.5773,
+          "worst": 2.9567
+        },
+        "copyMs": {
+          "n": 120,
+          "median": 0.2433,
+          "p99": 0.4884,
+          "worst": 1.5226
+        },
+        "totalMs": {
+          "n": 120,
+          "median": 2.0477,
+          "p99": 3.3842,
+          "worst": 3.4529
+        },
+        "gpuMs": {
+          "n": 120,
+          "median": 0.5184,
+          "p99": 0.548,
+          "worst": 0.548064
+        },
+        "hz": 325.71854468954245
+      }
+    },
+    "controller": {
+      "steps": 24000,
+      "bytes": 0,
+      "ms": 17.0452,
+      "tap": {
+        "move": {
+          "x": 0,
+          "y": 0
+        },
+        "buttons": {
+          "held": 0,
+          "pulses": 1
+        }
+      },
+      "expected": {
+        "dropped": 0,
+        "count": 1,
+        "waitNanoseconds": 8333333,
+        "sample": {
+          "move": {
+            "x": -1,
+            "y": 0
+          },
+          "buttons": {
+            "held": 1,
+            "pulses": 0
+          }
+        }
+      }
+    },
+    "cadence": [
+      {
+        "requested": 0,
+        "limit": 60,
+        "split": false,
+        "gameHz": 59.99580723515719,
+        "sceneHz": 0,
+        "simulation": 119.99161447031437,
+        "dropped": 0,
+        "frameMs": {
+          "n": 121,
+          "median": 16.5885,
+          "p99": 17.5388,
+          "worst": 23.2054
+        }
+      },
+      {
+        "requested": 15,
+        "limit": 15,
+        "split": false,
+        "gameHz": 14.999800931213356,
+        "sceneHz": 0,
+        "simulation": 119.99840744970685,
+        "dropped": 0,
+        "frameMs": {
+          "n": 35,
+          "median": 66.6576,
+          "p99": null,
+          "worst": 67.2826
+        }
+      },
+      {
+        "requested": 30,
+        "limit": 30,
+        "split": false,
+        "gameHz": 30.039643918872617,
+        "sceneHz": 0,
+        "simulation": 120.15857567549047,
+        "dropped": 0,
+        "frameMs": {
+          "n": 75,
+          "median": 33.2981,
+          "p99": null,
+          "worst": 36.7384
+        }
+      },
+      {
+        "requested": 60,
+        "limit": 60,
+        "split": false,
+        "gameHz": 60.031670307987675,
+        "sceneHz": 0,
+        "simulation": 120.06334061597535,
+        "dropped": 0,
+        "frameMs": {
+          "n": 150,
+          "median": 16.579,
+          "p99": 17.3541,
+          "worst": 20.3494
+        }
+      },
+      {
+        "requested": 120,
+        "limit": 120,
+        "split": false,
+        "gameHz": 119.67007757413329,
+        "sceneHz": 0,
+        "simulation": 120.00249445628366,
+        "dropped": 0,
+        "frameMs": {
+          "n": 360,
+          "median": 8.3636,
+          "p99": 9.0975,
+          "worst": 16.3629
+        }
+      },
+      {
+        "requested": 120,
+        "limit": 120,
+        "split": true,
+        "gameHz": 119.5015161555693,
+        "sceneHz": 30.273717426077557,
+        "simulation": 119.89985454275454,
+        "dropped": 0,
+        "frameMs": {
+          "n": 300,
+          "median": 8.3624,
+          "p99": 10.8271,
+          "worst": 22.5128
+        }
+      },
+      {
+        "requested": 60,
+        "limit": 60,
+        "split": true,
+        "gameHz": 60.00496541088775,
+        "sceneHz": 30.002482705443875,
+        "simulation": 120.0099308217755,
+        "dropped": 0,
+        "frameMs": {
+          "n": 120,
+          "median": 17.8998,
+          "p99": 19.6649,
+          "worst": 23.9074
+        }
+      }
+    ],
+    "mcpBaseline": {
+      "seconds": 7.0059351,
+      "ticks": 841,
+      "tickRate": 120.04107774278411,
+      "frames": {
+        "frameMs": {
+          "n": 418,
+          "median": 16.6388,
+          "p99": 18.5087,
+          "worst": 53.0214
+        },
+        "workerMs": {
+          "n": 419,
+          "median": 3.5751,
+          "p99": 4.7978,
+          "worst": 10.1624
+        },
+        "copyMs": {
+          "n": 419,
+          "median": 0.2694,
+          "p99": 0.7858,
+          "worst": 1.0789
+        },
+        "totalMs": {
+          "n": 419,
+          "median": 3.8994999999999997,
+          "p99": 5.4331,
+          "worst": 41.057100000000005
+        },
+        "gpuMs": {
+          "n": 419,
+          "median": 0.8346879999999999,
+          "p99": 0.9091200000000002,
+          "worst": 1.1198080000000004
+        },
+        "hz": 59.75164585765567
+      },
+      "dispatcherInputMs": {
+        "n": 433,
+        "median": 0.0323,
+        "p99": 0.9988,
+        "worst": 1.9896
+      },
+      "dropped": 0,
+      "notifications": 0,
+      "cpuSeconds": 4.40625,
+      "allocated": 4893600,
+      "managedDelta": -7813424,
+      "workingDelta": -131944448,
+      "working": 501432320
+    },
+    "mcpDuringReads": {
+      "seconds": 20.0158057,
+      "ticks": 2402,
+      "tickRate": 120.0051617207695,
+      "frames": {
+        "frameMs": {
+          "n": 1200,
+          "median": 16.6599,
+          "p99": 18.4928,
+          "worst": 24.384
+        },
+        "workerMs": {
+          "n": 1201,
+          "median": 3.6816,
+          "p99": 4.7495,
+          "worst": 5.4777
+        },
+        "copyMs": {
+          "n": 1201,
+          "median": 0.2567,
+          "p99": 0.6607,
+          "worst": 1.3231
+        },
+        "totalMs": {
+          "n": 1201,
+          "median": 3.9929,
+          "p99": 5.4383,
+          "worst": 7.6743999999999994
+        },
+        "gpuMs": {
+          "n": 1201,
+          "median": 0.8350719999999998,
+          "p99": 0.9081919999999999,
+          "worst": 1.1618879999999998
+        },
+        "hz": 60.01394484022308
+      },
+      "dispatcherInputMs": {
+        "n": 1239,
+        "median": 0.0318,
+        "p99": 0.8009,
+        "worst": 4.6197
+      },
+      "dropped": 0,
+      "notifications": 154,
+      "cpuSeconds": 8.71875,
+      "allocated": 41860544,
+      "managedDelta": 8860784,
+      "workingDelta": -3129344,
+      "working": 498446336
+    },
+    "sampleNote": "Samples use process CPU time in timeSeconds. Working set, managed memory, private memory and allocation counters use bytes. Intervals end on delivery to Studio. Each sequential 3,600 frame group uses nearest-rank percentiles."
+  },
+  "samples": {
+    "run": "SingleGamesFinal",
+    "status": "Passed",
+    "kit": "8F67E90B6F70915D91B7E7CB81F9E58D00AB5BD691E16699DB19F4FE178E6D82",
+    "seconds": 295.8675553,
+    "games": 9,
+    "requested": [
+      "Orbit",
+      "Relay",
+      "Meridian",
+      "MarbleRack",
+      "Switchyard",
+      "Balance",
+      "Highline",
+      "Moonwake",
+      "Sunspire"
+    ],
+    "issues": [],
+    "bytes": 1780269025,
+    "freeBefore": 562441543680,
+    "freeAfter": 560657817600,
+    "stages": [
+      {
+        "stage": "Orbit",
+        "passed": true,
+        "seconds": 14.1526959,
+        "freeBytes": 562248617984
+      },
+      {
+        "stage": "Relay",
+        "passed": true,
+        "seconds": 13.9791267,
+        "freeBytes": 562239430656
+      },
+      {
+        "stage": "Meridian",
+        "passed": true,
+        "seconds": 14.1259925,
+        "freeBytes": 562226782208
+      },
+      {
+        "stage": "MarbleRack",
+        "passed": true,
+        "seconds": 13.0681144,
+        "freeBytes": 562218377216
+      },
+      {
+        "stage": "Switchyard",
+        "passed": true,
+        "seconds": 10.7725238,
+        "freeBytes": 562122293248
+      },
+      {
+        "stage": "Highline",
+        "passed": true,
+        "seconds": 28.0618623,
+        "freeBytes": 561925861376
+      },
+      {
+        "stage": "Moonwake",
+        "passed": true,
+        "seconds": 53.7123793,
+        "freeBytes": 561646604288
+      },
+      {
+        "stage": "Balance",
+        "passed": true,
+        "seconds": 45.9240024,
+        "freeBytes": 561573187584
+      },
+      {
+        "stage": "Sunspire",
+        "passed": true,
+        "seconds": 96.8522848,
+        "freeBytes": 560657817600
+      }
+    ],
+    "historicalComparison": {
+      "previousRun": "GamesFinal",
+      "previousKit": "9004265CE853536762DCE98E55CDF47AB89CDE88E5554DD75C52979A2095D906",
+      "topLevelImages": [
+        {
+          "name": "Balance",
+          "frames": 6,
+          "matched": 6,
+          "different": []
+        },
+        {
+          "name": "Highline",
+          "frames": 14,
+          "matched": 14,
+          "different": []
+        },
+        {
+          "name": "Legacy/OrbitReview",
+          "frames": 14,
+          "matched": 14,
+          "different": []
+        },
+        {
+          "name": "MarbleRack",
+          "frames": 8,
+          "matched": 8,
+          "different": []
+        },
+        {
+          "name": "Meridian",
+          "frames": 8,
+          "matched": 8,
+          "different": []
+        },
+        {
+          "name": "Moonwake",
+          "frames": 13,
+          "matched": 13,
+          "different": []
+        },
+        {
+          "name": "Orbit",
+          "frames": 8,
+          "matched": 8,
+          "different": []
+        },
+        {
+          "name": "Relay",
+          "frames": 8,
+          "matched": 8,
+          "different": []
+        },
+        {
+          "name": "Switchyard",
+          "frames": 8,
+          "matched": 7,
+          "different": [
+            "Reopened.png"
+          ]
+        }
+      ],
+      "checked": 87,
+      "identical": 86
+    },
+    "sunspire": {
+      "legacyInputs": 34,
+      "originalExportFiles": 72,
+      "hashes": "Tests/SunspireFrames.json",
+      "negative": {
+        "sets": 3,
+        "frames": 14,
+        "changedFileRefused": true,
+        "extraFrameRefused": true
+      },
+      "firstAttempt": {
+        "run": "SingleGames",
+        "status": "Failed",
+        "reason": "The historical WPF and Avalonia PNGs have different encodings. Each encoding is now checked against its own pre-transition hashes, with exact RGB equality across both and repeated capture hashes within the new kit."
+      },
+      "images": [
+        {
+          "file": "Arrival.png",
+          "width": 1280,
+          "height": 720,
+          "different": 0,
+          "mean": 0,
+          "median": 0,
+          "p99": 0,
+          "worst": 0
+        },
+        {
+          "file": "Complete.png",
+          "width": 1280,
+          "height": 720,
+          "different": 0,
+          "mean": 0,
+          "median": 0,
+          "p99": 0,
+          "worst": 0
+        },
+        {
+          "file": "Courtyard.png",
+          "width": 1280,
+          "height": 720,
+          "different": 0,
+          "mean": 0,
+          "median": 0,
+          "p99": 0,
+          "worst": 0
+        },
+        {
+          "file": "Editor.png",
+          "width": 1280,
+          "height": 720,
+          "different": 0,
+          "mean": 0,
+          "median": 0,
+          "p99": 0,
+          "worst": 0
+        },
+        {
+          "file": "Flight.png",
+          "width": 1280,
+          "height": 720,
+          "different": 0,
+          "mean": 0,
+          "median": 0,
+          "p99": 0,
+          "worst": 0
+        },
+        {
+          "file": "Full.png",
+          "width": 1280,
+          "height": 720,
+          "different": 0,
+          "mean": 0,
+          "median": 0,
+          "p99": 0,
+          "worst": 0
+        },
+        {
+          "file": "Gate.png",
+          "width": 1280,
+          "height": 720,
+          "different": 0,
+          "mean": 0,
+          "median": 0,
+          "p99": 0,
+          "worst": 0
+        },
+        {
+          "file": "Halfway.png",
+          "width": 1280,
+          "height": 720,
+          "different": 0,
+          "mean": 0,
+          "median": 0,
+          "p99": 0,
+          "worst": 0
+        },
+        {
+          "file": "High.png",
+          "width": 1280,
+          "height": 720,
+          "different": 0,
+          "mean": 0,
+          "median": 0,
+          "p99": 0,
+          "worst": 0
+        },
+        {
+          "file": "Hop.png",
+          "width": 1280,
+          "height": 720,
+          "different": 0,
+          "mean": 0,
+          "median": 0,
+          "p99": 0,
+          "worst": 0
+        },
+        {
+          "file": "Second.png",
+          "width": 1280,
+          "height": 720,
+          "different": 0,
+          "mean": 0,
+          "median": 0,
+          "p99": 0,
+          "worst": 0
+        },
+        {
+          "file": "Shard.png",
+          "width": 1280,
+          "height": 720,
+          "different": 0,
+          "mean": 0,
+          "median": 0,
+          "p99": 0,
+          "worst": 0
+        },
+        {
+          "file": "Tower.png",
+          "width": 1280,
+          "height": 720,
+          "different": 0,
+          "mean": 0,
+          "median": 0,
+          "p99": 0,
+          "worst": 0
+        },
+        {
+          "file": "Win.png",
+          "width": 1280,
+          "height": 720,
+          "different": 0,
+          "mean": 0,
+          "median": 0,
+          "p99": 0,
+          "worst": 0
+        }
+      ],
+      "repeatSession": {
+        "requests": 251,
+        "ticks": 1592,
+        "matrices": 63,
+        "world": "86eb81680d9bf89f",
+        "matchingViews": 14
+      }
+    },
+    "earlierMoonwake": {
+      "ticks": 1848,
+      "matrices": 60,
+      "world": "4c5c911ff4fa9bce"
+    }
+  },
+  "starline": {
+    "run": "SingleStarline",
+    "seconds": 496.44,
+    "stages": [
+      {
+        "stage": "Prepare",
+        "seconds": 9.58
+      },
+      {
+        "stage": "Compile",
+        "seconds": 21.36
+      },
+      {
+        "stage": "Checks",
+        "seconds": 24.91
+      },
+      {
+        "stage": "Headless-clean",
+        "seconds": 1.53
+      },
+      {
+        "stage": "Headless-practice",
+        "seconds": 1.1
+      },
+      {
+        "stage": "Headless-pause",
+        "seconds": 1.45
+      },
+      {
+        "stage": "Headless-miss",
+        "seconds": 1.28
+      },
+      {
+        "stage": "Studio-clean",
+        "seconds": 10.72
+      },
+      {
+        "stage": "Studio-practice",
+        "seconds": 5.59
+      },
+      {
+        "stage": "Studio-pause",
+        "seconds": 6.15
+      },
+      {
+        "stage": "Studio-miss",
+        "seconds": 4.98
+      },
+      {
+        "stage": "Editing",
+        "seconds": 30.46
+      },
+      {
+        "stage": "Assemblies",
+        "seconds": 3.98
+      },
+      {
+        "stage": "Trace",
+        "seconds": 6.63
+      },
+      {
+        "stage": "Cold",
+        "seconds": 8.91
+      },
+      {
+        "stage": "Runs",
+        "seconds": 50.34
+      },
+      {
+        "stage": "Again",
+        "seconds": 15.25
+      },
+      {
+        "stage": "Performance",
+        "seconds": 20.13
+      },
+      {
+        "stage": "Course",
+        "seconds": 2.33
+      },
+      {
+        "stage": "StationFilm",
+        "seconds": 2.51
+      },
+      {
+        "stage": "StationAudit",
+        "seconds": 0.21
+      },
+      {
+        "stage": "Film",
+        "seconds": 262.12
+      },
+      {
+        "stage": "FilmAudit",
+        "seconds": 4.92
+      }
+    ],
+    "course": {
+      "fixedUpdates": {
+        "clean": 6420,
+        "practice": 3051,
+        "late": 6420,
+        "resume": 6420,
+        "pause": 6652,
+        "miss": 6420,
+        "controls": 17092,
+        "arrival": 6420
+      },
+      "totalUpdates": 58895,
+      "diskRestores": 668,
+      "comparisons": 8449,
+      "posePairs": 2661435,
+      "contactFrames": 93136,
+      "lowestPerPhaseMm": {
+        "0": -0.15264281,
+        "1": -0.000358472903,
+        "2": -0.00951898346,
+        "3": -0.00119206118,
+        "4": -0.0899442311
+      },
+      "mcp": {
+        "Studio": 892,
+        "Tools": 764,
+        "views": 44,
+        "checks": 40
+      },
+      "profiles": {
+        "Runs": {
+          "count": 6420,
+          "median": 18.9,
+          "p95": 59.8,
+          "p99": 87.4,
+          "maximum": 4976.6
+        },
+        "Again": {
+          "count": 6420,
+          "median": 18.6,
+          "p95": 56.9,
+          "p99": 77.1,
+          "maximum": 3866.7
+        }
+      },
+      "splitImage": {
+        "meanAbsoluteError": 0.5099117476851852,
+        "rms": 3.182279107540229,
+        "unchangedChannelsFraction": 0.8678537326388889,
+        "peak": 179
+      },
+      "frames": {
+        "Cold Speed": {
+          "IntervalMs": {
+            "count": 1596,
+            "median": 4.57395,
+            "p95": 5.6344,
+            "p99": 5.9734,
+            "maximum": 8.0378
+          },
+          "GpuMs": {
+            "count": 1596,
+            "median": 4.556032,
+            "p95": 5.591616,
+            "p99": 5.88016,
+            "maximum": 6.906464
+          },
+          "FrameMs": {
+            "count": 1596,
+            "median": 4.5711,
+            "p95": 5.6323,
+            "p99": 5.9691,
+            "maximum": 8.0335
+          },
+          "firstFrameSubmittedMs": 504.567,
+          "cacheHits": 0,
+          "device": "NVIDIA GeForce RTX 5070 Ti",
+          "seconds": 8.697346300003119,
+          "peakWorkingSetBytes": 340467712,
+          "peakCommitBytes": 820797440,
+          "overBudget": 0
+        },
+        "Performance720 Speed": {
+          "IntervalMs": {
+            "count": 1596,
+            "median": 2.2933,
+            "p95": 2.8337,
+            "p99": 3.0777,
+            "maximum": 5.1682
+          },
+          "GpuMs": {
+            "count": 1596,
+            "median": 2.274528,
+            "p95": 2.79536,
+            "p99": 3.028512,
+            "maximum": 3.500832
+          },
+          "FrameMs": {
+            "count": 1596,
+            "median": 2.2901499999999997,
+            "p95": 2.8312,
+            "p99": 3.0751,
+            "maximum": 5.1657
+          },
+          "firstFrameSubmittedMs": 368.985,
+          "cacheHits": 18,
+          "device": "NVIDIA GeForce RTX 5070 Ti",
+          "seconds": 4.750067999993917,
+          "peakWorkingSetBytes": 317919232,
+          "peakCommitBytes": 706789376,
+          "overBudget": 0
+        },
+        "Performance720 Raster": {
+          "IntervalMs": {
+            "count": 1596,
+            "median": 0.8577,
+            "p95": 1.0306,
+            "p99": 1.1628,
+            "maximum": 4.3993
+          },
+          "GpuMs": {
+            "count": 1596,
+            "median": 0.85512,
+            "p95": 1.006336,
+            "p99": 1.130048,
+            "maximum": 1.227008
+          },
+          "FrameMs": {
+            "count": 1596,
+            "median": 0.8549,
+            "p95": 1.0282,
+            "p99": 1.1582,
+            "maximum": 4.3942
+          },
+          "firstFrameSubmittedMs": 389.118,
+          "cacheHits": 0,
+          "device": "NVIDIA GeForce RTX 5070 Ti",
+          "seconds": 2.409542399982456,
+          "peakWorkingSetBytes": 262279168,
+          "peakCommitBytes": 537440256,
+          "overBudget": 0
+        },
+        "Performance1080 Speed": {
+          "IntervalMs": {
+            "count": 1596,
+            "median": 4.72115,
+            "p95": 6.1809,
+            "p99": 7.2802,
+            "maximum": 8.128
+          },
+          "GpuMs": {
+            "count": 1596,
+            "median": 4.715952,
+            "p95": 6.172672,
+            "p99": 7.222784,
+            "maximum": 8.159104
+          },
+          "FrameMs": {
+            "count": 1596,
+            "median": 4.718500000000001,
+            "p95": 6.1787,
+            "p99": 7.2725,
+            "maximum": 8.1235
+          },
+          "firstFrameSubmittedMs": 393.239,
+          "cacheHits": 18,
+          "device": "NVIDIA GeForce RTX 5070 Ti",
+          "seconds": 8.927402100001927,
+          "peakWorkingSetBytes": 325070848,
+          "peakCommitBytes": 800669696,
+          "overBudget": 0
+        },
+        "Performance1080 Raster": {
+          "IntervalMs": {
+            "count": 1596,
+            "median": 1.5315500000000002,
+            "p95": 1.8021,
+            "p99": 1.9485,
+            "maximum": 5.9177
+          },
+          "GpuMs": {
+            "count": 1596,
+            "median": 1.52728,
+            "p95": 1.736704,
+            "p99": 1.821408,
+            "maximum": 2.216704
+          },
+          "FrameMs": {
+            "count": 1596,
+            "median": 1.5286499999999998,
+            "p95": 1.7993,
+            "p99": 1.9459,
+            "maximum": 5.9103
+          },
+          "firstFrameSubmittedMs": 400.441,
+          "cacheHits": 20,
+          "device": "NVIDIA GeForce RTX 5070 Ti",
+          "seconds": 3.6234854999929667,
+          "peakWorkingSetBytes": 249876480,
+          "peakCommitBytes": 749625344,
+          "overBudget": 0
+        }
+      },
+      "matchesReference": {
+        "direct": true,
+        "resumed": true
+      }
+    },
+    "station": {
+      "frameCount": 24,
+      "fps": 30,
+      "ticks": 96,
+      "distinct": 24,
+      "imageBytes": 17956443,
+      "width": 1280,
+      "height": 720,
+      "audioFrames": 38400,
+      "audioHash": "505659c1c3a6d20b",
+      "audioSha256": "670be6fb3ed1b195e7d258a6888d5876a8d31049b5e171e2e14a543d1cf725b9",
+      "inputSha256": "cf768b00e57fddd93b8e3bc44f47cb57e1d38119bee8c2b0ff3bd29a05a38924",
+      "world": "1580cf1807e62aa6",
+      "ui": "2c00a9bd5be76309",
+      "manifest": "ef0013b0076e5ee2c0c42a96003913f2aa10fbd3af425c7d8029f91b825c0be9",
+      "workers": 2,
+      "pixelBytes": 11059200,
+      "encoderWaitNs": 883047700,
+      "process": {
+        "seconds": 2.4097492000146303,
+        "peakWorkingSetBytes": 407486464,
+        "peakCommitBytes": 922304512
+      }
+    },
+    "film": {
+      "frameCount": 3210,
+      "fps": 60,
+      "ticks": 6420,
+      "distinct": 3210,
+      "imageBytes": 4876332942,
+      "width": 1920,
+      "height": 1080,
+      "audioFrames": 2568000,
+      "audioHash": "0721557e73ea6d14",
+      "audioSha256": "ae9f2c679d190788d6b0338b3e185b04777def4941e46cf72b70455ec015fa59",
+      "inputSha256": "bfa861949869bb0262fae14433e3758b0de46b6da0540d0be02fe95adcd9d867",
+      "world": "855d044b8be0ca72",
+      "ui": "4973812069183f4c",
+      "manifest": "338bf7f793d028dd529e0f66f769ce3d79c219bd6a0a05ff097690f7f341e20b",
+      "workers": 2,
+      "pixelBytes": 24883200,
+      "encoderWaitNs": 221787364700,
+      "process": {
+        "seconds": 262.0261454000138,
+        "peakWorkingSetBytes": 360693760,
+        "peakCommitBytes": 846561280
+      },
+      "matchesReferenceImages": true
+    },
+    "repeated": {
+      "run": "SingleStarlineSession",
+      "status": "Passed",
+      "kit": "8F67E90B6F70915D91B7E7CB81F9E58D00AB5BD691E16699DB19F4FE178E6D82",
+      "api": "B236CFE12F1A3C2B3EB61B4EB55551967009F0C5EECE45C62D29B3C5CDDE15B5",
+      "archive": "35096ADA8DF2D244B9F0B5C1E2FEC3411D22FD0624B53214191A5C885F0D97B0",
+      "stages": 14,
+      "seconds": 119.4617668,
+      "frames": 44,
+      "bytes": 547278810,
+      "freeBefore": 562990358528,
+      "freeAfter": 562441551872,
+      "views": {
+        "clean": {
+          "frames": 18,
+          "different": 0,
+          "worst": 0
+        },
+        "pause": {
+          "frames": 12,
+          "different": 0,
+          "worst": 0
+        },
+        "miss": {
+          "frames": 6,
+          "different": 0,
+          "worst": 0
+        },
+        "practice": {
+          "frames": 8,
+          "different": 0,
+          "worst": 0
+        }
+      }
+    }
+  },
+  "switchyard": {
+    "reference": "4F1F2BEED7029E0A3ACCD9F5B3B4D50AF41FA918098727D23B93BAC6F771FC8B",
+    "variant": "4837C5EC9B66808743A2A59E18AC91698129CCEB5B92ECE321D05850CD552437",
+    "comparison": {
+      "pixels": 921600,
+      "different": 205291,
+      "overOne": 34301,
+      "overFour": 6874,
+      "over16": 519,
+      "over20": 294,
+      "alphaDifferences": 0,
+      "meanPerChannel": 0.16876844618055556,
+      "p99MaxChannel": 4,
+      "max": 80
+    },
+    "earlierRuns": [
+      {
+        "run": "Games04",
+        "kit": "B3C208622A9C5D55641614CB4CAB20EDDE43FA5597273040037D95D5CD81A0B9",
+        "reopened": "4F1F2BEED7029E0A3ACCD9F5B3B4D50AF41FA918098727D23B93BAC6F771FC8B",
+        "world": "998FD979505645FCB15A498A8C4B9F1BD97A48EBC216C025FE594BD787BED766",
+        "replay": "B787C5F58632316FD5CAF0DB2B7C8E8DF3157B6145872DB3CFE373967804CF5D"
+      },
+      {
+        "run": "GamesFinal",
+        "kit": "9004265CE853536762DCE98E55CDF47AB89CDE88E5554DD75C52979A2095D906",
+        "reopened": "4F1F2BEED7029E0A3ACCD9F5B3B4D50AF41FA918098727D23B93BAC6F771FC8B",
+        "world": "998FD979505645FCB15A498A8C4B9F1BD97A48EBC216C025FE594BD787BED766",
+        "replay": "B787C5F58632316FD5CAF0DB2B7C8E8DF3157B6145872DB3CFE373967804CF5D"
+      },
+      {
+        "run": "SingleGames",
+        "kit": "8F67E90B6F70915D91B7E7CB81F9E58D00AB5BD691E16699DB19F4FE178E6D82",
+        "reopened": "4837C5EC9B66808743A2A59E18AC91698129CCEB5B92ECE321D05850CD552437",
+        "world": "998FD979505645FCB15A498A8C4B9F1BD97A48EBC216C025FE594BD787BED766",
+        "replay": "B787C5F58632316FD5CAF0DB2B7C8E8DF3157B6145872DB3CFE373967804CF5D"
+      },
+      {
+        "run": "SingleGamesFinal",
+        "kit": "8F67E90B6F70915D91B7E7CB81F9E58D00AB5BD691E16699DB19F4FE178E6D82",
+        "reopened": "4837C5EC9B66808743A2A59E18AC91698129CCEB5B92ECE321D05850CD552437",
+        "world": "998FD979505645FCB15A498A8C4B9F1BD97A48EBC216C025FE594BD787BED766",
+        "replay": "B787C5F58632316FD5CAF0DB2B7C8E8DF3157B6145872DB3CFE373967804CF5D"
+      }
+    ],
+    "repeats": [
+      {
+        "trial": 1,
+        "captures": 8,
+        "otherDifferences": [],
+        "reopened": "4837C5EC9B66808743A2A59E18AC91698129CCEB5B92ECE321D05850CD552437",
+        "initial": false,
+        "firstRun": true
+      },
+      {
+        "trial": 2,
+        "captures": 8,
+        "otherDifferences": [],
+        "reopened": "4F1F2BEED7029E0A3ACCD9F5B3B4D50AF41FA918098727D23B93BAC6F771FC8B",
+        "initial": true,
+        "firstRun": false
+      },
+      {
+        "trial": 3,
+        "captures": 8,
+        "otherDifferences": [],
+        "reopened": "4837C5EC9B66808743A2A59E18AC91698129CCEB5B92ECE321D05850CD552437",
+        "initial": false,
+        "firstRun": true
+      },
+      {
+        "trial": 4,
+        "captures": 8,
+        "otherDifferences": [],
+        "reopened": "4F1F2BEED7029E0A3ACCD9F5B3B4D50AF41FA918098727D23B93BAC6F771FC8B",
+        "initial": true,
+        "firstRun": false
+      },
+      {
+        "trial": 5,
+        "captures": 8,
+        "otherDifferences": [],
+        "reopened": "4837C5EC9B66808743A2A59E18AC91698129CCEB5B92ECE321D05850CD552437",
+        "initial": false,
+        "firstRun": true
+      }
+    ],
+    "run": "SwitchVersions",
+    "world": "998FD979505645FCB15A498A8C4B9F1BD97A48EBC216C025FE594BD787BED766",
+    "play": "B787C5F58632316FD5CAF0DB2B7C8E8DF3157B6145872DB3CFE373967804CF5D",
+    "tick": 180,
+    "versions": [
+      {
+        "version": "Original",
+        "kit": "9004265CE853536762DCE98E55CDF47AB89CDE88E5554DD75C52979A2095D906",
+        "trials": [
+          {
+            "trial": 1,
+            "reopened": "4F1F2BEED7029E0A3ACCD9F5B3B4D50AF41FA918098727D23B93BAC6F771FC8B",
+            "otherDifferences": []
+          },
+          {
+            "trial": 6,
+            "reopened": "4F1F2BEED7029E0A3ACCD9F5B3B4D50AF41FA918098727D23B93BAC6F771FC8B",
+            "otherDifferences": []
+          },
+          {
+            "trial": 8,
+            "reopened": "4F1F2BEED7029E0A3ACCD9F5B3B4D50AF41FA918098727D23B93BAC6F771FC8B",
+            "otherDifferences": []
+          },
+          {
+            "trial": 10,
+            "reopened": "4F1F2BEED7029E0A3ACCD9F5B3B4D50AF41FA918098727D23B93BAC6F771FC8B",
+            "otherDifferences": []
+          }
+        ],
+        "reference": 4,
+        "alternate": 0
+      },
+      {
+        "version": "Navigation",
+        "kit": "2791248654B020DCB02010280C92A893A6CBF20726C4856B5F114ABCEFB62A48",
+        "trials": [
+          {
+            "trial": 2,
+            "reopened": "4F1F2BEED7029E0A3ACCD9F5B3B4D50AF41FA918098727D23B93BAC6F771FC8B",
+            "otherDifferences": []
+          },
+          {
+            "trial": 5,
+            "reopened": "4F1F2BEED7029E0A3ACCD9F5B3B4D50AF41FA918098727D23B93BAC6F771FC8B",
+            "otherDifferences": []
+          },
+          {
+            "trial": 7,
+            "reopened": "4F1F2BEED7029E0A3ACCD9F5B3B4D50AF41FA918098727D23B93BAC6F771FC8B",
+            "otherDifferences": []
+          },
+          {
+            "trial": 12,
+            "reopened": "4F1F2BEED7029E0A3ACCD9F5B3B4D50AF41FA918098727D23B93BAC6F771FC8B",
+            "otherDifferences": []
+          }
+        ],
+        "reference": 4,
+        "alternate": 0
+      },
+      {
+        "version": "Current",
+        "kit": "8F67E90B6F70915D91B7E7CB81F9E58D00AB5BD691E16699DB19F4FE178E6D82",
+        "trials": [
+          {
+            "trial": 3,
+            "reopened": "4837C5EC9B66808743A2A59E18AC91698129CCEB5B92ECE321D05850CD552437",
+            "otherDifferences": []
+          },
+          {
+            "trial": 4,
+            "reopened": "4F1F2BEED7029E0A3ACCD9F5B3B4D50AF41FA918098727D23B93BAC6F771FC8B",
+            "otherDifferences": []
+          },
+          {
+            "trial": 9,
+            "reopened": "4F1F2BEED7029E0A3ACCD9F5B3B4D50AF41FA918098727D23B93BAC6F771FC8B",
+            "otherDifferences": []
+          },
+          {
+            "trial": 11,
+            "reopened": "4F1F2BEED7029E0A3ACCD9F5B3B4D50AF41FA918098727D23B93BAC6F771FC8B",
+            "otherDifferences": []
+          }
+        ],
+        "reference": 3,
+        "alternate": 1
+      }
+    ],
+    "observations": {
+      "run": "SwitchObservation",
+      "note": "Ten reopens of one private saved scene per version. Watch the real Scene view and wait for its current revision. Then request a camera cut at the same pose without changing the document. Hash each presented bitmap and the settled view. Probe overhead can affect timing.",
+      "versions": {
+        "Original": {
+          "hashes": {
+            "reference": "4F1F2BEED7029E0A3ACCD9F5B3B4D50AF41FA918098727D23B93BAC6F771FC8B",
+            "alternate": "4837C5EC9B66808743A2A59E18AC91698129CCEB5B92ECE321D05850CD552437",
+            "other2": "43EBAB99B43E3865B1B5814E425A18B4CC25DB8DF6434D3F376C9A932146E4A0"
+          },
+          "first": "reference",
+          "trials": [
+            {
+              "trial": 1,
+              "generation": 2,
+              "elapsedOpenMs": 31.115,
+              "events": [
+                "request",
+                "replace",
+                "mask",
+                "changed",
+                "returned",
+                "present",
+                "present",
+                "stable"
+              ],
+              "presentations": [
+                "reference",
+                "alternate"
+              ],
+              "stable": "alternate",
+              "repeatingCut": [
+                "other2"
+              ]
+            },
+            {
+              "trial": 2,
+              "generation": 3,
+              "elapsedOpenMs": 2.829,
+              "events": [
+                "request",
+                "replace",
+                "mask",
+                "changed",
+                "returned",
+                "present",
+                "present",
+                "stable"
+              ],
+              "presentations": [
+                "reference",
+                "alternate"
+              ],
+              "stable": "alternate",
+              "repeatingCut": [
+                "other2"
+              ]
+            },
+            {
+              "trial": 3,
+              "generation": 4,
+              "elapsedOpenMs": 2.201,
+              "events": [
+                "request",
+                "replace",
+                "mask",
+                "changed",
+                "returned",
+                "present",
+                "present",
+                "stable"
+              ],
+              "presentations": [
+                "reference",
+                "alternate"
+              ],
+              "stable": "alternate",
+              "repeatingCut": [
+                "other2"
+              ]
+            },
+            {
+              "trial": 4,
+              "generation": 5,
+              "elapsedOpenMs": 1.974,
+              "events": [
+                "request",
+                "replace",
+                "mask",
+                "changed",
+                "returned",
+                "present",
+                "present",
+                "stable"
+              ],
+              "presentations": [
+                "reference",
+                "alternate"
+              ],
+              "stable": "alternate",
+              "repeatingCut": [
+                "other2"
+              ]
+            },
+            {
+              "trial": 5,
+              "generation": 6,
+              "elapsedOpenMs": 1.966,
+              "events": [
+                "request",
+                "replace",
+                "mask",
+                "changed",
+                "returned",
+                "present",
+                "present",
+                "stable"
+              ],
+              "presentations": [
+                "reference",
+                "alternate"
+              ],
+              "stable": "alternate",
+              "repeatingCut": [
+                "other2"
+              ]
+            },
+            {
+              "trial": 6,
+              "generation": 7,
+              "elapsedOpenMs": 1.685,
+              "events": [
+                "request",
+                "replace",
+                "mask",
+                "changed",
+                "returned",
+                "present",
+                "present",
+                "stable"
+              ],
+              "presentations": [
+                "reference",
+                "alternate"
+              ],
+              "stable": "alternate",
+              "repeatingCut": [
+                "other2"
+              ]
+            },
+            {
+              "trial": 7,
+              "generation": 8,
+              "elapsedOpenMs": 2.281,
+              "events": [
+                "request",
+                "replace",
+                "mask",
+                "changed",
+                "returned",
+                "present",
+                "present",
+                "stable"
+              ],
+              "presentations": [
+                "reference",
+                "alternate"
+              ],
+              "stable": "alternate",
+              "repeatingCut": [
+                "other2"
+              ]
+            },
+            {
+              "trial": 8,
+              "generation": 9,
+              "elapsedOpenMs": 1.756,
+              "events": [
+                "request",
+                "replace",
+                "mask",
+                "changed",
+                "returned",
+                "present",
+                "present",
+                "stable"
+              ],
+              "presentations": [
+                "reference",
+                "alternate"
+              ],
+              "stable": "alternate",
+              "repeatingCut": [
+                "other2"
+              ]
+            },
+            {
+              "trial": 9,
+              "generation": 10,
+              "elapsedOpenMs": 1.782,
+              "events": [
+                "request",
+                "replace",
+                "mask",
+                "changed",
+                "returned",
+                "present",
+                "present",
+                "stable"
+              ],
+              "presentations": [
+                "reference",
+                "alternate"
+              ],
+              "stable": "alternate",
+              "repeatingCut": [
+                "other2"
+              ]
+            },
+            {
+              "trial": 10,
+              "generation": 11,
+              "elapsedOpenMs": 1.665,
+              "events": [
+                "request",
+                "replace",
+                "mask",
+                "changed",
+                "returned",
+                "present",
+                "present",
+                "stable"
+              ],
+              "presentations": [
+                "reference",
+                "alternate"
+              ],
+              "stable": "alternate",
+              "repeatingCut": [
+                "other2"
+              ]
+            }
+          ]
+        },
+        "Navigation": {
+          "hashes": {
+            "reference": "4F1F2BEED7029E0A3ACCD9F5B3B4D50AF41FA918098727D23B93BAC6F771FC8B",
+            "alternate": "4837C5EC9B66808743A2A59E18AC91698129CCEB5B92ECE321D05850CD552437",
+            "other2": "43EBAB99B43E3865B1B5814E425A18B4CC25DB8DF6434D3F376C9A932146E4A0"
+          },
+          "first": "reference",
+          "trials": [
+            {
+              "trial": 1,
+              "generation": 2,
+              "elapsedOpenMs": 34.558,
+              "events": [
+                "request",
+                "replace",
+                "mask",
+                "changed",
+                "returned",
+                "present",
+                "present",
+                "stable"
+              ],
+              "presentations": [
+                "reference",
+                "alternate"
+              ],
+              "stable": "alternate",
+              "repeatingCut": [
+                "other2"
+              ]
+            },
+            {
+              "trial": 2,
+              "generation": 3,
+              "elapsedOpenMs": 2.775,
+              "events": [
+                "request",
+                "replace",
+                "mask",
+                "changed",
+                "returned",
+                "present",
+                "present",
+                "stable"
+              ],
+              "presentations": [
+                "reference",
+                "alternate"
+              ],
+              "stable": "alternate",
+              "repeatingCut": [
+                "other2"
+              ]
+            },
+            {
+              "trial": 3,
+              "generation": 4,
+              "elapsedOpenMs": 2.214,
+              "events": [
+                "request",
+                "replace",
+                "mask",
+                "changed",
+                "returned",
+                "present",
+                "present",
+                "stable"
+              ],
+              "presentations": [
+                "reference",
+                "alternate"
+              ],
+              "stable": "alternate",
+              "repeatingCut": [
+                "other2"
+              ]
+            },
+            {
+              "trial": 4,
+              "generation": 5,
+              "elapsedOpenMs": 1.998,
+              "events": [
+                "request",
+                "replace",
+                "mask",
+                "changed",
+                "returned",
+                "present",
+                "present",
+                "stable"
+              ],
+              "presentations": [
+                "reference",
+                "alternate"
+              ],
+              "stable": "alternate",
+              "repeatingCut": [
+                "other2"
+              ]
+            },
+            {
+              "trial": 5,
+              "generation": 6,
+              "elapsedOpenMs": 1.961,
+              "events": [
+                "request",
+                "replace",
+                "mask",
+                "changed",
+                "returned",
+                "present",
+                "present",
+                "stable"
+              ],
+              "presentations": [
+                "reference",
+                "alternate"
+              ],
+              "stable": "alternate",
+              "repeatingCut": [
+                "other2"
+              ]
+            },
+            {
+              "trial": 6,
+              "generation": 7,
+              "elapsedOpenMs": 2.046,
+              "events": [
+                "request",
+                "replace",
+                "mask",
+                "changed",
+                "returned",
+                "present",
+                "present",
+                "stable"
+              ],
+              "presentations": [
+                "reference",
+                "alternate"
+              ],
+              "stable": "alternate",
+              "repeatingCut": [
+                "other2"
+              ]
+            },
+            {
+              "trial": 7,
+              "generation": 8,
+              "elapsedOpenMs": 1.873,
+              "events": [
+                "request",
+                "replace",
+                "mask",
+                "changed",
+                "returned",
+                "present",
+                "present",
+                "stable"
+              ],
+              "presentations": [
+                "reference",
+                "alternate"
+              ],
+              "stable": "alternate",
+              "repeatingCut": [
+                "other2"
+              ]
+            },
+            {
+              "trial": 8,
+              "generation": 9,
+              "elapsedOpenMs": 1.626,
+              "events": [
+                "request",
+                "replace",
+                "mask",
+                "changed",
+                "returned",
+                "present",
+                "present",
+                "stable"
+              ],
+              "presentations": [
+                "reference",
+                "alternate"
+              ],
+              "stable": "alternate",
+              "repeatingCut": [
+                "other2"
+              ]
+            },
+            {
+              "trial": 9,
+              "generation": 10,
+              "elapsedOpenMs": 1.733,
+              "events": [
+                "request",
+                "replace",
+                "mask",
+                "changed",
+                "returned",
+                "present",
+                "present",
+                "stable"
+              ],
+              "presentations": [
+                "reference",
+                "alternate"
+              ],
+              "stable": "alternate",
+              "repeatingCut": [
+                "other2"
+              ]
+            },
+            {
+              "trial": 10,
+              "generation": 11,
+              "elapsedOpenMs": 1.855,
+              "events": [
+                "request",
+                "replace",
+                "mask",
+                "changed",
+                "returned",
+                "present",
+                "present",
+                "stable"
+              ],
+              "presentations": [
+                "reference",
+                "alternate"
+              ],
+              "stable": "alternate",
+              "repeatingCut": [
+                "other2"
+              ]
+            }
+          ]
+        },
+        "Current": {
+          "hashes": {
+            "reference": "4F1F2BEED7029E0A3ACCD9F5B3B4D50AF41FA918098727D23B93BAC6F771FC8B",
+            "alternate": "4837C5EC9B66808743A2A59E18AC91698129CCEB5B92ECE321D05850CD552437",
+            "other2": "43EBAB99B43E3865B1B5814E425A18B4CC25DB8DF6434D3F376C9A932146E4A0"
+          },
+          "first": "reference",
+          "trials": [
+            {
+              "trial": 1,
+              "generation": 2,
+              "elapsedOpenMs": 30.937,
+              "events": [
+                "request",
+                "replace",
+                "mask",
+                "changed",
+                "returned",
+                "present",
+                "present",
+                "stable"
+              ],
+              "presentations": [
+                "reference",
+                "alternate"
+              ],
+              "stable": "alternate",
+              "repeatingCut": [
+                "other2"
+              ]
+            },
+            {
+              "trial": 2,
+              "generation": 3,
+              "elapsedOpenMs": 2.96,
+              "events": [
+                "request",
+                "replace",
+                "mask",
+                "changed",
+                "returned",
+                "present",
+                "present",
+                "stable"
+              ],
+              "presentations": [
+                "reference",
+                "alternate"
+              ],
+              "stable": "alternate",
+              "repeatingCut": [
+                "other2"
+              ]
+            },
+            {
+              "trial": 3,
+              "generation": 4,
+              "elapsedOpenMs": 2.471,
+              "events": [
+                "request",
+                "replace",
+                "mask",
+                "changed",
+                "returned",
+                "present",
+                "present",
+                "stable"
+              ],
+              "presentations": [
+                "reference",
+                "alternate"
+              ],
+              "stable": "alternate",
+              "repeatingCut": [
+                "other2"
+              ]
+            },
+            {
+              "trial": 4,
+              "generation": 5,
+              "elapsedOpenMs": 1.844,
+              "events": [
+                "request",
+                "replace",
+                "mask",
+                "changed",
+                "returned",
+                "present",
+                "present",
+                "stable"
+              ],
+              "presentations": [
+                "reference",
+                "alternate"
+              ],
+              "stable": "alternate",
+              "repeatingCut": [
+                "other2"
+              ]
+            },
+            {
+              "trial": 5,
+              "generation": 6,
+              "elapsedOpenMs": 2.963,
+              "events": [
+                "request",
+                "replace",
+                "mask",
+                "changed",
+                "returned",
+                "present",
+                "present",
+                "stable"
+              ],
+              "presentations": [
+                "reference",
+                "alternate"
+              ],
+              "stable": "alternate",
+              "repeatingCut": [
+                "other2"
+              ]
+            },
+            {
+              "trial": 6,
+              "generation": 7,
+              "elapsedOpenMs": 1.832,
+              "events": [
+                "request",
+                "replace",
+                "mask",
+                "changed",
+                "returned",
+                "present",
+                "present",
+                "stable"
+              ],
+              "presentations": [
+                "reference",
+                "alternate"
+              ],
+              "stable": "alternate",
+              "repeatingCut": [
+                "other2"
+              ]
+            },
+            {
+              "trial": 7,
+              "generation": 8,
+              "elapsedOpenMs": 1.759,
+              "events": [
+                "request",
+                "replace",
+                "mask",
+                "changed",
+                "returned",
+                "present",
+                "present",
+                "stable"
+              ],
+              "presentations": [
+                "reference",
+                "alternate"
+              ],
+              "stable": "alternate",
+              "repeatingCut": [
+                "other2"
+              ]
+            },
+            {
+              "trial": 8,
+              "generation": 9,
+              "elapsedOpenMs": 2.023,
+              "events": [
+                "request",
+                "replace",
+                "mask",
+                "changed",
+                "returned",
+                "present",
+                "present",
+                "stable"
+              ],
+              "presentations": [
+                "reference",
+                "alternate"
+              ],
+              "stable": "alternate",
+              "repeatingCut": [
+                "other2"
+              ]
+            },
+            {
+              "trial": 9,
+              "generation": 10,
+              "elapsedOpenMs": 1.611,
+              "events": [
+                "request",
+                "replace",
+                "mask",
+                "changed",
+                "returned",
+                "present",
+                "present",
+                "stable"
+              ],
+              "presentations": [
+                "reference",
+                "alternate"
+              ],
+              "stable": "alternate",
+              "repeatingCut": [
+                "other2"
+              ]
+            },
+            {
+              "trial": 10,
+              "generation": 11,
+              "elapsedOpenMs": 2.038,
+              "events": [
+                "request",
+                "replace",
+                "mask",
+                "changed",
+                "returned",
+                "present",
+                "present",
+                "stable"
+              ],
+              "presentations": [
+                "reference",
+                "alternate"
+              ],
+              "stable": "alternate",
+              "repeatingCut": [
+                "other2"
+              ]
+            }
+          ]
+        }
+      }
+    }
+  },
+  "preservation": {
+    "earlierDeliveries": [
+      {
+        "file": "Phase3-Navigation.zip",
+        "sha256": "E7C83EA657F79F44E27F6CC29F7957D75D7D5DBCEEAB7AA6440EEB493DEFF477",
+        "bytes": 145993512
+      },
+      {
+        "file": "Phase3-Navigation-Bellwater.zip",
+        "sha256": "1050B53E8F365856F1DC4F2442313B47421F7DFCE8EEC43EA057B1C1EE8CD383",
+        "bytes": 26403067
+      },
+      {
+        "file": "Phase3-Navigation-Comparison.zip",
+        "sha256": "8232DF88FBF83B371088A3DE818F86B132DC6252B6877A014D72B3A88F907126",
+        "bytes": 11145292
+      },
+      {
+        "file": "Phase3-ViewportFix.zip",
+        "sha256": "259B4D8C092B4BF09129896668EB0D258FFB64956C3129DFC18F351275867DA6",
+        "bytes": 145987491
+      },
+      {
+        "file": "Phase3-ViewportFix-Bellwater.zip",
+        "sha256": "79D39B593AB333D201D72904328CEC6F12B2461A28CE12A2E02F4A7552C487C1",
+        "bytes": 26403063
+      },
+      {
+        "file": "Phase3-ViewportFix-Comparison.zip",
+        "sha256": "F05124C73446AB39D4D8DC8EA6F283873AAB20773FCC06A4BABA4C3EEA01BFF4",
+        "bytes": 10209631
+      },
+      {
+        "file": "Phase3-Review.zip",
+        "sha256": "A26C601DD734DFAB9D7248B861C49016D2B4F4C0801D3210220197F6585D457C",
+        "bytes": 145985679
+      },
+      {
+        "file": "Phase3-Review-Bellwater.zip",
+        "sha256": "6D4B581634F5B6D2DFDDF8F29BC437ABA42C70D41A027B61C275FC5F649151C4",
+        "bytes": 26403076
+      },
+      {
+        "file": "Phase3-Review-Evidence.zip",
+        "sha256": "7F8DC61EA487C3C984E85404B7C5C8731DEB6829D4E3C07CEA7ED715A4C8FE8E",
+        "bytes": 13171036
+      },
+      {
+        "file": "Phase3-Review-Source-Changes.zip",
+        "sha256": "AB2C9059BBDF50DF60893D60B138BB509938882A14A5F6BA64079E9959454ADB",
+        "bytes": 1108117
+      },
+      {
+        "file": "Phase3-Review-Checks-02.zip",
+        "sha256": "40F89E03BD91A7CE1518D9085105E5F5FFFE6A387EFF2EA1D99AE1E834EF80CF",
+        "bytes": 52454
+      },
+      {
+        "file": "Phase3-Review-Bellwater.mp4",
+        "sha256": "76C4A0FABAD783164018095AEECE17D16B7FA4B421EF57EE372326F626050C3E",
+        "bytes": 10210479
+      },
+      {
+        "file": "Phase3-Review-Starline.mp4",
+        "sha256": "24C1A78CFE9F4434EE227A8460D2F0BD6CBDE89528E65296CFB9F1FD8DF4D0BA",
+        "bytes": 133038688
+      }
+    ],
+    "discardedIntermediateFiles": {
+      "location": "out/Phase3/Single01/PriorOutput",
+      "files": 433,
+      "directories": 201,
+      "checkedCopies": 72,
+      "bytes": 1489935634,
+      "removedUtc": "2026-12-18T17:58:54.3689296Z",
+      "freedBytes": 1490194432
+    },
+    "coreChange": "Engine/Version.json",
+    "nativeStudioHostAndRendererUnchanged": true,
+    "playerCorrection": "Player/Native/Player.cpp"
+  },
+  "storage": {
+    "startedUtc": "2026-12-18T15:42:10.9802241Z",
+    "startFreeBytes": 590688165888,
+    "measuredUtc": "2026-12-18T19:35:00.8458713Z",
+    "endFreeBytes": 554092392448,
+    "driveDifferenceBytes": 36595773440,
+    "note": "The D drive delta includes unrelated writes and removals. Directory sizes use logical file lengths. Stored evidence includes the first sample attempt and extra comparison runs. The Windows run, tool caches and the first staged kit are separate. Staged delivery sizes correspond to Phase3-Studio.",
+    "phase3": [
+      {
+        "name": "Single01",
+        "files": 16851,
+        "bytes": 11212914598
+      },
+      {
+        "name": "SingleAccess01",
+        "files": 42,
+        "bytes": 705727
+      },
+      {
+        "name": "SingleAccess02",
+        "files": 42,
+        "bytes": 706370
+      },
+      {
+        "name": "SingleBaseFrontend01",
+        "files": 397,
+        "bytes": 344683597
+      },
+      {
+        "name": "SingleBaseFrontendFinal",
+        "files": 421,
+        "bytes": 344819954
+      },
+      {
+        "name": "SingleCreators",
+        "files": 704,
+        "bytes": 568835533
+      },
+      {
+        "name": "SingleEarlier",
+        "files": 142,
+        "bytes": 43901280
+      },
+      {
+        "name": "SingleGames",
+        "files": 1180,
+        "bytes": 1735344081
+      },
+      {
+        "name": "SingleGamesFinal",
+        "files": 1257,
+        "bytes": 1780269450
+      },
+      {
+        "name": "SingleMigration",
+        "files": 104,
+        "bytes": 104220803
+      },
+      {
+        "name": "SinglePackages",
+        "files": 637,
+        "bytes": 361383586
+      },
+      {
+        "name": "SinglePlayer",
+        "files": 229,
+        "bytes": 157460865
+      },
+      {
+        "name": "SingleRead",
+        "files": 312,
+        "bytes": 281718400
+      },
+      {
+        "name": "SingleShared",
+        "files": 307,
+        "bytes": 277328503
+      },
+      {
+        "name": "SingleStarline",
+        "files": 4121,
+        "bytes": 5903716386
+      },
+      {
+        "name": "SingleStarlineSession",
+        "files": 518,
+        "bytes": 547279391
+      },
+      {
+        "name": "SingleTiming",
+        "files": 344,
+        "bytes": 271665537
+      },
+      {
+        "name": "SingleUI",
+        "files": 300,
+        "bytes": 277194719
+      },
+      {
+        "name": "SingleZip",
+        "files": 3,
+        "bytes": 36920
+      },
+      {
+        "name": "Phase3-Single",
+        "files": 322,
+        "bytes": 354381222
+      },
+      {
+        "name": "ReleaseCreators",
+        "files": 704,
+        "bytes": 568847731
+      },
+      {
+        "name": "ReleasePlayer",
+        "files": 229,
+        "bytes": 157461875
+      },
+      {
+        "name": "ReleaseZip",
+        "files": 3,
+        "bytes": 36920
+      },
+      {
+        "name": "Phase3-Studio",
+        "files": 322,
+        "bytes": 354381380
+      }
+    ],
+    "totalPhase3Bytes": 25649294828,
+    "staged": {
+      "files": 257,
+      "bytes": 258643407,
+      "zipCount": 2,
+      "zipBytes": 147123677
+    }
+  },
+  "limits": [
+    "This is an automated Windows x64 check on one PC with a Vulkan-capable GPU and two 60 Hz displays. Other GPUs, mixed refresh, physical input and scanout need hands-on review.",
+    "Short installed runs had two frame intervals above 25 ms including a 75.864 ms peak. Eight additional processes did not repeat the longest hitch. No cause was established.",
+    "The editor preview and standalone winning frame are slightly different. Comparison between the two independent creator paths was exact for the same view.",
+    "The Hub launch protocol was exercised through integration clients. The independent Hub application was outside this change.",
+    "Archived installations retain their original fingerprints and are still required by their pinned projects. Only copies were migrated. Recovery and existing saves were preserved.",
+    "The 108,000-frame endurance run included 38 intervals over 25 ms and seven over 40 ms. The longest Stop took 222.11 ms at cycle 40.",
+    "A Switchyard screenshot taken immediately after reopening the scene may contain either of two successive same-revision frames. The original, navigation and single-editor Avalonia kits produced the same pair on every observed reopen. Gameplay and the replay digest matched.",
+    "The standalone replay change was verified by focused route, export, shortcut and runtime tests. The full Windows suite preceded that change. Earlier player builds ran elapsed-time replay offscreen."
+  ]
+}

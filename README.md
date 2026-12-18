@@ -1,6 +1,6 @@
 # Cosmic Engine
 
-**[Cosmic Studio 3A–3L](Documentation/Phase3Report.md) is ready for Windows review.** [Cosmic Studio](Documentation/Studio.md) uses Avalonia. From a prepared checkout, run `OpenStudio.cmd` or `.\OpenStudio.ps1` in PowerShell 7. Both open the project chooser. See [package and C# tools](Documentation/StudioPackages.md), [Bellwater](Templates/Bellwater/README.md), [verification](Documentation/OrbitVerification.md) and [screenshots and timings](Documentation/StudioReview/README.md).
+**[Cosmic Studio 3A–3L](Documentation/Phase3Report.md) is ready for Windows review.** The [Avalonia application](Documentation/Studio.md) is the only editor. See the [single-editor Windows results](Documentation/Benchmarks/Phase3.Single.json). From a prepared checkout, run `OpenStudio.cmd` or `.\OpenStudio.ps1` in PowerShell 7. Both open the project chooser. See [package and C# tools](Documentation/StudioPackages.md), [Bellwater](Templates/Bellwater/README.md), [verification](Documentation/OrbitVerification.md) and [screenshots and timings](Documentation/StudioReview/README.md).
 
 **[Phase 2 engine foundations](Documentation/Phase2Report.md) passed local Windows verification.** [Scheduling](Documentation/Phase2B.md) · [Memory](Documentation/Phase2C.md) · [Streaming](Documentation/Phase2D.md) · [World and ECS](Documentation/Phase2E.md) · [Scripts and persistence](Documentation/Phase2F.md) · [Stability checks](Documentation/Phase2G.md)
 

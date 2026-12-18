@@ -80,7 +80,7 @@ The encoder writes the BT.709 tags into the H.264 stream as well as the containe
 & "$film\Repeat.ps1" -Review ReviewCheck -Starline StarlineCheck -Run MovieRepeat01
 ```
 
-The optional `GalleryQA.cjs` uses Node.js and the installed Windows Chrome browser. It opens only the local gallery in a fresh test profile over a private child-process pipe, checks controls and saves screenshots. Extract the evidence archive to the indicated folder before running.
+The optional `GalleryQA.cjs` uses Node.js and the installed Windows Chrome browser. It opens only the local gallery in a fresh test profile over a private child-process pipe, checks controls and saves screenshots. To verify the current single-editor review from a checkout, use [the gallery instructions](../../../Documentation/StudioReview/README.md#repeat-the-additional-windows-checks) with `--single`. The command below exercises the original review. Extract that evidence archive to the indicated folder first.
 
 ```powershell
 node .\out\Phase3\GalleryQA.cjs out/Staging/Phase3-Review-Evidence out/Phase3/BrowserCheck

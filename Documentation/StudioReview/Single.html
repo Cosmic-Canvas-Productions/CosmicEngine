@@ -1,0 +1,617 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' file:; base-uri 'none'; form-action 'none'">
+<title>Cosmic Studio · Single-editor Windows review</title>
+<style>
+:root{color-scheme:dark;--page:#141517;--ink:#f2f2f3;--soft:#abaeb6;--line:#34363c;--panel:#1d1f23;--rail:#25272d;--teal:#7fe4cf;--gold:#ffba81;--blue:#8ebeff;--selected:#1c302f}
+@media (prefers-color-scheme:light){:root{color-scheme:light;--page:#fafafb;--ink:#141920;--soft:#4e5864;--line:#c9cdd5;--panel:#f0f2f5;--rail:#dfe3e9;--teal:#006859;--blue:#245ba3;--gold:#924506;--selected:#ddf0eb}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{max-width:1760px;margin:auto;padding:0 clamp(16px,3vw,52px);font:15px/1.48 'Segoe UI',system-ui,sans-serif;color:var(--ink);background:var(--page);font-variant-numeric:tabular-nums}
+h1,h2,h3,p,figure,ul,li,dl,dd{margin:0}
+h1,h2,h3,strong{font-weight:600;letter-spacing:-.02em}
+h1{font-size:20px;display:flex;align-items:center;gap:11px}
+h1 svg{color:var(--teal);width:29px;height:29px}
+h2{font-size:clamp(23px,2.1vw,32px);line-height:1.2}
+h3{font-size:18px}
+a{color:inherit;text-underline-offset:4px}
+a:hover{color:var(--teal)}
+button,select{cursor:pointer;font:inherit;color:inherit;border:1px solid var(--line);border-radius:5px;background:var(--panel);padding:6px 12px;min-height:37px}
+button:hover,select:hover{border-color:var(--teal)}
+button:focus-visible,select:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid var(--teal);outline-offset:3px}
+button[aria-pressed=true]{color:var(--teal);background:var(--selected)}
+header,footer,.row,nav,.page-head,figcaption{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+header,footer,.page-head,figcaption{justify-content:space-between}
+header{border-bottom:1px solid var(--line);padding:20px 0}
+header .row{gap:20px}
+nav{gap:6px}
+nav button{font-weight:500;min-width:105px;border-color:transparent;background:transparent}
+.small,footer,figcaption,.eyebrow,.subtitle{color:var(--soft);font-size:14px}
+.eyebrow{font-size:11px;text-transform:uppercase;letter-spacing:.13em;font-weight:650;margin-bottom:5px}
+.page-head{margin:23px 0 18px;align-items:flex-end;min-height:58px}
+.page-head .row{gap:6px}
+footer{padding:18px 0 24px;border-top:1px solid var(--line);margin-top:24px;font-size:13px}
+footer .row{gap:18px}
+code,.mono{font:13px/1.5 Consolas,monospace}
+#gallery{display:grid;grid-template-columns:minmax(0,1fr) clamp(230px,20vw,300px);gap:clamp(16px,2.3vw,40px);align-items:start}
+figure{min-width:0}
+#open{display:flex;align-items:center;justify-content:center;height:min(63vh,51vw);min-height:300px;border:1px solid var(--line);background:#101113;border-radius:6px;overflow:hidden;cursor:zoom-in}
+#shot{display:block;width:100%;height:100%;object-fit:contain}
+figcaption{align-items:flex-start;margin:14px 0 0;gap:10px 24px}
+figcaption p{max-width:72ch;flex:1}
+figcaption a{color:var(--ink);white-space:nowrap}
+#rail{display:grid;gap:6px}
+#rail button{padding:6px;text-align:left;display:flex;gap:12px;align-items:center;line-height:1.24;background:transparent;border-color:transparent}
+#rail button[aria-pressed=true]{background:var(--selected);border-color:var(--teal)}
+#rail button:hover{background:var(--panel);border-color:var(--soft)}
+#rail img{width:clamp(65px,6.2vw,102px);height:clamp(39px,3.8vw,60px);object-fit:cover;border-radius:3px;outline:1px solid var(--line)}
+#rail span{font-size:14px;font-weight:600}
+#rail small{display:block;font-size:12px;color:var(--soft);margin-top:5px;font-weight:400}
+#selector{display:none;max-width:100%;width:100%}
+#rail-note{margin-top:17px;border-top:1px solid var(--line);padding:13px 6px 0;font-size:13px;color:var(--soft)}
+#results{max-width:1440px;margin:auto}
+.summary{display:grid;grid-template-columns:repeat(4,1fr);margin:18px 0 25px;border-block:1px solid var(--line);gap:20px;padding:17px 0}
+dt{color:var(--soft);font-size:13px}
+dd{font-size:clamp(22px,2.1vw,30px);letter-spacing:-.02em;line-height:1.32}
+.split{display:grid;grid-template-columns:1.05fr 1.24fr;gap:clamp(24px,4vw,70px)}
+.lead{display:flex;align-items:center;min-height:40px;flex-wrap:wrap;justify-content:space-between;gap:9px}
+.lead select{font-size:14px}
+.lead+p{margin:9px 0 19px}
+#response h4{margin:19px 0 6px;font-size:14px;font-weight:600}
+.latency{display:grid;grid-template-columns:90px minmax(0,1fr) 68px;gap:8px;align-items:center;font-size:13px;margin:6px 0}
+.latency output{text-align:right}
+.track{background:var(--rail);height:9px;border-radius:2px}
+.bar{display:block;height:100%;border-radius:2px;background:var(--soft)}
+.now .bar{background:var(--teal)}
+.now{color:var(--teal);font-weight:600}
+.note{font-size:13px;color:var(--soft);margin-top:18px}
+#chart{display:flex;position:relative;align-items:stretch;gap:2px;height:161px;border-block:1px solid var(--line);margin:20px 0 9px;background:linear-gradient(0deg,transparent 49.6%,var(--line) 50%,transparent 50.4%)}
+.block{position:relative;flex:1;cursor:pointer;min-width:0;background:none;border:0;border-radius:0;padding:0}
+.block:hover,.block[aria-pressed=true]{background:var(--rail)}
+.block i{position:absolute;bottom:0;left:15%;width:70%;background:var(--gold);opacity:.68}
+.block[aria-pressed=true] i,.block:hover i{opacity:1}
+.block i.tail{background:var(--blue)}
+.block i.median{background:var(--teal)}
+#cursor{display:block;width:100%;margin:12px 0;accent-color:var(--teal);cursor:pointer}
+#selected{font-size:14px;min-height:42px}
+#selected b{font-weight:600}
+.legend{display:flex;justify-content:space-between;flex-wrap:wrap;font-size:12px;gap:5px;color:var(--soft)}
+.legend .row{gap:12px}
+.key:before{content:'';display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;background:var(--teal)}
+.key.tail:before{background:var(--blue)}
+.key.max:before{background:var(--gold)}
+.fine{margin-top:20px;padding-top:18px;border-top:1px solid var(--line);display:grid;gap:10px 32px;grid-template-columns:1fr 1fr}
+.fine p{max-width:76ch;color:var(--soft);font-size:14px}
+.fine strong{color:var(--ink)}
+@media(max-width:930px){#gallery{grid-template-columns:1fr}#open{height:min(58vh,57vw)}#rail{display:none}#selector{display:block}#rail-note{display:none}.split,.fine{grid-template-columns:1fr}.summary{gap:12px}.lead+p{margin-bottom:10px}}
+@media(max-width:620px){header{padding:12px 0}header .row{gap:7px;justify-content:space-between;width:100%}header .subtitle{font-size:12px}nav{width:100%}nav button{flex:1;border:1px solid var(--line);min-width:0}.page-head{margin:17px 0 14px}.page-head .row{width:100%;justify-content:space-between}#open{min-height:155px;height:56vw}figcaption p{flex-basis:100%}.summary{grid-template-columns:repeat(2,1fr)}.fine{gap:16px}.small{font-size:13px}#chart{gap:1px}.block i{left:8%;width:84%}.page-head .subtitle{font-size:13px}}
+@media(max-width:380px){header .subtitle{display:none}.latency{grid-template-columns:80px minmax(0,1fr) 62px;gap:4px}.lead select{font-size:13px}}
+</style>
+</head>
+<body>
+<header>
+  <div class="row"><h1><svg viewBox="0 0 30 30" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M22 4A13 13 0 1 0 25 23" stroke-linecap="round"/><circle cx="25" cy="8" r="1.8"/><circle cx="27" cy="15" r="1.4"/></svg>Cosmic Studio</h1>
+   <span class="subtitle">Phase 3 &nbsp;/&nbsp; Windows x64</span></div>
+  <nav aria-label="Review pages"><button id="shots-tab" aria-controls="screens" aria-pressed="true">Screenshots</button><button id="time-tab" aria-controls="results" aria-pressed="false">Measurements</button></nav>
+</header>
+<main>
+<section id="screens" aria-labelledby="name">
+  <div class="page-head">
+    <div aria-live="polite"><p class="eyebrow" id="position"></p><h2 id="name">Meridian</h2></div>
+    <div class="row"><button id="back" aria-keyshortcuts="ArrowLeft">← Previous</button><button id="next" aria-keyshortcuts="ArrowRight">Next →</button></div>
+  </div>
+  <div id="gallery">
+    <figure>
+      <a id="open" href="Followups/Meridian.png" target="_blank" rel="noopener" aria-label="Open full-size screenshot in a new tab"><img id="shot" alt="The Meridian clock in Cosmic Studio" src="Followups/Meridian.png"></a>
+      <figcaption><p id="caption"></p><a id="original" target="_blank" rel="noopener" href="Followups/Meridian.png">Full size ↗</a></figcaption>
+    </figure>
+    <aside aria-label="Choose a screenshot">
+      <select id="selector" aria-label="Screenshot"></select>
+      <div id="rail"></div>
+      <p id="rail-note">Use the left and right arrow keys to browse. Open a capture to inspect its original pixels.</p>
+    </aside>
+  </div>
+  <noscript>For all seven captures and the measurements, open the <a href="README.md">review guide</a>.</noscript>
+</section>
+<section id="results" aria-labelledby="heading" hidden>
+  <div class="page-head"><div><p class="eyebrow">Meridian · 1,280 × 720 · 150% scaling</p><h2 id="heading">Studio performance</h2></div><p class="subtitle">Ryzen 7 5700X &nbsp;·&nbsp; RTX 5070 Ti &nbsp;·&nbsp; Vulkan</p></div>
+  <dl class="summary">
+    <div><dt>Play / Stop cycles</dt><dd id="cycles"></dd></div>
+    <div><dt>Measured frames</dt><dd id="frames"></dd></div>
+    <div><dt>Average frame rate</dt><dd id="fps"></dd></div>
+    <div><dt>Lost ticks</dt><dd id="lost"></dd></div>
+  </dl>
+  <div class="split">
+    <section>
+      <div class="lead"><h3>Time to a visible edit</h3><select id="stat" aria-label="Response statistic"><option value="median">Median</option><option value="p99">99th percentile</option><option value="max">Worst</option></select></div>
+      <p class="small">Each editor build ran in four fresh processes. These are separate runs on this PC with 480 trials per action.</p>
+      <div id="response" aria-live="polite"></div>
+      <p class="note">Current and previous Studio use Avalonia. The WPF row comes from the original two-editor kit. Shorter bars mean faster response.</p>
+    </section>
+    <section>
+      <div class="lead"><h3>Frame spacing during Play</h3><span id="duration" class="small"></span></div>
+      <p class="small">Each column summarizes 3,600 consecutive frames. Select a column or move the slider to inspect a group.</p>
+      <div class="legend"><span class="row"><span class="key">Median</span><span class="key tail">99th percentile</span><span class="key max">Worst</span></span><span id="scale"></span></div>
+      <div id="chart" role="group" aria-label="Frame intervals by group"></div>
+      <input id="cursor" type="range" min="1" value="1" aria-label="Group of 3,600 frames">
+      <p id="selected" aria-live="polite"></p>
+      <p id="longest" class="note"></p>
+    </section>
+  </div>
+  <div class="fine">
+    <p id="short"></p>
+    <p id="memory"></p>
+    <p><strong>Creator checks.</strong> Automated Studio input and an independent MCP client each built Bellwater from an empty project. Both exports reached the same winning frame and stereo mix.</p>
+    <p><strong>Scope.</strong> One Windows machine with two 60 Hz displays. Frame intervals measure delivery to the same Studio binaries used in the full run at 07a06d8. Physical display latency and mixed refresh rates remain unverified.</p>
+  </div>
+</section>
+</main>
+<footer>
+  <span>18 Dec 2026 &nbsp;·&nbsp; Avalonia &nbsp;·&nbsp; <code id="build"></code></span>
+  <div class="row"><a href="../Benchmarks/Phase3.Single.json">Measurements JSON</a><a href="../Phase3Report.md">Verification report</a><a href="index.html">Original gallery</a></div>
+</footer>
+<script type="application/json" id="evidence">
+{
+  "revision": "54d6afa5027a82c281b77bb9ef501b43a269e0a4",
+  "kit": "8FF233BF77046CD8C91507EE7B8254281D95947DB4F6BBA022DDF79C751A58A6",
+  "slides": [
+    {
+      "title": "Meridian",
+      "group": "Scene view",
+      "caption": "The clock mechanism fills the Scene view. The open Materials browser shows the surface finishes used in Meridian.",
+      "alt": "Meridian’s clock, hierarchy and material swatches",
+      "path": "Followups/Meridian.png",
+      "w": 1660,
+      "h": 982
+    },
+    {
+      "title": "Landscape and portrait",
+      "group": "Game views",
+      "caption": "Two Game views show the same simulation at different aspect ratios. The overlay on the left shows the work for an individual view.",
+      "alt": "Side-by-side Game panels showing the clock in two aspect ratios",
+      "path": "Followups/GameViews.png",
+      "w": 1290,
+      "h": 870
+    },
+    {
+      "title": "Bellwater",
+      "group": "Inspector",
+      "caption": "The Bellwater project has 349 objects. Select Skipper in the Hierarchy and change Cruise in its script component to try an edit.",
+      "alt": "Bellwater open in Studio with Skipper selected",
+      "path": "Images/01-bellwater.png",
+      "w": 1660,
+      "h": 982
+    },
+    {
+      "title": "Skipper.cs",
+      "group": "C# scripts",
+      "caption": "Cruise and Boost are exposed as editable fields. The C# script and the selected camera’s components are visible together.",
+      "alt": "Script editor showing Skipper.cs with the Follow camera in the Inspector",
+      "path": "Followups/Code.png",
+      "w": 1660,
+      "h": 982
+    },
+    {
+      "title": "Audio monitor",
+      "group": "Stereo mix",
+      "caption": "Two voices are playing at game tick 39. The monitor shows a block of the offline stereo mix, peak level, clip count and sound bank.",
+      "alt": "Stereo waveforms above the Lead flute and Chimes clips",
+      "path": "Followups/AudioMonitor.png",
+      "w": 790,
+      "h": 510
+    },
+    {
+      "title": "Opening the export kit",
+      "group": "Installation",
+      "caption": "The extracted installation opens the supplied game with the same project pin. The separate player package contains 24 files.",
+      "alt": "Installed Cosmic Studio displaying the verified Bellwater project",
+      "path": "Images/25-verified-extraction.png",
+      "w": 1660,
+      "h": 982
+    },
+    {
+      "title": "The winning crossing",
+      "group": "Standalone player",
+      "caption": "Both creator workflows reproduced this frame, the world state and the stereo mix after 1,200 fixed ticks. The windowed replay matched all 349 transforms.",
+      "alt": "Bellwater winning screen rendered by the standalone player",
+      "path": "Images/16-winning-frame.png",
+      "w": 1280,
+      "h": 720
+    }
+  ],
+  "builds": [
+    {
+      "name": "Current",
+      "selections": {
+        "n": 480,
+        "median": 4.318,
+        "p99": 12.1539,
+        "max": 19.5278
+      },
+      "edits": {
+        "n": 480,
+        "median": 3.97415,
+        "p99": 5.4181,
+        "max": 6.3488
+      }
+    },
+    {
+      "name": "Previous",
+      "selections": {
+        "n": 480,
+        "median": 4.113149999999999,
+        "p99": 12.9705,
+        "max": 19.9838
+      },
+      "edits": {
+        "n": 480,
+        "median": 3.6719999999999997,
+        "p99": 4.4752,
+        "max": 5.6939
+      }
+    },
+    {
+      "name": "WPF",
+      "selections": {
+        "n": 480,
+        "median": 22.886699999999998,
+        "p99": 37.3842,
+        "max": 42.4596
+      },
+      "edits": {
+        "n": 480,
+        "median": 19.83255,
+        "p99": 33.2138,
+        "max": 45.7262
+      }
+    }
+  ],
+  "short": {
+    "n": 960,
+    "over": 2,
+    "worst": 75.864
+  },
+  "play": {
+    "cycles": 120,
+    "frames": 108000,
+    "hz": 59.981116188510065,
+    "lost": 0,
+    "seconds": 1800.5666927,
+    "above25ms": 38,
+    "p99Ms": 18.0175,
+    "worstMs": 52.6816,
+    "peak": 511664128,
+    "initialManaged": 22566064,
+    "finalManaged": 22455440
+  },
+  "series": [
+    {
+      "firstIndex": 0,
+      "medianMs": 16.64655,
+      "p99Ms": 18.2143,
+      "worstMs": 22.3902,
+      "above25ms": 0
+    },
+    {
+      "firstIndex": 3600,
+      "medianMs": 16.6401,
+      "p99Ms": 18.1877,
+      "worstMs": 26.5883,
+      "above25ms": 1
+    },
+    {
+      "firstIndex": 7200,
+      "medianMs": 16.62185,
+      "p99Ms": 17.9068,
+      "worstMs": 27.2373,
+      "above25ms": 2
+    },
+    {
+      "firstIndex": 10800,
+      "medianMs": 16.64375,
+      "p99Ms": 18.2293,
+      "worstMs": 52.6816,
+      "above25ms": 10
+    },
+    {
+      "firstIndex": 14400,
+      "medianMs": 16.62615,
+      "p99Ms": 17.9421,
+      "worstMs": 21.1474,
+      "above25ms": 0
+    },
+    {
+      "firstIndex": 18000,
+      "medianMs": 16.63315,
+      "p99Ms": 18.1328,
+      "worstMs": 24.4165,
+      "above25ms": 0
+    },
+    {
+      "firstIndex": 21600,
+      "medianMs": 16.6306,
+      "p99Ms": 17.9483,
+      "worstMs": 21.276,
+      "above25ms": 0
+    },
+    {
+      "firstIndex": 25200,
+      "medianMs": 16.624,
+      "p99Ms": 17.9347,
+      "worstMs": 20.009,
+      "above25ms": 0
+    },
+    {
+      "firstIndex": 28800,
+      "medianMs": 16.63355,
+      "p99Ms": 18.01,
+      "worstMs": 26.769,
+      "above25ms": 1
+    },
+    {
+      "firstIndex": 32400,
+      "medianMs": 16.624,
+      "p99Ms": 17.6895,
+      "worstMs": 23.5366,
+      "above25ms": 0
+    },
+    {
+      "firstIndex": 36000,
+      "medianMs": 16.6319,
+      "p99Ms": 18.1415,
+      "worstMs": 37.1951,
+      "above25ms": 5
+    },
+    {
+      "firstIndex": 39600,
+      "medianMs": 16.6364,
+      "p99Ms": 18.0841,
+      "worstMs": 30.2416,
+      "above25ms": 1
+    },
+    {
+      "firstIndex": 43200,
+      "medianMs": 16.66605,
+      "p99Ms": 18.2095,
+      "worstMs": 24.2858,
+      "above25ms": 0
+    },
+    {
+      "firstIndex": 46800,
+      "medianMs": 16.65865,
+      "p99Ms": 17.9557,
+      "worstMs": 20.883,
+      "above25ms": 0
+    },
+    {
+      "firstIndex": 50400,
+      "medianMs": 16.66455,
+      "p99Ms": 17.8348,
+      "worstMs": 20.0967,
+      "above25ms": 0
+    },
+    {
+      "firstIndex": 54000,
+      "medianMs": 16.66335,
+      "p99Ms": 17.9216,
+      "worstMs": 26.3724,
+      "above25ms": 1
+    },
+    {
+      "firstIndex": 57600,
+      "medianMs": 16.6514,
+      "p99Ms": 18.2938,
+      "worstMs": 23.4811,
+      "above25ms": 0
+    },
+    {
+      "firstIndex": 61200,
+      "medianMs": 16.6579,
+      "p99Ms": 17.9817,
+      "worstMs": 19.5873,
+      "above25ms": 0
+    },
+    {
+      "firstIndex": 64800,
+      "medianMs": 16.656,
+      "p99Ms": 18.7684,
+      "worstMs": 37.3047,
+      "above25ms": 4
+    },
+    {
+      "firstIndex": 68400,
+      "medianMs": 16.63635,
+      "p99Ms": 17.8858,
+      "worstMs": 20.1957,
+      "above25ms": 0
+    },
+    {
+      "firstIndex": 72000,
+      "medianMs": 16.63855,
+      "p99Ms": 17.932,
+      "worstMs": 22.512,
+      "above25ms": 0
+    },
+    {
+      "firstIndex": 75600,
+      "medianMs": 16.6402,
+      "p99Ms": 18.3253,
+      "worstMs": 51.0375,
+      "above25ms": 13
+    },
+    {
+      "firstIndex": 79200,
+      "medianMs": 16.63715,
+      "p99Ms": 17.9698,
+      "worstMs": 23.9401,
+      "above25ms": 0
+    },
+    {
+      "firstIndex": 82800,
+      "medianMs": 16.6373,
+      "p99Ms": 18.0377,
+      "worstMs": 21.5045,
+      "above25ms": 0
+    },
+    {
+      "firstIndex": 86400,
+      "medianMs": 16.64335,
+      "p99Ms": 18.153,
+      "worstMs": 21.3189,
+      "above25ms": 0
+    },
+    {
+      "firstIndex": 90000,
+      "medianMs": 16.63255,
+      "p99Ms": 18.0105,
+      "worstMs": 21.9194,
+      "above25ms": 0
+    },
+    {
+      "firstIndex": 93600,
+      "medianMs": 16.66085,
+      "p99Ms": 17.7144,
+      "worstMs": 18.7761,
+      "above25ms": 0
+    },
+    {
+      "firstIndex": 97200,
+      "medianMs": 16.6308,
+      "p99Ms": 17.7677,
+      "worstMs": 24.9665,
+      "above25ms": 0
+    },
+    {
+      "firstIndex": 100800,
+      "medianMs": 16.6288,
+      "p99Ms": 17.7954,
+      "worstMs": 21.0228,
+      "above25ms": 0
+    },
+    {
+      "firstIndex": 104400,
+      "medianMs": 16.6362,
+      "p99Ms": 17.695,
+      "worstMs": 19.6636,
+      "above25ms": 0
+    }
+  ]
+}
+</script>
+<script>
+'use strict';
+const data=JSON.parse(document.getElementById('evidence').textContent);
+const {slides,play,builds,series}=data;
+const el=id=>document.getElementById(id);
+const put=(id,t)=>{el(id).textContent=t};
+const count=x=>x.toLocaleString('en-US');
+const ms=x=>x.toFixed(2)+' ms';
+function tag(parent,type,label,css){
+  const node=document.createElement(type);
+  if(label!==undefined) node.textContent=label;
+  if(css) node.className=css;
+  parent.appendChild(node);
+  return node;
+}
+function tab(openResults){
+  el('results').hidden=!openResults;
+  el('screens').hidden=openResults;
+  el('shots-tab').setAttribute('aria-pressed',String(!openResults));
+  el('time-tab').setAttribute('aria-pressed',String(openResults));
+}
+el('shots-tab').onclick=()=>tab(false);
+el('time-tab').onclick=()=>tab(true);
+put('build',data.revision.slice(0,7)+' / '+data.kit.slice(0,12));
+let current=0;
+function select(index){
+  current=(index+slides.length)%slides.length;
+  const item=slides[current];
+  put('position',String(current+1).padStart(2,'0')+' / '+String(slides.length).padStart(2,'0')+'    ·    '+item.group);
+  put('name',item.title);
+  put('caption',item.caption);
+  put('original',item.w+' × '+item.h+'  ↗');
+  el('shot').src=el('original').href=el('open').href=item.path;
+  el('shot').alt=item.alt;
+  el('selector').selectedIndex=current;
+  Array.from(el('rail').children).forEach((b,i)=>b.setAttribute('aria-pressed',String(current===i)));
+}
+slides.forEach((item,i)=>{
+  const button=tag(el('rail'),'button');
+  const image=tag(button,'img');
+  image.alt='';
+  image.src=item.path;
+  const name=tag(button,'span',item.title);
+  tag(name,'small',item.group);
+  button.onclick=()=>select(i);
+  el('selector').add(new Option((i+1)+' · '+item.title,i));
+});
+el('selector').onchange=e=>select(e.target.selectedIndex);
+el('back').onclick=()=>select(current-1);
+el('next').onclick=()=>select(current+1);
+document.addEventListener('keydown',e=>{
+  if(e.ctrlKey||e.altKey||e.metaKey||el('screens').hidden||e.target===el('selector'))return;
+  if(e.key==='ArrowRight'||e.key==='ArrowLeft'){
+    e.preventDefault();
+    select(current+(e.key==='ArrowRight'?1:-1));
+    if(el('rail').contains(document.activeElement))el('rail').children[current].focus();
+  }
+});
+select(0);
+function responses(){
+  const target=el('response'),stat=el('stat').value;
+  target.replaceChildren();
+  const max=Math.max(...builds.flatMap(b=>[b.selections[stat],b.edits[stat]]));
+  for(const [key,title] of [['selections','Select an object'],['edits','Edit its position']]){
+    tag(target,'h4',title);
+    builds.forEach((build,i)=>{
+      const row=tag(target,'div',undefined,i?'latency':'latency now');
+      tag(row,'span',build.name);
+      const track=tag(row,'span',undefined,'track');
+      const value=build[key][stat];
+      tag(track,'i',undefined,'bar').style.width=100*value/max+'%';
+      tag(row,'output',ms(value));
+    });
+  }
+}
+el('stat').onchange=responses;
+responses();
+put('cycles',count(play.cycles));
+put('frames',count(play.frames));
+put('fps',play.hz.toFixed(2)+' fps');
+put('lost',count(play.lost));
+put('duration',(play.seconds/60).toFixed(1)+' min');
+put('longest','Over the full run, p99 was '+ms(play.p99Ms)+' and the longest interval was '+ms(play.worstMs)+'. '+count(play.above25ms)+' of '+count(play.frames)+' intervals exceeded 25 ms.');
+const scale=Math.ceil(Math.max(20,play.worstMs)/5)*5;
+put('scale','0 – '+scale+' ms');
+el('cursor').max=series.length;
+function point(i){
+  const b=series[i],line=el('selected');
+  line.replaceChildren();
+  tag(line,'b','Frames '+count(b.firstIndex+1)+'–'+count(b.firstIndex+3600));
+  line.append('  ·  Median '+ms(b.medianMs)+'  ·  p99 '+ms(b.p99Ms)+'  ·  Worst '+ms(b.worstMs)+'  ·  '+b.above25ms+' over 25 ms');
+  el('cursor').value=i+1;
+  el('cursor').setAttribute('aria-valuetext',line.textContent);
+  Array.from(el('chart').children).forEach((n,j)=>n.setAttribute('aria-pressed',String(i===j)));
+}
+series.forEach((b,i)=>{
+  const col=tag(el('chart'),'button',undefined,'block');
+  col.tabIndex=-1;
+  col.title='Frames '+count(b.firstIndex+1)+'–'+count(b.firstIndex+3600)+'  ·  Worst '+ms(b.worstMs);
+  col.setAttribute('aria-label',col.title);
+  col.onclick=()=>point(i);
+  for(const [name,value] of [['max',b.worstMs],['tail',b.p99Ms],['median',b.medianMs]]){
+    tag(col,'i',undefined,name).style.height=100*value/scale+'%';
+  }
+});
+el('cursor').oninput=e=>point(Number(e.target.value)-1);
+point(series.findIndex(b=>b.worstMs===play.worstMs));
+tag(el('short'),'strong','Installed editor. ');
+el('short').append('In a separate test, '+data.short.over+' of '+count(data.short.n)+' frame intervals exceeded 25 ms. The longest was '+ms(data.short.worst)+'. All four processes completed without a lost tick.');
+tag(el('memory'),'strong','Memory. ');
+el('memory').append('Peak working set reached '+(play.peak/1048576).toFixed(1)+' MiB. Managed memory after returning to Edit was '+(play.finalManaged/1048576).toFixed(1)+' MiB, compared with '+(play.initialManaged/1048576).toFixed(1)+' MiB before the cycles.');
+</script>
+</body>
+</html>

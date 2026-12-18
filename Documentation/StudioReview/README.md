@@ -2,6 +2,16 @@
 
 [Phase 3 report](../Phase3Report.md) · [Editor guide](../Studio.md) · [Build from Git](../BuildingFromGit.md) · [Test instructions](../OrbitVerification.md)
 
+## Single-editor release
+
+Open [Single.html](Single.html) in a browser from a local checkout. Use the arrow keys to browse seven captures at their original resolution. **Measurements** compares selection and edit latency across the three builds. Select a group of 3,600 frames in the Play chart to inspect its median, 99th percentile and longest interval. The page uses local files only.
+
+The current Windows kit ships one Avalonia application. [Open Meridian](Followups/Meridian.png), [compare two Game views](Followups/GameViews.png), [inspect a C# script](Followups/Code.png) or [check the stereo mix](Followups/AudioMonitor.png). The [measurement record](../Benchmarks/Phase3.Single.json) includes the source revision, kit identity and SHA-256 for each capture.
+
+The new run reproduced the [Bellwater workspace](Images/01-bellwater.png), [installed editor](Images/25-verified-extraction.png) and [standalone winning frame](Images/16-winning-frame.png) byte for byte. The images below link to the same original files.
+
+## Original Phase 3 gallery
+
 These are original captures from the first Windows verification on 18 December 2026. Open [index.html](index.html) from a local checkout for the keyboard-accessible gallery, four historical WPF and Avalonia comparisons, and the 30-minute frame history. Current builds ship only Avalonia. Use the image links below when reading on GitHub.
 
 ![Bellwater in the Avalonia editor with Skipper selected](Images/01-bellwater.png)
@@ -19,7 +29,7 @@ The [measurement snapshot](Verification.json) mirrors the [portable record](../B
 
 ## Repeat the additional Windows checks
 
-[The checked-in test sources](../../Tests/Phase3/Delivery/) match the delivery checks ZIP. They include the separate Windows UI Automation client and the live MCP conflict exercise. The scripts expect a scratch copy below `out/Phase3`. After the [primary checks](../OrbitVerification.md), run this once from the checkout root in PowerShell 7.4 or newer with unused destination names.
+[The current test sources](../../Tests/Phase3/Delivery/) target the single-editor kit. They include the separate Windows UI Automation client and the live MCP conflict exercise. The scripts expect a scratch copy below `out/Phase3`. After the [primary checks](../OrbitVerification.md), run this once from the checkout root in PowerShell 7.4 or newer with unused destination names.
 
 ```powershell
 $work = Join-Path $PWD 'out\Phase3'
@@ -33,10 +43,11 @@ foreach ($name in $parts) {
 }
 ```
 
-Follow [the supplementary commands](../../Tests/Phase3/Delivery/README.md) using the matching local installation and project copies. To repeat the optional gallery test from the Git snapshot, use fresh output directories.
+Follow [the supplementary commands](../../Tests/Phase3/Delivery/README.md) using the matching local installation and project copies. To test both galleries from Git, use fresh output directories and the current script from this checkout.
 
 ```powershell
 if (Test-Path -LiteralPath '.\out\Phase3\GalleryCopy') { throw 'Existing gallery copy' }
 Copy-Item -LiteralPath '.\Documentation\StudioReview' -Destination '.\out\Phase3\GalleryCopy' -Recurse -ErrorAction Stop
+node .\out\Phase3\GalleryQA.cjs out/Phase3/GalleryCopy out/Phase3/SingleBrowser --single
 node .\out\Phase3\GalleryQA.cjs out/Phase3/GalleryCopy out/Phase3/GalleryBrowser
 ```

@@ -84,7 +84,7 @@ The [Phase 3 design notes](Phase3.md) separate the owner's decisions from propos
 
 **Acceptance criteria.** Share the live project, permissions, revision checks, undo history and validation between the desktop and authorized MCP clients. Creators should be able to create, edit, play, save, reopen and export the same game through public tools without changing engine source. Check concurrent changes and interrupted work on both paths.
 
-**Windows result.** The [3A–3L assignment](Phase3Handoff.md#full-phase-3-assignment) reached the [integrated checks](Phase3Report.md) and [creator exercises](../Templates/Bellwater/README.md). Two independent Bellwater projects went from empty to exported game through Studio controls and authorized MCP. The checks include grouped undo, conflicts, interrupted work, reload safety, a real-time replay and the preserved game set. Review [measurements and remaining limits](Benchmarks/Phase3.Verification.json) on the tested hardware. The review point is before Phase 4.
+**Windows result.** The [3A–3L assignment](Phase3Handoff.md#full-phase-3-assignment) reached the [integrated checks](Phase3Report.md) and [creator exercises](../Templates/Bellwater/README.md). Two independent Bellwater projects went from empty to exported game through Studio controls and authorized MCP. The checks include grouped undo, conflicts, interrupted work, reload safety, a real-time replay and the preserved game set. Compare the [single-editor measurements](Benchmarks/Phase3.Single.json) with the [original Phase 3 results](Benchmarks/Phase3.Verification.json) on the same hardware. The review point is before Phase 4.
 
 ## Phase 4. Gameplay systems
 
