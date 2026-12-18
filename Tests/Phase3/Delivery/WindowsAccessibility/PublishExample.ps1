@@ -19,7 +19,17 @@ if($LASTEXITCODE -or $meta.status -ne 'verified' -or $meta.installation.contentI
 $existing=(Get-FileHash -LiteralPath "$game/Scripts/Screen_Voyage.cs").Hash
 $xml=(Get-FileHash -LiteralPath "$game/Assets/UI/Voyage.cui").Hash
 $logic=(Get-FileHash -LiteralPath "$game/Scripts/Skipper.cs").Hash
-$ps=[Diagnostics.ProcessStartInfo]::new("$studio/bin/Cosmic.Studio/release/Cosmic.Studio.exe")
+# An earlier installation can have two applications with the same leaf
+# name. Select only its fingerprinted Avalonia host to publish the old copy.
+$manifest=Get-Content -LiteralPath "$studio/CosmicStudio.json" -Raw|ConvertFrom-Json
+$files=$manifest.files.path
+$frontend=@($files -cmatch '^bin/Cosmic\.(Studio|Orbit)/release/Avalonia\.Win32\.dll$')
+if($manifest.contentId -cne $meta.installation.contentId -or $frontend.Count -ne 1){
+    throw 'Expected exactly one verified Avalonia frontend in the original kit.'
+}
+$entry=$frontend[0].Replace('Avalonia.Win32.dll','Cosmic.Studio.exe')
+if($entry -cnotin $files){throw 'Missing the verified Studio executable.'}
+$ps=[Diagnostics.ProcessStartInfo]::new((Join-Path $studio $entry))
 $ps.WorkingDirectory=$d
 $ps.UseShellExecute=$false
 $ps.CreateNoWindow=$true
