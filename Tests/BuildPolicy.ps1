@@ -70,6 +70,7 @@ foreach ($resource in 'Documentation/Studio.md','Documentation/StudioPackages.md
 }
 Assert-Rule ((Select-CosmicSuites @('Studio/Orbit/Program.cs')) -eq 'Studio') 'editor change'
 $desktopChanges=@(Select-CosmicSuites @('Tests/Phase3/StageReview.ps1','Tests/Managed/TestAssets/CheckDesktop.cs',
+    'Tests/PriorGames.ps1','Tests/SunspireFrames.json',
     'OpenStudio.cmd','OpenStudio.ps1','Tools/StudioKit/StageGuides.ps1','Tests/Controls.cpp','Tests/StudioControllers.cpp','Tests/ControllerFixture.hpp'))
 Assert-Rule (($desktopChanges -join ',') -ceq 'Studio') 'desktop integration avoids unrelated targets'
 if ($IsWindows) {

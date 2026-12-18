@@ -108,6 +108,7 @@ function Select-CosmicSuites([string[]] $ChangedFiles) {
             '^Engine/(Renderer|Diagnostics)/|^Tests/(RenderGraph|BenchmarkRecorder|Film)\.' { 'Renderer'; continue }
             '^Studio/|^Tests/Managed/(StudioChecks|OrbitChecks)/|^Tests/ViewportTransport/|^Tests/((Controls|StudioControllers)\.cpp|ControllerFixture\.hpp)$' { 'Studio'; continue }
             '^OpenStudio\.(cmd|ps1)$|^Tools/StudioKit/|^Tests/Phase3/|^Tests/Managed/TestAssets/CheckDesktop\.cs$' { 'Studio'; continue }
+            '^Tests/(PriorGames\.ps1|SunspireFrames\.json)$' { 'Studio'; continue }
             '^Tools/ManagedKit/Project\.ps1$' { 'Managed'; 'Studio'; continue }
             '^Engine/UI/|^Tests/(Canvas|WindowsText)\.cpp$' { 'Managed'; 'Player'; 'Studio'; continue }
             '^Tools/MCP/' { 'MCP'; continue }

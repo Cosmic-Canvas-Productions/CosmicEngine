@@ -148,9 +148,30 @@ foreach ($route in 'west','east','recovery'){
 
 python -B "$check\StudioRun.py" "$kit\bin\Cosmic.Studio\release\Cosmic.Studio.dll" "$out\Sunspire\Game.cosmicproject" "$out\west" "$out\Review" 86eb81680d9bf89f
 Assert-LegacyResult 'Sunspire Studio'
-$pictures=@(Get-ChildItem -LiteralPath "$sun\Review1" -File -Filter '*.png')
-if($pictures.Count -ne 14){throw 'Wrong Sunspire pictures'}
-foreach($file in $pictures){Confirm-LegacyHash "$out\Review\$($file.Name)" $file.FullName}
+# The two PNG encoders use different lossless containers. Both sets of
+# hashes come from verified runs that predate the single-editor build.
+$reference=Get-Content -LiteralPath "$PSScriptRoot/SunspireFrames.json" -Raw | ConvertFrom-Json
+$frames=@($reference.frames)
+if ($frames.Count -ne 14 -or @($frames.file | Sort-Object -Unique).Count -ne 14) {
+    throw 'Expected fourteen distinct Sunspire reference captures.'
+}
+$encoding=if ($descriptor.files.path -ccontains 'bin/Cosmic.Studio/release/Avalonia.Win32.dll') {
+    'avalonia'
+} else { 'historic' }
+foreach ($folder in "$sun\Review1","$out\Review") {
+    $names=@(Get-ChildItem -LiteralPath $folder -File -Filter '*.png' | ForEach-Object Name)
+    if ($names.Count -ne $frames.Count -or (Compare-Object $frames.file $names -CaseSensitive)) {
+        throw "Unexpected Sunspire captures in $folder"
+    }
+}
+foreach ($frame in $frames) {
+    $before=(Get-FileHash -LiteralPath (Join-Path "$sun\Review1" $frame.file)).Hash
+    $after=(Get-FileHash -LiteralPath (Join-Path "$out\Review" $frame.file)).Hash
+    if ($before -cne $frame.historic -or $after -cne $frame.$encoding) {
+        throw "Sunspire $($frame.file) differs from its verified reference (historic $before, $encoding capture $after)"
+    }
+}
+Write-Host "Verified all 14 original and 14 $encoding Sunspire PNG hashes."
 
 foreach ($name in $games) {
     foreach ($kind in 'Historic','New'){

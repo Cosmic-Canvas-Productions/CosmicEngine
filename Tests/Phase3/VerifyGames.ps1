@@ -154,8 +154,22 @@ Invoke-GameCheck Sunspire {
     # StudioRun confines game, source and results to one disposable trial.
     python -B "$legacy/Checks/StudioRun.py" $orbit "$legacy/Sunspire/Game.cosmicproject" "$legacy/west" "$legacy/OrbitReview" 86eb81680d9bf89f
     Confirm-GameExit 'Sunspire MCP'
-    dotnet $compare --compare-frames "$legacy/Review" "$legacy/OrbitReview" "$dest/Sunspire.json"
+    # Keep an exact check against the preserved renderer output, independent
+    # of the PNG codec. Separate sessions of this kit must also match bytes.
+    $reference=Join-Path $TrustedHistory 'core270/Run4/Review1'
+    dotnet $compare --compare-frames $reference "$legacy/OrbitReview" "$dest/Sunspire.json"
     Confirm-GameExit 'Sunspire image comparison'
+    $images=@(Get-Content -LiteralPath "$dest/Sunspire.json" -Raw | ConvertFrom-Json)
+    if ($images.Count -ne 14 -or @($images | Where-Object different -ne 0).Count) {
+        throw 'Sunspire requires exact RGB equality for every archived frame.'
+    }
+    foreach ($image in $images) {
+        $leaf=[IO.Path]::GetFileName($image.b)
+        if ((Get-FileHash -LiteralPath "$legacy/Review/$leaf").Hash -cne
+            (Get-FileHash -LiteralPath "$legacy/OrbitReview/$leaf").Hash) {
+            throw "Repeated Sunspire capture changed at $leaf"
+        }
+    }
     foreach ($inputFile in $original) {
         if ((Get-FileHash -LiteralPath $inputFile.Path).Hash -ne $inputFile.Hash) {throw "Changed $($inputFile.Path)"}
     }
