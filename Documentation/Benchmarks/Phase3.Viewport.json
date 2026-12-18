@@ -1,0 +1,165 @@
+{
+  "status": "Passed",
+  "editor": "878C256BDB49AF3221D7CF17DBAFE7D371883CC4605BCE93696611E4E05FABF0",
+  "negativeControl": "E8D0559B3F25C1333186C30B6EB479B209598F2FE25F5585D205EC9B0E0C7FB2",
+  "regressionDriver": "2DF58820DE92E4A761A4A66387BC977D6D762C60C5A2043DEACAA79B350B254C",
+  "firstBrokenFrame": {
+    "step": "orbit held",
+    "id": "scene",
+    "frame": 17,
+    "pixels": 1173517,
+    "changed": 842969,
+    "stale": 842969
+  },
+  "paint": [
+    {
+      "test": "Integrated02/ViewportPaint",
+      "stableFrames": 35,
+      "stablePixels": 12670419.0,
+      "stale": 0.0,
+      "orbitChanged": 842969,
+      "playChanged": 21734
+    },
+    {
+      "test": "InstalledRaster",
+      "stableFrames": 35,
+      "stablePixels": 12670419.0,
+      "stale": 0.0,
+      "orbitChanged": 842969,
+      "playChanged": 21734
+    },
+    {
+      "test": "InstalledDefault",
+      "stableFrames": 35,
+      "stablePixels": 12670419.0,
+      "stale": 0.0,
+      "orbitChanged": 832160,
+      "playChanged": 16392
+    }
+  ],
+  "bellwaterOrbit": [
+    {
+      "test": "DefaultWin3202",
+      "samples": 18,
+      "held": 3,
+      "different": 0
+    },
+    {
+      "test": "DefaultWin32Ray01",
+      "samples": 18,
+      "held": 3,
+      "different": 0
+    },
+    {
+      "test": "DefaultSecond01",
+      "samples": 18,
+      "held": 3,
+      "different": 0
+    }
+  ],
+  "bellwaterMove": [
+    {
+      "test": "Live02",
+      "samples": 50,
+      "scene": "456.60",
+      "game": "456.59",
+      "gapPx": 0.010000000000047748
+    },
+    {
+      "test": "LiveRay01",
+      "samples": 50,
+      "scene": "456.84",
+      "game": "457.14",
+      "gapPx": 0.30000000000001137
+    }
+  ],
+  "windows": [
+    {
+      "status": "Passed",
+      "stages": 17,
+      "seconds": 183.2072568,
+      "bytes": 461225173.0,
+      "requested": [
+        "Views",
+        "Edit",
+        "UI",
+        "Play",
+        "Designer",
+        "Agent"
+      ]
+    },
+    {
+      "status": "Passed",
+      "stages": 15,
+      "seconds": 297.5128943,
+      "bytes": 241708490.0,
+      "requested": [
+        "Shell",
+        "Views",
+        "Animation",
+        "Timing"
+      ]
+    }
+  ],
+  "lifetime": {
+    "cycles": 120,
+    "frames": 7200,
+    "hz": 60.000035400020884,
+    "lost": 0,
+    "above25ms": 0,
+    "above40ms": 0,
+    "bytesPerFrame": 8388.50111111111,
+    "cpuPercent": 1.6682952551275338,
+    "pacing": {
+      "count": 7200,
+      "medianMs": 16.6367,
+      "p99Ms": 17.8056,
+      "worstMs": 23.4115
+    }
+  },
+  "installedStages": 11,
+  "matchedImages": 5,
+  "kit": "41FD78DC225F0AE0F7E2D9C076CB13F82AC6AEE9243BB58B1C9F7CD9A401F5E1",
+  "delivery": {
+    "status": "Passed",
+    "previousFiles": 7,
+    "verifiedMembers": 330,
+    "kitFiles": 275,
+    "standaloneFiles": 24,
+    "galleryFiles": 31,
+    "studioBinaryTree": 122,
+    "changed": [
+      "Studio/bin/Cosmic.Orbit/release/Cosmic.Studio.dll",
+      "Studio/bin/Cosmic.Engine.json"
+    ],
+    "originalEditor": "E8D0559B3F25C1333186C30B6EB479B209598F2FE25F5585D205EC9B0E0C7FB2",
+    "repairedEditor": "878C256BDB49AF3221D7CF17DBAFE7D371883CC4605BCE93696611E4E05FABF0",
+    "protectedRuntime": "05FFC299A461C53FF3D5CA9DE9A4E62B338CE0BDD3208889F164399539D46BDC",
+    "wpf": "4270160DF91E00959D7DD6E965297BE24F1C95CE933678F9EEE09E0D126B74EF",
+    "sha256": [
+      "259B4D8C092B4BF09129896668EB0D258FFB64956C3129DFC18F351275867DA6  Phase3-ViewportFix.zip",
+      "79D39B593AB333D201D72904328CEC6F12B2461A28CE12A2E02F4A7552C487C1  Phase3-ViewportFix-Bellwater.zip",
+      "F05124C73446AB39D4D8DC8EA6F283873AAB20773FCC06A4BABA4C3EEA01BFF4  Phase3-ViewportFix-Comparison.zip"
+    ]
+  },
+  "storage": [
+    {
+      "folder": "out\\Phase3\\ViewportFix01",
+      "files": 4456,
+      "bytes": 3754634330.0
+    },
+    {
+      "folder": "out\\Phase3\\Phase3-ViewportFix",
+      "files": 340,
+      "bytes": 411643035.0
+    },
+    {
+      "folder": "out\\Staging\\Phase3-ViewportFix",
+      "files": 275,
+      "bytes": 315905070.0
+    }
+  ],
+  "archiveBytes": 182600185.0,
+  "freeStart": 597993771008,
+  "freeNow": 593717944320
+}

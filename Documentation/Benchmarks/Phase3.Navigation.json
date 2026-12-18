@@ -1,0 +1,150 @@
+{
+  "status": "Passed",
+  "integratedStages": 19,
+  "integratedSeconds": 372.5223642,
+  "navigation": [
+    {
+      "test": "Integrated01/SceneNavigation",
+      "samples": 17,
+      "originalEye": 6.8110366,
+      "eye": 0,
+      "lookMs": {
+        "n": 120,
+        "median": 2.824,
+        "p99": 3.9152,
+        "worst": 4.0083
+      },
+      "orbitMs": {
+        "n": 120,
+        "median": 3.1493,
+        "p99": 4.4205,
+        "worst": 4.4512
+      }
+    },
+    {
+      "test": "InstalledDefault",
+      "samples": 17,
+      "originalEye": 6.8110366,
+      "eye": 0,
+      "lookMs": {
+        "n": 120,
+        "median": 6.4838,
+        "p99": 8.0161,
+        "worst": 8.0615
+      },
+      "orbitMs": {
+        "n": 120,
+        "median": 6.3415,
+        "p99": 7.345,
+        "worst": 7.4602
+      }
+    },
+    {
+      "test": "Bellwater01/Camera",
+      "samples": 17,
+      "originalEye": 6.8110366,
+      "eye": 0,
+      "lookMs": {
+        "n": 120,
+        "median": 2.8945,
+        "p99": 4.3165,
+        "worst": 6.2121
+      },
+      "orbitMs": {
+        "n": 120,
+        "median": 3.1724,
+        "p99": 5.464,
+        "worst": 5.522
+      }
+    }
+  ],
+  "repaint": [
+    {
+      "test": "Integrated01/ViewportPaint",
+      "count": 36,
+      "pixels": 13843936.0,
+      "stale": 0.0,
+      "live": 24204
+    },
+    {
+      "test": "InstalledPaint",
+      "count": 36,
+      "pixels": 13843936.0,
+      "stale": 0.0,
+      "live": 32197
+    }
+  ],
+  "creatorStages": 11,
+  "sameAuthoring": true,
+  "matchingImagePairs": 5,
+  "playerMatchesEarlier": [
+    "world",
+    "mix",
+    "png",
+    "wav"
+  ],
+  "hudMatchesOwnProject": true,
+  "cycles": 120,
+  "frames": 7200,
+  "hz": 59.99899506683179,
+  "lost": 0,
+  "frameTiming": {
+    "count": 7200,
+    "medianMs": 16.64105,
+    "p99Ms": 18.0015,
+    "worstMs": 25.4022
+  },
+  "validationLogs": 35,
+  "validationIssues": 0,
+  "delivery": {
+    "status": "Passed",
+    "previousFiles": 10,
+    "verifiedMembers": 359,
+    "kitFiles": 275,
+    "standaloneFiles": 24,
+    "galleryFiles": 60,
+    "studioBinaryTree": 122,
+    "changed": [
+      "Studio/bin/Cosmic.Orbit/release/Cosmic.Studio.dll"
+    ],
+    "studioFiles": 208,
+    "studioChanges": [
+      "Studio/CosmicStudio.json",
+      "Studio/OrbitStudio.md",
+      "Studio/bin/Cosmic.Orbit/release/Cosmic.Studio.dll"
+    ],
+    "originalEditor": "878C256BDB49AF3221D7CF17DBAFE7D371883CC4605BCE93696611E4E05FABF0",
+    "currentEditor": "F181FEECF677DCDFB4414E4D5E874559A10D93F6DA7B588A7DEB9E7B22990FE9",
+    "protectedRuntime": "05FFC299A461C53FF3D5CA9DE9A4E62B338CE0BDD3208889F164399539D46BDC",
+    "wpf": "4270160DF91E00959D7DD6E965297BE24F1C95CE933678F9EEE09E0D126B74EF",
+    "sha256": [
+      "E7C83EA657F79F44E27F6CC29F7957D75D7D5DBCEEAB7AA6440EEB493DEFF477  Phase3-Navigation.zip",
+      "1050B53E8F365856F1DC4F2442313B47421F7DFCE8EEC43EA057B1C1EE8CD383  Phase3-Navigation-Bellwater.zip",
+      "8232DF88FBF83B371088A3DE818F86B132DC6252B6877A014D72B3A88F907126  Phase3-Navigation-Comparison.zip"
+    ]
+  },
+  "gallery": {
+    "frames": 57,
+    "pairs": 38,
+    "playPause": true,
+    "widths": [
+      320,
+      375,
+      390,
+      430,
+      820,
+      850,
+      1024,
+      1280,
+      1440,
+      1920
+    ],
+    "exceptions": []
+  },
+  "evidenceBytes": 2072362955.0,
+  "stagingChecksBytes": 411652058.0,
+  "stagingBytes": 315914125.0,
+  "archivesBytes": 183541871.0,
+  "before": 593699614720,
+  "after": 590707818496
+}
