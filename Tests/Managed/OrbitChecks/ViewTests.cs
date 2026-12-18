@@ -1,0 +1,481 @@
+using System.Diagnostics;
+using System.Numerics;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Input.Raw;
+using Avalonia.Platform;
+using Avalonia.VisualTree;
+using Cosmic.Studio;
+using Pointer=Avalonia.Input.Pointer;
+
+namespace Cosmic.OrbitChecks;
+internal static partial class Checks
+{
+    // MONITORINFOEXW and DEVMODEW, read from the Windows desktop only.
+    [LibraryImport("user32.dll")] private static partial nint MonitorFromPoint(long point,uint flags);
+    [LibraryImport("user32.dll")] private static unsafe partial int GetMonitorInfoW(nint monitor,byte* info);
+    [LibraryImport("user32.dll")] private static unsafe partial int EnumDisplaySettingsW(char* name,uint mode,byte* target);
+    private static unsafe int Frequency(Screen screen)
+    {
+        nint monitor=MonitorFromPoint((long)screen.Bounds.Center.Y<<32 | (uint)screen.Bounds.Center.X,0);
+        Span<byte> info=stackalloc byte[104],mode=stackalloc byte[220];
+        info.Clear();mode.Clear();
+        fixed (byte* i=info,m=mode)
+        {
+            *(uint*)i=(uint)info.Length;
+            *(ushort*)(m+68)=(ushort)mode.Length;
+            return GetMonitorInfoW(monitor,i)!=0 && EnumDisplaySettingsW((char*)(i+40),uint.MaxValue,m)!=0 ?
+                *(int*)(m+184) : 0;
+        }
+    }
+    private sealed class Mouse(Control surface,MouseButton button)
+    {
+        private readonly Pointer pointer=new(731,PointerType.Mouse,true);
+        private readonly PointerPointProperties held=button==MouseButton.Left ?
+            new(RawInputModifiers.LeftMouseButton,PointerUpdateKind.LeftButtonPressed) :
+            new(RawInputModifiers.RightMouseButton,PointerUpdateKind.RightButtonPressed);
+        private TopLevel Root=>TopLevel.GetTopLevel(surface)!;
+        private Point At(Point local)=>surface.TranslatePoint(local,Root)!.Value;
+        internal void Down(Point p,KeyModifiers mods=0)=>surface.RaiseEvent(
+            new PointerPressedEventArgs(surface,pointer,Root,At(p),0,held,mods,1));
+        internal void Move(Point p,KeyModifiers mods=0)=>surface.RaiseEvent(
+            new PointerEventArgs(InputElement.PointerMovedEvent,surface,pointer,Root,At(p),17,held,mods));
+        internal void Up(Point p)=>surface.RaiseEvent(
+            new PointerReleasedEventArgs(surface,pointer,Root,At(p),32,new PointerPointProperties(RawInputModifiers.None,
+                button==MouseButton.Left ? PointerUpdateKind.LeftButtonReleased : PointerUpdateKind.RightButtonReleased),0,button));
+    }
+    private sealed class Pace
+    {
+        private long previous;
+        private readonly List<double> frames=[],workers=[],copies=[],total=[],gpu=[];
+        internal int Count=>frames.Count;
+        internal void Record(WorldView v)
+        {
+            if (previous!=0) frames.Add(Stopwatch.GetElapsedTime(previous,v.LastPresented).TotalMilliseconds);
+            previous=v.LastPresented;
+            workers.Add(v.LastDrawMs);
+            copies.Add(v.LastTransferMs);
+            total.Add(v.LastTotalMs);
+            if (v.Settings.Statistics && v.Statistics.GpuMs>=0) gpu.Add(v.Statistics.GpuMs);
+        }
+        internal static object? Times(List<double> data)
+        {
+            if (data.Count==0) return null;
+            var ordered=data.Order().ToArray();
+            return new {n=data.Count,median=ordered[data.Count/2],p99=data.Count>=100 ? ordered[(int)Math.Ceiling(data.Count*.99)-1] : (double?)null,worst=ordered[^1]};
+        }
+        internal object Data=>new{frameMs=Times(frames),workerMs=Times(workers),copyMs=Times(copies),totalMs=Times(total),
+            gpuMs=Times(gpu),hz=frames.Count>0 ? 1000/frames.Average() : 0};
+    }
+    private static async Task Views(StudioWindow host)
+    {
+        var s=host.Session;
+        var scene=host.Scene;
+        var game=host.Game;
+        var folder=s.Options.Check!;
+        var dock=host.Dock;
+        var screens=host.Screens.All;
+        List<string> failures=[];
+        s.Feedback+=(m,isError)=>{ if(isError) failures.Add(m); };
+        void Write(string file,object result)=>File.WriteAllText(Path.Combine(folder,file+".json"),JsonSerializer.Serialize(result,Json));
+        void Capture(string name,Control c,double scale=1)=>StudioWindow.Capture(c,Path.Combine(folder,name+".png"),scale);
+        async Task Frame(WorldView v)
+        {
+            await Until(()=>v.Failed || v.Loaded && v.Displayed==v.CameraVersion &&
+                v.Shown.Stamp==s.Project.State.Revision,"No authoritative frame for "+v.Id);
+            Require(!v.Failed,"Failure in "+v.Id+" "+string.Join(" / ",failures));
+            await Flush();
+        }
+        static string Hash(WorldView v)
+        {
+            using var m=new MemoryStream();
+            v.SaveImage(m);
+            return Convert.ToHexString(SHA256.HashData(m.ToArray()));
+        }
+        try
+        {
+            var revision=s.Project.State.Revision;
+            var views=screens.Select(t=>new{t.DisplayName,bounds=t.Bounds.ToString(),t.Scaling,hz=Frequency(t)}).ToArray();
+            Write("Displays",views);
+            var custom=(WorldView)host.Workspaces.Add("scene","scene").Owner!;
+            await Frame(custom);
+            var original=custom.ActiveCamera!.Value;
+            var inputTask=custom.EditCamera();
+            var view=host.OwnedWindows.OfType<SetViewWindow>().Single();
+            FillAxes(view.Aim,original.Eye);
+            PressButton(view.Confirm);
+            Require(!inputTask.IsCompleted && custom.Orbit==null,"Accepted coincident camera points.");
+            FillAxes(view.Aim,original.Target);
+            view.Fov.Text="180";
+            PressButton(view.Confirm);
+            Require(!inputTask.IsCompleted && custom.Orbit==null,"Accepted a 180 degree lens.");
+            view.Fov.Text="55";
+            Require(view.Message.Text!.StartsWith("Changes this Scene"),"Corrected lens retained a stale error.");
+            await Flush();
+            Capture("PrecisionView",(Control)view.Content!);
+            PressButton(view.Confirm);
+            await inputTask;
+            Require(custom.Orbit==original with {Fov=55*(MathF.PI/180)} && s.Project.State.Revision==revision,"Scene viewpoint changed the project.");
+            var stale=custom.EditCamera();
+            view=host.OwnedWindows.OfType<SetViewWindow>().Single();
+            custom.SetCamera(null);
+            PressButton(view.Confirm);
+            try {await stale;throw new Exception("A stale viewpoint was applied.");}
+            catch (InvalidOperationException failure) when (failure.Message.Contains("changed")) {}
+            await Frame(custom);
+            var first=scene.Shown.Camera;
+            s.Select(13);
+            custom.FrameSelected();
+            await Frame(custom);
+            Require(scene.Orbit==null && scene.Shown.Camera==first && custom.Orbit!=first,"Scene camera cross-talk");
+            custom.Bookmark();
+            var bookmark=custom.Orbit;
+            var mouse=new Mouse(custom.Area,MouseButton.Right);
+            var center=custom.Region().Center;
+            mouse.Down(center);
+            mouse.Move(center+new Point(31,9));
+            mouse.Up(center+new Point(31,9));
+            await Frame(custom);
+            Require(custom.Orbit!=bookmark,"Orbit did not move");
+            var orbited=custom.Orbit;
+            mouse.Down(center);
+            KeyPress(custom.Area,Key.W);
+            await Task.Delay(170);
+            mouse.Up(center);
+            Require(!custom.Flying && custom.Orbit!=orbited && custom.Mode==Tool.Move,"Fly or keyboard routing");
+            custom.Recall();
+            Require(custom.Orbit==bookmark,"Bookmark lost");
+            custom.SetCamera(new(new(0,0,9),Vector3.Zero,Vector3.UnitY,.6f));
+            custom.Projection(true,3);
+            custom.Configure(custom.Settings with {Statistics=true,Grid=true});
+            await Frame(custom);
+            var parallel=custom.Shown.Camera;
+            var region=custom.Region();
+            var plane=new CameraPlane(parallel,new((float)region.Center.X,(float)region.Center.Y),(float)region.Height,true);
+            var a=plane.Project(new(1,0,0));
+            var b=plane.Project(new(1,0,-10));
+            Require(Vector2.Distance(a,b)<.01f && plane.Ray(a)==plane.Ray(b),"Orthographic scale");
+            var select=new Mouse(custom.Area,MouseButton.Left);
+            custom.ChooseTool(Tool.Select);
+            s.Select(0);
+            await Frame(custom);
+            var target=s.Project.Find(14).World.Translation;
+            var xy=plane.Project(target);
+            int old=custom.Presentations;
+            select.Down(new(xy.X,xy.Y));
+            select.Up(new(xy.X,xy.Y));
+            await Until(()=>custom.Presentations>old || custom.Failed,"Orthographic pick stalled");
+            Require(s.Selection.SequenceEqual([14ul]),"Expected Key A via parallel pick, got "+string.Join(",",s.Selection));
+            Require(custom.Statistics.Allocated>0 && custom.Statistics.PickDraws>0,"Inspection statistics missing");
+            var parallelStats=custom.Statistics;
+            custom.ChooseTool(Tool.Move);
+            custom.ToggleSnap();
+            await Frame(custom);
+            Capture("Orthographic",host.Shell);
+            var origin=new Point(xy.X+30,xy.Y);
+            double distance=.37/plane.WorldUnits(target,1);
+            var end=origin+new Point(distance,0);
+            select.Down(origin);
+            Write("Gizmo",await MeasureGizmo(custom,select,origin,distance,s));
+            await Flush();
+            KeyPress(custom.Area,Key.Escape);
+            select.Up(end);
+            Require(s.Project.Find(14).World.Translation==target,"Escape committed a gesture");
+            await Frame(custom);
+            select.Down(origin);
+            select.Move(end);
+            select.Up(end);
+            await Until(()=>s.Project.Find(14).World.Translation!=target,"Translation handle missed",5);
+            var offset=s.Project.Find(14).World.Translation-target;
+            Require(Vector3.Distance(offset,new(.25f,0,0))<.0001f,"Snap grid "+offset);
+            host.Invoke("undo");
+            await Frame(custom);
+            Require(s.Project.Find(14).World.Translation==target,"Gesture undo changed siblings");
+            custom.ChooseTool(Tool.Select);
+            await Flush();
+            var otherKey=s.Project.Find(15).World.Translation;
+            var keyD=plane.Project(otherKey);
+            var keyAuv=custom.UV(new(xy.X,xy.Y));
+            var keyDuv=custom.UV(new(keyD.X,keyD.Y));
+            var surface=await custom.Probe(keyAuv,true);
+            Require(surface.Object==14 && surface.Point.Depth>0 && surface.Point.HasVertex==1 &&
+                Vector3.Distance(surface.Point.World,target)<.3f && Vector3.Distance(surface.Point.Vertex,target)<.45f,
+                "Surface position or closest vertex off mesh");
+            custom.Isolate();
+            await Frame(custom);
+            Require((await custom.Probe(keyDuv)).Object==0 && (await custom.Probe(keyAuv)).Object==14 &&
+                s.Project.Find(15).Visible,"Isolation leaked or stale pick");
+            Capture("Isolation",custom.Root);
+            custom.Isolate();
+            await Frame(custom);
+            var delayed=custom.Probe(keyAuv);
+            custom.SetCamera(parallel);
+            bool rejected=false;
+            try {await delayed;} catch (InvalidOperationException) {rejected=true;}
+            Require(rejected,"A delayed hit survived a camera change.");
+            await Frame(custom);
+            Point boxOrigin=new(xy.X-10,xy.Y-11);
+            Point boxEnd=new(keyD.X+10,keyD.Y+12);
+            select.Down(boxOrigin);
+            select.Move(boxEnd);
+            await Flush();
+            Capture("Box",custom.Root);
+            select.Up(boxEnd);
+            await Until(()=>s.Selection.Contains(14ul) && s.Selection.Contains(15ul),"Box did not include both keys",5);
+            s.Select(19);
+            var oldLight=s.Project.Find(19).Local;
+            foreach (bool vertex in new[]{false,true})
+            {
+                await Frame(custom);
+                await custom.SnapTo(keyAuv,vertex);
+                var location=s.Project.Find(19).World.Translation;
+                Require(Vector3.Distance(location,vertex ? surface.Point.Vertex : surface.Point.World)<.0001f,"Bad snap destination");
+                host.Invoke("undo");
+                Require(s.Project.Find(19).Local==oldLight,"Snapping left an edit");
+            }
+            Dictionary<Shading,string> hashes=[];
+            foreach (var shade in new[]{Shading.Albedo,Shading.Normals,Shading.Surface,Shading.Triangles,
+                Shading.Wireframe,Shading.Depth,Shading.DirectLight})
+            {
+                custom.Configure(custom.Settings with {Shading=shade,Parallel=!ViewOptions.NeedsPerspective(shade)});
+                await Frame(custom);
+                hashes[shade]=Hash(custom);
+                Capture(shade.ToString(),custom.Root);
+            }
+            Require(hashes.Values.Distinct().Count()==7,"Identical diagnostic images");
+            custom.Projection(true,2);
+            await Frame(custom);
+            s.Select(18);
+            await Flush();
+            Capture("Frustum",custom.Root);
+            custom.PreviewCamera();
+            await Frame(custom);
+            Require(custom.PreviewId==18 && Vector3.Distance(custom.Shown.Camera.Eye,first.Eye)<.0001f &&
+                MathF.Abs(custom.Shown.Camera.Fov-first.Fov)<.0001f,"Mismatched camera preview");
+            Capture("Camera",host.Shell);
+            Write("Navigation",new{parallelStats,hashes,offset=offset.ToString(),custom.PreviewId,custom.Presentations});
+            dock.Close(custom.Id);
+            s.Select(13);
+            await Frame(scene);
+            Require(scene.Orbit==null,"Secondary camera mutated the original");
+            await PlayViews(host,views.Length);
+            Require(!host.Session.State.Playing && s.Project.Find(14).World.Translation==target && failures.Count==0,
+                "Unexpected changes or errors · "+string.Join(" / ",failures));
+            Write("Views",new{views,revision,after=s.Project.State.Revision,game.Presentations,failures});
+        }
+        catch (Exception e)
+        {
+            File.WriteAllText(Path.Combine(folder,"Failed.txt"),e+"\n"+string.Join("\n",failures));
+            throw;
+        }
+    }
+
+    private static async Task<object> MeasureGizmo(WorldView view,Mouse mouse,Point origin,double distance,Session s)
+    {
+        const int warmup=20,trials=120;
+        var revision=s.Project.State.Revision;
+        var inputMs=new List<double>(trials);
+        var acceptedMs=new List<double>(trials);
+        var routedBytes=new List<double>(trials);
+        var pace=new Pace();
+        TaskCompletionSource? signal=null;
+        void Accepted(WorldView source)
+        {
+            if (source.CameraVersion==source.Displayed) signal?.TrySetResult();
+        }
+        view.Presented+=Accepted;
+        try
+        {
+            for (int i=0;i<warmup+trials;i++)
+            {
+                var previous=view.CameraVersion;
+                var next=origin+new Point(i%2==0 ? -distance : distance,0);
+                signal=new(TaskCreationOptions.RunContinuationsAsynchronously);
+                long before=GC.GetAllocatedBytesForCurrentThread(),start=Stopwatch.GetTimestamp();
+                mouse.Move(next);
+                double ms=Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                long bytes=GC.GetAllocatedBytesForCurrentThread()-before;
+                Require(view.CameraVersion>previous,"Translation failed to update.");
+                await signal.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                Require(s.Project.State.Revision==revision && view.Shown.Stamp==revision,
+                    "A drag preview committed before release.");
+                if (i<warmup) continue;
+                inputMs.Add(ms);
+                acceptedMs.Add(Stopwatch.GetElapsedTime(start,view.LastPresented).TotalMilliseconds);
+                routedBytes.Add(bytes);
+                pace.Record(view);
+            }
+        }
+        finally {view.Presented-=Accepted;}
+        return new{warmup,trials,s.State.Count,size=view.Settings.Size.ToString(),view.Settings.Metres,
+            inputMs=Pace.Times(inputMs),arrivalMs=Pace.Times(acceptedMs),routedBytes=Pace.Times(routedBytes),
+            renderer=pace.Data};
+    }
+
+    private static void ControllerClock(Session session,string folder)
+    {
+        using var keyboard=new PlayClock(session.Tools.Controls);
+        using var pad=new PlayClock(session.Tools.Controls);
+        // Meridian binds Reset to R, the middle mouse button and Pad.North.
+        // Pad.Left and Key.A share MoveLeft. Cross the real native ABI here.
+        var state=new ControllerState(31,1u<<3|1u<<13,0,0,0,0);
+        keyboard.Key(21,true);
+        keyboard.Key(4,true);
+        pad.Controller(state);
+        var expected=keyboard.Plan(8333334);
+        var actual=pad.Plan(8333334);
+        Require(expected==actual && expected.Sample.Buttons.Held==1 &&
+            actual.Sample.Move==new Vector2(-1,0),"Meridian pad/key mismatch");
+        pad.Cancel();
+        Require(pad.Plan(8333334).Sample==default,"Focus lost a controller release");
+        pad.Controller(state);
+        pad.Controller(default);
+        var tap=pad.Plan(8333334).Sample;
+        Require(tap.Buttons==new ButtonInput(0,1) && tap.Move==default,"Missed a short controller press");
+        const int steps=24000;
+        long start=0,allocated=0;
+        for (int i=-1000;i<steps;i++)
+        {
+            if (i==0)
+            {
+                start=Stopwatch.GetTimestamp();
+                allocated=GC.GetAllocatedBytesForCurrentThread();
+            }
+            pad.Controller(state with {X=(short)i});
+            actual=pad.Plan(8333334);
+            if (actual.Sample!=expected.Sample || actual.Count!=1 || actual.Dropped!=0)
+                throw new InvalidDataException("A repeated controller report changed a held action");
+        }
+        long bytes=GC.GetAllocatedBytesForCurrentThread()-allocated;
+        double ms=Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        File.WriteAllText(Path.Combine(folder,"Controller.json"),JsonSerializer.Serialize(new{steps,bytes,ms,tap,expected},
+            new JsonSerializerOptions(Json){IncludeFields=true}));
+        Require(bytes==0,"Managed allocations in controller and clock path");
+    }
+
+    private static async Task PlayViews(StudioWindow host,int displays)
+    {
+        var s=host.Session;
+        var scene=host.Scene;
+        var game=host.Game;
+        var folder=s.Options.Check!;
+        var dock=host.Dock;
+        var screens=host.Screens.All;
+        var process=Process.GetCurrentProcess();
+        void Capture(string name,Control c,double scale=1)=>StudioWindow.Capture(c,Path.Combine(folder,name+".png"),scale);
+        var playCenter=host.Play.TranslatePoint(default,host.Shell);
+        dock.Float("game");
+        var detachable=dock.Windows.Single();
+        game.Configure(game.Settings with {Statistics=true});
+        scene.Configure(scene.Settings with {Limit=15});
+        ControllerClock(s,folder);
+        s.ToggleController();
+        Require(s.Controllers is {Polling:false},"Controller polling before capture");
+        s.PlayStop();
+        await Until(()=>game.Failed || game.Presentations>10 && s.Project.State.Revision.Tick>20,"Game start");
+        Require(!game.Failed,"Game initialization failed.");
+        float key=s.Project.Find(14).World.M43;
+        game.Area.Focus();
+        // French AZERTY Q occupies the physical A key. Studio gameplay
+        // must agree with the standalone SDL scancode on the same board.
+        game.Area.RaiseEvent(new KeyEventArgs{RoutedEvent=InputElement.KeyDownEvent,
+            Source=game.Area,Key=Key.Q,KeySymbol="q",PhysicalKey=PhysicalKey.A});
+        await Until(()=>s.Project.Find(14).World.M43<key-.03f,"Game never received physical A",4);
+        Require(game.Capturing && s.Controllers is {Polling:true},"No input owner");
+        scene.Area.Focus();
+        host.ReleaseViews(detachable);
+        await Until(()=>s.Project.Find(14).World.M43>=key-.0001f,"Lost input release",4);
+        Require(!game.Capturing && s.Controllers is {Polling:false},"Focus loss left game input captured");
+        s.ToggleController();
+        Require(s.Controllers==null,"Controller still enabled after opt-out");
+        s.PauseResume();
+        await Until(()=>game.Shown.Stamp==s.Project.State.Revision,"Paused game");
+        var second=(WorldView)host.Workspaces.Add("game","game").Owner!;
+        second.Configure(game.Settings);
+        await Until(()=>second.Failed || second.Loaded && second.Displayed==second.CameraVersion,"Second Game never rendered");
+        Require(!second.Failed,"Second Game failed.");
+        s.PauseResume();
+        await Until(()=>second.SharedFrames+game.SharedFrames>=10,"Identical previews were not coalesced");
+        int shared=second.SharedFrames+game.SharedFrames;
+        second.Configure(second.Settings with {Size=ViewSize.Portrait,Statistics=false});
+        await Until(()=>second.Displayed==second.CameraVersion,"Portrait preview");
+        await Flush();
+        Require(Math.Abs(second.Region().Width/second.Region().Height-9d/16)<.001 &&
+            game.Settings.Size==ViewSize.HD,"Game shape leaked across panels.");
+        Capture("DualGame",(Control)detachable.Content!,detachable.RenderScaling);
+        dock.Close(second.Id);
+        double startMemory=process.PrivateMemorySize64/1048576d;
+        var screenCases=new List<object>();
+        foreach (var display in screens)
+        {
+            dock.ToDisplay(game.Id,display);
+            await Task.Delay(250);
+            var viewCount=game.Presentations;
+            game.FullScreen(display);
+            var preview=game.FullWindow!;
+            await Until(()=>preview.WindowState==WindowState.FullScreen && preview.RenderScaling==display.Scaling &&
+                preview.Screens.ScreenFromWindow(preview)==display && game.Presentations>viewCount+10,"Full-screen scale/position",10);
+            Require(Math.Abs(preview.ClientSize.Width*preview.RenderScaling-display.Bounds.Width)<3,"Full-screen width");
+            Capture($"Full{screenCases.Count+1}",game.Area,preview.RenderScaling);
+            var pacing=new Pace();
+            var timer=Stopwatch.StartNew();
+            var first=s.Project.State.Revision;
+            var cpu=process.TotalProcessorTime;
+            ulong dropped=s.Player.Stream.Dropped;
+            game.Presented+=pacing.Record;
+            await Until(()=>pacing.Count>=150,"Frame sample");
+            game.Presented-=pacing.Record;
+            var last=s.Project.State.Revision;
+            double seconds=timer.Elapsed.TotalSeconds;
+            double cpuSeconds=(process.TotalProcessorTime-cpu).TotalSeconds;
+            var ticks=last.Tick-first.Tick;
+            var missed=s.Player.Stream.Dropped-dropped;
+            Require(first.Generation==last.Generation && Math.Abs((ticks+missed)/seconds-120)<8,"Unexpected simulation rate");
+            screenCases.Add(new{display.DisplayName,preview.RenderScaling,hz=Frequency(display),seconds,ticks,missed,cpuSeconds,
+                pacing=pacing.Data,game.Statistics});
+            game.Area.RaiseEvent(new KeyEventArgs{RoutedEvent=InputElement.KeyDownEvent,Source=game.Area,Key=Key.Escape,KeyModifiers=KeyModifiers.Shift});
+            Require(game.FullWindow==null && !game.Capturing,$"Shift+Esc left window={game.FullWindow!=null} captured={game.Capturing}");
+            await Flush();
+            Require(!game.Capturing,"Game reacquired input without interaction");
+        }
+        dock.Dock("console","game","bottom");
+        await Flush();
+        var resizing=new Pace();
+        var resizeMs=new List<double>();
+        var resizeWatch=Stopwatch.StartNew();
+        game.Presented+=resizing.Record;
+        var before=game.Presentations;
+        for (int i=0;i<32;i++)
+        {
+            long now=Stopwatch.GetTimestamp();
+            if (i%4==0) dock.ToDisplay("game",screens[(i/4)%displays]);
+            detachable.Width=712+8*(i%9);
+            detachable.Height=462+8*(i%13);
+            detachable.UpdateLayout();
+            resizeMs.Add(Stopwatch.GetElapsedTime(now).TotalMilliseconds);
+            await Task.Delay(45);
+        }
+        game.Presented-=resizing.Record;
+        Capture("Resize",(Control)detachable.Content!,detachable.RenderScaling);
+        Require(game.Presentations>before+5 && host.Play.TranslatePoint(default,host.Shell)==playCenter,"Resize or Play position");
+        dock.Dock("console","project");
+        dock.Show("project");
+        dock.Dock("game","scene");
+        dock.Show("scene");
+        await Task.Delay(350);
+        int hidden=game.Presentations;
+        await Task.Delay(400);
+        Require(hidden==game.Presentations && sessionRunning(),"Hidden Game still submitting or simulation stopped");
+        bool sessionRunning()=>s.Player.Stream.Running;
+        process.Refresh();
+        var endMemory=process.PrivateMemorySize64/1048576d;
+        s.PlayStop();
+        await Flush();
+        File.WriteAllText(Path.Combine(folder,"PlayViews.json"),JsonSerializer.Serialize(new{screenCases,shared,resizeRender=resizing.Data,
+            resizeLayout=Pace.Times(resizeMs),memoryMiB=new{startMemory,endMemory},hidden},Json));
+    }
+}

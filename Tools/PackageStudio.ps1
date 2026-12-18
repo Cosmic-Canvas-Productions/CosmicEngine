@@ -53,6 +53,7 @@ foreach ($file in $shared + @('Cosmic.Studio.exe','Cosmic.Studio.dll','Cosmic.St
     Copy-Item -LiteralPath "$source\$file" -Destination "$target\$file"
 }
 Copy-Item -LiteralPath "$PSScriptRoot\StudioKit\OpenStudio.cmd","$PSScriptRoot\StudioKit\Studio.md" -Destination $stage
+& "$PSScriptRoot\StudioKit\StageOrbit.ps1" -Stage $stage -Bin $bin
 $covers=Join-Path $stage 'bin\Cosmic.Tools\release\Previews'
 New-Item -ItemType Directory -Path $covers | Out-Null
 foreach ($id in 'desk-fan','balance','highline','moonwake','empty') {
@@ -69,6 +70,10 @@ foreach ($file in $files) {
 
 & "$PSScriptRoot\StudioInfo.ps1" -Kit $extracted -Verify
 if ($PackageOnly) { Write-Host "Verified archive $zip"; return }
+
+# Exercise the exact extracted Win64 dependencies and the shared engine host.
+& "$extracted\bin\OpenOrbit.cmd" --check "$out\OrbitLaunch"
+if ($LASTEXITCODE -or !(Test-Path -LiteralPath "$out\OrbitLaunch\Studio.png")) { throw 'Packaged Avalonia Studio launch failed.' }
 
 # Validate the actual launcher with its prebuilt game before any rebuild.
 # The --check variant writes an offscreen render without taking desktop focus.

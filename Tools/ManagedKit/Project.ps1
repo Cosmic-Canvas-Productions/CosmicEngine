@@ -7,6 +7,9 @@ param(
     [Parameter(ParameterSetName='Play')] [Parameter(ParameterSetName='Config')] [Parameter(ParameterSetName='Observe')] [switch] $Diagnostics,
     [Parameter(Mandatory,ParameterSetName='Config')] [switch] $McpConfig,
     [Parameter(Mandatory,ParameterSetName='Studio')] [Parameter(ParameterSetName='Config')] [switch] $Studio,
+    [Parameter(ParameterSetName='Studio')] [Parameter(ParameterSetName='Config')] [switch] $Avalonia,
+    [Parameter(ParameterSetName='Studio')] [Parameter(ParameterSetName='Config')] [string] $StudioCache,
+    [Parameter(ParameterSetName='Config')] [switch] $McpReadOnly,
     [Parameter(ParameterSetName='Studio')] [Parameter(ParameterSetName='Config')] [switch] $ReloadScripts,
     [Parameter(ParameterSetName='Studio')] [Parameter(ParameterSetName='Config')] [string] $TrustedProject,
     [Parameter(ParameterSetName='Config')] [switch] $AllowProjectAuthoring,
@@ -33,6 +36,7 @@ param(
     [Parameter(ParameterSetName='Inspect')] [string[]] $Reset,
     [Parameter(ParameterSetName='Inspect')] [string] $SaveAs,
     [switch] $Meridian,
+    [string] $StudioProfile,
     [string] $GameDirectory,
     [string] $Scene,
     [string] $Bindings,
@@ -42,6 +46,23 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ($Meridian -and $GameDirectory) { throw 'Choose -Meridian or -GameDirectory.' }
+if (($Avalonia -or $StudioCache) -and !$Studio) {throw 'Use -Avalonia or -StudioCache with -Studio.'}
+if ($McpReadOnly -and !($Studio -and $Avalonia -and $McpConfig)) {throw 'Use -McpReadOnly with -Studio -Avalonia -McpConfig.'}
+if ($StudioProfile -and !$Avalonia -and (!$GameDirectory -or $McpConfig -or $Inspect -or $Observe -or $WithoutScripts)) {
+    throw 'Use -StudioProfile FOLDER with -Studio -Avalonia or when building a trusted -GameDirectory.'
+}
+if ($Studio) {
+    $hostName=if ($Avalonia) {'Cosmic.Orbit'} else {'Cosmic.Studio'}
+    $editor=Join-Path $PSScriptRoot "bin\$hostName\release\Cosmic.Studio.exe"
+    if (!(Test-Path -LiteralPath $editor -PathType Leaf)) { throw 'Use the Studio archive to run the Windows editor.' }
+    $cache=if ($StudioCache) {$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($StudioCache)}
+           else {Join-Path $PSScriptRoot 'StudioCache'}
+    $editorArgs=@('--cache',$cache)
+    if ($Avalonia -and $StudioProfile) {
+        $editorArgs+=@('--profile',$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($StudioProfile))
+    }
+    if ($McpReadOnly) { $editorArgs+='--mcp-read-only' }
+}
 if ($Library -and $Catalog) { throw 'Choose a library or catalog.' }
 if ($Studio -and ($Replay -or $Preview -or $Diagnostics)) {
     throw 'Studio uses its own viewport and diagnostics. Use the headless tools for replay.'
@@ -79,11 +100,10 @@ if ($TrustedProject) {
     if (!$Studio -or $WithoutScripts -or $ReloadScripts -or $GameDirectory -or $Meridian -or $Scene -or $Catalog -or $Library) {
         throw 'Use -Studio -TrustedProject PATH with its own scripts, scene and content.'
     }
-    $editor = (Get-Item -LiteralPath "$PSScriptRoot\bin\Cosmic.Studio\release\Cosmic.Studio.exe").FullName
     $file = Get-Item -LiteralPath $TrustedProject
     if ($file.PSIsContainer) { $file = Get-Item -LiteralPath (Join-Path $file.FullName 'Game.cosmicproject') }
     if ($file.Name -ne 'Game.cosmicproject' -or $file.PSIsContainer) { throw 'Choose a Game.cosmicproject file.' }
-    $arguments = @('--project',$file.FullName,'--trust-project','--cache',(Join-Path $PSScriptRoot 'StudioCache'))
+    $arguments = @('--project',$file.FullName,'--trust-project') + $editorArgs
     if ($Bindings) { $arguments += @('--bindings',(Get-Item -LiteralPath $Bindings).FullName) }
     if ($McpConfig) {
         $arguments += '--stdio'
@@ -156,14 +176,23 @@ if ($Diagnostics) { $provider += '--diagnostics' }
 if ($TickProfile) { $provider += @('--profile',$TickProfile.ToLowerInvariant()) }
 if ($TickCsv) { $provider += @('--profile-csv',$TickCsv) }
 $assembly = Join-Path $game 'bin\Release\net10.0\Game.dll'
+function Build-CosmicProjectScripts {
+    if (Test-Path -LiteralPath "$game\Game.cosmicproject" -PathType Leaf) {
+        # A build already executes trusted project code. Include the same
+        # locked runtime sources and optional UI API as Studio and export.
+        $compilerArgs=@('--build-project-scripts',$game,'--trust-project')
+        if ($StudioProfile) { $compilerArgs+=@('--profile',(Get-Item -LiteralPath $StudioProfile).FullName) }
+        dotnet "$PSScriptRoot\bin\Cosmic.Tools\release\Cosmic.Tools.dll" @compilerArgs
+    } else {
+        dotnet build (Join-Path $game 'Game.csproj') --source $game -c Release -m:1 --disable-build-servers -p:UseSharedCompilation=false
+    }
+    if ($LASTEXITCODE) { throw 'The C# project did not build.' }
+}
 if ($Studio) {
-    $editor = Join-Path $PSScriptRoot 'bin\Cosmic.Studio\release\Cosmic.Studio.exe'
-    if (!(Test-Path -LiteralPath $editor -PathType Leaf)) { throw 'Use the Studio archive to run the Windows editor.' }
-    $options = @('--scene',$sceneFile) + $provider + @('--cache',(Join-Path $PSScriptRoot 'StudioCache'))
+    $options = @('--scene',$sceneFile) + $provider + $editorArgs
     if (!$WithoutScripts) {
         if (!$McpConfig) {
-            dotnet build (Join-Path $game 'Game.csproj') --source $game -c Release -m:1 --disable-build-servers -p:UseSharedCompilation=false
-            if ($LASTEXITCODE) { throw 'The C# project did not build.' }
+            Build-CosmicProjectScripts
         }
         if (!(Test-Path -LiteralPath $assembly -PathType Leaf)) { throw 'Run .\Project.ps1 -BuildOnly or request -WithoutScripts.' }
         $options += @('--scripts',$assembly)
@@ -227,9 +256,7 @@ if ($McpConfig -or $Inspect -or $Observe) {
     return
 }
 
-# The starter has a local reference to Cosmic.dll and no NuGet dependencies.
-dotnet build (Join-Path $game 'Game.csproj') --source $game -c Release -m:1 --disable-build-servers -p:UseSharedCompilation=false
-if ($LASTEXITCODE) { throw 'The C# project did not build.' }
+Build-CosmicProjectScripts
 if ($BuildOnly) { return }
 $player = Join-Path $PSScriptRoot 'bin\Cosmic.Player\release\Cosmic.Player.exe'
 & $player --scene $sceneFile @provider --scripts $assembly --pipeline-cache (Join-Path $PSScriptRoot 'Cache')

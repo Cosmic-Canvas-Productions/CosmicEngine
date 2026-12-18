@@ -55,7 +55,7 @@ internal sealed record ProjectInspection(string Root,Guid Id,string Name,int Pro
 
     // Only bounded, relative names below Assets can be inspected. Recheck
     // every directory before reading a dependency. Never follow a URL.
-    private static string Source(string assets,string? name)
+    internal static string Source(string assets,string? name)
     {
         if (string.IsNullOrEmpty(name) || Encoding.UTF8.GetByteCount(name)>2048 || name.Contains('\\') || name.Contains(':'))
             throw new InvalidDataException("Invalid model source path");
@@ -73,7 +73,7 @@ internal sealed record ProjectInspection(string Root,Guid Id,string Name,int Pro
 
     // Native localUri permits leading "./" segments, including an escaped
     // dot, but never escaped separators, remote URLs, queries or parents.
-    private static string LocalUri(string uri)
+    internal static string LocalUri(string uri)
     {
         Require(uri.Length is >0 and <=6144 && !uri.Contains('?') && !uri.Contains('#'),"Invalid glTF file URI");
         var data=Encoding.UTF8.GetBytes(uri);
@@ -96,7 +96,7 @@ internal sealed record ProjectInspection(string Root,Guid Id,string Name,int Pro
         return new UTF8Encoding(false,true).GetString(data,start,count-start);
     }
 
-    private static JsonDocument ModelJson(string model)
+    internal static JsonDocument ModelJson(string model)
     {
         const int limit=64<<20;
         if (!Path.GetExtension(model).Equals(".glb",StringComparison.OrdinalIgnoreCase))

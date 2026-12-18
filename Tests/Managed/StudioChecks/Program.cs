@@ -28,10 +28,12 @@ internal static partial class Checks
     }
 
     [STAThread]
-    public static int Main(string[] args)
+    public static int Main(string[] args)=>Cosmic.TestAssets.CheckDesktop.Run(()=>Check(args));
+    private static int Check(string[] args)
     {
         try
         {
+            if (args is ["--pair",..var pairArgs]) return Pair(pairArgs);
             if (args is ["--foundation-clocks",var clockRoot,var clockBin,var clockOutput,var clockCycles])
             {
                 FoundationClocks(Path.GetFullPath(clockRoot),Path.GetFullPath(clockBin),Path.GetFullPath(clockOutput),

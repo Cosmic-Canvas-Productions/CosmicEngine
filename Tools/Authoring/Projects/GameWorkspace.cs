@@ -199,9 +199,24 @@ internal sealed partial class GameWorkspace
                 file.Flush(true);
             }
             ProjectVersion.PinNew(Game);
-            _=OpenForUse(Game.Root);
-            cancel.ThrowIfCancellationRequested();
-            Directory.Move(Game.Root,target.Root);
+            // Indexing a file can transiently block the publish rename on
+            // Windows. Never merge with an existing destination or retry
+            // a content, metadata or compatibility failure.
+            for (int attempt=0;;attempt++)
+            {
+                cancel.ThrowIfCancellationRequested();
+                if (Path.Exists(target.Root)) throw new IOException("Choose a new project folder");
+                _=OpenForUse(Game.Root);
+                cancel.ThrowIfCancellationRequested();
+                try {Directory.Move(Game.Root,target.Root);break;}
+                catch (Exception e) when (attempt<6 && OperatingSystem.IsWindows() &&
+                    e is IOException or UnauthorizedAccessException &&
+                    unchecked((uint)e.HResult) is 0x80070005 or 0x80070020 or 0x80070021 &&
+                    !Path.Exists(target.Root) && Directory.Exists(Game.Root))
+                {
+                    if (cancel.WaitHandle.WaitOne(16<<attempt)) cancel.ThrowIfCancellationRequested();
+                }
+            }
             published=true;
             return target;
         }

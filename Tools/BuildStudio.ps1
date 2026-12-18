@@ -25,7 +25,7 @@ if ($Switchyard -and !(Test-Path -LiteralPath "$bin\Switchyard.Game\release\Swit
     throw 'Build Switchyard before testing it with Studio.'
 }
 $out = (New-Item -ItemType Directory -Path $OutputDirectory).FullName
-cmake --build $GraphicsBuild --config Release --target CosmicStudioHost --parallel 1
+cmake --build $GraphicsBuild --config Release --target CosmicEditorHost --parallel 1
 if ($LASTEXITCODE) { throw 'Native Studio host build failed.' }
 $native = (Get-Item -LiteralPath "$GraphicsBuild\Release\CosmicStudioHost.dll").FullName
 foreach ($name in 'Orbit','Meridian','Relay') {
@@ -37,6 +37,9 @@ dotnet restore $project --source $PackageSource --locked-mode -m:1 --disable-par
 if ($LASTEXITCODE) { throw 'Could not restore Studio and its checks.' }
 dotnet build $project --no-restore -c Release -m:1 -p:UseSharedCompilation=false --disable-build-servers
 if ($LASTEXITCODE) { throw 'Studio build failed.' }
+$orbitProject = Join-Path $root 'Tests\Managed\OrbitChecks\Cosmic.OrbitChecks.csproj'
+dotnet build $orbitProject --source $PackageSource -c Release -m:1 --disable-build-servers -p:UseSharedCompilation=false -p:NuGetAudit=false -p:RestoreLockedMode=true "-p:CosmicGraphicsBuild=$GraphicsBuild" "-p:CosmicPhysicsBuild=$PhysicsBuild"
+if ($LASTEXITCODE) { throw 'Avalonia Studio build failed.' }
 
 # The editor hosts the scene and renderer in one native module. Do not mix
 # project handles with the headless runtime or ship the test harness.
@@ -53,6 +56,15 @@ foreach ($name in 'Cosmic.Studio','Cosmic.StudioChecks') {
     }
 }
 $checks = "$bin\Cosmic.StudioChecks\release\Cosmic.StudioChecks.exe"
+$orbitChecks = "$bin\Cosmic.OrbitChecks\release\Cosmic.OrbitChecks.dll"
+foreach ($hostFolder in 'Cosmic.Orbit','Cosmic.OrbitChecks') {
+    foreach ($file in 'Cosmic.dll','CosmicNative.dll','CosmicPhysics.dll','Cosmic.Authoring.dll','Cosmic.Transport.dll') {
+        if ((Get-FileHash -LiteralPath "$bin\$hostFolder\release\$file").Hash -ne
+            (Get-FileHash -LiteralPath "$bin\Cosmic.Studio\release\$file").Hash) { throw "$hostFolder differs from Studio in $file" }
+    }
+}
+dotnet $orbitChecks --edit $root "$out\OrbitEdit"
+if ($LASTEXITCODE) { throw 'Avalonia Studio edit and agent verification failed.' }
 function Invoke-StudioCheck {
     & $checks @args
     if ($LASTEXITCODE) { throw "Studio check failed ($args)." }

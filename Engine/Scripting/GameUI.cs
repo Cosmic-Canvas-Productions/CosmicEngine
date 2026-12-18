@@ -41,6 +41,7 @@ public readonly ref struct GameUI
     public ulong GameTick { get; }
     public ulong ObjectId { get; }
     private readonly UiFrame frame;
+    internal UiFrame Frame=>frame;
 
     internal GameUI(UiFrame frame,ulong tick,ulong id)
     {

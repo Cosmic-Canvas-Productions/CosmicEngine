@@ -178,6 +178,13 @@ function Get-CosmicBinaries {
                 }
             }
             $files += "$bin\Cosmic.StudioChecks\release\Cosmic.Studio.dll","$bin\Orbit\release\Orbit.dll"
+            foreach ($target in 'Cosmic.Orbit','Cosmic.OrbitChecks') {
+                foreach ($file in 'Cosmic.dll','CosmicNative.dll','CosmicPhysics.dll','Cosmic.Authoring.dll','Cosmic.Transport.dll',
+                    'CosmicGuard.dll','Cosmic.Studio.dll','Cosmic.UI.dll','Cosmic.Editor.UI.dll','Cosmic.Editor.Avalonia.dll','Avalonia.Win32.dll') {
+                    $files += "$bin\$target\release\$file"
+                }
+            }
+            $files += "$bin\Cosmic.Orbit\release\Cosmic.Studio.exe","$bin\Cosmic.OrbitChecks\release\Cosmic.OrbitChecks.dll"
         }
         if ($Switchyard) {
             $files += "$bin\Switchyard.Game\release\Switchyard.Game.dll","$bin\Switchyard.Game\release\Switchyard.dll"

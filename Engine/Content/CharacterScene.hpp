@@ -44,7 +44,10 @@ public:
     // Rebuild object bindings only when the scene or component layout changes.
     ExtractionStats publish(const scene::Session& scene,WorkBatch* workers=nullptr);
     ExtractionStats publishWithControllers(const scene::Session& scene,std::span<const scene::AssetId> controllers,
-                                           WorkBatch* workers=nullptr);
+                                           WorkBatch* workers=nullptr,scene::ObjectId previewObject=0);
+    // Tooling can audition a single actor before any scripts are attached.
+    // Its deformation slot is separate from other actors at rest.
+    static uint32_t previewSlots(const scene::Document& scene,scene::ObjectId actor);
     // One row per attached controller in persistent owner order.
     bool sample(std::span<const CharacterFrame> frames,uint32_t hertz,WorkBatch* workers=nullptr);
 private:
@@ -55,6 +58,7 @@ private:
     std::unique_ptr<CharacterView> view;
     std::unique_ptr<scene::Publication> publication;
     uint64_t generation{}, components{};
+    scene::ObjectId audition{};
     uint32_t first{};
 };
 } // namespace cosmic::content

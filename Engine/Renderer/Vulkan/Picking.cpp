@@ -68,7 +68,7 @@ void Picking::Frame::prepare(Device& device, VkExtent2D extent, const View& view
     const auto& request = *view.pick;
     const auto size = glm::vec2(float(extent.width),float(extent.height));
     const auto center = glm::floor(request.uv*size)+.5f;
-    camera.emplace(view.camera(),size.x/size.y);
+    camera.emplace(view.camera(),size.x/size.y,view.orthographicHeight);
     // Recenter the projection on this output pixel. The viewport and its
     // attachments are 1x1 even at high DPI. This projection has neither
     // temporal jitter nor a stochastic lens or shutter displacement.
@@ -132,7 +132,8 @@ void Picking::record(VkCommandBuffer cmd, const Frame& frame, VkPipelineLayout l
     vkCmdPushConstants(cmd,layout,stages,0,sizeof(frame.projection),&frame.projection);
     for (auto i : frame.visible) {
         const auto& draw = draws[i];
-        const uint32_t packet[]{draw.primitiveIndex,draw.materialIndex,draw.masked ? 1u : 0u};
+        const uint32_t flags = (draw.masked ? 1u : 0u) | (frame.camera->orthographic() ? 2u : 0u);
+        const uint32_t packet[]{draw.primitiveIndex,draw.materialIndex,flags};
         vkCmdPushConstants(cmd,layout,stages,sizeof(frame.projection),sizeof(packet),packet);
         vkCmdDrawIndexed(cmd,draw.mesh.indexCount,1,draw.mesh.firstIndex,0,draw.instanceSlot);
     }
@@ -153,7 +154,9 @@ void Picking::Frame::resolve(Device& device) {
     std::memcpy(&pixel,readback.mapped,sizeof(pixel));
     auto& result = pending->result;
     if (pixel.x != UINT32_MAX) {
-        const auto z = std::bit_cast<float>(pixel.w);
+        const auto sample = std::bit_cast<float>(pixel.w);
+        const auto z = camera->orthographic() ?
+            glm::mix(CameraFrame::farPlane,CameraFrame::nearPlane,glm::clamp(sample,0.f,1.f)) : sample;
         result.hit = PickHit{{result.scene,pixel.x,pixel.y},pixel.z,camera->unproject({result.uv,z}),z};
     }
     pending->ready = true;

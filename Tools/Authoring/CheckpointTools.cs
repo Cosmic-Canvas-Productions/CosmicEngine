@@ -13,12 +13,15 @@ internal sealed partial class SceneTools
     // Set by a real-time host. Consult only under the scene command gate,
     // both before reading the slot and when sampling the script state.
     internal Func<bool>? PlayingContinuously { get; set; }
+    internal Func<bool>? CheckpointFrozen {get;set;}
 
     private SceneState CheckPaused(string revision)
     {
         var current = Expected(revision);
         if (!current.Playing || PlayingContinuously?.Invoke() == true)
             throw new McpException("Pause play before saving a checkpoint");
+        if (CheckpointFrozen?.Invoke()==true)
+            throw new McpException("Checkpoint writes are frozen during recording, replay and reference runs.");
         if (current.EnteringLevel.HasValue)
             throw new McpException("Finish entering the next level before saving");
         if (current.InLevel && !current.LevelId.HasValue)
@@ -102,7 +105,9 @@ internal sealed partial class SceneTools
             return Mutate(() =>
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                BeforePlay?.Invoke();
                 project.Restore(Expected(revision).Revision,pending,cancellationToken);
+                StartClock();
                 return new CheckpointPlay(Describe(project.State),slot.Describe(previous));
             });
         });

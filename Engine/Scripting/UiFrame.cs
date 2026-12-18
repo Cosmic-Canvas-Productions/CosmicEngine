@@ -68,7 +68,7 @@ internal readonly record struct UiSource(ulong Owner,ulong Script,int Action);
 
 // One of two frames reserved at startup. No references to script code,
 // borrowed characters, or caller-owned command data survive a callback.
-internal sealed class UiFrame(GameActions actions)
+internal sealed partial class UiFrame(GameActions actions)
 {
     private readonly UiCommand[] commands=new UiCommand[GameUI.CommandLimit];
     private readonly UiSource[] sources=new UiSource[GameUI.CommandLimit];
@@ -84,6 +84,7 @@ internal sealed class UiFrame(GameActions actions)
 
     internal void Begin(ulong tick)
     {
+        reflow?.Reset();
         Tick=tick;
         cost=count=units=buttons=depth=regions=0;
         summary=null;
@@ -220,13 +221,14 @@ internal sealed class UiFrame(GameActions actions)
         return result;
     }
 
-    internal int Read(int offset,Span<UiElement> destination)
+    internal int Read(int offset,Span<UiElement> destination,int width=0,int height=0)
     {
         if ((uint)offset>(uint)count) throw new ArgumentOutOfRangeException(nameof(offset));
+        var rendered=width==0 && height==0 ? Commands : Present(width,height).Commands;
         int length=Math.Min(count-offset,destination.Length);
         for (int i=0;i<length;++i)
         {
-            ref readonly var cmd=ref commands[offset+i];
+            ref readonly var cmd=ref rendered[offset+i];
             ref readonly var source=ref sources[offset+i];
             destination[i]=new(source.Owner,source.Script,source.Action,cmd.Kind,
                 new(cmd.X,cmd.Y,cmd.Width,cmd.Height,cmd.Anchor),new(cmd.Top),new(cmd.Bottom),
@@ -236,5 +238,5 @@ internal sealed class UiFrame(GameActions actions)
         return length;
     }
 
-    internal int Hit(int width,int height,float x,float y)=>UiTarget.Hit(Targets,width,height,x,y);
+    internal int Hit(int width,int height,float x,float y)=>UiTarget.Hit(Present(width,height).Targets,width,height,x,y);
 }

@@ -69,6 +69,7 @@ function Invoke-CosmicTests([string] $TargetName) {
         $null=[IO.Directory]::CreateDirectory($folder)
         $bin=Join-Path $paths.Managed 'bin'
         if ($target -eq 'StudioTests') {
+            Invoke-CosmicCommand ctest @('--test-dir',$paths.Desktop,'-C',$nativeConfig,'--no-tests=error','--output-on-failure','-R','^(application\.controls|studio\.controllers|ui\.(canvas|text))$')
             $check="$bin/Cosmic.StudioChecks/$managedConfig/Cosmic.StudioChecks.exe"
             Invoke-CosmicCommand $check @('--handles')
             Invoke-CosmicCommand $check @('--launch-feedback',"$folder/LaunchFeedback")
@@ -76,6 +77,7 @@ function Invoke-CosmicTests([string] $TargetName) {
             Invoke-CosmicCommand $check @('--png')
             Invoke-CosmicCommand $check @('--clock',$repo,$bin)
             Invoke-CosmicCommand $check @('--timing-studio',$repo,$bin,"$folder/Timing","$folder/StudioCache")
+            Invoke-CosmicCommand dotnet @("$bin/Cosmic.OrbitChecks/$managedConfig/Cosmic.OrbitChecks.dll",'--edit',$repo,"$folder/OrbitEdit")
         } else {
             $checks="$bin/Cosmic.Checks/$managedConfig/Cosmic.Checks.dll"
             $entry=if ($target -eq 'MCPTests') { 'Cosmic.MCP' } else { 'Cosmic.Tools' }

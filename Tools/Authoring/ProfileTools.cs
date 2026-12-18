@@ -65,13 +65,39 @@ internal sealed partial class SceneTools
         try
         {
             var window = project.ReadRecentProfile(data.AsSpan(0,limit));
-            var stats = TickStatistics.Calculate(data.AsSpan(0,window.Count));
-            return new TimingReport(DescribeCapture(window.Status),stats.Count,stats.OverBudget,stats.Failed,
-                stats.MeanNs,stats.MedianNs,stats.P95Ns,stats.P99Ns,stats.ManagedBytes,
-                stats.Count == 0 ? null : DescribeTick(stats.Worst));
+            return Summarize(window.Status,data.AsSpan(0,window.Count));
         }
         finally { ArrayPool<TickSample>.Shared.Return(data,clearArray:true); }
     });
+
+    private TimingReport Summarize(ProfilePage status,Span<TickSample> samples)
+    {
+        var stats=TickStatistics.Calculate(samples);
+        return new TimingReport(DescribeCapture(status),stats.Count,stats.OverBudget,stats.Failed,
+            stats.MeanNs,stats.MedianNs,stats.P95Ns,stats.P99Ns,stats.ManagedBytes,
+            stats.Count==0 ? null : DescribeTick(stats.Worst));
+    }
+
+    // Sample exactly the requested interval using a single native history snapshot.
+    // Recording can overlap existing history, a concurrent clear or another Play.
+    internal (TimingReport Report,long Missed,TickCost[] Rows) CaptureWindow(string cursor,bool includeRows) =>
+        Access(() =>
+        {
+            ulong after=ReadCursor(cursor,session+".timing.");
+            var data=ArrayPool<TickSample>.Shared.Rent(Project.ProfileHistory);
+            try
+            {
+                var window=project.ReadRecentProfile(data.AsSpan(0,Project.ProfileHistory));
+                ulong end=window.Status.Latest;
+                int count=after>=end ? 0 : (int)Math.Min(end-after,(ulong)window.Count);
+                long missed=after>=end ? 0 : checked((long)(end-after-(ulong)count));
+                var retained=data.AsSpan(window.Count-count,count);
+                TickCost[] rows=includeRows ? new TickCost[count] : [];
+                for (int i=0;i<rows.Length;i++) rows[i]=DescribeTick(retained[i]);
+                return (Summarize(window.Status,retained),missed,rows);
+            }
+            finally { ArrayPool<TickSample>.Shared.Return(data,clearArray:true); }
+        });
 
     [McpServerTool(Name = "play_timings", ReadOnly = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Read 1 to 32 recorded fixed tick attempts in sequence order. Omit cursor for the earliest retained records. Pass next unchanged to continue or capture.latest to read only future samples. Missed counts evicted or cleared samples. Records may span plays and modes. The four native durations sum to totalNs. Managed costs are included in dispatchNs. A failed stage may be partial.")]

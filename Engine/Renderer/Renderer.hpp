@@ -389,6 +389,8 @@ struct View {
     // Optional game UI after all camera layers and before display capture.
     // The presentation and command data are borrowed for this call only.
     const ui::Presentation* canvas{};
+    // Vertical span in meters for unlit inspection views. Zero uses perspective.
+    float orthographicHeight{};
 
     CameraPose camera() const { return {eye,target,verticalFovRadians,up}; }
     void setCamera(const CameraPose& pose) {
@@ -426,7 +428,8 @@ enum class DebugView : uint32_t {
     DiffuseGI, Reflections, LightHistory, LightVariance, FilteredSun,
     InScattering, Transmittance, RayCoordinates, RayIdentity, CasterCoordinates,
     SkyRadiance, SkyIrradiance, SkyReflection, CloudShadow, Furnace, Reciprocity, SheetFurnace, SheetReciprocity, EmitterChart, GlassChart, PaneHit, RayBudget,
-    LeafFurnace, LeafReciprocity, LeafOptics, SunReference, NearEmitterChart
+    LeafFurnace, LeafReciprocity, LeafOptics, SunReference, NearEmitterChart,
+    Wireframe // analytic edge coverage in the visibility buffer
 };
 
 enum class AmbientMode { Off, Spatial, Temporal };
@@ -677,6 +680,9 @@ public:
     // swapchain replacement. When full, the queue stops requesting reports
     // until the application reads them. Zero is also valid when unsupported.
     uint32_t readPresentationTimings(std::span<PresentTiming> output);
+    // On the render thread, between frames. Applies when primary viewport
+    // timestamps are resolved. Pass an empty callback to stop collecting.
+    void setTimingCallback(TimingCallback callback);
     // Call between frames on the render thread. A rejected pass leaves the old one active.
     void setDisplayPass(DisplayPass pass);
     void resetDisplayPass();

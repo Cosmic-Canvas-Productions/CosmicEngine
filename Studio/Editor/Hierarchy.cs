@@ -1,7 +1,11 @@
 using System.Collections;
 using System.Collections.Specialized;
 using System.Globalization;
+#if COSMIC_ORBIT
+using Thickness = Avalonia.Thickness;
+#else
 using System.Windows;
+#endif
 
 namespace Cosmic.Studio;
 

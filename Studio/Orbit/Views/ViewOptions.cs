@@ -1,0 +1,281 @@
+using System.Numerics;
+using Avalonia.Platform;
+
+namespace Cosmic.Studio;
+
+// Values map to the native renderer's DebugView. Only modes with a tested
+// raster path are available to Studio. No setting changes game lighting.
+internal enum Shading { Lit=0, Albedo=1, Normals=2, Surface=3, Depth=5, Triangles=6, DirectLight=12, Wireframe=50 }
+internal enum ViewSize { HD, Half, FullHD, Classic, Wide, Portrait, Square }
+internal sealed record ViewOptions(Shading Shading=Shading.Lit,ViewSize Size=ViewSize.HD,
+    bool Parallel=false,bool Grid=false,bool Guides=true,bool Axes=true,bool Handles=true,bool LocalMove=false,
+    bool Statistics=false,float Metres=.25f,float Degrees=15,float Scale=.1f,float Speed=4,int Limit=0)
+{
+    internal (int Width,int Height) Pixels=>Size switch
+    {
+        ViewSize.HD=>(1280,720),ViewSize.Half=>(640,360),ViewSize.FullHD=>(1920,1080),
+        ViewSize.Classic=>(960,720),ViewSize.Wide=>(1680,720),ViewSize.Portrait=>(720,1280),
+        ViewSize.Square=>(840,840),_=>throw new ArgumentOutOfRangeException(nameof(Size))
+    };
+    internal uint Style=>((uint)Shading<<8) | (Statistics ? 65536u : 0u);
+    internal void Check(bool? game=null)
+    {
+        if (!Enum.IsDefined(Size) || !Enum.IsDefined(Shading) || Limit is not (0 or 15 or 30 or 60 or 120) ||
+            !(Metres is >=.001f and <=100 && Degrees is >=.1f and <=180 && Scale is >=.001f and <=10 &&
+              Speed is >=.01f and <=500) || Parallel && NeedsPerspective(Shading) ||
+              game==true && (Shading!=Shading.Lit || Parallel))
+            throw new InvalidDataException("Invalid display, projection or snap setting.");
+    }
+    internal static bool NeedsPerspective(Shading shade)=>shade is Shading.Lit or Shading.Depth or Shading.DirectLight;
+}
+
+internal sealed partial class WorldView
+{
+    internal ViewOptions Settings {get;private set;}=new();
+    internal Pose? ActiveCamera=>Camera();
+    internal ulong PreviewId {get;private set;}
+    private Pose? bookmark;
+    private bool bookmarkFlat;
+    private int renderWidth=>Settings.Pixels.Width;
+    private int renderHeight=>Settings.Pixels.Height;
+    private readonly TextBlock stats=Label("",12,Fore);
+    private readonly TextBlock action=Label("",12,Fore);
+    private readonly TextBlock modeText=Label("",12,Fore);
+    private Border statBox=null!,actionBox=null!,modeBox=null!;
+
+    private void Overlays()
+    {
+        Border Add(TextBlock text,HorizontalAlignment x,VerticalAlignment y)
+        {
+            var box=Surface(text,Brush("#df161619"),8,4);
+            box.Margin=new(12);
+            box.IsVisible=false;
+            box.HorizontalAlignment=x;
+            box.VerticalAlignment=y;
+            box.IsHitTestVisible=false;
+            Area.Children.Add(box);
+            return box;
+        }
+        statBox=Add(stats,HorizontalAlignment.Left,VerticalAlignment.Top);
+        actionBox=Add(action,HorizontalAlignment.Center,VerticalAlignment.Bottom);
+        modeBox=Add(modeText,HorizontalAlignment.Right,VerticalAlignment.Bottom);
+        actionBox.Margin=new(12,12,12,46);
+    }
+
+    private void ToolMenu(string title,string hint,Action<ContextMenu> populate)
+    {
+        var strip=Row(Label(title),Icon("down",12));
+        if (!Game) strip.Children.Insert(0,Icon(viewMenus.Children.Count==0 ? "cube" : "light",16));
+        var control=ActionButton(strip,()=>{},hint,Game);
+        if (!Game) {control.Height=29;control.Background=PanelBg;}
+        control.Click+=(_,_)=>
+        {
+            var menu=new ContextMenu();
+            populate(menu);
+            menu.Open(control);
+        };
+        (Game ? tools : viewMenus).Children.Add(control);
+    }
+    private MenuItem Option(ItemsControl parent,string name,Action? command=null,bool active=false,bool enabled=true)
+    {
+        var entry=new MenuItem{Header=name,IsEnabled=enabled};
+        if (active) entry.Icon=Label("✓");
+        if (command!=null) entry.Click+=(_,_)=>session.Try(command);
+        parent.Items.Add(entry);
+        return entry;
+    }
+    private void Quality(ItemsControl menu)
+    {
+        var sizes=Option(menu,"Render size");
+        foreach (var size in Enum.GetValues<ViewSize>())
+        {
+            var spec=Settings with {Size=size};
+            var (width,height)=spec.Pixels;
+            Option(sizes,$"{width} × {height}     {size}",()=>Configure(spec),Settings.Size==size);
+        }
+        var limit=Option(menu,"Preview frame limit");
+        foreach (int fps in new[]{0,15,30,60,120})
+            Option(limit,fps==0 ? $"Follow display · {automaticRate} fps" : fps+" fps",
+                ()=>Configure(Settings with {Limit=fps}),Settings.Limit==fps);
+        Option(menu,"Rendering statistics",()=>Configure(Settings with {Statistics=!Settings.Statistics}),Settings.Statistics);
+    }
+    private void GameBar()
+    {
+        ToolMenu("Preview","Game size, frame limit, controller input and renderer timings",menu=>
+        {
+            Quality(menu);
+            Option(menu,"Controller input",session.ToggleController,session.Controllers!=null);
+        });
+        ToolMenu("Full screen","Preview on another display   ·   Shift+Esc returns",menu=>
+        {
+            foreach (var screen in (TopLevel.GetTopLevel(Root) as Window)!.Screens.All)
+                Option(menu,$"{screen.DisplayName}    {screen.Bounds.Width} × {screen.Bounds.Height}    {screen.Scaling:P0}",
+                    ()=>FullScreen(screen));
+        });
+        captureButton=ActionButton("Capture input",()=>{Area.Focus();CaptureGame();},"Release with Shift+Esc",true);
+        tools.Children.Add(captureButton);
+    }
+    private void SnapOptions(ItemsControl snap)
+    {
+        Option(snap,"Toggle grid snapping     G",ToggleSnap,Snap);
+        Option(snap,"Snap pivot to surface…",()=>SnapNext(false));
+        Option(snap,"Snap pivot to nearest vertex…",()=>SnapNext(true));
+        Option(snap,"Local translation",()=>Configure(Settings with {LocalMove=!Settings.LocalMove}),Settings.LocalMove);
+        void Steps(string title,float current,float[] values,Func<float,ViewOptions> update)
+        {
+            var group=Option(snap,title);
+            foreach (float n in values) Option(group,n.ToString("g"),()=>Configure(update(n)),current==n);
+        }
+        Steps("Move · m",Settings.Metres,[.01f,.05f,.1f,.25f,.5f,1,2,5,10],n=>Settings with {Metres=n});
+        Steps("Rotate · degrees",Settings.Degrees,[1,5,10,15,30,45,90],n=>Settings with {Degrees=n});
+        Steps("Scale",Settings.Scale,[.01f,.05f,.1f,.25f,.5f,1],n=>Settings with {Scale=n});
+        Steps("Fly speed · m/s",Settings.Speed,[.25f,1,2,4,8,16,32,64],n=>Settings with {Speed=n});
+    }
+
+    private void SceneBar()
+    {
+        string value=Mode switch
+        {
+            Tool.Rotate=>$"{Settings.Degrees:g}°",
+            Tool.Scale=>$"{Settings.Scale:g}×",
+            _=>$"{Settings.Metres:g} m"
+        };
+        var magnet=IconButton("magnet","Toggle snapping     G",ToggleSnap,18);
+        magnet.Background=Snap ? Active : Brushes.Transparent;
+        var step=ActionButton(Row(Label($"Snap  {value}",13),Icon("down",12)),()=>{},
+            "Navigation, snapping and increments",true);
+        step.Click+=(_,_)=>
+        {
+            var menu=new ContextMenu();
+            SnapOptions(menu);
+            menu.Open(step);
+        };
+        var snapping=Row(magnet,step);
+        snapping.Spacing=1;
+        snapping.Margin=new(8,0,6,0);
+        tools.Children.Add(snapping);
+        ToolMenu(Settings.Parallel ? "Orthographic" : "Perspective","View · camera, guides and renderer settings",menu=>
+        {
+            Option(menu,"Frame selection     F",FrameSelected,false,session.Selection.Count>0);
+            Option(menu,"Set Scene view…",()=>_=session.TryAsync(EditCamera),false,!Settings.Parallel && Camera()!=null);
+            Option(menu,"Reset camera     Home",()=>SetCamera(null));
+            Option(menu,Isolated ? "Leave isolation     I" : "Isolate selection     I",Isolate,Isolated);
+            Option(menu,"Preview selected camera     Shift+C",PreviewCamera,false,session.Selection.Count==1);
+            Option(menu,"Store bookmark     Ctrl+Alt+B",Bookmark);
+            Option(menu,"Recall bookmark     Alt+B",Recall,false,bookmark!=null);
+            menu.Items.Add(new Separator());
+            Option(menu,"Perspective",()=>Projection(false),!Settings.Parallel);
+            Option(menu,"Orthographic",()=>Projection(true),Settings.Parallel);
+            var align=Option(menu,"Align orthographic view");
+            foreach (var (name,axis) in new[]{("Front",3),("Back",-3),("Left",-1),("Right",1),("Top",2),("Bottom",-2)})
+                Option(align,name,()=>Projection(true,axis));
+            var guides=Option(menu,"Overlays");
+            Option(guides,"Grid     Shift+G",()=>Configure(Settings with {Grid=!Settings.Grid}),Settings.Grid);
+            Option(guides,"Camera and light guides",()=>Configure(Settings with {Guides=!Settings.Guides}),Settings.Guides);
+            Option(guides,"Orientation axes",()=>Configure(Settings with {Axes=!Settings.Axes}),Settings.Axes);
+            Option(guides,"Transform handles",()=>Configure(Settings with {Handles=!Settings.Handles}),Settings.Handles);
+            SnapOptions(Option(menu,"Navigation and snapping"));
+            menu.Items.Add(new Separator());
+            Quality(menu);
+        });
+        ToolMenu(Settings.Shading.ToString(),"Scene shading only",menu=>
+        {
+            foreach (var mode in Enum.GetValues<Shading>())
+                Option(menu,mode==Shading.Albedo ? "Unlit · Base color" : mode.ToString(),()=>
+                    Configure(Settings with {Shading=mode,Parallel=Settings.Parallel && !ViewOptions.NeedsPerspective(mode)}),
+                    Settings.Shading==mode);
+        });
+        tools.Children.Add(ActionButton("Frame",()=>session.Try(FrameSelected),"Frame selection   F",true));
+        tools.Children.Add(ActionButton("Reset",()=>SetCamera(null),"Home",true));
+    }
+
+    internal void Configure(ViewOptions options)
+    {
+        options.Check(Game);
+        if (options.Parallel && Orbit==null) throw new InvalidOperationException("Choose a Scene camera first.");
+        bool draw=Settings.Style!=options.Style || Settings.Size!=options.Size || Settings.Parallel!=options.Parallel;
+        Settings=options;
+        UpdateCadence();
+        statBox.IsVisible=Settings.Statistics;
+        Toolbar();
+        overlay.InvalidateVisual();
+        if (draw) SetCamera(Orbit);
+        else SettingsChanged?.Invoke();
+    }
+    internal void Projection(bool orthographic,int axis=0)
+    {
+        if (Camera() is not Pose pose) throw new InvalidOperationException("Wait for a Scene frame.");
+        if (axis!=0)
+        {
+            if (axis is < -3 or > 3) throw new ArgumentOutOfRangeException(nameof(axis));
+            float radius=Vector3.Distance(pose.Eye,pose.Target);
+            pose=pose with {Eye=pose.Target+Manipulator.Axis(Math.Abs(axis)-1)*Math.Sign(axis)*radius,
+                Up=Math.Abs(axis)==2 ? -Vector3.UnitZ*Math.Sign(axis) : Vector3.UnitY};
+        }
+        Settings=Settings with {Parallel=orthographic,
+            Shading=orthographic && ViewOptions.NeedsPerspective(Settings.Shading) ? Shading.Albedo : Settings.Shading};
+        SetCamera(pose);
+        Toolbar();
+    }
+    internal void Bookmark()
+    {
+        bookmark=Camera() ?? throw new InvalidOperationException("Wait for a Scene frame.");
+        bookmarkFlat=Settings.Parallel;
+        SettingsChanged?.Invoke();
+        session.Report("Camera stored for "+Id);
+    }
+    internal void Recall()
+    {
+        if (bookmark==null) throw new InvalidOperationException("Save a bookmark in this view first.");
+        Settings=Settings with {Parallel=bookmarkFlat,
+            Shading=bookmarkFlat && ViewOptions.NeedsPerspective(Settings.Shading) ? Shading.Albedo : Settings.Shading};
+        SetCamera(bookmark);
+        Toolbar();
+    }
+    internal static Pose FromObject(SceneObject item)
+    {
+        if (item.Camera==null) throw new InvalidOperationException("Select an object with a camera.");
+        var pose=item.World;
+        return new(pose.Translation,pose.Translation-Vector3.Normalize(new(pose.M31,pose.M32,pose.M33)),
+            Vector3.Normalize(new(pose.M21,pose.M22,pose.M23)),item.Camera.VerticalFovRadians);
+    }
+    internal void PreviewCamera()
+    {
+        if (Game || session.Selection.Count!=1 || session.State.Playing)
+            throw new InvalidOperationException("Select one camera in Edit mode.");
+        var item=session.Project.Find(session.Selection[0]);
+        var pose=FromObject(item);
+        Settings=Settings with {Parallel=false,Shading=Shading.Lit};
+        SetCamera(pose);
+        PreviewId=item.Id;
+        modeText.Text="Preview · "+item.Name+"     Home to return";
+        modeBox.IsVisible=true;
+        Toolbar();
+    }
+    private void FollowCamera()
+    {
+        if (PreviewId==0) return;
+        try
+        {
+            if (!session.State.Playing && session.Tree.Objects.ContainsKey(PreviewId))
+            {
+                var item=session.Project.Find(PreviewId);
+                if (item.Camera!=null)
+                {
+                    var next=FromObject(item);
+                    if (next!=Orbit) PreviewCameraPose(item,next);
+                    return;
+                }
+            }
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException) {session.Error(e);}
+        SetCamera(null);
+    }
+    private void PreviewCameraPose(SceneObject item,Pose pose)
+    {
+        SetCamera(pose,false);
+        PreviewId=item.Id;
+        modeText.Text="Preview · "+item.Name+"     Home to return";
+        modeBox.IsVisible=true;
+    }
+}

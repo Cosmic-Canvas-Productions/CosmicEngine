@@ -1,4 +1,5 @@
 #include "GltfReader.h"
+#include "Revision.hpp"
 
 #include <Core/Diagnostics.hpp>
 #include <Core/Utf8.h>
@@ -452,6 +453,29 @@ LibraryPtr Loader::openSource(const fs::path& path, LibraryPtr previous, std::st
     return library;
 }
 
+LibraryPtr prepareRevision(const fs::path& path, std::string_view encoded, LibraryPtr previous,
+                           unsigned workers, std::stop_token stop) {
+    checkStop(stop);
+    require(previous && !previous->stats().packed && path.extension()==".json" &&
+            !previous->files().empty(),"Choose an editable library");
+    const auto filename=pathToUtf8(path.filename());
+    require(filename==previous->files().front().path,"Library filename changed");
+    const auto recipe=Recipe::decode(encoded);
+    Loader loader(workers);
+    Builder output(stop,loader);
+    output.previous=std::move(previous);
+    output.sources.push_back({filename,encoded.size(),Digest::compute(encoded)});
+    Files files(output,path.parent_path());
+    if (recipe.sources.size()>1) output.shared=std::make_unique<Builder::SharedData>();
+    auto catalog=configure(output,recipe);
+    compileSources(output,files,recipe);
+    output.stats.bytesRead=files.bytesRead();
+    output.stats.hashOnlyBytes=files.hashOnlyBytes();
+    auto library=output.finish(std::move(catalog));
+    files.verify(library->files());
+    return library;
+}
+
 // Assign stable IDs once for both the command-line composer and the live
 // editor. A named resource may be selected even when it has no instances.
 static scene::AssetCatalog appendSource(Builder& output, Files& files, Recipe& recipe,
@@ -725,6 +749,19 @@ static void verifyMount(const fs::path& target, std::span<const File> inputs, st
             require(++count<=expected,"Unexpected file or directory in model staging");
         require(count==expected,"Incomplete staged model directory");
     }
+}
+
+void verifyRevision(const fs::path& path, LibraryPtr candidate, unsigned workers, std::stop_token stop) {
+    checkStop(stop);
+    require(candidate && !candidate->stats().packed && !candidate->files().empty() &&
+            pathToUtf8(path.filename())==candidate->files().front().path,"Invalid source revision");
+    Loader loader(workers);
+    Builder output(stop,loader);
+    output.previous=candidate;
+    output.sources.push_back(candidate->files().front());
+    Files files(output,path.parent_path());
+    verifyFiles(output,files,candidate->files(),"Library inputs changed during review");
+    files.verify(candidate->files());
 }
 
 void Loader::verifyAddition(const fs::path& recipe, LibraryPtr current, LibraryPtr proposed,

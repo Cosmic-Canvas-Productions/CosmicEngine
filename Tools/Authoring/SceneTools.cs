@@ -83,7 +83,7 @@ internal sealed partial class SceneTools(Project project, string? output, SceneP
         return scripts.Select(Id).ToArray();
     }
 
-    private static Item Describe(SceneObject obj)
+    internal static Item Describe(SceneObject obj)
     {
         var mesh = obj.Mesh is { } m ? new Model(Number(m.Asset), m.Materials.Select(Number).ToArray()) : null;
         var light = obj.Light is { } l ? new Lamp([l.Intensity.X, l.Intensity.Y, l.Intensity.Z], l.Range, l.Radius) : null;
@@ -112,11 +112,21 @@ internal sealed partial class SceneTools(Project project, string? output, SceneP
 
     // SDK requests may arrive concurrently. A command, its revision check
     // and the returned snapshot form one operation on this project.
+    // Optional interactive request scope. The session gate is held for
+    // both permission verification and mutation observations.
+    internal Action? CheckAccess {get;set;}
+    internal Action<bool>? ObserveChange {get;set;}
+    internal Snapshot CurrentUnderLock()
+    {
+        if (!Monitor.IsEntered(gate)) throw new SynchronizationLockException();
+        return Describe(project.State);
+    }
     private T Access<T>(Func<T> operation)
     {
         lock (gate)
         {
             if (ending) throw new McpException("The scene session is closing");
+            CheckAccess?.Invoke();
             try { return operation(); }
             catch (Exception error) when (error is InvalidOperationException or ArgumentException)
             {
@@ -139,11 +149,21 @@ internal sealed partial class SceneTools(Project project, string? output, SceneP
     internal event Action? Invalidated;
     private T Mutate<T>(Func<T> operation)
     {
-        try { return Access(operation); }
+        try
+        {
+            if (ObserveChange is not {} observe) return Access(operation);
+            return Access(()=>
+            {
+                observe(false);
+                var result=operation();
+                observe(true);
+                return result;
+            });
+        }
         finally { Invalidated?.Invoke(); }
     }
 
-    private Snapshot Change(string revision, Action<Revision> apply) => Mutate(() =>
+    internal Snapshot Change(string revision, Action<Revision> apply) => Mutate(() =>
     {
         apply(Expected(revision).Revision);
         return Describe(project.State);
@@ -355,7 +375,49 @@ internal sealed partial class SceneTools(Project project, string? output, SceneP
 
     [McpServerTool(Name = "play_begin", OpenWorld = false, UseStructuredContent = true)]
     [Description("Create an isolated play world and start the attached scripts from the trusted game assembly.")]
-    public Snapshot Play(string revision) => Change(revision, project.Play);
+    public Snapshot Play(string revision) => Change(revision, stamp =>
+    {
+        BeforePlay?.Invoke();
+        project.Play(stamp);
+        StartClock();
+    });
+
+    // The host can observe a complete run (including MCP and restores).
+    // The generated scene token changes on a level switch. The session
+    // identity stays fixed from a successful play_begin to play_end.
+    internal ulong RunIdentity { get; private set; }
+    private string? stopped;
+    internal Action? BeforePlay { get; set; }
+    internal Action? Started { get; set; }
+    internal Action<SceneState>? Stopping { get; set; }
+    internal Action? Stopped { get; set; }
+    internal Action<SceneState,uint,TickInput>? Stepped { get; set; }
+    // Physics inspection is opt-in. The ordinary path still advances a
+    // whole batch directly. When tracing, observe each committed tick so
+    // a momentary contact isn't lost between UI presentations.
+    internal Action<Revision>? InspectTick { get; set; }
+    internal void Follow(Revision revision,InputReplay recording,int count)
+    {
+        if (InspectTick is not {} sample) {project.AdvanceRecorded(revision,recording,count);return;}
+        for (int i=0;i<count;i++)
+        {
+            project.AdvanceRecorded(revision,recording,1);
+            revision=project.State.Revision;
+            sample(revision);
+        }
+    }
+    internal bool FollowingRecording { get; set; }
+    internal void UseRecording(InputReplay? recording)
+    {
+        lock (gate) replay=recording;
+    }
+
+    private void StartClock()
+    {
+        stopped=null;
+        RunIdentity=project.State.Revision.Generation;
+        Started?.Invoke();
+    }
 
     [McpServerTool(Name = "play_actions", ReadOnly = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Inspect named game buttons and their physical bindings. Use exact button names in play_step held and taps. For movement, send horizontal and vertical axes directly.")]
@@ -365,22 +427,22 @@ internal sealed partial class SceneTools(Project project, string? output, SceneP
     [Description("Inspect the recording supplied by the operator. Offset counts elapsed ticks, starting at zero. Each step can be sent to play_step with a fresh revision. Use next as the new offset until it equals ticks. The simulation does not advance.")]
     public InputsPage Inputs(int offset = 0, int limit = 16)
     {
-        if (replay == null || offset < 0 || offset > replay.Ticks || limit is < 1 or > 16)
+        var (recording,mappings)=Access(()=>(replay,actions));
+        if (recording == null || offset < 0 || offset > recording.Ticks || limit is < 1 or > 16)
             throw new McpException("Expected a recording offset and 1 to 16 steps");
-        var mappings = Access(() => actions);
         string[] Names(ulong mask) => mask == 0 ? [] : mappings.Buttons.Where(a => (mask & (1UL << (a.Id-1))) != 0)
             .Select(a => a.Name).ToArray();
         int next = offset;
         var steps = new List<InputStep>(limit);
-        while (next < replay.Ticks && steps.Count < limit)
+        while (next < recording.Ticks && steps.Count < limit)
         {
-            int count = replay.RunLength(next, 1200);
-            var sample = replay.Samples[next];
+            int count = recording.RunLength(next, 1200);
+            var sample = recording.Samples[next];
             steps.Add(new(count, sample.Move.X, sample.Move.Y, Names(sample.Buttons.Held), Names(sample.Buttons.Pulses)));
             next += count;
         }
-        return new(InputReplay.Hertz, replay.Ticks, offset, next,
-                   replay.ExpectedWorld.ToString("x16", CultureInfo.InvariantCulture), steps.ToArray());
+        return new(InputReplay.Hertz, recording.Ticks, offset, next,
+                   recording.ExpectedWorld.ToString("x16", CultureInfo.InvariantCulture), steps.ToArray());
     }
 
     [McpServerTool(Name = "play_replay", OpenWorld = false, UseStructuredContent = true)]
@@ -394,7 +456,7 @@ internal sealed partial class SceneTools(Project project, string? output, SceneP
         int count = ticks ?? Math.Min(1200, remaining);
         if (count is < 1 or > 1200 || count > remaining)
             throw new McpException("Request 1 to 1200 ticks within the recording");
-        project.AdvanceRecorded(state.Revision, replay, count);
+        Follow(state.Revision, replay, count);
         var after = project.State;
         remaining -= count;
         ulong? world = remaining == 0 ? project.WorldDigest(after.Revision) : null;
@@ -409,12 +471,33 @@ internal sealed partial class SceneTools(Project project, string? output, SceneP
                          string[]? held = null, string[]? taps = null) => Change(revision, stamp =>
     {
         if (ticks is < 1 or > 1200) throw new McpException("Supply 1 to 1200 ticks");
-        project.Advance(stamp, (uint)ticks, new(horizontal, vertical), actions.Sample(held, taps));
+        if (FollowingRecording) throw new McpException("Replay owns the input stream. Use recorded input or stop Play.");
+        var input=new TickInput(new(horizontal,vertical), actions.Sample(held,taps));
+        var before=Stepped==null ? default : project.State;
+        if (InspectTick is {} sample)
+        {
+            var buttons=input.Buttons;
+            for (int i=0;i<ticks;i++)
+            {
+                project.Advance(stamp,1,input.Move,buttons);
+                stamp=project.State.Revision;
+                sample(stamp);
+                buttons=buttons with {Pulses=0};
+            }
+        }
+        else project.Advance(stamp, (uint)ticks, input.Move, input.Buttons);
+        Stepped?.Invoke(before,(uint)ticks,input);
     });
 
     [McpServerTool(Name = "play_end", OpenWorld = false, UseStructuredContent = true)]
     [Description("Stop scripts, discard play changes and return to the edit world.")]
-    public Snapshot Stop(string revision) => Change(revision, project.Stop);
+    public Snapshot Stop(string revision) => Change(revision, stamp =>
+    {
+        if (Stopping!=null && project.State.Playing) Stopping(project.State);
+        project.Stop(stamp);
+        if (Stopped!=null) stopped=Describe(project.State).Revision;
+        Stopped?.Invoke();
+    });
 
     [McpServerTool(Name = "scene_preview", ReadOnly = true, OpenWorld = false)]
     [Description("Render a 640 by 360 PNG from the current edit or play state using the accepted assets and first scene camera. Pass the current revision. The simulation does not advance. One preview may run at a time.")]

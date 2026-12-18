@@ -25,7 +25,7 @@ internal static partial class ProjectCompiler
         throw new FileNotFoundException("Open Studio with a .NET 10 SDK installation to compile C#");
     }
 
-    private static ProcessStartInfo Options(GameWorkspace game,string output)
+    private static ProcessStartInfo Options(GameWorkspace game,string output,bool kit)
     {
         var options=new ProcessStartInfo(DotNet())
         {
@@ -36,10 +36,13 @@ internal static partial class ProjectCompiler
         // One invocation must reflect every source edit, including replacing
         // a file with another of the same size and timestamp. The accepted
         // fingerprint, not MSBuild timestamps, handles the no-change case.
+        // Keep a launcher rebuild out of both the IDE's obj tree and
+        // Studio's clean manifest, which can refer to an earlier output.
+        string intermediate=kit ? output.Replace('\\','/')+"/.obj/" : "Library/ScriptCompiler/obj/";
         foreach (var argument in new[]
         {
             "build","Game.csproj","--configuration","Release","--no-incremental",
-            "--output",output,"-p:BaseIntermediateOutputPath=Library/ScriptCompiler/obj/",
+            "--output",output,"-p:BaseIntermediateOutputPath="+intermediate,
             "--disable-build-servers","-m:1","-p:UseSharedCompilation=false",
             "-p:ImportDirectoryBuildProps=false","-p:ImportDirectoryBuildTargets=false",
             "--nologo","--verbosity","minimal"
@@ -75,9 +78,17 @@ internal static partial class ProjectCompiler
     }
 
     internal static Task<CompilerReport> Run(GameWorkspace game,string outputPath,CancellationToken cancel,
-        bool exporting=false)
+        bool exporting=false,bool kit=false)
     {
-        var info=Options(game,outputPath);
+        var info=Options(game,outputPath,kit);
+        if (kit)
+        {
+            // Project.ps1 builds offline using the game folder as its only feed.
+            info.ArgumentList.Add("--source");
+            info.ArgumentList.Add(".");
+        }
+        if (game.PrepareRuntimeInputs(outputPath,cancel) is { } runtimeInputs)
+            info.ArgumentList.Add("-p:CustomAfterMicrosoftCommonTargets="+runtimeInputs);
         if (exporting)
         {
             // Keep the game assembly free of machine-specific PDB paths.

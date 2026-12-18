@@ -30,7 +30,7 @@ std::vector<Batch> batches(std::span<const Draw> draws, uint32_t maxDrawCount) {
 }
 
 glm::mat4 camera(const View& view, float aspect, bool reverseZ) {
-    return CameraFrame(view.camera(),aspect).viewProjection(reverseZ);
+    return CameraFrame(view.camera(),aspect,view.orthographicHeight).viewProjection(reverseZ);
 }
 
 Frustum extract(const glm::mat4& viewProjection) {

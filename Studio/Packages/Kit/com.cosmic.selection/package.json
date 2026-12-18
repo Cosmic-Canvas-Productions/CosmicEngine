@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "id": "com.cosmic.selection",
+  "version": "1.0.0",
+  "title": "Selection tools",
+  "license": "MIT",
+  "description": "Inspect the current selection and center one selected object in its parent. Uses the standard editor SDK.",
+  "dependencies": {},
+  "permissions": ["Read selection", "Edit selected transform"]
+}

@@ -18,6 +18,7 @@ function Get-CosmicGraph([string] $Name) {
     }
     if ($studio) {
         $projects['Cosmic.Studio']='Studio/Editor/Cosmic.Studio.csproj'
+        $projects['Cosmic.Orbit']='Studio/Orbit/Cosmic.Orbit.csproj'
     }
     if ($studio -and $player) { $desktop.Add('CosmicDesktopHosts') }
     elseif ($studio) { $desktop.Add('CosmicEditorHost') }
@@ -45,7 +46,14 @@ function Get-CosmicGraph([string] $Name) {
         { $_ -in 'Relay','Meridian','Orbit' } { $projects[$Name]="Samples/Games/$Name/$Name.csproj" }
         { $_ -in 'ManagedTests','MCPTests','StudioTests' } { $projects['Cosmic.Checks']='Tests/Managed/Checks/Cosmic.Checks.csproj' }
         'StudioTests' {
+            $desktop.Add('CosmicControlTests')
+            $desktop.Add('CosmicCanvasTests')
+            if ($IsWindows) {
+                $desktop.Add('CosmicTextTests')
+                $desktop.Add('CosmicStudioControllerTests')
+            }
             $projects['Cosmic.StudioChecks']='Tests/Managed/StudioChecks/Cosmic.StudioChecks.csproj'
+            $projects['Cosmic.OrbitChecks']='Tests/Managed/OrbitChecks/Cosmic.OrbitChecks.csproj'
             $projects['Relay']='Samples/Games/Relay/Relay.csproj'
         }
         'Windows' { $jobs.Desktop=@() }
@@ -90,6 +98,7 @@ function Get-CosmicSuite([string] $Name) {
 function Select-CosmicSuites([string[]] $ChangedFiles) {
     $selected = foreach ($path in $ChangedFiles) {
         switch -Regex ($path.Replace('\','/')) {
+            '^Documentation/(OrbitStudio|StudioPackages)\.md$|^Templates/Bellwater/README\.md$' { 'Studio'; continue }
             '\.md$|^Documentation/' { continue }
             '^Tools/Performance/|^Tests/(Performance.*|FailureReport|Telemetry(Play|Scene|Travel)|(Travel|Startup)Comparison)\.py$' { 'Performance'; continue }
             '^Engine/Core/(FailureJournal|TraceOutput|Telemetry)\.|^Tests/Telemetry\.cpp$' { 'Core'; 'Performance'; continue }
@@ -98,7 +107,10 @@ function Select-CosmicSuites([string[]] $ChangedFiles) {
             '^Player/Recording/|^Tests/PlayerFilm' { 'Recorder'; continue }
             '^Player/|^Samples/Games/Orbit/' { 'Player'; continue }
             '^Engine/(Renderer|Diagnostics)/|^Tests/(RenderGraph|BenchmarkRecorder|Film)\.' { 'Renderer'; continue }
-            '^Studio/|^Tests/Managed/StudioChecks/' { 'Studio'; continue }
+            '^Studio/|^Tests/Managed/(StudioChecks|OrbitChecks)/|^Tests/ViewportTransport/|^Tests/((Controls|StudioControllers)\.cpp|ControllerFixture\.hpp)$' { 'Studio'; continue }
+            '^OpenOrbit\.ps1$|^Tools/StudioKit/|^Tests/Phase3/|^Tests/Managed/TestAssets/CheckDesktop\.cs$' { 'Studio'; continue }
+            '^Tools/ManagedKit/Project\.ps1$' { 'Managed'; 'Studio'; continue }
+            '^Engine/UI/|^Tests/(Canvas|WindowsText)\.cpp$' { 'Managed'; 'Player'; 'Studio'; continue }
             '^Tools/MCP/' { 'MCP'; continue }
             '^Tools/CommandLine/|^Tests/Managed/' { 'Managed'; continue }
             '^Tools/Authoring/|^Engine/(Scripting/|Version\.json)|^Templates/' { 'Managed'; 'MCP'; 'Studio'; continue }

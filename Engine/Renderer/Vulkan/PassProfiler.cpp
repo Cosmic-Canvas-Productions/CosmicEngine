@@ -35,11 +35,11 @@ PassProfiler::~PassProfiler() {
 // Allocate before acquisition. The pool becomes pending only when
 // the submission succeeds, so an abandoned command buffer cannot be read.
 void PassProfiler::prepare(Device& device, const rg::Plan& plan) {
-    if (!device.timestampBits || ticks.size() >= plan.steps.size()+1) return;
+    if (!device.timestampBits || ticks.size() >= plan.steps.size()+3) return;
     gpu = device.handle;
     milliseconds = double(device.timestampPeriod) / 1'000'000.0;
     mask = UINT64_MAX >> (64 - device.timestampBits);
-    std::vector<uint64_t> next(plan.steps.size()+1);
+    std::vector<uint64_t> next(plan.steps.size()+3);
     VkQueryPoolCreateInfo info{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
     info.queryType = VK_QUERY_TYPE_TIMESTAMP;
     info.queryCount = static_cast<uint32_t>(next.size());
@@ -52,7 +52,9 @@ void PassProfiler::prepare(Device& device, const rg::Plan& plan) {
 
 void PassProfiler::begin(VkCommandBuffer cmd, const rg::Plan& plan) {
     if (!pool) return;
-    vkCmdResetQueryPool(cmd, pool, 0, static_cast<uint32_t>(plan.steps.size() + 1));
+    canvasMeasured=false;
+    canvasBase=static_cast<uint32_t>(plan.steps.size()+1);
+    vkCmdResetQueryPool(cmd,pool,0,canvasBase+2);
     mark(cmd, 0);
 }
 
@@ -61,11 +63,21 @@ void PassProfiler::mark(VkCommandBuffer cmd, size_t index) {
         vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, pool, static_cast<uint32_t>(index));
 }
 
+void PassProfiler::canvasStart(VkCommandBuffer cmd) {
+    mark(cmd,canvasBase);
+}
+void PassProfiler::canvasEnd(VkCommandBuffer cmd) {
+    mark(cmd,canvasBase+1);
+    canvasMeasured=true;
+}
+
 void PassProfiler::resolve(Device& device, bool print, const TimingCallback& onTimings) {
+    canvasMs=-1.0;
     if (!pending) return;
-    const auto count = static_cast<uint32_t>(pending->steps.size() + 1);
+    const auto count = static_cast<uint32_t>(pending->steps.size() + (canvasMeasured ? 3 : 1));
     device.faults.check(vkGetQueryPoolResults(gpu, pool, 0, count, ticks.size() * sizeof(uint64_t), ticks.data(),
                                 sizeof(uint64_t), VK_QUERY_RESULT_64_BIT), "Read pass timestamps");
+    if (canvasMeasured) canvasMs=double((ticks[canvasBase+1]-ticks[canvasBase]) & mask)*milliseconds;
     if (print) std::cout << "GPU intervals (ms)";
     auto* recorder = trace::current().recorder;
     const bool tracing = recorder && recorder->accepts(origin);

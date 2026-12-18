@@ -208,6 +208,9 @@ public:
                    std::optional<glm::mat4> pivot = {}, BodyComponent body = {});
     // Clone an entire hierarchy as one action. Its root keeps its parent.
     ObjectId duplicate(Revision expected, Entity subtree);
+    // Disjoint roots. Preserve links between separate selected branches.
+    // A copy returns its new roots in selection order, a deletion returns none.
+    std::vector<ObjectId> editBranches(Revision expected, std::span<const Entity> roots, bool copy);
     // Capture never changes selection, history or the authored scene.
     Prefab capturePrefab(Revision expected, Entity subtree, PrefabInfo info) const;
     // Create independent copies in one undoable edit. IDs advance in
@@ -273,6 +276,7 @@ private:
     friend struct PoseStream;
     friend class PoseBindings;
     template<class Slots> void collectPlaySlots(Slots& result) const;
+    void eraseSlots(std::vector<uint32_t> slots);
     Session(Document scene, size_t historyBudget, std::shared_ptr<std::pmr::memory_resource> storage);
     void enterLevel(Revision expected, std::span<const PlayReserve> requests, size_t byteLimit,
                     uint32_t objectLimit, std::stop_token cancel);

@@ -37,7 +37,7 @@ internal sealed partial class SceneTools
             throw new McpException("The UI references an unavailable action");
         }
         var rows=new UiElement[Math.Min(limit,frame.Commands-offset)];
-        int read=project.ReadUIElements(state.Revision,offset,rows);
+        int read=project.ReadUIElements(state.Revision,width,height,offset,rows);
         var page=new UiItem[read];
         for (int i=0;i<read;++i)
         {

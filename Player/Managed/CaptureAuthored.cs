@@ -12,7 +12,8 @@ internal static unsafe partial class Program
         Native.VerifyLayout(cosmic_player_version());
         if (sizeof(Settings) != cosmic_player_settings_size() || sizeof(Report) != 40 || sizeof(Vector2) != 8 ||
             sizeof(TickInput) != 24 || sizeof(ControlBinding) != 4 || sizeof(PlayerProfile)!=56 ||
-            sizeof(FilmSettings)!=32 || sizeof(MotionSettings)!=48 || sizeof(CharacterFrame)!=48 || sizeof(UiBuffer)!=24 || sizeof(UiCommand)!=64)
+            sizeof(FilmSettings)!=32 || sizeof(MotionSettings)!=48 || sizeof(CharacterFrame)!=48 ||
+            sizeof(UiBuffer)!=cosmic_player_ui_buffer_size() || sizeof(UiCommand)!=64)
             throw new NotSupportedException("Incompatible player layout");
     }
 

@@ -1,0 +1,145 @@
+using System.Diagnostics;
+using System.Numerics;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Avalonia.Input;
+using Cosmic.Studio;
+using Cosmic.Tools;
+
+namespace Cosmic.OrbitChecks;
+internal static partial class Checks
+{
+    private static int MaterialTests(string repo,string output,string pass)
+    {
+        string path=Path.Combine(output,"Atelier");
+        if (pass=="create")
+        {
+            if (Path.Exists(output)) throw new IOException("Please use a new materials directory.");
+            Directory.CreateDirectory(output);
+            GameWorkspace.NewStudioProject(path,"Atelier",chartDensity:0);
+        }
+        string folder=Path.Combine(output,pass);
+        return Program.Launch(["--project",path,"--trust-project","--raster","--cache",
+            Path.Combine(repo,"out","Phase3","Cache"),"--check",folder,"--validation"],async host=>
+        {
+            var s=host.Session;
+            var p=s.Project;
+            var book=new GraphLibrary(s);
+            var steps=new List<object>();
+            string Stamp()=>s.Tools.Status().Revision;
+            var timer=Stopwatch.StartNew();
+            void Pass(string name,object value)
+            {
+                steps.Add(new{name,value,ms=timer.Elapsed.TotalMilliseconds});
+                File.WriteAllText(Path.Combine(folder,"Steps.json"),JsonSerializer.Serialize(steps,Json));
+                Console.WriteLine("Passed "+name);
+            }
+            static string Hash(string file)=>Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(file)));
+            async Task Frame(string name)
+            {
+                host.Dock.Show("scene");
+                await Until(()=>host.Scene.Displayed==host.Scene.CameraVersion && host.Scene.Shown.Stamp==p.State.Revision,"Stale Scene.");
+                await Flush();
+                StudioWindow.Capture(host.Shell,Path.Combine(folder,name+".png"));
+            }
+            if (pass=="create")
+            {
+                host.Scene.SetCamera(new(new(3.2f,2.4f,5.5f),new(0,.66f,0),Vector3.UnitY,.87f));
+                host.Invoke("scene.camera");
+                host.Invoke("scene.light");
+                var graph=SurfaceGraph.New("Harlequin").AddInstance("Coral");
+                graph=graph.Set(1,graph.Current(1,1) with {Tint="#b52245"});
+                var result=await book.Publish(new(graph,[],null),Stamp(),s.Token);
+                Require(result.Document.Graph.Instances.Select(x=>x.Material).SequenceEqual(["7","8"]),"Unstable graph IDs.");
+                var baseSurface=BakedSurface.Read(s,7);
+                var otherSurface=BakedSurface.Read(s,8);
+                var reference=new SurfaceProgram(graph,0,new Dictionary<string,GraphMap>()).Bake(512,s.Token);
+                Require(baseSurface.Base.SequenceEqual(reference.Base) && baseSurface.Packed.SequenceEqual(reference.Packed) &&
+                    !baseSurface.Base.SequenceEqual(otherSurface.Base),"Compiled textures differ from preview.");
+                Pass("Published graph and instance, exact native texture readback",new{result.Bytes,result.Side,result.Library});
+                float[] Local(float x,float y,float z,float w=1,float h=1,float d=1)=>
+                    EditService.Matrix(Matrix4x4.CreateScale(w,h,d)*Matrix4x4.CreateTranslation(x,y,z));
+                var made=s.Tools.CreateBatch(Stamp(),[
+                    new("Plinth",Local:Local(0,-.125f,0,5,.25f,3),Components:new(new("1",["2"]),null,null)),
+                    new("Pattern",Local:Local(-1,.68f,0,1.35f,1.35f,1.35f),Components:new(new("3",["7"]),null,null)),
+                    new("Variation",Local:Local(1,.68f,0,1.25f,1.25f,1.25f),Components:new(new("1",["8"]),null,null))]);
+                s.Refresh();
+                s.Select(ulong.Parse(made.Ids[2]));
+                await s.Save();
+                await Frame("Assignments");
+                var initial=book.Open(7,s.Token);
+                var second=initial.Graph.Change(initial.Graph.Current(3,0) with {Value=12});
+                var revised=await book.Publish(initial with {Graph=second},Stamp(),s.Token);
+                Require(p.Find(5).Mesh!.Materials[0]==8 && p.Find(4).Mesh!.Materials[0]==7 &&
+                    !baseSurface.Base.SequenceEqual(BakedSurface.Read(s,7).Base) &&
+                    !otherSurface.Base.SequenceEqual(BakedSurface.Read(s,8).Base),"Instance propagation lost bindings.");
+                string digest=p.Library.Digest,recipe=Hash(s.Game!.Assets);
+                try {await book.Publish(initial,Stamp(),s.Token);throw new Exception("Stale graph accepted.");}
+                catch (InvalidOperationException ex) when (ex.Message.Contains("changed")) {}
+                using var stop=new CancellationTokenSource();
+                try {await book.Publish(revised.Document,Stamp(),stop.Token,stop.Cancel);throw new Exception("Cancelled material published.");}
+                catch (OperationCanceledException) {}
+                Require(Hash(s.Game.Assets)==recipe && p.Library.Digest==digest,"Cancellation changed the library.");
+                Pass("Instance propagation and stale or cancelled publication",new{digest,recipe});
+                var copy=book.Fork(7,"Night",s.Token);
+                var published=await book.Publish(copy,Stamp(),s.Token);
+                Require(BakedSurface.Read(s,9).Base.SequenceEqual(BakedSurface.Read(s,7).Base),"Fork changed the base color.");
+                var borrowed=book.Open(9,s.Token);
+                Require(borrowed.Maps.Count==3,"Missing portable texture sources.");
+                Pass("Editable fork with independent maps",new{published.Bytes,published.Document.Origin});
+            }
+            var restored=book.Open(8,s.Token);
+            Require(restored.Graph.Current(1,1).Tint=="#b52245" && restored.Graph.Current(3,1).Value==12 &&
+                p.Find(4).Mesh!.Materials[0]==7 && p.Find(5).Mesh!.Materials[0]==8,"Lost published material.");
+            host.Scene.SetCamera(WorldView.FromObject(p.Find(1)));
+            await Frame("Atelier");
+            Pass("Verified material IDs, graph and overrides",new{restored.Origin,p.Library.Digest});
+            if (pass.StartsWith("ui",StringComparison.Ordinal))
+            {
+                host.Invoke("materials");
+                var pane=host.Materials;
+                await pane.Open(7,false);
+                await Flush();
+                await Until(()=>pane.PreviewReady,"No graph preview.");
+                var board=pane.Canvas;
+                var wire=new Mouse(board,MouseButton.Left);
+                wire.Down(board.Position(1));
+                wire.Move(board.Position(6,0));
+                wire.Up(board.Position(6,0));
+                Require(pane.Document.Graph.Current(6,0).Inputs[0]==1 && pane.Dirty,"Dragging a material wire failed.");
+                pane.Undo(false);
+                Require(pane.Document.Graph.Current(6,0).Inputs[0]==3 && !pane.Dirty,"Graph undo failed.");
+                pane.Select(3);
+                pane.Pins[0].SelectedIndex=2;
+                Require(pane.Document.Graph.Current(3,0).Inputs[0]==2,"Connection chooser failed.");
+                pane.Undo(false);
+                pane.Names.SelectedIndex=1;
+                pane.Select(1);
+                pane.Value!.Text="#075abd";
+                KeyPress(pane.Value,Key.Return);
+                Require(pane.Document.Graph.Current(1,1).Tint=="#075abd" && pane.Document.Graph.Current(1,0).Tint=="#1c9389",
+                    "Instance override changed the base.");
+                pane.Undo(false);
+                pane.Choose(0);
+                pane.Select(1);
+                await Until(()=>pane.PreviewReady,"No graph preview after Undo.");
+                await pane.Check();
+                await Flush();
+                StudioWindow.Capture(host.Shell,Path.Combine(folder,"Graph.png"));
+                Require(pane.Proof!=null,"No GPU proof.");
+                Pass("Wire drag, alternative picker, overrides and Slang in Studio",pane.Proof!);
+                await pane.Open(9,false);
+                await Until(()=>pane.PreviewReady,"Fork missing.");
+                await Flush();
+                StudioWindow.Capture(host.Shell,Path.Combine(folder,"Maps.png"));
+                pane.Select(1);
+                pane.Value!.Text="2";
+                KeyPress(pane.Value,Key.Return);
+                await pane.Publish();
+                Require(!pane.Dirty && book.Open(9,s.Token).Graph.Current(1,0).Value==2,"Visual graph did not publish.");
+                Pass("Live published texture graph",new{p.Library.Digest,pane.Document.Origin});
+            }
+            if (pass!="create") Pass("Standalone materials",await ExportComparison(host,output,pass));
+        });
+    }
+}

@@ -1,0 +1,61 @@
+// Keep custom OnMarker implementations in a separate partial class.
+[Script(__Script__UL)]
+public sealed partial class __Name__ : __Base__
+{
+    private static readonly RootKey[] roots=[__Roots__];
+    private static readonly ClipKey[] states=[__States__];
+    private static readonly CueKey[] events=[__Events__];
+    private static readonly bool loop=__Loop__;
+    private const int duration=__Duration__;
+    private ulong origin;
+    private Matrix4x4 rest;
+
+    [Observe(1)] public int Frame;
+    [Observe(2)] public int LastMarker;
+
+    public override void OnStart(ScriptContext item)
+    {
+        if (!item.IsRestoring) origin=item.GameTick;
+        if (roots.Length!=0) rest=item.Local;
+        Apply(item,item.IsRestoring);
+    }
+    public override void FixedUpdate(ScriptContext item)=>Apply(item,false);
+
+    private void Apply(ScriptContext item,bool restoring)
+    {
+        ulong time=item.GameTick-origin;
+        if (!loop && time>duration && !restoring) return;
+        Frame=(int)(loop ? time%duration : Math.Min(time,duration));
+        if (roots.Length!=0) item.Local=MotionCurve.Root(roots,Frame,rest);
+        if (restoring) return;
+        if (states.Length!=0)
+        {
+            MotionCurve.Transition(states,Frame,item.Animation);
+            if (!loop && Frame==duration) item.Animation.Pause();
+        }
+        int index=MotionCurve.At(events,Frame);
+        if (index>=0 && events[index].Tick==Frame)
+        {
+            LastMarker=index+1;
+            string marker=events[index].Name;
+            item.Log(marker);
+            OnMarker(item,marker);
+        }
+    }
+
+    partial void OnMarker(ScriptContext item,string marker);
+
+    __Save__ uint StateVersion=>__Version__u;
+    __Save__ void WriteState(StateWriter writer)
+    {
+        writer.Write(origin);
+        writer.Write(LastMarker);
+    }
+    __Save__ void ReadState(ref StateReader reader,uint version,ulong savedTick)
+    {
+        origin=reader.ReadUInt64();
+        LastMarker=reader.ReadInt32();
+        if (version!=StateVersion || origin>savedTick || LastMarker<0 || LastMarker>events.Length)
+            throw new System.IO.InvalidDataException("This save needs the matching timeline revision.");
+    }
+}

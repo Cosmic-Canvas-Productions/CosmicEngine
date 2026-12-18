@@ -984,6 +984,23 @@ void cameraFrames() {
                 }
             }
         rejects("aspect",[&] { CameraFrame bad(pose,0); });
+        rejects("height",[&] { CameraFrame bad(pose,aspect,-1); });
+        rejects("height",[&] { CameraFrame bad(pose,aspect,std::numeric_limits<float>::quiet_NaN()); });
+        CameraFrame parallel(pose,aspect,8);
+        for (auto uv : {glm::vec2(.5f,.5f),glm::vec2(.015f,.91f),glm::vec2(1.1f,-.06f)}) {
+            require(glm::length(parallel.ray(uv)-parallel.ray({.5f,.5f})) < 1e-6f,"Parallel orthographic rays");
+            for (float depth : {.15f,1.1f,27.f,127.f}) {
+                const auto point = parallel.unproject({uv,depth});
+                const auto screen = parallel.project(point);
+                require(screen && glm::length(screen->uv-uv) < 1e-5f && std::abs(screen->depth-depth) < .00006f,
+                        "Orthographic projection round trip");
+                for (bool reverse : {true,false}) {
+                    const auto clip = parallel.viewProjection(reverse)*glm::vec4(point,1);
+                    require(glm::length(.5f*(glm::vec2(clip)+1.f)-uv) < 1e-5f && clip.w == 1 &&
+                            clip.z > 0 && clip.z < 1,"Orthographic GPU projection");
+                }
+            }
+        }
         rejects("depth",[&] { camera.unproject({{0,0},-1}); });
         rejects("coordinate",[&] { camera.ray({0,std::numeric_limits<float>::quiet_NaN()}); });
     }

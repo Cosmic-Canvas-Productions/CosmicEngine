@@ -13,6 +13,7 @@ target_sources(CosmicOrbitHost PRIVATE
     Player/Native/PlayerStream.hpp Player/Native/PlayerStream.cpp
     Engine/Interop/SaveBridge.h Engine/Interop/SaveBridge.cpp)
 target_sources(CosmicOrbitHost PRIVATE Engine/Interop/AudioBridge.h Engine/Interop/AudioBridge.cpp)
+target_sources(CosmicOrbitHost PRIVATE Engine/UI/Flow.cpp)
 target_compile_definitions(CosmicOrbitHost PRIVATE COSMIC_SOUND_OUTPUT)
 target_link_libraries(CosmicOrbitHost PRIVATE Cosmic::Gallery Cosmic::Diagnostics
     Cosmic::ContentRenderer Cosmic::Application Cosmic::Storage Cosmic::AudioOutput)
@@ -31,6 +32,7 @@ _cosmic_install_data(Assets licenses COMPONENT CosmicGameData EXCLUDE_FROM_ALL)
 # an in-process viewport while headless tools remain GPU independent.
 add_library(CosmicStudioHost SHARED EXCLUDE_FROM_ALL
     Studio/Viewport/Viewport.h Studio/Viewport/Viewport.hpp Studio/Viewport/Viewport.cpp Studio/Viewport/Playback.hpp
+    Studio/Viewport/Preview.cpp Studio/Viewport/MaterialBake.cpp
     Studio/Viewport/DragPreview.hpp Studio/Viewport/DragPreview.cpp
     Engine/Interop/Runtime.h Engine/Interop/Runtime.cpp Engine/Interop/Play.hpp
     Engine/Interop/ScriptABI.h Engine/Interop/ScriptWorld.hpp Engine/Interop/ScriptWorld.cpp)
@@ -38,13 +40,17 @@ target_compile_definitions(CosmicStudioHost PRIVATE CosmicNative_EXPORTS COSMIC_
 target_include_directories(CosmicStudioHost PRIVATE Studio/Viewport)
 target_sources(CosmicStudioHost PRIVATE Engine/Interop/SaveBridge.h Engine/Interop/SaveBridge.cpp)
 target_sources(CosmicStudioHost PRIVATE Engine/Interop/AudioBridge.h Engine/Interop/AudioBridge.cpp)
+target_sources(CosmicStudioHost PRIVATE Engine/UI/Flow.cpp)
 target_compile_definitions(CosmicStudioHost PRIVATE COSMIC_SOUND_OUTPUT)
-target_link_libraries(CosmicStudioHost PRIVATE Cosmic::Gallery
+target_link_libraries(CosmicStudioHost PRIVATE Cosmic::Gallery Vulkan::Vulkan
     Cosmic::ContentRenderer Cosmic::Application Cosmic::Storage Cosmic::AudioOutput)
 cosmic_warnings(CosmicStudioHost)
 
+# Keep the editor's restricted workers out of the player and native SDK.
+add_subdirectory(Studio/Restricted EXCLUDE_FROM_ALL)
+add_custom_target(CosmicStudioWorkers DEPENDS CosmicGuard CosmicGuardCheck CosmicBitmap)
 # Aggregate prerequisites in one MSBuild graph without selecting a sample.
-add_custom_target(CosmicEditorHost DEPENDS CosmicStudioHost CosmicImport)
+add_custom_target(CosmicEditorHost DEPENDS CosmicStudioHost CosmicImport CosmicStudioWorkers)
 add_custom_target(CosmicDesktopHosts DEPENDS CosmicEditorHost CosmicOrbitHost)
 if(TARGET CosmicNativeSDK)
     add_custom_target(CosmicStudioPackage DEPENDS CosmicDesktopHosts CosmicNativeSDK)

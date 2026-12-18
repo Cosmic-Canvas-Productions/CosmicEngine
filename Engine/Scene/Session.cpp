@@ -524,7 +524,58 @@ void Session::shiftIndex(const SlotSet& rows, bool inserting) noexcept {
 
 void Session::erase(Revision expected, Entity subtree) {
     require(expected);
-    auto slots = editing->subtree(subtree);
+    eraseSlots(editing->subtree(subtree));
+}
+
+std::vector<ObjectId> Session::editBranches(Revision expected, std::span<const Entity> roots, bool copy) {
+    require(expected);
+    if (roots.empty() || roots.size()>1024) throw std::invalid_argument("Expected 1 to 1024 branches");
+    if (roots.size()==1) {
+        if (copy) return {duplicate(expected,roots.front())};
+        erase(expected,roots.front());
+        return {};
+    }
+    // Use one dense mapping for all branches. Even at the document limit
+    // this needs 1 MiB. Build and validate everything before publication.
+    std::vector<uint32_t> slots, remap(editing->size()), offsets;
+    offsets.reserve(roots.size());
+    for (const auto root : roots) {
+        offsets.push_back(uint32_t(slots.size()));
+        for (auto slot : editing->subtree(root)) {
+            if (remap[slot]) throw std::invalid_argument("Overlapping scene branches");
+            slots.push_back(slot);
+            remap[slot]=uint32_t(slots.size());
+        }
+    }
+    if (!copy) {
+        eraseSlots(std::move(slots));
+        return {};
+    }
+    if (slots.size()>Document::maxObjects-editing->size()) throw std::length_error("Scene is full");
+    if (slots.size()>UINT64_MAX-authored.lastId) throw std::overflow_error("Scene ID space exhausted");
+    const auto first=authored.lastId+1;
+    Entry entry{Kind::Insert,selected,first};
+    entry.records.reserve(slots.size());
+    auto replace=[&](ObjectId id) {
+        if (!id) return id;
+        const auto mapped=remap[editing->find(id).slot];
+        return mapped ? authored.lastId+mapped : id;
+    };
+    for (uint32_t i=0;i<slots.size();++i) {
+        auto item=authored.objects[slots[i]];
+        item.transform.id=first+i;
+        item.transform.parent=replace(item.transform.parent);
+        item.scriptFields=item.scriptFields.mapReferences(replace);
+        entry.records.push_back({editing->size()+i,std::move(item)});
+    }
+    std::vector<ObjectId> result;
+    result.reserve(offsets.size());
+    for (auto offset : offsets) result.push_back(first+offset);
+    commit(std::move(entry));
+    return result;
+}
+
+void Session::eraseSlots(std::vector<uint32_t> slots) {
     std::ranges::sort(slots);
     Entry entry{Kind::Erase,selected,selected};
     entry.records.reserve(slots.size());

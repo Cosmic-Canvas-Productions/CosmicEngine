@@ -1,0 +1,269 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Numerics;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
+
+namespace Cosmic.Studio;
+
+// Serialize GPU work and keep each camera's native lighting, visibility and
+// accumulation history separate. Each view owns one buffer until presented.
+internal sealed class RenderQueue : IDisposable
+{
+    internal sealed class Channel(Action<Presentation> presented,Action<Exception> failed)
+    {
+        internal readonly Action<Presentation> Presented=presented;
+        internal readonly Action<Exception> Failed=failed;
+        internal Display? Display;
+        internal uint[] Pixels=[];
+        internal ReadOnlyMemory<UiTarget> Targets;
+        internal DisplayFrame Frame;
+        internal Submission Request;
+        internal double DrawMs;
+        internal uint Style;
+        internal ViewStatistics Stats;
+        internal CanvasStatistics Canvas;
+        internal SurfacePoint Point;
+        internal long Submitted;
+        internal bool Busy;
+        // Reservations are made on the UI thread, in submission order.
+        // Only the graphics worker ever touches the native handles.
+        internal bool OwnsDisplay;
+        internal Channel? TakeFrom;
+        internal Channel? Waiting;
+        internal volatile bool Retired;
+        internal readonly List<Channel> Sharing=[];
+    }
+    internal readonly record struct Submission(DisplayRequest Draw,Revision World,ulong Camera,bool Game,DragPose Gesture,
+        uint Style=0,bool Extend=false,ulong Sequence=0,ViewProbe? Probe=null,ulong[]? Excluded=null,
+        PosePreview? Pose=null,UiFrame? Design=null,bool PrepareOnly=false);
+    internal readonly record struct Presentation(Submission Request,DisplayFrame Frame,uint[] Pixels,
+        ReadOnlyMemory<UiTarget> Targets,double DrawMs,double TotalMs,ViewStatistics Stats,bool Shared,SurfacePoint Point,
+        CanvasStatistics Canvas);
+    private readonly List<Channel> games=[];
+    private readonly List<Channel> hidden=[];
+    internal int Transfers { get; private set; }
+    internal int DelayedTransfers { get; private set; }
+    internal int Allocations { get; private set; }
+    private readonly BlockingCollection<Channel> pending=new();
+    private readonly HashSet<Channel> active=[];
+    private readonly Session session;
+    private readonly CancellationTokenSource stop=new();
+    private readonly Thread thread;
+
+    internal RenderQueue(Session session)
+    {
+        this.session=session;
+        thread=new(Run){Name="Cosmic Studio graphics",IsBackground=true};
+        thread.Start();
+    }
+    internal void Detach(Channel view)
+    {
+        if (!view.Retired && !hidden.Contains(view)) hidden.Add(view);
+    }
+    internal void Attach(Channel view)=>hidden.Remove(view);
+
+    internal void Submit(Channel target,Submission request,bool reuseHidden=false)
+    {
+        if (target.Retired || target.Busy) throw new InvalidOperationException("The view already owns a pending frame.");
+        target.Busy=true;
+        target.Request=request;
+        target.Submitted=Stopwatch.GetTimestamp();
+        if (request.Game)
+        {
+            // Share only identical requests, including cut/snapshot state, UI
+            // dimensions and diagnostic flags. No sharing across world ticks.
+            foreach (var other in games)
+            {
+                var match=other.Request;
+                if (!other.Retired && match.Draw==request.Draw && match.World==request.World && match.Style==request.Style &&
+                    match.Design==request.Design)
+                {
+                    other.Sharing.Add(target);
+                    return;
+                }
+            }
+            games.Add(target);
+        }
+        // Prefer an idle, detached viewport. During a quick Play/Stop the
+        // outgoing frame can still be in use. Queue the new tab behind its
+        // final reader rather than opening a second Vulkan renderer.
+        Channel? retiring=null;
+        if (reuseHidden && !target.OwnsDisplay)
+            for (int i=hidden.Count-1;i>=0;i--)
+            {
+                var previous=hidden[i];
+                if (!previous.OwnsDisplay || previous.Retired || previous.Waiting!=null ||
+                    ((previous.Busy ? previous.Request.Style : previous.Style) & ~65536u)!=(request.Style & ~65536u) ||
+                    previous.Request.Draw.Width!=request.Draw.Width || previous.Request.Draw.Height!=request.Draw.Height)
+                    continue;
+                if (previous.Busy) {retiring??=previous;continue;}
+                Reserve(previous,target);
+                pending.Add(target);
+                return;
+            }
+        if (retiring!=null)
+        {
+            retiring.Waiting=target;
+            return;
+        }
+        pending.Add(target);
+    }
+    private void Reserve(Channel previous,Channel next)
+    {
+        previous.OwnsDisplay=false;
+        next.TakeFrom=previous;
+        ++Transfers;
+    }
+    internal void Release(Channel target)
+    {
+        hidden.Remove(target);
+        target.Retired=true;
+        if (!target.Busy) pending.Add(target);
+    }
+    private void Run()
+    {
+        try
+        {
+            foreach (var channel in pending.GetConsumingEnumerable())
+            {
+                if (stop.IsCancellationRequested) break;
+                if (channel.Retired && !channel.Busy)
+                {
+                    if (active.Remove(channel)) channel.Display?.Dispose();
+                    continue;
+                }
+                try
+                {
+                    var start=Stopwatch.GetTimestamp();
+                    active.Add(channel);
+                    var request=channel.Request;
+                    var draw=request.Draw;
+                    if (channel.TakeFrom is {} previous)
+                    {
+                        channel.TakeFrom=null;
+                        channel.Display=previous.Display;
+                        channel.Style=previous.Style;
+                        channel.Pixels=previous.Pixels;
+                        previous.Display=null;
+                        previous.Pixels=[];
+                        previous.Targets=default;
+                        // Force both a camera cut and transport reset even
+                        // when the next tab shows the same world generation.
+                        draw=draw with {Flags=draw.Flags|DisplayRequest.Snapshot};
+                    }
+                    if (channel.Style!=request.Style)
+                    {
+                        if ((channel.Style^request.Style)==65536u)
+                            channel.Display?.Timings((request.Style&65536u)!=0);
+                        else
+                        {
+                            channel.Display?.Dispose();
+                            channel.Display=null;
+                        }
+                        channel.Style=request.Style;
+                    }
+                    if (channel.Display==null) ++Allocations;
+                    var display=channel.Display ??= new(session.Options,channel.Style);
+                    int count=checked((int)(request.Draw.Width*request.Draw.Height));
+                    if (channel.Pixels.Length!=count)
+                        channel.Pixels=GC.AllocateUninitializedArray<uint>(count,pinned:true);
+                    display.Sync(session.Project,request,stop.Token);
+                    if (stop.IsCancellationRequested) break;
+                    if (request.PrepareOnly)
+                    {
+                        Dispatch.UIThread.Post(()=>Complete(channel,null),DispatcherPriority.Render);
+                        continue;
+                    }
+                    if (request.Excluded is {Length:>0} mask && !request.Game) display.Exclude(mask);
+                    channel.Frame=display.Draw(draw,channel.Pixels);
+                    channel.Point=channel.Frame.Picked==0 ? default : display.Hit(request.Probe?.Nearest==true);
+                    if (request.Probe?.Box is {} box)
+                    {
+                        try {request.Probe.Objects=display.InBox(box);}
+                        catch (InvalidOperationException e) {request.Probe.Done.TrySetException(e);}
+                    }
+                    channel.Stats=(request.Style&65536)!=0 ? display.Statistics() : default;
+                    channel.Canvas=(request.Style&65536)!=0 && request.Game ? display.CanvasStats() : default;
+                    channel.Targets=display.Targets;
+                    channel.DrawMs=Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                    Dispatch.UIThread.Post(()=>Complete(channel,null),DispatcherPriority.Render);
+                }
+                catch (Exception e)
+                {
+                    channel.Display?.Dispose();
+                    channel.Display=null;
+                    Dispatch.UIThread.Post(()=>Complete(channel,e));
+                }
+            }
+        }
+        finally
+        {
+            foreach (var item in active) item.Display?.Dispose();
+        }
+    }
+    private void Complete(Channel channel,Exception? failure)
+    {
+        if (stop.IsCancellationRequested) return;
+        channel.OwnsDisplay=failure==null;
+        if (channel.Request.Game) games.Remove(channel);
+        // All readers must finish consuming pixels and targets on the UI
+        // thread before the owning channel is allowed to enqueue again.
+        void Deliver(Channel reader)
+        {
+            var next=reader.Waiting;
+            reader.Waiting=null;
+            reader.Busy=false;
+            try
+            {
+                if (reader.Retired) {reader.Request.Probe?.Stale();pending.Add(reader);return;}
+                if (failure!=null) throw failure;
+                if (channel.Frame.Errors!=0) throw new InvalidOperationException("Vulkan validation failed.");
+                reader.Presented(new(reader.Request,channel.Frame,channel.Pixels,channel.Targets,channel.DrawMs,
+                    Stopwatch.GetElapsedTime(reader.Submitted).TotalMilliseconds,channel.Stats,reader!=channel,channel.Point,channel.Canvas));
+            }
+            catch (Exception e) {reader.Request.Probe?.Done.TrySetException(e);reader.Failed(e);}
+            finally
+            {
+                // The old tab may have become visible, closed or submitted
+                // another frame during delivery. In that case leave it alone.
+                if (next!=null && !stop.IsCancellationRequested)
+                {
+                    if (failure==null && reader.OwnsDisplay && !reader.Retired && !reader.Busy && hidden.Contains(reader) &&
+                        (reader.Style & ~65536u)==(next.Request.Style & ~65536u))
+                    {
+                        Reserve(reader,next);
+                        ++DelayedTransfers;
+                    }
+                    pending.Add(next);
+                }
+            }
+        }
+        foreach (var reader in channel.Sharing) Deliver(reader);
+        channel.Sharing.Clear();
+        Deliver(channel);
+    }
+
+    internal static unsafe void Copy(WriteableBitmap bitmap,uint[] pixels)
+    {
+        using var buffer=bitmap.Lock();
+        int row=checked(buffer.Size.Width*4);
+        if (pixels.Length!=buffer.Size.Width*buffer.Size.Height || buffer.RowBytes<row)
+            throw new InvalidOperationException("The viewport changed size during presentation.");
+        fixed (uint* src=pixels)
+        {
+            if (buffer.RowBytes==row) Buffer.MemoryCopy(src,(void*)buffer.Address,pixels.Length*4,pixels.Length*4);
+            else for (int y=0;y<buffer.Size.Height;y++)
+                Buffer.MemoryCopy(src+y*buffer.Size.Width,(void*)(buffer.Address+y*buffer.RowBytes),row,row);
+        }
+    }
+
+    public void Dispose()
+    {
+        stop.Cancel();
+        pending.CompleteAdding();
+        thread.Join();
+        pending.Dispose();
+        stop.Dispose();
+    }
+}

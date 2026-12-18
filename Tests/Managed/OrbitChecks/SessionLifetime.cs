@@ -1,0 +1,157 @@
+using Cosmic.Studio;
+using System.Diagnostics;
+using System.Text.Json;
+using Avalonia.VisualTree;
+
+namespace Cosmic.OrbitChecks;
+
+internal static partial class Checks
+{
+    // One session with many real Play/Stop transitions, followed by a long
+    // uninterrupted run. All launch, input and rendering go through the host.
+    private static async Task Lifetime(StudioWindow host,int cycles,int frames)
+    {
+        if (cycles is <1 or >2000 || frames is <120 or >216000) throw new ArgumentOutOfRangeException();
+        var s=host.Session;
+        var scene=host.Scene;
+        var game=host.Game;
+        var folder=s.Options.Check!;
+        var messages=new List<string>();
+        s.Feedback+=(m,isError)=>{if(isError) messages.Add(m);};
+        var process=Process.GetCurrentProcess();
+        var samples=new List<object>();
+        var launches=new List<double>();
+        var stops=new List<double>();
+        using var report=File.CreateText(Path.Combine(folder,"Lifetime.log"));
+        report.AutoFlush=true;
+        void Memory(string stage,bool collect)
+        {
+            long managed=GC.GetTotalMemory(collect);
+            process.Refresh();
+            var row=new{stage,timeSeconds=process.TotalProcessorTime.TotalSeconds,managed,
+                working=process.WorkingSet64,peak=process.PeakWorkingSet64,
+                privateBytes=process.PrivateMemorySize64,handles=process.HandleCount,threads=process.Threads.Count,
+                allocation=GC.GetTotalAllocatedBytes(),gen2=GC.CollectionCount(2),
+                host.Queue.Allocations,host.Queue.Transfers,host.Queue.DelayedTransfers,scene=scene.Presentations,game=game.Presentations};
+            report.WriteLine(JsonSerializer.Serialize(row));
+            samples.Add(row);
+        }
+        var original=s.Project.State;
+        var selection=s.Selection.ToArray();
+        var saved=s.Versions.SavedState;
+        var initialDirty=s.Dirty;
+        var intervals=new double[frames];
+        var worker=new double[frames];
+        var transfer=new double[frames];
+        long last=0;
+        int n=0;
+        bool continuous=false;
+        var complete=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Observe(WorldView view)
+        {
+            if (!continuous || n==frames) return;
+            intervals[n]=Stopwatch.GetElapsedTime(last,view.LastPresented).TotalMilliseconds;
+            worker[n]=view.LastDrawMs;
+            transfer[n++]=view.LastTransferMs;
+            last=view.LastPresented;
+            if (n==frames) complete.TrySetResult();
+        }
+        game.Presented+=Observe;
+        ulong lost=0;
+        async Task Begin()
+        {
+            long first=0;
+            void Presented(WorldView view)
+            {
+                if (first==0 && view.Shown.Stamp.Generation==s.Project.State.Revision.Generation)
+                    first=view.LastPresented;
+            }
+            game.Presented+=Presented;
+            var stamp=Stopwatch.GetTimestamp();
+            try
+            {
+                host.Invoke("play");
+                Require(s.State.Playing && s.Player.Stream.Running,"Play failed. "+string.Join(" / ",messages));
+                await Until(()=>game.Failed || first!=0,"Missing game view");
+                Require(!game.Failed,"Game failed.");
+                launches.Add(Stopwatch.GetElapsedTime(stamp,first).TotalMilliseconds);
+            }
+            finally {game.Presented-=Presented;}
+        }
+        async Task End()
+        {
+            lost+=s.Player.Stream.Dropped;
+            var before=scene.Presentations;
+            var stamp=Stopwatch.GetTimestamp();
+            host.Invoke("play");
+            Require(!s.State.Playing && !s.Player.Stream.Running,"Stop failed.");
+            await Until(()=>scene.Failed || scene.Presentations>before && scene.Shown.Stamp==s.Project.State.Revision,"Stale edit view");
+            Require(!scene.Failed && s.Selection.SequenceEqual(selection) && saved==s.Versions.SavedState &&
+                original.Count==s.Project.State.Count && initialDirty==s.Dirty,"Play contaminated edit state.");
+            stops.Add(Stopwatch.GetElapsedTime(stamp,scene.LastPresented).TotalMilliseconds);
+        }
+        try
+        {
+            Memory("Initial",true);
+            for (int i=1;i<=cycles;i++)
+            {
+                await Begin();
+                var start=game.Presentations;
+                await Until(()=>game.Presentations>=start+3,"Continuous Play stalled.");
+                // Every tenth cycle requests a fresh game camera sample
+                // immediately before Stop, while its frame is in flight.
+                if (i%10==0) game.SetCamera(null);
+                await End();
+                if (i==1 || i%20==0 || i==cycles) Memory("After "+i,true);
+            }
+            await Begin();
+            int warm=game.Presentations;
+            await Until(()=>game.Presentations>=warm+120,"Warm-up stalled.");
+            Memory("Before sustained Play",false);
+            var baseline=GC.GetTotalAllocatedBytes();
+            var cpu=process.TotalProcessorTime;
+            ulong tick=s.Project.State.RunTick;
+            last=game.LastPresented;
+            var begin=last;
+            continuous=true;
+            int measured=0;
+            int minute=1;
+            while (!complete.Task.IsCompleted)
+            {
+                try {await complete.Task.WaitAsync(TimeSpan.FromSeconds(5));}
+                catch (TimeoutException)
+                {
+                    if (n==measured || !s.Player.Stream.Running || game.Failed)
+                        throw new InvalidOperationException($"No frame progress at {n}/{frames}, game {game.Presentations}, " +
+                            $"tick {s.Project.State.RunTick}, window {host.WindowState}, attached {game.Area.IsAttachedToVisualTree()}, " +
+                            $"visible {game.Area.IsEffectivelyVisible}, failed {game.Failed}, running {s.Player.Stream.Running}. "+string.Join(" / ",messages));
+                    measured=n;
+                    // Record trends outside the frame callback without forcing a GC.
+                    // The cost of the observation remains in the frame series.
+                    if (Stopwatch.GetElapsedTime(begin,last).TotalMinutes>=minute)
+                        Memory($"Sustained minute {minute++}",false);
+                }
+            }
+            continuous=false;
+            double seconds=Stopwatch.GetElapsedTime(begin,last).TotalSeconds;
+            long allocated=GC.GetTotalAllocatedBytes()-baseline;
+            ulong ticks=s.Project.State.RunTick-tick;
+            process.Refresh();
+            double normalized=(process.TotalProcessorTime-cpu).TotalSeconds*100/(seconds*Environment.ProcessorCount);
+            Memory("After sustained Play",false);
+            await End();
+            await Task.Delay(500);
+            Memory("Returned to Edit",true);
+            File.WriteAllText(Path.Combine(folder,"Samples.json"),JsonSerializer.Serialize(new{launches,stops,intervals,worker,transfer}));
+            var summary=new{cycles,frames,ticks,lost,seconds,hz=n/seconds,cpuPercent=normalized,allocated,bytesPerFrame=allocated/(double)n,
+                above25ms=intervals.Count(x=>x>25),above40ms=intervals.Count(x=>x>40),launch=Pace.Times(launches),
+                stop=Pace.Times(stops),pacing=Distribution.Measure(intervals),draw=Distribution.Measure(worker),
+                copy=Distribution.Measure(transfer),samples,messages};
+            File.WriteAllText(Path.Combine(folder,"Lifetime.json"),JsonSerializer.Serialize(summary,Json));
+            Require(messages.Count==0 && ticks>0 && n==frames,"Sustained Play failed. "+string.Join(" / ",messages));
+            Require(host.Queue.Allocations==1 && host.Queue.Transfers==2*(cycles+1),
+                $"Repeated tab changes used {host.Queue.Allocations} renderers and {host.Queue.Transfers} transfers.");
+        }
+        finally {game.Presented-=Observe;process.Dispose();}
+    }
+}

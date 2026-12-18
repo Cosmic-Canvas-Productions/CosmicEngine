@@ -1,0 +1,39 @@
+// Generated from __Path__. Implement hooks in a separate partial class.
+using Cosmic;
+using Cosmic.UI;
+
+[Script(__Script__UL)]
+public sealed partial class __Type__ : Behaviour, IGameUI
+{
+    private static readonly Component Definition=Component.Load(System.Convert.FromBase64String("__Data__"));
+    private readonly GameSurface screen=new(Definition);
+    [Observe(1)] public int LastAction;
+    [Observe(2)] public int Activations;
+
+    public override void OnStart(ScriptContext item)
+    {
+        screen.Resize(GameUI.Width,GameUI.Height,22);
+        Start(item,screen);
+    }
+    public override void FixedUpdate(ScriptContext item)
+    {
+__Buttons__
+        Update(item,screen);
+    }
+    private void Press(ScriptContext item,int action)
+    {
+        LastAction=action;
+        ++Activations;
+        Activate(item,screen,action);
+    }
+
+    partial void Start(ScriptContext item,GameSurface surface);
+    partial void Update(ScriptContext item,GameSurface surface);
+    partial void Activate(ScriptContext item,GameSurface surface,int action);
+    partial void Overlay(GameUI ui);
+    public void DrawUI(GameUI ui)
+    {
+        screen.Draw(ui);
+        Overlay(ui);
+    }
+}

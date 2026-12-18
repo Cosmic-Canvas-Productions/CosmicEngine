@@ -78,7 +78,7 @@ internal sealed partial class GameWorkspace
         if (index?.Digest!=selected.Index || (selected.Document!=0 && index?.Contains(selected.Document)!=true))
             throw new InvalidOperationException("The level list changed. Reopen the project before exporting");
         string code=Capture(cancel).Digest;
-        ExportInputs Complete(ExportInputs plan)=>IncludeSounds(IncludeCharacter(plan,cancel),selected.Audio,cancel);
+        ExportInputs Complete(ExportInputs plan)=>IncludeProfiles(IncludeSounds(IncludeCharacter(plan,cancel),selected.Audio,cancel));
         if (index==null) return Complete(new(code,code,null,[]));
         using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         // All fields after the tag are fixed-width digests. The list pins

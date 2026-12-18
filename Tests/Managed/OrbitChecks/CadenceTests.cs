@@ -1,0 +1,100 @@
+using Cosmic.Studio;
+using Avalonia.Controls;
+using System.Diagnostics;
+using System.Text.Json;
+
+namespace Cosmic.OrbitChecks;
+
+internal static partial class Checks
+{
+    private static async Task Cadence(StudioWindow host)
+    {
+        var s=host.Session;
+        var scene=host.Scene;
+        var game=host.Game;
+        var results=new List<object>();
+        var report=Path.Combine(s.Options.Check!,"Cadence.json");
+        var screens=host.Screens.All.Select(screen=>new{screen.DisplayName,hz=Frequency(screen),
+            automatic=DisplayCadence.Automatic(screen)}).ToArray();
+        foreach (var screen in screens)
+            if (screen.hz is 60 or 120) Require(screen.hz==screen.automatic,"Wrong automatic display rate.");
+        host.Invoke("play");
+        var generation=s.Project.State.Revision.Generation;
+        async Task Sample(int requested,int frames,bool split=false)
+        {
+            game.Configure(game.Settings with {Limit=requested});
+            int warm=game.Presentations;
+            await Until(()=>game.Presentations>=warm+15,"Cadence warmup failed.");
+            int limit=game.FrameLimit;
+            Require(s.Player.RequestEveryTick==(limit>60),"A hidden view changed frame demand.");
+            int sceneCount=scene.Presentations;
+            var metrics=new Pace();
+            ulong start=game.Shown.Stamp.Tick;
+            long time=game.LastPresented;
+            metrics.Record(game);
+            game.Presented+=metrics.Record;
+            try {await Until(()=>metrics.Count>=frames,"Incomplete frame window.");}
+            finally {game.Presented-=metrics.Record;}
+            double duration=Stopwatch.GetElapsedTime(time,game.LastPresented).TotalSeconds;
+            double gameHz=metrics.Count/duration,sceneHz=(scene.Presentations-sceneCount)/duration;
+            double simulation=(game.Shown.Stamp.Tick-start)/duration;
+            results.Add(new{requested,limit,split,gameHz,sceneHz,simulation,metrics.Data,dropped=s.Player.Stream.Dropped});
+            File.WriteAllText(report,JsonSerializer.Serialize(new{screens,results},Json));
+            Require(s.State.Revision.Generation==generation && s.Player.Stream.Running && !scene.Failed && !game.Failed,
+                "Frame pacing changed the running game.");
+            Require(simulation is >110 and <130 && gameHz<limit*1.12 && gameHz>limit*.64,
+                $"Expected {limit} previews per second, measured {gameHz:F2} with a {simulation:F2} Hz clock.");
+            Require(split ? sceneHz is >18 and <34 : sceneHz==0,"Scene and Game cadence leaked.");
+        }
+        await Sample(0,120);
+        await Sample(15,35);
+        await Sample(30,75);
+        await Sample(60,150);
+        await Sample(120,360);
+        var state=host.WindowState;
+        host.WindowState=WindowState.Minimized;
+        await Until(()=>host.WindowState==WindowState.Minimized && !s.Player.RequestEveryTick,"High refresh demand while minimized.");
+        await Task.Delay(200);
+        var before=game.Presentations;
+        var tick=s.Project.State.RunTick;
+        await Task.Delay(500);
+        var advance=s.Project.State.RunTick-tick;
+        Require(game.Presentations==before && advance>20,"Minimizing should stop redraws but preserve Play.");
+        host.WindowState=state;
+        await Until(()=>s.Player.RequestEveryTick && game.Presentations>=before+30,"Did not resume after restoring the window.");
+        Console.WriteLine($"Passed minimized window, {advance} ticks, zero redraws and restoration to 120 fps.");
+        host.Dock.Show("scene");
+        int fresh=scene.Presentations;
+        await Until(()=>scene.Presentations>fresh+6,"Scene did not resume.");
+        Require(!s.Player.RequestEveryTick,"Hidden Game still requesting 120 Hz.");
+        scene.Configure(scene.Settings with {Limit=30});
+        host.Dock.Float("game");
+        await Flush();
+        await Sample(120,300,true);
+        await Sample(60,120,true);
+        host.Dock.Dock("game","scene");
+        host.Invoke("play");
+        await Until(()=>!s.State.Playing && scene.Shown.Stamp==s.Project.State.Revision,"Edit view not restored.");
+        Require(!s.Player.RequestEveryTick,"High refresh demand survived detachment.");
+
+        // Stop from another surface while the owner is minimized. A hidden
+        // Scene should defer the revision until its window is visible again.
+        host.Dock.Float("game");
+        s.PlayStop();
+        await Until(()=>s.Player.Stream.Running && scene.Shown.Stamp.Generation==s.Project.State.Revision.Generation &&
+            game.Shown.Stamp.Generation==scene.Shown.Stamp.Generation && scene.Shown.Stamp.Tick>0,"Split did not enter Play.");
+        host.WindowState=WindowState.Minimized;
+        await Until(()=>host.WindowState==WindowState.Minimized,"Owner did not minimize.");
+        host.Dock.BringBack();
+        await Task.Delay(250);
+        int stopped=scene.Presentations;
+        s.PlayStop();
+        await Task.Delay(250);
+        Require(!s.State.Playing && scene.Presentations==stopped && scene.Shown.Stamp!=s.Project.State.Revision,
+            "The minimized scene rendered during Stop.");
+        host.WindowState=state;
+        await Until(()=>scene.Presentations>stopped && scene.Shown.Stamp==s.Project.State.Revision,
+            "Scene did not apply the new edit revision after restore.");
+        Console.WriteLine("Passed redock and Stop while minimized, deferred edit frame and restore.");
+    }
+}

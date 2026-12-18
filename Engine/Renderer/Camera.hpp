@@ -20,13 +20,14 @@ struct ScreenPoint {
     float depth;        // positive distance along the optical axis, in meters
 };
 
-// A stable, unjittered perspective camera for gameplay, picking and tools.
+// A stable, unjittered camera for gameplay, picking and tools.
 // Projection routines share the same orientation and clip distances as the
 // renderer. Subpixel jitter remains private to temporal reconstruction.
 class CameraFrame {
 public:
     static constexpr float nearPlane = .05f, farPlane = 150.f;
-    CameraFrame(const CameraPose& pose, float aspect);
+    CameraFrame(const CameraPose& pose, float aspect, float orthographicHeight = 0);
+    bool orthographic() const { return halfHeight != 0; }
     const glm::mat4& worldToView() const { return view; }
     glm::mat4 viewProjection(bool reverseZ) const;
     // Outside the lateral frustum the returned UV can be outside [0,1].
@@ -39,7 +40,7 @@ private:
     glm::vec3 imageVector(glm::vec2 uv) const;
     glm::mat4 view;
     glm::vec3 eye, right, down, forward;
-    float fov, aspect, tangent;
+    float fov, aspect, tangent, halfHeight;
 };
 
 } // namespace cosmic

@@ -34,6 +34,7 @@ if(COSMIC_MANAGED)
     add_library(CosmicNative SHARED Engine/Interop/Runtime.h Engine/Interop/Runtime.cpp Engine/Interop/Play.hpp Engine/Interop/PrefabBridge.h
         Engine/Interop/ScriptABI.h Engine/Interop/ScriptWorld.hpp Engine/Interop/ScriptWorld.cpp)
     target_sources(CosmicNative PRIVATE Engine/Interop/SaveBridge.h Engine/Interop/SaveBridge.cpp)
+    target_sources(CosmicNative PRIVATE Engine/UI/Flow.cpp)
     target_sources(CosmicNative PRIVATE Engine/Interop/AudioBridge.h Engine/Interop/AudioBridge.cpp)
     target_link_libraries(CosmicNative PRIVATE Cosmic::Scene Cosmic::Storage Cosmic::Audio)
     cosmic_warnings(CosmicNative)

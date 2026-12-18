@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("Cosmic.Transport")]
 [assembly: InternalsVisibleTo("Cosmic.Studio")]
 [assembly: InternalsVisibleTo("Cosmic.StudioChecks")]
+[assembly: InternalsVisibleTo("Cosmic.OrbitChecks")]
 
 namespace Cosmic.Tools;
 
@@ -15,8 +16,11 @@ internal sealed partial class SceneTools
     // real-time driver takes it once per elapsed batch. Rendering never
     // holds this gate and locks the project only to publish a snapshot.
     internal object Commands => gate;
+    internal void ClockStopped()=>Invalidated?.Invoke();
     internal GameActions Controls => actions;
     internal bool ExternalScriptTools { get; init; }=true;
+    internal bool LateAudio {get;init;}
+    internal bool LateReplay {get;init;}
     private bool ending;
 
     // Called with Commands held after the final dirty check. Awaiting a
@@ -40,7 +44,7 @@ internal sealed partial class SceneTools
             if (method.GetCustomAttribute<McpServerToolAttribute>() == null) continue;
             if (output == null && method.Name is nameof(SaveCopy) or nameof(LoadLevel)) continue;
             if (!LevelEditing && project.GameLevels.Count==0 && method.Name==nameof(LevelStatus)) continue;
-            if (method.Name==nameof(AudioStatus) && project.Sounds==null) continue;
+            if (method.Name==nameof(AudioStatus) && project.Sounds==null && !LateAudio) continue;
             if (method.Name==nameof(GameInterface) && scriptUpdates==null && !project.HasUI) continue;
             if (Checkpoints == null &&
                 method.Name is nameof(CheckpointStatus) or nameof(RestoreCheckpoint)) continue;
@@ -54,7 +58,7 @@ internal sealed partial class SceneTools
             if (scriptUpdates==null && project.GameObservationCount==0 && method.Name==nameof(GameProgress)) continue;
             if (scriptUpdates == null && !project.HasObservations &&
                 method.Name is nameof(SceneTools.Observe) or nameof(SceneTools.ObserveBatch)) continue;
-            if (replay == null && method.Name is nameof(SceneTools.Inputs) or nameof(SceneTools.Replay)) continue;
+            if (replay == null && !LateReplay && method.Name is nameof(SceneTools.Inputs) or nameof(SceneTools.Replay)) continue;
             if (scriptUpdates == null && project.ScriptTypes.Count == 0 &&
                 method.Name is nameof(SceneTools.SetScriptFields) or nameof(SceneTools.SetScriptFieldsBatch)
                     or nameof(SceneTools.PatchScriptFields) or nameof(SceneTools.Actions)) continue;

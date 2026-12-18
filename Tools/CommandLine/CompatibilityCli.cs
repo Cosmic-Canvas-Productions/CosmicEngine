@@ -47,13 +47,30 @@ internal static class CompatibilityCli
                 return Print(new { protocol=1,result.Status,project=inspected,installation=selected,result,scope="metadata" });
             }
             if (args is ["--plan-upgrade",_,"--kit",_,"--destination",_] or
-                ["--upgrade-copy",_,"--kit",_,"--destination",_,"--confirm",_,"--trust-project"])
+                ["--upgrade-copy",_,"--kit",_,"--destination",_,"--confirm",_,"--trust-project"] or
+                ["--upgrade-copy",_,"--kit",_,"--destination",_,"--confirm",_,"--trust-project","--watch-stdin"])
             {
                 using var cancel=new CancellationTokenSource();
                 void Interrupt(object? sender,ConsoleCancelEventArgs e) { e.Cancel=true; cancel.Cancel(); }
                 Console.CancelKeyPress+=Interrupt;
                 try
                 {
+                    if (args[^1]=="--watch-stdin")
+                    {
+                        if (!Console.IsInputRedirected) throw new ArgumentException("Expected a Studio control pipe.");
+                        // Closing the parent or writing any command cancels
+                        // preparation. Final publication still has one owner.
+                        _=Task.Run(async ()=>
+                        {
+                            try {await Console.In.ReadLineAsync();}
+                            catch(IOException) {}
+                            finally
+                            {
+                                try {cancel.Cancel();}
+                                catch(ObjectDisposedException) {}
+                            }
+                        });
+                    }
                     if (args[0]=="--plan-upgrade")
                     {
                         var plan=CopyUpgrade.Plan(args[1],args[3],args[5],cancel.Token);

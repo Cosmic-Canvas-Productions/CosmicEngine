@@ -7,7 +7,7 @@ struct PickConstants {
     float4x4 projection;
     uint primitiveIndex;
     uint materialIndex;
-    uint masked;
+    uint flags;
 };
 [[vk::push_constant]] ConstantBuffer<PickConstants> pick;
 
@@ -23,7 +23,8 @@ Selection pickVS(float3 position : POSITION, float2 uv : TEXCOORD0, uint slot : 
     InstanceData instance = instances[slot];
     Selection value;
     value.clip = mul(pick.projection,mul(instance.world,float4(position,1)));
-    value.depth = value.clip.w;
+    // Parallel rays have unit clip W. Return the linear reverse Z sample.
+    value.depth = (pick.flags & 2u) != 0 ? value.clip.z : value.clip.w;
     value.uv = uv;
     value.identity = instance.identity.xy;
     return value;
@@ -31,6 +32,6 @@ Selection pickVS(float3 position : POSITION, float2 uv : TEXCOORD0, uint slot : 
 
 [shader("fragment")]
 uint4 pickPS(Selection value) : SV_Target {
-    if (pick.masked != 0 && !covered(materials[pick.materialIndex],value.uv)) discard;
+    if ((pick.flags & 1u) != 0 && !covered(materials[pick.materialIndex],value.uv)) discard;
     return uint4(value.identity,pick.primitiveIndex,asuint(value.depth));
 }

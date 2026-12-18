@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "id": "com.cosmic.tuning",
+  "version": "1.0.0",
+  "title": "Play tuning",
+  "license": "MIT",
+  "description": "Sample explicitly tunable number fields during fixed updates. A standalone player always uses the supplied game value.",
+  "dependencies": {},
+  "permissions": ["Compile runtime source"]
+}

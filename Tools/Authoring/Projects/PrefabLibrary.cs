@@ -35,12 +35,14 @@ internal sealed partial class SceneTools
             return current;
         });
 
-    internal PrefabEdit AddInstances(string revision,Prefab asset,PrefabPlacement[] places,CancellationToken cancel)=>
+    internal event Action<Prefab,string,PrefabInstances>? PlacedPrefab;
+    internal PrefabEdit AddInstances(string revision,Prefab asset,PrefabPlacement[] places,CancellationToken cancel,string? digest=null)=>
         Mutate(()=>
         {
             var stamp=EditingPrefab(revision,asset.GameId);
             cancel.ThrowIfCancellationRequested();
             var added=project.InstantiateBatch(stamp,asset,places);
+            if (digest!=null) PlacedPrefab?.Invoke(asset,digest,added);
             return new PrefabEdit(Describe(project.State),added);
         });
 }
@@ -110,6 +112,11 @@ internal sealed partial class GameWorkspace
                 CheckPrefabName(label);
                 entries.Add(label);
             }
+        }
+        foreach (var path in Features(cancel).Keys.Where(p=>p.StartsWith("Prefabs/",StringComparison.Ordinal)))
+        {
+            if (entries.Count>=MaximumPrefabs) throw new InvalidDataException("Too many prefab assets in this project");
+            entries.Add(Path.GetFileName(path)[..^PrefabSuffix.Length]);
         }
         entries.Sort(StringComparer.OrdinalIgnoreCase);
         for (int i=1;i<entries.Count;++i)
@@ -212,8 +219,10 @@ internal sealed partial class GameWorkspace
     {
         CheckPrefabName(label);
         CheckPrefabProject();
-        Regular(Prefabs,true);
-        string file=Path.Combine(Prefabs,label+PrefabSuffix);
+        var feature=PackagedPrefab(label,cancel);
+        if (feature==null) Regular(Prefabs,true);
+        else if (expected!=null && expected!=feature.Digest) throw new IOException("The packaged prefab changed. Inspect it again.");
+        string file=feature?.Resolve(Root) ?? Path.Combine(Prefabs,label+PrefabSuffix);
         Regular(file);
         // Keep the file stable through scene insertion on Windows. The
         // asset is never executed. Script types come from the open game.
@@ -222,7 +231,7 @@ internal sealed partial class GameWorkspace
         if (length is <1 or >Prefab.MaxBytes) throw new InvalidDataException("Invalid prefab size");
         cancel.ThrowIfCancellationRequested();
         var cache=Volatile.Read(ref prefabCache);
-        var entry=ReadAsset(stream,(int)length,label,expected,cache,cancel);
+        var entry=ReadAsset(stream,(int)length,label,expected ?? feature?.Digest,cache,cancel);
         try
         {
             cancel.ThrowIfCancellationRequested();
@@ -243,7 +252,7 @@ internal sealed partial class GameWorkspace
         PrefabWork(()=>
         {
             ArgumentException.ThrowIfNullOrEmpty(digest);
-            return ReadPrefab(label,digest,cancel,(asset,_,_)=>tools.AddInstances(revision,asset,places,cancel));
+            return ReadPrefab(label,digest,cancel,(asset,hash,_)=>tools.AddInstances(revision,asset,places,cancel,hash));
         },cancel);
 
     // 'new' never replaces a file. Updating a prefab preserves its UUID.
@@ -255,6 +264,8 @@ internal sealed partial class GameWorkspace
         CheckPrefabName(label);
         using var lease=Lease();
         var index=ScanPrefabs(cancel);
+        if (PackagedPrefab(label,cancel) is {} package)
+            throw new IOException(package.Relative+" is locked. Choose a new name to save a local variant.");
         string file=Path.Combine(Prefabs,label+PrefabSuffix);
         int position=Array.BinarySearch(index.Names,label,StringComparer.OrdinalIgnoreCase);
         PrefabAsset? old=null;

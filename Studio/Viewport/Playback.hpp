@@ -9,6 +9,7 @@
 struct CosmicStudioClock final {
     cosmic::FixedStepClock clock{{120,12}};
     cosmic::Controls input;
+    CosmicStudioPad previous{};
 
     explicit CosmicStudioClock(std::span<const CosmicStudioKey> bindings) {
         std::vector<cosmic::ActionBinding> keys;
@@ -29,6 +30,43 @@ struct CosmicStudioClock final {
             event.button.down = down;
         } else return;
         input.apply(event);
+    }
+
+    void pad(CosmicStudioPad state) noexcept {
+        SDL_Event event{};
+        if (previous.device != state.device && previous.device) {
+            event.type = SDL_EVENT_GAMEPAD_REMOVED;
+            input.apply(event);
+            previous = {};
+        }
+        if (!state.device) return;
+        const auto changed = previous.buttons ^ state.buttons;
+        for (unsigned i = 0; i < SDL_GAMEPAD_BUTTON_COUNT; ++i) {
+            const auto mask = uint32_t{1}<<i;
+            if (!(changed & mask)) continue;
+            const bool down = (state.buttons & mask) != 0;
+            event.type = down ? SDL_EVENT_GAMEPAD_BUTTON_DOWN : SDL_EVENT_GAMEPAD_BUTTON_UP;
+            event.gbutton.button = uint8_t(i);
+            event.gbutton.down = down;
+            input.apply(event);
+        }
+        const auto axis = [&](SDL_GamepadAxis control, int16_t last, int16_t value) {
+            if (value == last) return;
+            event.type = SDL_EVENT_GAMEPAD_AXIS_MOTION;
+            event.gaxis.axis = uint8_t(control);
+            event.gaxis.value = value;
+            input.apply(event);
+        };
+        axis(SDL_GAMEPAD_AXIS_LEFTX,previous.x,state.x);
+        axis(SDL_GAMEPAD_AXIS_LEFTY,previous.y,state.y);
+        axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER,previous.leftTrigger,state.leftTrigger);
+        axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER,previous.rightTrigger,state.rightTrigger);
+        previous = state;
+    }
+
+    void cancel() noexcept {
+        input.cancel();
+        previous = {};
     }
 
     CosmicStudioBatch plan(int64_t elapsed) {

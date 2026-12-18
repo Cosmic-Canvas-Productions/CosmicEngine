@@ -2,6 +2,8 @@
 #ifdef COSMIC_STUDIO
 #include "Viewport.hpp"
 #include "Playback.hpp"
+#include "Gamepads.hpp"
+#include <Content/Revision.hpp>
 #endif
 #ifdef COSMIC_PLAYER
 #include "PlayerScene.hpp"
@@ -521,6 +523,133 @@ const char* cosmic_error() { return failure; }
 #ifdef COSMIC_STUDIO
 static_assert(sizeof(CosmicViewRequest)==64 && sizeof(CosmicViewFrame)==80);
 
+int32_t cosmic_studio_branches(CosmicRuntime* owner, CosmicStamp stamp, const uint64_t* roots,
+                             uint32_t count, uint32_t copy, uint64_t* results) {
+    return command(owner,stamp,[&](Session& session) {
+        require(roots && count && count<=1024 && copy<=1 && (!copy || results),"Invalid branch selection");
+        std::vector<Entity> entities;
+        entities.reserve(count);
+        for (const auto root : std::span(roots,count)) entities.push_back(resolve(session,root));
+        const auto added=session.editBranches(session.revision(),entities,copy!=0);
+        if (copy) std::ranges::copy(added,results);
+    });
+}
+
+int32_t cosmic_studio_assets(CosmicRuntime* owner, CosmicViewSource** output) {
+    if (output) *output=nullptr;
+    return accessScene(owner,[&](Session& session) {
+        require(output,"Missing asset snapshot destination");
+        auto source=std::make_unique<CosmicViewSource>();
+        source->catalog=session.shareCatalog();
+        source->library=owner->library;
+        source->character=owner->character;
+        *output=source.release();
+    });
+}
+
+int32_t cosmic_studio_pose(CosmicViewSource* source,const void* frame,CosmicStudioBone* bones,uint32_t count) {
+    return protect([&] {
+        require(source && source->character && frame && bones,"Missing character preview data");
+        const auto& rig=source->character->rig();
+        const auto nodes=rig.nodes();
+        require(count==nodes.size(),"Rig changed during preview");
+        content::CharacterFrame sample{};
+        std::memcpy(&sample,frame,sizeof(sample));
+        require(sample.loops<=3 && sample.mix>=0 && sample.mix<=1,"Invalid fade or wrap");
+        const auto cursor=[&](uint32_t clip,uint64_t tick,bool loop) {
+            return rig.atTick(clip,tick,120,loop ? animation::Wrap::Loop : animation::Wrap::Clamp);
+        };
+        if (!source->skeleton) source->skeleton=std::make_unique<animation::Pose>(rig);
+        auto& solver=*source->skeleton;
+        solver.sample(cursor(sample.firstClip,sample.firstTick,(sample.loops&1)!=0),
+                      cursor(sample.secondClip,sample.secondTick,(sample.loops&2)!=0),sample.mix);
+        const auto models=solver.models();
+        for (size_t i=0;i<nodes.size();++i) {
+            const auto v=models[i][3];
+            const auto& node=nodes[i];
+            bones[i]={v.x,v.y,v.z,node.parent,node.name.data(),uint32_t(node.name.size()),0};
+        }
+        for (const auto& joint:rig.joints()) bones[joint.node].joint=1;
+    });
+}
+
+int32_t cosmic_studio_thumbnail(const CosmicViewSource* source, uint64_t mesh, uint64_t material,
+        uint32_t side, float yaw, float pitch, uint32_t* bgra, uint32_t count) {
+    return protect([&] {
+        require(source && bgra && (mesh || material) && side>=32 && side<=512 && count==side*side &&
+                std::isfinite(yaw) && std::isfinite(pitch),"Invalid thumbnail request");
+        source->thumbnail(mesh,material,side,yaw,pitch,{bgra,count});
+    });
+}
+
+int32_t cosmic_studio_surface(const CosmicViewSource* source,uint64_t mesh,uint32_t side,
+        float yaw,float pitch,uint32_t* bgra,uint32_t count,const uint8_t* color,const uint8_t* surface,
+        uint32_t bytes,uint32_t textureSide,float cutoff) {
+    return protect([&] {
+        require(source && bgra && side>=32 && side<=512 && count==side*side &&
+                std::isfinite(yaw) && std::isfinite(pitch) && cutoff>=0 && cutoff<=1 &&
+                color && surface && textureSide>=4 && textureSide<=4096 && bytes==textureSide*textureSide*4,
+                "Invalid graph preview request");
+        source->thumbnail(mesh,0,side,yaw,pitch,{bgra,count},{color,bytes},{surface,bytes},textureSide,cutoff);
+    });
+}
+
+int32_t cosmic_studio_read_surface(const CosmicViewSource* source,uint64_t id,uint8_t* color,
+        uint8_t* surface,uint32_t bytes,float* cutoff) {
+    return protect([&] {
+        require(source && source->library && color && surface && cutoff,"Choose an imported library material");
+        const auto* material=source->library->material(id);
+        require(material && material->data && material->data->color.size()==bytes &&
+                material->data->surface.size()==bytes && !material->data->decal,"Choose an opaque or masked material");
+        const auto& pixels=*material->data;
+        std::ranges::copy(pixels.color,color);
+        std::ranges::copy(pixels.surface,surface);
+        *cutoff=pixels.cutoff;
+    });
+}
+
+int32_t cosmic_studio_material_check(const uint32_t* code,uint32_t words,uint32_t side,
+        const float* inputs,uint32_t inputCount,float* results,uint32_t outputCount,uint32_t validation) {
+    return protect([&] {
+        require(code && words>=5 && words<=262144 && *code==0x07230203 && side>=8 && side<=256 &&
+                inputs && inputCount>=4 && inputCount<=16*side*side*4 && results && outputCount==12*side*side,
+                "Invalid material comparison");
+        cosmicStudioMaterialCheck({code,words},side,{inputs,inputCount},{results,outputCount},validation!=0);
+    });
+}
+
+int32_t cosmic_studio_prepare_revision(CosmicLoad* load, const uint8_t* prior, uint32_t priorBytes,
+        const uint8_t* recipe, uint32_t recipeBytes, uint8_t* digest) {
+    return protect([&] {
+        require(load && prior && recipe && recipeBytes && recipeBytes<=8*1024*1024 && digest,
+                "Missing library revision");
+        load->start();
+        const auto files=load->previous->files();
+        require(!files.empty() && files.front().size==priorBytes &&
+                content::Digest::compute({reinterpret_cast<const char*>(prior),priorBytes})==files.front().digest,
+                "The saved recipe changed. Reload assets before editing it");
+        load->recipe.assign(reinterpret_cast<const char*>(recipe),recipeBytes);
+        auto revision=content::prepareRevision(load->path,load->recipe,load->previous,load->workers,
+                                                load->cancellation.get_token());
+        const auto previous=load->previous->models(),next=revision->models();
+        require(previous.size()==next.size(),"The number of reusable models changed");
+        for (size_t i=0;i<previous.size();++i)
+            require(previous[i].info==next[i].info,"Model identity changed during editing");
+        load->ready(std::move(revision));
+        std::memcpy(digest,load->candidate->digest().bytes.data(),32);
+    });
+}
+
+int32_t cosmic_studio_verify_revision(CosmicLoad* load) {
+    return protect([&] {
+        require(load && !load->consumed && !load->recipe.empty() && load->candidate && load->stagedMount.empty(),
+                "Incomplete library revision");
+        load->verified=false;
+        content::verifyRevision(load->path,load->candidate,load->workers,load->cancellation.get_token());
+        load->verified=true;
+    });
+}
+
 int32_t cosmic_view_create(uint32_t flags, const char* cache, const char* application, CosmicViewport** output) {
     return protect([&] {
         require(application && *application && output,"Missing application directory or view destination");
@@ -573,6 +702,49 @@ int32_t cosmic_view_draw(CosmicViewport* view, const CosmicViewRequest* request,
         trace::Binding binding(view->observation(true));
         trace::Span render(trace::Kind::Render);
         *output = view->draw(*request,{pixels,count});
+    });
+}
+
+int32_t cosmic_view_exclude(CosmicViewport* view, const uint64_t* ids, uint32_t count) {
+    return protect([&] {
+        require(view && (!count || ids),"Missing viewport filter");
+        view->exclude({ids,count});
+    });
+}
+
+int32_t cosmic_view_box(CosmicViewport* view, float left, float top, float right, float bottom,
+                        uint64_t* ids, uint32_t capacity, uint32_t* count) {
+    return protect([&] {
+        require(view && ids && capacity && count,"Invalid viewport box");
+        *count=view->box({left,top,right,bottom},{ids,capacity});
+    });
+}
+
+int32_t cosmic_view_point(CosmicViewport* view, uint32_t nearest, CosmicViewPoint* output) {
+    return protect([&] {
+        require(view && output && nearest<=1,"Invalid viewport point request");
+        *output=view->point(nearest!=0);
+    });
+}
+
+int32_t cosmic_view_canvas_stats(CosmicViewport* view,CosmicCanvasStats* output,uint32_t bytes) {
+    return protect([&] {
+        require(view && output && bytes==sizeof(CosmicCanvasStats),"Invalid canvas statistics buffer");
+        *output=view->canvasStats();
+    });
+}
+
+int32_t cosmic_view_timings(CosmicViewport* view, uint32_t enabled) {
+    return protect([&] {
+        require(view && enabled<=1,"Invalid viewport timing request");
+        view->timings(enabled!=0);
+    });
+}
+
+int32_t cosmic_view_stats(CosmicViewport* view, CosmicViewStats* output) {
+    return protect([&] {
+        require(view && output,"Missing viewport statistics destination");
+        *output = view->statistics();
     });
 }
 
@@ -657,7 +829,22 @@ void cosmic_studio_key(CosmicStudioClock* clock, uint32_t source, int32_t down) 
     if (clock) clock->key(source,down != 0);
 }
 
-void cosmic_studio_cancel(CosmicStudioClock* clock) { if (clock) clock->input.cancel(); }
+int32_t cosmic_studio_controllers(CosmicStudioControllers** output) {
+    return protect([&] {
+        require(output,"Missing Studio controller destination");
+        *output = new CosmicStudioControllers();
+    });
+}
+
+void cosmic_studio_read_pad(CosmicStudioControllers* controllers, CosmicStudioPad* output) {
+    if (output) *output = controllers ? controllers->read() : CosmicStudioPad{};
+}
+
+void cosmic_studio_close_controllers(CosmicStudioControllers* controllers) { delete controllers; }
+
+void cosmic_studio_pad(CosmicStudioClock* clock, CosmicStudioPad state) { if (clock) clock->pad(state); }
+
+void cosmic_studio_cancel(CosmicStudioClock* clock) { if (clock) clock->cancel(); }
 
 int32_t cosmic_studio_plan(CosmicStudioClock* clock, int64_t nanoseconds, CosmicStudioBatch* output) {
     return protect([&] {

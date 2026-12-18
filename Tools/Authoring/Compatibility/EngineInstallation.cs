@@ -159,6 +159,17 @@ internal sealed record EngineInstallation(string Status,string Label,string Cont
                 "Studio and engine metadata disagree");
             foreach (string shared in new[]{"Cosmic.Authoring.dll","Cosmic.Transport.dll"})
                 Require(Required(studio+shared).Sha256==Required(ToolsPath+shared).Sha256,"Inconsistent "+shared);
+            const string orbit="bin/Cosmic.Orbit/release/";
+            if (ordered.Any(item=>item.Path.StartsWith(orbit,StringComparison.OrdinalIgnoreCase)))
+            {
+                foreach (string shared in new[]{"Cosmic.dll","Cosmic.Authoring.dll","Cosmic.Transport.dll","CosmicNative.dll",
+                    "CosmicPhysics.dll","Assets/Display.clut"})
+                    Require(Required(orbit+shared).Sha256==Required(studio+shared).Sha256,"Inconsistent Orbit "+shared);
+                foreach (string host in new[]{"Cosmic.Studio.exe","Cosmic.Studio.dll","Cosmic.UI.dll","Cosmic.Editor.UI.dll",
+                    "Cosmic.Editor.Avalonia.dll","Avalonia.Win32.dll","Avalonia.Skia.dll","CosmicGuard.dll","CosmicGuardCheck.exe",
+                    "runtimes/win-x64/native/libSkiaSharp.dll","runtimes/win-x64/native/libHarfBuzzSharp.dll",
+                    "Packages/Kit/com.cosmic.bitmap/Worker/CosmicBitmap.exe","Notices.txt"}) Required(orbit+host);
+            }
             if (profile.Capabilities.Contains("physics"))
                 Require(Required(studio+"CosmicPhysics.dll").Sha256==Required(player+"CosmicPhysics.dll").Sha256 &&
                     Required(studio+"CosmicPhysics.dll").Sha256==Required(ToolsPath+"CosmicPhysics.dll").Sha256,

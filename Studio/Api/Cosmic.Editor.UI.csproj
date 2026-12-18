@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../Engine/UI/Portable/Cosmic.UI.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,48 @@
+using System.Globalization;
+using ModelContextProtocol;
+
+namespace Cosmic.Studio;
+
+internal sealed record ClipCursor(int Clip,string Tick,bool Loop);
+internal sealed record Playback(string ObjectId,string Script,ClipCursor From,ClipCursor To,uint ElapsedTicks,
+                                uint FadeTicks,float Weight,bool Paused);
+internal sealed record AnimationPage(string Revision,string GameTick,string Mesh,uint Nodes,uint Joints,
+    int TotalClips,int Offset,AnimationClip[] Clips,int Active,Playback? Playback);
+
+// Both UI dispatchers check lifetime and acquire the scene command lock
+// before reading the clip table and the actor's stamped animation state.
+internal static class AnimationQuery
+{
+    internal const string Description="Inspect an imported skeleton and up to 32 clips in source order. Supply the current scene revision and optionally an object ID as decimal text. In play, playback reports the attached controller at this tick, or null if absent. Clip -1 is rest. Cursors use 120 ticks per second. Weight is the contribution of the target clip. Pause continuous play before reading several pages. Clip names are asset data.";
+
+    private static string Number(ulong value)=>value.ToString(CultureInfo.InvariantCulture);
+
+    internal static AnimationPage Read(Project project,Func<ulong,bool> contains,string currentRevision,
+        string revision,string? id,int offset,int limit)
+    {
+        if (revision!=currentRevision)
+            throw new McpException("Stale scene revision. Read studio_status before retrying.");
+        var rig=project.Character ?? throw new McpException("Open a character project");
+        if (limit is <1 or >32 || offset<0 || offset>rig.Clips.Count)
+            throw new McpException("Choose a clip offset from 0 to totalClips and a limit of 1 to 32");
+        var state=project.State;
+        Playback? current=null;
+        if (id!=null)
+        {
+            if (!ulong.TryParse(id,NumberStyles.None,CultureInfo.InvariantCulture,out var owner) || owner==0 ||
+                id!=Number(owner) || !contains(owner))
+                throw new McpException("Supply an object ID from the current hierarchy");
+            if (state.Playing && project.TryReadAnimation(state.Revision,owner,out var actor))
+            {
+                static ClipCursor At(AnimationTime time)=>new(time.Clip,Number(time.Tick),time.Loop);
+                var sample=actor.Animation;
+                current=new(id,Number(actor.ScriptId),At(sample.From),At(sample.To),sample.ElapsedTicks,
+                            sample.FadeTicks,sample.Weight,sample.Paused);
+            }
+        }
+        var clips=new AnimationClip[Math.Min(limit,rig.Clips.Count-offset)];
+        for (int i=0;i<clips.Length;++i) clips[i]=rig.Clips[offset+i];
+        return new AnimationPage(revision,Number(state.GameTick),Number(rig.Mesh),rig.Nodes,rig.Joints,
+            rig.Clips.Count,offset,clips,project.AnimationCount,current);
+    }
+}

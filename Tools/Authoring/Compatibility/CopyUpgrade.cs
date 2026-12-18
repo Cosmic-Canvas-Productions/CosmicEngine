@@ -68,6 +68,7 @@ internal static class CopyUpgrade
     {
         Require(IsDigest(confirmation),"Supply the exact reviewed plan ID");
         var review=Prepare(source,kit,destination,cancel);
+        cancel.ThrowIfCancellationRequested();
         var plan=review.Plan;
         Require(plan.Id==confirmation,"Stale upgrade plan. Review the current project, destination and engine again");
         Require(Paths.Equals(DirectoryPath(GameWorkspace.RuntimeRoot),plan.Kit) &&

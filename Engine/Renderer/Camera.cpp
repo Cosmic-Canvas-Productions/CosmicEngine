@@ -27,12 +27,15 @@ bool CameraPose::valid() const {
     return glm::dot(axis,axis) > 1e-12f && finite(eye);
 }
 
-CameraFrame::CameraFrame(const CameraPose& pose, float ratio)
-    : eye(pose.eye), fov(pose.verticalFovRadians), aspect(ratio) {
+CameraFrame::CameraFrame(const CameraPose& pose, float ratio, float orthographicHeight)
+    : eye(pose.eye), fov(pose.verticalFovRadians), aspect(ratio), halfHeight(orthographicHeight*.5f) {
     if (!pose.valid()) throw std::invalid_argument("Invalid camera pose, field of view or up vector");
     tangent = std::tan(.5f*fov);
     if (!(aspect > 0 && std::isfinite(1.f/tangent) && std::isfinite(aspect*tangent) &&
           std::isfinite(1.f/(aspect*tangent)))) throw std::invalid_argument("Invalid perspective camera aspect or scale");
+    if (orthographicHeight != 0 && !(halfHeight > 0 && std::isfinite(aspect*halfHeight) &&
+        std::isfinite(1.f/halfHeight) && std::isfinite(1.f/(aspect*halfHeight))))
+        throw std::invalid_argument("Invalid orthographic height");
     view = glm::lookAt(eye,pose.target,pose.up);
     for (int i = 0; i < 4; ++i)
         if (!finite(glm::vec3(view[i]))) throw std::invalid_argument("Invalid camera pose matrix");
@@ -43,7 +46,10 @@ CameraFrame::CameraFrame(const CameraPose& pose, float ratio)
 }
 
 glm::mat4 CameraFrame::viewProjection(bool reverseZ) const {
-    auto projection = glm::perspective(fov, aspect, reverseZ ? farPlane : nearPlane, reverseZ ? nearPlane : farPlane);
+    const auto z0 = reverseZ ? farPlane : nearPlane, z1 = reverseZ ? nearPlane : farPlane;
+    auto projection = orthographic() ?
+        glm::ortho(-aspect*halfHeight,aspect*halfHeight,-halfHeight,halfHeight,z0,z1) :
+        glm::perspective(fov,aspect,z0,z1);
     projection[1][1] *= -1;
     const auto matrix = projection*view;
     for (int i = 0; i < 4; ++i)
@@ -57,25 +63,28 @@ std::optional<ScreenPoint> CameraFrame::project(glm::vec3 world) const {
     const float z = glm::dot(forward,v);
     if (!(z >= nearPlane && z <= farPlane) || !finite(v)) return {};
     glm::vec2 xy{glm::dot(right,v)/aspect,glm::dot(down,v)};
-    auto uv = xy*(.5f/(tangent*z))+.5f;
+    auto uv = xy*(.5f/(orthographic() ? halfHeight : tangent*z))+.5f;
     if (!std::isfinite(uv.x) || !std::isfinite(uv.y)) return {};
     return ScreenPoint{uv,z};
 }
 
 glm::vec3 CameraFrame::imageVector(glm::vec2 uv) const {
     const auto ndc = 2.f*uv-1.f;
-    const auto v = forward + (right*(aspect*ndc.x)+down*ndc.y)*tangent;
+    const auto offset = right*(aspect*ndc.x)+down*ndc.y;
+    const auto v = orthographic() ? offset*halfHeight : forward+offset*tangent;
     if (!std::isfinite(glm::dot(v,v))) throw std::invalid_argument("Invalid camera image coordinate");
     return v;
 }
 
 glm::vec3 CameraFrame::ray(glm::vec2 uv) const {
-    return glm::normalize(imageVector(uv));
+    const auto v = imageVector(uv);
+    return orthographic() ? forward : glm::normalize(v);
 }
 
 glm::vec3 CameraFrame::unproject(ScreenPoint point) const {
     if (!(point.depth > 0 && std::isfinite(point.depth))) throw std::invalid_argument("Invalid camera depth");
-    const auto world = eye+imageVector(point.uv)*point.depth;
+    const auto v = imageVector(point.uv);
+    const auto world = orthographic() ? eye+v+forward*point.depth : eye+v*point.depth;
     if (!finite(world)) throw std::invalid_argument("Unprojected coordinate exceeds camera range");
     return world;
 }

@@ -1,4 +1,5 @@
 #include <UI/Canvas.hpp>
+#include <UI/Flow.hpp>
 #include "AllocationProbe.hpp"
 #include <array>
 #include <chrono>
@@ -233,6 +234,69 @@ void allocationFailure() {
     check(failures>0 && failures<40,"No completed allocation sweep");
     std::cout<<"Recovered after "<<failures<<" individual allocation failures\n";
 }
+void portableLayout() {
+    // One inventory grid of 128 controls with an anchored action above it.
+    constexpr int length=130;
+    std::array<portable::Element,length> nodes{};
+    std::array<portable::Region,length> placed{};
+    for (int i=0;i<length;++i) {
+        auto& item=nodes[size_t(i)];
+        item.end=i+1;
+        item.columns=1;
+        item.maxW=item.maxH=32768;
+        item.flags=portable::focus;
+    }
+    auto& root=nodes.front();
+    root.end=length;
+    root.flow=portable::grid;
+    root.columns=8;
+    root.flags=portable::clip;
+    root.gap=2;
+    root.padding=12;
+    auto& button=nodes.back();
+    button.width=100;
+    button.height=50;
+    button.flags|=portable::overlay;
+    button.px=button.ax=button.py=button.ay=1;
+    auto resize=[&](float width) {
+        return portable::layout(nodes.data(),length,{0,0,width,1080},placed.data());
+    };
+    auto target=[&](int direction,int current,float x=0,float y=0) {
+        return portable::target(nodes.data(),placed.data(),length,direction,current,x,y);
+    };
+    check(resize(1920) && target(1,-1)==1 && target(-1,-1)==129,"Unexpected portable focus order");
+    check(target(0,-1,18,18)==1 && target(0,-1,1900,1050)==129,"Portable pointer order or anchor");
+    check(placed[1].area.w==235.25f && placed[1].area.h==64.125f && placed[2].area.x==249.25f,
+          "Grid spacing changed");
+    button.x=180;
+    check(resize(1920) && target(-1,-1)==128 && target(0,-1,2040,1020)==-1,"Clipped button retained focus");
+    button.x=0;
+    const auto prior=placed.back().area.x;
+    nodes[127].width=std::numeric_limits<float>::quiet_NaN();
+    check(!resize(1200) && placed.back().area.x==prior,"Invalid float changed the last layout");
+    nodes[127].width=0;
+    nodes[127].end=127;
+    check(!resize(1200),"Accepted invalid traversal");
+    nodes[127].end=128;
+    check(resize(1920),"Layout recovery failed");
+    constexpr int frames=8192;
+    allocations=bytes=0;
+    const auto start=std::chrono::steady_clock::now();
+    unsigned complete=0;
+    watching=true;
+    for (int i=0;i<frames;++i) {
+        const float width=i%2 ? 1920.f : 2560.f;
+        if (resize(width) && target(0,-1,width-20,1050)==129 && target(-1,1)==129 && target(1,129)==1)
+            ++complete;
+    }
+    watching=false;
+    const double us=std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-start).count()/frames;
+    check(complete==frames,"Incomplete portable layout workload");
+    std::cout<<frames<<" portable layouts and pointer/focus queries x "<<length<<" controls, "
+             <<allocations.load()<<" allocations, "<<us<<" us per layout and queries\n";
+    check(!allocations.load(),"Portable control layout or focus allocated");
+}
+
 void workload() {
     Canvas frame(std::make_unique<FakeText>());
     std::array<Command,128> set{};
@@ -271,6 +335,7 @@ int main() {
         lifecycle();
         counters();
         allocationFailure();
+        portableLayout();
         workload();
         return 0;
     } catch (const std::exception& e) { std::cerr<<e.what()<<'\n'; return 1; }

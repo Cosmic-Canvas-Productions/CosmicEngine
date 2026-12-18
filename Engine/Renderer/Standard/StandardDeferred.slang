@@ -104,6 +104,23 @@ GBuffer resolvePS(Pixel pixel) {
         preview.base = float4(triangleColor(hit), 1);
         return preview;
     }
+    if (camera.debug == 50) {
+        // Distances to the three projected edges in pixels. Evaluate helper
+        // lanes on the same triangle to avoid seams at material boundaries.
+        uint first = packet.x + 3 * hit.y;
+        float4x4 matrix = mul(object.viewProjection, instances[packet.y].world);
+        float4 a = mul(matrix, float4(loadVertex(indexStream[first]).position, 1));
+        float4 b = mul(matrix, float4(loadVertex(indexStream[first + 1]).position, 1));
+        float4 c = mul(matrix, float4(loadVertex(indexStream[first + 2]).position, 1));
+        TriangleSample t = triangleSample(a, b, c, pixel.position.xy);
+        float3 x = float3(-t.dx.x - t.dx.y, t.dx);
+        float3 y = float3(-t.dy.x - t.dy.y, t.dy);
+        float3 d = abs(t.weight) * rsqrt(max(x*x + y*y, 1e-18));
+        float interior = smoothstep(.3, 1.05, min(min(d.x,d.y),d.z));
+        GBuffer preview = (GBuffer)0;
+        preview.base = float4(lerp(float3(.55,.79,.96), float3(.02,.035,.05),interior), 1);
+        return preview;
+    }
     ResolvedVertex v = resolveVertex(packet, hit, instances[packet.y], object.viewProjection, pixel.position.xy);
     return evaluateMaterial(packet.z,packet.y,dot(v.winding,object.eyeTime.xyz-v.world) > 0, v.world, v.normal, v.uv, v.grad, v.previousWorld);
 }
@@ -254,7 +271,7 @@ float4 lightingPS(Pixel pixel) : SV_Target {
         if (sheetKind(round(surface.w*255))) face = incidentFace(face,solarAxis());
         return float4(float3(sunVisibility(p, face, rotation)), 1);
     }
-    if (camera.debug == 1 || camera.debug == 6) return base;
+    if (camera.debug == 1 || camera.debug == 6 || camera.debug == 50) return base;
     if (camera.debug == 2) return float4(n * 0.5 + 0.5, 1);
     if (camera.debug == 3) return float4(surface.rgb, 1);
     if (camera.debug == 4) return float4(saturate(0.5 + velocityImage.Load(coord).xy * 8.0), 0.5, 1);

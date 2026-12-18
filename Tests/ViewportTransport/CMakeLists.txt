@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.25)
+project(CosmicViewportTransport LANGUAGES CXX)
+find_package(Vulkan REQUIRED)
+add_library(CosmicTransportProbe SHARED Transport.cpp)
+target_compile_features(CosmicTransportProbe PRIVATE cxx_std_23)
+target_link_libraries(CosmicTransportProbe PRIVATE Vulkan::Vulkan d3d11 dxgi user32)
+target_compile_definitions(CosmicTransportProbe PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN VK_USE_PLATFORM_WIN32_KHR)
+target_compile_options(CosmicTransportProbe PRIVATE /W4 /permissive- /EHsc)

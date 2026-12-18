@@ -38,13 +38,16 @@ Assert-Rule ((Get-CosmicGraph MCP).Managed.Contains('Cosmic.MCP') -and
 Assert-Rule ((Get-CosmicGraph CLI).Managed.Contains('Cosmic.Tools') -and
     !(Get-CosmicGraph CLI).Managed.Contains('Cosmic.MCP')) 'independent CLI'
 Assert-Rule ((Get-CosmicGraph StudioKit).Managed.Contains('Cosmic.MCP')) 'kit includes dedicated agent'
+Assert-Rule ((Get-CosmicGraph StudioKit).Managed.Contains('Cosmic.Orbit') -and (Get-CosmicGraph StudioKit).Managed.Contains('Cosmic.Studio')) 'both desktop frontends'
+Assert-Rule (!(Get-CosmicGraph Player).Managed.Contains('Cosmic.Orbit')) 'no desktop in player'
 foreach ($key in 'Core','Headless','Runtime','Player','CLI','MCP','Studio','StudioKit','Orbit','Meridian','Relay','Switchyard','Starline','StudioTests') {
     foreach ($project in (Get-CosmicGraph $key).Managed.Values) {
         if (![IO.File]::Exists((Join-Path $repo $project))) { throw "Missing $key project at $project" }
     }
 }
 foreach ($project in 'Tools/Authoring/Cosmic.Authoring.csproj','Tools/MCP/Transport/Cosmic.Transport.csproj',
-        'Tools/CommandLine/Cosmic.Tools.csproj','Tools/MCP/Cosmic.MCP.csproj','Studio/Editor/Cosmic.Studio.csproj') {
+        'Tools/CommandLine/Cosmic.Tools.csproj','Tools/MCP/Cosmic.MCP.csproj','Studio/Editor/Cosmic.Studio.csproj',
+        'Studio/Orbit/Cosmic.Orbit.csproj','Studio/Api/Cosmic.Editor.UI.csproj','Studio/Advanced/Cosmic.Editor.Avalonia.csproj') {
     $file=Join-Path $repo $project
     $model=[xml](Get-Content -LiteralPath $file -Raw)
     foreach ($reference in $model.SelectNodes('//ProjectReference')) {
@@ -60,7 +63,19 @@ Assert-Rule (!(Select-String -LiteralPath "$repo/cmake/Hosts.cmake" -Pattern 'Sa
 Assert-Rule (!(Get-CosmicGraph Scripting).Native.Count) 'independent scripting API'
 Assert-Rule (!(Get-CosmicGraph Runtime).Managed.Count) 'native runtime'
 Assert-Rule (@(Select-CosmicSuites @('README.md','Documentation/Phase1C.md')).Count -eq 0) 'documentation alone'
+foreach ($resource in 'Documentation/OrbitStudio.md','Documentation/StudioPackages.md','Templates/Bellwater/README.md') {
+    Assert-Rule ((Select-CosmicSuites @($resource)) -eq 'Studio') 'embedded Studio guide'
+}
 Assert-Rule ((Select-CosmicSuites @('Studio/Editor/Program.cs')) -eq 'Studio') 'editor change'
+$desktopChanges=@(Select-CosmicSuites @('Tests/Phase3/StageReview.ps1','Tests/Managed/TestAssets/CheckDesktop.cs',
+    'OpenOrbit.ps1','Tools/StudioKit/StageGuides.ps1','Tests/Controls.cpp','Tests/StudioControllers.cpp','Tests/ControllerFixture.hpp'))
+Assert-Rule (($desktopChanges -join ',') -ceq 'Studio') 'desktop integration avoids unrelated targets'
+if ($IsWindows) {
+    $controls=(Get-CosmicGraph StudioTests).Native.Desktop
+    Assert-Rule ('CosmicControlTests' -in $controls -and 'CosmicStudioControllerTests' -in $controls) 'separate SDK and editor controller checks'
+}
+Assert-Rule (((Select-CosmicSuites @('Tools/ManagedKit/Project.ps1')) -join ',') -ceq 'Managed,Studio') 'kit launcher'
+Assert-Rule (((Select-CosmicSuites @('Engine/UI/Flow.hpp')) -join ',') -ceq 'Managed,Player,Studio') 'portable layout'
 Assert-Rule ((Select-CosmicSuites @('Samples/Starline/Scripts/Boots.cs')) -eq 'Starline') 'Starline change'
 Assert-Rule ((Select-CosmicSuites @('Player/Managed/Program.cs')) -eq 'Player') 'player change'
 Assert-Rule ((Select-CosmicSuites @('Player/Recording/Film.cpp')) -eq 'Recorder') 'recorder change'
@@ -78,7 +93,8 @@ Assert-Rule (($choices -join ',') -ceq 'Managed,MCP,Studio') 'shared API selects
 $graphs=@(foreach ($choice in $choices) { Get-CosmicGraph (Get-CosmicSuite $choice) })
 $combined=Merge-CosmicTestGraphs $graphs
 Assert-Rule ($combined.Native.Count -eq 3 -and $combined.Native.Headless.Count -eq 1 -and
-    $combined.Managed.Count -eq 7 -and $combined.Studio -and $combined.Physics -and $combined.Player) 'shared prerequisites'
+    $combined.Managed.Count -eq 9 -and $combined.Managed.Contains('Cosmic.OrbitChecks') -and
+    $combined.Studio -and $combined.Physics -and $combined.Player) 'shared prerequisites'
 $all=Merge-CosmicTestGraphs @((Get-CosmicGraph ManagedTests),(Get-CosmicGraph HeadlessTests))
 Assert-Rule ($all.Native.Headless.Count -eq 0 -and $all.Native.Physics.Count -eq 1) 'default test build includes bridge'
 $fixture=Join-Path $base "Tests/BuildPolicy-$([guid]::NewGuid().ToString('N'))"

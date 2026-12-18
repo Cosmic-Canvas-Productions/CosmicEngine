@@ -65,6 +65,7 @@ internal sealed partial class GameWorkspace
         string inputs=source.Digest;
         string? compiler=ReuseKey(source);
         if (!starting && inputs!=expected) throw new McpException("Project sources changed. Inspect them again");
+        DropPending();
         string output="";
         Receipt? previous=null;
         ProjectBuild Result(bool success,bool changed,bool cached,string? issue,ScriptChange? commit=null)

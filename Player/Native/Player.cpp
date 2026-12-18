@@ -615,7 +615,14 @@ Report play(const char* source, const char* catalog, const char* capture, const 
         }
         assets.publish(world);
         if (assets.characters) assets.animate(context);
-        if (settings.readUi) overlay.read(settings.readUi,context);
+        if (settings.readUi) {
+            int width=int(settings.width),height=int(settings.height);
+            if (app.window() && (!SDL_GetWindowSizeInPixels(app.window(),&width,&height) || width<1 || height<1)) {
+                width=int(settings.width);
+                height=int(settings.height);
+            }
+            overlay.read(settings.readUi,context,uint32_t(width),uint32_t(height));
+        }
     };
     game.frame.render = [&](const FrameTime& frame) {
         auto viewContext = trace::current();
@@ -695,6 +702,7 @@ Report play(const char* source, const char* catalog, const char* capture, const 
 
 extern "C" __declspec(dllexport) uint32_t cosmic_player_version() { return COSMIC_SCRIPT_VERSION; }
 extern "C" __declspec(dllexport) uint32_t cosmic_player_settings_size() { return sizeof(Settings); }
+extern "C" __declspec(dllexport) uint32_t cosmic_player_ui_buffer_size() { return sizeof(cosmic::managed::UiBuffer); }
 
 // No exceptions or ownership cross the native boundary. The managed entry
 // point stays on the main thread for the lifetime of the SDL application.

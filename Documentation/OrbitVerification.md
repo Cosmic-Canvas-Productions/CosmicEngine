@@ -1,0 +1,95 @@
+# Repeating the Windows Studio checks
+
+[Editor guide](OrbitStudio.md) · [Verification record](Phase3Report.md) · [Build guide](Phase1CBuild.md)
+
+Run from a trusted checkout in PowerShell 7.4 or newer. Use the Windows toolchain in [Building from Git](BuildingFromGit.md), .NET 10 SDK, the Vulkan SDK including validation and Slang, a compatible GPU, Git and a real interactive desktop. The extended coverage includes real windows, mixed scale factors, worker processes, private project files, two interrupted processes and temporary local Git repositories. Keep other GPU workloads stopped. Let the checks move and close their windows without interference.
+
+## Build and fixtures
+
+Start by checking the build graph, storage and dependencies. Restore the required caches once before using offline mode. Keep earlier installations, evidence, project files and recovery. If the storage limit is already exceeded, check the available space and add `-AllowLarge` to the commands that build after confirming capacity.
+
+```powershell
+.\Cosmic.ps1 Status
+.\Cosmic.ps1 Storage -Json
+.\Cosmic.ps1 Plan -Affected -Offline
+.\Cosmic.ps1 Build -Target Meridian -Configuration Release -Offline
+.\Cosmic.ps1 Test -Suite Studio -Configuration Release -Offline
+.\Cosmic.ps1 Test -Suite MCP -Configuration Release -Offline
+```
+
+The following source inputs belong under `out/Phase3/External`. Obtain these exact releases of the independent glTF examples for a new checkout. The tests compare the digests before import.
+
+| Relative path | Origin and license | SHA-256 |
+| --- | --- | --- |
+| Lantern/Lantern.glb | [Khronos Lantern](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Lantern), Microsoft, sbtron, Frank Galligan, CC0 | `A79458C4B02D695187A952F23A63B8BF278E7BC3D316A3C2A314F2D6974181F1` |
+| WaterBottle/WaterBottle.glb | [Khronos Water Bottle](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/WaterBottle), Microsoft, CC0 | `B337E526FD6A162013C2984AEEC163F5FBB4F717252724DFC3F3458BD51DF94B` |
+
+Generate the missing Blender and Mica fixtures once. The DCC check used Blender 5.2.1 LTS and its supplied glTF exporter. The script runs in a new background process with factory settings. Keep the two exports and Fidelity.json together. Skip a fixture that already exists.
+
+```powershell
+$art = Join-Path $PWD 'out\Phase3\External'
+blender --background --factory-startup --disable-autoexec --python-exit-code 1 --python Tests/Dcc/BlenderRoundtrip.py -- "$art\Lantern\Lantern.glb" "$art\DCC01"
+python Tools/CharacterStudy/Mica.py "$art\Mica.glb"
+```
+
+## Extended desktop verification
+
+The two desktop test hosts can create a temporary Windows desktop for each UI dispatcher. VerifyOrbit and VerifyCreators request this automatically. The child process for the edit exercise also uses it by default during Studio and full Windows verification. Set `COSMIC_CHECK_DESKTOP=interactive` to see that window. It keeps the tests away from the interactive keyboard, focus and Show Desktop shortcuts while using the configured Windows displays and GPU. The test desktop does not isolate code or files. Use trusted inputs. Pass `-InteractiveDesktop` to either script to run on the current desktop, for example to inspect monitor placement. Avoid minimizing the windows during that run. The Views group minimizes and restores one itself, checking the simulation and frame requests.
+
+The Edit group runs an additional [Windows drag check](../Tests/Managed/OrbitChecks/ReferenceGesture.cs) on the separate desktop. It sends window messages just to its own Studio window, starts at a Project tile and uses the platform drag loop. It checks rapid incompatible drags, correct assignment, double-click, undo and, with two screens, a floating Inspector. `-InteractiveDesktop` deliberately skips that test. The routed edit checks still run.
+
+Use a fresh destination below out for each invocation. The [driver](../Tests/Phase3/VerifyOrbit.ps1) checks that the Avalonia host and test directory contain matching assemblies, then runs one case at a time. Individual failures stop dependent steps in that group. Other groups still run. The whole invocation fails if any group failed or an input binary changed during the run.
+
+```powershell
+.\Tests\Phase3\VerifyOrbit.ps1 -Destination out\Phase3\Integrated01
+.\Tests\Phase3\VerifyOrbit.ps1 -Destination out\Phase3\Repeat01 -Group Views,Hierarchy -Objects 100000
+.\Tests\Phase3\VerifyOrbit.ps1 -Destination out\Phase3\Timing01 -Group Timing -Cycles 120 -Frames 10800
+```
+
+Read Inputs.json, Stages.json, Logs, Summary.json and each exercise directory. A deliberate interruption of an extension constructor exits with 37 and the interrupted scene process exits with 73. Both must pass the follow-up recovery checks. The timing runs compare 1280 × 720 raster Meridian views on the same display. Arrival is the time to an accepted bitmap. Lifetime reports managed allocation for the process, including desktop framework and test costs. Use `-Cycles 300 -Frames 108000` for about 30 minutes at 60 FPS after Play and Stop transitions. Memory and total CPU time are also sampled once a minute with their overhead included. Forced collections occur outside measured continuous rendering. The fixed simulation runs independently of display cadence.
+
+The Launch group opens Home and prepares a fresh copy of the Meridian sample. Each of six editor processes uses that project and its own output folder. Pass 0 incurs a project script build and seeds a local pipeline cache. The next five can reuse the project receipt and cache. Inspect `Launch/Launch.json` for hit flags. Windows process creation time includes loading .NET and setting up the test desktop. Ready means the later of workspace initialization and the first accepted Scene bitmap. First Play is measured separately after the opening screenshot, from the command to the first Game bitmap. Check mode suppresses audio device opening and recovery writes. These timings exclude physical display scanout.
+
+Views covers a routed AZERTY key event, Meridian controller action equivalence, Game focus and monitor transitions. The native `application.controls` test in the Studio suite opens real process-local SDL virtual devices, including hotplug. Assets includes the two-editor preview space and allocation regression. Packages compares the current lock with all cached downloads, including pending proposals and independently updated projects.
+
+## Windows and installed kit
+
+Run the integrated `.\Cosmic.ps1 Verify -Full -Offline` once the focused checks are green. For an independent package use `.\Cosmic.ps1 Package -Target Studio -Configuration Release -Offline -Json`. Use the artifact path from the completed build. Retain the kit ID for every game. [VerifyCreators.ps1](../Tests/Phase3/VerifyCreators.ps1) extracts its own copy, records the archive and kit hashes, uses the installed runtime files in the desktop driver and launches the production stdio server. See [Bellwater](../Templates/Bellwater/README.md) for the controls and test inputs. Set `$olderGame` to a disposable reviewed DeskFan project created with the earlier pinned kit.
+
+```powershell
+.\Tests\Phase3\VerifyCreators.ps1 -Archive $archive -Destination out\Phase3\CreatorsCheck -UpgradeSource $olderGame
+```
+
+The script writes Stages.json and Match.json. Both game exports should also run by double-clicking Play.exe with Studio closed. Do not copy only the executable. Retain its accompanying runtime, content, licenses and manifest.
+
+The Studio exercise enters numeric positions through the public placement form and uses Inspector inputs, component searches, camera, physics, designer, script and build tools. It plays once using the same fixed input timeline as MCP for comparison. An independent real-time crossing uses the Game view's routed Space and movement key events and the debugger's recording controls. `Keyboard.json` records actual event ticks. A second standalone replay checks that recording against its world, HUD and audio. These are automated input tests.
+
+## Reproduce the review ZIPs
+
+Use only a locally built and trusted archive and its own completed creator run. The review check runs project code. Keep the original ZIP and both creator projects where the run recorded them.
+
+```powershell
+.\Tests\Phase3\StageReview.ps1 -Creators out\Phase3\CreatorsCheck -Name ReviewCheck
+```
+
+[StageReview](../Tests/Phase3/StageReview.ps1) checks the installation ID and archive hash, copies only files that project health classified as shared, checks every exported payload against the build manifest, and includes the two recorded inputs. The result under `out\Staging\ReviewCheck` contains an untouched Studio installation, the editable game and the standalone player. Use the same name with `.zip` for the combined archive or `-Bellwater.zip` for the player alone.
+
+The script extracts both archives separately to new paths with spaces and Unicode under `out\Phase3\ReviewCheck`. It launches the player with validation, compares the full image and sound captures against the original crossing, plays the crossing again in a window with muted audio, cold-opens the project in the unpacked Studio and checks the authored files again. See `Review.json`, `Player.log`, `Live.log`, `Studio.log` and `Window\Studio.png`. Use a fresh name on every attempt. Keep the GPU free of other tests.
+
+## Sample compatibility and recording
+
+Use the verification directory produced by the full Windows run for `$windows`. Keep Studio, its native kit and the game archives from that run together. Use a fresh destination below `out` for each check. The original Starline checks also require Python and the dependencies listed in [Starline](../Samples/Starline/README.md).
+
+```powershell
+$archive = Join-Path $windows 'StudioKit\Cosmic-Studio-Windows-x64.zip'
+$kit = Join-Path $windows 'StudioKit\Studio & games Ω'
+$sdk = Join-Path $windows 'Native\Extracted kit'
+$switchyard = Join-Path $windows 'Switchyard\Switchyard-Windows-x64.zip'
+.\Tests\Phase3\VerifyGames.ps1 -Archive $archive -Destination out\Phase3\GamesCheck -SwitchyardArchive $switchyard -TrustedHistory build
+.\Samples\Starline\Verify.ps1 -Runtime $kit -NativeKit $sdk -OutputDirectory out\Phase3\StarlineCheck -Record -CompareReferenceImages
+.\Tests\Phase3\VerifyStarline.ps1 -Runtime $kit -Reference out\Phase3\StarlineCheck -Destination out\Phase3\StarlineOrbitCheck
+```
+
+[VerifyGames](../Tests/Phase3/VerifyGames.ps1) runs the existing Studio clients on the installed Avalonia host. `-TrustedHistory build` is only for a trusted, preserved Phase 1B working directory with its input manifest and checks. Omit it on a fresh machine and mark historical Moonwake and Sunspire unverified. For a focused repeat, add `-Game Relay,Meridian`. See the stage logs and `Summary.json`.
+
+The Starline reference run rebuilds the project, makes the editable archive, drives the original editor, verifies the player, and records the full replay. Allow at least 7 GiB free for the full recording beyond the other outputs. The exact reference images are machine-sensitive. Keep mismatches with the hardware and driver record. [VerifyStarline](../Tests/Phase3/VerifyStarline.ps1) opens a separate copy of the archive using the same kit, runs the original MCP routes on Avalonia, compares decoded frames with the WPF reference and verifies the exported player. Never reuse a reference directory from another installation.

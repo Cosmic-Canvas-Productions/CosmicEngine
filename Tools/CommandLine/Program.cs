@@ -5,6 +5,56 @@ using System.Text.Json;
 
 try
 {
+    if (args is ["package",..var packageArgs]) return await Cosmic.Tools.Packages.PackageCli.Run(packageArgs);
+    if (args is ["--build-project-scripts",..])
+    {
+        if (args is not ["--build-project-scripts",var projectPath,"--trust-project",..var options] ||
+            options is not ([] or ["--profile",_]))
+            throw new ArgumentException("Use --build-project-scripts PATH --trust-project [--profile FOLDER] only for a trusted local project.");
+        using var lifetime=new CancellationTokenSource();
+        void Interrupt(object? sender,ConsoleCancelEventArgs e) { e.Cancel=true;lifetime.Cancel(); }
+        Console.CancelKeyPress+=Interrupt;
+        try
+        {
+            var game=GameWorkspace.OpenForUse(projectPath);
+            if (options.Length!=0) game.StudioProfileRoot=Path.GetFullPath(options[1]);
+            var report=await game.BuildForKit(lifetime.Token);
+            Console.WriteLine(report.Output);
+            return report.ExitCode;
+        }
+        finally { Console.CancelKeyPress-=Interrupt; }
+    }
+    if (args is ["--create-studio-project",var target,"--name",var projectTitle,..var flags])
+    {
+        int size=512;
+        bool approximate=false;
+        var seen=new HashSet<string>();
+        for (int i=0;i<flags.Length;++i)
+        {
+            string key=flags[i];
+            if (!seen.Add(key)) throw new ArgumentException("Repeated option "+key);
+            if (key=="--allow-approximation") approximate=true;
+            else if (key=="--texture-size" && ++i<flags.Length && int.TryParse(flags[i],NumberStyles.None,CultureInfo.InvariantCulture,out size)) {}
+            else throw new ArgumentException("Choose --texture-size PIXELS and optionally --allow-approximation.");
+        }
+        using var lifetime=new CancellationTokenSource();
+        void Interrupt(object? sender,ConsoleCancelEventArgs e) {e.Cancel=true;lifetime.Cancel();}
+        Console.CancelKeyPress+=Interrupt;
+        try
+        {
+            var fresh=GameWorkspace.NewStudioProject(target,projectTitle,approximate,size,cancel:lifetime.Token);
+            Console.WriteLine(JsonSerializer.Serialize(new{fresh.Name,fresh.Id,fresh.Manifest,fresh.Scene,fresh.Assets},
+                new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        }
+        finally {Console.CancelKeyPress-=Interrupt;}
+        return 0;
+    }
+    if (args is ["--project-health",var inspected])
+    {
+        var health=ProjectHealth.Read(inspected);
+        Console.WriteLine(JsonSerializer.Serialize(health,new JsonSerializerOptions(JsonSerializerDefaults.Web){WriteIndented=true}));
+        return health.Ready ? 0 : 2;
+    }
     if (CompatibilityCli.Handles(args)) return await CompatibilityCli.Run(args);
     if (args is ["--import-audio",_,"--source",_] or
         ["--recook-audio",_, "--expected",_])
@@ -76,7 +126,7 @@ try
     {
         if (args is not ["--export-project",var trusted,"--destination",var folder,..])
             throw new ArgumentException("Use --export-project TRUSTED_PROJECT --destination NEW_FOLDER [--scene FILE] [--stream]");
-        string? levelScene=null;
+        string? levelScene=null,profileName=null,profileDirectory=null;
         bool indexed=false;
         var budget=GameStreaming.Default;
         HashSet<string> selected=new(StringComparer.Ordinal);
@@ -87,6 +137,8 @@ try
             if (flag=="--stream") { indexed=true; continue; }
             if (++i==args.Length) throw new ArgumentException("Missing export argument after "+flag);
             if (flag=="--scene") { levelScene=args[i]; continue; }
+            if (flag=="--build-profile") {profileName=args[i];continue;}
+            if (flag=="--profile") {profileDirectory=Path.GetFullPath(args[i]);continue;}
             if (!uint.TryParse(args[i],NumberStyles.None,CultureInfo.InvariantCulture,out uint mib))
                 throw new ArgumentException("Expected a whole number of MiB for "+flag);
             budget=flag switch
@@ -98,7 +150,7 @@ try
                 _ => throw new ArgumentException("Unknown export argument "+flag)
             };
         }
-        if (!indexed && selected.Any(key=>key!="--scene"))
+        if (!indexed && selected.Any(key=>key is not ("--scene" or "--build-profile" or "--profile")))
             throw new ArgumentException("Asset limits require --stream");
         budget.Validate();
         using var cancel=new CancellationTokenSource();
@@ -106,7 +158,7 @@ try
         Console.CancelKeyPress+=Interrupt;
         try
         {
-            var result=await GameWorkspace.ExportSaved(trusted,folder,cancel.Token,levelScene,indexed ? budget : null);
+            var result=await GameWorkspace.ExportSaved(trusted,folder,cancel.Token,levelScene,indexed ? budget : null,profileName,profileDirectory);
             Console.WriteLine(JsonSerializer.Serialize(result,new JsonSerializerOptions(JsonSerializerDefaults.Web)));
         }
         finally { Console.CancelKeyPress-=Interrupt; }

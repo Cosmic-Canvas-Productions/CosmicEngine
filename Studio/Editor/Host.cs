@@ -10,8 +10,12 @@ internal readonly record struct Pose(Vector3 Eye, Vector3 Target, Vector3 Up, fl
 internal readonly record struct DisplayRequest(uint Width, uint Height, uint Flags, uint Samples,
     Pose Orbit = default, Vector2 Pointer = default)
 {
-    internal const uint Free = 1, Pick = 2, Cut = 4, Snapshot = 8;
+    internal const uint Free = 1, Pick = 2, Cut = 4, Snapshot = 8, Orthographic=256;
 }
+
+[StructLayout(LayoutKind.Sequential)]
+internal readonly record struct ViewStatistics(ulong Submission,ulong Allocated,ulong TransientBytes,
+    double GpuMs,double FenceMs,double CaptureMs,uint UploadCount,uint PickDraws,uint SkinnedVertices,uint ViewPhase);
 
 [StructLayout(LayoutKind.Sequential)]
 internal readonly record struct DragPose(Revision Expected, ulong Object, Matrix4x4 Local);
@@ -23,6 +27,9 @@ internal readonly record struct DisplayFrame(Revision Stamp, ulong Picked, uint 
 internal readonly record struct Batch(ulong Dropped, uint Count, uint WaitNanoseconds, TickInput Sample);
 
 [StructLayout(LayoutKind.Sequential)]
+internal readonly record struct ControllerState(uint Device, uint Buttons, short X, short Y, short LeftTrigger, short RightTrigger);
+
+[StructLayout(LayoutKind.Sequential)]
 internal readonly record struct ViewMotion(nint Scripts,nint Frames,uint TypeCount,uint Count,
     uint Slots,uint SolverMiB,uint UploadMiB,uint GpuMiB);
 
@@ -31,9 +38,10 @@ internal static unsafe partial class Host
     private const string Library = "CosmicNative";
     internal static void Verify()
     {
-        if (sizeof(Pose) != 40 || sizeof(DisplayRequest) != 64 || sizeof(DisplayFrame) != 80 ||
+        if (sizeof(Pose) != 40 || sizeof(DisplayRequest) != 64 || sizeof(DisplayFrame) != 80 || sizeof(ViewStatistics)!=64 ||
             sizeof(ViewMotion)!=40 || sizeof(CharacterFrame)!=48 || sizeof(UiCommand)!=64 ||
-            sizeof(Batch) != 40 || sizeof(ControlBinding) != 4 || sizeof(TickInput) != 24 || sizeof(DragPose)!=96)
+            sizeof(Batch) != 40 || sizeof(ControlBinding) != 4 || sizeof(TickInput) != 24 || sizeof(DragPose)!=96 ||
+            sizeof(ControllerState)!=16)
             throw new InvalidOperationException("Mismatched Studio ABI");
     }
 
@@ -51,9 +59,15 @@ internal static unsafe partial class Host
         uint count, out DisplayFrame frame);
     [LibraryImport(Library)] internal static partial void cosmic_view_close(nint view);
     [LibraryImport(Library)] internal static partial uint cosmic_view_errors();
+    [LibraryImport(Library)] internal static partial int cosmic_view_stats(nint view,out ViewStatistics statistics);
+    [LibraryImport(Library)] internal static partial int cosmic_view_timings(nint view,uint enabled);
 
     [LibraryImport(Library)] internal static partial int cosmic_studio_clock(ControlBinding* keys, uint count, out nint clock);
     [LibraryImport(Library)] internal static partial void cosmic_studio_key(nint clock, uint source, int down);
+    [LibraryImport(Library)] internal static partial int cosmic_studio_controllers(out nint controllers);
+    [LibraryImport(Library)] internal static partial void cosmic_studio_read_pad(nint controllers, out ControllerState state);
+    [LibraryImport(Library)] internal static partial void cosmic_studio_close_controllers(nint controllers);
+    [LibraryImport(Library)] internal static partial void cosmic_studio_pad(nint clock, ControllerState state);
     [LibraryImport(Library)] internal static partial void cosmic_studio_cancel(nint clock);
     [LibraryImport(Library)] internal static partial int cosmic_studio_plan(nint clock, long nanoseconds, out Batch batch);
     [LibraryImport(Library)] internal static partial void cosmic_studio_destroy(nint clock);
@@ -62,7 +76,7 @@ internal static unsafe partial class Host
 // Thread-confined. Neither GPU setup nor readback can block an edit by
 // keeping the project gate. A reload that wins during preparation causes
 // another sync with fresh immutable assets.
-internal sealed unsafe class Display : IDisposable
+internal sealed unsafe partial class Display : IDisposable
 {
     private nint view;
     private DragPose preview;
@@ -70,28 +84,33 @@ internal sealed unsafe class Display : IDisposable
     private readonly Func<RuntimeHandle,Cosmic.Dispatcher,ulong,nint> publish;
     private UiTarget[] targets=[];
     private bool hasUI,showUI;
+    private int uiWidth,uiHeight;
     internal ReadOnlyMemory<UiTarget> Targets { get; private set; }
     private CharacterFrame[] frames=[];
 
-    internal Display(Options options)
+    internal Display(Options options,uint inspectionFlags=0)
     {
         Host.Verify();
         publish=PublishFrame;
         limits=options.Workspace?.Animation;
-        Native.Check(Host.cosmic_view_create((options.Validation ? 1u : 0u) | (options.Raster ? 2u : 0u),
+        Native.Check(Host.cosmic_view_create(inspectionFlags | (options.Validation ? 1u : 0u) | (options.Raster ? 2u : 0u),
             options.Cache,AppContext.BaseDirectory,out view));
     }
 
     private nint PublishFrame(RuntimeHandle owner,Cosmic.Dispatcher scripts,ulong tick)
     {
         var frame=showUI ? scripts.ActiveUI : null;
+#if COSMIC_ORBIT
+        if (showUI && design!=null) frame=design;
+#endif
         Targets=default;
         if (frame!=null)
         {
-            fixed (UiCommand* commands=frame.Commands)
+            var display=frame.Present(uiWidth,uiHeight);
+            fixed (UiCommand* commands=display.Commands)
             fixed (char* text=frame.Text)
-                Native.Check(Host.cosmic_view_ui(view,commands,(uint)frame.Commands.Length,text,(uint)frame.Text.Length));
-            var buttons=frame.Targets;
+                Native.Check(Host.cosmic_view_ui(view,commands,(uint)display.Commands.Length,text,(uint)frame.Text.Length));
+            var buttons=display.Targets;
             if (targets.Length<buttons.Length) targets=new UiTarget[GameUI.CommandLimit];
             buttons.CopyTo(targets);
             Targets=targets.AsMemory(0,buttons.Length);
@@ -114,6 +133,9 @@ internal sealed unsafe class Display : IDisposable
     private nint PublishMotion(RuntimeHandle owner,Cosmic.Dispatcher scripts,ulong tick)
     {
         int count=scripts.AnimationCount;
+#if COSMIC_ORBIT
+        if (count==0 && Audition(owner,out var sourcePreview)) return sourcePreview;
+#endif
         if (count>4096 || (limits!.Slots!=0 && count>limits.Slots))
             throw new InvalidOperationException("The level needs more reserved animation slots");
         if (frames.Length<count) frames=new CharacterFrame[count];
@@ -134,6 +156,8 @@ internal sealed unsafe class Display : IDisposable
     {
         ObjectDisposedException.ThrowIf(view == 0,this);
         preview=gesture;
+        uiWidth=(int)request.Width;
+        uiHeight=(int)request.Height;
         showUI=gameView && (request.Flags&DisplayRequest.Free)==0;
         for (int attempt = 0; attempt < 4; ++attempt)
         {
@@ -154,6 +178,14 @@ internal sealed unsafe class Display : IDisposable
             Native.Check(Host.cosmic_view_draw(view,in request,data,(uint)pixels.Length,out var result));
             return result;
         }
+    }
+
+    internal void Timings(bool enabled)=>Native.Check(Host.cosmic_view_timings(view,enabled ? 1u : 0u));
+    internal ViewStatistics Statistics()
+    {
+        ObjectDisposedException.ThrowIf(view==0,this);
+        Native.Check(Host.cosmic_view_stats(view,out var stats));
+        return stats;
     }
 
     public void Dispose()
@@ -182,6 +214,7 @@ internal sealed unsafe class PlayClock : IDisposable
     }
 
     internal void Key(uint source, bool down) => Host.cosmic_studio_key(instance,source,down ? 1 : 0);
+    internal void Controller(ControllerState state) => Host.cosmic_studio_pad(instance,state);
     internal void Cancel() => Host.cosmic_studio_cancel(instance);
 
     public void Dispose()

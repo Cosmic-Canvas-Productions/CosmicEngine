@@ -53,7 +53,7 @@ internal sealed partial class SceneTools
                 b.HasGeometry ? Coordinates(b.Minimum) : null,b.HasGeometry ? Coordinates(b.Maximum) : null,box);
         });
 
-    private static BodySpec Describe(BodyDefinition body)
+    internal static BodySpec Describe(BodyDefinition body)
     {
         var size=body.Shape.Size;
         var shape=body.Shape.Type switch
@@ -88,7 +88,7 @@ internal sealed partial class SceneTools
             _ => throw new McpException("A box needs halfExtents, a sphere needs radius and a capsule needs radius and halfCylinderLength")
         };
 
-    private static BodyDefinition? ReadBody(BodySpec? spec)
+    internal static BodyDefinition? ReadBody(BodySpec? spec)
     {
         if (spec==null) return null;
         static Vector3 Vector(float[]? value) => value switch

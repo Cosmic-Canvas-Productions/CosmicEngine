@@ -151,6 +151,7 @@ private:
 
 struct Transfer {
     uint32_t draws{},quadBytes{},uploadedMaskBytes{},quadCapacity{},maskCapacity{};
+    double prepareMs{-1.0},previousGpuMs{-1.0};
 };
 
 // Borrowed for a single camera submission. Layout uses the actual output

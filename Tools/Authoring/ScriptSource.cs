@@ -39,6 +39,47 @@ internal sealed class ScriptSource : IDisposable
     private Build? active;
     private int reading, updating, retirementErrors;
     internal ScriptImage? Current => active?.Image;
+    // Enumerate data only. Invocation is an explicit action in a trusted
+    // project. No Type, MethodInfo or delegate is held after returning.
+    private const string ControlPrefix="Cosmic.UI.Control.";
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal string[] ScreenControls()
+    {
+        if (active?.Assembly is not {} game) return [];
+        return game.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .Where(item=>item.Key.StartsWith(ControlPrefix,StringComparison.Ordinal))
+            .Select(item=>item.Key[ControlPrefix.Length..]).Where(name=>name.Length is >=1 and <=64 &&
+                name.All(c=>char.IsAsciiLetterOrDigit(c) || c is '_' or '-')).Distinct().Order().Take(256).ToArray();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal byte[] InstantiateScreen(string name)
+    {
+        if (active?.Assembly is not {} game || !ScreenControls().Contains(name))
+            throw new InvalidOperationException("Rebuild and select a published C# control.");
+        var typeName=game.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .Single(a=>a.Key==ControlPrefix+name).Value;
+        var type=game.GetType(typeName ?? "",true)!;
+        var method=type.GetMethod("Compose",BindingFlags.Public|BindingFlags.Static|BindingFlags.DeclaredOnly,Type.EmptyTypes);
+        if (method==null || method.ReturnType!=typeof(byte[]) || method.ContainsGenericParameters)
+            throw new InvalidOperationException("Provide public static byte[] Compose() on the registered type.");
+        byte[] binary=method.CreateDelegate<Func<byte[]>>()();
+        return binary is {Length:>0 and <=4194304} ? binary.ToArray() :
+            throw new InvalidDataException("A control factory must return a cooked component up to 4 MiB.");
+    }
+    // Optional API supplied by the approved runtime source package. The
+    // host never stores a delegate to the game or its collectible types.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal void BindTuning(Func<ulong,ulong,ulong,uint,float,float> sample)
+    {
+        if (active?.Assembly is not {} game || !game.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .Any(x=>x.Key=="Cosmic.PlayTuning" && x.Value=="1")) return;
+        var type=game.GetType("Cosmic.PlayTuning",true)!;
+        var bind=type.GetMethod("BindStudioV1",BindingFlags.Static|BindingFlags.NonPublic,
+            [typeof(Func<ulong,ulong,ulong,uint,float,float>)])
+            ?? throw new InvalidOperationException("The Play tuning contract changed. Review com.cosmic.tuning.");
+        bind.CreateDelegate<Action<Func<ulong,ulong,ulong,uint,float,float>>>()(sample);
+    }
     internal int RetirementErrors => Volatile.Read(ref retirementErrors);
     internal int Pending
     {

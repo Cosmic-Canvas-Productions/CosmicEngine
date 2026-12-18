@@ -16,20 +16,20 @@ namespace cosmic::managed {
 struct UiBuffer {
     ui::Command* commands;
     char16_t* text;
-    uint32_t count,units;
+    uint32_t count,units,width,height;
 };
-static_assert(sizeof(UiBuffer)==24 && sizeof(char16_t)==2 && std::is_trivially_copyable_v<ui::Command>);
+static_assert(sizeof(UiBuffer)==32 && sizeof(char16_t)==2 && std::is_trivially_copyable_v<ui::Command>);
 
 class GameOverlay final {
 public:
     using Read=int32_t (*)(void*,UiBuffer*);
 
-    void read(Read reader,void* context) {
+    void read(Read reader,void* context,uint32_t width=1280,uint32_t height=720) {
         auto& dst=reserve();
         // The callback can overwrite a prefix before failing. Never expose
         // a previous frame's lengths over partially written commands.
         count=units=0;
-        UiBuffer data{dst.commands.data(),dst.text.data(),maxCommands,maxUnits};
+        UiBuffer data{dst.commands.data(),dst.text.data(),maxCommands,maxUnits,width,height};
         if (reader(context,&data)!=0 || data.commands!=dst.commands.data() || data.text!=dst.text.data())
             throw std::runtime_error("Unable to read game UI commands");
         validate(data.count,data.units);
@@ -51,12 +51,14 @@ public:
         units=length;
     }
 
-    void attach(View& view) {
+    const ui::Canvas* current() const noexcept { return count ? canvas.get() : nullptr; }
+    void attach(View& view,ui::Transfer* transfer=nullptr) {
         view.canvas=nullptr;
         if (!count) return;
         if (!canvas) canvas=std::make_unique<ui::Canvas>();
         frame.emplace(*canvas,ui::Design{},std::span(storage->commands).first(count),
                       std::u16string_view(storage->text.data(),units));
+        frame->transfer=transfer;
         view.canvas=&*frame;
     }
 

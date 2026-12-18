@@ -7,13 +7,20 @@
 #include <Interop/GameOverlay.hpp>
 #include <Core/Telemetry.hpp>
 
+void cosmicStudioMaterialCheck(std::span<const uint32_t> code,uint32_t side,std::span<const float> inputs,
+                               std::span<float> output,bool validate);
+
 struct CosmicViewSource {
     std::shared_ptr<const cosmic::scene::AssetCatalog> catalog;
     cosmic::content::LibraryPtr library;
     cosmic::content::CharacterPtr character;
+    std::unique_ptr<cosmic::animation::Pose> skeleton;
     uint32_t slots{};
     cosmic::content::CharacterBudget budget{};
     uint64_t gpuBytes{};
+    void thumbnail(uint64_t mesh, uint64_t material, uint32_t side, float yaw, float pitch,
+                   std::span<uint32_t> bgra, std::span<const uint8_t> base={},
+                   std::span<const uint8_t> surface={},uint32_t textureSide=0,float cutoff=0) const;
 };
 
 struct CosmicViewport final {
@@ -26,6 +33,12 @@ struct CosmicViewport final {
                                           const CosmicViewMotion* animation=nullptr);
     void build(const CosmicViewSource& input, cosmic::OffscreenTarget output);
     CosmicViewFrame draw(const CosmicViewRequest& request, std::span<uint32_t> pixels);
+    CosmicViewStats statistics() const;
+    void timings(bool enabled);
+    CosmicCanvasStats canvasStats() const;
+    CosmicViewPoint point(bool nearest);
+    void exclude(std::span<const uint64_t> ids);
+    uint32_t box(glm::vec4 rectangle, std::span<uint64_t> output);
     cosmic::managed::GameOverlay overlay;
 
     void observe(const std::shared_ptr<cosmic::trace::Recorder>& recorder, CosmicStamp scene) noexcept {
@@ -43,6 +56,8 @@ private:
     std::shared_ptr<cosmic::trace::Recorder> telemetry;
     cosmic::trace::Ids observationIds{};
     cosmic::RendererOptions options;
+    double gpuMs = -1;
+    cosmic::ui::Transfer canvasTransfer;
     cosmic::OffscreenTarget size{};
     std::shared_ptr<const cosmic::scene::AssetCatalog> catalog;
     cosmic::content::PublishedModel model;
@@ -53,6 +68,11 @@ private:
     const cosmic::scene::Publication& bindings() const { return cast ? cast->bindings() : *model.publication; }
     std::unique_ptr<cosmic::Renderer> renderer;
     std::optional<cosmic::CameraPose> camera;
+    std::optional<cosmic::PickHit> picked;
+    std::optional<cosmic::CameraFrame> latest;
+    std::vector<cosmic::InstanceHandle> hidden;
+    std::array<uint64_t,64> lightIds{};
+    std::array<bool,64> hiddenLights{};
     CosmicStamp stamp{};
     cosmic::studio::DragPreview preview;
     uint64_t previewObject{};

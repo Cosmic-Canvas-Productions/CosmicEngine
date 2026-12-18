@@ -90,6 +90,9 @@ internal sealed partial class GameWorkspace
         Include(FileName,ReadFile(Manifest,16*1024));
         var project=Include("Game.csproj",ReadFile(ProjectFile,MaximumCodeBytes));
         Include("API/Cosmic.dll",ReadFile(Api,16*1024*1024));
+        var ui=Path.Combine(Root,"API","Cosmic.UI.dll");
+        if (File.Exists(ui)) Include("API/Cosmic.UI.dll",ReadFile(ui,16*1024*1024));
+        foreach (var (name,bytes) in RuntimeFiles(token)) Include(name,bytes);
         var paths=new SortedDictionary<string,string>(StringComparer.Ordinal);
         foreach (var full in ScriptFiles(token))
         {
@@ -161,6 +164,27 @@ internal sealed partial class GameWorkspace
         check?.Invoke();
         var created=SceneStorage.Create(path,stream=>stream.Write(bytes),cancel);
         return new("Scripts/"+name+".cs",created.Digest,number,name);
+    }
+
+    // Install a generated component in one create. No intermediate script
+    // template is ever visible to a build or a file watcher.
+    internal ScriptSave Generate(string name,string? expected,string text,CancellationToken cancel,Action check)
+    {
+        CheckName(name);
+        string relative="Scripts/"+name+".cs";
+        if (expected!=null) return WriteScript(relative,expected,text,cancel,check);
+        if (text.Length>MaximumCodeBytes || text.Contains('\0') || Utf8.GetByteCount(text)>MaximumCodeBytes)
+            throw new InvalidDataException("A generated component may use up to 1 MiB of UTF-8 C# source");
+        using var lease=Lease();
+        var index=Capture(cancel);
+        var bytes=Utf8.GetBytes(text);
+        if (index.Files.Count>=MaximumScripts || index.Files.Sum(f=>f.Bytes)+bytes.Length>SourceBudget)
+            throw new InvalidDataException("Project C# source limit reached");
+        if (index.Files.Any(f=>Path.GetFileNameWithoutExtension(f.Path).Equals(name,StringComparison.OrdinalIgnoreCase)))
+            throw new IOException("A script with this name already exists");
+        check();
+        var created=SceneStorage.Create(Path.Combine(Scripts,name+".cs"),stream=>stream.Write(bytes),cancel);
+        return new(relative,created.Digest,null);
     }
 
     internal ScriptSave WriteScript(string relative,string expected,string text,CancellationToken cancel=default,Action? check=null)

@@ -24,6 +24,7 @@ internal static unsafe partial class Program
     private readonly record struct Report(ulong Frames, ulong Ticks, ulong Retries, ulong Dropped, ulong Digest);
 
     [LibraryImport(Library)] private static partial uint cosmic_player_version();
+    [LibraryImport(Library)] private static partial uint cosmic_player_ui_buffer_size();
     [LibraryImport(Library)] private static partial uint cosmic_player_settings_size();
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     private static partial int cosmic_player_run(string scene, string catalog, string? capture, string? cache, string? csv, in Settings settings,

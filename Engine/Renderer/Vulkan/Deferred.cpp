@@ -77,6 +77,8 @@ RenderPath choosePath(const Device& device, Geometry geometry, ShaderPair shader
         throw std::runtime_error("G-buffer rendering requires deferred shaders and sampled color and D32 attachments");
     if (options.debug == DebugView::TriangleIds && path != RenderPath::Visibility)
         throw std::invalid_argument("Triangle IDs require the visibility path");
+    if (options.debug == DebugView::Wireframe && path != RenderPath::Visibility)
+        throw std::invalid_argument("Wireframe inspection requires the visibility path");
     if (path == RenderPath::Forward && options.debug != DebugView::Lit)
         throw std::invalid_argument("G-buffer inspection requires a deferred path");
     return path;

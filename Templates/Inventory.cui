@@ -1,0 +1,33 @@
+<UI version="1">
+  <!-- One declaration, independent data and labels on each instance. -->
+  <Style id="muted" size="15" ink="#91ACB6" />
+  <Template id="card">
+    <Panel id="tile" flow="Column" padding="18" gap="10" clip="true" fill="#192B3B" radius="10">
+      <Panel id="mark" flow="Row" height="48" gap="10">
+        <Panel id="stone" fill="#DBAC53" width="48" radius="24" />
+        <Label id="rarity" style="muted" text="SOLAR" grow="1" y="12" />
+      </Panel>
+      <Label id="name" text="Meridian" size="21" grow="1" bind="name" />
+      <Progress id="charge" height="6" radius="3" value="0.76" fill="#304B58" ink="#E9B958" />
+      <Button id="equip" text="Equip" action="1" size="16" height="38" fill="#235C62" radius="6" />
+      <Label id="badge" overlay="true" text="× 3" anchorX="1" pivotX="1" width="32" height="24" ink="#F0D8A5" size="16" />
+    </Panel>
+  </Template>
+  <Panel id="screen">
+    <Panel id="inventory" anchorX="1" pivotX="1" anchorY="0.5" pivotY="0.5" width="45%" minWidth="470" maxWidth="740" height="304" flow="Column" padding="20" gap="14" clip="true" fill="#0C1928F2" radius="16">
+      <Label id="title" text="Instrument inventory" size="24" height="34" />
+      <Panel id="items" flow="Grid" columns="2" gap="14" grow="1">
+        <Use id="sun" template="card">
+          <Set target="name" text="Sunstone" bind="sun" />
+        </Use>
+        <Use id="moon" template="card">
+          <Set target="name" text="Moonstone" bind="moon" />
+          <Set target="rarity" text="LUNAR" />
+          <Set target="stone" fill="#80B7CA" />
+          <Set target="charge" ink="#80B7CA" value="0.42" />
+          <Set target="badge" text="× 1" />
+        </Use>
+      </Panel>
+    </Panel>
+  </Panel>
+</UI>

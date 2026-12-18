@@ -15,6 +15,8 @@ internal sealed class PlayStream(Project project, SceneTools tools) : IDisposabl
     private string? run;
     private volatile bool running;
     internal bool Running => running;
+    internal Action<SceneState,uint,TickInput>? Advanced {get;set;}
+    internal InputReplay? Playback {get;set;}
     internal bool Held { get; private set; }
     internal ulong Dropped { get; private set; }
     internal bool AllowOutput { get; set; }
@@ -54,6 +56,8 @@ internal sealed class PlayStream(Project project, SceneTools tools) : IDisposabl
             var status = tools.Status();
             if (status.Revision != revision || !status.Playing)
                 throw new InvalidOperationException("Play changed. Inspect the scene before resuming.");
+            if (Playback!=null && project.State.RunTick>=(ulong)Playback.Ticks)
+                throw new InvalidOperationException("End of recording. Stop to return to the edit scene.");
             expected = project.State.Revision;
             run = Guid.NewGuid().ToString("N");
             lock (input) clock = new(tools.Controls);
@@ -85,6 +89,7 @@ internal sealed class PlayStream(Project project, SceneTools tools) : IDisposabl
     }
 
     internal void Key(uint source, bool down) { lock (input) clock?.Key(source,down); }
+    internal void Controller(ControllerState state) { lock (input) clock?.Controller(state); }
     internal void Tap(ulong generation,int action)
     {
         lock (input)
@@ -137,7 +142,42 @@ internal sealed class PlayStream(Project project, SceneTools tools) : IDisposabl
                     }
                 }
                 if (batch.Count == 0) return batch;
-                if (project.GameLevels.Count!=0)
+                if (Playback!=null)
+                {
+                    int remaining=Playback.Ticks-checked((int)state.RunTick);
+                    int count=Math.Min(remaining,(int)batch.Count);
+                    if (count>0) tools.Follow(expected,Playback,count);
+                    expected=project.State.Revision;
+                    Dropped+=batch.Dropped;
+                    if (count==remaining)
+                    {
+                        Pause();
+                        // Force the last render even for an odd number of ticks.
+                        Held=true;
+                        tools.ClockStopped();
+                    }
+                    return batch with {Count=(uint)count};
+                }
+                if (tools.InspectTick is {} inspect)
+                {
+                    var sample=batch.Sample;
+                    uint advanced=0;
+                    for (uint i=0;i<batch.Count;i++)
+                    {
+                        var prefix=project.AdvanceLive(expected,1,sample);
+                        expected=prefix.Revision;
+                        advanced+=prefix.Ticks;
+                        if (prefix.Ticks!=0) inspect(expected);
+                        if (prefix.Waiting)
+                        {
+                            Held=true;
+                            batch=batch with {Count=advanced,WaitNanoseconds=8_333_334};
+                            break;
+                        }
+                        sample=sample with {Buttons=sample.Buttons with {Pulses=0}};
+                    }
+                }
+                else if (project.GameLevels.Count!=0)
                 {
                     var prefix=project.AdvanceLive(expected,batch.Count,batch.Sample);
                     expected=prefix.Revision;
@@ -150,6 +190,7 @@ internal sealed class PlayStream(Project project, SceneTools tools) : IDisposabl
                     expected=expected with { Tick=checked(expected.Tick+batch.Count) };
                 }
                 Dropped += batch.Dropped;
+                if (batch.Count!=0) Advanced?.Invoke(state,batch.Count,batch.Sample);
                 return batch;
             }
             catch
@@ -171,6 +212,8 @@ internal sealed class RealTimePlayer : IDisposable
     private readonly Action<Exception> onFailure;
     private readonly Action? requestFrame;
     private volatile bool closing;
+    private volatile bool everyTick;
+    internal bool RequestEveryTick { get=>everyTick; set=>everyTick=value; }
     private long started, consumed;
     private ulong elapsedTicks;
 
@@ -224,7 +267,7 @@ internal sealed class RealTimePlayer : IDisposable
                     // Coalesce missed frames. The native clock owns the
                     // fractional phase, including any bounded catch-up.
                     ulong next=elapsedTicks+batch.Count+batch.Dropped;
-                    draw=next/2!=elapsedTicks/2;
+                    draw=everyTick ? next!=elapsedTicks : next/2!=elapsedTicks/2;
                     elapsedTicks=next;
                     if (Stream.Held)
                     {

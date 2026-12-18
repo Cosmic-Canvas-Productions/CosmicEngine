@@ -1,0 +1,15 @@
+{
+  "format": 1,
+  "id": "com.cosmic.bitmap",
+  "version": "1.0.0",
+  "title": "Bitmap preview",
+  "license": "MIT",
+  "description": "Converts one uncompressed 24-bit or 32-bit Windows bitmap to a bounded 256-pixel thumbnail in a restricted worker.",
+  "dependencies": {},
+  "permissions": ["Read one selected image", "Return an RGBA thumbnail"],
+  "worker": {
+    "file": "Worker/CosmicBitmap.exe",
+    "protocol": "cosmic.thumbnail.v1",
+    "architecture": "win-x64"
+  }
+}

@@ -35,7 +35,7 @@ internal sealed partial class SceneTools
         _ => throw new McpException("Unknown field type")
     };
 
-    private static Setting DescribeField(ScriptField field) => field.Kind switch
+    internal static Setting DescribeField(ScriptField field) => field.Kind switch
     {
         ScriptFieldKind.Bool => new(field.Id, Boolean: field.Boolean),
         ScriptFieldKind.Int => new(field.Id, Integer: field.Integer),

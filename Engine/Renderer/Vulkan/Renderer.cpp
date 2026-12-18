@@ -452,7 +452,7 @@ struct Renderer::Impl {
     vk::FrameGraph& graph(const ViewportState& vp, Capture capture, vk::FrameGraph::Sun sun, vk::FrameGraph::Visibility visibility,
                           bool pick = false, bool shared = false);
     void setDisplayPass(DisplayPass pass, VkFormat target);
-    void composite(const ViewportState& vp, Frame& frame, const BackBuffer& output, const View& view);
+    void composite(const ViewportState& vp, Frame& frame, const BackBuffer& output, const View& view,bool timed);
     void record(ViewportState& vp, Frame& frame, const BackBuffer& output, const View& view,
                 std::span<const Draw> draws, const vk::FrameGraph& compiled, const streaming::TextureQueue::Chunk& upload,
                 bool timed);
@@ -1407,7 +1407,7 @@ void Renderer::Impl::prepareLayers(const ViewportState& vp, Frame& frame, const 
     }
 }
 
-void Renderer::Impl::composite(const ViewportState& vp, Frame& frame, const BackBuffer& output, const View& view) {
+void Renderer::Impl::composite(const ViewportState& vp, Frame& frame, const BackBuffer& output, const View& view,bool timed) {
     auto cmd = frame.cmd;
     VkRenderingAttachmentInfo color{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
     color.imageView = output.view;
@@ -1443,7 +1443,12 @@ void Renderer::Impl::composite(const ViewportState& vp, Frame& frame, const Back
         vkCmdPushConstants(cmd,postLayout,VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(LayerConstants),&layer.constants);
         vkCmdDraw(cmd,3,1,0,0);
     }
-    if (frame.canvas.count) canvas.record(cmd,frame.canvas,vp.extent,manualGamma);
+    if (frame.canvas.count) {
+        const bool measure=timed && view.canvas && view.canvas->transfer;
+        if (measure) frame.profiler.canvasStart(cmd);
+        canvas.record(cmd,frame.canvas,vp.extent,manualGamma);
+        if (measure) frame.profiler.canvasEnd(cmd);
+    }
     vkCmdEndRendering(cmd);
 }
 
@@ -1607,7 +1612,7 @@ void Renderer::Impl::record(ViewportState& vp, Frame& frame, const BackBuffer& o
             optics.record(cmd, frame.optical, frame.targets.optics, compiled.opticalIndex(step), view, !vp.reference && bool(temporal));
             break;
         case Command::Display:
-            composite(vp, frame, output, view);
+            composite(vp, frame, output, view,timed);
             break;
         case Command::CaptureLinear:
         case Command::Capture: {
@@ -1669,6 +1674,11 @@ void Renderer::Impl::validate(const ViewportState& vp, const View& view, std::sp
     if (pendingPresent)
         throw std::runtime_error("Previous frame failed after image acquisition. Recreate the renderer.");
     if (!view.camera().valid()) throw std::invalid_argument("Invalid camera pose, field of view or up vector");
+    if (view.orthographicHeight != 0 &&
+        (!(view.orthographicHeight > 0 && std::isfinite(view.orthographicHeight)) || !world ||
+         (debug != DebugView::Base && debug != DebugView::Normal && debug != DebugView::Surface &&
+          debug != DebugView::TriangleIds && debug != DebugView::Wireframe)))
+        throw std::invalid_argument("Orthographic projection requires a positive span and a surface inspection view");
     if (!std::isfinite(view.time) || !(view.deltaSeconds >= 0 && std::isfinite(view.deltaSeconds)))
         throw std::invalid_argument("Invalid frame time or duration");
     if (view.toneMap > ToneMap::Neutral) throw std::invalid_argument("Invalid display transform");
@@ -1829,7 +1839,15 @@ bool Renderer::Impl::render(ViewportState& vp, const View& view, std::span<const
     if (timed) frame.profiler.prepare(device,compiled.plan());
     prepareLayers(vp,frame,view);
     frame.canvas.count=0;
-    if (view.canvas) canvas.prepare(device,frame.canvas,vp.extent,format,*view.canvas);
+    if (view.canvas) {
+        auto* transfer=timed ? view.canvas->transfer : nullptr;
+        const auto start=transfer ? Clock::now() : Clock::time_point{};
+        canvas.prepare(device,frame.canvas,vp.extent,format,*view.canvas);
+        if (transfer) {
+            transfer->prepareMs=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
+            transfer->previousGpuMs=frame.profiler.previousCanvasMs();
+        }
+    }
     stamp(host.results);
 
     // Advance the queue once, on the last camera of a batch. All cameras
@@ -2114,6 +2132,8 @@ bool Renderer::Impl::render(ViewportState& vp, const View& view, std::span<const
         device.faults.check(vkWaitForFences(gpu, 1, &frame.completed, VK_TRUE, UINT64_MAX), "Wait for capture");
         // The capture fence also covers earlier submissions to this queue.
         resolveResults();
+        if (timed && view.canvas && view.canvas->transfer)
+            view.canvas->transfer->previousGpuMs=frame.profiler.previousCanvasMs();
         if (capture) save(vp,capture,type,view,frame);
         else {
             check(vmaInvalidateAllocation(device.allocator,pixels.allocation,0,VK_WHOLE_SIZE),"Read display pixels");
@@ -2489,6 +2509,12 @@ bool Renderer::canPathTrace() const { return impl->pathTracer.pipeline != VK_NUL
 void Renderer::setPathTracing(bool enabled) {
     if (enabled && !canPathTrace()) throw std::invalid_argument("Path tracing unavailable");
     impl->primary.reference = enabled;
+}
+void Renderer::setTimingCallback(TimingCallback callback) {
+    impl->device.faults.requireActive();
+    if (callback && !impl->device.timestampBits)
+        throw std::invalid_argument("GPU timestamps are unavailable on this queue");
+    impl->onTimings = std::move(callback);
 }
 void Renderer::setDisplayPass(DisplayPass pass) {
     impl->device.faults.requireActive();

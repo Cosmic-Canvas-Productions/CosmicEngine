@@ -8,7 +8,7 @@ internal enum ExportStep { Scene, Player, Scripts, Verify, Publish, Waiting }
 
 internal sealed record ExportedGame(string Directory,string Name,string Revision,string Sources,
     string Scripts,string Manifest,int Files,long Bytes,bool Packed,bool Physics,double Milliseconds,string Verification,
-    GameStreaming? Streaming=null,GameAnimation? Animation=null,string? AudioHash=null);
+    GameStreaming? Streaming=null,GameAnimation? Animation=null,string? AudioHash=null,string? Profile=null,string? Settings=null);
 
 internal sealed partial class SceneTools
 {
@@ -63,10 +63,11 @@ internal sealed partial class SceneTools
 internal sealed partial class GameWorkspace
 {
     internal static async Task<ExportedGame> ExportSaved(string projectPath,string destination,
-        CancellationToken cancel,string? scene=null,GameStreaming? streaming=null)
+        CancellationToken cancel,string? scene=null,GameStreaming? streaming=null,string? profile=null,string? localProfile=null)
     {
         cancel.ThrowIfCancellationRequested();
         var game=OpenForUse(projectPath);
+        game.StudioProfileRoot=localProfile;
         string saved=scene==null ? game.Scene : Path.GetFullPath(scene);
         string DiskFile(string path)
         {
@@ -84,7 +85,7 @@ internal sealed partial class GameWorkspace
         using var project=Project.OpenPlayer(game.Id,saved,null,false,game.Assets,game.Imported,game.ExportIndex(),opener);
         game.LoadSounds(project,cancel);
         var tools=new SceneTools(project,null,null,project.Actions,null);
-        return await game.BuildGame(tools,tools.Status().Revision,null,destination,cancel,VerifySavedFiles,streaming:streaming)
+        return await game.BuildGame(tools,tools.Status().Revision,null,destination,cancel,VerifySavedFiles,streaming:streaming,profile:profile)
             .ConfigureAwait(false);
     }
 
@@ -94,8 +95,10 @@ internal sealed partial class GameWorkspace
         $"Windows-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}");
 
     internal Task<ExportedGame> Export(SceneTools tools,string revision,string? sources,
-        string destination,CancellationToken cancel,Action<ExportStep>? report=null,GameStreaming? streaming=null)=>
-        Task.Run(()=>BuildGame(tools,revision,sources,destination,cancel,report:report,streaming:streaming),cancel);
+        string destination,CancellationToken cancel,Action<ExportStep>? report=null,GameStreaming? streaming=null,
+        string? profile=null,DiskScene? savedDocument=null)=>
+        Task.Run(()=>BuildGame(tools,revision,sources,destination,cancel,report:report,streaming:streaming,
+            profile:profile,savedDocument:savedDocument),cancel);
 
     internal static string RuntimeRoot=>Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"..","..",".."));
     internal static string HostConfiguration=>new DirectoryInfo(AppContext.BaseDirectory).Name;
@@ -141,7 +144,7 @@ internal sealed partial class GameWorkspace
 
     private async Task<ExportedGame> BuildGame(SceneTools tools,string revision,string? sources,
         string destination,CancellationToken cancel,Action? verifySaved=null,Action<ExportStep>? report=null,
-        GameStreaming? streaming=null)
+        GameStreaming? streaming=null,string? profile=null,DiskScene? savedDocument=null)
     {
         long start=Stopwatch.GetTimestamp();
         cancel.ThrowIfCancellationRequested();
@@ -158,10 +161,24 @@ internal sealed partial class GameWorkspace
         // A build of the saved sources is independent of an IDE's bin
         // directory and of Studio's last compatible fallback assembly.
         using var lease=Lease();
+        var settings=ReadProfiles(Root);
+        var selected=settings.Settings.Select(profile);
+        if (selected.Streaming!=null && streaming!=null && selected.Streaming!=streaming)
+            throw new InvalidDataException("Stream limits conflict with the selected build profile.");
+        streaming??=selected.Streaming;
+        void CheckProfile()
+        {
+            if (ReadProfiles(Root).Digest!=settings.Digest) throw new IOException("Build profiles changed. Review before exporting.");
+            if (selected.RequireSaved && verifySaved==null && (savedDocument==null || !SceneStorage.Matches(savedDocument)))
+                throw new IOException("Save the current scene and check for external edits before using "+selected.Name+".");
+        }
+        CheckProfile();
+        VerifyScreens(cancel);
         var registry=tools.ExportLevels(revision);
         if (Animation!=null && streaming!=null)
             throw new InvalidDataException("Indexed streaming is unavailable for character packs");
         var plan=PlanBuild(tools,revision,registry,streaming!=null,cancel);
+        if (selected.Problem(plan) is {} problemText) throw new InvalidDataException(problemText);
         if (streaming!=null)
         {
             streaming.Validate();
@@ -175,6 +192,8 @@ internal sealed partial class GameWorkspace
             throw new McpException(problem);
         void CheckInputs(bool final=false)
         {
+            CheckProfile();
+            VerifyScreens(cancel);
             if (final ? CaptureExport(registry,cancel).Digest!=inputs : Capture(cancel).Digest!=plan.Code)
                 throw new McpException("Project sources changed during export. Inspect them again");
             tools.RequireEditing(revision);
@@ -245,6 +264,8 @@ internal sealed partial class GameWorkspace
                 manifest=BuiltGame.Hash(file,cancel);
                 bytes+=file.Length;
             }
+            if (selected.MaximumMiB>0 && bytes>((long)selected.MaximumMiB<<20))
+                throw new InvalidDataException($"The game needs {bytes:N0} bytes. Profile {selected.Name} allows {selected.MaximumMiB} MiB.");
             var check=await ProjectCompiler.CheckGame(scratch,cancel).ConfigureAwait(false);
             if (check.ExitCode!=0)
                 throw new InvalidDataException("The exported player rejected this game."+Environment.NewLine+check.Output);
@@ -264,7 +285,8 @@ internal sealed partial class GameWorkspace
             await tools.CommitBuild(revision,scratch,target,Recheck,RecheckStage,cancel).ConfigureAwait(false);
             published=true;
             return new(target,Name,revision,inputs,image.Digest,manifest,build.Files.Length+1,bytes,
-                Imported,physics,Stopwatch.GetElapsedTime(start).TotalMilliseconds,check.Output,streaming,Animation,plan.Audio);
+                Imported,physics,Stopwatch.GetElapsedTime(start).TotalMilliseconds,check.Output,streaming,Animation,plan.Audio,
+                selected.Name,settings.Digest);
         }
         finally { if (!published) CleanTemporary(scratch); }
     }

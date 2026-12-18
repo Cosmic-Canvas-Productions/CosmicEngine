@@ -9,7 +9,7 @@ internal static unsafe partial class Program
     {
         internal UiCommand* Commands;
         internal char* Text;
-        internal uint Count,Units;
+        internal uint Count,Units,Width,Height;
     }
 
     private sealed partial class PlayerDriver
@@ -35,7 +35,8 @@ internal static unsafe partial class Program
                 buffer->Count!=GameUI.CommandLimit || buffer->Units!=GameUI.TextLimit) return 1;
             var frame=UiOwner(context);
             if (frame==null) { buffer->Count=buffer->Units=0; return 0; }
-            frame.Commands.CopyTo(new Span<UiCommand>(buffer->Commands,(int)buffer->Count));
+            var resolved=frame.Present(checked((int)buffer->Width),checked((int)buffer->Height));
+            resolved.Commands.CopyTo(new Span<UiCommand>(buffer->Commands,(int)buffer->Count));
             frame.Text.CopyTo(new Span<char>(buffer->Text,(int)buffer->Units));
             buffer->Count=(uint)frame.Commands.Length;
             buffer->Units=(uint)frame.Text.Length;

@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "id": "com.cosmic.git",
+  "version": "1.0.0",
+  "title": "Git project health",
+  "license": "MIT",
+  "description": "Compare the local Git index and staged changes with shared Cosmic inputs. Includes recent local history. Requires Git for Windows.",
+  "dependencies": {},
+  "permissions": ["Run the installed Git for Windows client", "Read the local index and commit history"]
+}

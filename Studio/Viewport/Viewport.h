@@ -11,10 +11,34 @@ extern "C" {
 // Only sync accesses the project. Build and draw take no project lock.
 typedef struct CosmicViewport CosmicViewport;
 typedef struct CosmicViewSource CosmicViewSource;
+// Immutable accepted data for worker-side thumbnails. Release through
+// cosmic_view_release even when the editor has switched projects.
+COSMIC_API int32_t cosmic_studio_assets(CosmicRuntime*, CosmicViewSource**);
+typedef struct CosmicStudioBone {
+    float x,y,z;
+    uint32_t parent;
+    const char* name;
+    uint32_t bytes, joint;
+} CosmicStudioBone;
+// Reuses private solver storage. Copy names before releasing the source.
+COSMIC_API int32_t cosmic_studio_pose(CosmicViewSource*,const void* frame,CosmicStudioBone*,uint32_t nodes);
+COSMIC_API int32_t cosmic_studio_thumbnail(const CosmicViewSource*, uint64_t mesh, uint64_t material,
+    uint32_t side, float yaw, float pitch, uint32_t* bgra, uint32_t count);
+COSMIC_API int32_t cosmic_studio_surface(const CosmicViewSource*, uint64_t mesh, uint32_t side,
+    float yaw, float pitch, uint32_t* bgra, uint32_t count, const uint8_t* color, const uint8_t* surface,
+    uint32_t bytes, uint32_t textureSide, float cutoff);
+COSMIC_API int32_t cosmic_studio_read_surface(const CosmicViewSource*, uint64_t material,
+    uint8_t* color, uint8_t* surface, uint32_t bytes, float* cutoff);
+COSMIC_API int32_t cosmic_studio_material_check(const uint32_t* code,uint32_t words,uint32_t side,
+    const float* inputs,uint32_t inputCount,float* results,uint32_t outputCount,uint32_t validation);
+COSMIC_API int32_t cosmic_studio_prepare_revision(CosmicLoad*, const uint8_t* prior, uint32_t priorBytes,
+    const uint8_t* recipe, uint32_t recipeBytes, uint8_t* digest);
+COSMIC_API int32_t cosmic_studio_verify_revision(CosmicLoad*);
 typedef struct CosmicViewCamera {
     float x,y,z, targetX,targetY,targetZ, upX,upY,upZ, fov;
 } CosmicViewCamera;
-enum { COSMIC_VIEW_ORBIT = 1, COSMIC_VIEW_PICK = 2, COSMIC_VIEW_CUT = 4, COSMIC_VIEW_SNAPSHOT = 8 };
+enum { COSMIC_VIEW_ORBIT = 1, COSMIC_VIEW_PICK = 2, COSMIC_VIEW_CUT = 4, COSMIC_VIEW_SNAPSHOT = 8,
+       COSMIC_VIEW_ORTHOGRAPHIC = 256 };
 typedef struct CosmicViewRequest {
     uint32_t width, height, flags, samples;
     CosmicViewCamera orbit;
@@ -26,7 +50,32 @@ typedef struct CosmicViewFrame {
     uint32_t hasCamera, errors;
     CosmicViewCamera camera;
 } CosmicViewFrame;
-enum { COSMIC_VIEW_VALIDATE = 1, COSMIC_VIEW_RASTER = 2 };
+enum { COSMIC_VIEW_VALIDATE = 1, COSMIC_VIEW_RASTER = 2, COSMIC_VIEW_DIAGNOSTIC_SHIFT = 8,
+       COSMIC_VIEW_TIMINGS = 65536 };
+typedef struct CosmicViewStats {
+    uint64_t submission, allocated, transientBytes;
+    double gpuMs, fenceMs, captureMs;
+    uint32_t uploadCount, pickDraws, skinnedVertices, viewPhase;
+} CosmicViewStats;
+COSMIC_API int32_t cosmic_view_stats(CosmicViewport*, CosmicViewStats*);
+COSMIC_API int32_t cosmic_view_timings(CosmicViewport*, uint32_t enabled);
+typedef struct CosmicCanvasStats {
+    double prepareMs, gpuMs, coveredPixels;
+    uint64_t hits, misses, evictions;
+    uint32_t cachedBytes, entries, instances, quadBytes, maskBytes, reservedBytes;
+} CosmicCanvasStats;
+COSMIC_API int32_t cosmic_view_canvas_stats(CosmicViewport*, CosmicCanvasStats*, uint32_t bytes);
+typedef struct CosmicViewPoint {
+    float x,y,z,depth;
+    float vertexX,vertexY,vertexZ;
+    uint32_t hasVertex,materialSlot;
+} CosmicViewPoint;
+// Query on the rendering thread immediately after the matching pick.
+COSMIC_API int32_t cosmic_view_point(CosmicViewport*, uint32_t nearest, CosmicViewPoint*);
+COSMIC_API int32_t cosmic_view_box(CosmicViewport*, float left, float top, float right, float bottom,
+                                  uint64_t* ids, uint32_t capacity, uint32_t* count);
+// Applied after sync to just this viewport. Restored before the next sync.
+COSMIC_API int32_t cosmic_view_exclude(CosmicViewport*, const uint64_t*, uint32_t count);
 
 typedef struct CosmicViewDrag {
     CosmicStamp expected;
@@ -64,6 +113,8 @@ typedef struct CosmicOutlineItem {
 } CosmicOutlineItem;
 /* The caller must copy the names before releasing the project lock. */
 COSMIC_API int32_t cosmic_studio_versions(CosmicRuntime*, CosmicSceneVersions*);
+COSMIC_API int32_t cosmic_studio_branches(CosmicRuntime*, CosmicStamp, const uint64_t* roots,
+                                          uint32_t count, uint32_t copy, uint64_t* results);
 COSMIC_API int32_t cosmic_studio_outline(CosmicRuntime*, uint32_t offset, CosmicOutlineItem*, uint32_t count);
 typedef struct CosmicOutlineRange {
     uint32_t first, removed, inserted;
@@ -84,6 +135,11 @@ COSMIC_API int32_t cosmic_studio_outline_level(CosmicLevel*, uint32_t offset, Co
 // native clock and bindings as the player. The caller serializes access.
 typedef struct CosmicStudioClock CosmicStudioClock;
 typedef struct CosmicStudioKey { uint16_t source, action; } CosmicStudioKey;
+typedef struct CosmicStudioControllers CosmicStudioControllers;
+typedef struct CosmicStudioPad {
+    uint32_t device, buttons;
+    int16_t x, y, leftTrigger, rightTrigger;
+} CosmicStudioPad;
 typedef struct CosmicStudioBatch {
     uint64_t dropped;
     uint32_t count, waitNanoseconds;
@@ -91,6 +147,11 @@ typedef struct CosmicStudioBatch {
 } CosmicStudioBatch;
 COSMIC_API int32_t cosmic_studio_clock(const CosmicStudioKey*, uint32_t count, CosmicStudioClock**);
 COSMIC_API void cosmic_studio_key(CosmicStudioClock*, uint32_t source, int32_t down);
+// Open, sample and close on the UI thread. Submit a copy to the input clock.
+COSMIC_API int32_t cosmic_studio_controllers(CosmicStudioControllers**);
+COSMIC_API void cosmic_studio_read_pad(CosmicStudioControllers*, CosmicStudioPad*);
+COSMIC_API void cosmic_studio_close_controllers(CosmicStudioControllers*);
+COSMIC_API void cosmic_studio_pad(CosmicStudioClock*, CosmicStudioPad);
 COSMIC_API void cosmic_studio_cancel(CosmicStudioClock*);
 COSMIC_API int32_t cosmic_studio_plan(CosmicStudioClock*, int64_t nanoseconds, CosmicStudioBatch*);
 COSMIC_API void cosmic_studio_destroy(CosmicStudioClock*);
