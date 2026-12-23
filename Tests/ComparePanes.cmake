@@ -22,16 +22,23 @@ render(sw ${window} --rays software --debug pane-hit)
 if(unsupported)
     return()
 endif()
-render(clear ${window} --rays off --glass-ior 1 --glass-absorption 0)
-render(half ${window} --rays off --glass-ior 1 --glass-mm 10 --glass-absorption 69.314718)
-render(vis ${window} --rays off)
-render(gbuf ${window} --rays off --gbuffer)
-render(forward ${window} --rays off --forward --no-msaa)
+# Keep the calibrated bright background for the isolated optical tests.
+# Its energy bounds and the three-path comparison use an unoccluded sky.
+set(backlight ${window} --rays off --gi off)
+render(clear ${backlight} --glass-ior 1 --glass-absorption 0)
+render(half ${backlight} --glass-ior 1 --glass-mm 10 --glass-absorption 69.314718)
+render(vis ${backlight})
+render(gbuf ${backlight} --gbuffer)
+render(forward ${backlight} --forward --no-msaa)
+# Now measure the actual room visible through the window at that same EV.
+render(room ${window} --rays off --glass-ior 1 --glass-absorption 0)
+render(dim ${window} --rays off --glass-ior 1 --glass-mm 10 --glass-absorption 69.314718)
+render(rear ${window} --path-trace --spp 4 --frames 64 --glass-ior 1 --glass-absorption 0)
 # Additional sheets are built in world space with a 12 mm air gap.
 # Keep the thickness fixed between the optical and traversal fixtures.
 render(triple ${window} --glass-layers 3 --rays hardware --debug pane-hit)
 render(triple-sw ${window} --glass-layers 3 --rays software --debug pane-hit)
-set(stack ${window} --glass-layers 3 --rays off --glass-ior 1 --glass-mm 6 --glass-absorption 115.52453)
+set(stack ${backlight} --glass-layers 3 --glass-ior 1 --glass-mm 6 --glass-absorption 115.52453)
 render(stack ${stack})
 render(stack-direct ${stack} --direct)
 set(arcade --eye -1.7 2.4 -4.5 --target -1.7 2.4 -6.2 --fov 40

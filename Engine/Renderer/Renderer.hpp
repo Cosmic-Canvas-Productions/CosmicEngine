@@ -130,6 +130,10 @@ struct RayShaders {
 // of bound texture layers. Throw on invalid data.
 using MaterialCheck = void (*)(std::span<const SceneMaterial>, uint32_t);
 
+struct VoxelShaders {
+    std::span<const uint32_t> clear, voxelize, integrate, forward, lighting;
+};
+
 struct ShaderPair {
     std::span<const uint32_t> vertex;
     std::span<const uint32_t> fragment;
@@ -143,6 +147,7 @@ struct ShaderPair {
     bool streamTextures{}; // Understands the standard material pool addresses.
     bool halfTextures{}; // Also decodes mip-1 slots at material bindings 11 and 12.
     bool decalHistory{}; // Decal vertices use the standard instance and view projection.
+    VoxelShaders voxels{}; // Optional raster sky visibility and indirect sunlight.
 };
 
 struct Draw {
@@ -597,6 +602,7 @@ struct RendererInfo {
     uint64_t checkpointCount{}; // Markers recorded since device creation.
     PresentationInfo presentation{};
     bool sunShadowMap{}; // Depth map allocated for raster or custom visibility.
+    bool voxelLighting{};
 };
 
 // Consecutive host intervals in milliseconds. Populated when profile or
@@ -612,6 +618,7 @@ struct SceneStats {
     uint32_t instanceUploads{};
     uint32_t materialUploads{};
     bool shadowRendered{}; // A depth map was rasterized on this submission.
+    bool voxelLightingUpdated{};
     uint32_t geometryBuilds{};
     uint32_t pickDraws{};
     bool raySceneBuilt{};

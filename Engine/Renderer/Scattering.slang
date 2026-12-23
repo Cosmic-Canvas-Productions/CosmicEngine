@@ -1,4 +1,7 @@
 #pragma once
+#ifdef COSMIC_VOXEL
+#include "Standard/IrradianceVolume.slang"
+#endif
 
 float3 volumeLamps(float3 p, float3 direction, float g, uint seed, out float3 moment) {
     moment = 0;
@@ -136,7 +139,17 @@ float3 sampleVolume(float3 p, float3 direction)
 #else
     float tr = pathBeam(p, sun, 150);
     value = solarTint() * weatherTransmission(p) * (grid[0].photometry.x * hgPhase(dot(direction, sun), g) * tr * fallbackShadow(p));
-    value += max(skyCoefficient(0), 0) * grid[0].skyColor.rgb * grid[0].photometry.y;
+    float3 sky = max(skyCoefficient(0),0)*grid[0].skyColor.rgb*grid[0].photometry.y;
+#ifdef COSMIC_VOXEL
+    // The first directional moment of Henyey-Greenstein has weight
+    // 3g instead of the diffuse cosine kernel's 2.
+    IrradianceSample light = probeLighting(p,float3(0));
+    float3 axis = direction*(1.5*g);
+    value += sky*light.visibility(axis) + light.bounce(axis)*solarTint() *
+             (grid[0].photometry.x*weatherTransmission(p)/pi);
+#else
+    value += sky;
+#endif
 #endif
     float3 moment;
     value += volumeLamps(p, direction, g, seed, moment);

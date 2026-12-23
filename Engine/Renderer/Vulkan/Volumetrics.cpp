@@ -6,6 +6,7 @@
 #include "Fullscreen.hpp"
 #include "fullscreenVS.h"
 #include "injectCS.h"
+#include "voxelInjectCS.h"
 #include "rayInjectCS.h"
 #include "cacheInjectCS.h"
 #include "swcacheInjectCS.h"
@@ -71,7 +72,7 @@ void VolumeTargets::destroy(Device& device) {
 }
 
 void Volumetrics::init(Device& device, PipelineBatch& batch, std::span<const VkDescriptorSetLayout> layouts,
-                       bool cache, RayQuality quality, uint32_t frameCount, bool software) {
+                       bool cache, RayQuality quality, uint32_t frameCount, bool software, bool voxelLighting) {
     tile = quality == RayQuality::Balanced ? 16 : quality == RayQuality::High ? 12 : 8;
     traced = layouts.size() == 4;
     const auto compute = VK_SHADER_STAGE_COMPUTE_BIT;
@@ -113,6 +114,7 @@ void Volumetrics::init(Device& device, PipelineBatch& batch, std::span<const VkD
     else if (software) batch.compute(inject, layout, swrayInjectCS, "fogInject");
     else if (cache) batch.compute(inject, layout, cacheInjectCS, "fogInject");
     else if (sets.size() == 4) batch.compute(inject, layout, rayInjectCS, "fogInject");
+    else if (voxelLighting) batch.compute(inject, layout, voxelInjectCS, "fogInject");
     else batch.compute(inject, layout, injectCS, "fogInject");
     batch.compute(integrate, layout, integrateCS, "fogIntegrate");
     batch.graphics(resolve, layout, device.cameraFormat, {fullscreenVS, fogPS}, Raster::Display, {}, "fogResolve");

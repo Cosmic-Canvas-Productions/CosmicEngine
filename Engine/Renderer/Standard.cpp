@@ -7,6 +7,11 @@
 #include "standardVS.h"
 #include "cacheOverlayVS.h"
 #include "standardPS.h"
+#include "voxelPS.h"
+#include "voxelLightingPS.h"
+#include "clearVoxelsCS.h"
+#include "voxelizeCS.h"
+#include "integrateVoxelsCS.h"
 #include "shadowVS.h"
 #include "cutoutShadowVS.h"
 #include "cutoutShadowPS.h"
@@ -90,7 +95,8 @@ ShaderPair shaders(const Geometry& geometry) {
         {swrayLightingPS, swrayOverlayPS, swreferencePS, swsurfaceCaptureCS, swsurfaceUpdateCS, swcacheLightingPS,
          swgatherPS, swcacheOverlayPS, swfilteredLightingPS, swmediumUpdateCS, swgatherFilmPS,
          swgatherDirectPS, swgatherDirectFilmPS, swrawCacheOverlayPS, {}, {}, {}, true, swcacheInspectPS, selectReceiversCS, true, true},
-        cutoutShadowVS, cutoutShadowPS, cacheOverlayVS, validateTable, true, true, true};
+        cutoutShadowVS, cutoutShadowPS, cacheOverlayVS, validateTable, true, true, true,
+        {clearVoxelsCS,voxelizeCS,integrateVoxelsCS,voxelPS,voxelLightingPS}};
 }
 
 namespace {

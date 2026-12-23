@@ -74,13 +74,26 @@ FrameGraph::FrameGraph(Sun sun, bool msaa, Capture capture, Visibility visibilit
     const auto skyReader = [&](auto p) {
         if (features.atmosphere) graph.read(p,sky,Access::StorageRead);
     };
-    const auto shadowReader = volumeTile && !rays ? Access::ShaderSample : Access::Sampled;
+    const auto shadowReader = (volumeTile && !rays) || features.voxelLighting ? Access::ShaderSample : Access::Sampled;
     rg::Graph::Resource shadow;
     if (shadowMap) {
         shadow = bind(Slot::Shadow, graph.external("Sun depth", Kind::Depth,
             sun == Sun::Build ? Access::Undefined : shadowReader));
         if (sun == Sun::Build || sun == Sun::Refresh)
             shadow = graph.write(pass(Command::Shadow, "cosmic.sun"), shadow, Access::DepthWrite);
+    }
+
+    rg::Graph::Resource voxels;
+    if (features.voxelLighting) {
+        if (!shadowMap || rays) throw std::invalid_argument("Voxel lighting needs raster shadows");
+        voxels = bind(Slot::Voxels,graph.external("Voxel irradiance",Kind::Buffer,Access::StorageRead));
+        if (sun == Sun::Build || sun == Sun::Refresh) {
+            const auto update = pass(Command::Voxelize,"cosmic.voxelize");
+            voxels = graph.write(update,voxels,Access::ComputeReadWrite);
+            const auto integrate = pass(Command::VoxelLighting,"cosmic.voxelLighting");
+            graph.read(integrate,shadow,shadowReader);
+            voxels = graph.write(integrate,voxels,Access::ComputeReadWrite);
+        }
     }
 
     rg::Graph::Resource world;
@@ -287,6 +300,7 @@ FrameGraph::FrameGraph(Sun sun, bool msaa, Capture capture, Visibility visibilit
             graph.read(light, history[3], Access::Sampled);
         }
         if (shadowMap) graph.read(light, shadow, shadowReader);
+        if (features.voxelLighting) graph.read(light,voxels,Access::StorageRead);
         if (rays) graph.read(light, world, worldRead);
         if (cache && volumeTile) graph.read(light, medium, Access::StorageRead);
         if (cache) {
@@ -304,6 +318,7 @@ FrameGraph::FrameGraph(Sun sun, bool msaa, Capture capture, Visibility visibilit
             skyReader(inject);
             if (rays) graph.read(inject, world, worldRead);
             else graph.read(inject, shadow, shadowReader);
+            if (features.voxelLighting) graph.read(inject,voxels,Access::StorageRead);
             if (cache) {
                 graph.read(inject, surfaces, Access::StorageRead);
                 graph.read(inject, medium, Access::StorageRead);
@@ -353,7 +368,8 @@ FrameGraph::FrameGraph(Sun sun, bool msaa, Capture capture, Visibility visibilit
         auto scene = pass(Command::Scene, "cosmic.forward");
         skyReader(scene);
         if (indirect()) graph.read(scene, indirectCommands, Access::IndirectRead);
-        if (shadowMap) graph.read(scene, shadow, Access::Sampled);
+        if (shadowMap) graph.read(scene, shadow, shadowReader);
+        if (features.voxelLighting) graph.read(scene,voxels,Access::StorageRead);
         hdr = graph.write(scene, hdr, Access::ColorWrite);
         (void)graph.write(scene, depth, Access::DepthWrite);
         if (msaa) {
@@ -821,11 +837,11 @@ void FrameGraph::synchronize(VkCommandBuffer cmd, const rg::Step& step, const Ta
             case Slot::Pixels: buffer.buffer = bindings.pixels; break;
             case Slot::VisibilityReadback: buffer.buffer = bindings.readback; break;
             case Slot::Commands: buffer.buffer = bindings.commands; break;
-            case Slot::Surfaces:
-                buffer.buffer = bindings.surfaces;
+            case Slot::Voxels: case Slot::Surfaces:
+                buffer.buffer = slot == Slot::Voxels ? bindings.voxels : bindings.surfaces;
                 if (barrier.after == Access::ComputeReadWrite) {
-                    // Preserved light masks can have been written by a
-                    // capture from an earlier submission on this queue.
+                    // Fixed voxels and retained light masks can have been
+                    // written by a capture in an earlier submission.
                     buffer.srcStageMask |= VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
                     buffer.srcAccessMask |= VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
                 }

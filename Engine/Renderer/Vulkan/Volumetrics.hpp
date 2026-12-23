@@ -17,7 +17,7 @@ struct Volumetrics {
     static bool supported(const Device& device);
     static void validate(const Fog& fog);
     void init(Device& device, PipelineBatch& batch, std::span<const VkDescriptorSetLayout> layouts, bool cache, RayQuality quality,
-              uint32_t frameCount, bool software);
+                uint32_t frameCount, bool software, bool voxelLighting);
     VkDescriptorSet allocate(Device& device) const;
     void bind(Device& device, VkDescriptorSet set, VkSampler sampler, const Targets& targets,
               const VolumeTargets& previous, const DeferredFrame& deferred, VkBuffer vertices, VkBuffer indices) const;

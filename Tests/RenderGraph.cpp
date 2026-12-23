@@ -1307,6 +1307,28 @@ void framePlans() {
                                                RenderPath::GBuffer,AmbientMode::Off); });
     rejects("Traced sunlight", [] { FrameGraph(Sun::Traced,false,FrameGraph::Capture::None,Vis::Direct,
                                                RenderPath::Forward,AmbientMode::Off,{.rays=true}); });
+    rejects("raster shadows", [] { FrameGraph(Sun::Traced,false,FrameGraph::Capture::None,Vis::Direct,
+                                               RenderPath::GBuffer,AmbientMode::Off,{.rays=true,.voxelLighting=true}); });
+    for (auto path : {RenderPath::Forward,RenderPath::Visibility,RenderPath::GBuffer}) {
+        for (auto sun : {Sun::Build,Sun::Refresh,Sun::Cached}) {
+            FrameGraph g(sun,false,FrameGraph::Capture::Display,Vis::Direct,path,AmbientMode::Off,{.voxelLighting=true});
+            const auto& steps = g.plan().steps;
+            auto find = [&](auto command) {
+                return std::ranges::find_if(steps,[&](const auto& step){ return g.command(step)==command; });
+            };
+            const auto update = find(FrameGraph::Command::Voxelize);
+            const auto integrate = find(FrameGraph::Command::VoxelLighting);
+            require((update != steps.end()) == (sun != Sun::Cached),"Incorrect voxel refresh cadence");
+            if (sun == Sun::Cached) continue;
+            const auto light = find(path == RenderPath::Forward ? FrameGraph::Command::Scene : FrameGraph::Command::Lighting);
+            require(find(FrameGraph::Command::Shadow) < update && update < integrate && integrate < light && light != steps.end() &&
+                    transition(*integrate,Access::DepthWrite,Access::ShaderSample) &&
+                    transition(*update,Access::StorageRead,Access::ComputeReadWrite) &&
+                    transition(*integrate,Access::ComputeReadWrite,Access::ComputeReadWrite) &&
+                    transition(*light,Access::ComputeReadWrite,Access::StorageRead),
+                    "Voxel irradiance was not ordered between shadow and lighting");
+        }
+    }
     for (auto path : {RenderPath::Visibility, RenderPath::GBuffer})
         for (auto mode : {Vis::Direct, Vis::Indirect, Vis::Inspect})
             for (auto ao : {AmbientMode::Off, AmbientMode::Spatial, AmbientMode::Temporal})

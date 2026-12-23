@@ -1,0 +1,90 @@
+#pragma once
+// A dense, camera-independent visibility grid and one first-order
+// directional irradiance record per 4^3 cells. The first eight words
+// locate the grid in world space. Keep the allocation in VoxelLighting
+// consistent with these constants.
+static const uint voxelSide = 128;
+static const uint probeSide = voxelSide/4;
+static const uint voxelCount = voxelSide*voxelSide*voxelSide;
+static const uint voxelHeader = 8;
+static const uint probeWords = 12;
+static const uint firstBounce = probeWords*probeSide*probeSide*probeSide;
+static const uint staticOffset = voxelCount+2*firstBounce;
+uint cellIndex(uint3 cell, uint side) {
+    return cell.x + side*(cell.y + side*cell.z);
+}
+uint voxelIndex(uint3 cell) { return voxelHeader+cellIndex(cell,voxelSide); }
+uint probeIndex(uint3 probe) { return voxelHeader+voxelCount+cellIndex(probe,probeSide)*probeWords; }
+
+#ifdef COSMIC_VOXEL_BUILD
+[[vk::binding(13,0)]] RWStructuredBuffer<uint> field;
+#else
+[[vk::binding(13,0)]] StructuredBuffer<uint> field;
+#endif
+uint4 probeBand(uint first) {
+    return uint4(field[first],field[first+1],field[first+2],field[first+3]);
+}
+
+// The low and high words hold normalized sky and sun responses,
+// independent of HDR camera range. Signed fixed point with 14 fractional
+// bits also works on devices without the shaderFloat16 feature.
+float4 skyBand(uint4 value) { return float4(asint(value<<16)>>16)/16384; }
+float4 sunBand(uint4 value) { return float4(asint(value)>>16)/16384; }
+struct IrradianceSample {
+    float4 skyR, skyG, skyB, red, green, blue;
+    float3 visibility(float3 n) {
+        float4 basis = float4(n,1);
+        return saturate(float3(dot(skyR,basis),dot(skyG,basis),dot(skyB,basis)));
+    }
+    float3 bounce(float3 n) {
+        float4 basis = float4(n,1);
+        return max(0,float3(dot(red,basis),dot(green,basis),dot(blue,basis)));
+    }
+};
+
+IrradianceSample probeLighting(float3 p, float3 face, uint source = 0) {
+    float3 origin = asfloat(probeBand(0)).xyz;
+    float3 scale = asfloat(probeBand(4)).xyz;
+    float3 u = (p-origin)*scale;
+    IrradianceSample result = (IrradianceSample)0;
+    if (any(u < 0) || any(u >= voxelSide)) {
+        result.skyR.w = result.skyG.w = result.skyB.w = 1;
+        return result;
+    }
+    // Scale displacement and plane normals in opposite ways. A probe
+    // behind a wall in world space must remain behind it in grid space.
+    bool medium = dot(face,face) == 0;
+    float3 offsetNormal = medium ? 0 : normalize(face*scale);
+    float3 normal = medium ? 0 : normalize(face/scale);
+    float3 f = clamp((u+offsetNormal*1.25-2.5)*0.25,0,probeSide-1.0001);
+    uint3 base = uint3(f);
+    f -= base;
+    float sum = 0;
+    [loop] for (uint i = 0; i < 8; ++i) {
+        uint3 offset = uint3(i,i>>1,i>>2)&1;
+        uint3 site = base + offset;
+        uint first = source+probeIndex(site);
+        uint4 red = probeBand(first);
+        float4 skyR = skyBand(red);
+        if (skyR.w < 0) continue;
+        uint4 green = probeBand(first+4), blue = probeBand(first+8);
+        float3 w = lerp(1-f,f,float3(offset));
+        float3 delta = float3(site*4)+2.5-u;
+        float weight = w.x*w.y*w.z * (medium ? 1 : smoothstep(-1.0,1.0,dot(normal,delta)));
+        result.skyR += skyR*weight;
+        result.skyG += skyBand(green)*weight;
+        result.skyB += skyBand(blue)*weight;
+        result.red += sunBand(red)*weight;
+        result.green += sunBand(green)*weight;
+        result.blue += sunBand(blue)*weight;
+        sum += weight;
+    }
+    float inv = 1/max(sum,1e-4);
+    result.skyR *= inv;
+    result.skyG *= inv;
+    result.skyB *= inv;
+    result.red *= inv;
+    result.green *= inv;
+    result.blue *= inv;
+    return result;
+}

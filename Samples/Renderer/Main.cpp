@@ -1030,7 +1030,8 @@ void run(const Options& options) {
     double trackTime = options.track.startSeconds.value_or(0);
     double sceneTime = options.sceneTime.value_or(trackTime + double(options.firstFrame)/options.track.fps);
     auto controls = options.lights;
-    auto lighting = controls.apply(renderer->usesSurfaceCache() || reference);
+    auto indirect = [&] { return reference || renderer->usesSurfaceCache() || renderer->info().voxelLighting; };
+    auto lighting = controls.apply(indirect());
     auto toneMap = options.toneMap;
     auto meter = options.meter;
     auto lens = options.lens;
@@ -1210,7 +1211,7 @@ void run(const Options& options) {
             if (event.key.key == SDLK_P && renderer->canPathTrace()) {
                 reference = !reference;
                 renderer->setPathTracing(reference);
-                lighting.ev100 = controls.apply(renderer->usesSurfaceCache() || reference).ev100;
+                lighting.ev100 = controls.apply(indirect()).ev100;
                 cut = true;
                 if (!reference) SDL_SetWindowTitle(window, title);
                 std::cout << (reference ? "Path tracing enabled" : "Raster rendering enabled") << '\n';
@@ -1223,7 +1224,7 @@ void run(const Options& options) {
                 } else {
                     controls.settingIndex = (controls.settingIndex + 1u) % unsigned(std::size(sponza::dayNames));
                     controls.compensation = lighting.compensation;
-                    lighting = controls.apply(renderer->usesSurfaceCache() || reference);
+                    lighting = controls.apply(indirect());
                     rig.bind(lighting);
                     lampRevision = UINT64_MAX;
                 }

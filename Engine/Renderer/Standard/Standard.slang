@@ -65,6 +65,9 @@ float4 materialSurface(float3 uv) {
 [[vk::binding(0, 1)]] StructuredBuffer<InstanceData> instances;
 
 #include "Lighting.slang"
+#ifdef COSMIC_VOXEL
+#include "IrradianceVolume.slang"
+#endif
 
 float3 lightSpace(float3 world) {
     return mul(grid[0].shadow, float4(world, 1)).xyz;
@@ -229,6 +232,23 @@ float4 shadeSurface(float3 p, float3 geometric, float3 n, float4 base,
         diffuse = lerp(diffuse, wetDiffuse, wet);
     }
     float3 indirect = (diffuse + specular) * grid[0].photometry.y;
+#ifdef COSMIC_VOXEL
+    IrradianceSample light = probeLighting(p,geometric);
+    float3 axis = s.wet > 0 ? normalize(lerp(s.n,s.coat,s.wet)) : s.n;
+    float3 access = light.visibility(axis);
+    float3 glossy = lerp(light.visibility(reflect(-s.v,axis)),access,rough*rough);
+    float3 ambient = diffuse*access+specular*glossy;
+    float3 front = broadAlbedo(s.f0,s.diffuse,table);
+    float3 back = 0;
+    if (thinSheet(s)) {
+        SheetAlbedo a = sheetAlbedo(s,rough,false);
+        ambient += a.back*diffuseSky(-s.n)*(light.visibility(-s.n)-access);
+        front = a.front;
+        back = a.back;
+    } else if (s.wet > 0) front = lerp(front,filmDiffuse(s),wet);
+    float3 reflection = front*light.bounce(axis)*diffuseVisibility + back*light.bounce(-axis);
+    indirect = ambient*grid[0].photometry.y + reflection*sunlight*(weatherTransmission(p)/pi);
+#endif
     return float4(exposed(direct + indirect), depth);
 }
 

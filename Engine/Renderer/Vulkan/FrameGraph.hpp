@@ -42,6 +42,7 @@ struct FrameFeatures {
     bool optics{}, captureLens{}, meter{}, software{}, atmosphere{}, defocus{}, motion{};
     RayQuality quality = RayQuality::High;
     bool deformation{}, grouped{}, localExposure{}, picking{}, offscreen{}, sharedTransport{}, textureFeedback{}, textureStreaming{}, decalHistory{};
+    bool voxelLighting{};
 };
 
 // Compile once per combination of enabled passes. No swapchain handles,
@@ -49,7 +50,7 @@ struct FrameFeatures {
 struct Scope;
 class FrameGraph {
 public:
-    enum class Command { UploadPose, Atmosphere, Shadow, RayScene, TracePaths, SurfaceCapture, MediumTransport, SurfaceTransport, Cull,
+    enum class Command { UploadPose, Atmosphere, Shadow, Voxelize, VoxelLighting, RayScene, TracePaths, SurfaceCapture, MediumTransport, SurfaceTransport, Cull,
                          Scene, Visibility, Resolve, TextureFeedback, GBuffer, DepthPyramid, Horizons,
                          Spatial, Temporal, Gather, DirectLight, ReprojectLight, Blur1, Blur2, Blur4, Blur8,
                          Lighting, Scatter, Integrate, ApplyFog, DecalHistory, Antialias, PupilBounds, PupilNear, PupilFar, PupilResolve,
@@ -66,6 +67,7 @@ public:
         VkBuffer histogram{}, exposure{}, previousExposure{}, sky{}, pickReadback{};
         VkImage pickIds{}, pickDepth{};
         VkBuffer textureFeedback{};
+        VkBuffer voxels{};
     };
 
     FrameGraph(Sun sun, bool msaa, Capture capture, Visibility visibility = Visibility::Direct,
@@ -90,7 +92,7 @@ private:
                       PriorDiffuse, PriorSpecular, PriorDirect, PriorGuide,
                       FilterDiffuse, FilterSpecular, FilterDirect,
                       Hdr, Resolved, PriorResolved, ScaleState, PriorState, Depth, Msaa, Shadow, Output, Pixels, Commands, VisibilityReadback,
-                      RayWorld, PreviousReference, Surfaces, Radiance, PreviousRadiance, Ids, Base, Normal, Surface,
+                      RayWorld, PreviousReference, Surfaces, Radiance, PreviousRadiance, Voxels, Ids, Base, Normal, Surface,
                       Velocity, DecalAge, Pyramid, RawAO, SpatialAO, PreviousAO, HistoryAO,
                       Histogram, Exposure, PreviousExposure, Sky, Medium, PreviousScattering, Scattering, Integrated, Fogged,
                       PupilRanges, NearBlur, FarBlur, Defocused, MotionTiles, MotionArea, MotionResult,

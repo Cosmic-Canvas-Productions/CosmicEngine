@@ -51,6 +51,8 @@ void checkWindow(const std::string& prefix) {
     auto visible = load("vis"), clear = load("clear"), half = load("half");
     auto gbuffer = load("gbuf"), forward = load("forward");
     auto hardware = load("hw"), software = load("sw");
+    const auto room = load("room"), dim = load("dim"), reference = load("rear");
+    double measured = 0, expected = 0, error = 0, environmentError = 0, dimError = 0;
     double total = 0, attenuation = 0, outside = 0, primary = 0, geometry = 0, transmission = 0;
     double gError = 0, fError = 0;
     unsigned covered = 0, mismatches = 0;
@@ -74,6 +76,12 @@ void checkWindow(const std::string& prefix) {
             transmission += std::abs(v.z-model.y);
             double rear = Image::luma(clear.rgb[i]);
             total += rear;
+            const auto current = Image::luma(room.rgb[i]), target = Image::luma(reference.rgb[i]);
+            measured += current;
+            expected += target;
+            error += std::abs(current-target);
+            environmentError += std::abs(rear-target);
+            dimError += std::abs(Image::luma(dim.rgb[i])-current*std::exp2(-1/cosine));
             attenuation += std::abs(Image::luma(half.rgb[i]) - rear*std::exp2(-1/cosine));
             primary += Image::luma(visible.rgb[i]);
             gError += Image::luma(glm::abs(visible.rgb[i]-gbuffer.rgb[i]));
@@ -88,6 +96,11 @@ void checkWindow(const std::string& prefix) {
         total < 4000 || primary < 5000 || outside > 2 || attenuation > 0.002*total ||
         fError > 0.015*primary || gError > 0.003*primary)
         throw std::runtime_error("Window transport, blending or visibility regression");
+    std::cout << "Through glass at EV 11, unoccluded " << total << ", raster " << measured
+              << ", path traced " << expected << ", relative attenuation error " << dimError/measured << '\n';
+    if (reference.samples < 192 || expected < 10 || measured < .25*expected || measured > 2*expected ||
+        error > .05*environmentError || dimError > .002*measured)
+        throw std::runtime_error("Occluded sky or attenuation behind the window regressed");
 }
 
 // The 12 mm air gaps cause parallax. Some pixels under the grille see

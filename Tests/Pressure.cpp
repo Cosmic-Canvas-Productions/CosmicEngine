@@ -1,6 +1,7 @@
 #include <Renderer/StandardModel.hpp>
 #include <Assets/Environment.hpp>
 #include <Core/Telemetry.hpp>
+#include "LinearCapture.hpp"
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -281,10 +282,92 @@ void checkPressure(unsigned workers, bool persist) {
     if (Renderer::validationErrors()) throw std::runtime_error("Memory recovery validation errors");
 }
 
+namespace {
+// The large panel is behind the camera. It must still shadow skylight
+// and return its own material color to a receiver facing away from the sun.
+void rasterBounce() {
+    const std::array<Vertex,4> vertices{{
+        {{-1,-1,0},{0,0,1},{0,0}},{{1,-1,0},{0,0,1},{1,0}},
+        {{1,1,0},{0,0,1},{1,1}},{{-1,1,0},{0,0,1},{0,1}}}};
+    const std::array<uint32_t,6> indices{0,1,2,0,2,3};
+    const std::array sources{MeshSource{vertices,indices}};
+    const std::array<uint8_t,4> neutral{195,195,195,255}, red{255,0,0,255}, green{0,255,0,255};
+    const std::array<uint8_t,4> black{0,0,0,255};
+    const std::array<uint8_t,4> surface{128,128,245,0};
+    const std::array layers{TextureLayer{{1,neutral},{1,surface}},TextureLayer{{1,red},{1,surface}},
+                            TextureLayer{{1,green},{1,surface}},TextureLayer{{1,black},{1,surface}}};
+    const std::array table{opaque(0),opaque(1),opaque(2),opaque(3)};
+    const Model model(sources,layers,table,0);
+    auto geometry = model.geometry();
+    const auto programs = shaders(geometry);
+    File capture;
+    capture.name += ".exr";
+    for (auto path : {RenderPath::Visibility, RenderPath::GBuffer, RenderPath::Forward}) {
+        RendererOptions opts;
+        opts.validate = true;
+        opts.optics = false;
+        opts.ambient = AmbientMode::Off;
+        opts.antialiasing = AntiAliasing::Off;
+        opts.rays = RayMode::Off;
+        opts.path = path;
+        opts.pipelineCacheDirectory = "SunMapPipelines";
+        Renderer renderer(OffscreenTarget{128,96},geometry,programs,opts);
+        require(renderer.info().voxelLighting,"Missing raster bounce pipeline");
+        auto world = model.createScene();
+        world->add(0,glm::mat4(1),std::array{0u});
+        View view{{0,0,1.8f},{0,0,0},glm::radians(61.f),0};
+        view.lighting.sunLux = 0;
+        view.lighting.daylight.direction = glm::normalize(glm::vec3(1.f,.15f,-1.f));
+        auto sample = [&](bool update) {
+            require(renderer.render(view,*world,capture.name.c_str()),"Missing voxel frame");
+            require(renderer.sceneStats().voxelLightingUpdated == update,"Incorrect raster bounce invalidation");
+            const LinearCapture frame(capture.name,128,96);
+            glm::vec3 total{};
+            for (int y=40;y<56;++y) for (int x=56;x<72;++x) total += frame.rgb[128*y+x];
+            return total/256.f;
+        };
+        const auto open = sample(true);
+        require(open.g > 0 && open == sample(false),"Stationary raster sky changed");
+        view.eye.x += .03f;
+        sample(false);
+        view.eye.x -= .03f;
+        const auto wall = glm::scale(glm::translate(glm::mat4(1),glm::vec3(0,0,2.1f)),glm::vec3(6));
+        const auto bounce = world->add(0,wall,std::array{3u});
+        const auto closed = sample(true);
+        require(closed.g < .3f*open.g,"Off-camera wall did not block the sky");
+        world->setMaterial(bounce,0,1);
+        const auto redSky = sample(true);
+        require(redSky.r > closed.r+.03f && std::abs(redSky.g-closed.g) < .001f,"Missing sky color bleeding");
+        view.lighting.skyLux = 0;
+        view.lighting.sunLux = 65000;
+        const auto warm = sample(false);
+        world->setMaterial(bounce,0,2);
+        const auto cool = sample(true);
+        world->setVisible(bounce,false);
+        const auto unlit = sample(true);
+        require(glm::length(unlit) < .001f,"The receiver lit its own back face");
+        world->setVisible(bounce,true);
+        sample(true);
+        require(warm.r > .01f && warm.g+warm.b < .001f,"Missing or contaminated red solar reflection");
+        require(cool.g > .01f && cool.r+cool.b < .001f,"Stale opaque material in reflected light");
+        view.lighting.daylight.direction = glm::normalize(glm::vec3(0.7f,.15f,-1.f));
+        sample(true);
+        world->setTransform(bounce,glm::translate(wall,glm::vec3(.02f,0,0)));
+        sample(true);
+        world->setVisible(bounce,false);
+        view.lighting.skyLux = 9000;
+        view.lighting.sunLux = 0;
+        require(glm::length(sample(true)-open) < .001f,"Hiding the blocker retained raster occlusion");
+        std::cout << "Raster sky occlusion " << closed.g/open.g << ", solar bounce " << warm.r << "/" << cool.g << '\n';
+    }
+}
+} // namespace
+
 // The same lighting shaders can run conservatively with a sun map. Prove
 // both paths produce the same image, including a change in sun direction
 // and switching to the reference camera on the same renderer.
 void checkSunMap() {
+    rasterBounce();
     const auto model = panels(false);
     const auto geometry = model.geometry();
     const auto traced = shaders(geometry);
@@ -303,6 +386,7 @@ void checkSunMap() {
         opts.gi = GlobalIllumination::Environment;
         opts.pipelineCacheDirectory = "SunMapPipelines";
         Renderer renderer(OffscreenTarget{289,165},geometry,traced,opts);
+        require(!renderer.info().voxelLighting,"Environment-only mode allocated a volume");
         const bool rays = renderer.info().rays != RayMode::Off;
         auto exercise = [&](bool depth) {
             require(renderer.info().sunShadowMap == depth,"Unexpected sun map allocation");

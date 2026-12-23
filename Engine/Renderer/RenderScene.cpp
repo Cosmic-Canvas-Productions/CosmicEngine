@@ -278,6 +278,9 @@ std::span<const Draw> RenderScene::draws() {
             packet.primitiveIndex = mesh.firstPrimitive + j;
             packet.instanceSlot = i;
             packet.materialIndex = material;
+            // Preserve the library address even when a streaming frame
+            // remaps the GPU material table to a temporary detail slot.
+            packet.material = table[material].parameters;
             packet.castShadow = table[material].castShadow;
             packet.alphaBlend = table[material].alphaBlend;
             packet.masked = table[material].alphaCutoff > 0;

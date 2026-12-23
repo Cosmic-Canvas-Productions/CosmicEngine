@@ -15,6 +15,7 @@
 #include "Picking.hpp"
 #include "Metering.hpp"
 #include "Materials.hpp"
+#include "VoxelLighting.hpp"
 #include "TextureFeedback.hpp"
 #include "DecalHistory.hpp"
 #include "RayScene.hpp"
@@ -153,6 +154,7 @@ struct Frame {
     VkSemaphore acquired{};
     vk::Targets targets;
     vk::SceneBuffers sceneData;
+    vk::VoxelLighting::Plan voxelPlan;
     vk::Buffer textureUpload;
     vk::TextureFeedback::Frame feedback;
     vk::DecalHistory::Regions decals;
@@ -365,6 +367,7 @@ struct Renderer::Impl {
     uint64_t geometryRevision = 1;
     bool customDisplay{}, pendingPresent{};
     vk::Materials materials{device};
+    vk::VoxelLighting voxels{device};
     MaterialCheck materialCheck{};
     VkDevice gpu{};
     SDL_Window* window{};
@@ -412,7 +415,7 @@ struct Renderer::Impl {
     static constexpr size_t sunModes = size_t(vk::FrameGraph::Sun::Traced) + 1;
     std::array<std::optional<vk::FrameGraph>, 16 * 3 * sunModes * 3> graphs;
     uint64_t checkedScene{}, checkedTopology{};
-    uint64_t shadowScene{}, shadowRevision{};
+    uint64_t shadowScene{}, shadowRevision{}, voxelTopology{};
     glm::mat4 shadowProjection{1};
     glm::vec3 shadowDirection{};
     bool profile{}, reuseTargets{};
@@ -658,7 +661,10 @@ void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
             throw std::invalid_argument("Clouds require atmospheric lighting");
         {
             trace::Span stage(trace::Kind::RenderStage,0,"materials");
-            materials.init(geometry,options.atmosphere,options.clouds,!(trace && shaders.rays.tracedSun),sharedSky);
+            const bool rasterGI = !trace && (debug == DebugView::Lit || fogDebug) && options.gi == GlobalIllumination::Automatic &&
+                                  vk::VoxelLighting::supported(device,geometry,shaders.voxels);
+            materials.init(geometry,options.atmosphere,options.clouds,!(trace && shaders.rays.tracedSun),sharedSky,
+                           rasterGI ? &voxels : nullptr);
             if (sharedSky) trace::sample(trace::Kind::ResourceBytes,
                 sizeof(uint32_t)*(Environment::brdfWords+(options.atmosphere ? 0 : Environment::cubeWords)),
                 "reusedLighting");
@@ -709,12 +715,18 @@ void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
     captureLens = options.captureLens;
     if (captureLens && !optics) throw std::invalid_argument("Lens capture requires a lit view with optics");
     vk::PipelineBatch batch(device);
+    if (voxels) {
+        voxels.init(batch,shaders.voxels,materials.layout,sceneDataLayout,geometry,vertices.handle,indices.handle);
+        shaders.fragment = shaders.voxels.forward;
+        shaders.deferred.lighting = shaders.voxels.lighting;
+        std::cout << "Indirect: voxel sky visibility and solar bounce\n";
+    }
     if (sampleTextures) feedback.init(device,batch,sceneDataLayout,deferredLayout,geometry);
     poses.initSkin(device,batch,count,options.gpuSkinning && !(software && trace));
     if (fogDebug || options.volumetrics) {
         if (!deferred || (debug != DebugView::Lit && !fogDebug) || !vk::Volumetrics::supported(device))
             throw std::invalid_argument("Volumetric fog requires deferred lighting and 3D storage images");
-        fog.init(device, batch, {sets, layout.setLayoutCount}, useCache, quality, count, software && trace);
+        fog.init(device, batch, {sets, layout.setLayoutCount}, useCache, quality, count, software && trace, bool(voxels));
     }
     if (useCache) {
         trace::Span stage(trace::Kind::RenderStage,0,"surfaceCache");
@@ -1069,7 +1081,7 @@ vk::FrameGraph& Renderer::Impl::graph(const ViewportState& vp, Capture capture, 
             .deformation = bool(poses), .grouped = !vp.reference && bool(filter.queue),
             .localExposure = bool(exposureGrid), .picking = pick, .offscreen = vp.offscreen, .sharedTransport = shared,
             .textureFeedback = !vp.reference && bool(feedback), .textureStreaming = bool(materials.stream),
-            .decalHistory = !vp.reference && bool(decalHistory)};
+            .decalHistory = !vp.reference && bool(decalHistory), .voxelLighting = !vp.reference && bool(voxels)};
         cached.emplace(sun, device.samples != VK_SAMPLE_COUNT_1_BIT, capture, visibility, path,
                        vp.reference ? AmbientMode::Off : ao.mode, features);
         if (profile) {
@@ -1506,7 +1518,7 @@ void Renderer::Impl::record(ViewportState& vp, Frame& frame, const BackBuffer& o
                               frame.sharedTransport ? cache.output() : cache.previous(), cache.mediumBuffer(),
                               frame.meter.histogram.handle, frame.meter.result.handle, vp.frames[1-vp.nextFrame].meter.result.handle,
                               materials.physical.coefficients.handle,frame.pick.readback.handle,
-                              frame.pick.ids.handle,frame.pick.depth.handle,frame.feedback.readback.handle});
+                              frame.pick.ids.handle,frame.pick.depth.handle,frame.feedback.readback.handle,voxels.data()});
         switch (compiled.command(step)) {
         case Command::Pick:
             picking.record(cmd,frame.pick,sceneLayout,materials.set,frame.sceneData.set,vertices.handle,indices.handle,draws);
@@ -1522,6 +1534,12 @@ void Renderer::Impl::record(ViewportState& vp, Frame& frame, const BackBuffer& o
             break;
         case Command::Shadow:
             materials.recordShadow(cmd, vertices.handle, indices.handle, draws, sceneLayout, frame.sceneData.set);
+            break;
+        case Command::Voxelize:
+            voxels.capture(cmd,materials.set,frame.sceneData.set,frame.voxelPlan,draws);
+            break;
+        case Command::VoxelLighting:
+            voxels.illuminate(cmd,materials.set,frame.sceneData.set,frame.voxelPlan.region);
             break;
         case Command::RayScene:
             tracing.record(device, cmd, frame.rays);
@@ -1756,6 +1774,7 @@ bool Renderer::Impl::render(ViewportState& vp, const View& view, std::span<const
         if (!materials.shadowImage()) sun = Sun::Traced;
         else if (!shadowScene) sun = Sun::Build;
         else if (shadowScene != world->id() || shadowRevision != world->shadowRevision() ||
+                 (voxels && voxelTopology != world->topologyRevision()) ||
                  shadowDirection != view.lighting.daylight.direction) sun = Sun::Refresh;
         else sun = Sun::Cached;
     }
@@ -1908,8 +1927,10 @@ bool Renderer::Impl::render(ViewportState& vp, const View& view, std::span<const
         const auto ages = vp.textureHistory.prepare(stream,vp.previousTextures,history && !vp.reference && deferredLayout);
         frame.textureAges = !ages.empty();
         frame.sceneData.update(device,*world,pending,stream,ages);
-        if (sun == Sun::Build || sun == Sun::Refresh)
+        if (sun == Sun::Build || sun == Sun::Refresh) {
             shadow = sunProjection(*world, view.lighting.daylight.direction);
+            if (voxels) frame.voxelPlan = voxels.prepare(*world,sun == Sun::Build);
+        }
         uint64_t movedLights = 0;
         const bool lightHistory = deferredLayout && history && !vp.reference && !view.resetTransport &&
                                   vp.previousIllumination.tracks(view.lighting,&movedLights);
@@ -2071,8 +2092,11 @@ bool Renderer::Impl::render(ViewportState& vp, const View& view, std::span<const
             shadowDirection = view.lighting.daylight.direction;
             shadowScene = world->id();
             shadowRevision = world->shadowRevision();
+            voxelTopology = world->topologyRevision();
         }
         pending.shadowRendered = sun == Sun::Build || sun == Sun::Refresh;
+        pending.voxelLightingUpdated = voxels && pending.shadowRendered;
+        if (pending.voxelLightingUpdated) voxels.submitted(frame.voxelPlan);
         if (trace) tracing.submitted(frame.rays, *world, pending);
         poses.submitted(frame.pose,*world,pending);
         if (batch) {
@@ -2662,6 +2686,7 @@ RendererInfo Renderer::info() const {
     result.surfaceRevision = impl->surfaceRevision;
     result.presentation = impl->presentClock.status;
     result.sunShadowMap = impl->materials.shadowImage() != VK_NULL_HANDLE;
+    result.voxelLighting = bool(impl->voxels);
     result.surfaceReconnects = impl->surfaceReconnects;
     result.targetRevision = impl->primary.targetRevision;
     result.path = impl->path;

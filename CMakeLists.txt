@@ -148,6 +148,8 @@ add_library(CosmicRenderer STATIC
     Engine/Renderer/Solar.cpp
     Engine/Renderer/Vulkan/Sky.hpp
     Engine/Renderer/Vulkan/Sky.cpp
+    Engine/Renderer/Vulkan/VoxelLighting.hpp
+    Engine/Renderer/Vulkan/VoxelLighting.cpp
     Engine/Renderer/Lighting.hpp
     Engine/Renderer/OpenEXR.hpp
     Engine/Renderer/OpenEXR.cpp
@@ -253,6 +255,8 @@ set(FOG_LIB Engine/Renderer/Deferred.slang Engine/Renderer/GeometryStreams.slang
 foreach(entry IN ITEMS injectCS integrateCS fogPS)
     cosmic_shader(CosmicRenderer Engine/Renderer/Volumetric.slang ${entry} ${FOG_LIB})
 endforeach()
+cosmic_variant(CosmicRenderer Engine/Renderer/Volumetric.slang injectCS voxelInjectCS
+    "-DCOSMIC_VOXEL=1" ${FOG_LIB} Engine/Renderer/Standard/IrradianceVolume.slang)
 cosmic_ray_variant(CosmicRenderer Engine/Renderer/Volumetric.slang injectCS rayInjectCS
     "" ${FOG_LIB})
 cosmic_ray_variant(CosmicRenderer Engine/Renderer/Volumetric.slang injectCS cacheInjectCS

@@ -11,6 +11,14 @@ foreach(entry IN ITEMS resolvePS lightingPS gbufferVS gbufferPoseVS gbufferPS)
 endforeach()
 set(RAY_LIB Engine/Renderer/InstanceData.slang Engine/Renderer/Deferred.slang Engine/Renderer/GeometryStreams.slang ${LIGHTING_LIB} Engine/Renderer/Sampling.slang Engine/Renderer/Microfacet.slang Engine/Renderer/Sheen.slang Engine/Renderer/Film.slang Engine/Renderer/Coverage.slang Engine/Renderer/Medium.slang
     Engine/Renderer/Trace.slang ${STANDARD}/Standard.slang)
+foreach(entry IN ITEMS clearVoxelsCS voxelizeCS integrateVoxelsCS)
+    cosmic_shader(CosmicRenderer ${STANDARD}/VoxelLighting.slang ${entry} ${STANDARD}/IrradianceVolume.slang
+        Engine/Renderer/GeometryStreams.slang Engine/Renderer/Coverage.slang Engine/Renderer/InstanceData.slang)
+endforeach()
+cosmic_variant(CosmicRenderer ${STANDARD}/Standard.slang standardPS voxelPS "-DCOSMIC_VOXEL=1"
+    ${RAY_LIB} ${STANDARD}/IrradianceVolume.slang)
+cosmic_variant(CosmicRenderer ${STANDARD}/StandardDeferred.slang lightingPS voxelLightingPS "-DCOSMIC_VOXEL=1"
+    ${RAY_LIB} ${STANDARD}/IrradianceVolume.slang ${STANDARD}/MaterialChart.slang)
 cosmic_ray_variant(CosmicRenderer ${STANDARD}/StandardDeferred.slang lightingPS rayLightingPS "" ${RAY_LIB})
 cosmic_ray_variant(CosmicRenderer ${STANDARD}/Standard.slang standardPS rayOverlayPS "-DCOSMIC_PANE_DIRECT=1" ${RAY_LIB}
     Engine/Renderer/LightSampling.slang Engine/Renderer/Transport.slang ${STANDARD}/RayMaterial.slang)

@@ -1,4 +1,5 @@
 #include "Materials.hpp"
+#include "VoxelLighting.hpp"
 #include <Assets/TextureMips.hpp>
 #include <Assets/BlockLayout.hpp>
 
@@ -461,7 +462,7 @@ uint64_t Materials::prepareLayers(const Geometry& geometry, uint64_t byteLimit) 
 }
 
 void Materials::init(const Geometry& geometry, bool atmosphere, bool clouds, bool sunMap,
-                     std::shared_ptr<LightingMaps> reuse) {
+                     std::shared_ptr<LightingMaps> reuse, VoxelLighting* voxels) {
     describe(geometry);
     collectLayers(true);
     const auto limit=device.limits.maxImageDimension2D;
@@ -530,7 +531,9 @@ void Materials::init(const Geometry& geometry, bool atmosphere, bool clouds, boo
     physical.init(device,skySampler,atmosphere,clouds);
     constexpr uint32_t count = 5;
     constexpr uint32_t total = Device::materialSamplers+1; // One SH storage buffer at binding 5.
-    VkDescriptorSetLayoutBinding bindings[total]{};
+    if (voxels) voxels->allocate(geometry);
+    const bool volume = voxels && *voxels;
+    VkDescriptorSetLayoutBinding bindings[total+1]{};
     for (uint32_t i = 0; i < count; ++i)
         bindings[i] = {i, type, 1, VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     VkDescriptorSetLayoutCreateInfo desc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
@@ -538,10 +541,13 @@ void Materials::init(const Geometry& geometry, bool atmosphere, bool clouds, boo
                        VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT,nullptr};
     for (uint32_t i = count+1; i < total; ++i)
         bindings[i] = {i,type,1,VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT,nullptr};
-    desc.bindingCount = total;
+    static_assert(total == 13);
+    bindings[total] = {total,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,
+                       VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT,nullptr};
+    desc.bindingCount = total+uint32_t(volume);
     desc.pBindings = bindings;
     check(vkCreateDescriptorSetLayout(device.handle, &desc, nullptr, &layout), "Create material layout");
-    const VkDescriptorPoolSize sizes[] = {{type,Device::materialSamplers},{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1}};
+    const VkDescriptorPoolSize sizes[] = {{type,Device::materialSamplers},{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1+uint32_t(volume)}};
     VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     poolInfo.maxSets = 1;
     poolInfo.poolSizeCount = 2;
@@ -558,7 +564,7 @@ void Materials::init(const Geometry& geometry, bool atmosphere, bool clouds, boo
     VkDescriptorImageInfo images[] = {{sampler, color.view, sampled}, {sampler, surface.view, sampled},
                                       depth, {skySampler, atmosphere ? physical.cube.view : sky.view, sampled},
                                       {skySampler, brdf.view, sampled}};
-    VkWriteDescriptorSet writes[total]{};
+    VkWriteDescriptorSet writes[total+1]{};
     for (uint32_t i = 0; i < count; ++i) {
         writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         writes[i].dstSet = set;
@@ -584,7 +590,10 @@ void Materials::init(const Geometry& geometry, bool atmosphere, bool clouds, boo
     const auto midSurface = halfSurface.view ? VkDescriptorImageInfo{sampler,halfSurface.view,sampled} : images[1];
     writes[count+6] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,set,count+6,0,1,type,&midColor,nullptr,nullptr};
     writes[count+7] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,set,count+7,0,1,type,&midSurface,nullptr,nullptr};
-    vkUpdateDescriptorSets(device.handle,total,writes,0,nullptr);
+    const VkDescriptorBufferInfo field{volume ? voxels->data() : VK_NULL_HANDLE,0,VK_WHOLE_SIZE};
+    writes[total] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,set,total,0,1,
+                     VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,nullptr,&field,nullptr};
+    vkUpdateDescriptorSets(device.handle,desc.bindingCount,writes,0,nullptr);
 }
 
 VkDeviceSize Materials::stagingBytes() const {

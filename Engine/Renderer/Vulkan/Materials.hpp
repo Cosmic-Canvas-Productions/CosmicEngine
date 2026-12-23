@@ -7,6 +7,7 @@
 #include <Assets/Environment.hpp>
 
 namespace cosmic::vk {
+class VoxelLighting;
 
 // Immutable after setup. Descriptor sets, samplers, shadows and dynamic
 // atmosphere remain per binding. The renderer drains before last release.
@@ -31,7 +32,7 @@ public:
     Materials(const Materials&) = delete;
     ~Materials();
     void init(const Geometry& geometry, bool atmosphere, bool clouds, bool sunMap,
-              std::shared_ptr<LightingMaps> reuse = {});
+              std::shared_ptr<LightingMaps> reuse = {}, VoxelLighting* voxels = nullptr);
     // At most two outstanding transfers, each to disjoint array layers.
     // Reclaim each slot only when its own fence signals.
     uint64_t prepareLayers(const Geometry& geometry, uint64_t byteLimit);

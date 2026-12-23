@@ -33,7 +33,8 @@ void embeddedPrograms() {
     for (auto program : {pack.vertex,pack.fragment,pack.shadowVertex,pack.deferred.resolve,
                          pack.deferred.gbufferVertex,pack.deferred.gbufferFragment,pack.deferred.lighting,
                          pack.skyFragment,pack.cutoutShadowVertex,pack.cutoutShadowFragment,pack.cacheOverlayVertex,
-                         pack.rays.classify,pack.rays.grouped,pack.rays.groupedFilm}) code(program);
+                         pack.rays.classify,pack.rays.grouped,pack.rays.groupedFilm,pack.voxels.clear,
+                         pack.voxels.voxelize,pack.voxels.integrate,pack.voxels.forward,pack.voxels.lighting}) code(program);
     auto readsDepth = [](std::span<const uint32_t> words) {
         const spv_reflect::ShaderModule reflection(words.size_bytes(),words.data());
         require(reflection.GetResult() == SPV_REFLECT_RESULT_SUCCESS,"Cannot reflect a standard program");
@@ -45,6 +46,9 @@ void embeddedPrograms() {
         return false;
     };
     require(readsDepth(pack.deferred.lighting) && readsDepth(pack.fragment),"Raster sun visibility needs depth");
+    require(!readsDepth(pack.voxels.voxelize) && readsDepth(pack.voxels.integrate) &&
+            readsDepth(pack.voxels.forward) && readsDepth(pack.voxels.lighting),
+            "Voxel material capture must stay independent of the current sun shadow");
     for (auto program : {pack.deferred.resolve,pack.deferred.gbufferFragment,pack.rays.classify,
                          pack.rays.grouped,pack.rays.groupedFilm,pack.software.selectReceivers})
         require(!readsDepth(program),"A shared or grouped stage reads the raster shadow");
