@@ -4,7 +4,7 @@
 
 This work updates the existing Vulkan and Slang renderer, Cosmic Studio and Player on `main`. The path tracer supplies an independent lighting estimate. The full sampling modes are still available for comparison. The longer-term goal from the [architecture draft](RenderingArchitecture.md#02--render-modes-hardware-and-scalability) is native 1440p at 60 Hz. Reconstructed output gets its own results.
 
-[Using Studio](#using-the-current-work) · [Performance](#measured-performance) · [Image quality](#image-quality) · [Original plan](#plan-for-this-session) · [Baseline](#baseline) · [Progress by time](#progress)
+[Using Studio](#using-the-current-work) · [Performance](#measured-performance) · [Studio timing](#studio-game-view-in-play) · [Image quality](#image-quality) · [Original plan](#plan-for-this-session) · [Baseline](#baseline) · [Progress by time](#progress)
 
 ## Using the current work
 
@@ -84,20 +84,26 @@ The Scene and Game views can now hand off a renderer when switching between pres
 
 ## Image quality
 
-The original 192-sample reference and the repeat reference had identical SHA-256 hashes. The table uses linear Rec.709 luminance from 1280 × 720 EXRs at the same camera, scene time and EV100 11. A ratio of 1 means the patch has the same average luminance as the path tracer. The last column counts individual pixels differing by more than one stop, using a 0.002 offset for deep shadows. The [baseline summary](../out/Tests/RendererReview-1265303/Summary.json) records the exact rectangles. Image links open the corresponding display captures at a larger size where available.
+The original 192-sample reference and the [final repeat](../out/Tests/RendererNight-1265303/final-motion-01/Reference.exr) had identical SHA-256 hashes. The table uses linear Rec.709 luminance from 1280 × 720 EXRs at the same camera, scene time and EV100 11. A ratio of 1 means the patch has the same average luminance as the path tracer. The last column counts individual pixels differing by more than one stop, using a 0.002 offset for deep shadows. The [baseline summary](../out/Tests/RendererReview-1265303/Summary.json) records the exact rectangles. Image links open the corresponding display captures at a larger size where available.
 
 | Garden view 1 | Whole frame | Shaded wall | Sunlit wall | Far arch | Pixels over one stop |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | [High before](../out/Tests/RendererReview-1265303/Native.png) | 0.962 | 0.949 | 0.993 | 0.760 | 5.21% |
-| [High](../out/Tests/RendererNight-1265303/ramp-direct-02/NativeHD.png) | 0.977 | 0.997 | 0.997 | 0.959 | 4.97% |
-| [High reconstructed](../out/Tests/RendererNight-1265303/ramp-direct-02/ScaledHD.png) | 0.980 | 0.964 | 1.001 | 0.944 | 5.89% |
-| [Performance](../out/Tests/RendererNight-1265303/garden-review-01/PerformanceHD.png) | 0.978 | 1.002 | 1.003 | 0.937 | 6.36% |
-| [Voxel GI with traced visibility](../out/Tests/RendererNight-1265303/garden-review-01/VolumeHD.png) | 0.951 | 0.616 | 0.977 | 0.694 | 18.42% |
+| [High](../out/Tests/RendererNight-1265303/final-motion-01/NativeHD.png) | 0.977 | 0.997 | 0.997 | 0.959 | 4.97% |
+| [High reconstructed](../out/Tests/RendererNight-1265303/final-motion-01/ScaledHD.png) | 0.980 | 0.964 | 1.001 | 0.944 | 5.89% |
+| [Performance](../out/Tests/RendererNight-1265303/final-motion-01/PerformanceHD.png) | 0.978 | 1.002 | 1.003 | 0.937 | 6.36% |
+| [Voxel GI with traced visibility](../out/Tests/RendererNight-1265303/final-motion-01/VolumeHD.png) | 0.951 | 0.616 | 0.977 | 0.694 | 18.42% |
 | [Raster before](../out/Tests/RendererReview-1265303/Raster.png) | 4.383 | 13.576 | 1.229 | 8.868 | 92.52% |
-| [Raster with voxel lighting](../out/Tests/RendererNight-1265303/garden-review-01/RasterHD.png) | 1.022 | 0.705 | 0.983 | 0.980 | 17.80% |
+| [Raster with voxel lighting](../out/Tests/RendererNight-1265303/final-motion-01/RasterHD.png) | 1.022 | 0.705 | 0.983 | 0.980 | 17.80% |
 | [Path tracer](../out/Tests/RendererNight-1265303/garden-review-01/ReferenceHD.png) | 1 | 1 | 1 | 1 | 0% |
 
 The largest change is in raster interiors. Much less sky light reaches sheltered surfaces. The low-cost volume still leaves this shaded wall too dark and loses detail around thin geometry. The charted High path is much closer here. Its whole-frame normalized absolute luminance error fell from 11.89% to 11.71%, a smaller improvement than selected patches suggest.
+
+### Motion and night lighting
+
+Ten [additional camera positions](../out/Tests/RendererNight-1265303/final-motion-01/LightingAccuracy.csv) compare final High with the intermediate renderer saved in [gather-base-shots-01](../out/Tests/RendererNight-1265303/gather-base-shots-01), before the later sampling and fog changes. These ten shots have no pre-session measurements. Each uses its own path-traced reference at the same pose. With equal weight per camera, mean absolute log luminance error fell from 0.2609 to 0.2546 stops. The share of pixels over one stop dropped from 2.47% to 2.35%.
+
+Seven cameras improved. The largest gains were at night, including 0.2075 → 0.1870 stops in the near shot. The wet pan, leaves and facade got slightly worse by 0.0014, 0.0026 and 0.0002 stops respectively. The wet pan also showed the largest frame-to-frame difference from the Ultra sequence. Distant secondary lighting can lag behind fast motion.
 
 ## Reproduce the checks
 
@@ -304,3 +310,5 @@ Surface capture and transport averaged 8.95 ms native and 8.92 ms reconstructed.
 - **16:08 UTC** · Completed 5,120 more frames across four 915-frame tours and four 365-frame 4K runs. Added each raw CSV, steady mean and p95, cut maximum, budget misses and renderer allocations to the [extended results](#longer-tour-and-4k-output). The same adaptive cuts, fog and deforming assets are enabled throughout. All cases ran serially on the central Release renderer.
 - **16:09 UTC** · The [new High Play timing](../out/Tests/RendererNight-1265303/studio-high-qhd-02/Lifetime/Lifetime.json) passed 24 cycles and 3,600 frames. On a completed draw, Studio now requests the latest eligible Play frame if the world advanced, using the existing per-view tick limit and visibility checks. Bitmap arrivals improved from 30.00 to 48.17/s. Median interval fell from 33.33 to 20.57 ms. No simulation ticks were lost. The [cadence checks](../out/Tests/RendererNight-1265303/studio-cadence-final-01/Studio/Cadence.json) passed automatic, 15, 30, 60 and 120 Hz, independent split rates, hidden views, minimizing and Stop. A minimized window advanced 61 ticks without drawing.
 - **16:11 UTC** · The [new Performance timing](../out/Tests/RendererNight-1265303/studio-perf-qhd-02/Lifetime/Lifetime.json) passed 24 cycles and 3,600 frames in 60.005 s of steady Play with 7,200 simulation ticks and zero lost. The slowest arrival took 22.82 ms. Arrival p95 rose from 17.44 to 18.35 ms. The two samples had similar mean pacing. All four Play runs now have per-pass GPU, worker, copy and arrival comparisons [above](#studio-game-view-in-play).
+- **16:13 UTC** · Re-rendered all five 1440p Garden images and six linear EXRs with the central binary. All five PNGs match the previously measured captures byte for byte. The 192-sample EXR still matches the pre-session reference. Recomputed the full-resolution lighting table and updated the [image links](#image-quality). Across 36 frames per 448 × 252 shot, RMS change in the High versus Ultra residual was 0.002350 for the hall, 0.022198 on the wet pan and 0.015125 at night, using the square root of Y / (0.18 + Y). These are temporal comparisons against a higher real-time setting. Panning remains the largest difference.
+- **16:13 UTC** · Completed 24 final capture runs, including three 48-frame sequences. Checked every pixel in [ten more poses](../out/Tests/RendererNight-1265303/final-motion-01/LightingAccuracy.csv) against their path-traced references. Seven improved against the intermediate renderer and three regressed slightly. Mean normalized absolute luminance error over those cameras moved from 11.46% to 11.30%.
