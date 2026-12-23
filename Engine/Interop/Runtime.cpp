@@ -763,6 +763,13 @@ int32_t cosmic_view_draw_mapped(CosmicViewport* view, const CosmicViewRequest* r
     });
 }
 
+int32_t cosmic_view_retain_display(CosmicViewport* view, uint32_t* retained) {
+    return protect([&] {
+        require(view && retained,"Missing display reservation arguments");
+        *retained = uint32_t(view->retainDisplay());
+    });
+}
+
 int32_t cosmic_view_exclude(CosmicViewport* view, const uint64_t* ids, uint32_t count) {
     return protect([&] {
         require(view && (!count || ids),"Missing viewport filter");

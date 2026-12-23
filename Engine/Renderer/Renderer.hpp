@@ -800,6 +800,11 @@ public:
     // change or destruction. Copy with renderDisplay for longer lifetimes.
     std::span<const uint32_t> renderMappedDisplay(const View& view, RenderScene& scene,
                                                   DisplayExposure* exposure = nullptr);
+    // Call once after a mapped display to keep its BGRA rows readable
+    // through one more draw at this extent. The next reservation,
+    // reconfiguration, export or shutdown ends the extended lifetime.
+    // If unavailable, finish reading before starting another draw.
+    bool retainMappedDisplay();
     // Save the last published offscreen primary reference before display
     // optics. This does not submit a new sample or change camera history.
     void saveReferenceEXR(const char* filename);

@@ -153,6 +153,9 @@ COSMIC_API int32_t cosmic_view_draw(CosmicViewport*, const CosmicViewRequest*, u
 // Statistics, readings and picks leave the buffer intact.
 COSMIC_API int32_t cosmic_view_draw_mapped(CosmicViewport*, const CosmicViewRequest*, const uint32_t** pixels,
                                            uint32_t count, CosmicViewFrame* output);
+// An accepted reservation extends the last mapped image through the next
+// same-size draw. Complete reads before a rebuild, export or new reservation.
+COSMIC_API int32_t cosmic_view_retain_display(CosmicViewport*, uint32_t* retained);
 COSMIC_API void cosmic_view_close(CosmicViewport*);
 COSMIC_API uint32_t cosmic_view_errors(void);
 

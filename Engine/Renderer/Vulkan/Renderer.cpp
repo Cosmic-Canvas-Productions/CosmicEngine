@@ -371,6 +371,9 @@ struct Renderer::Impl {
     VkDevice gpu{};
     SDL_Window* window{};
     vk::Buffer vertices, indices, pixels;
+    vk::Buffer sparePixels;
+    VkDeviceSize spareCapacity{};
+    bool canRetain{}, retentionFailed{};
     std::vector<uint32_t> convertedDisplay; // Only for mapped reads of RGBA targets.
     vk::DeformationStream poses;
     vk::Picking picking;
@@ -903,7 +906,9 @@ void Renderer::Impl::releaseSurface() {
     swapchain = {};
     presentClock = {};
     device.destroy(pixels);
-    pixelCapacity = 0;
+    device.destroy(sparePixels);
+    pixelCapacity = spareCapacity = 0;
+    canRetain = false;
 }
 
 void Renderer::Impl::destroyView(ViewportState& vp) {
@@ -1778,6 +1783,7 @@ bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<co
     auto mode = Visibility::Direct;
     if (world && !vp.reference && culling.supports(device, draws.size()))
         mode = culling.inspect() ? Visibility::Inspect : Visibility::Indirect;
+    canRetain = false;
     auto type = outputPixels.empty() && !mapped ? Capture::None : Capture::Display;
     if (capture) {
         const std::string_view filename(capture);
@@ -2710,7 +2716,35 @@ std::span<const uint32_t> Renderer::renderMappedDisplay(const View& view, Render
         mapped.size()!=size_t(primary.requested.width)*primary.requested.height)
         throw std::runtime_error("Offscreen display frame was not delivered");
     impl->device.pipelines.afterDisplay(impl->device.handle);
+    impl->canRetain = mapped.data()==impl->pixels.mapped;
     return mapped;
+}
+
+bool Renderer::retainMappedDisplay() {
+    auto& r = *impl;
+    if (!r.canRetain || r.retentionFailed) return false;
+    r.canRetain = false;
+    // The mapped read waited for the producing fence. Only the UI can
+    // still be reading that buffer. Never write into it on the next draw.
+    const auto bytes = VkDeviceSize(r.primary.extent.width)*r.primary.extent.height*4;
+    if (r.spareCapacity < bytes) {
+        // Leave application budgets available to scene assets. A missed
+        // reservation only delays the next draw until the UI finishes.
+        if (r.device.allocationLimit) return false;
+        r.device.destroy(r.sparePixels);
+        r.spareCapacity = 0;
+        try {
+            r.device.buffer(r.sparePixels,bytes,VK_BUFFER_USAGE_TRANSFER_DST_BIT,true);
+        } catch (const VulkanMemoryError&) {
+            r.sparePixels = {};
+            r.retentionFailed = true;
+            return false;
+        }
+        r.spareCapacity = bytes;
+    }
+    std::swap(r.pixels,r.sparePixels);
+    std::swap(r.pixelCapacity,r.spareCapacity);
+    return true;
 }
 
 bool Renderer::render(const View& view, RenderScene& scene, const char* capture) {

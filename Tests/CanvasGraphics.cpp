@@ -128,6 +128,23 @@ void checks(bool temporal,const char* save) {
         const auto mapped=renderer.renderMappedDisplay(view,*scene);
         check(std::ranges::equal(mapped,reference),"Mapped display changed BGRA pixels");
     }
+    const auto single=usage(renderer);
+    renderer.setAllocationLimit(single.second);
+    const auto limited=renderer.renderMappedDisplay(view,*scene);
+    check(!renderer.retainMappedDisplay() && usage(renderer)==single && std::ranges::equal(limited,reference),
+          "An optional display reservation consumed the scene budget");
+    renderer.setAllocationLimit(0);
+    const auto previous=renderer.renderMappedDisplay(view,*scene);
+    if (renderer.retainMappedDisplay()) {
+        check(!renderer.retainMappedDisplay(),"Reserved the same frame twice");
+        widgets[1].value=.125f;
+        const auto next=renderer.renderMappedDisplay(view,*scene);
+        check(previous.data()!=next.data() && std::ranges::equal(previous,reference) &&
+              !std::ranges::equal(previous,next),"Next draw overwrote a retained display");
+        widgets[1].value=circle.value;
+        draw();
+        check(out==reference,"Restoring the original canvas changed its pixels");
+    }
     auto active=usage(renderer);
     auto at=[](uint32_t x,uint32_t y){return size_t(y)*w+x;};
     expect(out,at(2,2),opaque(dark));

@@ -36,6 +36,7 @@ struct CosmicViewport final {
     void previewLighting(CosmicStamp expected, const cosmic::scene::EnvironmentSettings& settings);
     CosmicViewFrame draw(const CosmicViewRequest& request, std::span<uint32_t> pixels,
                          std::span<const uint32_t>* mapped = nullptr);
+    bool retainDisplay() { return renderer && renderer->retainMappedDisplay(); }
     CosmicViewStats statistics() const;
     CosmicViewProfile profile() const;
     CosmicViewReadings readings() const;
