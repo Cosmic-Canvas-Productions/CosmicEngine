@@ -48,11 +48,19 @@ float3 sampleMirror(float3 origin, SurfaceBRDF s, float3 face, float rough, bool
     distance = 0;
     SurfaceBRDF selected = coat ? coatLobe(s) : s;
     float3 l = visibleReflection(selected, nextPair(rng));
-    if (dot(selected.n,l) <= 0 || dot(face,l) <= 0) return 0;
-    float3 value = sampleGlossy(origin, l, rough, rng, distance);
-    s.diffuse = 0;
-    float3 response = coat ? evaluateFilm(s,l) : sharpResponse(s,l);
-    return value * response / max(reflectionDensity(selected,l), 1e-12);
+    float nl = saturate(dot(selected.n,l));
+    if (nl <= 0 || dot(face,l) <= 0) return 0;
+    // The projected GGX lobe and VNDF sampling PDF contain the same
+    // distribution term. Only Fresnel and the masking ratio survive.
+    float nv = selected.nv, a2 = selected.alphaSquared;
+    float gv = sqrt(nv*nv*(1-a2) + a2);
+    float gl = sqrt(nl*nl*(1-a2) + a2);
+    float3 h = (s.v+l)*rsqrt(max(dot(s.v+l,s.v+l),1e-10));
+    float vh = saturate(dot(s.v,h));
+    float3 f = coat ? float3(dielectricFresnel(vh,grid[0].filmRecycle.w))
+                    : (1-s.weave.x)*(s.f0+(1-s.f0)*pow(1-vh,5.0));
+    float3 weight = f * (nl*(nv+gv)/max(nl*gv+nv*gl,1e-8));
+    return weight * sampleGlossy(origin,l,rough,rng,distance);
 }
 
 float4 cacheLighting(float2 pixel, float3 p, float3 face, float3 n, float4 base, float4 surface, float z) {
@@ -509,6 +517,9 @@ LightSamples gatherWork(float4 position, bool burst, bool reduced) {
         if (!separate && s.wet < 1 && !reverse) spec += transport*sharpResponse(s,d);
     }
     spec *= (1 - s.wet) / float(rays);
+#ifndef COSMIC_BROAD_GATHER
+    // Broad variants receive only dry receivers with roughness >= .48.
+    // Exclude the entire secondary reflection integrator at compile time.
     if ((separate && s.wet < 1) || s.wet > 0) {
         uint specularRays = camera.history == 0 ? (camera.raySamples == 4 ? 3u : 2u) : (s.wet > 0 ? max(1u,rays / 2) : 1);
         for (uint j = 0; j < specularRays; ++j) {
@@ -517,12 +528,15 @@ LightSamples gatherWork(float4 position, bool burst, bool reduced) {
             float hitDistance = 0;
             if (separate && s.wet < 1)
                 spec += (1-s.wet) * sampleMirror(start,s,face,rough,false,rng,hitDistance) / float(specularRays);
+#ifndef COSMIC_BASE_GATHER
             if (s.wet > 0)
                 spec += s.wet * sampleMirror(start,s,face,grid[0].film.z,true,rng,hitDistance) / float(specularRays);
+#endif
             distance += hitDistance;
         }
         distance /= float(specularRays);
     }
+#endif
     LightSamples result;
     float3 mean = integratedDiffuse(s,rough);
     result.diffuse = float4(min(exposed(irradiance / (max(mean,1e-6)*float(rays))),65504), float(rays));
