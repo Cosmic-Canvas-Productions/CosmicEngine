@@ -2,6 +2,8 @@
 
 For the active lighting paths, benchmark controls, water, fog and camera settings, see [Sponza lighting, cameras and image quality](Transport.md).
 
+For editing levels, start with [Studio lighting](Studio.md#light-a-scene). The [renderer worklog](RendererWorklog.md) records measured performance, image comparisons and validation results.
+
 This page describes the running renderer. The [rendering architecture draft](RenderingArchitecture.md) records approved directions, proposed technical designs and open decisions.
 
 **Status** — Use the Y-up Sponza FBX for new renderer work. The Windows x64 sandbox opens the courtyard by default. Press 1, 2 or 3 for reproducible courtyard, gallery and arcade views. The procedural orrery remains a regression case for animated draws.

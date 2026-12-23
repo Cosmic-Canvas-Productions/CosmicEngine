@@ -1,5 +1,7 @@
 # Cosmic renderer progress and handoff
 
+For the 23 December integration, see the [renderer worklog](RendererWorklog.md) and [Studio lighting controls](Studio.md#light-a-scene). This page records the earlier handoff.
+
 13 December 2026 · Windows x64 · C++23, Vulkan 1.3 and Slang
 
 **Native and managed samples use the [shared engine loop](EngineCore.md).** The renderer can already run multiple independent projects. The [Sponza walkthrough](../Showcase.cmd) exercises visual quality. [Lightwell](../Samples/Lightwell) is a small playable game with its own [editable level](UsingRenderer.md#edit-a-level), cameras, object selection and simulation. It builds from the [local development kit](../build/Cosmic-124/Cosmic-Windows-x64-Release.zip) without the engine checkout or Sponza assets. The [Orbit player](Managed.md) exercises the same renderer with a serialized scene and C# script components.

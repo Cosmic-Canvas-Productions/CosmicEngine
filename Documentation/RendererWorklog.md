@@ -10,6 +10,28 @@ Run [OpenStudio.cmd](../OpenStudio.cmd) as usual. **Tools → Scene lighting and
 
 In **Weather**, try **After rain** on an existing opaque material. In **Camera**, enable the focus controls and use **Pick focus in view** on a visible surface. To light a subject with a spot, choose **Spot Light** and **Aim at surface**. Open **Assets → Material graph** to select a surface model next to the preview shape. See [Studio lighting and preview controls](Studio.md#light-a-scene) for details.
 
+**Scene → Perspective** and **Game → Preview** now offer **Isolate lighting** and a progressive **Path traced still** on supported devices. Switch on **Compare** to slide between the real-time and path-traced images. Move the camera to return to an interactive preview, then release to refine the new shot. Save the displayed still as PNG or the linear lighting as EXR. [Studio comparison](../out/Tests/RendererNight-1265303/studio-live-path-01/Studio/Compare.png) · [Reframed shot](../out/Tests/RendererNight-1265303/studio-live-path-01/Studio/PanCompared.png)
+
+## Image quality
+
+The original 192-sample reference and the repeat reference had identical SHA-256 hashes. The table uses linear Rec.709 luminance from 1280 × 720 EXRs at the same camera, scene time and EV100 11. A ratio of 1 means the patch has the same average luminance as the path tracer. The last column counts individual pixels differing by more than one stop, using a 0.002 offset for deep shadows. The [baseline summary](../out/Tests/RendererReview-1265303/Summary.json) records the exact rectangles. Image links open the corresponding display captures at a larger size where available.
+
+| Garden view 1 | Whole frame | Shaded wall | Sunlit wall | Far arch | Pixels over one stop |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [High before](../out/Tests/RendererReview-1265303/Native.png) | 0.962 | 0.949 | 0.993 | 0.760 | 5.21% |
+| [High](../out/Tests/RendererNight-1265303/ramp-direct-02/NativeHD.png) | 0.977 | 0.997 | 0.997 | 0.959 | 4.97% |
+| [High reconstructed](../out/Tests/RendererNight-1265303/ramp-direct-02/ScaledHD.png) | 0.980 | 0.964 | 1.001 | 0.944 | 5.89% |
+| [Performance](../out/Tests/RendererNight-1265303/garden-review-01/PerformanceHD.png) | 0.978 | 1.002 | 1.003 | 0.937 | 6.36% |
+| [Voxel GI with traced visibility](../out/Tests/RendererNight-1265303/garden-review-01/VolumeHD.png) | 0.951 | 0.616 | 0.977 | 0.694 | 18.42% |
+| [Raster before](../out/Tests/RendererReview-1265303/Raster.png) | 4.383 | 13.576 | 1.229 | 8.868 | 92.52% |
+| [Raster with voxel lighting](../out/Tests/RendererNight-1265303/garden-review-01/RasterHD.png) | 1.022 | 0.705 | 0.983 | 0.980 | 17.80% |
+| [Path tracer](../out/Tests/RendererNight-1265303/garden-review-01/ReferenceHD.png) | 1 | 1 | 1 | 1 | 0% |
+
+The largest change is in raster interiors. Much less sky light reaches sheltered surfaces. The low-cost volume still leaves this shaded wall too dark and loses detail around thin geometry. The charted High path is much closer here. Its whole-frame normalized absolute luminance error fell from 11.89% to 11.71%, a smaller improvement than selected patches suggest.
+
+<details>
+<summary>Earlier checkpoints and short-run timings</summary>
+
 ## 12:07 UTC checkpoint
 
 The first 46 commits through `45d9b20` are on `main`. StudioKit Release includes the new camera, weather, local light, material and glass controls. The software edge correction is in the native tests and will enter the next host build. Work is continuing on the cost of the Balanced preset and animated geometry. Evidence links point to local captures in the shared workspace.
@@ -33,6 +55,8 @@ All changes through `ed4383b` are on `main`. See the [editor view](../out/Tests/
 | [Raster volume](../out/Tests/RendererNight-1265303/voxel-masks-04/Garden.csv) | 13.94 ms | 1440p native, 191 steady frames after frame 8 |
 
 These are early offscreen measurements on the local RTX 5070 Ti. The automatic path favors the surface cache on supported, charted assets. It is still over the 16.67 ms target. The lower-cost volume has coarser reflections and occlusion. In the [night garden before](../out/Tests/RendererNight-1265303/lamps-full-01/RNightPNG.png) and [after raster shadows](../out/Tests/RendererNight-1265303/voxel-masks-04/RNightPNG.png), the same camera and exposure reveal how much light had been reaching occluded surfaces. The final comparisons will cover longer runs.
+
+</details>
 
 ## Plan for this session
 
@@ -178,3 +202,4 @@ Surface capture and transport averaged 8.95 ms native and 8.92 ms reconstructed.
 - **14:35 UTC** · Studio now suspends path tracing during interactive camera movement, transform previews and lighting scrubs. On release it resumes the requested sample target and rebuilds an open comparison from the new view. Ordinary Scene motion also queues a final stationary frame. `studio-live-path-01` passed the Windows camera pan, split refresh, stale movement, Escape, undo/redo and image checks. A cancelled lighting edit returned exactly to its original path-traced frame. The first 43 native checks have passed.
 - **14:47 UTC** · Repaired the prefab path for authored lamps. Prefabs now use format 2 only for spot or moving lights, decode the same light fields as scene 5 and tell project inspection the reader requirement. Legacy point lights stay in format 1. Imported model assemblies allow validated local lights. The central Release prefab test passed two placements plus undo, a mislabeled version rejection, 96,964 shuffled links and 172 simulated allocation failures. The 92-test renderer run continues independently.
 - **14:52 UTC** · Full rigid glTF scene imports now bring [punctual lights](https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_lights_punctual/README.md) into the same renderer. A new stage uses its authored sun and automatic metering. Reusable models place only their lamps and leave level lighting intact. Central Release import tests passed parent scaling, color, candela, range, sun orientation, unreferenced nodes, prefab persistence, legacy recipes, mesh subsets and 11 bad inputs. A 1 mm source and 100 km default range approximate an ideal point. Character extraction remains separate. Updated Content, Models and Prefabs guides.
+- **15:00 UTC** · Recomputed all six luminance regions from the EXRs against the original reference. The repeated reference matched byte for byte. High shaded-wall luminance reached 99.67% and the far arch 95.89% of reference, up from 94.86% and 75.99%. Whole-image error remains visible. Added the comparison table above and linked it from the renderer guides. StudioKit Release passed with the imported-light changes, and the new managed placement check compiled without warnings. Native renderer regressions and a separate raster shadow edge test are in progress.
