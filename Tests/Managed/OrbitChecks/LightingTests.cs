@@ -116,6 +116,30 @@ internal static partial class Checks
             var defaults=Read();
             Require(!s.Dirty && !pane.Authored && pane.Value==defaults && defaults.SunLux==2400 &&
                 defaults.Ev100==9 && defaults.ToneMap==DisplayCurve.ACES,"Unauthored daylight changed");
+            if (mode=="auto" && host.Scene.CanPathTrace)
+            {
+                var scene=host.Scene;
+                scene.TraceStill(8);
+                await Frame(scene,"SceneTrace");
+                var original=scene.Shown.Camera;
+                Require(scene.PathSamples==8 && !s.Dirty,"Still preview changed the scene");
+                scene.TraceStill(512);
+                await Until(()=>scene.PathSamples>8 || scene.Failed,"Scene did not keep tracing",30);
+                uint? moved=null;
+                void Observe(WorldView view)
+                {
+                    if (view.Displayed==view.CameraVersion) moved??=view.PathSamples;
+                }
+                scene.Presented+=Observe;
+                scene.SetCamera(original with {Eye=original.Eye+new Vector3(.3f,0,0)});
+                await Until(()=>moved!=null || scene.Failed,"No sample after moving the camera",30);
+                scene.Presented-=Observe;
+                Require(moved==1,"Moving the camera did not reset the path history");
+                scene.TraceStill(0);
+                scene.SetCamera(null);
+                await Frame(scene,"SceneRestored");
+                Require(scene.PathSamples==0 && !s.Dirty,"Camera inspection changed the scene");
+            }
             Click(pane.Presets["Golden"]);
             var golden=Read();
             Require(s.Dirty && pane.Authored && golden==pane.Value && golden.SunLux==14000 &&
@@ -220,8 +244,36 @@ internal static partial class Checks
                 .SequenceEqual(File.ReadAllBytes(Path.Combine(folder,"High.screen.png"))),"High failed to restore the saved view");
             Require(!File.ReadAllBytes(Path.Combine(folder,"Performance.screen.png"))
                 .SequenceEqual(File.ReadAllBytes(Path.Combine(folder,"High.screen.png"))),"Performance mode failed to change sampling");
+            if (mode=="auto" && host.Game.CanPathTrace)
+            {
+                var game=host.Game;
+                var progress=new List<uint>();
+                void Count(WorldView view)=>progress.Add(view.PathSamples);
+                game.Presented+=Count;
+                game.TraceStill(8);
+                await Frame(game,"Reference");
+                Require(game.PathSamples==8 && game.Statistics.LightingMode==LightingPath.PathTracing &&
+                    progress.Count>=3 && progress[0]==1 && game.Statistics.Passes.IndirectMs==0 &&
+                    !s.Dirty && p.State.Revision==stamp,"Did not accumulate a full-resolution Game reference");
+                game.TraceStill(32);
+                await Frame(game,"Extended");
+                game.Presented-=Count;
+                Require(game.PathSamples==32 && progress.Zip(progress.Skip(1)).All(pair=>
+                    pair.Second>pair.First && pair.Second-pair.First<=4),
+                    "Extending a still interrupted the progressive sequence");
+                Console.WriteLine("Game samples per pixel "+string.Join(",",progress));
+                game.TraceStill(512);
+                await Until(()=>game.PathSamples>32 || game.Failed,"Missing first batch after extension",30);
+                game.TraceStill(0);
+                await Frame(game,"AfterTrace");
+                Require(game.PathSamples==0 && !game.Failed && host.Queue.Allocations==allocations &&
+                    File.ReadAllBytes(Path.Combine(folder,"AfterTrace.screen.png"))
+                    .SequenceEqual(File.ReadAllBytes(Path.Combine(folder,"High.screen.png"))),
+                    "Cancelling a still recreated the viewport or lost the saved real-time frame");
+            }
             host.Game.Configure(start with {Raster=true,Statistics=true});
             await Frame(host.Game,"Raster");
+            Require(!host.Game.CanPathTrace,"Offered a path trace with rays disabled");
             var raster=host.Game.Statistics;
             Require(!s.Dirty && p.State.Revision==stamp && host.Game.Settings.Raster && !host.Scene.Settings.Raster &&
                 raster.LightingMode==LightingPath.RasterVoxels && raster.Passes.GatherMs==0,
@@ -311,6 +363,15 @@ internal static partial class Checks
             await Frame(host.Game,"Weather");
             Require(File.ReadAllBytes(Path.Combine(folder,"WetHigh.screen.png"))
                 .SequenceEqual(File.ReadAllBytes(Path.Combine(folder,"Weather.screen.png"))),"Weather changed after reopening");
+            if (mode=="auto" && host.Game.CanPathTrace)
+            {
+                host.Game.TraceStill(8);
+                await Frame(host.Game,"ReferenceWeather");
+                Require(host.Game.PathSamples==8 && Read()==authored && !s.Dirty,
+                    "Tracing the weather preview changed camera settings");
+                host.Game.TraceStill(0);
+                await Frame(host.Game,"RestoredWeather");
+            }
             await SpotlightAuthoring(host,output,defaults,Frame);
             Require(failures.Count==0,string.Join(", ",failures));
             Console.WriteLine("Passed Studio lighting, live preview, stale and cancelled gestures, history, save and Game view.");

@@ -169,7 +169,8 @@ internal sealed partial class WorldView
         {
             var p=Statistics;
             string pace=session.Player.Stream.Running ? $"{Rate:0} fps" : session.State.Playing ? "Paused" : "Edit";
-            string shading=Settings.Shading==Shading.Lit ? $"Lit · {Settings.Quality}" : Settings.Shading.ToString();
+            string shading=p.LightingMode==LightingPath.PathTracing ? $"{PathSamples} spp" :
+                Settings.Shading==Shading.Lit ? $"Lit · {Settings.Quality}" : Settings.Shading.ToString();
             var cost=p.GpuMs<0 ? "" : $"GI passes     {p.Passes.IndirectMs:0.00} ms     Shading     {p.Passes.ShadingMs:0.00} ms\n";
             stats.Text=$"{shading}     {p.Resolution(renderWidth,renderHeight)}     {pace}\n{p.Lighting}\n"+
                 $"GPU     {p.GpuTime}      VRAM allocated     {p.Allocated/1048576d:0} MiB\n"+cost+

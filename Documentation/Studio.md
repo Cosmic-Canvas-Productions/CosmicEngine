@@ -97,6 +97,14 @@ To try a gamepad, turn on **Game → Preview → Controller input**, start Play 
 
 **Follow display** uses the Windows display mode under the view, up to 120 fps. Fixed limits of 15, 30, 60 and 120 fps are available per view. Lower the limit on a second view to save GPU time. All panels share the 120 Hz simulation. Studio renders visible views and can present identical Game requests from one readback. The FPS readout counts frames handed to Avalonia. The display and desktop compositor can show fewer frames. The GPU and memory numbers refer to the view's Vulkan renderer and exclude desktop composition and other renderers.
 
+### Render a still
+
+In Edit mode use **Scene → Perspective → Path traced still** or **Game → Preview → Path traced still**. Choose 8 samples per pixel for a quick look. A higher target such as 128 or 512 gives indirect light, glossy reflections, glass and soft focus more time to converge. Some bright reflections still need many samples. The option requires a lit perspective view with an available ray-tracing pipeline. Turn off **Use raster lighting** first.
+
+The viewport shows the current sample count and updates progressively at the selected output size. Increase the target to continue from those samples. Moving the camera or editing the scene restarts the accumulation. **Real time** returns to the view's lighting preset. Starting Play also ends the preview. The sample target is temporary and leaves the saved scene and layout alone.
+
+**Save…** on the progress panel or **Save frame as PNG…** in either menu captures the displayed frame at the moment you click. The file excludes Studio overlays. For [linear EXR or a repeatable reference](Renderer.md#compare-a-saved-scene), render the saved game camera with the central Player.
+
 ## Light a scene
 
 Open **Tools → Scene lighting and exposure** or choose the same command in the Scene shading or Game preview menu. The Lighting tab docks beside the Inspector. Work in **Lit** mode to see the result. Changes affect the whole scene, including the Game camera.

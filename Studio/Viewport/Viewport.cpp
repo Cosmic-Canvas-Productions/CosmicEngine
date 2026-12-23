@@ -80,7 +80,7 @@ std::unique_ptr<CosmicViewSource> CosmicViewport::sync(const scene::Session& sce
                                                        content::LibraryPtr library, CosmicStamp current,
                                                        const CosmicViewDrag& gesture,
                                                        content::CharacterPtr character,const CosmicViewMotion* animation) {
-    available = false;
+    available = sampled = false;
     latest.reset();
     picked.reset();
     hiddenLights.fill(false);
@@ -241,7 +241,7 @@ CosmicViewFrame CosmicViewport::draw(const CosmicViewRequest& request, std::span
     const OffscreenTarget output{request.width,request.height};
     checkSize(output);
     if (!available) throw std::logic_error("Publish a scene before rendering");
-    if ((request.flags & ~(31u | COSMIC_VIEW_ORTHOGRAPHIC)) || request.samples == 0 || request.samples > 32 ||
+    if ((request.flags & ~(31u | COSMIC_VIEW_REFERENCE | COSMIC_VIEW_ORTHOGRAPHIC)) || request.samples == 0 || request.samples > 32 ||
         pixels.size() != size_t(output.width)*output.height)
         throw std::invalid_argument("Invalid Studio display request");
     const bool pick = (request.flags & COSMIC_VIEW_PICK) != 0;
@@ -256,6 +256,13 @@ CosmicViewFrame CosmicViewport::draw(const CosmicViewRequest& request, std::span
         cut = true;
     }
 
+    const bool reference=(request.flags&COSMIC_VIEW_REFERENCE) && renderer->canPathTrace();
+    if (reference != bool(displayed && displayed->pathSamples)) {
+        // The output history belongs to one camera integrator. Return to
+        // the same settled real-time lighting as opening this scene.
+        cut=restartLighting=true;
+    }
+    renderer->setPathTracing(reference);
     View view{};
     view.setCamera(pose);
     if (request.flags & COSMIC_VIEW_ORTHOGRAPHIC) {
@@ -269,9 +276,14 @@ CosmicViewFrame CosmicViewport::draw(const CosmicViewRequest& request, std::span
         cut=restartLighting=true;
     // Only the small cursor copy needs the project gate. Run the curve
     // evaluator and deformation jobs on the viewport side after releasing it.
-    if (cast) cast->sample(frames,120,workers.get());
     auto& target=targetScene();
-    if (previewObject) preview.apply(target,previewLocal);
+    // Additional samples of a frozen publication must leave the world
+    // revision untouched, including skinned actors and isolated objects.
+    if (!sampled || !reference) {
+        if (cast) cast->sample(frames,120,workers.get());
+        if (previewObject) preview.apply(target,previewLocal);
+        sampled=true;
+    }
     const auto lights=previewObject ? preview.lights() : bindings().lights();
     std::array<PointLight,64> active;
     size_t count=0;
@@ -288,7 +300,9 @@ CosmicViewFrame CosmicViewport::draw(const CosmicViewRequest& request, std::span
     const bool lampsChanged=!std::ranges::equal(visible,displayedLights);
     const bool settle=(request.flags&COSMIC_VIEW_SETTLE_LIGHTING) && !previewObject &&
                       (displayedLighting!=environment || lampsChanged || previewedLamps);
-    const auto samples=settle ? std::max(request.samples,8u) : request.samples;
+    // The Studio worker submits short batches and yields to the UI
+    // between them. Never turn its first path sample into eight draws.
+    const auto samples=settle && !reference ? std::max(request.samples,8u) : request.samples;
     const bool snapshot = settle || (request.flags & COSMIC_VIEW_SNAPSHOT) != 0;
     if (!snapshot && stamp.tick>lastDrawTick && !cut)
         view.deltaSeconds=float(double(stamp.tick-lastDrawTick)/120.0)/request.samples;
@@ -327,13 +341,14 @@ CosmicViewFrame CosmicViewport::draw(const CosmicViewRequest& request, std::span
             picked = hit->hit;
         }
     }
-    displayedExposure=CosmicViewExposure{reading.ev100,reading.targetEV,reading.compensation,uint32_t(reading.automatic)};
+    displayed=CosmicViewReadings{{reading.ev100,reading.targetEV,reading.compensation,uint32_t(reading.automatic)},
+                                 uint32_t(renderer->canPathTrace()),reference ? renderer->sceneStats().pathSamples : 0u};
     return result;
 }
 
-CosmicViewExposure CosmicViewport::exposure() const {
-    if (!displayedExposure) throw std::logic_error("The viewport has not rendered");
-    return *displayedExposure;
+CosmicViewReadings CosmicViewport::readings() const {
+    if (!displayed) throw std::logic_error("The viewport has not rendered");
+    return *displayed;
 }
 
 CosmicCanvasStats CosmicViewport::canvasStats() const {
@@ -395,7 +410,8 @@ CosmicViewProfile CosmicViewport::profile() const {
     const auto memory = renderer->memoryStats();
     return {{scene.submissionId,memory.allocatedBytes(),memory.transientBytes,gpuMs,scene.host.wait,
              scene.host.capture,scene.instanceUploads,scene.pickDraws,scene.skinnedVertices,scene.viewPhase},
-            memory.rasterWidth,memory.rasterHeight,lightingMode,uint32_t(timestamps),gpuTimes};
+            memory.rasterWidth,memory.rasterHeight,scene.pathSamples ? uint32_t(COSMIC_LIGHT_REFERENCE) : lightingMode,
+            uint32_t(timestamps),gpuTimes};
 }
 
 void CosmicViewport::exclude(std::span<const uint64_t> ids) {

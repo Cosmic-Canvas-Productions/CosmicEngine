@@ -1,0 +1,133 @@
+namespace Cosmic.Studio;
+
+internal sealed partial class WorldView
+{
+    // A reference is a local inspection tool. Reopening the workspace or
+    // entering Play must never opt a game into tracing thousands of paths.
+    internal uint PathGoal {get;private set;}
+    internal uint PathSamples {get;private set;}
+    internal bool CanPathTrace=>deviceCanTrace && Loaded && !Failed && !session.State.Playing &&
+        SupportsReference;
+    private bool SupportsReference=>Settings.Shading==Shading.Lit && !Settings.Parallel &&
+        !session.Options.Raster && !Settings.Raster;
+    private bool deviceCanTrace;
+    private uint previousBatch;
+    private bool MorePaths=>PathGoal>PathSamples && PathSamples!=0;
+    private readonly TextBlock pathCount=Label("",12,Fore,true);
+    private readonly ProgressBar pathProgress=new(){Height=3,Minimum=0,ShowProgressText=false,Foreground=Warn,Background=Rule};
+    private Border pathPanel=null!;
+    private Button saveStill=null!;
+
+    private void PathControls()
+    {
+        pathCount.Hint("Samples per pixel in the displayed frame");
+        saveStill=ActionButton("Save…",()=>_=session.TryAsync(SaveStill),"Save the displayed image without editor overlays");
+        var done=ActionButton("Real time",()=>TraceStill(0),"Stop tracing and return to real-time lighting",true);
+        var status=Column(pathCount,pathProgress);
+        status.Width=155;
+        status.Spacing=4;
+        status.VerticalAlignment=VerticalAlignment.Center;
+        pathPanel=Surface(Row(status,saveStill,done),Brush("#ed161619"),8,6);
+        pathPanel.HorizontalAlignment=HorizontalAlignment.Left;
+        pathPanel.VerticalAlignment=VerticalAlignment.Bottom;
+        pathPanel.Margin=new(12);
+        pathPanel.IsVisible=false;
+        pathPanel.PointerPressed+=(_,e)=>e.Handled=true;
+        Area.Children.Add(pathPanel);
+    }
+
+    private void PathMenu(ItemsControl menu)
+    {
+        var entry=Option(menu,"Path traced still",active:PathGoal!=0,enabled:CanPathTrace || PathGoal!=0);
+        if (!CanPathTrace)
+            ToolTip.SetTip(entry,"Requires a lit perspective view with ray tracing in Edit mode.");
+        Option(entry,"Real time",()=>TraceStill(0),PathGoal==0);
+        foreach (uint samples in new uint[]{8,32,128,512,2048})
+            Option(entry,$"{samples} samples per pixel",()=>TraceStill(samples),PathGoal==samples,CanPathTrace);
+        Option(menu,"Save frame as PNG…",()=>_=session.TryAsync(SaveStill),enabled:Loaded && !Failed);
+    }
+
+    private void ClearPaths()
+    {
+        PathGoal=PathSamples=previousBatch=0;
+        pathPanel.IsVisible=false;
+    }
+
+    internal void TraceStill(uint samples)
+    {
+        if (samples!=0 && (!CanPathTrace || samples is not (8 or 32 or 128 or 512 or 2048)))
+            throw new InvalidOperationException("Choose a supported sample count in a lit, ray-capable Edit view.");
+        if (samples==PathGoal && !Failed) return;
+        // A higher target continues the same sequence. Any restart must
+        // discard an in-flight batch before displaying the next image.
+        bool extend=PathGoal>0 && samples>PathGoal;
+        PathGoal=samples;
+        if (!extend)
+        {
+            PathSamples=previousBatch=0;
+            epoch=++CameraVersion;
+            ResetPicks();
+            cut=dirty=true;
+            Failed=false;
+        }
+        ShowPaths();
+        Schedule();
+    }
+
+    private void ShowPaths()
+    {
+        pathPanel.IsVisible=PathGoal>0;
+        if (PathGoal==0) return;
+        pathCount.Text=PathSamples>=PathGoal ? $"Path traced · {PathSamples} spp" :
+            $"Tracing · {PathSamples} / {PathGoal} spp";
+        pathProgress.Maximum=PathGoal;
+        pathProgress.Value=PathSamples;
+        saveStill.IsEnabled=PathSamples!=0;
+    }
+
+    private void CountPaths(RenderQueue.Presentation frame)
+    {
+        deviceCanTrace=frame.Readings.CanPathTrace!=0;
+        if (PathGoal==0) return;
+        PathSamples=frame.Readings.PathSamples;
+        previousBatch=frame.Request.Draw.Samples;
+        if (PathSamples==0)
+        {
+            ClearPaths();
+            session.Report("Path tracing is unavailable in this view. Showing real-time lighting.");
+            return;
+        }
+        ShowPaths();
+    }
+
+    private uint PathBatch()
+    {
+        // Aim for short graphics-worker turns. Even the fastest scenes
+        // yield to other views and let the user stop every four samples.
+        var budget=(uint)Math.Clamp(24*previousBatch/Math.Max(1,LastDrawMs),1,4);
+        return Math.Min(budget,PathGoal-PathSamples);
+    }
+
+    private async Task SaveStill()
+    {
+        if (TopLevel.GetTopLevel(Area) is not Window parent) return;
+        // Capture at click time. The progressive view may keep sampling
+        // while the file dialog is open.
+        using var buffer=new MemoryStream();
+        SaveImage(buffer);
+        string view=Game ? "Game" : "Scene";
+        string suffix=PathSamples==0 ? "" : $"-{PathSamples}spp";
+        var name=$"{view}-{DateTime.Now:yyyyMMdd-HHmmss}{suffix}.png";
+        if (await Ui.Pick(parent,"Save frame as PNG","*.png",true,name) is not {} path) return;
+        if (!Path.GetExtension(path).Equals(".png",StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Choose a file ending in .png.");
+        string temporary=Path.Combine(Path.GetDirectoryName(path)!,Guid.NewGuid().ToString("N")+".tmp");
+        try
+        {
+            await File.WriteAllBytesAsync(temporary,buffer.ToArray());
+            File.Move(temporary,path,true);
+        }
+        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+        session.Report("Saved "+path);
+    }
+}

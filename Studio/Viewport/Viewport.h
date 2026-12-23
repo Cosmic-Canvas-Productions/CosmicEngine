@@ -49,7 +49,7 @@ typedef struct CosmicViewCamera {
     float x,y,z, targetX,targetY,targetZ, upX,upY,upZ, fov;
 } CosmicViewCamera;
 enum { COSMIC_VIEW_ORBIT = 1, COSMIC_VIEW_PICK = 2, COSMIC_VIEW_CUT = 4, COSMIC_VIEW_SNAPSHOT = 8,
-       COSMIC_VIEW_SETTLE_LIGHTING = 16, COSMIC_VIEW_ORTHOGRAPHIC = 256 };
+       COSMIC_VIEW_SETTLE_LIGHTING = 16, COSMIC_VIEW_REFERENCE = 32, COSMIC_VIEW_ORTHOGRAPHIC = 256 };
 typedef struct CosmicViewRequest {
     uint32_t width, height, flags, samples;
     CosmicViewCamera orbit;
@@ -71,7 +71,7 @@ typedef struct CosmicViewStats {
 } CosmicViewStats;
 COSMIC_API int32_t cosmic_view_stats(CosmicViewport*, CosmicViewStats*);
 enum { COSMIC_LIGHT_RASTER_SKY, COSMIC_LIGHT_RASTER_VOXELS, COSMIC_LIGHT_RAY_SKY,
-       COSMIC_LIGHT_RAY_CACHE, COSMIC_LIGHT_DIAGNOSTIC, COSMIC_LIGHT_RAY_VOXELS };
+       COSMIC_LIGHT_RAY_CACHE, COSMIC_LIGHT_DIAGNOSTIC, COSMIC_LIGHT_RAY_VOXELS, COSMIC_LIGHT_REFERENCE };
 typedef struct CosmicGpuTimes {
     double geometryMs, captureMs, bounceMs, gatherMs, shadingMs, filterMs, atmosphereMs, lensMs, otherMs;
 } CosmicGpuTimes;
@@ -87,6 +87,11 @@ typedef struct CosmicViewExposure {
     uint32_t automatic;
 } CosmicViewExposure;
 COSMIC_API int32_t cosmic_view_exposure(CosmicViewport*, CosmicViewExposure*, uint32_t bytes);
+typedef struct CosmicViewReadings {
+    CosmicViewExposure exposure;
+    uint32_t canPathTrace, pathSamples;
+} CosmicViewReadings;
+COSMIC_API int32_t cosmic_view_readings(CosmicViewport*, CosmicViewReadings*, uint32_t bytes);
 COSMIC_API int32_t cosmic_view_timings(CosmicViewport*, uint32_t enabled);
 COSMIC_API int32_t cosmic_view_quality(CosmicViewport*, uint32_t quality, uint32_t* applied);
 typedef struct CosmicCanvasStats {

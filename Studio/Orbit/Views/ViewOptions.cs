@@ -60,6 +60,7 @@ internal sealed partial class WorldView
             Area.Children.Add(box);
             return box;
         }
+        PathControls();
         statBox=Add(stats,HorizontalAlignment.Left,VerticalAlignment.Top);
         actionBox=Add(action,HorizontalAlignment.Center,VerticalAlignment.Bottom);
         modeBox=Add(modeText,HorizontalAlignment.Right,VerticalAlignment.Bottom);
@@ -104,6 +105,7 @@ internal sealed partial class WorldView
         }
         Option(menu,"Use raster lighting",()=>Configure(Settings with {Raster=!Settings.Raster}),
             Settings.Raster || session.Options.Raster,!session.Options.Raster && Settings.Shading==Shading.Lit);
+        PathMenu(menu);
         var sizes=Option(menu,"Render size");
         foreach (var size in Enum.GetValues<ViewSize>())
         {

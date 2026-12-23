@@ -778,7 +778,14 @@ int32_t cosmic_view_canvas_stats(CosmicViewport* view,CosmicCanvasStats* output,
 int32_t cosmic_view_exposure(CosmicViewport* view,CosmicViewExposure* output,uint32_t bytes) {
     return protect([&] {
         require(view && output && bytes==sizeof(*output),"Invalid viewport exposure destination");
-        *output=view->exposure();
+        *output=view->readings().exposure;
+    });
+}
+
+int32_t cosmic_view_readings(CosmicViewport* view,CosmicViewReadings* output,uint32_t bytes) {
+    return protect([&] {
+        require(view && output && bytes==sizeof(*output),"Invalid viewport readings destination");
+        *output=view->readings();
     });
 }
 

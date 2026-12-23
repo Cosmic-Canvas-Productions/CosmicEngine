@@ -22,7 +22,7 @@ internal sealed class RenderQueue : IDisposable
         internal double DrawMs;
         internal uint Style;
         internal ViewStatistics Stats;
-        internal CameraExposure Exposure;
+        internal ViewReadings Readings;
         internal CanvasStatistics Canvas;
         internal SurfacePoint Point;
         internal long Submitted;
@@ -37,10 +37,13 @@ internal sealed class RenderQueue : IDisposable
     }
     internal readonly record struct Submission(DisplayRequest Draw,Revision World,ulong Camera,bool Game,DragPose Gesture,
         uint Style=0,bool Extend=false,ulong Sequence=0,ViewProbe? Probe=null,ulong[]? Excluded=null,
-        PosePreview? Pose=null,UiFrame? Design=null,bool PrepareOnly=false,LightingPreview? Lighting=null);
+        PosePreview? Pose=null,UiFrame? Design=null,bool PrepareOnly=false,LightingPreview? Lighting=null,bool Accumulate=false);
     internal readonly record struct Presentation(Submission Request,DisplayFrame Frame,uint[] Pixels,
         ReadOnlyMemory<UiTarget> Targets,double DrawMs,double TotalMs,ViewStatistics Stats,bool Shared,SurfacePoint Point,
-        CanvasStatistics Canvas,CameraExposure Exposure);
+        CanvasStatistics Canvas,ViewReadings Readings)
+    {
+        internal CameraExposure Exposure=>Readings.Exposure;
+    }
     private readonly List<Channel> games=[];
     private readonly List<Channel> hidden=[];
     internal int Transfers { get; private set; }
@@ -70,7 +73,9 @@ internal sealed class RenderQueue : IDisposable
         target.Busy=true;
         target.Request=request;
         target.Submitted=Stopwatch.GetTimestamp();
-        if (request.Game)
+        // Two path-traced views can have identical cameras but different
+        // sample histories. Keep each progressive sequence on its owner.
+        if (request.Game && (request.Draw.Flags&DisplayRequest.Reference)==0)
         {
             // Share only identical requests, including cut/snapshot state, UI
             // dimensions and diagnostic flags. No sharing across world ticks.
@@ -169,12 +174,18 @@ internal sealed class RenderQueue : IDisposable
                         }
                         channel.Style=request.Style;
                     }
+                    // A hidden channel can lose its display between presentations.
+                    // A replacement always needs a new native publication.
+                    bool refine=request.Accumulate && channel.Display!=null;
                     if (channel.Display==null) ++Allocations;
                     var display=channel.Display ??= new(session.Options,channel.Style);
                     int count=checked((int)(request.Draw.Width*request.Draw.Height));
                     if (channel.Pixels.Length!=count)
                         channel.Pixels=GC.AllocateUninitializedArray<uint>(count,pinned:true);
-                    display.Sync(session.Project,request,stop.Token);
+                    // Reuse the exact publication of the visible frame, including
+                    // its hidden objects and any sampled character poses. A new
+                    // scene revision is rejected on presentation by WorldView.
+                    if (!refine) display.Sync(session.Project,request,stop.Token);
                     if (stop.IsCancellationRequested) break;
                     if (request.PrepareOnly)
                     {
@@ -182,7 +193,7 @@ internal sealed class RenderQueue : IDisposable
                         continue;
                     }
                     if (request.Lighting is {} preview) display.PreviewLighting(preview);
-                    if (request.Excluded is {Length:>0} mask && !request.Game) display.Exclude(mask);
+                    if (!refine && request.Excluded is {Length:>0} mask && !request.Game) display.Exclude(mask);
                     channel.Frame=display.Draw(draw,channel.Pixels);
                     channel.Point=channel.Frame.Picked==0 ? default : display.Hit(request.Probe?.Nearest==true);
                     if (request.Probe?.Box is {} box)
@@ -190,7 +201,7 @@ internal sealed class RenderQueue : IDisposable
                         try {request.Probe.Objects=display.InBox(box);}
                         catch (InvalidOperationException e) {request.Probe.Done.TrySetException(e);}
                     }
-                    channel.Exposure=display.Exposure();
+                    channel.Readings=display.Readings();
                     channel.Stats=(request.Style&65536)!=0 ? display.Statistics() : default;
                     channel.Canvas=(request.Style&65536)!=0 && request.Game ? display.CanvasStats() : default;
                     channel.Targets=display.Targets;
@@ -228,7 +239,7 @@ internal sealed class RenderQueue : IDisposable
                 if (failure!=null) throw failure;
                 if (channel.Frame.Errors!=0) throw new InvalidOperationException("Vulkan validation failed.");
                 reader.Presented(new(reader.Request,channel.Frame,channel.Pixels,channel.Targets,channel.DrawMs,
-                    Stopwatch.GetElapsedTime(reader.Submitted).TotalMilliseconds,channel.Stats,reader!=channel,channel.Point,channel.Canvas,channel.Exposure));
+                    Stopwatch.GetElapsedTime(reader.Submitted).TotalMilliseconds,channel.Stats,reader!=channel,channel.Point,channel.Canvas,channel.Readings));
             }
             catch (Exception e) {reader.Request.Probe?.Done.TrySetException(e);reader.Failed(e);}
             finally

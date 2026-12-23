@@ -16,7 +16,7 @@ internal sealed partial class WorldView : IDisposable
     internal ulong Displayed {get; private set;}
     internal Pose? Orbit {get; private set;}
     internal bool Loaded => image.HasFrame;
-    internal bool Settled=>Loaded && !channel.Busy && !dirty && pick==null && Displayed==CameraVersion &&
+    internal bool Settled=>Loaded && !MorePaths && !channel.Busy && !dirty && pick==null && Displayed==CameraVersion &&
         Shown.Stamp==session.Project.State.Revision;
     internal int Presentations {get; private set;}
     internal long FirstPresented {get; private set;}
@@ -141,6 +141,12 @@ internal sealed partial class WorldView : IDisposable
             // Let the Play command finish selecting its destination tab.
             // A Scene still visible in another split renders normally.
             playing=session.State.Playing;
+            if (playing && PathGoal!=0)
+            {
+                ClearPaths();
+                epoch=++CameraVersion;
+                cut=dirty=true;
+            }
             Dispatch.UIThread.Post(Schedule,DispatcherPriority.Render);
             return;
         }
@@ -189,6 +195,11 @@ internal sealed partial class WorldView : IDisposable
     {
         if (disposed || Failed || channel.Busy) return;
         var state=session.Project.State;
+        if (PathGoal!=0 && (state.Playing || !SupportsReference))
+        {
+            ClearPaths();
+            cut=dirty=true;
+        }
         if (!session.Ready)
         {
             // Overlap loading the graphics resources with the script build.
@@ -200,11 +211,17 @@ internal sealed partial class WorldView : IDisposable
             return;
         }
         if (pick!=null && pickStamp!=state.Revision) ResetPicks();
-        if (!dirty && Shown.Stamp==state.Revision && pick==null) return;
+        bool clean=!dirty && Shown.Stamp==state.Revision && pick==null;
+        if (clean && !MorePaths) return;
         if (SkipFrame(state)) return;
         // Use the state at submission. Session notifications can precede
         // or follow the first request for a newly installed document.
-        bool reset=cut || Shown.Stamp.Generation!=state.Revision.Generation;
+        bool trace=PathGoal!=0;
+        // A probe may have advanced the GPU without replacing the image.
+        // Reacquire the world and start at sample zero after any such draw.
+        bool refine=trace && clean && !cut && Displayed==CameraVersion && channel.OwnsDisplay &&
+            channel.Request.Probe==null && (channel.Request.Draw.Flags&DisplayRequest.Reference)!=0;
+        bool reset=cut || Shown.Stamp.Generation!=state.Revision.Generation || trace && !refine;
         bool snapshot=state.Playing ? !session.Player.Stream.Running : finishLighting;
         var source=Game ? session.TransformSource : this;
         var transform=source?.preview ?? default;
@@ -216,12 +233,15 @@ internal sealed partial class WorldView : IDisposable
         var light=!state.Playing && Settings.Shading==Shading.Lit && session.LightPreview?.Stamp==state.Revision
             ? session.LightPreview : null;
         if (!state.Playing && Settings.Shading==Shading.Lit && light==null) flags|=DisplayRequest.SettleLighting;
-        var request=new DisplayRequest((uint)renderWidth,(uint)renderHeight,flags,Settings.Shading!=Shading.Lit || light!=null ? 1u :
+        if (trace) flags|=DisplayRequest.Reference;
+        var request=new DisplayRequest((uint)renderWidth,(uint)renderHeight,flags,
+            trace ? (refine ? PathBatch() : 1u) :
+            Settings.Shading!=Shading.Lit || light!=null ? 1u :
             reset || snapshot ? 8u :
             state.Playing || Navigating || transform.Object!=0 ? 1u : 3u,camera.GetValueOrDefault(),pick.GetValueOrDefault());
         var pose=!state.Playing && gesture==null && Audition?.Root.Expected==state.Revision ? Audition : null;
         queue.Submit(channel,new(request,state.Revision,CameraVersion,Game,pose?.Root ?? transform,Settings.Style|(profiling ? 65536u : 0),extendPick,
-            pickSequence,pendingProbe,state.Playing ? null : excluded,pose,Lighting:light),reuseHidden:true);
+            pickSequence,pendingProbe,state.Playing ? null : excluded,pose,Lighting:light,Accumulate:refine),reuseHidden:true);
         pendingProbe=null;
         cut=dirty=finishLighting=false;
         pick=null;
@@ -256,7 +276,7 @@ internal sealed partial class WorldView : IDisposable
             // Read-only queries must leave the exact published image
             // undisturbed, even when temporal lighting advances on the GPU.
             ResolvePick(result);
-            if (dirty || pick!=null) Schedule();
+            if (dirty || pick!=null || MorePaths) Schedule();
             return;
         }
         var start=Stopwatch.GetTimestamp();
@@ -274,18 +294,20 @@ internal sealed partial class WorldView : IDisposable
         LastPresented=Stopwatch.GetTimestamp();
         if (Presentations==0) FirstPresented=LastPresented;
         ++Presentations;
+        CountPaths(result);
         MeasureImage(result);
         Record(result);
         if ((request.Style&65536u)!=0) Sample?.Invoke(this,result);
         ResolvePick(result);
         overlay.InvalidateVisual();
         Presented?.Invoke(this);
-        if (dirty || pick!=null) Schedule();
+        if (dirty || pick!=null || MorePaths) Schedule();
     }
 
     internal void SaveImage(Stream output)=>image.Save(output);
     private void Fail(Exception e)
     {
+        ClearPaths();
         Failed=true;
         RenderFailed?.Invoke(e);
         loading.Text="Viewport unavailable · Home to retry";

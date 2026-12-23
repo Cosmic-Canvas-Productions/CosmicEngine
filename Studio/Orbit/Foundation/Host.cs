@@ -10,13 +10,16 @@ internal readonly record struct Pose(Vector3 Eye, Vector3 Target, Vector3 Up, fl
 internal readonly record struct DisplayRequest(uint Width, uint Height, uint Flags, uint Samples,
     Pose Orbit = default, Vector2 Pointer = default)
 {
-    internal const uint Free = 1, Pick = 2, Cut = 4, Snapshot = 8, SettleLighting=16, Orthographic=256;
+    internal const uint Free = 1, Pick = 2, Cut = 4, Snapshot = 8, SettleLighting=16, Reference=32, Orthographic=256;
 }
 
 [StructLayout(LayoutKind.Sequential)]
 internal readonly record struct CameraExposure(float Ev100,float Target,float Compensation,uint Automatic);
 
-internal enum LightingPath : uint { RasterSky, RasterVoxels, RaySky, RayCache, Diagnostic, RayVoxels }
+[StructLayout(LayoutKind.Sequential)]
+internal readonly record struct ViewReadings(CameraExposure Exposure,uint CanPathTrace,uint PathSamples);
+
+internal enum LightingPath : uint { RasterSky, RasterVoxels, RaySky, RayCache, Diagnostic, RayVoxels, PathTracing }
 
 [StructLayout(LayoutKind.Sequential)]
 internal readonly record struct GpuTimes(double GeometryMs,double CaptureMs,double BounceMs,double GatherMs,
@@ -38,6 +41,7 @@ internal readonly record struct ViewStatistics(ulong Submission,ulong Allocated,
         LightingPath.RaySky=>"Ray tracing · sky",
         LightingPath.RayCache=>"Ray tracing · surface GI",
         LightingPath.RayVoxels=>"Ray tracing · voxel GI",
+        LightingPath.PathTracing=>"Path tracing · full resolution",
         _=>"Diagnostic"
     };
     internal string GpuTime=>Timestamps==0 ? "unavailable" : GpuMs>=0 ? $"{GpuMs:0.00} ms" : "pending";
@@ -67,7 +71,7 @@ internal static unsafe partial class Host
     internal static void Verify()
     {
         if (sizeof(Pose) != 40 || sizeof(DisplayRequest) != 64 || sizeof(DisplayFrame) != 80 || sizeof(ViewStatistics)!=152 ||
-            sizeof(CameraExposure)!=16 ||
+            sizeof(CameraExposure)!=16 || sizeof(ViewReadings)!=24 ||
             sizeof(ViewMotion)!=40 || sizeof(CharacterFrame)!=48 || sizeof(UiCommand)!=64 ||
             sizeof(Batch) != 40 || sizeof(ControlBinding) != 4 || sizeof(TickInput) != 24 || sizeof(DragPose)!=96 ||
             sizeof(ControllerState)!=16)
@@ -88,7 +92,7 @@ internal static unsafe partial class Host
         uint count, out DisplayFrame frame);
     [LibraryImport(Library)] internal static partial void cosmic_view_close(nint view);
     [LibraryImport(Library)] internal static partial uint cosmic_view_errors();
-    [LibraryImport(Library)] internal static partial int cosmic_view_exposure(nint view,out CameraExposure reading,uint bytes);
+    [LibraryImport(Library)] internal static partial int cosmic_view_readings(nint view,out ViewReadings reading,uint bytes);
     [LibraryImport(Library)] internal static partial int cosmic_view_profile(nint view,out ViewStatistics statistics,uint bytes);
     [LibraryImport(Library)] internal static partial int cosmic_view_timings(nint view,uint enabled);
     [LibraryImport(Library)] internal static partial int cosmic_view_quality(nint view,uint quality,out uint applied);
@@ -213,9 +217,9 @@ internal sealed unsafe partial class Display : IDisposable
         Native.Check(Host.cosmic_view_quality(view,(uint)quality,out var applied));
         return applied!=0;
     }
-    internal CameraExposure Exposure()
+    internal ViewReadings Readings()
     {
-        Native.Check(Host.cosmic_view_exposure(view,out var reading,(uint)sizeof(CameraExposure)));
+        Native.Check(Host.cosmic_view_readings(view,out var reading,(uint)sizeof(ViewReadings)));
         return reading;
     }
     internal ViewStatistics Statistics()
