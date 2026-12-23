@@ -1,4 +1,5 @@
 #include <Renderer/Renderer.hpp>
+#include <Renderer/Emitters.hpp>
 #include <Core/Paths.hpp>
 #include <Core/FailureJournal.hpp>
 #include <Renderer/RendererRestart.hpp>
@@ -1722,7 +1723,18 @@ void Renderer::Impl::validate(const ViewportState& vp, const View& view, std::sp
         throw std::invalid_argument("Invalid camera exposure or illuminance");
 }
 
-bool Renderer::Impl::render(ViewportState& vp, const View& view, std::span<const Draw> draws, const char* capture,
+namespace {
+// Spans for the extra sources borrow scene-owned storage only until the
+// current submission has uploaded them. Leave the caller's view untouched.
+const View& litView(const View& input,RenderScene* scene,std::optional<View>& storage) {
+    if (!scene || !scene->materialLights()) return input;
+    auto& output=storage.emplace(input);
+    scene->materialLights()->bind(*scene,output.lighting);
+    return output;
+}
+} // namespace
+
+bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<const Draw> draws, const char* capture,
                             RenderScene* world, CameraBatch* batch, std::span<uint32_t> outputPixels,
                             DisplayExposure* outputExposure) {
     using Clock = std::chrono::steady_clock;
@@ -1736,6 +1748,8 @@ bool Renderer::Impl::render(ViewportState& vp, const View& view, std::span<const
         interval = std::chrono::duration<double,std::milli>(now-last).count();
         last = now;
     };
+    std::optional<View> withLights;
+    const auto& view=litView(request,world,withLights);
     if (!batch) validate(vp,view,draws,world);
     // Give the old queue work the first new frame to finish. Reclaim it
     // before resolving any newer timing samples or reusing another slot.
@@ -2685,7 +2699,8 @@ bool Renderer::renderViews(RenderScene& scene, std::span<const CameraRender> cam
         if (view.resetTransport != base.resetTransport || view.fog != base.fog ||
             !sameLighting(view.lighting,base.lighting))
             throw std::invalid_argument("Cameras must share scene lighting, fog and transport reset");
-        impl->validate(vp,view,draws,&scene,picks);
+        std::optional<View> withLights;
+        impl->validate(vp,litView(view,&scene,withLights),draws,&scene,picks);
         if (view.exposure) {
             const bool history = !view.cut && vp.previousScene == scene.id() &&
                 vp.previousWorldRevision == scene.lastWorldRevision() && vp.targetPlan && vp.targetReference &&

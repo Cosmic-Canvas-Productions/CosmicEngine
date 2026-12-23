@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Renderer/RenderScene.hpp>
+#include <functional>
 #include <unordered_map>
 
 namespace cosmic {
@@ -38,6 +39,28 @@ public:
 
 private:
     std::unordered_map<uint32_t,std::vector<glm::vec3>> local;
+};
+
+
+struct EmittingSection {
+    std::span<const Vertex> vertices;
+    std::span<const uint32_t> indices;
+};
+
+// A model can opt into mesh lights driven by its material table. Read
+// immutable geometry only when a light changes. The callback owns its
+// source and returns a mesh-local triangle list for a material slot.
+class MaterialLights {
+public:
+    using Geometry = std::function<EmittingSection(uint32_t mesh,uint32_t section)>;
+    MaterialLights(std::vector<glm::vec3> radiance,Geometry source);
+    void bind(RenderScene& scene,Lighting& view);
+
+private:
+    Geometry geometry;
+    std::vector<glm::vec3> colors;
+    MeshLights cached;
+    std::vector<PointLight> combined;
 };
 
 } // namespace cosmic

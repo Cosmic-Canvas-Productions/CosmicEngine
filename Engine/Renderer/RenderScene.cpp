@@ -1,4 +1,5 @@
 #include "RenderScene.hpp"
+#include "Emitters.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -19,6 +20,13 @@ bool valid(Bounds box) {
 }
 
 } // namespace
+
+RenderScene::~RenderScene() = default;
+
+void RenderScene::setMaterialLights(std::unique_ptr<MaterialLights> lights) {
+    emission=std::move(lights);
+    ++emissionVersion;
+}
 
 RenderScene::Placement RenderScene::place(const glm::mat4& world, Bounds local) {
     if (world[0].w != 0 || world[1].w != 0 || world[2].w != 0 || world[3].w != 1)

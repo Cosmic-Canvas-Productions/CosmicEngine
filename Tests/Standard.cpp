@@ -1,6 +1,7 @@
 #include <Assets/Environment.hpp>
 #include "PipelineInspection.hpp"
 #include <Renderer/StandardModel.hpp>
+#include <Renderer/Emitters.hpp>
 #include <Renderer/EmitterProjection.hpp>
 #include <glm/gtc/packing.hpp>
 #include <spirv_reflect.h>
@@ -166,6 +167,74 @@ void models() {
     reject([&]{ Model(sources,invalid,materials); },"Accepted a short texture array");
     require(render.vertices[2].normal == glm::vec3(0,0,1) && render.indices[5] == 3,
             "Model kept dangling source data");
+}
+
+void authoredEmitters() {
+    using namespace cosmic;
+    using namespace cosmic::standard;
+    const std::array<Vertex,4> vertices{{{{0,0,0},{0,0,1}},{{1,0,0},{0,0,1}},
+                                         {{1,1,0},{0,0,1}},{{0,1,0},{0,0,1}}}};
+    const std::array<uint32_t,6> indices{0,1,2,0,2,3};
+    const std::array<MeshRange,2> parts{{{0,3},{3,3}}};
+    const std::array sources{MeshSource{vertices,indices,parts}};
+    const std::array<uint8_t,4> pixel{128,128,255,255};
+    const std::array layers{TextureLayer{{1,pixel},{1,pixel}}};
+    const std::array materials{opaque(0),meshEmitter(0),meshEmitter(0)};
+    Model model(sources,layers,materials,0);
+    auto scene=model.createScene();
+    int reads=0;
+    auto lookup=[&](uint32_t mesh,uint32_t section) {
+        ++reads;
+        require(mesh==0 && section<2,"Bad emissive section");
+        return EmittingSection{vertices,std::span(indices).subspan(section*3,3)};
+    };
+    const std::vector<glm::vec3> colors{{0,0,0},{8,4,0},{0,4,8}};
+    scene->setMaterialLights(std::make_unique<MaterialLights>(colors,lookup));
+    auto panel=scene->add(0,glm::mat4(1),std::array{1u,2u});
+    std::array room{PointLight{{0,3,0},10,{1,2,3},.02f}};
+    auto render=[&](float scale=1.f) {
+        Lighting lights;
+        lights.points=room;
+        lights.emissionScale=scale;
+        scene->materialLights()->bind(*scene,lights);
+        require(lights.points.front()==room.front(),"Lost the original point light");
+        if (lights.points.size()>1) {
+            require(lights.emitterScene==scene->id() && lights.emitterRevision==scene->emissionRevision(),
+                    "Wrong emission revision");
+            validateEmitter(lights.points[1],lights.triangles);
+        }
+        return lights;
+    };
+    auto lights=render();
+    require(lights.points.size()==2 && lights.triangles.size()==2 &&
+            lights.points[1].intensity==glm::vec3(1) && lights.points[1].mesh.area==1 && reads==2,
+            "Area-weighted emission did not conserve flux");
+    require(render(.5f).points[1].intensity==glm::vec3(.5f) && reads==2,"Power change rebuilt geometry");
+    auto scale=glm::mat4(1);
+    scale[1][1]=3;
+    scale[3]=glm::vec4(7,-3,1,1);
+    scene->setTransform(panel,scale);
+    const auto moved=render();
+    require(moved.points[1].intensity==glm::vec3(3) && moved.points[1].position==glm::vec3(7.5f,-1.5f,1) &&
+            reads==4,"Source transform changed radiance or lost the light");
+    scene->setMaterial(panel,1,0);
+    require(render().points[1].intensity==glm::vec3(3,1.5f,0) && reads==5,"Emitting slot edit was ignored");
+    scene->setVisible(panel,false);
+    require(render().points.size()==1 && reads==5,"Hidden emitter still lights the room");
+    scene->setVisible(panel,true);
+    require(render().points.size()==2 && reads==6,"Visible emitter did not return");
+    auto stale=render();
+    reject([&]{scene->materialLights()->bind(*scene,stale);},"Rebound an active mesh light list");
+    std::array<PointLight,64> full{};
+    Lighting over;
+    over.points=full;
+    try {
+        scene->materialLights()->bind(*scene,over);
+        throw std::runtime_error("Light budget overflow accepted");
+    } catch (const std::length_error&) {}
+    require(over.points.data()==full.data() && over.triangles.empty(),"Rejected light list was overwritten");
+    scene->remove(panel);
+    require(render().points.size()==1 && reads==6,"Removed light survived");
 }
 
 void projections() {
@@ -414,6 +483,7 @@ int main(int argc, char** argv) {
         embeddedPrograms();
         materials();
         models();
+        authoredEmitters();
         environment();
         projections();
         std::cout << "Standard shader variants, typed materials, unit sky and damaged caches passed\n";

@@ -1,4 +1,5 @@
 #include "Emitters.hpp"
+#include "Lighting.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -172,9 +173,13 @@ EmitterGuide partition(std::span<LightTriangle> mesh, std::span<double> areas, d
     }
     return result;
 }
-} // namespace
 
-MeshLights EmitterGeometry::build(RenderScene& scene, glm::vec3 intensity, float range) const {
+// Both manual sources and authored surfaces use the same transformed
+// triangles, area probabilities and orientation guides. A material set
+// supplies luminance per square metre instead of constant instance flux.
+template<class Lookup>
+MeshLights extractLights(RenderScene& scene,glm::vec3 intensity,float range,Lookup lookup,
+                         std::span<const glm::vec3> radiance={}) {
     MeshLights result;
     result.sceneId = scene.id();
     result.revision = scene.emissionRevision();
@@ -192,19 +197,19 @@ MeshLights EmitterGeometry::build(RenderScene& scene, glm::vec3 intensity, float
         const auto first = result.triangles.size();
         glm::vec3 minimum(1e30f), maximum(-1e30f);
         double total = 0;
+        glm::dvec3 power(0);
         areas.clear();
         do {
             const auto& draw = *draws[j++];
-            auto found = local.find(draw.primitiveIndex);
-            if (found == local.end()) throw std::invalid_argument("Missing CPU geometry for emissive primitive");
-            const auto& positions = found->second;
+            const auto positions = lookup(draw);
+            double sectionArea = 0;
             const auto* layout = scene.deformation();
             const auto* part = layout ? layout->section(draw.primitiveIndex) : nullptr;
             auto point = [&](size_t i) {
-                auto p = part ? scene.posedVertices()[part->indices.at(i)-layout->firstVertex()].position : positions[i];
+                auto p = part ? scene.posedVertices()[part->indices.at(i)-layout->firstVertex()].position : positions(i);
                 return glm::vec3(transform*glm::vec4(p,1));
             };
-            for (size_t i = 0; i < positions.size(); i += 3) {
+            for (size_t i = 0; i < draw.mesh.indexCount; i += 3) {
                 const auto a = point(i), b = point(i+1), c = point(i+2);
                 const auto u = b-a, v = c-a;
                 const double area = 0.5*glm::length(glm::cross(glm::dvec3(u),glm::dvec3(v)));
@@ -213,9 +218,11 @@ MeshLights EmitterGeometry::build(RenderScene& scene, glm::vec3 intensity, float
                 minimum = glm::min(minimum,glm::min(a,glm::min(b,c)));
                 maximum = glm::max(maximum,glm::max(a,glm::max(b,c)));
                 total += area;
+                sectionArea += area;
                 areas.push_back(area);
                 result.triangles.push_back({a,0,u,0,v,0});
             }
+            if (!radiance.empty()) power += glm::dvec3(radiance[draw.materialIndex])*sectionArea;
         } while (j < draws.size() && draws[j]->instanceSlot == slot);
         if (areas.empty()) continue;
         if (result.triangles.size() > UINT32_MAX || total > 1e20)
@@ -223,10 +230,69 @@ MeshLights EmitterGeometry::build(RenderScene& scene, glm::vec3 intensity, float
         const auto center = (minimum+maximum)*0.5f;
         const auto guide = partition(std::span(result.triangles).subspan(first),areas,total,center);
         const float radius = std::max(0.001f,glm::length(maximum-minimum)*0.5f);
+        // One uniform diffuse emitter per object. Summing radiance
+        // times world-space area conserves total flux across sections.
+        if (!radiance.empty()) {
+            intensity = glm::vec3(power*.25);
+            range = std::max(radius,32.f);
+        }
         result.sources.push_back({center,range,intensity,radius,
                                   {uint32_t(first),uint32_t(areas.size()),slot,float(total),guide}});
     }
     return result;
+}
+
+} // namespace
+
+MeshLights EmitterGeometry::build(RenderScene& scene, glm::vec3 intensity, float range) const {
+    return extractLights(scene,intensity,range,[&](const Draw& draw) {
+        auto found = local.find(draw.primitiveIndex);
+        if (found == local.end() || found->second.size()!=draw.mesh.indexCount)
+            throw std::invalid_argument("Missing or mismatched CPU geometry for emissive primitive");
+        return [p=found->second.data()](size_t i) {return p[i];};
+    });
+}
+
+MaterialLights::MaterialLights(std::vector<glm::vec3> radiance,Geometry source)
+    : geometry(std::move(source)),colors(std::move(radiance)) {
+    if (!geometry || colors.empty()) throw std::invalid_argument("Missing material light data");
+    for (auto color : colors)
+        if (!glm::all(glm::greaterThanEqual(color,glm::vec3(0))) ||
+            !glm::all(glm::lessThanEqual(color,glm::vec3(1e6f))))
+            throw std::invalid_argument("Invalid material radiance");
+}
+
+void MaterialLights::bind(RenderScene& scene,Lighting& view) {
+    if (cached.sceneId!=scene.id() || cached.revision!=scene.emissionRevision()) {
+        if (colors.size()!=scene.materials().size()) throw std::invalid_argument("Wrong emission table");
+        cached=extractLights(scene,glm::vec3(0),0.f,[&](const Draw& draw) {
+            const auto mesh=scene.records()[draw.instanceSlot].identity.z;
+            const auto source=geometry(mesh,scene.primitive(draw.primitiveIndex).materialSlot);
+            if (source.indices.size()!=draw.mesh.indexCount)
+                throw std::invalid_argument("Mismatched emitting mesh section");
+            return [source](size_t i) {
+                const auto vertex=source.indices[i];
+                if (vertex>=source.vertices.size()) throw std::invalid_argument("Invalid emitting vertex");
+                return source.vertices[vertex].position;
+            };
+        },colors);
+    }
+    if (cached.sources.empty()) return;
+    if (view.points.size()+cached.sources.size()>LightGrid::capacity)
+        throw std::length_error("The scene supports 64 local lights including visible emitting objects");
+    if (view.emitterScene || !view.triangles.empty() ||
+        std::ranges::any_of(view.points,[](const PointLight& light){return light.mesh.count!=0;}))
+        throw std::invalid_argument("Already bound mesh lights for this view");
+    combined.assign(view.points.begin(),view.points.end());
+    for (auto light : cached.sources) {
+        light.intensity*=view.emissionScale;
+        // Bound influence at roughly 0.01 lux for the brightest channel.
+        const float peak=std::max({light.intensity.x,light.intensity.y,light.intensity.z});
+        light.range=std::min(1e5f,std::max(light.range,light.sourceRadius+10*std::sqrt(peak)));
+        combined.push_back(light);
+    }
+    cached.bind(view);
+    view.points=combined;
 }
 
 } // namespace cosmic

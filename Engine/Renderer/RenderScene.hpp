@@ -9,6 +9,7 @@
 namespace cosmic {
 
 class WorkBatch;
+class MaterialLights;
 
 struct SceneMaterial {
     glm::vec4 parameters;
@@ -57,6 +58,7 @@ public:
     RenderScene(std::vector<MeshAsset> meshes, std::vector<MeshPrimitive> primitives,
                 std::vector<SceneMaterial> materials, std::shared_ptr<const DeformationLayout> shapes = {},
                 GeometryKey library = {});
+    ~RenderScene();
     RenderScene(const RenderScene&) = delete;
     RenderScene& operator=(const RenderScene&) = delete;
 
@@ -109,6 +111,10 @@ public:
     const MeshPrimitive& primitive(uint32_t index) const { return primitives.at(index); }
     // Only emitter membership, material and world transforms affect mesh lights.
     uint64_t emissionRevision() const { return emissionVersion; }
+    // Optional source for emissive materials. Ordinary application
+    // lighting and manually bound mesh lights keep the original path.
+    void setMaterialLights(std::unique_ptr<MaterialLights> lights);
+    MaterialLights* materialLights() { return emission.get(); }
     uint64_t shadowRevision() const { return shadowVersion; }
     std::span<const InstanceData> records() const { return data; }
     std::span<const SceneMaterial> materials() const { return table; }
@@ -148,6 +154,7 @@ private:
     static InstanceData transformInstance(const glm::mat4& world, Bounds local);
     bool castsShadow(uint32_t slot) const;
     bool emits(uint32_t slot) const;
+    std::unique_ptr<MaterialLights> emission;
     uint64_t sceneId;
     GeometryKey library;
     uint64_t version{}, submittedVersion{}, submittedWorld{}, shadowVersion{}, topologyVersion{}, worldVersion{}, emissionVersion{};
