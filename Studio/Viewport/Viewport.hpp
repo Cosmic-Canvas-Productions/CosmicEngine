@@ -36,6 +36,7 @@ struct CosmicViewport final {
     CosmicViewFrame draw(const CosmicViewRequest& request, std::span<uint32_t> pixels);
     CosmicViewStats statistics() const;
     CosmicViewProfile profile() const;
+    CosmicViewExposure exposure() const;
     void timings(bool enabled);
     bool quality(uint32_t preset);
     CosmicCanvasStats canvasStats() const;
@@ -63,6 +64,7 @@ private:
     uint32_t lightingMode{};
     bool timestamps{};
     CosmicGpuTimes gpuTimes{};
+    std::optional<CosmicViewExposure> displayedExposure;
     cosmic::ui::Transfer canvasTransfer;
     cosmic::OffscreenTarget size{};
     std::shared_ptr<const cosmic::scene::AssetCatalog> catalog;

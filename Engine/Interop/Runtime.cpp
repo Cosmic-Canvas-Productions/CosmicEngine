@@ -750,6 +750,13 @@ int32_t cosmic_view_canvas_stats(CosmicViewport* view,CosmicCanvasStats* output,
     });
 }
 
+int32_t cosmic_view_exposure(CosmicViewport* view,CosmicViewExposure* output,uint32_t bytes) {
+    return protect([&] {
+        require(view && output && bytes==sizeof(*output),"Invalid viewport exposure destination");
+        *output=view->exposure();
+    });
+}
+
 int32_t cosmic_view_timings(CosmicViewport* view, uint32_t enabled) {
     return protect([&] {
         require(view && enabled<=1,"Invalid viewport timing request");

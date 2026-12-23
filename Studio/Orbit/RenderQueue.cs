@@ -22,6 +22,7 @@ internal sealed class RenderQueue : IDisposable
         internal double DrawMs;
         internal uint Style;
         internal ViewStatistics Stats;
+        internal CameraExposure Exposure;
         internal CanvasStatistics Canvas;
         internal SurfacePoint Point;
         internal long Submitted;
@@ -39,7 +40,7 @@ internal sealed class RenderQueue : IDisposable
         PosePreview? Pose=null,UiFrame? Design=null,bool PrepareOnly=false,LightingPreview? Lighting=null);
     internal readonly record struct Presentation(Submission Request,DisplayFrame Frame,uint[] Pixels,
         ReadOnlyMemory<UiTarget> Targets,double DrawMs,double TotalMs,ViewStatistics Stats,bool Shared,SurfacePoint Point,
-        CanvasStatistics Canvas);
+        CanvasStatistics Canvas,CameraExposure Exposure);
     private readonly List<Channel> games=[];
     private readonly List<Channel> hidden=[];
     internal int Transfers { get; private set; }
@@ -189,6 +190,7 @@ internal sealed class RenderQueue : IDisposable
                         try {request.Probe.Objects=display.InBox(box);}
                         catch (InvalidOperationException e) {request.Probe.Done.TrySetException(e);}
                     }
+                    channel.Exposure=display.Exposure();
                     channel.Stats=(request.Style&65536)!=0 ? display.Statistics() : default;
                     channel.Canvas=(request.Style&65536)!=0 && request.Game ? display.CanvasStats() : default;
                     channel.Targets=display.Targets;
@@ -226,7 +228,7 @@ internal sealed class RenderQueue : IDisposable
                 if (failure!=null) throw failure;
                 if (channel.Frame.Errors!=0) throw new InvalidOperationException("Vulkan validation failed.");
                 reader.Presented(new(reader.Request,channel.Frame,channel.Pixels,channel.Targets,channel.DrawMs,
-                    Stopwatch.GetElapsedTime(reader.Submitted).TotalMilliseconds,channel.Stats,reader!=channel,channel.Point,channel.Canvas));
+                    Stopwatch.GetElapsedTime(reader.Submitted).TotalMilliseconds,channel.Stats,reader!=channel,channel.Point,channel.Canvas,channel.Exposure));
             }
             catch (Exception e) {reader.Request.Probe?.Done.TrySetException(e);reader.Failed(e);}
             finally

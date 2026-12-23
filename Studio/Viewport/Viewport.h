@@ -70,6 +70,12 @@ typedef struct CosmicViewProfile {
     CosmicGpuTimes passes;
 } CosmicViewProfile;
 COSMIC_API int32_t cosmic_view_profile(CosmicViewport*, CosmicViewProfile*, uint32_t bytes);
+// The last successfully drawn frame. EV100 and target precede compensation.
+typedef struct CosmicViewExposure {
+    float ev100, targetEV, compensation;
+    uint32_t automatic;
+} CosmicViewExposure;
+COSMIC_API int32_t cosmic_view_exposure(CosmicViewport*, CosmicViewExposure*, uint32_t bytes);
 COSMIC_API int32_t cosmic_view_timings(CosmicViewport*, uint32_t enabled);
 COSMIC_API int32_t cosmic_view_quality(CosmicViewport*, uint32_t quality, uint32_t* applied);
 typedef struct CosmicCanvasStats {

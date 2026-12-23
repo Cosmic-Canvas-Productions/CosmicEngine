@@ -456,7 +456,8 @@ struct Renderer::Impl {
     void validate(const ViewportState& vp, const View& view, std::span<const Draw> draws,
                   const RenderScene* world, size_t priorPicks = 0) const;
     bool render(ViewportState& vp, const View& view, std::span<const Draw> draws, const char* capture,
-                RenderScene* world, CameraBatch* batch = nullptr, std::span<uint32_t> outputPixels = {});
+                RenderScene* world, CameraBatch* batch = nullptr, std::span<uint32_t> outputPixels = {},
+                DisplayExposure* outputExposure = nullptr);
 };
 
 void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry, ShaderPair shaders,
@@ -1722,7 +1723,8 @@ void Renderer::Impl::validate(const ViewportState& vp, const View& view, std::sp
 }
 
 bool Renderer::Impl::render(ViewportState& vp, const View& view, std::span<const Draw> draws, const char* capture,
-                            RenderScene* world, CameraBatch* batch, std::span<uint32_t> outputPixels) {
+                            RenderScene* world, CameraBatch* batch, std::span<uint32_t> outputPixels,
+                            DisplayExposure* outputExposure) {
     using Clock = std::chrono::steady_clock;
     auto observation = trace::ticket();
     const bool timed = profile || timings(vp) || (observation && device.timestampBits);
@@ -2143,6 +2145,16 @@ bool Renderer::Impl::render(ViewportState& vp, const View& view, std::span<const
             view.canvas->transfer->previousGpuMs=frame.profiler.previousCanvasMs();
         if (capture) save(vp,capture,type,view,frame);
         else {
+            if (outputExposure) {
+                // Capture::Display already includes host access to this
+                // frame's exposure. No second submission or fence wait.
+                const float ev=view.lighting.ev100;
+                *outputExposure={ev,ev,view.lighting.compensation,false};
+                if (effects.metering) {
+                    const auto meter=frame.cameraPasses.meter.read(device);
+                    *outputExposure={meter.x,meter.y,view.lighting.compensation,!view.meter.manual};
+                }
+            }
             check(vmaInvalidateAllocation(device.allocator,pixels.allocation,0,VK_WHOLE_SIZE),"Read display pixels");
             const auto* src = static_cast<const uint32_t*>(pixels.mapped);
             if (format==VK_FORMAT_B8G8R8A8_SRGB || format==VK_FORMAT_B8G8R8A8_UNORM)
@@ -2637,12 +2649,13 @@ bool Renderer::render(const View& view, std::span<const Draw> draws, const char*
     return impl->render(impl->primary,view, draws, capture, nullptr);
 }
 
-void Renderer::renderDisplay(const View& view, RenderScene& scene, std::span<uint32_t> output) {
+void Renderer::renderDisplay(const View& view, RenderScene& scene, std::span<uint32_t> output,
+                             DisplayExposure* exposure) {
     auto& primary = impl->primary;
     if (!primary.offscreen || !output.data() ||
         output.size()!=size_t(primary.requested.width)*primary.requested.height)
         throw std::invalid_argument("Expected the complete offscreen display buffer");
-    if (!impl->render(primary,view,scene.draws(),nullptr,&scene,nullptr,output))
+    if (!impl->render(primary,view,scene.draws(),nullptr,&scene,nullptr,output,exposure))
         throw std::runtime_error("Offscreen display frame was not delivered");
     // A project opened from this Studio session can use the completed
     // pipelines while its parent window is still running.

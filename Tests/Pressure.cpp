@@ -306,14 +306,16 @@ void switchEffects(RayMode mode, unsigned workers, bool persist) {
     rain.shutter.fraction=.48f;
     rain.lens.localExposure=.4f;
     rain.lighting.ev100=11.5f;
+    rain.lighting.compensation=.75f;
     const RenderEffects wet{.atmosphere=true,.clouds=true,.volumetrics=true,.metering=true,
                             .localExposure=true,.depthOfField=true,.motionBlur=true};
+    DisplayExposure reading;
     const auto capture=[&](Renderer& subject,View view) {
         std::vector<uint32_t> result(target.width*target.height);
         for (int i=0;i<8;++i) {
             view.cut=view.resetTransport=i==0;
             if (i<7) require(subject.render(view,*world),"Missed a weather frame");
-            else subject.renderDisplay(view,*world,result);
+            else subject.renderDisplay(view,*world,result,&reading);
         }
         return result;
     };
@@ -325,6 +327,8 @@ void switchEffects(RayMode mode, unsigned workers, bool persist) {
         renderer.waitIdle();
     };
     const auto baseline=capture(renderer,dry);
+    const DisplayExposure manual{dry.lighting.ev100,dry.lighting.ev100,dry.lighting.compensation,false};
+    require(reading==manual,"Manual exposure readback disagrees with the camera");
     auxiliary(dry);
     const auto before=renderer.info();
     const auto resident=bytes();
@@ -354,13 +358,18 @@ void switchEffects(RayMode mode, unsigned workers, bool persist) {
         return capture(fresh,rain);
     }();
     require(reference!=baseline,"Weather had no visible effect");
+    const auto automatic=reading;
+    require(automatic.automatic && automatic.compensation==rain.lighting.compensation &&
+            automatic.ev100>=rain.meter.minEV && automatic.ev100<=rain.meter.maxEV &&
+            automatic.targetEV>=rain.meter.minEV && automatic.targetEV<=rain.meter.maxEV,
+            "Missing target or adapted automatic exposure");
     uint64_t peak=0;
     for (unsigned round=0;round<2;++round) {
         require(renderer.render(dry,*world),"Failed to submit before switching");
         start=Clock::now();
         require(renderer.setEffects(wet) && !renderer.setEffects(wet),"Repeated weather change reallocated passes");
         const auto switchMs=milliseconds();
-        require(capture(renderer,rain)==reference,"Live and fresh weather frames disagree");
+        require(capture(renderer,rain)==reference && reading==automatic,"Live and fresh weather frames disagree");
         auxiliary(rain);
         if (!round) peak=bytes();
         else require(bytes()==peak,"Repeated weather switch leaked allocations");
@@ -379,7 +388,7 @@ void switchEffects(RayMode mode, unsigned workers, bool persist) {
         start=Clock::now();
         require(renderer.setEffects({}) && renderer.trySetQuality(RayQuality::High),"Could not restore dry effects");
         const auto dryMs=milliseconds();
-        require(capture(renderer,dry)==baseline,"Restoring the panorama changed dry lighting");
+        require(capture(renderer,dry)==baseline && reading==manual,"Restoring the panorama changed dry lighting");
         auxiliary(dry);
         std::cout << "Weather round " << round << " dry=" << resident << " wet=" << peak
                   << " restored=" << bytes() << " geometry=" << original << "/" << renderer.info().geometryRevision

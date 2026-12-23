@@ -13,6 +13,9 @@ internal readonly record struct DisplayRequest(uint Width, uint Height, uint Fla
     internal const uint Free = 1, Pick = 2, Cut = 4, Snapshot = 8, SettleLighting=16, Orthographic=256;
 }
 
+[StructLayout(LayoutKind.Sequential)]
+internal readonly record struct CameraExposure(float Ev100,float Target,float Compensation,uint Automatic);
+
 internal enum LightingPath : uint { RasterSky, RasterVoxels, RaySky, RayCache, Diagnostic, RayVoxels }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -64,6 +67,7 @@ internal static unsafe partial class Host
     internal static void Verify()
     {
         if (sizeof(Pose) != 40 || sizeof(DisplayRequest) != 64 || sizeof(DisplayFrame) != 80 || sizeof(ViewStatistics)!=152 ||
+            sizeof(CameraExposure)!=16 ||
             sizeof(ViewMotion)!=40 || sizeof(CharacterFrame)!=48 || sizeof(UiCommand)!=64 ||
             sizeof(Batch) != 40 || sizeof(ControlBinding) != 4 || sizeof(TickInput) != 24 || sizeof(DragPose)!=96 ||
             sizeof(ControllerState)!=16)
@@ -84,6 +88,7 @@ internal static unsafe partial class Host
         uint count, out DisplayFrame frame);
     [LibraryImport(Library)] internal static partial void cosmic_view_close(nint view);
     [LibraryImport(Library)] internal static partial uint cosmic_view_errors();
+    [LibraryImport(Library)] internal static partial int cosmic_view_exposure(nint view,out CameraExposure reading,uint bytes);
     [LibraryImport(Library)] internal static partial int cosmic_view_profile(nint view,out ViewStatistics statistics,uint bytes);
     [LibraryImport(Library)] internal static partial int cosmic_view_timings(nint view,uint enabled);
     [LibraryImport(Library)] internal static partial int cosmic_view_quality(nint view,uint quality,out uint applied);
@@ -207,6 +212,11 @@ internal sealed unsafe partial class Display : IDisposable
     {
         Native.Check(Host.cosmic_view_quality(view,(uint)quality,out var applied));
         return applied!=0;
+    }
+    internal CameraExposure Exposure()
+    {
+        Native.Check(Host.cosmic_view_exposure(view,out var reading,(uint)sizeof(CameraExposure)));
+        return reading;
     }
     internal ViewStatistics Statistics()
     {

@@ -299,7 +299,8 @@ CosmicViewFrame CosmicViewport::draw(const CosmicViewRequest& request, std::span
     if (pick) view.pick = PickRequest{{request.u,request.v},++token};
     canvasTransfer={};
     if (!(request.flags&COSMIC_VIEW_ORBIT)) overlay.attach(view,options.onTimings ? &canvasTransfer : nullptr);
-    renderer->renderDisplay(view,target,pixels);
+    DisplayExposure reading;
+    renderer->renderDisplay(view,target,pixels,&reading);
     latest.emplace(pose,float(output.width)/output.height,view.orthographicHeight);
     restartLighting = false;
     displayedLighting=environment;
@@ -319,7 +320,13 @@ CosmicViewFrame CosmicViewport::draw(const CosmicViewRequest& request, std::span
             picked = hit->hit;
         }
     }
+    displayedExposure=CosmicViewExposure{reading.ev100,reading.targetEV,reading.compensation,uint32_t(reading.automatic)};
     return result;
+}
+
+CosmicViewExposure CosmicViewport::exposure() const {
+    if (!displayedExposure) throw std::logic_error("The viewport has not rendered");
+    return *displayedExposure;
 }
 
 CosmicCanvasStats CosmicViewport::canvasStats() const {

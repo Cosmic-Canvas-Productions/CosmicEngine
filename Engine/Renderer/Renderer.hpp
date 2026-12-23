@@ -285,6 +285,14 @@ struct ExposureMeter {
     bool manual = false;
 };
 
+// Exposure used by the completed display frame. The target and adapted
+// value are EV100 before the separate artistic compensation, in stops.
+struct DisplayExposure {
+    float ev100{}, targetEV{}, compensation{};
+    bool automatic{};
+    bool operator==(const DisplayExposure&) const = default;
+};
+
 // The camera's optical response is applied after temporal reconstruction
 // in exposed linear light. Intensity is the fraction redistributed by glare.
 struct Lens {
@@ -771,7 +779,9 @@ public:
     // Synchronous display readback for an embedded editor. Offscreen
     // primary only. Supply exactly width * height packed 0xAARRGGBB pixels,
     // top row first. The destination is borrowed only for this call.
-    void renderDisplay(const View& view, RenderScene& scene, std::span<uint32_t> output);
+    // Optional exposure uses the same fence as the pixels.
+    void renderDisplay(const View& view, RenderScene& scene, std::span<uint32_t> output,
+                       DisplayExposure* exposure = nullptr);
     RendererInfo info() const;
     SceneStats sceneStats() const;
     // Poll between frames without waiting. Results retain the scene, library
