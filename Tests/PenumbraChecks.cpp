@@ -13,7 +13,7 @@ auto visibility(const std::string& base, int frame) {
 
 bool partial(float v) { return v > 0.02f && v < 0.98f; }
 
-void compare(const std::string& name, double edgeLimit, double travelLimit) {
+void compare(const std::string& name, double edgeLimit, double travelLimit, double flickerLimit=0.155) {
     double sum = 0, edge = 0, travel = 0, change = 0;
     size_t count = 0, edges = 0, moving = 0, differences = 0;
     std::vector<double> prior;
@@ -42,12 +42,14 @@ void compare(const std::string& name, double edgeLimit, double travelLimit) {
         }
         prior.swap(current);
     }
-    if (edges < 1000 || moving < 500 || !differences)
-        throw std::runtime_error("Not enough moving penumbra samples");
+    const bool animated = travelLimit > 0;
+    if (edges < 1000 || (animated && moving < 500) || !differences)
+        throw std::runtime_error("Not enough penumbra samples");
     const double rms = std::sqrt(change/differences);
+    const double lag = moving ? travel/moving : 0;
     std::cout << name << " visibility MAE " << sum/count << ", penumbra " << edge/edges
-              << ", travel " << travel/moving << " over " << moving << " samples, residual RMS " << rms << '\n';
-    if (!(sum/count < 0.006 && edge/edges < edgeLimit && travel/moving < travelLimit && rms < 0.155))
+              << ", travel " << lag << " over " << moving << " samples, residual RMS " << rms << '\n';
+    if (!(sum/count < 0.006 && edge/edges < edgeLimit && (!animated || lag < travelLimit) && rms < flickerLimit))
         throw std::runtime_error("Excessive shadow lag, blur or flicker in "+name);
 }
 
@@ -83,6 +85,9 @@ int checkPenumbra(const std::string& dir) {
     compare(dir+"/fast",0.08,0.09);
     compare(dir+"/slow",0.08,0.11);
     compare(dir+"/cloth",0.11,0.10);
+    // A held camera should spend more rays on a soft shadow boundary
+    // even when nothing else moves. Measure flicker against the disk integral.
+    compare(dir+"/still",0.04,0,0.015);
     compareLighting(dir);
     return 0;
 }

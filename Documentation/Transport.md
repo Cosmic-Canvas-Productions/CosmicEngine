@@ -27,7 +27,7 @@ For linear comparisons specify the same EV100, exposure compensation, camera, li
 | `--lamps mesh`, `sphere` | Use the FBX diffuser and bulb surfaces (default) or spherical sources |
 | `--rays off --raster-light-samples 0` | Choose automatic mesh-light projection. Use 1 to 512 for fixed triangle integration on small comparison images |
 | `--gi auto`, `cache`, `volume`, `off` | Choose automatic lighting, require surface GI, require a voxel field, or use the open environment and BRDF lookup |
-| `--quality balanced`, `high`, `ultra` | Use 1, [1–2](#adaptive-indirect-sampling) or 4 steady-state indirect samples and 1, 2 or 4 solar visibility samples away from [moving penumbras](#moving-shadows). Smooth reflection and local-light budgets are separate |
+| `--quality balanced`, `high`, `ultra` | Use 1, [1–2](#adaptive-indirect-sampling) or 4 steady-state indirect samples and 1, 1–2 or 4 solar visibility samples away from [penumbras](#moving-shadows). Smooth reflection and local-light budgets are separate |
 | `--no-denoise` | Inspect unfiltered surface GI with its own fixed sampling budget |
 | `--render-scale .6666667` | [Temporal upscaling](#temporal-upscaling) from two thirds of the output width and height |
 | `--taa auto`, `on`, `off` | Choose jittered temporal reconstruction or the center sample. AO and lighting have independent histories |
@@ -178,11 +178,15 @@ $motion = '--sun-time', '2026-06-21T11:24:00Z', '--day-rate', '960', '--fps', '3
 & $sample @motion --debug sun-reference --capture out/shadow-reference.exr
 ```
 
-[Direct lighting](../Engine/Renderer/Standard/CacheGather.slang) predicts penumbras with a cross of five samples from the previous visibility field. A moving receiver follows its own velocity. For predicted edges or points outside the prior frame the disk budget rises to 4, 8 or 16 rays for Balanced, High or Ultra. At solar travel above 0.05 radii per frame, High and Ultra use 12 and 24. This decision happens before tracing the first ray, so the first few samples cannot bias the estimate by ending it early. The indirect sampling control is independent.
+[Direct lighting](../Engine/Renderer/Standard/CacheGather.slang) predicts penumbras with a cross of five samples from the previous visibility field. A moving receiver follows its own velocity. For predicted edges or points outside the prior frame during motion, the disk budget rises to 4, 8 or 16 rays for Balanced, High or Ultra. At solar travel of 0.05 radii per frame or more, High and Ultra use 12 and 24. All budgets are decided before tracing the first ray.
+
+On High with `--sampling adaptive`, a stationary sun allows one sample in reliably lit or blocked interiors after the first seven frames. Four diagonal taps must agree with the cross. The previous depth must match within 5%, the receiver must have at least two frames of history and travel at most 4 mm per step. A moving occluder can still cross between predictions. A fixed camera and static scene spend four rays at predicted edges. A solar step of 0.002 disk radii or more, or `--sampling fixed`, keeps the original shadow budget.
+
+The [disk sampler](../Engine/Renderer/Trace.slang) rotates the entire pattern per pixel and frame. A single sample changes radius as well as angle to cover the disk over time. Short patterns keep the same equal-area radial strata and spread the angles to reduce visibility error across straight edges. Opposite directions work well with two rays. For four and eight rays the angular offsets were selected using the mean and upper tail of the error over edge orientations and the variation between successive rotations.
 
 [Light reconstruction](../Engine/Renderer/LightFilter.slang) limits the retained solar weight to `0.92 / (1 + 16 d)`, where `d` is the frame-to-frame displacement of the sun in apparent disk radii, capped at one. Animated occluders further limit retention. Diffuse and glossy histories remain independent. Native [temporal AA](../Engine/Renderer/TemporalAA.slang) and [upscaling](../Engine/Renderer/TemporalScale.slang) read the two existing visibility histories to find changing or partially lit pixels. They reconstruct a fresh pixel footprint at these edges. A stationary surface can therefore follow a moving shadow without resetting antialiasing everywhere.
 
-The [penumbra regression](../Tests/ComparePenumbra.cmake) checks fast and slow solar motion plus a moving fabric canopy. It measures visibility and temporal error around the boundary using paired EXR sequences. It also checks native and upscaled final lighting against a 256-sample path trace at the same instant.
+The [penumbra regression](../Tests/ComparePenumbra.cmake) checks static shadows, fast and slow solar motion and a moving fabric canopy. It measures visibility and temporal error around the boundary using paired EXR sequences. It also checks native and upscaled final lighting against a 256-sample path trace at the same instant.
 
 ## Clouds and wind
 

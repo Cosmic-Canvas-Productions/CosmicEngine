@@ -268,6 +268,8 @@ FrameGraph::FrameGraph(Sun sun, bool msaa, Capture capture, Visibility visibilit
                 // The indirect shader may consult previous diffuse moments
                 // and surface confidence. Fixed quality uses the same SPIR-V.
                 if (i == 0 || i == 3) graph.read(gather, prior, Access::Sampled);
+                // Disocclusions invalidate the per-pixel shadow prediction.
+                if (i == 3 && features.splitLighting) graph.read(direct, prior, Access::Sampled);
                 // Predict the current solar ray count from the prior penumbra.
                 if (i == 2) {
                     priorSun = prior;

@@ -146,10 +146,25 @@ float beamVisibility(float3 start, float3 direction, float maximum) {
 
 #include "Sampling.slang"
 
+// For a straight shadow edge, spreading the disk points apart reduces
+// the integrated squared visibility error across edge positions and angles.
+// At fixed radii, choose angles that maximize the sum of pairwise distances.
+// Rotate the whole pattern per pixel and frame.
+float diskAzimuth(uint i, uint count) {
+    if (count == 2) return .5*i;
+    if (count == 4) return float4(0,.494835,.228428,.773904)[i&3u];
+    if (count == 8) {
+        float4 angles = i < 4 ? float4(0,.370672,.752651,.618621)
+                             : float4(.242417,.080054,.469324,.884738);
+        return angles[i&3u];
+    }
+    return float(i)*0.38196601125;
+}
+
 // Project stratified points on the source disk. The direct BRDF is evaluated
 // at its center. Angular variation of visibility gives contact hardening.
 float sourceVisibility(float3 origin, float3 axis, float radiusOverDistance, float reach,
-                       float rotation, uint sampleCount, out bool potential) {
+                       float rotation, uint sampleCount, out bool potential, bool distribute = false) {
     potential = false;
     float3 u = tangentAxis(axis);
     float3 v = cross(axis, u);
@@ -158,7 +173,8 @@ float sourceVisibility(float3 origin, float3 axis, float radiusOverDistance, flo
     [loop]
 #endif
     for (uint i = 0; i < sampleCount; ++i) {
-        float angle = 6.283185307 * (rotation + float(i) * 0.38196601125);
+        float offset = distribute ? diskAzimuth(i,sampleCount) : float(i)*0.38196601125;
+        float angle = 6.283185307 * (rotation + offset);
         float radius = radiusOverDistance * sqrt((float(i) + 0.5) / float(sampleCount));
         float3 direction = normalize(axis + (cos(angle) * u + sin(angle) * v) * radius);
         bool open;

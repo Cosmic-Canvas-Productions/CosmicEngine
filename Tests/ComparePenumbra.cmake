@@ -2,10 +2,10 @@
 # and pixels that have gone completely from light to shadow (or back).
 string(RANDOM LENGTH 12 ALPHABET abcdef0123456789 id)
 set(dir "${CMAKE_CURRENT_BINARY_DIR}/penumbra-${id}")
-function(sequence label speed)
+function(sequence label)
     foreach(view IN ITEMS filtered-sun sun-reference)
         execute_process(COMMAND "${SANDBOX}" --validation --size 451x257 --fps 30 --frames 26
-            --quality high --sun-time 2026-06-21T11:24:00Z --day-rate ${speed}
+            --quality high
             --rays hardware --gi cache --taa off --ao off --no-optics --debug ${view} ${ARGN}
             --sequence-exr "${dir}/${label}-${view}" TIMEOUT 150
             RESULT_VARIABLE status OUTPUT_VARIABLE log ERROR_VARIABLE errors)
@@ -19,12 +19,14 @@ function(sequence label speed)
         endif()
     endforeach()
 endfunction()
-sequence(fast 960)
+set(sun --sun-time 2026-06-21T11:24:00Z)
+sequence(fast ${sun} --day-rate 960)
 if(unavailable)
     return()
 endif()
-sequence(slow 240)
-sequence(cloth 1440 --fabric both --breeze 3.8 2.3)
+sequence(slow ${sun} --day-rate 240)
+sequence(cloth ${sun} --day-rate 1440 --fabric both --breeze 3.8 2.3)
+sequence(still --sky atmosphere --view 1)
 # Verify final HDR as well. Temporal color reconstruction can reintroduce
 # a delayed shadow after the visibility filter has already tracked it.
 function(lighting name)

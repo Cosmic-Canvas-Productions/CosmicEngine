@@ -491,30 +491,47 @@ LightSamples gatherPS(float4 position : SV_Position) {
 // Use a cross in the previous visibility field to predict the penumbra.
 // Only the ray count changes. No previous visibility enters this estimate
 // and no stopping decision depends on a sample from the current disk.
-bool movingPenumbra(float2 pixel) {
+bool movingPenumbra(float2 pixel, inout bool reduce) {
     float4 v = velocityImage.Load(int3(int2(pixel),0));
     int2 last = int2(round(rcp(camera.texel))) - 1;
     int2 q = int2(pixel + v.xy/camera.texel);
     if (v.z <= 0 || any(q < 0) || any(q > last)) return true;
+    // Only established receivers with a matching depth and slow motion
+    // can use the single-sample estimate.
+    if (reduce) {
+        float4 prior = previousGuide.Load(int3(q,0));
+        reduce = prior.w >= 2 && abs(prior.x-v.z) <= .05*v.z && v.w <= .004;
+    }
     float sum = previousLocal.Load(int3(q,0)).a;
     const int d = 2;
     sum += previousLocal.Load(int3(clamp(q+int2(d,0),0,last),0)).a;
     sum += previousLocal.Load(int3(clamp(q-int2(d,0),0,last),0)).a;
     sum += previousLocal.Load(int3(clamp(q+int2(0,d),0,last),0)).a;
     sum += previousLocal.Load(int3(clamp(q-int2(0,d),0,last),0)).a;
-    return sum > 0.003 && sum < 4.997;
+    if (sum > .003 && sum < 4.997) return true;
+    // A diagonal crossing can miss the cross. Keep at least the normal
+    // budget wherever these extra taps disagree.
+    if (reduce) {
+        sum += previousLocal.Load(int3(clamp(q+int2(1,1),0,last),0)).a;
+        sum += previousLocal.Load(int3(clamp(q-int2(1,1),0,last),0)).a;
+        sum += previousLocal.Load(int3(clamp(q+int2(-1,1),0,last),0)).a;
+        sum += previousLocal.Load(int3(clamp(q-int2(-1,1),0,last),0)).a;
+        reduce = sum <= .003 || sum >= 8.997;
+    }
+    return false;
 }
 
 uint sunBudget(float2 pixel, uint rays) {
     if (camera.debug == sunReferenceView) return 256u;
     if (camera.history == 0) return camera.raySamples < 4 ? 4u : min(rays,6u);
-    if (solarTravel() < 0.002 && (camera.flags & 8u) == 0) return rays;
-    if (movingPenumbra(pixel)) {
-        // More current directions when there is little angular overlap.
-        if (rays == 1) return 4u;
-        return (solarTravel() >= 0.05 ? 6u : 4u)*rays;
-    }
-    return rays;
+    bool moving = solarTravel() >= 0.002 || (camera.flags & 8u) != 0;
+    bool reduce = adaptiveBudget() && camera.phase > 6 && solarTravel() < .002;
+    if (!(moving || reduce)) return rays;
+    if (!movingPenumbra(pixel,reduce)) return reduce ? 1u : rays;
+    if (!moving) return (camera.flags & 4u) != 0 ? 4u : rays;
+    // More current directions when there is little angular overlap.
+    if (rays == 1) return 4u;
+    return (solarTravel() >= 0.05 ? 6u : 4u)*rays;
 }
 
 [shader("fragment")]
@@ -527,9 +544,19 @@ float4 gatherDirectPS(float4 position : SV_Position) : SV_Target {
     float rotation = frac(sampleRotation(position.xy) + float(camera.phase & 4095) * 0.61803398875);
     float sunVis = 0;
     bool litSide = thinSheet(s) ? sideMatches(s,face,solarAxis()) : dot(face,solarAxis()) > 0;
-    if (litSide && grid[0].photometry.x > 0)
-        sunVis = sourceVisibility(rayStart(p,incidentFace(face,solarAxis())),solarAxis(),sourceSine(),
-                                  150,rotation,sunBudget(position.xy,rays));
+    if (litSide && grid[0].photometry.x > 0) {
+        uint solarSamples = sunBudget(position.xy,rays);
+        float radius = sourceSine();
+        if (solarSamples == 1 && rays == 2) {
+            // One disk sample at a fixed radius would never visit the
+            // center. Stratify area independently of the angular rotation.
+            float area = frac(sampleRotation(position.yx + 7) + float(camera.phase & 4095) * 0.754877666);
+            radius *= sqrt(2*area);
+        }
+        bool potential;
+        sunVis = sourceVisibility(rayStart(p,incidentFace(face,solarAxis())),solarAxis(),radius,
+                                  150,rotation,solarSamples,potential,adaptiveBudget() && solarTravel() < .002);
+    }
     uint2 mask = clusterMask(p, object.viewProjection);
     uint samples = camera.history == 0 ? 2 : max(camera.raySamples / 2, 1u);
     float3 lamps = 0;
