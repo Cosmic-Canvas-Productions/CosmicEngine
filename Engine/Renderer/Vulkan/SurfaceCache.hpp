@@ -38,7 +38,7 @@ public:
               bool softwareTracing, Device::StaticTransfer* transfer = nullptr);
     void prepare(Device& device, SurfaceFrame& frame, VkDescriptorSet set, const RenderScene& scene,
                  std::span<const Draw> draws, const Lighting& lighting, const Fog& layer,
-                 const streaming::TextureQueue* textures, const LightState* motionHistory);
+                 const streaming::TextureQueue* textures, const LightState* motionHistory, bool heldView);
     // Bind this tick's completed solution to another camera. Keep
     // mapping storage separate because those slots have distinct fences.
     void reuse(Device& device, SurfaceFrame& frame, VkDescriptorSet set, const RenderScene& scene,
@@ -66,7 +66,7 @@ private:
     void bind(Device& device, SurfaceFrame& frame, VkDescriptorSet set, bool shared);
     void reserve(Device& device, std::span<const Draw> draws, bool stationary);
     void map(Device& device, SurfaceFrame& frame, const RenderScene& scene, std::span<const Draw> draws,
-             const cards::Changes& changes, const streaming::TextureQueue* textures, bool reserveQueue);
+             const cards::Changes& changes, const streaming::TextureQueue* textures, bool reserveQueue, bool heldView);
     VkPipelineLayout layout{};
     VkPipeline capture{}, update{}, probeUpdate{}, selectReceivers{};
     std::vector<SurfaceAtlas::Range> ranges;

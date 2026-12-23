@@ -5,6 +5,16 @@
 
 namespace cosmic::vk {
 
+// Match the active allocation limit, independent of mapped block slack,
+// swapchain memory and unrelated applications on the device.
+inline uint64_t activeAllocationBytes(const Device& device) {
+    VmaBudget totals[VK_MAX_MEMORY_HEAPS]{};
+    vmaGetHeapBudgets(device.allocator,totals);
+    uint64_t active = 0;
+    for (const auto& heap : totals) active += heap.statistics.allocationBytes;
+    return active;
+}
+
 // Report the actual allocation of each new resource, including any padding
 // required by the device. These values are already part of allocatorActive.
 inline void traceBuffer(const Device& device, const Buffer& buffer, std::string_view label) {

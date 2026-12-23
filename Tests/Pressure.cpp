@@ -482,6 +482,64 @@ void checkPressure(unsigned workers, bool persist) {
 namespace {
 // A small moving receiver between fixed world-space bounds. Only
 // continuous motion can carry light across a submission boundary.
+// A changing transform warms both slots' pose and ray uploads without
+// a deformation-only replay. Freeze the transform, then animate with
+// no room for any new shadow, projection or motion table.
+void constrainedShadows() {
+    const auto model = panels(true);
+    auto geometry = model.geometry();
+    const std::vector<MeshPrimitive> parts{model.primitive(0),model.primitive(1)};
+    geometry.deformation = std::make_shared<DeformationLayout>(
+        geometry.vertices,geometry.indices,parts,std::array{0u});
+    RenderScene world({model.mesh(0),model.mesh(1)},parts,{opaque(0)},geometry.deformation,geometry.library);
+    const auto actor = world.add(0,glm::mat4(1),std::array{0u});
+    world.add(1,glm::scale(glm::translate(glm::mat4(1),{0,0,-1}),glm::vec3(3)),std::array{0u});
+    RendererOptions opts;
+    opts.validate = true;
+    opts.optics = false;
+    opts.ambient = AmbientMode::Off;
+    opts.path = RenderPath::Visibility;
+    opts.rays = RayMode::Automatic;
+    opts.gi = GlobalIllumination::SurfaceCache;
+    opts.debug = DebugView::CacheDirect;
+    opts.pipelineCacheDirectory = "SunMapPipelines";
+    Renderer renderer(OffscreenTarget{128,96},geometry,shaders(geometry),opts);
+    View view{{0,0,2.4f},{0,0,0},glm::radians(61.f),0};
+    const std::array lights{PointLight{{-1,1,1},6,glm::vec3(4000),.02f}};
+    view.lighting.points = lights;
+    view.lighting.daylight.direction = glm::normalize(glm::vec3(.4f,.3f,1));
+    const auto sequence = [&](bool capped) {
+        std::vector<uint32_t> initial, last;
+        uint64_t resident = 0;
+        for (int step=1;step<=44;++step) {
+            view.cut = view.resetTransport = step == 1;
+            std::array<DeformedVertex,4> v{};
+            for (size_t i = 0; i < v.size(); ++i)
+                v[i] = {geometry.vertices[i].position+glm::vec3(.005f*step,0,0),{0,0,1}};
+            if (step <= 6) world.setTransform(actor,glm::translate(glm::mat4(1),{0,.01f*step,0}));
+            world.setDeformation(0,v);
+            const auto pixels = renderer.renderMappedDisplay(view,world);
+            if (step == 6) {
+                initial.assign(pixels.begin(),pixels.end());
+                resident = renderer.memoryStats().allocatedBytes();
+                if (capped) renderer.setAllocationLimit(resident);
+            }
+            if (step <= 6) continue;
+            const auto stats = renderer.sceneStats();
+            require(stats.capturedSurfaces && stats.movingReceivers && stats.movingReceivers < stats.surfaceTexels,
+                    "Missing mixed receiver motion");
+            if (capped) require(renderer.memoryStats().allocatedBytes() <= resident,
+                                "Optional tables exceeded the memory cap");
+            if (step == 44) last.assign(pixels.begin(),pixels.end());
+        }
+        renderer.setAllocationLimit(0);
+        require(last != initial,"Stationary image during mixed receiver motion");
+        return last;
+    };
+    const auto limited = sequence(true);
+    require(sequence(false) == limited,"Degraded cached direct lighting at the memory cap");
+}
+
 void volumePose() {
     const auto model = panels(false);
     auto geometry = model.geometry();
@@ -732,6 +790,7 @@ void volumeBounce() {
 void checkSunMap() {
     volumeBounce();
     volumePose();
+    constrainedShadows();
     const auto model = panels(false);
     const auto geometry = model.geometry();
     const auto traced = shaders(geometry);

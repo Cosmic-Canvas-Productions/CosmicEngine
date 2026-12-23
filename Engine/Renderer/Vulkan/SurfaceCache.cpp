@@ -20,6 +20,42 @@ constexpr size_t queueEntries(size_t packets, size_t groups, size_t texels) {
     // counter followed by one packed group/lane code per receiver.
     return packets+groups+1+(texels+3)/4;
 }
+
+// The required prefix describes every packet and work group. The optional
+// tail can reduce capture and shadow work. An existing mapping remains
+// usable until its replacement succeeds, including under a hard limit.
+void reserveMap(Device& device, SurfaceFrame& frame, size_t count) {
+    if (count <= frame.entries) return;
+    const auto limit = device.maxStorageRange / sizeof(glm::uvec4);
+    if (count > limit) throw std::length_error("Surface mapping exceeds the storage buffer range");
+    const auto next = std::min(limit, std::bit_ceil(count));
+    Buffer replacement;
+    device.buffer(replacement, next * sizeof(glm::uvec4), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    device.destroy(frame.mapping);
+    frame.mapping = replacement;
+    frame.entries = next;
+}
+
+bool tryMapTail(Device& device, SurfaceFrame& frame, size_t count) {
+    if (count <= frame.entries) return true;
+    const auto limit = device.maxStorageRange / sizeof(glm::uvec4);
+    if (count > limit) return false;
+    // Avoid a failing allocation on every pose at the hard limit.
+    if (device.allocationLimit) {
+        const auto used = activeAllocationBytes(device);
+        const auto bytes = std::min(limit,std::bit_ceil(count)) * sizeof(glm::uvec4);
+        if (used >= device.allocationLimit || bytes > device.allocationLimit-used) return false;
+    }
+    try {
+        reserveMap(device,frame,count);
+        return true;
+    } catch (const AllocationLimitExceeded&) {
+        return false;
+    } catch (const VulkanMemoryError&) {
+        return false;
+    }
+}
+
 struct Push {
     uint32_t packets, groups, iteration, points;
     uint32_t period = 1, warmup = 0, motion = 0, links = 0;
@@ -150,7 +186,7 @@ void SurfaceCache::reserve(Device& device, std::span<const Draw> draws, bool sta
 }
 
 void SurfaceCache::map(Device& device, SurfaceFrame& frame, const RenderScene& scene, std::span<const Draw> draws,
-                       const cards::Changes& changes, const streaming::TextureQueue* textures, bool reserveQueue) {
+                       const cards::Changes& changes, const streaming::TextureQueue* textures, bool reserveQueue, bool heldView) {
     // The packet table is followed by compact work records. Threads in the
     // same workgroup always touch one material on one instance.
     std::vector<glm::uvec4> table(draws.size(), glm::uvec4(UINT32_MAX));
@@ -240,6 +276,9 @@ void SurfaceCache::map(Device& device, SurfaceFrame& frame, const RenderScene& s
     }
     const auto limit = device.maxStorageRange / sizeof(glm::uvec4);
     const auto groups = table.size() - draws.size();
+    if (groups > size_t(device.limits.maxComputeWorkGroupCount[1])*dispatchWidth)
+        throw std::length_error("Surface work exceeds the device dispatch height");
+    const auto required = std::max<size_t>(1, table.size());
     if (prune && dirty.size() < groups && table.size()+dirty.size() <= limit) {
         selection = {uint32_t(table.size()),uint32_t(dirty.size()),texels,true};
         table.insert(table.end(),dirty.begin(),dirty.end());
@@ -266,22 +305,25 @@ void SurfaceCache::map(Device& device, SurfaceFrame& frame, const RenderScene& s
     // Only the owning view has a mapping for this exact step. A skipped
     // pose, shared view, light edit or insufficient space keeps the full
     // moving-shadow response. Never displace the capture or bounce data.
-    if (!reserveQueue && poseHistory && revision == scene.lastWorldRevision() &&
+    // A cut or moving camera cannot use staticSunReceiver. A held
+    // view can see static pixels even with no resident fixed charts.
+    if (!reserveQueue && heldView && poseHistory && revision == scene.lastWorldRevision() &&
         !changes.deformation.empty() && table.size()+std::tuple_size_v<cards::SunCells> <= limit) {
         const auto cells = cards::sunCells(changes.deformation,illumination.daylight);
         frame.sunCells = uint32_t(table.size());
         table.insert(table.end(),cells.begin(),cells.end());
     }
-    const auto needed = reserveQueue ? queueEntries(draws.size(),groups,address) : std::max<size_t>(1,table.size());
-    if (needed > limit) throw std::length_error("Surface mapping exceeds the storage buffer range");
-    if (needed > frame.entries) {
-        const auto next = std::min(limit, std::bit_ceil(needed));
-        Buffer replacement;
-        device.buffer(replacement, next * sizeof(glm::uvec4), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-        device.destroy(frame.mapping);
-        frame.mapping = replacement;
-        frame.entries = next;
+    const auto desired = reserveQueue ? queueEntries(draws.size(),groups,address) : table.size();
+    if (desired > required && !tryMapTail(device,frame,desired)) {
+        // Fall back to the full work list. No command may reference
+        // a projection, selection or motion table that did not fit.
+        table.resize(required);
+        selection = {};
+        clipSources = false;
+        if (reserveQueue) compact = refineLights = false;
+        frame.motionCells = frame.sunCells = 0;
     }
+    reserveMap(device,frame,required);
     frame.sceneId = 0;
     if (!table.empty())
         check(vmaCopyMemoryToAllocation(device.allocator, table.data(), frame.mapping.allocation,
@@ -295,7 +337,7 @@ void SurfaceCache::map(Device& device, SurfaceFrame& frame, const RenderScene& s
 
 void SurfaceCache::prepare(Device& device, SurfaceFrame& frame, VkDescriptorSet set, const RenderScene& scene,
                            std::span<const Draw> draws, const Lighting& lights, const Fog& layer,
-                           const streaming::TextureQueue* textures, const LightState* motionHistory) {
+                           const streaming::TextureQueue* textures, const LightState* motionHistory, bool heldView) {
     // Compare against the last successful cache submission, even when the
     // application has used the path tracer or skipped a frame since then.
     const auto firstMobile = std::ranges::find(lights.points,true,&PointLight::moving);
@@ -401,7 +443,7 @@ void SurfaceCache::prepare(Device& device, SurfaceFrame& frame, VkDescriptorSet 
     if (frame.storage != storage || changes.local || remap || (movingLights && !receiverOnly) ||
         frame.sceneId != scene.id() || frame.revision != scene.worldRevision() ||
         (compact && frame.entries < queueEntries(frame.packets,frame.groups,frame.texels)))
-        map(device,frame,scene,draws,changes,remap ? textures : nullptr,compact);
+        map(device,frame,scene,draws,changes,remap ? textures : nullptr,compact,heldView);
     if (compact && frame.groups) {
         const auto offset = sizeof(glm::uvec4)*(size_t(frame.packets)+frame.groups);
         const uint32_t clear = 0;
@@ -425,7 +467,7 @@ void SurfaceCache::reuse(Device& device, SurfaceFrame& frame, VkDescriptorSet se
     // This view only reads transport. It never writes a selection list.
     frame.sunCells = 0;
     if (frame.storage != storage || frame.sceneId != scene.id() || frame.revision != scene.worldRevision())
-        map(device,frame,scene,draws,{},nullptr,false);
+        map(device,frame,scene,draws,{},nullptr,false,false);
     frame.storage = storage;
     bind(device,frame,set,true);
 }

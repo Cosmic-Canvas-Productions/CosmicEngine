@@ -324,10 +324,7 @@ void Device::selectCameraFormat() {
 // outside it. All allocator requests are made on the render thread.
 void Device::checkAllocation(VkDeviceSize bytes, const char* operation) const {
     if (!allocationLimit) return;
-    VmaBudget totals[VK_MAX_MEMORY_HEAPS]{};
-    vmaGetHeapBudgets(allocator,totals);
-    uint64_t active = 0;
-    for (const auto& heap : totals) active += heap.statistics.allocationBytes;
+    const auto active = activeAllocationBytes(*this);
     if (active > allocationLimit || bytes > allocationLimit-active)
         throw AllocationLimitExceeded(operation,active,bytes,allocationLimit);
 }

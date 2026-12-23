@@ -1948,12 +1948,13 @@ bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<co
                                        !trace && !device.rasterLightSamples, vp.previousIllumination, movedLights);
         stamp(host.scene);
         if (deferredLayout) {
+            const bool heldView = lightHistory && !movedLights && projection == vp.previousProjection;
             if (cache && !vp.reference) {
                 if (shared) cache.reuse(device,frame.surfaces,frame.rays.set,*world,draws);
                 else {
                     if (view.resetTransport) cache.restart();
                     cache.prepare(device, frame.surfaces, frame.rays.set, *world, draws, view.lighting, view.fog,
-                                  stream, movedLights ? &vp.previousIllumination : nullptr);
+                                  stream, movedLights ? &vp.previousIllumination : nullptr, heldView);
                     if (batch) batch->iteration = cache.iteration();
                 }
             }
@@ -1973,7 +1974,7 @@ bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<co
             // integration. Moving clouds can keep lighting history but the
             // color must still react to changing highlights and shadows.
             const auto& clouds = view.lighting.daylight.atmosphere.clouds;
-            const bool fixed = compatible && !movedLights && projection == vp.previousProjection &&
+            const bool fixed = compatible && heldView &&
                                (!view.lighting.daylight.moving || vp.previousIllumination.matches(view.lighting)) &&
                                !(clouds.moving && clouds.coverage > 0) &&
                                frame.gain >= 1.f/16 && frame.gain <= 16;
