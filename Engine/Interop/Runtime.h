@@ -180,6 +180,12 @@ typedef struct CosmicComponents {
     uint32_t materialCount, flags; /* camera=1, point light=2, explicit mesh=4 */
     float fov, red, green, blue, range, radius;
 } CosmicComponents;
+// Optional angular profile, kept separate for clients with the original
+// CosmicComponents layout. Both zero selects an omnidirectional lamp.
+typedef struct CosmicLightProfile {
+    float innerRadians, outerRadians;
+    uint32_t moving;
+} CosmicLightProfile;
 typedef struct CosmicObject {
     uint64_t id, parent;
     CosmicComponents components;
@@ -523,6 +529,12 @@ COSMIC_API const char* cosmic_body_root_issue(uint64_t parent, const CosmicMatri
 COSMIC_API int32_t cosmic_duplicate(CosmicRuntime* owner, CosmicStamp stamp, uint64_t id);
 COSMIC_API int32_t cosmic_components(CosmicRuntime* owner, CosmicStamp stamp, uint64_t id,
                                      const CosmicComponents* components);
+// Editing ordinary components preserves an existing light's angular
+// profile. A profile edit requires a light unless create is explicitly set.
+COSMIC_API int32_t cosmic_light_profile(CosmicRuntime* owner, CosmicStamp stamp, uint64_t id,
+                                        CosmicLightProfile* output);
+COSMIC_API int32_t cosmic_set_light_profile(CosmicRuntime* owner, CosmicStamp stamp, uint64_t id,
+                                            const CosmicLightProfile* profile, uint32_t create);
 // The getter returns defaults when absent and sets present to zero.
 // A NULL setting removes scene ownership. Edits participate in undo.
 COSMIC_API int32_t cosmic_scene_physics(CosmicRuntime* owner, CosmicStamp stamp,

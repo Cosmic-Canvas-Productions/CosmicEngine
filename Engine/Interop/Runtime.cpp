@@ -1853,7 +1853,37 @@ int32_t cosmic_components(CosmicRuntime* owner, CosmicStamp stamp, uint64_t id, 
         const auto target = resolve(session,id);
         Object object{};
         readComponents(object,*parts);
+        const auto& prior=session.document().objects[target.slot].light;
+        if (object.light && prior) {
+            object.light->innerRadians=prior->innerRadians;
+            object.light->outerRadians=prior->outerRadians;
+            object.light->moving=prior->moving;
+        }
         session.setComponents(session.revision(),target,std::move(object.mesh),object.camera,object.light);
+    });
+}
+
+int32_t cosmic_light_profile(CosmicRuntime* owner, CosmicStamp stamp, uint64_t id,
+                             CosmicLightProfile* output) {
+    return command(owner,stamp,[&](Session& session) {
+        const auto& lamp=session.document().objects[resolve(session,id).slot].light;
+        require(output && lamp,"Expected a light and profile destination");
+        *output={lamp->innerRadians,lamp->outerRadians,uint32_t(lamp->moving)};
+    });
+}
+
+int32_t cosmic_set_light_profile(CosmicRuntime* owner, CosmicStamp stamp, uint64_t id,
+                                 const CosmicLightProfile* profile, uint32_t create) {
+    return command(owner,stamp,[&](Session& session) {
+        require(profile && profile->moving<=1 && create<=1,"Invalid light profile");
+        const auto target=resolve(session,id);
+        const auto& object=session.document().objects[target.slot];
+        require(create ? !object.light : bool(object.light),create ? "Object already has a light" : "Expected a light");
+        auto lamp=object.light.value_or(scene::PointLight{{500,500,500},10,.08f});
+        lamp.innerRadians=profile->innerRadians;
+        lamp.outerRadians=profile->outerRadians;
+        lamp.moving=profile->moving!=0;
+        session.setComponents(session.revision(),target,object.mesh,object.camera,lamp);
     });
 }
 
