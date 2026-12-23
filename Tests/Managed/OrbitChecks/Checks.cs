@@ -96,6 +96,15 @@ internal static partial class Checks
             if (args is ["--allocations",..var allocationArgs]) return Program.Launch(allocationArgs,AllocationTrials);
             if (args is ["--allocations-tree",var ar,var ao,var ac])
                 return InspectorCheck(Path.GetFullPath(ar),Path.GetFullPath(ao),int.Parse(ac),true);
+            if (args is ["--lifetime-qhd",var quality,var transitions,var presentations,..var timingArgs])
+            {
+                var preset=quality switch
+                {
+                    "High"=>RenderQuality.High, "Performance"=>RenderQuality.Performance,
+                    _=>throw new ArgumentException("Expected High or Performance")
+                };
+                return Program.Launch(timingArgs,w=>Lifetime(w,int.Parse(transitions),int.Parse(presentations),preset));
+            }
             if (args is ["--lifetime",var cycles,var frames,..var lifetimeArgs])
                 return Program.Launch(lifetimeArgs,w=>Lifetime(w,int.Parse(cycles),int.Parse(frames)));
             if (args is ["--views",..var viewArgs]) return Program.Launch(viewArgs,Views);

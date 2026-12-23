@@ -9,7 +9,7 @@ internal static partial class Checks
 {
     // One session with many real Play/Stop transitions, followed by a long
     // uninterrupted run. All launch, input and rendering go through the host.
-    private static async Task Lifetime(StudioWindow host,int cycles,int frames)
+    private static async Task Lifetime(StudioWindow host,int cycles,int frames,RenderQuality? preset=null)
     {
         if (cycles is <1 or >2000 || frames is <120 or >216000) throw new ArgumentOutOfRangeException();
         var s=host.Session;
@@ -36,6 +36,16 @@ internal static partial class Checks
             report.WriteLine(JsonSerializer.Serialize(row));
             samples.Add(row);
         }
+        if (preset is {} quality)
+        {
+            // Keep Scene at High while trying each Game preset. Even a
+            // different input scale should reuse the renderer when playing.
+            var before=scene.Presentations;
+            scene.Configure(scene.Settings with {Size=ViewSize.QHD,Quality=RenderQuality.High,Statistics=true});
+            game.Configure(game.Settings with {Size=ViewSize.QHD,Quality=quality,Statistics=true});
+            await Until(()=>scene.Failed || scene.Settled && scene.Presentations>before,"No QHD Scene frame",90);
+            Require(!scene.Failed && s.Options.Raster==false,"Expected normal device selection at 1440p");
+        }
         var original=s.Project.State;
         var selection=s.Selection.ToArray();
         var saved=s.Versions.SavedState;
@@ -43,6 +53,13 @@ internal static partial class Checks
         var intervals=new double[frames];
         var worker=new double[frames];
         var transfer=new double[frames];
+        // Preallocate outside the measurement and count a shared bitmap's
+        // GPU cost only once. Presentation intervals still include every arrival.
+        var gpu=preset==null ? null : new double[frames];
+        var passes=preset==null ? null : new GpuTimes[frames];
+        var current=default(ViewStatistics);
+        int submissions=0,timed=0;
+        ulong peakBytes=0;
         long last=0;
         int n=0;
         bool continuous=false;
@@ -51,6 +68,17 @@ internal static partial class Checks
         {
             if (!continuous || n==frames) return;
             intervals[n]=Stopwatch.GetElapsedTime(last,view.LastPresented).TotalMilliseconds;
+            if (gpu!=null && view.Statistics.Submission!=current.Submission)
+            {
+                current=view.Statistics;
+                submissions++;
+                peakBytes=Math.Max(peakBytes,current.Allocated);
+                if (current.Timestamps!=0 && current.GpuMs>=0)
+                {
+                    gpu[timed]=current.GpuMs;
+                    passes![timed++]=current.Passes;
+                }
+            }
             worker[n]=view.LastDrawMs;
             transfer[n++]=view.LastTransferMs;
             last=view.LastPresented;
@@ -143,6 +171,22 @@ internal static partial class Checks
             await Task.Delay(500);
             Memory("Returned to Edit",true);
             File.WriteAllText(Path.Combine(folder,"Samples.json"),JsonSerializer.Serialize(new{launches,stops,intervals,worker,transfer}));
+            if (gpu!=null && passes!=null)
+            {
+                var totals=gpu.AsSpan(0,timed).ToArray();
+                var stages=passes.AsSpan(0,timed).ToArray();
+                File.WriteAllText(Path.Combine(folder,"RendererSamples.json"),JsonSerializer.Serialize(new{totals,stages}));
+                Distribution Stage(Func<GpuTimes,double> read)=>Distribution.Measure(stages.Select(read).ToArray());
+                var rendering=new{quality=preset.ToString(),output="2560x1440",current.RasterWidth,current.RasterHeight,
+                    current.Lighting,peakBytes,current.Allocated,submissions,timed,gpu=Distribution.Measure(totals),
+                    geometry=Stage(x=>x.GeometryMs),capture=Stage(x=>x.CaptureMs),bounce=Stage(x=>x.BounceMs),
+                    gather=Stage(x=>x.GatherMs),shading=Stage(x=>x.ShadingMs),filter=Stage(x=>x.FilterMs),
+                    atmosphere=Stage(x=>x.AtmosphereMs),lens=Stage(x=>x.LensMs),other=Stage(x=>x.OtherMs)};
+                File.WriteAllText(Path.Combine(folder,"Renderer.json"),JsonSerializer.Serialize(rendering,Json));
+                Require(submissions>0 && (current.Timestamps==0 || timed>0) &&
+                    (preset==RenderQuality.High ? current is {RasterWidth:2560,RasterHeight:1440} :
+                        current is {RasterWidth:1707,RasterHeight:960}),"Missing GPU data or unexpected internal resolution");
+            }
             var summary=new{cycles,frames,ticks,lost,seconds,hz=n/seconds,cpuPercent=normalized,allocated,bytesPerFrame=allocated/(double)n,
                 above25ms=intervals.Count(x=>x>25),above40ms=intervals.Count(x=>x>40),launch=Pace.Times(launches),
                 stop=Pace.Times(stops),pacing=Distribution.Measure(intervals),draw=Distribution.Measure(worker),

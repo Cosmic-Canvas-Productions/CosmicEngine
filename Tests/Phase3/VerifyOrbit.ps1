@@ -10,6 +10,7 @@ param(
     [ValidateRange(2048,262144)][int]$Objects=262144,
     [ValidateRange(1,2000)][int]$Cycles=120,
     [ValidateRange(120,216000)][int]$Frames=3600,
+    [ValidateSet('Raster','High','Performance')][string]$TimingProfile='Raster',
     [switch]$InteractiveDesktop
 )
 Set-StrictMode -Version Latest
@@ -298,7 +299,12 @@ try {
     Invoke-OrbitGroup Profiler {Invoke-OrbitCase Profiler @('--profiler-test',$root,"$dest/Profiler")}
     Invoke-OrbitGroup Timing {
         Invoke-OrbitCase Orbit (@('--pair')+$common+@('--check',"$dest/Orbit"))
-        Invoke-OrbitCase Lifetime (@('--lifetime',$Cycles,$Frames)+$common+@('--validation','--check',"$dest/Lifetime"))
+        $run=@('--lifetime',$Cycles,$Frames)+$common
+        if ($TimingProfile -ne 'Raster') {
+            $quality=if ($TimingProfile -eq 'High') {'High'} else {'Performance'}
+            $run=@('--lifetime-qhd',$quality,$Cycles,$Frames)+@($common -ne '--raster')
+        }
+        Invoke-OrbitCase Lifetime ($run+@('--validation','--check',"$dest/Lifetime"))
     }
 }
 finally {Pop-Location}
