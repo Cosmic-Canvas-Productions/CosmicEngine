@@ -128,12 +128,12 @@ internal sealed partial class WorldView
         return new((float)((point.X-region.X)/region.Width),(float)((point.Y-region.Y)/region.Height));
     }
     internal Task<SurfaceHit> Probe(Vector2 uv,bool nearest=false)=>Pick(uv,new(nearest));
-    private Task<SurfaceHit> Pick(Vector2 uv,ViewProbe probe)
+    private Task<SurfaceHit> Pick(Vector2 uv,ViewProbe probe,bool focus=false)
     {
-        if (Game || Failed || !Loaded || !Area.IsAttachedToVisualTree() || !Area.IsEffectivelyVisible ||
+        if ((Game && !focus) || Failed || !Loaded || !Area.IsAttachedToVisualTree() || !Area.IsEffectivelyVisible ||
             !(uv.X>=0 && uv.Y>=0 && uv.X<1 && uv.Y<1) || gesture!=null || session.State.Playing ||
             Displayed!=CameraVersion || Shown.Stamp!=session.Project.State.Revision)
-            throw new InvalidOperationException("Wait for a current Scene frame and pick inside the image.");
+            throw new InvalidOperationException("Wait for a current frame and pick inside the image.");
         ResetPicks();
         pendingProbe=probe;
         pickStamp=Shown.Stamp;

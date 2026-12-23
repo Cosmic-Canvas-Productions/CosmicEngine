@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Text.Json.Nodes;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -16,6 +17,15 @@ internal static partial class Checks
         string[] flags=mode switch {"raster"=>["--raster"],"auto" or "legacy"=>[],
             _=>throw new ArgumentException("Use raster, auto or legacy")};
         string assets=Path.Combine(repo,"Samples/Games/Meridian/Assets");
+        var swatches=new DisplayHistogram();
+        swatches.Measure([0xff000000,0xffffffff,0xffff0000,0xff00ff00,0xff0000ff],5,1,new(9,9,0,0),1);
+        Require(swatches.Samples==5 && swatches.Red[127]==2 && swatches.Red[0]==3 && swatches.Blue[127]==2 &&
+            swatches.Green[127]==2 && swatches.Black==1 && swatches.White==1 && swatches.Luma.Sum()==5 && swatches.Peak==3,
+            "Histogram failed the five-color exposure chart");
+        swatches.Measure([0xff800010],1,1,new(7,8,.5f,1),2);
+        Require(swatches.Samples==1 && swatches.Red[64]==1 && swatches.Blue[8]==1 && swatches.Green[0]==1 &&
+            swatches.Black==0 && swatches.White==0 && swatches.Peak==1 && swatches.Exposure.Target==8,
+            "Exposure histogram mixed frames or channels");
         if (Path.Exists(output)) throw new IOException("Choose a new lighting test directory.");
         Directory.CreateDirectory(output);
         string folder=Path.Combine(output,"Studio");
@@ -45,14 +55,60 @@ internal static partial class Checks
             SceneLighting Read()=>s.Tools.Lighting(s.Tools.Status().Revision).Settings;
             async Task Frame(WorldView view,string name)
             {
-                await Until(()=>view.Failed || view.Loaded && view.Displayed==view.CameraVersion &&
-                    view.Shown.Stamp==p.State.Revision,"Missing lighting frame "+name,90);
+                await Until(()=>view.Failed || view.Settled,"Missing lighting frame "+name,90);
                 await Flush();
                 Require(!view.Failed,"Failed to draw "+name);
                 StudioWindow.Capture(host.Shell,Path.Combine(folder,name+".png"));
                 using var image=File.Create(Path.Combine(folder,name+".screen.png"));
                 view.SaveImage(image);
                 Console.WriteLine("Captured "+name);
+            }
+            async Task Focus(WorldView view,string label)
+            {
+                var lighting=Read();
+                await Until(()=>pane.Reading==view.Histogram && pane.Reading.Updated==view.LastPresented,
+                    "No current exposure measurement for "+label,10);
+                var chart=view.Histogram;
+                var meter=chart.Exposure;
+                Require(chart.Samples is >100 and <=9216 && chart.Red.Sum()==chart.Samples &&
+                    chart.Green.Sum()==chart.Samples && chart.Blue.Sum()==chart.Samples &&
+                    chart.Luma.Sum()==chart.Samples && chart.Peak>0 &&
+                    meter.Compensation==lighting.Compensation && (lighting.Metering==MeterMode.Manual ?
+                        meter.Automatic==0 && meter.Ev100==lighting.Ev100 && meter.Target==meter.Ev100 :
+                        meter.Automatic==1 && meter.Ev100>=lighting.MinEV && meter.Ev100<=lighting.MaxEV &&
+                        meter.Target>=lighting.MinEV && meter.Target<=lighting.MaxEV),
+                    "Exposure readout disagrees with "+label);
+                Console.WriteLine($"{label} exposure {meter.Ev100:F2} EV100, target {meter.Target:F2}, bias {meter.Compensation:F2}, {chart.Samples} samples");
+                var revision=p.State.Revision;
+                var selection=s.Selection.ToArray();
+                var mouse=new Mouse(view.Area,MouseButton.Left);
+                var rect=view.Region();
+                var point=new Avalonia.Point(rect.X+rect.Width*.31,rect.Y+rect.Height*.53);
+                Click(pane.PickFocus);
+                Require(view.PickingFocus,"Focus did not arm in "+label);
+                mouse.Down(point);
+                KeyPress(view.Area,Key.Escape);
+                mouse.Up(point);
+                Require(!view.PickingFocus && p.State.Revision==revision,"Cancelled focus picked a surface");
+                Click(pane.PickFocus);
+                mouse.Down(point);
+                mouse.Up(point);
+                await Until(()=>view.Failed || !view.PickingFocus,"Focus readback did not finish in "+label,30);
+                Require(!view.Failed && view.LastPick is {Object:>0},"Focus missed the instrument in "+label);
+                var hit=view.LastPick!.Value;
+                var camera=view.Shown.Camera;
+                var forward=Vector3.Normalize(camera.Target-camera.Eye);
+                var offset=hit.Point.World-camera.Eye;
+                float depth=Vector3.Dot(offset,forward);
+                Require(Math.Abs(depth-hit.Point.Depth)<.001f && offset.Length()>depth+.001f &&
+                    Read()==(lighting with {FocusDistance=hit.Point.Depth}) && pane.Value==Read() &&
+                    p.State.Revision!=revision && s.Selection.SequenceEqual(selection),
+                    "Focus used radial distance, changed selection or altered unrelated camera settings");
+                Console.WriteLine($"{label} focus {hit.Point.Depth:F4} m, ray length {offset.Length():F4} m");
+                await Frame(view,label+"Focused");
+                host.Invoke("undo");
+                Require(Read()==lighting && s.Selection.SequenceEqual(selection),"Focus did not undo as one edit");
+                await Frame(view,label+"Unfocused");
             }
             host.Invoke("lighting");
             await Flush();
@@ -110,6 +166,8 @@ internal static partial class Checks
             Require(Read().Ev100==10.25f,"Numeric entry failed");
             host.Invoke("undo");
             Require(Read()==golden,"Numeric entry changed other controls");
+            await Frame(host.Scene,"BeforeFocus");
+            await Focus(host.Scene,"Scene");
             host.Dock.Show("game");
             await Frame(host.Game,"Game");
             string path=Path.Combine(output,"Golden.scene.json");
@@ -123,9 +181,16 @@ internal static partial class Checks
             try {await s.Open(path);}
             catch (InvalidOperationException) {blocked=true;}
             Require(blocked && Read().ToneMap==DisplayCurve.Filmic,"Opening a file discarded unsaved lighting");
+            int beforeOpen=host.Game.Presentations;
             await s.Open(path,discardAt:s.Tools.Status().Revision);
+            // Another panel can refresh the session while this exact
+            // revision and camera are still rendering on the worker.
+            s.Refresh();
+            s.Refresh();
             Require(Read()==golden && !s.Dirty && pane.Value==golden,"Reload did not restore scene lighting");
             await Frame(host.Game,"Reopened");
+            Console.WriteLine($"Reopen drew {host.Game.Presentations-beforeOpen} images");
+            Require(host.Game.Presentations==beforeOpen+1,"Duplicate frame on an unchanged document refresh");
             var start=host.Game.Settings;
             int allocations=host.Queue.Allocations;
             Require(start.Quality==RenderQuality.High && !start.Raster,"Unexpected starting preview quality");
@@ -176,6 +241,7 @@ internal static partial class Checks
                 wet.WindZ<0 && wet.FogDensity>0 && wet.Wetness>0 && wet.LocalExposure>0 && wet==pane.Value,
                 "Incomplete atmospheric weather preset");
             await Frame(host.Game,"AfterRain");
+            Console.WriteLine($"After rain worker {host.Game.LastDrawMs:F2} ms, total {host.Game.LastTotalMs:F2} ms");
             void Enter(string name,string text)
             {
                 var field=pane.Root.GetVisualDescendants().OfType<TextBox>()
@@ -201,6 +267,19 @@ internal static partial class Checks
             Require(authored.FocusDistance==4 && authored.ApertureRadius==.008f && authored.Shutter==.375f &&
                 authored.Compensation==-.35f,"Camera units changed");
             await Frame(host.Game,"Camera");
+            Console.WriteLine($"Camera worker {host.Game.LastDrawMs:F2} ms, total {host.Game.LastTotalMs:F2} ms");
+            await Focus(host.Game,"Game");
+            // Adaptation can lag the target while fog and indirect lighting
+            // converge. Pin both limits to verify exactly what reached the GPU.
+            const float clamp=10.75f;
+            s.Edit((t,r)=>t.SetLighting(r,authored with {MinEV=clamp,MaxEV=clamp}));
+            await Frame(host.Game,"MeterClamped");
+            Require(host.Game.Histogram.Exposure==new CameraExposure(clamp,clamp,authored.Compensation,1),
+                "Exposure readout did not follow a pinned automatic meter");
+            host.Invoke("undo");
+            await Frame(host.Game,"MeterRestored");
+            Require(Read()==authored && host.Game.Histogram.Exposure.Ev100!=clamp,
+                "Exposure readout did not follow undo");
             host.Game.Configure(start with {Quality=RenderQuality.Performance,Statistics=true});
             await Frame(host.Game,"WetPerformance");
             host.Game.Configure(start);

@@ -117,7 +117,11 @@ Clouds use the atmospheric sky. Adjust coverage, base altitude, depth and extinc
 
 In manual mode, raise **EV100** to darken a shot. Automatic metering follows the image brightness within **Min EV** and **Max EV**. Speeds are in stops per second. Positive **Bias EV** brightens either mode. **Local** compresses the brightest and darkest regions while retaining edges. Choose a tone map and white balance before adjusting bloom.
 
-Set **Focus m** in meters and increase **Radius mm** for shallower depth of field. This is the pupil radius. **Shutter °** controls how much of a moving frame contributes to motion blur. At 180° it spans half a frame. Set either radius or shutter to zero to disable the corresponding pass.
+The camera graph samples the displayed image, including a Game HUD when present. Colored curves show red, green and blue. The white curve shows luma. Height follows the square root of the sample count to keep faint peaks visible. **Black** and **White** estimate the fractions of samples at luma 4 or below and 251 or above on the 0–255 display scale. The EV100 and automatic target above the graph come from the same frame before bias. This is an output check. Use a linear EXR capture for scene radiance.
+
+In **Camera → Focus & motion**, select **Pick focus in view** and click a surface. Press **Esc** to cancel. Picking measures depth along the camera axis and changes only **Focus m**, in meters. It leaves object selection alone. In a split layout the Game view takes priority. To use a specific view, choose **Pick focus distance** from Scene's **Perspective** or Game's **Preview** menu. Focus distance belongs to the scene and applies to the saved Game camera as well as the Scene preview.
+
+Increase **Radius mm** for shallower depth of field. This is the pupil radius. **Shutter °** controls how much of a moving frame contributes to motion blur. At 180° it spans half a frame. Set either radius or shutter to zero to disable the corresponding pass.
 
 Enabling or disabling an effect may briefly pause the preview as Studio allocates GPU resources. Switching quality with fog or lens effects also changes render targets. Existing meshes and textures stay loaded.
 

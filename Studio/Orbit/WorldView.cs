@@ -16,6 +16,8 @@ internal sealed partial class WorldView : IDisposable
     internal ulong Displayed {get; private set;}
     internal Pose? Orbit {get; private set;}
     internal bool Loaded => image.HasFrame;
+    internal bool Settled=>Loaded && !channel.Busy && !dirty && pick==null && Displayed==CameraVersion &&
+        Shown.Stamp==session.Project.State.Revision;
     internal int Presentations {get; private set;}
     internal long FirstPresented {get; private set;}
     internal long LastPresented {get; private set;}
@@ -123,10 +125,16 @@ internal sealed partial class WorldView : IDisposable
             isolatedStructure!=session.Tree.Structure) || Shown.Stamp.Generation!=session.State.Revision.Generation))
             RebuildFilter();
         if (gesture!=null && session.State.Revision!=preview.Expected) CancelGesture();
+        if (PickingFocus && !CanFocus) CancelFocus();
         if (Game && !session.Player.Stream.Running) ReleaseInput();
         if (PreviewId!=0) FollowCamera();
-        if (Shown.Stamp.Generation!=session.State.Revision.Generation) cut=true;
-        if (!session.Player.Stream.Running && Shown.Stamp!=session.State.Revision) dirty=true;
+        // A second inspector refresh while the worker is drawing the same
+        // revision must not schedule another camera cut. That would advance
+        // shared lighting twice and change the saved shot. Read-only probes
+        // never publish an image and can't satisfy a pending refresh.
+        bool incoming=channel.Busy && !channel.Request.PrepareOnly && channel.Request.Probe==null &&
+            channel.Request.World==session.State.Revision && channel.Request.Camera==CameraVersion;
+        if (!incoming && !session.Player.Stream.Running && Shown.Stamp!=session.State.Revision) dirty=true;
         overlay.InvalidateVisual();
         if (session.State.Playing!=playing)
         {
@@ -194,19 +202,22 @@ internal sealed partial class WorldView : IDisposable
         if (pick!=null && pickStamp!=state.Revision) ResetPicks();
         if (!dirty && Shown.Stamp==state.Revision && pick==null) return;
         if (SkipFrame(state)) return;
+        // Use the state at submission. Session notifications can precede
+        // or follow the first request for a newly installed document.
+        bool reset=cut || Shown.Stamp.Generation!=state.Revision.Generation;
         bool snapshot=state.Playing ? !session.Player.Stream.Running : finishLighting;
         var source=Game ? session.TransformSource : this;
         var transform=source?.preview ?? default;
         if (state.Playing || transform.Expected!=state.Revision) transform=default;
         var camera=Game && transform.Object!=0 ? source?.dragCamera?.At(transform.Local) : Orbit;
         uint flags=(snapshot ? DisplayRequest.Snapshot : 0u) | (camera!=null ? DisplayRequest.Free : 0u) |
-            (pick!=null && pendingProbe?.Box==null ? DisplayRequest.Pick : 0u) | (cut ? DisplayRequest.Cut : 0u) |
+            (pick!=null && pendingProbe?.Box==null ? DisplayRequest.Pick : 0u) | (reset ? DisplayRequest.Cut : 0u) |
             (Settings.Parallel ? DisplayRequest.Orthographic : 0u);
         var light=!state.Playing && Settings.Shading==Shading.Lit && session.LightPreview?.Stamp==state.Revision
             ? session.LightPreview : null;
         if (!state.Playing && Settings.Shading==Shading.Lit && light==null) flags|=DisplayRequest.SettleLighting;
         var request=new DisplayRequest((uint)renderWidth,(uint)renderHeight,flags,Settings.Shading!=Shading.Lit || light!=null ? 1u :
-            cut || snapshot ? 8u :
+            reset || snapshot ? 8u :
             state.Playing || Navigating || transform.Object!=0 ? 1u : 3u,camera.GetValueOrDefault(),pick.GetValueOrDefault());
         var pose=!state.Playing && gesture==null && Audition?.Root.Expected==state.Revision ? Audition : null;
         queue.Submit(channel,new(request,state.Revision,CameraVersion,Game,pose?.Root ?? transform,Settings.Style|(profiling ? 65536u : 0),extendPick,
@@ -263,6 +274,7 @@ internal sealed partial class WorldView : IDisposable
         LastPresented=Stopwatch.GetTimestamp();
         if (Presentations==0) FirstPresented=LastPresented;
         ++Presentations;
+        MeasureImage(result);
         Record(result);
         if ((request.Style&65536u)!=0) Sample?.Invoke(this,result);
         ResolvePick(result);
@@ -368,6 +380,13 @@ internal sealed partial class WorldView : IDisposable
         var region=Region();
         if (!Loaded || !region.Contains(anchor) || anchor.X>=region.Right || anchor.Y>=region.Bottom) return;
         var uv=new Vector2((float)((anchor.X-region.X)/region.Width),(float)((anchor.Y-region.Y)/region.Height));
+        if (PickingFocus)
+        {
+            e.Handled=true;
+            if (aimingFocus && props.IsLeftButtonPressed) _=session.TryAsync(()=>FocusAt(uv));
+            else CancelFocus();
+            return;
+        }
         if (Game)
         {
             CaptureGame();
@@ -481,6 +500,7 @@ internal sealed partial class WorldView : IDisposable
         EndNavigation();
         if (boxStart!=null) {boxStart=null;overlay.InvalidateVisual();}
         surfaceSnap=false;
+        CancelFocus();
         actionBox.IsVisible=false;
         if (gesture==null) return;
         EndTransform();
@@ -528,7 +548,7 @@ internal sealed partial class WorldView : IDisposable
         if (!down) return;
         switch (e.Key)
         {
-            case Key.Escape when gesture!=null || Navigating || boxStart!=null || surfaceSnap: CancelGesture();break;
+            case Key.Escape when gesture!=null || Navigating || boxStart!=null || surfaceSnap || PickingFocus: CancelGesture();break;
             default:return;
         }
         e.Handled=true;

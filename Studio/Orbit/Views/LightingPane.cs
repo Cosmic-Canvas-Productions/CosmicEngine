@@ -28,6 +28,7 @@ internal sealed partial class LightingPane : IDisposable
 
     internal LightingPane(StudioWindow host)
     {
+        this.host=host;
         s=host.Session;
         s.ShowLighting=()=>host.Dock.Show("lighting","inspector");
         Reset=ActionButton("Reset",()=>Set(null),"Remove scene lighting and restore the engine defaults");
@@ -253,6 +254,7 @@ internal sealed partial class LightingPane : IDisposable
     public void Dispose()
     {
         closed=true;
+        meterClock.Stop();
         s.Changed-=Refresh;
         s.ShowLighting=null;
         Cancel();

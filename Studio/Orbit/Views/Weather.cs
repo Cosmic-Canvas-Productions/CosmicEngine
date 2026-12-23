@@ -71,6 +71,7 @@ internal sealed partial class LightingPane
 
     private void Camera(StackPanel page)
     {
+        page.Children.Add(ExposureGraph());
         Section(page,"Exposure",
             Choice("Metering",x=>x.Metering,(x,v)=>x with {Metering=v}),
             When(x=>x.Metering==MeterMode.Manual,Number("EV100",-10,30,.05f,x=>x.Ev100,(x,v)=>x with {Ev100=v})),
@@ -90,6 +91,7 @@ internal sealed partial class LightingPane
             Number("White K",2000,25000,10,x=>x.WhiteBalance,(x,v)=>x with {WhiteBalance=v}),
             Number("Tint",-1,1,.01f,x=>x.Tint,(x,v)=>x with {Tint=v}));
         Section(page,"Focus & motion",
+            FocusButton(),
             Number("Focus m",.05f,10000,.01f,x=>x.FocusDistance,(x,v)=>x with {FocusDistance=v},log:true),
             Number("Radius mm",0,100,.01f,x=>x.ApertureRadius*1000,(x,v)=>x with {ApertureRadius=v/1000},log:true)
                 .Hint("Pupil radius in millimeters. Zero renders a pinhole camera."),

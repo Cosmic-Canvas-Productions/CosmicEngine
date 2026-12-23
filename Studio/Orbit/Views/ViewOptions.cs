@@ -117,6 +117,7 @@ internal sealed partial class WorldView
                 ()=>Configure(Settings with {Limit=fps}),Settings.Limit==fps);
         Option(menu,"Rendering statistics",()=>Configure(Settings with {Statistics=!Settings.Statistics}),Settings.Statistics);
         Option(menu,"Scene lighting and exposure…",()=>session.ShowLighting?.Invoke());
+        Option(menu,"Pick focus distance…",AimFocus,PickingFocus,CanFocus);
     }
     private void GameBar()
     {
