@@ -45,6 +45,12 @@ internal sealed class RenderQueue : IDisposable
     {
         internal CameraExposure Exposure=>Readings.Exposure;
     }
+    // Only these options can be changed on an existing native display.
+    // Debug shaders and visibility/GI backends still require their own device.
+    private const uint QualityMask=(3u<<2) | (0x7fffu<<17);
+    private const uint TimingMask=1u<<16;
+    private const uint MutableStyle=QualityMask | TimingMask;
+
     private readonly List<Channel> games=[];
     private readonly List<Channel> hidden=[];
     internal int Transfers { get; private set; }
@@ -96,21 +102,27 @@ internal sealed class RenderQueue : IDisposable
         // Prefer an idle, detached viewport. During a quick Play/Stop the
         // outgoing frame can still be in use. Queue the new tab behind its
         // final reader rather than opening a second Vulkan renderer.
-        Channel? retiring=null;
+        Channel? retiring=null,retune=null;
         if (reuseHidden && !target.OwnsDisplay)
             for (int i=hidden.Count-1;i>=0;i--)
             {
                 var previous=hidden[i];
                 if (!previous.OwnsDisplay || previous.Retired || previous.Waiting!=null ||
-                    ((previous.Busy ? previous.Request.Style : previous.Style) & ~65536u)!=(request.Style & ~65536u) ||
                     previous.Request.Draw.Width!=request.Draw.Width || previous.Request.Draw.Height!=request.Draw.Height)
                     continue;
+                uint changed=(previous.Busy ? previous.Request.Style : previous.Style)^request.Style;
+                if ((changed&~MutableStyle)!=0) continue;
                 if (previous.Busy) {retiring??=previous;continue;}
+                // Prefer a display with the same sample budget and scale.
+                // A compatible idle display is cheaper than loading a second
+                // device, pipeline set, scene and texture library.
+                if ((changed&QualityMask)!=0) {retune??=previous;continue;}
                 Reserve(previous,target);
                 pending.Add((target,null));
                 return;
             }
-        if (retiring!=null)
+        if (retune!=null) Reserve(retune,target);
+        else if (retiring!=null)
         {
             retiring.Waiting=target;
             return;
@@ -189,12 +201,11 @@ internal sealed class RenderQueue : IDisposable
                     }
                     if (channel.Style!=request.Style)
                     {
-                        const uint quality=(3u<<2) | (0x7fffu<<17),timings=65536u;
                         uint changed=channel.Style^request.Style;
-                        if (channel.Display is {} current && (changed&~(quality|timings))==0 &&
-                            ((changed&quality)==0 || current.TryQuality(request.Style)))
+                        if (channel.Display is {} current && (changed&~MutableStyle)==0 &&
+                            ((changed&QualityMask)==0 || current.TryQuality(request.Style)))
                         {
-                            if ((changed&timings)!=0) current.Timings((request.Style&timings)!=0);
+                            if ((changed&TimingMask)!=0) current.Timings((request.Style&TimingMask)!=0);
                         }
                         else
                         {
@@ -231,8 +242,8 @@ internal sealed class RenderQueue : IDisposable
                         catch (InvalidOperationException e) {request.Probe.Done.TrySetException(e);}
                     }
                     channel.Readings=display.Readings();
-                    channel.Stats=(request.Style&65536)!=0 ? display.Statistics() : default;
-                    channel.Canvas=(request.Style&65536)!=0 && request.Game ? display.CanvasStats() : default;
+                    channel.Stats=(request.Style&TimingMask)!=0 ? display.Statistics() : default;
+                    channel.Canvas=(request.Style&TimingMask)!=0 && request.Game ? display.CanvasStats() : default;
                     channel.Targets=display.Targets;
                     channel.DrawMs=Stopwatch.GetElapsedTime(start).TotalMilliseconds;
                     Dispatch.UIThread.Post(()=>Complete(channel,null),DispatcherPriority.Render);
@@ -278,7 +289,7 @@ internal sealed class RenderQueue : IDisposable
                 if (next!=null && !stop.IsCancellationRequested)
                 {
                     if (failure==null && reader.OwnsDisplay && !reader.Retired && !reader.Busy && hidden.Contains(reader) &&
-                        (reader.Style & ~65536u)==(next.Request.Style & ~65536u))
+                        ((reader.Style^next.Request.Style)&~MutableStyle)==0)
                     {
                         Reserve(reader,next);
                         ++DelayedTransfers;

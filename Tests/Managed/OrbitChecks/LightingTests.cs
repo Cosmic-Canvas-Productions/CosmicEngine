@@ -296,6 +296,23 @@ internal static partial class Checks
                 .SequenceEqual(File.ReadAllBytes(Path.Combine(folder,"High.screen.png"))),"Performance mode failed to change sampling");
             if (mode=="auto")
             {
+                // One visible tab at a time. Return to the exact same
+                // Game image after the other tab has changed scale and GI.
+                host.Game.Configure(start with {Quality=RenderQuality.Performance,Statistics=true});
+                await Frame(host.Game,"OutgoingPerformance");
+                int transfers=host.Queue.Transfers;
+                host.Dock.Show("scene");
+                host.Scene.SetCamera(host.Scene.Orbit);
+                await Frame(host.Scene,"TransferredHigh");
+                host.Dock.Show("game");
+                host.Game.SetCamera(null);
+                await Frame(host.Game,"ReturnedPerformance");
+                Require(host.Queue.Allocations==allocations && host.Queue.Transfers==transfers+2 &&
+                    host.Scene.Settings.Quality==RenderQuality.High &&
+                    host.Game.Statistics is {RasterWidth:853,RasterHeight:480} &&
+                    File.ReadAllBytes(Path.Combine(folder,"ReturnedPerformance.screen.png"))
+                        .SequenceEqual(File.ReadAllBytes(Path.Combine(folder,"Performance.screen.png"))),
+                    "Switching tabs lost the Performance image, settings or renderer");
                 foreach (var (inputScale,width,height) in new[]{
                     (InputScale.FiveSixths,1067,600),(InputScale.ThreeQuarters,960,540),
                     (InputScale.TwoThirds,853,480),(InputScale.Half,640,360),(InputScale.Native,1280,720)})
