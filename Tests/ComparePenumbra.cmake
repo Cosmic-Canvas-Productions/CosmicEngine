@@ -27,6 +27,9 @@ endif()
 sequence(slow ${sun} --day-rate 240)
 sequence(cloth ${sun} --day-rate 1440 --fabric both --breeze 3.8 2.3)
 sequence(still --sky atmosphere --view 1)
+# A changing world under a fixed sun must retain both still edges and
+# fast shadows. The orbit cases above force a separate response.
+sequence(casters --sky atmosphere --view 1 --garden both --fabric both --breeze 3.8 2.3)
 # Verify final HDR as well. Temporal color reconstruction can reintroduce
 # a delayed shadow after the visibility filter has already tracked it.
 function(lighting name)

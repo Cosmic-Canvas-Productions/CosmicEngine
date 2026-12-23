@@ -85,6 +85,7 @@ int checkPenumbra(const std::string& dir) {
     compare(dir+"/fast",0.08,0.09);
     compare(dir+"/slow",0.08,0.11);
     compare(dir+"/cloth",0.11,0.10);
+    compare(dir+"/casters",0.055,0.042,0.090);
     // A held camera should spend more rays on a soft shadow boundary
     // even when nothing else moves. Measure flicker against the disk integral.
     compare(dir+"/still",0.04,0,0.015);
