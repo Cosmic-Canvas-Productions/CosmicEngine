@@ -187,13 +187,14 @@ internal sealed partial class WorldView : IDisposable
         return false;
     }
 
-    private void Schedule()
+    private void Schedule()=>Schedule(false);
+    private void Schedule(bool retainDisplay)
     {
         if (!Area.IsAttachedToVisualTree() || !Area.IsEffectivelyVisible || Area.Bounds.Width<1 ||
             TopLevel.GetTopLevel(Area) is Window {WindowState:WindowState.Minimized}) return;
-        DrawFrame();
+        DrawFrame(retainDisplay);
     }
-    private void DrawFrame()
+    private void DrawFrame(bool retainDisplay=false)
     {
         if (disposed || Failed || channel.Busy) return;
         var state=session.Project.State;
@@ -257,7 +258,7 @@ internal sealed partial class WorldView : IDisposable
         var pose=!state.Playing && gesture==null && Audition?.Root.Expected==state.Revision ? Audition : null;
         queue.Submit(channel,new(request,state.Revision,CameraVersion,Game,pose?.Root ?? transform,Settings.Style|(profiling ? 65536u : 0),extendPick,
             pickSequence,pendingProbe,state.Playing ? null : excluded,pose,Lighting:light,Accumulate:refine,
-            RefreshComparison:compare),reuseHidden:true);
+            RefreshComparison:compare),reuseHidden:true,retainDisplay:retainDisplay);
         pendingProbe=null;
         cut=dirty=finishLighting=false;
         pick=null;
@@ -291,8 +292,8 @@ internal sealed partial class WorldView : IDisposable
         }
         // A tick can arrive while this view owns an in-flight frame. Waiting
         // for the next timer notification would turn a 17 ms draw into a
-        // 33 ms interval. Schedule at most the newest state after delivering
-        // the bitmap. DrawFrame still checks visibility and the fixed tick
+        // 33 ms interval. Schedule only the newest available state.
+        // DrawFrame still checks visibility and the fixed tick
         // bucket, including explicit 15, 30 and 60 Hz preview limits.
         bool newerTick=running && current.Playing && current.Revision!=frame.Stamp;
         if (request.Probe!=null)
@@ -303,32 +304,50 @@ internal sealed partial class WorldView : IDisposable
             if (newerTick || dirty || pick!=null || MorePaths) Schedule();
             return;
         }
-        var start=Stopwatch.GetTimestamp();
+        // The next publication reuses the native HUD targets. Finish
+        // reading these before allowing the worker to start.
+        buttons=result.Targets.Length;
+        if (buttons>targets.Length) targets=new UiTarget[GameUI.CommandLimit];
+        result.Targets.Span.CopyTo(targets);
         MatchComparison(result);
-        image.Present(new(renderWidth,renderHeight),result.Pixels);
-        LastTransferMs=Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        bool overlap=Game && newerTick && !result.Shared && channel.OwnsDisplay &&
+            Loaded && Displayed==CameraVersion && request.Camera==CameraVersion &&
+            request.Draw.Flags==0 && !dirty && pick==null && !cut && PathGoal==0;
+        if (overlap)
+        {
+            // Reserve the current rows before waking the worker. If it
+            // cannot rotate the readback, invalidation waits for this copy.
+            using var held=result.Pixels.Hold();
+            Schedule(true);
+            CopyFrame(result);
+        }
+        else CopyFrame(result);
         LastDrawMs=result.DrawMs;
         Shown=frame;
         shownPreview=request.Gesture;
         DisplayedPose=request.Pose;
         Displayed=request.Camera;
-        buttons=result.Targets.Length;
-        if (buttons>targets.Length) targets=new UiTarget[GameUI.CommandLimit];
-        result.Targets.Span.CopyTo(targets);
         loading.IsVisible=false;
-        LastPresented=Stopwatch.GetTimestamp();
         Delivery=new(request.World.Tick,current.Revision.Tick,FrameLimit,result.WaitMs,result.PublishMs,
-                     result.DispatchMs,image.Paints,image.Replaced,image.LastPaintMs);
+                     result.DispatchMs,image.Paints,image.Replaced,image.LastPaintMs,result.Retained);
         if (Presentations==0) FirstPresented=LastPresented;
         ++Presentations;
         CountPaths(result);
-        MeasureImage(result);
         Record(result);
         if ((request.Style&65536u)!=0) Sample?.Invoke(this,result);
         ResolvePick(result);
         overlay.InvalidateVisual();
         Presented?.Invoke(this);
         if (newerTick || dirty || pick!=null || MorePaths) Schedule();
+    }
+
+    private void CopyFrame(RenderQueue.Presentation result)
+    {
+        var start=Stopwatch.GetTimestamp();
+        image.Present(new(renderWidth,renderHeight),result.Pixels);
+        LastPresented=Stopwatch.GetTimestamp();
+        LastTransferMs=Stopwatch.GetElapsedTime(start,LastPresented).TotalMilliseconds;
+        MeasureImage(result);
     }
 
     internal void SaveImage(Stream output)=>image.Save(output);

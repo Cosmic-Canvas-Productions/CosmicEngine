@@ -26,7 +26,7 @@ internal sealed class RenderQueue : IDisposable
         internal CanvasStatistics Canvas;
         internal SurfacePoint Point;
         internal long Submitted,Started,Published,Ready;
-        internal bool Busy;
+        internal bool Busy,RetainDisplay,Retained;
         // Reservations are made on the UI thread, in submission order.
         // Only the graphics worker ever touches the native handles.
         internal bool OwnsDisplay;
@@ -41,7 +41,7 @@ internal sealed class RenderQueue : IDisposable
         bool RefreshComparison=false);
     internal readonly record struct Presentation(Submission Request,DisplayFrame Frame,DisplayPixels Pixels,
         ReadOnlyMemory<UiTarget> Targets,double DrawMs,double TotalMs,ViewStatistics Stats,bool Shared,SurfacePoint Point,
-        CanvasStatistics Canvas,ViewReadings Readings,double WaitMs,double PublishMs,double DispatchMs)
+        CanvasStatistics Canvas,ViewReadings Readings,double WaitMs,double PublishMs,double DispatchMs,bool Retained)
     {
         internal CameraExposure Exposure=>Readings.Exposure;
     }
@@ -75,10 +75,11 @@ internal sealed class RenderQueue : IDisposable
     }
     internal void Attach(Channel view)=>hidden.Remove(view);
 
-    internal void Submit(Channel target,Submission request,bool reuseHidden=false)
+    internal void Submit(Channel target,Submission request,bool reuseHidden=false,bool retainDisplay=false)
     {
         if (target.Retired || target.Busy) throw new InvalidOperationException("The view already owns a pending frame.");
         target.Busy=true;
+        target.RetainDisplay=retainDisplay && request.Game && target.OwnsDisplay;
         target.Request=request;
         target.Submitted=Stopwatch.GetTimestamp();
         // Two path-traced views can have identical cameras but different
@@ -218,6 +219,7 @@ internal sealed class RenderQueue : IDisposable
                     bool refine=request.Accumulate && channel.Display!=null;
                     if (channel.Display==null) ++Allocations;
                     var display=channel.Display ??= new(session.Options,channel.Style);
+                    channel.Retained=channel.RetainDisplay && display.TryRetainDisplay();
                     channel.Pixels=default;
                     // Reuse the exact publication of the visible frame, including
                     // its hidden objects and any sampled character poses. A new
@@ -265,8 +267,8 @@ internal sealed class RenderQueue : IDisposable
         if (stop.IsCancellationRequested) return;
         channel.OwnsDisplay=failure==null;
         if (channel.Request.Game) games.Remove(channel);
-        // All readers must finish consuming pixels and targets on the UI
-        // thread before the owning channel is allowed to enqueue again.
+        // Shared readers consume the frame first. The owner may enqueue
+        // the next tick during its final bitmap copy under a pixel lock.
         void Deliver(Channel reader)
         {
             var next=reader.Waiting;
@@ -286,7 +288,7 @@ internal sealed class RenderQueue : IDisposable
                     channel.Point,channel.Canvas,channel.Readings,
                     Stopwatch.GetElapsedTime(queued,Math.Max(queued,channel.Started)).TotalMilliseconds,
                     Stopwatch.GetElapsedTime(channel.Started,channel.Published).TotalMilliseconds,
-                    Stopwatch.GetElapsedTime(Math.Max(queued,channel.Ready),now).TotalMilliseconds));
+                    Stopwatch.GetElapsedTime(Math.Max(queued,channel.Ready),now).TotalMilliseconds,channel.Retained));
             }
             catch (Exception e) {reader.Request.Probe?.Done.TrySetException(e);reader.Failed(e);}
             finally

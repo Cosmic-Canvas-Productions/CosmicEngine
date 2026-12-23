@@ -95,6 +95,7 @@ internal static unsafe partial class Host
         uint count, out DisplayFrame frame);
     [LibraryImport(Library)] internal static partial int cosmic_view_draw_mapped(nint view,in DisplayRequest request,
         out nint pixels,uint count,out DisplayFrame frame);
+    [LibraryImport(Library)] internal static partial int cosmic_view_retain_display(nint view,out uint retained);
     [LibraryImport(Library)] internal static partial void cosmic_view_close(nint view);
     [LibraryImport(Library)] internal static partial uint cosmic_view_errors();
     [LibraryImport(Library,StringMarshalling=StringMarshalling.Utf8)]
@@ -122,7 +123,7 @@ internal static unsafe partial class Host
 internal sealed unsafe partial class Display : IDisposable
 {
     private nint view;
-    private readonly DisplayPixels.Storage storage=new();
+    private DisplayPixels.Storage storage=new(), alternate=new();
     private DragPose preview;
     private readonly GameAnimation? limits;
     private readonly Func<RuntimeHandle,Cosmic.Dispatcher,ulong,nint> publish;
@@ -191,6 +192,23 @@ internal sealed unsafe partial class Display : IDisposable
         }
     }
 
+    // The UI can still be copying the current buffer. Rotate only on
+    // worker acceptance. Otherwise Sync waits for that reader to finish.
+    internal bool TryRetainDisplay()
+    {
+        alternate.Invalidate();
+        Native.Check(Host.cosmic_view_retain_display(view,out uint retained));
+        if (retained==0) return false;
+        (storage,alternate)=(alternate,storage);
+        return true;
+    }
+
+    private void InvalidateBoth()
+    {
+        storage.Invalidate();
+        alternate.Invalidate();
+    }
+
     internal void Sync(Project project, DisplayRequest request, CancellationToken stop = default,
                        DragPose gesture = default,bool gameView=true)
     {
@@ -205,6 +223,8 @@ internal sealed unsafe partial class Display : IDisposable
             stop.ThrowIfCancellationRequested();
             nint source=project.WithAnimationHandle(publish);
             if (source == 0) return;
+            // A rebuild can replace the whole native renderer.
+            alternate.Invalidate();
             try { Native.Check(Host.cosmic_view_build(view,source,request.Width,request.Height)); }
             finally { Host.cosmic_view_release(source); }
         }
@@ -214,7 +234,7 @@ internal sealed unsafe partial class Display : IDisposable
     internal DisplayFrame Draw(DisplayRequest request, Span<uint> pixels)
     {
         ObjectDisposedException.ThrowIf(view == 0,this);
-        storage.Invalidate();
+        InvalidateBoth();
         fixed (uint* data = pixels)
         {
             Native.Check(Host.cosmic_view_draw(view,in request,data,(uint)pixels.Length,out var result));
@@ -228,6 +248,9 @@ internal sealed unsafe partial class Display : IDisposable
         storage.Invalidate();
         int count=checked((int)(request.Width*request.Height));
         Native.Check(Host.cosmic_view_draw_mapped(view,in request,out var data,(uint)count,out var result));
+        // The extra lifetime expires with this draw. Invalidate the
+        // older token even if the next frame is a resize or an Edit view.
+        alternate.Invalidate();
         pixels=storage.Publish(data,count);
         return result;
     }
@@ -235,7 +258,7 @@ internal sealed unsafe partial class Display : IDisposable
     internal void Timings(bool enabled)=>Native.Check(Host.cosmic_view_timings(view,enabled ? 1u : 0u));
     internal bool TryQuality(uint style)
     {
-        storage.Invalidate();
+        InvalidateBoth();
         uint profile=((style>>2)&3u) | ((style>>17)<<16);
         Native.Check(Host.cosmic_view_quality(view,profile,out var applied));
         return applied!=0;
@@ -243,7 +266,7 @@ internal sealed unsafe partial class Display : IDisposable
     internal void SaveReference(string filename,uint samples)
     {
         ObjectDisposedException.ThrowIf(view==0,this);
-        storage.Invalidate();
+        InvalidateBoth();
         Native.Check(Host.cosmic_view_save_reference(view,filename,samples));
     }
     internal ViewReadings Readings()
@@ -260,7 +283,7 @@ internal sealed unsafe partial class Display : IDisposable
 
     public void Dispose()
     {
-        storage.Invalidate();
+        InvalidateBoth();
         Host.cosmic_view_close(view);
         view = 0;
     }

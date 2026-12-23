@@ -15,8 +15,10 @@ internal readonly struct DisplayPixels
         private int length;
 
         // Only the graphics worker publishes and invalidates. It never waits
-        // for the UI while holding this lock. The short UI read sections do
-        // only memory operations, with the bitmap already locked.
+        // on the UI with a project lock held. A live Game view can protect
+        // the copy while the worker attempts to reserve the other buffer.
+        internal Lock.Scope Hold()=>gate.EnterScope();
+
         internal DisplayPixels Publish(nint data,int count)
         {
             if (data==0 || count<=0) throw new InvalidOperationException("Missing display pixels.");
@@ -51,6 +53,8 @@ internal readonly struct DisplayPixels
     private DisplayPixels(Storage storage,long generation,int length)
         =>(this.storage,this.generation,this.length)=(storage,generation,length);
 
+    internal Lock.Scope Hold()=>storage.Hold();
+    internal int Length=>length;
     internal void Read<T>(T state,ReadOnlySpanAction<uint,T> consume)
         =>storage.Read(generation,state,consume);
 

@@ -149,14 +149,13 @@ internal static partial class Checks
             }
             await Begin();
             int warm=game.Presentations;
-            // Read a live shared buffer, hold only its token, and verify
+            // After the checked bitmap copy, hold only its token and verify
             // that a later submission cannot be mistaken for that image.
             DisplayPixels? previous=null;
             void Remember(WorldView _,RenderQueue.Presentation frame)
             {
                 if (previous!=null) return;
-                frame.Pixels.Read(2560*1440,static (pixels,count)=>
-                    Require(pixels.Length==count,"Mapped viewport dimensions changed."));
+                Require(frame.Pixels.Length==2560*1440,"Mapped viewport dimensions changed.");
                 previous=frame.Pixels;
             }
             if (preset!=null) game.Sample+=Remember;
