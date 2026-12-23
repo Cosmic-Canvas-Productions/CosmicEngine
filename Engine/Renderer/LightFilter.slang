@@ -155,12 +155,20 @@ LightHistory reprojectLightPS(float4 position : SV_Position) {
     float rough = roughness(packed);
     float3 oldView = normalize(camera.gainAndEye.yzw - world);
     float motion = length(v - oldView);
-    float parallax = abs(distanceHistory / weight - distanceCode);
+    // The sample distance correlates with the brightness of a reflection.
+    // Predict static wet-surface motion from earlier samples. Letting a
+    // fresh, exceptional hit choose its own temporal weight favors it.
+    bool film = packed.z > 0 && !sheetKind(round(packed.w*255));
+    bool predict = film && trajectory.w == 0 && rough < .45 && (camera.flags & 5u) == 1u;
+    float previousCode = distanceHistory / weight;
+    float oldDistance = 3*previousCode / max(.001,.875-previousCode);
+    float hit = predict ? min(150,oldDistance) : specular.w;
+    float parallax = predict ? 0 : abs(previousCode - distanceCode);
     float glossyTrust = exp2(-motion * (1 + parallax * 8) / (rough * rough + 0.005));
 
-    if (packed.z > 0 && !sheetKind(round(packed.w*255)) && rough < 0.45 && specular.w > 0 && motion > 0.00001) {
+    if (film && rough < 0.45 && hit > 0 && motion > 0.00001) {
         float4 virtualSignal;
-        float valid = mirrorHistory(world,face,v,specular.w,tolerance,virtualSignal);
+        float valid = mirrorHistory(world,face,v,hit,tolerance,virtualSignal);
         virtualSignal *= float4(gain,gain,gain,gain*gain);
         // A broad dry lobe still follows the surface on partially wet stone.
         float share = saturate(packed.z * 1.8) * (1 - smoothstep(0.18,0.45,rough));
@@ -196,9 +204,9 @@ LightHistory reprojectLightPS(float4 position : SV_Position) {
     // In a stationary TAA shot the final image integrates subpixel
     // coverage a second time. A long inner average would heavily weight
     // the first few jittered reflections and keep their outliers alive.
-    bool film = packed.z > 0 && !sheetKind(round(packed.w*255));
     float sharp = film && stationary && (camera.flags & 1u) != 0 ? 1-smoothstep(0.12,0.38,rough) : 0;
     float glossyBlend = lerp(blend,min(blend,0.75),sharp);
+    if (predict) glossyBlend = min(glossyBlend,.875);
     result.glossy = packGlossy(lerp(glossyMoments(result.glossy), glossy, glossyBlend * glossyTrust));
     // Cap the local-light history. Repeated bilinear reprojection
     // otherwise softens texture detail on the stone and glass.
@@ -228,6 +236,7 @@ LightHistory reprojectLightPS(float4 position : SV_Position) {
     if (movingShadow) retention = min(retention,0.24);
     if (camera.debug != 44 && camera.debug != sunReferenceView)
         result.direct.a = lerp(result.direct.a, direct.a, min(blend,retention));
+    if (predict) distanceCode = lerp(distanceCode,previousCode,min(.5,blend));
     result.guide.w = round(count) + distanceCode;
     return result;
 }

@@ -66,6 +66,27 @@ void nightReflections(const std::string& path) {
     if (peaks > 3 || !(floor > .08 && floor < .18) || bright < 1500)
         throw std::runtime_error("Unstable reflections or incorrect night exposure");
 }
+
+// The camera tracks past a sharp boundary reflected in wet stone.
+// The path tracer at the same pose and time measures .112 on the
+// floor, with .044 and .192 on either side of the reflected edge.
+void wetReflections(const std::string& path) {
+    constexpr uint32_t width = 2560, height = 1440;
+    const LinearCapture wet(path,width,height);
+    auto mean = [&](uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
+        double sum = 0;
+        for (auto v = y; v < y+h; ++v)
+            for (auto u = x; u < x+w; ++u)
+                sum += LinearCapture::luma(wet.rgb[size_t(v)*width+u]);
+        return sum/(w*h);
+    };
+    const auto floor = mean(1880,1170,370,270);
+    const auto dark = mean(2144,1240,16,24), light = mean(2160,1240,16,24);
+    std::cout << "Wet floor " << floor << ", reflected edge " << dark << " to " << light << '\n';
+    if (!(floor > .09 && floor < .135 && dark > .025 && dark < .063 &&
+          light > .135 && light < .25 && light > 2.75*dark))
+        throw std::runtime_error("Incorrect wet reflection energy or contrast in motion");
+}
 } // namespace
 
 int checkGather(const std::string& prefix) {
@@ -76,5 +97,6 @@ int checkGather(const std::string& prefix) {
     compare(prefix+"-spatial",513,297);
     compare(prefix+"-close",451,257);
     nightReflections(prefix+"-night.exr");
+    wetReflections(prefix+"-wet.exr");
     return 0;
 }
