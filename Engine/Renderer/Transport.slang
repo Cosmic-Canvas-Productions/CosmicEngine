@@ -115,19 +115,44 @@ float3 sampleLamps(float3 p, float3 face, SurfaceBRDF s, float2 chance, uint cou
         float d = sqrt(d2);
         float sinSquared = min(1.0, radius * radius / d2);
         float cap = sinSquared / (1 + sqrt(1 - sinSquared));
-        float3 l = capDirection(delta / d, cap, nextPair(rng));
-        if (!sideMatches(s,face,l)) continue;
-        float3 origin = rayStart(p,incidentFace(face,l));
-        float projected = dot(delta, l);
-        float3 radial = cross(delta, l);
-        float nearDistance = projected - sqrt(max(0, radius * radius - dot(radial, radial)));
-        float visibility = beamVisibility(origin,l,nearDistance);
-        if (visibility <= 0) continue;
+        float2 position = nextPair(rng);
+        // Analytic lights have no mesh for the continuing path to hit.
+        // On a polished receiver a narrow reflection can sit between
+        // almost all uniform sphere samples. Add one visible-normal draw,
+        // independently of the continuation and the remaining RNG stream.
+        SurfaceBRDF lobe = s;
+        if (s.wet > 0 && (s.wet == 1 || filmAlphaSquared() < s.alphaSquared)) lobe = coatLobe(s);
+        bool paired = sinSquared > 2*lobe.alphaSquared*max(lobe.nv,.125) && dot(lobe.n,lobe.v) > .0001;
         float fade = 1 - smoothstep(range * 0.8, range, d);
         // I / (pi r^2) integrated over the subtended solid angle.
-        float gain = 2 * fade * visibility / ((2 - cap) * max(radius * radius, d2));
-        gain *= angularPower(light,l);
-        total += evaluateDirect(s, l) * light.intensityRadius.rgb * (gain * pathBeam(origin,l,max(0,nearDistance)));
+        float gain = 2 * fade / ((2 - cap) * max(radius * radius, d2));
+        [loop] for (uint j = 0; j < (paired ? 2u : 1u); ++j) {
+            float3 l;
+            if (j == 0) l = capDirection(delta/d,cap,position);
+            else {
+                SampleSequence glossy = rng;
+                glossy.stream ^= 0x7d36b149u;
+                l = visibleReflection(lobe,nextPair(glossy));
+            }
+            if (!sideMatches(s,face,l)) continue;
+            float projected = dot(delta,l);
+            float3 radial = cross(delta,l);
+            float inside = radius*radius-dot(radial,radial);
+            if (j != 0 && (projected <= 0 || inside < 0 || dot(lobe.n,l) <= 0)) continue;
+            float profile = angularPower(light,l);
+            if (profile <= 0) continue;
+            // Relative to the uniform proposal, r = p_ggx / p_sphere.
+            // Power heuristic divided by each proposal density, both
+            // expressed in units of the original solid-angle estimator.
+            float ratio = paired && dot(lobe.n,l)>0 ? 2*pi*cap*reflectionDensity(lobe,l) : 0;
+            float mis = (j == 0 ? 1 : ratio)/(1+ratio*ratio);
+            float3 origin = rayStart(p,incidentFace(face,l));
+            float nearDistance = projected-sqrt(max(0,inside));
+            float visibility = beamVisibility(origin,l,nearDistance);
+            if (visibility <= 0) continue;
+            float transmittance = visibility*pathBeam(origin,l,max(0,nearDistance));
+            total += evaluateDirect(s,l)*light.intensityRadius.rgb*(gain*mis*profile*transmittance);
+        }
     }
     return total + gatherNearby(s,p,face,nearby,uint2(rng.stream,32779u),rng.index,1,false);
 }

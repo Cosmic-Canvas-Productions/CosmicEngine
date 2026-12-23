@@ -66,6 +66,8 @@ On the traced real-time path, a separate sampled segment still tests visibility 
 
 The [highlight test](../Tests/NormalFrames.cpp) integrates 16,384 directions per reference point across two axes of the reflection. The raster and automatic paths cover metal and wet surfaces at three view angles and three angular radii. It checks the center peak separately from integrated absolute error across the profile.
 
+The [path tracer](../Engine/Renderer/Transport.slang) evaluates individual directions explicitly. An analytic lamp has no triangles, so an ordinary continuation ray can never hit its surface. When the source spans a sharp reflection, the direct estimator pairs a uniform direction on the lamp with a second direction sampled from the distribution of visible GGX normals. Both proposals trace their own visibility, attenuation and beam profile. A direction outside the light contributes zero. If the lamp covers solid angle Ω and the reflection density at a direction is p, their weights relative to the old uniform estimator are `1/(1+(Ωp)²)` and `Ωp/(1+(Ωp)²)`. This works even at the last bounce. The test also measures a 49-pixel patch at 8 and 128 samples per pixel to catch noise and bias independently.
+
 ## Daylight sampling
 
 The surface cache's direct pass normally traces one connection from each of two groups of lights in High. With adaptive sampling, after the first seven phases, it can use one connection if the estimated combined importance is below both 0.025% of solar illuminance and `0.003 π / exposure`. A tracked light that moved since the previous view or a nearby mesh emitter keeps both groups. With the sun off, the threshold is zero.

@@ -273,6 +273,7 @@ void checkSolarHighlights() {
     Result file;
     opts.rays = RayMode::Automatic;
     opts.gi = GlobalIllumination::Automatic;
+    opts.reference = {.samplesPerFrame=8,.bounces=0};
     Renderer traced(OffscreenTarget{size,size},geometry,shaders(geometry),opts);
     for (bool wet : {false,true}) for (float cosine : {1.f,.72f,.41f}) {
         const vec3 axis{std::sqrt(1-cosine*cosine),cosine,0};
@@ -327,17 +328,19 @@ void checkSolarHighlights() {
             const LinearCapture frame(file.path,size,size);
             const double step = 2*std::tan(.5*view.verticalFovRadians)/size;
             const glm::dvec3 right(axis.y,-axis.x,0), camera=4.*glm::dvec3(axis);
-            double reference = 0, deviation = 0, peak = 0;
-            for (int j = -30; j <= 30; j += 3) for (bool horizontal : {false,true}) {
-                const auto along = horizontal ? right : glm::dvec3(0,0,-1);
-                const auto v = glm::normalize(glm::dvec3(axis)-step*j*along);
+            auto integrate = [&](glm::dvec3 offset) {
+                const auto v = glm::normalize(glm::dvec3(axis)-step*offset);
                 const auto p = camera-v*(camera.y/v.y);
                 const auto delta = glm::dvec3(lamp.position)-p;
                 auto source = light;
                 source.daylight.direction = vec3(glm::normalize(delta));
                 source.daylight.angularRadius = float(std::asin(lamp.sourceRadius/glm::length(delta)));
                 source.sunLux = float(lamp.intensity.x/glm::dot(delta,delta));
-                const double b = diskIntegral(v,source,rough,wet);
+                return diskIntegral(v,source,rough,wet);
+            };
+            double reference = 0, deviation = 0, peak = 0;
+            for (int j = -30; j <= 30; j += 3) for (bool horizontal : {false,true}) {
+                const double b = integrate(horizontal ? double(j)*right : glm::dvec3(0,0,j));
                 const size_t pixel = int(size*size/2) + j*(horizontal ? 1 : int(size));
                 const double a = LinearCapture::luma(frame.rgb[pixel])/frame.gain;
                 reference += b;
@@ -349,6 +352,42 @@ void checkSolarHighlights() {
             const double tolerance = cosine > .9f ? .02 : cosine > .6f ? .06 : .15;
             if (!(reference > 0 && deviation < tolerance*reference && peak < .012))
                 throw std::runtime_error("Spherical reflection diverged from the disk integral");
+
+            // A sphere has no physical mesh for a continuing ray to hit.
+            // Test the explicit direct estimate alone on a polished patch,
+            // including the last allowed vertex with no continuation.
+            if (host != &traced || !traced.canPathTrace() || radius < .1f) continue;
+            std::array<double,49> target;
+            for (int y=-3; y<=3; ++y) for (int x=-3; x<=3; ++x)
+                target[(y+3)*7+x+3] = integrate(double(x)*right+glm::dvec3(0,0,y));
+            traced.setPathTracing(true);
+            auto shot = view;
+            for (int batch=1; batch<=16; ++batch) {
+                shot.cut = batch == 1;
+                const bool capture = batch==1 || batch==16;
+                if (!traced.render(shot,*world,capture ? file.path.c_str() : nullptr))
+                    throw std::runtime_error("Missing direct path estimate");
+                if (!capture) continue;
+                const LinearCapture paths(file.path,size,size);
+                double sum=0, expected=0, squared=0, error=0;
+                for (int y=-3; y<=3; ++y) for (int x=-3; x<=3; ++x) {
+                    const double b = target[(y+3)*7+x+3];
+                    const size_t pixel = int(size*size/2) + x + y*int(size);
+                    const double a = LinearCapture::luma(paths.rgb[pixel])/paths.gain;
+                    sum += a;
+                    expected += b;
+                    squared += b*b;
+                    error += (a-b)*(a-b);
+                }
+                std::cout << "Sphere paths " << 8*batch << " spp " << (wet ? "water " : "metal ") << cosine
+                          << ", radius " << radius << ", brightness " << sum/expected
+                          << ", RMS " << std::sqrt(error/squared) << std::endl;
+                const double rmsLimit = batch==1 ? .10 : .015;
+                const double meanLimit = batch==1 ? .04 : .005;
+                if (!(expected>0 && std::abs(sum/expected-1)<meanLimit && error<rmsLimit*rmsLimit*squared))
+                    throw std::runtime_error("Analytic lamp sampling lost the specular peak");
+            }
+            traced.setPathTracing(false);
         }
     }
 }
