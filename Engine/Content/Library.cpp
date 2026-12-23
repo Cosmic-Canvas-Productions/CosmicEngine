@@ -5,6 +5,7 @@
 #include <Core/Utf8.h>
 #include <Platform/PublishFile.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/type_ptr.hpp>
 
 #include <limits>
 #include <numeric>
@@ -305,6 +306,40 @@ static void compileSources(Builder& output, Files& files, const Recipe& recipe) 
         Gltf gltf(files,source.file);
         compile(output,gltf,source);
     }
+}
+
+// Only a new full-scene import owns the level environment. Reusable
+// model placements never change the receiving level's sun or camera.
+static void importLighting(Builder& output, const cgltf_data& data, std::span<const uint8_t> active,
+                           scene::Document& scene) {
+    const cgltf_node* sun=nullptr;
+    bool lit=false;
+    for (size_t i=0;i<active.size();++i) {
+        const auto& node=data.nodes[i];
+        if (!active[i] || !node.light) continue;
+        lit=true;
+        if (node.light->type!=cgltf_light_type_directional) continue;
+        if (sun) {
+            output.loss("Only the first directional light can become the scene sun");
+            break;
+        }
+        sun=&node;
+    }
+    if (!lit) return;
+    auto& env=scene.environment.emplace();
+    // Do not overwhelm an authored rig with the gallery's daylight.
+    env.sunLux=env.skyLux=0;
+    env.metering=scene::MeterMode::Automatic;
+    if (!sun) return;
+    glm::mat4 world;
+    cgltf_node_transform_world(sun,glm::value_ptr(world));
+    env.sunDirection=glm::normalize(glm::vec3(world[2]));
+    const auto rgb=glm::make_vec3(sun->light->color);
+    const float peak=glm::max(rgb.r,glm::max(rgb.g,rgb.b));
+    // The renderer normalizes chromaticity to unit luminance. Restore
+    // the brightness of white multiplied by the source's linear RGB.
+    env.sunColor=peak>0 ? rgb/peak : glm::vec3(1);
+    env.sunLux=sun->light->intensity*glm::dot(rgb,glm::vec3(.2126f,.7152f,.0722f));
 }
 
 void frameScene(scene::Document& scene, std::span<const Mesh> meshes) {
@@ -858,6 +893,7 @@ LibraryPtr createProject(const fs::path& input, const fs::path& destination,
         builder.sources[0] = {"Game.library.json",encoded.size(),hash(bytes(encoded))};
         auto result = configure(builder,recipe);
         compile(builder,gltf,recipe.sources.front(),&scene,active);
+        if (options.selection.meshes.empty()) importLighting(builder,gltf.data(),active,scene);
         return result;
     }();
     builder.stats.bytesRead = files.bytesRead();

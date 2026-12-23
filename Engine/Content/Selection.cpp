@@ -112,8 +112,12 @@ std::vector<Part> matchParts(const cgltf_mesh& mesh, const Selection& selection,
     return parts;
 }
 
+bool localLight(const cgltf_node& node) {
+    return node.light && node.light->type!=cgltf_light_type_directional;
+}
+
 void instances(const cgltf_data& model, const SelectedMeshes& selected, std::span<const Selection> rows,
-               scene::Document& doc, std::span<const uint8_t> active,bool staticOnly=false) {
+               scene::Document& doc, std::span<const uint8_t> active, bool localLights, bool staticOnly=false) {
     const auto nodes = std::span(model.nodes,model.nodes_count);
     std::vector<scene::ObjectId> ids(nodes.size());
     // A transform baked into the edit scene cannot also follow a joint
@@ -129,15 +133,19 @@ void instances(const cgltf_data& model, const SelectedMeshes& selected, std::spa
                 if (joint) moving[size_t(joint-model.nodes)]=1;
     }
     std::unordered_set<const Selection*> used;
-    size_t slots{};
+    size_t slots{}, lamps{};
     for (size_t i = 0; i < nodes.size(); ++i) {
         if (!active[i]) continue;
         const auto& node = nodes[i];
         const auto match = selected.find(node.mesh);
-        if (match == selected.end()) continue;
-        used.insert(match->second);
-        slots += match->second->materials.size();
-        require(slots <= maxEdges,"Too many material slots across imported instances");
+        const bool lamp=localLights && localLight(node);
+        if (match==selected.end() && !lamp) continue;
+        if (lamp) require(++lamps<=64,"At most 64 local lights per imported hierarchy");
+        if (match!=selected.end()) {
+            used.insert(match->second);
+            slots+=match->second->materials.size();
+            require(slots<=maxEdges,"Too many material slots across imported instances");
+        }
         for (auto* n = &node; n; n = n->parent) {
             auto& id = ids[size_t(n-model.nodes)];
             if (id) break;
@@ -167,6 +175,20 @@ void instances(const cgltf_data& model, const SelectedMeshes& selected, std::spa
             const auto& selection = *it->second;
             object.mesh = scene::Mesh{selection.id,selection.materials};
             if (object.name.empty()) object.name = selection.name;
+        }
+        if (localLights && localLight(node)) {
+            const auto& light=*node.light;
+            if (object.name.empty() && light.name) object.name=light.name;
+            auto& lamp=object.light.emplace();
+            lamp.intensity=glm::make_vec3(light.color)*light.intensity;
+            // Punctual lights have zero area and no default cutoff in glTF.
+            // Use the nearest supported finite values in the renderer.
+            lamp.radius=.001f;
+            lamp.range=light.range>0 ? light.range : 1e5f;
+            if (light.type==cgltf_light_type_spot) {
+                lamp.innerRadians=light.spot_inner_cone_angle;
+                lamp.outerRadians=light.spot_outer_cone_angle;
+            }
         }
         if (object.name.empty()) object.name = "Node "+std::to_string(i);
         doc.objects.push_back(std::move(object));
@@ -227,6 +249,11 @@ Source discover(const Gltf& gltf, const SourceSelection& options, std::span<cons
         for (size_t i = 0; i < active.size(); ++i)
             if (active[i] && data.nodes[i].mesh) requested.insert(data.nodes[i].mesh);
     Source result{gltf.path};
+    // A named mesh or character extraction must not pull in the stage rig.
+    if (!only && options.meshes.empty()) {
+        for (size_t i=0;i<active.size();++i)
+            if (active[i] && localLight(data.nodes[i])) { result.localLights=true; break; }
+    }
     if (options.model) {
         options.model->validate();
         result.model=ModelSource{*options.model,options.scene};
@@ -265,7 +292,7 @@ scene::Document placement(const Gltf& gltf, const Source& source, std::stop_toke
     }
     const auto nodes=sceneNodes(gltf,{{},source.model->sceneIndex});
     scene::Document doc;
-    instances(data,meshes,source.meshes,doc,nodes);
+    instances(data,meshes,source.meshes,doc,nodes,source.localLights);
     return doc;
 }
 
@@ -297,14 +324,15 @@ void compile(Builder& builder, Gltf& gltf, const Source& source, scene::Document
             const auto parts = matchParts(*mesh,item,selected,source,paints);
             builder.meshes.push_back(geometry(builder,gltf,item,parts,animated ? skin : nullptr));
         }
-        if (scene) instances(data,meshes,std::span(source.meshes).subspan(skin ? 1u : 0u),*scene,active,skin!=nullptr);
+        if (scene) instances(data,meshes,std::span(source.meshes).subspan(skin ? 1u : 0u),
+                             *scene,active,source.localLights,skin!=nullptr);
         if (source.model) {
             // Validate what a later placement will see, then keep just
             // the index. No duplicate scene is retained at play time.
             scene::Document checked;
             if (!scene) {
                 const auto nodes=sceneNodes(gltf,{{},source.model->sceneIndex});
-                instances(data,meshes,source.meshes,checked,nodes);
+                instances(data,meshes,source.meshes,checked,nodes,source.localLights);
                 (void)checked.compile();
             }
             auto& record=builder.models.emplace_back(*source.model);

@@ -104,6 +104,7 @@ struct Source {
     std::string file;
     std::vector<Selection> meshes, materials;
     std::optional<ModelSource> model;
+    bool localLights{}; // Explicit opt-in for scenes imported with punctual lighting.
 };
 struct Recipe {
     uint32_t size{};

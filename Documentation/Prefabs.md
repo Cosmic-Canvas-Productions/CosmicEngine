@@ -4,6 +4,8 @@ A **prefab** stores one object with its descendants, local transforms, mesh and 
 
 **Placed copies are independent.** Changing a prefab affects future placements. Editing one copy leaves the library and every other copy unchanged. Files in `Prefabs` belong in source control alongside the project's assets and scripts.
 
+A branch with a spotlight or a light set to **Track motion** saves in prefab format 2, which requires an engine with scene format 5. Other branches continue to use format 1.
+
 ## Try it in Studio
 
 1. Create a [DeskFan project](Projects.md#your-first-component) and open it in [Studio](Studio.md). Stop Play before editing.

@@ -48,7 +48,15 @@ The current importer targets rigid meshes from [glTF 2.0](https://registry.khron
 - The material path uses metallic-roughness, PNG or JPEG base color, roughness/metallic and tangent-space normal input. It filters base color in sRGB and data channels in linear space. Masked color uses coverage weighting. Cosmic converts normal tilt to its own V convention. The standard renderer derives the shading frame. It does not retain an authored glTF tangent stream.
 - Use UV set zero for these textures, repeat addressing and linear mipmapped sampling. Images can be external files, embedded views or supported base64 data URLs. All layers share a square resolution. Object names and file paths use UTF-8.
 - Opaque surfaces and alpha masks are supported. Explicit `--approximate` on project creation allows reported compromises such as an alpha blend rendered as a decal, omitted vertex colors, emission or baked occlusion, and core material fallbacks. Read every warning before accepting a result. The option never enables unsupported required extensions, compression, skinning, morph targets, material texture transforms or alternate sampling modes.
-- The ordinary project importer handles geometry and materials. It does not transfer animation timelines, glTF cameras, lighting rigs or arbitrary scene extras. Use Cosmic cameras, lights and scripts in the authored scene. Use the separate [character importer](Animation.md) for a skinned model and its clips.
+- The ordinary project importer handles geometry, materials and punctual lights. Animation timelines, glTF cameras and arbitrary scene extras remain outside this path. Use the separate [character importer](Animation.md) for a skinned model and its clips.
+
+### Imported lights
+
+Import the complete active scene to keep its [KHR_lights_punctual](https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_lights_punctual/README.md) rig. Point and spot nodes become editable local lights. The importer multiplies linear RGB by candela and preserves parent transforms and spot half angles. Local −Z aims the cone. Scaling a parent moves the light without rescaling its range or power. A glTF point has no physical radius, so the renderer uses its minimum of 1 mm. An omitted range maps to 100 km. An explicit range must lie between those limits.
+
+- A new project with active lights starts with automatic exposure, zero sky light and its own directional light as the sun. With just local lights the sun is off. Black surroundings are expected for an isolated stage. Add sky light in **Tools → Scene lighting and exposure** for an outdoor fill. The engine has one sun. Multiple directional lights require `--approximate` to keep just the first in node order.
+- A [reusable model](Models.md) carries the local lamps only. Placing it leaves the destination level’s sun, sky and exposure intact. A source with `"localLights": true` includes those nodes in future placements. Existing recipes without the field, named mesh selections and character imports retain their previous mesh selection behavior.
+- Allow up to 64 combined local point, spot and emitting mesh lights in the view. Placing several copies counts each lamp separately. Select a light in the hierarchy and adjust its cone, intensity or radius in the Inspector.
 
 ### Surface models
 

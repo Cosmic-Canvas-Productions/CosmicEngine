@@ -191,10 +191,14 @@ Recipe Recipe::decode(std::string_view input) {
     size_t i{}, count{}, shapes{}, layers{};
     yyjson_val* item{};
     yyjson_arr_foreach(list,i,count,item) {
-        if (format==2) fields(item,{"file","meshes","materials","model"});
-        else fields(item,{"file","meshes","materials"});
+        if (format==2) fields(item,{"file","meshes","materials","model","localLights"});
+        else fields(item,{"file","meshes","materials","localLights"});
         auto& source = result.sources.emplace_back();
         if (auto* model=yyjson_obj_get(item,"model")) source.model=readModel(model);
+        if (auto* lights=yyjson_obj_get(item,"localLights")) {
+            require(yyjson_is_bool(lights),"Expected a boolean localLights setting");
+            source.localLights=yyjson_get_bool(lights);
+        }
         source.file = text(yyjson_obj_get(item,"file"));
         validatePath(source.file);
         source.meshes = selections(yyjson_obj_get(item,"meshes"),true,shapes);
@@ -221,6 +225,7 @@ std::string Recipe::encode() const {
         auto* item = allocated(yyjson_mut_arr_add_obj(doc,list));
         allocated(yyjson_mut_obj_add_str(doc,item,"file",source.file.c_str()));
         if (source.model) writeModel(doc,item,*source.model);
+        if (source.localLights) allocated(yyjson_mut_obj_add_bool(doc,item,"localLights",true));
         auto* meshes = allocated(yyjson_mut_obj_add_arr(doc,item,"meshes"));
         for (const auto& selection : source.meshes) emit(doc,meshes,selection);
         auto* materials = allocated(yyjson_mut_obj_add_arr(doc,item,"materials"));

@@ -3,6 +3,7 @@
 #include <Core/Utf8.h>
 #include <glm/gtc/type_ptr.hpp>
 #include <cstring>
+#include <numbers>
 
 namespace cosmic::content::detail {
 namespace {
@@ -34,12 +35,23 @@ void validate(cgltf_data& data) {
     require(data.asset.version && std::string_view(data.asset.version) == "2.0" &&
             (!data.asset.min_version || std::string_view(data.asset.min_version) == "2.0"),
             "Expected glTF 2.0");
-    if (data.extensions_required_count)
-        throw std::invalid_argument("Unsupported required glTF extension: "+
-                                    std::string(data.extensions_required[0]));
+    for (auto* name : std::span(data.extensions_required,data.extensions_required_count)) {
+        if (std::string_view(name)!="KHR_lights_punctual")
+            throw std::invalid_argument("Unsupported required glTF extension: "+std::string(name));
+        require(data.lights_count,"Missing required glTF lighting extension");
+    }
     require(data.nodes_count < scene::Document::maxObjects && data.meshes_count <= maxMeshes &&
             data.materials_count <= maxMeshes && data.buffers_count <= maxFiles &&
             data.images_count <= maxFiles,"Excessive glTF resource count");
+    for (auto& lamp : std::span(data.lights,data.lights_count)) {
+        decode(lamp.name);
+        require(std::ranges::all_of(lamp.color,[](float c){ return c>=0 && c<=1; }) &&
+                lamp.intensity>=0 && std::isfinite(lamp.intensity) && std::isfinite(lamp.range),
+                "Invalid glTF light color or intensity");
+        if (lamp.type==cgltf_light_type_spot)
+            require(lamp.spot_inner_cone_angle>=0 && lamp.spot_inner_cone_angle<lamp.spot_outer_cone_angle &&
+                    lamp.spot_outer_cone_angle<=std::numbers::pi_v<float>/2,"Invalid glTF spotlight cone");
+    }
     for (auto& m : std::span(data.meshes,data.meshes_count)) decode(m.name);
     for (auto& m : std::span(data.materials,data.materials_count)) decode(m.name);
     for (auto& clip : std::span(data.animations,data.animations_count)) decode(clip.name);

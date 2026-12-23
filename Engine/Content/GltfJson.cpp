@@ -118,15 +118,38 @@ void accessor(Value* row) {
     }
 }
 
+Value* punctual(Value* row) {
+    auto* extension=field(field(row,"extensions"),"KHR_lights_punctual");
+    require(!extension || yyjson_is_obj(extension),"Expected a glTF lighting extension object");
+    return extension;
+}
+
 void fields(Value* root) {
     checkJson(root,0);
     indices(root,{"scene"});
     list(root,"extensionsRequired",4096,[](Value* v) { require(yyjson_is_str(v),"Invalid glTF extension name"); });
+    if (auto* table=punctual(root)) {
+        require(field(table,"lights"),"Missing glTF light table");
+        objects(table,"lights",maxMeshes,[](Value* row) {
+            const auto type=scene::json::text(field(row,"type"));
+            require(type=="point" || type=="spot" || type=="directional","Unknown glTF light type");
+            vector(row,"color",3);
+            numbers(row,{"intensity","range"});
+            if (auto* range=field(row,"range"))
+                require(type!="directional" && yyjson_get_num(range)>0,"Invalid glTF light range");
+            auto* spot=field(row,"spot");
+            if (type=="spot") {
+                require(yyjson_is_obj(spot),"Missing glTF spotlight cone");
+                numbers(spot,{"innerConeAngle","outerConeAngle"});
+            } else require(!spot,"Unexpected glTF spotlight cone");
+        });
+    }
     objects(root,"scenes",maxMeshes,[](Value* row) {
         list(row,"nodes",scene::Document::maxObjects,natural);
     });
     objects(root,"nodes",scene::Document::maxObjects-1,[](Value* row) {
         indices(row,{"mesh","skin","camera"});
+        if (auto* reference=punctual(row)) natural(field(reference,"light"));
         list(row,"children",scene::Document::maxObjects,natural);
         vector(row,"translation",3);
         vector(row,"rotation",4);

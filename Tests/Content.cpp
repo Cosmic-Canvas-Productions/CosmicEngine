@@ -394,6 +394,85 @@ void liveAddition() {
                  "digest conflicts, rollback and cold-open parity\n";
 }
 
+void importedLights() {
+    namespace sc=cosmic::scene;
+    Fixture f;
+    cc::Loader loader(2);
+    f.options.selection.model=sc::PrefabInfo{{std::byte{1}}, {std::byte{2}}, "Panel Ω"};
+    auto gltf=change(model(),R"("asset":)",R"(
+ "extensionsRequired":["KHR_lights_punctual"],"extensionsUsed":["KHR_lights_punctual"],
+ "extensions":{"KHR_lights_punctual":{"lights":[
+    {"name":"Warm","type":"spot","intensity":320,"range":18,"color":[1,0.5,0.25],
+     "spot":{"innerConeAngle":0.2,"outerConeAngle":0.6}},
+    {"name":"Fill Ω","type":"point"},
+    {"type":"directional","intensity":5000,"color":[0.5,1,0.25]},
+    {"type":"spot","spot":{}}]}},
+ "asset":)");
+    gltf=change(gltf,R"("children":[1])",R"("children":[1,2,3,4,5],"scale":[2,3,4])");
+    gltf=change(gltf,R"("scale":[1,1,1]}])",R"("scale":[1,1,1]},
+        {"name":"Key","translation":[1,2,3],"extensions":{"KHR_lights_punctual":{"light":0}}},
+        {"extensions":{"KHR_lights_punctual":{"light":1}}},
+        {"rotation":[0,0.70710678,0,0.70710678],"extensions":{"KHR_lights_punctual":{"light":2}}},
+        {"extensions":{"KHR_lights_punctual":{"light":3}}},
+        {"name":"Unused","extensions":{"KHR_lights_punctual":{"light":1}}}])");
+    write(f.original,gltf);
+    const auto initial=f.create();
+    const auto session=sc::Session::load(f.scene);
+    const auto& doc=session.document();
+    const auto& objects=doc.objects;
+    check(initial->warnings().empty() && objects.size()==6 && objects[1].mesh &&
+          objects[2].name=="Key" && objects[2].transform.parent==objects[0].transform.id &&
+          objects[2].light==sc::PointLight{{320,160,80},18,.001f,.2f,.6f} &&
+          glm::vec3(session.world().matrices()[2][3])==glm::vec3(2.125f,6,12) &&
+          objects[3].name=="Fill Ω" && objects[3].light==sc::PointLight{glm::vec3(1),1e5f,.001f} &&
+          objects[4].light && objects[4].light->innerRadians==0 &&
+          std::abs(objects[4].light->outerRadians-.78539816f)<1e-6f && objects[5].camera,
+          "Punctual light hierarchy, units or defaults lost");
+    check(doc.environment && doc.environment->skyLux==0 &&
+          doc.environment->metering==sc::MeterMode::Automatic &&
+          std::abs(doc.environment->sunLux-4197.75f)<.01f &&
+          doc.environment->sunColor==glm::vec3(.5f,1,.25f) &&
+          glm::length(doc.environment->sunDirection-glm::vec3(1,0,0))<1e-5f,
+          "Wrong imported sun axis or luminous scale");
+    auto loaded=loader.open(f.recipe);
+    auto tree=loader.readModel(f.recipe,*loaded,0);
+    const auto copy=sc::Prefab::decode(tree.encode());
+    check(loaded->digest()==initial->digest() && copy.objects().size()==6 &&
+          copy.objects()[3].light==objects[2].light && copy.objects()[4].light==objects[3].light &&
+          copy.objects()[5].light==objects[4].light,"Placed model lost its light rig");
+
+    const auto recipe=read(f.recipe);
+    write(f.recipe,change(recipe,R"("localLights": true)",R"("localLights": "true")"));
+    reject([&]{loader.open(f.recipe);});
+    write(f.recipe,change(recipe,R"("localLights": true,)",R"()"));
+    auto legacy=loader.open(f.recipe);
+    check(loader.readModel(f.recipe,*legacy,0).objects().size()==3,"Old placement acquired new lights");
+
+    auto subset=f.options;
+    subset.selection.meshes={"Panel"};
+    const auto named=f.root/"Named";
+    cc::createProject(f.original,named,subset);
+    const auto extracted=sc::Session::load(named/"Game.scene.json");
+    check(!extracted.document().environment && extracted.document().objects.size()==3,
+          "Named mesh unexpectedly imported the stage lights");
+
+    auto invalid=[&](std::string_view from,std::string_view to) {
+        write(f.original,change(gltf,from,to));
+        reject([&]{cc::createProject(f.original,f.root/"Rejected",f.options);});
+    };
+    invalid(R"("type":"spot")",R"("type":"area")");
+    invalid(R"("range":18)",R"("range":0)");
+    invalid(R"("range":18)",R"("range":100001)");
+    invalid(R"("intensity":320)",R"("intensity":-1)");
+    invalid("1,0.5,0.25","1,0.5,-1");
+    invalid(R"("outerConeAngle":0.6)",R"("outerConeAngle":0.1)");
+    invalid(R"("spot":{})",R"("extras":{})");
+    invalid(R"("light":0)",R"("light":9)");
+    invalid(R"("light":0)",R"("light":"0")");
+    invalid(R"("light":0)",R"("light":2)");
+    invalid(R"("extensionsRequired":["KHR_lights_punctual"])",R"("extensionsRequired":["KHR_lights_punctual","FUTURE"])");
+}
+
 void placedSources() {
     namespace sc=cosmic::scene;
     Fixture f;
@@ -912,6 +991,7 @@ int main() {
         liveAddition();
         aliasAddition();
         placedSources();
+        importedLights();
         charts();
         pack();
         binary();
