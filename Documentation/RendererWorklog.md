@@ -1,5 +1,18 @@
 # Renderer development log
 
+## Native 1440p High follow-up
+
+Started 23 December 2026 at 16:48 UTC on `main` from `4f4b47f`. Continue in the central Desktop Release build and the same Studio and Player. [First session and usage](#first-session) · [Running log](#progress) · [Previous measurements](#measured-performance)
+
+**Target.** Deliver one frame in 16.67 ms at High with both input and output at 2560 × 1440. Keep animated vegetation and fabric, fog, atmospheric sky, the original lighting paths and camera settings. Measure GPU, offscreen frame time and actual Studio arrivals independently. Report the mean, p95, misses and camera cuts. Keep the 365-frame paired tour comparable with the first session, and use the longer five-cut tour to expose view-dependent spikes.
+
+1. Recheck the central executable and baseline pass costs. Preserve same-pose linear images, motion sequences and camera-cut evidence before editing the renderer.
+2. Reduce redundant ray traversal and shading, then cost on moving receivers and filtering. Compare each change against the same workload. Keep full spatial resolution and validate detail, indirect light, shadows, fog, reflections, motion and disocclusions. Reject speedups that depend on visibly degrading the image.
+3. Profile Studio's worker, image transfer and pacing. Improve the native High Game and Scene views with the same renderer, then check Play/Stop, viewport interaction, rendering statistics and Player agreement.
+4. Improve the remaining lighting and material weaknesses against path-traced views. Remeasure the budget after visual changes. Re-run the central regressions and report remaining misses, including end-to-end costs.
+
+## First session
+
 23 December 2026 · 04:16–16:16 UTC · Starting revision `1265303`
 
 This work updates the existing Vulkan and Slang renderer, Cosmic Studio and Player on `main`. The path tracer supplies an independent lighting estimate. The full sampling modes are still available for comparison. The longer-term goal from the [architecture draft](RenderingArchitecture.md#02--render-modes-hardware-and-scalability) is native 1440p at 60 Hz. Reconstructed output gets its own results.
@@ -320,3 +333,4 @@ Surface capture and transport averaged 8.95 ms native and 8.92 ms reconstructed.
 - **16:13 UTC** · Re-rendered all five 1440p Garden images and six linear EXRs with the central binary. All five PNGs match the previously measured captures byte for byte. The 192-sample EXR still matches the pre-session reference. Recomputed the full-resolution lighting table and updated the [image links](#image-quality). Across 36 frames per 448 × 252 shot, RMS change in the High versus Ultra residual was 0.002350 for the hall, 0.022198 on the wet pan and 0.015125 at night, using the square root of Y / (0.18 + Y). These are temporal comparisons against a higher real-time setting. Panning remains the largest difference.
 - **16:13 UTC** · Completed 24 final capture runs, including three 48-frame sequences. Checked every pixel in [ten more poses](../out/Tests/RendererNight-1265303/final-motion-01/LightingAccuracy.csv) against their path-traced references. Seven improved against the intermediate renderer and three regressed slightly. Mean normalized absolute luminance error over those cameras moved from 11.46% to 11.30%.
 - **16:15 UTC** · Final Release checks passed on `main`. [Edit, drag, UI and Play](../out/Tests/RendererNight-1265303/studio-edit-final-01/Summary.json) passed all four stages, including deterministic replay, undo and recovery after a deliberately broken script. After the last scheduler change, repeated the full glTF lamp import, inspector edits, placement and undo. A new [Studio and Player comparison](../out/Tests/RendererNight-1265303/studio-import-final-01/Match.json) matched all 921,600 pixels. Verified 20 binary hashes from the [editor receipt](../out/Tests/RendererNight-1265303/studio-edit-final-01/Inputs.json) and the benchmark executable against the central Release build. The next performance priorities are the camera gather on cuts, native High at 1440p and raster lighting around fine occluders.
+- **16:50 UTC** · Started the [native High follow-up](#native-1440p-high-follow-up) from `4f4b47f` on the same RTX 5070 Ti and driver. Two 915-frame tours each of Palace and Garden confirmed both input and output at 2560 × 1440. [Pooled baseline](../out/Tests/RendererNative-4f4b47f/baseline-01/Pooled.csv) over 1,804 steady frames per scene measured 24.00 ms Garden GPU, p95 28.82 ms and 44.46 ms worst cut. Offscreen frame mean was 24.09 ms with 1,788 misses. Palace GPU averaged 12.69 ms, p95 14.31 ms, 54 GPU misses and 26.60 ms worst cut. Capturing the native motion, night and cut references before changing code.
