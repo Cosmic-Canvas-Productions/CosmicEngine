@@ -215,6 +215,13 @@ internal static partial class Checks
                 Require(paints>=0 && replaced>=0 && paints+replaced==frames-1 &&
                     arrivals.All(f=>f.QueueMs>=0 && f.PublishMs>=0 &&
                     f.DispatchMs>=0 && f.LastPaintMs>=0 && f.Limit>0),"Invalid frame delivery timings.");
+                for (int i=0;i<frames;++i)
+                {
+                    var copy=arrivals[i].Bitmap;
+                    double sum=copy.LockMs+copy.CopyMs+copy.UnlockMs;
+                    Require(copy.LockMs>=0 && copy.CopyMs>=0 && copy.UnlockMs>=0 &&
+                        double.IsFinite(sum) && sum<=transfer[i]+.001,"Invalid bitmap transfer intervals.");
+                }
                 var totals=gpu.AsSpan(0,timed).ToArray();
                 var stages=passes.AsSpan(0,timed).ToArray();
                 double[] Submitted(double[] samples)=>samples.AsSpan(0,submissions).ToArray();
@@ -227,6 +234,9 @@ internal static partial class Checks
                 var rendering=new{quality=preset.ToString(),output="2560x1440",current.RasterWidth,current.RasterHeight,
                     current.Lighting,peakBytes,current.Allocated,submissions,timed,gpu=Distribution.Measure(totals),
                     paints,replaced,limit=arrivals[^1].Limit,
+                    bitmapLock=Distribution.Measure(arrivals.Select(x=>x.Bitmap.LockMs).ToArray()),
+                    bitmapCopy=Distribution.Measure(arrivals.Select(x=>x.Bitmap.CopyMs).ToArray()),
+                    bitmapUnlock=Distribution.Measure(arrivals.Select(x=>x.Bitmap.UnlockMs).ToArray()),
                     queue=Distribution.Measure(arrivals.Select(x=>x.QueueMs).ToArray()),
                     publish=Distribution.Measure(arrivals.Select(x=>x.PublishMs).ToArray()),
                     dispatch=Distribution.Measure(arrivals.Select(x=>x.DispatchMs).ToArray()),

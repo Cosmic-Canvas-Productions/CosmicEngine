@@ -312,10 +312,20 @@ internal sealed class RenderQueue : IDisposable
         Deliver(channel);
     }
 
-    internal static void Copy(WriteableBitmap bitmap,DisplayPixels pixels)
+    internal static BitmapTransfer Copy(WriteableBitmap bitmap,DisplayPixels pixels)
     {
-        using var buffer=bitmap.Lock();
-        pixels.Read(buffer,static (source,destination)=>Copy(destination,source));
+        var start=Stopwatch.GetTimestamp();
+        long locked,copied;
+        using (var buffer=bitmap.Lock())
+        {
+            locked=Stopwatch.GetTimestamp();
+            pixels.Read(buffer,static (source,destination)=>Copy(destination,source));
+            copied=Stopwatch.GetTimestamp();
+        }
+        var released=Stopwatch.GetTimestamp();
+        return new(Stopwatch.GetElapsedTime(start,locked).TotalMilliseconds,
+            Stopwatch.GetElapsedTime(locked,copied).TotalMilliseconds,
+            Stopwatch.GetElapsedTime(copied,released).TotalMilliseconds);
     }
 
     internal static void Copy(WriteableBitmap bitmap,ReadOnlySpan<uint> pixels)

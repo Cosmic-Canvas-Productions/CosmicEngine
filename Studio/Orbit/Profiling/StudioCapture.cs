@@ -3,10 +3,12 @@ using System.Diagnostics;
 using System.Text.Json;
 
 namespace Cosmic.Studio;
+internal readonly record struct BitmapTransfer(double LockMs,double CopyMs,double UnlockMs);
+
 // RequestTick and ArrivalTick bracket the publication tick in RenderSample.
 // Paint counters describe earlier images at the time this one was accepted.
 internal readonly record struct FrameDelivery(ulong RequestTick,ulong ArrivalTick,int Limit,
-    double QueueMs,double PublishMs,double DispatchMs,long Paints,long Replaced,double LastPaintMs,bool Retained);
+    double QueueMs,double PublishMs,double DispatchMs,long Paints,long Replaced,double LastPaintMs,bool Retained,BitmapTransfer Bitmap);
 
 internal readonly record struct RenderSample(long Sequence,string View,int Width,int Height,ulong Tick,ulong Generation,
     bool Running,bool Shared,double AtMs,double IntervalMs,double DrawMs,double TransferMs,double TotalMs,

@@ -142,6 +142,7 @@ internal sealed partial class WorldView : IDisposable
             // Let the Play command finish selecting its destination tab.
             // A Scene still visible in another split renders normally.
             playing=session.State.Playing;
+            if (!playing) image.ReleaseSpare();
             if (playing && (PathGoal!=0 || LightingGroup!=LightGroup.All))
             {
                 ClearPaths();
@@ -329,7 +330,7 @@ internal sealed partial class WorldView : IDisposable
         Displayed=request.Camera;
         loading.IsVisible=false;
         Delivery=new(request.World.Tick,current.Revision.Tick,FrameLimit,result.WaitMs,result.PublishMs,
-                     result.DispatchMs,image.Paints,image.Replaced,image.LastPaintMs,result.Retained);
+                     result.DispatchMs,image.Paints,image.Replaced,image.LastPaintMs,result.Retained,image.Transfer);
         if (Presentations==0) FirstPresented=LastPresented;
         ++Presentations;
         CountPaths(result);
@@ -344,7 +345,10 @@ internal sealed partial class WorldView : IDisposable
     private void CopyFrame(RenderQueue.Presentation result)
     {
         var start=Stopwatch.GetTimestamp();
-        image.Present(new(renderWidth,renderHeight),result.Pixels);
+        // Only a live, high-resolution Game view needs room for a
+        // previous draw to finish while publishing the next frame.
+        bool rotate=Game && session.Player.Stream.Running && result.Pixels.Length>=2*1024*1024;
+        image.Present(new(renderWidth,renderHeight),result.Pixels,rotate);
         LastPresented=Stopwatch.GetTimestamp();
         LastTransferMs=Stopwatch.GetElapsedTime(start,LastPresented).TotalMilliseconds;
         MeasureImage(result);

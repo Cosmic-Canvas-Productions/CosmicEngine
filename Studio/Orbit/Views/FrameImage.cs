@@ -10,20 +10,23 @@ internal sealed class FrameImage : Image
 {
     internal bool HasFrame=>Source!=null;
     private long ready;
+    private WriteableBitmap? spare;
+
     internal long Paints {get; private set;}
     internal long Replaced {get; private set;}
     internal double LastPaintMs {get; private set;}
+    internal BitmapTransfer Transfer {get; private set;}
 
     // A bitmap can be replaced before Avalonia records a draw. Repaints
     // of an unchanged bitmap are not new frames. This stops at UI drawing,
     // before compositor scheduling or physical output.
     private sealed class TrackedImage(FrameImage owner,WriteableBitmap bitmap) : IImage
     {
-        internal WriteableBitmap Bitmap=>bitmap;
-        public Size Size=>bitmap.Size;
+        internal WriteableBitmap Bitmap {get; set;}=bitmap;
+        public Size Size=>Bitmap.Size;
         public void Draw(DrawingContext context,Rect sourceRect,Rect destRect)
         {
-            ((IImage)bitmap).Draw(context,sourceRect,destRect);
+            ((IImage)Bitmap).Draw(context,sourceRect,destRect);
             if (owner.Source==this) owner.Painted();
         }
     }
@@ -37,21 +40,35 @@ internal sealed class FrameImage : Image
         ready=0;
     }
 
-    internal void Present(PixelSize size,DisplayPixels pixels)
+    internal void Present(PixelSize size,DisplayPixels pixels,bool rotate=false)
     {
         VerifyAccess();
         var current=Current;
-        if (current!=null && current.PixelSize==size)
+        if (Source is TrackedImage image && image.Bitmap.PixelSize==size)
         {
-            RenderQueue.Copy(current,pixels);
+            if (rotate)
+            {
+                // A draw may still be reading the last frame. Keep at most
+                // one spare, owned by this control and resized with it.
+                var next=spare??=new WriteableBitmap(size,new(96,96),PixelFormat.Bgra8888,AlphaFormat.Opaque);
+                Transfer=RenderQueue.Copy(next,pixels);
+                spare=image.Bitmap;
+                image.Bitmap=next;
+            }
+            else
+            {
+                ReleaseSpare();
+                Transfer=RenderQueue.Copy(image.Bitmap,pixels);
+            }
         }
         else
         {
             var next=new WriteableBitmap(size,new(96,96),PixelFormat.Bgra8888,AlphaFormat.Opaque);
-            try {RenderQueue.Copy(next,pixels);}
+            try {Transfer=RenderQueue.Copy(next,pixels);}
             catch {next.Dispose();throw;}
             Source=new TrackedImage(this,next);
             current?.Dispose();
+            ReleaseSpare();
         }
         // Copy has unlocked the bitmap. Reusing the same Source does not
         // invalidate the Image, and an overlay can cover only a few pixels.
@@ -69,6 +86,14 @@ internal sealed class FrameImage : Image
         ready=0;
         if (Current is {} bitmap) target.Source=new TrackedImage(target,bitmap);
         Source=null;
+        ReleaseSpare();
+    }
+
+    internal void ReleaseSpare()
+    {
+        VerifyAccess();
+        spare?.Dispose();
+        spare=null;
     }
 
     internal void Save(Stream output)
@@ -83,5 +108,6 @@ internal sealed class FrameImage : Image
         var current=Current;
         Source=null;
         current?.Dispose();
+        ReleaseSpare();
     }
 }

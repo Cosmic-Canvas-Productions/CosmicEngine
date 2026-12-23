@@ -82,8 +82,47 @@ internal static partial class Checks
         internal object Data=>new{frameMs=Times(frames),workerMs=Times(workers),copyMs=Times(copies),totalMs=Times(total),
             gpuMs=Times(gpu),hz=frames.Count>0 ? 1000/frames.Average() : 0};
     }
+    private static unsafe void RotatingImage()
+    {
+        var image=new FrameImage();
+        var still=new FrameImage();
+        var storage=new DisplayPixels.Storage();
+        static byte[] Read(FrameImage target)
+        {
+            using var output=new MemoryStream();
+            target.Save(output);
+            return output.ToArray();
+        }
+        byte[] Present(int width,uint value,bool rotate)
+        {
+            var pixels=new uint[width*31];
+            pixels.AsSpan().Fill(value);
+            fixed (uint* p=pixels)
+            {
+                try {image.Present(new(width,31),storage.Publish((nint)p,pixels.Length),rotate);}
+                finally {storage.Invalidate();}
+            }
+            return Read(image);
+        }
+        try
+        {
+            var first=Present(47,0xff900000,true);
+            var second=Present(47,0xff008000,true);
+            Require(!first.AsSpan().SequenceEqual(second) &&
+                first.AsSpan().SequenceEqual(Present(47,0xff900000,true)),"Rotating image saved a stale frame.");
+            image.MoveFrameTo(still);
+            var third=Present(53,0xff002030,true);
+            Present(53,0xff000055,true);
+            Present(47,0xff900000,true);
+            Require(first.AsSpan().SequenceEqual(Read(still)) && third.AsSpan().SequenceEqual(Present(53,0xff002030,false)),
+                "Resize or transfer invalidated a retained frame.");
+        }
+        finally {image.Release();still.Release();}
+    }
+
     private static async Task Views(StudioWindow host)
     {
+        RotatingImage();
         var s=host.Session;
         var scene=host.Scene;
         var game=host.Game;
