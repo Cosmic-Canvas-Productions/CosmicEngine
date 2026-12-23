@@ -256,7 +256,7 @@ set(LIGHTING_LIB Engine/Renderer/Pane.slang Engine/Renderer/PaneTransport.slang 
 set(FOG_LIB Engine/Renderer/Deferred.slang Engine/Renderer/GeometryStreams.slang Engine/Renderer/InstanceData.slang ${LIGHTING_LIB} Engine/Renderer/Sampling.slang Engine/Renderer/Microfacet.slang Engine/Renderer/Sheen.slang Engine/Renderer/Film.slang Engine/Renderer/Coverage.slang
     Engine/Renderer/Medium.slang Engine/Renderer/Scattering.slang Engine/Renderer/MediumProbes.slang
     Engine/Renderer/Trace.slang Engine/Renderer/SurfaceCache.slang)
-foreach(entry IN ITEMS injectCS integrateCS fogPS)
+foreach(entry IN ITEMS fogBoundsCS injectCS integrateCS fogPS)
     cosmic_shader(CosmicRenderer Engine/Renderer/Volumetric.slang ${entry} ${FOG_LIB})
 endforeach()
 cosmic_variant(CosmicRenderer Engine/Renderer/Volumetric.slang injectCS voxelInjectCS

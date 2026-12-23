@@ -31,7 +31,7 @@ private:
     VkDescriptorSetLayout bindings{};
     VkDescriptorPool pool{};
     VkPipelineLayout layout{};
-    VkPipeline inject{}, integrate{}, resolve{};
+    VkPipeline bounds{}, inject{}, integrate{}, resolve{};
     bool traced{};
 };
 

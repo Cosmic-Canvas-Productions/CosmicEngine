@@ -73,6 +73,19 @@ int checkReference(const std::string& prefix) {
     if (lit.gain != clear.gain || lit.gain != path.gain || path.gain != pathClear.gain ||
         path.samples != 384 || pathClear.samples != 384)
         throw std::runtime_error("Invalid volumetric reference capture");
+    auto full = load("fullFog"), adaptive = load("interleavedFog");
+    double total = 0, delta = 0, absolute = 0;
+    for (size_t i = 0; i < pixels; ++i) {
+        const double reference = LinearCapture::luma(full.rgb[i]);
+        const double change = LinearCapture::luma(adaptive.rgb[i]) - reference;
+        total += reference;
+        delta += change;
+        absolute += std::abs(change);
+    }
+    std::cout << "Moving fog relative L1 " << absolute/total << ", energy " << 1+delta/total << '\n';
+    if (!(total > 0 && absolute < 0.025*total && std::abs(delta) < 0.012*total))
+        throw std::runtime_error("Interleaved scattering diverged from full updates");
+
     Region all{}, arch{}, arcade{}, shadow{};
     const auto luma = LinearCapture::luma;
     for (size_t i = 0; i < pixels; ++i) {

@@ -5,6 +5,7 @@
 #include "FrameGraph.hpp"
 #include "Fullscreen.hpp"
 #include "fullscreenVS.h"
+#include "fogBoundsCS.h"
 #include "injectCS.h"
 #include "voxelInjectCS.h"
 #include "rayInjectCS.h"
@@ -76,12 +77,11 @@ void Volumetrics::init(Device& device, PipelineBatch& batch, std::span<const VkD
     tile = quality == RayQuality::Balanced ? 16 : quality == RayQuality::High ? 12 : 8;
     traced = layouts.size() == 4;
     const auto compute = VK_SHADER_STAGE_COMPUTE_BIT;
-    const auto fragment = VK_SHADER_STAGE_FRAGMENT_BIT;
     std::vector<VkDescriptorSetLayoutBinding> inputs{
         {3, uniform, 1, stages, nullptr},
         {16, sampled, 1, compute, nullptr}, {17, writable, 1, compute, nullptr},
         {18, sampled, 1, compute, nullptr}, {19, writable, 1, compute, nullptr},
-        {20, sampled, 1, fragment, nullptr}, {21, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, fragment, nullptr}
+        {20, sampled, 1, stages, nullptr}, {21, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, stages, nullptr}
     };
     // Even hardware shadow rays may visit an alpha-tested candidate.
     if (traced) {
@@ -110,6 +110,7 @@ void Volumetrics::init(Device& device, PipelineBatch& batch, std::span<const VkD
     pipeline.pushConstantRangeCount = 1;
     pipeline.pPushConstantRanges = &range;
     check(vkCreatePipelineLayout(device.handle, &pipeline, nullptr, &layout), "Create volumetric pipeline layout");
+    batch.compute(bounds, layout, fogBoundsCS, "fogBounds");
     if (software && cache) batch.compute(inject, layout, swcacheInjectCS, "fogInject");
     else if (software) batch.compute(inject, layout, swrayInjectCS, "fogInject");
     else if (cache) batch.compute(inject, layout, cacheInjectCS, "fogInject");
@@ -171,18 +172,21 @@ void Volumetrics::record(VkCommandBuffer cmd, uint32_t step, std::span<const VkD
     const auto [width, height, depth] = targets.size;
     const FogPush push{{view.eye, 1}, {width, height, depth, uint32_t(debug)}};
     vkCmdPushConstants(cmd, layout, stages, 0, sizeof(push), &push);
-    vkCmdBindDescriptorSets(cmd, step == 2 ? VK_PIPELINE_BIND_POINT_GRAPHICS : VK_PIPELINE_BIND_POINT_COMPUTE,
+    vkCmdBindDescriptorSets(cmd, step == 3 ? VK_PIPELINE_BIND_POINT_GRAPHICS : VK_PIPELINE_BIND_POINT_COMPUTE,
                             layout, 0, uint32_t(sets.size()), sets.data(), 0, nullptr);
-    if (step == 2) {
+    if (step == 3) {
         fullscreen(cmd, extent, targets.composite.view, resolve);
     } else {
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, step == 0 ? inject : integrate);
-        if (step == 0) vkCmdDispatch(cmd, (width + 3)/4, (height + 3)/4, (depth + 3)/4);
+        const VkPipeline stagesCS[] = {bounds, inject, integrate};
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, stagesCS[step]);
+        if (step == 0) vkCmdDispatch(cmd, width, height, 1);
+        else if (step == 1) vkCmdDispatch(cmd, (width + 3)/4, (height + 3)/4, (depth + 3)/4);
         else vkCmdDispatch(cmd, (width + 7)/8, (height + 7)/8, 1);
     }
 }
 
 void Volumetrics::destroy(Device& device) {
+    vkDestroyPipeline(device.handle, bounds, nullptr);
     vkDestroyPipeline(device.handle, inject, nullptr);
     vkDestroyPipeline(device.handle, integrate, nullptr);
     vkDestroyPipeline(device.handle, resolve, nullptr);

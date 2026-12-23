@@ -53,7 +53,7 @@ public:
     enum class Command { UploadPose, Atmosphere, Shadow, Voxelize, VoxelLighting, RayScene, TracePaths, SurfaceCapture, MediumTransport, SurfaceTransport, Cull,
                          Scene, Visibility, Resolve, TextureFeedback, GBuffer, DepthPyramid, Horizons,
                          Spatial, Temporal, Gather, DirectLight, ReprojectLight, Blur1, Blur2, Blur4, Blur8,
-                         Lighting, Scatter, Integrate, ApplyFog, DecalHistory, Antialias, PupilBounds, PupilNear, PupilFar, PupilResolve,
+                         Lighting, FogBounds, Scatter, Integrate, ApplyFog, DecalHistory, Antialias, PupilBounds, PupilNear, PupilFar, PupilResolve,
                          MotionBounds, MotionDilate, MotionResolve, Inspect, Pick, CopyPick, CaptureLinear,
                          ResetMeter, Meter, Adapt, ExposureGrid, Optical, Display, Capture, TextureUpload, Finish };
     enum class Capture { None, Display, Linear };

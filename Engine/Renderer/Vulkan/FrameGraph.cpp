@@ -321,7 +321,14 @@ FrameGraph::FrameGraph(Sun sun, bool msaa, Capture capture, Visibility visibilit
         if (indirect()) graph.read(light, indirectCommands, Access::IndirectRead);
         hdr = graph.write(light, hdr, Access::ColorWrite);
         if (volumeTile) {
+            // The first plane holds column bounds only until scattering has
+            // consumed them. The integration pass replaces the full image.
+            const auto bounds = pass(Command::FogBounds, "cosmic.fogBounds");
+            graph.read(bounds, hdr, Access::ShaderSample);
+            auto limits = graph.write(bounds, bind(Slot::Integrated,
+                graph.transient("Integrated radiance and transmission", Kind::Color)), Access::StorageImageWrite);
             const auto inject = pass(Command::Scatter, "cosmic.fogLight");
+            graph.read(inject, limits, Access::ShaderSample);
             skyReader(inject);
             if (rays) graph.read(inject, world, worldRead);
             else graph.read(inject, shadow, shadowReader);
@@ -338,8 +345,7 @@ FrameGraph::FrameGraph(Sun sun, bool msaa, Capture capture, Visibility visibilit
                 graph.external("In-scattering", Kind::Color, Access::ShaderSample)), Access::StorageImageWrite);
             auto accumulate = pass(Command::Integrate, "cosmic.fogIntegrate");
             graph.read(accumulate, scatter, Access::ShaderSample);
-            auto integral = graph.write(accumulate, bind(Slot::Integrated,
-                graph.transient("Integrated radiance and transmission", Kind::Color)), Access::StorageImageWrite);
+            auto integral = graph.write(accumulate, limits, Access::StorageImageWrite);
             auto apply = pass(Command::ApplyFog, "cosmic.fogComposite");
             graph.read(apply, integral, Access::Sampled);
             graph.read(apply, hdr, Access::Sampled);

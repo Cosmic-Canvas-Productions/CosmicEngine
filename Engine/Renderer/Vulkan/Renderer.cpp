@@ -1570,9 +1570,9 @@ void Renderer::Impl::record(ViewportState& vp, Frame& frame, const BackBuffer& o
         case Command::Temporal:
             ambientPass(ao.temporal, targets.history);
             break;
-        case Command::Scatter: case Command::Integrate: case Command::ApplyFog: {
+        case Command::FogBounds: case Command::Scatter: case Command::Integrate: case Command::ApplyFog: {
             const VkDescriptorSet sets[] = {materials.set, frame.sceneData.set, frame.cameraPasses.fogSet, frame.rays.set};
-            const auto operation = uint32_t(compiled.command(step)) - uint32_t(Command::Scatter);
+            const auto operation = uint32_t(compiled.command(step)) - uint32_t(Command::FogBounds);
             effects.fog.record(cmd, operation, {sets, trace ? 4u : 3u}, vp.rasterSize, frame.targets.volume, view, debug);
             break;
         }

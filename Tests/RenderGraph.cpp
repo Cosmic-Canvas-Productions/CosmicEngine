@@ -912,16 +912,21 @@ void volumetricPlans() {
                         transition(*(probes+1), Access::ComputeReadWrite, Access::StorageRead),
                         "Incorrect dependency for medium probes");
             }
-            auto p = std::ranges::find_if(steps, [&](const Step& s) { return g.command(s) == Command::Scatter; });
-            require(p != steps.end() && steps.end() - p >= 4 &&
+            auto p = std::ranges::find_if(steps, [&](const Step& s) { return g.command(s) == Command::FogBounds; });
+            require(p != steps.end() && steps.end() - p >= 5 &&
+                    transition(*p, Access::ColorWrite, Access::ShaderSample) &&
+                    transition(*p, Access::Undefined, Access::StorageImageWrite), "Fog column bounds");
+            ++p;
+            require(g.command(*p) == Command::Scatter &&
+                    transition(*p, Access::StorageImageWrite, Access::ShaderSample) &&
                     transition(*p, Access::ShaderSample, Access::StorageImageWrite), "Scatter history dependency");
             ++p;
             require(g.command(*p) == Command::Integrate &&
                     transition(*p, Access::StorageImageWrite, Access::ShaderSample) &&
-                    transition(*p, Access::Undefined, Access::StorageImageWrite), "Missing segment integration");
+                    transition(*p, Access::ShaderSample, Access::StorageImageWrite), "Missing segment integration");
             ++p;
-            require(g.command(*p) == Command::ApplyFog && transition(*p, Access::StorageImageWrite, Access::Sampled) &&
-                    transition(*p, Access::ColorWrite, Access::Sampled), "In-scattering composition");
+            require(g.command(*p) == Command::ApplyFog && transition(*p, Access::StorageImageWrite, Access::Sampled),
+                    "In-scattering composition");
             ++p;
             require(g.command(*p) == (aa ? Command::Antialias :
                     capture == Capture::Linear ? Command::CaptureLinear : Command::Display), "Fog applied in wrong order");

@@ -49,12 +49,57 @@ float fallbackShadow(float3 p) {
 
 #include "Scattering.slang"
 
+// Each camera pixel looks up the volume at its own lit depth. Store a
+// conservative bound on this lookup in the first plane of the integral
+// before it is needed for integration. Respect finite and off-center fog:
+// the same view depth need not land on the same slice in adjacent columns.
+groupshared uint lastSlice;
+
+[shader("compute")]
+[numthreads(8,8,1)]
+void fogBoundsCS(uint3 tile : SV_GroupID, uint3 lane : SV_GroupThreadID) {
+    if (all(lane.xy == 0)) lastSlice = 0;
+    GroupMemoryBarrierWithGroupSync();
+    uint2 size = uint2(round(rcp(camera.texel)));
+    uint2 lo = (tile.xy * size) / fog.dimensions.xy;
+    uint2 hi = ((tile.xy + 1) * size + fog.dimensions.xy - 1) / fog.dimensions.xy;
+    float furthest = 0;
+    for (uint y = lo.y + lane.y; y < hi.y; y += 8)
+        for (uint x = lo.x + lane.x; x < hi.x; x += 8) {
+            uint2 p = uint2(x,y);
+            float3 axis = axialRay((float2(p) + 0.5) * camera.texel);
+            float2 span = fogSpan(fog.eye.xyz, normalize(axis));
+            float z = sceneColor.Load(int3(p,0)).a;
+            furthest = max(furthest, radialCoordinate(z * length(axis), span));
+        }
+    InterlockedMax(lastSlice, uint(ceil(furthest * fog.dimensions.z)));
+    GroupMemoryBarrierWithGroupSync();
+    if (all(lane.xy == 0)) integrated[tile] = float4(float(lastSlice),0,0,0);
+}
+
+bool hiddenCell(uint3 id) {
+    // All pixels in the 3x3 neighborhood may sample this column through
+    // trilinear filtering. Retain two extra slices for camera motion.
+    float limit = 0;
+    [unroll] for (int y = -1; y <= 1; ++y)
+        [unroll] for (int x = -1; x <= 1; ++x) {
+            int2 p = clamp(int2(id.xy) + int2(x,y), 0, int2(fog.dimensions.xy) - 1);
+            limit = max(limit, volume.Load(int4(p,0,0)).r);
+        }
+    return float(id.z) >= limit + 2;
+}
+
 [shader("compute")]
 [numthreads(4,4,4)]
 void injectCS(uint3 id : SV_DispatchThreadID) {
     if (any(id >= fog.dimensions.xyz)) return;
     if (grid[0].medium.x == 0 || !any(grid[0].scatter.rgb > 0)) {
         scatter[id] = 0;
+        return;
+    }
+    if (hiddenCell(id)) {
+        // Reject reprojected footprints that straddle an unlit cell.
+        scatter[id] = float4(0,0,0,-4096);
         return;
     }
     float3 dims = float3(fog.dimensions.xyz);
@@ -71,12 +116,7 @@ void injectCS(uint3 id : SV_DispatchThreadID) {
         return;
     }
     float3 world = fog.eye.xyz + wi * radialDistance(float(id.z) + 0.5 + shift.z, span);
-#ifdef COSMIC_RAY_QUERY
-    SampleSequence rng = sequenceAt(id.xy, camera.phase, 11243 + id.z);
-    float3 value = exposed(sampleVolume(world, wi, rng));
-#else
-    float3 value = exposed(sampleVolume(world, wi));
-#endif
+    float3 accumulated = 0;
     float count = 1;
     float gain = camera.gainAndEye.x;
     if (camera.history != 0 && gain > 0.0625 && gain < 16) {
@@ -92,10 +132,28 @@ void injectCS(uint3 id : SV_DispatchThreadID) {
             float4 last = priorScatter.SampleLevel(uvw, 0);
             float agreement = dot(axis, normalize(previousRay));
             float trust = smoothstep(0.94, 0.999, agreement);
-            count = 1 + min(last.a, movingLightAt(world) ? 1 : 15) * trust;
-            value = lerp(value, last.rgb * gain, 1 - rcp(count));
+            count = 1 + clamp(last.a, 0, movingLightAt(world) ? 1 : 15) * trust;
+            accumulated = last.rgb * gain;
         }
     }
+#ifdef COSMIC_FOG_CACHE
+    // Interleave slow-changing scattering with fresh samples in coherent
+    // pairs of depth slices. Rest at most one frame in every four.
+    uint block = hash32((id.x >> 2) + (id.y >> 2)*191u + (id.z >> 1)*10123u + (camera.phase >> 2)*613u);
+    bool rest = ((camera.phase ^ block) & 3u) == 0;
+    if (rest && (camera.flags & 2u) != 0 && (camera.flags & 12u) != 4u &&
+        count >= 13 && grid[0].medium.x * grid[0].medium.w < 0.25 && !variableSun() && !any(grid[0].moving.xy != 0)) {
+        scatter[id] = float4(clamp(accumulated,0,65504),min(count-1,12));
+        return;
+    }
+#endif
+#ifdef COSMIC_RAY_QUERY
+    SampleSequence rng = sequenceAt(id.xy, camera.phase, 11243 + id.z);
+    float3 value = exposed(sampleVolume(world, wi, rng));
+#else
+    float3 value = exposed(sampleVolume(world, wi));
+#endif
+    value = lerp(value, accumulated, 1 - rcp(count));
     scatter[id] = float4(clamp(value,0,65504), count);
 }
 
