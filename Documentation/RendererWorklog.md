@@ -1,0 +1,34 @@
+# Renderer development log
+
+23 December 2026 · 04:16–16:16 UTC · Starting revision `1265303`
+
+The goal is better lighting in a playable scene and less GPU work in motion. Keep the existing Vulkan and Slang renderer, use the path tracer as an independent lighting estimate and preserve a comparison mode for performance changes. The longer-term goal from the [architecture draft](RenderingArchitecture.md#02--render-modes-hardware-and-scalability) is native 1440p at 60 Hz. Reconstructed output gets its own results.
+
+## Plan for this session
+
+| UTC window | Work | Evidence to collect |
+| --- | --- | --- |
+| 04:16–05:30 | Preserve the baseline. Enable surface lighting in mixed character scenes with bounded uploads and a tested opt-out. | A moving character and rigid scenery share a working cache. Check memory limits, resets and independent actor motion. |
+| 05:30–07:30 | Improve indirect lighting in shaded interiors and the transition between lighting paths. | Compare linear shaded and sunlit regions with the same camera, exposure and path-traced pose. Check extra GPU and memory cost. |
+| 07:30–10:30 | Reduce the cost of updating lighting under deformation, then address expensive first-frame sampling. | Compare animated and frozen Sponza tours, per-pass GPU time, lighting lag, motion and camera cuts. Keep the existing full-quality mode. |
+| 10:30–13:00 | Bring more of the showcase's lighting and camera controls into the game workflow. | Validate old content, saved settings and agreement between the editor and Player. |
+| 13:00–14:45 | Improve another measured image-quality or performance constraint and revisit weak results. | Use matched captures and repeat timing runs. Record rejected approaches as well as improvements. |
+| 14:45–16:16 | Run extended regressions, repeat final comparisons, document usage and commit the tested state. | List tests, failures, remaining risks, scene settings, timings and reproducible commands. |
+
+These are working time allocations. Measurements determine which experiments earn more time. Keep changes in small local commits on the current branch. Use the existing central `out/Build/win-x64/Desktop` tree for targeted incremental Release builds. Keep test evidence in `out/Tests` and leave existing projects, exports and historical builds intact.
+
+## Baseline
+
+The [local review](../out/Tests/RendererReview-1265303/RendererReview.md) recorded 5,840 frames on one RTX 5070 Ti, NVIDIA 616.64. GPU times below exclude startup and separate cuts from steady frames. These are offscreen samples without display latency.
+
+| Animated garden, High | Mean GPU | GPU p95 | Worst GPU cut |
+| --- | ---: | ---: | ---: |
+| Native 1440p, uniform cuts | 32.75 ms | 35.07 ms | 58.11 ms |
+| Native 1440p, adaptive cuts | 33.33 ms | 35.81 ms | 49.42 ms |
+| 1707 × 960 to 1440p, adaptive cuts | 22.04 ms | 23.84 ms | 28.48 ms |
+
+Surface capture and transport averaged 8.95 ms native and 8.92 ms reconstructed. The camera gather cost another 10.15 and 4.61 ms respectively. In one fixed-exposure courtyard shot, raster mean luminance on a shaded wall was 13.58 times the reference. The surface cache reached 0.95 times the same reference. Both throughput and indirect light quality need attention.
+
+## Progress
+
+- **04:17 UTC** · Confirmed the repository's central build paths and the existing Sponza-enabled Release configuration. Started from a clean working tree. No new build trees or external publication planned.
