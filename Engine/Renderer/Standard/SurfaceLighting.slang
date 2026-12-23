@@ -26,7 +26,7 @@ float3 averageScattering(RayMaterial m, out float3 transmitted) {
 // Diffuse transport uses the Lambert integral. The cached direct term contains
 // reflected sunlight and local emitters. Sky arrives on hemisphere misses.
 float3 cacheSun(float3 p, RayMaterial m, inout SampleSequence rng, uint sunSamples,
-                out float solarVisibility, uint sources, out uint links) {
+                out float solarVisibility, uint sources, out uint links, uint priorExtreme = 0) {
     // Each bit means at least one evaluated shadow sample of this source
     // has no proven permanent blocker. Sources above 31 may conservatively
     // share bits. Always advance the sequence for skipped sources too.
@@ -39,7 +39,7 @@ float3 cacheSun(float3 p, RayMaterial m, inout SampleSequence rng, uint sunSampl
         float visibility = 0;
         if ((sources & 0x80000000u) != 0) {
             bool potential;
-            visibility = sourceVisibility(origin,solarAxis(),sourceSine(),150,rotation,sunSamples,potential);
+            visibility = sourceVisibility(origin,solarAxis(),sourceSine(),150,rotation,sunSamples,potential,false,priorExtreme);
             if (potential) links |= 0x80000000u;
         }
         visibility *= pathBeam(p, solarAxis(), 150);

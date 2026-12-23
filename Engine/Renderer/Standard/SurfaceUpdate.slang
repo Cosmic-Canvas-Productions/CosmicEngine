@@ -246,6 +246,17 @@ void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     // Fixed attachments keep exactly the same sample sequence for a
     // partial replay. Posed attachments use the spare link word for a
     // running estimate of incident local light, independent of the sun.
+    bool keepLamp = !fixedCard && update.links != 0 && update.period > 1;
+    bool stochastic = keepLamp && update.lampRays != 0;
+    bool measure = !fixedCard && (update.motion & measurePoses) != 0;
+    float retention = 0;
+    uint priorSun = 0;
+    if (!fresh && (stochastic || measure))
+        retention = lampRetention(texel.position,m.n,address,(update.motion & 4u) != 0,priorSun);
+    // Only the posed lamp path is eligible for early termination.
+    // The lamp resolve also restores full solar quality on pause.
+    bool reduce = stochastic && (update.motion & staggerPoses) != 0 && retention > .74 &&
+                  (priorSun == 0 || priorSun == 255);
     float3 sun = 0;
     bool retained = (update.stationary & 1u) != 0;
     if (retained) {
@@ -257,13 +268,8 @@ void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         solarVisibility = sampleSolarDisk(texel,rng);
         nextPair(rng);
         links = 0;
-    } else sun = cacheSun(texel.position,m,rng,4,solarVisibility,sources,links);
-    bool keepLamp = !fixedCard && update.links != 0 && update.period > 1;
-    bool stochastic = keepLamp && update.lampRays != 0;
-    bool measure = !fixedCard && (update.motion & measurePoses) != 0;
-    float retention = 0;
-    if (!fresh && (stochastic || measure))
-        retention = lampRetention(texel.position,m.n,address,(update.motion & 4u) != 0);
+    } else sun = cacheSun(texel.position,m,rng,4,solarVisibility,sources,links,
+                          reduce ? (priorSun == 0 ? 1u : 2u) : 0u);
     float3 direct;
     if (stochastic) {
         float history = retention;

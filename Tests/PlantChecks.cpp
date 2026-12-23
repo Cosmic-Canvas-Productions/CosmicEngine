@@ -125,6 +125,25 @@ void checkMovingBounces(const LinearCapture& local, const LinearCapture& every,
             "Moving indirect lighting diverged from the stationary pose");
 }
 
+void checkMovingSun(const LinearCapture& adaptive, const LinearCapture& full, const LinearCapture& mask) {
+    double difference=0, target=0, error=0, square=0;
+    const vec3 weights(.2126f,.7152f,.0722f);
+    for (size_t i=0; i<full.rgb.size(); ++i) {
+        const auto v=mask.rgb[i];
+        if (std::max(std::abs(v.r-v.b),std::abs(v.g-v.b)) <= .003f) continue;
+        const double a=glm::dot(adaptive.rgb[i],weights), b=glm::dot(full.rgb[i],weights);
+        target+=b;
+        difference+=std::abs(a-b);
+        error+=(a-b)*(a-b);
+        square+=b*b;
+    }
+    require(target>1 && square>0,"Missing moving sunlit receivers");
+    std::cout << "Moving solar visibility, relative L1 " << difference/target
+              << ", normalized RMS " << std::sqrt(error/square) << '\n';
+    require(difference < .01*target && error < .08*.08*square,
+            "Early shadow exit lost sunlight on moving receivers");
+}
+
 void images(const std::string& prefix, const LinearCapture& raster, const LinearCapture& velocity) {
     auto read = [&](const char* id) { return LinearCapture(prefix+id+".exr",w,h); };
     const auto hw = read("hw"), sw = read("sw"), cpu = read("cpu"), gbuffer = read("gbuffer");
@@ -154,7 +173,9 @@ void images(const std::string& prefix, const LinearCapture& raster, const Linear
     checkLampEnergy(read("fixed"),read("fixedDense"),nullptr,nullptr);
     const auto local = read("local"), every = read("every");
     require(local.rgb==read("full").rgb,"Mixed fabric and plant cache update lost radiance");
-    checkMovingBounces(local,every,read("converged"),read("movingMask"));
+    const auto movingMask = read("movingMask");
+    checkMovingBounces(local,every,read("converged"),movingMask);
+    checkMovingSun(read("sun"),read("sunFull"),movingMask);
     // The indirect inspector is bounded and tone compressed. Check both
     // average brightness and absolute deviation so a frozen black region
     // cannot be masked by a brighter region elsewhere.

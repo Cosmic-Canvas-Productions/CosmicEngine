@@ -91,8 +91,9 @@ float3 unpackLamp(uint packed) {
 
 // Only lamp irradiance gets a temporal filter. The current BRDF and
 // current solar visibility always apply immediately, including on pause.
-float lampRetention(float3 p, float3 n, uint address, bool movingLight) {
+float lampRetention(float3 p, float3 n, uint address, bool movingLight, out uint sunlight) {
     SurfaceSample old = readSurface(address);
+    sunlight = old.light.y >> 24;
     if ((old.diffuse & uncoveredTexel) != 0) return 0;
     float travel = length(old.position - p);
     float angle = dot(cardNormal(old.normals>>16),n);

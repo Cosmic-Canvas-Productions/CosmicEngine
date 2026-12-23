@@ -30,7 +30,7 @@ function(render variant)
             message(FATAL_ERROR "Missing animated receiver")
         endif()
     endif()
-    if(variant STREQUAL "local" OR variant STREQUAL "full" OR variant STREQUAL "night" OR variant STREQUAL "shade")
+    if(variant STREQUAL "local" OR variant STREQUAL "full" OR variant STREQUAL "sun" OR variant STREQUAL "night" OR variant STREQUAL "shade")
         if(NOT log MATCHES "iteration 33 [^\n]*moving lamps [0-9]+ x 4[.][.]8 [^\n]*fixed bounces 1/4" OR
            log MATCHES "iteration 32 [^\n]*fixed bounces")
             message(FATAL_ERROR "Missing fixed receiver cadence or incomplete warmup")
@@ -84,6 +84,12 @@ render(every ${mixed} --bounce-sampling full)
 # that exact instant and compare each schedule with a converged pose.
 render(movingMask --rays off --debug velocity --fabric both --fps 30 --first-frame 43 --frames 2)
 render(converged ${mixed} --bounce-sampling full --scene-time 1.4666666666666666 --frames 192)
+# Isolate the moving solar term. Keep the fixture list resident but at
+# negligible power so the two shadow budgets see the same direct field.
+set(day --fabric both --rays hardware --debug cache-direct --fps 30 --frames 45
+    --sun-lux 85000 --sun-angle 195 64 --lamp-scale .000001)
+render(sun ${day})
+render(sunFull ${day} --bounce-sampling full)
 # A zero solar budget cannot hide a local lamp. Every receiver must
 # retain its original stratification at night, even after warmup.
 set(dark --lighting night --sun-lux 0 --ev100 4.5 --rays hardware --debug cache-direct --frames 45)

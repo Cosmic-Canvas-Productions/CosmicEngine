@@ -170,7 +170,7 @@ float diskAzimuth(uint i, uint count) {
 // Project stratified points on the source disk. The direct BRDF is evaluated
 // at its center. Angular variation of visibility gives contact hardening.
 float sourceVisibility(float3 origin, float3 axis, float radiusOverDistance, float reach,
-                       float rotation, uint sampleCount, out bool potential, bool distribute = false) {
+                       float rotation, uint sampleCount, out bool potential, bool distribute = false, uint priorExtreme = 0) {
     potential = false;
     float3 u = tangentAxis(axis);
     float3 v = cross(axis, u);
@@ -178,7 +178,11 @@ float sourceVisibility(float3 origin, float3 axis, float radiusOverDistance, flo
 #ifdef COSMIC_SOFTWARE
     [loop]
 #endif
-    for (uint i = 0; i < sampleCount; ++i) {
+    for (uint j = 0; j < sampleCount; ++j) {
+        // For four-sample moving cards, test the two outer points first.
+        // Confirm a prior fully blocked (1) or open (2) estimate before
+        // terminating. Any disagreement traces the remaining points.
+        uint i = priorExtreme != 0 ? (j^2u) : j;
         float offset = distribute ? diskAzimuth(i,sampleCount) : float(i)*0.38196601125;
         float angle = 6.283185307 * (rotation + offset);
         float radius = radiusOverDistance * sqrt((float(i) + 0.5) / float(sampleCount));
@@ -186,6 +190,7 @@ float sourceVisibility(float3 origin, float3 axis, float radiusOverDistance, flo
         bool open;
         visible += beamVisibility(origin,direction,reach,open);
         potential = potential || open;
+        if (priorExtreme != 0 && j == 1 && visible == float(2*(priorExtreme-1))) return visible*.5;
     }
     return visible / float(sampleCount);
 }
