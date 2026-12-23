@@ -32,6 +32,16 @@ compare_gather(spatial 513x297 --quality high --cut-sampling adaptive --tour --a
     --fabric both --wet 0.7 --puddles 0.9)
 compare_gather(close 451x257 --quality ultra --frames 6 --sampling fixed --gbuffer
     --fabric both --breeze 3.8 2.3 --eye 5.2 4.12 -.53 --target 3.92 4.49 -2.37 --fov 64)
+# A rare, very bright indirect sample must keep its uncertainty after
+# averaging. Exercise a settled FP16 history at the native High target.
+execute_process(COMMAND "${SANDBOX}" --validation --offscreen --rays hardware --gi cache --gather grouped
+    --size 2560x1440 --fps 30 --quality high --fog .003 --cut-sampling adaptive
+    --garden both --fabric both --breeze 3.8 2.3 --sky atmosphere --lighting night
+    --sun-lux 0 --ev100 4.5 --view 3 --frames 181 --capture gather-night.exr
+    TIMEOUT 210 RESULT_VARIABLE status OUTPUT_VARIABLE log ERROR_VARIABLE errors)
+if(NOT status EQUAL 0 OR NOT log MATCHES "Validation errors: 0" OR errors MATCHES "VUID|undefined values")
+    message(FATAL_ERROR "Night reflection capture failed (${status})\n${log}\n${errors}")
+endif()
 execute_process(COMMAND "${COMPARE}" --check-gather gather RESULT_VARIABLE status)
 if(NOT status EQUAL 0)
     message(FATAL_ERROR "Grouped ray queues changed the image")

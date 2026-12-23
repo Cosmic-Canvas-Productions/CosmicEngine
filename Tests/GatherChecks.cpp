@@ -41,6 +41,31 @@ void compare(const std::string& base, uint32_t width, uint32_t height) {
         }
     }
 }
+
+// This stone floor has no small light sources. A clipped second moment
+// can leave a single noisy reflection brighter than every neighbor for
+// dozens of frames. Check the floor exposure and real highlights too.
+void nightReflections(const std::string& path) {
+    constexpr uint32_t width = 2560, height = 1440;
+    const LinearCapture night(path,width,height);
+    auto value = [&](uint32_t x, uint32_t y) { return LinearCapture::luma(night.rgb[size_t(y)*width+x]); };
+    double floor = 0;
+    uint32_t peaks = 0;
+    for (uint32_t y = 918; y < 1438; ++y) {
+        for (uint32_t x = 1420; x < 2170; ++x) {
+            double l = value(x,y);
+            floor += l;
+            if (l > 0.5 && l > 5 * std::max({value(x-1,y),value(x+1,y),value(x,y-1),value(x,y+1)}))
+                ++peaks;
+        }
+    }
+    floor /= 750*520;
+    auto bright = std::ranges::count_if(night.rgb,[](auto color) { return LinearCapture::luma(color) > 6; });
+    std::cout << "Night floor " << floor << ", isolated reflections " << peaks
+              << ", highlights " << bright << '\n';
+    if (peaks > 3 || !(floor > .08 && floor < .18) || bright < 1500)
+        throw std::runtime_error("Unstable reflections or incorrect night exposure");
+}
 } // namespace
 
 int checkGather(const std::string& prefix) {
@@ -50,5 +75,6 @@ int checkGather(const std::string& prefix) {
     compare(prefix+"-balanced",451,257);
     compare(prefix+"-spatial",513,297);
     compare(prefix+"-close",451,257);
+    nightReflections(prefix+"-night.exr");
     return 0;
 }
