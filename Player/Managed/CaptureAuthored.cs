@@ -31,13 +31,16 @@ internal static unsafe partial class Program
         _=>throw new ArgumentException("Choose performance, balanced, high or ultra for --quality")
     };
 
-    private static string StageImage(string capture,uint frames)
+    private static string StageImage(string capture,uint frames,bool allowExr=false)
     {
         string? folder=Path.GetDirectoryName(capture);
-        if (frames==0 || !Path.GetExtension(capture).Equals(".png",StringComparison.OrdinalIgnoreCase) ||
+        var extension=Path.GetExtension(capture).ToLowerInvariant();
+        if (frames==0 || (extension!=".png" && (!allowExr || extension!=".exr")) ||
             !Directory.Exists(folder) || File.Exists(capture) || Directory.Exists(capture))
-            throw new ArgumentException("Supply a frame count and a new PNG path in an existing directory");
-        return Path.Combine(folder,$"Orbit-{Guid.NewGuid():N}.png");
+            throw new ArgumentException(allowExr
+                ? "Supply a frame count and a new PNG or EXR path in an existing directory"
+                : "Supply a frame count and a new PNG path in an existing directory");
+        return Path.Combine(folder,$"Orbit-{Guid.NewGuid():N}{extension}");
     }
 
     private static int CaptureAuthored(string[] args,ref string? staged)
@@ -67,17 +70,20 @@ internal static unsafe partial class Program
                 case "--size": (width,height)=ImageSize(Value()); break;
                 case "--validation": flags|=Mode.Validate; break;
                 case "--raster": flags|=Mode.Raster; break;
+                case "--path-trace": flags|=Mode.Reference; break;
                 case "--quality": quality=ParseQuality(Value()); break;
                 case "--diagnostics": flags|=Mode.Diagnostics; break;
                 default: throw new ArgumentException($"Unsupported authored capture option {key}");
             }
         }
         if (scene==null || assets==null || capture==null)
-            throw new ArgumentException("Use --authored --scene FILE with --catalog or --library and --capture PNG");
+            throw new ArgumentException("Use --authored --scene FILE with --catalog or --library and --capture PNG or EXR");
+        if (flags.HasFlag(Mode.Reference|Mode.Raster))
+            throw new ArgumentException("Path tracing requires rays. Remove --raster.");
         if (string.Equals(cache,capture,StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException("Use distinct pipeline cache and PNG paths");
+            throw new ArgumentException("Use distinct pipeline cache and image paths");
         CheckLayout();
-        staged=StageImage(capture,frames);
+        staged=StageImage(capture,frames,allowExr:true);
         byte* error=stackalloc byte[1024];
         Report report;
         fixed (byte* application=System.Text.Encoding.UTF8.GetBytes(AppContext.BaseDirectory+"\0"))
@@ -93,6 +99,7 @@ internal static unsafe partial class Program
         File.Move(staged,capture,false);
         staged=null;
         Console.WriteLine($"Authored frames={report.Frames} ticks=0 retries={report.Retries} world={report.Digest:x16}");
+        if (flags.HasFlag(Mode.Reference)) Console.WriteLine($"Path traced samples per pixel={frames}");
         if (flags.HasFlag(Mode.Validate)) Console.WriteLine("Validation errors: 0");
         Console.WriteLine($"Saved {capture}");
         return 0;

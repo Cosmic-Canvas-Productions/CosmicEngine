@@ -11,7 +11,7 @@ using System.Text.Json;
 internal static unsafe partial class Program
 {
     private const string Library = "CosmicNative";
-    [Flags] private enum Mode : uint { Validate = 1, Raster = 2, WindowCheck = 4, Diagnostics = 8, Imported = 16, ApplyAt = 32, Inspect = 64, HasSolver = 128, Authored = 256, LiveReplay = 512 }
+    [Flags] private enum Mode : uint { Validate = 1, Raster = 2, WindowCheck = 4, Diagnostics = 8, Imported = 16, ApplyAt = 32, Inspect = 64, HasSolver = 128, Authored = 256, LiveReplay = 512, Reference = 1024 }
     [StructLayout(LayoutKind.Sequential)]
     private readonly record struct Settings(uint Width, uint Height, uint Frames, Mode Flags, uint ReloadFrame,
                                             uint InputTicks, nint Inputs, nint ReloadSource, nint Bindings,

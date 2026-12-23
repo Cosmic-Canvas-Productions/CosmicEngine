@@ -96,7 +96,7 @@ struct Settings {
     const player::FilmSettings* film;
     const char* application;
     enum : uint32_t { Validate = 1, Raster = 2, WindowCheck = 4, Diagnostics = 8, Library = 16, ApplyAt = 32,
-                      Inspect = 64, HasSolver = 128, Authored = 256, LiveReplay = 512 };
+                      Inspect = 64, HasSolver = 128, Authored = 256, LiveReplay = 512, Reference = 1024 };
 };
 struct Report {
     uint64_t frames{}, ticks{}, retries{}, dropped{}, digest{};
@@ -307,6 +307,9 @@ Report play(const char* source, const char* catalog, const char* capture, const 
     const bool applyAt = (settings.flags & Settings::ApplyAt) != 0;
     const bool diagnostics = (settings.flags & Settings::Diagnostics) != 0;
     const bool authored = (settings.flags & Settings::Authored) != 0;
+    const bool reference=(settings.flags & Settings::Reference) != 0;
+    if (reference && (!authored || (settings.flags & Settings::Raster)))
+        throw std::invalid_argument("Path tracing requires an authored capture with rays enabled");
     const bool liveReplay = (settings.flags & Settings::LiveReplay) != 0;
     const auto* film=settings.film;
     if (film) {
@@ -331,7 +334,7 @@ Report play(const char* source, const char* catalog, const char* capture, const 
         // Only the saved scene and its asset provider participate. This
         // route cannot create a script world, step physics or activate pools.
         constexpr uint32_t allowed = Settings::Validate | Settings::Raster | Settings::Diagnostics |
-                                     Settings::Library | Settings::Authored;
+                                     Settings::Library | Settings::Authored | Settings::Reference;
         if ((settings.flags & ~allowed) || !capture || !settings.frames || csv || callback || context ||
             settings.inputTicks || settings.inputs || settings.reloadFrame || settings.reloadSource ||
             settings.bindings || settings.bindingCount || settings.recording || settings.recordingCapacity ||
@@ -349,7 +352,7 @@ Report play(const char* source, const char* catalog, const char* capture, const 
         bool(settings.recordingCapacity) != bool(settings.recording) ||
         settings.recordingCapacity > 65536 ||
         (settings.recording && settings.recordingCapacity < settings.frames*frameTicks) ||
-        (settings.flags & ~1023u) || settings.bindingCount > 68*16 ||
+        (settings.flags & ~2047u) || settings.bindingCount > 68*16 ||
         (settings.bindingCount && !settings.bindings) ||
         (check && settings.frames < 6) || (capture && !settings.frames))
         throw std::invalid_argument("Incorrect player settings");
@@ -452,6 +455,7 @@ Report play(const char* source, const char* catalog, const char* capture, const 
     // Fixed captures never switch levels and can release their original
     // panorama when the authored sky is atmospheric.
     options.liveEffects=runtime!=nullptr;
+    options.pathTrace=reference;
     if (settings.application) options.applicationDirectory=fromUtf8(settings.application);
     if (stream) options.allocationLimit=stream->deviceLimit();
     if (assets.characters) options.allocationLimit=uint64_t(settings.motion->gpuMiB)<<20;
@@ -663,6 +667,8 @@ Report play(const char* source, const char* catalog, const char* capture, const 
             renderer->renderDisplay(view,assets.target(),writer->pixels());
             writer->submit(frame.index+1);
         } else if (!renderer->render(view,assets.target(),path)) return FrameResult::Retry;
+        if (reference && finished && renderer->sceneStats().pathSamples!=settings.frames)
+            throw std::runtime_error("Path accumulation was interrupted");
         if (liveReplay && !presentedLive) {
             auto* window = app.window();
             int width{}, height{};

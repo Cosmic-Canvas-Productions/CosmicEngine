@@ -62,6 +62,21 @@ The sky, cloud, fog, exposure, lens, shutter and defocus pipelines share the ren
 
 The original panorama stays resident for a switch back from atmosphere. At the standard 512-pixel cube size this costs about 16 MiB per distinct panorama. Fog also needs medium probes for charted indirect lighting. [The pressure test](../Tests/Pressure.cpp) covers two cameras, allocation refusal, switching quality with fog and repeated changes in both directions.
 
+## Compare a saved scene
+
+The central Player can render the authored camera without starting gameplay or stepping the simulation. In a Release checkout run the following from the repository root, using an existing destination directory and a new filename.
+
+```powershell
+$assets = "Samples/Games/Meridian/Assets"
+& .\out\Managed\bin\Cosmic.Player\release\Cosmic.Player.exe --authored `
+    --scene "$assets/Game.scene.json" --library "$assets/Game.library.json" `
+    --size 1280x720 --frames 128 --path-trace --capture "$env:TEMP/Meridian-reference.exr"
+```
+
+`--path-trace` uses the full output resolution and accumulates one path per pixel per frame. The default sequence uses six scattering events. It requires the device's reference pipeline. An unavailable pipeline or an interrupted accumulation fails the capture. To compare the real-time renderer, omit that option and select a [lighting preset](Studio.md#navigate-and-preview). Use `--raster` to disable rays in a real-time capture.
+
+PNG stores the display result. A filename ending in `.exr` selects linear, untonemapped RGB before the display lens. The [OpenEXR writer](../Engine/Renderer/OpenEXR.cpp) records `cosmicCameraGain` and `cosmicPathSamples`. A count of zero identifies a real-time capture. Reference captures also carry the seed and first sample. The exported game and normal gameplay capture commands retain their existing formats.
+
 ## Render graph
 
 The [native compiler](../Engine/Renderer/RenderGraph.cpp) takes named passes and versioned resources. A write discards the old contents and returns a new version. A read names the version it needs. Presentation, host readback and explicit side effects keep their producers alive. After removing unused work, the compiler orders surviving reads before any overwrite, breaks ties by declaration order and records first use, last use and the final resource state. The [CPU tests](../Tests/RenderGraph.cpp) exercise the same compiler and Vulkan frame plans used in the sample.
