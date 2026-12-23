@@ -66,8 +66,13 @@ float3 incidentMesh(float3 p, float3 face, float3 l, NearEmitters lights) {
 #endif
 }
 
-// A single mixture proposal covers every nearby fixture. The probability
-// of selecting a light and the area Jacobian both disappear from its weight.
+#if defined(COSMIC_RAY_QUERY) && !defined(COSMIC_REFERENCE)
+#include "AngularEmitter.slang"
+#endif
+
+// The scattering proposal covers every nearby fixture. For one compact
+// mesh use its exact angular density instead, retaining a fraction of
+// scattering samples for polished surfaces and clear coats.
 float3 gatherNearby(SurfaceBRDF s, float3 p, float3 face, NearEmitters lights,
                     uint2 pixel, uint sampleIndex, uint samples, bool diffuseOnly) {
     if (lights.reach == 0) return 0;
@@ -76,23 +81,53 @@ float3 gatherNearby(SurfaceBRDF s, float3 p, float3 face, NearEmitters lights,
     float roll = nextPair(rng).x;
     float2 chance = diffuseOnly ? float2(0) : scatterChances(s);
     float3 result = 0;
-    [loop] for (uint j = 0; j < samples; ++j) {
-        float2 uv = emitterSequence(j,samples,offset);
+    uint scatter = samples;
+    float angularMass = 0;
+#if defined(COSMIC_RAY_QUERY) && !defined(COSMIC_REFERENCE)
+    if (samples > 1 && countbits(lights.mask.x)+countbits(lights.mask.y) == 1) {
+        uint index = lights.mask.x != 0 ? firstbitlow(lights.mask.x) : 32+firstbitlow(lights.mask.y);
+        PointSource source = grid[0].points[index];
+        AngularEmitter panel = (AngularEmitter)0;
+        panel.prepare(source,p);
+        if (panel.omega > 0) {
+            scatter = !diffuseOnly && (s.wet > 0 || s.alphaSquared < .04) ? samples/2 : 0;
+            uint paths = samples-scatter;
+            angularMass = float(paths)/panel.omega;
+            float3 emission = emittedRadiance(source)*rangeFade(source,p);
+            [loop] for (uint j = 0; j < paths; ++j) {
+                MeshSample point = panel.samplePoint(p,emitterSequence(j,paths,offset));
+                float3 d = point.direction;
+                if (point.pdf <= 0 || !sideMatches(s,face,d)) continue;
+                // Trace to this particular patch. If projected triangles
+                // overlap, a nearer one must occlude the selected sample.
+                point.light = emission;
+                if (!emitterVisible(rayStart(p,incidentFace(face,d)),point)) continue;
+                float3 response = diffuseOnly ? s.diffuse*(saturate(dot(s.n,d))/pi) : evaluateDirect(s,d);
+                float pdf = angularMass;
+                if (scatter > 0) pdf += float(scatter)*scatterDensity(s,d,chance);
+                result += point.light*response*(pathBeam(p,d,point.reach)/pdf);
+            }
+            offset = nextPair(rng);
+        }
+    }
+#endif
+    [loop] for (uint j = 0; j < scatter; ++j) {
+        float2 uv = emitterSequence(j,scatter,offset);
         float3 l, weight;
         float3 side = face;
         if (diffuseOnly) {
             l = cosineDirection(s.n,uv);
             if (dot(l,face) <= 0) continue;
-            weight = s.diffuse;
+            weight = s.diffuse/float(scatter);
         } else {
             float spread;
             float choice = frac(roll+j*0.61803398875);
             if (!sampleScatter(s,face,chance,choice,uv,l,side,spread)) continue;
             float pdf = scatterDensity(s,l,chance);
             if (pdf <= 0) continue;
-            weight = evaluateDirect(s,l)/pdf;
+            weight = evaluateDirect(s,l)/(float(scatter)*pdf+angularMass);
         }
         result += weight*incidentMesh(p,side,l,lights);
     }
-    return result/float(samples);
+    return result;
 }

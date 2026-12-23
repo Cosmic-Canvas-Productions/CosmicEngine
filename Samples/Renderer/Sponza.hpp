@@ -35,7 +35,7 @@ struct Sponza {
 
 private:
     size_t baseVertices{}, baseIndices{};
-    bool textiles{}, thinSheets{};
+    bool textiles{}, thinSheets{}, angularEmitters{};
     std::vector<cosmic::MeshPrimitive> additions;
 };
 

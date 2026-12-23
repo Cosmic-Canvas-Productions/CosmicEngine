@@ -493,6 +493,7 @@ void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
     if (device.streamTextures && (!shaders.streamTextures || !shaders.validateMaterials || geometry.baseColor.rgba.empty()))
         throw std::invalid_argument("Texture streaming needs a compatible material pipeline and resident mip tails");
     device.localLights = geometry.localLights;
+    device.angularEmitters = geometry.angularEmitters && geometry.localLights != LocalLights::Spheres;
     device.rasterLightSamples = options.rasterLightSamples;
     device.thinSheets = geometry.thinSheets || options.debug == DebugView::SheetFurnace ||
                         options.debug == DebugView::SheetReciprocity || options.debug == DebugView::LeafFurnace ||

@@ -89,6 +89,12 @@ struct Geometry {
     // Optional CPU analysis for this immutable library. A renderer with
     // different features or limits computes its own analysis instead.
     std::shared_ptr<const cards::PreparedSurface> preparedSurface{};
+
+    // Specialize away solid-angle sampling when the library has no
+    // small emitting meshes. Directional sampling remains valid if a
+    // smaller source is supplied later.
+    static constexpr uint32_t angularTriangleLimit = 12;
+    bool angularEmitters = true;
 };
 
 struct DeferredShaders {

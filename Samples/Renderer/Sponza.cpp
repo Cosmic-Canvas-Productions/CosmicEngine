@@ -362,24 +362,34 @@ Sponza::Sponza(sponza::Fabric fabric, float transmission, bool meshLamps, cosmic
             throw std::runtime_error("Duplicate Sponza node name");
     }
 
+    // The light sampler combines all emitting sections on an instance.
+    std::vector<uint64_t> lightTriangles(scene->records().size());
     uint64_t triangles = 0;
     for (const auto& draw : scene->draws()) {
         triangles += draw.mesh.indexCount / 3;
-        if (draw.emissive) emitters.add(draw.primitiveIndex,draw.mesh,vertices,indices);
+        if (draw.emissive) {
+            emitters.add(draw.primitiveIndex,draw.mesh,vertices,indices);
+            lightTriangles[draw.instanceSlot] += draw.mesh.indexCount / 3;
+        }
     }
+    angularEmitters = std::ranges::any_of(lightTriangles,[](uint64_t count) {
+        return count && count <= cosmic::Geometry::angularTriangleLimit;
+    });
     std::cout << "Sponza: " << std::quoted(cosmic::pathToUtf8(path)) << " | " << triangles << " triangles | "
               << meshCount << " meshes | " << nodes.size() << " instances | "
               << scene->draws().size() << " draws | " << scene->materials().size() << " materials\n";
 }
 
 cosmic::Geometry Sponza::geometry() const {
-    return {vertices, indices, {textures ? TextureTail::baseSide : colorSize, color},
+    cosmic::Geometry result{vertices, indices, {textures ? TextureTail::baseSide : colorSize, color},
             {textures ? TextureTail::mapSide : surfaceSize, surface}, &sky, &atlas, [this] {
         auto tree = cosmic::TriangleHierarchy::load(findCache().parent_path() / "Sponza.cbvh",
             std::span(vertices).first(baseVertices),std::span(indices).first(baseIndices));
         if (!additions.empty()) tree.append(vertices,indices,additions);
         return tree;
     }, !textiles, thinSheets, cosmic::LocalLights::Mixed, deformation, {}, textures};
+    result.angularEmitters = angularEmitters;
+    return result;
 }
 
 std::vector<cosmic::PointLight> Sponza::lamps(cosmic::RenderScene& world) {

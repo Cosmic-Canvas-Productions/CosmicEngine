@@ -142,6 +142,10 @@ Model::Model(std::span<const MeshSource> sources, std::span<const TextureLayer> 
         }
         meshes.push_back(asset);
     }
+    angularEmitters = std::ranges::any_of(materials,&SceneMaterial::emissive) &&
+        std::ranges::any_of(primitives,[](const MeshPrimitive& primitive) {
+            return primitive.range.indexCount <= Geometry::angularTriangleLimit*3;
+        });
     if (!charts.empty()) atlas = SurfaceAtlas::bake(vertices,indices,charts,stop);
 }
 
@@ -156,6 +160,7 @@ Geometry Model::geometry(const Environment* sky) const & {
     result.library = library;
     result.opaqueQueries = opaqueOnly;
     result.thinSheets = thinSheets;
+    result.angularEmitters = angularEmitters;
     return result;
 }
 

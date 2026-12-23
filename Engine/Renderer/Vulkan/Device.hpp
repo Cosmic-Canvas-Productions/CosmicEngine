@@ -88,7 +88,7 @@ class PipelineBatch;
 // device and restore the old profile atomically if creation fails.
 struct RenderProfile {
     static constexpr uint32_t materialSamplers = 12;
-    bool opaqueQueries{}, thinSheets = true;
+    bool opaqueQueries{}, thinSheets = true, angularEmitters = true;
     uint32_t streamTextures{}; // 0 resident, 1 full/coarse, 2 full/half/coarse
     LocalLights localLights = LocalLights::Mixed;
     uint32_t rasterLightSamples{};

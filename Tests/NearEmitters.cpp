@@ -36,11 +36,11 @@ void require(bool ok, const char* message) {
 // half the projected hemisphere at the seam, even a millimeter away.
 // Integrate x*z/(x*x + y*y + z*z)^2 first over z and then over y.
 // Unit-albedo rough white is close to Lambertian at these view angles.
-double projected(double x, double y) {
+double projected(double x, double y, double depth = radius) {
     const auto integral = [=](double d) {
         return (std::atan((radius-y)/d)+std::atan((radius+y)/d))/d;
     };
-    return .5*x*(integral(x)-integral(std::hypot(x,radius)))/std::numbers::pi;
+    return .5*x*(integral(x)-integral(std::hypot(x,depth)))/std::numbers::pi;
 }
 
 void measure(const LinearCapture& image, bool reverse, bool lit, bool mirror) {
@@ -71,18 +71,49 @@ void measure(const LinearCapture& image, bool reverse, bool lit, bool mirror) {
     } else require(peak < .0001,"Disabled panel still emits");
 }
 
-void panel(RayMode mode, uint32_t divisions = 1) {
+// A strip on edge subtends only a small fraction of the hemisphere
+// despite being inside the near field of the emitter's bounding sphere.
+// Check every pixel independently so that bright isolated samples cannot
+// cancel out the dark ones.
+void measureStrip(const LinearCapture& image, bool reverse, float depth) {
+    double sum = 0, target = 0, variance = 0, peak = 0;
+    uint32_t count = 0, dark = 0;
+    for (uint32_t j = 20; j < width/2; ++j) {
+        const auto x = reverse ? width/2-1-j : width/2+j;
+        for (uint32_t y = 0; y < height; ++y) {
+            double value = LinearCapture::luma(image.rgb[size_t(y)*width+x]);
+            double expected = projected((j+.5)*pitch,(y+.5-height/2)*pitch,depth);
+            require(std::isfinite(value) && value >= 0,"Invalid strip irradiance");
+            sum += value;
+            target += expected;
+            const auto ratio = value/expected;
+            variance += (ratio-1)*(ratio-1);
+            peak = std::max(peak,ratio);
+            dark += ratio < .1;
+            ++count;
+        }
+    }
+    const auto rms = std::sqrt(variance/count);
+    std::cout << "Strip " << (reverse ? "reversed" : "front") << ", energy ratio " << sum/target
+              << ", relative RMS " << rms << ", peak ratio " << peak << ", dark " << dark
+              << "/" << count << std::endl;
+    require(std::abs(sum/target-1) < .09 && rms < .14 && peak < 1.6 && !dark,
+            "Sparse or unstable illumination from a thin emitter");
+}
+
+void panel(RayMode mode, uint32_t divisions = 1, uint32_t columns = 0) {
     const std::array<Vertex,4> wall{{
         {{-1,-1,0},{0,0,1},{0,0}},{{1,-1,0},{0,0,1},{1,0}},
         {{1,1,0},{0,0,1},{1,1}},{{-1,1,0},{0,0,1},{0,1}}}};
     std::vector<Vertex> lamp;
     std::vector<uint32_t> faces;
-    const auto stride = divisions+1;
+    if (!columns) columns = divisions;
+    const auto stride = columns+1;
     for (uint32_t j = 0; j <= divisions; ++j) {
-        for (uint32_t i = 0; i <= divisions; ++i) {
-            const float u = float(i)/divisions, v = float(j)/divisions;
+        for (uint32_t i = 0; i <= columns; ++i) {
+            const float u = float(i)/columns, v = float(j)/divisions;
             lamp.push_back({{0,(2*u-1)*radius,v*radius},{1,0,0},{u,v}});
-            if (i < divisions && j < divisions) {
+            if (i < columns && j < divisions) {
                 const auto k = j*stride+i;
                 faces.insert(faces.end(),{k,k+1,k+stride+1,k,k+stride+1,k+stride});
             }
@@ -153,6 +184,17 @@ void panel(RayMode mode, uint32_t divisions = 1) {
             render(8,true);
             renderer.setPathTracing(false);
         }
+        if (mode != RayMode::Off) {
+            world->setMaterial(receiver,0,0);
+            constexpr float factor = 1.f/32;
+            transform[2][2] = factor;
+            world->setTransform(source,transform);
+            rig = emitters.build(*world,glm::vec3(.5f*radius*radius*radiance*factor),4);
+            rig.bind(view.lighting);
+            view.cut = true;
+            require(renderer.render(view,*world,file.path.c_str()),"Strip capture failed");
+            measureStrip({file.path,width,height},reverse,radius*factor);
+        }
         rig.sources.back().intensity = {};
         render(1,false);
     }
@@ -163,7 +205,7 @@ void checkNearEmitters() {
     SDL_SetMainReady();
     if (!SDL_Init(0)) throw std::runtime_error(SDL_GetError());
     panel(RayMode::Automatic);
-    panel(RayMode::Software);
+    panel(RayMode::Software,1,6);
     panel(RayMode::Off,8);
     panel(RayMode::Off,24);
     SDL_Quit();

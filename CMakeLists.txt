@@ -250,7 +250,8 @@ endforeach()
 set(CAMERA_COLOR Engine/Renderer/CameraColor.slang)
 set(LIGHTING_LIB Engine/Renderer/Pane.slang Engine/Renderer/PaneTransport.slang Engine/Renderer/Lighting.slang
     Engine/Renderer/PointSource.slang
-    Engine/Renderer/Emitters.slang Engine/Renderer/NearEmitters.slang Engine/Renderer/SurfaceScatter.slang
+    Engine/Renderer/Emitters.slang Engine/Renderer/NearEmitters.slang Engine/Renderer/AngularEmitter.slang
+    Engine/Renderer/SurfaceScatter.slang
     Engine/Renderer/SolarDisk.slang ${CAMERA_COLOR})
 set(FOG_LIB Engine/Renderer/Deferred.slang Engine/Renderer/GeometryStreams.slang Engine/Renderer/InstanceData.slang ${LIGHTING_LIB} Engine/Renderer/Sampling.slang Engine/Renderer/Microfacet.slang Engine/Renderer/Sheen.slang Engine/Renderer/Film.slang Engine/Renderer/Coverage.slang
     Engine/Renderer/Medium.slang Engine/Renderer/Scattering.slang Engine/Renderer/MediumProbes.slang

@@ -50,6 +50,6 @@ private:
     std::vector<uint8_t> color, surface;
     uint32_t colorSize{}, surfaceSize{};
     SurfaceAtlas atlas;
-    bool opaqueOnly{}, thinSheets{};
+    bool opaqueOnly{}, thinSheets{}, angularEmitters{};
 };
 } // namespace cosmic::standard

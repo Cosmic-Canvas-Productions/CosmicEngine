@@ -123,12 +123,16 @@ void addEmitters(inout float3 irradiance, float3 p, RayMaterial m, uint count,
                 uint alive = replay && stored ? ((packed >> shift) & allSamples) : allSamples;
                 uint liveRays = 0u;
                 NearEmitters nearby = (NearEmitters)0;
-                if (nearEmitter(source,p)) nearby.includeLight(i,source);
+                AngularEmitter panel = (AngularEmitter)0;
+                if (nearEmitter(source,p)) {
+                    panel.prepare(source,p);
+                    if (panel.omega == 0) nearby.includeLight(i,source);
+                }
                 // Use the strongest channel and nearest distance to the
                 // bounding sphere. Keep four link bits and one RNG pair
                 // per light regardless of the visibility sample count.
                 uint paths = samples;
-                if (fixedCard && (update.motion & 64u) != 0 && nearby.reach == 0) {
+                if (fixedCard && (update.motion & 64u) != 0 && nearby.reach == 0 && panel.omega == 0) {
                     float d = max(0,length(source.positionRange.xyz-p) - source.intensityRadius.w);
                     float3 intensity = source.intensityRadius.rgb;
                     float power = max(intensity.x,max(intensity.y,intensity.z));
@@ -151,7 +155,11 @@ void addEmitters(inout float3 irradiance, float3 p, RayMaterial m, uint count,
                         liveRays |= 1u<<j;
                         continue;
                     }
-                    MeshSample point = sampleEmitter(source,p,uv);
+                    MeshSample point;
+                    if (panel.omega > 0) {
+                        point = panel.samplePoint(p,uv);
+                        point.light = emittedRadiance(source)*(rangeFade(source,p)*panel.omega);
+                    } else point = sampleEmitter(source,p,uv);
                     float nl = dot(m.n,point.direction);
                     if (point.pdf <= 0 || nl <= 0 || dot(m.face,point.direction) <= 0) continue;
                     bool potential;

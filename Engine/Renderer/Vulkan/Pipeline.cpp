@@ -12,15 +12,17 @@ namespace {
 // Standard material ABI. A pipeline can fold out candidate checks
 // (2701) and thin-sheet scattering (2702) independently and select
 // full-range camera targets (2703), local light shapes (2704) and raster
-// mesh-light quadrature (2705) and optional material streaming (2706).
-constexpr VkSpecializationMapEntry features[] = {{2701,0,4},{2702,4,4},{2703,8,4},{2704,12,4},{2705,16,4},{2706,20,4}};
+// mesh-light quadrature (2705), material streaming (2706) and angular
+// sampling of compact emitters (2707).
+constexpr VkSpecializationMapEntry features[] = {{2701,0,4},{2702,4,4},{2703,8,4},{2704,12,4},{2705,16,4},
+                                                 {2706,20,4},{2707,24,4}};
 struct ShaderOptions {
-    uint32_t values[6];
-    VkSpecializationInfo info{6,features,sizeof(values),values};
+    uint32_t values[std::size(features)];
+    VkSpecializationInfo info{uint32_t(std::size(features)),features,sizeof(values),values};
     explicit ShaderOptions(const Device& device)
         : values{uint32_t(device.opaqueQueries),uint32_t(!device.thinSheets),
                  uint32_t(device.cameraFormat == referenceFormat),uint32_t(device.localLights),
-                 device.rasterLightSamples,device.streamTextures} {}
+                 device.rasterLightSamples,device.streamTextures,uint32_t(device.angularEmitters)} {}
 };
 
 struct Module {
