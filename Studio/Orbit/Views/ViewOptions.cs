@@ -6,7 +6,7 @@ namespace Cosmic.Studio;
 // Values map to the native renderer's DebugView. Only modes with a tested
 // raster path are available to Studio. No setting changes game lighting.
 internal enum Shading { Lit=0, Albedo=1, Normals=2, Surface=3, Depth=5, Triangles=6, DirectLight=12, Wireframe=50 }
-internal enum ViewSize { HD, Half, FullHD, Classic, Wide, Portrait, Square }
+internal enum ViewSize { HD, Half, FullHD, Classic, Wide, Portrait, Square, QHD, UltraHD }
 // Bits 2 and 3 of the native view flags match gallery::RenderQuality.
 internal enum RenderQuality { High, Balanced, Ultra, Performance }
 internal sealed record ViewOptions(Shading Shading=Shading.Lit,ViewSize Size=ViewSize.HD,
@@ -18,6 +18,7 @@ internal sealed record ViewOptions(Shading Shading=Shading.Lit,ViewSize Size=Vie
     {
         ViewSize.HD=>(1280,720),ViewSize.Half=>(640,360),ViewSize.FullHD=>(1920,1080),
         ViewSize.Classic=>(960,720),ViewSize.Wide=>(1680,720),ViewSize.Portrait=>(720,1280),
+        ViewSize.QHD=>(2560,1440),ViewSize.UltraHD=>(3840,2160),
         ViewSize.Square=>(840,840),_=>throw new ArgumentOutOfRangeException(nameof(Size))
     };
     internal uint Style=>((uint)Shading<<8) | (Statistics ? 65536u : 0u) |
@@ -112,7 +113,9 @@ internal sealed partial class WorldView
         LightGroupMenu(menu);
         PathMenu(menu);
         var sizes=Option(menu,"Render size");
-        foreach (var size in Enum.GetValues<ViewSize>())
+        // Keep persisted enum ordinals stable. Present the 16:9 sizes in order.
+        foreach (var size in new[]{ViewSize.Half,ViewSize.HD,ViewSize.FullHD,ViewSize.QHD,ViewSize.UltraHD,
+                                   ViewSize.Classic,ViewSize.Wide,ViewSize.Portrait,ViewSize.Square})
         {
             var spec=Settings with {Size=size};
             var (width,height)=spec.Pixels;
@@ -226,6 +229,9 @@ internal sealed partial class WorldView
         options.Check(Game);
         if (options.Parallel && Orbit==null) throw new InvalidOperationException("Choose a Scene camera first.");
         bool draw=Settings.Style!=options.Style || Settings.Size!=options.Size || Settings.Parallel!=options.Parallel;
+        // Match a fresh Player capture when only the output size changes.
+        // A camera cut alone preserves indirect light from the previous view.
+        if (Settings.Size!=options.Size) finishLighting=true;
         Settings=options;
         UpdateCadence();
         statBox.IsVisible=Settings.Statistics;

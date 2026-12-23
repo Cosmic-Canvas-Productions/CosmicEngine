@@ -248,6 +248,27 @@ internal static partial class Checks
                 .SequenceEqual(File.ReadAllBytes(Path.Combine(folder,"High.screen.png"))),"High failed to restore the saved view");
             Require(!File.ReadAllBytes(Path.Combine(folder,"Performance.screen.png"))
                 .SequenceEqual(File.ReadAllBytes(Path.Combine(folder,"High.screen.png"))),"Performance mode failed to change sampling");
+            if (mode=="auto")
+            {
+                foreach (var (size,quality,width,height) in new[]{
+                    (ViewSize.QHD,RenderQuality.High,2560,1440),
+                    (ViewSize.UltraHD,RenderQuality.Performance,3840,2160)})
+                {
+                    host.Game.Configure(start with {Size=size,Quality=quality,Statistics=true});
+                    await Frame(host.Game,size.ToString());
+                    var stats=host.Game.Statistics;
+                    using var file=SkiaSharp.SKCodec.Create(Path.Combine(folder,size+".screen.png"));
+                    Require(file.Info.Width==width && file.Info.Height==height && stats.RasterWidth==2560 &&
+                        stats.RasterHeight==1440 && host.Queue.Allocations==allocations &&
+                        host.Scene.Settings.Size==ViewSize.HD && !s.Dirty && p.State.Revision==stamp,
+                        "High-resolution output changed camera, viewport ownership or raster size");
+                    Console.WriteLine($"{size} {quality}, GPU {stats.GpuMs:F2} ms, allocated {stats.Allocated} bytes");
+                }
+                host.Game.Configure(start with {Statistics=true});
+                await Frame(host.Game,"BackToHD");
+                Require(File.ReadAllBytes(Path.Combine(folder,"BackToHD.screen.png"))
+                    .SequenceEqual(File.ReadAllBytes(Path.Combine(folder,"High.screen.png"))),"High-resolution history leaked");
+            }
             async Task IsolateSources(string suffix,string full)
             {
                 var game=host.Game;

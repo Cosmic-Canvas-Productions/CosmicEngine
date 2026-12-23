@@ -8,14 +8,16 @@ namespace Cosmic.OrbitChecks;
 internal static partial class Checks
 {
     private sealed record ImageDelta(string A,string B,int Width,int Height,int Different,double Mean,int Median,int P99,int Worst);
-    private static ImageDelta CrossingImage(string first,string other)
+    private static ImageDelta CrossingImage(string first,string other,bool allowLarge=false)
     {
         using var a=SKBitmap.Decode(first);
         using var b=SKBitmap.Decode(other);
-        Require(a.Width==b.Width && a.Height==b.Height && a.Height==720 && a.Width==1280,"Expected matching 720p frames.");
+        bool large=allowLarge && (a.Width,a.Height) is (2560,1440) or (3840,2160);
+        Require(a.Width==b.Width && a.Height==b.Height && (large || a.Height==720 && a.Width==1280),
+            "Expected matching render sizes.");
         int n=a.Width*a.Height;
         var hist=new int[256];
-        int total=0;
+        long total=0;
         var colors=new HashSet<SKColor>();
         for (int y=0;y<a.Height;y++)
         for (int x=0;x<a.Width;x++)
@@ -42,7 +44,7 @@ internal static partial class Checks
             .Select(f=>Path.GetFileName(f)).Order(StringComparer.Ordinal).ToArray();
         var names=Names(reference);
         Require(names.Length>0 && names.SequenceEqual(Names(actual)),"Capture sets differ.");
-        var pairs=names.Select(name=>CrossingImage(Path.Combine(reference,name),Path.Combine(actual,name))).ToArray();
+        var pairs=names.Select(name=>CrossingImage(Path.Combine(reference,name),Path.Combine(actual,name),allowLarge:true)).ToArray();
         using (var file=File.Open(report,FileMode.CreateNew,FileAccess.Write))
             JsonSerializer.Serialize(file,pairs,Json);
         Console.WriteLine($"{pairs.Length} frame pairs, {pairs.Count(p=>p.Different==0)} exact RGB matches, "+

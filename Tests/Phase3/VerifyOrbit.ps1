@@ -143,7 +143,7 @@ try {
             $null=[IO.Directory]::CreateDirectory("$lighting/Frames")
             $null=[IO.Directory]::CreateDirectory("$lighting/Player")
             $tiers=@('High','Performance','Balanced','Ultra','Weather','Spotlight')
-            if ($mode -eq 'auto') { $tiers+='Volume' }
+            if ($mode -eq 'auto') { $tiers+=@('Volume','QHD','UltraHD') }
             if (Test-Path -LiteralPath "$lighting/Studio/Reference.screen.png") {
                 $tiers+=@('Reference','ReferenceWeather')
             }
@@ -151,13 +151,15 @@ try {
                 Copy-Item -LiteralPath "$lighting/Studio/$tier.screen.png" -Destination "$lighting/Frames/$tier.png"
                 $lightingScene=if ($tier -eq 'ReferenceWeather') { 'Weather' }
                     elseif ($tier -in 'Weather','Spotlight') { $tier } else { 'Golden' }
+                $size=switch ($tier) { 'QHD' {'2560x1440'} 'UltraHD' {'3840x2160'} default {'1280x720'} }
                 $capture=@('--authored','--scene',"$lighting/$lightingScene.scene.json",'--library',$library,
-                    '--size','1280x720','--frames','8','--capture',"$lighting/Player/$tier.png",
+                    '--size',$size,'--frames','8','--capture',"$lighting/Player/$tier.png",
                     '--pipeline-cache',"$root/out/Phase3/Cache",'--validation','--diagnostics')
                 if ($mode -eq 'raster') { $capture+='--raster' }
                 if ($tier -like 'Reference*') { $capture+='--path-trace' }
                 elseif ($tier -eq 'Volume') { $capture+=@('--gi','volume') }
-                elseif ($tier -notin 'High','Weather','Spotlight') { $capture+=@('--quality',$tier.ToLowerInvariant()) }
+                elseif ($tier -eq 'UltraHD') { $capture+=@('--quality','performance') }
+                elseif ($tier -notin 'High','Weather','Spotlight','QHD') { $capture+=@('--quality',$tier.ToLowerInvariant()) }
                 Invoke-OrbitCase "LightingPlayer-$mode-$tier" $capture 0 "$bin/Cosmic.Player/release/Cosmic.Player.exe"
                 if ($tier -like 'Reference*') {
                     $exr="$lighting/Player/$tier.exr"
