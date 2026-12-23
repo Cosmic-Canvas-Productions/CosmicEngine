@@ -266,9 +266,11 @@ FilterOutput waveletPS(float4 position : SV_Position) {
     if (guide.x <= 0) return (FilterOutput)0;
 
     const int stride = COSMIC_STRIDE;
-    // B3 spline at unit stride. Use the separable binomial weights of the
-    // three-tap stencil for wider passes.
+    // Keep the 5x5 cubic spline on a cut and its first three successors.
+    // Once temporal reconstruction has four frames of history, sample the
+    // inner diamond. Wider passes keep the 3x3 binomial kernel.
     const int radius = stride <= 2 ? 2 : 1;
+    bool compact = radius == 2 && (camera.flags & 3u) == 3u && camera.raySamples <= 2 && camera.phase >= 4;
     float2 uv = position.xy * camera.texel;
     float4 farPoint = mul(camera.inverseViewProjection, float4(uv * 2 - 1, 0, 1));
     float3 ray = farPoint.xyz - view.eyeTime.xyz * farPoint.w;
@@ -320,6 +322,9 @@ FilterOutput waveletPS(float4 position : SV_Position) {
         uint tap = index;
         tap += tap >= taps/2 ? 1u : 0u;
         int x = int(tap % side) - radius, y = int(tap / side) - radius;
+        // Uniform across the screen. The unrolled outer taps have no
+        // varying predicates and can skip their source reads together.
+        if (compact && abs(x)+abs(y)>2) continue;
         int2 offset = int2(x,y) * stride;
         // Issue independent inputs together before the guide tests.
         // Out-of-image taps read a legal texel and get zero weight.
@@ -334,7 +339,11 @@ FilterOutput waveletPS(float4 position : SV_Position) {
         float2 kernel = abs(float2(x,y));
         float2 factor = radius == 1 ? (1 - 0.5 * kernel) :
             select(kernel < 0.5, float2(1), select(kernel < 1.5, float2(4.0/6.0), float2(1.0/6.0)));
-        float common = factor.x * factor.y * exp2(-1.5 * plane * plane - 10 * (1 - alignment));
+        // Center / axis / diagonal / outer axis have weights 4,4,2,1
+        // over 32. Both the striped and checkerboard Nyquist response
+        // vanish before edge rejection. A center-only pixel stays exact.
+        float spatial = compact ? (x*y != 0 ? 0.5 : abs(x+y)==2 ? 0.25 : 1) : factor.x * factor.y;
+        float common = spatial * exp2(-1.5 * plane * plane - 10 * (1 - alignment));
         common = valid ? common : 0;
         float3 otherN = decodeNormal(normalImage.Load(q).xy);
         float smooth = saturate(dot(n, otherN));

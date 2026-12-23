@@ -434,6 +434,12 @@ Since `a q + r = n`, the numerator is at least `max(0, n·d)`. This preserves su
 
 The broad reflection proposal uses `q` when `q·view > 0.04`. Rounding and renormalizing displace a unit vector by at most `sqrt(3)/64`, below that threshold. Every contributing half-vector remains in the proposal hemisphere. Grazing views and separate sharp reflections keep the original axis. Sheets and wet layers keep their own distributions. The CPU scene tests integrate the proposal and its first moment independently on a sphere and two disks.
 
+### Spatial reconstruction
+
+The [lighting filter](../Engine/Renderer/LightFilter.slang) reprojects history and filters local light, indirect diffuse and reflections with independent edge weights. Strides one and two start with a 5 × 5 cubic spline. From the fifth frame after a cut, Balanced and High with adaptive sampling and temporal AA use the thirteen nearest taps in a diamond. Strides four and eight retain the 3 × 3 kernel. Fixed sampling, Ultra, disabled temporal AA and the first four frames use the full footprint.
+
+The diamond gives the center and each immediate axis neighbor a weight of 4/32, diagonals 2/32 and outer axis neighbors 1/32. Before geometric rejection its response to a one-pixel alternating row, column or checkerboard is zero. This helps suppress regular sample patterns while the GPU skips twelve neighbor reads per input per pass. The guide still checks surface orientation, plane distance, history and radiance. Very thin features can see fewer usable taps. After rejection the shader normalizes each lighting component by its actual sum of weights.
+
 ### Grouped indirect lighting
 
 For filtered surface GI, `--gather auto` selects [compute queues](../Engine/Renderer/Standard/GroupedGather.slang) on devices with hardware ray queries, compute support, enough descriptor space and storage support for the HDR lighting targets. `--gather fragment` keeps the fullscreen graphics path. `--gather grouped` requires the compute path and reports an error if it is unavailable. The software tracer and existing shader sets without the queue programs retain the graphics path in automatic mode.
