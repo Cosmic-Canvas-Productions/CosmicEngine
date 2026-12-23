@@ -33,7 +33,7 @@ SurfaceSample readSurface(uint address) {
     return result;
 }
 bool variableOccluder(uint packet) {
-    // Includes unresident charts whose packet sentinel has all bits set.
+    // Independent of residency. Only the x word signals a missing chart.
     return (cardMap[packet].y & movingCard) != 0;
 }
 #else

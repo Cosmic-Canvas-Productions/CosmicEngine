@@ -162,6 +162,11 @@ void SurfaceCache::map(Device& device, SurfaceFrame& frame, const RenderScene& s
     frame.posed = 0;
     for (size_t i = 0; i < draws.size(); ++i) {
         const auto& draw = draws[i];
+        const bool posed = scene.deformation() && scene.deformation()->section(draw.primitiveIndex);
+        // Even an emitter or a chart outside the resident set can block
+        // a shadow ray. Keep the invalid lookup in x, but tell replay
+        // whether this packet can move during a pure deformation update.
+        table[i].y = posed ? 0x80000000u : 0u;
         const auto count = cards::surfaceCount(ranges,draw);
         if (!count || count > capacity-address) continue;
         // Keep every later receiver at its original address. Hidden
@@ -178,7 +183,6 @@ void SurfaceCache::map(Device& device, SurfaceFrame& frame, const RenderScene& s
         for (int c = 0; c < 3; ++c) scale = std::max(scale, glm::length(glm::vec3(transform[c])));
         // Word addresses occupy at most 30 bits in the byte-addressable
         // buffer. Use bit 31 to select the bind-pose chart at a ray hit.
-        const bool posed = scene.deformation() && scene.deformation()->section(draw.primitiveIndex);
         if (posed) frame.posed += count;
         const auto projection = lookup->layers.projection(r,draw.primitiveIndex,scene.records()[draw.instanceSlot],
                                                   !posed && sides == 1);

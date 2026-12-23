@@ -117,12 +117,7 @@ float beamVisibility(float3 start, float3 direction, float maximum, out bool pot
     // second pass in depth order, starting at the original origin.
     [loop] for (uint j = 0; j <= maxPaneEvents; ++j) {
         RayContact hit = traverse(start,direction,minimum,maximum,transportMask,j == 0);
-        if (j == 0 && hit.valid()) {
-            if (hit.pane) continue;
-#ifdef COSMIC_CAPTURE_CARDS
-            potential = variableOccluder(hit.packet);
-#endif
-        }
+        if (j == 0 && hit.valid() && hit.pane) continue;
 #else
     uint blocker;
     uint tag = blockerTag(start,direction,maximum,blocker);
@@ -136,7 +131,13 @@ float beamVisibility(float3 start, float3 direction, float maximum, out bool pot
         RayContact hit = traceSurface(start,direction,minimum,maximum,transportMask);
 #endif
         if (!hit.valid()) return total;
-        if (!hit.pane) return 0;
+        if (!hit.pane) {
+#ifdef COSMIC_CAPTURE_CARDS
+            // A fixed opaque hit blocks this segment even behind glass.
+            potential = variableOccluder(hit.packet);
+#endif
+            return 0;
+        }
         float3 face;
         total *= hitPane(hit,direction,face).y;
         minimum = hit.t+0.0001;
