@@ -111,7 +111,7 @@ Open **Tools → Scene lighting and exposure** or choose the same command in the
 
 Clouds use the atmospheric sky. Adjust coverage, base altitude, depth and extinction, then enter wind speeds in world X and Z. Wind follows simulation time in Play. A paused or static authoring view holds the sky still. The fog controls work with either sky. Fog occupies a sphere in world meters, so check the center and radius if a distant part of the level looks clear. The color controls how much light the fog scatters. Black absorbs the light. Lower the falloff for a deeper layer.
 
-**Wetness** coats the scene with a water film. **Pooling** breaks up that film. This is a material response and does not simulate rainfall.
+**Wetness** adds a water film to nearly horizontal, upward-facing opaque surfaces. **Pooling** breaks up a partial film in world space so it can continue across texture seams. Cutouts, decals and steep surfaces stay dry. The effect changes reflection and absorption. It does not simulate falling rain or track shelter under a roof.
 
 ### Camera
 

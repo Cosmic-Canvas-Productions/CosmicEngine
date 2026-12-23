@@ -19,8 +19,10 @@ void ModelUpload::appendMaterials(std::span<const Material> materials,uint32_t s
         const auto& pixels=*material.data;
         const auto slot=material.storage.slot;
         if (slot==layers.size()) layers.push_back({{side,pixels.color},{side,pixels.surface}});
+        // An authored wetness value should reach solid surfaces in library,
+        // streamed and character scenes. Cutouts and decals cannot pool water.
         table.push_back(pixels.decal ? standard::decal(slot) :
-            standard::opaque(slot,{.cutoff=pixels.cutoff}));
+            standard::opaque(slot,{.wettable=pixels.cutoff>0 ? 0.f : 1.f,.cutoff=pixels.cutoff}));
     }
 }
 

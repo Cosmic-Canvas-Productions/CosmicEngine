@@ -27,6 +27,15 @@ void sharedPack(bool rays) {
     const auto camera = session.document().objects[2].transform.id;
     cc::RenderAssets assets(session,session.revision(),f.pack,2);
     const auto geometry = assets.geometry();
+    const auto materials=assets.target().materials();
+    check(materials.size()==assets.library().materials().size(),"Lost material bindings");
+    for (size_t i=0;i<materials.size();++i) {
+        const auto& pixels=*assets.library().materials()[i].data;
+        const auto& material=materials[i];
+        if (pixels.decal) check(material.decal,"Water response replaced decal opacity");
+        else check(material.parameters.z==(pixels.cutoff>0 ? 0.f : 1.f) && material.parameters.w==pixels.cutoff,
+                   "Game lighting lost water response or cutout coverage");
+    }
     check(geometry.vertices.size() == 6 && geometry.indices.size() == 6 &&
           geometry.baseColor.rgba.size() == 2*16*16*4 && geometry.surface.rgba.size() == 2*16*16*4 &&
           geometry.surfaces && geometry.surfaces->ranges.size() == 2,"Upload expanded shared streams");

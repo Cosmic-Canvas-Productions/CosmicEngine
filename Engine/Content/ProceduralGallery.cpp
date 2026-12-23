@@ -267,7 +267,7 @@ cosmic::standard::Model createModel(Style style) {
     cosmic::WorkBatch work(6);
     work.run(Count,[&](size_t i) {
         layers[i] = pixels[i].bake(uint32_t(i),style);
-        table[i] = cosmic::standard::opaque(uint32_t(i));
+        table[i] = cosmic::standard::opaque(uint32_t(i),{.wettable=1});
     });
     table[Count] = cosmic::standard::meshEmitter(Turquoise);
     return {sources,layers,table,32};

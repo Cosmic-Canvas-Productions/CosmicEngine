@@ -189,7 +189,7 @@ internal static partial class Checks
             s.Refresh();
             Require(Read()==golden && !s.Dirty && pane.Value==golden,"Reload did not restore scene lighting");
             await Frame(host.Game,"Reopened");
-            Console.WriteLine($"Reopen drew {host.Game.Presentations-beforeOpen} images");
+            Console.WriteLine($"Reopen image count {host.Game.Presentations-beforeOpen}");
             Require(host.Game.Presentations==beforeOpen+1,"Duplicate frame on an unchanged document refresh");
             var start=host.Game.Settings;
             int allocations=host.Queue.Allocations;
@@ -250,6 +250,16 @@ internal static partial class Checks
                 field.Text=text;
                 KeyPress(field,Key.Return);
             }
+            Enter("Wetness","0");
+            await Frame(host.Game,"DrySurfaces");
+            Require(Read()==(wet with {Wetness=0}) && !File.ReadAllBytes(Path.Combine(folder,"DrySurfaces.screen.png"))
+                .SequenceEqual(File.ReadAllBytes(Path.Combine(folder,"AfterRain.screen.png"))),
+                "A wet surface produced the same image as dry material");
+            host.Invoke("undo");
+            await Frame(host.Game,"RainRestored");
+            Require(Read()==wet && File.ReadAllBytes(Path.Combine(folder,"RainRestored.screen.png"))
+                .SequenceEqual(File.ReadAllBytes(Path.Combine(folder,"AfterRain.screen.png"))),
+                "Restoring scene wetness changed the shot");
             Enter("Base height","-0.05");
             Enter("Center m Z","-1.25");
             Enter("Fog color","#000000");
