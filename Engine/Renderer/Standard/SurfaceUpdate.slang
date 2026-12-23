@@ -262,7 +262,7 @@ void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         direct = sun/pi + lamp;
     } else {
         float3 energy = keepLamp ? float3(0) : sun;
-        addEmitters(energy,texel.position,m,update.points,rng,sources,links,replay,packed,address);
+        addEmitters(energy,texel.position,m,update.points,rng,sources,links,replay,packed,address,fixedCard);
         if (keepLamp) {
             captureBuffer.Store(linkAddress,packLamp(energy/pi));
             energy += sun;

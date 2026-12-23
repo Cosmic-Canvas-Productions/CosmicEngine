@@ -56,7 +56,8 @@ float3 cacheSun(float3 p, RayMaterial m, inout SampleSequence rng, uint sunSampl
 
 #ifdef COSMIC_CAPTURE_CARDS
 void addEmitters(inout float3 irradiance, float3 p, RayMaterial m, uint count,
-                 inout SampleSequence rng, uint sources, inout uint links, bool replay, uint packed, uint address) {
+                 inout SampleSequence rng, uint sources, inout uint links,
+                 bool replay, uint packed, uint address, bool fixedCard) {
     const uint samples = 4;
     const uint allSamples = (1u << samples)-1u;
     float3 origin = rayStart(p,m.face);
@@ -123,10 +124,24 @@ void addEmitters(inout float3 irradiance, float3 p, RayMaterial m, uint count,
                 uint liveRays = 0u;
                 NearEmitters nearby = (NearEmitters)0;
                 if (nearEmitter(source,p)) nearby.includeLight(i,source);
+                // Use the strongest channel and nearest distance to the
+                // bounding sphere. Keep four link bits and one RNG pair
+                // per light regardless of the visibility sample count.
+                uint paths = samples;
+                if (fixedCard && (update.motion & 64u) != 0 && nearby.reach == 0) {
+                    float d = max(0,length(source.positionRange.xyz-p) - source.intensityRadius.w);
+                    float3 intensity = source.intensityRadius.rgb;
+                    float power = max(intensity.x,max(intensity.y,intensity.z));
+                    float daylight = grid[0].photometry.x*d*d;
+                    if (power < .00015*daylight) {
+                        paths = power < .000045*daylight ? 1u : 2u;
+                        alive &= (1u<<paths)-1u;
+                    }
+                }
                 [loop] while (alive != 0) {
                     uint j = firstbitlow(alive);
                     alive &= alive - 1u;
-                    float2 uv = emitterSequence(j,samples,offset);
+                    float2 uv = emitterSequence(j,paths,offset);
                     if (nearby.reach > 0) {
                         // Cosine sampling cancels nl / pi. Keep the link
                         // through any temporary occlusion for replay.
@@ -141,7 +156,7 @@ void addEmitters(inout float3 irradiance, float3 p, RayMaterial m, uint count,
                     if (point.pdf <= 0 || nl <= 0 || dot(m.face,point.direction) <= 0) continue;
                     bool potential;
                     if (emitterVisible(origin,point,potential))
-                        irradiance += point.light*(nl*pathBeam(p,point.direction,point.reach)/samples);
+                        irradiance += point.light*(nl*pathBeam(p,point.direction,point.reach)/paths);
                     if (potential) liveRays |= 1u<<j;
                 }
                 if (liveRays != 0) {

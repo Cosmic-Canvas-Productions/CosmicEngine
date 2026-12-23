@@ -68,12 +68,14 @@ double lampIntensity(vec3 c) {
 }
 
 void checkLampEnergy(const LinearCapture& sampled, const LinearCapture& dense,
-                     const LinearCapture& velocity, const LinearCapture* coverage) {
+                     const LinearCapture* velocity, const LinearCapture* coverage) {
     double total = 0, target = 0, mse = 0, ref = 0;
     size_t count = 0;
     for (size_t i = 0; i < dense.rgb.size(); ++i) {
-        const auto v = velocity.rgb[i];
-        if (std::max(std::abs(v.r-v.b),std::abs(v.g-v.b)) <= 0.009f) continue;
+        if (velocity) {
+            const auto v = velocity->rgb[i];
+            if (std::max(std::abs(v.r-v.b),std::abs(v.g-v.b)) <= 0.009f) continue;
+        }
         if (coverage) {
             if (coverage->rgb[i].g < 0.5f) continue;
         } else if (glm::any(glm::greaterThanEqual(dense.rgb[i],vec3(.95f)))) {
@@ -87,12 +89,13 @@ void checkLampEnergy(const LinearCapture& sampled, const LinearCapture& dense,
         ref += b*b;
         ++count;
     }
-    require(count > 3000 && target > 1 && ref > 0,"No lamp-lit moving receivers");
-    std::cout << (coverage ? "Moving" : "Shaded") << " lamp energy " << total/target
+    require(count > (velocity ? 3000 : 80000) && target > 1 && ref > 0,"No lamp-lit receivers");
+    std::cout << (!velocity ? "Fixed" : coverage ? "Moving" : "Shaded") << " lamp energy " << total/target
               << ", normalized RMS " << std::sqrt(mse/ref) << ", receivers " << count << '\n';
-    const double limit = coverage ? .40 : .34;
-    require(std::abs(total/target-1) < 0.07 && mse/ref < limit*limit,
-            "Moving receiver radiance diverged from all-emitter integration");
+    const double limit = !velocity ? .07 : coverage ? .40 : .34;
+    if (!velocity) require(mse > 0,"No fixed receiver changed its mesh light samples");
+    require(std::abs(total/target-1) < (velocity ? .07 : .015) && mse/ref < limit*limit,
+            "Receiver radiance diverged from all-emitter integration");
 }
 
 void images(const std::string& prefix, const LinearCapture& raster, const LinearCapture& velocity) {
@@ -117,8 +120,10 @@ void images(const std::string& prefix, const LinearCapture& raster, const Linear
     require(badHW < 60 && badSW < 60 && badCpu < 30 && badMotion < 30 && badNormal < 55,
             "CPU/GPU skin or ray traversal mismatch");
     require(moving > 3200 && missing < moving/40,"Missing deforming leaf charts");
-    checkLampEnergy(read("sampled"),read("dense"),velocity,&coverage);
-    checkLampEnergy(read("shade"),read("shadeDense"),read("shadeVelocity"),nullptr);
+    checkLampEnergy(read("sampled"),read("dense"),&velocity,&coverage);
+    const auto shadeVelocity = read("shadeVelocity");
+    checkLampEnergy(read("shade"),read("shadeDense"),&shadeVelocity,nullptr);
+    checkLampEnergy(read("fixed"),read("fixedDense"),nullptr,nullptr);
     const auto local = read("local"), every = read("every");
     require(local.rgb==read("full").rgb,"Mixed fabric and plant cache update lost radiance");
     // The indirect inspector is bounded and tone compressed. Check both

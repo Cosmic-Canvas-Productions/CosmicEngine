@@ -477,6 +477,11 @@ void SurfaceCache::record(VkCommandBuffer cmd, const SurfaceFrame& frame, std::s
         push.links = linkOffset | uint32_t(replay) | (uint32_t(clipSources)<<1);
         push.lampRays = lampRays;
         if (adaptiveLamps()) push.motion |= 32u;
+        // The visibility mask stores one bit per sample. Keep the same
+        // sample count from initial capture through every partial replay.
+        // An orbit can change sunLux without refreshing the local links.
+        if (period > 1 && adaptiveBounces && linkOffset && !illumination.daylight.moving)
+            push.motion |= 64u;
         if (refineLights) push.motion |= compact ? 16u : 8u;
         if (stationaryOffset && stationaryCount) {
             push.stationary = stationaryOffset | uint32_t(reuseStationary);

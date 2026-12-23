@@ -501,7 +501,7 @@ struct RendererOptions {
     uint32_t surfaceBudgetMiB = 512; // Per-instance GI records, including both radiance buffers.
     bool gpuSkinning = true; // Compute when supported. Software hierarchies refit CPU poses.
     bool localSurfaceUpdates = true; // Restrict direct recapture after a rigid instance edit.
-    bool adaptiveBounces = true; // Adapt fixed bounces and weak lamp sampling during vertex-only animation.
+    bool adaptiveBounces = true; // Adapt fixed bounces and weak secondary lighting in deformable scenes.
     bool pathTrace = false;
     bool volumetrics = false; // Provision the real-time fog grid, then vary View::fog per frame.
     bool atmosphere = false; // Compute a physical environment from Daylight instead of the imported HDR.

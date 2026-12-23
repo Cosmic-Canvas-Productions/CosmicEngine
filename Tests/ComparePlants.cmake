@@ -3,9 +3,13 @@
 string(RANDOM LENGTH 12 ALPHABET abcdef0123456789 id)
 set(prefix "${CMAKE_CURRENT_BINARY_DIR}/plants-${id}-")
 function(render variant)
+    if(variant MATCHES "^fixed")
+        set(camera --view 1)
+    else()
+        set(camera --eye 2.71 1.64 0.62 --target 4.25 1.42 1.84 --fov 66)
+    endif()
     execute_process(COMMAND "${SANDBOX}" --validation --profile --garden both --breeze 3.8 2.3 --quality high --fps 12 --frames 13 --size 448x252 --no-optics --taa off
-        --eye 2.71 1.64 0.62 --target 4.25 1.42 1.84 --fov 66
-        ${ARGN} --capture "${prefix}${variant}.exr" TIMEOUT 200
+        ${camera} ${ARGN} --capture "${prefix}${variant}.exr" TIMEOUT 200
         RESULT_VARIABLE rc OUTPUT_VARIABLE log ERROR_VARIABLE errors)
     if(errors MATCHES "Hardware tracing requires|Software tracing requires|Software geometry exceeds|Surface GI requires|Visibility requires|Storage range")
         message(STATUS "Garden motion comparison unavailable")
@@ -88,6 +92,11 @@ set(shaded --lighting night --sun-lux 85000 --sun-angle 0 -90 --ev100 4.5
 render(shade ${shaded})
 render(shadeDense ${shaded} --quality ultra)
 render(shadeVelocity --rays off --debug velocity --first-frame 51 --frames 2)
+# A held pose gives both passes the same four samples on moving cards.
+# Only fixed mesh lighting may differ. Test with the sun below the floor.
+set(held ${shaded} --scene-time 1 --frames 2 --fabric both)
+render(fixed ${held})
+render(fixedDense ${held} --bounce-sampling full)
 # Holding a pose must finish its direct integration exactly once, then
 # resume stochastic sampling when animation starts again.
 execute_process(COMMAND "${SANDBOX}" --validation --profile --smoke --garden citrus
