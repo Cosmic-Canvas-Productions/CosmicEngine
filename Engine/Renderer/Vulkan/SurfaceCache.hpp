@@ -55,6 +55,9 @@ public:
     VkBuffer output() const { return storage ? storage->lighting[write].handle : VK_NULL_HANDLE; }
     VkBuffer previous() const { return storage ? storage->lighting[1-write].handle : VK_NULL_HANDLE; }
     void restart() { age = 0; }
+    // Restarting transport alone retains the material and visibility
+    // links. Edits to those inputs require a new capture as well.
+    void invalidateCapture() { recapture = true; restart(); }
     void setQuality(RayQuality quality);
     // Called with all readers idle. The next prepare/reuse binds the
     // new probe grid without touching chart data or surface storage.

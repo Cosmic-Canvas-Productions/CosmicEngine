@@ -69,8 +69,7 @@ void SurfaceCache::setQuality(RayQuality quality) {
     // transport over complete workgroups, maintaining both ping-pong buffers.
     period = quality == RayQuality::Balanced ? 8u : quality == RayQuality::High ? 4u : 1u;
     warmup = quality == RayQuality::Balanced ? 12u : 32u;
-    recapture = true;
-    restart();
+    invalidateCapture();
 }
 
 void SurfaceCache::init(Device& device, PipelineBatch& batch, std::span<const VkDescriptorSetLayout> sets, const Geometry& geometry,

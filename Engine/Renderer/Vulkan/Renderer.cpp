@@ -2445,7 +2445,7 @@ void Renderer::replaceTextureLayers(const GeometryKey& library, std::span<const 
     impl->materials.replace(patches);
     ++impl->geometryRevision;
     impl->shadowScene = 0;
-    impl->cache.restart();
+    impl->cache.invalidateCapture();
 }
 
 ViewportState& Renderer::Impl::lookup(ViewportHandle id) const {

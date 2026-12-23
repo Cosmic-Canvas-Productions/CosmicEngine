@@ -540,6 +540,74 @@ void constrainedShadows() {
     require(sequence(false) == limited,"Degraded cached direct lighting at the memory cap");
 }
 
+// The camera lies between a receiver and an alpha-cutout blocker. Its
+// direct card sees only the sun. An unrelated posed mesh exercises
+// cached blocker links when the texture edit coincides with motion.
+void editedCoverage() {
+    const auto model = panels(true,3);
+    auto geometry = model.geometry();
+    geometry.opaqueQueries = false;
+    const std::vector<MeshPrimitive> parts{model.primitive(0),model.primitive(1),model.primitive(2)};
+    geometry.deformation = std::make_shared<DeformationLayout>(
+        geometry.vertices,geometry.indices,parts,std::array{0u});
+    RenderScene world({model.mesh(0),model.mesh(1),model.mesh(2)},parts,
+                      {opaque(0),opaque(0,{.cutoff=.5f})},geometry.deformation,geometry.library);
+    world.add(0,glm::translate(glm::mat4(1),{5,0,0}),std::array{0u});
+    world.add(1,glm::mat4(1),std::array{0u});
+    world.add(2,glm::translate(glm::mat4(1),{0,0,1}),std::array{1u});
+    RendererOptions opts;
+    opts.validate = true;
+    opts.optics = false;
+    opts.ambient = AmbientMode::Off;
+    opts.path = RenderPath::Visibility;
+    opts.rays = RayMode::Automatic;
+    opts.gi = GlobalIllumination::SurfaceCache;
+    opts.debug = DebugView::CacheDirect;
+    opts.pipelineCacheDirectory = "SunMapPipelines";
+    Renderer renderer(OffscreenTarget{128,96},geometry,shaders(geometry),opts);
+    View view{{0,0,.4f},{0,0,0},glm::radians(44.f),0};
+    view.lighting.daylight.direction = glm::normalize(glm::vec3(0,.15f,1));
+    view.lighting.skyLux = 0;
+    view.lighting.sunLux = 3500;
+    view.lighting.ev100 = 10;
+    File file;
+    file.name += ".exr";
+    const auto read = [&] {
+        require(renderer.render(view,world,file.name.c_str()),"Missing receiver image");
+        const LinearCapture pixels(file.name,128,96);
+        double total = 0;
+        for (const auto& rgb : pixels.rgb) total += LinearCapture::luma(rgb);
+        return total/pixels.rgb.size();
+    };
+    const auto pose = [&](float offset) {
+        std::array<DeformedVertex,4> v{};
+        for (size_t i=0;i<v.size();++i)
+            v[i] = {geometry.vertices[i].position+glm::vec3(offset,0,0),{0,0,1}};
+        world.setDeformation(0,v);
+    };
+    const auto patch = [&](uint8_t alpha) {
+        const std::array<uint8_t,4> color{58,185,238,alpha};
+        renderer.replaceTextureLayers(geometry.library,std::array{TexturePatch{0,color,{}}});
+        const double light = read();
+        const auto stats = renderer.sceneStats();
+        std::cout << "Updated coverage " << int(alpha) << ", direct " << light
+                  << ", capture " << stats.capturedSurfaces << ", replay " << stats.reusedOccluders << '\n';
+        require(stats.capturedSurfaces && !stats.partialCapture && !stats.reusedOccluders &&
+                stats.surfaceIteration == 1,"Texture patch reused stale visibility");
+        return light;
+    };
+    const auto blocked = read();
+    (void)read();
+    const auto open = patch(0);
+    require(open > .001 && blocked < .01*open,"Alpha replacement did not remove the cached shadow");
+    pose(.1f);
+    require(patch(255) < .01*open,"Pose hid a newly opaque texture edit");
+    pose(.2f);
+    require(patch(0) > .99*open,"Pose retained an obsolete blocker");
+    pose(.3f);
+    require(read() > .99*open,"A cached blocker returned after an edit");
+}
+
 void volumePose() {
     const auto model = panels(false);
     auto geometry = model.geometry();
@@ -790,6 +858,7 @@ void volumeBounce() {
 void checkSunMap() {
     volumeBounce();
     volumePose();
+    editedCoverage();
     constrainedShadows();
     const auto model = panels(false);
     const auto geometry = model.geometry();
