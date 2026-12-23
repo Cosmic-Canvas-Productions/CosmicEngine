@@ -238,8 +238,13 @@ void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     float wet = sheet ? 0 : m.layer;
     if (wet > 0) m.n = normalize(lerp(m.n,m.face,wet*(1-grid[0].film.w)));
     texel.normals = packCardNormal(m.face) | (packCardNormal(m.n) << 16);
-    float3 transmission;
-    float3 front = averageScattering(m,transmission);
+    float3 transmission, single;
+    float3 front = averageScattering(m,transmission,single);
+    // Lamp direction is lost at capture. Retain the hemispheric mean
+    // of the dry single-scatter lobe. Sunlight has a directional term
+    // evaluated separately at the hit. Sheets store incident energy.
+    float3 solarResponse = sheet ? float3(1) : front;
+    float3 lampResponse = solarResponse + single;
     texel.diffuse = packDiffuse(front);
     float solarVisibility;
     uint links;
@@ -277,15 +282,16 @@ void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                                          uint2(address,task.x),update.iteration,update.lampRays,address-lane,history);
         if (history > 0) lamp = lerp(lamp,unpackLamp(captureBuffer.Load(linkAddress)),history);
         if (history < 1) captureBuffer.Store(linkAddress,packLamp(lamp));
-        direct = sun/pi + lamp;
+        direct = (sun/pi)*solarResponse + lamp*lampResponse;
     } else {
-        float3 energy = keepLamp ? float3(0) : sun;
+        // The mobile-light checkpoint stores one RGB prefix. Fold
+        // sunlight into the same units before adding any lamp energy
+        // so replay can resume with exactly the original FP32 sum.
+        float3 energy = keepLamp ? float3(0) : sun*(solarResponse/max(lampResponse,1e-8));
         addEmitters(energy,texel.position,m,update.points,rng,sources,links,replay,packed,address,fixedCard);
-        if (keepLamp) {
-            captureBuffer.Store(linkAddress,packLamp(energy/pi));
-            energy += sun;
-        }
-        direct = energy / pi;
+        if (keepLamp) captureBuffer.Store(linkAddress,packLamp(energy/pi));
+        direct = (energy/pi)*lampResponse;
+        if (keepLamp) direct += (sun/pi)*solarResponse;
     }
     if (update.links != 0 && fixedCard && !replay) captureBuffer.Store(linkAddress,links);
     if (sheet) {
@@ -295,7 +301,6 @@ void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         float3 f0 = lerp(float3(0.04),m.albedo,m.metal);
         if (wet > 0) f0 = lerp(f0,float3(dielectricFresnel(1,grid[0].filmRecycle.w)),wet);
         texel.specular = packDiffuse(f0);
-        direct *= front;
     }
     // A small displacement and consistent normals permit a longer
     // history even if another joint on this mesh moved quickly.

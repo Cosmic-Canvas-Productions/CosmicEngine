@@ -5,7 +5,8 @@
 #include "SurfaceCache.slang"
 #include "Scattering.slang"
 
-float3 averageScattering(RayMaterial m, out float3 transmitted) {
+float3 averageScattering(RayMaterial m, out float3 transmitted, out float3 single) {
+    single = 0;
     transmitted = 0;
     if (sheetKind(m.kind)) {
         SheetAlbedo a = sheetAlbedo(rayBRDF(m,m.n),m.rough,true);
@@ -16,6 +17,7 @@ float3 averageScattering(RayMaterial m, out float3 transmitted) {
     float3 f0 = lerp(float3(0.04),m.albedo,m.metal);
     float2 mean = ggxResponse(1,m.rough).zw;
     float3 dry = broadAlbedo(f0,rho,mean.xyxy);
+    single = singleAlbedo(f0,mean)*(1-m.layer);
     if (m.layer <= 0) return dry;
     // Integrate over both hemispheres. Shiny camera-dependent terms
     // are evaluated at a ray hit and never written into the diffuse field.
@@ -230,8 +232,8 @@ float3 fallbackLight(RayContact hit, float3 p, float3 d, uint points, inout Samp
     RayMaterial m = rayMaterial(hit,d,clamp(0.02*hit.t,0.005,0.16));
     // Mesh lights are integrated explicitly at the receiving vertex.
     if (m.kind == 5) return 0;
-    float3 back;
-    float3 front = averageScattering(m,back);
+    float3 back, single;
+    float3 front = averageScattering(m,back,single);
     float3 value = front*uncoveredHemisphere(m,p,points,rng);
     if (sheetKind(m.kind) && any(back > 0)) {
         m.face = -m.face;
