@@ -34,6 +34,7 @@
 #include "classifyCS.h"
 #include "groupedCS.h"
 #include "groupedBroadCS.h"
+#include "groupedSheetCS.h"
 #include "groupedFilmCS.h"
 #include "gatherFilmPS.h"
 #include "gatherDirectPS.h"
@@ -97,7 +98,7 @@ ShaderPair shaders(const Geometry& geometry) {
         {rayLightingPS, rayOverlayPS, referencePS, surfaceCaptureCS, surfaceUpdateCS, cacheLightingPS,
          gatherPS, cacheOverlayPS, filteredLightingPS, mediumUpdateCS, gatherFilmPS,
          gatherDirectPS, gatherDirectFilmPS, rawCacheOverlayPS, classifyCS, groupedCS, groupedFilmCS, true, cacheInspectPS, {}, true, true,
-         rayVoxelLightingPS, rayVoxelOverlayPS, groupedBroadCS},
+         rayVoxelLightingPS, rayVoxelOverlayPS, groupedBroadCS, groupedSheetCS},
         {swrayLightingPS, swrayOverlayPS, swreferencePS, swsurfaceCaptureCS, swsurfaceUpdateCS, swcacheLightingPS,
          swgatherPS, swcacheOverlayPS, swfilteredLightingPS, swmediumUpdateCS, swgatherFilmPS,
          swgatherDirectPS, swgatherDirectFilmPS, swrawCacheOverlayPS, {}, {}, {}, true, swcacheInspectPS, selectReceiversCS, true, true,

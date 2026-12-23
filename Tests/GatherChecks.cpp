@@ -12,11 +12,14 @@ void compare(const std::string& base, uint32_t width, uint32_t height) {
 
     // Check each dispatch region independently. Whole-frame statistics can
     // hide a dropped row, a stale queue counter, or an unwritten corner.
-    for (uint32_t y = 0; y < height; y += 1024) {
+    // The 2113-wide case uses 992 rows, then 65. Also isolate its
+    // last 65 columns to catch errors in partial horizontal groups.
+    constexpr auto band = 992u;
+    for (uint32_t y = 0; y < height; y += band) {
         for (uint32_t x = 0; x < width; x += 2048) {
             double delta = 0, total = 0, stops = 0;
             uint32_t count = 0, outliers = 0;
-            for (auto v = y; v < std::min(y+1024,height); ++v) {
+            for (auto v = y; v < std::min(y+band,height); ++v) {
                 for (auto u = x; u < std::min(x+2048,width); ++u) {
                     const auto i = size_t(v)*width+u;
                     const auto a = graphics.rgb[i], b = grouped.rgb[i];

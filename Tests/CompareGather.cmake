@@ -16,7 +16,7 @@ function(compare_gather name extent)
     endforeach()
 endfunction()
 
-# Four partial regions of unequal size, including a 65 by 33 corner.
+# Two full-width bands with an odd width and a 65-row final band.
 # Exercise short histories, both material queues, wet reflections and a
 # camera cut with all rays scheduled before history becomes available.
 compare_gather(regions 2113x1057 --quality high --frames 15 --tour --at 24

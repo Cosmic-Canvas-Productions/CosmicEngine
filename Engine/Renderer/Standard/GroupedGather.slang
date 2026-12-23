@@ -9,7 +9,10 @@
 [[vk::binding(26,3)]] [vk::image_format("rgba16f")] RWTexture2D<float4> glossyOutput;
 [[vk::binding(27,3)]] RWStructuredBuffer<uint> rayQueue;
 
-// Tile-local x uses at most 11 bits. Store the actual sample budget
+// Broad and sheet passes run independently. Each appends to the back
+// of the other array, opposite that pass's input. Front tokens and back
+// tokens always represent disjoint receivers within a given array.
+// Tile-local x uses at most 14 bits. Store the actual sample budget
 // separately from the sort key to keep every pixel's estimator intact.
 static const uint lowBit = 1u << 14;
 static const uint burstBit = 1u << 15;
@@ -55,6 +58,8 @@ void classifyCS(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
             } else {
                 bool sharp = !layer && (kind == 1 || props.x < (adaptiveCut() ? .60 : .48));
                 category = (layer ? 2u : 0u) + uint(sharp || boost);
+                if (layer && (object.materialIndex & 2u) != 0)
+                    category = sheetKind(kind) && props.x >= .48 ? 2u : 3u;
                 budget = boost ? burstBit : reduced ? lowBit : 0u;
                 InterlockedAdd(totals[category],1u,index);
             }
@@ -86,9 +91,10 @@ void groupedCS(uint3 id : SV_DispatchThreadID) {
 #endif
 #ifdef COSMIC_BROAD_GATHER
     // Do not load the retry counter while other waves are appending.
-    uint frontCount = rayQueue[0], backCount = 0;
+    uint frontCount = rayQueue[category], backCount = 0;
 #else
-    uint frontCount = category == 0 && object.materialIndex != 0 ? 0u : rayQueue[category];
+    const uint specialized = category == 0 ? 1u : 2u;
+    uint frontCount = (object.materialIndex & specialized) != 0 ? 0u : rayQueue[category];
     uint backCount = rayQueue[category+1];
 #endif
     if (index >= frontCount+backCount) return;
@@ -106,8 +112,8 @@ void groupedCS(uint3 id : SV_DispatchThreadID) {
         // One retry per original token at most. The total of the general
         // and layered queues can never exceed the number of tile pixels.
         uint retry;
-        InterlockedAdd(rayQueue[1],1u,retry);
-        rayQueue[slotFor(false,true,retry)] = token;
+        InterlockedAdd(rayQueue[category+1],1u,retry);
+        rayQueue[slotFor(category == 2,true,retry)] = token;
         return;
     }
 #endif

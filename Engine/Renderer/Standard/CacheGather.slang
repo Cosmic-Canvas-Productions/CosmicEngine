@@ -229,6 +229,10 @@ bool gatherMaterial(float4 position, out float3 p, out float3 face, out SurfaceB
     // Surfaces with either layer were excluded above.
     s.wet = 0;
     s.weave = 0;
+#elif defined(COSMIC_BROAD_GATHER)
+    // Only dry sheets enter this variant. The third material channel
+    // controls transmission, independent of the water layer.
+    s.wet = 0;
 #endif
     return true;
 }
@@ -396,7 +400,7 @@ LightSamples gatherWork(float4 position, bool burst, bool reduced) {
     SurfaceBRDF glossySampler = reflectionProposal(s,cosineSampler.primary);
 #endif
 #ifdef COSMIC_BROAD_GATHER
-    // Classification sends every sharp or layered surface elsewhere.
+    // Classification sends narrow reflections and water elsewhere.
     const bool separate = false;
 #else
     bool separate = rough < 0.48;

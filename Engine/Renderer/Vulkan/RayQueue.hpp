@@ -13,8 +13,22 @@ struct RayQueue {
     // GroupedGather.slang embeds both budgets in the local x field.
     // Tile reuse additionally relies on a 16x16-aligned origin.
     static_assert(width <= (1u << 14) && height <= (1u << 16) && width%16 == 0 && height%16 == 0);
+    static constexpr uint32_t capacity(VkExtent2D extent) {
+        return std::min(width,extent.width) * std::min(height,extent.height);
+    }
     static constexpr VkDeviceSize bytes(VkExtent2D extent) {
-        return 16ull + 8ull * std::min(width,extent.width) * std::min(height,extent.height);
+        return 16ull + 8ull * capacity(extent);
+    }
+    static constexpr VkExtent2D region(VkExtent2D extent) {
+        // Spend the same allocation on fewer, full-width dispatches. Only
+        // the final partial workgroup can cross a viewport boundary.
+        if (extent.width && extent.width <= (1u << 14)) {
+            const auto rows = capacity(extent)/extent.width;
+            if (rows == extent.height) return extent;
+            if (rows >= 16) return {extent.width, rows/16*16};
+        }
+        // Very wide or short views can require horizontal tiling.
+        return {width,height};
     }
 
     static bool supported(const Device& device, const RayShaders& shaders, uint32_t sceneBuffers);
@@ -26,7 +40,7 @@ struct RayQueue {
 
 private:
     VkPipelineLayout layout{};
-    VkPipeline classify{}, broad{}, base{}, film{};
+    VkPipeline classify{}, broad{}, base{}, sheet{}, film{};
 };
 
 } // namespace cosmic::vk

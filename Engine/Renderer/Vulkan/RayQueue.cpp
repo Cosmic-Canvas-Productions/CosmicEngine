@@ -57,16 +57,20 @@ void RayQueue::init(Device& device, PipelineBatch& batch, std::span<const VkDesc
     if (!shaders.groupedBroad.empty())
         batch.compute(broad,layout,shaders.groupedBroad,"groupedGatherBroad");
     batch.compute(base,layout,shaders.grouped,"groupedGather");
+    if (device.thinSheets && !shaders.groupedSheet.empty())
+        batch.compute(sheet,layout,shaders.groupedSheet,"groupedGatherSheet");
     batch.compute(film,layout,shaders.groupedFilm,"groupedGatherFilm");
 }
 
 void RayQueue::record(VkCommandBuffer cmd, VkExtent2D extent, VkBuffer work, const glm::mat4& camera,
                       const View& view, std::span<const VkDescriptorSet> sets, bool layered) const {
     vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,layout,0,uint32_t(sets.size()),sets.data(),0,nullptr);
-    for (uint32_t y = 0; y < extent.height; y += height) {
-        for (uint32_t x = 0; x < extent.width; x += width) {
-            const auto w = std::min(extent.width-x,width), h = std::min(extent.height-y,height);
-            const Push push{camera,{view.eye,view.time},uint32_t(broad != VK_NULL_HANDLE),x,y,w*h};
+    const uint32_t specialized = uint32_t(broad != VK_NULL_HANDLE) | (uint32_t(sheet != VK_NULL_HANDLE) << 1);
+    const auto tile = region(extent);
+    for (uint32_t y = 0; y < extent.height; y += tile.height) {
+        for (uint32_t x = 0; x < extent.width; x += tile.width) {
+            const auto w = std::min(extent.width-x,tile.width), h = std::min(extent.height-y,tile.height);
+            const Push push{camera,{view.eye,view.time},specialized,x,y,w*h};
             vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(push),&push);
             // Never clear a counter while a previous region is reading it.
             // Only the four counters need initialization. Every address
@@ -83,11 +87,16 @@ void RayQueue::record(VkCommandBuffer cmd, VkExtent2D extent, VkBuffer work, con
             // readback. Empty groups exit after two coherent counter loads.
             const uint32_t groups = (push.pixels+63)/64;
             auto gather = [&](VkPipeline pipeline) {
-                sync(cmd,compute,write,compute,read | write);
                 vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline);
                 vkCmdDispatch(cmd,std::min(groups,256u),(groups+255)/256,1);
             };
+            sync(cmd,compute,write,compute,read | write);
+            // The broad passes append to distinct retry lists. Publish
+            // both lists together before either general pass consumes one.
             if (broad) gather(broad);
+            if (layered && sheet) gather(sheet);
+            if (broad || (layered && sheet))
+                sync(cmd,compute,write,compute,read | write);
             gather(base);
             if (layered) gather(film);
         }
@@ -98,6 +107,7 @@ void RayQueue::destroy(Device& device) {
     vkDestroyPipeline(device.handle,classify,nullptr);
     vkDestroyPipeline(device.handle,broad,nullptr);
     vkDestroyPipeline(device.handle,base,nullptr);
+    vkDestroyPipeline(device.handle,sheet,nullptr);
     vkDestroyPipeline(device.handle,film,nullptr);
     vkDestroyPipelineLayout(device.handle,layout,nullptr);
 }
