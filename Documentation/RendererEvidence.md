@@ -50,6 +50,13 @@ The Release table pools **two runs per profile** on this PC's RTX 5070 Ti. Each 
 
 Frame time covers scene and animation preparation through the end of the render call including presentation. GPU time sums timestamped passes. The memory column counts active renderer allocations across heaps. First presentation is separate. With the pipeline cache enabled and assets already cooked, the base palace at 1080p took 1.53–1.55 seconds from sample startup to first presentation. The native 1440p garden took 3.99–4.55 seconds.
 
+For a side-by-side comparison of the [Studio lighting presets](Studio.md#navigate-and-preview), run the same animated tour with 2560 × 1440 output. `Garden` and `BalancedNative` use the output resolution. `Scaled` and `Performance` reconstruct from 1707 × 960 at High and Balanced respectively. `Volume` requests voxel indirect lighting with automatic direct visibility. `RasterGarden` disables rays. Check the actual visibility and indirect paths in `Results.csv`. The original 1080p `Balanced` case uses 0.75 scale. The four additional profiles run only when requested.
+
+```powershell
+./Tools/MeasureRenderer.ps1 -Frames 365 -Repeat 2 -AdaptiveCuts -Presentation offscreen `
+    -Profile Garden,Scaled,BalancedNative,Performance,Volume,RasterGarden
+```
+
 Run `./Tools/MeasureRenderer.ps1 -Frames 300 -Repeat 2` from the root to reproduce the measurements. The [script](../Tools/MeasureRenderer.ps1) saves a summary and a per-frame timeline for each run. The first frame includes scene construction on the GPU. Earlier versions counted it as a camera cut. The current cut figures describe switching shots during play. Intervals between present calls include event handling. They do not measure screen latency. The timeline separates CPU work and waits, including frame setup, fence waits, pose and scene uploads, recording, submission and presentation. A CPU interval may overlap an earlier GPU frame. Adding GPU time to frame time would double count work.
 
 A separate [Lightwell benchmark](UsingRenderer.md#verify-the-boundary) ran 360 frames at native 1080p with scripted movement, 120 Hz physics and three camera cuts. At High with hardware tracing, 350 steady frames measured **6.63 ms median and 7.40 ms p95** from simulation through present, 4.90 ms GPU median, a 7.61 ms worst GPU cut and 748 MiB allocated. With rays off it measured 2.60 ms median and 3.73 ms p95, 1.45 ms GPU median and 447 MiB allocated. These are measurements of a small game on the same development GPU.

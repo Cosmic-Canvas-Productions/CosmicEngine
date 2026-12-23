@@ -11,7 +11,8 @@ param(
     [switch] $AdaptiveCuts,
     [switch] $FullBounces,
     [switch] $Inset,
-    [ValidateSet('Palace', 'Garden', 'Scaled', 'Play', 'Detail', 'Balanced', 'Raster')]
+    [ValidateSet('Palace', 'Garden', 'Scaled', 'Play', 'Detail', 'Balanced', 'Raster',
+                 'BalancedNative', 'Performance', 'Volume', 'RasterGarden')]
     [string[]] $Profile = @()
 )
 Set-StrictMode -Version Latest
@@ -31,6 +32,14 @@ $cases = [ordered]@{
     Detail   = "--size 1920x1080 --quality high $animated"
     Balanced = "--size 1920x1080 --quality balanced $animated --render-scale .75"
     Raster   = '--size 1920x1080 --quality high --rays off'
+}
+# Keep the customary tour length and profile order for callers without
+# -Profile. These extra runs compare Studio paths on the same animation.
+if ($Profile.Count) {
+    $cases['BalancedNative'] = "--size 2560x1440 --quality balanced $animated"
+    $cases['Performance'] = "--size 2560x1440 --quality balanced $animated --render-scale .6666667"
+    $cases['Volume'] = "--size 2560x1440 --quality high $animated --gi volume"
+    $cases['RasterGarden'] = "--size 2560x1440 --quality high $animated --rays off"
 }
 $headless = $Presentation -eq 'offscreen'
 $mode = if ($headless) { '--offscreen' } else { "--present $($Presentation.ToLowerInvariant())" }
@@ -56,6 +65,10 @@ for ($round = 1; $round -le $Repeat; ++$round) {
         $log = Get-Content -LiteralPath $file -Raw
         $row = [ordered]@{ Profile = $name; Round = $round; Timeline = "$stem.csv"; Arguments = ($arguments -join ' ') }
         $row['RendererSHA256'] = $identity.Hash
+        $row['Visibility'] = if ($log -match 'Tracing: Vulkan ray queries') { 'hardware' }
+            elseif ($log -match 'Tracing: software BVH') { 'software' } else { 'raster' }
+        $row['Indirect'] = if ($log -match 'Surface cache:') { 'surface' }
+            elseif ($log -match 'Indirect: voxel') { 'volume' } else { 'environment' }
         $row['Driver'] = if ($log -match 'Benchmark driver: ([^\r\n]+)') { $Matches[1] } else { '' }
         foreach ($pattern in @(
             @('Device', 'Vulkan: ([^\r\n]+)'),
