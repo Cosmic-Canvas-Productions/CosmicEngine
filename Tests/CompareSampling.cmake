@@ -1,6 +1,10 @@
 function(render name)
+    set(gi cache)
+    if(name STREQUAL "budget-material")
+        set(gi off)
+    endif()
     execute_process(COMMAND "${SANDBOX}" --validation --size 385x217 --ev100 10
-        --rays hardware --gi cache --no-optics ${ARGN} --capture "sampling-${name}.exr"
+        --rays hardware --gi ${gi} --no-optics ${ARGN} --capture "sampling-${name}.exr"
         TIMEOUT 150 RESULT_VARIABLE status OUTPUT_VARIABLE log ERROR_VARIABLE errors)
     if(errors MATCHES "Hardware tracing requires|Surface GI requires|Path tracing requires lit mode")
         message(STATUS "Adaptive sampling unavailable")
@@ -30,6 +34,7 @@ render(cut-single ${cut} --taa off)
 render(cut-spatial ${cut} --cut-sampling adaptive)
 render(budget-cut --view 1 --quality high --cut-sampling adaptive --frames 1 --debug ray-budget)
 render(budget-uniform --view 1 --quality high --cut-sampling uniform --frames 1 --debug ray-budget)
+render(budget-material --view 1 --quality high --frames 1 --debug surface)
 render(fixedBudget-spatial ${fixedBudget} --cut-sampling adaptive)
 render(cut-ref --at 6 --path-trace --spp 8 --frames 48 --seed 3715)
 render(still-ref --view 1 --path-trace --spp 8 --frames 32 --seed 17313)

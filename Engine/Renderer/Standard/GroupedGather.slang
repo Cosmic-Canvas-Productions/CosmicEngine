@@ -11,7 +11,7 @@
 
 // Tile-local x uses at most 11 bits. Store the actual sample budget
 // separately from the sort key to keep every pixel's estimator intact.
-static const uint reuseBit = 1u << 14;
+static const uint lowBit = 1u << 14;
 static const uint burstBit = 1u << 15;
 
 uint2 tileOrigin() { return uint2(object.tileX,object.tileY); }
@@ -33,7 +33,7 @@ void classifyCS(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
     bool valid = all(pixel < uint2(round(rcp(camera.texel))));
     // The rotating variance probe covers exactly one aligned 16x16
     // workgroup. Even a partial tile always has a valid lane zero.
-    if (lane == 0) tileReuse = adaptiveBudget() && reuseBudget(pixel) ? reuseBit : 0u;
+    if (lane == 0) tileReuse = adaptiveBudget() && reuseBudget(pixel) ? lowBit : 0u;
     // Both the counters and the tile decision are consumed below.
     GroupMemoryBarrierWithGroupSync();
     uint category = 0, index = 0, budget = 0;
@@ -46,15 +46,16 @@ void classifyCS(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
             valid = false;
         } else {
             bool layer = props.z > 0 || sheetKind(kind);
-            bool boost = extraBudget(float2(pixel)+0.5);
+            bool reduced = tileReuse != 0;
+            bool boost = extraBudget(float2(pixel)+0.5,reduced);
             if (tileReuse != 0 && !boost && shareBroad(pixel,props)) {
                 diffuseOutput[pixel] = float4(0,0,0,-1);
                 glossyOutput[pixel] = 0;
                 valid = false;
             } else {
-                bool sharp = !layer && (kind == 1 || props.x < 0.48);
+                bool sharp = !layer && (kind == 1 || props.x < (adaptiveCut() ? .60 : .48));
                 category = (layer ? 2u : 0u) + uint(sharp || boost);
-                budget = boost ? burstBit : 0u;
+                budget = boost ? burstBit : reduced ? lowBit : 0u;
                 InterlockedAdd(totals[category],1u,index);
             }
         }
@@ -71,7 +72,7 @@ void classifyCS(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
     GroupMemoryBarrierWithGroupSync();
     if (!valid) return;
     uint address = slotFor(category >= 2,(category & 1u) != 0,first[category]+index);
-    rayQueue[address] = id.x | (id.y << 16) | budget | tileReuse;
+    rayQueue[address] = id.x | (id.y << 16) | budget;
 }
 
 [shader("compute")]
@@ -88,12 +89,12 @@ void groupedCS(uint3 id : SV_DispatchThreadID) {
     bool back = index >= frontCount;
     uint offset = back ? index-frontCount : index;
     uint token = rayQueue[slotFor(category == 2,back,offset)];
-    uint2 pixel = tileOrigin() + uint2(token & (reuseBit-1u), token >> 16);
+    uint2 pixel = tileOrigin() + uint2(token & (lowBit-1u), token >> 16);
     bool burst = (token & burstBit) != 0;
-    bool reuse = (token & reuseBit) != 0;
+    bool reduced = (token & lowBit) != 0;
     // Keep pixel centers, sequence identities and camera sample ordinals
     // independent of queue reservation order and workgroup scheduling.
-    LightSamples result = gatherWork(float4(float2(pixel)+0.5,0,1),burst,reuse);
+    LightSamples result = gatherWork(float4(float2(pixel)+0.5,0,1),burst,reduced);
     diffuseOutput[pixel] = result.diffuse;
     glossyOutput[pixel] = result.glossy;
 }

@@ -14,6 +14,9 @@ enum class RenderQuality : uint32_t { High, Balanced, Ultra, Performance };
 
 inline void configure(RendererOptions& options, RenderQuality quality) {
     options.renderScale = 1.f;
+    // The renderer applies this to filtered High only, including after
+    // switching back from another preset on a live Studio viewport.
+    options.adaptiveCuts = true;
     switch (quality) {
     case RenderQuality::High: options.quality = RayQuality::High; break;
     case RenderQuality::Balanced: options.quality = RayQuality::Balanced; break;

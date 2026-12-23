@@ -102,16 +102,25 @@ int checkSampling(const std::string& base) {
     // classifier assigned. Empty pixels and emitters have no gather.
     const auto uniform = LinearCapture(base+"-budget-uniform.exr",385,217);
     const auto spatial = LinearCapture(base+"-budget-cut.exr",385,217);
-    size_t interior = 0, boundary = 0;
+    const auto material = LinearCapture(base+"-budget-material.exr",385,217);
+    size_t broad = 0, interior = 0, boundary = 0;
     for (size_t i = 0; i < uniform.rgb.size(); ++i) {
         const auto q = uniform.rgb[i], p = spatial.rgb[i];
         if (q.x < 0.9f || q.y > 0.2f || q.z < 0.5f) continue;
-        if (p.y > 0.7f && p.z > 0.8f && p.x < 0.1f) ++interior;
+        if (p.x > 0.9f && p.y > 0.4f && p.z < 0.1f) {
+            const size_t x = i%uniform.width, y = i/uniform.width;
+            // The diagnostic writes UNORM roughness to a half-float target.
+            if (material.rgb[i].r < 0.599f || material.rgb[i].b > 0 ||
+                x < 2 || x+2 >= uniform.width || y < 2 || y+2 >= uniform.height)
+                throw std::runtime_error("Two-ray cut needs four on-screen taps and a broad base lobe");
+            ++broad;
+        } else if (p.y > 0.7f && p.z > 0.8f && p.x < 0.1f) ++interior;
         else if (p.x > 0.9f && p.y < 0.2f && p.z > 0.5f) ++boundary;
         else throw std::runtime_error("Unexpected sample count on a camera cut");
     }
-    std::cout << "Adaptive cut counts, interior " << interior << ", boundary " << boundary << '\n';
-    if (interior <= uniform.rgb.size()/5 || boundary <= uniform.rgb.size()/100)
+    std::cout << "Adaptive cut counts, broad " << broad << ", interior " << interior
+              << ", boundary " << boundary << '\n';
+    if (broad <= uniform.rgb.size()/5 || interior == 0 || boundary <= uniform.rgb.size()/100)
         throw std::runtime_error("Adaptive cuts did not cover both supported regions and edges");
     return 0;
 }

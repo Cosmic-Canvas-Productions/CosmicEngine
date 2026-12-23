@@ -275,7 +275,7 @@ bool adaptiveCut() {
 // A fresh estimate has no history. Use fewer rays where the wavelet filter
 // has matching depth and face normals at four two-pixel offsets. This
 // decision never looks at a random lighting sample.
-bool supportedCut(int2 pixel) {
+uint cutSupport(int2 pixel) {
     int3 p = int3(pixel,0);
     float depth = sceneDepth.Load(p);
     float3 face = decodeNormal(normalImage.Load(p).zw);
@@ -290,13 +290,18 @@ bool supportedCut(int2 pixel) {
         if (all(q.xy == test) && abs(d-depth) < depth*camera.texel.y*12 &&
             dot(face,n) >= 0.945) ++neighbors;
     }
-    return neighbors == 4;
+    return neighbors;
 }
 
 // Give fast-moving and newly uncovered surfaces more independent paths.
 // The graphics path and the queue classifier use exactly the same test.
-bool extraBudget(float2 position) {
-    if (adaptiveCut()) return !supportedCut(int2(position));
+// On cuts the spatial support replaces the tile's temporal decision.
+bool extraBudget(float2 position, inout bool reduced) {
+    if (adaptiveCut()) {
+        uint support = cutSupport(int2(position));
+        reduced = support == 4;
+        return support < 3;
+    }
     if ((camera.flags & 10u) != 10u || camera.raySamples != 2 || camera.history == 0 || camera.phase <= 6)
         return false;
     float4 v = velocityImage.Load(int3(int2(position),0));
@@ -325,7 +330,7 @@ bool shareBroad(uint2 pixel, float4 props) {
            dot(decodeNormal(a.xy),decodeNormal(b.xy)) > .9;
 }
 
-LightSamples gatherWork(float4 position, bool burst, bool reuse) {
+LightSamples gatherWork(float4 position, bool burst, bool reduced) {
     float3 p, face;
     SurfaceBRDF s;
     float rough;
@@ -338,19 +343,25 @@ LightSamples gatherWork(float4 position, bool burst, bool reuse) {
     uint rays = camera.history == 0 ? cutRays() : camera.raySamples;
     bool adaptive = adaptiveBudget();
 #ifndef COSMIC_GROUPED_GATHER
-    reuse = adaptive && reuseBudget(uint2(position.xy));
-    burst = extraBudget(position.xy);
+    reduced = adaptive && reuseBudget(uint2(position.xy));
+    burst = extraBudget(position.xy,reduced);
 #ifdef COSMIC_BASE_GATHER
-    if (reuse && !burst && shareBroad(uint2(position.xy),surfaceImage.Load(int3(int2(position.xy),0)))) {
+    if (adaptive && reduced && !burst && shareBroad(uint2(position.xy),surfaceImage.Load(int3(int2(position.xy),0)))) {
         LightSamples paired = (LightSamples)0;
         paired.diffuse.w = -1;
         return paired;
     }
 #endif
 #endif
-    if (reuse) rays = 1;
-    if (adaptiveCut()) rays = burst ? 6u : 3u;
-    else if (burst) rays = 4u;
+    if (adaptiveCut()) {
+        rays = burst ? 6u : 3u;
+#ifdef COSMIC_BASE_GATHER
+        // At high roughness the cosine proposal covers both lobes.
+        // Only the base shader can take two samples, with all four taps.
+        if (reduced && rough >= .60) rays = 2;
+#endif
+    } else if (burst) rays = 4u;
+    else if (reduced) rays = 1u;
 #ifdef COSMIC_BASE_GATHER
     CosineProposal cosineSampler = cosineProposal(s.n);
     SurfaceBRDF glossySampler = reflectionProposal(s,cosineSampler.primary);
@@ -406,9 +417,10 @@ LightSamples gatherWork(float4 position, bool burst, bool reuse) {
             uint endSample = i < glossyEnd ? glossyEnd : (i < backEnd ? backEnd : rays);
             seed = i < glossyEnd ? 82003 : (i < backEnd ? 2839 : 43399);
             sampleIndex = lane*(endSample-startSample) + i-startSample;
-            // Unequal block sizes can overlap. Decorrelate the three-ray
-            // interior stream from neighboring boundary samples.
+            // Unequal block sizes can overlap. Give each budget its
+            // own scramble and retain the six-ray sequence at boundaries.
             if (rays == 3) seed ^= 0xE02AECD1u;
+            if (rays == 2) seed ^= 0x4F6CDD1Du;
             pixel /= 4u;
         }
         SampleSequence rng = sequenceAt(pixel,sampleIndex,seed);
