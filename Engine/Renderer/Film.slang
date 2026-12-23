@@ -93,7 +93,7 @@ SurfaceBRDF coatLobe(SurfaceBRDF s) {
 
 // Evaluate f * (N.L) including the water's own correlated Smith GGX
 // reflection. Do not mix the two surface normals or roughness values.
-float3 evaluateFilm(SurfaceBRDF s, float3 l) {
+float3 evaluateFilm(SurfaceBRDF s, float3 l, float cap = 0) {
     float nl = saturate(dot(s.coat, l));
     if (nl <= 0) return 0;
     float nv = max(saturate(dot(s.coat, s.v)), 0.0001);
@@ -101,9 +101,7 @@ float3 evaluateFilm(SurfaceBRDF s, float3 l) {
     float nh = saturate(dot(s.coat,h));
     float vh = saturate(dot(s.v,h));
     float a2 = filmAlphaSquared();
-    float3 sine = cross(s.coat,h);
-    float t = dot(sine,sine) + nh*nh*a2;
-    float d = a2 / (pi * t*t);
+    float d = ggxDensity(s.coat,s.v,l,h,nh,vh,a2,cap);
     float gv = nl * sqrt(nv*nv*(1-a2) + a2);
     float gl = nv * sqrt(nl*nl*(1-a2) + a2);
     float f = dielectricFresnel(vh, grid[0].filmRecycle.w);

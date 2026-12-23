@@ -173,7 +173,7 @@ float3 sampleGlossy(float3 origin, float3 direction, float rough, inout SampleSe
         SurfaceBRDF b = rayBRDF(material, -direction);
         float3 start = rayStart(p, material.face);
         if (sideMatches(b,material.face,solarAxis()) && grid[0].photometry.x > 0)
-            value += beamVisibility(rayStart(p,incidentFace(material.face,solarAxis())),solarAxis(),150) * solarTint() * grid[0].photometry.x * weatherTransmission(p) * evaluateDirect(b, solarAxis()) * pathBeam(p, solarAxis(), 150);
+            value += beamVisibility(rayStart(p,incidentFace(material.face,solarAxis())),solarAxis(),150) * solarTint() * grid[0].photometry.x * weatherTransmission(p) * evaluateDirect(b, solarAxis(),sourceCap()) * pathBeam(p, solarAxis(), 150);
         value += offscreenLights(b, p, material.face, camera.pointCount, rng, false);
         float3 irradiance = 0;
         if (address != invalidCard) {

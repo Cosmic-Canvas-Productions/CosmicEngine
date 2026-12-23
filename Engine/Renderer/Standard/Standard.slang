@@ -290,7 +290,7 @@ float4 shadeSurface(float3 p, float3 geometric, float3 n, float4 base,
     bool litSide = thinSheet(s) ? sideMatches(s,geometric,solarAxis()) : topCosine(s,solarAxis()) > 0;
     if (!lampsOnly && litSide && grid[0].photometry.x > 0) {
         float3 side = thinSheet(s) ? incidentFace(geometric,solarAxis()) : geometric;
-        direct += evaluateDirect(s,solarAxis()) * sunlight * sunVisibility(p,side,rotation) * pathBeam(p,solarAxis(),150);
+        direct += evaluateDirect(s,solarAxis(),sourceCap()) * sunlight * sunVisibility(p,side,rotation) * pathBeam(p,solarAxis(),150);
     }
     if (directOnly) return float4(exposed(direct), depth);
 
@@ -324,7 +324,7 @@ float3 directReflection(float3 origin, float3 direction, float2 pixel) {
     float3 value = offscreenLights(b,p,hit.face,camera.pointCount,rng,false);
     if (grid[0].photometry.x > 0 && sideMatches(b,hit.face,solarAxis())) {
         float3 side = incidentFace(hit.face,solarAxis());
-        value += evaluateDirect(b,solarAxis()) * solarTint() * grid[0].photometry.x *
+        value += evaluateDirect(b,solarAxis(),sourceCap()) * solarTint() * grid[0].photometry.x *
                  sunVisibility(p,side,sampleRotation(pixel)) * pathBeam(p,solarAxis(),150);
     }
 #ifdef COSMIC_VOXEL

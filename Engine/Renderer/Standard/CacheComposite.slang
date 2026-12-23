@@ -69,6 +69,6 @@ float4 compositeLight(int3 coord, SurfaceBRDF s, float rough, float kind, float 
         return float4(value / (0.08 + value), 1);
     }
     if (kind == 2) return float4(exposed(grid[0].photometry.w * 13000 * float3(1.63,0.88,0.32)), alpha);
-    float3 sunTerm = exposed(sunlight * evaluateDirect(s, solarAxis()) * direct.a);
+    float3 sunTerm = exposed(sunlight * evaluateDirect(s, solarAxis(),sourceCap()) * direct.a);
     return float4(cameraColor(sunTerm + direct.rgb * lampScale + diffuseTerm + specularTerm), alpha);
 }

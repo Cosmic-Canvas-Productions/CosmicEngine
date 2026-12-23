@@ -210,6 +210,105 @@ void checkHighlights() {
             throw std::runtime_error("Subpixel highlights diverged from 256-sample integration");
     }
 }
+
+// Numerically integrate single scattering over the spherical cap. The
+// conductor is white, so its Fresnel factor is one. Wet samples isolate
+// the water interface over a black diffuse base.
+double diskIntegral(glm::dvec3 v, const Lighting& sun, double roughness, bool wet) {
+    constexpr double pi = 3.141592653589793;
+    constexpr int samples = 16384;
+    const auto axis = glm::normalize(glm::dvec3(sun.daylight.direction));
+    const auto tangent = glm::dvec3(axis.y,-axis.x,0);
+    const double extent = 1-std::cos(double(sun.daylight.angularRadius));
+    const double a2 = std::pow(roughness,4);
+    const double gv = std::sqrt(a2+(1-a2)*v.y*v.y);
+    double sum = 0;
+    for (int i = 0; i < samples; ++i) {
+        const double c = 1-extent*(i+.5)/samples;
+        const double r = std::sqrt(1-c*c), phi = i*2.399963229728653;
+        const auto l = c*axis + r*std::cos(phi)*tangent + glm::dvec3(0,0,r*std::sin(phi));
+        const auto h = glm::normalize(l+v);
+        const double gl = std::sqrt(a2+(1-a2)*l.y*l.y);
+        const double d = (a2-1)*h.y*h.y+1;
+        double f = 1;
+        if (wet) {
+            const double cosI = glm::dot(h,v);
+            const double eta = sun.film.ior;
+            const double g = std::sqrt(eta*eta-1+cosI*cosI);
+            const double rs = (cosI-g)/(cosI+g);
+            const double rp = (cosI*eta*eta-g)/(cosI*eta*eta+g);
+            f = .5*(rs*rs+rp*rp);
+        }
+        sum += f*l.y*a2/(d*d*(l.y*gv+v.y*gl));
+    }
+    return sum*sun.sunLux/(pi*(2-extent)*samples);
+}
+
+void checkSolarHighlights() {
+    constexpr uint32_t size = 65;
+    constexpr Texel metal{128,128,21,255};
+    const std::array<Vertex,4> floor{{
+        {{-4,0,4},{0,1,0},{}}, {{4,0,4},{0,1,0},{}},
+        {{4,0,-4},{0,1,0},{}}, {{-4,0,-4},{0,1,0},{}}}};
+    const std::array indices{0u,1u,2u,0u,2u,3u};
+    const std::array meshes{MeshSource{floor,indices}};
+    const std::array layers{TextureLayer{{1,white},{1,metal}}};
+    const std::array materials{opaque(0,{.wettable=1})};
+    Model model(meshes,layers,materials,0);
+    auto world = model.createScene();
+    world->add(0,glm::mat4(1),std::array{0u});
+    auto geometry = model.geometry();
+    RendererOptions opts;
+    opts.path = RenderPath::Visibility;
+    opts.rays = RayMode::Off;
+    opts.gi = GlobalIllumination::Environment;
+    opts.ambient = AmbientMode::Off;
+    opts.antialiasing = AntiAliasing::Off;
+    opts.optics = opts.multisample = opts.denoise = false;
+    opts.validate = true;
+    opts.pipelineCacheDirectory = "NormalPipelines";
+    Renderer renderer(OffscreenTarget{size,size},geometry,shaders(geometry),opts);
+    Result file;
+    for (bool wet : {false,true}) for (float cosine : {1.f,.72f,.41f}) {
+        const vec3 axis{std::sqrt(1-cosine*cosine),cosine,0};
+        View view{4.f*axis,{0,0,0},.2f,0};
+        view.up = {0,0,-1};
+        view.cut = true;
+        auto& light = view.lighting;
+        light.daylight.direction = {-axis.x,axis.y,0};
+        light.daylight.color = vec3(1);
+        light.ev100 = 14;
+        light.skyLux = 0;
+        light.film.coverage = wet ? 1.f : 0.f;
+        light.film.roughness = .07f;
+        const double rough = wet ? light.film.roughness : double(metal[2])/255.;
+        for (float radius : {.00465f,.03f,.085f}) {
+            light.daylight.angularRadius = radius;
+            view.verticalFovRadians = std::max(.08f,3.8f*radius);
+            if (!renderer.render(view,*world,file.path.c_str()))
+                throw std::runtime_error("Missing solar reflection image");
+            const LinearCapture frame(file.path,size,size);
+            const double step = 2*std::tan(.5*view.verticalFovRadians)/size;
+            const glm::dvec3 right(axis.y,-axis.x,0);
+            double reference = 0, deviation = 0, peak = 0;
+            for (int j = -30; j <= 30; j += 3) for (bool horizontal : {false,true}) {
+                const auto along = horizontal ? right : glm::dvec3(0,0,-1);
+                const auto eye = glm::normalize(glm::dvec3(axis)-step*j*along);
+                const double b = diskIntegral(eye,light,rough,wet);
+                const size_t pixel = int(size*size/2) + j*(horizontal ? 1 : int(size));
+                const double a = LinearCapture::luma(frame.rgb[pixel])/frame.gain;
+                reference += b;
+                deviation += std::abs(a-b);
+                if (!j) peak = std::max(peak,std::abs(a/b-1));
+            }
+            std::cout << "Specular " << (wet ? "water " : "metal ") << cosine << ", radius " << radius
+                      << ", relative L1 " << deviation/reference << ", peak drift " << peak << std::endl;
+            const double tolerance = cosine == 1 ? .008 : cosine > .5f ? .045 : .095;
+            if (!(reference > 0 && deviation < tolerance*reference && peak < .01))
+                throw std::runtime_error("Solar highlight diverged from the disk integral");
+        }
+    }
+}
 } // namespace
 
 void checkNormalFrames() {
@@ -218,6 +317,7 @@ void checkNormalFrames() {
     checkFrames(RenderPath::Visibility);
     checkFrames(RenderPath::GBuffer);
     checkHighlights();
+    checkSolarHighlights();
     SDL_Quit();
     if (Renderer::validationErrors()) throw std::runtime_error("Validation error on normal frames");
 }

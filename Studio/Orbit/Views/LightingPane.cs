@@ -81,7 +81,8 @@ internal sealed partial class LightingPane : IDisposable
             When(Physical,Number("Source lux",0,1e6f,1,x=>x.SourceLux,(x,v)=>x with {SourceLux=v},log:true)
                 .Hint("Illuminance above the atmosphere. The sun angle and air determine the light reaching the ground.")),
             Number("Radius °",.006f,11.459f,.001f,x=>float.RadiansToDegrees(x.SunRadius),
-                (x,v)=>x with {SunRadius=float.DegreesToRadians(v)},log:true),
+                (x,v)=>x with {SunRadius=float.DegreesToRadians(v)},log:true)
+                .Hint("Angular radius of the sun. Larger values broaden glossy reflections and soften traced shadows."),
             ColorField("Sun color",x=>x.SunColor,(x,v)=>x with {SunColor=v}));
         Section(sky,"Sky & indirect light",
             Choice("Sky model",x=>x.SkyModel,(x,v)=>x with {SkyModel=v}),

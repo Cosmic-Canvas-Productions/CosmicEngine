@@ -249,7 +249,7 @@ float3 cacheSolarReflection(SurfaceSample texel, float3 direction) {
     b.f0 = unpackDiffuse(texel.specular);
     float r = max(0.35, cardRoughness(texel));
     b.alphaSquared = r*r*r*r;
-    return evaluateSingle(b,solarAxis()) * solarTint() * (grid[0].photometry.x * visible);
+    return evaluateSingle(b,solarAxis(),sourceCap()) * solarTint() * (grid[0].photometry.x * visible);
 }
 
 // Cosine-weighted mean over both hemispheres. The broad term stored

@@ -103,8 +103,8 @@ float3 sheetBroad(SurfaceBRDF s, float3 l) {
     return base + multiple + sheen;
 }
 
-float3 sharpResponse(SurfaceBRDF s, float3 l) {
-    return (1-s.weave.x) * evaluateSingle(s,l);
+float3 sharpResponse(SurfaceBRDF s, float3 l, float cap = 0) {
+    return (1-s.weave.x) * evaluateSingle(s,l,cap);
 }
 
 float3 broadProjected(SurfaceBRDF s, float3 l) {

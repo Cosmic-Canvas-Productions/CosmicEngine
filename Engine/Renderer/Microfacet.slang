@@ -46,19 +46,44 @@ float3 broadResponse(SurfaceBRDF s, float nl) {
     return s.diffuse*tV*tL / max(mean,1e-6) + ms * (v.x*l.x/max(v.z,1e-7));
 }
 
+// The directional limit is used for individual path samples. Direct
+// sunlight instead averages the GGX density over the source disk. The
+// slope footprint of a circular light stretches across the incidence
+// plane at grazing angles. Rescale its axes to a circle of equal area
+// after including the microsurface width on both axes.
+float ggxDensity(float3 n, float3 v, float3 l, float3 h, float nh, float vh, float a2, float cap) {
+    float3 sine = cross(n,h);
+    float s2 = dot(sine,sine);
+    float c2 = nh*nh;
+    float t = s2+c2*a2;
+    float radius2 = .5*cap;
+    float projection = max(vh*vh,.0025);
+    [branch] if (radius2 <= .002*a2*projection) return a2/(pi*t*t);
+
+    float wide = radius2/projection;
+    float area = sqrt((a2+radius2)*(a2+wide));
+    float q = area-a2;
+    float3 offset = .5*(l-reflect(-v,n));
+    float distance2 = (a2*s2+wide*dot(offset,offset))/area;
+    // Integral of a^2 / (pi (a^2 + r^2)^2) over a disk in slope
+    // space, with the cosine factors folded in. Rationalize outside
+    // the disk so the far tail retains precision as its radius shrinks.
+    float b = distance2+c2*(a2-q);
+    float root = sqrt(b*b+4*a2*q*c2*c2);
+    return b >= 0 ? 2*a2/(pi*root*(root+b)) : .5*(root-b)/(pi*q*c2*c2*root);
+}
+
 // Single-scatter Schlick GGX with height-correlated Smith masking.
 // Use the cross product at the specular peak to avoid cancellation in
 // 1 - (N.H)^2 when evaluating smooth surfaces.
-float3 evaluateSingle(SurfaceBRDF s, float3 l) {
+float3 evaluateSingle(SurfaceBRDF s, float3 l, float cap = 0) {
     float nl = saturate(dot(s.n,l));
     if (nl <= 0) return 0;
     float3 h = (s.v + l) * rsqrt(max(dot(s.v+l,s.v+l),1e-10));
     float nh = saturate(dot(s.n,h));
     float vh = saturate(dot(s.v,h));
     float a2 = s.alphaSquared;
-    float3 sine = cross(s.n,h);
-    float t = dot(sine,sine) + nh*nh*a2;
-    float d = a2 / (pi * t*t);
+    float d = ggxDensity(s.n,s.v,l,h,nh,vh,a2,cap);
     float lambdaV = nl * sqrt(s.nv*s.nv*(1-a2) + a2);
     float lambdaL = s.nv * sqrt(nl*nl*(1-a2) + a2);
     float g = 0.5 / max(lambdaV + lambdaL, 1e-8);
@@ -66,10 +91,10 @@ float3 evaluateSingle(SurfaceBRDF s, float3 l) {
     return nl * f * (d*g);
 }
 
-float3 evaluateDry(SurfaceBRDF s, float3 l) {
+float3 evaluateDry(SurfaceBRDF s, float3 l, float cap = 0) {
     float nl = saturate(dot(s.n,l));
     if (nl <= 0) return 0;
-    return evaluateSingle(s,l) + broadResponse(s,nl)*(nl/pi);
+    return evaluateSingle(s,l,cap) + broadResponse(s,nl)*(nl/pi);
 }
 
 // Sample GGX normals visible from the incident direction (Heitz, 2018).

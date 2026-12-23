@@ -147,17 +147,16 @@ struct SurfaceBRDF {
     float2 weave; // fiber mixture and transmission control (leaf q when fiber fraction is zero)
 };
 
-#include "Film.slang"
-
 #include "Microfacet.slang"
+#include "Film.slang"
 #include "Sheen.slang"
 #include "Emitters.slang"
 
-float3 evaluateDirect(SurfaceBRDF s, float3 l) {
-    [branch] if (thinSheet(s)) return sharpResponse(s,l) + broadProjected(s,l)/pi;
-    float3 dry = evaluateDry(s, l);
+float3 evaluateDirect(SurfaceBRDF s, float3 l, float cap = 0) {
+    [branch] if (thinSheet(s)) return sharpResponse(s,l,cap) + broadProjected(s,l)/pi;
+    float3 dry = evaluateDry(s,l,cap);
     [branch] if (s.wet <= 0) return dry;
-    return lerp(dry, evaluateFilm(s, l), s.wet);
+    return lerp(dry, evaluateFilm(s,l,cap), s.wet);
 }
 
 #include "SurfaceScatter.slang"
