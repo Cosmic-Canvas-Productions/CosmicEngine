@@ -9,6 +9,7 @@ param(
     [ValidateSet('immediate', 'fifo', 'mailbox', 'offscreen')] [string] $Presentation = 'immediate',
     [switch] $PresentTiming,
     [switch] $AdaptiveCuts,
+    [switch] $FullBounces,
     [switch] $Inset,
     [ValidateSet('Palace', 'Garden', 'Scaled', 'Play', 'Detail', 'Balanced', 'Raster')]
     [string[]] $Profile = @()
@@ -38,6 +39,7 @@ $completion = if ($headless) { 'Rendered offscreen' } else { 'Presented' }
 $base = "--benchmark $mode --tour --fps 30 --meter auto --fog .003 --frames $Frames"
 if ($PresentTiming) { $base += ' --present-timing' }
 if ($AdaptiveCuts) { $base += ' --cut-sampling adaptive' }
+if ($FullBounces) { $base += ' --bounce-sampling full' }
 if ($Inset) { $base += ' --inset' }
 $rows = @()
 for ($round = 1; $round -le $Repeat; ++$round) {

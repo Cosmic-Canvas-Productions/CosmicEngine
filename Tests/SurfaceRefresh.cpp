@@ -23,6 +23,28 @@ void verify(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
 }
 
+void motionCells() {
+    const std::array<Bounds,3> edits{{
+        {vec3(-12,-9,-8),vec3(-11,-7,-7)},
+        {vec3( 11, 7, 7),vec3( 12, 9, 8)},
+        {vec3(-8, 6,-8),vec3(-7, 7, 8)}
+    }};
+    const auto table = cards::motionCells(edits);
+    auto active = [&](vec3 p) {
+        const auto cell = (p-vec3(glm::uintBitsToFloat(table[0])))*vec3(glm::uintBitsToFloat(table[1]));
+        if (glm::any(glm::lessThan(cell,vec3(0))) || glm::any(glm::greaterThanEqual(cell,vec3(32)))) return false;
+        const auto at = glm::uvec3(cell);
+        return (table[2+at.y*8+at.x/4][at.x%4] & (1u<<at.z)) != 0;
+    };
+    for (const auto& box : edits) {
+        verify(active(box.lower) && active(box.upper) && active((box.lower+box.upper)*0.5f),
+               "Motion grid missed a changed receiver");
+        verify(active(box.lower-0.1f) && active(box.upper+0.1f),"Missing contact region around animation");
+    }
+    verify(!active(vec3(0)) && !active(vec3(-40)) && !active(vec3(11,7,-7)),
+           "Motion grid joined separate edits or wrapped a column");
+}
+
 // The opposite normal of a transmitting sheet need not agree with the
 // front normal. Integrate both cosine kernels over the geometric half
 // sphere, once under a uniform field and once under a cosine field.
@@ -539,6 +561,7 @@ void checkSurfaceRefresh() {
     lampPacking();
     reservations();
     beamEnvelopes();
+    motionCells();
     movingLamps();
     layerIntervals();
     refreshGroups();
@@ -571,7 +594,8 @@ void checkSurfaceRefresh() {
     live[7].identity.z = 1;
     std::array<MeshChange,2> poses{{{},{8,0.12}}};
     const auto cloth = cards::compare(previous,live,lights,poses);
-    verify(cloth.local && cloth.shapeOnly && cloth.beams.empty() && cloth.moved[5] == 1 && cloth.moved[7] == 1 &&
+    verify(cloth.local && cloth.shapeOnly && cloth.beams.empty() && cloth.deformation.size() == 2 &&
+           cloth.moved[5] == 1 && cloth.moved[7] == 1 &&
            !cloth.moved[0],"Missed a change inside fixed outer bounds");
     verify(cloth.projections.size() == 40 && cloth.projections[31] == glm::uvec4(32,2,0,0),
            "Missing solar clip ranges");

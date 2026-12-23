@@ -26,7 +26,7 @@ struct SurfaceFrame {
     Buffer mapping;
     size_t entries{};
     uint64_t sceneId{}, revision{};
-    uint32_t groups{}, packets{}, texels{}, posed{};
+    uint32_t groups{}, packets{}, texels{}, posed{}, motionCells{};
 };
 
 // Lighting lives independently of the swapchain and camera. Each submission
@@ -34,7 +34,7 @@ struct SurfaceFrame {
 class SurfaceCache {
 public:
     void init(Device& device, PipelineBatch& batch, std::span<const VkDescriptorSetLayout> sets, const Geometry& geometry,
-              const RayShaders& shaders, uint32_t volumeTile, RayQuality quality, bool localUpdates, uint32_t budgetMiB,
+              const RayShaders& shaders, uint32_t volumeTile, const RendererOptions& options,
               bool softwareTracing, Device::StaticTransfer* transfer = nullptr);
     void prepare(Device& device, SurfaceFrame& frame, VkDescriptorSet set, const RenderScene& scene,
                  std::span<const Draw> draws, const Lighting& lighting, const Fog& layer,
@@ -75,7 +75,8 @@ private:
     uint32_t samples{}, pages{};
     uint64_t budget{}, requested{}, atlasBytes{};
     uint32_t capacity{}, write{}, age{};
-    uint32_t period{1}, warmup{};
+    uint32_t period{1}, warmup{}, fixedPeriod{1};
+    bool adaptiveBounces{};
     // The full work list stays stable for transport. A second span in
     // this frame's mapping can override it for the direct capture pass.
     struct Selection {

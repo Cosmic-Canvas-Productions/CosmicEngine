@@ -24,15 +24,17 @@ struct Push {
     uint32_t packets, groups, iteration, points;
     uint32_t period = 1, warmup = 0, motion = 0, links = 0;
     uint32_t lampRays = 0, movingOnly = 0, sunMotion = 0, sunHistory = 0;
-    uint32_t stationary = 0, firstMobile = 0;
+    uint32_t stationary = 0, firstMobile = 0, motionCells = 0;
 };
 } // namespace
 
 void SurfaceCache::init(Device& device, PipelineBatch& batch, std::span<const VkDescriptorSetLayout> sets, const Geometry& geometry,
-                        const RayShaders& shaders, uint32_t volumeTile, RayQuality quality, bool localUpdates, uint32_t budgetMiB,
+                        const RayShaders& shaders, uint32_t volumeTile, const RendererOptions& options,
                         bool softwareTracing, Device::StaticTransfer* transfer) {
     const auto& atlas = *geometry.surfaces;
-    local = localUpdates;
+    local = options.localSurfaceUpdates;
+    adaptiveBounces = options.adaptiveBounces;
+    const auto quality = options.quality;
     preparation={device.maxStorageRange,local,shaders.indexedLayers};
     const auto* prepared=geometry.preparedSurface.get();
     if (prepared && !prepared->matches(geometry,preparation)) prepared=nullptr;
@@ -99,7 +101,7 @@ void SurfaceCache::init(Device& device, PipelineBatch& batch, std::span<const Vk
     atlasBytes = streams[0].bytes.size();
     if (layers.cells()) std::cout << "Surface layer index: " << layers.cells() << " deep cells, "
                                   << (indexed.size()-atlas.words.size())*4/1048576.0 << " MiB\n";
-    budget = uint64_t(budgetMiB)*1024*1024;
+    budget = uint64_t(options.surfaceBudgetMiB)*1024*1024;
     // The optional tail holds masks on stationary surfaces and local
     // lighting on posed ones. Dense and local updates sample the same
     // sequence on moving receivers.
@@ -233,13 +235,24 @@ void SurfaceCache::map(Device& device, SurfaceFrame& frame, const RenderScene& s
         selection = {uint32_t(table.size()),uint32_t(dirty.size()),texels,true};
         table.insert(table.end(),dirty.begin(),dirty.end());
     }
+    // Reserve motion data ahead of the optional projection table so that
+    // full and local capture always use the same bounce schedule.
+    constexpr size_t gridEntries = std::tuple_size_v<cards::MotionCells>;
+    const bool priority = fixedPeriod > 1 && frame.posed < active && !changes.deformation.empty() &&
+                          table.size()+gridEntries <= limit;
     // Only fixed receivers replay visibility. In a character-only scene
     // the first animation step must not grow each slot's mapping for an
     // influence table that no shader invocation will read.
     if (replay && frame.posed < active && !changes.projections.empty() &&
-        table.size()+changes.projections.size() <= limit) {
+        table.size()+changes.projections.size()+(priority ? gridEntries : 0) <= limit) {
         clipSources = true;
         table.insert(table.end(),changes.projections.begin(),changes.projections.end());
+    }
+    frame.motionCells = 0;
+    if (priority) {
+        const auto cells = cards::motionCells(changes.deformation);
+        frame.motionCells = uint32_t(table.size());
+        table.insert(table.end(),cells.begin(),cells.end());
     }
     const auto needed = reserveQueue ? queueEntries(draws.size(),groups,address) : std::max<size_t>(1,table.size());
     if (needed > limit) throw std::length_error("Surface mapping exceeds the storage buffer range");
@@ -305,6 +318,13 @@ void SurfaceCache::prepare(Device& device, SurfaceFrame& frame, VkDescriptorSet 
         solarHistory = uint32_t(std::clamp(std::ceil(1.f/std::max(travel,1e-6f)),4.f,24.f));
     }
     solarOnly = local && solarStep && !changedLights && !sceneChanged && !sampledLast && !newTextures;
+    // Shape edits leave the fixed chart mapping intact. Direct shadows
+    // still follow the current pose every frame. Limit only the stochastic
+    // secondary bounce and use the same schedule with full recapture.
+    const auto& clouds = sun.atmosphere.clouds;
+    const bool animatedSun = sun.moving || (clouds.moving && clouds.coverage > 0);
+    fixedPeriod = adaptiveBounces && tracking && changes.shapeOnly && !newTextures &&
+                  !changedLights && !animatedSun && age >= warmup ? std::min(period,4u) : 1u;
     replay = local && linkOffset && changes.local && changes.shapeOnly && (!newTextures || remap);
     // A view can skip frames, cut, or switch between raster and path
     // tracing. Only trust its old beam profiles for per-texel rejection
@@ -428,6 +448,10 @@ void SurfaceCache::record(VkCommandBuffer cmd, const SurfaceFrame& frame, std::s
               uint32_t(illumination.local.size()),period,warmup,
               uint32_t(tracking) | (uint32_t(remap) << 1) | (uint32_t(movingLights != 0) << 2)};
     push.sunHistory = solarHistory;
+    if (!capturePass && tracking) {
+        push.period = frame.motionCells ? fixedPeriod : 1u;
+        push.motionCells = frame.motionCells;
+    }
     if (capturePass) {
         push.sunMotion = uint32_t(illumination.daylight.moving) | (uint32_t(solarOnly) << 1);
         push.links = linkOffset | uint32_t(replay) | (uint32_t(clipSources)<<1);
@@ -491,6 +515,7 @@ void SurfaceCache::submitted(const RenderScene& scene, const SurfaceFrame& frame
     stats.receiverLightCulling = refineLights;
     stats.reusedLightCount = reuseStationary ? stationaryCount : 0;
     stats.movingReceivers = frame.posed;
+    stats.fixedBouncePeriod = frame.motionCells ? fixedPeriod : 1u;
     stats.settledLighting = settle;
     stats.capturedSurfaces = recapture || settle;
     stats.partialCapture = selection.partial || settle;

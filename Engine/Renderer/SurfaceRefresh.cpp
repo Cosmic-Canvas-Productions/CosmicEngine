@@ -288,8 +288,35 @@ Changes compare(std::span<const Pose> previous, std::span<const InstanceData> cu
             }
         }
     }
+    if (changes.shapeOnly) changes.deformation = std::move(occluders);
     changes.local = true;
     return changes;
+}
+
+MotionCells motionCells(std::span<const Bounds> deformation) {
+    MotionCells table{};
+    if (deformation.empty()) return table;
+    // At 32 cells per axis one vertical column fits a single word.
+    // Store both endpoint boxes of a long step, leaving the gap clear.
+    constexpr float margin = 1.f;
+    Bounds total = deformation.front();
+    for (const auto& box : deformation) total = unite(total,box);
+    total = expand(total,margin+0.001f);
+    const auto scale = 32.f/glm::max(total.upper-total.lower,vec3(0.001f));
+    table[0] = glm::uvec4(glm::floatBitsToUint(total.lower),0);
+    table[1] = glm::uvec4(glm::floatBitsToUint(scale),0);
+    auto cell = [&](vec3 p) {
+        return glm::uvec3(glm::clamp((p-total.lower)*scale,vec3(0),vec3(31)));
+    };
+    for (const auto& box : deformation) {
+        const auto start = cell(box.lower-margin);
+        const auto end = cell(box.upper+margin);
+        const auto bits = (UINT32_MAX << start.z) & (UINT32_MAX >> (31-end.z));
+        for (auto y=start.y; y<=end.y; ++y)
+            for (auto x=start.x; x<=end.x; ++x)
+                table[2+8*y+x/4][x%4] |= bits;
+    }
+    return table;
 }
 
 uint64_t Coverage::requiredBytes(const SurfaceAtlas& atlas) {

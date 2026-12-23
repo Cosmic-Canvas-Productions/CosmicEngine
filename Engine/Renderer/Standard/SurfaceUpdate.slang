@@ -98,6 +98,16 @@ void refreshSun(uint address, SampleSequence rng) {
 
 #ifdef COSMIC_UPDATE_CARDS
 groupshared float3 oppositeLight[64];
+
+bool nearDeformation(float3 p) {
+    uint start = update.motionCells;
+    float3 origin = asfloat(cardMap[start].xyz);
+    float3 scale = asfloat(cardMap[start+1].xyz);
+    float3 cell = (p-origin)*scale;
+    if (any(cell < 0) || any(cell >= 32)) return false;
+    uint3 at = uint3(cell);
+    return (cardMap[start+2+8*at.y+at.x/4][at.x&3] & (1u<<at.z)) != 0;
+}
 #endif
 
 [shader("compute")]
@@ -129,13 +139,21 @@ void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     BounceHistory prior = (BounceHistory)0;
     if (update.iteration > 0 && !fresh) {
         if (active) prior = outgoing[address];
-        // Static transport can be staggered. In motion, refresh every
-        // bounce immediately, including newly uncovered surfaces.
-        if (update.motion == 0 && !variableSun() && update.period > 1 && sampleIndex >= update.warmup) {
+        // Keep posed cards and both halves of sheets on the same tick.
+        // Only single-sided groups may diverge before the sheet barrier.
+        bool fixedReceiver = (map.y & movingCard) == 0 && !paired;
+        if ((update.motion == 0 || (update.motion == 1 && fixedReceiver)) &&
+            !variableSun() && update.period > 1 && sampleIndex >= update.warmup) {
             uint phase = sampleIndex-update.warmup;
             if (((hash32(groupID) ^ phase) & (update.period-1)) != 0) {
-                if (active) updated[address] = prior;
-                return;
+                if (update.motion == 0 || !active) {
+                    if (active) updated[address] = prior;
+                    return;
+                }
+                if (!nearDeformation(surfaceSamples[address].position)) {
+                    updated[address] = prior;
+                    return;
+                }
             }
         }
         sampleIndex = prior.samples & 0x00ffffffu;

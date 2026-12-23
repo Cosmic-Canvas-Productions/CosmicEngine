@@ -26,6 +26,14 @@ function(render variant)
             message(FATAL_ERROR "Missing animated receiver")
         endif()
     endif()
+    if(variant STREQUAL "local" OR variant STREQUAL "full")
+        if(NOT log MATCHES "iteration 33 [^\n]*fixed bounces 1/4" OR
+           log MATCHES "iteration 32 [^\n]*fixed bounces")
+            message(FATAL_ERROR "Missing fixed receiver cadence or incomplete warmup")
+        endif()
+    elseif(log MATCHES "fixed bounces")
+        message(FATAL_ERROR "Unexpected fixed receiver cadence for ${variant}")
+    endif()
     if(variant STREQUAL "hw" AND NOT log MATCHES "BLAS refits 30")
         message(FATAL_ERROR "Missing plant acceleration updates\n${log}")
     endif()
@@ -56,9 +64,13 @@ if(unsupported)
 endif()
 render(sampled --lighting night --sun-lux 0 --ev100 4.5 --rays hardware --debug cache-direct)
 render(dense --lighting night --sun-lux 0 --ev100 4.5 --rays hardware --debug cache-direct --quality ultra)
+# Cross the 32-frame warmup with both direct visibility algorithms. They
+# must agree exactly, even when indirect work is distributed over frames.
+set(mixed --fabric both --rays hardware --debug cache-indirect --fps 30 --frames 45)
 foreach(mode IN ITEMS local full)
-    render(${mode} --fabric both --rays hardware --debug cache-indirect --cache-update ${mode})
+    render(${mode} ${mixed} --cache-update ${mode})
 endforeach()
+render(every ${mixed} --bounce-sampling full)
 # Holding a pose must finish its direct integration exactly once, then
 # resume stochastic sampling when animation starts again.
 execute_process(COMMAND "${SANDBOX}" --validation --profile --smoke --garden citrus

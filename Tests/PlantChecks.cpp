@@ -104,7 +104,23 @@ void images(const std::string& prefix, const LinearCapture& raster, const Linear
     std::cout << "Moving lamp energy " << total/target << ", normalized RMS " << std::sqrt(mse/ref) << '\n';
     require(std::abs(total/target-1) < 0.07 && mse/ref < 0.16,
             "Moving receiver radiance diverged from all-emitter integration");
-    require(read("local").rgb==read("full").rgb,"Mixed fabric and plant cache update lost radiance");
+    const auto local = read("local"), every = read("every");
+    require(local.rgb==read("full").rgb,"Mixed fabric and plant cache update lost radiance");
+    // The indirect inspector is bounded and tone compressed. Check both
+    // average brightness and absolute deviation so a frozen black region
+    // cannot be masked by a brighter region elsewhere.
+    double sum = 0, expected = 0, absolute = 0;
+    for (size_t i = 0; i < local.rgb.size(); ++i) {
+        const vec3 weights(0.2126f,0.7152f,0.0722f);
+        const double a = glm::dot(local.rgb[i],weights), b = glm::dot(every.rgb[i],weights);
+        sum += a;
+        expected += b;
+        absolute += std::abs(a-b);
+    }
+    require(expected > 1 && absolute > 0,"No motion sampling difference in the indirect field");
+    std::cout << "Fixed bounce brightness " << sum/expected << ", relative L1 " << absolute/expected << '\n';
+    require(std::abs(sum/expected-1) < 0.05 && absolute/expected < 0.15,
+            "Staggered indirect lighting diverged from full-rate transport");
 }
 } // namespace
 

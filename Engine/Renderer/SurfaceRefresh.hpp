@@ -72,7 +72,12 @@ struct Changes {
     // Shape-only updates may clip against a small array of signed slab
     // coefficients on the GPU. Headers are keyed by visibility mask bit.
     std::vector<glm::uvec4> projections;
+    std::vector<Bounds> deformation;
 };
+// Static receivers near animated geometry keep full-rate bounces. The
+// two header rows contain the world origin and inverse cell dimensions.
+using MotionCells = std::array<glm::uvec4,2 + 32*32/4>;
+MotionCells motionCells(std::span<const Bounds> deformation);
 Changes compare(std::span<const Pose> previous, std::span<const InstanceData> current, const Lighting& lighting,
                 std::span<const MeshChange> shapes = {});
 

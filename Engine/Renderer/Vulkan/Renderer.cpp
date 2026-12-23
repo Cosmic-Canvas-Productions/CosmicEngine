@@ -718,8 +718,8 @@ void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
     }
     if (useCache) {
         trace::Span stage(trace::Kind::RenderStage,0,"surfaceCache");
-        cache.init(device,batch,sets,geometry,shaders.rays,fog.tile,quality,options.localSurfaceUpdates,
-                   options.surfaceBudgetMiB,software,deferUploads ? &surfaceTransfer.emplace() : nullptr);
+        cache.init(device,batch,sets,geometry,shaders.rays,fog.tile,options,
+                   software,deferUploads ? &surfaceTransfer.emplace() : nullptr);
     }
     if (filterLight) {
         if (grouped) filter.queue.init(device,batch,sets,shaders.rays);
@@ -2092,6 +2092,8 @@ bool Renderer::Impl::render(ViewportState& vp, const View& view, std::span<const
                 std::cout << " | retained lamps " << pending.reusedLightCount;
             if (pending.lampRays)
                 std::cout << " | moving lamps " << pending.movingReceivers << " x " << pending.lampRays;
+            if (pending.fixedBouncePeriod > 1)
+                std::cout << " | fixed bounces 1/" << pending.fixedBouncePeriod;
             if (pending.settledLighting)
                 std::cout << " | settled lamps " << pending.movingReceivers;
             std::cout << " | resident " << pending.surfaceTexels << '/' << pending.surfaceDemand
