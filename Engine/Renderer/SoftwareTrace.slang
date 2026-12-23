@@ -68,10 +68,13 @@ float3 projectTrianglePoint(float3 p, Shear s) {
 }
 
 float edgeFunction(float2 a, float2 b) {
-    // Separate products are required for an exactly reversed edge to
-    // have the opposite sign, including nearly degenerate projections.
-    precise float e = a.x * b.y - a.y * b.x;
-    return e;
+    // A fused multiply-add can round one side of an edge differently
+    // from its reverse. Evaluate both orders and subtract. This gives
+    // opposite signs even on a diagonal through the center of the pixel.
+    // The common factor of two cancels in the barycentric division.
+    float ab = mad(a.x,b.y,-a.y*b.x);
+    float ba = mad(b.x,a.y,-b.y*a.x);
+    return ab-ba;
 }
 
 // Woop, Benthin and Wald's dominant-axis shear. Both windings are

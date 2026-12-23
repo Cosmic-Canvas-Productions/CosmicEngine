@@ -23,7 +23,7 @@ float4 inspectCache(float3 direction) {
 
 #include "CacheComposite.slang"
 
-float3 sampleGlossy(float3 origin, float3 direction, float rough, inout SampleSequence rng, out float distance, bool cameraRay = false);
+float3 sampleGlossy(float3 origin, float3 direction, float rough, inout SampleSequence rng, out float distance);
 
 // Broad response times projected cosine, before division by pi. The
 // filtered path demodulates by integratedDiffuse after the ray sum.
@@ -146,13 +146,12 @@ float3 filteredIrradiance(RayContact hit, float3 p, float3 face, float3 fallback
     return total > 1e-5 ? sum/max(0.025*total,albedo) : fallback;
 }
 
-float3 sampleGlossy(float3 origin, float3 direction, float rough, inout SampleSequence rng, out float distance, bool cameraRay) {
-    float cameraDistance = length(origin-object.eyeTime.xyz);
-    RadiancePath path = followPanes(origin,direction,rng,cameraRay);
+float3 glossyReceiver(RadiancePath path, float cameraDistance, float rough,
+                      inout SampleSequence rng, out float distance, bool cameraRay) {
     RayContact hit = path.hit;
     distance = path.distance + hit.t;
-    origin = path.origin;
-    direction = path.direction;
+    float3 origin = path.origin;
+    float3 direction = path.direction;
     if (!hit.valid()) return pathResult(path,pathEnvironment(path,cameraRay),rng);
     float3 p = origin + hit.t * direction;
     uint address = findCard(hit, p, direction);
@@ -191,6 +190,11 @@ float3 sampleGlossy(float3 origin, float3 direction, float rough, inout SampleSe
         value += irradiance * (integratedDiffuse(b, material.rough) + integratedSpecular(b, material.rough));
     }
     return pathResult(path,value,rng);
+}
+
+float3 sampleGlossy(float3 origin, float3 direction, float rough, inout SampleSequence rng, out float distance) {
+    RadiancePath path = followPanes(origin,direction,rng);
+    return glossyReceiver(path,length(origin-object.eyeTime.xyz),rough,rng,distance,false);
 }
 
 // Separate direct and indirect passes keep the visibility rays from

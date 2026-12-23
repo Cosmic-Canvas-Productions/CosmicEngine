@@ -312,9 +312,7 @@ float3 faceCamera(float3 normal, float3 p) {
 #include "LightSampling.slang"
 #include "PaneTransport.slang"
 
-float3 directReflection(float3 origin, float3 direction, float2 pixel) {
-    SampleSequence rng = sequenceAt(uint2(pixel),camera.phase,8213);
-    RadiancePath path = followPanes(origin,direction,rng,true);
+float3 directReceiver(RadiancePath path, float2 pixel, inout SampleSequence rng) {
     if (!path.hit.valid()) return pathResult(path,pathEnvironment(path,true),rng);
     RayMaterial hit = rayMaterial(path.hit,path.direction,
                                   clamp((path.distance+path.hit.t)*camera.texel.y,0.001,0.1));
@@ -336,6 +334,19 @@ float3 directReflection(float3 origin, float3 direction, float2 pixel) {
     value += (diffuse+specular)*grid[0].photometry.y;
 #endif
     return pathResult(path,value,rng);
+}
+
+float3 directReflection(float3 origin, float3 direction, float2 pixel) {
+    SampleSequence rng = sequenceAt(uint2(pixel),camera.phase,8213);
+    float3 result = 0;
+    uint route = 0;
+    [loop] do {
+        uint next;
+        RadiancePath path = followPanes(origin,direction,rng,true,route,next);
+        result += directReceiver(path,pixel,rng);
+        route = next;
+    } while (route != 0);
+    return result;
 }
 #endif
 

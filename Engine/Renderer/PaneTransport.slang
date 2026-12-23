@@ -14,7 +14,13 @@ struct RadiancePath {
     bool reflected;
 };
 
-RadiancePath followPanes(float3 origin, float3 direction, inout SampleSequence rng, bool cameraRay = false) {
+// A camera ray already carries the reflection weight of a visible pane.
+// Explicitly split the next two glass encounters. The bits of route name
+// reflected edges in depth-first order. The deepest pending transmission
+// gives the next unvisited branch. No stack or additional buffers needed.
+RadiancePath followPanes(float3 origin, float3 direction, inout SampleSequence rng,
+                         bool cameraRay, uint route, out uint next) {
+    next = 0;
     RadiancePath path = (RadiancePath)0;
     path.origin = origin;
     path.direction = direction;
@@ -35,16 +41,32 @@ RadiancePath followPanes(float3 origin, float3 direction, inout SampleSequence r
         if (grid[0].medium.x > 0) path.scatter += path.transmittance *
             transportSegment(path.origin,path.direction,path.hit.t,0,rng);
 #endif
+        bool turn;
+        if (cameraRay && j < 2 && rt.x > 0 && rt.y > 0) {
+            uint bit = 1u << j;
+            turn = (route & bit) != 0;
+            if (!turn) next = (route & (bit-1u)) | bit;
+            float weight = turn ? rt.x : rt.y;
+            // Each branch retraces its shared prefix. Credit the fog
+            // already accumulated there only once across both siblings.
+            path.scatter *= weight/sum;
+            sum = weight;
+        } else turn = nextPair(rng).x * sum < rt.x;
         path.transmittance *= sum * pathBeam(path.origin,path.direction,path.hit.t);
         path.distance += path.hit.t;
         path.origin += path.direction*path.hit.t;
-        if (nextPair(rng).x * sum < rt.x) {
+        if (turn) {
             path.origin = rayStart(path.origin,face);
             path.direction = reflect(path.direction,face);
             path.reflected = true;
         }
     }
     return path;
+}
+
+RadiancePath followPanes(float3 origin, float3 direction, inout SampleSequence rng) {
+    uint ignored;
+    return followPanes(origin,direction,rng,false,0,ignored);
 }
 
 // Explicit connections already account for straight-line lamp and solar

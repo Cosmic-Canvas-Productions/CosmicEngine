@@ -13,8 +13,16 @@ float4 cacheOverlayPS(Varyings input) : SV_Target {
         float2 rt = paneResponse(layer,dot(incident,n));
         float3 direction = reflect(incident,n);
         SampleSequence rng = sequenceAt(uint2(input.clip.xy),camera.phase,8213);
-        float distance;
-        float3 mirror = sampleGlossy(rayStart(input.world,n),direction,0,rng,distance,true);
+        float3 origin = rayStart(input.world,n);
+        float3 mirror = 0;
+        uint route = 0;
+        [loop] do {
+            float distance;
+            uint next;
+            RadiancePath path = followPanes(origin,direction,rng,true,route,next);
+            mirror += glossyReceiver(path,length(origin-object.eyeTime.xyz),0,rng,distance,true);
+            route = next;
+        } while (route != 0);
         return paneBlend(rt,exposed(mirror));
     }
     float3 uv = float3(input.uv, layer.x);

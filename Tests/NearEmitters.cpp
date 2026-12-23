@@ -199,6 +199,67 @@ void panel(RayMode mode, uint32_t divisions = 1, uint32_t columns = 0) {
         render(1,false);
     }
 }
+
+// The first pane reflects the panel behind the camera. The second sees
+// the same source through the first, with repeated internal reflections
+// between the two sheets. Sum these round trips analytically at normal
+// incidence and measure per-pixel error with no temporal accumulation.
+void glassReflection(RayMode mode) {
+    const std::array<Vertex,4> quad{{
+        {{-1,-1,0},{0,0,1},{0,0}},{{1,-1,0},{0,0,1},{1,0}},
+        {{1,1,0},{0,0,1},{1,1}},{{-1,1,0},{0,0,1},{0,1}}}};
+    const std::array<uint32_t,6> indices{0,1,2,0,2,3};
+    const std::array sources{MeshSource{quad,indices}};
+    const std::array<uint8_t,4> color{255,255,255,255}, surface{128,128,255,0};
+    const std::array layers{TextureLayer{{1,color},{1,surface}}};
+    const std::array materials{glass(0,{1.5f,0,0}),meshEmitter(0)};
+    Model model(sources,layers,materials,0);
+    auto world = model.createScene();
+    glm::mat4 transform(1);
+    world->add(0,transform,std::array{0u});
+    transform[3].z = .15f;
+    world->add(0,transform,std::array{0u});
+    transform[0].x = -1;
+    transform[3].z = 2;
+    world->add(0,transform,std::array{1u});
+    EmitterGeometry emitters;
+    emitters.add(0,{0,6},quad,indices);
+    auto rig = emitters.build(*world,glm::vec3(radiance),8);
+    auto geometry = model.geometry();
+    RendererOptions opts;
+    opts.path = RenderPath::Visibility;
+    opts.rays = mode;
+    opts.gi = GlobalIllumination::Environment;
+    opts.ambient = AmbientMode::Off;
+    opts.antialiasing = AntiAliasing::Off;
+    opts.optics = opts.multisample = opts.denoise = false;
+    opts.validate = true;
+    opts.pipelineCacheDirectory = "PanelPipelines";
+    Renderer renderer(OffscreenTarget{width,height},geometry,shaders(geometry),opts);
+    if (renderer.info().rays == RayMode::Off) return;
+    auto view = View{{0,0,eye},{0,0,0},.08f,0};
+    view.lighting.sunLux = view.lighting.skyLux = 0;
+    view.lighting.ev100 = 8;
+    rig.bind(view.lighting);
+    Capture file;
+    require(renderer.render(view,*world,file.path.c_str()),"Double pane capture failed");
+    LinearCapture image(file.path,width,height);
+    constexpr double r = 2*.04/(1+.04), t = 1-r;
+    constexpr double expected = r + t*t*r/(1-r*r);
+    double sum = 0, variance = 0, peak = 0;
+    for (auto rgb : image.rgb) {
+        double ratio = LinearCapture::luma(rgb)/expected;
+        require(std::isfinite(ratio) && ratio >= 0,"Invalid double pane radiance");
+        sum += ratio;
+        variance += (ratio-1)*(ratio-1);
+        peak = std::max(peak,std::abs(ratio-1));
+    }
+    const auto energy = sum/image.rgb.size(), rms = std::sqrt(variance/image.rgb.size());
+    std::cout << "Double pane rays " << int(renderer.info().rays) << ", energy ratio " << energy
+              << ", relative RMS " << rms << ", worst pixel " << peak << std::endl;
+    require(std::abs(energy-1) < .004 && rms < .005 && peak < .02,
+            "Unstable double reflection or a missed shared edge");
+}
 } // namespace
 
 void checkNearEmitters() {
@@ -208,6 +269,8 @@ void checkNearEmitters() {
     panel(RayMode::Software,1,6);
     panel(RayMode::Off,8);
     panel(RayMode::Off,24);
+    glassReflection(RayMode::Automatic);
+    glassReflection(RayMode::Software);
     SDL_Quit();
     require(Renderer::validationErrors() == 0,"Vulkan errors while rendering near emitters");
 }
