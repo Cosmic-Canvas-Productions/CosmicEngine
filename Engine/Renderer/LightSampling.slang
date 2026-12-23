@@ -144,7 +144,14 @@ float3 resampleLights(SurfaceBRDF s, float3 p, float3 face, uint2 mask, uint2 pi
             split = false;
         }
     }
+#ifdef COSMIC_SHARP_SHEETS
+    // Near emitters need the finite angular integration path. Signal
+    // the full integrator before contributing any local radiance.
+    if (nearby.reach > 0) return float3(-1);
+    float3 result = 0;
+#else
     float3 result = gatherNearby(s,p,face,nearby,pixel,sampleIndex,split ? 4u : 2u,diffuseOnly);
+#endif
     [loop] for (uint j = 0; j < (split ? 2u : 1u); ++j) {
         LightReservoir selected = j == 0 ? first : second;
         result += visibleSource(selected,s,p,face,frac(uv + selected.index*sequence),diffuseOnly);

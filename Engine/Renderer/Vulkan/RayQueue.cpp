@@ -60,12 +60,15 @@ void RayQueue::init(Device& device, PipelineBatch& batch, std::span<const VkDesc
     if (device.thinSheets && !shaders.groupedSheet.empty())
         batch.compute(sheet,layout,shaders.groupedSheet,"groupedGatherSheet");
     batch.compute(film,layout,shaders.groupedFilm,"groupedGatherFilm");
+    if (device.thinSheets && !shaders.groupedSheet.empty() && !shaders.groupedSharpSheet.empty())
+        batch.compute(sharpSheet,layout,shaders.groupedSharpSheet,"groupedGatherSharpSheet");
 }
 
 void RayQueue::record(VkCommandBuffer cmd, VkExtent2D extent, VkBuffer work, const glm::mat4& camera,
                       const View& view, std::span<const VkDescriptorSet> sets, bool layered) const {
     vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,layout,0,uint32_t(sets.size()),sets.data(),0,nullptr);
-    const uint32_t specialized = uint32_t(broad != VK_NULL_HANDLE) | (uint32_t(sheet != VK_NULL_HANDLE) << 1);
+    const uint32_t specialized = uint32_t(broad != VK_NULL_HANDLE) | (uint32_t(sheet != VK_NULL_HANDLE) << 1) |
+                                 (uint32_t(sharpSheet != VK_NULL_HANDLE) << 2);
     const auto tile = region(extent);
     for (uint32_t y = 0; y < extent.height; y += tile.height) {
         for (uint32_t x = 0; x < extent.width; x += tile.width) {
@@ -77,7 +80,7 @@ void RayQueue::record(VkCommandBuffer cmd, VkExtent2D extent, VkBuffer work, con
             // including the first region of each frame.
             sync(cmd,compute,read | write,compute | VK_PIPELINE_STAGE_2_TRANSFER_BIT,
                  write | VK_ACCESS_2_TRANSFER_WRITE_BIT);
-            vkCmdFillBuffer(cmd,work,0,16,0);
+            vkCmdFillBuffer(cmd,work,0,headerBytes,0);
             sync(cmd,VK_PIPELINE_STAGE_2_TRANSFER_BIT,VK_ACCESS_2_TRANSFER_WRITE_BIT,compute,read | write);
             vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,classify);
             vkCmdDispatch(cmd,(w+15)/16,(h+15)/16,1);
@@ -96,6 +99,13 @@ void RayQueue::record(VkCommandBuffer cmd, VkExtent2D extent, VkBuffer work, con
             if (layered && sheet) gather(sheet);
             if (broad || (layered && sheet))
                 sync(cmd,compute,write,compute,read | write);
+            // Complete the narrow sheet work before starting either
+            // general shader. Moving the base pass ahead of this one
+            // costs over 1 ms in the native animated Garden.
+            if (layered && sharpSheet) {
+                gather(sharpSheet);
+                sync(cmd,compute,write,compute,read | write);
+            }
             gather(base);
             if (layered) gather(film);
         }
@@ -107,6 +117,7 @@ void RayQueue::destroy(Device& device) {
     vkDestroyPipeline(device.handle,broad,nullptr);
     vkDestroyPipeline(device.handle,base,nullptr);
     vkDestroyPipeline(device.handle,sheet,nullptr);
+    vkDestroyPipeline(device.handle,sharpSheet,nullptr);
     vkDestroyPipeline(device.handle,film,nullptr);
     vkDestroyPipelineLayout(device.handle,layout,nullptr);
 }

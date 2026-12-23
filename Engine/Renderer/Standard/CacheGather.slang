@@ -166,9 +166,14 @@ float3 glossyReceiver(RadiancePath path, float cameraDistance, float rough,
     uint address = findCard(hit, p, direction);
     float3 value = 0;
     if (rough >= 0.48) {
+#ifdef COSMIC_SHARP_SHEETS
+        distance = -1;
+        return 0;
+#else
         if (address != invalidCard)
             value = directLighting(surfaceSamples[address],address) + outgoing[address].rgb + cacheSolarReflection(surfaceSamples[address], direction);
         else value = fallbackLight(hit, p, direction, camera.pointCount, rng) + pathEmission(path);
+#endif
     } else {
         // Glossy hits see the actual FBX texture and direct visibility.
         // Retain only the low-frequency indirect illumination of the card.
@@ -182,7 +187,14 @@ float3 glossyReceiver(RadiancePath path, float cameraDistance, float rough,
         float3 start = rayStart(p, material.face);
         if (sideMatches(b,material.face,solarAxis()) && grid[0].photometry.x > 0)
             value += beamVisibility(rayStart(p,incidentFace(material.face,solarAxis())),solarAxis(),150) * solarTint() * grid[0].photometry.x * weatherTransmission(p) * evaluateDirect(b, solarAxis(),sourceCap()) * pathBeam(p, solarAxis(), 150);
-        value += offscreenLights(b, p, material.face, camera.pointCount, rng, false);
+        float3 local = offscreenLights(b, p, material.face, camera.pointCount, rng, false);
+#ifdef COSMIC_SHARP_SHEETS
+        if (local.r < 0) {
+            distance = -1;
+            return 0;
+        }
+#endif
+        value += local;
         float3 irradiance = 0;
         if (address != invalidCard) {
             SurfaceSample texel = surfaceSamples[address];
@@ -202,7 +214,19 @@ float3 glossyReceiver(RadiancePath path, float cameraDistance, float rough,
 }
 
 float3 sampleGlossy(float3 origin, float3 direction, float rough, inout SampleSequence rng, out float distance) {
+#ifdef COSMIC_SHARP_SHEETS
+    RadiancePath path = (RadiancePath)0;
+    path.origin = origin;
+    path.direction = direction;
+    path.transmittance = 1;
+    path.hit = traceSurface(origin,direction,0.0001,150,transportMask);
+    if (path.hit.pane) {
+        distance = -1;
+        return 0;
+    }
+#else
     RadiancePath path = followPanes(origin,direction,rng);
+#endif
     return glossyReceiver(path,length(origin-object.eyeTime.xyz),rough,rng,distance,false);
 }
 
@@ -375,6 +399,12 @@ LightSamples gatherWork(float4 position, bool burst, bool reduced) {
     SurfaceBRDF s;
     float rough;
     if (!gatherMaterial(position,p,face,s,rough)) return (LightSamples)0;
+#ifdef COSMIC_SHARP_SHEETS
+    LightSamples deferred = (LightSamples)0;
+    deferred.diffuse.w = -1;
+    if (rough >= .48 || s.wet > 0) return deferred;
+    s.wet = 0;
+#endif
     float3 start = rayStart(p, face);
 
     float3 irradiance = 0;
@@ -410,6 +440,8 @@ LightSamples gatherWork(float4 position, bool burst, bool reduced) {
 #ifdef COSMIC_BROAD_GATHER
     // Classification sends narrow reflections and water elsewhere.
     const bool separate = false;
+#elif defined(COSMIC_SHARP_SHEETS)
+    const bool separate = true;
 #else
     bool separate = rough < 0.48;
 #endif
@@ -486,7 +518,7 @@ LightSamples gatherWork(float4 position, bool burst, bool reduced) {
         if (dot(d,reverse ? -face : face) <= 0 || (drawGlossy && dot(s.n,d) <= 0)) continue;
 #endif
         float3 origin = reverse ? rayStart(p,-face) : start;
-#ifdef COSMIC_BROAD_GATHER
+#if defined(COSMIC_BROAD_GATHER) || defined(COSMIC_SHARP_SHEETS)
         float3 li;
         if (!broadIncident(origin,d,rng,li)) {
             LightSamples retry = (LightSamples)0;
@@ -528,7 +560,9 @@ LightSamples gatherWork(float4 position, bool burst, bool reduced) {
             float hitDistance = 0;
             if (separate && s.wet < 1)
                 spec += (1-s.wet) * sampleMirror(start,s,face,rough,false,rng,hitDistance) / float(specularRays);
-#ifndef COSMIC_BASE_GATHER
+#ifdef COSMIC_SHARP_SHEETS
+            if (hitDistance < 0) return deferred;
+#elif !defined(COSMIC_BASE_GATHER)
             if (s.wet > 0)
                 spec += s.wet * sampleMirror(start,s,face,grid[0].film.z,true,rng,hitDistance) / float(specularRays);
 #endif

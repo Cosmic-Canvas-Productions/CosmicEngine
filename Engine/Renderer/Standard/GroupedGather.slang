@@ -21,7 +21,7 @@ uint2 tileOrigin() { return uint2(object.tileX,object.tileY); }
 
 uint slotFor(bool layered, bool back, uint index) {
     uint capacity = object.tilePixels;
-    return 4u + (layered != back ? capacity : 0u) + (back ? capacity-1u-index : index);
+    return 5u + (layered != back ? capacity : 0u) + (back ? capacity-1u-index : index);
 }
 
 groupshared uint totals[4];
@@ -92,10 +92,18 @@ void groupedCS(uint3 id : SV_DispatchThreadID) {
 #ifdef COSMIC_BROAD_GATHER
     // Do not load the retry counter while other waves are appending.
     uint frontCount = rayQueue[category], backCount = 0;
+#elif defined(COSMIC_SHARP_SHEETS)
+    uint frontCount = 0, backCount = rayQueue[category+1];
 #else
     const uint specialized = category == 0 ? 1u : 2u;
     uint frontCount = (object.materialIndex & specialized) != 0 ? 0u : rayQueue[category];
     uint backCount = rayQueue[category+1];
+#ifdef COSMIC_FILM_GATHER
+    if ((object.materialIndex & 4u) != 0) {
+        frontCount = rayQueue[4];
+        backCount = 0;
+    }
+#endif
 #endif
     if (index >= frontCount+backCount) return;
     bool back = index >= frontCount;
@@ -114,6 +122,16 @@ void groupedCS(uint3 id : SV_DispatchThreadID) {
         uint retry;
         InterlockedAdd(rayQueue[category+1],1u,retry);
         rayQueue[slotFor(category == 2,true,retry)] = token;
+        return;
+    }
+#elif defined(COSMIC_SHARP_SHEETS)
+    if (result.diffuse.w < 0) {
+        // Broad sheets have finished reading this front. Every retry
+        // belongs to a layered pixel, so the list cannot overlap the
+        // ordinary pixels waiting at the back of this array.
+        uint retry;
+        InterlockedAdd(rayQueue[4],1u,retry);
+        rayQueue[slotFor(true,false,retry)] = token;
         return;
     }
 #endif

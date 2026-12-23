@@ -135,9 +135,11 @@ struct RayShaders {
     // Optional first pass over broad receivers. The grouped shader then
     // resolves sharp reflections and any pixels deferred by this pass.
     std::span<const uint32_t> groupedBroad{};
-    // Optional companion for broad, transmitting sheets. General film
-    // and narrow reflections continue through the full layered path.
+    // Optional companion for broad, transmitting sheets.
     std::span<const uint32_t> groupedSheet{};
+    // Optional narrow sheet pass. Shares a fifth counter with the
+    // general film shader for paths requiring the full integrator.
+    std::span<const uint32_t> groupedSharpSheet{};
 };
 
 // A textured pipeline may check its material ABI once per immutable

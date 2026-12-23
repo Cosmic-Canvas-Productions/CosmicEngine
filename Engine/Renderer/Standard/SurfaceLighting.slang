@@ -267,7 +267,7 @@ float3 cachedRadiance(RayContact hit, uint address, float3 d, bool firstIteratio
     return value;
 }
 
-#ifdef COSMIC_BROAD_GATHER
+#if defined(COSMIC_BROAD_GATHER) || defined(COSMIC_SHARP_SHEETS)
 // The full estimator handles panes and uncharted hits. Restart those
 // pixels from their original sequence so no random draws are lost.
 bool broadIncident(float3 origin, float3 d, inout SampleSequence rng, out float3 li) {

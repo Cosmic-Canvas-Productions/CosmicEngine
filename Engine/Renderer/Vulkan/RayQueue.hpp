@@ -16,8 +16,9 @@ struct RayQueue {
         const uint32_t budget = 2 * std::min(width,extent.width) * std::min(height,extent.height);
         return uint32_t(std::min<VkDeviceSize>(budget,VkDeviceSize(extent.width)*extent.height));
     }
+    static constexpr VkDeviceSize headerBytes = 5 * sizeof(uint32_t);
     static constexpr VkDeviceSize bytes(VkExtent2D extent) {
-        return 16ull + 8ull * capacity(extent);
+        return headerBytes + 8ull * capacity(extent);
     }
     static constexpr VkExtent2D region(VkExtent2D extent) {
         // Spend the same allocation on fewer, full-width dispatches. Only
@@ -40,7 +41,7 @@ struct RayQueue {
 
 private:
     VkPipelineLayout layout{};
-    VkPipeline classify{}, broad{}, base{}, sheet{}, film{};
+    VkPipeline classify{}, broad{}, base{}, sheet{}, film{}, sharpSheet{};
 };
 
 } // namespace cosmic::vk
