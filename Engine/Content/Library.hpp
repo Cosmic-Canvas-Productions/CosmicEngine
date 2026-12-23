@@ -43,10 +43,33 @@ struct Geometry {
     }
 };
 
+// Extra controls for the standard renderer. Solid uses weight as its
+// wettable fraction, textile as transmission and foliage as a multiplier
+// on the thickness texture. Glass represents one parallel-sided pane.
+enum class SurfaceModel : uint32_t { Solid, Glass, Textile, Foliage };
+struct SurfaceProfile {
+    SurfaceModel model{};
+    float weight = 1;
+    float ior = 1.52f;
+    float opticalDepth{}; // absorption per metre times thickness in metres
+    bool operator==(const SurfaceProfile&) const = default;
+    bool valid(float cutoff, bool decal) const noexcept {
+        if (!(cutoff >= 0 && cutoff <= 1)) return false;
+        if (decal) return cutoff == 0 && *this == SurfaceProfile{};
+        if (model == SurfaceModel::Glass)
+            return cutoff == 0 && weight == 1 && ior >= 1 && ior <= 3 &&
+                   opticalDepth >= 0 && opticalDepth <= 10000;
+        return (model == SurfaceModel::Solid || model == SurfaceModel::Textile ||
+                model == SurfaceModel::Foliage) && weight >= 0 && weight <= 1 &&
+               ior == SurfaceProfile{}.ior && opticalDepth == 0;
+    }
+};
+
 struct Pixels {
     std::vector<uint8_t> color, surface;
     float cutoff{};
     bool decal{};
+    SurfaceProfile profile;
     uint64_t bytes() const noexcept { return color.size()+surface.size(); }
 };
 

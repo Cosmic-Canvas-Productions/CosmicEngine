@@ -42,8 +42,11 @@ struct StreamDirectory {
         // followed by two more length-prefixed arrays.
         return layout.shapes[page].size-(density ? 28u : 12u);
     }
+    bool profiled{};
+    // Profile and mode fields plus two length-prefixed arrays.
+    uint32_t layerHeader() const noexcept { return profiled ? 32u : 16u; }
     uint64_t layerBytes(uint32_t page) const noexcept {
-        return layout.layers[page].size-16u;
+        return layout.layers[page].size-layerHeader();
     }
 };
 

@@ -58,6 +58,7 @@ using SelectedMaterials = std::unordered_map<const cgltf_material*,size_t>;
 Paint surface(Builder& output, Gltf& scene, const Selection& item, const cgltf_material* material, Provenance& origin) {
     origin.files.push_back(scene.file);
     Paint result;
+    result.profile = item.profile;
     if (!material) return result;
     const auto& m = *material;
     if (m.has_pbr_specular_glossiness || m.has_clearcoat || m.has_transmission || m.has_volume ||
@@ -74,6 +75,7 @@ Paint surface(Builder& output, Gltf& scene, const Selection& item, const cgltf_m
         require(m.alpha_cutoff >= 0 && m.alpha_cutoff <= 1,"Invalid alpha cutoff");
         result.cutoff = m.alpha_cutoff;
     }
+    require(result.profile.valid(result.cutoff,result.decal),"Incompatible profile and material opacity");
     const auto& pbr = m.pbr_metallic_roughness;
     std::ranges::copy(pbr.base_color_factor,result.color.begin());
     result.roughness = pbr.roughness_factor;

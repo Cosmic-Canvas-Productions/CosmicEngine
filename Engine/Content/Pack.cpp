@@ -23,10 +23,13 @@ uint64_t save(const Library& library, std::ostream& out, const std::stop_token& 
         }
     }
     const auto& stats = library.stats();
-    const bool aliases = stats.geometryStreams != library.meshes().size() ||
+    const bool profiled = std::ranges::any_of(library.materials(),[](const auto& layer) {
+        return layer.data->profile != SurfaceProfile{};
+    });
+    const bool aliases = profiled || stats.geometryStreams != library.meshes().size() ||
                          stats.pixelStreams != library.materials().size();
     auto header = magic;
-    if (aliases) header.back() = sharedFormat;
+    if (aliases) header.back() = profiled ? surfaceFormat : sharedFormat;
     w.raw(header.data(),header.size());
     w.u32(library.textureSize());
     w.f32(library.chartDensity());
@@ -75,6 +78,13 @@ uint64_t save(const Library& library, std::ostream& out, const std::stop_token& 
         if (layout) w.beginPage();
         w.f32(layer.data->cutoff);
         w.u32(uint32_t(layer.data->decal));
+        if (profiled) {
+            const auto& profile = layer.data->profile;
+            w.u32(uint32_t(profile.model));
+            w.f32(profile.weight);
+            w.f32(profile.ior);
+            w.f32(profile.opticalDepth);
+        }
         w.array(layer.data->color);
         w.array(layer.data->surface);
         if (layout) w.endPage(layout->layers);
@@ -141,7 +151,8 @@ LibraryPtr Loader::loadPack(const fs::path& path, const LibraryPtr& previous, st
     }
     read.raw(header.data(),header.size());
     const bool legacy = header.back() == 1;
-    const bool aliases = header.back() == sharedFormat;
+    const bool profiled = header.back() == surfaceFormat;
+    const bool aliases = profiled || header.back() == sharedFormat;
     require(!derived || !legacy,"Invalid content cache version");
     if (legacy || aliases) header.back() = magic.back(); // v1 needs charts rebuilt from geometry.
     require(header == magic,"Unsupported content pack format");
@@ -220,10 +231,7 @@ LibraryPtr Loader::loadPack(const fs::path& path, const LibraryPtr& previous, st
             }
         }
         auto data = std::make_shared<Pixels>();
-        data->cutoff = read.f32();
-        const auto flags = read.u32();
-        require(flags <= 1 && (!flags || !data->cutoff),"Unknown packed material mode");
-        data->decal = flags != 0;
+        readSurface(read,*data,profiled);
         read.array(data->color,size,&builder.used);
         read.array(data->surface,size,&builder.used);
         material.data = std::move(data);

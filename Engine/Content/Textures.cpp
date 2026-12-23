@@ -240,6 +240,14 @@ void bake(Builder& output, Files& files, std::span<const Paint> paints, size_t f
         Hasher hash;
         for (const auto& channel : layer.channels) hash.field(channel);
         hash.scalar(paint.cutoff);
+        // Keep default material keys unchanged. Two otherwise identical
+        // layers with different optical properties must never alias.
+        if (paint.profile != SurfaceProfile{}) {
+            hash.scalar(uint32_t(paint.profile.model));
+            hash.scalar(paint.profile.weight);
+            hash.scalar(paint.profile.ior);
+            hash.scalar(paint.profile.opticalDepth);
+        }
         layer.origin.inputs = hash.finish();
         const auto* old = output.previous ? output.previous->material(layer.id) : nullptr;
         if (old && layer.origin.inputs == old->origin.inputs) {
@@ -257,6 +265,7 @@ void bake(Builder& output, Files& files, std::span<const Paint> paints, size_t f
         auto data = std::make_shared<Pixels>();
         data->cutoff = paint.cutoff;
         data->decal = paint.decal;
+        data->profile = paint.profile;
         auto same = [&](size_t n) { return old && old->channels[n] == layer.channels[n]; };
         if (same(0)) data->color = old->data->color;
         else baseColor(base,paint,size,*data);

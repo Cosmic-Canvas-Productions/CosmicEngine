@@ -179,7 +179,7 @@ LibraryPtr Builder::finish(scene::AssetCatalog catalog) {
                 "Material does not match the catalog");
         checkOrigin(material,sources.size());
         require(material.data->color.size() == length && material.data->surface.size() == length &&
-                material.data->cutoff >= 0 && material.data->cutoff <= 1,"Invalid imported layer");
+                material.data->profile.valid(material.data->cutoff,material.data->decal),"Invalid imported layer");
         material.storage = {layerIndex++,stats.pixelStreams};
         if (shared) {
             auto [owner,inserted] = pixelOwners.emplace(material.data.get(),material.storage);

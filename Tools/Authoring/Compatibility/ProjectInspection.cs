@@ -164,7 +164,7 @@ internal sealed record ProjectInspection(string Root,Guid Id,string Name,int Pro
         int? motion=null;
         if (game.Animation!=null)
         {
-            data=Header(game.Assets,"COSPACK"u8,3);
+            data=Header(game.Assets,"COSPACK"u8,4);
             motion=Header(game.Motion,"COSRIG\0"u8,2);
         }
         else

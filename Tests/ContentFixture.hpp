@@ -111,6 +111,13 @@ inline std::string glb(std::string json, std::string bin) {
     return data;
 }
 
+inline std::string profiled(std::string recipe) {
+    recipe=change(recipe,R"("select": "Tile")",
+                  R"("select": "Tile", "surface":{"model":"textile","transmission":0.44})");
+    return change(recipe,R"("select": "Gold")",
+                  R"("select": "Gold", "surface":{"model":"glass","ior":1.41,"opticalDepth":0.18})");
+}
+
 struct Fixture {
     const fs::path root = fs::temp_directory_path()/cosmic::pathFromUtf8(
         "Cosmic Ω "+std::to_string(std::random_device{}()));

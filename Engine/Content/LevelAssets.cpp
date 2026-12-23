@@ -166,11 +166,7 @@ void readLayer(pack::Reader& reader, const StreamDirectory& store, uint32_t page
     auto block=std::make_shared<PixelPage>(reservation.take(size));
     auto& image=block->pixels;
     reader.select(range,size);
-    image.cutoff=reader.f32();
-    const auto mode=reader.u32();
-    require(image.cutoff>=0 && image.cutoff<=1 && mode<=1 && (!mode || !image.cutoff),
-            "Invalid indexed material mode");
-    image.decal=mode!=0;
+    pack::readSurface(reader,image,store.profiled);
     reader.array(image.color,size/2);
     reader.array(image.surface,size/2);
     reader.finishPage(range);

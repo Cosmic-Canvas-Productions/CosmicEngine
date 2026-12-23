@@ -121,6 +121,67 @@ void limits(float density) {
     check(!store.activeBytes(),"Worker payload remained after the reads");
 }
 
+void profiles() {
+    Fixture f;
+    auto first = f.create();
+    const auto recipe = read(f.recipe);
+    auto source = profiled(recipe);
+    write(f.recipe,source);
+    auto lib = cc::Library::open(f.recipe,first);
+    const cc::SurfaceProfile fabric{cc::SurfaceModel::Textile,.44f};
+    const cc::SurfaceProfile pane{cc::SurfaceModel::Glass,1,1.41f,.18f};
+    auto verify = [&](const auto& assets) {
+        const auto& a = *assets.materials()[0].data;
+        const auto& b = *assets.materials()[1].data;
+        check(a.profile == fabric && a.cutoff == .2f && b.profile == pane && b.cutoff == 0,
+              "Optical profile mismatch");
+        check(a.color == first->material(1)->data->color && b.surface == first->material(2)->data->surface,
+              "Optics changed a texture channel");
+    };
+    verify(*lib);
+    check(lib->stats().imagesDecoded == 0 && lib->stats().materialsReused == 0,
+          "Material profile changes should reuse channels only");
+    // Clone the original glTF, with its original material settings.
+    // The identical pixels must not alias incompatible surface models.
+    const auto extended = f.directory/"Extended.json";
+    write(f.source/"Copy.gltf",model());
+    const auto added = cc::Loader(2).addSource(f.recipe,"Source/Copy.gltf",extended,{},lib);
+    check(added->stats().pixelStreams == 4 && added->material(4)->data->profile == cc::SurfaceProfile{},
+          "Aliased materials with different optical properties");
+    verify(*cc::Library::open(extended));
+    auto index = f.root/"Profile.cindex";
+    cc::StreamPack::saveNew(*added,f.pack,index);
+    check(read(f.pack).at(7)==4,"Profile pack version");
+    verify(*cc::Library::open(f.pack));
+    auto store = cc::StreamPack::open(f.pack,index,first->stats().payloadBytes);
+    auto loaded = store.prepare(scene(1,{1,2}));
+    verify(*loaded);
+    check(store.activeBytes()==first->stats().payloadBytes,"Pack metadata charged as texture bytes");
+
+    auto alternate = change(source,R"("model":"textile","transmission":0.44)",
+                                   R"("model":"foliage","thickness":0.72)");
+    alternate = change(alternate,R"("model":"glass","ior":1.41,"opticalDepth":0.18)",
+                                 R"("model":"solid","wettable":0.15)");
+    write(f.recipe,alternate);
+    auto other = cc::Library::open(f.recipe,lib);
+    check(other->material(1)->data->profile == cc::SurfaceProfile{cc::SurfaceModel::Foliage,.72f} &&
+          other->material(2)->data->profile == cc::SurfaceProfile{cc::SurfaceModel::Solid,.15f},
+          "Foliage or wettable material ignored");
+    for (const auto& invalid : {change(source,"1.41","0.95"),change(source,"0.18","-0.1"),
+            change(source,"0.44","1.1"),change(source,"transmission","unknown"),
+            change(source,R"("model":"textile","transmission":0.44)",R"("model":"glass")"),
+            change(source,"glass","invalid"),change(alternate,"0.72","3"),change(alternate,"0.15","-1")}) {
+        write(f.recipe,invalid);
+        reject([&] { (void)cc::Library::open(f.recipe,lib); });
+    }
+    write(f.recipe,recipe);
+    auto original = cc::Library::open(f.recipe,lib);
+    const auto oldPack=f.root/"Standard.cpack";
+    original->saveNew(oldPack);
+    check(read(oldPack).at(7)==2 && original->material(2)->data->profile==cc::SurfaceProfile{},
+          "Did not restore original material format");
+}
+
 void aliases() {
     Fixture f;
     const auto first=f.create();
@@ -409,6 +470,7 @@ int main() {
     try {
         limits(0);
         limits(8);
+        profiles();
         aliases();
         plans();
         parallel();

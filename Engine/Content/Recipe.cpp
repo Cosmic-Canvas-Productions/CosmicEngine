@@ -42,6 +42,61 @@ static void writeModel(yyjson_mut_doc* doc, yyjson_mut_val* item, const ModelSou
     if (model.sceneIndex) allocated(yyjson_mut_obj_add_uint(doc,entry,"scene",*model.sceneIndex));
 }
 
+SurfaceProfile readSurface(yyjson_val* surface) {
+    SurfaceProfile result;
+    const auto model = text(yyjson_obj_get(surface,"model"));
+    auto number = [surface](const char* name, float fallback) {
+        auto* value = yyjson_obj_get(surface,name);
+        if (!value) return fallback;
+        require(yyjson_is_num(value),"Expected a numeric surface parameter");
+        return float(yyjson_get_num(value));
+    };
+    if (model == "solid") {
+        fields(surface,{"model","wettable"});
+        result.weight = number("wettable",1);
+    } else if (model == "glass") {
+        fields(surface,{"model","ior","opticalDepth"});
+        result.model = SurfaceModel::Glass;
+        result.ior = number("ior",result.ior);
+        result.opticalDepth = number("opticalDepth",0);
+    } else if (model == "textile") {
+        fields(surface,{"model","transmission"});
+        result.model = SurfaceModel::Textile;
+        result.weight = number("transmission",1);
+    } else if (model == "foliage") {
+        fields(surface,{"model","thickness"});
+        result.model = SurfaceModel::Foliage;
+        result.weight = number("thickness",1);
+    } else throw std::invalid_argument("Unknown material surface model");
+    require(result.valid(0,false),"Invalid material surface parameters");
+    return result;
+}
+
+void emitSurface(yyjson_mut_doc* doc, yyjson_mut_val* row, SurfaceProfile profile) {
+    if (profile == SurfaceProfile{}) return;
+    auto* entry = allocated(yyjson_mut_obj_add_obj(doc,row,"surface"));
+    auto model = [&](const char* name) { allocated(yyjson_mut_obj_add_str(doc,entry,"model",name)); };
+    switch (profile.model) {
+    case SurfaceModel::Solid:
+        model("solid");
+        allocated(yyjson_mut_obj_add_real(doc,entry,"wettable",profile.weight));
+        break;
+    case SurfaceModel::Glass:
+        model("glass");
+        allocated(yyjson_mut_obj_add_real(doc,entry,"ior",profile.ior));
+        allocated(yyjson_mut_obj_add_real(doc,entry,"opticalDepth",profile.opticalDepth));
+        break;
+    case SurfaceModel::Textile:
+        model("textile");
+        allocated(yyjson_mut_obj_add_real(doc,entry,"transmission",profile.weight));
+        break;
+    case SurfaceModel::Foliage:
+        model("foliage");
+        allocated(yyjson_mut_obj_add_real(doc,entry,"thickness",profile.weight));
+        break;
+    }
+}
+
 std::vector<Selection> selections(yyjson_val* list, bool mesh, size_t& total) {
     const auto count = yyjson_arr_size(list);
     require(yyjson_is_arr(list) && count <= (mesh ? maxMeshes : maxMaterials)-total,
@@ -53,8 +108,9 @@ std::vector<Selection> selections(yyjson_val* list, bool mesh, size_t& total) {
     yyjson_val* row{};
     yyjson_arr_foreach(list,i,n,row) {
         if (mesh) fields(row,{"id","name","select","materials"});
-        else fields(row,{"id","name","select"});
+        else fields(row,{"id","name","select","surface"});
         auto& item = result.emplace_back();
+        if (auto* surface = yyjson_obj_get(row,"surface")) item.profile = readSurface(surface);
         item.id = readId(yyjson_obj_get(row,"id"));
         const auto name = text(yyjson_obj_get(row,"name"));
         require(item.id && !name.empty() && name.size() <= 1024 && validUtf8(name),"Invalid resource ID or name");
@@ -89,6 +145,7 @@ void emit(yyjson_mut_doc* doc, yyjson_mut_val* list, const Selection& item) {
     else if (const auto* index = std::get_if<uint32_t>(&item.select))
         allocated(yyjson_mut_obj_add_uint(doc,row,"select",*index));
     else allocated(yyjson_mut_obj_add_null(doc,row,"select"));
+    emitSurface(doc,row,item.profile);
     if (!item.materials.empty()) {
         auto* array = allocated(yyjson_mut_obj_add_arr(doc,row,"materials"));
         for (auto id : item.materials) addId(doc,array,nullptr,id);

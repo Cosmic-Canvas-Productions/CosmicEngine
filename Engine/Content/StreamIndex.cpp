@@ -86,7 +86,7 @@ void readRows(Reader& index, StreamDirectory& store, bool shapes, uint64_t& end)
                     page.size<=maxCooked+maxCharts+28,"Invalid indexed mesh length");
         } else {
             const uint64_t size=uint64_t(store.textureSize)*store.textureSize*8;
-            require(page.size==size+16,"Invalid indexed material length");
+            require(page.size==size+store.layerHeader(),"Invalid indexed material length");
         }
         end=page.offset+page.size;
         pages.push_back(uint32_t(ranges.size()));
@@ -149,7 +149,8 @@ StreamPack StreamPack::open(const fs::path& path, const fs::path& index, uint64_
     Reader source(path,length,cancel);
     require(source.probe()==digest,"Content index pack identity mismatch");
     source.raw(header.data(),header.size());
-    if (header.back()==sharedFormat) header.back()=magic.back();
+    const bool profiled=header.back()==surfaceFormat;
+    if (profiled || header.back()==sharedFormat) header.back()=magic.back();
     require(header==magic,"Unsupported indexed content pack");
     const uint32_t side=source.u32();
     const float density=source.f32();
@@ -157,6 +158,7 @@ StreamPack StreamPack::open(const fs::path& path, const fs::path& index, uint64_
     const std::string catalog=source.text(32*MiB);
     require(source.hash.finish()==prefix,"Content catalog checksum mismatch");
     auto result=std::make_shared<StreamDirectory>(fs::absolute(path),scene::AssetCatalog::decode(catalog),limit);
+    result->profiled=profiled;
     result->textureSize=side;
     result->density=density;
     result->layout.bytes=length;

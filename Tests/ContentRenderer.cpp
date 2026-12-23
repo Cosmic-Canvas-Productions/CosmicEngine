@@ -393,6 +393,31 @@ void verify(unsigned cycles, bool rays) {
     await(assets.requestReload(),ReloadState::Patched);
     session.leavePlay(session.revision());
     check(capture() == initial && session.selection() == childId,"Did not restore authored scene");
+    // Identical color and surface bytes can still require different
+    // pipelines, ray visibility and double-sided lighting charts.
+    const auto finish = profiled(recipe);
+    write(f.recipe,finish);
+    const auto optical = await(assets.requestReload(),ReloadState::Replaced);
+    const auto table = assets.target().materials();
+    check(!optical.patchedBytes && !optical.stats.imagesDecoded && table.size() == 2 &&
+          table[0].thinSheet && table[0].alphaCutoff == .2f && table[0].parameters.z == .44f &&
+          table[1].pane && !table[1].castShadow && table[1].alphaBlend &&
+          table[1].parameters.z == -1.41f && table[1].parameters.w == -.18f,"Incorrect optical material binding");
+    const auto glass = capture();
+    check(glass != initial,"Assigned profiles left unmodified pixels");
+    write(f.recipe,change(finish,"1.41","4.1"));
+    await(assets.requestReload(),ReloadState::Failed);
+    check(capture()==glass,"A rejected material profile changed the image");
+    write(f.recipe,change(finish,R"("model":"textile","transmission":0.44)",
+                                R"("model":"foliage","thickness":0.63)"));
+    await(assets.requestReload(),ReloadState::Replaced);
+    const auto leaf = assets.target().materials()[0];
+    check(leaf.thinSheet && leaf.parameters.z == .63f && capture()!=glass,
+          "Leaf response did not replace fabric");
+    write(f.recipe,recipe);
+    await(assets.requestReload(),ReloadState::Replaced);
+    check(capture() == initial && session.selection() == childId,"Surface profile reload did not round trip");
+
     const auto obsolete = assets.requestReload();
     session.setCatalog(session.revision(),original->catalog());
     await(obsolete,ReloadState::Stale);

@@ -98,6 +98,7 @@ struct Selection {
     // null selects the implicit glTF material
     std::variant<std::monostate,uint32_t,std::string> select;
     std::vector<AssetId> materials;
+    SurfaceProfile profile;
 };
 struct Source {
     std::string file;
@@ -198,6 +199,7 @@ struct Paint {
     std::array<float,4> color{1,1,1,1};
     float metallic = 1, roughness = 1, normalScale = 1, cutoff{};
     bool decal{};
+    SurfaceProfile profile;
     Image base, surface, normal;
     bool textured() const noexcept {
         return base.storage != Image::Storage::None || surface.storage != Image::Storage::None ||

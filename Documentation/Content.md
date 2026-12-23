@@ -50,6 +50,25 @@ The current importer targets rigid meshes from [glTF 2.0](https://registry.khron
 - Opaque surfaces and alpha masks are supported. Explicit `--approximate` on project creation allows reported compromises such as an alpha blend rendered as a decal, omitted vertex colors, emission or baked occlusion, and core material fallbacks. Read every warning before accepting a result. The option never enables unsupported required extensions, compression, skinning, morph targets, material texture transforms or alternate sampling modes.
 - The ordinary project importer handles geometry and materials. It does not transfer animation timelines, glTF cameras, lighting rigs or arbitrary scene extras. Use Cosmic cameras, lights and scripts in the authored scene. Use the separate [character importer](Animation.md) for a skinned model and its clips.
 
+### Surface models
+
+The optional `surface` object on a recipe's **material binding** selects how the standard renderer uses its textures. Leaving it out gives a solid surface with full response to wet weather. This works with existing project models. In a source with several materials you can choose separately for each ID.
+
+```json
+{"id":"7","name":"Window","select":0,"surface":{"model":"glass","ior":1.52,"opticalDepth":0.12}}
+```
+
+| Model | Parameters and defaults | Texture use |
+|---|---|---|
+| `solid` | `wettable` 1, range 0–1 | Metallic-roughness. Water collects on eligible opaque surfaces only. |
+| `glass` | `ior` 1.52, range 1–3. `opticalDepth` 0, range 0–10,000 | One smooth, parallel-sided pane with neutral absorption. The maps stay available for editing. No alpha cutoff. |
+| `textile` | `transmission` 1, range 0–1 | Woven sheen and transmission. The metallic channel controls metal thread. |
+| `foliage` | `thickness` 1, range 0–1 | Scales the thickness map in the metallic channel. Use the base alpha and cutoff for cutouts. |
+
+Optical depth is the product of absorption per metre and pane thickness in metres. A value of 0.693 attenuates a straight pass to about half its incident energy before interface reflection. Use a single sheet for a window. A closed mesh crosses multiple panes. Decals require the default profile. These settings are Cosmic recipe data and do not silently enable unsupported glTF extensions.
+
+The pack writer retains formats 2 and 3 for default materials. Format 4 carries the model, weight, IOR and optical depth per physical layer. These values participate in layer sharing, reload and validation in both the eager and streamed readers.
+
 ### IDs, changes and recovery
 
 A generated recipe uses a unique source name where possible. Unnamed or ambiguous resources use indices. Keep index-selected resources in stable order or update their selectors explicitly. New source names do not change authored IDs automatically. IDs are decimal strings in JSON. Do not recycle an ID for an unrelated asset.

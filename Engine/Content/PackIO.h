@@ -9,6 +9,7 @@ namespace cosmic::content::detail::pack {
 // scalar streams and the tightly packed vertex, section and chart formats.
 inline constexpr std::array<uint8_t,8> magic{'C','O','S','P','A','C','K',2};
 inline constexpr uint8_t sharedFormat = 3;
+inline constexpr uint8_t surfaceFormat = 4;
 inline constexpr uint64_t maxPack = maxCooked+maxCharts+128*MiB;
 static_assert(std::is_trivially_copyable_v<Vertex> && sizeof(float) == 4 &&
               offsetof(Vertex,normal) == 12 && offsetof(Vertex,uv) == 24 && offsetof(Vertex,uv1) == 32);
@@ -163,4 +164,21 @@ struct Reader {
         require(verify() == expected,"Content pack changed while reading");
     }
 };
+
+// Version 4 retains owner indices and adds the optical profile to each
+// physical layer. Both the full reader and the indexed reader validate
+// it before loading either texture.
+inline void readSurface(Reader& reader, Pixels& image, bool profiled) {
+    image.cutoff = reader.f32();
+    const auto flags = reader.u32();
+    require(flags <= 1,"Unknown packed material mode");
+    image.decal = flags != 0;
+    if (profiled) {
+        image.profile.model = SurfaceModel(reader.u32());
+        image.profile.weight = reader.f32();
+        image.profile.ior = reader.f32();
+        image.profile.opticalDepth = reader.f32();
+    }
+    require(image.profile.valid(image.cutoff,image.decal),"Invalid packed material parameters");
+}
 } // namespace cosmic::content::detail::pack

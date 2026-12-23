@@ -19,10 +19,24 @@ void ModelUpload::appendMaterials(std::span<const Material> materials,uint32_t s
         const auto& pixels=*material.data;
         const auto slot=material.storage.slot;
         if (slot==layers.size()) layers.push_back({{side,pixels.color},{side,pixels.surface}});
-        // An authored wetness value should reach solid surfaces in library,
-        // streamed and character scenes. Cutouts and decals cannot pool water.
-        table.push_back(pixels.decal ? standard::decal(slot) :
-            standard::opaque(slot,{.wettable=pixels.cutoff>0 ? 0.f : 1.f,.cutoff=pixels.cutoff}));
+        const auto& profile=pixels.profile;
+        if (pixels.decal) table.push_back(standard::decal(slot));
+        else switch (profile.model) {
+        case SurfaceModel::Solid:
+            table.push_back(standard::opaque(slot,{pixels.cutoff>0 ? 0.f : profile.weight,pixels.cutoff}));
+            break;
+        case SurfaceModel::Glass:
+            // ThinPane multiplies these two fields. The recipe already
+            // stores their product, independent of geometry scale.
+            table.push_back(standard::glass(slot,{profile.ior,1,profile.opticalDepth}));
+            break;
+        case SurfaceModel::Textile:
+            table.push_back(standard::textile(slot,{profile.weight,pixels.cutoff}));
+            break;
+        case SurfaceModel::Foliage:
+            table.push_back(standard::foliage(slot,{profile.weight,pixels.cutoff}));
+            break;
+        }
     }
 }
 
@@ -193,7 +207,7 @@ bool retainGeometry(Job& job, const Library& after) {
         if (before.materials()[i].storage != after.materials()[i].storage) return false;
         const auto& a = *before.materials()[i].data;
         const auto& b = *after.materials()[i].data;
-        if (a.cutoff != b.cutoff || a.decal != b.decal) return false;
+        if (a.cutoff != b.cutoff || a.decal != b.decal || a.profile != b.profile) return false;
     }
     for (uint32_t i = 0; i < after.materials().size(); ++i) {
         const auto stream = after.materials()[i].storage;
