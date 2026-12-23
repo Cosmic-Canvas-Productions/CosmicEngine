@@ -10,6 +10,7 @@ foreach ($round in 1,2) {
     # Two distinct runs with a missing interval, one legit zero-length interval,
     # one submission with no timing report and a wait two calls after the cut.
     $last = if ($round -eq 1) { 47 } else { 6 }
+    $lastGpu = if ($round -eq 1) { 38 } else { 14 }
     $lines = @(
         'Frame,Phase,FrameMs,GpuMs,IntervalMs,TimingRequested,TimingReported,QueueEndNs,DequeuedNs,FirstPixelOutNs,FirstPixelVisibleNs,QueueEndMs,DequeuedMs,FirstPixelOutMs,FirstPixelVisibleMs,cosmic.gather',
         '1,first,401,398,,1,1,1,,1,,,,,,12',
@@ -17,11 +18,11 @@ foreach ($round in 1,2) {
         '3,steady,10,9,10,1,1,10,,2,,5,,0,,3',
         '4,cut,15,12,16,1,1,20,,10,,10,,8,,4',
         '5,steady,14,12,15,1,0,,,,,,,,,2',
-        "6,steady,$last,14,17,1,1,40,,18,,,,,,1"
+        "6,steady,$last,$lastGpu,17,1,1,40,,18,,,,,,1"
     )
     Set-Content -LiteralPath (Join-Path $folder $timeline) -Value $lines -Encoding utf8
     $files += [pscustomobject]@{
-        Profile='Play'; Timeline=$timeline; Round=$round; Arguments='--frames 6'; Feedback='active';
+        Profile='Play'; Visibility='hardware'; Indirect='surface'; Timeline=$timeline; Round=$round; Arguments='--frames 6'; Feedback='active';
         AllocatedMiB=300+$round; SteadyFrames=3; CameraCuts=1; RendererSHA256='abc'; Driver='v1'
     }
 }
@@ -29,6 +30,11 @@ $files | Export-Csv -LiteralPath $manifest -NoTypeInformation -Encoding utf8
 $result = & $tool $folder -Pass cosmic.gather
 if ($result.Runs -ne 2 -or $result.Frames -ne 12 -or $result.Steady -ne 6 -or $result.AllocatedMiB -ne 302 -or
     $result.FrameMedianMs -ne 10 -or $result.FrameP95Ms -ne 47 -or $result.GpuMedianMs -ne 12 -or
+    $result.Visibility -ne 'hardware' -or $result.Indirect -ne 'surface' -or
+    $result.GpuOver60Hz -ne 1 -or $result.GpuOver30Hz -ne 1 -or
+    $result.GpuMeanMs -ne (94/6) -or $result.FrameMeanMs -ne (101/6) -or
+    $result.CutGpuCount -ne 2 -or $result.CutGpuMaxMs -ne 12 -or $result.CutGpuMeanMs -ne 12 -or
+    $null -ne $result.FirstPixelVisibleMeanMs -or
     $result.CutPeakCount -ne 2 -or $result.CutPeakMedianMs -ne 15 -or $result.CutPeakMaxMs -ne 47 -or
     $result.Over30Hz -ne 1 -or $result.Over60Hz -ne 1 -or $result.'cosmic.gatherMedianMs' -ne 2 -or
     $result.Requests -ne 6 -or $result.Reports -ne 4 -or $result.FirstPixelOutSamples -ne 4 -or
@@ -52,7 +58,24 @@ function Test-ManifestRejection([string] $field, $value, [string] $message) {
 Test-ManifestRejection Round 1 'Duplicate run'
 Test-ManifestRejection RendererSHA256 'other' 'Different RendererSHA256'
 Test-ManifestRejection Driver 'v2' 'Different Driver'
+Test-ManifestRejection Visibility 'raster' 'Different Visibility'
+Test-ManifestRejection Indirect 'volume' 'Different Indirect'
 Test-ManifestRejection Arguments '--frames 15' 'Different Arguments'
 Test-ManifestRejection SteadyFrames 8 'Incomplete timeline'
 $files | Export-Csv -LiteralPath $manifest -NoTypeInformation -Encoding utf8
+# A device without timestamps cannot report zero GPU cost or zero misses.
+foreach ($file in $files) {
+    $path = Join-Path $folder $file.Timeline
+    $fixture = [System.IO.File]::ReadAllLines($path)
+    for ($i=1; $i -lt $fixture.Count; ++$i) {
+        $parts = $fixture[$i].Split(',')
+        $parts[3] = ''
+        $fixture[$i] = $parts -join ','
+    }
+    Set-Content -LiteralPath $path -Value $fixture -Encoding utf8
+}
+$missing = & $tool $folder
+if ($missing.GpuCount -ne 0 -or $missing.CutGpuCount -ne 0 -or $null -ne $missing.CutGpuMeanMs -or
+    $null -ne $missing.GpuOver60Hz -or $null -ne $missing.GpuOver30Hz -or $null -ne $missing.GpuMeanMs -or
+    $missing.FrameMeanMs -ne $result.FrameMeanMs) { throw 'Incorrect handling of missing GPU clocks' }
 Write-Host 'Pooled frame intervals, cut windows, driver coverage and incompatible runs passed'

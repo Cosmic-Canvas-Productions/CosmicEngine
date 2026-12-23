@@ -173,4 +173,8 @@ $rows | Format-Table Profile, Round, Presentation, Raster, Resolution, FrameMedi
 if ($PresentTiming) {
     $rows | Format-Table Profile, Round, Feedback, Requests, Reports, FirstPixelOutSamples, FirstPixelOutCount, FirstPixelOutMedianMs, FirstPixelOutP95Ms
 }
+# Summarize after collection so reading a large timeline never warms
+# the filesystem cache between timed runs. Pool frames across repeats.
+& "$PSScriptRoot/SummarizeRenderer.ps1" -Directory $destination |
+    Export-Csv -LiteralPath (Join-Path $destination 'Pooled.csv') -NoTypeInformation -Encoding utf8
 Write-Host "Results in $destination"

@@ -14,6 +14,7 @@ $ErrorActionPreference = 'Stop'
 function Add-Distribution($OutputRow, [string] $Label, [System.Collections.Generic.List[double]] $Times) {
     $Times.Sort()
     $OutputRow[$Label + 'Count'] = $Times.Count
+    $OutputRow[$Label + 'MeanMs'] = if ($Times.Count) { [System.Linq.Enumerable]::Average($Times) }
     foreach ($percent in 50,95,99,100) {
         $name = switch ($percent) { 50 { 'Median' } 100 { 'Max' } default { "P$percent" } }
         $value = if ($Times.Count) { $Times[[int][math]::Ceiling($Times.Count*$percent/100.0)-1] }
@@ -21,6 +22,7 @@ function Add-Distribution($OutputRow, [string] $Label, [System.Collections.Gener
     }
 }
 
+$identity = 'Arguments','Device','Driver','Presentation','Raster','Resolution','RendererSHA256','Visibility','Indirect'
 foreach ($folder in $Directory) {
     $manifest = Import-Csv -LiteralPath (Join-Path $folder 'Results.csv')
     if (!$manifest) { throw "No recorded measurements in $folder" }
@@ -28,7 +30,7 @@ foreach ($folder in $Directory) {
         if ($Profile.Count -and $group.Name -notin $Profile) { continue }
         $first = $group.Group[0]
         $out = [ordered]@{ Directory = $folder; Profile = $first.Profile; Runs = $group.Count }
-        foreach ($key in 'Arguments','Device','Driver','Presentation','Raster','Resolution','RendererSHA256') {
+        foreach ($key in $identity) {
             if ($first.PSObject.Properties[$key]) { $out[$key] = $first.$key }
         }
         $out.AllocatedMiB = 0.0
@@ -44,12 +46,14 @@ foreach ($folder in $Directory) {
         $samples = @{}
         foreach ($key in $columns.Keys) { $samples[$key] = [System.Collections.Generic.List[double]]::new() }
         $peaks = [System.Collections.Generic.List[double]]::new()
+        $cutGpu = [System.Collections.Generic.List[double]]::new()
+        $out.GpuOver60Hz = $out.GpuOver30Hz = 0
         $seen = @{}
         $out.Frames = $out.Steady = $out.Over60Hz = $out.Over30Hz = 0
         if ($feedback) { $out.Requests = $out.Reports = 0 }
 
         foreach ($run in $group.Group) {
-            foreach ($key in 'Arguments','Device','Driver','Presentation','Raster','Resolution','RendererSHA256') {
+            foreach ($key in $identity) {
                 if ($out.Contains($key) -and $run.$key -cne $first.$key) { throw "Different $key in $($run.Timeline)" }
             }
             if ($seen.ContainsKey($run.Round) -or $seen.ContainsKey($run.Timeline)) { throw "Duplicate run in $folder" }
@@ -82,6 +86,12 @@ foreach ($folder in $Directory) {
                 if ($phase -eq 'cut') {
                     ++$cuts
                     $peaks.Add($ms)
+                    $value = $cells[$fields.GpuMs]
+                    if ($value) {
+                        $number = [double]$value
+                        if (!($number -ge 0 -and $number -le [double]::MaxValue)) { throw "Invalid cut GPU time in $file" }
+                        $cutGpu.Add($number)
+                    }
                     $tail = 2
                 } elseif ($tail) {
                     $peaks[$peaks.Count-1] = [math]::Max($peaks[$peaks.Count-1],$ms)
@@ -104,6 +114,10 @@ foreach ($folder in $Directory) {
                     $number = [double]$value
                     if (!($number -ge 0 -and $number -le [double]::MaxValue)) { throw "Invalid $key in $file" }
                     $samples[$key].Add($number)
+                    if ($key -eq 'Gpu') {
+                        if ($number -gt 1000/60) { ++$out.GpuOver60Hz }
+                        if ($number -gt 1000/30) { ++$out.GpuOver30Hz }
+                    }
                 }
             }
             if ($steady -ne [int]$run.SteadyFrames -or $cuts -ne [int]$run.CameraCuts -or
@@ -112,6 +126,8 @@ foreach ($folder in $Directory) {
             $out.Frames += $index
         }
         foreach ($key in $columns.Keys) { Add-Distribution $out $key $samples[$key] }
+        if (!$samples.Gpu.Count) { $out.GpuOver60Hz = $out.GpuOver30Hz = $null }
+        Add-Distribution $out 'CutGpu' $cutGpu
         Add-Distribution $out 'CutPeak' $peaks
         [pscustomobject]$out
     }
