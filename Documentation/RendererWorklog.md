@@ -44,6 +44,8 @@ For a second workload, the native 1440p palace without the animated garden moved
 
 The largest reductions at native High came from surface capture (5.75 → 3.15 ms), indirect transport (3.20 → 1.86 ms), the camera gather (10.15 → 8.01 ms) and light filtering (2.87 → 1.93 ms). Direct lighting fell from 4.23 to 3.68 ms. The gather still accounts for roughly a third of the frame.
 
+The benchmark also measures the scene and render calls together. That offscreen frame time averaged 24.87 ms for High and 14.39 ms for Performance. For Performance, the 95th percentile was 15.55 ms and 696 of 710 steady frames stayed within 16.67 ms by this measure.
+
 ### Longer tour and 4K output
 
 These are separate single runs. The 1440p tour lasts 915 frames with five cuts. The 4K tour uses the first 365 frames with two cuts, matching the paired benchmark above. Both exclude the first eight frames and report cuts separately. Each profile links to its raw timestamps.
@@ -62,6 +64,23 @@ These are separate single runs. The 1440p tour lasts 915 frames with five cuts. 
 On the longer tour, 1440p Performance missed 16.67 ms on six steady frames and four cuts. The camera gather cost 2.70 ms in motion and 7.94 ms on cuts. At native 4K, High spent 17.24 ms on gather alone. Even Balanced at 50% input missed the 4K 60 Hz target. For a demanding scene like this one, start at 1440p Performance. At 4K, Performance is closer to a 30 Hz budget, with both cuts over 33.33 ms.
 
 Raster is sensitive to camera position. The third camera accounted for 156 of its 175 steady misses, with the lighting pass taking 11.89 ms versus 4.09 ms in the fourth camera. The complete tour matters when comparing these modes.
+
+### Studio Game view in Play
+
+The [Meridian sample](../Samples/Games/Meridian/Assets/Game.scene.json) ran at 2560 × 1440 output with ray tracing, surface GI, statistics and Vulkan synchronization validation. The tests used the actual Windows editor on a separate desktop. Arrival means Studio accepted a bitmap. The display, compositor and input latency are outside this measurement.
+
+| Game view | Input | Mean GPU | GPU p95 | Worker median | Bitmap copy median | Arrival p95 | Arrivals/s |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [High before](../out/Tests/RendererNight-1265303/studio-high-qhd-01/Lifetime/Renderer.json) | 2560 × 1440 | 13.79 ms | 14.41 ms | 18.19 ms | 0.87 ms | 34.49 ms | 30.00 |
+| [High now](../out/Tests/RendererNight-1265303/studio-high-qhd-02/Lifetime/Renderer.json) | 2560 × 1440 | 14.74 ms | 15.51 ms | 19.49 ms | 0.97 ms | 22.58 ms | 48.17 |
+| [Performance before](../out/Tests/RendererNight-1265303/studio-perf-qhd-01/Lifetime/Renderer.json) | 1707 × 960 | 8.65 ms | 8.90 ms | 12.84 ms | 0.90 ms | 17.44 ms | 59.97 |
+| [Performance now](../out/Tests/RendererNight-1265303/studio-perf-qhd-02/Lifetime/Renderer.json) | 1707 × 960 | 8.00 ms | 9.25 ms | 12.79 ms | 0.94 ms | 18.35 ms | 60.00 |
+
+Here “before” means immediately before the Play scheduling change in `44f2f6e`. Both earlier tests used 120 Play/Stop cycles and 7,200 timed frames per preset. Both follow-ups used 24 cycles and 3,600 timed frames each. Each test included a further 120 warmup frames in sustained Play. All four kept one renderer across the Scene and Game tabs and recorded zero dropped simulation ticks.
+
+High's [old](../out/Tests/RendererNight-1265303/studio-high-qhd-01/Lifetime/Samples.json) and [new](../out/Tests/RendererNight-1265303/studio-high-qhd-02/Lifetime/Samples.json) intervals show why frame delivery improved despite a higher GPU mean. Subtract the worker and copy time from each interval and the median remainder falls from 14.21 to about 0.06 ms. A draw that runs past a scheduled preview can now begin the latest eligible frame upon delivery. The 120 Hz simulation still runs independently. The [preview limit test](../out/Tests/RendererNight-1265303/studio-cadence-final-01/Studio/Cadence.json) also verified automatic, 15, 30, 60 and 120 Hz and simultaneous Game and Scene rates.
+
+The Scene and Game views can now hand off a renderer when switching between presets at the same output size. In a separate [12-cycle test](../out/Tests/RendererNight-1265303/transfer-qhd-after-01/Lifetime/Lifetime.json) first Play fell from 2.54 s to 136 ms and the working set after returning to Edit fell from 1,490 to 824 MiB. The tradeoff was slower repeated switches. Launch and Stop took about 98 ms each at the median during quick repeats, up from 77 and 55 ms [before reuse](../out/Tests/RendererNight-1265303/transfer-qhd-before-01/Lifetime/Lifetime.json).
 
 ## Image quality
 
@@ -284,3 +303,4 @@ Surface capture and transport averaged 8.95 ms native and 8.92 ms reconstructed.
 - **16:07 UTC** · The [1440p High editor run](../out/Tests/RendererNight-1265303/studio-high-qhd-01/Lifetime/Lifetime.json) passed 120 cycles and 7,200 timed frames with one renderer, 242 transfers and no dropped simulation ticks. The GPU averaged 13.79 ms, but the worker took 18.19 ms at the median. Waiting until the next preview notification stretched the median interval to 33.33 ms. The candidate change checks for a newer Play revision when the worker delivers its image. The central Release rebuild passed with zero warnings and errors. Testing sustained delivery, requested limits and hidden views next.
 - **16:08 UTC** · Completed 5,120 more frames across four 915-frame tours and four 365-frame 4K runs. Added each raw CSV, steady mean and p95, cut maximum, budget misses and renderer allocations to the [extended results](#longer-tour-and-4k-output). The same adaptive cuts, fog and deforming assets are enabled throughout. All cases ran serially on the central Release renderer.
 - **16:09 UTC** · The [new High Play timing](../out/Tests/RendererNight-1265303/studio-high-qhd-02/Lifetime/Lifetime.json) passed 24 cycles and 3,600 frames. On a completed draw, Studio now requests the latest eligible Play frame if the world advanced, using the existing per-view tick limit and visibility checks. Bitmap arrivals improved from 30.00 to 48.17/s. Median interval fell from 33.33 to 20.57 ms. No simulation ticks were lost. The [cadence checks](../out/Tests/RendererNight-1265303/studio-cadence-final-01/Studio/Cadence.json) passed automatic, 15, 30, 60 and 120 Hz, independent split rates, hidden views, minimizing and Stop. A minimized window advanced 61 ticks without drawing.
+- **16:11 UTC** · The [new Performance timing](../out/Tests/RendererNight-1265303/studio-perf-qhd-02/Lifetime/Lifetime.json) passed 24 cycles and 3,600 frames in 60.005 s of steady Play with 7,200 simulation ticks and zero lost. The slowest arrival took 22.82 ms. Arrival p95 rose from 17.44 to 18.35 ms. The two samples had similar mean pacing. All four Play runs now have per-pass GPU, worker, copy and arrival comparisons [above](#studio-game-view-in-play).
