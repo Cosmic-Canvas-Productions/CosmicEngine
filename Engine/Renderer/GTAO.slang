@@ -35,13 +35,23 @@ float3 viewPosition(float2 uv, float z) {
     return float3((2 * uv - 1) * ao.tanHalfFov, -1) * z;
 }
 
-float3 viewNormal(int2 p) {
-    float3 n = decodeNormal(normalImage.Load(int3(p, 0)).xy);
+float3 worldNormal(int2 p) {
+    return decodeNormal(normalImage.Load(int3(p, 0)).xy);
+}
+
+float3 viewNormal(float3 n) {
     return mul(ao.worldToView, float4(n, 0)).xyz;
 }
 
 bool insideImage(int2 p) {
     return all(p >= 0) && all(p < int2(ao.extent));
+}
+
+// Filtered surface GI uses occlusion to guide reconstruction. Retain
+// the full horizon estimate on cuts, during warmup, and when used
+// directly by the material.
+bool guidingContacts() {
+    return (camera.flags & 3u) == 3u && camera.phase >= 12 && camera.history != 0;
 }
 
 // Integrate cos(theta - normalAngle) * sin(theta) from the eye direction
@@ -74,7 +84,7 @@ float confidence(int2 p, float z, float3 normal, float footprint) {
         int2 q = p + steps[i];
         if (!insideImage(q)) continue;
         float other = pyramid.Load(int3(q, 0)).y;
-        float similarity = smoothstep(0.45, 0.95, dot(normal, viewNormal(q)));
+        float similarity = smoothstep(0.45, 0.95, dot(normal, worldNormal(q)));
         sum += similarity * (1 - smoothstep(footprint, 5 * footprint, abs(z - other)));
     }
     return 0.25 * sum;
@@ -95,8 +105,7 @@ float2 gtaoPS(float4 position : SV_Position) : SV_Target {
     if (z <= 0) return float2(1, 0);
     float3 point = viewPosition(position.xy * camera.texel, z);
     float3 v = normalize(-point);
-    float3 n = viewNormal(p);
-    float front = max(dot(v, n), 0.0);
+    float3 n = worldNormal(p);
     float footprint = -2.0 * z * ao.tanHalfFov.y * camera.texel.y;
     float edge = confidence(p, z, n, footprint);
     float radiusPx = ao.radius / footprint;
@@ -105,14 +114,19 @@ float2 gtaoPS(float4 position : SV_Position) : SV_Target {
     // Rotate a uniform set of half-circles about the local view ray, then
     // project each search direction onto the screen. This keeps slices
     // uniformly spaced even near the sides of a wide field of view.
+    n = viewNormal(n);
+    float front = max(dot(v, n), 0.0);
     float inv = 1.0 / (1.0 + v.z);
     float3 basisX = float3(1 - v.x * v.x * inv, -v.x * v.y * inv, -v.x);
     float3 basisY = float3(-v.x * v.y * inv, 1 - v.y * v.y * inv, -v.y);
     float2 noise = samplePhase(uint2(p));
     float3 origin = point + v * (0.025 * footprint);
     float integral = 0, open = 0;
+    bool guide = guidingContacts();
+    int slices = guide ? 2 : 3;
     [unroll] for (int i = 0; i < 3; ++i) {
-        float angle = (float(i) + noise.x) * (pi / 3);
+        if (i >= slices) break;
+        float angle = (float(i) + noise.x) * (pi / float(slices));
         float3 t = cos(angle) * basisX + sin(angle) * basisY;
         float2 axis = (t.xy - v.xy * (t.z / v.z)) * float2(1, -1);
         float lateral = dot(t, n);
@@ -140,19 +154,25 @@ float2 gtaoSpatialPS(float4 position : SV_Position) : SV_Target {
     if (camera.debug == 9) return center.yy;
     float z = pyramid.Load(int3(p, 0)).y;
     if (z <= 0) return center;
-    float3 point = viewPosition(position.xy * camera.texel, z);
-    float3 normal = viewNormal(p);
+    float3 normal = worldNormal(p);
+    float3 n = viewNormal(normal);
     float footprint = -2.0 * z * ao.tanHalfFov.y * camera.texel.y;
+    // A neighbor lies along the center ray plus the angular offset of
+    // this tap. Project both onto the plane once. Normal agreement is
+    // invariant under the camera rotation, so keep it in world space.
+    float3 ray = viewPosition(position.xy * camera.texel, 1);
+    float2 step = (2 * ao.tanHalfFov * camera.texel) * n.xy / footprint;
+    float slope = dot(ray,n) / footprint;
     float sum = center.x, weight = 1;
-    for (int y = -2; y <= 2; ++y) {
-        for (int x = -2; x <= 2; ++x) {
+    int radius = guidingContacts() ? 1 : 2;
+    for (int y = -radius; y <= radius; ++y) {
+        for (int x = -radius; x <= radius; ++x) {
             int2 q = p + int2(x, y);
             if ((x == 0 && y == 0) || !insideImage(q)) continue;
             float depth = pyramid.Load(int3(q, 0)).y;
             if (depth <= 0 || abs(depth - z) > 8 * footprint) continue;
-            float3 delta = viewPosition((float2(q) + 0.5) * camera.texel, depth) - point;
-            float plane = dot(delta, normal) / footprint;
-            float agreement = saturate(dot(normal, viewNormal(q)));
+            float plane = (depth - z) * slope + depth * dot(step,float2(x,y));
+            float agreement = saturate(dot(normal, worldNormal(q)));
             float2 sampleAO = rawAO.Load(int3(q, 0));
             float w = exp2(-0.45 * float(x*x + y*y) - 3 * plane * plane);
             w *= agreement * agreement * agreement * agreement * lerp(0.2, 1.0, min(center.y, sampleAO.y));
