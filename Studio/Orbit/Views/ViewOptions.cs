@@ -61,6 +61,7 @@ internal sealed partial class WorldView
             return box;
         }
         PathControls();
+        LightGroupControls();
         statBox=Add(stats,HorizontalAlignment.Left,VerticalAlignment.Top);
         actionBox=Add(action,HorizontalAlignment.Center,VerticalAlignment.Bottom);
         modeBox=Add(modeText,HorizontalAlignment.Right,VerticalAlignment.Bottom);
@@ -108,6 +109,7 @@ internal sealed partial class WorldView
         ToolTip.SetTip(volume,"Use a faster, coarser grid for indirect light and keep ray-traced direct shadows where available.");
         Option(menu,"Use raster lighting",()=>Configure(Settings with {Raster=!Settings.Raster}),
             Settings.Raster || session.Options.Raster,!session.Options.Raster && Settings.Shading==Shading.Lit);
+        LightGroupMenu(menu);
         PathMenu(menu);
         var sizes=Option(menu,"Render size");
         foreach (var size in Enum.GetValues<ViewSize>())
@@ -212,6 +214,7 @@ internal sealed partial class WorldView
                     Configure(Settings with {Shading=mode,Parallel=Settings.Parallel && !ViewOptions.NeedsPerspective(mode)}),
                     Settings.Shading==mode);
             menu.Items.Add(new Separator());
+            LightGroupMenu(menu);
             Option(menu,"Scene lighting and exposure…",()=>session.ShowLighting?.Invoke());
         });
         tools.Children.Add(ActionButton("Frame",()=>session.Try(FrameSelected),"Frame selection and set orbit pivot   F",true));

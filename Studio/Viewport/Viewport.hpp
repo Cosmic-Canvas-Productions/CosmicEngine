@@ -83,6 +83,7 @@ private:
     std::optional<cosmic::scene::EnvironmentSettings> displayedLighting;
     std::vector<cosmic::PointLight> displayedLights;
     bool previewedLamps{};
+    uint32_t displayedGroup{};
     std::optional<cosmic::PickHit> picked;
     std::optional<cosmic::CameraFrame> latest;
     std::vector<cosmic::InstanceHandle> hidden;

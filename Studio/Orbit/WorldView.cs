@@ -141,9 +141,10 @@ internal sealed partial class WorldView : IDisposable
             // Let the Play command finish selecting its destination tab.
             // A Scene still visible in another split renders normally.
             playing=session.State.Playing;
-            if (playing && PathGoal!=0)
+            if (playing && (PathGoal!=0 || LightingGroup!=LightGroup.All))
             {
                 ClearPaths();
+                ClearLightGroup();
                 epoch=++CameraVersion;
                 cut=dirty=true;
             }
@@ -195,6 +196,13 @@ internal sealed partial class WorldView : IDisposable
     {
         if (disposed || Failed || channel.Busy) return;
         var state=session.Project.State;
+        if (LightingGroup!=LightGroup.All && (state.Playing || Settings.Shading!=Shading.Lit ||
+            state.Revision.Generation!=Shown.Stamp.Generation))
+        {
+            ClearLightGroup();
+            epoch=++CameraVersion;
+            cut=dirty=true;
+        }
         if (PathGoal!=0 && (state.Playing || !SupportsReference))
         {
             ClearPaths();
@@ -234,6 +242,7 @@ internal sealed partial class WorldView : IDisposable
             ? session.LightPreview : null;
         if (!state.Playing && Settings.Shading==Shading.Lit && light==null) flags|=DisplayRequest.SettleLighting;
         if (trace) flags|=DisplayRequest.Reference;
+        flags|=(uint)LightingGroup<<(int)DisplayRequest.LightGroupShift;
         var request=new DisplayRequest((uint)renderWidth,(uint)renderHeight,flags,
             trace ? (refine ? PathBatch() : 1u) :
             Settings.Shading!=Shading.Lit || light!=null ? 1u :

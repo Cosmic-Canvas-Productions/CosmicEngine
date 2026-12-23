@@ -10,7 +10,8 @@ internal readonly record struct Pose(Vector3 Eye, Vector3 Target, Vector3 Up, fl
 internal readonly record struct DisplayRequest(uint Width, uint Height, uint Flags, uint Samples,
     Pose Orbit = default, Vector2 Pointer = default)
 {
-    internal const uint Free = 1, Pick = 2, Cut = 4, Snapshot = 8, SettleLighting=16, Reference=32, Orthographic=256;
+    internal const uint Free = 1, Pick = 2, Cut = 4, Snapshot = 8, SettleLighting=16, Reference=32,
+        LightGroupShift=6, Orthographic=256;
 }
 
 [StructLayout(LayoutKind.Sequential)]

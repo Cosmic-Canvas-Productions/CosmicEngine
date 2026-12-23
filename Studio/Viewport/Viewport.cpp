@@ -243,9 +243,12 @@ CosmicViewFrame CosmicViewport::draw(const CosmicViewRequest& request, std::span
     const OffscreenTarget output{request.width,request.height};
     checkSize(output);
     if (!available) throw std::logic_error("Publish a scene before rendering");
-    if ((request.flags & ~(31u | COSMIC_VIEW_REFERENCE | COSMIC_VIEW_ORTHOGRAPHIC)) || request.samples == 0 || request.samples > 32 ||
+    if ((request.flags & ~(31u | COSMIC_VIEW_REFERENCE | COSMIC_VIEW_LIGHT_MASK | COSMIC_VIEW_ORTHOGRAPHIC)) || request.samples == 0 || request.samples > 32 ||
         pixels.size() != size_t(output.width)*output.height)
         throw std::invalid_argument("Invalid Studio display request");
+    const auto group=request.flags&COSMIC_VIEW_LIGHT_MASK;
+    if (group && options.debug!=DebugView::Lit)
+        throw std::invalid_argument("Lighting isolation requires a lit viewport");
     const bool pick = (request.flags & COSMIC_VIEW_PICK) != 0;
     if (pick && !(request.u >= 0 && request.v >= 0 && request.u < 1 && request.v < 1))
         throw std::invalid_argument("Pick outside viewport");
@@ -305,12 +308,22 @@ CosmicViewFrame CosmicViewport::draw(const CosmicViewRequest& request, std::span
     // The Studio worker submits short batches and yields to the UI
     // between them. Never turn its first path sample into eight draws.
     const auto samples=settle && !reference ? std::max(request.samples,8u) : request.samples;
-    const bool snapshot = settle || (request.flags & COSMIC_VIEW_SNAPSHOT) != 0;
+    const bool snapshot = settle || group!=displayedGroup || (request.flags & COSMIC_VIEW_SNAPSHOT) != 0;
     if (!snapshot && stamp.tick>lastDrawTick && !cut)
         view.deltaSeconds=float(double(stamp.tick-lastDrawTick)/120.0)/request.samples;
     view.cut = snapshot || cut || (request.flags & COSMIC_VIEW_CUT);
     view.resetTransport = snapshot || restartLighting;
     cosmic::gallery::illuminate(view,visible,environment,seconds,options.debug==DebugView::Lit);
+    // Isolate sources before transport so their indirect illumination,
+    // reflected highlights and fog follow the same selection as direct light.
+    // Keep the published scene and every other viewport untouched.
+    if (group) {
+        auto& light=view.lighting;
+        auto& air=light.daylight.atmosphere;
+        if (group!=COSMIC_VIEW_SUN_ONLY) { light.sunLux=0; air.overrideSun=true; }
+        if (group!=COSMIC_VIEW_SKY_ONLY) { light.skyLux=0; air.overrideSky=true; }
+        if (group!=COSMIC_VIEW_LOCAL_ONLY) { light.points={}; light.emissionScale=0; }
+    }
     while (renderer->pollPick()) {} // Discard any result from a failed draw.
     for (uint32_t i = 1; i < samples; ++i) {
         if (!renderer->render(view,target)) throw std::runtime_error("Offscreen accumulation failed");
@@ -325,6 +338,7 @@ CosmicViewFrame CosmicViewport::draw(const CosmicViewRequest& request, std::span
     latest.emplace(pose,float(output.width)/output.height,view.orthographicHeight);
     restartLighting = false;
     displayedLighting=environment;
+    displayedGroup=group;
     previewedLamps=previewObject && (lampsChanged || previewedLamps);
     if (lampsChanged) displayedLights.assign(visible.begin(),visible.end());
     lastDrawTick=stamp.tick;

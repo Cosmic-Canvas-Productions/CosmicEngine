@@ -99,6 +99,12 @@ To try a gamepad, turn on **Game → Preview → Controller input**, start Play 
 
 **Follow display** uses the Windows display mode under the view, up to 120 fps. Fixed limits of 15, 30, 60 and 120 fps are available per view. Lower the limit on a second view to save GPU time. All panels share the 120 Hz simulation. Studio renders visible views and can present identical Game requests from one readback. The FPS readout counts frames handed to Avalonia. The display and desktop compositor can show fewer frames. The GPU and memory numbers refer to the view's Vulkan renderer and exclude desktop composition and other renderers.
 
+### Isolate lighting
+
+In Edit mode open **Isolate lighting** in Scene's shading or Perspective menu, or in **Game → Preview**. Select **Sun**, **Sky**, or **Lamps and emitters**. The Solo strip in the corner switches between these groups. **All lights** restores the original lighting. The selected sources illuminate surfaces, reflections and fog in that view. With automatic exposure the camera may adapt to the isolated image. Manual EV makes brightness comparisons easier.
+
+Changing the group restarts an active path-traced still. PNG and linear EXR save the isolated result. The selection is temporary, leaves the authored lights and other views untouched, and clears on Play or when leaving the lit view.
+
 ### Render a still
 
 In Edit mode use **Scene → Perspective → Path traced still** or **Game → Preview → Path traced still**. Choose 8 samples per pixel for a quick look. A higher target such as 128 or 512 gives indirect light, glossy reflections, glass and soft focus more time to converge. Some bright reflections still need many samples. The option requires a lit perspective view with an available ray-tracing pipeline. Turn off **Use raster lighting** first.

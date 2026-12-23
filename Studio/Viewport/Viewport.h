@@ -49,7 +49,9 @@ typedef struct CosmicViewCamera {
     float x,y,z, targetX,targetY,targetZ, upX,upY,upZ, fov;
 } CosmicViewCamera;
 enum { COSMIC_VIEW_ORBIT = 1, COSMIC_VIEW_PICK = 2, COSMIC_VIEW_CUT = 4, COSMIC_VIEW_SNAPSHOT = 8,
-       COSMIC_VIEW_SETTLE_LIGHTING = 16, COSMIC_VIEW_REFERENCE = 32, COSMIC_VIEW_ORTHOGRAPHIC = 256 };
+       COSMIC_VIEW_SETTLE_LIGHTING = 16, COSMIC_VIEW_REFERENCE = 32,
+       COSMIC_VIEW_SUN_ONLY = 64, COSMIC_VIEW_SKY_ONLY = 128, COSMIC_VIEW_LOCAL_ONLY = 192,
+       COSMIC_VIEW_LIGHT_MASK = 192, COSMIC_VIEW_ORTHOGRAPHIC = 256 };
 typedef struct CosmicViewRequest {
     uint32_t width, height, flags, samples;
     CosmicViewCamera orbit;

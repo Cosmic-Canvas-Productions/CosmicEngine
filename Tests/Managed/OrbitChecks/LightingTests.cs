@@ -248,6 +248,31 @@ internal static partial class Checks
                 .SequenceEqual(File.ReadAllBytes(Path.Combine(folder,"High.screen.png"))),"High failed to restore the saved view");
             Require(!File.ReadAllBytes(Path.Combine(folder,"Performance.screen.png"))
                 .SequenceEqual(File.ReadAllBytes(Path.Combine(folder,"High.screen.png"))),"Performance mode failed to change sampling");
+            async Task IsolateSources(string suffix,string full)
+            {
+                var game=host.Game;
+                int created=host.Queue.Allocations;
+                var before=Read();
+                var revision=p.State.Revision;
+                var images=new List<byte[]> {File.ReadAllBytes(Path.Combine(folder,full+".screen.png"))};
+                foreach (var group in new[]{LightGroup.Sun,LightGroup.Sky,LightGroup.Local})
+                {
+                    game.SelectLightGroup(group);
+                    string name="Only"+group+suffix;
+                    await Frame(game,name);
+                    var current=File.ReadAllBytes(Path.Combine(folder,name+".screen.png"));
+                    Require(game.LightingGroup==group && host.Scene.LightingGroup==LightGroup.All &&
+                        images.All(prior=>!current.SequenceEqual(prior)),"Light group did not isolate "+group);
+                    images.Add(current);
+                }
+                Click(game.RestoreLights);
+                await Frame(game,"AllLights"+suffix);
+                Require(game.LightingGroup==LightGroup.All && host.Queue.Allocations==created &&
+                    p.State.Revision==revision && !s.Dirty && Read()==before &&
+                    File.ReadAllBytes(Path.Combine(folder,"AllLights"+suffix+".screen.png")).SequenceEqual(images[0]),
+                    "Restoring light groups changed the scene, renderer or image");
+            }
+            await IsolateSources("","High");
             if (mode=="auto" && host.Game.CanPathTrace)
             {
                 var game=host.Game;
@@ -420,11 +445,24 @@ internal static partial class Checks
                 .SequenceEqual(File.ReadAllBytes(Path.Combine(folder,"Weather.screen.png"))),"Weather changed after reopening");
             if (mode=="auto" && host.Game.CanPathTrace)
             {
+                await IsolateSources("Weather","Weather");
                 host.Game.TraceStill(8);
                 await Frame(host.Game,"ReferenceWeather");
                 await host.Game.SaveReference(Path.Combine(folder,"ReferenceWeather.exr"));
                 Require(host.Game.PathSamples==8 && Read()==authored && !s.Dirty,
                     "Tracing the weather preview changed camera settings");
+                host.Game.SelectLightGroup(LightGroup.Sun);
+                await Frame(host.Game,"ReferenceSun");
+                Require(host.Game.PathSamples==8 && !host.Game.HasComparison &&
+                    !File.ReadAllBytes(Path.Combine(folder,"ReferenceWeather.screen.png"))
+                    .SequenceEqual(File.ReadAllBytes(Path.Combine(folder,"ReferenceSun.screen.png"))),
+                    "Isolated tracing reused the combined image");
+                Click(host.Game.RestoreLights);
+                await Frame(host.Game,"ReferenceAll");
+                Require(host.Game.PathSamples==8 && Read()==authored && !s.Dirty &&
+                    File.ReadAllBytes(Path.Combine(folder,"ReferenceWeather.screen.png"))
+                    .SequenceEqual(File.ReadAllBytes(Path.Combine(folder,"ReferenceAll.screen.png"))),
+                    "Restoring sources failed to restart the path history");
                 host.Game.TraceStill(0);
                 await Frame(host.Game,"RestoredWeather");
             }
