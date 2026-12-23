@@ -13,7 +13,13 @@ namespace cosmic::gallery {
 // keeps existing projects and Studio layouts at native-resolution High.
 enum class RenderQuality : uint32_t { High, Balanced, Ultra, Performance };
 
-inline void configure(RendererOptions& options, RenderQuality quality) {
+// The low word selects a quality preset. A nonzero high word overrides
+// its real-time input resolution in 1/30000 units, so halves, thirds
+// and quarters are exact. Existing Player settings and views use zero.
+inline void configure(RendererOptions& options, uint32_t profile) {
+    const auto quality=RenderQuality(profile&0xffffu);
+    const auto units=profile>>16;
+    if (units && (units<15000 || units>30000)) throw std::invalid_argument("Invalid render scale");
     options.renderScale = 1.f;
     options.liveEffects = options.debug==DebugView::Lit;
     // The renderer applies this to filtered High only, including after
@@ -29,6 +35,7 @@ inline void configure(RendererOptions& options, RenderQuality quality) {
         break;
     default: throw std::invalid_argument("Unknown rendering quality");
     }
+    if (units && options.debug==DebugView::Lit) options.renderScale=float(units)/30000.f;
 }
 
 // Keys follow the procedural provider's model slots. Document IDs and

@@ -1,4 +1,5 @@
 using Cosmic;
+using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
 
@@ -30,6 +31,16 @@ internal static unsafe partial class Program
         _=>throw new ArgumentException("Choose auto or volume for --gi")
     };
 
+    // Reserve the low word for RenderQuality. The high word is the
+    // real-time input scale, independent of the selected light budget.
+    private static uint ParseRenderScale(string value)
+    {
+        if (!double.TryParse(value,NumberStyles.Float,CultureInfo.InvariantCulture,out double scale) ||
+            !(scale is >=.5 and <=1))
+            throw new ArgumentException("Supply a number from 0.5 to 1 for --render-scale");
+        return (uint)Math.Round(30000*scale)<<16;
+    }
+
     // Values match gallery::RenderQuality in both native hosts.
     private static uint ParseQuality(string value)=>value switch
     {
@@ -54,7 +65,7 @@ internal static unsafe partial class Program
         if (GameHost) throw new ArgumentException("The contents of an exported game are fixed");
         string? scene=null,assets=null,capture=null,cache=null;
         Mode flags=Mode.Authored;
-        uint width=640,height=360,frames=8,quality=0;
+        uint width=640,height=360,frames=8,quality=0,resolution=0;
         var seen=new HashSet<string>(StringComparer.Ordinal);
         for (int i=1;i<args.Length;++i)
         {
@@ -78,6 +89,7 @@ internal static unsafe partial class Program
                 case "--raster": flags|=Mode.Raster; break;
                 case "--path-trace": flags|=Mode.Reference; break;
                 case "--quality": quality=ParseQuality(Value()); break;
+                case "--render-scale": resolution=ParseRenderScale(Value()); break;
                 case "--gi": flags|=ParseGi(Value()); break;
                 case "--diagnostics": flags|=Mode.Diagnostics; break;
                 default: throw new ArgumentException($"Unsupported authored capture option {key}");
@@ -85,6 +97,8 @@ internal static unsafe partial class Program
         }
         if (scene==null || assets==null || capture==null)
             throw new ArgumentException("Use --authored --scene FILE with --catalog or --library and --capture PNG or EXR");
+        if (flags.HasFlag(Mode.Reference) && resolution!=0)
+            throw new ArgumentException("Path-traced stills use full resolution. Remove --render-scale.");
         if (flags.HasFlag(Mode.Reference|Mode.PreferVolume))
             throw new ArgumentException("Use --gi volume for real-time lighting only. Remove --path-trace.");
         if (flags.HasFlag(Mode.Reference|Mode.Raster))
@@ -98,7 +112,7 @@ internal static unsafe partial class Program
         fixed (byte* application=System.Text.Encoding.UTF8.GetBytes(AppContext.BaseDirectory+"\0"))
         {
             Settings settings=new() { Width=width,Height=height,Frames=frames,Flags=flags,TapX=-1,TapY=-1,
-                                      Quality=quality,Application=(nint)application };
+                                      Quality=quality|resolution,Application=(nint)application };
             int code=cosmic_player_run(scene,assets,staged,cache,null,in settings,null,0,out report,error,1024);
             if (code!=0)
                 throw new InvalidOperationException(Marshal.PtrToStringUTF8((nint)error) ?? "Capture failed");

@@ -9,10 +9,12 @@ internal enum Shading { Lit=0, Albedo=1, Normals=2, Surface=3, Depth=5, Triangle
 internal enum ViewSize { HD, Half, FullHD, Classic, Wide, Portrait, Square, QHD, UltraHD }
 // Bits 2 and 3 of the native view flags match gallery::RenderQuality.
 internal enum RenderQuality { High, Balanced, Ultra, Performance }
+// The high 15 bits of the viewport style store fractions of 30000.
+internal enum InputScale { Preset=0, Native=30000, FiveSixths=25000, ThreeQuarters=22500, TwoThirds=20000, Half=15000 }
 internal sealed record ViewOptions(Shading Shading=Shading.Lit,ViewSize Size=ViewSize.HD,
     bool Parallel=false,bool Grid=false,bool Guides=true,bool Axes=true,bool Handles=true,bool LocalMove=false,
     bool Statistics=false,float Metres=.25f,float Degrees=15,float Scale=.1f,float Speed=4,int Limit=0,
-    RenderQuality Quality=RenderQuality.High,bool Raster=false,bool PreferVolume=false)
+    RenderQuality Quality=RenderQuality.High,bool Raster=false,bool PreferVolume=false,InputScale Resolution=InputScale.Preset)
 {
     internal (int Width,int Height) Pixels=>Size switch
     {
@@ -22,10 +24,21 @@ internal sealed record ViewOptions(Shading Shading=Shading.Lit,ViewSize Size=Vie
         ViewSize.Square=>(840,840),_=>throw new ArgumentOutOfRangeException(nameof(Size))
     };
     internal uint Style=>((uint)Shading<<8) | (Statistics ? 65536u : 0u) |
-                          (Shading==Shading.Lit ? ((uint)Quality<<2) | (Raster ? 2u : PreferVolume ? 16u : 0u) : 0u);
+                          (Shading==Shading.Lit ? ((uint)Quality<<2) | ((uint)Resolution<<17) |
+                            (Raster ? 2u : PreferVolume ? 16u : 0u) : 0u);
+    internal string ScaleLabel(InputScale value)
+    {
+        var input=value==InputScale.Preset ?
+            (Quality==RenderQuality.Performance ? InputScale.TwoThirds : InputScale.Native) : value;
+        float ratio=(int)input/30000f;
+        int Dimension(int x)=>(int)Math.Round(x*(double)ratio,MidpointRounding.AwayFromZero);
+        var (w,h)=Pixels;
+        string label=value==InputScale.Preset ? "Follow preset" : $"{Math.Round(ratio*100)}%";
+        return $"{label} · {Dimension(w)} × {Dimension(h)}";
+    }
     internal void Check(bool? game=null)
     {
-        if (!Enum.IsDefined(Quality) || !Enum.IsDefined(Size) || !Enum.IsDefined(Shading) || Limit is not (0 or 15 or 30 or 60 or 120) ||
+        if (!Enum.IsDefined(Resolution) || !Enum.IsDefined(Quality) || !Enum.IsDefined(Size) || !Enum.IsDefined(Shading) || Limit is not (0 or 15 or 30 or 60 or 120) ||
             !(Metres is >=.001f and <=100 && Degrees is >=.1f and <=180 && Scale is >=.001f and <=10 &&
               Speed is >=.01f and <=500) || Parallel && NeedsPerspective(Shading) ||
               game==true && (Shading!=Shading.Lit || Parallel))
@@ -103,8 +116,14 @@ internal sealed partial class WorldView
                 RenderQuality.High=>"High · native resolution",
                 _=>"Ultra · full light sampling"
             };
-            Option(tiers,title,()=>Configure(Settings with {Quality=level}),Settings.Quality==level);
+            Option(tiers,title,()=>Configure(Settings with {Quality=level,Resolution=InputScale.Preset}),Settings.Quality==level);
         }
+        ToolTip.SetTip(tiers,"Choosing a quality preset also restores its recommended render scale.");
+        var input=Option(menu,"Render scale",enabled:Settings.Shading==Shading.Lit);
+        ToolTip.SetTip(input,"Change the real-time input resolution. Output size, UI and path-traced stills stay at full resolution.");
+        foreach (var scale in new[]{InputScale.Preset,InputScale.Native,InputScale.FiveSixths,
+                                    InputScale.ThreeQuarters,InputScale.TwoThirds,InputScale.Half})
+            Option(input,Settings.ScaleLabel(scale),()=>Configure(Settings with {Resolution=scale}),Settings.Resolution==scale);
         var volume=Option(menu,"Prefer voxel lighting",()=>Configure(Settings with {PreferVolume=!Settings.PreferVolume}),
             Settings.PreferVolume,!session.Options.Raster && !Settings.Raster && Settings.Shading==Shading.Lit);
         ToolTip.SetTip(volume,"Use a faster, coarser grid for indirect light and keep ray-traced direct shadows where available.");

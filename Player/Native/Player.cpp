@@ -452,7 +452,7 @@ Report play(const char* source, const char* catalog, const char* capture, const 
     }
     cosmic::diagnostics::Benchmark timing(csv ? settings.frames : 0);
     RendererOptions options;
-    cosmic::gallery::configure(options,cosmic::gallery::RenderQuality(settings.quality));
+    cosmic::gallery::configure(options,settings.quality);
     options.setEffects(cosmic::gallery::effects(scene.document().environment.value_or(sc::EnvironmentSettings{})));
     // Fixed captures never switch levels and can release their original
     // panorama when the authored sky is atmospheric.

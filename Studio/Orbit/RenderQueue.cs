@@ -189,10 +189,10 @@ internal sealed class RenderQueue : IDisposable
                     }
                     if (channel.Style!=request.Style)
                     {
-                        const uint quality=3u<<2,timings=65536u;
+                        const uint quality=(3u<<2) | (0x7fffu<<17),timings=65536u;
                         uint changed=channel.Style^request.Style;
                         if (channel.Display is {} current && (changed&~(quality|timings))==0 &&
-                            ((changed&quality)==0 || current.TryQuality((RenderQuality)((request.Style&quality)>>2))))
+                            ((changed&quality)==0 || current.TryQuality(request.Style)))
                         {
                             if ((changed&timings)!=0) current.Timings((request.Style&timings)!=0);
                         }

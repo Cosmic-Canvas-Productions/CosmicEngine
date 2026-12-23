@@ -53,7 +53,7 @@ double& category(CosmicGpuTimes& t, std::string_view name) {
 CosmicViewport::CosmicViewport(uint32_t flags, const std::filesystem::path& cache,
                                const std::filesystem::path& application) {
     if (flags & ~(3u | (3u << COSMIC_VIEW_QUALITY_SHIFT) | COSMIC_VIEW_PREFER_VOLUME |
-                  (0xffu << COSMIC_VIEW_DIAGNOSTIC_SHIFT) | COSMIC_VIEW_TIMINGS))
+                  (0xffu << COSMIC_VIEW_DIAGNOSTIC_SHIFT) | COSMIC_VIEW_TIMINGS | (0x7fffu << COSMIC_VIEW_SCALE_SHIFT)))
         throw std::invalid_argument("Invalid Studio viewport flags");
     options.debug = DebugView((flags >> COSMIC_VIEW_DIAGNOSTIC_SHIFT) & 255);
     switch (options.debug) {
@@ -73,7 +73,8 @@ CosmicViewport::CosmicViewport(uint32_t flags, const std::filesystem::path& cach
     options.validate = (flags & COSMIC_VIEW_VALIDATE) != 0;
     if (flags & COSMIC_VIEW_RASTER) options.rays = RayMode::Off;
     if (flags & COSMIC_VIEW_PREFER_VOLUME) options.gi = GlobalIllumination::PreferVolume;
-    cosmic::gallery::configure(options,cosmic::gallery::RenderQuality((flags >> COSMIC_VIEW_QUALITY_SHIFT) & 3u));
+    const uint32_t quality=(flags >> COSMIC_VIEW_QUALITY_SHIFT)&3u;
+    cosmic::gallery::configure(options,quality | ((flags >> COSMIC_VIEW_SCALE_SHIFT) << 16));
     options.pipelineCacheDirectory = cache;
     options.applicationDirectory = application;
 }
@@ -394,7 +395,7 @@ CosmicCanvasStats CosmicViewport::canvasStats() const {
 
 bool CosmicViewport::quality(uint32_t preset) {
     auto next = options;
-    cosmic::gallery::configure(next,cosmic::gallery::RenderQuality(preset));
+    cosmic::gallery::configure(next,preset);
     if (renderer) {
         if (!renderer->trySetQuality(next.quality)) return false;
         renderer->setRenderScale(next.renderScale);

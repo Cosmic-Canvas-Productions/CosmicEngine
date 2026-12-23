@@ -65,7 +65,7 @@ typedef struct CosmicViewFrame {
 } CosmicViewFrame;
 enum { COSMIC_VIEW_VALIDATE = 1, COSMIC_VIEW_RASTER = 2, COSMIC_VIEW_QUALITY_SHIFT = 2,
        COSMIC_VIEW_PREFER_VOLUME = 16, COSMIC_VIEW_DIAGNOSTIC_SHIFT = 8,
-       COSMIC_VIEW_TIMINGS = 65536 };
+       COSMIC_VIEW_TIMINGS = 65536, COSMIC_VIEW_SCALE_SHIFT = 17 };
 typedef struct CosmicViewStats {
     uint64_t submission, allocated, transientBytes;
     double gpuMs, fenceMs, captureMs;
@@ -96,6 +96,7 @@ typedef struct CosmicViewReadings {
 COSMIC_API int32_t cosmic_view_save_reference(CosmicViewport*, const char* filename, uint32_t samples);
 COSMIC_API int32_t cosmic_view_readings(CosmicViewport*, CosmicViewReadings*, uint32_t bytes);
 COSMIC_API int32_t cosmic_view_timings(CosmicViewport*, uint32_t enabled);
+// Quality preset in bits 0..15 and optional scale in 1/30000 units in bits 16..31.
 COSMIC_API int32_t cosmic_view_quality(CosmicViewport*, uint32_t quality, uint32_t* applied);
 typedef struct CosmicCanvasStats {
     double prepareMs, gpuMs, coveredPixels;

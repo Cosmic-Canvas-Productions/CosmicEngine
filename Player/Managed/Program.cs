@@ -172,7 +172,7 @@ internal static unsafe partial class Program
             string? timings=null;
             string? telemetryPath=null;
             uint frames = 0, width = 1280, height = 720, reloadFrame = 0;
-            uint? quality=null;
+            uint? quality=null,resolution=null;
             bool choseGi=false;
             int tapX=-1,tapY=-1;
             Mode flags = 0;
@@ -285,6 +285,7 @@ internal static unsafe partial class Program
                     case "--raster": flags |= Mode.Raster; break;
                     case "--gi" when !choseGi: flags |= ParseGi(Value()); choseGi=true; break;
                     case "--quality" when !quality.HasValue: quality=ParseQuality(Value()); break;
+                    case "--render-scale" when !resolution.HasValue: resolution=ParseRenderScale(Value()); break;
                     case "--diagnostics": flags |= Mode.Diagnostics; break;
                     case "--profile" when mode==ProfileMode.Off:
                         mode=Value() switch
@@ -457,7 +458,7 @@ internal static unsafe partial class Program
                                                 (uint)recorded.Length, (nint)trace, (nint)name,
                                                 mode==ProfileMode.Off ? 0 : (nint)(&profile),
                                                 driver==null ? (nint)rules : 0,
-                                                driver==null ? (uint)dispatcher.PoolRules.Length : 0,quality ?? 0,
+                                                driver==null ? (uint)dispatcher.PoolRules.Length : 0,(quality ?? 0) | (resolution ?? 0),
                                                 lifetime?.DangerousGetHandle() ?? 0,
                                                 driver==null ? 0 : (nint)(delegate* unmanaged[Cdecl]<nint,RunPhase,TickInput*,ulong*,int>)&PlayerDriver.Drive,
                                                 rig==null && scripts==null ? 0 : (nint)(&animation),

@@ -215,9 +215,10 @@ internal sealed unsafe partial class Display : IDisposable
     }
 
     internal void Timings(bool enabled)=>Native.Check(Host.cosmic_view_timings(view,enabled ? 1u : 0u));
-    internal bool TryQuality(RenderQuality quality)
+    internal bool TryQuality(uint style)
     {
-        Native.Check(Host.cosmic_view_quality(view,(uint)quality,out var applied));
+        uint profile=((style>>2)&3u) | ((style>>17)<<16);
+        Native.Check(Host.cosmic_view_quality(view,profile,out var applied));
         return applied!=0;
     }
     internal void SaveReference(string filename,uint samples)
