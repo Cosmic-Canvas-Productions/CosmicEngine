@@ -311,6 +311,7 @@ internal static partial class Checks
             await Frame(host.Game,"Weather");
             Require(File.ReadAllBytes(Path.Combine(folder,"WetHigh.screen.png"))
                 .SequenceEqual(File.ReadAllBytes(Path.Combine(folder,"Weather.screen.png"))),"Weather changed after reopening");
+            await SpotlightAuthoring(host,output,defaults,Frame);
             Require(failures.Count==0,string.Join(", ",failures));
             Console.WriteLine("Passed Studio lighting, live preview, stale and cancelled gestures, history, save and Game view.");
         });

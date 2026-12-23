@@ -142,14 +142,14 @@ try {
             $library=if ($mode -eq 'legacy') { "$lighting/Game.library.json" } else { "$asset/Game.library.json" }
             $null=[IO.Directory]::CreateDirectory("$lighting/Frames")
             $null=[IO.Directory]::CreateDirectory("$lighting/Player")
-            foreach ($tier in 'High','Performance','Balanced','Ultra','Weather') {
+            foreach ($tier in 'High','Performance','Balanced','Ultra','Weather','Spotlight') {
                 Copy-Item -LiteralPath "$lighting/Studio/$tier.screen.png" -Destination "$lighting/Frames/$tier.png"
-                $lightingScene=if ($tier -eq 'Weather') { 'Weather' } else { 'Golden' }
+                $lightingScene=if ($tier -in 'Weather','Spotlight') { $tier } else { 'Golden' }
                 $capture=@('--authored','--scene',"$lighting/$lightingScene.scene.json",'--library',$library,
                     '--size','1280x720','--frames','8','--capture',"$lighting/Player/$tier.png",
                     '--pipeline-cache',"$root/out/Phase3/Cache",'--validation','--diagnostics')
                 if ($mode -eq 'raster') { $capture+='--raster' }
-                if ($tier -notin 'High','Weather') { $capture+=@('--quality',$tier.ToLowerInvariant()) }
+                if ($tier -notin 'High','Weather','Spotlight') { $capture+=@('--quality',$tier.ToLowerInvariant()) }
                 Invoke-OrbitCase "LightingPlayer-$mode-$tier" $capture 0 "$bin/Cosmic.Player/release/Cosmic.Player.exe"
             }
             Copy-Item -LiteralPath "$lighting/Studio/Raster.screen.png" -Destination "$lighting/Frames/Raster.png"

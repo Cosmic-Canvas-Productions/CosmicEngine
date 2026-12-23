@@ -187,13 +187,14 @@ internal sealed partial class InspectorPane : IDisposable
                 }
                 items=ids.Select(s.Project.Find).ToArray();
                 var item=items[0];
+                lightProfile=items.Length==1 && item.Light!=null ? s.Tools.LampProfile(stamp,item.Id) : default;
                 var scripts=item.Scripts.Where(id=>items.All(x=>x.Scripts.Contains(id))).ToArray();
                 var fields=scripts.Select(script=>s.Tools.ScriptFields(script.ToString(),Target.ToString())).ToArray();
                 var signature=string.Join('|',fields.Select(f=>$"{f.Script}.{f.Registered}."+
                     string.Join(',',f.Schema.Select(x=>$"{x.Field}.{x.Type}.{x.Name}.{x.Minimum}.{x.Maximum}"))));
                 bool basis=items.All(x=>Matrix4x4.Decompose(x.Local,out _,out _,out _));
                 string key=$"{ids.Length}|{status.Playing}|{basis}|{items.Any(x=>x.Body!=null)}|{item.Mesh?.Materials.Length}|"+
-                    $"{item.Camera!=null}|{item.Light!=null}|{signature}";
+                    $"{item.Camera!=null}|{item.Light!=null}|{lightProfile.IsSpot}|{signature}";
                 if (BindForm(key,newTarget))
                 {
                     foreach (var update in current.Rebind) update();
@@ -211,12 +212,7 @@ internal sealed partial class InspectorPane : IDisposable
                     if (item.Mesh!=null) Mesh(item.Mesh);
                     if (item.Camera!=null) Section("Camera","camera",body=>
                         Line(body,"Vertical FOV",Field(new(PropertyKind.CameraFov),"Field of view, degrees")), "Camera");
-                    if (item.Light!=null) Section("Point Light","light",body=>
-                    {
-                        VectorLine(body,"Intensity",PropertyKind.Intensity);
-                        Line(body,"Range",Field(new(PropertyKind.Range),"Range"));
-                        Line(body,"Radius",Field(new(PropertyKind.Radius),"Radius"));
-                    },"Light");
+                    if (item.Light!=null) LightSection();
                     if (item.Body!=null) Physics(item);
                 }
                 for (int i=0;i<scripts.Length;i++) Script(scripts[i],fields[i]);
@@ -657,7 +653,11 @@ internal sealed partial class InspectorPane : IDisposable
         IEnumerable<Choice<string>> Choices()
         {
             if (target.Camera==null) yield return new("Camera","Built-in","Camera","camera");
-            if (target.Light==null) yield return new("Point light","Built-in","Light","light");
+            if (target.Light==null)
+            {
+                yield return new("Point light","Built-in","Light","light");
+                yield return new("Spotlight","Built-in","Spotlight","light");
+            }
             if (target.Mesh==null && s.Assets.Any(x=>x.Kind==AssetKind.Mesh) && s.Assets.Any(x=>x.Kind==AssetKind.Material))
                 yield return new("Mesh Renderer","Built-in","Mesh");
             if (target.Body==null && target.CanHostBody) yield return new("Rigid body","Physics","Rigid body");

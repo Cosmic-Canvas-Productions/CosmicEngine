@@ -267,19 +267,6 @@ CosmicViewFrame CosmicViewport::draw(const CosmicViewRequest& request, std::span
     view.time=float(seconds);
     if (options.liveEffects && renderer->setEffects(cosmic::gallery::effects(environment)))
         cut=restartLighting=true;
-    // A paused step can jump many ticks, including across frames
-    // the UI never submitted. Reconstruct the tick independently of
-    // that scheduling. Ordinary camera cuts keep shared lighting.
-    // A final lighting edit should settle on the same image as opening the
-    // saved scene. Scrubs still request one sample and playing worlds keep
-    // their natural adaptation. Compare after sync to also cover undo/redo.
-    const bool settle=(request.flags&COSMIC_VIEW_SETTLE_LIGHTING) && displayedLighting!=environment;
-    const auto samples=settle ? std::max(request.samples,8u) : request.samples;
-    const bool snapshot = settle || (request.flags & COSMIC_VIEW_SNAPSHOT) != 0;
-    if (!snapshot && stamp.tick>lastDrawTick && !cut)
-        view.deltaSeconds=float(double(stamp.tick-lastDrawTick)/120.0)/request.samples;
-    view.cut = snapshot || cut || (request.flags & COSMIC_VIEW_CUT);
-    view.resetTransport = snapshot || restartLighting;
     // Only the small cursor copy needs the project gate. Run the curve
     // evaluator and deformation jobs on the viewport side after releasing it.
     if (cast) cast->sample(frames,120,workers.get());
@@ -289,7 +276,25 @@ CosmicViewFrame CosmicViewport::draw(const CosmicViewRequest& request, std::span
     std::array<PointLight,64> active;
     size_t count=0;
     for (size_t i=0;i<lights.size();++i) if (!hiddenLights[i]) active[count++]=lights[i];
-    cosmic::gallery::illuminate(view,{active.data(),count},environment,seconds,options.debug==DebugView::Lit);
+    // A paused step can jump many ticks, including across frames
+    // the UI never submitted. Reconstruct the tick independently of
+    // that scheduling. Ordinary camera cuts keep shared lighting.
+    // A final lighting edit should settle on the same image as opening the
+    // saved scene. Scrubs still request one sample and playing worlds keep
+    // their natural adaptation. Compare after sync to also cover undo/redo.
+    // A drag may reach its final transform before release. Remember that
+    // lighting changed during the preview even if the last pose matches.
+    const std::span<const PointLight> visible(active.data(),count);
+    const bool lampsChanged=!std::ranges::equal(visible,displayedLights);
+    const bool settle=(request.flags&COSMIC_VIEW_SETTLE_LIGHTING) && !previewObject &&
+                      (displayedLighting!=environment || lampsChanged || previewedLamps);
+    const auto samples=settle ? std::max(request.samples,8u) : request.samples;
+    const bool snapshot = settle || (request.flags & COSMIC_VIEW_SNAPSHOT) != 0;
+    if (!snapshot && stamp.tick>lastDrawTick && !cut)
+        view.deltaSeconds=float(double(stamp.tick-lastDrawTick)/120.0)/request.samples;
+    view.cut = snapshot || cut || (request.flags & COSMIC_VIEW_CUT);
+    view.resetTransport = snapshot || restartLighting;
+    cosmic::gallery::illuminate(view,visible,environment,seconds,options.debug==DebugView::Lit);
     while (renderer->pollPick()) {} // Discard any result from a failed draw.
     for (uint32_t i = 1; i < samples; ++i) {
         if (!renderer->render(view,target)) throw std::runtime_error("Offscreen accumulation failed");
@@ -304,6 +309,8 @@ CosmicViewFrame CosmicViewport::draw(const CosmicViewRequest& request, std::span
     latest.emplace(pose,float(output.width)/output.height,view.orthographicHeight);
     restartLighting = false;
     displayedLighting=environment;
+    previewedLamps=previewObject && (lampsChanged || previewedLamps);
+    if (lampsChanged) displayedLights.assign(visible.begin(),visible.end());
     lastDrawTick=stamp.tick;
     cut = false;
     CosmicViewFrame result{stamp,0,camera ? 1u : 0u,Renderer::validationErrors(),encode(pose)};

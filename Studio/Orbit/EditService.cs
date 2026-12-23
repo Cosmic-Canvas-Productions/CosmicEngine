@@ -4,7 +4,7 @@ using System.Numerics;
 
 namespace Cosmic.Studio;
 
-internal enum PropertyKind { Name, Position, Rotation, Scale, Script, CameraFov, Intensity, Range, Radius }
+internal enum PropertyKind { Name, Position, Rotation, Scale, Script, CameraFov, Intensity, Range, Radius, SpotInner, SpotOuter }
 internal readonly record struct Property(PropertyKind Kind,int Axis=0,ulong Script=0,uint Field=0);
 internal sealed record DraftKey(string Panel,string Objects,Property Property);
 internal sealed record FieldEdit(DraftKey Key,ulong[] Objects,string?[] Originals,string Text,ScriptFieldKind? Type=null);
@@ -71,6 +71,13 @@ internal sealed class EditService(Session session)
             case PropertyKind.Intensity: return Number(o.Light!.Intensity[p.Axis]);
             case PropertyKind.Range: return Number(o.Light!.Range);
             case PropertyKind.Radius: return Number(o.Light!.Radius);
+            case PropertyKind.SpotInner:
+            case PropertyKind.SpotOuter:
+                if (o.Light==null) return null;
+                var profile=session.Tools.LampProfile(session.Tools.Status().Revision,o.Id);
+                if (!profile.IsSpot) return null;
+                float radians=p.Kind==PropertyKind.SpotInner ? profile.InnerRadians : profile.OuterRadians;
+                return (radians*(180/MathF.PI)).ToString("G7",Culture);
             case PropertyKind.Script:
                 var fields=session.Project.GetScriptFields(o.Id,p.Script);
                 foreach (var field in fields) if (field.Id==p.Field) return Show(field);
@@ -156,6 +163,16 @@ internal sealed class EditService(Session session)
                     float value=Scalar(text);
                     tools.TransformBatch(state.Revision,items.Select(o=>
                         new Placement(o.Id.ToString(),o.Parent.ToString(),Matrix(Transform(o,p,value)))).ToArray());
+                    break;
+                case PropertyKind.SpotInner:
+                case PropertyKind.SpotOuter:
+                    var profile=tools.LampProfile(state.Revision,items[0].Id);
+                    if (!profile.IsSpot) throw new InvalidOperationException("Select a spotlight to adjust its beam.");
+                    float radians=Scalar(text)*(MathF.PI/180);
+                    if (p.Kind==PropertyKind.SpotOuter && radians<=0)
+                        throw new ArgumentException("Enter a positive outer angle or choose Point under Shape.");
+                    tools.SetLampProfile(state.Revision,items[0].Id,p.Kind==PropertyKind.SpotInner ?
+                        profile with {InnerRadians=radians} : profile with {OuterRadians=radians});
                     break;
                 case PropertyKind.Script:
                     var script=p.Script.ToString();
@@ -259,6 +276,7 @@ internal sealed class EditService(Session session)
             {
                 case "Camera": tools.SetComponents(expected,id,c with {Camera=remove ? null : new(MathF.PI/3)}); break;
                 case "Light": tools.SetComponents(expected,id,c with {Light=remove ? null : new([5,5,5],10,.08f)}); break;
+                case "Spotlight" when !remove: tools.SetLampProfile(expected,target,LightProfile.Spot,true); break;
                 case "Mesh":
                     Model? model=null;
                     if (!remove)

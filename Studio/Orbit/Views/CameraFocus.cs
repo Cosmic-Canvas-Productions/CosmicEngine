@@ -10,9 +10,9 @@ internal sealed partial class LightingPane
 
     // A visible Game camera takes precedence in a split layout. Each
     // individual viewport also has its own menu action.
-    private WorldView? CameraView()=>host.Dock.Panels.Select(p=>p.Owner).OfType<WorldView>()
+    private WorldView? CameraView(bool preferGame=true)=>host.Dock.Panels.Select(p=>p.Owner).OfType<WorldView>()
         .Where(v=>v.Area.IsAttachedToVisualTree() && v.Area.IsEffectivelyVisible && v.Settings.Shading==Shading.Lit)
-        .OrderByDescending(v=>v.Game).ThenByDescending(v=>v.LastPresented).FirstOrDefault();
+        .OrderByDescending(v=>v.Game==preferGame).ThenByDescending(v=>v.LastPresented).FirstOrDefault();
 
     private Button FocusButton()
     {
@@ -28,53 +28,72 @@ internal sealed partial class LightingPane
 
 internal sealed partial class WorldView
 {
-    private bool aimingFocus;
-    private ViewProbe? focusProbe;
-    internal bool PickingFocus=>aimingFocus || focusProbe!=null;
-    private bool CanFocus=>!disposed && !Failed && Loaded && session.Ready && !session.State.Playing &&
+    private bool awaitingSurface;
+    private ViewProbe? surfaceProbe;
+    private ulong aimingLamp;
+    private bool PickingSurface=>awaitingSurface || surfaceProbe!=null;
+    internal bool PickingFocus=>PickingSurface && aimingLamp==0;
+    internal bool PickingLight=>PickingSurface && aimingLamp!=0;
+    private bool CanAim=>!disposed && !Failed && Loaded && session.Ready && !session.State.Playing &&
         Settings.Shading==Shading.Lit && session.LightPreview==null && Area.IsAttachedToVisualTree() &&
         Area.IsEffectivelyVisible && Displayed==CameraVersion && Shown.Stamp==session.Project.State.Revision;
 
-    internal void AimFocus()
+    internal void AimFocus()=>BeginAim(0);
+
+    internal void AimLight(ulong id,string expected)
     {
-        if (!CanFocus) throw new InvalidOperationException("Wait for a current lit frame in Edit mode.");
+        if (id==0 || !session.Tools.LampProfile(expected,id).IsSpot)
+            throw new InvalidOperationException("Choose a spotlight first.");
+        BeginAim(id);
+    }
+
+    private void BeginAim(ulong lamp)
+    {
+        if (!CanAim) throw new InvalidOperationException("Wait for a current lit frame in Edit mode.");
         CancelGesture();
         ResetPicks();
         Area.Focus();
-        aimingFocus=true;
-        action.Text="Focus distance     Click a surface     Esc to cancel";
+        aimingLamp=lamp;
+        awaitingSurface=true;
+        action.Text=(lamp==0 ? "Focus distance" : "Aim spotlight")+"     Click a surface     Esc to cancel";
         actionBox.IsVisible=true;
     }
 
-    private void CancelFocus()
+    private void CancelAim()
     {
-        if (!PickingFocus) return;
-        aimingFocus=false;
-        if (focusProbe!=null)
+        if (!PickingSurface) return;
+        awaitingSurface=false;
+        if (surfaceProbe!=null)
         {
-            focusProbe.Done.TrySetCanceled();
-            focusProbe=null;
+            surfaceProbe.Done.TrySetCanceled();
+            surfaceProbe=null;
             ResetPicks();
         }
         actionBox.IsVisible=false;
     }
 
-    private async Task FocusAt(Vector2 uv)
+    private async Task AimAt(Vector2 uv)
     {
-        aimingFocus=false;
+        awaitingSurface=false;
         actionBox.IsVisible=false;
-        if (!CanFocus) return;
+        if (!CanAim) return;
         var probe=new ViewProbe(false);
-        var task=Pick(uv,probe,focus:true);
-        focusProbe=probe;
+        var lamp=aimingLamp;
+        var task=Pick(uv,probe,allowGame:true);
+        surfaceProbe=probe;
         SurfaceHit hit;
         try {hit=await task;}
-        catch (InvalidOperationException) when (!CanFocus || focusProbe!=probe) {return;}
-        finally {if (focusProbe==probe) focusProbe=null;}
+        catch (InvalidOperationException) when (!CanAim || surfaceProbe!=probe) {return;}
+        finally {if (surfaceProbe==probe) surfaceProbe=null;}
         lock (session.Tools.Commands)
         {
-            if (!CanFocus || hit.Camera!=CameraVersion || hit.Stamp!=session.Project.State.Revision ||
+            if (!CanAim || hit.Camera!=CameraVersion || hit.Stamp!=session.Project.State.Revision ||
                 hit!=LastPick) return;
+            if (lamp!=0)
+            {
+                AimSpotlight(lamp,hit);
+                return;
+            }
             // The lens uses distance along the optical axis. Euclidean
             // distance to an off-center hit would focus behind the subject.
             float depth=hit.Point.Depth;

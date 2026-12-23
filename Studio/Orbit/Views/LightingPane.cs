@@ -31,6 +31,11 @@ internal sealed partial class LightingPane : IDisposable
         this.host=host;
         s=host.Session;
         s.ShowLighting=()=>host.Dock.Show("lighting","inspector");
+        s.AimSpotlight=(id,revision)=>
+        {
+            var view=CameraView(preferGame:false) ?? throw new InvalidOperationException("Open a lit Scene or Game view first.");
+            view.AimLight(id,revision);
+        };
         Reset=ActionButton("Reset",()=>Set(null),"Remove scene lighting and restore the engine defaults");
         var top=Across("*,Auto",Column(Label("Scene lighting",15,Fore,true),status),Reset);
         top.Margin=new(2,2,2,8);
@@ -257,6 +262,7 @@ internal sealed partial class LightingPane : IDisposable
         meterClock.Stop();
         s.Changed-=Refresh;
         s.ShowLighting=null;
+        s.AimSpotlight=null;
         Cancel();
     }
 }

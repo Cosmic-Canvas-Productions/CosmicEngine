@@ -125,7 +125,7 @@ internal sealed partial class WorldView : IDisposable
             isolatedStructure!=session.Tree.Structure) || Shown.Stamp.Generation!=session.State.Revision.Generation))
             RebuildFilter();
         if (gesture!=null && session.State.Revision!=preview.Expected) CancelGesture();
-        if (PickingFocus && !CanFocus) CancelFocus();
+        if (PickingSurface && !CanAim) CancelAim();
         if (Game && !session.Player.Stream.Running) ReleaseInput();
         if (PreviewId!=0) FollowCamera();
         // A second inspector refresh while the worker is drawing the same
@@ -380,11 +380,11 @@ internal sealed partial class WorldView : IDisposable
         var region=Region();
         if (!Loaded || !region.Contains(anchor) || anchor.X>=region.Right || anchor.Y>=region.Bottom) return;
         var uv=new Vector2((float)((anchor.X-region.X)/region.Width),(float)((anchor.Y-region.Y)/region.Height));
-        if (PickingFocus)
+        if (PickingSurface)
         {
             e.Handled=true;
-            if (aimingFocus && props.IsLeftButtonPressed) _=session.TryAsync(()=>FocusAt(uv));
-            else CancelFocus();
+            if (awaitingSurface && props.IsLeftButtonPressed) _=session.TryAsync(()=>AimAt(uv));
+            else CancelAim();
             return;
         }
         if (Game)
@@ -500,7 +500,7 @@ internal sealed partial class WorldView : IDisposable
         EndNavigation();
         if (boxStart!=null) {boxStart=null;overlay.InvalidateVisual();}
         surfaceSnap=false;
-        CancelFocus();
+        CancelAim();
         actionBox.IsVisible=false;
         if (gesture==null) return;
         EndTransform();
@@ -548,7 +548,7 @@ internal sealed partial class WorldView : IDisposable
         if (!down) return;
         switch (e.Key)
         {
-            case Key.Escape when gesture!=null || Navigating || boxStart!=null || surfaceSnap || PickingFocus: CancelGesture();break;
+            case Key.Escape when gesture!=null || Navigating || boxStart!=null || surfaceSnap || PickingSurface: CancelGesture();break;
             default:return;
         }
         e.Handled=true;
@@ -614,18 +614,21 @@ internal sealed partial class WorldView : IDisposable
             if (s.Selection.Count==0 || s.State.Playing || view.Shown.Stamp!=s.State.Revision ||
                 s.Hidden(s.Selection[^1]) || view.excluded is {} filter && Array.BinarySearch(filter,s.Selection[^1])>=0) return;
             SceneObject item;
+            Tools.LightProfile profile=default;
             Matrix4x4 world;
             lock (s.Tools.Commands)
             {
                 if (view.Shown.Stamp!=s.Project.State.Revision || !s.Tree.Objects.TryGetValue(s.Selection[^1],out _)) return;
                 item=s.Project.Find(s.Selection[^1]);
                 world=item.World;
+                if (view.Settings.Guides && item.Light!=null)
+                    profile=s.Tools.LampProfile(s.Tools.Status().Revision,item.Id);
                 // Draw handles for the pixels on screen, even if a newer
                 // pointer sample is already queued on the graphics worker.
                 if (view.gesture!=null && view.shownPreview.Object==item.Id)
                     world=view.shownPreview.Local*(item.Parent==0 ? Matrix4x4.Identity : s.Project.Find(item.Parent).World);
             }
-            if (view.Settings.Guides) DrawGuides(dc,item,world);
+            if (view.Settings.Guides) DrawGuides(dc,item,world,profile);
             if (view.Settings.Guides && view.Physics==null && item.Body is {} body)
                 DrawCollider(dc,body.Shape,world,(body.Flags&BodyFlags.Sensor)!=0 ? SensorPen : DynamicPen);
             if (!view.Settings.Handles || view.PreviewId!=0) return;

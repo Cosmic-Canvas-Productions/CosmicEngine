@@ -78,6 +78,8 @@ private:
     std::optional<cosmic::CameraPose> camera;
     cosmic::scene::EnvironmentSettings environment;
     std::optional<cosmic::scene::EnvironmentSettings> displayedLighting;
+    std::vector<cosmic::PointLight> displayedLights;
+    bool previewedLamps{};
     std::optional<cosmic::PickHit> picked;
     std::optional<cosmic::CameraFrame> latest;
     std::vector<cosmic::InstanceHandle> hidden;

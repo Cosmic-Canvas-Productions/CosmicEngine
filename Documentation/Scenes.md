@@ -129,6 +129,24 @@ Cosmic stores transform, camera and light numbers as 32-bit floats. The writer e
 
 The [full-size file check](CoreEvidence.md#large-scene-files) exercises 262,144 objects, an exact 64 MiB round trip and a rejected save one byte over the limit.
 
+## Spotlights and moving lamps
+
+Select an object in Studio and use **Inspector → Add Component → Spotlight**. A new spotlight has a 500 cd white core, a range of 10 m and half angles of 18° and 30°. To convert a point light, switch **Shape** to **Spot**. Both shapes use a linear RGB intensity in candela and a physical source radius in metres. The peak stays the same when you narrow the cone, so its total flux drops.
+
+Use **Aim at surface** and click a visible mesh in a lit view. If both views are visible the Scene view takes priority. Escape cancels. The edit rotates the lamp's local −Z axis, retaining translation, scale and parent. Guides show both cones and the spherical end of the range. Undo restores the previous aim in one edit. Use **Track motion** for a lamp attached to an animated object. The renderer can retain indirect lighting between nearby poses. See [local lights](LocalLights.md) for limits on movement.
+
+The optional `spot` and `moving` members on an object's `light` require scene version 5. The file stores half angles in radians with 0 ≤ inner < outer ≤ π/2. Omitting `spot` selects a spherical source. Omitting `moving` selects a stationary one. Range and radius are absolute even under a scaled parent.
+
+```json
+{
+  "intensity": [500, 500, 500],
+  "range": 10,
+  "radius": 0.08,
+  "spot": { "innerRadians": 0.31415927, "outerRadians": 0.5235988 },
+  "moving": true
+}
+```
+
 ## Scene lighting
 
 The optional top-level `environment` object records the light and camera response for the whole scene. It belongs to the level and travels with the edit history, save, play population and frozen render snapshot. Omitted values use the original gallery defaults. Clear the block to save in the earliest format the remaining components need. Older readers cannot open a scene saved with this block.

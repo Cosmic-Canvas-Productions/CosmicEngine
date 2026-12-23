@@ -10,6 +10,7 @@ internal sealed record LightingPreview(Revision Stamp,SceneLighting Settings);
 internal sealed partial class Session
 {
     internal Action? ShowLighting {get;set;}
+    internal Action<ulong,string>? AimSpotlight {get;set;}
     internal LightingPreview? LightPreview {get;private set;}
     internal event Action? LightingChanged;
 

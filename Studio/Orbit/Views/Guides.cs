@@ -63,7 +63,7 @@ internal sealed partial class WorldView
                 Line(dc,vy+i==0 ? mutedAxes[horizontal] : (vy+i)%5==0 ? Major : GridLine,b-right,b+right);
             }
         }
-        private void DrawGuides(DrawingContext dc,SceneObject item,Matrix4x4 world)
+        private void DrawGuides(DrawingContext dc,SceneObject item,Matrix4x4 world,Tools.LightProfile profile)
         {
             if (item.Camera!=null && item.Id!=view.PreviewId)
             {
@@ -83,13 +83,43 @@ internal sealed partial class WorldView
             }
             if (item.Light!=null)
             {
+                if (profile.IsSpot)
+                {
+                    var forward=Vector3.Normalize(-new Vector3(world.M31,world.M32,world.M33));
+                    Beam(dc,world.Translation,forward,item.Light.Range,profile);
+                }
                 for (int axis=0;axis<3;axis++)
                 {
-                    Ring(dc,world.Translation,Manipulator.Axis(axis),item.Light.Range,LightPen);
+                    if (!profile.IsSpot) Ring(dc,world.Translation,Manipulator.Axis(axis),item.Light.Range,LightPen);
                     if (item.Light.Radius>0) Ring(dc,world.Translation,Manipulator.Axis(axis),item.Light.Radius,LightPen);
                 }
             }
         }
+        private static readonly Pen CorePen=new(Brush("#baffdea0"),1);
+        private void Beam(DrawingContext dc,Vector3 p,Vector3 axis,float range,Tools.LightProfile profile)
+        {
+            // Light range is radial. Draw the spherical cap even for a
+            // 90-degree outer angle, where a flat cone base is undefined.
+            Vector3 Ray(Vector3 across,float angle)=>p+range*(axis*MathF.Cos(angle)+across*MathF.Sin(angle));
+            var u=Vector3.Normalize(Vector3.Cross(axis,Math.Abs(axis.Y)<.9f ? Vector3.UnitY : Vector3.UnitX));
+            var v=Vector3.Cross(axis,u);
+            float outer=profile.OuterRadians,inner=profile.InnerRadians;
+            Ring(dc,p+axis*(range*MathF.Cos(outer)),axis,range*MathF.Sin(outer),LightPen);
+            if (inner>0) Ring(dc,p+axis*(range*MathF.Cos(inner)),axis,range*MathF.Sin(inner),CorePen);
+            Line(dc,CorePen,p,p+range*axis);
+            foreach (var side in (ReadOnlySpan<Vector3>)[u,v,-u,-v])
+            {
+                var last=p+range*axis;
+                for (int i=1;i<=16;i++)
+                {
+                    var edge=Ray(side,outer*i/16);
+                    Line(dc,CorePen,last,edge);
+                    last=edge;
+                }
+                Line(dc,LightPen,p,last);
+            }
+        }
+
         private void Ring(DrawingContext dc,Vector3 pivot,Vector3 normal,float radius,Pen pen,int handle=-1)
         {
             var u=Vector3.Normalize(Vector3.Cross(normal,Math.Abs(normal.Y)<.9f ? Vector3.UnitY : Vector3.UnitX));

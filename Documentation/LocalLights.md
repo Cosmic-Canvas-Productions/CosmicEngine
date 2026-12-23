@@ -60,7 +60,7 @@ The finite emitter has directional radiance `I f(direction) / (π r²)`. [Surfac
 
 ## Daylight sampling
 
-The surface cache's direct pass normally traces one connection from each of two groups of lights in High. With adaptive sampling, after the first seven phases, it can use one connection if the estimated combined importance is below both 0.025% of solar illuminance and `0.003 π / exposure`. Any declared mobile light or nearby mesh emitter keeps both groups. With the sun off, the threshold is zero.
+The surface cache's direct pass normally traces one connection from each of two groups of lights in High. With adaptive sampling, after the first seven phases, it can use one connection if the estimated combined importance is below both 0.025% of solar illuminance and `0.003 π / exposure`. A tracked light that moved since the previous view or a nearby mesh emitter keeps both groups. With the sun off, the threshold is zero.
 
 [Source selection](../Engine/Renderer/LightSampling.slang) still visits both groups. If their weights sum to A and B, choose the first with probability A / (A + B). A light with weight w in that group is selected with total probability w / (A + B). Its contribution is scaled by (A + B) / w. This saves a visibility ray where two lamps would otherwise be sampled. It can add noise to a dim reflection. Use `--sampling fixed` in the sandbox to compare against fixed direct and indirect budgets.
 
