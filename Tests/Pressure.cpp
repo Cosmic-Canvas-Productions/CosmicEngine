@@ -685,6 +685,43 @@ void volumeBounce() {
             for (auto& lamp : lamps) lamp.intensity = {};
             require(glm::length(sample(true)) < .0001f,"Volume direct lighting retained an empty cluster");
         }
+        // An off-camera screen halfway to a tiny lamp casts its vertical
+        // edge at twice the screen's x coordinate. Resolve a moving edge
+        // against the unobstructed image, independent of the surface BRDF.
+        for (bool cone : {false,true}) {
+            PointLight lamp{{0,0,4.2f},8.f,{1200,1200,1200},.001f};
+            if (cone) lamp.spot={{0,0,-1},.4f,.55f};
+            view.lighting.points={&lamp,1};
+            sample(true);
+            const LinearCapture clear(capture.name,128,96);
+            world->setVisible(bounce,true);
+            const float dx=2*view.eye.z*std::tan(.5f*view.verticalFovRadians)/96;
+            double error=0, width=0;
+            unsigned rows=0;
+            for (float edge : {-.18f,-.07f,0.f,.08f,.17f}) {
+                const auto block=glm::translate(glm::mat4(1),glm::vec3(edge-3,0,2.1f));
+                world->setTransform(bounce,glm::scale(block,glm::vec3(3,6,1)));
+                sample(true);
+                const LinearCapture screen(capture.name,128,96);
+                for (int y=28;y<68;++y) {
+                    ++rows;
+                    for (int x=24;x<104;++x) {
+                        const auto i=y*128+x;
+                        require(clear.rgb[i].r>.0001f,"Dark shadow reference");
+                        const float expected=(x+.5f-64)*dx>2*edge ? 1.f : 0.f;
+                        const float v=glm::clamp(screen.rgb[i].r/clear.rgb[i].r,0.f,1.f);
+                        error+=std::abs(v-expected);
+                        width+=4*v*(1-v);
+                    }
+                }
+            }
+            error/=80*rows;
+            width/=rows;
+            std::cout << (cone ? "Spot" : "Point") << " shadow edge, path " << int(path) << " rays " << int(mode)
+                      << ", mean error " << error << ", transition " << width << " pixels\n";
+            require(error<.032 && width<4.2,"Unresolved edge in the local lamp shadow");
+            world->setVisible(bounce,false);
+        }
     }
 }
 } // namespace

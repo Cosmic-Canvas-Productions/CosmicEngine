@@ -185,6 +185,7 @@ float3 localLights(SurfaceBRDF s, float3 p, float4x4 viewProjection,
 #if defined(COSMIC_VOXEL) && !defined(COSMIC_RAY_QUERY)
     LampVisibility occlusion = lampVisibility(p,face,shadows && !lampsOnly && any(mask));
     mask &= occlusion.anyVisible;
+    uint refined = 0;
 #endif
     NearEmitters nearby = (NearEmitters)0;
     bool useDirections = shadows;
@@ -201,7 +202,8 @@ float3 localLights(SurfaceBRDF s, float3 p, float4x4 viewProjection,
             bits &= bits - 1;
             PointSource light = grid[0].points[index];
 #if defined(COSMIC_VOXEL) && !defined(COSMIC_RAY_QUERY)
-            light.intensityRadius.rgb *= occlusion.fraction(index);
+            float coverage = occlusion.fraction(index);
+            if (meshSource(light)) light.intensityRadius.rgb *= coverage;
 #endif
             float3 delta = light.positionRange.xyz - p;
             float d2 = dot(delta, delta);
@@ -252,8 +254,27 @@ float3 localLights(SurfaceBRDF s, float3 p, float4x4 viewProjection,
                 continue;
             }
             float radius = light.intensityRadius.w;
-            if (spotSource(light)) {
-                if (spotImportance(light,delta*rsqrt(d2),min(1.0,radius*rsqrt(d2))) <= 0) continue;
+            bool cone = spotSource(light);
+            if (cone && spotImportance(light,delta*rsqrt(d2),min(1.0,radius*rsqrt(d2))) <= 0) continue;
+#if defined(COSMIC_VOXEL) && !defined(COSMIC_RAY_QUERY)
+            if (coverage > .01 && coverage < .99 && refined < 4) {
+                coverage = refineLampEdge(coverage,p,face,delta,d2,radius);
+                ++refined;
+            }
+            light.intensityRadius.rgb *= coverage;
+#endif
+#ifndef COSMIC_RAY_QUERY
+            // A small apparent disk wholly inside a spot's plateau
+            // has the same radiance as an omnidirectional lamp. The
+            // chord bound encloses every direction across the disk.
+            if (cone && !lampsOnly && radius*radius < .0004*d2) {
+                float3 chord = delta*rsqrt(d2)+light.normalX.xyz;
+                float bound = sqrt(.5*dot(chord,chord))+radius*rsqrt(d2);
+                float inner = light.normalX.w-rcp(light.normalY.x);
+                cone = bound*bound >= inner;
+            }
+#endif
+            if (cone) {
                 float3 geometric = dot(face,face) > 0 ? face : s.n;
                 uint count = 12;
 #ifdef COSMIC_RAY_QUERY
