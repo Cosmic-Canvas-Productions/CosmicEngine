@@ -23,6 +23,7 @@ internal sealed partial class WorldView : IDisposable
     internal long LastPresented {get; private set;}
     internal double LastDrawMs {get; private set;}
     internal double LastTransferMs {get; private set;}
+    internal FrameDelivery Delivery {get; private set;}
     internal event Action<WorldView>? Presented;
     internal event Action<Exception>? RenderFailed;
     internal Tool Mode {get; private set;}=Tool.Move;
@@ -316,6 +317,8 @@ internal sealed partial class WorldView : IDisposable
         result.Targets.Span.CopyTo(targets);
         loading.IsVisible=false;
         LastPresented=Stopwatch.GetTimestamp();
+        Delivery=new(request.World.Tick,current.Revision.Tick,FrameLimit,result.WaitMs,result.PublishMs,
+                     result.DispatchMs,image.Paints,image.Replaced,image.LastPaintMs);
         if (Presentations==0) FirstPresented=LastPresented;
         ++Presentations;
         CountPaths(result);

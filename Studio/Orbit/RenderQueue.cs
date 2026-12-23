@@ -25,7 +25,7 @@ internal sealed class RenderQueue : IDisposable
         internal ViewReadings Readings;
         internal CanvasStatistics Canvas;
         internal SurfacePoint Point;
-        internal long Submitted;
+        internal long Submitted,Started,Published,Ready;
         internal bool Busy;
         // Reservations are made on the UI thread, in submission order.
         // Only the graphics worker ever touches the native handles.
@@ -41,7 +41,7 @@ internal sealed class RenderQueue : IDisposable
         bool RefreshComparison=false);
     internal readonly record struct Presentation(Submission Request,DisplayFrame Frame,DisplayPixels Pixels,
         ReadOnlyMemory<UiTarget> Targets,double DrawMs,double TotalMs,ViewStatistics Stats,bool Shared,SurfacePoint Point,
-        CanvasStatistics Canvas,ViewReadings Readings)
+        CanvasStatistics Canvas,ViewReadings Readings,double WaitMs,double PublishMs,double DispatchMs)
     {
         internal CameraExposure Exposure=>Readings.Exposure;
     }
@@ -182,7 +182,7 @@ internal sealed class RenderQueue : IDisposable
                 }
                 try
                 {
-                    var start=Stopwatch.GetTimestamp();
+                    var start=channel.Started=Stopwatch.GetTimestamp();
                     active.Add(channel);
                     var request=channel.Request;
                     var draw=request.Draw;
@@ -224,6 +224,7 @@ internal sealed class RenderQueue : IDisposable
                     // scene revision is rejected on presentation by WorldView.
                     if (!refine) display.Sync(session.Project,request,stop.Token);
                     if (stop.IsCancellationRequested) break;
+                    channel.Published=Stopwatch.GetTimestamp();
                     if (request.PrepareOnly)
                     {
                         Dispatch.UIThread.Post(()=>Complete(channel,null),DispatcherPriority.Render);
@@ -242,7 +243,8 @@ internal sealed class RenderQueue : IDisposable
                     channel.Stats=(request.Style&TimingMask)!=0 ? display.Statistics() : default;
                     channel.Canvas=(request.Style&TimingMask)!=0 && request.Game ? display.CanvasStats() : default;
                     channel.Targets=display.Targets;
-                    channel.DrawMs=Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                    channel.Ready=Stopwatch.GetTimestamp();
+                    channel.DrawMs=Stopwatch.GetElapsedTime(start,channel.Ready).TotalMilliseconds;
                     Dispatch.UIThread.Post(()=>Complete(channel,null),DispatcherPriority.Render);
                 }
                 catch (Exception e)
@@ -275,8 +277,16 @@ internal sealed class RenderQueue : IDisposable
                 if (reader.Retired) {reader.Request.Probe?.Stale();pending.Add((reader,null));return;}
                 if (failure!=null) throw failure;
                 if (channel.Frame.Errors!=0) throw new InvalidOperationException("Vulkan validation failed.");
+                var now=Stopwatch.GetTimestamp();
+                // A shared reader can join a job already on the GPU. Its
+                // wait starts at its own request and never goes negative.
+                long queued=reader.Submitted;
                 reader.Presented(new(reader.Request,channel.Frame,channel.Pixels,channel.Targets,channel.DrawMs,
-                    Stopwatch.GetElapsedTime(reader.Submitted).TotalMilliseconds,channel.Stats,reader!=channel,channel.Point,channel.Canvas,channel.Readings));
+                    Stopwatch.GetElapsedTime(queued,now).TotalMilliseconds,channel.Stats,reader!=channel,
+                    channel.Point,channel.Canvas,channel.Readings,
+                    Stopwatch.GetElapsedTime(queued,Math.Max(queued,channel.Started)).TotalMilliseconds,
+                    Stopwatch.GetElapsedTime(channel.Started,channel.Published).TotalMilliseconds,
+                    Stopwatch.GetElapsedTime(Math.Max(queued,channel.Ready),now).TotalMilliseconds));
             }
             catch (Exception e) {reader.Request.Probe?.Done.TrySetException(e);reader.Failed(e);}
             finally

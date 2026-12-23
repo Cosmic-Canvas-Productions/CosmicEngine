@@ -94,6 +94,8 @@ Enable **Prefer voxel lighting** to preview a large or animated scene at lower c
 
 When Play feels slow, compare **Worker** with the GPU time. **Prepare** covers the CPU work in the renderer through submission and bookkeeping. **Fence** waits for a reusable frame slot. **Completion** waits for the image and collects the results. **Readback** makes the finished pixels available to Studio. This is usually near zero when Studio can read BGRA rows directly. The worker also publishes the scene and processes editor queries. **Bitmap** measures the separate UI operation that updates the visible image. GPU work overlaps the worker, so adding GPU time to these intervals would count it twice.
 
+In the Profiler, select a frame to compare its simulation tick with **Latest tick** at UI delivery. **Queue** is the delay from request to graphics worker. **Publish** includes syncing the world and UI on that worker. **UI dispatch** measures the delay from a ready image to its callback. The JSON `delivery` object records these timings, the tick at request and the active preview limit. Its paint count advances once per new image drawn by Avalonia. The replacement count advances when another image arrives first. These counters cover earlier frames in the same view. The window compositor can introduce additional delays.
+
 | Choice | Internal resolution | Lighting | Player argument |
 | --- | --- | --- | --- |
 | Performance | Two thirds per axis, temporal reconstruction | Balanced | `--quality performance` |

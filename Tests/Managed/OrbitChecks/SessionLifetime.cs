@@ -53,6 +53,8 @@ internal static partial class Checks
         var intervals=new double[frames];
         var worker=new double[frames];
         var transfer=new double[frames];
+        var delivery=preset==null ? null : new FrameDelivery[frames];
+        var ticksShown=preset==null ? null : new ulong[frames];
         // Preallocate outside the measurement and count a shared bitmap's
         // GPU cost only once. Presentation intervals still include every arrival.
         var gpu=preset==null ? null : new double[frames];
@@ -86,6 +88,11 @@ internal static partial class Checks
                     gpu[timed]=current.GpuMs;
                     passes![timed++]=current.Passes;
                 }
+            }
+            if (delivery!=null)
+            {
+                delivery[n]=view.Delivery;
+                ticksShown![n]=view.Shown.Stamp.Tick;
             }
             worker[n]=view.LastDrawMs;
             transfer[n++]=view.LastTransferMs;
@@ -203,6 +210,12 @@ internal static partial class Checks
             File.WriteAllText(Path.Combine(folder,"Samples.json"),JsonSerializer.Serialize(new{launches,stops,intervals,worker,transfer}));
             if (gpu!=null && passes!=null)
             {
+                var arrivals=delivery!;
+                var paints=arrivals[^1].Paints-arrivals[0].Paints;
+                var replaced=arrivals[^1].Replaced-arrivals[0].Replaced;
+                Require(paints>=0 && replaced>=0 && paints+replaced==frames-1 &&
+                    arrivals.All(f=>f.QueueMs>=0 && f.PublishMs>=0 &&
+                    f.DispatchMs>=0 && f.LastPaintMs>=0 && f.Limit>0),"Invalid frame delivery timings.");
                 var totals=gpu.AsSpan(0,timed).ToArray();
                 var stages=passes.AsSpan(0,timed).ToArray();
                 double[] Submitted(double[] samples)=>samples.AsSpan(0,submissions).ToArray();
@@ -210,10 +223,14 @@ internal static partial class Checks
                     completion=Submitted(completion),readback=Submitted(readback)};
                 foreach (var values in new[]{intervalsByStage.preparation,intervalsByStage.fence,intervalsByStage.completion,intervalsByStage.readback})
                     Require(values.All(t=>double.IsFinite(t) && t>=0),"Invalid viewport host interval.");
-                File.WriteAllText(Path.Combine(folder,"RendererSamples.json"),JsonSerializer.Serialize(new{totals,stages,host=intervalsByStage}));
+                File.WriteAllText(Path.Combine(folder,"RendererSamples.json"),JsonSerializer.Serialize(new{totals,stages,host=intervalsByStage,delivery,ticksShown}));
                 Distribution Stage(Func<GpuTimes,double> read)=>Distribution.Measure(stages.Select(read).ToArray());
                 var rendering=new{quality=preset.ToString(),output="2560x1440",current.RasterWidth,current.RasterHeight,
                     current.Lighting,peakBytes,current.Allocated,submissions,timed,gpu=Distribution.Measure(totals),
+                    paints,replaced,limit=arrivals[^1].Limit,
+                    queue=Distribution.Measure(arrivals.Select(x=>x.QueueMs).ToArray()),
+                    publish=Distribution.Measure(arrivals.Select(x=>x.PublishMs).ToArray()),
+                    dispatch=Distribution.Measure(arrivals.Select(x=>x.DispatchMs).ToArray()),
                     preparation=Distribution.Measure(intervalsByStage.preparation),fence=Distribution.Measure(intervalsByStage.fence),
                     completion=Distribution.Measure(intervalsByStage.completion),readback=Distribution.Measure(intervalsByStage.readback),
                     geometry=Stage(x=>x.GeometryMs),capture=Stage(x=>x.CaptureMs),bounce=Stage(x=>x.BounceMs),

@@ -3,9 +3,14 @@ using System.Diagnostics;
 using System.Text.Json;
 
 namespace Cosmic.Studio;
+// RequestTick and ArrivalTick bracket the publication tick in RenderSample.
+// Paint counters describe earlier images at the time this one was accepted.
+internal readonly record struct FrameDelivery(ulong RequestTick,ulong ArrivalTick,int Limit,
+    double QueueMs,double PublishMs,double DispatchMs,long Paints,long Replaced,double LastPaintMs);
+
 internal readonly record struct RenderSample(long Sequence,string View,int Width,int Height,ulong Tick,ulong Generation,
     bool Running,bool Shared,double AtMs,double IntervalMs,double DrawMs,double TransferMs,double TotalMs,
-    ViewStatistics Renderer,CanvasStatistics UI);
+    ViewStatistics Renderer,CanvasStatistics UI,FrameDelivery Delivery);
 internal sealed record Distribution(int Count,double MedianMs,double P99Ms,double WorstMs)
 {
     internal static Distribution Measure(Span<double> samples)
@@ -61,7 +66,7 @@ internal sealed class StudioCapture(StudioWindow host) : IDisposable
             var draw=frame.Request.Draw;
             Frames[Length%Capacity]=new(Length+1,view.Id,(int)draw.Width,(int)draw.Height,view.Shown.Stamp.Tick,
                 view.Shown.Stamp.Generation,running,frame.Shared,Stopwatch.GetElapsedTime(start,now).TotalMilliseconds,
-                gap,frame.DrawMs,view.LastTransferMs,view.LastTotalMs,frame.Stats,frame.Canvas);
+                gap,frame.DrawMs,view.LastTransferMs,view.LastTotalMs,frame.Stats,frame.Canvas,view.Delivery);
             Length++;
         }
         internal int Count=>(int)Math.Min(Capacity,Length);

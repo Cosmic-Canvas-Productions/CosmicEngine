@@ -108,8 +108,11 @@ internal sealed class ProfilerPanel : IDisposable
         passes.Set(sample?.Renderer ?? default);
         if (sample is not {} f) { frame.Text="No frames yet. Make this view visible to capture its output.";return; }
         var p=f.Renderer;
+        var d=f.Delivery;
         frame.Text=$"#{f.Sequence}   {p.Resolution(f.Width,f.Height)}   {p.Lighting}   Tick {f.Tick}   Worker {f.DrawMs:F2} ms   GPU {p.GpuTime}   " +
-            $"Fence {f.Renderer.FenceMs:F2} ms   UI {f.UI.Instances} quads   UI cache {f.UI.CachedBytes/1024.0:N0} KiB";
+            $"Fence {p.FenceMs:F2} ms   UI {f.UI.Instances} quads   UI cache {f.UI.CachedBytes/1024.0:N0} KiB\n" +
+            $"Queue {d.QueueMs:F2} ms   Publish {d.PublishMs:F2} ms   UI dispatch {d.DispatchMs:F2} ms   " +
+            $"Bitmap {f.TransferMs:F2} ms   Latest tick {d.ArrivalTick}   Limit {d.Limit} Hz";
     }
     private void Fill(int row,Distribution d)
     {
