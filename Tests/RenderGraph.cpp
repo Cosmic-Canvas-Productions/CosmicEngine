@@ -747,9 +747,9 @@ void lightingPlans() {
     static_assert(RayQueue::region({2560,1440}).width == 2560);
     static_assert(RayQueue::region({2560,1440}).height == 1440);
     static_assert(RayQueue::region({3105,1409}).height == 1344);
-    static_assert(RayQueue::bytes({1,1}) == 28);
-    static_assert(RayQueue::bytes({385,217}) == 20+8*385*217);
-    static_assert(RayQueue::bytes({8192,4320}) == 20+16*2048*1024);
+    static_assert(RayQueue::bytes({1,1}) == 32);
+    static_assert(RayQueue::bytes({385,217}) == 24+8*385*217);
+    static_assert(RayQueue::bytes({8192,4320}) == 24+16*2048*1024);
     for (uint32_t w : {1u,385u,2048u,2049u,2560u,4096u,16384u,16385u}) {
         for (uint32_t h : {1u,15u,16u,217u,1024u,1025u,1440u,4320u,65537u}) {
             const auto tile = RayQueue::region({w,h});

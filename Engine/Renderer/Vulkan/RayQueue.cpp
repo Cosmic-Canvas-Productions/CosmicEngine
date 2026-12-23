@@ -60,6 +60,8 @@ void RayQueue::init(Device& device, PipelineBatch& batch, std::span<const VkDesc
     if (device.thinSheets && !shaders.groupedSheet.empty())
         batch.compute(sheet,layout,shaders.groupedSheet,"groupedGatherSheet");
     batch.compute(film,layout,shaders.groupedFilm,"groupedGatherFilm");
+    if (!shaders.groupedBroad.empty() && !shaders.groupedSharp.empty())
+        batch.compute(sharp,layout,shaders.groupedSharp,"groupedGatherSharp");
     if (device.thinSheets && !shaders.groupedSheet.empty() && !shaders.groupedSharpSheet.empty())
         batch.compute(sharpSheet,layout,shaders.groupedSharpSheet,"groupedGatherSharpSheet");
 }
@@ -68,7 +70,7 @@ void RayQueue::record(VkCommandBuffer cmd, VkExtent2D extent, VkBuffer work, con
                       const View& view, std::span<const VkDescriptorSet> sets, bool layered) const {
     vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,layout,0,uint32_t(sets.size()),sets.data(),0,nullptr);
     const uint32_t specialized = uint32_t(broad != VK_NULL_HANDLE) | (uint32_t(sheet != VK_NULL_HANDLE) << 1) |
-                                 (uint32_t(sharpSheet != VK_NULL_HANDLE) << 2);
+                                 (uint32_t(sharpSheet != VK_NULL_HANDLE) << 2) | (uint32_t(sharp != VK_NULL_HANDLE) << 3);
     const auto tile = region(extent);
     for (uint32_t y = 0; y < extent.height; y += tile.height) {
         for (uint32_t x = 0; x < extent.width; x += tile.width) {
@@ -94,18 +96,20 @@ void RayQueue::record(VkCommandBuffer cmd, VkExtent2D extent, VkBuffer work, con
             };
             sync(cmd,compute,write,compute,read | write);
             // The broad passes append to distinct retry lists. Publish
-            // both lists together before either general pass consumes one.
+            // both lists before reusing the fronts for the sharp passes.
             if (broad) gather(broad);
             if (layered && sheet) gather(sheet);
             if (broad || (layered && sheet))
                 sync(cmd,compute,write,compute,read | write);
-            // Complete the narrow sheet work before starting either
-            // general shader. Moving the base pass ahead of this one
-            // costs over 1 ms in the native animated Garden.
-            if (layered && sharpSheet) {
-                gather(sharpSheet);
+            // The narrow passes share memory bandwidth and tracing
+            // resources. Finish the sheets first before launching
+            // the dry pass, then let both full integrators consume retries.
+            if (layered && sharpSheet) gather(sharpSheet);
+            if (sharp && layered && sharpSheet)
                 sync(cmd,compute,write,compute,read | write);
-            }
+            if (sharp) gather(sharp);
+            if (sharp || (layered && sharpSheet))
+                sync(cmd,compute,write,compute,read | write);
             gather(base);
             if (layered) gather(film);
         }
@@ -117,6 +121,7 @@ void RayQueue::destroy(Device& device) {
     vkDestroyPipeline(device.handle,broad,nullptr);
     vkDestroyPipeline(device.handle,base,nullptr);
     vkDestroyPipeline(device.handle,sheet,nullptr);
+    vkDestroyPipeline(device.handle,sharp,nullptr);
     vkDestroyPipeline(device.handle,sharpSheet,nullptr);
     vkDestroyPipeline(device.handle,film,nullptr);
     vkDestroyPipelineLayout(device.handle,layout,nullptr);

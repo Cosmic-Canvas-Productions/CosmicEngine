@@ -143,6 +143,9 @@ struct RayShaders {
     // Optional hardware motion selector. The paired capture program
     // reads packed lane IDs from the outgoing bounce buffer.
     std::span<const uint32_t> selectMotion{};
+    // Optional narrow opaque pass. Its presence enables the sixth
+    // counter. Panes and uncached hits still use the full integrator.
+    std::span<const uint32_t> groupedSharp{};
 };
 
 // A textured pipeline may check its material ABI once per immutable

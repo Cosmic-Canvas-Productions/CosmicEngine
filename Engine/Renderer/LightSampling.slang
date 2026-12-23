@@ -144,7 +144,7 @@ float3 resampleLights(SurfaceBRDF s, float3 p, float3 face, uint2 mask, uint2 pi
             split = false;
         }
     }
-#ifdef COSMIC_SHARP_SHEETS
+#ifdef COSMIC_SHORT_GATHER
     // Near emitters need the finite angular integration path. Signal
     // the full integrator before contributing any local radiance.
     if (nearby.reach > 0) return float3(-1);

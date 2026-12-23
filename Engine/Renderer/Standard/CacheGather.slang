@@ -166,7 +166,7 @@ float3 glossyReceiver(RadiancePath path, float cameraDistance, float rough,
     uint address = findCard(hit, p, direction);
     float3 value = 0;
     if (rough >= 0.48) {
-#ifdef COSMIC_SHARP_SHEETS
+#ifdef COSMIC_SHORT_GATHER
         distance = -1;
         return 0;
 #else
@@ -188,7 +188,7 @@ float3 glossyReceiver(RadiancePath path, float cameraDistance, float rough,
         if (sideMatches(b,material.face,solarAxis()) && grid[0].photometry.x > 0)
             value += beamVisibility(rayStart(p,incidentFace(material.face,solarAxis())),solarAxis(),150) * solarTint() * grid[0].photometry.x * weatherTransmission(p) * evaluateDirect(b, solarAxis(),sourceCap()) * pathBeam(p, solarAxis(), 150);
         float3 local = offscreenLights(b, p, material.face, camera.pointCount, rng, false);
-#ifdef COSMIC_SHARP_SHEETS
+#ifdef COSMIC_SHORT_GATHER
         if (local.r < 0) {
             distance = -1;
             return 0;
@@ -214,7 +214,7 @@ float3 glossyReceiver(RadiancePath path, float cameraDistance, float rough,
 }
 
 float3 sampleGlossy(float3 origin, float3 direction, float rough, inout SampleSequence rng, out float distance) {
-#ifdef COSMIC_SHARP_SHEETS
+#ifdef COSMIC_SHORT_GATHER
     RadiancePath path = (RadiancePath)0;
     path.origin = origin;
     path.direction = direction;
@@ -399,10 +399,15 @@ LightSamples gatherWork(float4 position, bool burst, bool reduced) {
     SurfaceBRDF s;
     float rough;
     if (!gatherMaterial(position,p,face,s,rough)) return (LightSamples)0;
-#ifdef COSMIC_SHARP_SHEETS
+#ifdef COSMIC_SHORT_GATHER
     LightSamples deferred = (LightSamples)0;
     deferred.diffuse.w = -1;
+#ifdef COSMIC_BASE_GATHER
+    // A broad non-burst token here already failed broadIncident.
+    if (!burst && rough >= (adaptiveCut() ? .60 : .48)) return deferred;
+#else
     if (rough >= .48 || s.wet > 0) return deferred;
+#endif
     s.wet = 0;
 #endif
     float3 start = rayStart(p, face);
@@ -440,7 +445,7 @@ LightSamples gatherWork(float4 position, bool burst, bool reduced) {
 #ifdef COSMIC_BROAD_GATHER
     // Classification sends narrow reflections and water elsewhere.
     const bool separate = false;
-#elif defined(COSMIC_SHARP_SHEETS)
+#elif defined(COSMIC_SHORT_GATHER) && !defined(COSMIC_BASE_GATHER)
     const bool separate = true;
 #else
     bool separate = rough < 0.48;
@@ -518,7 +523,7 @@ LightSamples gatherWork(float4 position, bool burst, bool reduced) {
         if (dot(d,reverse ? -face : face) <= 0 || (drawGlossy && dot(s.n,d) <= 0)) continue;
 #endif
         float3 origin = reverse ? rayStart(p,-face) : start;
-#if defined(COSMIC_BROAD_GATHER) || defined(COSMIC_SHARP_SHEETS)
+#if defined(COSMIC_BROAD_GATHER) || defined(COSMIC_SHORT_GATHER)
         float3 li;
         if (!broadIncident(origin,d,rng,li)) {
             LightSamples retry = (LightSamples)0;
@@ -560,7 +565,7 @@ LightSamples gatherWork(float4 position, bool burst, bool reduced) {
             float hitDistance = 0;
             if (separate && s.wet < 1)
                 spec += (1-s.wet) * sampleMirror(start,s,face,rough,false,rng,hitDistance) / float(specularRays);
-#ifdef COSMIC_SHARP_SHEETS
+#ifdef COSMIC_SHORT_GATHER
             if (hitDistance < 0) return deferred;
 #elif !defined(COSMIC_BASE_GATHER)
             if (s.wet > 0)
