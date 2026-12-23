@@ -76,8 +76,11 @@ cosmic_ray_variant(CosmicRenderer ${STANDARD}/StandardDeferred.slang gatherDirec
     "${FILTER_DEFINES};-DCOSMIC_BASE_GATHER=1" ${CACHE_LIB} ${STANDARD}/CacheGather.slang Engine/Renderer/DirectionProposal.slang)
 cosmic_ray_variant(CosmicRenderer ${STANDARD}/StandardDeferred.slang gatherDirectPS gatherDirectFilmPS
     "${FILTER_DEFINES};-DCOSMIC_FILM_GATHER=1" ${CACHE_LIB} ${STANDARD}/CacheGather.slang)
-cosmic_ray_variant(CosmicRenderer ${STANDARD}/StandardDeferred.slang lightingPS filteredLightingPS
-    "${FILTER_DEFINES}" ${CACHE_LIB} ${STANDARD}/CacheGather.slang)
+# Composition only reads reconstructed signals. The shared source also
+# defines gather entry points, so allow their query syntax at compile
+# time, but ship one ordinary fragment module for both backends.
+cosmic_variant(CosmicRenderer ${STANDARD}/StandardDeferred.slang lightingPS filteredLightingPS
+    "${GROUPED_FLAGS}" ${CACHE_LIB} ${STANDARD}/CacheGather.slang)
 cosmic_ray_variant(CosmicRenderer ${STANDARD}/CacheOverlay.slang cacheOverlayPS cacheOverlayPS "${FILTER_DEFINES}" ${CACHE_LIB} ${STANDARD}/CacheGather.slang)
 cosmic_ray_variant(CosmicRenderer ${STANDARD}/CacheOverlay.slang cacheOverlayPS rawCacheOverlayPS
     "-DCOSMIC_CACHE=1" ${CACHE_LIB} ${STANDARD}/CacheGather.slang)

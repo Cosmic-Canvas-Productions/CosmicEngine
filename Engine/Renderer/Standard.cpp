@@ -56,7 +56,6 @@
 #include "swgatherFilmPS.h"
 #include "swgatherDirectPS.h"
 #include "swgatherDirectFilmPS.h"
-#include "swfilteredLightingPS.h"
 #include "swcacheOverlayPS.h"
 #include "swrawCacheOverlayPS.h"
 #include "resolvePS.h"
@@ -103,7 +102,7 @@ ShaderPair shaders(const Geometry& geometry) {
          gatherDirectPS, gatherDirectFilmPS, rawCacheOverlayPS, classifyCS, groupedCS, groupedFilmCS, true, cacheInspectPS, {}, true, true,
          rayVoxelLightingPS, rayVoxelOverlayPS, groupedBroadCS, groupedSheetCS, groupedSharpSheetCS, selectMotionCS, groupedSharpCS},
         {swrayLightingPS, swrayOverlayPS, swreferencePS, swsurfaceCaptureCS, swsurfaceUpdateCS, swcacheLightingPS,
-         swgatherPS, swcacheOverlayPS, swfilteredLightingPS, swmediumUpdateCS, swgatherFilmPS,
+         swgatherPS, swcacheOverlayPS, filteredLightingPS, swmediumUpdateCS, swgatherFilmPS,
          swgatherDirectPS, swgatherDirectFilmPS, swrawCacheOverlayPS, {}, {}, {}, true, swcacheInspectPS, selectReceiversCS, true, true,
          swrayVoxelLightingPS, swrayVoxelOverlayPS},
         cutoutShadowVS, cutoutShadowPS, cacheOverlayVS, validateTable, true, true, true,

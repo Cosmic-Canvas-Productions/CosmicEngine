@@ -166,9 +166,15 @@ float4 cacheInspectPS(Pixel pixel) : SV_Target {
 
 [shader("fragment")]
 float4 lightingPS(Pixel pixel) : SV_Target {
+    int3 coord = int3(int2(pixel.position.xy), 0);
+    // Cache pipelines only handle lit output (including fog), filter
+    // diagnostics and cache inspection. Keep the general debug paths
+    // out of them, including the standalone ray queries.
 #ifdef COSMIC_CACHE
+#ifndef COSMIC_FILTER
     if (camera.debug >= 18 && camera.debug <= 22) return cacheOutput(pixel.uv);
 #endif
+#else
 #ifndef COSMIC_RAY_QUERY
     if (camera.debug == 47) {
         float2 t = floor(pixel.uv*float2(384,192)) / float2(383,191);
@@ -250,10 +256,10 @@ float4 lightingPS(Pixel pixel) : SV_Target {
         return float4(worldNormal * 0.5 + 0.5, 1);
     }
 #endif
-    int3 coord = int3(int2(pixel.position.xy), 0);
-    float depth = sceneDepth.Load(coord);
     float visibilityTerm = camera.ambientEnabled != 0 ? ambientImage.Load(coord).r : 1;
     if (camera.debug >= 7 && camera.debug <= 11) return float4(float3(visibilityTerm), 1);
+#endif
+    float depth = sceneDepth.Load(coord);
     if (depth == 0.0)
         return camera.debug == 0 ? skyRadiance(pixel.uv,camera.texel,object.viewProjection,object.eyeTime.xyz) : float4(0, 0, 0, 1);
     float4 h = mul(camera.inverseViewProjection, float4(pixel.uv * 2.0 - 1.0, depth, 1.0));
@@ -264,16 +270,13 @@ float4 lightingPS(Pixel pixel) : SV_Target {
     float3 n = decodeNormal(normals.xy);
     float3 face = decodeNormal(normals.zw);
     if (camera.debug == 0 && round(surface.a*255) == 5) return float4(visibleEmitter(base.a),1.0/h.w);
-#ifdef COSMIC_CACHE
 #ifdef COSMIC_FILTER
     float rough;
     SurfaceBRDF s = makeBRDF(p, face, n, base.rgb, surface, rough);
-    if (camera.debug == 0 || camera.debug >= 23)
-        return compositeLight(coord, s, rough, round(surface.w * 255), 1.0 / h.w, float3(1));
+    return compositeLight(coord, s, rough, round(surface.w * 255), 1.0 / h.w, float3(1));
+#elif defined(COSMIC_CACHE)
+    return cacheLighting(pixel.position.xy, p, face, n, base, surface, 1.0 / h.w);
 #else
-    if (camera.debug == 0) return cacheLighting(pixel.position.xy, p, face, n, base, surface, 1.0 / h.w);
-#endif
-#endif
     if (camera.debug == 14) {
         float rotation = 0;
 #ifdef COSMIC_RAY_QUERY
@@ -293,4 +296,5 @@ float4 lightingPS(Pixel pixel) : SV_Target {
                               min(visibilityTerm, base.a), directOnly, pixel.position.xy, camera.debug == 17, loadFilm(surface.z));
     if (directOnly) return float4(lit.rgb / (1 + lit.rgb), 1);
     return lit;
+#endif
 }

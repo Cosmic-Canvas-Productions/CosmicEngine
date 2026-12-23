@@ -38,16 +38,17 @@ void embeddedPrograms() {
                          pack.rays.groupedSharpSheet,pack.rays.groupedSharp,pack.rays.groupedFilm,
                          pack.rays.selectMotion,pack.voxels.clear,
                          pack.voxels.voxelize,pack.voxels.integrate,pack.voxels.forward,pack.voxels.lighting}) code(program);
-    auto readsDepth = [](std::span<const uint32_t> words) {
+    auto reads = [](std::span<const uint32_t> words, uint32_t set, uint32_t binding) {
         const spv_reflect::ShaderModule reflection(words.size_bytes(),words.data());
         require(reflection.GetResult() == SPV_REFLECT_RESULT_SUCCESS,"Cannot reflect a standard program");
         const auto& module = reflection.GetShaderModule();
         for (uint32_t i = 0; i < module.descriptor_binding_count; ++i) {
             const auto& b = module.descriptor_bindings[i];
-            if (b.set == 0 && b.binding == 2 && b.accessed) return true;
+            if (b.set == set && b.binding == binding && b.accessed) return true;
         }
         return false;
     };
+    auto readsDepth = [&](std::span<const uint32_t> words) { return reads(words,0,2); };
     require(readsDepth(pack.deferred.lighting) && readsDepth(pack.fragment),"Raster sun visibility needs depth");
     require(!readsDepth(pack.voxels.voxelize) && readsDepth(pack.voxels.integrate) &&
             readsDepth(pack.voxels.forward) && readsDepth(pack.voxels.lighting),
@@ -57,8 +58,16 @@ void embeddedPrograms() {
                          pack.rays.groupedSharpSheet,pack.rays.groupedSharp,pack.rays.groupedFilm,
                          pack.rays.selectMotion,pack.software.selectReceivers})
         require(!readsDepth(program),"A shared or grouped stage reads the raster shadow");
+    const auto lighting = pack.software.filteredLighting;
+    const spv_reflect::ShaderModule composite(lighting.size_bytes(),lighting.data());
+    require(composite.GetResult() == SPV_REFLECT_RESULT_SUCCESS,"Cannot reflect lighting composition");
+    const auto& module = composite.GetShaderModule();
+    for (uint32_t i = 0; i < module.capability_count; ++i)
+        require(module.capabilities[i].value != SpvCapabilityRayQueryKHR,"Shared composition requires hardware ray queries");
     for (const auto* rays : {&pack.rays,&pack.software}) {
         require(rays->tracedSun,"Standard ray pipelines should release the raster shadow");
+        require(reads(rays->gather,3,0) && !reads(rays->filteredLighting,3,0) && !reads(rays->filteredLighting,2,10),
+                "Filtered composition must consume the reconstructed light without tracing or reading AO again");
         for (auto program : {rays->lighting,rays->overlay,rays->voxelLighting,rays->voxelOverlay,
                              rays->reference,rays->surfaceCapture,
                              rays->surfaceUpdate,rays->cacheLighting,rays->gather,rays->cacheOverlay,
