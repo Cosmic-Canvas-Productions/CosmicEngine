@@ -194,6 +194,9 @@ struct ViewportState {
     const vk::FrameGraph* targetPlan{};
     uint64_t targetRevision{};
     bool targetReference{}, reference{}, targetUpscale{};
+    // Image layouts survive a quality change even when past samples
+    // become unusable. Initialize the two slots once per allocation.
+    bool historyReady{};
     float renderScale = 1;
 
     bool upscale() const { return !reference && renderScale < 1.f; }
@@ -1265,6 +1268,7 @@ void Renderer::Impl::allocateTargets(ViewportState& vp, const vk::FrameGraph& co
     vp.targetPlan = &compiled;
     vp.targetReference = vp.reference;
     vp.targetUpscale = vp.upscale();
+    vp.historyReady = false;
     vp.previousScene = 0;
     ++vp.targetRevision;
     if (vp.upscale())
@@ -1464,28 +1468,28 @@ void Renderer::Impl::record(ViewportState& vp, Frame& frame, const BackBuffer& o
     if (vp.offscreen && !frame.outputReady)
         vk::prepareSample(cmd,frame.targets.texture.handle,0,rg::Access::Undefined);
     const auto& targets = frame.targets.ao;
-    if (!vp.reference && effects.fog && !vp.previousScene) {
+    if (!vp.reference && effects.fog && !vp.historyReady) {
         for (auto& slot : vp.frames)
             vk::prepareSample(cmd, slot.targets.volume.scattering.handle, 0, rg::Access::Undefined, rg::Access::ShaderSample);
     }
-    if (!vp.reference && temporal && !vp.previousScene) {
+    if (!vp.reference && temporal && !vp.historyReady) {
         for (auto& slot : vp.frames) {
             vk::prepareSample(cmd, slot.targets.resolved.handle, 0, rg::Access::Undefined);
             if (vp.upscale())
                 vk::prepareSample(cmd,slot.targets.scaleState.handle,0,rg::Access::Undefined);
         }
     }
-    if (!vp.reference && filter && !vp.previousScene) {
+    if (!vp.reference && filter && !vp.historyReady) {
         for (auto& slot : vp.frames)
             for (const auto& image : slot.targets.light.history)
                 vk::prepareSample(cmd, image.handle, 0, rg::Access::Undefined);
     }
-    if (vp.reference && !vp.previousScene) {
+    if (vp.reference && !vp.historyReady) {
         for (auto& slot : vp.frames)
             vk::prepareSample(cmd,slot.targets.hdr.handle,0,rg::Access::Undefined,
                               software ? rg::Access::ShaderSample : rg::Access::Sampled);
     }
-    if (!vp.reference && ao.temporal && !vp.previousScene) {
+    if (!vp.reference && ao.temporal && !vp.historyReady) {
         static_assert(std::tuple_size_v<decltype(vp.frames)> == 2);
         ao.initializeHistory(cmd, targets.history, vp.frames[1 - vp.nextFrame].targets.ao.history);
     }
@@ -2055,6 +2059,7 @@ bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<co
     serial = pending.submissionId;
     device.faults.submitted();
     frame.outputReady = vp.offscreen;
+    vp.historyReady = true;
     observation.ids.submission = serial;
     if (failure::enabled()) failure::record(failure::Phase::Submitted,trace::Kind::Count,observation.ids);
     if (timed) frame.profiler.submitted(compiled.plan(),observation);
@@ -2658,6 +2663,22 @@ void Renderer::resize(OffscreenTarget output) {
             next->stagedTargets = false;
         }
     }
+    // Reservations are valid for one more draw at the same size only.
+    // The mapped read waited for its producing fence. Studio drains the
+    // old CPU reader before changing the dimensions of its display.
+    r.canRetain = r.retentionFailed = false;
+    if (r.pendingPresent || r.device.faults.lost()) return;
+    r.device.destroy(r.sparePixels);
+    r.spareCapacity = 0;
+    // Keep the main slot during small resizes. A switch from a large
+    // Play surface to a much smaller editor panel can give it back too.
+    const auto count = VkDeviceSize(extent.width) * extent.height;
+    if (r.pixelCapacity > 2 * count * sizeof(uint32_t)) {
+        r.device.destroy(r.pixels);
+        r.pixelCapacity = 0;
+    }
+    if (r.convertedDisplay.capacity() > 2 * count)
+        std::vector<uint32_t>().swap(r.convertedDisplay);
 }
 void Renderer::setAllocationLimit(uint64_t bytes) {
     if (graphics->device.allocationLimit!=bytes) {

@@ -219,7 +219,7 @@ internal sealed class RenderQueue : IDisposable
                     bool refine=request.Accumulate && channel.Display!=null;
                     if (channel.Display==null) ++Allocations;
                     var display=channel.Display ??= new(session.Options,channel.Style);
-                    channel.Retained=channel.RetainDisplay && display.TryRetainDisplay();
+                    channel.Retained=channel.RetainDisplay && display.TryRetainDisplay(draw);
                     channel.Pixels=default;
                     // Reuse the exact publication of the visible frame, including
                     // its hidden objects and any sampled character poses. A new

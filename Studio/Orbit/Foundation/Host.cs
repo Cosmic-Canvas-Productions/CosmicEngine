@@ -124,6 +124,7 @@ internal sealed unsafe partial class Display : IDisposable
 {
     private nint view;
     private DisplayPixels.Storage storage=new(), alternate=new();
+    private (uint Width,uint Height) mappedSize;
     private DragPose preview;
     private readonly GameAnimation? limits;
     private readonly Func<RuntimeHandle,Cosmic.Dispatcher,ulong,nint> publish;
@@ -194,8 +195,11 @@ internal sealed unsafe partial class Display : IDisposable
 
     // The UI can still be copying the current buffer. Rotate only on
     // worker acceptance. Otherwise Sync waits for that reader to finish.
-    internal bool TryRetainDisplay()
+    internal bool TryRetainDisplay(DisplayRequest next)
     {
+        // Resizing releases native readbacks. Keep the existing reader
+        // on storage so Sync finishes it before changing dimensions.
+        if (mappedSize!=(next.Width,next.Height)) return false;
         alternate.Invalidate();
         Native.Check(Host.cosmic_view_retain_display(view,out uint retained));
         if (retained==0) return false;
@@ -246,11 +250,14 @@ internal sealed unsafe partial class Display : IDisposable
     {
         ObjectDisposedException.ThrowIf(view==0,this);
         storage.Invalidate();
+        var size=(request.Width,request.Height);
+        if (mappedSize!=size) alternate.Invalidate();
         int count=checked((int)(request.Width*request.Height));
         Native.Check(Host.cosmic_view_draw_mapped(view,in request,out var data,(uint)count,out var result));
         // The extra lifetime expires with this draw. Invalidate the
         // older token even if the next frame is a resize or an Edit view.
         alternate.Invalidate();
+        mappedSize=size;
         pixels=storage.Publish(data,count);
         return result;
     }

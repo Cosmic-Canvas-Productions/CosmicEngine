@@ -227,7 +227,16 @@ void checks(bool temporal,const char* save) {
     draw();
     check(canvas.current().width()==800 && canvas.current().height()==360 &&
           canvas.current().quads()[4].bounds.x==550,"Anchored canvas ignored new output size");
+    (void)renderer.renderMappedDisplay(view,*scene);
+    const bool reserved=renderer.retainMappedDisplay();
+    const auto large=usage(renderer);
+    renderer.resize(OffscreenTarget{800,360});
+    check(usage(renderer)==large,"An unchanged size dropped a readback");
     renderer.resize(OffscreenTarget{w,h});
+    if (reserved)
+        check(usage(renderer).second+800*360*sizeof(uint32_t)<=large.second,
+              "Resizing retained a spare display allocation");
+    check(!renderer.retainMappedDisplay(),"Reserved a display at a stale extent");
     out.resize(w*h);
     draw();
     check(out==reference,"Resizing back changed the display");

@@ -297,6 +297,39 @@ void run(SDL_Window& window, RayMode mode) {
     std::cout << "Viewport test: " << textures << " texture frames and " << windows
               << " presented frames, independent captures matched\n";
 }
+// A quality change invalidates accumulated samples, without reallocating
+// the image or waiting for the other camera's last submission.
+void changeQuality() {
+    const auto model = chart();
+    const auto geometry = model.geometry();
+    auto world = model.createScene();
+    world->add(0,glm::mat4(1),std::array{0u});
+    RendererOptions opts;
+    opts.validate = true;
+    opts.path = RenderPath::Visibility;
+    opts.rays = RayMode::Automatic;
+    opts.gi = GlobalIllumination::SurfaceCache;
+    opts.antialiasing = AntiAliasing::Temporal;
+    opts.viewportCapacity = 1;
+    opts.pipelineCacheDirectory = "ViewportPipelines";
+    Renderer renderer(OffscreenTarget{144,96},geometry,shaders(geometry),opts);
+    const auto companion = renderer.createViewport(112,81);
+    const View view{{0,0,3.8f},{0,0,0},glm::radians(59.f),0};
+    std::array<CameraRender,2> views{{{companion,view},{{},view}}};
+    require(renderer.renderViews(*world,views),"Missing first quality frame");
+    const auto primary = renderer.info().targetRevision;
+    const auto other = renderer.viewportInfo(companion).targetRevision;
+    for (unsigned i=0;i<8;++i) {
+        const auto quality = i%2 ? RayQuality::High : RayQuality::Balanced;
+        require(renderer.trySetQuality(quality) && renderer.renderViews(*world,views),"Quality switch failed");
+        require(!renderer.sceneStats().viewPhase && !renderer.sceneStats(companion).viewPhase &&
+                renderer.info().targetRevision == primary && renderer.viewportInfo(companion).targetRevision == other,
+                "Repeated quality switches reused history or replaced a target");
+    }
+    require(renderer.renderViews(*world,views) && renderer.sceneStats().viewPhase==1 &&
+            renderer.sceneStats(companion).viewPhase==1,"Camera histories failed to resume");
+}
+
 // Compare an uninterrupted one-camera sequence against the same animated
 // sequence with two other cameras, surface transport and fog enabled.
 void grouped(SDL_Window& window, RayMode mode) {
@@ -569,6 +602,7 @@ void checkPresentation() {
 void checkViewports() {
     SDL_SetMainReady();
     if (!SDL_Init(SDL_INIT_VIDEO)) throw std::runtime_error(SDL_GetError());
+    changeQuality();
     for (auto mode : {RayMode::Off, RayMode::Automatic, RayMode::Software}) {
         const auto flags = SDL_WINDOW_HIDDEN | SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE;
         std::unique_ptr<SDL_Window,decltype(&SDL_DestroyWindow)> window(
