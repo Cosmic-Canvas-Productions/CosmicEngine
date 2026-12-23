@@ -5,10 +5,70 @@ internal sealed partial class MaterialPane
 {
     private readonly Dictionary<(int Instance,int Node,string Property),string> drafts=[];
     internal ComboBox[] Pins {get;private set;}=[];
+    internal ComboBox? SurfaceChoice {get;private set;}
+    internal TextBox? Absorption {get;private set;}
+    private static float Float(string text)=>float.TryParse(text,NumberStyles.Float,CultureInfo.InvariantCulture,out float n) &&
+        float.IsFinite(n) ? n : throw new InvalidDataException("Use a finite number.");
+    private void SurfaceFields(SurfaceGraph graph,int instance,Func<string,string,Action<string>,TextBox> edit)
+    {
+        var profile=graph.Profile(instance);
+        var choice=SurfaceChoice=new ComboBox{FontSize=12,MinHeight=27,HorizontalAlignment=HorizontalAlignment.Stretch,
+            ItemsSource=Enum.GetValues<SurfaceModel>(),SelectedItem=profile.Model};
+        options.Children.Add(Across("85,*",Label("Surface",12,Muted),choice));
+        choice.SelectionChanged+=(_,_)=>
+        {
+            if (Graph!=graph || Instance!=instance || choice.SelectedItem is not SurfaceModel model || model==profile.Model) return;
+            Try(()=>
+            {
+                if (drafts.Keys.Any(k=>k.Instance==instance && k.Node==Selected))
+                    throw new InvalidOperationException("Press Enter or Escape to finish the current field.");
+                Change(graph.WithProfile(instance,SurfaceProfile.New(model)));
+            });
+            if (Graph==graph) choice.SelectedItem=profile.Model;
+        };
+        if (profile.Model==SurfaceModel.Glass)
+        {
+            Value=edit("Index of refraction   ·   1 to 3",EditService.Number(profile.Ior),
+                v=>Change(graph.WithProfile(instance,profile with {Ior=Float(v)})));
+            Absorption=edit("Optical depth   ·   0 is clear",EditService.Number(profile.OpticalDepth),
+                v=>Change(graph.WithProfile(instance,profile with {OpticalDepth=Float(v)})));
+        }
+        else
+        {
+            string label=profile.Model switch
+            {
+                SurfaceModel.Textile=>"Transmission",
+                SurfaceModel.Foliage=>"Thickness map scale",
+                _=>"Wettable fraction"
+            };
+            Value=edit(label+"   ·   0 to 1",EditService.Number(profile.Weight),
+                v=>Change(graph.WithProfile(instance,profile with {Weight=Float(v)})));
+            if (instance==0) edit("Alpha cutoff   ·   0 disables",EditService.Number(graph.Cutoff),
+                v=>Change(graph with {Cutoff=Float(v)}));
+        }
+        string note=profile.Model switch
+        {
+            SurfaceModel.Glass=>"Use one sheet per pane. The graph keeps its maps for other surfaces. Glass ignores them.",
+            SurfaceModel.Textile=>"The metal thread input replaces the dyed weave. Lower it for softer cloth.",
+            SurfaceModel.Foliage=>"White transmits more light. Black blocks it. Use base alpha and a cutoff for cutouts.",
+            _=>graph.Cutoff>0 ? "Cutouts stay dry." : "Use Lighting → Weather to see water on upward surfaces."
+        };
+        var description=Label(note,12,Muted);
+        description.TextWrapping=TextWrapping.Wrap;
+        description.TextTrimming=TextTrimming.None;
+        options.Children.Add(description);
+        if (instance>0)
+        {
+            if (Current.Surface!=null) options.Children.Add(ActionButton("Inherit base surface",
+                ()=>Try(()=>Change(graph.WithProfile(instance,null)))));
+            else options.Children.Add(Label("Inheriting base surface",12,Muted));
+        }
+    }
     private void Properties()
     {
         options.Children.Clear();
-        Value=null;
+        Value=Absorption=null;
+        SurfaceChoice=null;
         var graph=Graph;
         int instance=Instance;
         var node=graph.Current(Selected,instance);
@@ -44,8 +104,7 @@ internal sealed partial class MaterialPane
             options.Children.Add(Across("*,30",input,IconButton("check","Set "+property,()=>Try(Accept))));
             return input;
         }
-        static float Float(string text)=>float.TryParse(text,NumberStyles.Float,CultureInfo.InvariantCulture,out float n) &&
-            float.IsFinite(n) ? n : throw new InvalidDataException("Use a finite number.");
+        if (node.Op==SurfaceOp.Output) SurfaceFields(graph,instance,Edit);
         if (original)
             Edit("Label",node.Label,v=>Change(Graph.Change(node with {Label=SurfaceGraph.Name(v)}),draw:false));
         if (node.Op==SurfaceOp.Color)
@@ -72,9 +131,7 @@ internal sealed partial class MaterialPane
             })));
             options.Children.Add(linear);
         }
-        if (original && node.Op==SurfaceOp.Output)
-            Value=Edit("Alpha cutoff   ·   0 is opaque",EditService.Number(graph.Cutoff),v=>Change(Graph with {Cutoff=Float(v)}));
-        var ports=SurfaceNode.Ports(node.Op);
+        var ports=SurfaceNode.Ports(node.Op,graph.Profile(instance).Model);
         var candidates=graph.Nodes.Where(n=>n.Op!=SurfaceOp.Output && n.Id!=node.Id).ToArray();
         Pins=new ComboBox[ports.Length];
         for (int i=0;i<ports.Length;i++)

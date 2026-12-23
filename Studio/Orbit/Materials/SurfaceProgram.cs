@@ -18,6 +18,7 @@ internal sealed class SurfaceProgram
         GraphMap? Map,bool Linear,int Plane);
     private readonly Op[] program;
     private readonly float cutoff;
+    private readonly SurfaceProfile profile;
     internal int Operations=>program.Length;
     internal int Textures {get;}
     internal SurfaceProgram(SurfaceGraph graph,int instance,IReadOnlyDictionary<string,GraphMap> maps)
@@ -25,6 +26,7 @@ internal sealed class SurfaceProgram
         var order=graph.Order();
         if ((uint)instance>=graph.Instances.Length) throw new ArgumentOutOfRangeException(nameof(instance));
         cutoff=graph.Cutoff;
+        profile=graph.Profile(instance);
         program=new Op[order.Length];
         var index=new Dictionary<int,int>();
         int textures=0;
@@ -100,7 +102,7 @@ internal sealed class SurfaceProgram
     internal BakedSurface Bake(int side,CancellationToken cancel)
     {
         if (side is <4 or >2048) throw new ArgumentOutOfRangeException(nameof(side));
-        var result=new BakedSurface(side,cutoff);
+        var result=new BakedSurface(side,cutoff){Profile=profile};
         Evaluate(side,cancel,result);
         return result;
     }

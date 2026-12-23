@@ -94,6 +94,21 @@ internal static partial class Checks
             host.Scene.SetCamera(WorldView.FromObject(p.Find(1)));
             await Frame("Atelier");
             Pass("Verified material IDs, graph and overrides",new{restored.Origin,p.Library.Digest});
+            var fabric=SurfaceProfile.New(SurfaceModel.Textile) with {Weight=.32f};
+            var window=SurfaceProfile.New(SurfaceModel.Glass) with {Ior=1.42f,OpticalDepth=.16f};
+            var leaf=SurfaceProfile.New(SurfaceModel.Foliage) with {Weight=.57f};
+            void VerifySurfaces()
+            {
+                var current=book.Open(7,s.Token).Graph;
+                Require(current.Profile(0)==fabric && current.Profile(1)==window &&
+                    Host.MaterialPixels(s,7).Profile==fabric && Host.MaterialPixels(s,8).Profile==window,
+                    "Graph optical properties diverged from native materials.");
+                var copy=book.Fork(8,"Copy",s.Token);
+                Require(copy.Graph.Profile(0)==window,"Fork lost glass optics.");
+                Require(book.Open(9,s.Token).Graph.Profile(0)==leaf && BakedSurface.Read(s,9).Profile==leaf,
+                    "Foliage thickness was lost.");
+                Pass("Verified material models after publication and fork",new{fabric,window,leaf,p.Library.Digest});
+            }
             if (pass.StartsWith("ui",StringComparison.Ordinal))
             {
                 host.Invoke("materials");
@@ -128,6 +143,37 @@ internal static partial class Checks
                 StudioWindow.Capture(host.Shell,Path.Combine(folder,"Graph.png"));
                 Require(pane.Proof!=null,"No GPU proof.");
                 Pass("Wire drag, alternative picker, overrides and Slang in Studio",pane.Proof!);
+                void Model(SurfaceModel value)
+                {
+                    pane.Select(6);
+                    pane.SurfaceChoice!.SelectedItem=value;
+                    Require(pane.Document.Graph.Profile(pane.Instance).Model==value,"Model picker failed.");
+                }
+                void SetNumber(string text)
+                {
+                    pane.Value!.Text=text;
+                    KeyPress(pane.Value,Key.Return);
+                }
+                Model(SurfaceModel.Textile);
+                SetNumber("0.32");
+                Require(pane.Document.Graph.Profile(1)==fabric,"Instance did not inherit the base fabric.");
+                pane.Choose(1);
+                Model(SurfaceModel.Glass);
+                SetNumber("1.42");
+                pane.Absorption!.Text="0.16";
+                KeyPress(pane.Absorption,Key.Return);
+                Require(pane.Document.Graph.Profile(1)==window && pane.Document.Graph.Profile(0)==fabric,
+                    "Editing glass optics changed the base fabric.");
+                pane.Undo(false);
+                Require(pane.Document.Graph.Profile(1).OpticalDepth==0,"Glass undo failed.");
+                pane.Undo(true);
+                await Until(()=>pane.PreviewReady,"Glass preview missing.");
+                await Flush();
+                StudioWindow.Capture(host.Shell,Path.Combine(folder,"Glass.png"));
+                await pane.Publish();
+                Require(!pane.Dirty,"Glass did not publish.");
+                await Frame("Surfaces");
+                host.Invoke("materials");
                 await pane.Open(9,false);
                 await Until(()=>pane.PreviewReady,"Fork missing.");
                 await Flush();
@@ -135,10 +181,17 @@ internal static partial class Checks
                 pane.Select(1);
                 pane.Value!.Text="2";
                 KeyPress(pane.Value,Key.Return);
+                Model(SurfaceModel.Foliage);
+                SetNumber("0.57");
+                await Until(()=>pane.PreviewReady,"Leaf preview missing.");
+                await Flush();
+                StudioWindow.Capture(host.Shell,Path.Combine(folder,"Foliage.png"));
                 await pane.Publish();
                 Require(!pane.Dirty && book.Open(9,s.Token).Graph.Current(1,0).Value==2,"Visual graph did not publish.");
+                VerifySurfaces();
                 Pass("Live published texture graph",new{p.Library.Digest,pane.Document.Origin});
             }
+            if (pass=="reopen") VerifySurfaces();
             if (pass!="create") Pass("Standalone materials",await ExportComparison(host,output,pass));
         });
     }

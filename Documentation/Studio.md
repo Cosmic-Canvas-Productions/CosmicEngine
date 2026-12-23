@@ -181,6 +181,15 @@ Open **Assets → Material graph** (Ctrl+Shift+M). **New** starts a shared patte
 
 Drag an output circle onto an input, or choose the source from the destination's list. Right-click a port to unlink. Drag nodes to move them, drag the background to pan, scroll to zoom, F to frame. Ctrl+Z and Ctrl+Y operate on the graph while it has focus. Rotate the preview by dragging. Click the shape button to choose a project mesh. A disconnected required input keeps the last good preview visible and blocks publishing.
 
+Select **Surface** on the canvas or click the current model next to **Sphere**. The selector and numeric fields work on individual instances. **Inherit base surface** returns an instance to the base model and parameters. All instances share the graph connections and alpha cutoff.
+
+- **Solid** uses the metallic input normally. Adjust **Wettable fraction**, then use **Lighting → Weather** in the scene to see water on upward opaque faces.
+- **Glass** is a smooth sheet. Try an index of refraction of 1.52 and an optical depth of 0.12. Set the base cutoff to zero and use a single layer of triangles for a window. The maps stay connected for other instances. A fixed patterned background in the swatch helps you see changes in absorption.
+- **Textile** adds sheen and controls how much light reaches the back of the fabric. Lower the **Metal thread** input to see more of the woven layer.
+- **Foliage** uses the metallic input as a thickness map. Higher map values let more light through the sheet. Use base alpha and the cutoff to shape the silhouette.
+
+The swatch and asset thumbnails approximate these models under two fixed lights. Check the result under the actual project lighting in Scene and Game. See [surface models](Content.md#surface-models) for units, pack versions and limits.
+
 **Instance** adds a named material sharing the graph. Change a color or number on the instance to override it, or use **Inherit base value**. **Check GPU** runs the installed Vulkan SDK Slang compiler and a Vulkan compute comparison with CPU evaluation. **Publish** bakes all instances, keeps the graph, inputs and generated Slang under Assets/Materials, backs up the old library recipe and publishes stable material IDs. Assign them through Project as usual. Keep source revisions with the project. Exports include cooked surfaces.
 
 ## Animation

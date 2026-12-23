@@ -119,7 +119,17 @@ internal sealed class AssetWindow : Window
                 if (origin.Mesh is { } m)
                     lines.Add($"{m.Vertices:N0} vertices    ·    {m.Triangles:N0} triangles    ·    {asset.Slots} slots    ·    {m.ChartTexels:N0} chart texels");
                 if (origin.Material is { } layer)
-                    lines.Add($"{layer.Mode}     ·     {s.Project.Library.TextureSize} px     ·     Alpha cutoff {layer.Cutoff:G3}");
+                {
+                    if (layer.Mode!="decal")
+                    {
+                        var profile=Host.MaterialPixels(s,asset.Id).Profile;
+                        lines.Add(profile.Summary);
+                        if (profile.Model==SurfaceModel.Glass)
+                            lines.Add("Parallel-sided pane   ·   One sheet per window");
+                    }
+                    lines.Add($"{s.Project.Library.TextureSize} px     ·     "+(layer.Cutoff>0 ?
+                        $"Alpha cutoff {layer.Cutoff:G3}" : layer.Mode=="decal" ? "Decal" : "No alpha mask"));
+                }
                 foreach (uint index in origin.Files)
                     Add(items.Single(i=>i.Shelf==Shelf.Sources && i.Source!.Index==index),"Source");
                 for (int i=0;i<origin.Materials.Length;i++)

@@ -10,8 +10,10 @@ internal enum SurfaceOp { Color,Number,Checker,Multiply,Add,Blend,Invert,Texture
 internal sealed record SurfaceNode(int Id,SurfaceOp Op,string Label,int X,int Y,int[] Inputs,
     float Value=1,string Tint="#ffffff",string? Map=null,bool Linear=false)
 {
-    internal static string[] Ports(SurfaceOp op)=>op switch
+    internal static string[] Ports(SurfaceOp op,SurfaceModel model=SurfaceModel.Solid)=>op switch
     {
+        SurfaceOp.Output when model==SurfaceModel.Foliage=>["Base color","Roughness","Thickness","Normal"],
+        SurfaceOp.Output when model==SurfaceModel.Textile=>["Base color","Roughness","Metal thread","Normal"],
         SurfaceOp.Output=>["Base color","Roughness","Metallic","Normal"],
         SurfaceOp.Checker or SurfaceOp.Multiply or SurfaceOp.Add=>["A","B"],
         SurfaceOp.Blend=>["A","B","Mask"],
@@ -39,7 +41,8 @@ internal sealed record SurfaceNode(int Id,SurfaceOp Op,string Label,int X,int Y,
     }
 }
 internal sealed record SurfaceOverride(int Node,float Value,string Tint);
-internal sealed record SurfaceInstance(string Name,string Material,SurfaceOverride[] Overrides);
+internal sealed record SurfaceInstance(string Name,string Material,SurfaceOverride[] Overrides,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] SurfaceProfile? Surface=null);
 internal sealed record SurfaceGraph(int Version,Guid Id,SurfaceNode[] Nodes,SurfaceInstance[] Instances,float Cutoff=0)
 {
     internal static readonly JsonSerializerOptions Format=new(JsonSerializerDefaults.Web)
@@ -60,6 +63,12 @@ internal sealed record SurfaceGraph(int Version,Guid Id,SurfaceNode[] Nodes,Surf
         if (string.IsNullOrWhiteSpace(value) || value.Length>80 || value.Trim()!=value || value.Any(char.IsControl))
             throw new InvalidDataException("Choose a name of 1–80 characters without leading or trailing space.");
         return value;
+    }
+    internal SurfaceProfile Profile(int instance)=>Instances[instance].Surface ?? Instances[0].Surface ?? SurfaceProfile.Default;
+    internal SurfaceGraph WithProfile(int instance,SurfaceProfile? value)
+    {
+        if (instance==0 && value==SurfaceProfile.Default) value=null;
+        return Replace(instance,Instances[instance] with {Surface=value});
     }
     internal SurfaceGraph Rename(string name,int instance)=>Replace(instance,Instances[instance] with {Name=Name(name)});
     internal SurfaceGraph Replace(int index,SurfaceInstance instance)
@@ -143,6 +152,7 @@ internal sealed record SurfaceGraph(int Version,Guid Id,SurfaceNode[] Nodes,Surf
                 !ulong.TryParse(item.Material,NumberStyles.None,CultureInfo.InvariantCulture,out var id) ||
                 id.ToString()!=item.Material || id!=0 && !assigned.Add(id))
                 throw new InvalidDataException("Each material needs a unique name and asset ID.");
+            item.Surface?.Validate(Cutoff);
             var keys=new HashSet<int>();
             foreach (var value in item.Overrides)
             {

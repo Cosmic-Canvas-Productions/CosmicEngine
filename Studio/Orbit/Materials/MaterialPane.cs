@@ -14,7 +14,7 @@ internal sealed partial class MaterialPane : IDisposable
     private readonly Image preview=new(){Height=183,Stretch=Stretch.Uniform};
     private readonly StackPanel options=Column();
     private readonly TextBlock status=Label("",12,Muted),cost=Label("",12,Muted),identity=Label("",13,Fore,true);
-    private readonly Button update,back,forward,gpu,model,add,variant;
+    private readonly Button update,back,forward,gpu,model,surface,add,variant;
     internal readonly TextBox Name=Entry(hint:"Material name");
     internal readonly ComboBox Names=new(){MinWidth=130,MaxWidth=240,FontSize=12,MinHeight=27};
     private readonly ComboBox type=new(){MinWidth=102,FontSize=12,MinHeight=26,
@@ -82,7 +82,9 @@ internal sealed partial class MaterialPane : IDisposable
             if (await Prompt(Owner,"Material instance","New instance name",Current.Name+" variant","Create") is {} name) AddInstance(name);
         }));
         model=ActionButton("Sphere",PreviewMesh,"Preview on a sphere or choose a project mesh");
-        model.HorizontalAlignment=HorizontalAlignment.Stretch;
+        surface=ActionButton("Solid",()=>Select(Graph.Nodes.Single(n=>n.Op==SurfaceOp.Output).Id),
+            "Edit the surface model and optical parameters on the output node");
+        surface.HorizontalAlignment=model.HorizontalAlignment=HorizontalAlignment.Stretch;
         var toolbar=Bar(ActionButton("New",()=>_=Run(New)),ActionButton("Open…",()=>Pick(false)),
             ActionButton("Fork…",()=>Pick(true),"Make a graph from a library material"),
             Names,variant,back,forward,ActionButton("Frame",Canvas.Fit),ActionButton("Slang",()=>Try(ShowCode)),gpu,update);
@@ -98,7 +100,7 @@ internal sealed partial class MaterialPane : IDisposable
         };
         Name.TextChanged+=(_,_)=>{if (!switching) Buttons();};
         Name.LostFocus+=(_,_)=>{if (!switching && Name.Text!=Current.Name) Try(CommitName);};
-        var table=Column(Surface(preview,Inset,2,6),model,cost,identity,Name,options);
+        var table=Column(Surface(preview,Inset,2,6),Across("*,*",model,surface),cost,identity,Name,options);
         table.Margin=new(9,0,3,4);
         table.Spacing=7;
         cost.TextWrapping=TextWrapping.Wrap;
@@ -145,6 +147,7 @@ internal sealed partial class MaterialPane : IDisposable
         update.IsEnabled=!Busy && host.ProjectPane.Operations.Editable;
         update.Content=Dirty ? "Publish •" : "Publish";
         identity.Text=Current.Material=="0" ? "New material" : $"Material  #{Current.Material}";
+        surface.IsEnabled=!Busy;
         back.IsEnabled=!Busy && undo.Count>0;
         forward.IsEnabled=!Busy && redo.Count>0;
         gpu.IsEnabled=!Busy;
@@ -158,6 +161,7 @@ internal sealed partial class MaterialPane : IDisposable
         Names.SelectedIndex=Instance;
         Name.Text=Current.Name;
         switching=false;
+        surface.Content=Graph.Profile(Instance).Model.ToString()+"  ›";
         Buttons();
         Canvas.InvalidateVisual();
         Properties();
@@ -365,8 +369,8 @@ internal sealed partial class MaterialPane : IDisposable
                 Costs(program);
                 PreviewError=null;
                 status.Foreground=Muted;
-                status.Text=Instance==0 ? "Linear PBR   ·   Drag the preview to rotate   ·   Scroll to zoom   ·   F to frame" :
-                    "Instance   ·   Color and number overrides inherit the base connections.";
+                status.Text=Instance==0 ? "Studio lighting   ·   Drag the preview to rotate   ·   Scroll to zoom   ·   F to frame" :
+                    "Instance   ·   Override the surface, colors and numbers while sharing the base connections.";
             }
             finally {work.Release();}
         }

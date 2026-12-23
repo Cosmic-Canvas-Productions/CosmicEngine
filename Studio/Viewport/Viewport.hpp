@@ -20,7 +20,8 @@ struct CosmicViewSource {
     uint64_t gpuBytes{};
     void thumbnail(uint64_t mesh, uint64_t material, uint32_t side, float yaw, float pitch,
                    std::span<uint32_t> bgra, std::span<const uint8_t> base={},
-                   std::span<const uint8_t> surface={},uint32_t textureSide=0,float cutoff=0) const;
+                   std::span<const uint8_t> surface={},uint32_t textureSide=0,float cutoff=0,
+                   cosmic::content::SurfaceProfile profile={}) const;
 };
 
 struct CosmicViewport final {

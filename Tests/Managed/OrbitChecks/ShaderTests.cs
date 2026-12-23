@@ -15,6 +15,36 @@ internal static partial class Checks
         catch (InvalidDataException ex) when (ex.Message.Contains("Cycle")) {}
         try { original.Remove(2).Order();throw new Exception("Dangling edge accepted."); }
         catch (InvalidDataException ex) when (ex.Message.Contains("Connect")) {}
+        var text=JsonSerializer.Serialize(original,SurfaceGraph.Format);
+        var legacy=JsonSerializer.Deserialize<SurfaceGraph>(text,SurfaceGraph.Format)!;
+        if (legacy.Profile(0)!=SurfaceProfile.Default || text.Contains("\"surface\""))
+            throw new Exception("Legacy graph format changed.");
+        foreach (var model in Enum.GetValues<SurfaceModel>())
+        {
+            var profile=SurfaceProfile.New(model);
+            var graph=legacy.AddInstance("Child").WithProfile(0,profile);
+            graph.Order();
+            if (graph.Profile(1)!=profile || !profile.Matches(profile.ToRecipe()) ||
+                new SurfaceProgram(graph,1,inputs).Bake(8,default).Profile!=profile)
+                throw new Exception("Surface model did not propagate.");
+            var other=graph.WithProfile(1,SurfaceProfile.Default);
+            if (other.Profile(1)!=SurfaceProfile.Default || other.WithProfile(1,null).Profile(1)!=profile)
+                throw new Exception("Surface model override changed the wrong material.");
+        }
+        var glass=SurfaceProfile.New(SurfaceModel.Glass);
+        foreach (var invalid in new[]{glass with {Ior=0},glass with {OpticalDepth=float.NaN},
+            glass with {Weight=.3f},SurfaceProfile.Default with {Weight=float.PositiveInfinity},
+            SurfaceProfile.Default with {Model=(SurfaceModel)100}})
+        {
+            try {original.WithProfile(0,invalid).Order();throw new Exception("Invalid surface profile accepted.");}
+            catch (InvalidDataException) {}
+        }
+        try
+        {
+            (original.AddInstance("Window").WithProfile(1,glass) with {Cutoff=.25f}).Order();
+            throw new Exception("Masked glass accepted.");
+        }
+        catch (InvalidDataException) {}
         var combined=original with
         {
             Nodes=[..original.Nodes,

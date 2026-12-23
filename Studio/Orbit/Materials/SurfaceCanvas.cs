@@ -193,7 +193,8 @@ internal sealed class SurfaceCanvas : Control
             dc.DrawRectangle(Strip,null,rect,7,7);
             dc.DrawRectangle(output ? Brush("#3f464c") : Group,null,new Rect(n.X,n.Y,W,33),7,7);
             dc.DrawRectangle(null,new Pen(selected ? Fore : Edge,selected ? 1.65 : 1),rect,7,7);
-            Text(dc,n.Label,n.X+11,n.Y+7,Fore,13.4);
+            var title=output && n.Label=="Surface" ? Graph.Profile(pane.Instance).Model+" surface" : n.Label;
+            Text(dc,title,n.X+11,n.Y+7,Fore,13.4);
             if (!output) dc.DrawEllipse(n.Id==source ? Gold : Link,new Pen(Inset,1.6),Out(n),6,6);
             if (n.Op==SurfaceOp.Color)
             {
@@ -206,12 +207,13 @@ internal sealed class SurfaceCanvas : Control
                     n.Op==SurfaceOp.Gradient ? $"{n.Value:G4}°" : n.Value.ToString("G5",CultureInfo.InvariantCulture);
                 Text(dc,text,n.X+13,n.Y+44,Muted);
             }
-            var ports=SurfaceNode.Ports(n.Op);
+            var model=Graph.Profile(pane.Instance).Model;
+            var ports=SurfaceNode.Ports(n.Op,model);
             for (int i=0;i<ports.Length;i++)
             {
                 var p=In(n,i);
                 dc.DrawEllipse(n.Inputs[i]!=0 ? Link : Inset,new Pen(n.Inputs[i]!=0 ? Inset : Edge,1.8),p,5.4,5.4);
-                Text(dc,ports[i],p.X+14,p.Y-9,Muted);
+                Text(dc,ports[i],p.X+14,p.Y-9,output && model==SurfaceModel.Glass ? Edge : Muted);
             }
             if (n.Op==SurfaceOp.Channel) Text(dc,"RGBA"[(int)n.Value].ToString(),n.X+115,n.Y+39,Gold);
             if (n.Op==SurfaceOp.Checker) Text(dc,$"× {n.Value:G3}",n.X+85,n.Y+39,Gold);

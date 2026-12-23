@@ -589,28 +589,53 @@ int32_t cosmic_studio_thumbnail(const CosmicViewSource* source, uint64_t mesh, u
     });
 }
 
+static_assert(sizeof(CosmicSurfaceProfile)==16 && sizeof(content::SurfaceProfile)==16 &&
+              offsetof(content::SurfaceProfile,weight)==offsetof(CosmicSurfaceProfile,weight) &&
+              offsetof(content::SurfaceProfile,ior)==offsetof(CosmicSurfaceProfile,ior) &&
+              offsetof(content::SurfaceProfile,opticalDepth)==offsetof(CosmicSurfaceProfile,opticalDepth));
+
 int32_t cosmic_studio_surface(const CosmicViewSource* source,uint64_t mesh,uint32_t side,
         float yaw,float pitch,uint32_t* bgra,uint32_t count,const uint8_t* color,const uint8_t* surface,
         uint32_t bytes,uint32_t textureSide,float cutoff) {
+    const auto solid=std::bit_cast<CosmicSurfaceProfile>(content::SurfaceProfile{});
+    return cosmic_studio_surface_v2(source,mesh,side,yaw,pitch,bgra,count,color,surface,bytes,textureSide,cutoff,
+                                   &solid,sizeof(solid));
+}
+
+int32_t cosmic_studio_surface_v2(const CosmicViewSource* source,uint64_t mesh,uint32_t side,
+        float yaw,float pitch,uint32_t* bgra,uint32_t count,const uint8_t* color,const uint8_t* surface,
+        uint32_t bytes,uint32_t textureSide,float cutoff,const CosmicSurfaceProfile* data,uint32_t profileBytes) {
     return protect([&] {
+        require(data && profileBytes==sizeof(*data),"Missing graph surface profile");
+        const auto profile=std::bit_cast<content::SurfaceProfile>(*data);
         require(source && bgra && side>=32 && side<=512 && count==side*side &&
-                std::isfinite(yaw) && std::isfinite(pitch) && cutoff>=0 && cutoff<=1 &&
+                std::isfinite(yaw) && std::isfinite(pitch) && profile.valid(cutoff,false) &&
                 color && surface && textureSide>=4 && textureSide<=4096 && bytes==textureSide*textureSide*4,
                 "Invalid graph preview request");
-        source->thumbnail(mesh,0,side,yaw,pitch,{bgra,count},{color,bytes},{surface,bytes},textureSide,cutoff);
+        source->thumbnail(mesh,0,side,yaw,pitch,{bgra,count},{color,bytes},{surface,bytes},textureSide,cutoff,profile);
     });
 }
 
 int32_t cosmic_studio_read_surface(const CosmicViewSource* source,uint64_t id,uint8_t* color,
         uint8_t* surface,uint32_t bytes,float* cutoff) {
+    CosmicSurfaceProfile profile{};
+    return cosmic_studio_read_surface_v2(source,id,color,surface,bytes,cutoff,&profile,sizeof(profile));
+}
+
+int32_t cosmic_studio_read_surface_v2(const CosmicViewSource* source,uint64_t id,uint8_t* color,
+        uint8_t* surface,uint32_t bytes,float* cutoff,CosmicSurfaceProfile* profile,uint32_t profileBytes) {
     return protect([&] {
-        require(source && source->library && color && surface && cutoff,"Choose an imported library material");
+        require(source && source->library && cutoff && profile && profileBytes==sizeof(*profile),"Choose an imported library material");
         const auto* material=source->library->material(id);
-        require(material && material->data && material->data->color.size()==bytes &&
-                material->data->surface.size()==bytes && !material->data->decal,"Choose an opaque or masked material");
+        require(material && material->data && !material->data->decal,"Choose a material other than a decal");
         const auto& pixels=*material->data;
-        std::ranges::copy(pixels.color,color);
-        std::ranges::copy(pixels.surface,surface);
+        if (color || surface || bytes) {
+            require(color && surface && pixels.color.size()==bytes && pixels.surface.size()==bytes,
+                    "Material texture dimensions changed");
+            std::ranges::copy(pixels.color,color);
+            std::ranges::copy(pixels.surface,surface);
+        }
+        *profile=std::bit_cast<CosmicSurfaceProfile>(pixels.profile);
         *cutoff=pixels.cutoff;
     });
 }

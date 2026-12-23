@@ -20,6 +20,7 @@ struct Layer {
     uint32_t side{};
     float cutoff{};
     bool decal{}, emissive{};
+    content::SurfaceProfile profile{};
 };
 struct Surface {
     vec3 base;
@@ -55,36 +56,102 @@ Surface sample(const Layer& layer,vec2 uv) {
     return {rgb*rgb,glm::clamp(s.z,.05f,1.f),s.w,vec2(s)*2.f-1.f,
             layer.decal ? 1-c.a : c.a<layer.cutoff ? 0.f : 1.f};
 }
-uint32_t light(const Layer& layer,vec2 uv,vec3 n,vec3 tangent,float orientation) {
-    const auto s=sample(layer,uv);
-    if (s.coverage<.01f) return 0;
+uint32_t pixel(vec3 rgb,float coverage) {
+    rgb=glm::sqrt(glm::clamp(rgb*(1.f+.25f*rgb)/(1.f+rgb),vec3(0),vec3(1)));
+    auto channel=[&](float value) {return uint32_t(value*coverage*255.f+.5f);};
+    return (channel(1)<<24)|(channel(rgb.r)<<16)|(channel(rgb.g)<<8)|channel(rgb.b);
+}
+
+// As in Pane.slang, both interfaces and all round trips through the
+// absorbing medium are included. A stationary back plate and soft boxes
+// give an unambiguous change in reflection as the incidence angle changes.
+uint32_t glass(content::SurfaceProfile profile,vec3 n,vec2 screen) {
+    const auto eta=profile.ior,a=std::min(n.z,1.f);
+    const auto b=std::sqrt(std::max(0.f,1-(1-a*a)/(eta*eta)));
+    float f=0;
+    if (eta>1) {
+        const auto s=(a-eta*b)/(a+eta*b),p=(b-eta*a)/(b+eta*a);
+        f=std::min(.5f*(s*s+p*p),1.f);
+    }
+    const float pass=std::exp(-profile.opticalDepth/std::max(b,1e-8f));
+    const auto k=f*pass;
+    const auto t=f>=1 ? 0.f : (1-f)*(1-f)*pass/((1-k)*(1+k));
+    const auto r=f+k*t;
+    const vec3 d=2.f*a*n-vec3(0,0,1);
+    auto reflection=glm::mix(vec3(.055f,.062f,.079f),vec3(.66f,.78f,.98f),d.y*.5f+.5f);
+    auto box=[&](vec3 axis,vec3 across,vec2 size) {
+        auto z=glm::dot(axis,d);
+        if (z<=0) return 0.f;
+        const auto p=glm::abs(vec2(glm::dot(across,d),glm::dot(glm::cross(axis,across),d)))/z-size;
+        return 1.f-glm::smoothstep(-.035f,.035f,std::max(p.x,p.y));
+    };
+    reflection+=vec3(8,7.6f,6.8f)*box({-.48f,.64f,.60f},{.8f,.60f,0},{.54f,.18f});
+    reflection+=vec3(4,5,7)*box({.96f,0,-.28f},{0,1,0},{.76f,.15f});
+    const float wave=std::sin((screen.x+.23f*screen.y)*21.f)*std::sin((screen.y-.23f*screen.x)*21.f);
+    const float square=glm::smoothstep(-.15f,.15f,wave);
+    const auto card=glm::mix(vec3(.075f,.098f,.14f),vec3(.23f,.29f,.38f),square);
+    return pixel(reflection*r+card*t,1);
+}
+
+// Finite scattering layer, matching the front/back pigments of Leaf.slang.
+void leaf(vec3 pigment,float q,vec3& front,vec3& back) {
+    if (q<=0) {front=pigment;back=vec3(0);return;}
+    if (q>=1) {front=vec3(0);back=vec3(1);return;}
+    const float h=(1-q)/q;
+    for (int i=0;i<3;++i) {
+        const float r=pigment[i];
+        if (r>=.9999f) {front[i]=1-q;back[i]=q;continue;}
+        const float z=std::exp(-(1-r*r)/std::max(2*r,1e-8f)*h);
+        const float inv=1.f/std::max(1-r*r*z*z,1e-8f);
+        front[i]=r*(1-z*z)*inv;
+        back[i]=z*(1-r*r)*inv;
+    }
+}
+
+uint32_t light(const Layer& layer,vec2 uv,vec3 n,vec3 tangent,float orientation,vec2 screen) {
     n=normalized(n,{0,0,1});
     if (n.z<0) n=-n;
+    if (layer.profile.model==content::SurfaceModel::Glass) return glass(layer.profile,n,screen);
+    const auto s=sample(layer,uv);
+    if (s.coverage<.01f) return 0;
     const auto t=normalized(tangent-n*glm::dot(tangent,n),{1,0,0});
     const auto z=std::sqrt(std::max(0.f,1.f-glm::dot(s.normal,s.normal)));
     n=normalized(t*s.normal.x+orientation*glm::cross(n,t)*s.normal.y+n*z,n);
     const vec3 v(0,0,1);
-    const auto fresnel=glm::mix(vec3(.04f),s.base,s.metal);
+    const bool foliage=layer.profile.model==content::SurfaceModel::Foliage;
+    const bool cloth=layer.profile.model==content::SurfaceModel::Textile;
+    const auto metal=foliage ? 0.f : s.metal;
+    const auto fresnel=glm::mix(vec3(.04f),s.base,metal);
     const auto sky=glm::mix(vec3(.085f,.072f,.069f),vec3(.39f,.46f,.58f),n.y*.5f+.5f);
-    vec3 rgb=sky*(s.base*(1-s.metal)+fresnel*.75f);
+    vec3 front=s.base*(1-metal),back(0),sheen(0);
+    float weave=0;
+    if (foliage) leaf(s.base,s.metal*layer.profile.weight,front,back);
+    if (cloth) {
+        weave=.84f*(1-metal);
+        sheen=weave*(.12f+.42f*glm::sqrt(front));
+        const auto pass=(1-metal)*layer.profile.weight;
+        back=pass*glm::sqrt(front);
+        front*=1-pass;
+    }
+    vec3 rgb=sky*(front+fresnel*(.75f*(1-weave)))+vec3(.25f,.26f,.29f)*back;
     // Two finite studio lights, a warm key and a cool rim.
     const auto lobe=[&](vec3 l,vec3 intensity,float spread) {
         const auto h=glm::normalize(l+v);
-        const auto nl=std::max(glm::dot(n,l),0.f);
+        const auto cosine=glm::dot(n,l);
+        if (cosine<0) return intensity*(-cosine)*back;
         const auto nh=std::max(glm::dot(n,h),0.f);
         const float width=std::min(1.f,spread+s.rough*s.rough);
         const auto d=1.f+(width*width-1.f)*nh*nh;
         const auto distribution=(width*width)/(d*d);
-        return intensity*nl*(s.base*(1-s.metal)+fresnel*(.32f*distribution));
+        return intensity*cosine*(front+fresnel*(.32f*distribution*(1-weave)));
     };
     rgb+=lobe({-.49f,.70f,.52f},{1.25f,1.14f,1.02f},.19f);
     rgb+=lobe({.88f,.34f,-.33f},{.70f,.92f,1.39f},.33f);
     const auto edge=1.f-std::max(n.z,0.f);
     rgb+=edge*edge*edge*(fresnel+.11f)*.84f;
+    if (cloth) rgb+=sheen*(.08f+edge*edge);
     if (layer.emissive) rgb+=s.base*2.7f;
-    rgb=glm::sqrt(glm::clamp(rgb*(1.f+.25f*rgb)/(1.f+rgb),vec3(0),vec3(1)));
-    auto channel=[&](float value) {return uint32_t(value*s.coverage*255.f+.5f);};
-    return (channel(1)<<24)|(channel(rgb.r)<<16)|(channel(rgb.g)<<8)|channel(rgb.b);
+    return pixel(rgb,s.coverage);
 }
 
 const standard::Model& galleryModel() {
@@ -104,7 +171,7 @@ Layer paint(const CosmicViewSource& input,uint64_t id) {
         const auto* surface=input.library->material(id);
         if (!surface) throw std::invalid_argument("Missing material");
         const auto& d=*surface->data;
-        return {d.color,d.surface,input.library->textureSize(),d.cutoff,d.decal};
+        return {d.color,d.surface,input.library->textureSize(),d.cutoff,d.decal,false,d.profile};
     }
     const auto key=resolve(gallery::materialSources,input.catalog->find(scene::AssetKind::Material,id));
     const auto g=galleryModel().geometry();
@@ -153,7 +220,8 @@ struct Raster {
             const float z=p.z+e.z*u+f.z*v;
             auto at=size_t(y*width+x);
             if (z<=depth[at]) continue;
-            const auto color=light(layer,a.uv+u*ab+v*ac,normal+nb*u+nc*v,tangent,sign);
+            const auto color=light(layer,a.uv+u*ab+v*ac,normal+nb*u+nc*v,tangent,sign,
+                                   (vec2(x,y)+.5f)/float(width));
             if (color) {target[at]=color;depth[at]=z;}
         }
     }
@@ -168,10 +236,11 @@ struct Raster {
 
 void CosmicViewSource::thumbnail(uint64_t meshId,uint64_t materialId,uint32_t side,float yaw,float pitch,
                                   std::span<uint32_t> output,std::span<const uint8_t> base,
-                                  std::span<const uint8_t> surface,uint32_t textureSide,float cutoff) const {
+                                  std::span<const uint8_t> surface,uint32_t textureSide,float cutoff,
+                                  cosmic::content::SurfaceProfile profile) const {
     if (!catalog) throw std::invalid_argument("No project catalog");
     std::ranges::fill(output,0u);
-    const auto layer=textureSide ? Layer{base,surface,textureSide,cutoff} : paint(*this,materialId);
+    const auto layer=textureSide ? Layer{base,surface,textureSide,cutoff,false,false,profile} : paint(*this,materialId);
     if (!meshId) {
         constexpr float pi=3.14159265f;
         for (uint32_t y=0;y<side;++y) for (uint32_t x=0;x<side;++x) {
@@ -180,7 +249,7 @@ void CosmicViewSource::thumbnail(uint64_t meshId,uint64_t materialId,uint32_t si
             if (z2<=0) continue;
             const vec3 n(p.x,-p.y,std::sqrt(z2));
             const vec2 uv(.5f+(std::atan2(n.x,n.z)+yaw)/(2*pi),.5f+(std::asin(p.y)+pitch)/pi);
-            output[size_t(y)*side+x]=light(layer,uv*2.f,n,{n.z,0,-n.x},1);
+            output[size_t(y)*side+x]=light(layer,uv*2.f,n,{n.z,0,-n.x},1,(vec2(x,y)+.5f)/float(side));
         }
         return;
     }

@@ -29,6 +29,17 @@ COSMIC_API int32_t cosmic_studio_surface(const CosmicViewSource*, uint64_t mesh,
     uint32_t bytes, uint32_t textureSide, float cutoff);
 COSMIC_API int32_t cosmic_studio_read_surface(const CosmicViewSource*, uint64_t material,
     uint8_t* color, uint8_t* surface, uint32_t bytes, float* cutoff);
+// Optical parameters are separate from baked maps and alpha coverage.
+// Read with null color and surface and zero bytes for metadata only.
+typedef struct CosmicSurfaceProfile {
+    uint32_t model; // 0 solid, 1 glass, 2 textile, 3 foliage
+    float weight, ior, opticalDepth;
+} CosmicSurfaceProfile;
+COSMIC_API int32_t cosmic_studio_surface_v2(const CosmicViewSource*, uint64_t mesh, uint32_t side,
+    float yaw, float pitch, uint32_t* bgra, uint32_t count, const uint8_t* color, const uint8_t* surface,
+    uint32_t bytes, uint32_t textureSide, float cutoff, const CosmicSurfaceProfile*, uint32_t profileBytes);
+COSMIC_API int32_t cosmic_studio_read_surface_v2(const CosmicViewSource*, uint64_t material,
+    uint8_t* color, uint8_t* surface, uint32_t bytes, float* cutoff, CosmicSurfaceProfile*, uint32_t profileBytes);
 COSMIC_API int32_t cosmic_studio_material_check(const uint32_t* code,uint32_t words,uint32_t side,
     const float* inputs,uint32_t inputCount,float* results,uint32_t outputCount,uint32_t validation);
 COSMIC_API int32_t cosmic_studio_prepare_revision(CosmicLoad*, const uint8_t* prior, uint32_t priorBytes,

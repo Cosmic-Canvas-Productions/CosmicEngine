@@ -52,6 +52,10 @@ internal sealed class GraphLibrary(Session s)
         if (!file.StartsWith(Folder(graph.Id),StringComparison.Ordinal) ||
             !entry["materials"]!.AsArray().Select(m=>m!["id"]!.GetValue<string>()).SequenceEqual(graph.Instances.Select(i=>i.Material)))
             throw new InvalidDataException("Material IDs differ from the accepted graph.");
+        var bindings=entry["materials"]!.AsArray();
+        for (int i=0;i<bindings.Count;i++)
+            if (!graph.Profile(i).Matches(bindings[i]!["surface"]))
+                throw new InvalidDataException("A surface model differs from its graph. Review the project recipe or fork the material.");
         return graph;
     }
     internal GraphDocument Open(ulong material,CancellationToken cancel)
@@ -89,13 +93,13 @@ internal sealed class GraphLibrary(Session s)
         var maps=new[]{rgb,mr,normal}.DistinctBy(m=>m.Digest).ToDictionary(m=>m.Digest);
         var graph=new SurfaceGraph(1,Guid.NewGuid(),[
             new(1,SurfaceOp.Texture,"Base color",32,30,[],Map:rgb.Digest),
-            new(2,SurfaceOp.Texture,"Rough metal",32,156,[],Map:mr.Digest,Linear:true),
+            new(2,SurfaceOp.Texture,value.Profile.Model==SurfaceModel.Foliage ? "Rough leaf" : "Rough metal",32,156,[],Map:mr.Digest,Linear:true),
             new(3,SurfaceOp.Texture,"Normal",32,305,[],Map:normal.Digest,Linear:true),
             new(4,SurfaceOp.Channel,"Roughness",228,148,[2],1),
-            new(5,SurfaceOp.Channel,"Metallic",228,264,[2],2),
+            new(5,SurfaceOp.Channel,SurfaceNode.Ports(SurfaceOp.Output,value.Profile.Model)[2],228,264,[2],2),
             new(6,SurfaceOp.Output,"Surface",426,126,[1,4,5,3])
         ],[new(SurfaceGraph.Name(name),"0",[])],value.Cutoff);
-        return new(graph,maps,null);
+        return new(graph.WithProfile(0,value.Profile),maps,null);
     }
     private static void VerifyPrior(string root,JsonObject recipe,GraphDocument document)
     {
@@ -203,7 +207,9 @@ internal sealed class GraphLibrary(Session s)
                 };
                 if (graph.Cutoff>0) {surface["alphaMode"]="MASK";surface["alphaCutoff"]=graph.Cutoff;}
                 materials.Add(surface);
-                bindings.Add(new JsonObject{["name"]=current.Name,["select"]=i,["id"]=current.Material});
+                var binding=new JsonObject{["name"]=current.Name,["select"]=i,["id"]=current.Material};
+                if (baked.Profile!=SurfaceProfile.Default) binding["surface"]=baked.Profile.ToRecipe();
+                bindings.Add(binding);
             }
             var gltf=new JsonObject
             {

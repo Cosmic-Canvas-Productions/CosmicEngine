@@ -80,6 +80,7 @@ internal sealed class GraphMap
 
 internal sealed record BakedSurface(int Side,byte[] Base,byte[] Layers,byte[] Normals,byte[] Packed,float Cutoff)
 {
+    internal SurfaceProfile Profile {get;init;}=SurfaceProfile.Default;
     internal BakedSurface(int side,float cutoff):this(side,new byte[4*side*side],new byte[4*side*side],
         new byte[4*side*side],new byte[4*side*side],cutoff) {}
     internal void Write(int p,Vector4 rgb,Vector4 surface,Vector4 normal)
@@ -104,7 +105,7 @@ internal sealed record BakedSurface(int Side,byte[] Base,byte[] Layers,byte[] No
         int side=(int)s.Project.Library.TextureSize;
         if (side>2048) throw new InvalidDataException("Forking a library texture is supported up to 2,048 px.");
         var value=new BakedSurface(side,0);
-        float cutoff=Host.MaterialPixels(s,id,value.Base,value.Packed);
+        var (cutoff,profile)=Host.MaterialPixels(s,id,value.Base,value.Packed);
         for (int i=0;i<value.Base.Length;i+=4)
         {
             value.Layers[i]=value.Layers[i+3]=value.Normals[i+3]=255;
@@ -115,17 +116,18 @@ internal sealed record BakedSurface(int Side,byte[] Base,byte[] Layers,byte[] No
             float x=value.Packed[i]*(2f/255)-1,y=value.Packed[i+1]*(2f/255)-1;
             value.Normals[i+2]=GraphMap.Unit(.5f+.5f*MathF.Sqrt(Math.Max(0,1-x*x-y*y)));
         }
-        return value with {Cutoff=cutoff};
+        return value with {Cutoff=cutoff,Profile=profile};
     }
 }
 
 internal static unsafe partial class Host
 {
     [LibraryImport(Library)]
-    private static partial int cosmic_studio_surface(nint source,ulong mesh,uint side,float yaw,float pitch,byte* target,
-        uint count,byte* color,byte* layers,uint bytes,uint textureSide,float cutoff);
+    private static partial int cosmic_studio_surface_v2(nint source,ulong mesh,uint side,float yaw,float pitch,byte* target,
+        uint count,byte* color,byte* layers,uint bytes,uint textureSide,float cutoff,SurfaceProfile* profile,uint profileBytes);
     [LibraryImport(Library)]
-    private static partial int cosmic_studio_read_surface(nint source,ulong id,byte* color,byte* layers,uint bytes,float* cutoff);
+    private static partial int cosmic_studio_read_surface_v2(nint source,ulong id,byte* color,byte* layers,uint bytes,
+        float* cutoff,SurfaceProfile* profile,uint profileBytes);
     [LibraryImport(Library)]
     private static partial int cosmic_studio_material_check(byte* code,uint words,uint side,Vector4* inputs,uint inputCount,
         Vector4* results,uint resultCount,uint validation);
@@ -134,16 +136,18 @@ internal static unsafe partial class Host
         Native.Check(cosmic_studio_assets(owner,out var view));
         return view;
     });
-    internal static float MaterialPixels(Session s,ulong id,byte[] color,byte[] packed)
+    internal static (float Cutoff,SurfaceProfile Profile) MaterialPixels(Session s,ulong id,byte[]? color=null,byte[]? packed=null)
     {
-        if (packed.Length!=color.Length) throw new ArgumentException("Surface dimensions differ.");
+        if (packed?.Length!=color?.Length) throw new ArgumentException("Surface dimensions differ.");
         nint view=Hold(s);
         try
         {
             float cutoff;
+            SurfaceProfile profile;
             fixed (byte* a=color,b=packed)
-                Native.Check(cosmic_studio_read_surface(view,id,a,b,(uint)color.Length,&cutoff));
-            return cutoff;
+                Native.Check(cosmic_studio_read_surface_v2(view,id,a,b,(uint)(color?.Length ?? 0),
+                    &cutoff,&profile,(uint)sizeof(SurfaceProfile)));
+            return (cutoff,profile);
         }
         finally {cosmic_view_release(view);}
     }
@@ -155,9 +159,10 @@ internal static unsafe partial class Host
         nint view=Hold(s);
         try
         {
+            var profile=surface.Profile;
             fixed (byte* outPixels=bgra,a=surface.Base,b=surface.Packed)
-                Native.Check(cosmic_studio_surface(view,mesh,(uint)size,yaw,pitch,outPixels,(uint)(size*size),
-                    a,b,(uint)surface.Base.Length,(uint)surface.Side,surface.Cutoff));
+                Native.Check(cosmic_studio_surface_v2(view,mesh,(uint)size,yaw,pitch,outPixels,(uint)(size*size),
+                    a,b,(uint)surface.Base.Length,(uint)surface.Side,surface.Cutoff,&profile,(uint)sizeof(SurfaceProfile)));
             return bgra;
         }
         finally {cosmic_view_release(view);}
