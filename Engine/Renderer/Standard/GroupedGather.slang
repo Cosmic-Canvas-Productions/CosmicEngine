@@ -1,7 +1,7 @@
-// A tile holds one two-ended list for each of the two material shaders.
-// Broad lobes grow from the front. Expensive paths grow from the back.
-// A pixel appears in at most one list, so no queue can overflow even on a
-// full-screen cutout, a fast camera move, or the first frame after a cut.
+// Two arrays of tile capacity. The broad list shares one array with the
+// back of the layered list. The general list shares the other array with
+// the front of the layered list. This lets a broad receiver retry in the
+// general list without ever writing into the list being consumed.
 #define COSMIC_GROUPED_GATHER 1
 #include "StandardDeferred.slang"
 
@@ -18,7 +18,7 @@ uint2 tileOrigin() { return uint2(object.tileX,object.tileY); }
 
 uint slotFor(bool layered, bool back, uint index) {
     uint capacity = object.tilePixels;
-    return 4u + (layered ? capacity : 0u) + (back ? capacity-1u-index : index);
+    return 4u + (layered != back ? capacity : 0u) + (back ? capacity-1u-index : index);
 }
 
 groupshared uint totals[4];
@@ -84,7 +84,13 @@ void groupedCS(uint3 id : SV_DispatchThreadID) {
 #else
     const uint category = 2;
 #endif
-    uint frontCount = rayQueue[category], backCount = rayQueue[category+1];
+#ifdef COSMIC_BROAD_GATHER
+    // Do not load the retry counter while other waves are appending.
+    uint frontCount = rayQueue[0], backCount = 0;
+#else
+    uint frontCount = category == 0 && object.materialIndex != 0 ? 0u : rayQueue[category];
+    uint backCount = rayQueue[category+1];
+#endif
     if (index >= frontCount+backCount) return;
     bool back = index >= frontCount;
     uint offset = back ? index-frontCount : index;
@@ -95,6 +101,16 @@ void groupedCS(uint3 id : SV_DispatchThreadID) {
     // Keep pixel centers, sequence identities and camera sample ordinals
     // independent of queue reservation order and workgroup scheduling.
     LightSamples result = gatherWork(float4(float2(pixel)+0.5,0,1),burst,reduced);
+#ifdef COSMIC_BROAD_GATHER
+    if (result.diffuse.w < 0) {
+        // One retry per original token at most. The total of the general
+        // and layered queues can never exceed the number of tile pixels.
+        uint retry;
+        InterlockedAdd(rayQueue[1],1u,retry);
+        rayQueue[slotFor(false,true,retry)] = token;
+        return;
+    }
+#endif
     diffuseOutput[pixel] = result.diffuse;
     glossyOutput[pixel] = result.glossy;
 }

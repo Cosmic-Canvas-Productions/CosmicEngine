@@ -56,6 +56,8 @@ cosmic_variant(CosmicRenderer ${GROUPED_SOURCE} classifyCS classifyCS
     "${GROUPED_FLAGS};-DCOSMIC_BASE_GATHER=1" ${GROUPED_LIB} Engine/Renderer/DirectionProposal.slang)
 cosmic_variant(CosmicRenderer ${GROUPED_SOURCE} groupedCS groupedCS
     "${GROUPED_FLAGS};-DCOSMIC_BASE_GATHER=1" ${GROUPED_LIB} Engine/Renderer/DirectionProposal.slang)
+cosmic_variant(CosmicRenderer ${GROUPED_SOURCE} groupedCS groupedBroadCS
+    "${GROUPED_FLAGS};-DCOSMIC_BASE_GATHER=1;-DCOSMIC_BROAD_GATHER=1" ${GROUPED_LIB} Engine/Renderer/DirectionProposal.slang)
 cosmic_variant(CosmicRenderer ${GROUPED_SOURCE} groupedCS groupedFilmCS
     "${GROUPED_FLAGS};-DCOSMIC_FILM_GATHER=1" ${GROUPED_LIB})
 cosmic_ray_variant(CosmicRenderer ${STANDARD}/StandardDeferred.slang gatherPS gatherPS

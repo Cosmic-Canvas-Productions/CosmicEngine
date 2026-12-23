@@ -26,7 +26,7 @@ struct RayQueue {
 
 private:
     VkPipelineLayout layout{};
-    VkPipeline classify{}, base{}, film{};
+    VkPipeline classify{}, broad{}, base{}, film{};
 };
 
 } // namespace cosmic::vk

@@ -132,6 +132,9 @@ struct RayShaders {
     // Optional direct-light ray shaders that read a voxel irradiance
     // field. Its integration stage still needs the raster sun map.
     std::span<const uint32_t> voxelLighting{}, voxelOverlay{};
+    // Optional first pass over broad receivers. The grouped shader then
+    // resolves sharp reflections and any pixels deferred by this pass.
+    std::span<const uint32_t> groupedBroad{};
 };
 
 // A textured pipeline may check its material ABI once per immutable

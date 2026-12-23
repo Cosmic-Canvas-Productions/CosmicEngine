@@ -395,7 +395,12 @@ LightSamples gatherWork(float4 position, bool burst, bool reduced) {
     CosineProposal cosineSampler = cosineProposal(s.n);
     SurfaceBRDF glossySampler = reflectionProposal(s,cosineSampler.primary);
 #endif
+#ifdef COSMIC_BROAD_GATHER
+    // Classification sends every sharp or layered surface elsewhere.
+    const bool separate = false;
+#else
     bool separate = rough < 0.48;
+#endif
     float3 spec = 0;
     float distance = 0;
     // At higher roughness the two lobes have overlapping support. A
@@ -469,7 +474,16 @@ LightSamples gatherWork(float4 position, bool burst, bool reduced) {
         if (dot(d,reverse ? -face : face) <= 0 || (drawGlossy && dot(s.n,d) <= 0)) continue;
 #endif
         float3 origin = reverse ? rayStart(p,-face) : start;
+#ifdef COSMIC_BROAD_GATHER
+        float3 li;
+        if (!broadIncident(origin,d,rng,li)) {
+            LightSamples retry = (LightSamples)0;
+            retry.diffuse.w = -1;
+            return retry;
+        }
+#else
         float3 li = incidentRadiance(origin,d,camera.pointCount,false,rng);
+#endif
 #ifdef COSMIC_BASE_GATHER
         if (separate) {
             irradiance += li * broadResponse(s,cosine) * (cosine/max(1e-12,proposalPi));

@@ -250,6 +250,39 @@ float3 broadReflectance(SurfaceSample texel) {
     return min(0.999,unpackDiffuse(texel.diffuse) + specular);
 }
 
+float3 cachedRadiance(RayContact hit, uint address, float3 d, bool firstIteration) {
+    SurfaceSample texel = readSurface(address);
+    float3 value = directLighting(texel,address);
+    // The update reads last frame's bounce buffer. A newly
+    // shown receiver has no valid data there. Camera gathers
+    // already see this frame's completed update.
+#ifdef COSMIC_UPDATE_CARDS
+    if ((update.motion & 1u) != 0 && (cardMap[hit.packet].z & freshCard) != 0)
+        firstIteration = true;
+#endif
+    if (!firstIteration) value += outgoing[address].rgb;
+    value += cacheSolarReflection(texel, d);
+    return value;
+}
+
+#ifdef COSMIC_BROAD_GATHER
+// The full estimator handles panes and uncharted hits. Restart those
+// pixels from their original sequence so no random draws are lost.
+bool broadIncident(float3 origin, float3 d, inout SampleSequence rng, out float3 li) {
+    li = 0;
+    RayContact hit = traceSurface(origin,d,0.0001,150,transportMask);
+    if (hit.pane) return false;
+    float3 value;
+    if (hit.valid()) {
+        uint address = findCard(hit,origin+d*hit.t,d);
+        if (address == invalidCard) return false;
+        value = cachedRadiance(hit,address,d,false);
+    } else value = skyLookup(d,0) * grid[0].photometry.y;
+    li = transportSegment(origin,d,hit.t,value,rng);
+    return true;
+}
+#endif
+
 float3 incidentRadiance(float3 origin, float3 d, uint points, bool firstIteration, inout SampleSequence rng) {
     RadiancePath path = followPanes(origin,d,rng);
     RayContact hit = path.hit;
@@ -259,19 +292,8 @@ float3 incidentRadiance(float3 origin, float3 d, uint points, bool firstIteratio
     if (hit.valid()) {
         float3 p = origin + d * hit.t;
         uint address = findCard(hit, p, d);
-        if (address != invalidCard) {
-            SurfaceSample texel = readSurface(address);
-            value = directLighting(texel,address);
-            // The update reads last frame's bounce buffer. A newly
-            // shown receiver has no valid data there. Camera gathers
-            // already see this frame's completed update.
-#ifdef COSMIC_UPDATE_CARDS
-            if ((update.motion & 1u) != 0 && (cardMap[hit.packet].z & freshCard) != 0)
-                firstIteration = true;
-#endif
-            if (!firstIteration) value += outgoing[address].rgb;
-            value += cacheSolarReflection(texel, d);
-        } else value = fallbackLight(hit,p,d,points,rng) + pathEmission(path);
+        if (address != invalidCard) value = cachedRadiance(hit,address,d,firstIteration);
+        else value = fallbackLight(hit,p,d,points,rng) + pathEmission(path);
     } else value = pathEnvironment(path);
     return pathResult(path,value,rng);
 }

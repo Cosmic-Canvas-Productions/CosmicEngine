@@ -54,6 +54,8 @@ void RayQueue::init(Device& device, PipelineBatch& batch, std::span<const VkDesc
     info.pSetLayouts = sets.data();
     check(vkCreatePipelineLayout(device.handle,&info,nullptr,&layout),"Create ray queue layout");
     batch.compute(classify,layout,shaders.classify,"classify");
+    if (!shaders.groupedBroad.empty())
+        batch.compute(broad,layout,shaders.groupedBroad,"groupedGatherBroad");
     batch.compute(base,layout,shaders.grouped,"groupedGather");
     batch.compute(film,layout,shaders.groupedFilm,"groupedGatherFilm");
 }
@@ -64,7 +66,7 @@ void RayQueue::record(VkCommandBuffer cmd, VkExtent2D extent, VkBuffer work, con
     for (uint32_t y = 0; y < extent.height; y += height) {
         for (uint32_t x = 0; x < extent.width; x += width) {
             const auto w = std::min(extent.width-x,width), h = std::min(extent.height-y,height);
-            const Push push{camera,{view.eye,view.time},0,x,y,w*h};
+            const Push push{camera,{view.eye,view.time},uint32_t(broad != VK_NULL_HANDLE),x,y,w*h};
             vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(push),&push);
             // Never clear a counter while a previous region is reading it.
             // Only the four counters need initialization. Every address
@@ -85,6 +87,7 @@ void RayQueue::record(VkCommandBuffer cmd, VkExtent2D extent, VkBuffer work, con
                 vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline);
                 vkCmdDispatch(cmd,std::min(groups,256u),(groups+255)/256,1);
             };
+            if (broad) gather(broad);
             gather(base);
             if (layered) gather(film);
         }
@@ -93,6 +96,7 @@ void RayQueue::record(VkCommandBuffer cmd, VkExtent2D extent, VkBuffer work, con
 
 void RayQueue::destroy(Device& device) {
     vkDestroyPipeline(device.handle,classify,nullptr);
+    vkDestroyPipeline(device.handle,broad,nullptr);
     vkDestroyPipeline(device.handle,base,nullptr);
     vkDestroyPipeline(device.handle,film,nullptr);
     vkDestroyPipelineLayout(device.handle,layout,nullptr);
