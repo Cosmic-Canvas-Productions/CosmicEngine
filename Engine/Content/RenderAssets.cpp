@@ -2,6 +2,7 @@
 
 #include "ModelUpload.hpp"
 #include "LevelView.hpp"
+#include <Renderer/Emitters.hpp>
 #include <Renderer/PreparedSurface.hpp>
 
 #include <algorithm>
@@ -25,6 +26,9 @@ void ModelUpload::appendMaterials(std::span<const Material> materials,uint32_t s
         case SurfaceModel::Solid:
             table.push_back(standard::opaque(slot,{pixels.cutoff>0 ? 0.f : profile.weight,pixels.cutoff}));
             break;
+        case SurfaceModel::Emitter:
+            table.push_back(standard::meshEmitter(slot));
+            break;
         case SurfaceModel::Glass:
             // ThinPane multiplies these two fields. The recipe already
             // stores their product, independent of geometry scale.
@@ -38,6 +42,36 @@ void ModelUpload::appendMaterials(std::span<const Material> materials,uint32_t s
             break;
         }
     }
+}
+
+void ModelUpload::attachLights(RenderScene& target,std::span<const Mesh> meshes,
+                               std::span<const Material> materials,uint32_t skinSlots) {
+    if (std::ranges::none_of(target.materials(),&SceneMaterial::emissive)) return;
+    std::vector<glm::vec3> radiance;
+    radiance.reserve(materials.size());
+    for (const auto& layer:materials) {
+        const auto& pixels=*layer.data;
+        if (layer.storage.owner<radiance.size()) radiance.push_back(radiance[layer.storage.owner]);
+        else radiance.push_back(pixels.profile.radiance(pixels.color));
+    }
+    // Share existing, budgeted geometry. Keep a strong reference to
+    // the payload in case a scene outlives its contiguous upload arrays.
+    std::vector<std::shared_ptr<const Geometry>> sources;
+    for (const auto& item:meshes.subspan(skinSlots ? 1 : 0)) {
+        const auto index=item.storage.slot-(skinSlots ? 1u : 0u);
+        if (index==sources.size()) sources.push_back(item.data);
+    }
+    if (skinSlots) sources.insert(sources.end(),skinSlots,meshes.front().data);
+    target.setMaterialLights(std::make_unique<MaterialLights>(std::move(radiance),
+        [sources=std::move(sources)](uint32_t mesh,uint32_t section) {
+            const auto& data=*sources.at(mesh);
+            auto indices=std::span(data.indices);
+            if (!data.sections.empty()) {
+                const auto part=data.sections.at(section);
+                indices=indices.subspan(part.firstIndex,part.indexCount);
+            }
+            return EmittingSection{data.vertices,indices};
+        }));
 }
 
 namespace {
@@ -65,6 +99,7 @@ void buildModel(ModelUpload& output, const Source& library, const Stats& stats, 
     ModelUpload::appendMaterials(library.materials(),side,layers,table);
     output.model = std::make_unique<standard::Model>(geometry,layers,table,library.chartDensity(),stop);
     output.bound.target = output.model->createScene();
+    ModelUpload::attachLights(*output.bound.target,library.meshes(),library.materials());
     output.bound.publication = std::make_unique<scene::Publication>(meshes,materials,slots);
 }
 } // namespace
@@ -208,6 +243,9 @@ bool retainGeometry(Job& job, const Library& after) {
         const auto& a = *before.materials()[i].data;
         const auto& b = *after.materials()[i].data;
         if (a.cutoff != b.cutoff || a.decal != b.decal || a.profile != b.profile) return false;
+        // A tint edit changes the radiance as well as the GPU texture.
+        // Decide before accepting any patch, even for an unrelated layer.
+        if (b.profile.model==SurfaceModel::Emitter && &a!=&b && !equalStream(a.color,b.color)) return false;
     }
     for (uint32_t i = 0; i < after.materials().size(); ++i) {
         const auto stream = after.materials()[i].storage;

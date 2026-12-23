@@ -6,6 +6,33 @@
 #include <map>
 #include <tuple>
 
+namespace cosmic::content {
+namespace {
+const auto linearChannel = [] {
+    std::array<float,256> table;
+    for (unsigned i = 0; i < table.size(); ++i) {
+        const auto v = float(i)/255;
+        table[i] = v <= .04045f ? v/12.92f : std::pow((v+.055f)/1.055f,2.4f);
+    }
+    return table;
+}();
+}
+
+// The renderer samples a uniform area light per object. Integrate the
+// unpremultiplied emitter tint in linear space, once at publication.
+glm::vec3 SurfaceProfile::radiance(std::span<const uint8_t> srgb) const {
+    if (model != SurfaceModel::Emitter) return glm::vec3(0);
+    if (srgb.empty() || srgb.size()%4) throw std::invalid_argument("Missing emitter tint");
+    glm::dvec3 sum(0);
+    for (size_t i = 0; i < srgb.size(); i += 4) {
+        sum.x += linearChannel[srgb[i]];
+        sum.y += linearChannel[srgb[i+1]];
+        sum.z += linearChannel[srgb[i+2]];
+    }
+    return glm::vec3(sum*(double(weight)/double(srgb.size()/4)));
+}
+} // namespace cosmic::content
+
 namespace cosmic::content::detail {
 namespace {
 constexpr auto crcTable = [] {
@@ -183,7 +210,7 @@ void baseColor(Input& image, const Paint& paint, uint32_t side, Pixels& result) 
     std::array<std::array<uint8_t,256>,4> lut;
     for (unsigned i = 0; i < 256; ++i) {
         const auto v = float(i)/255;
-        const float linear = v <= .04045f ? v/12.92f : std::pow((v+.055f)/1.055f,2.4f);
+        const float linear = linearChannel[i];
         for (int c = 0; c < 3; ++c) lut[c][i] = srgb(linear*paint.color[c]);
         const float alpha = v*paint.color[3];
         lut[3][i] = coverage ? unit(paint.decal ? 1-alpha : alpha) : 255;

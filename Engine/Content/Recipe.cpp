@@ -67,6 +67,10 @@ SurfaceProfile readSurface(yyjson_val* surface) {
         fields(surface,{"model","thickness"});
         result.model = SurfaceModel::Foliage;
         result.weight = number("thickness",1);
+    } else if (model == "emitter") {
+        fields(surface,{"model","nits"});
+        result.model = SurfaceModel::Emitter;
+        result.weight = number("nits",1000);
     } else throw std::invalid_argument("Unknown material surface model");
     require(result.valid(0,false),"Invalid material surface parameters");
     return result;
@@ -93,6 +97,10 @@ void emitSurface(yyjson_mut_doc* doc, yyjson_mut_val* row, SurfaceProfile profil
     case SurfaceModel::Foliage:
         model("foliage");
         allocated(yyjson_mut_obj_add_real(doc,entry,"thickness",profile.weight));
+        break;
+    case SurfaceModel::Emitter:
+        model("emitter");
+        allocated(yyjson_mut_obj_add_real(doc,entry,"nits",profile.weight));
         break;
     }
 }

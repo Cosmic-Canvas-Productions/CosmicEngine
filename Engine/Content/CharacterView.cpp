@@ -130,6 +130,7 @@ CharacterView::CharacterView(const Character& actor,uint32_t count,CharacterBudg
     for (uint32_t i=0;i<partCount;++i) parts.push_back(model->primitive(i));
     layout=build(source,parts,actor,remap,meshes[firstActor],firstVertex,cancel);
     scene=std::make_unique<RenderScene>(std::move(meshes),std::move(parts),std::move(table),layout,source.library);
+    ModelUpload::attachLights(*scene,library.meshes(),library.materials(),count);
     const auto list=actor.library()->materials();
     for (const auto id:actor.library()->meshes().front().materials) {
         const auto pos=std::ranges::lower_bound(list,id,{},&Material::id);

@@ -167,7 +167,21 @@ void profiles() {
     check(other->material(1)->data->profile == cc::SurfaceProfile{cc::SurfaceModel::Foliage,.72f} &&
           other->material(2)->data->profile == cc::SurfaceProfile{cc::SurfaceModel::Solid,.15f},
           "Foliage or wettable material ignored");
+    const auto lamp = change(alternate,R"("model":"solid","wettable":0.15)",R"("model":"emitter","nits":3000)");
+    write(f.recipe,lamp);
+    auto emitting=cc::Library::open(f.recipe,other);
+    const auto lightPack=f.root/"Light.cpack",lightIndex=f.root/"Light.cindex";
+    cc::StreamPack::saveNew(*emitting,lightPack,lightIndex);
+    auto stream=cc::StreamPack::open(lightPack,lightIndex,first->stats().payloadBytes);
+    auto lit=stream.prepare(scene(1,{2,2}));
+    const auto& pixels=*lit->materials().front().data;
+    check(pixels.profile==cc::SurfaceProfile{cc::SurfaceModel::Emitter,3000} &&
+          pixels.profile==cc::Library::open(lightPack)->material(2)->data->profile,"Lost emitted luminance");
+    const auto nits=pixels.profile.radiance(std::array<uint8_t,8>{0,255,255,255,255,0,255,255});
+    check(nits==glm::vec3(1500,1500,3000),"Emission was not averaged in linear light");
     for (const auto& invalid : {change(source,"1.41","0.95"),change(source,"0.18","-0.1"),
+            change(lamp,"3000","100001"),change(lamp,"3000","-1"),
+            change(source,R"("model":"textile","transmission":0.44)",R"("model":"emitter")"),
             change(source,"0.44","1.1"),change(source,"transmission","unknown"),
             change(source,R"("model":"textile","transmission":0.44)",R"("model":"glass")"),
             change(source,"glass","invalid"),change(alternate,"0.72","3"),change(alternate,"0.15","-1")}) {

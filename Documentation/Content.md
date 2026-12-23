@@ -64,8 +64,11 @@ The optional `surface` object on a recipe's **material binding** selects how the
 | `glass` | `ior` 1.52, range 1–3. `opticalDepth` 0, range 0–10,000 | One smooth, parallel-sided pane with neutral absorption. The maps stay available for editing. No alpha cutoff. |
 | `textile` | `transmission` 1, range 0–1 | Woven sheen and transmission. The metallic channel controls metal thread. |
 | `foliage` | `thickness` 1, range 0–1 | Scales the thickness map in the metallic channel. Use the base alpha and cutoff for cutouts. |
+| `emitter` | `nits` 1,000, range 0–100,000 | One-sided diffuse area light. The mean linear RGB base color tints a white source of the requested luminance in cd/m². No alpha cutoff. |
 
 Optical depth is the product of absorption per metre and pane thickness in metres. A value of 0.693 attenuates a straight pass to about half its incident energy before interface reflection. Use a single sheet for a window. A closed mesh crosses multiple panes. Decals require the default profile. These settings are Cosmic recipe data and do not silently enable unsupported glTF extensions.
+
+An emitting object occupies one of the 64 local light slots shared with points and spots. The renderer samples its actual world triangles. The source is uniform, so split differently colored sources into separate objects. Multiple emitting sections of one object combine by area. Doubling a panel's width doubles its total flux while maintaining surface brightness. The scene's **Emission** setting scales material luminance. Emission on a moving or skinned mesh rebuilds the triangle distribution when the source changes. Keep animated light meshes simple.
 
 The pack writer retains formats 2 and 3 for default materials. Format 4 carries the model, weight, IOR and optical depth per physical layer. These values participate in layer sharing, reload and validation in both the eager and streamed readers.
 

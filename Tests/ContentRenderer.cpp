@@ -2,6 +2,7 @@
 #include <Application/Application.hpp>
 #include <Content/RenderAssets.hpp>
 #include <Renderer/Standard.hpp>
+#include <Renderer/Emitters.hpp>
 #include <SDL3/SDL_main.h>
 
 #include <iostream>
@@ -414,9 +415,40 @@ void verify(unsigned cycles, bool rays) {
     const auto leaf = assets.target().materials()[0];
     check(leaf.thinSheet && leaf.parameters.z == .63f && capture()!=glass,
           "Leaf response did not replace fabric");
+    const auto lit=change(finish,R"("model":"glass","ior":1.41,"opticalDepth":0.18)",
+                                 R"("model":"emitter","nits":2400)");
+    write(f.recipe,lit);
+    await(assets.requestReload(),ReloadState::Replaced);
+    const auto bright=capture();
+    auto& emitting=assets.target();
+    check(emitting.materials()[1].emissive && emitting.materialLights(),"Emitting geometry was not registered");
+    auto verifyLamp=[&] {
+        auto view=camera();
+        assets.target().materialLights()->bind(assets.target(),view.lighting);
+        check(view.lighting.points.size()==1 && view.lighting.triangles.size()==1,"Bad emitter section");
+        return view.lighting.points[0].intensity;
+    };
+    const auto amber=verifyLamp();
+    check(amber.r>amber.g && amber.g>amber.b && amber.b>0,"Emitting material lost its tint");
+    auto dark=camera();
+    dark.cut=true;
+    dark.lighting.emissionScale=0;
+    const auto unlit=f.root/"Dim.png";
+    check(renderer.render(dark,emitting,cosmic::pathToUtf8(unlit).c_str()),"Emission scale failed");
+    renderer.waitIdle();
+    check(bright!=read(unlit) && bright==capture(),"Offscreen material emission was not visible or failed to restore");
+    write(f.source/f.texture,image(red));
+    write(f.source/"Panel.gltf",change(model(),"0.85,0.62,0.07","0.05,0.62,0.85"));
+    const auto tinted=await(assets.requestReload(),ReloadState::Replaced);
+    const auto blueLight=verifyLamp();
+    check(!tinted.patchedBytes && blueLight.b>blueLight.g && blueLight.g>blueLight.r && capture()!=bright,
+          "Texture changes failed to rebuild an emissive light");
+    write(f.source/f.texture,image(blue));
+    write(f.source/"Panel.gltf",model());
     write(f.recipe,recipe);
     await(assets.requestReload(),ReloadState::Replaced);
-    check(capture() == initial && session.selection() == childId,"Surface profile reload did not round trip");
+    check(capture() == initial && !assets.target().materialLights() && session.selection() == childId,
+          "Surface profile reload did not round trip");
 
     const auto obsolete = assets.requestReload();
     session.setCatalog(session.revision(),original->catalog());
