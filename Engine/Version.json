@@ -11,7 +11,7 @@
   "hubProtocol": 1,
   "mcpSchema": 1,
   "projectFormats": [1],
-  "sceneFormats": [1, 2, 3, 4],
+  "sceneFormats": [1, 2, 3, 4, 5],
   "exportFormats": [2, 3, 4, 5],
   "capabilities": [
     "catalog", "library", "character", "physics", "audio", "prefabs",

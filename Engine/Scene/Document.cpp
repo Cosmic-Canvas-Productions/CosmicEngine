@@ -4,10 +4,12 @@
 #include <Core/Utf8.h>
 #include <Core/BodyRules.hpp>
 #include <Platform/PublishFile.hpp>
+#include <glm/geometric.hpp>
 
 #include "Json.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <limits>
@@ -56,12 +58,67 @@ void Object::validateComponents() const {
     }
 }
 
+void EnvironmentSettings::validate() const {
+    const auto length2=glm::dot(sunDirection,sunDirection);
+    require(length2>1e-12f && std::isfinite(length2),"Expected a finite nonzero sun direction");
+    for (auto color : {sunColor,skyTint}) {
+        const auto luminance=glm::dot(color,glm::vec3(.2126f,.7152f,.0722f));
+        require(color.x>=0 && color.y>=0 && color.z>=0 && luminance>1e-8f && std::isfinite(luminance),
+                "Expected a nonnegative light tint with positive luminance");
+    }
+    require(sunLux>=0 && sunLux<=1e6f && skyLux>=0 && skyLux<=1e6f &&
+            sunRadius>=.0001f && sunRadius<=.2f && std::isfinite(skyRotation) &&
+            emissionScale>=0 && emissionScale<=1000,"Invalid environment lighting");
+    require(ev100>=-10 && ev100<=30 && whiteBalance>=2000 && whiteBalance<=25000 &&
+            std::abs(tint)<=1 && toneMap<=DisplayCurve::Neutral,"Invalid exposure, white balance or tone map");
+    require(bloom>=0 && bloom<=1 && bloomAngle>=.01f && bloomAngle<=10 &&
+            vignette>=0 && vignette<=1 && sharpness>=0 && sharpness<=1,"Invalid lens settings");
+}
+
 namespace {
 using json::fields;
 using json::readId;
 using json::text;
 
 using json::scalar;
+
+constexpr std::array curves{"aces","agx","filmic","neutral"};
+// Keep the names and defaults used by both sizes of the scene writer in
+// sync with the reader. A missing member uses the original gallery value.
+constexpr std::pair<const char*,float EnvironmentSettings::*> environmentNumbers[]={
+    {"sunLux",&EnvironmentSettings::sunLux},{"skyLux",&EnvironmentSettings::skyLux},
+    {"sunRadius",&EnvironmentSettings::sunRadius},{"skyRotation",&EnvironmentSettings::skyRotation},
+    {"emissionScale",&EnvironmentSettings::emissionScale},{"ev100",&EnvironmentSettings::ev100},
+    {"whiteBalance",&EnvironmentSettings::whiteBalance},{"tint",&EnvironmentSettings::tint},
+    {"bloom",&EnvironmentSettings::bloom},{"bloomAngle",&EnvironmentSettings::bloomAngle},
+    {"vignette",&EnvironmentSettings::vignette},{"sharpness",&EnvironmentSettings::sharpness}
+};
+constexpr std::pair<const char*,glm::vec3 EnvironmentSettings::*> environmentVectors[]={
+    {"sunDirection",&EnvironmentSettings::sunDirection},{"sunColor",&EnvironmentSettings::sunColor},
+    {"skyTint",&EnvironmentSettings::skyTint}
+};
+
+EnvironmentSettings readEnvironment(yyjson_val* source) {
+    fields(source,{"sunDirection","sunColor","skyTint","sunLux","skyLux","sunRadius","skyRotation",
+                   "emissionScale","ev100","whiteBalance","tint","bloom","bloomAngle","vignette","sharpness","toneMap"});
+    EnvironmentSettings result;
+    for (auto [key,field] : environmentNumbers)
+        if (auto* value=yyjson_obj_get(source,key)) result.*field=scalar(value);
+    for (auto [key,field] : environmentVectors) {
+        auto* value=yyjson_obj_get(source,key);
+        if (!value) continue;
+        require(yyjson_is_arr(value) && yyjson_arr_size(value)==3,"Expected a three-component lighting vector");
+        for (int i=0;i<3;++i) (result.*field)[i]=scalar(yyjson_arr_get(value,i));
+    }
+    if (auto* value=yyjson_obj_get(source,"toneMap")) {
+        const auto name=text(value);
+        const auto it=std::ranges::find(curves,name);
+        require(it!=curves.end(),"Unknown scene tone map");
+        result.toneMap=DisplayCurve(it-curves.begin());
+    }
+    result.validate();
+    return result;
+}
 
 FieldValue readFieldValue(std::string_view type, yyjson_val* value) {
     if (type == "bool") {
@@ -291,6 +348,20 @@ yyjson_mut_val* writePhysics(yyjson_mut_doc* doc,const PhysicsSettings& settings
     return item;
 }
 
+yyjson_mut_val* writeEnvironment(yyjson_mut_doc* doc,const EnvironmentSettings& settings) {
+    auto* item=allocated(yyjson_mut_obj(doc));
+    const EnvironmentSettings initial;
+    for (auto [key,field] : environmentVectors) {
+        const auto v=settings.*field;
+        if (v!=initial.*field) writeVector(doc,item,key,{v.x,v.y,v.z});
+    }
+    for (auto [key,field] : environmentNumbers)
+        if (settings.*field!=initial.*field) allocated(yyjson_mut_obj_add_float(doc,item,key,settings.*field));
+    if (settings.toneMap!=initial.toneMap)
+        allocated(yyjson_mut_obj_add_str(doc,item,"toneMap",curves.at(size_t(settings.toneMap))));
+    return item;
+}
+
 void writeBody(yyjson_mut_doc* doc, yyjson_mut_val* item, const CosmicRigidBody& b) {
     auto* part = allocated(yyjson_mut_obj_add_obj(doc,item,"body"));
     const char* motion = b.motion==COSMIC_DYNAMIC ? "dynamic" : b.motion==COSMIC_KINEMATIC ? "kinematic" : "static";
@@ -442,16 +513,18 @@ std::string encodeLarge(const Document& scene, unsigned version) {
     result += R"(,"lastId":")";
     result += std::to_string(scene.lastId);
     result.push_back('"');
-    if (scene.physics) {
-        result += R"(,"physics":)";
+    auto block=[&](const char* key,const auto& settings,auto write) {
+        result += key;
         std::unique_ptr<yyjson_mut_doc,decltype(&yyjson_mut_doc_free)> header(
             allocated(yyjson_mut_doc_new(nullptr)),yyjson_mut_doc_free);
-        const auto* value = writePhysics(header.get(),*scene.physics);
+        const auto* value = write(header.get(),settings);
         size_t length{};
         std::unique_ptr<char,decltype(&std::free)> data(
             allocated(yyjson_mut_val_write(value,YYJSON_WRITE_NOFLAG,&length)),std::free);
         result.append(data.get(),length);
-    }
+    };
+    if (scene.physics) block(R"(,"physics":)",*scene.physics,writePhysics);
+    if (scene.environment) block(R"(,"environment":)",*scene.environment,writeEnvironment);
     return appendObjects(std::move(result),scene.objects);
 }
 } // namespace
@@ -464,6 +537,7 @@ void validateScripts(std::span<const AssetId> scripts) {
 
 std::unique_ptr<TransformGraph> Document::compile(std::pmr::memory_resource* memory, uint32_t reserveSlots) const {
     require(objects.size() <= maxObjects,"Too many scene objects");
+    if (environment) environment->validate();
     std::vector<Transform> transforms;
     transforms.reserve(objects.size());
     bool hasFields = false;
@@ -488,8 +562,8 @@ std::string Document::encode() const {
 }
 
 std::string Document::encodeValidated() const {
-    unsigned version = physics ? 4 : 1;
-    if (!physics) for (const auto& object : objects) {
+    unsigned version = environment ? 5 : physics ? 4 : 1;
+    if (version==1) for (const auto& object : objects) {
         if (object.body) { version=3; break; }
         if (!object.scriptFields.empty()) version=2;
     }
@@ -502,6 +576,7 @@ std::string Document::encodeValidated() const {
     allocated(yyjson_mut_obj_add_uint(doc,root,"cosmicScene",version));
     addId(doc,root,"lastId",lastId);
     if (physics) allocated(yyjson_mut_obj_add_val(doc,root,"physics",writePhysics(doc,*physics)));
+    if (environment) allocated(yyjson_mut_obj_add_val(doc,root,"environment",writeEnvironment(doc,*environment)));
     auto* array = allocated(yyjson_mut_obj_add_arr(doc,root,"objects"));
     for (const auto& object : objects) allocated(yyjson_mut_arr_add_val(array,writeObject(doc,object)));
     return json::encode(doc,objects.size(),jsonFileLimit);
@@ -513,15 +588,19 @@ Document parse(yyjson_doc* input,const LevelLimits* limits=nullptr,
     std::unique_ptr<yyjson_doc,decltype(&yyjson_doc_free)> tree(input,yyjson_doc_free);
     require(bool(tree),"Malformed scene JSON");
     auto* root = yyjson_doc_get_root(tree.get());
-    fields(root,{"cosmicScene","lastId","physics","objects"});
+    fields(root,{"cosmicScene","lastId","physics","environment","objects"});
     const auto* version = yyjson_obj_get(root,"cosmicScene");
     const auto format = yyjson_get_uint(version);
-    require(yyjson_is_uint(version) && (format >= 1 && format <= 4),"Unsupported scene version");
+    require(yyjson_is_uint(version) && (format >= 1 && format <= 5),"Unsupported scene version");
     Document document;
     document.lastId = readId(yyjson_obj_get(root,"lastId"));
     if (auto* value = yyjson_obj_get(root,"physics")) {
         require(format>=4,"Scene physics settings require scene version 4 or later");
         document.physics = readPhysics(value);
+    }
+    if (auto* value=yyjson_obj_get(root,"environment")) {
+        require(format>=5,"Scene lighting requires scene version 5 or later");
+        document.environment=readEnvironment(value);
     }
     auto* items = yyjson_obj_get(root,"objects");
     require(yyjson_is_arr(items) && yyjson_arr_size(items) <= Document::maxObjects,"Invalid scene object array");

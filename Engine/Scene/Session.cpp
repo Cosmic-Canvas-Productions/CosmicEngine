@@ -45,6 +45,7 @@ Session Session::load(const std::filesystem::path& path, size_t historyBudget) {
 Document Session::snapshot() const {
     const auto& input=document();
     Document result{input.lastId};
+    result.environment=input.environment;
     const auto& graph = world();
     result.objects.reserve(graph.size());
     for (uint32_t slot = 0; slot < graph.size(); ++slot) {
@@ -141,8 +142,17 @@ void Session::transform(Revision expected, std::span<const Transform> replacemen
 void Session::setPhysics(Revision expected, std::optional<PhysicsSettings> settings) {
     require(expected);
     if (authored.physics==settings) return;
-    Entry entry{Kind::Settings,selected,selected};
-    entry.physics = std::make_unique<SettingsChange>(authored.physics,settings);
+    Entry entry{Kind::Physics,selected,selected};
+    entry.physics = std::make_unique<SettingsChange<PhysicsSettings>>(authored.physics,settings);
+    commit(std::move(entry));
+}
+
+void Session::setEnvironment(Revision expected, std::optional<EnvironmentSettings> settings) {
+    require(expected);
+    if (settings) settings->validate();
+    if (authored.environment==settings) return;
+    Entry entry{Kind::Environment,selected,selected};
+    entry.environment=std::make_unique<SettingsChange<EnvironmentSettings>>(authored.environment,settings);
     commit(std::move(entry));
 }
 
@@ -604,7 +614,8 @@ void Session::commit(Entry action) {
                    action.records.capacity()*sizeof(Saved) + action.bodyChanges.capacity()*sizeof(BodyChange) +
                    (action.oldScripts.capacity()+action.newScripts.capacity())*sizeof(AssetId) +
                    action.fieldChanges.capacity()*sizeof(FieldChange)+action.oldFields.storageBytes()+action.newFields.storageBytes();
-    if (action.physics) action.bytes += sizeof(SettingsChange);
+    if (action.physics) action.bytes += sizeof(*action.physics);
+    if (action.environment) action.bytes += sizeof(*action.environment);
     if (action.name)
         action.bytes += sizeof(NameChange)+action.name->before.capacity()+action.name->after.capacity()+2;
     for (const auto& edit : action.bodyChanges)
@@ -645,8 +656,11 @@ void Session::execute(const Entry& action, bool forward) {
     OutlineRange range{};
     bool refreshOutline = action.kind != Kind::Fields && action.kind != Kind::Transform;
     uint32_t changedSlot = UINT32_MAX;
-    if (action.kind == Kind::Settings) {
+    if (action.kind == Kind::Physics) {
         authored.physics = forward ? action.physics->after : action.physics->before;
+        refreshOutline = false;
+    } else if (action.kind == Kind::Environment) {
+        authored.environment=forward ? action.environment->after : action.environment->before;
         refreshOutline = false;
     } else if (action.kind == Kind::Name) {
         const auto entity = editing->find(action.name->object);
@@ -993,6 +1007,7 @@ void Session::leavePlay(Revision expected,RetiredWorld* retired) {
         else authored.objects.clear();
         authored.lastId=0;
         authored.physics.reset();
+        authored.environment.reset();
         rowIndex.clear();
         bodies=0;
         selected=0;

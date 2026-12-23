@@ -57,7 +57,9 @@ void initialLevels() {
     const auto version=editor.documentState();
     const auto source=editor.document().encode();
     const auto stamp=editor.revision();
-    const auto encoded=destination().encode();
+    auto level=destination();
+    level.environment.emplace().skyLux=1800;
+    const auto encoded=level.encode();
     LevelLoad start(editor,stamp,{},Origin::Editing),other(editor,stamp,{},Origin::Editing);
     reject([&]{ start.commitStart(editor); });
     reject([&]{ LevelLoad invalid(editor,stamp,{},static_cast<Origin>(2)); });
@@ -68,6 +70,9 @@ void initialLevels() {
     check(start.matches(editor) && other.matches(editor) && editor.revision()==stamp,
           "Preparation edited the source");
     start.commitStart(editor);
+    check(start.world().document().environment==level.environment &&
+          start.world().snapshot().environment==level.environment && !editor.document().environment,
+          "Reserved level population lost its lighting or changed the editor");
     check(!start.matches(editor) && !other.matches(editor) && editor.revision()!=stamp &&
           version==editor.documentState() && editor.historyBytes()==history && editor.document().encode()==source,
           "Initial entry reused a token or changed the document");

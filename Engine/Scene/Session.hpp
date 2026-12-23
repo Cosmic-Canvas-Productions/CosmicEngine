@@ -180,6 +180,7 @@ public:
     // Each body and its collider form one component. The group is one
     // history entry. Duplicate, stale or nonrigid targets reject the group.
     void setPhysics(Revision expected, std::optional<PhysicsSettings> settings);
+    void setEnvironment(Revision expected, std::optional<EnvironmentSettings> settings);
     void setBodies(Revision expected, std::span<const BodyEdit> changes);
     void setScripts(Revision expected, Entity entity, std::span<const AssetId> scripts);
     // Replace just one attached script's authored values. Empty restores
@@ -283,9 +284,9 @@ private:
     struct Saved { uint32_t slot; Object object; };
     struct FieldChange { ObjectId object; ScriptFields before, after; };
     struct BodyChange { ObjectId object; uint32_t slot; BodyComponent before, after; };
-    struct SettingsChange { std::optional<PhysicsSettings> before, after; };
+    template<class T> struct SettingsChange { std::optional<T> before, after; };
     struct NameChange { ObjectId object; std::string before, after; };
-    enum class Kind { Transform, Insert, Erase, Scripts, Components, Fields, Bodies, Group, Name, Settings };
+    enum class Kind { Transform, Insert, Erase, Scripts, Components, Fields, Bodies, Group, Name, Physics, Environment };
     struct Entry {
         Kind kind;
         ObjectId previous{}, next{};
@@ -296,7 +297,8 @@ private:
         ScriptFields oldFields, newFields;
         std::vector<FieldChange> fieldChanges;
         std::unique_ptr<NameChange> name;
-        std::unique_ptr<SettingsChange> physics;
+        std::unique_ptr<SettingsChange<PhysicsSettings>> physics;
+        std::unique_ptr<SettingsChange<EnvironmentSettings>> environment;
         std::vector<BodyChange> bodyChanges;
         uint32_t bodyRecords{};
         uint64_t previousContent{}, nextContent{};

@@ -87,7 +87,7 @@ A [prefab](Prefabs.md) uses a separate file and an explicit project identity. [C
 
 ## Scene format 1
 
-Scenes with script settings can use [version 2](#script-overrides). Scenes with a rigid body require [version 3 or later](ScenePhysics.md#file-format). Saving a [scene-wide solver configuration](ScenePhysics.md#scene-physics-settings) selects version 4, even when the scene has no bodies. The following example remains valid and needs no migration.
+Scenes with script settings can use [version 2](#script-overrides). Scenes with a rigid body require [version 3 or later](ScenePhysics.md#file-format). A [scene-wide solver configuration](ScenePhysics.md#scene-physics-settings) needs version 4 or later. [Scene lighting](#scene-lighting) selects version 5. The following example remains valid and needs no migration.
 
 Use `.scene.json` for authored projects. The existing cooked Sponza `.cscene` and Lightwell `.level` formats remain independent. [Document](../Engine/Scene/Document.cpp) reads UTF-8 with [yyjson 0.13.0](https://github.com/ibireme/yyjson/releases/tag/0.13.0). The loader rejects unknown fields, duplicates, malformed values and unsupported versions. The current caps are 64 MiB per file, 262,144 objects, 1,024 UTF-8 bytes per name, 65,536 material entries per mesh and 64 unique scripts per object.
 
@@ -129,11 +129,42 @@ Cosmic stores transform, camera and light numbers as 32-bit floats. The writer e
 
 The [full-size file check](CoreEvidence.md#large-scene-files) exercises 262,144 objects, an exact 64 MiB round trip and a rejected save one byte over the limit.
 
+## Scene lighting
+
+The optional top-level `environment` object records the light and camera response for the whole scene. It belongs to the level and travels with the edit history, save, play population and frozen render snapshot. Omitted values use the original gallery defaults. Clear the block to save in the earliest format the remaining components need. Older readers cannot open a scene saved with this block.
+
+```json
+{
+  "cosmicScene": 5,
+  "lastId": "0",
+  "environment": {
+    "sunDirection": [-0.6, 0.3, 0.74],
+    "sunLux": 8700,
+    "skyLux": 1800,
+    "ev100": 10.5,
+    "toneMap": "agx"
+  },
+  "objects": []
+}
+```
+
+| Property | Meaning and range |
+| --- | --- |
+| `sunDirection` | Nonzero vector toward the sun in a Y-up world |
+| `sunColor`, `skyTint` | Nonnegative linear Rec.709 RGB tints with positive luminance. Adjust intensity with lux. |
+| `sunLux`, `skyLux` | Direct normal and sky horizontal illuminance from 0 to 1,000,000 lux |
+| `sunRadius`, `skyRotation` | Angular radius from 0.0001 to 0.2 radians and rotation from +X toward +Z in radians |
+| `ev100`, `emissionScale` | Exposure from −10 to 30 EV100 and emissive multiplier from 0 to 1000 |
+| `whiteBalance`, `tint` | Illuminant from 2000 to 25000 K and green–magenta adjustment from −1 to 1 |
+| `bloom`, `bloomAngle` | Fraction of light redistributed from 0 to 1 and half-energy radius from 0.01 to 10 degrees |
+| `vignette`, `sharpness` | Amount from 0 to 1 |
+| `toneMap` | `aces` (default), `agx`, `filmic` or `neutral` |
+
 ## Script overrides
 
 When changing script code, [migrate field IDs explicitly](ScriptComponents.md#change-a-saved-field). A successful change to an override marks that history position as modified. Save a copy and reopen it to check the new version.
 
-The [component guide](ScriptComponents.md) covers field declarations, the inspector and the matching MCP calls. A document with solver settings writes `"cosmicScene": 4`. Without those settings the writer selects version 3 for [saved bodies](ScenePhysics.md#file-format), version 2 for saved script overrides and version 1 otherwise. All versions support the same object IDs and transform representation. A rigid body also requires an unparented rigid transform. Version 1 rejects the `scriptFields` key, even if the array is empty. Older tools that only understand version 1 cannot open a scene with overrides.
+The [component guide](ScriptComponents.md) covers field declarations, the inspector and the matching MCP calls. A document without scene lighting or solver settings uses version 3 for [saved bodies](ScenePhysics.md#file-format), version 2 for saved script overrides and version 1 otherwise. All versions support the same object IDs and transform representation. A rigid body also requires an unparented rigid transform. Version 1 rejects the `scriptFields` key, even if the array is empty. Older tools that only understand version 1 cannot open a scene with overrides.
 
 For example, this root object has Orbit's turntable script at half speed in reverse. Each entry identifies the attached script by decimal asset ID and one stable field by a positive 32-bit integer. Do not change published field IDs when renaming fields in C#.
 

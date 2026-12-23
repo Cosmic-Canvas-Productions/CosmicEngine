@@ -148,7 +148,7 @@ void largeArrays() {
 void malformed() {
     for (const auto* json : {
         "", "{}", "[]", "false", "{",
-        R"({"cosmicScene":5,"lastId":"0","objects":[]})",
+        R"({"cosmicScene":6,"lastId":"0","objects":[]})",
         R"({"cosmicScene":1,"lastId":"0","objects":[],"extra":42})",
         R"({"cosmicScene":1,"cosmicScene":1,"lastId":"0","objects":[]})",
         R"({"cosmicScene":1,"lastId":"0","objects":null})",

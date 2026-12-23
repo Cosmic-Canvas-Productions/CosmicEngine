@@ -111,6 +111,24 @@ struct Object {
 
 void validateScripts(std::span<const AssetId> scripts);
 
+// Scene-wide daylight and physical camera response. Keep defaults in the
+// document layer so a headless edit and a legacy game use the same light.
+enum class DisplayCurve : uint32_t { ACES, AgX, Filmic, Neutral };
+struct EnvironmentSettings {
+    glm::vec3 sunDirection{-.81f,.94f,.32f}; // Toward the sun, Y up.
+    glm::vec3 sunColor{1.28f,.96f,.63f};     // Linear Rec.709 tints.
+    glm::vec3 skyTint{.53f,.78f,1.54f};
+    float sunLux=2400, skyLux=1020;
+    float sunRadius=.00465f, skyRotation=0; // Radians.
+    float emissionScale=1, ev100=9;
+    float whiteBalance=6504, tint=0;
+    float bloom=.032f, bloomAngle=.35f;     // Intensity and half-energy angle in degrees.
+    float vignette=.32f, sharpness=.32f;
+    DisplayCurve toneMap=DisplayCurve::ACES;
+    bool operator==(const EnvironmentSettings&) const = default;
+    void validate() const;
+};
+
 // The high water mark survives deletion, undo and saving. The document
 // owns source data only. It never contains runtime handles or GPU slots.
 struct Document {
@@ -120,6 +138,7 @@ struct Document {
     // Absence permits C# configuration. An explicit default block is
     // authoritative even if every numeric value matches the defaults.
     std::optional<PhysicsSettings> physics;
+    std::optional<EnvironmentSettings> environment;
 
     std::unique_ptr<TransformGraph> compile(
         std::pmr::memory_resource* memory = std::pmr::get_default_resource(), uint32_t reserveSlots = 0) const;

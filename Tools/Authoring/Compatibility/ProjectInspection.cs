@@ -41,7 +41,7 @@ internal sealed record ProjectInspection(string Root,Guid Id,string Name,int Pro
     {
         using var doc=Document(path);
         var root=doc.RootElement;
-        int format=Format(root,"cosmicScene",4);
+        int format=Format(root,"cosmicScene",5);
         Require(root.TryGetProperty("objects",out var objects) && objects.ValueKind==JsonValueKind.Array,
             "Missing scene objects");
         if (root.TryGetProperty("physics",out _)) required.Add("physics");

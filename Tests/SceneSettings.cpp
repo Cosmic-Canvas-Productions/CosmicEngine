@@ -99,14 +99,73 @@ void edits() {
     check(noObjects.complete() && Document::decode(noObjects.encode()).physics==value,"Empty scene dropped settings");
 }
 
+void lighting() {
+    auto decode=[](std::string_view value,unsigned version=5) {
+        return Document::decode(std::string(R"({"cosmicScene":)")+std::to_string(version)+
+            R"(,"lastId":"0","environment":)"+std::string(value)+R"(,"objects":[]})");
+    };
+    check(!Document::decode(example().encode()).environment && decode("{}").environment==EnvironmentSettings{},
+          "Legacy or explicit daylight defaults changed");
+    for (unsigned v=1;v<5;++v) reject<std::invalid_argument>([&]{ (void)decode("{}",v); });
+    for (const char* json : {
+        "null", "false", "[]", R"({"sun":10})", R"({"ev100":9,"ev100":8})", R"({"sunDirection":[0,0,0]})",
+        R"({"skyTint":[1,1]})", R"({"skyTint":[1,-0.01,0]})", R"({"sunColor":[0,0,0]})",
+        R"({"sunLux":-1})", R"({"skyLux":1000001})", R"({"sunRadius":0})", R"({"skyRotation":"north"})",
+        R"({"ev100":31})", R"({"whiteBalance":1})", R"({"tint":1.1})", R"({"emissionScale":-1})",
+        R"({"bloom":-1})", R"({"bloomAngle":11})", R"({"vignette":2})", R"({"sharpness":2})",
+        R"({"toneMap":1})", R"({"toneMap":"custom"})"
+    }) reject<std::invalid_argument>([&]{ (void)decode(json); });
+    const auto doc=decode(R"({"sunDirection":[0.5,0.2,-1],"sunColor":[1,0.8,0.5],"skyTint":[0.6,0.7,1],)"
+                          R"("sunLux":10240,"skyLux":1310,"skyRotation":0.8,"sunRadius":0.04,"emissionScale":2,)"
+                          R"("ev100":10.25,"whiteBalance":5000,"tint":-0.1,"bloom":0.075,"bloomAngle":1.5,)"
+                          R"("vignette":0.15,"sharpness":0.6,"toneMap":"agx"})");
+    const auto settings=*doc.environment;
+    check(settings.toneMap==DisplayCurve::AgX && settings.ev100==10.25f && settings.sunColor.z==.5f &&
+          Document::decode(doc.encode()).environment==settings,"Lighting round trip");
+    auto invalid=doc;
+    invalid.environment->bloom=std::numeric_limits<float>::quiet_NaN();
+    reject<std::invalid_argument>([&]{ (void)invalid.encode(); });
+    Session live(example());
+    live.select(live.revision(),live.world().find(2));
+    const auto original=live.document().encode();
+    const auto clean=live.documentState(),components=live.componentRevision(),outline=live.outlineRevision();
+    const auto before=live.revision();
+    live.setEnvironment(before,{});
+    reject<std::invalid_argument>([&]{live.setEnvironment(before,invalid.environment);});
+    check(!live.canUndo() && live.revision()==before,"Empty or rejected lighting edit changed history");
+    live.setEnvironment(before,settings);
+    const auto stamp=live.revision();
+    const auto dirty=live.documentState();
+    reject([&]{live.setEnvironment(before,{});});
+    live.setEnvironment(stamp,settings);
+    check(live.revision()==stamp && clean!=dirty && live.selection()==2 && live.componentRevision()==components &&
+          live.outlineRevision()==outline && live.historyBytes(),"Lighting edit changed unrelated components");
+    live.undo(stamp);
+    check(live.document().encode()==original && live.documentState()==clean,"Undo failed to restore legacy bytes");
+    live.redo(live.revision());
+    check(live.document().environment==settings && live.documentState()==dirty,"Redo lost scene lighting");
+    live.enterPlay(live.revision());
+    reject([&]{live.setEnvironment(live.revision(),{});});
+    SceneCopy inPlay(live);
+    check(inPlay.append(live) && Document::decode(inPlay.encode()).environment==settings &&
+          live.snapshot().environment==settings,"Play or capture dropped lighting");
+    live.leavePlay(live.revision());
+    live.setEnvironment(live.revision(),{});
+    check(live.document().encode()==original,"Clearing lighting forced a file upgrade");
+    Session tiny({},1);
+    reject<std::length_error>([&]{tiny.setEnvironment(tiny.revision(),settings);});
+    check(!tiny.document().environment && !tiny.canUndo(),"Over-budget lighting edit was applied");
+}
+
 void paging() {
     auto doc=read(R"({"gravity":[0,-0.00001,0],"workers":4,"substeps":7,"maxPairs":2048})");
+    doc.environment.emplace().sunLux=8700;
     doc.lastId=4099;
     for (ObjectId i=1;i<=doc.lastId;++i) doc.objects.push_back({{i,0,pose(float(i))},"Crate"});
     doc.objects[3000].body=BodyComponent(bodyDefaults(COSMIC_DYNAMIC,COSMIC_SPHERE,{.25f,0,0}));
     const auto encoded=doc.encode();
     auto again=Document::decode(encoded);
-    check(again.physics==doc.physics && again.encode()==encoded && again.objects[3000].body,
+    check(again.physics==doc.physics && again.environment==doc.environment && again.encode()==encoded && again.objects[3000].body,
           "Large document omitted settings");
     Session live(std::move(again));
     SceneCopy complete(live);
@@ -114,6 +173,7 @@ void paging() {
     SceneCopy interrupted(live);
     check(!interrupted.append(live),"Scene copy finished too early");
     live.setPhysics(live.revision(),{});
+    live.setEnvironment(live.revision(),{});
     reject([&]{(void)interrupted.append(live);});
     reject([&]{(void)interrupted.encode();});
     check(complete.encode()==encoded,"Completed copy changed with owner");
@@ -121,7 +181,8 @@ void paging() {
     restore.prepare(complete.encode(),std::nullopt);
     check(!live.document().physics && restore.document().physics==doc.physics,"Preparation changed active settings");
     restore.commit(live);
-    check(live.document().physics==doc.physics && live.bodyCount()==1 && !live.canUndo(),"Lost settings during load");
+    check(live.document().physics==doc.physics && live.document().environment==doc.environment &&
+          live.bodyCount()==1 && !live.canUndo(),"Lost settings during load");
     SceneLoad bad(live,live.revision());
     reject<std::exception>([&]{bad.prepare(R"({"cosmicScene":4,"lastId":"0","physics":null,"objects":[]})",std::nullopt);});
     check(live.document().physics==doc.physics && live.bodyCount()==1,"Bad settings replaced valid scene");
@@ -132,8 +193,9 @@ int main() {
     try {
         files();
         edits();
+        lighting();
         paging();
-        std::cout << "Scene physics settings, legacy files, ownership, paging, play, edits and history passed\n";
+        std::cout << "Scene lighting and physics, legacy files, ownership, paging, play, edits and history passed\n";
         return 0;
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

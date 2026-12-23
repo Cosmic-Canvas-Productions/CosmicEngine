@@ -156,7 +156,7 @@ internal sealed partial class ProjectHealth
         {
             using var document=Document(relative,64<<20);
             var value=document.RootElement;
-            Require(Text(value,"cosmicScene") is "1" or "2" or "3" or "4","Unknown scene format. No hierarchy decoded.");
+            Require(Text(value,"cosmicScene") is "1" or "2" or "3" or "4" or "5","Unknown scene format. No hierarchy decoded.");
             var current=objects.Count;
             var ids=new HashSet<string>();
             foreach (var item in value.GetProperty("objects").EnumerateArray())

@@ -80,7 +80,7 @@ Prefab::Prefab(PrefabInfo info, std::vector<Object> rows, std::vector<std::strin
 Prefab Prefab::fromModel(PrefabInfo info, Document model) {
     info.validate();
     const auto count=model.objects.size();
-    if (!count || count>=Document::maxObjects || model.lastId!=count || model.physics)
+    if (!count || count>=Document::maxObjects || model.lastId!=count || model.physics || model.environment)
         throw std::invalid_argument("Expected a dense model with room for an assembly root");
 
     // Imported IDs are dense but the rows need not be topologically sorted.

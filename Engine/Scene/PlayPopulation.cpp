@@ -95,6 +95,7 @@ std::unique_ptr<TransformGraph> Session::preparePopulation(PlayDisplay& state,
     if (extra) {
         output.lastId=authored.lastId;
         output.physics=authored.physics;
+        output.environment=authored.environment;
         output.objects.reserve(total);
         output.objects.insert(output.objects.end(),authored.objects.begin(),authored.objects.end());
     }

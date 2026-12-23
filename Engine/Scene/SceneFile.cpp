@@ -61,7 +61,8 @@ void SceneLoad::commit(Session& owner) {
 
 SceneCopy::SceneCopy(const Session& owner)
     : generation(owner.editing->generation()), expectedState(owner.content),
-      expectedCount(owner.authored.objects.size()), copied{owner.authored.lastId,{},owner.authored.physics} {
+      expectedCount(owner.authored.objects.size()),
+      copied{owner.authored.lastId,{},owner.authored.physics,owner.authored.environment} {
     // reserve() allocates raw storage. Only the objects actually copied
     // by each page are constructed under the owner lock.
     copied.objects.reserve(expectedCount);
