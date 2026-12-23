@@ -279,19 +279,27 @@ internal sealed partial class WorldView : IDisposable
         // During continuous movement we may show the most recent image from
         // this gesture. Never apply a pick from a lagging frame.
         var version=request.Camera>=epoch && (request.Draw.Flags&DisplayRequest.Pick)==0 ? request.Camera : CameraVersion;
-        if (!Accept(request,frame,session.Project.State,version,session.Player.Stream.Running))
+        var current=session.Project.State;
+        bool running=session.Player.Stream.Running;
+        if (!Accept(request,frame,current,version,running))
         {
             request.Probe?.Stale();
             dirty=true;
             Schedule();
             return;
         }
+        // A tick can arrive while this view owns an in-flight frame. Waiting
+        // for the next timer notification would turn a 17 ms draw into a
+        // 33 ms interval. Schedule at most the newest state after delivering
+        // the bitmap. DrawFrame still checks visibility and the fixed tick
+        // bucket, including explicit 15, 30 and 60 Hz preview limits.
+        bool newerTick=running && current.Playing && current.Revision!=frame.Stamp;
         if (request.Probe!=null)
         {
             // Read-only queries must leave the exact published image
             // undisturbed, even when temporal lighting advances on the GPU.
             ResolvePick(result);
-            if (dirty || pick!=null || MorePaths) Schedule();
+            if (newerTick || dirty || pick!=null || MorePaths) Schedule();
             return;
         }
         var start=Stopwatch.GetTimestamp();
@@ -317,7 +325,7 @@ internal sealed partial class WorldView : IDisposable
         ResolvePick(result);
         overlay.InvalidateVisual();
         Presented?.Invoke(this);
-        if (dirty || pick!=null || MorePaths) Schedule();
+        if (newerTick || dirty || pick!=null || MorePaths) Schedule();
     }
 
     internal void SaveImage(Stream output)=>image.Save(output);
