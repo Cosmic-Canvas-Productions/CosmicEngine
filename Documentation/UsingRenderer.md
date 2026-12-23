@@ -132,6 +132,8 @@ Use `recreateSurface()` to explicitly request the same recovery path. Multiple r
 
 ## Measuring presentation timing
 
+In the game Player, combine `--window-check --diagnostics --benchmark-csv <new.csv> --frames 480` to request presentation feedback. This test exercises the swapchain with a hidden window and scripted input. Its `IntervalMs` measures spacing between CPU submissions. Inspect `QueueEndMs`, `DequeuedMs` and the pixel columns separately. A driver or hidden window may leave those observations blank. Offscreen runs do not request presentation feedback.
+
 Use `--present-timing` on either sample to request driver feedback during a benchmark. These are elapsed times between presentation stages on the same swapchain. They complement the CPU frame interval and GPU pass timings. They cannot establish input latency or the time at which the whole image reaches a player.
 
 ```powershell

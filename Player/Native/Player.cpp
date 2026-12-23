@@ -462,6 +462,9 @@ Report play(const char* source, const char* catalog, const char* capture, const 
     if (stream) options.allocationLimit=stream->deviceLimit();
     if (assets.characters) options.allocationLimit=uint64_t(settings.motion->gpuMiB)<<20;
     if (csv) options.onTimings = [&](auto passes) { timing.gpu(passes); };
+    // On a windowed benchmark, separate CPU submission cadence from the
+    // compositor's progress. Keep ordinary Play and offscreen jobs unchanged.
+    options.presentTiming = csv && diagnostics && mode!=WindowMode::Offscreen;
     options.validate = (settings.flags & Settings::Validate) != 0;
     if (settings.flags & Settings::Raster) options.rays = RayMode::Off;
     if (settings.flags & Settings::PreferVolume) options.gi = GlobalIllumination::PreferVolume;
@@ -697,6 +700,7 @@ Report play(const char* source, const char* catalog, const char* capture, const 
             std::cout << "First frame submitted elapsedMs=" << Ms(Clock::now()-opened).count() << std::endl;
         if (csv) {
             timing.submitted(Ms(Clock::now()-start).count(),Ms(start-begin).count(),view.cut,path != nullptr,*renderer);
+            if (options.presentTiming) timing.collectPresentation(*renderer);
         }
         return FrameResult::Complete;
     };
@@ -710,6 +714,7 @@ Report play(const char* source, const char* catalog, const char* capture, const 
         throw;
     }
     renderer->waitIdle();
+    if (options.presentTiming) timing.collectPresentation(*renderer,true);
     if (tap && !capturedTap) throw std::runtime_error("The window tap missed the game UI");
     if (settings.reloadFrame && (!reloaded || assets.imported->pending()))
         throw std::runtime_error("The scheduled asset reload failed or did not finish within the frame limit");
