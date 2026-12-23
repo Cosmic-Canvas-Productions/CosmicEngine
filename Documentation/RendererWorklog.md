@@ -44,6 +44,25 @@ For a second workload, the native 1440p palace without the animated garden moved
 
 The largest reductions at native High came from surface capture (5.75 → 3.15 ms), indirect transport (3.20 → 1.86 ms), the camera gather (10.15 → 8.01 ms) and light filtering (2.87 → 1.93 ms). Direct lighting fell from 4.23 to 3.68 ms. The gather still accounts for roughly a third of the frame.
 
+### Longer tour and 4K output
+
+These are separate single runs. The 1440p tour lasts 915 frames with five cuts. The 4K tour uses the first 365 frames with two cuts, matching the paired benchmark above. Both exclude the first eight frames and report cuts separately. Each profile links to its raw timestamps.
+
+| Preset | Output | Input | Mean GPU | GPU p95 | Worst GPU cut | Over 16.67 ms | Allocated MiB |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| [High](../out/Tests/RendererNight-1265303/garden-tour-01/High.csv) | 1440p | 2560 × 1440 | 24.51 ms | 30.07 ms | 45.95 ms | 901 / 902 | 2804 |
+| [Performance](../out/Tests/RendererNight-1265303/garden-tour-01/Performance.csv) | 1440p | 1707 × 960 | 13.65 ms | 15.40 ms | 22.11 ms | 6 / 902 | 2422 |
+| [High · voxel GI](../out/Tests/RendererNight-1265303/garden-tour-01/Volume.csv) | 1440p | 2560 × 1440 | 14.78 ms | 16.49 ms | 27.53 ms | 26 / 902 | 2216 |
+| [High · raster](../out/Tests/RendererNight-1265303/garden-tour-01/Raster.csv) | 1440p | 2560 × 1440 | 13.87 ms | 18.66 ms | 19.29 ms | 175 / 902 | 1924 |
+| [High](../out/Tests/RendererNight-1265303/garden-tour-01/Native4K.csv) | 4K | 3840 × 2160 | 45.72 ms | 51.64 ms | 79.77 ms | 355 / 355 | 3917 |
+| [High](../out/Tests/RendererNight-1265303/garden-tour-01/Upscaled4K.csv) | 4K | 2560 × 1440 | 26.81 ms | 30.36 ms | 41.24 ms | 355 / 355 | 3123 |
+| [Performance](../out/Tests/RendererNight-1265303/garden-tour-01/Performance4K.csv) | 4K | 2560 × 1440 | 23.38 ms | 25.11 ms | 38.81 ms | 355 / 355 | 3100 |
+| [Balanced](../out/Tests/RendererNight-1265303/garden-tour-01/Half4K.csv) | 4K | 1920 × 1080 | 17.57 ms | 18.74 ms | 26.16 ms | 336 / 355 | 2751 |
+
+On the longer tour, 1440p Performance missed 16.67 ms on six steady frames and four cuts. The camera gather cost 2.70 ms in motion and 7.94 ms on cuts. At native 4K, High spent 17.24 ms on gather alone. Even Balanced at 50% input missed the 4K 60 Hz target. For a demanding scene like this one, start at 1440p Performance. At 4K, Performance is closer to a 30 Hz budget, with both cuts over 33.33 ms.
+
+Raster is sensitive to camera position. The third camera accounted for 156 of its 175 steady misses, with the lighting pass taking 11.89 ms versus 4.09 ms in the fourth camera. The complete tour matters when comparing these modes.
+
 ## Image quality
 
 The original 192-sample reference and the repeat reference had identical SHA-256 hashes. The table uses linear Rec.709 luminance from 1280 × 720 EXRs at the same camera, scene time and EV100 11. A ratio of 1 means the patch has the same average luminance as the path tracer. The last column counts individual pixels differing by more than one stop, using a 0.002 offset for deep shadows. The [baseline summary](../out/Tests/RendererReview-1265303/Summary.json) records the exact rectangles. Image links open the corresponding display captures at a larger size where available.
@@ -262,3 +281,5 @@ Surface capture and transport averaged 8.95 ms native and 8.92 ms reconstructed.
 - **15:55 UTC** · All [40 viewport stages](../out/Tests/RendererNight-1265303/studio-transfers-01/Summary.json) passed again after enabling transfers across presets. The original, outgoing and returned Performance PNGs share one SHA-256 hash. Studio and Player still agree on 29 images and two EXRs. The [first timing round](../out/Tests/RendererNight-1265303/paired-final-02/Results.csv) completed with High at 24.40 ms median and Performance at 14.34 ms median. The final table will use both rounds.
 - **15:57 UTC** · Completed 7,300 frames in the [paired final measurements](../out/Tests/RendererNight-1265303/paired-final-02/Pooled.csv). Independently recomputed all ten rows from raw CSVs, checked the five asset hashes and matched the arguments, driver and resolutions of all six baseline profiles. High Garden used 25.70% less GPU time at native resolution and 26.95% less at 67% input. The six matched profiles improved by 20.23–26.95%. Native High still exceeded 16.67 ms on all 710 steady frames. Added the results and reproduction commands above.
 - **15:59 UTC** · The [1440p Performance editor run](../out/Tests/RendererNight-1265303/studio-perf-qhd-01/Lifetime/Lifetime.json) passed with normal ray tracing and surface GI, statistics and Vulkan synchronization validation. One renderer handled all 242 transfers in 120 short Play/Stop cycles plus sustained Play. All 7,200 timed frames agreed with the sum of their nine GPU pass groups. The Game view received 59.97 frames/s for 120.05 s with no missed simulation ticks. Three intervals exceeded 25 ms. The two minute samples showed a working set of 844.2 and 844.5 MiB. High is running separately.
+- **16:07 UTC** · The [1440p High editor run](../out/Tests/RendererNight-1265303/studio-high-qhd-01/Lifetime/Lifetime.json) passed 120 cycles and 7,200 timed frames with one renderer, 242 transfers and no dropped simulation ticks. The GPU averaged 13.79 ms, but the worker took 18.19 ms at the median. Waiting until the next preview notification stretched the median interval to 33.33 ms. The candidate change checks for a newer Play revision when the worker delivers its image. The central Release rebuild passed with zero warnings and errors. Testing sustained delivery, requested limits and hidden views next.
+- **16:08 UTC** · Completed 5,120 more frames across four 915-frame tours and four 365-frame 4K runs. Added each raw CSV, steady mean and p95, cut maximum, budget misses and renderer allocations to the [extended results](#longer-tour-and-4k-output). The same adaptive cuts, fog and deforming assets are enabled throughout. All cases ran serially on the central Release renderer.
