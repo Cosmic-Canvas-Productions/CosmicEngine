@@ -47,7 +47,7 @@ float3 broadResponse(SurfaceBRDF s, float nl) {
 }
 
 // The directional limit is used for individual path samples. Direct
-// sunlight instead averages the GGX density over the source disk. The
+// sunlight and spherical lamps average GGX over the source disk. The
 // slope footprint of a circular light stretches across the incidence
 // plane at grazing angles. Rescale its axes to a circle of equal area
 // after including the microsurface width on both axes.
@@ -70,7 +70,11 @@ float ggxDensity(float3 n, float3 v, float3 l, float3 h, float nh, float vh, flo
     // the disk so the far tail retains precision as its radius shrinks.
     float b = distance2+c2*(a2-q);
     float root = sqrt(b*b+4*a2*q*c2*c2);
-    return b >= 0 ? 2*a2/(pi*root*(root+b)) : .5*(root-b)/(pi*q*c2*c2*root);
+    float average = b >= 0 ? 2*a2/(pi*root*(root+b)) : .5*(root-b)/(pi*q*c2*c2*root);
+    // Input illuminance uses the projected disk, pi*sin(theta)^2.
+    // A mirror measures radiance per solid angle, 2*pi*cap. Restore
+    // their ratio as the source footprint dominates the GGX width.
+    return average * (1 + (q/area)*radius2/(1-radius2));
 }
 
 // Single-scatter Schlick GGX with height-correlated Smith masking.

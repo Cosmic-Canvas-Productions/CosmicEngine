@@ -278,8 +278,12 @@ float3 localLights(SurfaceBRDF s, float3 p, float4x4 viewProjection,
             float3 lux = light.intensityRadius.rgb * (fade / max(d2, radius*radius));
             float3 l = delta * rsqrt(d2);
             if (thinSheet(s) && !sideMatches(s,face,l)) continue;
-            // The incident-light calibration card is a pure Lambertian receiver.
-            float3 reflected = lux * (s.alphaSquared > 0 ? evaluateDirect(s,l)
+            // The visible sphere spans a spherical cap. Average the
+            // specular lobe over its solid angle as for the solar disk.
+            // A pure Lambertian calibration card uses projected flux.
+            float sin2 = min(1.0, radius*radius/d2);
+            float cap = sin2/(1 + sqrt(1-sin2));
+            float3 reflected = lux * (s.alphaSquared > 0 ? evaluateDirect(s,l,cap)
                                                         : s.diffuse * (saturate(dot(s.n,l))/pi));
 #ifdef COSMIC_RAY_QUERY
             if (shadows && any(reflected > 0)) {

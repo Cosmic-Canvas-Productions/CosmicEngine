@@ -218,7 +218,8 @@ double diskIntegral(glm::dvec3 v, const Lighting& sun, double roughness, bool we
     constexpr double pi = 3.141592653589793;
     constexpr int samples = 16384;
     const auto axis = glm::normalize(glm::dvec3(sun.daylight.direction));
-    const auto tangent = glm::dvec3(axis.y,-axis.x,0);
+    const auto tangent = glm::normalize(glm::dvec3(axis.y,-axis.x,0));
+    const auto bitangent = glm::cross(tangent,axis);
     const double extent = 1-std::cos(double(sun.daylight.angularRadius));
     const double a2 = std::pow(roughness,4);
     const double gv = std::sqrt(a2+(1-a2)*v.y*v.y);
@@ -226,7 +227,8 @@ double diskIntegral(glm::dvec3 v, const Lighting& sun, double roughness, bool we
     for (int i = 0; i < samples; ++i) {
         const double c = 1-extent*(i+.5)/samples;
         const double r = std::sqrt(1-c*c), phi = i*2.399963229728653;
-        const auto l = c*axis + r*std::cos(phi)*tangent + glm::dvec3(0,0,r*std::sin(phi));
+        const auto l = c*axis + r*std::cos(phi)*tangent + r*std::sin(phi)*bitangent;
+        if (l.y<=0) continue;
         const auto h = glm::normalize(l+v);
         const double gl = std::sqrt(a2+(1-a2)*l.y*l.y);
         const double d = (a2-1)*h.y*h.y+1;
@@ -269,6 +271,9 @@ void checkSolarHighlights() {
     opts.pipelineCacheDirectory = "NormalPipelines";
     Renderer renderer(OffscreenTarget{size,size},geometry,shaders(geometry),opts);
     Result file;
+    opts.rays = RayMode::Automatic;
+    opts.gi = GlobalIllumination::Automatic;
+    Renderer traced(OffscreenTarget{size,size},geometry,shaders(geometry),opts);
     for (bool wet : {false,true}) for (float cosine : {1.f,.72f,.41f}) {
         const vec3 axis{std::sqrt(1-cosine*cosine),cosine,0};
         View view{4.f*axis,{0,0,0},.2f,0};
@@ -306,6 +311,44 @@ void checkSolarHighlights() {
             const double tolerance = cosine == 1 ? .008 : cosine > .5f ? .045 : .095;
             if (!(reference > 0 && deviation < tolerance*reference && peak < .01))
                 throw std::runtime_error("Solar highlight diverged from the disk integral");
+        }
+        // Replace the infinitely distant disk with an actual spherical
+        // source. Reconstruct the axis, subtended angle and illuminance
+        // separately at each receiver on the plane.
+        light.sunLux = 0;
+        light.ev100 = 10;
+        PointLight lamp{5.f*light.daylight.direction,15,vec3(2500),0};
+        light.points = {&lamp,1};
+        for (auto *host : {&renderer,&traced}) for (float radius : {.03f,.12f,.25f}) {
+            lamp.sourceRadius = 5.f*std::sin(radius);
+            view.verticalFovRadians = std::min(.58f,2.1f*radius);
+            if (!host->render(view,*world,file.path.c_str()))
+                throw std::runtime_error("Missing spherical reflection image");
+            const LinearCapture frame(file.path,size,size);
+            const double step = 2*std::tan(.5*view.verticalFovRadians)/size;
+            const glm::dvec3 right(axis.y,-axis.x,0), camera=4.*glm::dvec3(axis);
+            double reference = 0, deviation = 0, peak = 0;
+            for (int j = -30; j <= 30; j += 3) for (bool horizontal : {false,true}) {
+                const auto along = horizontal ? right : glm::dvec3(0,0,-1);
+                const auto v = glm::normalize(glm::dvec3(axis)-step*j*along);
+                const auto p = camera-v*(camera.y/v.y);
+                const auto delta = glm::dvec3(lamp.position)-p;
+                auto source = light;
+                source.daylight.direction = vec3(glm::normalize(delta));
+                source.daylight.angularRadius = float(std::asin(lamp.sourceRadius/glm::length(delta)));
+                source.sunLux = float(lamp.intensity.x/glm::dot(delta,delta));
+                const double b = diskIntegral(v,source,rough,wet);
+                const size_t pixel = int(size*size/2) + j*(horizontal ? 1 : int(size));
+                const double a = LinearCapture::luma(frame.rgb[pixel])/frame.gain;
+                reference += b;
+                deviation += std::abs(a-b);
+                if (!j) peak = std::max(peak,std::abs(a/b-1));
+            }
+            std::cout << "Spherical " << int(host->info().rays) << " " << (wet ? "water " : "metal ") << cosine << ", radius " << radius
+                      << ", relative L1 " << deviation/reference << ", peak drift " << peak << std::endl;
+            const double tolerance = cosine > .9f ? .02 : cosine > .6f ? .06 : .15;
+            if (!(reference > 0 && deviation < tolerance*reference && peak < .012))
+                throw std::runtime_error("Spherical reflection diverged from the disk integral");
         }
     }
 }

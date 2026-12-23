@@ -63,7 +63,7 @@ float3 visibleSource(LightReservoir selected, SurfaceBRDF s, float3 p, float3 fa
     PointSource light = grid[0].points[selected.index];
     bool mesh = meshSource(light);
     float3 l, origin, beam, energy;
-    float reach, maximum, gain = 1;
+    float reach, maximum, gain = 1, disk = 0;
     if (mesh) {
         MeshSample m = sampleEmitter(light,p,uv);
         if (m.pdf <= 0 || !sideMatches(s,face,m.direction)) return 0;
@@ -87,6 +87,15 @@ float3 visibleSource(LightReservoir selected, SurfaceBRDF s, float3 p, float3 fa
         maximum = reach;
         float fade = 1-smoothstep(0.8*range,range,distance);
         gain = 2*fade/((2-cap)*max(d2,r*r))*angularPower(light,l);
+        // Keep visibility on the sampled segment. For a sphere fully
+        // above the horizon, integrate the glossy lobe over its disk
+        // instead of hoping a single direction lands on a glint.
+        if (!diffuseOnly && !spotSource(light) && !thinSheet(s) &&
+            dot(face,delta)>r && dot(s.n,delta)>r && (s.wet<=0 || dot(s.coat,delta)>r)) {
+            disk = cap;
+            l = delta/distance;
+            gain = fade/max(d2,r*r);
+        }
         energy = light.intensityRadius.rgb;
     }
 
@@ -95,8 +104,8 @@ float3 visibleSource(LightReservoir selected, SurfaceBRDF s, float3 p, float3 fa
     // and medium integral for a triangle sampled in world space.
     float visibility = beamVisibility(origin,beam,maximum);
     if (visibility <= 0) return 0;
-    float3 brdf = diffuseOnly ? s.diffuse*(saturate(dot(s.n,l))/pi) : evaluateDirect(s,l);
-    float medium = pathBeam(mesh ? p : origin,l,max(0,reach));
+    float3 brdf = diffuseOnly ? s.diffuse*(saturate(dot(s.n,l))/pi) : evaluateDirect(s,l,disk);
+    float medium = pathBeam(mesh ? p : origin,mesh ? l : beam,max(0,reach));
     return energy * brdf * (gain*visibility*(selected.total/selected.weight)*medium);
 }
 

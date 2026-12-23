@@ -58,6 +58,14 @@ Integrating over solid angle gives `2π (a + (b − a) / 3)` steradians. Dividin
 
 The finite emitter has directional radiance `I f(direction) / (π r²)`. [Surface lighting](../Engine/Renderer/Standard/SurfaceLighting.slang), [volume scattering](../Engine/Renderer/Scattering.slang), direct raster illumination and both path-tracing backends evaluate the profile for the sampled direction. Source selection [allows for the edge of the disk](../Engine/Renderer/Emitters.slang) even when its center is outside the cone. The emitter has no visible mesh. Add a fixture separately if the player can see it. The raster fallback estimates local occlusion from probes when voxel lighting is enabled. The spot profile is rotationally symmetric. Arbitrary measured photometric distributions remain future work.
 
+## Spherical reflections
+
+The radius controls both shadow softness and the size of the reflected source. At distance `d` a sphere of radius `r` subtends a disk with half angle `asin(r/d)`. In real time the [GGX response](../Engine/Renderer/Microfacet.slang) averages the sharp reflection over this disk, with an elongated footprint at grazing angles. A polished material reflects the finite radiance of the source. Broad lobes retain the projected illuminance calibration. This also applies to the water coat.
+
+On the traced real-time path, a separate sampled segment still tests visibility and fog. A partial blocker can dim the whole reflection instead of cutting its exact shape. Sources crossing the geometric or shading horizon, spotlights and thin sheets retain directional sampling on that path. Raster uses the center direction for spherical lamp attenuation and horizon rejection. Use a path-traced still to inspect partial visibility, large nearby sources or grazing reflections.
+
+The [highlight test](../Tests/NormalFrames.cpp) integrates 16,384 directions per reference point across two axes of the reflection. The raster and automatic paths cover metal and wet surfaces at three view angles and three angular radii. It checks the center peak separately from integrated absolute error across the profile.
+
 ## Daylight sampling
 
 The surface cache's direct pass normally traces one connection from each of two groups of lights in High. With adaptive sampling, after the first seven phases, it can use one connection if the estimated combined importance is below both 0.025% of solar illuminance and `0.003 π / exposure`. A tracked light that moved since the previous view or a nearby mesh emitter keeps both groups. With the sun off, the threshold is zero.
