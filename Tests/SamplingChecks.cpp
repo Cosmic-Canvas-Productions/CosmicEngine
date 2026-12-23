@@ -32,6 +32,21 @@ int checkSampling(const std::string& base) {
             if (!(target.samples == 384 && reference > 0 && std::abs(flux/reference-1) < 0.08 &&
                   error < raw && error < 0.33*fixed.rgb.size()))
                 throw std::runtime_error("Insufficient quality on an indirect lighting cut");
+            const auto balanced = load("balanced"), reduced = load("balancedSpatial");
+            double uniformError = 0, reducedError = 0, uniformPower = 0, reducedPower = 0;
+            for (size_t i = 0; i < fixed.rgb.size(); ++i) {
+                uniformError += stopError(balanced.rgb[i],target.rgb[i]);
+                reducedError += stopError(reduced.rgb[i],target.rgb[i]);
+                uniformPower += LinearCapture::luma(balanced.rgb[i]);
+                reducedPower += LinearCapture::luma(reduced.rgb[i]);
+            }
+            std::cout << "Balanced cut error " << uniformError/fixed.rgb.size() << " to "
+                      << reducedError/fixed.rgb.size() << ", brightness ratio " << reducedPower/reference << '\n';
+            if (balanced.samples || reduced.samples || reduced.gain != fixed.gain || balanced.gain != fixed.gain ||
+                reduced.rgb == balanced.rgb || !(std::abs(reducedPower/reference-1) < 0.08 &&
+                std::abs(reducedPower/uniformPower-1) < 0.01 && reducedError < 0.33*fixed.rgb.size() &&
+                reducedError <= uniformError+0.013*fixed.rgb.size()))
+                throw std::runtime_error("Adaptive Balanced camera cut lost lighting accuracy");
             const auto spatial = load("spatial");
             double spatialError = 0, spatialFlux = 0;
             for (size_t i = 0; i < fixed.rgb.size(); ++i) {
@@ -46,7 +61,7 @@ int checkSampling(const std::string& base) {
                 throw std::runtime_error("Adaptive cut outside reference error or energy limits");
         }
         if (shot == "fixedBudget" && fixed.rgb != load("spatial").rgb)
-            throw std::runtime_error("Adaptive cuts changed Balanced lighting");
+            throw std::runtime_error("Adaptive cuts changed the Balanced startup sequence");
         if (shot == "cut" || shot == "fixedBudget") {
             if (fixed.rgb != adaptive.rgb)
                 throw std::runtime_error("Sample sequence changed on a cut or fixed budget");

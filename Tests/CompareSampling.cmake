@@ -34,6 +34,10 @@ render(budget-balanced --view 1 --quality balanced --sampling adaptive --frames 
 render(budget-independent --view 1 --quality balanced --sampling fixed --frames 36 --debug ray-budget)
 render(cut-single ${cut} --taa off)
 render(cut-spatial ${cut} --cut-sampling adaptive)
+# A camera cut over an established field can use spatial support even
+# on Balanced. Compare against both a 4-ray cut and the same path image.
+render(cut-balanced ${cut} --quality balanced --cut-sampling uniform)
+render(cut-balancedSpatial ${cut} --quality balanced --cut-sampling adaptive)
 render(budget-cut --view 1 --quality high --cut-sampling adaptive --frames 1 --debug ray-budget)
 render(budget-uniform --view 1 --quality high --cut-sampling uniform --frames 1 --debug ray-budget)
 render(budget-material --view 1 --quality high --frames 1 --debug surface)

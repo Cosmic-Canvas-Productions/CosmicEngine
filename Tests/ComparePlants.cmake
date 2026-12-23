@@ -31,7 +31,9 @@ function(render variant)
         endif()
     endif()
     if(variant STREQUAL "local" OR variant STREQUAL "full" OR variant STREQUAL "sun" OR variant STREQUAL "night" OR variant STREQUAL "shade")
-        if(NOT log MATCHES "iteration 33 [^\n]*moving lamps [0-9]+ x 4[.][.]8 [^\n]*fixed bounces 1/4" OR
+        if(log MATCHES "iteration 16 [^\n]*moving lamps [0-9]+ x 4[.][.]8" OR
+           NOT log MATCHES "iteration 17 [^\n]*moving lamps [0-9]+ x 4[.][.]8" OR
+           NOT log MATCHES "iteration 33 [^\n]*moving lamps [0-9]+ x 4[.][.]8 [^\n]*fixed bounces 1/4" OR
            log MATCHES "iteration 32 [^\n]*fixed bounces")
             message(FATAL_ERROR "Missing fixed receiver cadence or incomplete warmup")
         endif()

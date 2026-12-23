@@ -724,7 +724,7 @@ void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
         filter.init(device, batch, sceneLayout, shaders.rays);
         std::cout << "Indirect gather: " << (grouped ? "grouped compute" : "fragment") << '\n';
         adaptiveSampling = quality != RayQuality::Ultra && options.adaptiveSampling;
-        adaptiveCuts = quality == RayQuality::High && options.adaptiveCuts;
+        adaptiveCuts = quality != RayQuality::Ultra && options.adaptiveCuts;
         std::cout << "Indirect sampling: " << (adaptiveSampling ? "adaptive" : "fixed")
                   << ", cuts " << (adaptiveCuts ? "adaptive" : "uniform") << '\n';
     }
@@ -2510,7 +2510,7 @@ bool Renderer::trySetQuality(RayQuality quality) {
     }
     options.quality = impl->quality = quality;
     impl->adaptiveSampling = impl->filter && quality != RayQuality::Ultra && options.adaptiveSampling;
-    impl->adaptiveCuts = impl->filter && quality == RayQuality::High && options.adaptiveCuts;
+    impl->adaptiveCuts = impl->filter && quality != RayQuality::Ultra && options.adaptiveCuts;
     if (impl->cache) impl->cache.setQuality(quality);
     impl->primary.previousScene = 0;
     for (auto& vp : impl->viewports) vp->previousScene = 0;

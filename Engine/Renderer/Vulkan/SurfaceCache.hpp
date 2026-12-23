@@ -95,7 +95,11 @@ private:
     bool refineLights{}, compact{};
     bool local{}, tracking{}, replay{}, clipSources{};
     uint32_t linkOffset{}, lampRays{};
-    bool adaptiveLamps() const { return fixedPeriod > 1 && lampRays >= 4; }
+    // The direct estimator has its own short retention test. Give High
+    // two full eight-ray cycles before adapting weak moving sources.
+    bool adaptiveLamps() const {
+        return adaptiveBounces && poseHistory && lampRays >= 4 && age >= (lampRays == 4 ? 12u : 16u);
+    }
     bool sampledLast{}, settle{}, solarOnly{}, poseHistory{};
     uint32_t solarHistory{};
     bool recapture = true;

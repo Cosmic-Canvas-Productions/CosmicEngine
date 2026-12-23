@@ -394,7 +394,7 @@ After 32 High or 12 Balanced updates, a vertex-only animation can stagger indire
 
 On a deforming mesh, a single fast joint can otherwise discard history even at a nearly stationary point. The [capture pass](../Engine/Renderer/Standard/SurfaceUpdate.slang) measures each receiver's travel and normal change. At less than 13.5 mm per step with good normal agreement, it marks a spare bit above the packed reflectance. Two independent sample sequences alternate on stable receivers. After ten valid samples and the quality preset's warmup, adaptive transport can follow just the first sequence at half rate. Both sides of a transmitting sheet must agree. Fast or newly covered receivers still update each frame. Stable history counts up to 24 at full rate or 12 at half rate, corresponding to less than 33 cm of travel at the threshold. Nearby moving blockers can change indirect light between refreshes.
 
-Direct shadows follow the current pose every frame. On slowly moving receivers with stochastic lamp lighting, adaptive capture tests the two outer solar samples first. If both confirm a previously open or fully occluded disk, they determine the result. Partial visibility or a disagreement traces the remaining two directions. A very small moving blocker can still miss those outer rays. A held pose returns to the complete disk with the lamp resolve.
+Direct shadows follow the current pose every frame. The direct estimator can adapt independently after 16 High or 12 Balanced updates. On slowly moving receivers with stochastic lamp lighting, adaptive capture tests the two outer solar samples first. If both confirm a previously open or fully occluded disk, they determine the result. Partial visibility or a disagreement traces the remaining two directions. A very small moving blocker can still miss those outer rays. A held pose returns to the complete disk with the lamp resolve.
 
 Rigid edits, texture changes, animated sunlight or cloud shadows, moving lamps and Ultra keep full-rate transport during motion. If the mapping cannot hold the extra 4,128 bytes, fixed geometry keeps full-rate transport. Posed receivers need no grid.
 
@@ -475,11 +475,11 @@ A one-ray pixel can share a fresh sample within its aligned 2×2 block after bot
 
 By default the Sandbox starts a camera cut with 4, 6 or 14 broad rays at Balanced, High or Ultra. On the first two presets the sampler interleaves separate scrambled blocks for glossy, front and reverse transport across 4×4 tiles. Every pixel traces its own rays on the cut. Shaded neighbors contribute through the existing edge-aware wavelets. The first steady frame starts at the same sequence index across all three settings. At native resolution the [temporal pass](../Engine/Renderer/TemporalAA.slang) integrates a bilinear reconstruction across the centered pixel footprint on a cut. Pairwise exchanges conserve linear energy at the boundary, leaving the analytically integrated solar disk intact. The upscaler uses its own spatial reconstruction.
 
-Studio and Player enable `RendererOptions::adaptiveCuts` for High with filtered surface GI. Match this in the Sandbox with `--cut-sampling adaptive`. The Sandbox and the base renderer options still default to uniform for comparisons. The grouped and fragment paths test four depth and geometric normal taps two pixels away. A tap must be on screen, have face normal dot product at least 0.945 and differ in reversed depth by less than 12 divided by the raster height, relative to the center depth.
+Studio and Player enable `RendererOptions::adaptiveCuts` for High and Balanced with filtered surface GI. Balanced retains four rays per pixel until the world has had 12 lighting updates. Match this in the Sandbox with `--cut-sampling adaptive`. The Sandbox and the base renderer options still default to uniform for comparisons. The grouped and fragment paths test four depth and geometric normal taps two pixels away. A tap must be on screen, have face normal dot product at least 0.945 and differ in reversed depth by less than 12 divided by the raster height, relative to the center depth.
 
 | Matching taps | Mixed indirect rays per pixel |
 | --- | --- |
-| 0–2 | 6 |
+| 0–2 | 6 on High, 4 on Balanced |
 | 3 | 3 |
 | 4 | 2 for an unlayered base with perceptual roughness ≥ 0.60, otherwise 3 |
 

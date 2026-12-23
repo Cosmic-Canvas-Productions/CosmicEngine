@@ -289,7 +289,10 @@ bool reuseBudget(uint2 pixel) {
 }
 
 bool adaptiveCut() {
-    return (camera.flags & 32u) != 0 && camera.raySamples == 2 && camera.history == 0;
+    // Balanced keeps its four-sample bootstrap on a new world. A later
+    // change of viewpoint can use the existing surface lighting field.
+    return (camera.flags & 32u) != 0 && camera.history == 0 &&
+           (camera.raySamples == 2 || (camera.raySamples == 1 && camera.cacheIteration >= 12));
 }
 
 // A fresh estimate has no history. Use fewer rays where the wavelet filter
@@ -380,7 +383,7 @@ LightSamples gatherWork(float4 position, bool burst, bool reduced) {
 #endif
 #endif
     if (adaptiveCut()) {
-        rays = burst ? 6u : 3u;
+        rays = burst ? cutRays() : 3u;
 #ifdef COSMIC_BASE_GATHER
         // At high roughness the cosine proposal covers both lobes.
         // Only the base shader can take two samples, with all four taps.
@@ -402,7 +405,7 @@ LightSamples gatherWork(float4 position, bool burst, bool reduced) {
     // On broad rough lobes cosine sampling alone covers both responses.
     // The MIS density below always uses the actual integer split. Narrow
     // reflections retain their own visible-normal sequence.
-    if (adaptiveCut())
+    if (adaptiveCut() && (!burst || camera.raySamples == 2))
         countGlossy = rough >= 0.60 || separate ? 0u : uint(round(0.32*float(rays)));
     float chance = camera.history == 0 ? float(countGlossy) / float(rays)
                                        : (separate ? 0 : lerp(0.52, 0.3, s.nv));
@@ -444,7 +447,7 @@ LightSamples gatherWork(float4 position, bool burst, bool reduced) {
             seed = i < glossyEnd ? 82003 : (i < backEnd ? 2839 : 43399);
             sampleIndex = lane*(endSample-startSample) + i-startSample;
             // Unequal block sizes can overlap. Give each budget its
-            // own scramble and retain the six-ray sequence at boundaries.
+            // own scramble and retain the full sequence at boundaries.
             if (rays == 3) seed ^= 0xE02AECD1u;
             if (rays == 2) seed ^= 0x4F6CDD1Du;
             pixel /= 4u;

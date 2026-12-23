@@ -470,7 +470,10 @@ void SurfaceCache::record(VkCommandBuffer cmd, const SurfaceFrame& frame, std::s
     push.sunHistory = solarHistory;
     // Pose-local retention is recorded at capture, then consumed by
     // transport on the same step. It needs no spatial influence grid.
-    if (poseHistory && frame.posed) push.motion |= fixedPeriod > 1 ? 128u : 256u;
+    if (poseHistory && frame.posed) {
+        const bool stagger = capturePass ? adaptiveLamps() : fixedPeriod > 1;
+        push.motion |= stagger ? 128u : 256u;
+    }
     if (!capturePass && tracking) {
         push.period = frame.motionCells ? fixedPeriod : 1u;
         push.motionCells = frame.motionCells;
