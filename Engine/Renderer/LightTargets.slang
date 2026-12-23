@@ -1,7 +1,8 @@
 #pragma once
 
-// Alpha stores ray count or hit distance on gather, luminance moment after
-// reprojection and sun visibility on local-light targets. Geometry stores
+// Alpha stores ray count or hit distance on gather, the diffuse second
+// moment or glossy RMS after reprojection, and filtered sun visibility
+// on local-light targets. Geometry stores
 // positive axial depth, octahedral face normal and packed history length.
 [[vk::binding(8,3)]] Texture2D<float4> diffuseImage;
 [[vk::binding(9,3)]] Texture2D<float4> glossyImage;

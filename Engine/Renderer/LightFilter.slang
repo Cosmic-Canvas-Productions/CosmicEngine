@@ -21,6 +21,18 @@ float4 radianceMoments(float3 color) {
     return float4(color, min(square(brightness(color)), 65504.0));
 }
 
+// A single bright reflection can exceed sqrt(65504) before temporal
+// averaging. Store RMS in glossy alpha so the half-float history cannot
+// mistake a saturated second moment for zero variance. Do all blending
+// in the linear second moment, including the mirror reprojection.
+float4 glossyMoments(float4 encoded) {
+    return float4(encoded.rgb,square(encoded.a));
+}
+
+float4 packGlossy(float4 moments) {
+    return float4(moments.rgb,min(sqrt(max(0,moments.a)),65504.0));
+}
+
 // For reflection motion, project the virtual point behind the reflector.
 // The corresponding visible history sample is the old eye ray's
 // intersection with the tangent plane, not the primary surface motion.
@@ -50,7 +62,7 @@ float mirrorHistory(float3 p, float3 face, float3 viewDirection, float distance,
         float2 factors = select(delta != 0, fraction, 1 - fraction);
         float agreement = smoothstep(0.94, 0.995, dot(face,decodeNormal(old.yz)));
         float w = factors.x * factors.y * agreement * exp2(-9*abs(frac(old.w)-code));
-        radiance += w * previousGlossy.Load(q);
+        radiance += w * glossyMoments(previousGlossy.Load(q));
         weight += w;
     }
     radiance /= max(0.001, weight);
@@ -79,7 +91,7 @@ LightHistory reprojectLightPS(float4 position : SV_Position) {
     float distanceCode = 0.875 * specular.w / (3 + specular.w);
     LightHistory result;
     result.diffuse = radianceMoments(broad.a < 0 ? diffuseImage.Load(source).rgb : broad.rgb);
-    result.glossy = radianceMoments(specular.rgb);
+    result.glossy = float4(specular.rgb, brightness(specular.rgb));
     result.direct = localImage.Load(p);
     // Decode before any early return or diagnostic override. Only raw
     // direct alpha carries this bit. History always stores visibility.
@@ -128,7 +140,7 @@ LightHistory reprojectLightPS(float4 position : SV_Position) {
         age += w * floor(old.w);
         distanceHistory += w * frac(old.w);
         diffuse += w * previousDiffuse.Load(q);
-        glossy += w * previousGlossy.Load(q);
+        glossy += w * glossyMoments(previousGlossy.Load(q));
         direct += w * previousLocal.Load(q);
     }
     if (weight < 0.08) return result;
@@ -187,7 +199,7 @@ LightHistory reprojectLightPS(float4 position : SV_Position) {
     bool film = packed.z > 0 && !sheetKind(round(packed.w*255));
     float sharp = film && stationary && (camera.flags & 1u) != 0 ? 1-smoothstep(0.12,0.38,rough) : 0;
     float glossyBlend = lerp(blend,min(blend,0.75),sharp);
-    result.glossy = lerp(result.glossy, glossy, glossyBlend * glossyTrust);
+    result.glossy = packGlossy(lerp(glossyMoments(result.glossy), glossy, glossyBlend * glossyTrust));
     // Cap the local-light history. Repeated bilinear reprojection
     // otherwise softens texture detail on the stone and glass.
     float lampTrust = packed.z > 0 ? exp2(-motion / (0.008 + rough*rough)) : 1;
@@ -241,11 +253,11 @@ float4 diffuseAt(int3 p) {
 
 float4 glossyAt(int3 p) {
 #if COSMIC_STRIDE == 1
-    return stableGlossy.Load(p);
+    return glossyMoments(stableGlossy.Load(p));
 #elif COSMIC_STRIDE == 4
-    return glossyImage.Load(p);
+    return glossyMoments(glossyImage.Load(p));
 #else
-    return tempGlossy.Load(p);
+    return glossyMoments(tempGlossy.Load(p));
 #endif
 }
 
@@ -392,7 +404,7 @@ FilterOutput waveletPS(float4 position : SV_Position) {
 
     FilterOutput result;
     result.diffuse = diffuse / weightD;
-    result.glossy = glossy / weightS;
+    result.glossy = packGlossy(glossy / weightS);
 #if COSMIC_STRIDE == 1
     result.direct = direct / weightL.xxxy;
     if (camera.debug == 44 || camera.debug == sunReferenceView) result.direct.a = centerL.a;
