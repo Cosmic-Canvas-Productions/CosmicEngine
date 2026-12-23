@@ -81,6 +81,10 @@ LightHistory reprojectLightPS(float4 position : SV_Position) {
     result.diffuse = radianceMoments(broad.a < 0 ? diffuseImage.Load(source).rgb : broad.rgb);
     result.glossy = radianceMoments(specular.rgb);
     result.direct = localImage.Load(p);
+    // Decode before any early return or diagnostic override. Only raw
+    // direct alpha carries this bit. History always stores visibility.
+    bool fixedSun = result.direct.a < 0;
+    if (fixedSun) result.direct.a = result.direct.a == -2 ? 0 : -result.direct.a;
     // Carry the current budget through the unused solar channel in its
     // diagnostic view. Preserve geometry and diffuse moments for the next
     // frame's sample allocation, even on an early history rejection.
@@ -189,7 +193,8 @@ LightHistory reprojectLightPS(float4 position : SV_Position) {
     float lampTrust = packed.z > 0 ? exp2(-motion / (0.008 + rough*rough)) : 1;
     result.direct.rgb = lerp(result.direct.rgb, direct.rgb, min(blend,0.92)*lampTrust*lampTrustScale);
     float delta = abs(result.direct.a-direct.a);
-    float retention = dynamicScene ? 0.84 * (1-smoothstep(0.32,0.88,delta)) : 0.92;
+    bool movingShadow = dynamicScene && !fixedSun;
+    float retention = movingShadow ? 0.84 * (1-smoothstep(0.32,0.88,delta)) : 0.92;
     float count = lerp(1,age,trust);
     if (dynamicScene && trajectory.w > 0) {
         // A narrow solar penumbra can cross a moving receiver within a
@@ -208,7 +213,7 @@ LightHistory reprojectLightPS(float4 position : SV_Position) {
     // sweeps across the entire solar disk. Bound the mean angular age
     // of an exponential average to at most 0.06 disk radii.
     retention = min(retention, 0.92 / (1 + 16 * solarTravel()));
-    if (dynamicScene) retention = min(retention,0.24);
+    if (movingShadow) retention = min(retention,0.24);
     if (camera.debug != 44 && camera.debug != sunReferenceView)
         result.direct.a = lerp(result.direct.a, direct.a, min(blend,retention));
     result.guide.w = round(count) + distanceCode;

@@ -260,6 +260,15 @@ void SurfaceCache::map(Device& device, SurfaceFrame& frame, const RenderScene& s
         frame.motionCells = uint32_t(table.size());
         table.insert(table.end(),cells.begin(),cells.end());
     }
+    // Only the owning view has a mapping for this exact step. A skipped
+    // pose, shared view, light edit or insufficient space keeps the full
+    // moving-shadow response. Never displace the capture or bounce data.
+    if (!reserveQueue && poseHistory && revision == scene.lastWorldRevision() &&
+        !changes.deformation.empty() && table.size()+std::tuple_size_v<cards::SunCells> <= limit) {
+        const auto cells = cards::sunCells(changes.deformation,illumination.daylight);
+        frame.sunCells = uint32_t(table.size());
+        table.insert(table.end(),cells.begin(),cells.end());
+    }
     const auto needed = reserveQueue ? queueEntries(draws.size(),groups,address) : std::max<size_t>(1,table.size());
     if (needed > limit) throw std::length_error("Surface mapping exceeds the storage buffer range");
     if (needed > frame.entries) {
@@ -385,6 +394,7 @@ void SurfaceCache::prepare(Device& device, SurfaceFrame& frame, VkDescriptorSet 
             pending.push_back({r.world,{glm::vec3(r.lower),glm::vec3(r.upper)},shape,!r.visible()});
         }
     }
+    frame.sunCells = 0;
     if (frame.storage != storage || changes.local || remap || (movingLights && !receiverOnly) ||
         frame.sceneId != scene.id() || frame.revision != scene.worldRevision() ||
         (compact && frame.entries < queueEntries(frame.packets,frame.groups,frame.texels)))
@@ -410,6 +420,7 @@ void SurfaceCache::reuse(Device& device, SurfaceFrame& frame, VkDescriptorSet se
     if (!storage || scene.id() != sceneId || revision != scene.worldRevision())
         throw std::logic_error("Shared transport requires the same world snapshot");
     // This view only reads transport. It never writes a selection list.
+    frame.sunCells = 0;
     if (frame.storage != storage || frame.sceneId != scene.id() || frame.revision != scene.worldRevision())
         map(device,frame,scene,draws,{},nullptr,false);
     frame.storage = storage;

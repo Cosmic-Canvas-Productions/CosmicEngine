@@ -98,14 +98,17 @@ void LightingFilter::init(Device& device, PipelineBatch& batch, VkPipelineLayout
 
 void LightingFilter::record(VkCommandBuffer cmd, FilterStep step, VkPipelineLayout layout, VkExtent2D extent,
                             const LightTargets& targets, const glm::mat4& camera, const View& view,
-                            std::span<const VkDescriptorSet> sets) const {
+                            std::span<const VkDescriptorSet> sets, uint32_t sunCells) const {
     const bool layers = thinSheets || view.lighting.film.coverage > 0;
     if (queue && step == FilterStep::Gather) {
         queue.record(cmd,extent,targets.work.handle,camera,view,sets,layers);
         return;
     }
-    struct Push { glm::mat4 camera; glm::vec4 eye; };
-    const Push push{camera, {view.eye, view.time}};
+    // The full-screen direct shader uses the draw's material word for
+    // an optional shadow footprint. Other passes use only the view.
+    struct Push { glm::mat4 camera; glm::vec4 eye; uint32_t sunCells; };
+    static_assert(offsetof(Push,sunCells) == 80);
+    const Push push{camera, {view.eye, view.time}, step == FilterStep::Direct ? sunCells : 0u};
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, uint32_t(sets.size()), sets.data(), 0, nullptr);
     vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
     std::span<const Image> images;

@@ -1532,7 +1532,8 @@ void Renderer::Impl::record(ViewportState& vp, Frame& frame, const BackBuffer& o
         case Command::Blur1: case Command::Blur2: case Command::Blur4: case Command::Blur8: {
             const VkDescriptorSet sets[] = {materials.set, frame.sceneData.set, frame.deferred.set, frame.rays.set};
             const auto operation = vk::FilterStep(uint32_t(compiled.command(step)) - uint32_t(Command::Gather));
-            filter.record(cmd, operation, sceneLayout, vp.rasterSize, frame.targets.light, frame.camera, view, sets);
+            filter.record(cmd, operation, sceneLayout, vp.rasterSize, frame.targets.light, frame.camera, view, sets,
+                          frame.surfaces.sunCells);
             break;
         }
         case Command::MediumTransport: {

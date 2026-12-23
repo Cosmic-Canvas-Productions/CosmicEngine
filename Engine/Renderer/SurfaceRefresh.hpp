@@ -78,6 +78,9 @@ struct Changes {
 // two header rows contain the world origin and inverse cell dimensions.
 using MotionCells = std::array<glm::uvec4,2 + 32*32/4>;
 MotionCells motionCells(std::span<const Bounds> deformation);
+// Two world-to-cell rows followed by a 64x64 light-space depth bound.
+using SunCells = std::array<glm::uvec4,2 + 64*64/4>;
+SunCells sunCells(std::span<const Bounds> deformation, const Daylight& sun);
 Changes compare(std::span<const Pose> previous, std::span<const InstanceData> current, const Lighting& lighting,
                 std::span<const MeshChange> shapes = {});
 

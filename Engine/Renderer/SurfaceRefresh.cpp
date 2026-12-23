@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <limits>
 #if defined(__SSE2__) || defined(_M_X64)
 #include <emmintrin.h>
 #endif
@@ -291,6 +292,57 @@ Changes compare(std::span<const Pose> previous, std::span<const InstanceData> cu
     if (changes.shapeOnly) changes.deformation = std::move(occluders);
     changes.local = true;
     return changes;
+}
+
+SunCells sunCells(std::span<const Bounds> deformation, const Daylight& sun) {
+    // Each cell stores the nearest depth to the sun where a receiver
+    // can still see a moving caster along some direction on the disk.
+    SunCells table{};
+    table.fill(glm::uvec4(glm::floatBitsToUint(-std::numeric_limits<float>::max())));
+    if (deformation.empty()) return table;
+    const auto axis = glm::normalize(sun.direction);
+    const auto u = glm::normalize(glm::cross(axis,std::abs(axis.y) < .9f ? vec3(0,1,0) : vec3(1,0,0)));
+    const auto v = glm::cross(axis,u);
+    Bounds total = deformation.front();
+    for (auto box : deformation) total = unite(total,box);
+    // Bound the offset from the central direction at the farthest shadow
+    // sample, including the origin offset and projection round-off.
+    const float margin = .01f + .00005f*magnitude(total);
+    const float slope = std::tan(sun.angularRadius);
+    const float pad = 150.f*slope + margin;
+    auto row = [&](vec3 normal) {
+        const auto center = (total.lower+total.upper)*.5f;
+        const float radius = glm::dot(glm::abs(normal),(total.upper-total.lower)*.5f) + pad + .01f;
+        const auto scaled = normal*(32.f/radius);
+        return vec4(scaled,32.f-glm::dot(scaled,center));
+    };
+    const vec4 x = row(u), y = row(v);
+    table[0] = glm::floatBitsToUint(x);
+    table[1] = glm::floatBitsToUint(y);
+    const float dx = 1.f/glm::length(vec3(x)), dy = 1.f/glm::length(vec3(y));
+    const auto index = [](float cell) { return uint32_t(std::clamp(cell,0.f,63.f)); };
+    for (auto box : deformation) {
+        const vec3 center = (box.lower+box.upper)*.5f;
+        const vec3 half = (box.upper-box.lower)*.5f;
+        const float cx = glm::dot(x,vec4(center,1)), cy = glm::dot(y,vec4(center,1));
+        const float ex = glm::dot(glm::abs(u),half) + margin;
+        const float ey = glm::dot(glm::abs(v),half) + margin;
+        const float front = glm::dot(axis,center) + glm::dot(glm::abs(axis),half) + margin;
+        const float rx = (ex+150.f*slope)/dx, ry = (ey+150.f*slope)/dy;
+        // A ray can only span the transverse gap to the box if its
+        // travel along the light axis is at least gap / tan(radius).
+        // Include all positions in each cell and err toward more work.
+        for (auto j = index(cy-ry); j <= index(cy+ry); ++j) {
+            const float gapY = (std::abs(j+.5f-cy)-.5f)*dy-ey;
+            for (auto i = index(cx-rx); i <= index(cx+rx); ++i) {
+                const float gapX = (std::abs(i+.5f-cx)-.5f)*dx-ex;
+                const float depth = front - std::max({0.f,gapX,gapY})/slope;
+                auto& value = table[2+16*j+i/4][i&3];
+                value = glm::floatBitsToUint(std::max(glm::uintBitsToFloat(value),depth));
+            }
+        }
+    }
+    return table;
 }
 
 MotionCells motionCells(std::span<const Bounds> deformation) {

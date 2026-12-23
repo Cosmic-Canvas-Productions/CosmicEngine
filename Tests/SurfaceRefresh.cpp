@@ -274,6 +274,14 @@ void movingLamps() {
            "Spotlight support, apex or range is incorrect");
 }
 
+bool sunMask(const cards::SunCells& table, vec3 point, vec3 axis = vec3(1,0,0)) {
+    auto cell = [&](unsigned i) { return glm::dot(glm::uintBitsToFloat(table[i]),vec4(point,1)); };
+    const glm::vec2 p(cell(0),cell(1));
+    if (glm::any(glm::lessThan(p,glm::vec2(0))) || glm::any(glm::greaterThanEqual(p,glm::vec2(64)))) return false;
+    const auto at = glm::uvec2(p);
+    return glm::dot(point,axis) <= glm::uintBitsToFloat(table[2+16*at.y+at.x/4][at.x&3]);
+}
+
 void beamEnvelopes() {
     // Every constructed blocker lies on one sampled, physically possible
     // shadow ray. Subpixel boxes stress the finite source and origin margin.
@@ -313,6 +321,11 @@ void beamEnvelopes() {
         }
         hit += direction()*0.00075f;
         const Bounds occluder{hit-offset,hit+offset};
+        if (light.sunLux > 0) {
+            const std::array<Bounds,2> both{{occluder, {vec3(-2),vec3(2)}}};
+            const auto cells = cards::sunCells(both,light.daylight);
+            verify(sunMask(cells,p,axis) && sunMask(cells,vec3(0),axis), "Sun cells discarded a moving shadow");
+        }
         const auto beams = cards::influences({&occluder,1},light);
         verify(beams.size() == 1 && beams.front().affects(receiver),"Beam envelope rejected a possible shadow");
         // Decode the exact packed representation consumed by needsRelight.
@@ -333,6 +346,14 @@ void beamEnvelopes() {
     const Bounds box{vec3(-0.15f),vec3(0.15f)};
     Lighting sun;
     sun.daylight.direction = vec3(1,0,0);
+    // Old and current poses must not bridge a teleport.
+    const std::array<Bounds,2> poses{{box,{vec3(-1,9,0),vec3(1,10,1)}}};
+    const auto cells = cards::sunCells(poses,sun.daylight);
+    verify(sunMask(cells,vec3(-40,0,0)) && sunMask(cells,vec3(-40,10,1)) &&
+           !sunMask(cells,vec3(-40,5,0)) && !sunMask(cells,vec3(-40,35,0)),
+           "Sun cells merged two disjoint poses or wrapped a row");
+    verify(!sunMask(cells,vec3(2,0,0)) && !sunMask(cells,vec3(-2,0,.65f)) &&
+           sunMask(cells,vec3(-145,0,.65f)),"Sun cells lost the finite shadow cone");
     const auto beam = cards::influences({&box,1},sun).at(0);
     verify(beam.affects({{-3,0,0},{-2,0,0}}) && !beam.affects({{1,0,0},{2,0,0}}) &&
            !beam.affects({{-12,1,1},{-5,1.1f,1.1f}}), "Directional receiver pruning is incorrect");

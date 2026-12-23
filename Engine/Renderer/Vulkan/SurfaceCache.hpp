@@ -26,7 +26,7 @@ struct SurfaceFrame {
     Buffer mapping;
     size_t entries{};
     uint64_t sceneId{}, revision{};
-    uint32_t groups{}, packets{}, texels{}, posed{}, motionCells{};
+    uint32_t groups{}, packets{}, texels{}, posed{}, motionCells{}, sunCells{};
 };
 
 // Lighting lives independently of the swapchain and camera. Each submission

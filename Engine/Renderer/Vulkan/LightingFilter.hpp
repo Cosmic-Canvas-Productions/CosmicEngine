@@ -30,7 +30,7 @@ struct LightingFilter {
     void init(Device& device, PipelineBatch& batch, VkPipelineLayout layout, const RayShaders& shaders);
     void record(VkCommandBuffer cmd, FilterStep step, VkPipelineLayout layout, VkExtent2D extent,
                 const LightTargets& targets, const glm::mat4& camera, const View& view,
-                std::span<const VkDescriptorSet> sets) const;
+                std::span<const VkDescriptorSet> sets, uint32_t sunCells) const;
     void destroy(Device& device);
 };
 } // namespace cosmic::vk

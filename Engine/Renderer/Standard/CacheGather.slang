@@ -568,10 +568,26 @@ bool movingPenumbra(float2 pixel, inout bool reduce) {
     return false;
 }
 
-uint sunBudget(float2 pixel, uint rays) {
+// Project along the unchanged sun axis. A clear cell excludes every
+// changed caster at both endpoints, including the full disk at 150 m.
+bool staticSunReceiver(float3 p, float2 pixel) {
+    uint start = object.materialIndex;
+    // A panning view can cross a penumbra even on a static receiver.
+    if (start == 0 || (camera.flags & 12u) != 12u || solarTravel() != 0) return false;
+    float4 v = velocityImage.Load(int3(int2(pixel),0));
+    if (v.w > 0 || v.z <= 0) return false;
+    float4 point = float4(p,1);
+    float2 cell = float2(dot(asfloat(cardMap[start]),point),dot(asfloat(cardMap[start+1]),point));
+    if (any(cell < 0) || any(cell >= 64)) return true;
+    uint2 at = uint2(cell);
+    float limit = asfloat(cardMap[start+2+16*at.y+at.x/4][at.x&3]);
+    return dot(solarAxis(),p) > limit;
+}
+
+uint sunBudget(float2 pixel, uint rays, bool fixedSun) {
     if (camera.debug == sunReferenceView) return 256u;
     if (camera.history == 0) return camera.raySamples < 4 ? 4u : min(rays,6u);
-    bool moving = solarTravel() >= 0.002 || (camera.flags & 8u) != 0;
+    bool moving = solarTravel() >= 0.002 || (!fixedSun && (camera.flags & 8u) != 0);
     bool reduce = adaptiveBudget() && camera.phase > 6 && solarTravel() < .002;
     if (!(moving || reduce)) return rays;
     if (!movingPenumbra(pixel,reduce)) return reduce ? 1u : rays;
@@ -592,7 +608,8 @@ float4 gatherDirectPS(float4 position : SV_Position) : SV_Target {
     float sunVis = 0;
     bool litSide = thinSheet(s) ? sideMatches(s,face,solarAxis()) : dot(face,solarAxis()) > 0;
     if (litSide && grid[0].photometry.x > 0) {
-        uint solarSamples = sunBudget(position.xy,rays);
+        bool fixedSun = staticSunReceiver(p,position.xy);
+        uint solarSamples = sunBudget(position.xy,rays,fixedSun);
         float radius = sourceSine();
         if (solarSamples == 1 && rays == 2) {
             // One disk sample at a fixed radius would never visit the
@@ -603,6 +620,9 @@ float4 gatherDirectPS(float4 position : SV_Position) : SV_Target {
         bool potential;
         sunVis = sourceVisibility(rayStart(p,incidentFace(face,solarAxis())),solarAxis(),radius,
                                   150,rotation,solarSamples,potential,adaptiveBudget() && solarTravel() < .002);
+        // Carry the classification to reprojection in the sign of the
+        // raw scalar. Use a distinct zero marker to survive FP16 storage.
+        if (fixedSun) sunVis = sunVis > 0 ? -sunVis : -2;
     }
     uint2 mask = clusterMask(p, object.viewProjection);
     uint samples = camera.history == 0 ? 2 : max(camera.raySamples / 2, 1u);
