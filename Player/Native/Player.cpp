@@ -96,7 +96,7 @@ struct Settings {
     const player::FilmSettings* film;
     const char* application;
     enum : uint32_t { Validate = 1, Raster = 2, WindowCheck = 4, Diagnostics = 8, Library = 16, ApplyAt = 32,
-                      Inspect = 64, HasSolver = 128, Authored = 256, LiveReplay = 512, Reference = 1024 };
+                      Inspect = 64, HasSolver = 128, Authored = 256, LiveReplay = 512, Reference = 1024, PreferVolume = 2048 };
 };
 struct Report {
     uint64_t frames{}, ticks{}, retries{}, dropped{}, digest{};
@@ -308,6 +308,8 @@ Report play(const char* source, const char* catalog, const char* capture, const 
     const bool diagnostics = (settings.flags & Settings::Diagnostics) != 0;
     const bool authored = (settings.flags & Settings::Authored) != 0;
     const bool reference=(settings.flags & Settings::Reference) != 0;
+    if (reference && (settings.flags & Settings::PreferVolume))
+        throw std::invalid_argument("Indirect lighting preferences apply only to real-time rendering");
     if (reference && (!authored || (settings.flags & Settings::Raster)))
         throw std::invalid_argument("Path tracing requires an authored capture with rays enabled");
     const bool liveReplay = (settings.flags & Settings::LiveReplay) != 0;
@@ -334,7 +336,7 @@ Report play(const char* source, const char* catalog, const char* capture, const 
         // Only the saved scene and its asset provider participate. This
         // route cannot create a script world, step physics or activate pools.
         constexpr uint32_t allowed = Settings::Validate | Settings::Raster | Settings::Diagnostics |
-                                     Settings::Library | Settings::Authored | Settings::Reference;
+                                     Settings::Library | Settings::Authored | Settings::Reference | Settings::PreferVolume;
         if ((settings.flags & ~allowed) || !capture || !settings.frames || csv || callback || context ||
             settings.inputTicks || settings.inputs || settings.reloadFrame || settings.reloadSource ||
             settings.bindings || settings.bindingCount || settings.recording || settings.recordingCapacity ||
@@ -352,7 +354,7 @@ Report play(const char* source, const char* catalog, const char* capture, const 
         bool(settings.recordingCapacity) != bool(settings.recording) ||
         settings.recordingCapacity > 65536 ||
         (settings.recording && settings.recordingCapacity < settings.frames*frameTicks) ||
-        (settings.flags & ~2047u) || settings.bindingCount > 68*16 ||
+        (settings.flags & ~4095u) || settings.bindingCount > 68*16 ||
         (settings.bindingCount && !settings.bindings) ||
         (check && settings.frames < 6) || (capture && !settings.frames))
         throw std::invalid_argument("Incorrect player settings");
@@ -462,6 +464,7 @@ Report play(const char* source, const char* catalog, const char* capture, const 
     if (csv) options.onTimings = [&](auto passes) { timing.gpu(passes); };
     options.validate = (settings.flags & Settings::Validate) != 0;
     if (settings.flags & Settings::Raster) options.rays = RayMode::Off;
+    if (settings.flags & Settings::PreferVolume) options.gi = GlobalIllumination::PreferVolume;
     if (cache) options.pipelineCacheDirectory = fromUtf8(cache);
     auto createRenderer = [&] {
         const auto geometry = assets.geometry();

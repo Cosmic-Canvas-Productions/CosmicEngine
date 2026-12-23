@@ -545,7 +545,15 @@ void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
         !shaders.rays.gather.empty() && !shaders.rays.cacheOverlay.empty() && !shaders.rays.filteredLighting.empty();
     // Software tracing is also available for real-time GI on request.
     // Avoid dispatching millions of secondary rays by default on a fallback GPU.
-    const bool useCache = wantCache || (!software && (debug == DebugView::Lit || fogDebug) && options.gi == GlobalIllumination::Automatic && canFilter);
+    const bool litTarget = debug == DebugView::Lit || fogDebug;
+    const bool preferVolume = options.gi == GlobalIllumination::PreferVolume;
+    const bool autoGI = options.gi == GlobalIllumination::Automatic || preferVolume;
+    const bool rayVolume = !shaders.rays.voxelLighting.empty() && !shaders.rays.voxelOverlay.empty() &&
+        device.limits.maxPerStageDescriptorStorageBuffers >= minimumBuffers+1 &&
+        device.limits.maxDescriptorSetStorageBuffers >= minimumBuffers+1;
+    const bool canVolume = litTarget && !shaders.shadowVertex.empty() && (!trace || rayVolume) &&
+        vk::VoxelLighting::supported(device,geometry,shaders.voxels);
+    const bool useCache = wantCache || (!software && litTarget && autoGI && canFilter && !(preferVolume && canVolume));
     quality = options.quality;
     if (quality != RayQuality::Balanced && quality != RayQuality::High && quality != RayQuality::Ultra)
         throw std::invalid_argument("Invalid ray sample budget");
@@ -662,12 +670,7 @@ void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
             // Uncharted models can still use ray visibility for primary
             // lights. The field only supplies their indirect response.
             const bool forceVolume = options.gi == GlobalIllumination::Volume;
-            const bool rayVolume = !shaders.rays.voxelLighting.empty() && !shaders.rays.voxelOverlay.empty() &&
-                device.limits.maxPerStageDescriptorStorageBuffers >= minimumBuffers+1 &&
-                device.limits.maxDescriptorSetStorageBuffers >= minimumBuffers+1;
-            const bool volume = !useCache && (debug == DebugView::Lit || fogDebug) &&
-                (forceVolume || options.gi == GlobalIllumination::Automatic) && (!trace || rayVolume) &&
-                vk::VoxelLighting::supported(device,geometry,shaders.voxels);
+            const bool volume = !useCache && canVolume && (forceVolume || autoGI);
             materials.init(batch,geometry,options.atmosphere,options.clouds,!(trace && shaders.rays.tracedSun),sharedSky,
                            volume ? &voxels : nullptr,options.liveEffects);
             if (forceVolume && !voxels)

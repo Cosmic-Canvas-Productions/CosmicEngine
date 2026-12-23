@@ -11,7 +11,7 @@ using System.Text.Json;
 internal static unsafe partial class Program
 {
     private const string Library = "CosmicNative";
-    [Flags] private enum Mode : uint { Validate = 1, Raster = 2, WindowCheck = 4, Diagnostics = 8, Imported = 16, ApplyAt = 32, Inspect = 64, HasSolver = 128, Authored = 256, LiveReplay = 512, Reference = 1024 }
+    [Flags] private enum Mode : uint { Validate = 1, Raster = 2, WindowCheck = 4, Diagnostics = 8, Imported = 16, ApplyAt = 32, Inspect = 64, HasSolver = 128, Authored = 256, LiveReplay = 512, Reference = 1024, PreferVolume = 2048 }
     [StructLayout(LayoutKind.Sequential)]
     private readonly record struct Settings(uint Width, uint Height, uint Frames, Mode Flags, uint ReloadFrame,
                                             uint InputTicks, nint Inputs, nint ReloadSource, nint Bindings,
@@ -173,6 +173,7 @@ internal static unsafe partial class Program
             string? telemetryPath=null;
             uint frames = 0, width = 1280, height = 720, reloadFrame = 0;
             uint? quality=null;
+            bool choseGi=false;
             int tapX=-1,tapY=-1;
             Mode flags = 0;
             bool verify = false, snapshot = false, provider = false;
@@ -282,6 +283,7 @@ internal static unsafe partial class Program
                         break;
                     case "--validation": flags |= Mode.Validate; break;
                     case "--raster": flags |= Mode.Raster; break;
+                    case "--gi" when !choseGi: flags |= ParseGi(Value()); choseGi=true; break;
                     case "--quality" when !quality.HasValue: quality=ParseQuality(Value()); break;
                     case "--diagnostics": flags |= Mode.Diagnostics; break;
                     case "--profile" when mode==ProfileMode.Off:

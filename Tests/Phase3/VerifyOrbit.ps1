@@ -143,6 +143,7 @@ try {
             $null=[IO.Directory]::CreateDirectory("$lighting/Frames")
             $null=[IO.Directory]::CreateDirectory("$lighting/Player")
             $tiers=@('High','Performance','Balanced','Ultra','Weather','Spotlight')
+            if ($mode -eq 'auto') { $tiers+='Volume' }
             if (Test-Path -LiteralPath "$lighting/Studio/Reference.screen.png") {
                 $tiers+=@('Reference','ReferenceWeather')
             }
@@ -155,6 +156,7 @@ try {
                     '--pipeline-cache',"$root/out/Phase3/Cache",'--validation','--diagnostics')
                 if ($mode -eq 'raster') { $capture+='--raster' }
                 if ($tier -like 'Reference*') { $capture+='--path-trace' }
+                elseif ($tier -eq 'Volume') { $capture+=@('--gi','volume') }
                 elseif ($tier -notin 'High','Weather','Spotlight') { $capture+=@('--quality',$tier.ToLowerInvariant()) }
                 Invoke-OrbitCase "LightingPlayer-$mode-$tier" $capture 0 "$bin/Cosmic.Player/release/Cosmic.Player.exe"
             }

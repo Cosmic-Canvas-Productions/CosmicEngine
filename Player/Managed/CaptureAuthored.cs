@@ -24,6 +24,12 @@ internal static unsafe partial class Program
         return (Number(sizes[0],8192),Number(sizes[1],8192));
     }
 
+    private static Mode ParseGi(string value)=>value switch
+    {
+        "auto"=>0, "volume"=>Mode.PreferVolume,
+        _=>throw new ArgumentException("Choose auto or volume for --gi")
+    };
+
     // Values match gallery::RenderQuality in both native hosts.
     private static uint ParseQuality(string value)=>value switch
     {
@@ -72,12 +78,15 @@ internal static unsafe partial class Program
                 case "--raster": flags|=Mode.Raster; break;
                 case "--path-trace": flags|=Mode.Reference; break;
                 case "--quality": quality=ParseQuality(Value()); break;
+                case "--gi": flags|=ParseGi(Value()); break;
                 case "--diagnostics": flags|=Mode.Diagnostics; break;
                 default: throw new ArgumentException($"Unsupported authored capture option {key}");
             }
         }
         if (scene==null || assets==null || capture==null)
             throw new ArgumentException("Use --authored --scene FILE with --catalog or --library and --capture PNG or EXR");
+        if (flags.HasFlag(Mode.Reference|Mode.PreferVolume))
+            throw new ArgumentException("Use --gi volume for real-time lighting only. Remove --path-trace.");
         if (flags.HasFlag(Mode.Reference|Mode.Raster))
             throw new ArgumentException("Path tracing requires rays. Remove --raster.");
         if (string.Equals(cache,capture,StringComparison.OrdinalIgnoreCase))

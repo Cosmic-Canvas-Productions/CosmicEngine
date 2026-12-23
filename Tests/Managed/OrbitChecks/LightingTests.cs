@@ -299,6 +299,21 @@ internal static partial class Checks
                     .SequenceEqual(File.ReadAllBytes(Path.Combine(folder,"High.screen.png"))),
                     "Cancelling a still recreated the viewport or lost the saved real-time frame");
             }
+            if (mode=="auto")
+            {
+                var before=host.Game.Statistics;
+                host.Game.Configure(start with {PreferVolume=true,Statistics=true});
+                await Frame(host.Game,"Volume");
+                var quick=host.Game.Statistics;
+                Console.WriteLine($"Volume lighting {quick.Lighting}, GPU {before.GpuMs:F2} -> {quick.GpuMs:F2} ms, " +
+                    $"allocated {before.Allocated} -> {quick.Allocated}");
+                Require(quick.LightingMode is LightingPath.RayVoxels or LightingPath.RasterVoxels &&
+                    quick.Passes.GatherMs==0 && !host.Scene.Settings.PreferVolume &&
+                    p.State.Revision==stamp && !s.Dirty,"Volume preference leaked or lost indirect light");
+                Require(before.LightingMode!=LightingPath.RayCache ||
+                    host.Game.CanPathTrace && quick.LightingMode==LightingPath.RayVoxels,
+                    "Volume preview disabled tracing");
+            }
             host.Game.Configure(start with {Raster=true,Statistics=true});
             await Frame(host.Game,"Raster");
             Require(!host.Game.CanPathTrace,"Offered a path trace with rays disabled");

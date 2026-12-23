@@ -440,7 +440,9 @@ enum class DrawMode { Automatic, Fixed, Direct };
 enum class AntiAliasing { Automatic, Off, Temporal };
 enum class PresentMode { Fifo, Mailbox, Immediate };
 enum class RayQuality : uint32_t { Balanced = 1, High = 2, Ultra = 4 };
-enum class GlobalIllumination { Automatic, Environment, SurfaceCache, Volume };
+// Volume requires a suitable device. PreferVolume falls back to the
+// automatic choice when the volume shaders or storage are unavailable.
+enum class GlobalIllumination { Automatic, Environment, SurfaceCache, Volume, PreferVolume };
 enum class RayMode { Automatic, Off, Hardware, Software };
 enum class GatherMode { Automatic, Fragment, Grouped };
 enum class RenderPath { Automatic, Forward, Visibility, GBuffer };

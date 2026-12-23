@@ -62,7 +62,7 @@ typedef struct CosmicViewFrame {
     CosmicViewCamera camera;
 } CosmicViewFrame;
 enum { COSMIC_VIEW_VALIDATE = 1, COSMIC_VIEW_RASTER = 2, COSMIC_VIEW_QUALITY_SHIFT = 2,
-       COSMIC_VIEW_DIAGNOSTIC_SHIFT = 8,
+       COSMIC_VIEW_PREFER_VOLUME = 16, COSMIC_VIEW_DIAGNOSTIC_SHIFT = 8,
        COSMIC_VIEW_TIMINGS = 65536 };
 typedef struct CosmicViewStats {
     uint64_t submission, allocated, transientBytes;
