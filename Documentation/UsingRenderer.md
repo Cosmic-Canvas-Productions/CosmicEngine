@@ -250,6 +250,8 @@ Use **U** to cycle between native, 5/6, 2/3 and 1/2 linear input resolution. **S
 
 Call `renderer.setRenderScale(scale)` for the main camera or `renderer.setRenderScale(monitor, scale)` for another. Use values from 0.5 to 1. Read the chosen scale from `info()` or `viewportInfo(monitor)`. A new input extent triggers [target and history replacement](Transport.md#temporal-upscaling) on the next render. This can wait for GPU work, so avoid changing it every frame.
 
+Call `renderer.trySetQuality(RayQuality::Balanced)` between frames on the render thread to change the indirect sampling budget. This applies to every camera sharing the renderer. It keeps uploaded geometry, allocations and pipelines. A budget change restarts surface lighting and camera history on the next draw. Repeating the current selection leaves history intact. Resolution is independent. A pending library exchange, a fixed fog, motion blur or depth of field configuration, or a cache built without local updates can require a rebuild. The method returns `false` in that case and retains the current preset. Studio reuses the device for compatible changes and recreates the view when necessary.
+
 ## Local lighting
 
 Use the [spotlight and mesh light API](LocalLights.md) to add local sources in candela or lumens. The game and tool cameras must share the same sources.

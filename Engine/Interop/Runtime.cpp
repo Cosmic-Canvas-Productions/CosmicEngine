@@ -752,6 +752,13 @@ int32_t cosmic_view_timings(CosmicViewport* view, uint32_t enabled) {
     });
 }
 
+int32_t cosmic_view_quality(CosmicViewport* view, uint32_t quality, uint32_t* applied) {
+    return protect([&] {
+        require(view && applied,"Invalid viewport quality request");
+        *applied = view->quality(quality);
+    });
+}
+
 int32_t cosmic_view_stats(CosmicViewport* view, CosmicViewStats* output) {
     return protect([&] {
         require(view && output,"Missing viewport statistics destination");

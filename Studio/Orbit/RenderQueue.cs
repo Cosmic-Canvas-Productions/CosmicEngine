@@ -154,8 +154,13 @@ internal sealed class RenderQueue : IDisposable
                     }
                     if (channel.Style!=request.Style)
                     {
-                        if ((channel.Style^request.Style)==65536u)
-                            channel.Display?.Timings((request.Style&65536u)!=0);
+                        const uint quality=3u<<2,timings=65536u;
+                        uint changed=channel.Style^request.Style;
+                        if (channel.Display is {} current && (changed&~(quality|timings))==0 &&
+                            ((changed&quality)==0 || current.TryQuality((RenderQuality)((request.Style&quality)>>2))))
+                        {
+                            if ((changed&timings)!=0) current.Timings((request.Style&timings)!=0);
+                        }
                         else
                         {
                             channel.Display?.Dispose();

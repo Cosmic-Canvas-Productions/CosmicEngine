@@ -55,6 +55,7 @@ public:
     VkBuffer output() const { return storage ? storage->lighting[write].handle : VK_NULL_HANDLE; }
     VkBuffer previous() const { return storage ? storage->lighting[1-write].handle : VK_NULL_HANDLE; }
     void restart() { age = 0; }
+    void setQuality(RayQuality quality);
     uint32_t iteration() const { return recapture && !tracking && !solarHistory && !remap && !movingLights ? 0u : age; }
     bool trackingMotion() const { return tracking; }
 

@@ -109,6 +109,7 @@ internal static partial class Checks
             Require(Read()==golden && !s.Dirty && pane.Value==golden,"Reload did not restore scene lighting");
             await Frame(host.Game,"Reopened");
             var start=host.Game.Settings;
+            int allocations=host.Queue.Allocations;
             Require(start.Quality==RenderQuality.High && !start.Raster,"Unexpected starting preview quality");
             stamp=p.State.Revision;
             foreach (var level in new[]{RenderQuality.Performance,RenderQuality.Balanced,RenderQuality.Ultra,RenderQuality.High})
@@ -116,6 +117,8 @@ internal static partial class Checks
                 host.Game.Configure(start with {Quality=level,Statistics=true});
                 await Frame(host.Game,level.ToString());
                 var stats=host.Game.Statistics;
+                Require(host.Queue.Allocations==allocations,"Changing the light budget recreated the renderer");
+                Console.WriteLine($"{level} worker {host.Game.LastDrawMs:F2} ms, submission {stats.Submission}");
                 Require(stats.RasterWidth>0 && stats.RasterHeight>0 && (level==RenderQuality.Performance ?
                     stats.RasterWidth<1280 && stats.RasterHeight<720 : stats.RasterWidth==1280 && stats.RasterHeight==720),
                     "Reported viewport resolution disagrees with quality");

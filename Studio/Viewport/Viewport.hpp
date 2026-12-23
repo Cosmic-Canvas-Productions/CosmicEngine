@@ -37,6 +37,7 @@ struct CosmicViewport final {
     CosmicViewStats statistics() const;
     CosmicViewProfile profile() const;
     void timings(bool enabled);
+    bool quality(uint32_t preset);
     CosmicCanvasStats canvasStats() const;
     CosmicViewPoint point(bool nearest);
     void exclude(std::span<const uint64_t> ids);

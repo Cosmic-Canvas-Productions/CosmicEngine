@@ -71,6 +71,7 @@ typedef struct CosmicViewProfile {
 } CosmicViewProfile;
 COSMIC_API int32_t cosmic_view_profile(CosmicViewport*, CosmicViewProfile*, uint32_t bytes);
 COSMIC_API int32_t cosmic_view_timings(CosmicViewport*, uint32_t enabled);
+COSMIC_API int32_t cosmic_view_quality(CosmicViewport*, uint32_t quality, uint32_t* applied);
 typedef struct CosmicCanvasStats {
     double prepareMs, gpuMs, coveredPixels;
     uint64_t hits, misses, evictions;

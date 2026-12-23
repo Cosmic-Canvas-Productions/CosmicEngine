@@ -706,6 +706,10 @@ public:
     // input extent or a native/upscaled switch restarts this view's history
     // and may block for target allocation. The output size stays fixed.
     void setRenderScale(float scale);
+    // Change the lighting budget between frames. The renderer keeps its
+    // device, geometry and targets and restarts temporal history. Returns
+    // false without changing anything when the preset requires a rebuild.
+    bool trySetQuality(RayQuality quality);
 
     // Independent render-to-texture cameras on this device. These share
     // geometry, materials and pipelines with the window. A standalone

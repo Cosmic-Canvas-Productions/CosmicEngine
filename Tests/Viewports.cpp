@@ -228,6 +228,17 @@ void run(SDL_Window& window, RayMode mode) {
             !renderer.viewportInfo(c).ready && !renderer.sceneStats(c).submissionId,
             "Recycled viewport inherited identity");
     submit(c,editor);
+    reject([&] { (void)renderer.trySetQuality(RayQuality(99)); });
+    const auto revision=renderer.viewportInfo(c).targetRevision;
+    require(renderer.trySetQuality(RayQuality::Balanced),"Cannot update a live lighting budget");
+    submit(c,editor);
+    require(renderer.viewportInfo(c).targetRevision==revision && !renderer.sceneStats(c).viewPhase,
+            "Changing quality reallocated targets or reused temporal history");
+    require(renderer.trySetQuality(RayQuality::Balanced),"Setting the current quality failed");
+    submit(c,editor);
+    require(renderer.sceneStats(c).viewPhase==1,"Setting the same quality restarted history");
+    require(renderer.trySetQuality(RayQuality::High),"Restoring the lighting budget failed");
+    submit(c,editor);
     const auto oldId = renderer.sceneStats(c).submissionId;
     require(renderer.viewportInfo(c).ready && !renderer.sceneStats(c).viewPhase,"Recycled viewport inherited history");
     // A new library preserves handles but no old pixel is current.
@@ -315,6 +326,8 @@ void grouped(SDL_Window& window, RayMode mode) {
         opts.onTimings = inspect;
         opts.onViewportTimings = [&](ViewportHandle,auto passes) { inspect(passes); };
         Renderer renderer(window,geometry,programs,opts);
+        require(!renderer.trySetQuality(RayQuality::Balanced) && renderer.trySetQuality(opts.quality),
+                "A live quality change invalidated a fixed fog grid");
         const auto edit = multi ? renderer.createViewport(161,95) : ViewportHandle{};
         const auto copy = multi ? renderer.createViewport(320,192) : ViewportHandle{};
         auto view = View{{0,0,3.8f},{0,0,0},glm::radians(59.f),0};

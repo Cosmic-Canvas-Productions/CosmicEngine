@@ -85,6 +85,7 @@ internal static unsafe partial class Host
     [LibraryImport(Library)] internal static partial uint cosmic_view_errors();
     [LibraryImport(Library)] internal static partial int cosmic_view_profile(nint view,out ViewStatistics statistics,uint bytes);
     [LibraryImport(Library)] internal static partial int cosmic_view_timings(nint view,uint enabled);
+    [LibraryImport(Library)] internal static partial int cosmic_view_quality(nint view,uint quality,out uint applied);
 
     [LibraryImport(Library)] internal static partial int cosmic_studio_clock(ControlBinding* keys, uint count, out nint clock);
     [LibraryImport(Library)] internal static partial void cosmic_studio_key(nint clock, uint source, int down);
@@ -201,6 +202,11 @@ internal sealed unsafe partial class Display : IDisposable
     }
 
     internal void Timings(bool enabled)=>Native.Check(Host.cosmic_view_timings(view,enabled ? 1u : 0u));
+    internal bool TryQuality(RenderQuality quality)
+    {
+        Native.Check(Host.cosmic_view_quality(view,(uint)quality,out var applied));
+        return applied!=0;
+    }
     internal ViewStatistics Statistics()
     {
         ObjectDisposedException.ThrowIf(view==0,this);

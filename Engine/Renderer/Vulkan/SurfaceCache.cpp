@@ -28,6 +28,15 @@ struct Push {
 };
 } // namespace
 
+void SurfaceCache::setQuality(RayQuality quality) {
+    // Bootstrap the entire field. Once established, distribute static
+    // transport over complete workgroups, maintaining both ping-pong buffers.
+    period = quality == RayQuality::Balanced ? 8u : quality == RayQuality::High ? 4u : 1u;
+    warmup = quality == RayQuality::Balanced ? 12u : 32u;
+    recapture = true;
+    restart();
+}
+
 void SurfaceCache::init(Device& device, PipelineBatch& batch, std::span<const VkDescriptorSetLayout> sets, const Geometry& geometry,
                         const RayShaders& shaders, uint32_t volumeTile, const RendererOptions& options,
                         bool softwareTracing, Device::StaticTransfer* transfer) {
@@ -50,10 +59,7 @@ void SurfaceCache::init(Device& device, PipelineBatch& batch, std::span<const Vk
         trace::Span stage(trace::Kind::RenderStage,0,"surfaceCoverage");
         direct->coverage.build(atlas,geometry.vertices,geometry.indices);
     }
-    // Bootstrap the entire field. Once established, distribute static
-    // transport over complete workgroups, maintaining both ping-pong buffers.
-    period = quality == RayQuality::Balanced ? 8u : quality == RayQuality::High ? 4u : 1u;
-    warmup = quality == RayQuality::Balanced ? 12u : 32u;
+    setQuality(quality);
     VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(Push)};
     VkPipelineLayoutCreateInfo info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     info.pushConstantRangeCount = 1;

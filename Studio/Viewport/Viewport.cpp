@@ -326,6 +326,19 @@ CosmicCanvasStats CosmicViewport::canvasStats() const {
         transfer.quadCapacity+transfer.maskCapacity};
 }
 
+bool CosmicViewport::quality(uint32_t preset) {
+    auto next = options;
+    cosmic::gallery::configure(next,cosmic::gallery::RenderQuality(preset));
+    if (renderer) {
+        if (!renderer->trySetQuality(next.quality)) return false;
+        renderer->setRenderScale(next.renderScale);
+    }
+    options.quality=next.quality;
+    options.renderScale=next.renderScale;
+    cut=restartLighting=true;
+    return true;
+}
+
 void CosmicViewport::timings(bool enabled) {
     if (bool(options.onTimings) == enabled) return;
     TimingCallback callback;

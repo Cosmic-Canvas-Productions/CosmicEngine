@@ -2486,6 +2486,24 @@ void Renderer::setRenderScale(float scale) {
     requestScale(impl->primary,scale,bool(impl->temporal));
 }
 
+bool Renderer::trySetQuality(RayQuality quality) {
+    if (quality != RayQuality::Balanced && quality != RayQuality::High && quality != RayQuality::Ultra)
+        throw std::invalid_argument("Invalid ray sample budget");
+    if (quality == impl->quality) return true;
+    auto& options = graphics->requested;
+    // These passes specialize their storage or pipeline at construction.
+    // Don't invalidate a pending library exchange or any in-flight plans.
+    if (impl->preparing || impl->fog || impl->motion || impl->defocus ||
+        (impl->cache && !options.localSurfaceUpdates)) return false;
+    options.quality = impl->quality = quality;
+    impl->adaptiveSampling = impl->filter && quality == RayQuality::High && options.adaptiveSampling;
+    impl->adaptiveCuts = impl->filter && quality == RayQuality::High && options.adaptiveCuts;
+    if (impl->cache) impl->cache.setQuality(quality);
+    impl->primary.previousScene = 0;
+    for (auto& vp : impl->viewports) vp->previousScene = 0;
+    return true;
+}
+
 void Renderer::setRenderScale(ViewportHandle viewport, float scale) {
     requestScale(impl->lookup(viewport),scale,bool(impl->temporal));
 }
