@@ -658,6 +658,8 @@ struct RendererInfo {
 struct HostTimings {
     double setup{}, wait{}, results{}, pose{}, scene{}, surfaces{}, rays{}, indirect{};
     double acquire{}, record{}, submit{}, commit{}, present{}, capture{};
+    // Subset of capture for an in-memory display. Excludes GPU wait and query resolution.
+    double displayCopy{};
 };
 
 struct SceneStats {

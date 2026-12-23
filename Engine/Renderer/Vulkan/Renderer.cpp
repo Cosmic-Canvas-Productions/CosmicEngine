@@ -2173,6 +2173,7 @@ bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<co
                     *outputExposure={meter.x,meter.y,view.lighting.compensation,!view.meter.manual};
                 }
             }
+            const auto beginCopy = timed ? Clock::now() : Clock::time_point{};
             check(vmaInvalidateAllocation(device.allocator,pixels.allocation,0,VK_WHOLE_SIZE),"Read display pixels");
             const auto* src = static_cast<const uint32_t*>(pixels.mapped);
             if (format==VK_FORMAT_B8G8R8A8_SRGB || format==VK_FORMAT_B8G8R8A8_UNORM)
@@ -2181,6 +2182,7 @@ bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<co
                 std::transform(src,src+outputPixels.size(),outputPixels.data(),[](uint32_t value) {
                     return (value&0xff00ff00u) | ((value&0x00ff0000u)>>16) | ((value&0xffu)<<16);
                 });
+            if (timed) host.displayCopy = std::chrono::duration<double,std::milli>(Clock::now()-beginCopy).count();
         }
         stamp(host.capture);
     }

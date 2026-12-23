@@ -81,6 +81,9 @@ typedef struct CosmicViewProfile {
     CosmicViewStats stats;
     uint32_t rasterWidth, rasterHeight, lightingMode, timestamps;
     CosmicGpuTimes passes;
+    // CPU setup through submission (excluding the slot fence), then
+    // invalidation and pixel transfer within stats.captureMs.
+    double preparationMs, displayCopyMs;
 } CosmicViewProfile;
 COSMIC_API int32_t cosmic_view_profile(CosmicViewport*, CosmicViewProfile*, uint32_t bytes);
 // The last successfully drawn frame. EV100 and target precede compensation.

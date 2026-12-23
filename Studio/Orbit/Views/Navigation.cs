@@ -174,8 +174,9 @@ internal sealed partial class WorldView
             var cost=p.GpuMs<0 ? "" : $"GI passes     {p.Passes.IndirectMs:0.00} ms     Shading     {p.Passes.ShadingMs:0.00} ms\n";
             stats.Text=$"{shading}     {p.Resolution(renderWidth,renderHeight)}     {pace}\n{p.Lighting}\n"+
                 $"GPU     {p.GpuTime}      VRAM allocated     {p.Allocated/1048576d:0} MiB\n"+cost+
-                $"Worker     {LastDrawMs:0.00} ms     Copy     {LastTransferMs:0.00} ms\n"+
-                $"Wait     {p.FenceMs:0.00} ms     Capture     {p.CaptureMs:0.00} ms\n"+
+                $"Worker     {LastDrawMs:0.00} ms     Bitmap     {LastTransferMs:0.00} ms\n"+
+                $"Prepare     {p.PreparationMs:0.00} ms     Fence     {p.FenceMs:0.00} ms\n"+
+                $"Completion     {p.CompletionMs:0.00} ms     Readback     {p.DisplayCopyMs:0.00} ms\n"+
                 $"Submission     {p.Submission}      Pick draws     {p.PickDraws}\n"+
                 $"Tick     {Shown.Stamp.Tick}     {(result.Shared ? "Shared Game frame" : $"Uploads     {p.UploadCount}")}";
             var ui=result.Canvas;

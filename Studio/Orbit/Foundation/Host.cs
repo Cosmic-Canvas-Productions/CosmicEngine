@@ -33,8 +33,10 @@ internal readonly record struct GpuTimes(double GeometryMs,double CaptureMs,doub
 [StructLayout(LayoutKind.Sequential)]
 internal readonly record struct ViewStatistics(ulong Submission,ulong Allocated,ulong TransientBytes,
     double GpuMs,double FenceMs,double CaptureMs,uint UploadCount,uint PickDraws,uint SkinnedVertices,uint ViewPhase,
-    uint RasterWidth,uint RasterHeight,LightingPath LightingMode,uint Timestamps,GpuTimes Passes)
+    uint RasterWidth,uint RasterHeight,LightingPath LightingMode,uint Timestamps,GpuTimes Passes,
+    double PreparationMs=0,double DisplayCopyMs=0)
 {
+    internal double CompletionMs=>Math.Max(0,CaptureMs-DisplayCopyMs);
     public string Lighting=>LightingMode switch
     {
         LightingPath.RasterSky=>"Raster · sky",
@@ -71,7 +73,7 @@ internal static unsafe partial class Host
     private const string Library = "CosmicNative";
     internal static void Verify()
     {
-        if (sizeof(Pose) != 40 || sizeof(DisplayRequest) != 64 || sizeof(DisplayFrame) != 80 || sizeof(ViewStatistics)!=152 ||
+        if (sizeof(Pose) != 40 || sizeof(DisplayRequest) != 64 || sizeof(DisplayFrame) != 80 || sizeof(ViewStatistics)!=168 ||
             sizeof(CameraExposure)!=16 || sizeof(ViewReadings)!=24 ||
             sizeof(ViewMotion)!=40 || sizeof(CharacterFrame)!=48 || sizeof(UiCommand)!=64 ||
             sizeof(Batch) != 40 || sizeof(ControlBinding) != 4 || sizeof(TickInput) != 24 || sizeof(DragPose)!=96 ||

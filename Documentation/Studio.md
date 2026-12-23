@@ -92,6 +92,8 @@ Enable **Prefer voxel lighting** to preview a large or animated scene at lower c
 
 **Rendering statistics** shows the active lighting path, internal and output resolutions, GPU time and allocated memory. **GI passes** adds the time spent on surface capture or voxelization, indirect transport and ray gathering. A static view can reuse the lighting data for free on that frame. **Shading** includes the cost of applying lighting at visible surfaces. The **Tools → Profiler** timeline shows the distribution of GPU time below the selected frame. Move the pointer across the timeline or use the arrow keys to inspect a spike. Hover over the colored labels for details. The saved JSON includes each group in `renderer.passes`. The top-level `renderer.captureMs` measures host readback. The GPU capture time is `renderer.passes.captureMs`.
 
+When Play feels slow, compare **Worker** with the GPU time. **Prepare** covers the CPU work in the renderer through submission and bookkeeping. **Fence** waits for a reusable frame slot. **Completion** waits for the image and collects the results. **Readback** transfers the finished pixels to Studio. The worker also publishes the scene and processes editor queries. **Bitmap** measures the separate UI operation that updates the visible image. GPU work overlaps the worker, so adding GPU time to these intervals would count it twice.
+
 | Choice | Internal resolution | Lighting | Player argument |
 | --- | --- | --- | --- |
 | Performance | Two thirds per axis, temporal reconstruction | Balanced | `--quality performance` |

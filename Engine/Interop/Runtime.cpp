@@ -26,6 +26,7 @@
 #include <array>
 #include <bit>
 #include <chrono>
+#include <cstddef>
 #include <cstring>
 #include <mutex>
 #include <optional>
@@ -830,8 +831,11 @@ int32_t cosmic_view_stats(CosmicViewport* view, CosmicViewStats* output) {
 
 int32_t cosmic_view_profile(CosmicViewport* view, CosmicViewProfile* output, uint32_t bytes) {
     return protect([&] {
-        require(view && output && bytes==sizeof(*output),"Invalid viewport profile destination");
-        *output = view->profile();
+        // Older Studio clients know the prefix through the GPU pass breakdown.
+        constexpr auto previous = offsetof(CosmicViewProfile,preparationMs);
+        require(view && output && (bytes==sizeof(*output) || bytes==previous),"Invalid viewport profile destination");
+        const auto profile = view->profile();
+        std::memcpy(output,&profile,bytes);
     });
 }
 

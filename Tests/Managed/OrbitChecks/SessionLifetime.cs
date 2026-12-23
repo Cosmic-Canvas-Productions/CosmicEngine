@@ -57,6 +57,10 @@ internal static partial class Checks
         // GPU cost only once. Presentation intervals still include every arrival.
         var gpu=preset==null ? null : new double[frames];
         var passes=preset==null ? null : new GpuTimes[frames];
+        var preparation=new double[gpu?.Length??0];
+        var fence=new double[preparation.Length];
+        var completion=new double[preparation.Length];
+        var readback=new double[preparation.Length];
         var current=default(ViewStatistics);
         int submissions=0,timed=0;
         ulong peakBytes=0;
@@ -71,6 +75,10 @@ internal static partial class Checks
             if (gpu!=null && view.Statistics.Submission!=current.Submission)
             {
                 current=view.Statistics;
+                preparation[submissions]=current.PreparationMs;
+                fence[submissions]=current.FenceMs;
+                completion[submissions]=current.CompletionMs;
+                readback[submissions]=current.DisplayCopyMs;
                 submissions++;
                 peakBytes=Math.Max(peakBytes,current.Allocated);
                 if (current.Timestamps!=0 && current.GpuMs>=0)
@@ -175,10 +183,17 @@ internal static partial class Checks
             {
                 var totals=gpu.AsSpan(0,timed).ToArray();
                 var stages=passes.AsSpan(0,timed).ToArray();
-                File.WriteAllText(Path.Combine(folder,"RendererSamples.json"),JsonSerializer.Serialize(new{totals,stages}));
+                double[] Submitted(double[] samples)=>samples.AsSpan(0,submissions).ToArray();
+                var intervalsByStage=new{preparation=Submitted(preparation),fence=Submitted(fence),
+                    completion=Submitted(completion),readback=Submitted(readback)};
+                foreach (var values in new[]{intervalsByStage.preparation,intervalsByStage.fence,intervalsByStage.completion,intervalsByStage.readback})
+                    Require(values.All(t=>double.IsFinite(t) && t>=0),"Invalid viewport host interval.");
+                File.WriteAllText(Path.Combine(folder,"RendererSamples.json"),JsonSerializer.Serialize(new{totals,stages,host=intervalsByStage}));
                 Distribution Stage(Func<GpuTimes,double> read)=>Distribution.Measure(stages.Select(read).ToArray());
                 var rendering=new{quality=preset.ToString(),output="2560x1440",current.RasterWidth,current.RasterHeight,
                     current.Lighting,peakBytes,current.Allocated,submissions,timed,gpu=Distribution.Measure(totals),
+                    preparation=Distribution.Measure(intervalsByStage.preparation),fence=Distribution.Measure(intervalsByStage.fence),
+                    completion=Distribution.Measure(intervalsByStage.completion),readback=Distribution.Measure(intervalsByStage.readback),
                     geometry=Stage(x=>x.GeometryMs),capture=Stage(x=>x.CaptureMs),bounce=Stage(x=>x.BounceMs),
                     gather=Stage(x=>x.GatherMs),shading=Stage(x=>x.ShadingMs),filter=Stage(x=>x.FilterMs),
                     atmosphere=Stage(x=>x.AtmosphereMs),lens=Stage(x=>x.LensMs),other=Stage(x=>x.OtherMs)};

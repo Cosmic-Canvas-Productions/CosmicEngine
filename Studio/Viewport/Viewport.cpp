@@ -432,10 +432,13 @@ CosmicViewProfile CosmicViewport::profile() const {
     if (!renderer) throw std::logic_error("The viewport has not rendered");
     const auto scene = renderer->sceneStats();
     const auto memory = renderer->memoryStats();
+    const auto& t = scene.host;
+    const auto prepared = t.setup+t.results+t.pose+t.scene+t.surfaces+t.rays+t.indirect+
+                          t.acquire+t.record+t.submit+t.commit;
     return {{scene.submissionId,memory.allocatedBytes(),memory.transientBytes,gpuMs,scene.host.wait,
              scene.host.capture,scene.instanceUploads,scene.pickDraws,scene.skinnedVertices,scene.viewPhase},
             memory.rasterWidth,memory.rasterHeight,scene.pathSamples ? uint32_t(COSMIC_LIGHT_REFERENCE) : lightingMode,
-            uint32_t(timestamps),gpuTimes};
+            uint32_t(timestamps),gpuTimes,prepared,t.displayCopy};
 }
 
 void CosmicViewport::exclude(std::span<const uint64_t> ids) {
