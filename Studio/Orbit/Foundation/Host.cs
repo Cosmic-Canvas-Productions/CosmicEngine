@@ -92,6 +92,8 @@ internal static unsafe partial class Host
         uint count, out DisplayFrame frame);
     [LibraryImport(Library)] internal static partial void cosmic_view_close(nint view);
     [LibraryImport(Library)] internal static partial uint cosmic_view_errors();
+    [LibraryImport(Library,StringMarshalling=StringMarshalling.Utf8)]
+    internal static partial int cosmic_view_save_reference(nint view,string filename,uint samples);
     [LibraryImport(Library)] internal static partial int cosmic_view_readings(nint view,out ViewReadings reading,uint bytes);
     [LibraryImport(Library)] internal static partial int cosmic_view_profile(nint view,out ViewStatistics statistics,uint bytes);
     [LibraryImport(Library)] internal static partial int cosmic_view_timings(nint view,uint enabled);
@@ -216,6 +218,11 @@ internal sealed unsafe partial class Display : IDisposable
     {
         Native.Check(Host.cosmic_view_quality(view,(uint)quality,out var applied));
         return applied!=0;
+    }
+    internal void SaveReference(string filename,uint samples)
+    {
+        ObjectDisposedException.ThrowIf(view==0,this);
+        Native.Check(Host.cosmic_view_save_reference(view,filename,samples));
     }
     internal ViewReadings Readings()
     {

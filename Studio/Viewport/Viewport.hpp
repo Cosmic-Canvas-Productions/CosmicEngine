@@ -38,6 +38,7 @@ struct CosmicViewport final {
     CosmicViewStats statistics() const;
     CosmicViewProfile profile() const;
     CosmicViewReadings readings() const;
+    void saveReference(const char* filename, uint32_t samples) const;
     void timings(bool enabled);
     bool quality(uint32_t preset);
     CosmicCanvasStats canvasStats() const;

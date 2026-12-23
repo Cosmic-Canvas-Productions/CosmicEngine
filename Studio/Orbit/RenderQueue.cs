@@ -49,7 +49,8 @@ internal sealed class RenderQueue : IDisposable
     internal int Transfers { get; private set; }
     internal int DelayedTransfers { get; private set; }
     internal int Allocations { get; private set; }
-    private readonly BlockingCollection<Channel> pending=new();
+    private sealed record Export(string Path,uint Samples,TaskCompletionSource Done);
+    private readonly BlockingCollection<(Channel Channel,Export? Export)> pending=new();
     private readonly HashSet<Channel> active=[];
     private readonly Session session;
     private readonly CancellationTokenSource stop=new();
@@ -105,7 +106,7 @@ internal sealed class RenderQueue : IDisposable
                     continue;
                 if (previous.Busy) {retiring??=previous;continue;}
                 Reserve(previous,target);
-                pending.Add(target);
+                pending.Add((target,null));
                 return;
             }
         if (retiring!=null)
@@ -113,7 +114,7 @@ internal sealed class RenderQueue : IDisposable
             retiring.Waiting=target;
             return;
         }
-        pending.Add(target);
+        pending.Add((target,null));
     }
     private void Reserve(Channel previous,Channel next)
     {
@@ -125,15 +126,42 @@ internal sealed class RenderQueue : IDisposable
     {
         hidden.Remove(target);
         target.Retired=true;
-        if (!target.Busy) pending.Add(target);
+        if (!target.Busy) pending.Add((target,null));
     }
+    // The UI can request only an idle, completed still. Put its readback
+    // before any further draws, transfers or release on this same worker.
+    internal Task SaveReference(Channel view,string path,uint samples)
+    {
+        if (view.Retired || view.Busy || !view.OwnsDisplay || samples==0 ||
+            view.Readings.PathSamples!=samples || (view.Request.Draw.Flags&DisplayRequest.Reference)==0)
+            throw new InvalidOperationException("Wait for the path-traced still to finish.");
+        var done=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        pending.Add((view,new(path,samples,done)));
+        return done.Task;
+    }
+
     private void Run()
     {
         try
         {
-            foreach (var channel in pending.GetConsumingEnumerable())
+            foreach (var (channel,export) in pending.GetConsumingEnumerable())
             {
-                if (stop.IsCancellationRequested) break;
+                if (stop.IsCancellationRequested)
+                {
+                    export?.Done.TrySetCanceled();
+                    continue;
+                }
+                if (export!=null)
+                {
+                    try
+                    {
+                        var display=channel.Display ?? throw new InvalidOperationException("The view has closed.");
+                        display.SaveReference(export.Path,export.Samples);
+                        export.Done.TrySetResult();
+                    }
+                    catch (Exception e) {export.Done.TrySetException(e);}
+                    continue;
+                }
                 if (channel.Retired && !channel.Busy)
                 {
                     if (active.Remove(channel)) channel.Display?.Dispose();
@@ -235,7 +263,7 @@ internal sealed class RenderQueue : IDisposable
             reader.Busy=false;
             try
             {
-                if (reader.Retired) {reader.Request.Probe?.Stale();pending.Add(reader);return;}
+                if (reader.Retired) {reader.Request.Probe?.Stale();pending.Add((reader,null));return;}
                 if (failure!=null) throw failure;
                 if (channel.Frame.Errors!=0) throw new InvalidOperationException("Vulkan validation failed.");
                 reader.Presented(new(reader.Request,channel.Frame,channel.Pixels,channel.Targets,channel.DrawMs,
@@ -254,7 +282,7 @@ internal sealed class RenderQueue : IDisposable
                         Reserve(reader,next);
                         ++DelayedTransfers;
                     }
-                    pending.Add(next);
+                    pending.Add((next,null));
                 }
             }
         }

@@ -782,6 +782,13 @@ int32_t cosmic_view_exposure(CosmicViewport* view,CosmicViewExposure* output,uin
     });
 }
 
+int32_t cosmic_view_save_reference(CosmicViewport* view,const char* filename,uint32_t samples) {
+    return protect([&] {
+        require(view && filename && *filename,"Invalid viewport EXR request");
+        view->saveReference(filename,samples);
+    });
+}
+
 int32_t cosmic_view_readings(CosmicViewport* view,CosmicViewReadings* output,uint32_t bytes) {
     return protect([&] {
         require(view && output && bytes==sizeof(*output),"Invalid viewport readings destination");

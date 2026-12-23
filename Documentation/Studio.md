@@ -107,7 +107,9 @@ The viewport shows the current sample count and updates progressively at the sel
 
 Click **Compare** to put the last real-time frame on the left and the progressive still on the right. Drag the divider or focus it and use the arrow keys. Double-click to center it. **Hide split** returns to the whole still. The comparison needs a finished real-time frame from the same camera and scene. Changing the view or editing the scene releases it. Return to **Real time**, let the new frame finish and start another still to compare again.
 
-**Save…** on the progress panel or **Save frame as PNG…** in either menu captures the displayed frame at the moment you click. The file excludes Studio overlays. During a comparison the meter and saved PNG use the entire path-traced frame. For [linear EXR or a repeatable reference](Renderer.md#compare-a-saved-scene), render the saved game camera with the central Player.
+Open **Save** on the progress panel or use the view menu. **Save frame as PNG…** captures the displayed image at the moment you click, including the display lens and tone mapping. **Save linear EXR…** becomes available when the selected sample count finishes. It saves 32-bit floating-point RGB before display optics and tone mapping, including values above white, camera gain and sample metadata. You can continue sampling after export.
+
+Both formats exclude editor overlays. During a comparison the meter and both exports use the entire path-traced frame. To reproduce a saved Game camera or capture real-time lighting as EXR, use the [central Player](Renderer.md#compare-a-saved-scene).
 
 ## Light a scene
 

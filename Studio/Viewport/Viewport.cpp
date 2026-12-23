@@ -348,6 +348,13 @@ CosmicViewFrame CosmicViewport::draw(const CosmicViewRequest& request, std::span
     return result;
 }
 
+void CosmicViewport::saveReference(const char* filename, uint32_t samples) const {
+    if (!renderer || !latest || !displayed || !samples || displayed->pathSamples != samples ||
+        renderer->sceneStats().pathSamples != samples)
+        throw std::logic_error("The path-traced frame changed before export");
+    renderer->saveReferenceEXR(filename);
+}
+
 CosmicViewReadings CosmicViewport::readings() const {
     if (!displayed) throw std::logic_error("The viewport has not rendered");
     return *displayed;

@@ -22,7 +22,12 @@ internal sealed partial class WorldView
     {
         ComparisonControls();
         pathCount.Hint("Samples per pixel in the displayed frame");
-        saveStill=ActionButton("Save…",()=>_=session.TryAsync(SaveStill),"Save the displayed image without editor overlays");
+        saveStill=ActionButton(Row(Label("Save"),Icon("down",12)),()=>
+        {
+            var menu=new ContextMenu();
+            ExportMenu(menu);
+            menu.Open(saveStill);
+        },"Save the image without editor overlays");
         var done=ActionButton("Real time",()=>TraceStill(0),"Stop tracing and return to real-time lighting",true);
         var status=Column(pathCount,pathProgress);
         status.Width=155;
@@ -49,7 +54,17 @@ internal sealed partial class WorldView
         Option(entry,"Real time",()=>TraceStill(0),PathGoal==0);
         foreach (uint samples in new uint[]{8,32,128,512,2048})
             Option(entry,$"{samples} samples per pixel",()=>TraceStill(samples),PathGoal==samples,CanPathTrace);
+        ExportMenu(menu);
+    }
+
+    private bool CanSaveReference=>PathSamples>0 && PathSamples==PathGoal && Settled && !Failed && channel.OwnsDisplay;
+    private void ExportMenu(ItemsControl menu)
+    {
         Option(menu,"Save frame as PNG…",()=>_=session.TryAsync(SaveStill),enabled:Loaded && !Failed);
+        if (PathGoal==0) return;
+        var linear=Option(menu,"Save linear EXR…",()=>_=session.TryAsync(ChooseReference),enabled:CanSaveReference);
+        ToolTip.SetTip(linear,CanSaveReference ? "32-bit linear RGB before display optics and tone mapping." :
+            "Wait for the selected sample count to finish.");
     }
 
     private void ClearPaths()
@@ -124,6 +139,37 @@ internal sealed partial class WorldView
         return Math.Min(budget,PathGoal-PathSamples);
     }
 
+    private async Task ChooseReference()
+    {
+        if (!CanSaveReference || TopLevel.GetTopLevel(Area) is not Window parent) return;
+        int displayed=Presentations;
+        string view=Game ? "Game" : "Scene";
+        var name=$"{view}-{DateTime.Now:yyyyMMdd-HHmmss}-{PathSamples}spp.exr";
+        if (await Ui.Pick(parent,"Save linear EXR","*.exr",true,name) is not {} path) return;
+        if (displayed!=Presentations) throw new InvalidOperationException("The view changed while choosing a filename.");
+        await SaveReference(path);
+        session.Report("Saved "+path);
+    }
+
+    internal Task SaveReference(string path)
+    {
+        if (!CanSaveReference) throw new InvalidOperationException("Wait for the path-traced still to finish.");
+        if (!Path.GetExtension(path).Equals(".exr",StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Choose a file ending in .exr.");
+        return SaveFrame(path,temp=>queue.SaveReference(channel,temp,PathSamples));
+    }
+
+    private static async Task SaveFrame(string path,Func<string,Task> write)
+    {
+        string temporary=Path.Combine(Path.GetDirectoryName(path)!,Guid.NewGuid().ToString("N")+".tmp");
+        try
+        {
+            await write(temporary);
+            File.Move(temporary,path,true);
+        }
+        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+    }
+
     private async Task SaveStill()
     {
         if (TopLevel.GetTopLevel(Area) is not Window parent) return;
@@ -137,13 +183,7 @@ internal sealed partial class WorldView
         if (await Ui.Pick(parent,"Save frame as PNG","*.png",true,name) is not {} path) return;
         if (!Path.GetExtension(path).Equals(".png",StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Choose a file ending in .png.");
-        string temporary=Path.Combine(Path.GetDirectoryName(path)!,Guid.NewGuid().ToString("N")+".tmp");
-        try
-        {
-            await File.WriteAllBytesAsync(temporary,buffer.ToArray());
-            File.Move(temporary,path,true);
-        }
-        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+        await SaveFrame(path,temp=>File.WriteAllBytesAsync(temp,buffer.ToArray()));
         session.Report("Saved "+path);
     }
 }

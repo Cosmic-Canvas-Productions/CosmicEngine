@@ -91,6 +91,7 @@ typedef struct CosmicViewReadings {
     CosmicViewExposure exposure;
     uint32_t canPathTrace, pathSamples;
 } CosmicViewReadings;
+COSMIC_API int32_t cosmic_view_save_reference(CosmicViewport*, const char* filename, uint32_t samples);
 COSMIC_API int32_t cosmic_view_readings(CosmicViewport*, CosmicViewReadings*, uint32_t bytes);
 COSMIC_API int32_t cosmic_view_timings(CosmicViewport*, uint32_t enabled);
 COSMIC_API int32_t cosmic_view_quality(CosmicViewport*, uint32_t quality, uint32_t* applied);

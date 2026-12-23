@@ -159,6 +159,15 @@ try {
                 elseif ($tier -eq 'Volume') { $capture+=@('--gi','volume') }
                 elseif ($tier -notin 'High','Weather','Spotlight') { $capture+=@('--quality',$tier.ToLowerInvariant()) }
                 Invoke-OrbitCase "LightingPlayer-$mode-$tier" $capture 0 "$bin/Cosmic.Player/release/Cosmic.Player.exe"
+                if ($tier -like 'Reference*') {
+                    $exr="$lighting/Player/$tier.exr"
+                    $capture[$capture.IndexOf('--capture')+1]=$exr
+                    Invoke-OrbitCase "Linear-$mode-$tier" $capture 0 "$bin/Cosmic.Player/release/Cosmic.Player.exe"
+                    if ((Get-FileHash -LiteralPath $exr).Hash -ne
+                        (Get-FileHash -LiteralPath "$lighting/Studio/$tier.exr").Hash) {
+                        throw "The $tier EXR in Studio differs from Player."
+                    }
+                }
             }
             Copy-Item -LiteralPath "$lighting/Studio/Raster.screen.png" -Destination "$lighting/Frames/Raster.png"
             Copy-Item -LiteralPath "$dest/Lighting-raster/Player/High.png" -Destination "$lighting/Player/Raster.png"

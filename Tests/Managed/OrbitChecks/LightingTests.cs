@@ -259,6 +259,8 @@ internal static partial class Checks
                 Require(game.PathSamples==8 && game.Statistics.LightingMode==LightingPath.PathTracing &&
                     progress.Count>=3 && progress[0]==1 && game.Statistics.Passes.IndirectMs==0 &&
                     !s.Dirty && p.State.Revision==stamp,"Did not accumulate a full-resolution Game reference");
+                await game.SaveReference(Path.Combine(folder,"Reference.exr"));
+                Require(game.PathSamples==8,"Saving an EXR advanced the reference");
                 game.TraceStill(32);
                 await Frame(game,"Extended");
                 game.Presented-=Count;
@@ -282,6 +284,11 @@ internal static partial class Checks
                 Require(Math.Abs(game.Split-.445)<.001,"Keyboard comparison failed");
                 KeyPress(grip,Key.Left);
                 await Frame(game,"Compare");
+                await game.SaveReference(Path.Combine(folder,"Extended.exr"));
+                string duplicate=Path.Combine(folder,"Référence 32.exr");
+                await game.SaveReference(duplicate);
+                Require(File.ReadAllBytes(duplicate).SequenceEqual(File.ReadAllBytes(Path.Combine(folder,"Extended.exr"))),
+                    "Repeated EXR export changed the accumulated image");
                 Require(game.Comparing && Math.Abs(game.Split-.42)<.001 && game.Presentations==presentations &&
                     File.ReadAllBytes(Path.Combine(folder,"Compare.screen.png"))
                     .SequenceEqual(File.ReadAllBytes(Path.Combine(folder,"Extended.screen.png"))),
@@ -293,6 +300,11 @@ internal static partial class Checks
                 await Until(()=>game.PathSamples>32 || game.Failed,"Missing first batch after extension",30);
                 game.TraceStill(0);
                 await Frame(game,"AfterTrace");
+                var stalePath=Path.Combine(folder,"Stale.exr");
+                bool rejected=false;
+                try {await game.SaveReference(stalePath);}
+                catch (InvalidOperationException) {rejected=true;}
+                Require(rejected && !File.Exists(stalePath),"Exported a stale path-traced frame");
                 Require(game.PathSamples==0 && !game.Comparing && !game.HasComparison &&
                     !game.Failed && host.Queue.Allocations==allocations &&
                     File.ReadAllBytes(Path.Combine(folder,"AfterTrace.screen.png"))
@@ -410,6 +422,7 @@ internal static partial class Checks
             {
                 host.Game.TraceStill(8);
                 await Frame(host.Game,"ReferenceWeather");
+                await host.Game.SaveReference(Path.Combine(folder,"ReferenceWeather.exr"));
                 Require(host.Game.PathSamples==8 && Read()==authored && !s.Dirty,
                     "Tracing the weather preview changed camera settings");
                 host.Game.TraceStill(0);
