@@ -10,12 +10,12 @@ void TargetBatch::image(Image& out, VkExtent2D size, VkFormat format, VkImageUsa
     requests.push_back({&out, imageInfo(size, format, usage, samples, levels, depth)});
 }
 
-void TargetBatch::transient(const Image& target, const rg::Lifetime& lifetime) {
+void TargetBatch::transient(const Image& target, const rg::Lifetime& lifetime, size_t start) {
     auto request = std::ranges::find(requests, &target, &Request::target);
     if (request == requests.end() || request->first != rg::unused || lifetime.imported)
         throw std::logic_error("Invalid storage binding for " + lifetime.name);
-    request->first = lifetime.first;
-    request->last = lifetime.last;
+    request->first = start + lifetime.first;
+    request->last = start + lifetime.last;
 }
 
 void TargetBatch::separate(const Request& request) {
@@ -51,7 +51,7 @@ void TargetBatch::allocate(std::vector<VmaAllocation>& blocks) {
     }
 
     auto plan = rg::placeImages(intervals);
-    blocks.reserve(plan.size());
+    blocks.reserve(blocks.size() + plan.size());
     for (const auto& block : plan) {
         if (block.placements.size() == 1) {
             separate(*shared[block.placements.front().image]);

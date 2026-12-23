@@ -69,6 +69,7 @@ void checks(bool temporal,const char* save) {
     options.antialiasing=temporal ? AntiAliasing::Temporal : AntiAliasing::Off;
     options.denoise=false;
     options.viewportCapacity=1;
+    options.shareFrameScratch=temporal;
     Renderer renderer(OffscreenTarget{w,h},geometry,standard::shaders(geometry),options);
     auto scene=model.createScene();
     scene->add(0,glm::mat4(1),std::array{0u});

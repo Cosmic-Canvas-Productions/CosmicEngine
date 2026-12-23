@@ -593,11 +593,6 @@ const Image& FrameGraph::attachment(Slot slot, const Targets& targets) {
 }
 
 void FrameGraph::appendMemory(VmaAllocator allocator, const Targets& targets, MemoryStats& result) const {
-    for (auto block : targets.blocks) {
-        VmaAllocationInfo info{};
-        vmaGetAllocationInfo(allocator, block, &info);
-        result.transientBytes += info.size;
-    }
     // The previous-frame bindings refer to the opposite slot's histories.
     // Swapchain and shadow images are owned outside the per-frame targets.
     for (size_t i = 0; i < slots.size(); ++i) {
@@ -626,8 +621,32 @@ void FrameGraph::appendMemory(VmaAllocator allocator, const Targets& targets, Me
     }
 }
 
-void FrameGraph::allocate(Device& gpu, VkExtent2D extent, VkExtent2D output, Targets& targets, bool reuse) const {
-    TargetBatch device(gpu);
+void FrameGraph::allocate(Device& gpu, VkExtent2D extent, VkExtent2D output, std::array<Targets*,2> frames,
+                          std::vector<VmaAllocation>& blocks, bool reuse, bool serial) const {
+    // Offscreen hosts may serialize scratch access across consecutive
+    // submissions. The ordinary path still packs each slot independently.
+    const bool paired = reuse && serial;
+    if (paired) {
+        TargetBatch batch(gpu);
+        describe(batch,extent,output,*frames[0],true,0);
+        describe(batch,extent,output,*frames[1],true,schedule.steps.size());
+        batch.allocate(blocks);
+    } else {
+        for (auto* frame : frames) {
+            TargetBatch batch(gpu);
+            describe(batch,extent,output,*frame,reuse,0);
+            batch.allocate(blocks);
+        }
+    }
+    for (auto* frame : frames) {
+        frame->paired = paired && !blocks.empty();
+        if (!prepareStorage(*frame)) throw std::logic_error("Overlapping transient image lifetimes");
+    }
+}
+
+void FrameGraph::describe(TargetBatch& device, VkExtent2D extent, VkExtent2D output, Targets& targets,
+                          bool reuse, size_t start) const {
+    auto& gpu = device.gpu;
     if (denoise) targets.light.allocate(device,extent,grouped);
     if (volumeTile) targets.volume.allocate(device, extent, volumeTile);
     if (motion) targets.motion.allocate(device,output);
@@ -691,11 +710,9 @@ void FrameGraph::allocate(Device& gpu, VkExtent2D extent, VkExtent2D output, Tar
             const auto& resource = schedule.resources[i];
             if (!resource.imported && resource.first != rg::unused &&
                 (resource.kind == Kind::Color || resource.kind == Kind::Depth))
-                device.transient(attachment(slots[i], targets), resource);
+                device.transient(attachment(slots[i], targets), resource, start);
         }
     }
-    device.allocate(targets.blocks);
-    if (!prepareStorage(targets)) throw std::logic_error("Overlapping transient image lifetimes");
 }
 
 bool FrameGraph::prepareStorage(Targets& targets) const {
@@ -703,7 +720,6 @@ bool FrameGraph::prepareStorage(Targets& targets) const {
     // different schedule without reallocating the frame slot. Re-evaluate
     // the actual overlaps and every earlier access stage on a plan change.
     targets.priorStages.assign(slots.size(), 0);
-    if (targets.blocks.empty()) return true;
     std::vector<VkPipelineStageFlags2> stages(slots.size());
     for (const auto& step : schedule.steps) {
         for (const auto& use : step.barriers) {
@@ -807,6 +823,21 @@ Scope FrameGraph::resourceScope(size_t index, Access access) const {
     return result;
 }
 
+void FrameGraph::beginScratch(VkCommandBuffer cmd, const Targets& targets) const {
+    if (!targets.paired) return;
+    // The two slots can cover the same bytes with different images. All
+    // draws use one queue, including the asynchronous settle draws before
+    // readback. Finish the preceding slot before reusing its storage.
+    VkMemoryBarrier2 memory{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    memory.srcStageMask = memory.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    memory.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
+    memory.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+    VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    dependency.memoryBarrierCount = 1;
+    dependency.pMemoryBarriers = &memory;
+    vkCmdPipelineBarrier2(cmd,&dependency);
+}
+
 void FrameGraph::synchronize(VkCommandBuffer cmd, const rg::Step& step, const Targets& targets,
                              VkImage shadow, VkImage output, External bindings) const {
     if (step.barriers.empty()) return;
@@ -881,6 +912,10 @@ void FrameGraph::synchronize(VkCommandBuffer cmd, const rg::Step& step, const Ta
         default: image.image = attachment(slot,targets).handle; break;
         }
         image.srcStageMask = src.stage;
+        // Chain discard transitions to the cross-slot dependency. Keep
+        // the finer in-frame dependencies below for intra-slot aliases.
+        if (targets.paired && barrier.before == Access::Undefined)
+            image.srcStageMask |= dst.stage;
         if (barrier.before == Access::Undefined && targets.priorStages[barrier.resource]) {
             // Alias writes invalidate all subresources of this optimal
             // image. First use discards them. Order the layout transition

@@ -206,6 +206,9 @@ void CosmicViewport::build(const CosmicViewSource& input, OffscreenTarget output
         if (setup.liveEffects) setup.setEffects(cosmic::gallery::effects(environment));
         // Enable the callback once the device has reported timestamp support.
         setup.onTimings = {};
+        // This display waits for the final bitmap on each draw. Reuse
+        // working images across slots, including the settle sequence.
+        setup.shareFrameScratch = true;
         if (prepared) setup.allocationLimit=input.gpuBytes;
         renderer = std::make_unique<Renderer>(output,geometry,shaders,setup);
         size = output;

@@ -551,6 +551,10 @@ struct RendererOptions {
     // Keep the original sky available and the fog shader ready for level
     // changes. Allocate the weather and optical targets only when selected.
     bool liveEffects = false;
+    // Serialize the primary offscreen view's transient images across frame
+    // slots to save memory. Requires reuseTargets. Histories and outputs
+    // remain distinct. Windowed rendering keeps independent slots.
+    bool shareFrameScratch = false;
     RenderEffects effects() const {
         return {atmosphere,clouds,volumetrics,metering,localExposure,depthOfField,motionBlur};
     }

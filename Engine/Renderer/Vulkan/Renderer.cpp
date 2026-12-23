@@ -188,6 +188,8 @@ struct ViewportState {
     VkExtent2D requested{};
     TimingCallback timings;
     std::array<Frame, 2> frames{};
+    // Blocks can back transient images in either slot of this viewport.
+    std::vector<VmaAllocation> transientBlocks;
     vk::Buffer gatherWork;
     size_t nextFrame{};
     VkExtent2D extent{}, rasterSize{};
@@ -449,7 +451,7 @@ struct Renderer::Impl {
     void releaseTargets(ViewportState& vp);
     void releaseSurface();
     bool refreshSurface();
-    void createTargets(ViewportState& vp, Frame& frame, const vk::FrameGraph& compiled);
+    void bindTargets(ViewportState& vp, Frame& frame);
     void allocateTargets(ViewportState& vp, const vk::FrameGraph& compiled);
     void drawScene(const ViewportState& vp, Frame& frame, const View& view, std::span<const Draw> draws, bool indirect,
                    vk::FrameGraph::Command pass);
@@ -893,12 +895,13 @@ void Renderer::Impl::releaseTargets(ViewportState& vp) {
         device.destroy(frame.targets.decalAge);
         device.destroy(frame.targets.texture);
         frame.outputReady = false;
-        // All image views and aliasing images must die before the memory.
-        for (auto block : frame.targets.blocks) vmaFreeMemory(device.allocator, block);
-        frame.targets.blocks.clear();
+        frame.targets.paired = false;
         frame.targets.priorStages.clear();
         frame.display.reset();
     }
+    // This also covers a failure partway through binding the second slot.
+    for (auto block : vp.transientBlocks) vmaFreeMemory(device.allocator, block);
+    vp.transientBlocks.clear();
 }
 
 void Renderer::Impl::releaseSurface() {
@@ -1112,8 +1115,7 @@ void Renderer::Impl::setDisplayPass(DisplayPass pass, VkFormat target) {
     if (profile) std::cout << "cosmic.display uses " << post->name << '\n';
 }
 
-void Renderer::Impl::createTargets(ViewportState& vp, Frame& frame, const vk::FrameGraph& compiled) {
-    compiled.allocate(device, vp.rasterSize, vp.extent, frame.targets, reuseTargets);
+void Renderer::Impl::bindTargets(ViewportState& vp, Frame& frame) {
     if (vp.offscreen)
         device.image(frame.targets.texture,vp.extent,format,VK_IMAGE_USAGE_SAMPLED_BIT |
                      VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,VK_SAMPLE_COUNT_1_BIT);
@@ -1245,8 +1247,10 @@ void Renderer::Impl::allocateTargets(ViewportState& vp, const vk::FrameGraph& co
     if (!vp.reference && filter.queue)
         device.localBuffer(vp.gatherWork,vk::RayQueue::bytes(vp.rasterSize),
                            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
-    for (auto& frame : vp.frames)
-        createTargets(vp, frame, compiled);
+    const bool share = vp.offscreen && &vp == &primary && graphics.requested.shareFrameScratch;
+    compiled.allocate(device,vp.rasterSize,vp.extent,{&vp.frames[0].targets,&vp.frames[1].targets},
+                      vp.transientBlocks,reuseTargets,share);
+    for (auto& frame : vp.frames) bindTargets(vp,frame);
     if (effects.metering) {
         for (size_t i = 0; i < vp.frames.size(); ++i)
             effects.metering.bind(device, vp.frames[i].cameraPasses.meter, vp.frames[i].targets.linearSource(), vp.frames[1-i].cameraPasses.meter);
@@ -1465,6 +1469,7 @@ void Renderer::Impl::record(ViewportState& vp, Frame& frame, const BackBuffer& o
     frame.display = post;
     auto cmd = frame.cmd;
     if (timed) frame.profiler.begin(cmd,plan);
+    compiled.beginScratch(cmd,frame.targets);
     if (vp.offscreen && !frame.outputReady)
         vk::prepareSample(cmd,frame.targets.texture.handle,0,rg::Access::Undefined);
     const auto& targets = frame.targets.ao;
@@ -2985,6 +2990,11 @@ MemoryStats Renderer::memoryStats() const {
     }
     auto account = [&](const ViewportState& vp) {
         if (!vp.targetPlan) return;
+        for (auto block : vp.transientBlocks) {
+            VmaAllocationInfo info{};
+            vmaGetAllocationInfo(impl->device.allocator,block,&info);
+            result.transientBytes += info.size;
+        }
         if (vp.gatherWork.allocation) {
             VmaAllocationInfo info{};
             vmaGetAllocationInfo(impl->device.allocator,vp.gatherWork.allocation,&info);

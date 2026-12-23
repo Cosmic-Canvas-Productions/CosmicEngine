@@ -42,6 +42,7 @@ void exercise(bool rays) {
     std::optional<cc::LevelUpload> first(std::in_place,std::move(selected),stage);
     cosmic::RendererOptions options;
     options.validate=true;
+    options.shareFrameScratch=rays;
     options.rays=rays ? cosmic::RayMode::Automatic : cosmic::RayMode::Off;
     options.ambient=cosmic::AmbientMode::Off;
     options.antialiasing=cosmic::AntiAliasing::Off;

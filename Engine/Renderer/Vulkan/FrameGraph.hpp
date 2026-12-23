@@ -19,7 +19,7 @@ inline constexpr std::array gbufferFormats{
 inline constexpr auto readOnlyDepth = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
 
 struct Targets {
-    std::vector<VmaAllocation> blocks;
+    bool paired{};
     std::vector<VkPipelineStageFlags2> priorStages;
     Image hdr, depth, msaa, ids, resolved, scaleState, texture, decalAge;
     VolumeTargets volume;
@@ -47,6 +47,7 @@ struct FrameFeatures {
 
 // Compile once per combination of enabled passes. No swapchain handles,
 // frame-specific allocations or draw spans are retained by a plan.
+class TargetBatch;
 struct Scope;
 class FrameGraph {
 public:
@@ -80,7 +81,9 @@ public:
     Command command(const rg::Step& step) const { return commands[step.pass]; }
     uint32_t gridIndex(const rg::Step& step) const { return uint32_t(step.pass - firstGrid); }
     uint32_t opticalIndex(const rg::Step& step) const { return uint32_t(step.pass - firstOptical); }
-    void allocate(Device& device, VkExtent2D raster, VkExtent2D output, Targets& targets, bool reuse) const;
+    void allocate(Device& device, VkExtent2D raster, VkExtent2D output, std::array<Targets*,2> frames,
+                  std::vector<VmaAllocation>& blocks, bool reuse, bool serial) const;
+    void beginScratch(VkCommandBuffer cmd, const Targets& targets) const;
     bool prepareStorage(Targets& targets) const;
     void appendMemory(VmaAllocator allocator, const Targets& targets, MemoryStats& result) const;
     void synchronize(VkCommandBuffer cmd, const rg::Step& step, const Targets& targets,
@@ -99,6 +102,8 @@ private:
                       PupilRanges, NearBlur, FarBlur, Defocused, MotionTiles, MotionArea, MotionResult,
                       PickIds, PickDepth, PickReadback, TextureFeedback, GridBuild, GridHorizontal, GridVertical,
                       LensFirst, LensLast = LensFirst + OpticalTargets::passes - 1, Count };
+    void describe(TargetBatch& device, VkExtent2D raster, VkExtent2D output, Targets& targets,
+                  bool reuse, size_t start) const;
     static size_t channel(Slot slot) { return size_t(slot) - size_t(Slot::Base); }
     static const Image& attachment(Slot slot, const Targets& targets);
     bool deferred, reference, denoise, taa, upscale, computeReference;

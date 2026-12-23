@@ -279,6 +279,7 @@ void switchEffects(RayMode mode, unsigned workers, bool persist) {
     RendererOptions opts;
     opts.validate=true;
     opts.liveEffects=true;
+    opts.shareFrameScratch=true;
     opts.path=RenderPath::Visibility;
     opts.rays=mode;
     opts.gi=cache ? GlobalIllumination::SurfaceCache : GlobalIllumination::Automatic;
@@ -348,14 +349,20 @@ void switchEffects(RayMode mode, unsigned workers, bool persist) {
 
     opts.setEffects(wet);
     opts.liveEffects=false;
+    opts.shareFrameScratch=false;
     using Clock=std::chrono::steady_clock;
     auto start=Clock::now();
     const auto milliseconds=[&]{ return std::chrono::duration<double,std::milli>(Clock::now()-start).count(); };
     double launch{};
+    // Compare the embedded view with a fresh renderer whose two slots
+    // have independent scratch, including seven queued settle draws.
+    MemoryStats separate;
     const auto reference=[&] {
         Renderer fresh(target,geometry,programs,opts);
         launch=milliseconds();
-        return capture(fresh,rain);
+        auto image=capture(fresh,rain);
+        separate=fresh.memoryStats();
+        return image;
     }();
     require(reference!=baseline,"Weather had no visible effect");
     const auto automatic=reading;
@@ -370,6 +377,17 @@ void switchEffects(RayMode mode, unsigned workers, bool persist) {
         require(renderer.setEffects(wet) && !renderer.setEffects(wet),"Repeated weather change reallocated passes");
         const auto switchMs=milliseconds();
         require(capture(renderer,rain)==reference && reading==automatic,"Live and fresh weather frames disagree");
+        const auto paired=renderer.memoryStats();
+        require(paired.transientBytes<=separate.transientBytes,"Shared scratch grew the working set");
+        for (const auto& attachment:separate.attachments) {
+            if (!attachment.history) continue;
+            const auto match=std::ranges::find(paired.attachments,attachment.name,&AttachmentMemory::name);
+            require(match!=paired.attachments.end() && match->bytes==attachment.bytes &&
+                    match->images==attachment.images && match->history && !match->shared,
+                    "A published image or history shared transient storage");
+        }
+        std::cout << "Offscreen transient bytes separate=" << separate.transientBytes
+                  << " paired=" << paired.transientBytes << '\n';
         auxiliary(rain);
         if (!round) peak=bytes();
         else require(bytes()==peak,"Repeated weather switch leaked allocations");
