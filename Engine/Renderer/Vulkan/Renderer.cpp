@@ -2644,7 +2644,20 @@ void Renderer::recreateSurface() {
 
 void Renderer::resize(OffscreenTarget output) {
     if (impl->window) throw std::logic_error("A window supplies its own size");
-    impl->primary.requested = impl->checkedExtent(output.width,output.height);
+    const auto extent = impl->checkedExtent(output.width,output.height);
+    auto& r = *impl;
+    if (r.primary.requested.width == extent.width && r.primary.requested.height == extent.height) return;
+    r.primary.requested = extent;
+    // Publication can occur before the active view draws at this size.
+    // Keep uploaded geometry and pipelines. Only the unpublished targets
+    // are obsolete, and no submission has ever used those images.
+    if (auto* next = r.preparing.get(); next && next->initialized) {
+        next->primary.requested = extent;
+        if (next->stagedTargets) {
+            next->releaseTargets(next->primary);
+            next->stagedTargets = false;
+        }
+    }
 }
 void Renderer::setAllocationLimit(uint64_t bytes) {
     if (graphics->device.allocationLimit!=bytes) {

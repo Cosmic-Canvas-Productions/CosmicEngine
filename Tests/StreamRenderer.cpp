@@ -174,6 +174,28 @@ void exercise(bool rays) {
     check(!pool.activeBytes() && !live.assets(),"The fixed GPU binding retained CPU pages");
     a.setCatalog(a.revision(),pool.catalog());
     check(capture(a)==expected && !pool.activeBytes(),"Releasing CPU payload changed presentation");
+    // A prepared binding may own complete attachments for the current
+    // extent. Resize after it becomes ready, without an intervening draw.
+    cc::LevelUpload resized(pool.prepare(b.document()),stage);
+    cosmic::JobScheduler jobs(2);
+    (void)resized.prepareSurface(renderer.surfacePlan(),jobs,128ull<<20);
+    for (int i=0;;++i) {
+        const auto step=live.prepare(renderer,resized,32ull<<20).stage;
+        if (step==cosmic::GeometryStage::Ready) break;
+        check(i<31 && step!=cosmic::GeometryStage::Direct,"Resize test did not stage a binding");
+        live.publish(a);
+        check(renderer.render(start,live.target()),"Missing frame during resize preparation");
+    }
+    renderer.resize(cosmic::OffscreenTarget{281,159});
+    check(live.prepare(renderer,resized,32ull<<20).stage==cosmic::GeometryStage::Ready,
+          "Resize restarted geometry uploads");
+    renderer.resize(cosmic::OffscreenTarget{277,149});
+    live.replace(renderer,b,resized);
+    live.publish(b);
+    const auto mapped=renderer.renderMappedDisplay(start,live.target());
+    const auto size=renderer.memoryStats();
+    check(mapped.size()==277*149 && size.width==277 && size.height==149,
+          "Prepared level replacement reverted an offscreen resize");
     std::cout << "Level swap preserved pixels after a failed graphics upload and a return. CPU payload peak "
               << pool.peakBytes() << ", upload " << stage << ", GPU steady " << after << " bytes.\n";
 }
