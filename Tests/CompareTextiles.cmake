@@ -54,6 +54,13 @@ render(edge-seek ${edge} --first-frame 24 --frames 7)
 # the same world pose. The motion mask excludes uncovered sky.
 set(atSpeed --rays hardware --fps 30 --frames 31)
 render(flow ${atSpeed} --debug velocity --visibility)
+# In this fixed camera, identify the background revealed when the cloth
+# moves away between frames 29 and 30. Exclude the sky and folds that
+# still belong to moving material.
+set(mask --rays off --visibility --fps 30)
+render(old-flow ${mask} --first-frame 28 --frames 2 --debug velocity)
+render(old-depth ${mask} --first-frame 29 --frames 1 --debug depth)
+render(new-depth ${mask} --first-frame 30 --frames 1 --debug depth)
 render(moving ${atSpeed} --taa on)
 render(reconstructed ${atSpeed} --taa on --render-scale .6666667)
 render(truth --rays hardware --path-trace --spp 8 --seed 237 --scene-time 1 --frames 64)

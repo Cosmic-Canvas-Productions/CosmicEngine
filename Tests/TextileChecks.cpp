@@ -84,29 +84,46 @@ int checkTextiles(const std::string& prefix) {
 
     const auto mask = read("flow"), truth = read("truth");
     require(truth.samples == 512,"Missing cloth reference samples");
-    auto motionQuality = [&](const char* name, double limit) {
+    const auto oldMask = read("old-flow"), oldDepth = read("old-depth"), newDepth = read("new-depth");
+    auto speed = [](vec3 v) { return std::max(std::abs(v.r-v.b),std::abs(v.g-v.b)); };
+    auto motionQuality = [&](const char* name, double limit, double revealLimit, double tailLimit) {
         const auto image = read(name);
         require(image.gain == truth.gain && !image.samples,"Wrong moving cloth exposure");
-        size_t pixels = 0;
-        double total = 0, target = 0, stops = 0;
+        size_t pixels = 0, revealed = 0, outliers = 0;
+        double total = 0, target = 0, stops = 0, revealError = 0;
         for (size_t i = 0; i < mask.rgb.size(); ++i) {
             const auto v = mask.rgb[i];
-            if (v.b <= 0.01f || std::max(std::abs(v.r-v.b),std::abs(v.g-v.b)) <= 0.009f) continue;
+            if (v.b <= 0.01f) continue;
             const double y = LinearCapture::luma(image.rgb[i]);
             const double ref = LinearCapture::luma(truth.rgb[i]);
-            total += y;
-            target += ref;
-            stops += std::abs(std::log2((y+0.002)/(ref+0.002)));
-            ++pixels;
+            const double error = std::abs(std::log2((y+0.002)/(ref+0.002)));
+            if (speed(v) > 0.009f) {
+                total += y;
+                target += ref;
+                stops += error;
+                ++pixels;
+            } else if (speed(v) < 0.0005f && speed(oldMask.rgb[i]) > 0.009f &&
+                       newDepth.rgb[i].r > oldDepth.rgb[i].r+0.01f) {
+                // Both masks are unjittered. A jump in log depth rules out
+                // cloth that simply stopped moving in screen space.
+                revealError += error;
+                outliers += error > 1;
+                ++revealed;
+            }
         }
         require(pixels > 25000 && target > 1,"Missing moving textile samples");
         std::cout << name << " cloth energy " << total/target << ", log error " << stops/pixels
                   << " over " << pixels << " moving pixels\n";
         require(total/target > 0.85 && total/target < 1.07 && stops/pixels < limit,
                 "Temporal reconstruction lost moving cloth illumination");
+        require(revealed > 1000,"Missing newly exposed background samples");
+        std::cout << name << " revealed background MAE " << revealError/revealed << " over " << revealed
+                  << " pixels, more than one stop off " << outliers << '\n';
+        require(revealError/revealed < revealLimit && outliers < tailLimit*revealed,
+                "Lighting failed to recover behind moving cloth");
     };
-    motionQuality("moving",0.38);
-    motionQuality("reconstructed",0.505);
+    motionQuality("moving",0.38,0.62,0.20);
+    motionQuality("reconstructed",0.505,0.77,0.27);
 
     Sponza scene{sponza::Fabric::Both,-1,true,{},1,0.55f,{},true};
     require(scene.panels.size() == 7 && scene.deformation,"Missing animated decorations");
