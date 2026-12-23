@@ -28,11 +28,15 @@ float3 lightHit(uint slot, float3 normal, float3 p, float3 previous, float previ
 // Resolve the same alpha-over mesh layers as the camera. One independent
 // uniform variate partitions the unit interval by front-to-back coverage.
 // A rejected layer leaves the original medium segment and MIS PDFs intact.
-RayContact coveredCameraHit(float3 start, float3 direction, float minimum, float width,
-                            float spread, float selectLayer) {
+RayContact coveredCameraHit(float3 start, float3 direction, float minimum, float maximum,
+                            float width, float spread, float selectLayer) {
+    if (minimum >= maximum) {
+        RayContact miss = {maximum,0xffffffffu,0,float2(0),false};
+        return miss;
+    }
     const uint receiver = surfaceMask | paneMask;
     [loop] for (uint layer = 0; layer < 32; ++layer) {
-        RayContact hit = traceSurface(start,direction,minimum,150,receiver | decalMask);
+        RayContact hit = traceSurface(start,direction,minimum,maximum,receiver | decalMask);
         if (!hit.valid() || hit.pane) return hit;
         float4 material = materials[drawPackets[hit.packet].z];
         if (material.y != 3) return hit;
@@ -46,9 +50,9 @@ RayContact coveredCameraHit(float3 start, float3 direction, float minimum, float
         selectLayer = min((selectLayer-coverage)/(1-coverage),asfloat(0x3f7fffffu));
         // Step by one positive ULP. A fixed world-space bias would skip
         // shallow receiver surfaces immediately behind a rejected decal.
-        minimum = min(150.0,asfloat(asuint(hit.t)+1u));
+        minimum = min(maximum,asfloat(asuint(hit.t)+1u));
     }
-    return traceSurface(start,direction,minimum,150,receiver);
+    return traceSurface(start,direction,minimum,maximum,receiver);
 }
 
 float4 traceCameraSample(uint2 pixel, uint index) {
@@ -79,7 +83,8 @@ float4 traceCameraSample(uint2 pixel, uint index) {
     float3 offset = normalize(right) * lens.x + normalize(down) * lens.y;
     float3 start = eye + offset;
     float3 direction = normalize(image * object.focusDistance - offset);
-    float minDistance = 0.05 / dot(forward, direction);
+    float2 clip = cameraInterval(forward,direction);
+    float minDistance = clip.x, cameraReach = clip.y;
     float spread = 2 * camera.texel.y / length(down);
     float width = 0;
     float depth = 150;
@@ -94,7 +99,7 @@ float4 traceCameraSample(uint2 pixel, uint index) {
         // Mesh emitters are visible at every bounce. The spherical
         // comparison mode excludes its decorative shells on secondary rays.
         RayContact hit;
-        if (bounce == 0) hit = coveredCameraHit(start,direction,minDistance,width,spread,nextPair(overlays).x);
+        if (bounce == 0) hit = coveredCameraHit(start,direction,minDistance,cameraReach,width,spread,nextPair(overlays).x);
         else hit = traceSurface(start,direction,minDistance,150,transportMask);
         if (step == 0 && hit.valid()) depth = dot(forward, direction) * hit.t;
         float interaction;
@@ -134,11 +139,14 @@ float4 traceCameraSample(uint2 pixel, uint index) {
             throughput *= sum;
             minDistance = 0.0001;
             if (nextPair(rng).x * sum < rt.x) {
+                cameraReach = 150; // A reflected ray starts a new segment.
                 direction = reflect(direction,face);
                 start = rayStart(p,face);
                 previousPDF = 0; // No explicit connection through a mirror.
                 previousVertex = p;
             } else {
+                // A straight-through ray retains the same far plane.
+                cameraReach = max(0,cameraReach-hit.t);
                 // Preserve both previousVertex and the directional density.
                 // NEE uses deterministic T, continuation samples T / (R+T).
                 // Both MIS evaluations use the same unmodified densities.

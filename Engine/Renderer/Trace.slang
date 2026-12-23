@@ -19,6 +19,12 @@ struct RayContact {
     bool valid() { return packet != 0xffffffffu; }
 };
 
+// CameraFrame clips against planes normal to the optical axis. Ray
+// traversal measures metres along a normalized, possibly off-axis ray.
+float2 cameraInterval(float3 forward, float3 direction) {
+    return float2(.05,150.0) / max(1e-6,dot(forward,direction));
+}
+
 #include "Coverage.slang"
 // The default accepts arbitrary interleaved opaque and masked materials.
 // Opaque-only assets specialize the candidate path out at pipeline creation.

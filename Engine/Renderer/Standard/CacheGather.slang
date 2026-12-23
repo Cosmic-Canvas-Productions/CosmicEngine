@@ -5,7 +5,8 @@
 #endif
 
 float4 inspectCache(float3 direction) {
-    RayContact hit = traceSurface(object.eyeTime.xyz, direction, 0.05, 150, surfaceMask);
+    float2 clip = cameraInterval(object.viewProjection[3].xyz,direction);
+    RayContact hit = traceSurface(object.eyeTime.xyz, direction, clip.x, clip.y, surfaceMask);
     if (!hit.valid()) return float4(0,0,0,1);
     float kind = materials[drawPackets[hit.packet].z].y;
     if (kind != 0 && !sheetKind(kind)) return float4(0.06,0.16,0.6,1);

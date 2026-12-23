@@ -204,18 +204,20 @@ float4 lightingPS(Pixel pixel) : SV_Target {
         // Compare the local interface model with the actual light connection.
         float4 farPoint = mul(camera.inverseViewProjection,float4(pixel.uv*2-1,0,1));
         float3 d = normalize(farPoint.xyz-object.eyeTime.xyz*farPoint.w);
-        RayContact hit = traceSurface(object.eyeTime.xyz,d,0.05,150,transportMask);
+        float2 clip = cameraInterval(object.viewProjection[3].xyz,d);
+        RayContact hit = traceSurface(object.eyeTime.xyz,d,clip.x,clip.y,transportMask);
         if (!hit.pane) return float4(0,0,0,1);
         float3 n;
         float2 rt = hitPane(hit,d,n);
-        RayContact receiver = traceSurface(object.eyeTime.xyz,d,0.05,150,shadowMask);
+        RayContact receiver = traceSurface(object.eyeTime.xyz,d,clip.x,clip.y,shadowMask);
         float tr = beamVisibility(object.eyeTime.xyz,d,max(hit.t+0.0004,receiver.t-0.0001));
         return float4(rt,tr,1);
     }
     if (camera.debug == 15 || camera.debug == 16 || (camera.debug >= 30 && camera.debug <= 32)) {
         float4 farPoint = mul(camera.inverseViewProjection, float4(pixel.uv * 2 - 1, 0, 1));
         float3 direction = normalize(farPoint.xyz - object.eyeTime.xyz * farPoint.w);
-        RayContact hit = traceSurface(object.eyeTime.xyz, direction, 0.05, 150.0,
+        float2 clip = cameraInterval(object.viewProjection[3].xyz,direction);
+        RayContact hit = traceSurface(object.eyeTime.xyz, direction, clip.x, clip.y,
                                       camera.debug == 32 ? shadowMask : surfaceMask);
         if (!hit.valid()) return float4(0,0,0,1);
         if (camera.debug == 30 || camera.debug == 32) return float4(hit.t, hit.barycentric, 1);

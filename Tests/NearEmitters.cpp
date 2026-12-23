@@ -1,3 +1,4 @@
+#include <Renderer/Camera.hpp>
 #include <Renderer/Emitters.hpp>
 #include <Renderer/StandardModel.hpp>
 #include "LinearCapture.hpp"
@@ -212,7 +213,7 @@ void glassReflection(RayMode mode) {
     const std::array sources{MeshSource{quad,indices}};
     const std::array<uint8_t,4> color{255,255,255,255}, surface{128,128,255,0};
     const std::array layers{TextureLayer{{1,color},{1,surface}}};
-    const std::array materials{glass(0,{1.5f,0,0}),meshEmitter(0)};
+    const std::array materials{glass(0,{1.5f,0,0}),meshEmitter(0),glass(0,{1.f,0,0})};
     Model model(sources,layers,materials,0);
     auto world = model.createScene();
     glm::mat4 transform(1);
@@ -259,6 +260,46 @@ void glassReflection(RayMode mode) {
               << ", relative RMS " << rms << ", worst pixel " << peak << std::endl;
     require(std::abs(energy-1) < .004 && rms < .005 && peak < .02,
             "Unstable double reflection or a missed shared edge");
+
+    if (!renderer.canPathTrace()) return;
+    // A front-facing luminous card fills the frustum. Its corners can be
+    // further than 150 m from the eye while still inside the far plane.
+    // Passing through a clear pane must not restart that clip interval.
+    auto clip = [&](float distance, bool pane) {
+        auto scene = model.createScene();
+        glm::mat4 scale(1);
+        const float side=.55f*distance;
+        scale[0].x=scale[1].y=side;
+        scale[3].z=-distance;
+        scene->add(0,scale,std::array{1u});
+        if (pane) {
+            scale[3].z=-31;
+            scene->add(0,scale,std::array{2u});
+        }
+        auto lights=emitters.build(*scene,glm::vec3(1.2f*side*side),140);
+        auto camera=View{{0,0,0},{0,0,-1},.6f,0};
+        camera.cut=true;
+        camera.lighting.sunLux=camera.lighting.skyLux=camera.lighting.ev100=0;
+        lights.bind(camera.lighting);
+        const bool inside=distance>CameraFrame::nearPlane && distance<CameraFrame::farPlane;
+        double worst=0;
+        for (bool reference : {false,true}) {
+            renderer.setPathTracing(reference);
+            require(renderer.render(camera,*scene,file.path.c_str()),"Clip plane capture failed");
+            LinearCapture frame(file.path,width,height);
+            for (auto pixel : frame.rgb) {
+                const auto y=LinearCapture::luma(pixel);
+                require(std::isfinite(y),"Invalid clip plane radiance");
+                worst=std::max(worst,std::abs(double(y)-double(inside)));
+            }
+        }
+        std::cout << "Panel depth " << distance << ", pane " << pane << ", worst error " << worst << std::endl;
+        require(worst<.005,"Camera rays disagree with raster clip planes");
+    };
+    clip(145,false);
+    clip(151,false);
+    clip(151,true);
+    clip(.047f,false);
 }
 } // namespace
 
