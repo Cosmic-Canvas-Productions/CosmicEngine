@@ -188,6 +188,7 @@ struct ViewportState {
     VkExtent2D requested{};
     TimingCallback timings;
     std::array<Frame, 2> frames{};
+    vk::Buffer gatherWork;
     size_t nextFrame{};
     VkExtent2D extent{}, rasterSize{};
     const vk::FrameGraph* targetPlan{};
@@ -869,6 +870,7 @@ void Renderer::Impl::initFrame(Frame& frame, bool offscreen) {
 
 void Renderer::Impl::releaseTargets(ViewportState& vp) {
     vp.targetPlan = nullptr;
+    device.destroy(vp.gatherWork);
     vp.demand.scene = 0;
     for (auto& frame : vp.frames) {
         frame.feedback.scene = 0;
@@ -1237,6 +1239,9 @@ bool Renderer::Impl::refreshSurface() try {
 }
 
 void Renderer::Impl::allocateTargets(ViewportState& vp, const vk::FrameGraph& compiled) {
+    if (!vp.reference && filter.queue)
+        device.localBuffer(vp.gatherWork,vk::RayQueue::bytes(vp.rasterSize),
+                           VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
     for (auto& frame : vp.frames)
         createTargets(vp, frame, compiled);
     if (effects.metering) {
@@ -1252,7 +1257,7 @@ void Renderer::Impl::allocateTargets(ViewportState& vp, const vk::FrameGraph& co
             else
                 vp.frames[i].deferred.bindTargets(device, vp.frames[i].targets, prior.ao.history);
             if (!vp.reference && filter)
-                vp.frames[i].targets.light.bind(device, vp.frames[i].rays.set, prior.light);
+                vp.frames[i].targets.light.bind(device, vp.frames[i].rays.set, prior.light, vp.gatherWork.handle);
             if (!vp.reference && temporal)
                 temporal.bind(device, vp.frames[i].resolveColor, sampler, vp.frames[i].targets, prior);
         }
@@ -1533,7 +1538,7 @@ void Renderer::Impl::record(ViewportState& vp, Frame& frame, const BackBuffer& o
             const VkDescriptorSet sets[] = {materials.set, frame.sceneData.set, frame.deferred.set, frame.rays.set};
             const auto operation = vk::FilterStep(uint32_t(compiled.command(step)) - uint32_t(Command::Gather));
             filter.record(cmd, operation, sceneLayout, vp.rasterSize, frame.targets.light, frame.camera, view, sets,
-                          frame.surfaces.sunCells);
+                          vp.gatherWork.handle,frame.surfaces.sunCells);
             break;
         }
         case Command::MediumTransport: {
@@ -2942,13 +2947,19 @@ MemoryStats Renderer::memoryStats() const {
         result.height = impl->primary.extent.height;
         result.rasterWidth = impl->primary.rasterSize.width;
         result.rasterHeight = impl->primary.rasterSize.height;
-        for (const auto& frame : impl->primary.frames)
-            impl->primary.targetPlan->appendMemory(impl->device.allocator, frame.targets, result);
     }
-    for (const auto& vp : impl->viewports)
-        if (vp->targetPlan)
-            for (const auto& frame : vp->frames)
-                vp->targetPlan->appendMemory(impl->device.allocator,frame.targets,result);
+    auto account = [&](const ViewportState& vp) {
+        if (!vp.targetPlan) return;
+        if (vp.gatherWork.allocation) {
+            VmaAllocationInfo info{};
+            vmaGetAllocationInfo(impl->device.allocator,vp.gatherWork.allocation,&info);
+            result.rayQueueBytes += info.size;
+        }
+        for (const auto& frame : vp.frames)
+            vp.targetPlan->appendMemory(impl->device.allocator,frame.targets,result);
+    };
+    account(impl->primary);
+    for (const auto& vp : impl->viewports) account(*vp);
     return result;
 }
 

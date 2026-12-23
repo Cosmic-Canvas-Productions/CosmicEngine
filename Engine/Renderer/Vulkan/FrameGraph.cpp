@@ -589,11 +589,6 @@ const Image& FrameGraph::attachment(Slot slot, const Targets& targets) {
 }
 
 void FrameGraph::appendMemory(VmaAllocator allocator, const Targets& targets, MemoryStats& result) const {
-    if (targets.light.work.allocation) {
-        VmaAllocationInfo info{};
-        vmaGetAllocationInfo(allocator,targets.light.work.allocation,&info);
-        result.rayQueueBytes += info.size;
-    }
     for (auto block : targets.blocks) {
         VmaAllocationInfo info{};
         vmaGetAllocationInfo(allocator, block, &info);

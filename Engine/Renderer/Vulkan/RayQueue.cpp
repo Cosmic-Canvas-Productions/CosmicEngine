@@ -35,7 +35,7 @@ bool RayQueue::supported(const Device& device, const RayShaders& shaders, uint32
         limits.maxComputeWorkGroupSize[0] < 64 || limits.maxComputeWorkGroupSize[1] < 16 ||
         limits.maxDescriptorSetStorageImages < 2 || limits.maxPerStageDescriptorStorageImages < 2 ||
         limits.maxPerStageDescriptorStorageBuffers <= sceneBuffers || limits.maxDescriptorSetStorageBuffers <= sceneBuffers ||
-        device.maxStorageRange < bytes({width,height})) return false;
+        device.maxStorageRange < bytes({2*width,2*height})) return false;
     VkImageFormatProperties support{};
     const auto usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
     return vkGetPhysicalDeviceImageFormatProperties(device.gpu,hdrFormat,VK_IMAGE_TYPE_2D,VK_IMAGE_TILING_OPTIMAL,
@@ -72,12 +72,11 @@ void RayQueue::record(VkCommandBuffer cmd, VkExtent2D extent, VkBuffer work, con
             const auto w = std::min(extent.width-x,tile.width), h = std::min(extent.height-y,tile.height);
             const Push push{camera,{view.eye,view.time},specialized,x,y,w*h};
             vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(push),&push);
-            // Never clear a counter while a previous region is reading it.
-            // Only the four counters need initialization. Every address
-            // below a published count gets written by classification.
-            if (x || y)
-                sync(cmd,compute,read | write,compute | VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-                     write | VK_ACCESS_2_TRANSFER_WRITE_BIT);
+            // The previous reader can be in another submission on this
+            // queue. Protect both the counter clear and list overwrite,
+            // including the first region of each frame.
+            sync(cmd,compute,read | write,compute | VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                 write | VK_ACCESS_2_TRANSFER_WRITE_BIT);
             vkCmdFillBuffer(cmd,work,0,16,0);
             sync(cmd,VK_PIPELINE_STAGE_2_TRANSFER_BIT,VK_ACCESS_2_TRANSFER_WRITE_BIT,compute,read | write);
             vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,classify);

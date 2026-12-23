@@ -5,16 +5,16 @@
 
 namespace cosmic::vk {
 
-// Transient ray lists live inside the indirect lighting pass. The two
-// fenced frame slots own separate scratch buffers. Reuse fixed-size
-// regions within a frame so the memory bound also holds at 4K and above.
+// A viewport owns one scratch list. The total allocation stays within
+// the previous two-slot budget, even for narrow or panoramic targets.
 struct RayQueue {
     static constexpr uint32_t width = 2048, height = 1024;
     // GroupedGather.slang embeds both budgets in the local x field.
     // Tile reuse additionally relies on a 16x16-aligned origin.
     static_assert(width <= (1u << 14) && height <= (1u << 16) && width%16 == 0 && height%16 == 0);
     static constexpr uint32_t capacity(VkExtent2D extent) {
-        return std::min(width,extent.width) * std::min(height,extent.height);
+        const uint32_t budget = 2 * std::min(width,extent.width) * std::min(height,extent.height);
+        return uint32_t(std::min<VkDeviceSize>(budget,VkDeviceSize(extent.width)*extent.height));
     }
     static constexpr VkDeviceSize bytes(VkExtent2D extent) {
         return 16ull + 8ull * capacity(extent);
@@ -23,7 +23,7 @@ struct RayQueue {
         // Spend the same allocation on fewer, full-width dispatches. Only
         // the final partial workgroup can cross a viewport boundary.
         if (extent.width && extent.width <= (1u << 14)) {
-            const auto rows = capacity(extent)/extent.width;
+            const auto rows = std::min(1u << 16,capacity(extent)/extent.width);
             if (rows == extent.height) return extent;
             if (rows >= 16) return {extent.width, rows/16*16};
         }

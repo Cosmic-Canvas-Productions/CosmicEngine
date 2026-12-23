@@ -19,7 +19,7 @@ endfunction()
 # Two full-width bands with an odd width and a 65-row final band.
 # Exercise short histories, both material queues, wet reflections and a
 # camera cut with all rays scheduled before history becomes available.
-compare_gather(regions 2113x1057 --quality high --frames 15 --tour --at 24
+compare_gather(regions 3105x1409 --quality high --frames 15 --tour --at 24
     --garden both --fabric both --breeze 3.8 2.3 --wet 0.6 --puddles 0.9 --fog .003)
 if(unavailable)
     return()

@@ -19,12 +19,9 @@ void LightTargets::allocate(TargetBatch& device, VkExtent2D extent, bool grouped
         add(raw[i],grouped && i < 2 ? VK_IMAGE_USAGE_STORAGE_BIT : 0);
     for (auto& img : history) add(img);
     for (auto& img : filtered) add(img);
-    if (grouped)
-        device.gpu.localBuffer(work,RayQueue::bytes(extent),VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-                                                          VK_BUFFER_USAGE_TRANSFER_DST_BIT);
 }
 
-void LightTargets::bind(Device& device, VkDescriptorSet set, const LightTargets& prior) const {
+void LightTargets::bind(Device& device, VkDescriptorSet set, const LightTargets& prior, VkBuffer work) const {
     // Keep in sync with LightTargets.slang. Each shader statically uses
     // only its input attachments, never the active render targets.
     std::array<VkDescriptorImageInfo, LightingFilter::bindingCount+2> info{};
@@ -46,8 +43,8 @@ void LightTargets::bind(Device& device, VkDescriptorSet set, const LightTargets&
     add(prior.history);
     add(history);
     add(filtered);
-    VkDescriptorBufferInfo list{work.handle,0,VK_WHOLE_SIZE};
-    if (work.handle) {
+    VkDescriptorBufferInfo list{work,0,VK_WHOLE_SIZE};
+    if (work) {
         // The raw pair becomes sampled only after the graph transitions
         // the compute outputs to their temporal reconstruction layouts.
         for (uint32_t j = 0; j < 2; ++j) {
@@ -72,7 +69,6 @@ void LightTargets::bind(Device& device, VkDescriptorSet set, const LightTargets&
 }
 
 void LightTargets::destroy(Device& device) {
-    device.destroy(work);
     for (auto& img : raw) device.destroy(img);
     for (auto& img : filtered) device.destroy(img);
     for (auto& img : history) device.destroy(img);
@@ -98,10 +94,10 @@ void LightingFilter::init(Device& device, PipelineBatch& batch, VkPipelineLayout
 
 void LightingFilter::record(VkCommandBuffer cmd, FilterStep step, VkPipelineLayout layout, VkExtent2D extent,
                             const LightTargets& targets, const glm::mat4& camera, const View& view,
-                            std::span<const VkDescriptorSet> sets, uint32_t sunCells) const {
+                            std::span<const VkDescriptorSet> sets, VkBuffer work, uint32_t sunCells) const {
     const bool layers = thinSheets || view.lighting.film.coverage > 0;
     if (queue && step == FilterStep::Gather) {
-        queue.record(cmd,extent,targets.work.handle,camera,view,sets,layers);
+        queue.record(cmd,extent,work,camera,view,sets,layers);
         return;
     }
     // The full-screen direct shader uses the draw's material word for

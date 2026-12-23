@@ -578,7 +578,7 @@ struct MemoryStats {
     uint32_t width{}, height{}, rasterWidth{}, rasterHeight{};
     bool driverBudget{};
     uint64_t transientBytes{}; // Physical bytes after sharing non-overlapping temporary targets.
-    uint64_t rayQueueBytes{}; // Per-frame scratch across all slots, separate from attachment storage.
+    uint64_t rayQueueBytes{}; // Gather scratch across all viewports, separate from attachment storage.
     std::vector<HeapMemory> heaps;
     std::vector<AttachmentMemory> attachments;
     uint64_t allocationLimit{};

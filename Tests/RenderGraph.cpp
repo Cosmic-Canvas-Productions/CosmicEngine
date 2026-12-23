@@ -738,14 +738,16 @@ void surfacePlans() {
 void lightingPlans() {
     using cosmic::vk::RayQueue;
     static_assert(RayQueue::region({2560,1440}).width == 2560);
-    static_assert(RayQueue::region({2560,1440}).height == 816);
-    static_assert(RayQueue::region({2113,1057}).height == 992);
+    static_assert(RayQueue::region({2560,1440}).height == 1440);
+    static_assert(RayQueue::region({3105,1409}).height == 1344);
     static_assert(RayQueue::bytes({1,1}) == 24);
     static_assert(RayQueue::bytes({385,217}) == 16+8*385*217);
-    static_assert(RayQueue::bytes({8192,4320}) == 16+8*2048*1024);
+    static_assert(RayQueue::bytes({8192,4320}) == 16+16*2048*1024);
     for (uint32_t w : {1u,385u,2048u,2049u,2560u,4096u,16384u,16385u}) {
         for (uint32_t h : {1u,15u,16u,217u,1024u,1025u,1440u,4320u,65537u}) {
             const auto tile = RayQueue::region({w,h});
+            require(RayQueue::bytes({w,h}) <= 32ull + 16ull*std::min(w,2048u)*std::min(h,1024u),
+                    "Shared queue exceeded the two-slot memory budget");
             require(tile.width > 0 && tile.width <= (1u << 14),"Ray region exceeds packed x");
             require(tile.height > 0 && tile.height <= (1u << 16),"Ray region exceeds packed y");
             require((tile.width >= w || tile.width%16 == 0) && (tile.height >= h || tile.height%16 == 0),"Ray region shifts variance tile origins");
