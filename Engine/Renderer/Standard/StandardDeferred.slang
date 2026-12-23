@@ -14,7 +14,11 @@ GBuffer evaluateMaterial(uint materialIndex, uint instanceID, bool front, float3
     // Resolve extra texel detail when subpixel samples are integrated over time.
     float footprint = ((camera.flags & 1u) != 0 && camera.history != 0) ? 0.6*camera.renderScale : 1;
     float3 albedo = materialColor(coord, grad.tx * footprint, grad.ty * footprint).rgb;
-    float4 packed = materialSurface(coord, grad.tx * footprint, grad.ty * footprint);
+    // During camera motion, high-frequency normals can flash before
+    // TAA integrates their lighting. Filter the surface parameters over
+    // an output pixel while keeping the finer albedo footprint.
+    float surfaceWidth = (camera.flags & 5u) == 1u && camera.history != 0 ? camera.renderScale : footprint;
+    float4 packed = materialSurface(coord, grad.tx * surfaceWidth, grad.ty * surfaceWidth);
     // On a locked camera the temporal resolve already accumulates the
     // jittered samples. Keep more of the point response once it starts.
     float4 previous = mul(camera.previousViewProjection,float4(previousWorld,1));
