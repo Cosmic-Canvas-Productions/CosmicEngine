@@ -125,6 +125,11 @@ FrameGraph::FrameGraph(Sun sun, bool msaa, Capture capture, Visibility visibilit
         surfaces = graph.write(captureCards, bind(Slot::Surfaces, graph.external("Surface attributes",
                                Kind::Buffer, Access::StorageRead)),
                                (features.deformation || features.atmosphere) ? Access::ComputeReadWrite : Access::ComputeWrite);
+        radiance = bind(Slot::Radiance, graph.external("Outgoing light", Kind::Buffer, Access::StorageRead));
+        // Motion selection borrows the outgoing sample words until the
+        // bounce pass replaces them. Medium transport reads the other slot.
+        if (features.deformation && !features.software)
+            radiance = graph.write(captureCards, radiance, Access::ComputeReadWrite);
         auto previous = bind(Slot::PreviousRadiance, graph.external("Last outgoing light",
                              Kind::Buffer, Access::StorageRead));
         if (volumeTile) {
@@ -142,8 +147,7 @@ FrameGraph::FrameGraph(Sun sun, bool msaa, Capture capture, Visibility visibilit
         graph.read(transport, world, worldRead);
         graph.read(transport, surfaces, Access::StorageRead);
         graph.read(transport, previous, Access::StorageRead);
-        radiance = graph.write(transport, bind(Slot::Radiance, graph.external("Outgoing light",
-                               Kind::Buffer, Access::StorageRead)), Access::ComputeWrite);
+        radiance = graph.write(transport, radiance, Access::ComputeWrite);
     }
 
     // The camera cull never feeds the sun pass. Its cached depth must include

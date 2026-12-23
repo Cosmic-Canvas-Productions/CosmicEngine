@@ -560,6 +560,13 @@ void posePlans() {
         require(g.command(steps.front()) == Command::UploadPose &&
                 std::ranges::count(steps,Command::UploadPose,[&](auto& step) { return g.command(step); }) == 1,
                 "Geometry reader preceded the shared pose upload");
+        if (rays && !reference) {
+            const auto update = std::ranges::find(steps,Command::SurfaceTransport,
+                [&](const Step& step) { return g.command(step); });
+            require(update != steps.end() &&
+                    transition(*update,Access::ComputeReadWrite,Access::ComputeWrite) == !software,
+                    "Motion selection must finish before transport reuses its output");
+        }
     };
     check(RenderPath::Forward,false,false,false);
     for (auto path : {RenderPath::Visibility,RenderPath::GBuffer}) {

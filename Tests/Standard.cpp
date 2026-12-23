@@ -35,7 +35,7 @@ void embeddedPrograms() {
                          pack.deferred.gbufferVertex,pack.deferred.gbufferFragment,pack.deferred.lighting,
                          pack.skyFragment,pack.cutoutShadowVertex,pack.cutoutShadowFragment,pack.cacheOverlayVertex,
                          pack.rays.classify,pack.rays.grouped,pack.rays.groupedBroad,pack.rays.groupedSheet,
-                         pack.rays.groupedSharpSheet,pack.rays.groupedFilm,pack.voxels.clear,
+                         pack.rays.groupedSharpSheet,pack.rays.groupedFilm,pack.rays.selectMotion,pack.voxels.clear,
                          pack.voxels.voxelize,pack.voxels.integrate,pack.voxels.forward,pack.voxels.lighting}) code(program);
     auto readsDepth = [](std::span<const uint32_t> words) {
         const spv_reflect::ShaderModule reflection(words.size_bytes(),words.data());
@@ -53,7 +53,7 @@ void embeddedPrograms() {
             "Voxel material capture must stay independent of the current sun shadow");
     for (auto program : {pack.deferred.resolve,pack.deferred.gbufferFragment,pack.rays.classify,
                          pack.rays.grouped,pack.rays.groupedBroad,pack.rays.groupedSheet,
-                         pack.rays.groupedSharpSheet,pack.rays.groupedFilm,pack.software.selectReceivers})
+                         pack.rays.groupedSharpSheet,pack.rays.groupedFilm,pack.rays.selectMotion,pack.software.selectReceivers})
         require(!readsDepth(program),"A shared or grouped stage reads the raster shadow");
     for (const auto* rays : {&pack.rays,&pack.software}) {
         require(rays->tracedSun,"Standard ray pipelines should release the raster shadow");

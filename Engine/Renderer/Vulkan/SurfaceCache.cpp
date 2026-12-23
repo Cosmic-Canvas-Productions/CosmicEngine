@@ -73,6 +73,9 @@ void SurfaceCache::init(Device& device, PipelineBatch& batch, std::span<const Vk
     batch.compute(update, layout, shaders.surfaceUpdate, "surfaceTransport", flags);
     if (software && local && !shaders.selectReceivers.empty())
         batch.compute(selectReceivers, layout, shaders.selectReceivers, "selectReceivers");
+    else if (!software && local && geometry.deformation && !shaders.selectMotion.empty() &&
+             device.limits.maxComputeWorkGroupInvocations >= 256 && device.limits.maxComputeWorkGroupSize[0] >= 256)
+        batch.compute(selectReceivers, layout, shaders.selectMotion, "selectMotion");
     if (volumeTile || (options.liveEffects && !shaders.mediumUpdate.empty())) {
         if (shaders.mediumUpdate.empty()) throw std::invalid_argument("Surface fog needs a medium transport shader");
         batch.compute(probeUpdate, layout, shaders.mediumUpdate, "mediumUpdate");
@@ -515,15 +518,25 @@ void SurfaceCache::record(VkCommandBuffer cmd, const SurfaceFrame& frame, std::s
         push.packets = selection.first;
         push.groups = selection.groups;
     }
+    // Only pure pose motion has a complete fixed-receiver projection
+    // test, with no pending light, weather or material invalidations.
+    // Tiny charts can add many partial groups. Fall back to dense work
+    // if the output allocation cannot cover every batch of four.
+    const bool packReplay = capturePass && !software && selectReceivers && replay && clipSources &&
+        poseHistory && frame.posed && !selection.partial && (size_t(push.groups)+3)/4*65 <= capacity;
+    if (packReplay) {
+        push.motion |= 512u;
+        push.links &= ~2u; // Projection clipping already ran during selection.
+    }
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, capturePass ? capture : update);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, uint32_t(sets.size()), sets.data(), 0, nullptr);
     vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
     const uint32_t rows = (push.groups + dispatchWidth - 1) / dispatchWidth;
-    if (capturePass && compact) {
+    if (capturePass && (compact || packReplay)) {
         vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,selectReceivers);
-        vkCmdDispatch(cmd,dispatchWidth,rows,1);
-        // Selection writes to the tail and reads the previous positions.
-        // Consume every list ID only after all appends finish and keep
+        vkCmdDispatch(cmd,dispatchWidth,packReplay ? (rows+3)/4 : rows,1);
+        // Selection writes to the mapping tail or the bounce output.
+        // Consume each list only after selection finishes and keep
         // recapture from replacing positions before they have been read.
         VkMemoryBarrier2 memory{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
         memory.srcStageMask = memory.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;

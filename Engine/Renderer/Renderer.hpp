@@ -140,6 +140,9 @@ struct RayShaders {
     // Optional narrow sheet pass. Shares a fifth counter with the
     // general film shader for paths requiring the full integrator.
     std::span<const uint32_t> groupedSharpSheet{};
+    // Optional hardware motion selector. The paired capture program
+    // reads packed lane IDs from the outgoing bounce buffer.
+    std::span<const uint32_t> selectMotion{};
 };
 
 // A textured pipeline may check its material ABI once per immutable
