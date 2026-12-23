@@ -9,7 +9,7 @@ namespace {
 constexpr uint32_t side = 128, probeSide = side/4;
 constexpr uint32_t cells = side*side*side;
 constexpr uint32_t firstBounce = 12*probeSide*probeSide*probeSide;
-constexpr uint32_t staticOffset = cells+2*firstBounce;
+constexpr uint32_t staticOffset = cells+3*firstBounce;
 constexpr size_t bytes = sizeof(uint32_t)*(8+staticOffset);
 constexpr size_t posedBytes = bytes+sizeof(uint32_t)*cells;
 struct Target { uint32_t offset, restore; };
@@ -87,8 +87,22 @@ VoxelLighting::Plan VoxelLighting::prepare(RenderScene& scene, bool reset, bool 
             if (!plan.propagate) break;
         }
     }
-    if (plan.propagate) plan.destination = firstBounce - previous.destination;
+    if (plan.propagate) {
+        plan.destination = firstBounce - previous.destination;
+        plan.phase = 1u + previous.phase%4u;
+    }
     return plan;
+}
+
+bool VoxelLighting::lampsChanged(const Lighting& lighting) const {
+    return !std::ranges::equal(lighting.points,std::span(lamps).first(lampCount));
+}
+
+void VoxelLighting::submitted(const Plan& plan, const Lighting& lighting) {
+    previous = plan;
+    if (!plan.unchanged) lastTravel.swap(nextTravel);
+    lampCount = lighting.points.size();
+    std::ranges::copy(lighting.points,lamps.begin());
 }
 
 bool VoxelLighting::supported(const Device& d, const Geometry& g, const VoxelShaders& shaders) {
@@ -199,7 +213,7 @@ void VoxelLighting::illuminate(VkCommandBuffer cmd, VkDescriptorSet material, Vk
     vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(Region),&plan.region);
     vkCmdBindPipeline(cmd,bind,integrate);
     auto step = [&](uint32_t slot, bool gather) {
-        const Target target{slot,uint32_t(gather)};
+        const Target target{slot,uint32_t(gather)+2*plan.phase};
         vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_COMPUTE_BIT,sizeof(Region),sizeof(target),&target);
         vkCmdDispatch(cmd,probeSide,probeSide,probeSide);
     };

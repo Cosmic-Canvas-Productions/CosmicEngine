@@ -238,7 +238,9 @@ float3 environmentLight(SurfaceBRDF s, float3 p, float3 geometric, float rough,
     float3 lobe = lerp(1.5*reflected,axis,alpha);
     float3 reflection = front*light.bounce(axis)*diffuseVisibility + back*light.bounce(-axis)
                       + mirror*light.bounce(lobe);
-    return ambient*grid[0].photometry.y + reflection*sunlight*(weatherTransmission(p)/pi);
+    float3 lamps = front*light.lamps(axis)*diffuseVisibility + back*light.lamps(-axis)
+                 + mirror*light.lamps(lobe);
+    return ambient*grid[0].photometry.y + (reflection*sunlight*weatherTransmission(p) + lamps)/pi;
 #else
     return (diffuse + specular) * grid[0].photometry.y;
 #endif

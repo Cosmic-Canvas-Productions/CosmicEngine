@@ -18,7 +18,7 @@ public:
         Region region;
         uint64_t scene{}, placement{}, pose{};
         bool restore{}, unchanged{}, propagate{};
-        uint32_t destination{};
+        uint32_t destination{}, phase{};
     };
     static bool supported(const Device& device, const Geometry& geometry, const VoxelShaders& shaders);
     explicit VoxelLighting(Device& owner) : device(owner) {}
@@ -31,10 +31,8 @@ public:
               VkDescriptorSetLayout sceneLayout, const Geometry& geometry, VkBuffer vertices, VkBuffer indices);
     Plan prepare(RenderScene& scene, bool reset, bool continuous);
     bool needsSettle() const { return previous.propagate; }
-    void submitted(const Plan& plan) {
-        previous = plan;
-        if (!plan.unchanged) lastTravel.swap(nextTravel);
-    }
+    bool lampsChanged(const Lighting& lighting) const;
+    void submitted(const Plan& plan, const Lighting& lighting);
     void capture(VkCommandBuffer cmd, VkDescriptorSet material, VkDescriptorSet scene, const Plan& plan,
                  std::span<const Draw> draws) const;
     void illuminate(VkCommandBuffer cmd, VkDescriptorSet material, VkDescriptorSet scene, const Plan& plan) const;
@@ -42,6 +40,8 @@ public:
 private:
     Device& device;
     Plan previous;
+    std::array<PointLight,64> lamps{};
+    size_t lampCount{};
     std::vector<double> lastTravel, nextTravel;
     std::shared_ptr<const DeformationLayout> shapes;
     Buffer field;

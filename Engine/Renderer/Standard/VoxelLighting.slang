@@ -3,6 +3,7 @@
 #include "GeometryStreams.slang"
 #include "Coverage.slang"
 #include "InstanceData.slang"
+#include "PointSource.slang"
 
 [[vk::binding(0,1)]] StructuredBuffer<InstanceData> instances;
 [[vk::binding(2,0)]] Sampler2D<float> sunDepth;
@@ -11,6 +12,8 @@
 struct SunGrid {
     float4 photometry, clusters, solar, solarColor, skyColor, skyFrame;
     float4x4 shadow;
+    float4 diffuse[9];
+    PointSource points[64];
 };
 [[vk::binding(2,1)]] StructuredBuffer<SunGrid> scene;
 
@@ -21,6 +24,7 @@ struct BuildRegion {
     float layer, mip;
 };
 [[vk::push_constant]] ConstantBuffer<BuildRegion> build;
+#include "VoxelSources.slang"
 
 [shader("compute")]
 [numthreads(128,1,1)]
@@ -59,7 +63,7 @@ uint packSurface(float3 n, float3 albedo, float3 cell) {
     uint priority = 1+uint(saturate(1-length(offset))*30);
     return (priority<<27) | (height<<22) | (rgb.r<<18) | (rgb.g<<14) | (rgb.b<<10) | (encoded.x<<5) | encoded.y;
 }
-float3 reflection(uint bits, float3 direction, float3 coord, bool secondary, out float3 sky) {
+float3 reflection(uint bits, float3 direction, float3 coord, bool secondary, bool local, uint seed, out float3 sky, out float3 lamps) {
     sky = 0;
     float2 xy = float2((bits>>5)&31,bits&31)*(2.0/31.0)-1;
     float3 n = float3(xy,1-abs(xy.x)-abs(xy.y));
@@ -72,10 +76,14 @@ float3 reflection(uint bits, float3 direction, float3 coord, bool secondary, out
     float3 world = center+n*(t*dot(abs(n),1/build.scale.xyz));
     if (dot(n,direction) > 0) n = -n;
     float3 reflected = 0;
+    lamps = 0;
+    if (local) lamps = albedo*voxelLamps(world,n,seed);
     if (secondary) {
-        IrradianceSample incoming = probeLighting(world,n,firstBounce-build.target,build.origin.xyz,build.scale.xyz);
+        IrradianceSample incoming = probeLighting(world,n,firstBounce-build.target,build.origin.xyz,build.scale.xyz,
+                                                  local);
         sky = albedo*incoming.visibility(n);
         reflected = albedo*incoming.bounce(n);
+        lamps += albedo*incoming.lamps(n);
     }
     float nl = dot(n,scene[0].solar.xyz);
     if (nl <= 0) return reflected;
@@ -129,7 +137,7 @@ void voxelizeCS(uint3 id : SV_DispatchThreadID) {
     }
 }
 
-groupshared float3 incident[64], incidentSky[64];
+groupshared float3 incident[64], incidentSky[64], incidentLocal[64];
 groupshared float4 lobe[64];
 void writeBand(uint first, float4 sky, float4 sun) {
     uint4 low = asuint(int4(round(clamp(sky*16384,-32768,32767))));
@@ -153,31 +161,53 @@ void integrateVoxelsCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         if (lane == 0) writeBand(first,float4(0,0,0,-1),0);
         return;
     }
+    // Once a light field is established, refresh its local-lamp
+    // coefficients on a staggered lattice. Never carry invalid probes.
+    uint phase = build.restore>>1;
+    uint prior = probeIndex(group)+firstBounce-build.target;
+    bool refresh = phase == 0 || ((group.x+2*group.y+3*group.z+phase)&3u) == 0;
+    if (!refresh && skyBand(probeBand(prior)).w < 0) refresh = true;
+    bool local = scene[0].skyFrame.z > 0 && refresh;
     float y = 1-(2.0*lane+1)/64;
     float r = sqrt(saturate(1-y*y));
     float3 ray = float3(r*cos(lane*2.39996323),y,r*sin(lane*2.39996323));
     float3 delta = ray*build.scale.xyz;
     delta /= max(abs(delta.x),max(abs(delta.y),abs(delta.z)));
-    float3 value = 0, sky = 1;
+    float3 value = 0, sky = 1, lamps = 0;
     [loop] for (uint i = 0; i < voxelSide; ++i) {
         float3 coord = position+delta*(i+1.0);
         if (any(coord < 0) || any(coord >= voxelSide)) break;
         uint bits = field[voxelIndex(uint3(coord))];
         if (bits != 0) {
-            value = reflection(bits,ray,coord,secondary,sky);
+            uint seed = hash32(64*cellIndex(group,probeSide)+lane);
+            value = reflection(bits,ray,coord,secondary,local,seed,sky,lamps);
             break;
         }
     }
     incident[lane] = value;
     incidentSky[lane] = sky;
+    incidentLocal[lane] = lamps;
     lobe[lane] = float4(2*ray,1)/64;
     GroupMemoryBarrierWithGroupSync();
     if (lane < 3) {
-        float4 sunSum = 0, skySum = 0;
+        float4 sunSum = 0, skySum = 0, lampSum = 0;
         [loop] for (uint i = 0; i < 64; ++i) {
             sunSum += incident[i][lane]*lobe[i];
             skySum += incidentSky[i][lane]*lobe[i];
+            lampSum += incidentLocal[i][lane]*lobe[i];
         }
         writeBand(first+4*lane,skySum,sunSum);
+        if (scene[0].skyFrame.z > 0) {
+            uint index = lampIndex(first)+2*lane;
+            if (refresh) {
+                uint4 bits = (asuint(lampSum)+0x7fffu)>>16;
+                field[index] = bits.x | (bits.z<<16);
+                field[index+1] = bits.y | (bits.w<<16);
+            } else {
+                uint read = lampIndex(prior)+2*lane;
+                field[index] = field[read];
+                field[index+1] = field[read+1];
+            }
+        }
     }
 }

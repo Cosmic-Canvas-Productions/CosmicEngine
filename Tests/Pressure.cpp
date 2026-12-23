@@ -438,6 +438,28 @@ void volumeBounce() {
         view.lighting.sunLux = 0;
         require(glm::length(sample(true)-open) < .001f,"Hiding the blocker retained sky occlusion");
         std::cout << "Volume sky occlusion " << closed.g/open.g << ", solar bounce " << warm.r << "/" << cool.g << '\n';
+        // A white spot points away from the receiver and illuminates only
+        // the green panel behind the camera. The receiver has no direct
+        // lighting. Source edits must preserve both depth and occupancy.
+        view.lighting.skyLux = 0;
+        world->setVisible(bounce,true);
+        sample(true);
+        PointLight spot{{0,0,1.1f},6.f,{2400,2400,2400},.025f};
+        spot.spot = {{0,0,1},.4f,1.2f};
+        view.lighting.points = {&spot,1};
+        const auto lit = sample(true);
+        require(!renderer.sceneStats().shadowRendered && lit.g > .001f && lit.r+lit.b < .0001f,
+                "A spotlight failed to bounce from the green wall");
+        require(glm::length(sample(false)-lit) < .0001f,"Static lamp did not retain its indirect light");
+        spot.position.x = 20;
+        require(glm::length(sample(true)) < .0001f && !renderer.sceneStats().shadowRendered,
+                "Moving a lamp away retained indirect light");
+        spot.position.x = 0;
+        require(glm::length(sample(true)-lit) < .0001f,"Repeated spotlight did not recover its bounce");
+        view.lighting.points = {};
+        require(glm::length(sample(true)) < .0001f,"Removing lamps retained indirect light");
+        world->setVisible(bounce,false);
+        sample(true);
         if (info.rays != RayMode::Off) {
             // A clear line of sight to co-located tiny spherical lights
             // isolates the discrete probabilities from area sampling.
@@ -449,13 +471,13 @@ void volumeBounce() {
             lamps.fill({{.1f,.2f,1.1f},5.f,{},.001f});
             lamps.back().intensity = power;
             view.lighting.points = lamps;
-            const auto one = sample(false);
+            const auto one = sample(true);
             for (auto& lamp : lamps) lamp.intensity = power/64.f;
-            const auto many = sample(false);
+            const auto many = sample(true);
             require(one.r > .01f && glm::length(one-many) < .005f*glm::length(one),
                     "Volume direct lighting lost power across cluster words");
             for (auto& lamp : lamps) lamp.intensity = {};
-            require(glm::length(sample(false)) < .0001f,"Volume direct lighting retained an empty cluster");
+            require(glm::length(sample(true)) < .0001f,"Volume direct lighting retained an empty cluster");
         }
     }
 }

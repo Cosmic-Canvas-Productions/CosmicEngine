@@ -69,14 +69,6 @@ bool spotSource(PointSource source) {
     return !meshSource(source) && source.normalX.w > 0;
 }
 
-// l points *towards* the source. Half the squared chord of the reverse
-// ray gives 1-cos(theta) accurately, including very narrow beams.
-float spotWeight(PointSource source, float3 l) {
-    float3 chord = l+source.normalX.xyz;
-    float x = saturate((source.normalX.w-.5*dot(chord,chord))*source.normalY.x);
-    return x*x;
-}
-
 float angularPower(PointSource source, float3 l) {
     return spotSource(source) ? spotWeight(source,l) : 1;
 }

@@ -145,7 +145,7 @@ float3 sampleVolume(float3 p, float3 direction)
     // 3g instead of the diffuse cosine kernel's 2.
     IrradianceSample light = probeLighting(p,float3(0));
     float3 axis = direction*(1.5*g);
-    value += sky*light.visibility(axis) + light.bounce(axis)*solarTint() *
+    value += sky*light.visibility(axis) + light.lamps(axis)/pi + light.bounce(axis)*solarTint() *
              (grid[0].photometry.x*weatherTransmission(p)/pi);
 #else
     value += sky;

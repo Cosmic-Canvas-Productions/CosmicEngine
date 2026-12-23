@@ -13,6 +13,7 @@ set(RAY_LIB Engine/Renderer/InstanceData.slang Engine/Renderer/Deferred.slang En
     Engine/Renderer/Trace.slang ${STANDARD}/Standard.slang)
 foreach(entry IN ITEMS clearVoxelsCS voxelizeCS integrateVoxelsCS)
     cosmic_shader(CosmicRenderer ${STANDARD}/VoxelLighting.slang ${entry} ${STANDARD}/IrradianceVolume.slang
+        ${STANDARD}/VoxelSources.slang Engine/Renderer/PointSource.slang Engine/Renderer/Sampling.slang
         Engine/Renderer/GeometryStreams.slang Engine/Renderer/Coverage.slang Engine/Renderer/InstanceData.slang)
 endforeach()
 cosmic_variant(CosmicRenderer ${STANDARD}/Standard.slang standardPS voxelPS "-DCOSMIC_VOXEL=1"

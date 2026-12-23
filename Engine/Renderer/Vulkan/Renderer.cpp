@@ -1790,7 +1790,8 @@ bool Renderer::Impl::render(ViewportState& vp, const View& view, std::span<const
         else if (shadowScene != world->id() || shadowRevision != world->shadowRevision() ||
                  (voxels && voxelTopology != world->topologyRevision()) ||
                  shadowDirection != view.lighting.daylight.direction) sun = Sun::Refresh;
-        else if (voxels && (!batch || !batch->volumeReady) && (view.resetTransport || voxels.needsSettle()))
+        else if (voxels && (!batch || !batch->volumeReady) &&
+                 (view.resetTransport || voxels.needsSettle() || voxels.lampsChanged(view.lighting)))
             sun = Sun::Relight;
         else sun = Sun::Cached;
     }
@@ -1947,7 +1948,8 @@ bool Renderer::Impl::render(ViewportState& vp, const View& view, std::span<const
             shadow = sunProjection(*world, view.lighting.daylight.direction);
         if (voxels && (sun == Sun::Build || sun == Sun::Refresh || sun == Sun::Relight))
             frame.voxelPlan = voxels.prepare(*world,sun == Sun::Build,
-                !view.resetTransport && shadowDirection == view.lighting.daylight.direction);
+                !view.resetTransport && shadowDirection == view.lighting.daylight.direction &&
+                !voxels.lampsChanged(view.lighting));
         uint64_t movedLights = 0;
         const bool lightHistory = deferredLayout && history && !vp.reference && !view.resetTransport &&
                                   vp.previousIllumination.tracks(view.lighting,&movedLights);
@@ -2114,7 +2116,7 @@ bool Renderer::Impl::render(ViewportState& vp, const View& view, std::span<const
         pending.shadowRendered = sun == Sun::Build || sun == Sun::Refresh;
         pending.voxelLightingUpdated = voxels && (pending.shadowRendered || sun == Sun::Relight);
         pending.voxelLightingPropagated = pending.voxelLightingUpdated && frame.voxelPlan.propagate;
-        if (pending.voxelLightingUpdated) voxels.submitted(frame.voxelPlan);
+        if (pending.voxelLightingUpdated) voxels.submitted(frame.voxelPlan,view.lighting);
         if (trace) tracing.submitted(frame.rays, *world, pending);
         poses.submitted(frame.pose,*world,pending);
         if (batch) {

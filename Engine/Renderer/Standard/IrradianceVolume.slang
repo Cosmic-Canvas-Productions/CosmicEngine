@@ -9,7 +9,13 @@ static const uint voxelCount = voxelSide*voxelSide*voxelSide;
 static const uint voxelHeader = 8;
 static const uint probeWords = 12;
 static const uint firstBounce = probeWords*probeSide*probeSide*probeSide;
-static const uint staticOffset = voxelCount+2*firstBounce;
+// Separate pages keep the sky and sun reads contiguous on scenes with
+// no local light. Each pair of signed HDR coefficients shares a word.
+static const uint lampOffset = voxelCount+2*firstBounce;
+static const uint staticOffset = lampOffset+firstBounce;
+uint lampIndex(uint probe) {
+    return voxelHeader+lampOffset+(probe-voxelHeader-voxelCount)/2;
+}
 uint cellIndex(uint3 cell, uint side) {
     return cell.x + side*(cell.y + side*cell.z);
 }
@@ -30,8 +36,19 @@ uint4 probeBand(uint first) {
 // bits also works on devices without the shaderFloat16 feature.
 float4 skyBand(uint4 value) { return float4(asint(value<<16)>>16)/16384; }
 float4 sunBand(uint4 value) { return float4(asint(value)>>16)/16384; }
+float4 lampBand(uint first) {
+    uint2 packed = uint2(field[first],field[first+1]);
+    // Upper halves of binary32 retain a full exponent and seven fraction
+    // bits. Conversion needs no 16-bit arithmetic on the device.
+    return asfloat(uint4(packed<<16,packed&0xffff0000u));
+}
 struct IrradianceSample {
     float4 skyR, skyG, skyB, red, green, blue;
+    float4 lampR, lampG, lampB;
+    float3 lamps(float3 n) {
+        float4 basis = float4(n,1);
+        return max(0,float3(dot(lampR,basis),dot(lampG,basis),dot(lampB,basis)));
+    }
     float3 visibility(float3 n) {
         float4 basis = float4(n,1);
         return saturate(float3(dot(skyR,basis),dot(skyG,basis),dot(skyB,basis)));
@@ -42,7 +59,7 @@ struct IrradianceSample {
     }
 };
 
-IrradianceSample probeLighting(float3 p, float3 face, uint source, float3 origin, float3 scale) {
+IrradianceSample probeLighting(float3 p, float3 face, uint source, float3 origin, float3 scale, bool local) {
     float3 u = (p-origin)*scale;
     IrradianceSample result = (IrradianceSample)0;
     if (any(u < 0) || any(u >= voxelSide)) {
@@ -75,6 +92,12 @@ IrradianceSample probeLighting(float3 p, float3 face, uint source, float3 origin
         result.red += sunBand(red)*weight;
         result.green += sunBand(green)*weight;
         result.blue += sunBand(blue)*weight;
+        if (local) {
+            uint index = lampIndex(first);
+            result.lampR += lampBand(index)*weight;
+            result.lampG += lampBand(index+2)*weight;
+            result.lampB += lampBand(index+4)*weight;
+        }
         sum += weight;
     }
     float inv = 1/max(sum,1e-4);
@@ -84,6 +107,9 @@ IrradianceSample probeLighting(float3 p, float3 face, uint source, float3 origin
     result.red *= inv;
     result.green *= inv;
     result.blue *= inv;
+    result.lampR *= inv;
+    result.lampG *= inv;
+    result.lampB *= inv;
     return result;
 }
 
@@ -91,6 +117,6 @@ IrradianceSample probeLighting(float3 p, float3 face, uint source, float3 origin
 IrradianceSample probeLighting(float3 p, float3 face) {
     // Word 3 selects the most recently completed set of coefficients.
     uint4 origin = probeBand(0);
-    return probeLighting(p,face,origin.w,asfloat(origin.xyz),asfloat(probeBand(4)).xyz);
+    return probeLighting(p,face,origin.w,asfloat(origin.xyz),asfloat(probeBand(4)).xyz,grid[0].skyFrame.z > 0);
 }
 #endif

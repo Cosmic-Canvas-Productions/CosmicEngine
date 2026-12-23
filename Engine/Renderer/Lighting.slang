@@ -7,14 +7,7 @@
 #include "CameraColor.slang"
 #include "SolarDisk.slang"
 
-struct PointSource {
-    float4 positionRange;
-    float4 intensityRadius;
-    uint first, triangles, owner;
-    float area;
-    float4 normalX, normalY, normalZ, plane, areas;
-    uint4 ends;
-};
+#include "PointSource.slang"
 
 struct EmitterProjection {
     float4 x, y, z, tail;
