@@ -57,7 +57,8 @@ void mediumUpdateCS(uint3 id : SV_DispatchThreadID) {
     else {
         uint address = findCard(hit,path.origin+path.direction*hit.t,path.direction);
         if (address != invalidCard) {
-            bounced = directLighting(surfaceSamples[address],address);
+            SurfaceSample receiver = surfaceSamples[address];
+            bounced = directLighting(receiver,address) + cacheSolarReflection(receiver,path.direction);
             if (frame > 0) bounced += outgoing[address].rgb;
         }
     }

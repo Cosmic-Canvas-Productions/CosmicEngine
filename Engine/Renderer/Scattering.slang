@@ -140,7 +140,14 @@ float3 sampleVolume(float3 p, float3 direction)
 #if defined(COSMIC_FOG_CACHE) || defined(COSMIC_CACHE) || defined(COSMIC_UPDATE_CARDS)
     else {
         uint address = findCard(hit,path.origin+path.direction*hit.t,path.direction);
-        if (address != invalidCard) bounced = outgoing[address].rgb;
+        // A ray from the medium sees the light reflected at the hit.
+        // The bounce history excludes the current direct illumination
+        // stored on the receiver, including paired thin-sheet transmission.
+        if (address != invalidCard) {
+            SurfaceSample receiver = surfaceSamples[address];
+            bounced = directLighting(receiver,address) + outgoing[address].rgb +
+                      cacheSolarReflection(receiver,path.direction);
+        }
     }
 #endif
     value += pathResult(path,bounced,rng);

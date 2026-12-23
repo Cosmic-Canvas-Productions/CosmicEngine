@@ -102,10 +102,11 @@ int checkReference(const std::string& prefix) {
     arcade.report("side arcade");
     shadow.report("shadow");
     if (shadow.count < pixels/4 || shadow.expected < shadow.count * 0.015 ||
-        arch.expected < arch.count * 0.08 || all.error > 0.05 * pixels ||
-        arch.measured < 0.6 * arch.expected || arch.measured > 1.3 * arch.expected ||
-        shadow.measured < 0.6 * shadow.expected || shadow.measured > 1.3 * shadow.expected ||
-        arcade.measured < 0.25 * arcade.expected || arcade.measured > 2 * arcade.expected)
+        arch.expected < arch.count * 0.08 || all.error > 0.029 * pixels ||
+        all.measured < 0.76 * all.expected || all.measured > 1.22 * all.expected ||
+        arch.measured < 0.78 * arch.expected || arch.measured > 1.25 * arch.expected ||
+        shadow.measured < 0.77 * shadow.expected || shadow.measured > 1.25 * shadow.expected ||
+        arcade.measured < 0.55 * arcade.expected || arcade.measured > 1.6 * arcade.expected)
         throw std::runtime_error("Volumetric illumination diverged from the independent path trace");
     return 0;
 }

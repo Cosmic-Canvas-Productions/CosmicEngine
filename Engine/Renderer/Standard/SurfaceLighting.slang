@@ -241,25 +241,6 @@ float3 fallbackLight(RayContact hit, float3 p, float3 d, uint points, inout Samp
     return value;
 }
 
-// Preserve the view dependence of direct solar reflection when evaluating
-// the cache along an arbitrary bounce direction. Limit the lobe bandwidth
-// to the finite capture footprint to avoid isolated caustic spikes.
-float3 cacheSolarReflection(SurfaceSample texel, float3 direction) {
-    float visible = float(texel.light.y >> 24) / 255;
-    if (visible <= 0 || sheetCard(texel)) return 0;
-    if (variableSun()) visible *= weatherTransmission(texel.position);
-    SurfaceBRDF b = (SurfaceBRDF)0;
-    b.v = -direction;
-    b.n = cardNormal(texel.normals >> 16);
-    b.nv = saturate(dot(b.n,b.v));
-    if (b.nv < 0.0001) return 0;
-    b.diffuse = 0;
-    b.f0 = unpackDiffuse(texel.specular);
-    float r = max(0.35, cardRoughness(texel));
-    b.alphaSquared = r*r*r*r;
-    return evaluateSingle(b,solarAxis(),sourceCap()) * solarTint() * (grid[0].photometry.x * visible);
-}
-
 // Cosine-weighted mean over both hemispheres. The broad term stored
 // at capture already includes microfacet recycling and substrate losses.
 float3 broadReflectance(SurfaceSample texel) {

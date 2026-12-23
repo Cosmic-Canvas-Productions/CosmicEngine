@@ -122,6 +122,25 @@ float cardRoughness(SurfaceSample texel) {
     return float((texel.light.y >> 16) & 255) * (1.0 / 255.0);
 }
 
+// Preserve the view dependence of direct solar reflection when evaluating
+// the cache along an arbitrary bounce direction. Limit the lobe bandwidth
+// to the finite capture footprint to avoid isolated caustic spikes.
+float3 cacheSolarReflection(SurfaceSample texel, float3 direction) {
+    float visible = float(texel.light.y >> 24) / 255;
+    if (visible <= 0 || sheetCard(texel)) return 0;
+    if (variableSun()) visible *= weatherTransmission(texel.position);
+    SurfaceBRDF b = (SurfaceBRDF)0;
+    b.v = -direction;
+    b.n = cardNormal(texel.normals >> 16);
+    b.nv = saturate(dot(b.n,b.v));
+    if (b.nv < 0.0001) return 0;
+    b.diffuse = 0;
+    b.f0 = unpackDiffuse(texel.specular);
+    float r = max(0.35, cardRoughness(texel));
+    b.alphaSquared = r*r*r*r;
+    return evaluateSingle(b,solarAxis(),sourceCap()) * solarTint() * (grid[0].photometry.x * visible);
+}
+
 // The GPU upload can append a depth index to selected charts. Addresses
 // in the byte-addressable buffer take at most 30 bits. Preserve the high
 // bits until the point of use so raw custom atlases remain valid.
