@@ -17,7 +17,7 @@ float glossScale(float3 n, float3 halfAngle, float a2) {
 
 float quadratureBlend(SurfaceBRDF s, float3 face, float r, float3 delta, float d2) {
     float r2 = r*r/d2;
-    if (r2 >= .09) return 1;
+    if (r2 >= .235) return 1;
     float3 halfAngle = s.v + delta * rsqrt(d2);
     float spread = glossScale(s.n,halfAngle,s.alphaSquared);
     float margin = min(abs(dot(face,delta)),abs(dot(s.n,delta)));
@@ -25,12 +25,16 @@ float quadratureBlend(SurfaceBRDF s, float3 face, float r, float3 delta, float d
         spread = min(spread,glossScale(s.coat,halfAngle,filmAlphaSquared()));
         margin = min(margin,abs(dot(s.coat,delta)));
     }
-    // Continuous transitions avoid a hard ring around each source. A
-    // grazing surface needs extra samples once the source has appreciable
-    // angular size. A specular peak can require them at any distance.
-    float gloss = smoothstep(.19,.42,sqrt(r2 / max(spread,1e-12)));
-    float horizon = (1-smoothstep(.22*r,.53*r,margin))*smoothstep(.0012,.0045,r2);
-    return max(gloss,max(smoothstep(.0306,.09,r2),horizon));
+    // At a grazing angle a small projected source contributes little
+    // diffuse light. Resolve horizon crossings for wide sources and use
+    // the lobe width to catch glints at any distance. Keep the narrow
+    // transition for a clear coat even on a rough substrate.
+    float width = sqrt(r2 / max(spread,1e-12));
+    // Roughness is stored to the fourth power (.224 to .4 here).
+    float broad = s.wet > 0 ? 0 : smoothstep(.0025,.0256,s.alphaSquared);
+    float gloss = smoothstep(.19+.26*broad,.42+.31*broad,width);
+    float horizon = (1-smoothstep(.22*r,.53*r,margin))*smoothstep(.04,.09,r2);
+    return max(gloss,max(smoothstep(.18,.235,r2),horizon));
 }
 
 float3 projectedDirect(SurfaceBRDF s, float3 face, PointSource light, EmitterProjection fit,
