@@ -6,6 +6,39 @@ internal sealed partial class InspectorPane
 {
     private LightProfile lightProfile;
 
+    private Control LampColor()
+    {
+        var property=new Property(PropertyKind.LampColor);
+        var field=Field(property,"Light color in sRGB or kelvin");
+        var chip=Surface(new Panel(),Inset,0,3);
+        var picker=LightTint.Picker("Light color",chip,()=>
+        {
+            var id=Target;
+            var expected=stamp;
+            return text=>s.Try(()=>
+            {
+                if (Target!=id || stamp!=expected || s.Tools.Status().Revision!=expected)
+                    throw new InvalidOperationException("The lamp changed. Reopen its color menu.");
+                var edit=s.Edits.Bind(Id,items,property);
+                if (s.Edits.PendingField(edit)) throw new InvalidOperationException("Accept or discard the pending lamp color first.");
+                s.Edits.Propose(edit,text);
+                s.Edits.Commit(edit);
+            });
+        });
+        void Bind()
+        {
+            var value=items[0].Light!.Intensity;
+            chip.Background=new SolidColorBrush(LightTint.Swatch(value));
+            field.IsEnabled=picker.IsEnabled=LightTint.Candela(value)>0;
+        }
+        Bind();
+        current.Rebind.Add(Bind);
+        var row=Across("Auto,*",picker,field);
+        row.ColumnSpacing=5;
+        row.Hint("Enter #RRGGBB or a temperature such as 3200 K. Peak candela stays fixed. Set Peak cd above zero to choose a color.");
+        return row;
+    }
+
     private void LightSection()
     {
         Section(lightProfile.IsSpot ? "Spotlight" : "Point Light","light",body=>
@@ -40,7 +73,9 @@ internal sealed partial class InspectorPane
                 with {Moving=lightProfile.Moving});
             track.Click+=(_,_)=>Update(lightProfile with {Moving=track.IsChecked==true ? 1u : 0u});
             Line(body,"Shape",shape);
-            VectorLine(body,"Intensity",PropertyKind.Intensity);
+            Line(body,"Color",LampColor());
+            Line(body,"Peak cd",Field(new(PropertyKind.Candela),"Peak luminous intensity in candela"));
+            VectorLine(body,"Linear RGB",PropertyKind.Intensity);
             Line(body,"Range",Field(new(PropertyKind.Range),"Range"));
             Line(body,"Radius",Field(new(PropertyKind.Radius),"Radius"));
             if (lightProfile.IsSpot)

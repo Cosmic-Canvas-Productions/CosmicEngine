@@ -129,9 +129,19 @@ Open **Tools → Scene lighting and exposure** or choose the same command in the
 
 1. In **Sun & sky**, try **Daylight**, **Golden** or **Dusk** for a manual setup. In **Weather**, try **Clear**, **Overcast** or **After rain** for an atmospheric sky and automatic exposure. Each preset is one undoable edit.
 2. Drag the sun marker to aim it. The center line is the horizon. Azimuth rotates from +X toward +Z and elevation rises toward +Y. Use the sliders or type angles in degrees for precision.
-3. For **Panorama**, control sun and sky intensity in lux. For **Atmosphere**, set source lux, sun direction, haze and ozone. The renderer calculates the light reaching the ground. A larger sun radius broadens ray-traced penumbras. Use six-digit sRGB colors to grade the sun and sky.
+3. For **Panorama**, control sun and sky intensity in lux. For **Atmosphere**, set source lux, sun direction, haze and ozone. The renderer calculates the light reaching the ground. A larger sun radius broadens ray-traced penumbras. Use the swatches beside **Sun color** and **Sky tint**, type a six-digit sRGB color, or enter a temperature such as `5600 K`.
 4. Drag a slider to preview. Release to commit one edit, or press **Esc** to cancel. A number commits on **Enter** or when it loses focus. **Ctrl+Z** and **Ctrl+Y** include lighting changes.
 5. Save with **Ctrl+S**. Studio and Player read the same [scene environment](Scenes.md#scene-lighting). It requires a version 5 reader. **Reset** removes the block and restores the original defaults. Lighting edits are disabled in Play.
+
+### Point lights and spotlights
+
+Select a scene object. In **Inspector → Add Component** choose **Point light** or **Spotlight**. Use **Shape** to switch between the two. You can also start with **Point light above pivot** in the Create menu. [Imported glTF lamps](Content.md) use the same controls.
+
+- **Peak cd** sets luminous intensity in candela while keeping the current tint. For a spotlight this is the intensity inside its inner cone.
+- **Color** accepts a six-digit sRGB tint, for example `#FFBB84`, or a temperature from `1667 K` to `25000 K`. Click the swatch for presets. Temperature uses the renderer's blackbody color. A change to this field preserves peak candela. The displayed hex code scales the brightest channel to full strength.
+- **Linear RGB** shows the actual saved channels. Editing them directly changes both color and intensity. A zero-intensity lamp stores three zeros. Raising Peak cd from zero restores neutral white.
+- **Range** limits the reach of the light in meters. **Radius** controls the size of its emitting sphere. Larger sources make softer traced shadows and broader glossy reflections.
+- For a spotlight set **Inner (°)** and **Outer (°)** as half angles. **Aim at surface** uses the next pick in the lit Scene view, or Game if Scene is hidden. Press **Esc** to cancel. Enable **Track motion** for an animated light so small changes can reuse indirect lighting history. See [local lighting](LocalLights.md#moving-a-light) for its limits.
 
 ### Weather
 

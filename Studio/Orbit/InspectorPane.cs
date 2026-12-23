@@ -324,12 +324,13 @@ internal sealed partial class InspectorPane : IDisposable
     }
     private void VectorLine(StackPanel body,string title,PropertyKind kind,bool enabled=true)
     {
+        string channels=kind==PropertyKind.Intensity ? "RGB" : "XYZ";
         var vector=new Grid {ColumnDefinitions=new("*,*,*")};
         for (int i=0;i<3;i++)
         {
-            var axis=Label("XYZ"[i].ToString(),13,AxisColors[i],true);
+            var axis=Label(channels[i].ToString(),13,AxisColors[i],true);
             axis.HorizontalAlignment=HorizontalAlignment.Center;
-            var value=Field(new(kind,i),title+" "+"XYZ"[i]);
+            var value=Field(new(kind,i),title+" "+channels[i]);
             value.IsEnabled=enabled;
             var part=Across("18,*",axis,value);
             Grid.SetColumn(part,i);
@@ -356,7 +357,7 @@ internal sealed partial class InspectorPane : IDisposable
         AutomationProperties.SetName(box,title);
         box.Padding=new(4,1);
         box.Height=p.Kind==PropertyKind.Name ? 32 : 27;
-        box.FontSize=(p.Kind==PropertyKind.Name ? 15 : 13.5)*LabelScale;
+        box.FontSize=(p.Kind switch {PropertyKind.Name=>15,PropertyKind.Intensity=>12,_=>13.5})*LabelScale;
         box.MinWidth=0;
         if (multiline)
         {

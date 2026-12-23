@@ -3,6 +3,7 @@
 #include "Viewport.hpp"
 #include "Playback.hpp"
 #include "Gamepads.hpp"
+#include <Renderer/Lighting.hpp>
 #include <Content/Revision.hpp>
 #endif
 #ifdef COSMIC_PLAYER
@@ -800,6 +801,16 @@ int32_t cosmic_view_timings(CosmicViewport* view, uint32_t enabled) {
     return protect([&] {
         require(view && enabled<=1,"Invalid viewport timing request");
         view->timings(enabled!=0);
+    });
+}
+
+int32_t cosmic_view_blackbody(float kelvin, float rgb[3]) {
+    return protect([&] {
+        require(rgb,"Missing light color destination");
+        const auto color=cosmic::blackbody(kelvin);
+        rgb[0]=color.x;
+        rgb[1]=color.y;
+        rgb[2]=color.z;
     });
 }
 

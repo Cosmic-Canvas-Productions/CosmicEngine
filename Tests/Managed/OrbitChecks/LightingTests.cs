@@ -163,6 +163,19 @@ internal static partial class Checks
             Require(s.Dirty && pane.Authored && golden==pane.Value && golden.SunLux==14000 &&
                 golden.ToneMap==DisplayCurve.AgX && golden.Bloom==.06f,"Preset was not a scene edit");
             await Frame(host.Scene,"Golden");
+            var tint=pane.Root.GetVisualDescendants().OfType<Button>().Single(c=>AutomationProperties.GetName(c)=="Sun color presets");
+            Click(tint);
+            await Flush();
+            var menu=tint.ContextMenu!;
+            Require(menu.IsOpen && menu.Items.Count==8,"The light swatch opened an empty menu");
+            var entry=menu.Items.OfType<MenuItem>().Single(c=>AutomationProperties.GetName(c)=="Tungsten · 3200 K");
+            entry.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent,entry));
+            menu.Close();
+            var tungsten=LightTint.Parse("3200k");
+            Require(Read()==(golden with {SunColor=tungsten}) && Math.Abs(LightTint.Candela(tungsten)-1)<1e-5f &&
+                tungsten.X>tungsten.Y && tungsten.Y>tungsten.Z,"A sun color preset changed unrelated values");
+            host.Invoke("undo");
+            Require(Read()==golden,"Sun temperature did not undo as one edit");
             host.Invoke("undo");
             Require(!s.Dirty && !pane.Authored && Read()==defaults,"Undo did not restore inherited lighting");
             host.Invoke("redo");

@@ -4,10 +4,11 @@ using System.Numerics;
 
 namespace Cosmic.Studio;
 
-internal enum PropertyKind { Name, Position, Rotation, Scale, Script, CameraFov, Intensity, Range, Radius, SpotInner, SpotOuter }
+internal enum PropertyKind { Name, Position, Rotation, Scale, Script, CameraFov, Intensity, Range, Radius, SpotInner, SpotOuter, LampColor, Candela }
 internal readonly record struct Property(PropertyKind Kind,int Axis=0,ulong Script=0,uint Field=0);
 internal sealed record DraftKey(string Panel,string Objects,Property Property);
-internal sealed record FieldEdit(DraftKey Key,ulong[] Objects,string?[] Originals,string Text,ScriptFieldKind? Type=null);
+internal sealed record FieldEdit(DraftKey Key,ulong[] Objects,string?[] Originals,string Text,ScriptFieldKind? Type=null,
+    Vector3? OriginalLight=null);
 internal enum RefKind { Object, Mesh, Material, Model, Script }
 internal readonly record struct Reference(RefKind Kind,ulong Id,string Label,Guid Identity=default);
 internal readonly record struct Slot(ulong Object,string Revision,RefKind Kind,int Index=0,ulong Script=0,uint Field=0,ulong[]? Group=null);
@@ -69,6 +70,8 @@ internal sealed class EditService(Session session)
                 return Number((p.Kind==PropertyKind.Scale ? size : Euler(q))[p.Axis]);
             case PropertyKind.CameraFov: return Number(o.Camera!.VerticalFovRadians*(180/MathF.PI));
             case PropertyKind.Intensity: return Number(o.Light!.Intensity[p.Axis]);
+            case PropertyKind.LampColor: return LightTint.Hex(o.Light!.Intensity);
+            case PropertyKind.Candela: return LightTint.Candela(o.Light!.Intensity).ToString("G7",Culture);
             case PropertyKind.Range: return Number(o.Light!.Range);
             case PropertyKind.Radius: return Number(o.Light!.Radius);
             case PropertyKind.SpotInner:
@@ -94,7 +97,10 @@ internal sealed class EditService(Session session)
         var values=selection.Select(o=>Value(o,p)).ToArray();
         ScriptFieldKind? type=p.Kind==PropertyKind.Script ?
             session.Project.DescribeScript(p.Script).FirstOrDefault(f=>f.Id==p.Field).Kind : null;
-        return new(key,ids,values,values.All(v=>v==values[0]) ? values[0] ?? "" : "",type);
+        // A swatch and its displayed brightness round the three channels.
+        // Keep all three source values for the same conflict check as a raw edit.
+        Vector3? light=p.Kind is PropertyKind.LampColor or PropertyKind.Candela ? selection[0].Light!.Intensity : null;
+        return new(key,ids,values,values.All(v=>v==values[0]) ? values[0] ?? "" : "",type,light);
     }
     internal bool PendingField(FieldEdit edit)=>drafts.ContainsKey(edit.Key);
     internal void Propose(FieldEdit edit,string text)
@@ -149,7 +155,7 @@ internal sealed class EditService(Session session)
             if (!session.Ready || state.Playing) throw new InvalidOperationException("Stop Play before editing.");
             var items=edit.Objects.Select(session.Project.Find).ToArray();
             for (int i=0;i<items.Length;i++)
-                if (Value(items[i],p)!=edit.Originals[i])
+                if (edit.OriginalLight is {} original ? items[i].Light?.Intensity!=original : Value(items[i],p)!=edit.Originals[i])
                     throw new InvalidOperationException($"Conflict on #{items[i].Id} · {p.Kind} changed. Your draft is retained. Esc reloads the current value.");
             var id=items[0].Id.ToString();
             if (items.Length>1 && p.Kind is not (PropertyKind.Position or PropertyKind.Scale or PropertyKind.Rotation or PropertyKind.Script))
@@ -163,6 +169,23 @@ internal sealed class EditService(Session session)
                     float value=Scalar(text);
                     tools.TransformBatch(state.Revision,items.Select(o=>
                         new Placement(o.Id.ToString(),o.Parent.ToString(),Matrix(Transform(o,p,value)))).ToArray());
+                    break;
+                case PropertyKind.Candela:
+                case PropertyKind.LampColor:
+                    var components=tools.Get(id).Objects[0].Components;
+                    var color=items[0].Light!.Intensity;
+                    var cd=LightTint.Candela(color);
+                    if (p.Kind==PropertyKind.Candela) cd=Scalar(text);
+                    else
+                    {
+                        if (cd==0) throw new ArgumentException("Set a positive peak intensity before choosing a color.");
+                        color=LightTint.Parse(text);
+                    }
+                    var rgb=LightTint.AtCandela(color,cd);
+                    tools.SetComponents(state.Revision,id,components with
+                    {
+                        Light=components.Light! with {Intensity=[rgb.X,rgb.Y,rgb.Z]}
+                    });
                     break;
                 case PropertyKind.SpotInner:
                 case PropertyKind.SpotOuter:

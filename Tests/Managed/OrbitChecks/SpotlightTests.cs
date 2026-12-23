@@ -79,6 +79,44 @@ internal static partial class Checks
                 "No editable spotlight on the imported hierarchy");
             StudioWindow.Capture(host.Shell,Path.Combine(folder,"Imported.png"));
             using (var file=File.Create(Path.Combine(output,"Frames","Rig.png"))) view.SaveImage(file);
+            // The lamp stores linear RGB. Derived inspector edits must
+            // preserve brightness and change all three channels atomically.
+            var color=new Property(PropertyKind.LampColor);
+            var peak=new Property(PropertyKind.Candela);
+            Vector3 Rgb()=>p.Find(amber).Light!.Intensity;
+            void Enter(Property property,string text)
+            {
+                var field=(TextBox)host.Inspector.Fields[property];
+                field.BringIntoView();
+                field.Focus();
+                field.Text=text;
+                KeyPress(field,Key.Return);
+                Require(s.Edits.Pending==0,"Could not commit "+text);
+            }
+            var initial=Rgb();
+            Require(initial==new Vector3(1600,800,200) && ((TextBox)host.Inspector.Fields[color]).Text=="#FFBC63" &&
+                Math.Abs(LightTint.Candela(initial)-926.76f)<.001f,"Wrong imported light display");
+            Enter(peak,"475");
+            var scaled=Rgb();
+            Require(Math.Abs(LightTint.Candela(scaled)-475)<.001f && scaled.X==scaled.Y*2 && scaled.X==scaled.Z*8,
+                "Editing candela changed hue");
+            Enter(color,"#6699FF");
+            Require(Math.Abs(LightTint.Candela(Rgb())-475)<.001f && Rgb().Z>Rgb().Y && Rgb().Y>Rgb().X &&
+                ((TextBox)host.Inspector.Fields[color]).Text=="#6699FF","A color edit changed brightness or the sRGB tint");
+            Enter(color,"2700 K");
+            var warm=Rgb();
+            Require(Math.Abs(LightTint.Candela(warm)-475)<.001f && warm.X>warm.Y && warm.Y>warm.Z &&
+                s.Tools.LampProfile(Stamp(),amber)==profile,"Temperature edit lost output or spotlight shape");
+            await Until(()=>view.Failed || view.Settled,"No tinted lighting in Game",90);
+            await Flush();
+            Require(!view.Failed,"Failed to draw the warm spotlight");
+            StudioWindow.Capture(host.Shell,Path.Combine(folder,"Warm.png"));
+            Enter(peak,"0");
+            Require(Rgb()==Vector3.Zero && !host.Inspector.Fields[color].IsEnabled,"A zero-intensity lamp kept its hue");
+            Enter(peak,"200");
+            Require(Rgb()==new Vector3(200) && host.Inspector.Fields[color].IsEnabled,"An unlit lamp did not come back neutral");
+            for (int i=0;i<5;i++) host.Invoke("undo");
+            Require(Rgb()==initial && !s.Dirty,"A derived lamp edit split history or lost the imported light");
             var digest=p.WorldDigest(p.State.Revision);
             var prior=p.State.Count;
             var placed=await s.Tools.PlaceModel(game,Stamp(),0,p.ModelAt(0).Id,

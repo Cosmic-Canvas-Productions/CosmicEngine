@@ -96,6 +96,9 @@ typedef struct CosmicViewReadings {
 COSMIC_API int32_t cosmic_view_save_reference(CosmicViewport*, const char* filename, uint32_t samples);
 COSMIC_API int32_t cosmic_view_readings(CosmicViewport*, CosmicViewReadings*, uint32_t bytes);
 COSMIC_API int32_t cosmic_view_timings(CosmicViewport*, uint32_t enabled);
+// Unit-luminance linear Rec.709 tint for the editor's light swatches.
+// This CPU conversion is shared with the renderer and needs no viewport.
+COSMIC_API int32_t cosmic_view_blackbody(float kelvin, float rgb[3]);
 // Quality preset in bits 0..15 and optional scale in 1/30000 units in bits 16..31.
 COSMIC_API int32_t cosmic_view_quality(CosmicViewport*, uint32_t quality, uint32_t* applied);
 typedef struct CosmicCanvasStats {

@@ -98,6 +98,7 @@ internal static unsafe partial class Host
     [LibraryImport(Library)] internal static partial int cosmic_view_readings(nint view,out ViewReadings reading,uint bytes);
     [LibraryImport(Library)] internal static partial int cosmic_view_profile(nint view,out ViewStatistics statistics,uint bytes);
     [LibraryImport(Library)] internal static partial int cosmic_view_timings(nint view,uint enabled);
+    [LibraryImport(Library)] internal static partial int cosmic_view_blackbody(float kelvin,out Vector3 rgb);
     [LibraryImport(Library)] internal static partial int cosmic_view_quality(nint view,uint quality,out uint applied);
 
     [LibraryImport(Library)] internal static partial int cosmic_studio_clock(ControlBinding* keys, uint count, out nint clock);

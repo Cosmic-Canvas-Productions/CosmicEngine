@@ -112,31 +112,30 @@ internal sealed partial class LightingPane
         return Across("92,*",Label(name,12,Muted),values);
     }
 
-    private static Color Swatch(Vector3 v,bool tint=true)
-    {
-        if (tint) v/=MathF.Max(v.X,MathF.Max(v.Y,v.Z));
-        return Color.FromRgb(GraphMap.Srgb(v.X),GraphMap.Srgb(v.Y),GraphMap.Srgb(v.Z));
-    }
+    private static Color Swatch(Vector3 v)=>LightTint.Swatch(v);
     private Control ColorField(string name,Func<SceneLighting,Vector3> read,Func<SceneLighting,Vector3,SceneLighting> write,
         bool tint=true)
     {
         var chip=Surface(new Panel(),Inset,0,4);
-        chip.Height=21;
-        chip.Margin=new(0,0,8,0);
-        bind.Add(x=>chip.Background=new SolidColorBrush(Swatch(read(x),tint)));
-        var box=Field(name,x=>
+        bind.Add(x=>chip.Background=new SolidColorBrush(LightTint.Swatch(read(x),tint)));
+        var box=Field(name,x=>LightTint.Hex(read(x),tint),(x,text)=>write(x,LightTint.Parse(text,tint)));
+        Control preview=chip;
+        if (tint)
         {
-            var c=Swatch(read(x),tint);
-            return $"#{c.R:X2}{c.G:X2}{c.B:X2}";
-        },(x,text)=>
-        {
-            if (text.StartsWith('#')) text=text[1..];
-            if (text.Length!=6 || !uint.TryParse(text,NumberStyles.HexNumber,Numeric,out uint rgb) || (tint && rgb==0))
-                throw new ArgumentException(tint ? "Enter a non-black six-digit sRGB color, such as #FFD098." :
-                    "Enter a six-digit sRGB color, such as #BED8FF.");
-            return write(x,new(GraphMap.Linear((byte)(rgb>>16)),GraphMap.Linear((byte)(rgb>>8)),GraphMap.Linear((byte)rgb)));
-        });
-        ToolTip.SetTip(box,tint ? "sRGB tint · brightness is set in lux" : "Fog scattering albedo in sRGB");
-        return Across("92,*,88",Label(name,12,Muted),chip,box);
+            preview=LightTint.Picker(name,chip,()=>
+            {
+                var expected=revision;
+                return text=>
+                {
+                    if (revision!=expected) {s.Report("The scene changed. Reopen the color menu.");return;}
+                    Set(write(saved,LightTint.Parse(text)));
+                };
+            });
+            preview.HorizontalAlignment=HorizontalAlignment.Stretch;
+        }
+        else chip.Height=21;
+        preview.Margin=new(0,0,8,0);
+        ToolTip.SetTip(box,tint ? "sRGB tint or kelvin · brightness is set in lux" : "Fog scattering albedo in sRGB");
+        return Across("92,*,88",Label(name,12,Muted),preview,box);
     }
 }
