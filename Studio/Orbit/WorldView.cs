@@ -224,33 +224,39 @@ internal sealed partial class WorldView : IDisposable
         if (SkipFrame(state)) return;
         // Use the state at submission. Session notifications can precede
         // or follow the first request for a newly installed document.
-        bool trace=PathGoal!=0;
+        var source=Game ? session.TransformSource : this;
+        var transform=source?.preview ?? default;
+        if (state.Playing || transform.Expected!=state.Revision) transform=default;
+        var light=!state.Playing && Settings.Shading==Shading.Lit && session.LightPreview?.Stamp==state.Revision
+            ? session.LightPreview : null;
+        // A single, unrelated path sample on each mouse move is noisy and
+        // cannot converge. Preview the actual gesture in real time, then
+        // resume the requested target once the last edit is published.
+        bool interactive=PathGoal!=0 && (movingCamera || transform.Object!=0 || light!=null);
+        bool compare=PathGoal!=0 && PrepareComparison(interactive);
+        bool trace=PathGoal!=0 && !interactive && !compare;
         // A probe may have advanced the GPU without replacing the image.
         // Reacquire the world and start at sample zero after any such draw.
         bool refine=trace && clean && !cut && Displayed==CameraVersion && channel.OwnsDisplay &&
             channel.Request.Probe==null && (channel.Request.Draw.Flags&DisplayRequest.Reference)!=0;
         bool reset=cut || Shown.Stamp.Generation!=state.Revision.Generation || trace && !refine;
-        bool snapshot=state.Playing ? !session.Player.Stream.Running : finishLighting;
-        var source=Game ? session.TransformSource : this;
-        var transform=source?.preview ?? default;
-        if (state.Playing || transform.Expected!=state.Revision) transform=default;
+        bool snapshot=state.Playing ? !session.Player.Stream.Running : finishLighting || compare;
         var camera=Game && transform.Object!=0 ? source?.dragCamera?.At(transform.Local) : Orbit;
         uint flags=(snapshot ? DisplayRequest.Snapshot : 0u) | (camera!=null ? DisplayRequest.Free : 0u) |
             (pick!=null && pendingProbe?.Box==null ? DisplayRequest.Pick : 0u) | (reset ? DisplayRequest.Cut : 0u) |
             (Settings.Parallel ? DisplayRequest.Orthographic : 0u);
-        var light=!state.Playing && Settings.Shading==Shading.Lit && session.LightPreview?.Stamp==state.Revision
-            ? session.LightPreview : null;
         if (!state.Playing && Settings.Shading==Shading.Lit && light==null) flags|=DisplayRequest.SettleLighting;
         if (trace) flags|=DisplayRequest.Reference;
         flags|=(uint)LightingGroup<<(int)DisplayRequest.LightGroupShift;
         var request=new DisplayRequest((uint)renderWidth,(uint)renderHeight,flags,
             trace ? (refine ? PathBatch() : 1u) :
-            Settings.Shading!=Shading.Lit || light!=null ? 1u :
+            Settings.Shading!=Shading.Lit || light!=null || interactive ? 1u :
             reset || snapshot ? 8u :
             state.Playing || Navigating || transform.Object!=0 ? 1u : 3u,camera.GetValueOrDefault(),pick.GetValueOrDefault());
         var pose=!state.Playing && gesture==null && Audition?.Root.Expected==state.Revision ? Audition : null;
         queue.Submit(channel,new(request,state.Revision,CameraVersion,Game,pose?.Root ?? transform,Settings.Style|(profiling ? 65536u : 0),extendPick,
-            pickSequence,pendingProbe,state.Playing ? null : excluded,pose,Lighting:light,Accumulate:refine),reuseHidden:true);
+            pickSequence,pendingProbe,state.Playing ? null : excluded,pose,Lighting:light,Accumulate:refine,
+            RefreshComparison:compare),reuseHidden:true);
         pendingProbe=null;
         cut=dirty=finishLighting=false;
         pick=null;
@@ -351,6 +357,7 @@ internal sealed partial class WorldView : IDisposable
         SettingsChanged?.Invoke();
         ++CameraVersion;
         if (reset) epoch=CameraVersion;
+        else if (Navigating) movingCamera=true;
         cut|=reset;
         ResetPicks();
         dirty=true;

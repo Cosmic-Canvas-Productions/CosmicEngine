@@ -20,7 +20,7 @@ internal sealed partial class WorldView
     private readonly HashSet<Key> untilKeyUp=[];
     private readonly DispatcherTimer navigation=new(){Interval=TimeSpan.FromMilliseconds(8)};
     private long movement;
-    private bool fast;
+    private bool fast,movingCamera;
     internal bool Flying=>cameraGesture==CameraGesture.Look;
     private bool Navigating=>navigationPointer!=null || motion.Count!=0;
     private float TravelSpeed=>Settings.Speed*(fast ? 4 : 1);
@@ -179,6 +179,14 @@ internal sealed partial class WorldView
         navigation.Stop();
         fast=false;
         if (PreviewId==0 && !Game) modeBox.IsVisible=false;
+        if (!movingCamera) return;
+        movingCamera=false;
+        if (disposed || session.State.Playing || Settings.Shading!=Shading.Lit) return;
+        // Settle the final viewpoint even if the last moving frame already
+        // arrived. Defer scheduling until capture and key handling finish.
+        epoch=++CameraVersion;
+        dirty=true;
+        Dispatch.UIThread.Post(Schedule,DispatcherPriority.Render);
     }
 
     private bool FlyKey(Key key,bool down,KeyModifiers modifiers)

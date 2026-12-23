@@ -105,11 +105,11 @@ internal sealed partial class WorldView
         Schedule();
     }
 
-    private void ShowPaths()
+    private void ShowPaths(bool editing=false)
     {
         pathPanel.IsVisible=PathGoal>0;
         if (PathGoal==0) return;
-        pathCount.Text=PathSamples>=PathGoal ? $"Path traced · {PathSamples} spp" :
+        pathCount.Text=editing ? "Real time · editing" : PathSamples>=PathGoal ? $"Path traced · {PathSamples} spp" :
             $"Tracing · {PathSamples} / {PathGoal} spp";
         pathProgress.Maximum=PathGoal;
         pathProgress.Value=PathSamples;
@@ -120,6 +120,18 @@ internal sealed partial class WorldView
     {
         deviceCanTrace=frame.Readings.CanPathTrace!=0;
         if (PathGoal==0) return;
+        if ((frame.Request.Draw.Flags&DisplayRequest.Reference)==0)
+        {
+            PathSamples=previousBatch=0;
+            if (frame.Request.RefreshComparison && frame.Request.Camera==CameraVersion && restoreSplit)
+            {
+                // The next sample can take ownership of this exact image.
+                compareVersion=CameraVersion;
+                cut=dirty=true;
+            }
+            ShowPaths(!frame.Request.RefreshComparison);
+            return;
+        }
         PathSamples=frame.Readings.PathSamples;
         previousBatch=frame.Request.Draw.Samples;
         if (PathSamples==0)

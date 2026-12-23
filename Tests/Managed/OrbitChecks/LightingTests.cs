@@ -126,6 +126,19 @@ internal static partial class Checks
                 Require(scene.HasComparison,"The matched Scene image was not retained");
                 Click(scene.CompareStill);
                 Require(scene.Comparing,"Scene comparison was unavailable");
+                var pan=new Mouse(scene.Area,MouseButton.Middle);
+                var center=scene.Region().Center;
+                var end=center+new Avalonia.Point(25,11);
+                pan.Down(center);
+                pan.Move(end);
+                await Frame(scene,"PanRealTime");
+                Require(scene.PathGoal==8 && scene.PathSamples==0 && !scene.Comparing && !scene.HasComparison &&
+                    scene.Shown.Camera!=original && !s.Dirty,"Camera motion retained an old still");
+                var released=scene.Shown.Camera;
+                pan.Up(end);
+                await Frame(scene,"PanCompared");
+                Require(scene.PathSamples==8 && scene.HasComparison && scene.Comparing && scene.Shown.Camera==released &&
+                    scene.PathGoal==8 && !s.Dirty,"The camera did not resume both sides of the comparison");
                 scene.TraceStill(512);
                 await Until(()=>scene.PathSamples>8 || scene.Failed,"Scene did not keep tracing",30);
                 uint? moved=null;
@@ -165,11 +178,30 @@ internal static partial class Checks
                     Read()==golden,"Scrub changed authored data or failed to preview");
             }
             void Release()=>slider.RaiseEvent(new KeyEventArgs{RoutedEvent=InputElement.KeyUpEvent,Source=slider,Key=Key.Right});
+            bool traceScrub=mode=="auto" && host.Scene.CanPathTrace;
+            if (traceScrub)
+            {
+                await Frame(host.Scene,"BeforeScrub");
+                host.Scene.TraceStill(8);
+                await Frame(host.Scene,"BeforeScrubTrace");
+            }
             Scrub();
             await Frame(host.Scene,"Preview");
+            if (traceScrub) Require(host.Scene.PathGoal==8 && host.Scene.PathSamples==0 && !host.Scene.HasComparison,
+                "Lighting drag did not suspend the path-traced still");
             KeyPress(slider,Key.Escape);
             Release();
             Require(p.State.Revision==stamp && s.LightPreview==null && pane.Value==golden,"Escape committed a preview");
+            if (traceScrub)
+            {
+                await Frame(host.Scene,"AfterScrubTrace");
+                Require(host.Scene.PathSamples==8 && !host.Scene.Comparing && !host.Scene.HasComparison &&
+                    File.ReadAllBytes(Path.Combine(folder,"BeforeScrubTrace.screen.png"))
+                    .SequenceEqual(File.ReadAllBytes(Path.Combine(folder,"AfterScrubTrace.screen.png"))),
+                    "A cancelled lighting gesture changed the still or opened a split");
+                host.Scene.TraceStill(0);
+                await Frame(host.Scene,"AfterScrub");
+            }
             Scrub();
             Release();
             Require(Read().SunDirection.Y>.8f && s.LightPreview==null,"Drag did not commit");

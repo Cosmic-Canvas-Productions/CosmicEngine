@@ -37,7 +37,8 @@ internal sealed class RenderQueue : IDisposable
     }
     internal readonly record struct Submission(DisplayRequest Draw,Revision World,ulong Camera,bool Game,DragPose Gesture,
         uint Style=0,bool Extend=false,ulong Sequence=0,ViewProbe? Probe=null,ulong[]? Excluded=null,
-        PosePreview? Pose=null,UiFrame? Design=null,bool PrepareOnly=false,LightingPreview? Lighting=null,bool Accumulate=false);
+        PosePreview? Pose=null,UiFrame? Design=null,bool PrepareOnly=false,LightingPreview? Lighting=null,bool Accumulate=false,
+        bool RefreshComparison=false);
     internal readonly record struct Presentation(Submission Request,DisplayFrame Frame,uint[] Pixels,
         ReadOnlyMemory<UiTarget> Targets,double DrawMs,double TotalMs,ViewStatistics Stats,bool Shared,SurfacePoint Point,
         CanvasStatistics Canvas,ViewReadings Readings)

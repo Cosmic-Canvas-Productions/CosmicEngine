@@ -16,6 +16,7 @@ internal sealed partial class WorldView
     private IPointer? draggingSplit;
     private double grabOffset;
     private ulong? compareVersion;
+    private bool restoreSplit;
     internal Button CompareStill {get;private set;}=null!;
     internal bool HasComparison=>realTime.HasFrame;
     internal bool Comparing=>before.IsVisible;
@@ -121,8 +122,21 @@ internal sealed partial class WorldView
         PlaceSplit();
     }
 
+    // Rebuild only a split the user was already looking at. The old
+    // image must never slide over a moving camera or a different light.
+    private bool PrepareComparison(bool editing)
+    {
+        if (editing && (Comparing || restoreSplit))
+        {
+            ForgetComparison();
+            restoreSplit=true;
+        }
+        return !editing && restoreSplit && compareVersion==null;
+    }
+
     private void ForgetComparison()
     {
+        restoreSplit=false;
         if (compareVersion==null) return;
         compareVersion=null;
         ShowComparison(false);
@@ -142,5 +156,7 @@ internal sealed partial class WorldView
         if (HasComparison) return;
         image.MoveFrameTo(realTime);
         CompareStill.IsVisible=HasComparison;
+        if (restoreSplit) ShowComparison(true);
+        restoreSplit=false;
     }
 }
