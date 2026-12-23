@@ -108,6 +108,7 @@ float3 triangleWeights(float4 a, float4 b, float4 c, float2 ndc, float3 fallback
 struct Gradients {
     float3 dx, dy;
     float2 tx, ty;
+    float3 nx, ny;
 };
 
 struct TriangleSample {
@@ -157,15 +158,18 @@ ResolvedVertex resolveVertex(uint4 packet, uint2 hit, InstanceData instance, flo
     // The same barycentric material point at the previous submission.
     float3 local = previousPosition(ia,a.position) * w.x + previousPosition(ib,b.position) * w.y +
                    previousPosition(ic,c.position) * w.z;
-    float3 normal = normalize(mul(instance.normal, float4(a.normal, 0)).xyz) * w.x +
-                    normalize(mul(instance.normal, float4(b.normal, 0)).xyz) * w.y +
-                    normalize(mul(instance.normal, float4(c.normal, 0)).xyz) * w.z;
+    float3 na = normalize(mul(instance.normal, float4(a.normal, 0)).xyz);
+    float3 nb = normalize(mul(instance.normal, float4(b.normal, 0)).xyz);
+    float3 nc = normalize(mul(instance.normal, float4(c.normal, 0)).xyz);
+    float3 normal = na*w.x + nb*w.y + nc*w.z;
     float2 uv = a.uv * w.x + b.uv * w.y + c.uv * w.z;
     Gradients grad;
     grad.dx = (pb - pa) * s.dx.x + (pc - pa) * s.dx.y;
     grad.dy = (pb - pa) * s.dy.x + (pc - pa) * s.dy.y;
     grad.tx = (b.uv - a.uv) * s.dx.x + (c.uv - a.uv) * s.dx.y;
     grad.ty = (b.uv - a.uv) * s.dy.x + (c.uv - a.uv) * s.dy.y;
+    grad.nx = (nb - na) * s.dx.x + (nc - na) * s.dx.y;
+    grad.ny = (nb - na) * s.dy.x + (nc - na) * s.dy.y;
     float3 previousWorld = mul(instance.previous,float4(local,1)).xyz;
     ResolvedVertex result = { world, normal, uv, grad, previousWorld, cross(pb-pa,pc-pa) };
     return result;

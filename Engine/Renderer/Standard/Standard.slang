@@ -164,6 +164,19 @@ float3 mappedNormal(float3 n, float3 dx, float3 dy, float2 tx, float2 ty, float2
     return normalize(n*z + tangent*xy.x - bitangent*xy.y);
 }
 
+// Project out changes in the length of the interpolated normal. Estimate
+// its angular spread within a pixel, then add variance in slope space.
+float filteredRoughness(float rough, float3 normal, float3 nx, float3 ny, float width = 1) {
+    float scale = rcp(max(dot(normal,normal),.25));
+    float2 axial = float2(dot(normal,nx),dot(normal,ny));
+    float spread = (dot(nx,nx)+dot(ny,ny)-scale*dot(axial,axial))*scale;
+    // A circular GGX fit to a pixel box. Bound the contribution of
+    // nearly edge-on triangles and preserve a flat surface exactly.
+    float variance = min(.12*spread*width*width, .01);
+    float alpha = max(rough*rough, .08*.08);
+    return variance > 1e-9 ? sqrt(sqrt(min(1,alpha*alpha+variance))) : rough;
+}
+
 float3 validShadingNormal(float3 n, float3 face, float3 view) {
     return dot(n,view) > 0.0001 && dot(n,face) >= 0.01 ? n : face;
 }
@@ -352,6 +365,7 @@ float4 standardPS(nointerpolation uint id : TEXCOORD3, Varyings input, bool fron
     float4 base = materialColor(uv);
     if (material.y == 5) base.a = front ? emitterCode(id)/255.0 : 0;
     float4 packed = materialSurface(uv);
+    packed.z = filteredRoughness(packed.z,input.normal,ddx(input.normal),ddy(input.normal));
     if (!covered(material,input.uv)) discard;
     float3 geometric = faceCamera(input.normal, input.world);
     float3 n = mappedNormal(geometric, ddx(input.world), ddy(input.world), ddx(input.uv), ddy(input.uv), packed.xy);

@@ -295,6 +295,8 @@ The [binary cache](../Engine/Assets/SceneCache.hpp) contains a versioned header,
 
 ### Normal map convention
 
+The standard raster material also estimates how much the interpolated mesh normal turns across a pixel. Forward and G-buffer draws use helper lanes. Visibility shading uses the same triangle's barycentric gradients, even on a silhouette. This broadens very sharp GGX reflections in slope space on curved geometry. Flat geometry retains its authored roughness. The `surface` view shows the filtered value. With jittered history, a moving view uses the texture footprint and a stationary surface on a locked camera needs only a quarter of a pixel at native resolution. The [normal and reflection test](../Tests/NormalFrames.cpp) compares 64 curved highlights to a linear 16 × 16 supersampled image. High-frequency variation within a normal texture is a separate source of aliasing.
+
 The standard surface texture stores two unsigned linear channels. Decode them with `2 × RG − 1`. Increasing red tilts toward increasing U. Increasing green tilts toward decreasing V. Reconstruct the positive third component on the unit hemisphere. A neutral byte pair is (128, 128).
 
 The [shared shader](../Engine/Renderer/Standard/Standard.slang) inverts the local UV derivative matrix, projects the increasing-U tangent onto the interpolated tangent plane and constructs the orthogonal bitangent with the original handedness. A degenerate UV mapping uses the interpolated normal. A shading normal pointing away from the viewer or below the triangle falls back to the facing triangle normal. This derivative basis works for the raster and ray footprints. It does not import author-supplied per-vertex tangent frames.

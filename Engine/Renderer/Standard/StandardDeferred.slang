@@ -15,6 +15,14 @@ GBuffer evaluateMaterial(uint materialIndex, uint instanceID, bool front, float3
     float footprint = ((camera.flags & 1u) != 0 && camera.history != 0) ? 0.6*camera.renderScale : 1;
     float3 albedo = materialColor(coord, grad.tx * footprint, grad.ty * footprint).rgb;
     float4 packed = materialSurface(coord, grad.tx * footprint, grad.ty * footprint);
+    // On a locked camera the temporal resolve already accumulates the
+    // jittered samples. Keep more of the point response once it starts.
+    float4 previous = mul(camera.previousViewProjection,float4(previousWorld,1));
+    float travel = length(world-previousWorld);
+    if (travel < 1e-5*(1+abs(previous.w))) travel = 0;
+    bool still = (camera.flags & 5u) == 5u && camera.history != 0 && travel == 0;
+    float width = still ? .25*camera.renderScale : footprint;
+    packed.z = filteredRoughness(packed.z,normal,grad.nx,grad.ny,width);
     float3 geometric = faceCamera(normal, world);
     float3 n = mappedNormal(geometric, grad.dx, grad.dy, grad.tx, grad.ty, packed.xy);
     GBuffer result;
@@ -30,10 +38,7 @@ GBuffer evaluateMaterial(uint materialIndex, uint instanceID, bool front, float3
                             storeFilm(layerWeight(material,world,face,packed.w)), material.y / 255.0);
     // Validate history against the same material point before motion.
     // Camera motion alone cannot predict this depth on a moving surface.
-    float4 previous = mul(camera.previousViewProjection,float4(previousWorld,1));
     float2 motion = motionVector(mul(object.viewProjection, float4(world, 1)), previous);
-    float travel = length(world-previousWorld);
-    if (travel < 1e-5*(1+abs(previous.w))) travel = 0;
     result.velocity = float4(motion,clamp(previous.w,0,65504),min(travel,65504));
     if (streamTextures != 0 && (camera.flags & 16u) != 0) {
         uint count, stride;
@@ -83,7 +88,7 @@ MaterialVertex gbufferPoseVS(float3 position : POSITION, float3 normal : NORMAL,
 
 [shader("fragment")]
 GBuffer gbufferPS(MaterialVertex v, bool front : SV_IsFrontFace) {
-    Gradients grad = { ddx(v.world), ddy(v.world), ddx(v.uv), ddy(v.uv) };
+    Gradients grad = { ddx(v.world), ddy(v.world), ddx(v.uv), ddy(v.uv), ddx(v.normal), ddy(v.normal) };
     if (!covered(materials[object.materialIndex],v.uv)) discard;
     return evaluateMaterial(object.materialIndex,v.instanceID,front, v.world, v.normal, v.uv, grad, v.previousWorld);
 }

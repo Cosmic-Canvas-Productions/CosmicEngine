@@ -6,8 +6,10 @@
 #include <SDL3/SDL_main.h>
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <iostream>
+#include <vector>
 
 namespace {
 using namespace cosmic;
@@ -113,6 +115,101 @@ void checkFrames(RenderPath path) {
     std::cout << (path == RenderPath::Visibility ? "Visibility" : "G-buffer")
               << " tested " << tested << " frames, worst normal error " << worst << std::endl;
 }
+
+// Subpixel highlights on a grid of curved metal samples. Vary curvature
+// by column and move each highlight to a different fraction of a pixel.
+// Degenerate UVs deliberately isolate geometric normal filtering.
+void checkHighlights() {
+    constexpr uint32_t count = 8, extent = count*16, scale = 16;
+    constexpr Texel polished{128,128,21,255};
+    View view{{0,0,4},{0,0,0},2*std::atan(.25f),0};
+    view.cut = true;
+    view.lighting.skyLux = 0;
+    view.lighting.ev100 = 14;
+    view.lighting.daylight.angularRadius = .0001f;
+    view.lighting.daylight.direction = {0,0,1};
+    std::vector<Vertex> vertices;
+    std::vector<uint32_t> indices;
+    for (uint32_t j = 0; j < count; ++j) {
+        for (uint32_t i = 0; i < count; ++i) {
+            const vec3 center{(2*i+1.f)/count-1,(2*j+1.f)/count-1,0};
+            const auto eye = glm::normalize(view.eye-center);
+            const auto h = glm::normalize(eye+view.lighting.daylight.direction);
+            const float slope = .05f + .04f*i;
+            const float a = (float((i+j*3)%count)+.5f)/count-.5f;
+            const float b = (float((i*3+j*2)%count)+.5f)/count-.5f;
+            const auto first = uint32_t(vertices.size());
+            for (float y : {-1.f,1.f}) {
+                for (float x : {-1.f,1.f}) {
+                    const auto n = glm::normalize(h+slope*vec3(x+a/8,y+b/8,0));
+                    vertices.push_back({center+vec3(x,y,0)/float(count),n,{}});
+                }
+            }
+            for (uint32_t k : {0u,1u,3u,0u,3u,2u}) indices.push_back(first+k);
+        }
+    }
+    const std::array meshes{MeshSource{vertices,indices}};
+    const std::array layers{TextureLayer{{1,white},{1,polished}}};
+    const std::array materials{opaque(0)};
+    Model model(meshes,layers,materials,0);
+    auto world = model.createScene();
+    world->add(0,glm::mat4(1),std::array{0u});
+    auto geometry = model.geometry();
+    const auto programs = shaders(geometry);
+
+    auto sample = [&](uint32_t size, RenderPath path, bool temporal = false) {
+        RendererOptions opts;
+        opts.path = path;
+        opts.rays = RayMode::Off;
+        opts.gi = GlobalIllumination::Environment;
+        opts.ambient = AmbientMode::Off;
+        opts.antialiasing = temporal ? AntiAliasing::Temporal : AntiAliasing::Off;
+        opts.optics = opts.multisample = opts.denoise = false;
+        opts.validate = true;
+        opts.pipelineCacheDirectory = "NormalPipelines";
+        Renderer renderer(OffscreenTarget{size,size},geometry,programs,opts);
+        Result file;
+        auto camera = view;
+        if (temporal) {
+            for (int i = 0; i < 15; ++i) {
+                if (!renderer.render(camera,*world)) throw std::runtime_error("Skipped metal test frame");
+                camera.cut = false;
+            }
+        }
+        if (!renderer.render(camera,*world,file.path.c_str()))
+            throw std::runtime_error("Missing polished metal image");
+        return LinearCapture(file.path,size,size);
+    };
+    const auto sharp = sample(extent*scale,RenderPath::Visibility);
+    for (auto path : {RenderPath::Visibility, RenderPath::GBuffer, RenderPath::Forward, RenderPath::Automatic}) {
+        const auto actual = sample(extent,path,path==RenderPath::Automatic);
+        double energy = 0, target = 0, difference = 0, square = 0, norm = 0, worst = 0;
+        for (uint32_t y = 0; y < extent; ++y) {
+            for (uint32_t x = 0; x < extent; ++x) {
+                double b = 0;
+                for (uint32_t v = y*scale; v < (y+1)*scale; ++v)
+                    for (uint32_t u = x*scale; u < (x+1)*scale; ++u)
+                        b += LinearCapture::luma(sharp.rgb[v*sharp.width+u]);
+                b /= scale*scale;
+                const double a = LinearCapture::luma(actual.rgb[y*extent+x]);
+                energy += a;
+                target += b;
+                difference += std::abs(a-b);
+                square += (a-b)*(a-b);
+                norm += b*b;
+                worst = std::max(worst,std::abs(a-b));
+            }
+        }
+        std::cout << "Curved metal path " << int(path) << " energy " << energy/target
+                  << ", relative L1 " << difference/target << ", normalized RMS " << std::sqrt(square/norm)
+                  << ", peak error " << worst << std::endl;
+        const bool accumulated = path == RenderPath::Automatic;
+        if (!(target > 100 && norm > 0 && std::abs(energy/target-1) < .045 &&
+              difference/target < (accumulated ? .105 : .19) &&
+              std::sqrt(square/norm) < (accumulated ? .10 : .16)))
+            throw std::runtime_error("Subpixel highlights diverged from 256-sample integration");
+    }
+}
 } // namespace
 
 void checkNormalFrames() {
@@ -120,6 +217,7 @@ void checkNormalFrames() {
     if (!SDL_Init(0)) throw std::runtime_error(SDL_GetError());
     checkFrames(RenderPath::Visibility);
     checkFrames(RenderPath::GBuffer);
+    checkHighlights();
     SDL_Quit();
     if (Renderer::validationErrors()) throw std::runtime_error("Validation error on normal frames");
 }
