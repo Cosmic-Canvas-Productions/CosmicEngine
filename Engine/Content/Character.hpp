@@ -22,6 +22,9 @@ struct CharacterOptions {
     // Excludes allocator overhead, scratch, decoded buffers and solver indices.
     uint64_t motionLimitBytes = 256ull<<20;
     bool withScenery{}; // Also place the chosen scene's rigid meshes in an editable document.
+    // Same units as an ordinary model. Bake the skin in bind space and
+    // rigid scenery in mesh space. Zero preserves the chart-free format.
+    float chartDensity = 16;
 };
 
 class Character;

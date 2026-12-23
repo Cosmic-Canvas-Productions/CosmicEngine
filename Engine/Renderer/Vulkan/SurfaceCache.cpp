@@ -233,7 +233,11 @@ void SurfaceCache::map(Device& device, SurfaceFrame& frame, const RenderScene& s
         selection = {uint32_t(table.size()),uint32_t(dirty.size()),texels,true};
         table.insert(table.end(),dirty.begin(),dirty.end());
     }
-    if (replay && !changes.projections.empty() && table.size()+changes.projections.size() <= limit) {
+    // Only fixed receivers replay visibility. In a character-only scene
+    // the first animation step must not grow each slot's mapping for an
+    // influence table that no shader invocation will read.
+    if (replay && frame.posed < active && !changes.projections.empty() &&
+        table.size()+changes.projections.size() <= limit) {
         clipSources = true;
         table.insert(table.end(),changes.projections.begin(),changes.projections.end());
     }

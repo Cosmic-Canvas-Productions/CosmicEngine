@@ -83,7 +83,8 @@ CharacterBudget CharacterView::required(const Character& actor,uint32_t slots) {
     }
     if (vertices>UINT32_MAX || indices>UINT32_MAX || data.sections.empty() || sections>1'048'576)
         throw std::length_error("Character batch exceeds geometry limits");
-    // All identical texture layers are interned once by the library.
+    // Textures and rigid meshes are shared. Each independent mesh slot
+    // includes its relocated bind-space charts in cookedBytes().
     return {library.stats().payloadBytes+mesh.cookedBytes()*(slots-1),actor.rig().poseBytes()*slots};
 }
 
@@ -107,17 +108,18 @@ CharacterView::CharacterView(const Character& actor,uint32_t count,CharacterBudg
         if (item.storage.slot<=geometry.size()) continue;
         if (item.storage.slot!=geometry.size()+1) throw std::logic_error("Invalid rigid mesh slots");
         const auto& data=*item.data;
-        geometry.push_back({data.vertices,data.indices,data.sections});
+        geometry.push_back({data.vertices,data.indices,data.sections,item.charts.get()});
         firstVertex+=uint32_t(data.vertices.size());
     }
     firstActor=uint32_t(geometry.size());
-    geometry.insert(geometry.end(),count,{shape.vertices,shape.indices,shape.sections});
+    geometry.insert(geometry.end(),count,{shape.vertices,shape.indices,shape.sections,
+                                          library.meshes().front().charts.get()});
     std::vector<standard::TextureLayer> layers;
     std::vector<SceneMaterial> table;
     layers.reserve(library.stats().pixelStreams);
     table.reserve(library.materials().size());
     ModelUpload::appendMaterials(library.materials(),library.textureSize(),layers,table);
-    model=std::make_unique<standard::Model>(geometry,layers,table,0.f,cancel);
+    model=std::make_unique<standard::Model>(geometry,layers,table,library.chartDensity(),cancel);
     const auto source=model->geometry();
     std::vector<MeshAsset> meshes;
     meshes.reserve(geometry.size());

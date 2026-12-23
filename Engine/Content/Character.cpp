@@ -212,7 +212,7 @@ Bounds Character::bounds(animation::Time time,std::stop_token stop) const {
 CharacterPtr Character::open(const std::filesystem::path& input, const CharacterOptions& options,
                              std::stop_token stop) {
     checkStop(stop);
-    validateOptions(options.textureSize,0);
+    validateOptions(options.textureSize,options.chartDensity);
     const auto path=fs::absolute(input);
     const auto name=pathToUtf8(path.filename());
     Loader loader(options.workers);
@@ -230,7 +230,7 @@ CharacterPtr Character::open(const std::filesystem::path& input, const Character
         selection.scene=options.scene;
         const auto active=sceneNodes(gltf,selection);
         node=selectedNode(gltf.data(),active,options.node);
-        Recipe recipe{options.textureSize,0,options.approximate};
+        Recipe recipe{options.textureSize,options.chartDensity,options.approximate};
         recipe.sources.push_back(discover(gltf,selection,active,gltf.data().nodes[node].mesh,options.withScenery));
         auto resources=configure(builder,recipe);
         Hasher digest;

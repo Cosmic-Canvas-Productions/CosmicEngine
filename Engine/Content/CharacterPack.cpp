@@ -225,9 +225,11 @@ CharacterPtr Character::load(LibraryPtr library,const fs::path& path,uint64_t mo
     if (marker==scenerySignature) require(input.u64()==skinMesh,"Unsupported character mesh ID");
     if (!library) library=Library::open(path.parent_path()/"Model.cpack",{},workers,stop);
     const auto shapes=library->meshes();
+    // The model reader validates the optional lighting charts. Their
+    // presence changes the model digest, but never the skin vertex order.
     require(library->data->packHash==expected && !shapes.empty() && shapes.front().id==skinMesh &&
-            (marker==scenerySignature ? shapes.size()>1 : shapes.size()==1) &&
-            library->chartDensity()==0,"Character geometry and motion do not match");
+            (marker==scenerySignature ? shapes.size()>1 : shapes.size()==1),
+            "Character geometry and motion do not match");
     const auto count=library->meshes().front().data->vertices.size();
     require(count<=UINT32_MAX,"Character too large");
     auto rig=loadMotion(input,skin,index,uint32_t(count));

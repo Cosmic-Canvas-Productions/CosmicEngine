@@ -24,7 +24,7 @@ constexpr auto usage =
     "CosmicImport check-add Game.library.json EXTERNAL_MODEL [--scene INDEX] [--mesh NAME ...]\n"
     "CosmicImport check Game.library.json [--cache TRUSTED_FOLDER] | Game.cpack\n"
     "CosmicImport cook Game.library.json NEW_FILE.cpack\n"
-    "CosmicImport character SOURCE.gltf|SOURCE.glb NEW_FOLDER [--scenery] [--node INDEX] [--scene INDEX] [--size N] [--approximate] [--motion-mib N]\n"
+    "CosmicImport character SOURCE.gltf|SOURCE.glb NEW_FOLDER [--scenery] [--node INDEX] [--scene INDEX] [--size N] [--density N] [--approximate] [--motion-mib N]\n"
     "CosmicImport check-character FOLDER [--motion-mib N]\n"
     "All modes accept --workers 1..8, --repeat 1..100 and --details";
 
@@ -162,6 +162,7 @@ int character(std::span<const std::string> args) {
         if (create && args[i]=="--node" && !options.node) options.node=value();
         else if (create && args[i]=="--scene" && !options.scene) options.scene=value();
         else if (create && args[i]=="--size") options.textureSize=value();
+        else if (create && args[i]=="--density" && i+1<args.size()) options.chartDensity=number<float>(args[++i]);
         else if (create && args[i]=="--scenery" && !options.withScenery) options.withScenery=true;
         else if (create && args[i]=="--approximate") options.approximate=true;
         else if (args[i]=="--workers") options.workers=value();

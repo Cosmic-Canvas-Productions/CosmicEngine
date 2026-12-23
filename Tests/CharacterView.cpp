@@ -223,6 +223,14 @@ void mixed(bool gpu,bool rays,bool compute,const fs::path& output) {
     auto& target=cast.target();
     const auto geometry=cast.geometry();
     const auto& layout=*geometry.deformation;
+    check(geometry.surfaces && geometry.surfaces->ranges.size()==4 &&
+          geometry.surfaces->bytes()==two.uploadBytes-geometry.vertices.size_bytes()-
+              geometry.indices.size_bytes()-geometry.baseColor.rgba.size()-geometry.surface.rgba.size()-
+              sizeof(cosmic::MeshRange)*4,"Mixed upload did not account for each bind-space chart");
+    const auto& ranges=geometry.surfaces->ranges;
+    check(ranges[2].mesh.firstIndex!=ranges[3].mesh.firstIndex && ranges[2].count &&
+          ranges[2].count==ranges[3].count && ranges[2].samples!=ranges[3].samples,
+          "Independent actors lost their relocated chart addresses");
     check(geometry.vertices.size()==22 && layout.firstVertex()==10 && layout.sections().size()==2 &&
           layout.sections().front().primitive==2 && layout.skinWeights().size()==12 &&
           target.posedVertices().size()==12,"Rigid vertices entered the pose buffer");
@@ -265,6 +273,10 @@ void mixed(bool gpu,bool rays,bool compute,const fs::path& output) {
     options.antialiasing=cosmic::AntiAliasing::Off;
     options.optics=false;
     cosmic::Renderer renderer(cosmic::OffscreenTarget{480,270},geometry,cosmic::standard::shaders(geometry),options);
+    const bool cached=renderer.info().surfaceCache;
+    if (rays && renderer.info().rays==cosmic::RayMode::Hardware)
+        check(cached,"Hardware-lit character lost the surface cache");
+    if (!rays) check(!cached,"Raster-only character allocated surface lighting");
     cast.releaseUpload();
     cosmic::View view{{0,1.8f,6},{0,1.8f,0},.8f};
     view.lighting.daylight.direction=glm::normalize(glm::vec3(.3f,.6f,1));
@@ -275,7 +287,9 @@ void mixed(bool gpu,bool rays,bool compute,const fs::path& output) {
     auto capture=[&](const char* name) {
         check(!target.poseRevision(0) && !target.poseRevision(1),"Scenery changed during render");
         const auto image=(output.empty() ? f.root : output)/name;
-        check(renderer.render(view,target,cosmic::pathToUtf8(image).c_str()),"Mixed render failed");
+        auto snapshot=view;
+        snapshot.resetTransport=true; // Compare independent seeks at equal GI sample counts.
+        check(renderer.render(snapshot,target,cosmic::pathToUtf8(image).c_str()),"Mixed render failed");
         renderer.waitIdle();
         return read(image);
     };
@@ -288,6 +302,12 @@ void mixed(bool gpu,bool rays,bool compute,const fs::path& output) {
         cast.sample(frames,120);
         check(renderer.render(view,target),"Mixed staging failed");
         renderer.waitIdle();
+        if (cached) {
+            const auto stats=renderer.sceneStats();
+            check(stats.surfaceIteration==k+1 && stats.movingReceivers &&
+                  stats.surfaceTexels>stats.movingReceivers && stats.surfaceDemand==stats.surfaceTexels,
+                  "Actor motion discarded rigid receivers or restarted lighting");
+        }
         std::cout << "Scenery frame " << k << " allocated=" << renderer.memoryStats().allocatedBytes() << '\n';
     }
     frames=initial;
@@ -432,7 +452,9 @@ void exercise(bool gpu,bool rays,bool compute,const fs::path& output) {
     view.cut=true;
     auto capture=[&](const char* name) {
         const auto image=(output.empty() ? f.root : output)/name;
-        check(renderer.render(view,target,cosmic::pathToUtf8(image).c_str()),"Render failed");
+        auto snapshot=view;
+        snapshot.resetTransport=true;
+        check(renderer.render(snapshot,target,cosmic::pathToUtf8(image).c_str()),"Render failed");
         renderer.waitIdle();
         return read(image);
     };

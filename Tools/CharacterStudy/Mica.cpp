@@ -193,7 +193,9 @@ void render(cc::CharacterView& actor,const fs::path& folder,bool rays,bool compu
     auto capture=[&](const char* file,ca::Time a,ca::Time b={},float weight=0) {
         actor.sample(a,b,weight,&team);
         const auto output=folder/file;
-        check(renderer.render(view,target,cosmic::pathToUtf8(output).c_str()),"Render failed");
+        auto snapshot=view;
+        snapshot.resetTransport=true; // Seeking must reproduce the same light sample, too.
+        check(renderer.render(snapshot,target,cosmic::pathToUtf8(output).c_str()),"Render failed");
         renderer.waitIdle();
         return image(output);
     };

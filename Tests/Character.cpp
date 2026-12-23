@@ -163,6 +163,8 @@ void scenery(const Fixture& f) {
         return cc::Character::open(source,import);
     };
     auto mixed=load(json);
+    check(mixed->library()->chartDensity()==16 && mixed->library()->stats().chartsBaked==3 &&
+          mixed->library()->stats().chartBytes>0,"Missing mixed-scene lighting charts");
     auto single=import;
     single.withScenery=false;
     auto solo=cc::Character::open(source,single);
@@ -198,6 +200,14 @@ void scenery(const Fixture& f) {
           left.transform.local[3].x==-1.6f && right.transform.local[3].x==1.6f &&
           middle.transform.local[0].x==1.2f,"Lost hierarchy, repeated placement, scale or material");
     auto loaded=cc::Character::openPacked(sceneFolder);
+    check(loaded->library()->chartDensity()==16 && !loaded->library()->stats().chartsBaked &&
+          loaded->library()->stats().chartBytes==mixed->library()->stats().chartBytes,
+          "Packed character lost or rebaked its lighting charts");
+    for (const auto& mesh:shapes) {
+        const auto* copy=loaded->library()->mesh(mesh.id);
+        check(copy && copy->charts && mesh.charts && copy->charts->words==mesh.charts->words,
+              "Packed character chart data changed");
+    }
     check(!loaded->scenery() && loaded->library()->meshes().size()==3 &&
           loaded->motionBytes()==mixed->motionBytes() && loaded->bounds({1,1}).upper.y==4,
           "The game runtime must keep scenery in the authored scene");
@@ -235,6 +245,16 @@ void exercise() {
     };
     auto example=open(json,bytes);
     verify(*example,true);
+    cc::CharacterOptions uncharted;
+    uncharted.chartDensity=0;
+    auto legacy=open(json,bytes,uncharted);
+    legacy->saveNew(f.root/"NoCharts");
+    auto restoredLegacy=cc::Character::openPacked(f.root/"NoCharts");
+    check(!restoredLegacy->library()->mesh(1)->charts && !restoredLegacy->library()->stats().chartBytes,
+          "Legacy chart-free character acquired a lighting atlas");
+    verify(*restoredLegacy,true);
+    uncharted.chartDensity=.01f;
+    reject([&]{ open(json,bytes,uncharted); });
     auto smooth=open(change(json,"\"POSITION\":0","\"POSITION\":0,\"NORMAL\":8"),bytes);
     verify(*smooth,false);
     const auto text=change(json,"\"byteLength\":396","\"uri\":\"Skin.bin\",\"byteLength\":396");

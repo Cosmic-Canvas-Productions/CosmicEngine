@@ -12,7 +12,8 @@ struct CharacterPose {
 };
 
 // Upload payload counts source positions, indices, sections and shared
-// textures. Solver payload counts the arrays used for curve evaluation
+// textures, plus the lighting charts for each unique upload stream.
+// Solver payload counts the arrays used for curve evaluation
 // and skin palettes. Device allocations have their own renderer limit.
 struct CharacterBudget {
     uint64_t uploadBytes=512ull<<20, solverBytes=256ull<<20;

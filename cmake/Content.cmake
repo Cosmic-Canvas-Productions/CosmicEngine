@@ -175,7 +175,8 @@ if(COSMIC_BUILD_TESTS)
     add_test(NAME content.character-view COMMAND CosmicCharacterViewTests --cpu)
     set_tests_properties(content.character-view PROPERTIES LABELS "cpu;headless" TIMEOUT 90)
     add_test(NAME content.character-gpu COMMAND CosmicCharacterViewTests)
-    set_tests_properties(content.character-gpu PROPERTIES LABELS "gpu;headless" TIMEOUT 180
+    add_test(NAME content.character-lighting COMMAND CosmicCharacterViewTests --rays)
+    set_tests_properties(content.character-gpu content.character-lighting PROPERTIES LABELS "gpu;headless" TIMEOUT 180
         ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;SDL_VIDEO_DRIVER=invalid-driver")
     add_executable(CosmicStreamRendererTests Tests/StreamRenderer.cpp Tests/ContentFixture.hpp)
     target_link_libraries(CosmicStreamRendererTests PRIVATE Cosmic::ContentRenderer)

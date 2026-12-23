@@ -28,6 +28,8 @@ python .\examples\Mica\Aster.py Aster.glb
 
 Set `CharacterOptions::withScenery` when importing directly. The skinned mesh always gets asset ID `Character::skinMesh`. Rigid assets use subsequent IDs and their instances appear in the import result's `scenery()` document. The importer keeps their transform hierarchy and shares repeated mesh data. A scenery mesh must be independent of animated nodes and joints. An empty selection or a rigid placement of the selected skin mesh is an error.
 
+New imports bake surface lighting charts at 16 texels per local metre by default. The atlas covers both the rigid scenery and the skin in its bind pose. Each independent animation slot needs its own relocated skin chart. The upload budget includes those bytes. The renderer uses the atlas automatically when it supports filtered surface lighting. Set `--density` or `CharacterOptions::chartDensity` to a value from 0.125 to 256 to change the resolution. Use zero to omit charts, for example for a small raster-only project. Existing packs without charts retain environment lighting.
+
 `saveNew` publishes `Scenery.scene.json` alongside the cooked pair for this option. Load it using `scene::Document::load` and add the performer, camera, lights and other game objects to that document. Save edited scenes separately. `openPacked` opens the cooked model and motion data alone. It leaves `scenery()` empty. Motion version 2 identifies the skinned mesh in a mixed library. Single-mesh characters continue to use version 1.
 
 ## Sample a pose without graphics
