@@ -1,0 +1,115 @@
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.VisualTree;
+using Cosmic.Studio;
+using Cosmic.Tools;
+
+namespace Cosmic.OrbitChecks;
+
+internal static partial class Checks
+{
+    private static int LightingTests(string repo,string output,string mode)
+    {
+        string[] flags=mode switch {"raster"=>["--raster"],"auto"=>[],_=>throw new ArgumentException("Use raster or auto")};
+        string assets=Path.Combine(repo,"Samples/Games/Meridian/Assets");
+        if (Path.Exists(output)) throw new IOException("Choose a new lighting test directory.");
+        Directory.CreateDirectory(output);
+        string folder=Path.Combine(output,"Studio");
+        return Program.Launch(["--scene",Path.Combine(assets,"Game.scene.json"),
+            "--library",Path.Combine(assets,"Game.library.json"),"--save-directory",output,
+            "--cache",Path.Combine(repo,"out/Phase3/Cache"),"--check",folder,"--validation",..flags],async host=>
+        {
+            var s=host.Session;
+            var p=s.Project;
+            var pane=host.Lighting;
+            var failures=new List<string>();
+            s.Feedback+=(message,error)=>{if (error) failures.Add(message);};
+            void Click(Button b)=>b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent,b));
+            SceneLighting Read()=>s.Tools.Lighting(s.Tools.Status().Revision).Settings;
+            async Task Frame(WorldView view,string name)
+            {
+                await Until(()=>view.Failed || view.Loaded && view.Displayed==view.CameraVersion &&
+                    view.Shown.Stamp==p.State.Revision,"Missing lighting frame "+name,90);
+                await Flush();
+                Require(!view.Failed,"Failed to draw "+name);
+                StudioWindow.Capture(host.Shell,Path.Combine(folder,name+".png"));
+                using var image=File.Create(Path.Combine(folder,name+".screen.png"));
+                view.SaveImage(image);
+                Console.WriteLine("Captured "+name);
+            }
+            host.Invoke("lighting");
+            await Flush();
+            await Frame(host.Scene,"Initial");
+            var defaults=Read();
+            Require(!s.Dirty && !pane.Authored && pane.Value==defaults && defaults.SunLux==2400 &&
+                defaults.Ev100==9 && defaults.ToneMap==DisplayCurve.ACES,"Unauthored daylight changed");
+            Click(pane.Presets["Golden"]);
+            var golden=Read();
+            Require(s.Dirty && pane.Authored && golden==pane.Value && golden.SunLux==14000 &&
+                golden.ToneMap==DisplayCurve.AgX && golden.Bloom==.06f,"Preset was not a scene edit");
+            await Frame(host.Scene,"Golden");
+            host.Invoke("undo");
+            Require(!s.Dirty && !pane.Authored && Read()==defaults,"Undo did not restore inherited lighting");
+            host.Invoke("redo");
+            Require(Read()==golden,"Preset redo");
+            var slider=pane.Root.GetVisualDescendants().OfType<Slider>().Single(c=>AutomationProperties.GetName(c)=="Elevation ° slider");
+            var stamp=p.State.Revision;
+            void Scrub()
+            {
+                slider.Focus();
+                KeyPress(slider,Key.Right);
+                slider.Value=30;
+                slider.Value=55;
+                Require(p.State.Revision==stamp && s.LightPreview!=null && pane.Value.SunDirection.Y>.8f &&
+                    Read()==golden,"Scrub changed authored data or failed to preview");
+            }
+            void Release()=>slider.RaiseEvent(new KeyEventArgs{RoutedEvent=InputElement.KeyUpEvent,Source=slider,Key=Key.Right});
+            Scrub();
+            await Frame(host.Scene,"Preview");
+            KeyPress(slider,Key.Escape);
+            Release();
+            Require(p.State.Revision==stamp && s.LightPreview==null && pane.Value==golden,"Escape committed a preview");
+            Scrub();
+            Release();
+            Require(Read().SunDirection.Y>.8f && s.LightPreview==null,"Drag did not commit");
+            host.Invoke("undo");
+            Require(Read()==golden,"A single drag produced multiple edits");
+            stamp=p.State.Revision;
+            Scrub();
+            s.Edit((t,r)=>t.SetLighting(r,golden with {Ev100=10}));
+            Release();
+            Require(s.LightPreview==null && Read()==(golden with {Ev100=10}),"Stale preview won a race");
+            host.Invoke("undo");
+            Click(pane.Reset);
+            Require(!pane.Authored && Read()==defaults,"Clearing the environment left stale settings");
+            host.Invoke("undo");
+            Require(Read()==golden,"Undo after reset");
+            var input=pane.Root.GetVisualDescendants().OfType<TextBox>().Single(c=>AutomationProperties.GetName(c)=="EV100");
+            input.Focus();
+            input.Text="10.25";
+            KeyPress(input,Key.Return);
+            Require(Read().Ev100==10.25f,"Numeric entry failed");
+            host.Invoke("undo");
+            Require(Read()==golden,"Numeric entry changed other controls");
+            host.Dock.Show("game");
+            await Frame(host.Game,"Game");
+            string path=Path.Combine(output,"Golden.scene.json");
+            await s.Save(path);
+            Require(!s.Dirty,"Save left a dirty scene");
+            Click(pane.Presets["Dusk"]);
+            Require(Read().ToneMap==DisplayCurve.Filmic && s.Dirty,"Second preset failed");
+            await Frame(host.Game,"Dusk");
+            bool blocked=false;
+            try {await s.Open(path);}
+            catch (InvalidOperationException) {blocked=true;}
+            Require(blocked && Read().ToneMap==DisplayCurve.Filmic,"Opening a file discarded unsaved lighting");
+            await s.Open(path,discardAt:s.Tools.Status().Revision);
+            Require(Read()==golden && !s.Dirty && pane.Value==golden,"Reload did not restore scene lighting");
+            await Frame(host.Game,"Reopened");
+            Require(failures.Count==0,string.Join(", ",failures));
+            Console.WriteLine("Passed Studio lighting, live preview, stale and cancelled gestures, history, save and Game view.");
+        });
+    }
+}

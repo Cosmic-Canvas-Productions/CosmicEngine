@@ -84,6 +84,16 @@ To try a gamepad, turn on **Game → Preview → Controller input**, start Play 
 
 **Follow display** uses the Windows display mode under the view, up to 120 fps. Fixed limits of 15, 30, 60 and 120 fps are available per view. Lower the limit on a second view to save GPU time. All panels share the 120 Hz simulation. Studio renders visible views and can present identical Game requests from one readback. The FPS readout counts frames handed to Avalonia. The display and desktop compositor can show fewer frames. The GPU and memory numbers refer to the view's Vulkan renderer and exclude desktop composition and other renderers.
 
+## Light a scene
+
+Open **Tools → Scene lighting and exposure** or choose the same command in the Scene shading or Game preview menu. The Lighting tab docks beside the Inspector. Work in **Lit** mode to see the result. Changes affect the whole scene, including the Game camera.
+
+1. Try **Daylight**, **Golden** or **Dusk** for a starting combination of sun, sky, exposure and display response.
+2. Drag the sun marker to aim it. The center line is the horizon. Azimuth rotates from +X toward +Z and elevation rises toward +Y. Use the sliders or type angles in degrees for precision.
+3. Use lux to control intensity and six-digit sRGB colors to set tints. A larger sun radius broadens ray-traced penumbrae. Raise EV100 to darken the shot. Use the tone map and white balance to shape highlights and color before adjusting bloom.
+4. Drag a slider to preview. Release to commit one edit, or press **Esc** to cancel. A number commits on **Enter** or when it loses focus. **Ctrl+Z** and **Ctrl+Y** include lighting changes.
+5. Save with **Ctrl+S**. Studio and Player read the same [scene environment](Scenes.md#scene-lighting). It requires a version 5 reader. **Reset** removes the block and restores the original defaults. Lighting edits are disabled in Play.
+
 ## Select and edit groups
 
 Click the **Mesh Renderer** heading, then **Materials** to expand the list of slots. A material swatch uses the same preview as the Project browser. Drop a material onto an element or use its circular picker. Drag a bounded script value on its slider or enter a precise value in the text field. Escape cancels a drag. A dimmed slider and an empty field indicate a script default or mixed selection.

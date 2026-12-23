@@ -35,6 +35,7 @@ internal sealed partial class StudioWindow : Window, IDisposable
     internal readonly SourcePane Scripts;
     internal readonly TimelinePane Timeline;
     internal readonly PhysicsPane Physics;
+    internal readonly LightingPane Lighting;
     internal readonly DesignerPane Designer;
     internal readonly WorldView Scene,Game;
     internal readonly Button Play,Pause,Step;
@@ -89,6 +90,7 @@ internal sealed partial class StudioWindow : Window, IDisposable
         Game=new(s,Queue,"game",true);
         Timeline=new(this);
         Physics=new(this);
+        Lighting=new(this);
         Designer=new(this);
         Health=new(this);
         Scripts=new(this);
@@ -105,6 +107,7 @@ internal sealed partial class StudioWindow : Window, IDisposable
         Dock.Register(new("materials","Material graph","material",Materials.Root,Owner:Materials));
         Dock.Register(new("timeline","Animation","play",Timeline.Root,Owner:Timeline));
         Dock.Register(new("physics","Physics","cube",Physics.Root,Owner:Physics));
+        Dock.Register(new("lighting","Lighting","light",Lighting.Root,Owner:Lighting));
         Dock.Register(new("designer","UI Designer","grid",Designer.Root,Owner:Designer));
         Dock.Register(new("scene","Scene","cube",Scene.Root,Owner:Scene));
         Dock.Register(new("game","Game","game",Game.Root,Owner:Game));
@@ -241,6 +244,7 @@ internal sealed partial class StudioWindow : Window, IDisposable
         Add("materials","Assets","Material graph",()=>Dock.Show("materials"),"Ctrl+Shift+M");
         Add("timeline","Tools","Animation timeline",()=>Dock.Show("timeline","project"),"Ctrl+Shift+T");
         Add("physics","Tools","Physics and contacts",()=>Dock.Show("physics","inspector"),"Ctrl+Shift+P");
+        Add("lighting","Tools","Scene lighting and exposure",()=>Dock.Show("lighting","inspector"));
         Add("designer","Tools","UI Designer",()=>Dock.Show("designer"),"Ctrl+Shift+U");
         Add("scripts","Tools","Edit C# scripts",()=>Dock.Show("scripts"),"Ctrl+Alt+S",()=>s.Game!=null);
         Add("empty","Create","Empty object",()=>s.Edit((t,r)=>t.Create(r,"Object")),"Insert",Editing);

@@ -98,6 +98,7 @@ internal sealed partial class WorldView
             Option(limit,fps==0 ? $"Follow display · {automaticRate} fps" : fps+" fps",
                 ()=>Configure(Settings with {Limit=fps}),Settings.Limit==fps);
         Option(menu,"Rendering statistics",()=>Configure(Settings with {Statistics=!Settings.Statistics}),Settings.Statistics);
+        Option(menu,"Scene lighting and exposure…",()=>session.ShowLighting?.Invoke());
     }
     private void GameBar()
     {
@@ -180,12 +181,14 @@ internal sealed partial class WorldView
             menu.Items.Add(new Separator());
             Quality(menu);
         });
-        ToolMenu(Settings.Shading.ToString(),"Scene shading only",menu=>
+        ToolMenu(Settings.Shading.ToString(),"Scene shading and lighting settings",menu=>
         {
             foreach (var mode in Enum.GetValues<Shading>())
                 Option(menu,mode==Shading.Albedo ? "Unlit · Base color" : mode.ToString(),()=>
                     Configure(Settings with {Shading=mode,Parallel=Settings.Parallel && !ViewOptions.NeedsPerspective(mode)}),
                     Settings.Shading==mode);
+            menu.Items.Add(new Separator());
+            Option(menu,"Scene lighting and exposure…",()=>session.ShowLighting?.Invoke());
         });
         tools.Children.Add(ActionButton("Frame",()=>session.Try(FrameSelected),"Frame selection and set orbit pivot   F",true));
         tools.Children.Add(ActionButton("Reset",()=>SetCamera(null),"Home",true));

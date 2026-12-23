@@ -91,6 +91,8 @@ internal static partial class Checks
             if (args is ["--feature-host",var fEvidence,var fStage,..var fArgs])
                 return Program.Launch(fArgs,w=>WithFeature(w,fEvidence,fStage=="package"));
             if (args is ["--pair",..var pairArgs]) return Program.Launch(pairArgs,Pair);
+            if (args is ["--lighting",var lightingRepo,var lightingOutput,var lightingMode])
+                return LightingTests(Path.GetFullPath(lightingRepo),Path.GetFullPath(lightingOutput),lightingMode);
             if (args is ["--allocations",..var allocationArgs]) return Program.Launch(allocationArgs,AllocationTrials);
             if (args is ["--allocations-tree",var ar,var ao,var ac])
                 return InspectorCheck(Path.GetFullPath(ar),Path.GetFullPath(ao),int.Parse(ac),true);
