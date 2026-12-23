@@ -98,6 +98,33 @@ void checkLampEnergy(const LinearCapture& sampled, const LinearCapture& dense,
             "Receiver radiance diverged from all-emitter integration");
 }
 
+// The cache inspector compresses bright values. Compare in that same
+// bounded space. A stationary background must not hide a flickering leaf.
+void checkMovingBounces(const LinearCapture& local, const LinearCapture& every,
+                        const LinearCapture& settled, const LinearCapture& mask) {
+    double sum=0, target=0, error=0, fullError=0, square=0;
+    size_t count=0;
+    for (size_t i=0; i<local.rgb.size(); ++i) {
+        const auto v=mask.rgb[i];
+        if (std::max(std::abs(v.r-v.b),std::abs(v.g-v.b)) <= .003f) continue;
+        const vec3 weights(.2126f,.7152f,.0722f);
+        const double a=glm::dot(local.rgb[i],weights), b=glm::dot(every.rgb[i],weights);
+        const double ref=glm::dot(settled.rgb[i],weights);
+        sum+=a;
+        target+=ref;
+        square+=ref*ref;
+        error+=(a-ref)*(a-ref);
+        fullError+=(b-ref)*(b-ref);
+        ++count;
+    }
+    require(count>5000 && square>0 && target>1,"Missing moving indirect receivers");
+    std::cout << "Moving inspector brightness " << sum/target << ", normalized RMS "
+              << std::sqrt(error/square) << ", full-rate " << std::sqrt(fullError/square)
+              << ", pixels " << count << '\n';
+    require(std::abs(sum/target-1)<.16 && error<.52*.52*square && fullError<.48*.48*square,
+            "Moving indirect lighting diverged from the stationary pose");
+}
+
 void images(const std::string& prefix, const LinearCapture& raster, const LinearCapture& velocity) {
     auto read = [&](const char* id) { return LinearCapture(prefix+id+".exr",w,h); };
     const auto hw = read("hw"), sw = read("sw"), cpu = read("cpu"), gbuffer = read("gbuffer");
@@ -127,6 +154,7 @@ void images(const std::string& prefix, const LinearCapture& raster, const Linear
     checkLampEnergy(read("fixed"),read("fixedDense"),nullptr,nullptr);
     const auto local = read("local"), every = read("every");
     require(local.rgb==read("full").rgb,"Mixed fabric and plant cache update lost radiance");
+    checkMovingBounces(local,every,read("converged"),read("movingMask"));
     // The indirect inspector is bounded and tone compressed. Check both
     // average brightness and absolute deviation so a frozen black region
     // cannot be masked by a brighter region elsewhere.
@@ -139,7 +167,7 @@ void images(const std::string& prefix, const LinearCapture& raster, const Linear
         absolute += std::abs(a-b);
     }
     require(expected > 1 && absolute > 0,"No motion sampling difference in the indirect field");
-    std::cout << "Fixed bounce brightness " << sum/expected << ", relative L1 " << absolute/expected << '\n';
+    std::cout << "Indirect brightness " << sum/expected << ", relative L1 " << absolute/expected << '\n';
     require(std::abs(sum/expected-1) < 0.05 && absolute/expected < 0.15,
             "Staggered indirect lighting diverged from full-rate transport");
 }

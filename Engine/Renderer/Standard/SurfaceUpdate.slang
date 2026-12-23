@@ -3,6 +3,12 @@
 #include "SurfaceConstants.slang"
 #include "SurfaceLighting.slang"
 
+// Bit 31 is free above the F0 or transmission payload and sheet side.
+// The capture writes a new flag for this pose before any bounce reads it.
+static const uint stablePose = 0x80000000u;
+static const uint staggerPoses = 128u;
+static const uint measurePoses = staggerPoses | 256u;
+
 #ifdef COSMIC_CAPTURE_CARDS
 #include "SurfaceEmitters.slang"
 
@@ -147,7 +153,8 @@ void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         // Keep posed cards and both halves of sheets on the same tick.
         // Only single-sided groups may diverge before the sheet barrier.
         bool fixedReceiver = (map.y & movingCard) == 0 && !paired;
-        if ((update.motion == 0 || (update.motion == 1 && fixedReceiver)) &&
+        uint motion = update.motion & ~measurePoses;
+        if ((motion == 0 || (motion == 1 && fixedReceiver)) &&
             !variableSun() && update.period > 1 && sampleIndex >= update.warmup) {
             uint phase = sampleIndex-update.warmup;
             if (((hash32(groupID) ^ phase) & (update.period-1)) != 0) {
@@ -252,9 +259,14 @@ void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         links = 0;
     } else sun = cacheSun(texel.position,m,rng,4,solarVisibility,sources,links);
     bool keepLamp = !fixedCard && update.links != 0 && update.period > 1;
+    bool stochastic = keepLamp && update.lampRays != 0;
+    bool measure = !fixedCard && (update.motion & measurePoses) != 0;
+    float retention = 0;
+    if (!fresh && (stochastic || measure))
+        retention = lampRetention(texel.position,m.n,address,(update.motion & 4u) != 0);
     float3 direct;
-    if (keepLamp && update.lampRays != 0) {
-        float history = fresh ? 0 : lampRetention(texel.position,m.n,address,(update.motion & 4u) != 0);
+    if (stochastic) {
+        float history = retention;
         float3 lamp = movingEmitterLight(texel.position,m.n,m.face,update.points,
                                          uint2(address,task.x),update.iteration,update.lampRays,address-lane,history);
         if (history > 0) lamp = lerp(lamp,unpackLamp(captureBuffer.Load(linkAddress)),history);
@@ -279,6 +291,9 @@ void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         texel.specular = packDiffuse(f0);
         direct *= front;
     }
+    // A small displacement and consistent normals permit a longer
+    // history even if another joint on this mesh moved quickly.
+    if (measure && retention > .74) texel.specular |= stablePose;
     texel.light = packLighting(direct, m.rough, solarVisibility);
     writeSurface(address,texel);
 #else
@@ -287,17 +302,30 @@ void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     bool occupied = active && (texel.diffuse & uncoveredTexel) == 0;
     float3 radiance = 0;
     float3 opposite = 0;
-    if (occupied) {
+    bool sheet = sheetCard(texel);
+    bool stable = occupied && (update.motion & measurePoses) != 0 && (texel.specular & stablePose) != 0;
+    uint other = (texel.specular & sheetBit) != 0 ? address-1 : address+1;
+    // Both sides must agree on any skipped ray. All lanes still reach
+    // the group barrier. A newly covered receiver builds history first.
+    uint history = prior.samples >> 24;
+    if (stable && sheet) {
+        stable = (surfaceSamples[other].specular & stablePose) != 0;
+        history = min(history, outgoing[other].samples >> 24);
+    }
+    bool halfRate = (update.motion & staggerPoses) != 0;
+    // Two scrambled streams interleave on stable receivers. Full rate
+    // evaluates both, half rate always follows the first. Striding one
+    // low-discrepancy sequence by two would repeat a single half of it.
+    uint phase = (hash32(groupID) ^ update.iteration) & 1u;
+    bool hold = stable && halfRate && history >= 10 && phase != 0;
+    if (stable) rng = sequenceAt(uint2(address, task.x), update.iteration >> 1, 347u + phase);
+    if (occupied && !hold) {
         float3 face = cardNormal(texel.normals);
         float3 n = cardNormal(texel.normals >> 16);
         float3 origin = rayStart(texel.position, face);
         float2 xi = nextPair(rng);
-        bool sheet = sheetCard(texel);
         float3 back = n;
-        if (sheet) {
-            uint other = (texel.specular & sheetBit) != 0 ? address-1 : address+1;
-            back = -cardNormal(surfaceSamples[other].normals >> 16);
-        }
+        if (sheet) back = -cardNormal(surfaceSamples[other].normals >> 16);
         // One incident path estimates reflection toward this side and
         // transmission toward the other. Sample a mixture of the two
         // cosine lobes so normal maps can lean differently on each side.
@@ -321,6 +349,10 @@ void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         GroupMemoryBarrierWithGroupSync();
         if (sheetCard(texel)) radiance += unpackDiffuse(texel.specular)*oppositeLight[lane^1u];
     }
+    if (hold) {
+        updated[address] = prior;
+        return;
+    }
     if (!occupied) {
         if (active) updated[address] = (BounceHistory)0;
         return;
@@ -334,6 +366,10 @@ void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     // A light-only refresh may reuse an older geometry mapping. Its
     // local caps only apply on the pose or material edit that set them.
     if ((update.motion & 3u) != 0 && localCap != 0) cap = localCap;
+    // At most 13.5 mm per step. A half-rate history of 12 estimates
+    // spans the same 24 steps and less than the 35 cm travel bound.
+    if (stable) cap = halfRate ? 12u : 24u;
+    if ((update.motion & measurePoses) != 0 && (map.y & movingCard) == 0) cap = 32;
     if (update.sunHistory != 0) cap = min(cap,update.sunHistory);
     if ((update.motion & 4u) != 0) cap = min(cap,6u);
     uint count = min((prior.samples >> 24)+1u,cap);

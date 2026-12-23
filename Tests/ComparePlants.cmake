@@ -80,6 +80,10 @@ foreach(mode IN ITEMS local full)
     render(${mode} ${mixed} --cache-update ${mode})
 endforeach()
 render(every ${mixed} --bounce-sampling full)
+# Frame 44 is 44/30 seconds into the animation. Isolate moving pixels at
+# that exact instant and compare each schedule with a converged pose.
+render(movingMask --rays off --debug velocity --fabric both --fps 30 --first-frame 43 --frames 2)
+render(converged ${mixed} --bounce-sampling full --scene-time 1.4666666666666666 --frames 192)
 # A zero solar budget cannot hide a local lamp. Every receiver must
 # retain its original stratification at night, even after warmup.
 set(dark --lighting night --sun-lux 0 --ev100 4.5 --rays hardware --debug cache-direct --frames 45)

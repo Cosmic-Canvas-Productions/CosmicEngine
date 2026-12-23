@@ -325,8 +325,8 @@ void SurfaceCache::prepare(Device& device, SurfaceFrame& frame, VkDescriptorSet 
     // secondary bounce and use the same schedule with full recapture.
     const auto& clouds = sun.atmosphere.clouds;
     const bool animatedSun = sun.moving || (clouds.moving && clouds.coverage > 0);
-    fixedPeriod = adaptiveBounces && tracking && changes.shapeOnly && !newTextures &&
-                  !changedLights && !animatedSun && age >= warmup ? std::min(period,4u) : 1u;
+    poseHistory = tracking && changes.shapeOnly && !newTextures && !changedLights && !animatedSun && age != 0;
+    fixedPeriod = adaptiveBounces && poseHistory && age >= warmup ? std::min(period,4u) : 1u;
     replay = local && linkOffset && changes.local && changes.shapeOnly && (!newTextures || remap);
     // A view can skip frames, cut, or switch between raster and path
     // tracing. Only trust its old beam profiles for per-texel rejection
@@ -468,6 +468,9 @@ void SurfaceCache::record(VkCommandBuffer cmd, const SurfaceFrame& frame, std::s
               uint32_t(illumination.local.size()),period,warmup,
               uint32_t(tracking) | (uint32_t(remap) << 1) | (uint32_t(movingLights != 0) << 2)};
     push.sunHistory = solarHistory;
+    // Pose-local retention is recorded at capture, then consumed by
+    // transport on the same step. It needs no spatial influence grid.
+    if (poseHistory && frame.posed) push.motion |= fixedPeriod > 1 ? 128u : 256u;
     if (!capturePass && tracking) {
         push.period = frame.motionCells ? fixedPeriod : 1u;
         push.motionCells = frame.motionCells;
