@@ -25,7 +25,8 @@ void Device::uploadStatic(std::span<const StaticUpload> streams, StaticTransfer*
     constexpr auto usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     size_t size = 0;
     for (const auto& stream : streams) {
-        localBuffer(stream.buffer, stream.bytes.size() + 2 * stream.tailBytes, stream.usage | usage);
+        const auto extra = stream.tailBytes * (stream.singleTail ? 1 : 2);
+        localBuffer(stream.buffer, stream.bytes.size() + extra, stream.usage | usage);
         size += stream.bytes.size();
     }
 
@@ -56,7 +57,8 @@ void Device::uploadStatic(std::span<const StaticUpload> streams, StaticTransfer*
             {offset + stream.tailOffset,stream.bytes.size(),stream.tailBytes},
             {offset + stream.tailOffset,stream.bytes.size() + stream.tailBytes,stream.tailBytes}
         };
-        vkCmdCopyBuffer(cmd, batch.staging.handle, stream.buffer.handle, stream.tailBytes ? 3 : 1, copies);
+        const uint32_t count = !stream.tailBytes ? 1 : stream.singleTail ? 2 : 3;
+        vkCmdCopyBuffer(cmd, batch.staging.handle, stream.buffer.handle, count, copies);
         offset += stream.bytes.size();
     }
     VkMemoryBarrier2 visibility{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};

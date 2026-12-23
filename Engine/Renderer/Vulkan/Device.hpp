@@ -118,8 +118,10 @@ public:
         Buffer& buffer;
         std::span<const std::byte> bytes;
         VkBufferUsageFlags usage;
-        // Optional range of the source appended twice (bind and prior).
+        // Optional range of the source appended for bind vertices. GPU
+        // skinning can store history in that copy, omitting a second one.
         VkDeviceSize tailOffset{}, tailBytes{};
+        bool singleTail{};
     };
     // Unpublished geometry can keep the staging storage and fence until
     // publication. All destinations must outlive the transfer.

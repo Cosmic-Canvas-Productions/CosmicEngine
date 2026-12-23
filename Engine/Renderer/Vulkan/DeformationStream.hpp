@@ -15,7 +15,8 @@ struct PoseFrame {
 class DeformationStream {
 public:
     void init(const Geometry& geometry);
-    void initSkin(Device& device, PipelineBatch& batch, uint32_t frames, bool allowGpu);
+    void selectSkin(const Device& device, bool allowGpu, bool packedHistory);
+    void initSkin(Device& device, PipelineBatch& batch, uint32_t frames);
     void initFrame(Device& device, PoseFrame& frame, VkBuffer vertices) const;
     void destroy(Device& device);
     explicit operator bool() const { return bool(layout); }
@@ -30,12 +31,13 @@ private:
     VkDeviceSize first{}, rest{}, bytes{};
     uint64_t sceneId{}, revision{};
     VkDeviceSize directBytes{};
+    bool gpu{}, packed{}, historyInitialized{};
     VkPipeline skin{};
     VkPipelineLayout skinLayout{};
     VkDescriptorSetLayout bindings{};
     VkDescriptorPool pool{};
     Buffer weights, work;
-    uint32_t groups{};
+    uint32_t groups{}, initialGroups{};
     std::vector<uint32_t> direct;
     std::vector<VkBufferCopy> remember, updates, regions;
     std::vector<HierarchyNode> nodes;

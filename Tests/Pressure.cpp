@@ -21,12 +21,12 @@ void require(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
 }
 
-Model panels(bool cache) {
+Model panels(bool cache, uint32_t count=2) {
     const std::array<Vertex,4> vertices{{
         {{-1,-1,0},{0,0,1},{0,0}},{{1,-1,0},{0,0,1},{1,0}},
         {{1,1,0},{0,0,1},{1,1}},{{-1,1,0},{0,0,1},{0,1}}}};
     const std::array<uint32_t,6> indices{0,1,2,0,2,3};
-    const std::array sources{MeshSource{vertices,indices},MeshSource{vertices,indices}};
+    const std::vector sources(count,MeshSource{vertices,indices});
     const std::array<uint8_t,4> paint{58,185,238,255}, surface{128,128,165,0};
     const std::array layers{TextureLayer{{1,paint},{1,surface}}};
     const std::array table{opaque(0)};
@@ -265,9 +265,68 @@ void exercise(SDL_Window& window, RayMode mode, bool cache, unsigned workers, bo
     std::cout << "Memory pressure: " << refused << " refusals, " << acceleration
               << " acceleration storage, cache " << cache << ", all captures matched\n";
 }
+
+// Two skinned meshes bracket one rigid gap and one CPU-driven mesh.
+// Compare the velocity field before and after reversing both kinds of
+// motion. A missing history write can otherwise pass a final-color check.
+void poseHistory(unsigned workers, bool persist) {
+    const auto model = panels(false,4);
+    auto geometry = model.geometry();
+    const std::vector<MeshPrimitive> parts{model.primitive(0),model.primitive(1),model.primitive(2),model.primitive(3)};
+    const std::array weights{SkinWeights::rigid(0),SkinWeights::rigid(0),SkinWeights::rigid(0),SkinWeights::rigid(0)};
+    const std::array skins{SkinBinding{3,1,weights},SkinBinding{0,1,weights}};
+    geometry.deformation = std::make_shared<DeformationLayout>(
+        geometry.vertices,geometry.indices,parts,std::array{3u,2u,0u},skins);
+    auto capture = [&](RenderPath path, bool compute, bool packed) {
+        RenderScene world({model.mesh(0),model.mesh(1),model.mesh(2),model.mesh(3)},parts,
+                          {opaque(0)},geometry.deformation,geometry.library);
+        for (uint32_t i=0;i<4;++i)
+            world.add(i,glm::translate(glm::mat4(1),{(float(i)-1.5f)*2.4f,0,0}),std::array{0u});
+        RendererOptions opts;
+        opts.validate=true;
+        opts.rays=RayMode::Off;
+        opts.debug=DebugView::Velocity;
+        opts.path=path;
+        opts.gpuSkinning=compute;
+        opts.optics=false;
+        opts.pipelineWorkers=workers;
+        if (persist) opts.pipelineCacheDirectory="PressurePipelines";
+        auto programs=shaders(geometry);
+        programs.packedPoseHistory=packed;
+        Renderer renderer(OffscreenTarget{384,128},geometry,programs,opts);
+        View view{{0,0,6},{0,0,0},.6f};
+        require(renderer.render(view,world),"Missing bind pose");
+        std::vector<glm::vec3> result;
+        File file;
+        file.name+=".exr";
+        for (float dx : {.125f,-.125f,0.f}) {
+            std::array<DeformedVertex,4> direct{};
+            for (size_t i=0;i<direct.size();++i)
+                direct[i]={geometry.vertices[8+i].position+glm::vec3(-dx,0,0),{0,0,1}};
+            const std::array joints{SkinTransform(glm::translate(glm::mat4(1),{dx,0,0}))};
+            world.setSkin(0,joints);
+            world.setSkin(3,joints);
+            world.setDeformation(2,direct);
+            require(renderer.render(view,world,file.name.c_str()),"Missing pose field");
+            require(renderer.sceneStats().skinnedVertices==(compute ? 8u : 0u),"Wrong skinning backend");
+            const auto frame=LinearCapture(file.name,384,128);
+            const auto motion=[&](size_t x) { return frame.rgb[64*384+x].r-.5f; };
+            require(std::abs(motion(150))<.001f && std::abs(motion(66))>.03f &&
+                    motion(66)*motion(234)<0 && motion(66)*motion(318)>0,"Stale or missing vertex motion");
+            result.insert(result.end(),frame.rgb.begin(),frame.rgb.end());
+        }
+        return result;
+    };
+    for (auto path : {RenderPath::Visibility,RenderPath::GBuffer}) {
+        const auto expected=capture(path,false,false);
+        require(capture(path,true,false)==expected,"Separate GPU pose history changed motion");
+        require(capture(path,true,true)==expected,"Packed GPU pose history changed motion");
+    }
+}
 } // namespace
 
 void checkPressure(unsigned workers, bool persist) {
+    poseHistory(workers,persist);
     SDL_SetMainReady();
     if (!SDL_Init(SDL_INIT_VIDEO)) throw std::runtime_error(SDL_GetError());
     for (auto mode : {RayMode::Off,RayMode::Automatic,RayMode::Software}) {

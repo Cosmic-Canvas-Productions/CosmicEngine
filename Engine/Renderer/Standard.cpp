@@ -102,7 +102,7 @@ ShaderPair shaders(const Geometry& geometry) {
          swgatherDirectPS, swgatherDirectFilmPS, swrawCacheOverlayPS, {}, {}, {}, true, swcacheInspectPS, selectReceiversCS, true, true,
          swrayVoxelLightingPS, swrayVoxelOverlayPS},
         cutoutShadowVS, cutoutShadowPS, cacheOverlayVS, validateTable, true, true, true,
-        {clearVoxelsCS,voxelizeCS,integrateVoxelsCS,voxelPS,voxelLightingPS}};
+        {clearVoxelsCS,voxelizeCS,integrateVoxelsCS,voxelPS,voxelLightingPS},true};
 }
 
 namespace {

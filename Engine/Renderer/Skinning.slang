@@ -1,4 +1,4 @@
-// The bind and previous tails follow the original vertex stream. Each
+// The bind tail can also hold the previous position after its normal. Each
 // workgroup owns up to 64 disjoint vertices of one primitive. All parts
 // share one dispatch even when their joints and offsets differ.
 struct SkinRange {
@@ -58,6 +58,9 @@ void skinCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     uint source = address + range.bindOffset;
     uint3 previous = vertices.Load3(address);
     vertices.Store3(address + range.previousOffset, previous);
+    // Copy-only tasks cover rigid holes and direct pose uploads in the
+    // compact layout. Keep their live positions and normals unchanged.
+    if (task.y == 0xffffffffu) return;
     float3 p = asfloat(vertices.Load3(source));
     float3 n = asfloat(vertices.Load3(source+12u));
     Joint m = blended(influences[task.y + lane],task.z);

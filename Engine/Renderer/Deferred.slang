@@ -18,7 +18,8 @@ struct DeferredCamera {
     uint flags; // 1 jittered temporal color, 2 adaptive indirect sampling, 4 fixed projection, 8 tracking scene motion, 16 material ages, 32 adaptive cut sampling
     float shutterFraction;
     float renderScale;
-    // First dynamic vertex, envelope count, bind base, changed this frame.
+    // First dynamic vertex, envelope count, bind base, history layout
+    // (0 unchanged, 1 separate previous stream, 2 packed with bind pose).
     uint4 pose;
 };
 #include "GeometryStreams.slang"
@@ -83,8 +84,11 @@ uint bindIndex(uint index) {
 }
 
 float3 previousPosition(uint index, float3 current) {
-    if (camera.pose.w != 0 && index - camera.pose.x < camera.pose.y)
+    if (camera.pose.w != 0 && index - camera.pose.x < camera.pose.y) {
+        if (camera.pose.w == 2)
+            return asfloat(vertexStream.Load3(40u * bindIndex(index) + 24u));
         return vertexPosition(bindIndex(index) + camera.pose.y);
+    }
     return current;
 }
 

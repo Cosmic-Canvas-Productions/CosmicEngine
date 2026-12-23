@@ -6,13 +6,15 @@
 
 #include <cstring>
 #include <stdexcept>
+#include <utility>
 
 namespace cosmic::vk {
 namespace {
 struct SkinRange {
     uint32_t bindOffset, previousOffset, groups;
 };
-static_assert(sizeof(Vertex) == 40 && offsetof(Vertex,normal) == 12);
+constexpr uint32_t previousSlot = 24;
+static_assert(sizeof(Vertex) == 40 && offsetof(Vertex,normal) == 12 && previousSlot+12 <= sizeof(Vertex));
 } // namespace
 
 void DeformationStream::init(const Geometry& geometry) {
@@ -22,15 +24,24 @@ void DeformationStream::init(const Geometry& geometry) {
     first = VkDeviceSize(layout->firstVertex()) * sizeof(Vertex);
     rest = geometry.vertices.size_bytes();
     bytes = layout->rest().size_bytes();
-    if (rest + 2 * bytes > UINT32_MAX)
+}
+
+void DeformationStream::selectSkin(const Device& device, bool allowGpu, bool packedHistory) {
+    if (!layout) return;
+    // Choose the physical layout before allocating the shared vertex
+    // buffer. Only the GPU kernel writes the compact previous positions.
+    gpu = layout->jointCount() && allowGpu && device.indirect.compute &&
+          rest+(packedHistory ? 1 : 2)*bytes <= device.maxStorageRange &&
+          layout->skinWeights().size_bytes() <= device.maxStorageRange &&
+          sizeof(SkinTransform)*layout->jointCount() <= device.maxStorageRange;
+    packed = gpu && packedHistory;
+    if (rest + (packed ? 1 : 2)*bytes > UINT32_MAX)
         throw std::length_error("Deformation history exceeds shader byte addressing");
 }
 
-void DeformationStream::initSkin(Device& device, PipelineBatch& batch, uint32_t frames, bool allowGpu) {
+void DeformationStream::initSkin(Device& device, PipelineBatch& batch, uint32_t frames) {
     if (!layout) return;
-    if (!layout->jointCount() || !allowGpu || !device.indirect.compute || rest+2*bytes > device.maxStorageRange ||
-        layout->skinWeights().size_bytes() > device.maxStorageRange ||
-        sizeof(SkinTransform)*layout->jointCount() > device.maxStorageRange) {
+    if (!gpu) {
         directBytes = bytes;
         remember.push_back({first,rest+bytes,bytes});
         updates.push_back({0,first,bytes});
@@ -38,7 +49,13 @@ void DeformationStream::initSkin(Device& device, PipelineBatch& batch, uint32_t 
     }
 
     std::vector<glm::uvec4> tasks;
+    std::vector<std::pair<uint32_t,uint32_t>> sections;
+    const auto save = [&](uint32_t start, uint32_t end) {
+        for (uint32_t i = start; i < end; i += 64)
+            tasks.emplace_back(i,UINT32_MAX,0u,std::min(64u,end-i));
+    };
     for (const auto& part : layout->sections()) {
+        if (packed) sections.emplace_back(part.firstVertex,part.firstVertex+part.vertexCount);
         if (part.skin) {
             for (uint32_t j = 0; j < part.vertexCount; j += 64)
                 tasks.emplace_back(part.firstVertex+j,part.skin.firstWeight+j,part.skin.firstJoint,
@@ -46,12 +63,26 @@ void DeformationStream::initSkin(Device& device, PipelineBatch& batch, uint32_t 
         } else {
             const auto offset = sizeof(Vertex)*part.firstVertex, size = sizeof(Vertex)*part.vertexCount;
             direct.push_back(part.primitive);
-            remember.push_back({offset,rest+bytes+offset-first,size});
+            if (packed) save(part.firstVertex,part.firstVertex+part.vertexCount);
+            else remember.push_back({offset,rest+bytes+offset-first,size});
             updates.push_back({directBytes,offset,size});
             directBytes += size;
         }
     }
     groups = uint32_t(tasks.size());
+    if (packed) {
+        // The shader tests an envelope. Initialize the gaps once, on
+        // the first pose submission. Rigid vertices never change after
+        // that, even if a different scene uses the same geometry.
+        uint32_t cursor = layout->firstVertex();
+        std::ranges::sort(sections);
+        for (auto [start,end] : sections) {
+            save(cursor,start);
+            cursor = end;
+        }
+        save(cursor,layout->firstVertex()+uint32_t(layout->rest().size()));
+    }
+    initialGroups = uint32_t(tasks.size());
     const Device::StaticUpload streams[] = {
         {weights,std::as_bytes(layout->skinWeights()),0}, {work,std::as_bytes(std::span(tasks)),0}
     };
@@ -116,15 +147,14 @@ void DeformationStream::destroy(Device& device) {
 
 Device::StaticUpload DeformationStream::stream(Buffer& buffer, std::span<const Vertex> vertices,
                                                 VkBufferUsageFlags usage) const {
-    // Bootstrap both tails from the same staging bytes. This avoids
-    // duplicating the full scene in host memory for a small animation.
-    if (layout) usage |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-    return {buffer,std::as_bytes(vertices),usage,first,bytes};
+    if (layout && !packed) usage |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+    return {buffer,std::as_bytes(vertices),usage,first,bytes,packed};
 }
 
 glm::uvec4 DeformationStream::parameters(const PoseFrame& frame, bool sharedMotion) const {
     if (!layout) return {};
-    return {layout->firstVertex(),uint32_t(layout->rest().size()),uint32_t(rest / sizeof(Vertex)),uint32_t(frame.changed || sharedMotion)};
+    const uint32_t history = frame.changed || sharedMotion ? (packed ? 2u : 1u) : 0u;
+    return {layout->firstVertex(),uint32_t(layout->rest().size()),uint32_t(rest / sizeof(Vertex)),history};
 }
 
 void DeformationStream::prepare(Device& device, PoseFrame& frame, const RenderScene& scene, const SoftwareWorld& cpu) {
@@ -183,21 +213,23 @@ void DeformationStream::record(VkCommandBuffer cmd, const PoseFrame& frame, VkBu
     constexpr auto access = VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
     auto stages = skin ? copy | compute : copy;
     barrier(all,VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,stages,read | write | (skin ? access : 0));
+    if (skin) {
+        const auto count = historyInitialized ? groups : initialGroups;
+        const SkinRange push{uint32_t(rest-first),uint32_t(rest-first+(packed ? previousSlot : bytes)),count};
+        vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,skin);
+        vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,skinLayout,0,1,&frame.set,0,nullptr);
+        vkCmdPushConstants(cmd,skinLayout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(push),&push);
+        vkCmdDispatch(cmd,std::min(count,1024u),(count+1023u)/1024u,1);
+        if (!updates.empty()) barrier(compute,access,copy,read | write);
+    }
     if (!remember.empty()) {
         vkCmdCopyBuffer(cmd,vertices,vertices,uint32_t(remember.size()),remember.data());
         if (!regions.empty())
             vkCmdCopyBuffer(cmd,frame.upload.handle,cpu.geometry.handle,uint32_t(regions.size()),regions.data());
         barrier(copy,read,copy,write);
+    }
+    if (!updates.empty())
         vkCmdCopyBuffer(cmd,frame.upload.handle,vertices,uint32_t(updates.size()),updates.data());
-        if (skin) barrier(copy,read | write,compute,access);
-    }
-    if (skin) {
-        const SkinRange push{uint32_t(rest-first),uint32_t(rest+bytes-first),groups};
-        vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,skin);
-        vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,skinLayout,0,1,&frame.set,0,nullptr);
-        vkCmdPushConstants(cmd,skinLayout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(push),&push);
-        vkCmdDispatch(cmd,std::min(groups,1024u),(groups+1023u)/1024u,1);
-    }
     barrier(stages,write | (skin ? VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT : 0),all,VK_ACCESS_2_MEMORY_READ_BIT);
 }
 
@@ -206,6 +238,7 @@ void DeformationStream::submitted(const PoseFrame& frame, const RenderScene& sce
     sceneId = scene.id();
     revision = scene.deformationRevision();
     if (frame.changed) {
+        historyInitialized = true;
         stats.skinnedVertices = skin ? uint32_t(layout->skinWeights().size()) : 0;
         stats.poseVertices = uint32_t(directBytes/sizeof(Vertex))+stats.skinnedVertices;
         stats.poseUploadBytes = directBytes+(skin ? scene.jointTransforms().size_bytes() : 0);

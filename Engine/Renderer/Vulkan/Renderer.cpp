@@ -560,6 +560,7 @@ void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
     if (!grouped && options.gather == GatherMode::Grouped)
         throw std::invalid_argument("Grouped gather needs filtered hardware GI, compute shaders and storage images");
     drawStreams = ids || trace || (deferred && poses);
+    poses.selectSkin(device,options.gpuSkinning && !(software && trace),shaders.packedPoseHistory);
     if (trace) std::cout << (software ? "Tracing: software BVH (hardware RT disabled)\n" : "Tracing: Vulkan ray queries\n");
     forwardOcclusion = !deferred && options.ambient != AmbientMode::Off;
     if (!deferred || (debug >= DebugView::Photometry && !inspectFilter) || (debug >= DebugView::Base && debug <= DebugView::TriangleIds))
@@ -736,7 +737,7 @@ void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
         std::cout << "Indirect: voxel sky visibility and solar bounce\n";
     }
     if (sampleTextures) feedback.init(device,batch,sceneDataLayout,deferredLayout,geometry);
-    poses.initSkin(device,batch,count,options.gpuSkinning && !(software && trace));
+    poses.initSkin(device,batch,count);
     if (fogDebug || options.volumetrics) {
         if (!deferred || (debug != DebugView::Lit && !fogDebug) || !vk::Volumetrics::supported(device))
             throw std::invalid_argument("Volumetric fog requires deferred lighting and 3D storage images");

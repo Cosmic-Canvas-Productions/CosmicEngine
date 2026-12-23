@@ -151,6 +151,9 @@ struct ShaderPair {
     bool halfTextures{}; // Also decodes mip-1 slots at material bindings 11 and 12.
     bool decalHistory{}; // Decal vertices use the standard instance and view projection.
     VoxelShaders voxels{}; // Optional sky visibility and indirect sunlight without a surface atlas.
+    // Supports the compact GPU history in Deferred.slang. Bind UVs
+    // must come from the live vertex stream when this is enabled.
+    bool packedPoseHistory{};
 };
 
 struct Draw {

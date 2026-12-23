@@ -19,9 +19,14 @@ bool refineCoverage(inout RayContact hit, uint projection, float density, bool p
     uint4 packet = drawPackets[hit.packet];
     uint first = packet.x + 3*hit.triangle;
     uint a0 = indexStream[first], a1 = indexStream[first+1], a2 = indexStream[first+2];
-    MeshVertex v0 = loadVertex(posed ? bindIndex(a0) : a0);
-    MeshVertex v1 = loadVertex(posed ? bindIndex(a1) : a1);
-    MeshVertex v2 = loadVertex(posed ? bindIndex(a2) : a2);
+    // Only positions and normals are persistent in the bind tail. The
+    // original UVs stay on the live mesh even when its positions move.
+    MeshVertex v0 = loadVertex(a0), v1 = loadVertex(a1), v2 = loadVertex(a2);
+    if (posed) {
+        v0.position = vertexPosition(bindIndex(a0));
+        v1.position = vertexPosition(bindIndex(a1));
+        v2.position = vertexPosition(bindIndex(a2));
+    }
     uint axes = cards[projection+15+hit.triangle/16];
     uint axis = (axes >> (2*(hit.triangle&15))) & 3;
     float2 a = capturePlane(v0.position,axis)*density;
