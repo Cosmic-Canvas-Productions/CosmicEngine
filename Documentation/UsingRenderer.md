@@ -141,6 +141,12 @@ Use `--present-timing` on either sample to request driver feedback during a benc
 ./Tools/MeasureRenderer.ps1 -Presentation fifo -PresentTiming -AdaptiveCuts -Frames 915 -Profile Play,Detail -Repeat 2
 ```
 
+The measurement script advances the camera and animation at 30 simulation steps per second by default. This sets the distance traveled between frames independently of how quickly the GPU renders them. For motion at 60 steps per second, double the frame count to cover the same tour. Keep the simulation rate fixed when comparing renderer changes.
+
+```powershell
+./Tools/MeasureRenderer.ps1 -SimulationFps 60 -Frames 1830 -Repeat 2 -AdaptiveCuts -Presentation offscreen -Profile Garden
+```
+
 To pool repeated runs, assign a new output directory to the measurement script. The [summary tool](../Tools/SummarizeRenderer.ps1) reads individual frame samples. It keeps directories separate and rejects duplicate rounds, missing rows and incompatible settings within a profile.
 
 ```powershell

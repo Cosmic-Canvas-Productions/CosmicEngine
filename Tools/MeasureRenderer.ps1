@@ -13,7 +13,8 @@ param(
     [switch] $Inset,
     [ValidateSet('Palace', 'Garden', 'Scaled', 'Play', 'Detail', 'Balanced', 'Raster',
                  'BalancedNative', 'Performance', 'Volume', 'RasterGarden')]
-    [string[]] $Profile = @()
+    [string[]] $Profile = @(),
+    [ValidateRange(1, 1000)] [int] $SimulationFps = 30
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -45,7 +46,7 @@ $headless = $Presentation -eq 'offscreen'
 $mode = if ($headless) { '--offscreen' } else { "--present $($Presentation.ToLowerInvariant())" }
 $action = if ($headless) { 'submission' } else { 'present' }
 $completion = if ($headless) { 'Rendered offscreen' } else { 'Presented' }
-$base = "--benchmark $mode --tour --fps 30 --meter auto --fog .003 --frames $Frames"
+$base = "--benchmark $mode --tour --fps $SimulationFps --meter auto --fog .003 --frames $Frames"
 if ($PresentTiming) { $base += ' --present-timing' }
 if ($AdaptiveCuts) { $base += ' --cut-sampling adaptive' }
 if ($FullBounces) { $base += ' --bounce-sampling full' }
