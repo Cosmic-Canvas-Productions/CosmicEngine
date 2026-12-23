@@ -100,7 +100,7 @@ float3 visibleSource(LightReservoir selected, SurfaceBRDF s, float3 p, float3 fa
     return energy * brdf * (gain*visibility*(selected.total/selected.weight)*medium);
 }
 
-float3 resampleLights(SurfaceBRDF s, float3 p, float3 face, uint2 mask, uint2 pixel, uint sampleIndex, bool split, bool diffuseOnly = false) {
+float3 resampleLights(SurfaceBRDF s, float3 p, float3 face, uint2 mask, uint2 pixel, uint sampleIndex, bool split, bool diffuseOnly = false, float mergeBelow = 0) {
     LightReservoir first = (LightReservoir)0;
     LightReservoir second = (LightReservoir)0;
     SampleSequence rng = sequenceAt(pixel, sampleIndex, 44021);
@@ -124,6 +124,17 @@ float3 resampleLights(SurfaceBRDF s, float3 p, float3 face, uint2 mask, uint2 pi
         }
     }
     float2 sequence = float2(0.754877666,0.569840291);
+    // Both parity reservoirs are marginally proportional to their mass.
+    // In weak light select one reservoir by its share of total mass and
+    // use the combined normalization for the one remaining connection.
+    if (mergeBelow > 0 && split && nearby.reach == 0) {
+        float total = first.total + second.total;
+        if (total < mergeBelow) {
+            if (nextPair(rng).x * total >= first.total) first = second;
+            first.total = total;
+            split = false;
+        }
+    }
     float3 result = gatherNearby(s,p,face,nearby,pixel,sampleIndex,split ? 4u : 2u,diffuseOnly);
     [loop] for (uint j = 0; j < (split ? 2u : 1u); ++j) {
         LightReservoir selected = j == 0 ? first : second;

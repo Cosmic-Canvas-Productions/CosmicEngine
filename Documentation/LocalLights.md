@@ -58,6 +58,12 @@ Integrating over solid angle gives `2π (a + (b − a) / 3)` steradians. Dividin
 
 The finite emitter has directional radiance `I f(direction) / (π r²)`. [Surface lighting](../Engine/Renderer/Standard/SurfaceLighting.slang), [volume scattering](../Engine/Renderer/Scattering.slang), direct raster illumination and both path-tracing backends evaluate the profile for the sampled direction. Source selection [allows for the edge of the disk](../Engine/Renderer/Emitters.slang) even when its center is outside the cone. The emitter has no visible mesh. Add a fixture separately if the player can see it. Raster-only fallback renders local illumination without occlusion. The spot profile is rotationally symmetric. Arbitrary measured photometric distributions remain future work.
 
+## Daylight sampling
+
+The surface cache's direct pass normally traces one connection from each of two groups of lights in High. With adaptive sampling, after the first seven phases, it can use one connection if the estimated combined importance is below both 0.025% of solar illuminance and `0.003 π / exposure`. Any declared mobile light or nearby mesh emitter keeps both groups. With the sun off, the threshold is zero.
+
+[Source selection](../Engine/Renderer/LightSampling.slang) still visits both groups. If their weights sum to A and B, choose the first with probability A / (A + B). A light with weight w in that group is selected with total probability w / (A + B). Its contribution is scaled by (A + B) / w. This saves a visibility ray where two lamps would otherwise be sampled. It can add noise to a dim reflection. Use `--sampling fixed` in the sandbox to compare against fixed direct and indirect budgets.
+
 ## Verification
 
 The scene, spotlight, panel and normal tests run without Sponza. The moving-light and HDR sequence tests use the supplied FBX.

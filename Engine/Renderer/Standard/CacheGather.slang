@@ -559,10 +559,13 @@ float4 gatherDirectPS(float4 position : SV_Position) : SV_Target {
     }
     uint2 mask = clusterMask(p, object.viewProjection);
     uint samples = camera.history == 0 ? 2 : max(camera.raySamples / 2, 1u);
+    float mergeBelow = 0;
+    if (adaptiveBudget() && camera.phase > 6 && !any(grid[0].moving.xy != 0))
+        mergeBelow = min(.00025 * grid[0].photometry.x, .003*pi/max(grid[0].photometry.z,1e-10));
     float3 lamps = 0;
     for (uint j = 0; j < samples; ++j) {
         uint index = (camera.phase == 0 ? 0 : 2 + samples * (camera.phase - 1)) + j;
-        lamps += resampleLights(s, p, face, mask, uint2(position.xy), index, rays > 1);
+        lamps += resampleLights(s, p, face, mask, uint2(position.xy), index, rays > 1, false, mergeBelow);
     }
     lamps /= float(samples);
     return float4(min(exposed(lamps),65504), sunVis);
