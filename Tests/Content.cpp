@@ -441,6 +441,16 @@ void importedLights() {
           copy.objects()[3].light==objects[2].light && copy.objects()[4].light==objects[3].light &&
           copy.objects()[5].light==objects[4].light,"Placed model lost its light rig");
 
+    auto selection=f.options.selection;
+    selection.model->id[0]=std::byte{3};
+    selection.model->name="Second rig";
+    fs::create_directory(f.root/"Stage");
+    const auto staged=loader.stageSource(f.recipe,loaded,f.original,f.root/"Stage"/"Rig",selection);
+    check(!staged.scene.environment && staged.scene.objects.size()==5 &&
+          staged.scene.objects[2].light==objects[2].light &&
+          sc::Prefab::fromModel(*selection.model,staged.scene).objects()[5].light==objects[4].light,
+          "Staging a lit model lost local lights or imported a global sun");
+
     const auto recipe=read(f.recipe);
     write(f.recipe,change(recipe,R"("localLights": true)",R"("localLights": "true")"));
     reject([&]{loader.open(f.recipe);});
@@ -463,6 +473,7 @@ void importedLights() {
     invalid(R"("type":"spot")",R"("type":"area")");
     invalid(R"("range":18)",R"("range":0)");
     invalid(R"("range":18)",R"("range":100001)");
+    invalid(R"("range":18)",R"("range":1e-80)");
     invalid(R"("intensity":320)",R"("intensity":-1)");
     invalid("1,0.5,0.25","1,0.5,-1");
     invalid(R"("outerConeAngle":0.6)",R"("outerConeAngle":0.1)");
@@ -471,6 +482,38 @@ void importedLights() {
     invalid(R"("light":0)",R"("light":"0")");
     invalid(R"("light":0)",R"("light":2)");
     invalid(R"("extensionsRequired":["KHR_lights_punctual"])",R"("extensionsRequired":["KHR_lights_punctual","FUTURE"])");
+    check(!fs::exists(f.root/"Rejected"),"Invalid light left a partial project");
+
+    // The limit counts live node instances, including a lamp attached
+    // directly to a mesh. A repeated table index is not a shared slot.
+    auto repeated=[&](unsigned count) {
+        auto result=gltf;
+        const auto start=result.find(R"("nodes":[{)");
+        const auto end=result.find(R"("meshes":)",start);
+        check(start<end && end!=result.npos,"Missing rig nodes");
+        std::string list=R"("nodes":[{"mesh":0,"extensions":{"KHR_lights_punctual":{"light":1}},"children":[)";
+        for (unsigned i=1;i<count;++i) {
+            if (i>1) list+=',';
+            list+=std::to_string(i);
+        }
+        list+="]}";
+        for (unsigned i=1;i<count;++i)
+            list+=R"(,{"extensions":{"KHR_lights_punctual":{"light":1}}})";
+        list+="],";
+        result.replace(start,end-start,list);
+        write(f.original,result);
+    };
+    repeated(64);
+    const auto full=f.root/"Full";
+    cc::createProject(f.original,full,f.options);
+    const auto limit=sc::Session::load(full/"Game.scene.json");
+    const auto& rig=limit.document().objects;
+    check(rig.size()==65 && rig[0].mesh && rig[0].light && rig[63].light && rig[64].camera &&
+          limit.document().environment && limit.document().environment->sunLux==0,
+          "64 punctual light instances failed to import");
+    repeated(65);
+    reject([&]{cc::createProject(f.original,f.root/"Overflow",f.options);});
+    check(!fs::exists(f.root/"Overflow"),"Excess lights left a partial project");
 }
 
 void placedSources() {

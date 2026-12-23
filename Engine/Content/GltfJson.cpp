@@ -136,7 +136,7 @@ void fields(Value* root) {
             vector(row,"color",3);
             numbers(row,{"intensity","range"});
             if (auto* range=field(row,"range"))
-                require(type!="directional" && yyjson_get_num(range)>0,"Invalid glTF light range");
+                require(type!="directional" && float(yyjson_get_num(range))>0,"Invalid glTF light range");
             auto* spot=field(row,"spot");
             if (type=="spot") {
                 require(yyjson_is_obj(spot),"Missing glTF spotlight cone");
