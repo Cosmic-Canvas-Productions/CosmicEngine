@@ -185,13 +185,16 @@ std::vector<Beam> influences(std::span<const Bounds> occluders, const Lighting& 
         if (!glm::any(glm::greaterThan(source.intensity,vec3(0)))) continue;
         // The spherical shadow ray stops before its closest approach to
         // the light. That closest point is inside the source sphere. For
-        // a mesh also include the actual vertices of every emitting face.
+        // a mesh the endpoints lie on emitting triangles. Its enclosing
+        // sphere can extend well past the lamp on a thin axis.
         const auto c = source.position;
         auto end = expand({c,c},source.sourceRadius);
         if (source.mesh.count) {
             if (source.mesh.first > lighting.triangles.size() ||
                 source.mesh.count > lighting.triangles.size()-source.mesh.first)
                 throw std::invalid_argument("Invalid light mesh in surface refresh");
+            const auto first = lighting.triangles[source.mesh.first].a;
+            end = {first,first};
             for (const auto& t : lighting.triangles.subspan(source.mesh.first,source.mesh.count)) {
                 end = unite(end,{t.a,t.a});
                 end = unite(end,{t.a+t.u,t.a+t.u});

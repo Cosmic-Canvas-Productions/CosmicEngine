@@ -187,6 +187,20 @@ float3 cutColor(int2 pixel, float3 center) {
     return max(0,value);
 }
 
+// Reversed Z. Keep the same top-left tie break at equal depths.
+int2 closestPixel(int2 pixel, int2 limit, out float nearest) {
+    nearest = -1;
+    int2 source = pixel;
+    [unroll] for (int j = -1; j <= 1; ++j) {
+        [unroll] for (int i = -1; i <= 1; ++i) {
+            int2 q = clamp(pixel + int2(i,j), int2(0), limit);
+            float z = depthBuffer.Load(int3(q,0));
+            if (z > nearest) { nearest = z; source = q; }
+        }
+    }
+    return source;
+}
+
 [shader("fragment")]
 float4 temporalAAPS(float4 position : SV_Position) : SV_Target {
     int2 pixel = int2(position.xy);
@@ -220,9 +234,7 @@ float4 temporalAAPS(float4 position : SV_Position) : SV_Target {
     float2 axes[3] = {left,1-left-right,right};
     float3 estimate = 0, area = 0;
     float total = 0;
-    float nearest = -1;
     float nearDepth = 1e30, farDepth = 0;
-    int2 source = pixel;
     [unroll] for (int j = -1; j <= 1; ++j) {
         [unroll] for (int i = -1; i <= 1; ++i) {
             int2 q = clamp(pixel + int2(i,j), int2(0), limit);
@@ -239,23 +251,23 @@ float4 temporalAAPS(float4 position : SV_Position) : SV_Target {
             estimate += weight * color;
             area += value.rgb*(axes[i+1].x*axes[j+1].y);
             total += weight;
-            // Reversed Z. Dilate foreground velocity across moving edges.
-            float z = depthBuffer.Load(int3(q,0));
-            if (z > nearest) { nearest = z; source = q; }
         }
     }
     // Sky rays are unjittered and the solar disk already integrates
     // over the pixel. Re-filter only where geometry can occlude it.
-    if (nearest == 0) return current;
+    float z = depthBuffer.Load(int3(pixel,0));
+    int2 source = pixel;
+    if (z == 0) {
+        float nearest;
+        source = closestPixel(pixel,limit,nearest);
+        if (nearest == 0) return current;
+    }
     float3 mean = sum / 9;
     float3 sigma = sqrt(max(second / 9 - mean*mean, 0));
     float2 uv = position.xy * taa.texel;
-    float z = depthBuffer.Load(int3(pixel,0));
     float4 previous = mul(taa.previousFromCurrent, float4(uv * 2 - 1, z, 1));
     // Reproject the current surface. Borrow foreground motion for the
     // exposed background immediately outside the silhouette.
-    int2 foreground = source;
-    if (z > 0) source = pixel;
     float4 trajectory = velocity.Load(int3(source,0));
     float2 motion = trajectory.xy;
     // Velocity includes the two jittered projections. History is resolved
@@ -274,8 +286,12 @@ float4 temporalAAPS(float4 position : SV_Position) : SV_Target {
     if (taa.sceneMotion != 0 && speed < 0.003 && trajectory.w == 0 &&
         (high.x-low.x > 0.135 || mismatch > 1.4)) {
         bool inside = oldZ >= nearDepth*0.965 && oldZ <= farDepth*1.035;
-        bool active = velocity.Load(int3(foreground,0)).w > 0;
-        if ((!inside || active) && mismatch > 1.4) return current;
+        if (mismatch > 1.4) {
+            if (!inside) return current;
+            float nearest;
+            int2 foreground = z == 0 ? source : closestPixel(pixel,limit,nearest);
+            if (velocity.Load(int3(foreground,0)).w > 0) return current;
+        }
         float3 rgb = priorHDR.SampleLevel(uv,0).rgb * taa.gain;
         float oldY = bounded(rgb).x;
         float excursion = max(0,max(low.x-oldY,oldY-high.x));

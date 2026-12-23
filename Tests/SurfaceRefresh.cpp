@@ -302,6 +302,7 @@ void beamEnvelopes() {
         Bounds receiver{p-vec3(3*random()),p+vec3(3*random())};
         PointLight lamp{};
         vec3 hit;
+        LightTriangle emitter{};
         if (i%2) {
             light.sunLux = 85000;
             light.daylight.direction = axis;
@@ -316,8 +317,21 @@ void beamEnvelopes() {
             lamp.intensity = vec3(1);
             lamp.sourceRadius = radius;
             light.points = {&lamp,1};
-            const float sine = radius*random()/distance;
-            hit = p+random()*(distance-radius)*(axis*std::sqrt(1-sine*sine)+normal*sine);
+            if (i%4 == 0) {
+                // Pick any true triangle endpoint, including off-center
+                // sources with a deliberately loose bounding sphere.
+                emitter.a = lamp.position + normal*(.65f*radius);
+                emitter.u = direction()*(.2f*radius);
+                emitter.v = direction()*(.3f*radius);
+                lamp.mesh.count = 1;
+                light.triangles = {&emitter,1};
+                float a = random(), b = random()*(1-a);
+                const auto point = emitter.a + a*emitter.u + b*emitter.v;
+                hit = p+random()*(point-p);
+            } else {
+                const float sine = radius*random()/distance;
+                hit = p+random()*(distance-radius)*(axis*std::sqrt(1-sine*sine)+normal*sine);
+            }
         }
         hit += direction()*0.00075f;
         const Bounds occluder{hit-offset,hit+offset};
