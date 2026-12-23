@@ -15,7 +15,9 @@ struct DeferredCamera {
     uint phase;
     float4 gainAndEye;
     uint raySamples;
-    uint flags; // 1 jittered temporal color, 2 adaptive indirect sampling, 4 fixed projection, 8 tracking scene motion, 16 material ages, 32 adaptive cut sampling
+    // 1 temporal jitter, 2 adaptive sampling, 4 stable view and lighting,
+    // 8 scene motion, 16 material ages, 32 adaptive cuts, 64 camera motion.
+    uint flags;
     float shutterFraction;
     float renderScale;
     // First dynamic vertex, envelope count, bind base, history layout
@@ -33,6 +35,10 @@ struct DeferredCamera {
 [[vk::binding(10, 2)]] Texture2D<float4> ambientImage;
 
 static const uint sunReferenceView = 48u;
+
+// Compare unjittered projections. Light, cloud and exposure changes can
+// reset lighting accumulation without moving the projected material.
+bool movingCamera() { return (camera.flags & 64u) != 0; }
 
 // The upper half of flags stores the angular step in solar radii (UNORM16).
 float solarTravel() { return float(camera.flags >> 16) / 65535.0; }

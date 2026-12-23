@@ -11,21 +11,18 @@ GBuffer evaluateMaterial(uint materialIndex, uint instanceID, bool front, float3
                          Gradients grad, float3 previousWorld) {
     float4 material = materials[materialIndex];
     float3 coord = float3(uv, material.x);
-    // Resolve extra texel detail when subpixel samples are integrated over time.
-    float footprint = ((camera.flags & 1u) != 0 && camera.history != 0) ? 0.6*camera.renderScale : 1;
-    float3 albedo = materialColor(coord, grad.tx * footprint, grad.ty * footprint).rgb;
-    // During camera motion, high-frequency normals can flash before
-    // TAA integrates their lighting. Filter the surface parameters over
-    // an output pixel while keeping the finer albedo footprint.
-    float surfaceWidth = (camera.flags & 5u) == 1u && camera.history != 0 ? camera.renderScale : footprint;
-    float4 packed = materialSurface(coord, grad.tx * surfaceWidth, grad.ty * surfaceWidth);
-    // On a locked camera the temporal resolve already accumulates the
-    // jittered samples. Keep more of the point response once it starts.
     float4 previous = mul(camera.previousViewProjection,float4(previousWorld,1));
     float travel = length(world-previousWorld);
     if (travel < 1e-5*(1+abs(previous.w))) travel = 0;
-    bool still = (camera.flags & 5u) == 5u && camera.history != 0 && travel == 0;
-    float width = still ? .25*camera.renderScale : footprint;
+    bool temporal = (camera.flags & 1u) != 0 && camera.history != 0;
+    bool moving = movingCamera() || travel > 0;
+    float footprint = temporal ? 0.6*camera.renderScale : 1;
+    float3 albedo = materialColor(coord, grad.tx * footprint, grad.ty * footprint).rgb;
+    // Moving surfaces need a wider normal footprint to avoid specular
+    // flashes. Preserve fine color and locked-camera subpixel detail.
+    float surfaceWidth = temporal && moving ? camera.renderScale : footprint;
+    float4 packed = materialSurface(coord, grad.tx * surfaceWidth, grad.ty * surfaceWidth);
+    float width = temporal && !moving ? .25*camera.renderScale : footprint;
     packed.z = filteredRoughness(packed.z,normal,grad.nx,grad.ny,width);
     float3 geometric = faceCamera(normal, world);
     float3 n = mappedNormal(geometric, grad.dx, grad.dy, grad.tx, grad.ty, packed.xy);

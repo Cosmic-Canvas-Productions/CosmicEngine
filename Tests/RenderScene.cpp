@@ -557,6 +557,21 @@ void clusteredLighting() {
     points.fill({{0,0,5}, 1, glm::vec3(100), 0.1f});
     points[0].position.z = -5;
     points[63].position.z = 0;
+    auto previous = points;
+    constexpr uint64_t last = 1ull<<63;
+    const auto affects = [&](uint64_t mask) {
+        return visibility::lightingChange(camera,{1.f/320,1.f/180},mask,previous,points);
+    };
+    require(!affects(2) && affects(1) && affects(last),"Projected lamp reach");
+    previous[63].position.z = 5;
+    require(affects(last),"Newly visible lamp ignored");
+    std::swap(previous[63],points[63]);
+    require(affects(last),"Departing lamp left its old illumination");
+    points[63].position.z = 0;
+    previous[1].position = points[1].position = {0,0,1.25f};
+    previous[1].range = points[1].range = 2;
+    require(affects(2),"Culled light sphere straddling the eye");
+    points[1] = points[2];
     Lighting lights;
     lights.points = std::span(points).first<64>();
     LightGrid grid{};
@@ -594,7 +609,8 @@ void clusteredLighting() {
     // reaching any tested point must be present in that point's bit mask.
     auto jitter = glm::mat4(1);
     jitter[3] = {0.0031f,-0.0027f,0,1};
-    const auto tilted = jitter*visibility::camera({{2.1f,4.7f,-3.2f},{-4.1f,0,8.2f},glm::radians(77.f),0},1.65f,true);
+    const auto baseCamera = visibility::camera({{2.1f,4.7f,-3.2f},{-4.1f,0,8.2f},glm::radians(77.f),0},1.65f,true);
+    const auto tilted = jitter*baseCamera;
     const auto inverse = glm::inverse(tilted);
     const auto unproject = [&](float u, float v, float depth) {
         // Reversed Z, near 0.05 and far 150.
@@ -613,6 +629,12 @@ void clusteredLighting() {
     }
     lights.points = std::span(points).first<64>();
     grid.build(lights,tilted,{});
+    uint64_t affecting = 0;
+    for (int i = 0; i < 64; ++i) {
+        const auto bit = uint64_t(1)<<i;
+        if (visibility::lightingChange(baseCamera,{1.f/320,1.f/180},bit,lights.points,lights.points))
+            affecting |= bit;
+    }
     uint32_t visible = 0;
     for (int slice = 0; slice < 16; ++slice) for (int y = 0; y < 18; ++y) for (int x = 0; x < 32; ++x) {
         const auto mask = grid.masks[(slice*18+y)*32+x];
@@ -623,6 +645,7 @@ void clusteredLighting() {
                 const auto& light = points[i];
                 auto d = light.position-p;
                 if (glm::dot(d,d) > light.range*light.range) continue;
+                require((affecting & (uint64_t(1)<<i)) != 0, "Lost jittered sample in lamp history test");
                 require((mask[i/32] & (1u << (i%32))) != 0, "In-range light culled from a jittered cluster");
                 ++visible;
             }

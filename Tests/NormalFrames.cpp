@@ -116,6 +116,73 @@ void checkFrames(RenderPath path) {
               << " tested " << tested << " frames, worst normal error " << worst << std::endl;
 }
 
+// A remote lamp can reset light history but cannot change the footprint
+// of a stationary normal map. Keep both camera and temporal phases fixed.
+void checkStaticDetail() {
+    constexpr float tile = 1.5f;
+    const std::array<Vertex,4> wall{{
+        {{-1,-1,0},{0,0,1},{0,0}},{{1,-1,0},{0,0,1},{tile,0}},
+        {{1,1,0},{0,0,1},{tile,tile}},{{-1,1,0},{0,0,1},{0,tile}}}};
+    const std::array indices{0u,1u,2u,0u,2u,3u};
+    const std::array meshes{MeshSource{wall,indices}};
+    std::array<uint8_t,side*side*4> packed{};
+    for (unsigned i=0;i<side*side;++i) {
+        const Texel normal{uint8_t(i&1 ? 203 : 53),128,125,255};
+        std::ranges::copy(normal,packed.data()+4*i);
+    }
+    const std::array layers{TextureLayer{{1,white},{side,packed}}};
+    const std::array materials{opaque(0)};
+    Model model(meshes,layers,materials,0);
+    auto scene = model.createScene();
+    scene->add(0,glm::mat4(1),std::array{0u});
+    const auto geometry = model.geometry();
+    RendererOptions opts;
+    opts.path = RenderPath::Visibility;
+    opts.rays = RayMode::Off;
+    opts.gi = GlobalIllumination::Environment;
+    opts.ambient = AmbientMode::Off;
+    opts.antialiasing = AntiAliasing::Temporal;
+    opts.optics = opts.multisample = opts.denoise = false;
+    opts.validate = true;
+    opts.pipelineCacheDirectory = "NormalPipelines";
+    Renderer renderer(OffscreenTarget{side,side},geometry,shaders(geometry),opts);
+    auto render = [&](bool animate, bool independent) {
+        View view{{0,0,4},{0,0,0},2*std::atan(.25f),0};
+        view.lighting.skyLux = 0;
+        view.lighting.ev100 = 14;
+        view.lighting.daylight.direction = {0,0,1};
+        // Also average independent subpixel samples with lighting reset
+        // every frame. This lamp overlaps the frustum but cannot reach
+        // the wall. It exercises material filtering without help from TAA.
+        view.resetTransport = independent;
+        PointLight lamp{independent ? vec3(0,0,3) : vec3(30,0,1),2,vec3(500),.05f};
+        lamp.moving = true;
+        view.lighting.points = {&lamp,1};
+        Result file;
+        double total = 0;
+        size_t count = 0;
+        for (int i=0;i<24;++i) {
+            view.cut = i==0;
+            if (animate) lamp.position.x += .01f;
+            const bool read = independent || i==23;
+            if (!renderer.render(view,*scene,read ? file.path.c_str() : nullptr))
+                throw std::runtime_error("Missing material footprint frame");
+            if (!read) continue;
+            const LinearCapture image(file.path,side,side);
+            for (const auto& rgb : image.rgb) total += LinearCapture::luma(rgb);
+            count += image.rgb.size();
+        }
+        return total/count;
+    };
+    const auto held = render(false,false);
+    const auto moved = render(true,false);
+    const auto fresh = render(true,true);
+    std::cout << "Stationary metal, remote light held " << held << ", animated " << moved
+              << ", independent " << fresh << std::endl;
+    if (!(held>0 && std::abs(moved/held-1)<.05 && std::abs(fresh/held-1)<.05))
+        throw std::runtime_error("A distant lamp changed the stationary material filter");
+}
+
 // Subpixel highlights on a grid of curved metal samples. Vary curvature
 // by column and move each highlight to a different fraction of a pixel.
 // Degenerate UVs deliberately isolate geometric normal filtering.
@@ -398,6 +465,7 @@ void checkNormalFrames() {
     if (!SDL_Init(0)) throw std::runtime_error(SDL_GetError());
     checkFrames(RenderPath::Visibility);
     checkFrames(RenderPath::GBuffer);
+    checkStaticDetail();
     checkHighlights();
     checkSolarHighlights();
     SDL_Quit();

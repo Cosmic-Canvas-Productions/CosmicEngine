@@ -1957,7 +1957,8 @@ bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<co
                                        !trace && !device.rasterLightSamples, vp.previousIllumination, movedLights);
         stamp(host.scene);
         if (deferredLayout) {
-            const bool heldView = lightHistory && !movedLights && projection == vp.previousProjection;
+            const bool cameraMoved = history && projection != vp.previousProjection;
+            const bool heldView = lightHistory && !movedLights && !cameraMoved;
             if (cache && !vp.reference) {
                 if (shared) cache.reuse(device,frame.surfaces,frame.rays.set,*world,draws);
                 else {
@@ -1983,7 +1984,14 @@ bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<co
             // integration. Moving clouds can keep lighting history but the
             // color must still react to changing highlights and shadows.
             const auto& clouds = view.lighting.daylight.atmosphere.clouds;
-            const bool fixed = compatible && heldView &&
+            // In direct raster lighting only, a remote lamp cannot change
+            // any sample. Fog, voxels and traced paths can see past the view.
+            const glm::vec2 raster(vp.rasterSize.width,vp.rasterSize.height);
+            const bool remote = compatible && !cameraMoved && movedLights && temporal && !trace && !voxels &&
+                                view.fog.extinction == 0 &&
+                                !visibility::lightingChange(projection,1.f/raster,
+                                                            movedLights,vp.previousIllumination.local,view.lighting.points);
+            const bool fixed = compatible && (heldView || remote) &&
                                (!view.lighting.daylight.moving || vp.previousIllumination.matches(view.lighting)) &&
                                !(clouds.moving && clouds.coverage > 0) &&
                                frame.gain >= 1.f/16 && frame.gain <= 16;
@@ -2001,7 +2009,7 @@ bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<co
                 .points = uint32_t(view.lighting.points.size()), .phase = frame.phase, .gain = frame.gain,
                 .previousEye = vp.reference ? frame.sweep.eye : vp.previousEye, .quality = quality,
                 .temporal = bool(temporal), .adaptiveSampling = adaptiveSampling, .adaptiveCuts = adaptiveCuts,
-                .stationary = fixed && !vp.reference, .moving = moving,
+                .stationary = fixed && !vp.reference, .moving = moving, .cameraMoved = cameraMoved,
                 .solarTravel = frame.solarTravel, .shutter = frame.sweep.fraction, .renderScale = vp.scale(),
                 .pose = poses.parameters(frame.pose,batch && batch->moved), .textureAges = frame.textureAges
             });

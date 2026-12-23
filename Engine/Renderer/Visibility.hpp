@@ -24,6 +24,9 @@ Mode select(DrawMode request, const Capabilities& caps);
 std::vector<Batch> batches(std::span<const Draw> draws, uint32_t maxDrawCount);
 glm::mat4 camera(const View& view, float aspect, bool reverseZ = false);
 Frustum extract(const glm::mat4& viewProjection);
+// Conservative support for mobile analytical sources in a direct-only view.
+bool lightingChange(glm::mat4 projection, glm::vec2 texel, uint64_t changed,
+                    std::span<const PointLight> previous, std::span<const PointLight> current);
 void orderPanes(std::vector<uint32_t>& order, std::span<const Draw> draws,
                 const RenderScene& world, const glm::mat4& camera);
 // Independent eight-corner reference for tests and validation captures.

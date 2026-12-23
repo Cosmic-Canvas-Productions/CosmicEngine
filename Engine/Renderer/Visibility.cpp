@@ -2,6 +2,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <stdexcept>
 
@@ -46,6 +47,33 @@ Frustum extract(const glm::mat4& viewProjection) {
         plane.w += margin;
     }
     return planes;
+}
+
+// Test both ends. Leaving the view changes the previous light's pixels
+// even if the new light cannot illuminate any of them. Pad the unjittered
+// frustum for all subpixel samples, including reconstructed resolutions.
+bool lightingChange(glm::mat4 projection, glm::vec2 texel, uint64_t changed,
+                    std::span<const PointLight> previous, std::span<const PointLight> current) {
+    if (!changed) return false;
+    if (previous.size() != current.size() || size_t(std::bit_width(changed)) > current.size()) return true;
+    for (int i = 0; i < 4; ++i) {
+        auto& column = projection[i];
+        column.x /= 1 + 2*texel.x;
+        column.y /= 1 + 2*texel.y;
+    }
+    const auto planes = extract(projection);
+    const auto touches = [&](const PointLight& light) {
+        const glm::vec4 center(light.position,1);
+        for (const auto& plane : planes)
+            if (glm::dot(center,plane) < -light.range) return false;
+        return true;
+    };
+    while (changed) {
+        const auto i = std::countr_zero(changed);
+        if (touches(previous[i]) || touches(current[i])) return true;
+        changed &= changed-1;
+    }
+    return false;
 }
 
 bool visible(const Frustum& frustum, const glm::mat4& world, Bounds local) {

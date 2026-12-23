@@ -159,7 +159,7 @@ LightHistory reprojectLightPS(float4 position : SV_Position) {
     // Predict static wet-surface motion from earlier samples. Letting a
     // fresh, exceptional hit choose its own temporal weight favors it.
     bool film = packed.z > 0 && !sheetKind(round(packed.w*255));
-    bool predict = film && trajectory.w == 0 && rough < .45 && (camera.flags & 5u) == 1u;
+    bool predict = film && trajectory.w == 0 && rough < .45 && movingCamera() && (camera.flags & 1u) != 0;
     float previousCode = distanceHistory / weight;
     float oldDistance = 3*previousCode / max(.001,.875-previousCode);
     float hit = predict ? min(150,oldDistance) : specular.w;

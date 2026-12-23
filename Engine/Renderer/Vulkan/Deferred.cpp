@@ -152,7 +152,8 @@ void DeferredFrame::update(Device& device, const RenderScene& scene, std::span<c
     const uint32_t travel = uint32_t(std::min(view.solarTravel,1.f)*65535.f + 0.5f);
     const uint32_t flags = (view.temporal ? 1u : 0u) | (view.adaptiveSampling ? 2u : 0u) |
                            (view.stationary ? 4u : 0u) | (view.moving ? 8u : 0u) |
-                           (view.textureAges ? 16u : 0u) | (view.adaptiveCuts ? 32u : 0u) | (travel << 16);
+                           (view.textureAges ? 16u : 0u) | (view.adaptiveCuts ? 32u : 0u) |
+                           (view.cameraMoved ? 64u : 0u) | (travel << 16);
     const Camera data{glm::inverse(view.current), view.previous, {1.f / view.extent.width, 1.f / view.extent.height},
                       uint32_t(view.history), uint32_t(view.debug), uint32_t(ambient), view.iteration, view.points, view.phase,
                       {view.gain, view.previousEye.x, view.previousEye.y, view.previousEye.z},

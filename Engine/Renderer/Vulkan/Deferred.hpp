@@ -18,7 +18,7 @@ struct DeferredView {
     float gain;
     glm::vec3 previousEye;
     RayQuality quality;
-    bool temporal, adaptiveSampling, adaptiveCuts, stationary, moving;
+    bool temporal, adaptiveSampling, adaptiveCuts, stationary, moving, cameraMoved;
     float solarTravel, shutter, renderScale;
     glm::uvec4 pose;
     bool textureAges;
