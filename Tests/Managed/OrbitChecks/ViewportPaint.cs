@@ -279,6 +279,50 @@ internal static partial class Checks
         await Check(game,second,"paused");
         s.PlayStop();
         await Check(game,second,"stopped");
+        // Presentation may queue another request before the bitmap copy
+        // or a listener fails. Submit a Scene frame behind the Game redraw
+        // as a FIFO barrier. This is deterministic even on a fast adapter.
+        var injected=new InvalidOperationException("Expected test failure during viewport delivery.");
+        int failures=0,accepted=0;
+        void Observe(Exception error) {if (ReferenceEquals(error,injected)) ++failures;}
+        void Interrupt(WorldView v)
+        {
+            v.Presented-=Interrupt;
+            accepted=v.Presentations;
+            v.SetCamera(null);
+            scene.SetCamera(scene.Orbit);
+            throw injected;
+        }
+        game.RenderFailed+=Observe;
+        game.Presented+=Interrupt;
+        game.SetCamera(null);
+        await Until(()=>game.Failed,"Missing Game delivery failure.");
+        await Ready(scene);
+        game.RenderFailed-=Observe;
+        Require(failures==1 && game.Failed && game.Presentations==accepted,
+            "An in-flight frame hid the Game failure before retry.");
+        game.SetCamera(null);
+        await Check(game,second,"Game retry");
+
+        // A pick submitted during a callback belongs to the next request.
+        // Its task must become stale, never inherit the old exception.
+        Task<SurfaceHit>? pending=null;
+        void InterruptPick(WorldView v)
+        {
+            v.Presented-=InterruptPick;
+            pending=v.Probe(new(.5f,.5f));
+            throw injected;
+        }
+        scene.RenderFailed+=Observe;
+        scene.Presented+=InterruptPick;
+        scene.SetCamera(scene.Orbit);
+        await Until(()=>scene.Failed && pending is {IsCompleted:true},"Queued pick did not complete.");
+        scene.RenderFailed-=Observe;
+        Require(failures==2 && scene.LastPick==null &&
+            pending?.Exception?.GetBaseException() is InvalidOperationException stale && !ReferenceEquals(stale,injected),
+            "A failed presentation resolved the next frame's pick.");
+        scene.SetCamera(scene.Orbit);
+        await Check(scene,first,"Scene retry");
         game.Area.Children.Remove(second);
         scene.Area.Children.Remove(first);
     }

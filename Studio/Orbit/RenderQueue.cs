@@ -271,26 +271,29 @@ internal sealed class RenderQueue : IDisposable
         // the next tick during its final bitmap copy under a pixel lock.
         void Deliver(Channel reader)
         {
+            // Presented may submit again on this channel before it
+            // returns. Keep errors attached to the request being delivered.
+            var request=reader.Request;
             var next=reader.Waiting;
             reader.Waiting=null;
             reader.Busy=false;
             try
             {
-                if (reader.Retired) {reader.Request.Probe?.Stale();pending.Add((reader,null));return;}
+                if (reader.Retired) {request.Probe?.Stale();pending.Add((reader,null));return;}
                 if (failure!=null) throw failure;
                 if (channel.Frame.Errors!=0) throw new InvalidOperationException("Vulkan validation failed.");
                 var now=Stopwatch.GetTimestamp();
                 // A shared reader can join a job already on the GPU. Its
                 // wait starts at its own request and never goes negative.
                 long queued=reader.Submitted;
-                reader.Presented(new(reader.Request,channel.Frame,channel.Pixels,channel.Targets,channel.DrawMs,
+                reader.Presented(new(request,channel.Frame,channel.Pixels,channel.Targets,channel.DrawMs,
                     Stopwatch.GetElapsedTime(queued,now).TotalMilliseconds,channel.Stats,reader!=channel,
                     channel.Point,channel.Canvas,channel.Readings,
                     Stopwatch.GetElapsedTime(queued,Math.Max(queued,channel.Started)).TotalMilliseconds,
                     Stopwatch.GetElapsedTime(channel.Started,channel.Published).TotalMilliseconds,
                     Stopwatch.GetElapsedTime(Math.Max(queued,channel.Ready),now).TotalMilliseconds,channel.Retained));
             }
-            catch (Exception e) {reader.Request.Probe?.Done.TrySetException(e);reader.Failed(e);}
+            catch (Exception e) {request.Probe?.Done.TrySetException(e);reader.Failed(e);}
             finally
             {
                 // The old tab may have become visible, closed or submitted

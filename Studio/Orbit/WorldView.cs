@@ -273,6 +273,9 @@ internal sealed partial class WorldView : IDisposable
     private void Present(RenderQueue.Presentation result)
     {
         var request=result.Request;
+        // A failed copy can leave one newer draw in flight. Drain it
+        // without replacing the retry message, HUD or displayed frame.
+        if (Failed) {request.Probe?.Stale();return;}
         if (request.PrepareOnly)
         {
             if (session.Ready) Schedule();
@@ -357,8 +360,12 @@ internal sealed partial class WorldView : IDisposable
     internal void SaveImage(Stream output)=>image.Save(output);
     private void Fail(Exception e)
     {
-        ClearPaths();
+        if (Failed) return;
         Failed=true;
+        epoch=++CameraVersion;
+        ResetPicks();
+        buttons=0;
+        ClearPaths();
         RenderFailed?.Invoke(e);
         loading.Text="Viewport unavailable · Home to retry";
         loading.IsVisible=true;
