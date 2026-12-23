@@ -45,7 +45,9 @@ Keep the exported game directory together. The player reads the cooked `Assets\G
 
 ## Keep scenery with the character
 
-To see Mica at Aster Station, run the second example script beside `Mica.py`. In Studio, choose **Import a character**, select `Aster.glb` and check **Include rigid scenery from this scene**. You can also create the project from PowerShell.
+Character imports include surface lighting charts for the character and any scenery. Studio and Player use these for indirect lighting on supported GPUs. `NewGame.ps1` accepts `-ChartDensity 16` (the default, in texels per local metre), a value from 0.125 to 256 or zero for a smaller pack without charts. For `Cosmic.Tools` the equivalent flag is `--density`. Each independent animation slot adds a copy of the skin's chart to the upload budget. Existing chart-free packs still open.
+
+To see Mica at Aster Station, generate `Aster.glb` with the second example script beside `Mica.py`. Include the rigid scenery when creating the project, then open the project in Studio.
 
 ```powershell
 python .\examples\Mica\Aster.py ..\Aster.glb

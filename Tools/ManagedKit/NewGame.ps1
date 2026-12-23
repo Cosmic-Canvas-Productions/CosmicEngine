@@ -13,7 +13,7 @@ param(
     [Parameter(ParameterSetName='Import')] [string[]] $Mesh,
     [Parameter(ParameterSetName='Import')][Parameter(ParameterSetName='Character')] [uint32] $SceneIndex,
     [Parameter(ParameterSetName='Import')][Parameter(ParameterSetName='Character')] [int] $TextureSize = 512,
-    [Parameter(ParameterSetName='Import')] [float] $ChartDensity = 16,
+    [Parameter(ParameterSetName='Import')][Parameter(ParameterSetName='Character')] [float] $ChartDensity = 16,
     [Parameter(ParameterSetName='Import')][Parameter(ParameterSetName='Character')] [switch] $Approximate
 )
 Set-StrictMode -Version Latest
@@ -50,10 +50,10 @@ if ($PSCmdlet.ParameterSetName -eq 'Character') {
     if ($Scenery) { $options += '--scenery' }
 } else {
     $file = (Get-Item -LiteralPath $Source).FullName
-    $options = @('--create-project',$target,'--name',$Name,'--source',$file,'--size',$TextureSize,
-                 '--density',$ChartDensity.ToString([Globalization.CultureInfo]::InvariantCulture))
+    $options = @('--create-project',$target,'--name',$Name,'--source',$file,'--size',$TextureSize)
     foreach ($part in $Mesh) { $options += @('--mesh',$part) }
 }
+$options += @('--density',$ChartDensity.ToString([Globalization.CultureInfo]::InvariantCulture))
 if ($PSBoundParameters.ContainsKey('SceneIndex')) { $options += @('--scene',$SceneIndex) }
 if ($Approximate) { $options += '--approximate' }
 $created = dotnet $tool @options

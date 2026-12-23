@@ -109,7 +109,7 @@ try
     if (args is ["--create-project", ..])
     {
         if (args is not ["--create-project",var destination,"--name",var name,"--template",var selection])
-            throw new ArgumentException("Use --create-project NEW_FOLDER --name TITLE with --template ID, --character MODEL [--scenery] [--node INDEX] [--pose-slots N] or --source MODEL [--mesh NAME ...] [--scene INDEX] [--size PIXELS] [--density NUMBER] [--approximate]. Use --list-templates for template IDs");
+            throw new ArgumentException("Use --create-project NEW_FOLDER --name TITLE with --template ID, --character MODEL [--scenery] [--node INDEX] [--pose-slots N] [--density NUMBER] or --source MODEL [--mesh NAME ...] [--scene INDEX] [--size PIXELS] [--density NUMBER] [--approximate]. Use --list-templates for template IDs");
         var template=GameStarter.Find(selection);
         using var cancel=new CancellationTokenSource();
         void Interrupt(object? sender,ConsoleCancelEventArgs e) { e.Cancel=true; cancel.Cancel(); }

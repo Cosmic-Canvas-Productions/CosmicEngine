@@ -6,11 +6,12 @@ using System.Text;
 namespace Cosmic.Tools;
 
 internal sealed record CharacterImport(string Source,int Size,uint? Scene,uint? Node,bool Approximate,
-                                       GameAnimation Limits,bool Scenery=false)
+                                       GameAnimation Limits,bool Scenery=false,float? Density=null)
 {
     internal static CharacterImport Parse(string file,ReadOnlySpan<string> arguments)
     {
         int size=512;
+        float? density=null;
         uint? scene=null,node=null;
         bool approximate=false,scenery=false;
         var limits=GameAnimation.Default;
@@ -21,6 +22,15 @@ internal sealed record CharacterImport(string Source,int Size,uint? Scene,uint? 
             if (!seen.Add(key)) throw new ArgumentException("Repeated character option "+key);
             if (key=="--approximate") { approximate=true; continue; }
             if (key=="--scenery") { scenery=true; continue; }
+            if (key=="--density")
+            {
+                if (++i==arguments.Length ||
+                    !float.TryParse(arguments[i],NumberStyles.Float,CultureInfo.InvariantCulture,out float rate) ||
+                    !float.IsFinite(rate) || rate!=0 && rate is <.125f or >256)
+                    throw new ArgumentException("Use 0 or a chart density from 0.125 to 256.");
+                density=rate;
+                continue;
+            }
             if (++i==arguments.Length ||
                 !uint.TryParse(arguments[i],NumberStyles.None,CultureInfo.InvariantCulture,out uint value))
                 throw new ArgumentException("Use an unsigned integer for "+key);
@@ -39,7 +49,7 @@ internal sealed record CharacterImport(string Source,int Size,uint? Scene,uint? 
         }
         limits.Validate(false);
         var source=new ModelSelection(file,scene);
-        return new(source.Source,size,scene,node,approximate,limits,scenery);
+        return new(source.Source,size,scene,node,approximate,limits,scenery,density);
     }
 }
 
@@ -115,6 +125,11 @@ internal static partial class ProjectCompiler
         options.Add(assets);
         Value("--size",(uint)request.Size);
         Value("--motion-mib",request.Limits.MotionMiB);
+        if (request.Density is {} density)
+        {
+            options.Add("--density");
+            options.Add(density.ToString("R",CultureInfo.InvariantCulture));
+        }
         if (request.Scene is {} scene) Value("--scene",scene);
         if (request.Node is {} node) Value("--node",node);
         if (request.Scenery) options.Add("--scenery");
