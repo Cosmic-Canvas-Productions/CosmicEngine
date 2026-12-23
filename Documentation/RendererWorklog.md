@@ -4,7 +4,7 @@
 
 This work updates the existing Vulkan and Slang renderer, Cosmic Studio and Player on `main`. The path tracer supplies an independent lighting estimate. The full sampling modes are still available for comparison. The longer-term goal from the [architecture draft](RenderingArchitecture.md#02--render-modes-hardware-and-scalability) is native 1440p at 60 Hz. Reconstructed output gets its own results.
 
-[Using Studio](#using-the-current-work) · [Image quality](#image-quality) · [Original plan](#plan-for-this-session) · [Baseline](#baseline) · [Progress by time](#progress)
+[Using Studio](#using-the-current-work) · [Performance](#measured-performance) · [Image quality](#image-quality) · [Original plan](#plan-for-this-session) · [Baseline](#baseline) · [Progress by time](#progress)
 
 ## Using the current work
 
@@ -23,6 +23,27 @@ To try these controls immediately, run `.\OpenStudio.ps1 -Sample Meridian` from 
 | Adjust an imported light | [Full glTF rig](../out/Tests/RendererNight-1265303/studio-release-all-01/Lighting-import/Studio/Imported.png) · [Lamp at 2700 K](../out/Tests/RendererNight-1265303/studio-release-all-01/Lighting-import/Studio/Warm.png) |
 | Author physical materials | [Glass](../out/Tests/RendererNight-1265303/studio-release-all-01/Materials/ui/Glass.png) · [Foliage](../out/Tests/RendererNight-1265303/studio-release-all-01/Materials/ui/Foliage.png) · [Area emitter](../out/Tests/RendererNight-1265303/studio-release-all-01/Materials/ui/Emitter.png) |
 
+## Measured performance
+
+The [baseline](../out/Tests/RendererReview-1265303/Results.csv) and [final run](../out/Tests/RendererNight-1265303/paired-final-02/Pooled.csv) ran on the same RTX 5070 Ti with NVIDIA 616.64. All five cooked assets matched by SHA-256. The animated Garden tour uses a 30 Hz simulation, moving plants and fabric, fog and adaptive cuts. The final test included 20 tours of 365 frames. Each profile pools two runs with 710 steady frames and four cuts. Startup and warmup are excluded. GPU time sums timestamped passes. Percentiles use the nearest rank, matching the engine. The numbers describe offscreen rendering. They exclude editor image transfer and physical display latency.
+
+| Animated Garden · 1440p output | GPU mean | GPU p95 | Worst GPU cut | Steady GPU frames over 16.67 ms | Allocated MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| High · native before | 33.33 ms | 35.81 ms | 49.42 ms | 710 / 710 | 2868 |
+| High · native | 24.76 ms | 28.59 ms | 40.88 ms | 710 / 710 | 2804 |
+| High · 67% before | 22.04 ms | 23.85 ms | 28.48 ms | 710 / 710 | 2501 |
+| High · 67% | 16.10 ms | 18.54 ms | 23.24 ms | 121 / 710 | 2437 |
+| Balanced · native | 21.34 ms | 23.20 ms | 37.17 ms | 710 / 710 | 2781 |
+| Performance · 67% | 14.33 ms | 15.29 ms | 22.33 ms | 8 / 710 | 2422 |
+| High · native with voxel GI | 15.98 ms | 17.23 ms | 27.26 ms | 121 / 710 | 2216 |
+| High · native raster with voxel GI | 14.56 ms | 16.71 ms | 18.50 ms | 37 / 710 | 1924 |
+
+Native High used **25.7% less GPU time** and 63.9 MiB less renderer memory. That works out to 30.0 → 40.4 GPU frames per second. It still misses the native 60 Hz target. At 67%, the renderer shades 1707 × 960 before temporal reconstruction. Performance stayed within 16.67 ms on 702 of 710 steady GPU frames. Its worst cut still took 22.33 ms. Performance is a different quality setting, with no matching preset in the initial run.
+
+For a second workload, the native 1440p palace without the animated garden moved from 16.65 to 13.28 ms. At 1080p the animated High tour moved from 23.19 to 17.40 ms. The [per-frame data](../out/Tests/RendererNight-1265303/paired-final-02/Garden.csv) includes timings for every named GPU pass.
+
+The largest reductions at native High came from surface capture (5.75 → 3.15 ms), indirect transport (3.20 → 1.86 ms), the camera gather (10.15 → 8.01 ms) and light filtering (2.87 → 1.93 ms). Direct lighting fell from 4.23 to 3.68 ms. The gather still accounts for roughly a third of the frame.
+
 ## Image quality
 
 The original 192-sample reference and the repeat reference had identical SHA-256 hashes. The table uses linear Rec.709 luminance from 1280 × 720 EXRs at the same camera, scene time and EV100 11. A ratio of 1 means the patch has the same average luminance as the path tracer. The last column counts individual pixels differing by more than one stop, using a 0.002 offset for deep shadows. The [baseline summary](../out/Tests/RendererReview-1265303/Summary.json) records the exact rectangles. Image links open the corresponding display captures at a larger size where available.
@@ -39,6 +60,21 @@ The original 192-sample reference and the repeat reference had identical SHA-256
 | [Path tracer](../out/Tests/RendererNight-1265303/garden-review-01/ReferenceHD.png) | 1 | 1 | 1 | 1 | 0% |
 
 The largest change is in raster interiors. Much less sky light reaches sheltered surfaces. The low-cost volume still leaves this shaded wall too dark and loses detail around thin geometry. The charted High path is much closer here. Its whole-frame normalized absolute luminance error fell from 11.89% to 11.71%, a smaller improvement than selected patches suggest.
+
+## Reproduce the checks
+
+Use the central Release editor and Player. The measurements used the existing Sponza-enabled Desktop build. Choose fresh output folders. Run the tests and measurements in sequence to keep the GPU free for each run.
+
+```powershell
+$desktop = & ./Tools/Build/Path.ps1 Desktop
+ctest --test-dir $desktop -C Release -R '^renderer\.' --output-on-failure
+./Tests/Phase3/VerifyOrbit.ps1 -Destination out/Tests/StudioRendering -Group Views,Profiler,Materials,Assets,Hierarchy,Animation
+./Tests/Phase3/VerifyOrbit.ps1 -Destination out/Tests/StudioPlay -Group Timing -TimingProfile Performance -Cycles 120 -Frames 7200
+./Tools/MeasureRenderer.ps1 -Presentation offscreen -Frames 365 -Repeat 2 -AdaptiveCuts `
+    -Profile Play,Palace,Garden,Scaled,Detail,Balanced,BalancedNative,Performance,Volume,RasterGarden
+```
+
+[Renderer evidence guide](RendererEvidence.md) · [Editor verification](OrbitVerification.md) · [Central build](BuildingFromGit.md)
 
 <details>
 <summary>Earlier checkpoints and short-run timings</summary>
@@ -222,4 +258,6 @@ Surface capture and transport averaged 8.95 ms native and 8.92 ms reconstructed.
 - **15:38 UTC** · Extended the existing measurement command to emit `Pooled.csv` automatically after the last run. One row per profile includes steady mean, nearest-rank percentiles, misses and cut GPU times. The summary fixture passed missing counters and mixed lighting path rejection. Reprocessing both saved tours reproduced 33.326 ms and 24.908 ms High means. The earlier analysis interpolated percentiles, so the final report uses the renderer's nearest-rank convention for both runs.
 - **15:41 UTC** · All [57 follow-up native tests](../out/Tests/RendererNight-1265303/native-related-final-01.log) passed in 677.77 s, covering 24 scene, 10 content and 23 renderer cases. The benchmark summary CTest also passed. [Lighting a glTF spotlight](../out/Tests/RendererNight-1265303/studio-tint-import-01/Studio/Warm.png) at 475 cd with a hex tint and then 2700 K held output constant. Setting the light to zero, relighting it and undoing the edits restored its original RGB. The sunlight test caught a blank preset menu on left-click. Populating it explicitly restored all eight choices and the raster UI run passed tungsten, undo, weather and aimed-light checks.
 - **15:47 UTC** · All [50 stages](../out/Tests/RendererNight-1265303/studio-release-all-01/Stages.json) passed in 357.16 s across Views, Hierarchy, Assets, Materials, Animation and Profiler. The new lamp and sun controls were active. The 29 display comparisons again matched exactly at all 39,628,800 pixels, and both linear EXRs matched. Added Studio screenshot links at the top. Next check transfers the renderer between tabs with different lighting budgets.
-- **15:49 UTC** · Tested Scene High and Game Performance at 2560 × 1440 across 12 quick Play/Stop cycles and a further 360-frame Play. [Before](../out/Tests/RendererNight-1265303/transfer-qhd-before-01/Lifetime/Lifetime.json) the reuse assertion failed with three renderer creations and zero transfers. [After](../out/Tests/RendererNight-1265303/transfer-qhd-after-01/Lifetime/Lifetime.json) the same test passed with one renderer, 26 transfers and no dropped simulation input. First Play went from 2,537 to 136 ms, final Stop from 2,337 to 163 ms and summed waiting from 6.49 to 2.72 s. Reconfiguring input resolution makes very short repeats slower. The middle launches and stops went from 77 and 55 ms to 98 and 98 ms median. Returned working set fell from 1,490 to 824 MiB. This change only affects detached views with matching output size, visibility path and shaders.
+- **15:49 UTC** · Tested Scene High and Game Performance at 2560 × 1440 across 12 quick Play/Stop cycles and a further 360-frame Play. [Before](../out/Tests/RendererNight-1265303/transfer-qhd-before-01/Lifetime/Lifetime.json) the reuse assertion failed with three renderer creations and zero transfers. [After](../out/Tests/RendererNight-1265303/transfer-qhd-after-01/Lifetime/Lifetime.json) the same test passed with one renderer, 26 transfers and no missed simulation ticks. First Play went from 2,537 to 136 ms, final Stop from 2,337 to 163 ms and summed waiting from 6.49 to 2.72 s. Reconfiguring input resolution makes very short repeats slower. The middle launches and stops went from 77 and 55 ms to 98 and 98 ms median. Returned working set fell from 1,490 to 824 MiB. This change only affects detached views with matching output size, visibility path and shaders.
+- **15:55 UTC** · All [40 viewport stages](../out/Tests/RendererNight-1265303/studio-transfers-01/Summary.json) passed again after enabling transfers across presets. The original, outgoing and returned Performance PNGs share one SHA-256 hash. Studio and Player still agree on 29 images and two EXRs. The [first timing round](../out/Tests/RendererNight-1265303/paired-final-02/Results.csv) completed with High at 24.40 ms median and Performance at 14.34 ms median. The final table will use both rounds.
+- **15:57 UTC** · Completed 7,300 frames in the [paired final measurements](../out/Tests/RendererNight-1265303/paired-final-02/Pooled.csv). Independently recomputed all ten rows from raw CSVs, checked the five asset hashes and matched the arguments, driver and resolutions of all six baseline profiles. High Garden used 25.70% less GPU time at native resolution and 26.95% less at 67% input. The six matched profiles improved by 20.23–26.95%. Native High still exceeded 16.67 ms on all 710 steady frames. Added the results and reproduction commands above.
