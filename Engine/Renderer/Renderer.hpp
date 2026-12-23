@@ -474,7 +474,7 @@ struct RendererOptions {
     uint32_t surfaceBudgetMiB = 512; // Per-instance GI records, including both radiance buffers.
     bool gpuSkinning = true; // Compute when supported. Software hierarchies refit CPU poses.
     bool localSurfaceUpdates = true; // Restrict direct recapture after a rigid instance edit.
-    bool adaptiveBounces = true; // Stagger fixed indirect receivers during vertex-only animation.
+    bool adaptiveBounces = true; // Adapt fixed bounces and weak lamp sampling during vertex-only animation.
     bool pathTrace = false;
     bool volumetrics = false; // Provision the real-time fog grid, then vary View::fog per frame.
     bool atmosphere = false; // Compute a physical environment from Daylight instead of the imported HDR.
@@ -623,7 +623,8 @@ struct SceneStats {
     uint32_t poseVertices{}, geometryRefits{}, skinnedVertices{};
     uint64_t poseUploadBytes{};
     bool reusedOccluders{}, solarVisibilityOnly{};
-    uint32_t lampRays{}, movingReceivers{};
+    uint32_t lampRays{}, movingReceivers{}; // Maximum lamp paths per moving receiver side.
+    bool adaptiveLamps{}; // Weak local sources may use half the maximum.
     uint32_t fixedBouncePeriod{1}; // During vertex-only motion, 1 means every frame.
     uint32_t relitLights{}; // Mobile sources updated without restarting surface GI
     uint32_t reusedLightCount{}; // Leading fixed local lights whose irradiance was reused

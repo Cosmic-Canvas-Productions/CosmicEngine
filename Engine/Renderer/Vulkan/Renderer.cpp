@@ -2091,7 +2091,8 @@ bool Renderer::Impl::render(ViewportState& vp, const View& view, std::span<const
             if (pending.reusedLightCount)
                 std::cout << " | retained lamps " << pending.reusedLightCount;
             if (pending.lampRays)
-                std::cout << " | moving lamps " << pending.movingReceivers << " x " << pending.lampRays;
+                std::cout << " | moving lamps " << pending.movingReceivers << " x "
+                          << (pending.adaptiveLamps ? "4.." : "") << pending.lampRays;
             if (pending.fixedBouncePeriod > 1)
                 std::cout << " | fixed bounces 1/" << pending.fixedBouncePeriod;
             if (pending.settledLighting)

@@ -456,6 +456,7 @@ void SurfaceCache::record(VkCommandBuffer cmd, const SurfaceFrame& frame, std::s
         push.sunMotion = uint32_t(illumination.daylight.moving) | (uint32_t(solarOnly) << 1);
         push.links = linkOffset | uint32_t(replay) | (uint32_t(clipSources)<<1);
         push.lampRays = lampRays;
+        if (adaptiveLamps()) push.motion |= 32u;
         if (refineLights) push.motion |= compact ? 16u : 8u;
         if (stationaryOffset && stationaryCount) {
             push.stationary = stationaryOffset | uint32_t(reuseStationary);
@@ -511,6 +512,7 @@ void SurfaceCache::submitted(const RenderScene& scene, const SurfaceFrame& frame
     stats.surfaceCapacity = capacity;
     sampledLast = lampRays != 0;
     stats.lampRays = lampRays;
+    stats.adaptiveLamps = adaptiveLamps();
     stats.relitLights = std::popcount(movingLights);
     stats.receiverLightCulling = refineLights;
     stats.reusedLightCount = reuseStationary ? stationaryCount : 0;

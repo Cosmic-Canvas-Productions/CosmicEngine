@@ -26,8 +26,8 @@ function(render variant)
             message(FATAL_ERROR "Missing animated receiver")
         endif()
     endif()
-    if(variant STREQUAL "local" OR variant STREQUAL "full")
-        if(NOT log MATCHES "iteration 33 [^\n]*fixed bounces 1/4" OR
+    if(variant STREQUAL "local" OR variant STREQUAL "full" OR variant STREQUAL "night")
+        if(NOT log MATCHES "iteration 33 [^\n]*moving lamps [0-9]+ x 4[.][.]8 [^\n]*fixed bounces 1/4" OR
            log MATCHES "iteration 32 [^\n]*fixed bounces")
             message(FATAL_ERROR "Missing fixed receiver cadence or incomplete warmup")
         endif()
@@ -71,6 +71,16 @@ foreach(mode IN ITEMS local full)
     render(${mode} ${mixed} --cache-update ${mode})
 endforeach()
 render(every ${mixed} --bounce-sampling full)
+# A zero solar budget cannot hide a local lamp. Every receiver must
+# retain its original stratification at night, even after warmup.
+set(dark --lighting night --sun-lux 0 --ev100 4.5 --rays hardware --debug cache-direct --frames 45)
+render(night ${dark})
+render(nightFull ${dark} --bounce-sampling full)
+file(SHA256 "${prefix}night.exr" adaptive)
+file(SHA256 "${prefix}nightFull.exr" fixed)
+if(NOT adaptive STREQUAL fixed)
+    message(FATAL_ERROR "Adaptive motion sampling changed lamp-only radiance")
+endif()
 # Holding a pose must finish its direct integration exactly once, then
 # resume stochastic sampling when animation starts again.
 execute_process(COMMAND "${SANDBOX}" --validation --profile --smoke --garden citrus

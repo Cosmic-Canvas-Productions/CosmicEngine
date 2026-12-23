@@ -30,6 +30,12 @@ float3 movingEmitterLight(float3 p, float3 n, float3 face, uint count, uint2 pix
         if (nearEmitter(source,p)) nearby.includeLight(i,source);
         else total += importance(b,p,face,source,true);
     }
+    // The full proposal mass is known before drawing any visibility
+    // sample. Only halve the budget when the local light estimate is
+    // below 0.2% of the incident sun. Close mesh emitters keep all eight
+    // paths since their contribution is outside this distribution.
+    if ((update.motion & 32u) != 0 && nearby.reach == 0 && total < grid[0].photometry.x*0.002)
+        paths = 4;
     float3 result = gatherNearby(b,p,face,nearby,pixel,phase,paths,true);
     if (!(total > 0) || !isfinite(total)) return result;
 
