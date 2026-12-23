@@ -38,7 +38,8 @@ float4 compositeLight(int3 coord, SurfaceBRDF s, float rough, float kind, float 
     if (camera.debug == 44) {
         // Count only mixed indirect rays. Dedicated sharp reflections and
         // visibility samples have independent budgets.
-        float3 tint = direct.a == 1 ? float3(0,0.75,0.45) :
+        float3 tint = direct.a < 0 ? float3(0.55,0.1,1) :
+                      direct.a == 1 ? float3(0,0.75,0.45) :
                       direct.a == 2 ? float3(1,0.45,0.03) :
                       direct.a == 3 ? float3(0,0.85,1) :
                       direct.a == 4 ? float3(0.1,0.4,1) :

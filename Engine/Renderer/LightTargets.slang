@@ -23,5 +23,13 @@ struct LightSamples {
     float4 glossy : SV_Target1;
 };
 
+// Each aligned 2x2 quad has one guaranteed fresh sample. Permute the
+// four phases so the selected pixel never locks to a Sobol quadrant.
+uint2 lightingPartner(uint2 pixel, uint phase) {
+    uint2 base = pixel & ~1u;
+    uint2 bits = (base >> 1u) ^ (phase & uint2(0x55555555u,0xaaaaaaaau));
+    return base + (countbits(bits) & 1u);
+}
+
 float brightness(float3 x) { return dot(x, float3(0.2126,0.7152,0.0722)); }
 float square(float x) { return x * x; }

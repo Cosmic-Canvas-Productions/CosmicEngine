@@ -71,18 +71,20 @@ LightHistory reprojectLightPS(float4 position : SV_Position) {
     float4 h = mul(camera.inverseViewProjection, float4(uv * 2 - 1, depth, 1));
     float3 world = h.xyz / h.w;
     float4 normal = normalImage.Load(p);
-    float4 specular = glossyImage.Load(p);
+    float4 broad = diffuseImage.Load(p);
+    int3 source = broad.a < 0 ? int3(lightingPartner(uint2(p.xy),camera.phase),0) : p;
+    float4 specular = glossyImage.Load(source);
     // Keep the frame count in the integer part and a bounded reflection
     // distance in the fractional part of the fp16 guide.
     float distanceCode = 0.875 * specular.w / (3 + specular.w);
     LightHistory result;
-    result.diffuse = radianceMoments(diffuseImage.Load(p).rgb);
+    result.diffuse = radianceMoments(broad.a < 0 ? diffuseImage.Load(source).rgb : broad.rgb);
     result.glossy = radianceMoments(specular.rgb);
     result.direct = localImage.Load(p);
     // Carry the current budget through the unused solar channel in its
     // diagnostic view. Preserve geometry and diffuse moments for the next
     // frame's sample allocation, even on an early history rejection.
-    if (camera.debug == 44) result.direct.a = diffuseImage.Load(p).a;
+    if (camera.debug == 44) result.direct.a = broad.a;
     result.guide = float4(rcp(h.w), normal.zw, 1 + distanceCode);
     float gain = camera.gainAndEye.x;
     if (camera.history == 0 || camera.cacheIteration == 0 || gain > 16 || gain < 0.0625) return result;

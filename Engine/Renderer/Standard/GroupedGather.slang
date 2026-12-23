@@ -29,12 +29,13 @@ groupshared uint tileReuse;
 [numthreads(16,16,1)]
 void classifyCS(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
     if (lane < 4) totals[lane] = 0;
-    GroupMemoryBarrierWithGroupSync();
     uint2 pixel = tileOrigin() + id.xy;
     bool valid = all(pixel < uint2(round(rcp(camera.texel))));
     // The rotating variance probe covers exactly one aligned 16x16
     // workgroup. Even a partial tile always has a valid lane zero.
     if (lane == 0) tileReuse = adaptiveBudget() && reuseBudget(pixel) ? reuseBit : 0u;
+    // Both the counters and the tile decision are consumed below.
+    GroupMemoryBarrierWithGroupSync();
     uint category = 0, index = 0, budget = 0;
     if (valid) {
         float4 props = surfaceImage.Load(int3(pixel,0));
@@ -46,10 +47,16 @@ void classifyCS(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
         } else {
             bool layer = props.z > 0 || sheetKind(kind);
             bool boost = extraBudget(float2(pixel)+0.5);
-            bool sharp = !layer && (kind == 1 || props.x < 0.48);
-            category = (layer ? 2u : 0u) + uint(sharp || boost);
-            budget = boost ? burstBit : 0u;
-            InterlockedAdd(totals[category],1u,index);
+            if (tileReuse != 0 && !boost && shareBroad(pixel,props)) {
+                diffuseOutput[pixel] = float4(0,0,0,-1);
+                glossyOutput[pixel] = 0;
+                valid = false;
+            } else {
+                bool sharp = !layer && (kind == 1 || props.x < 0.48);
+                category = (layer ? 2u : 0u) + uint(sharp || boost);
+                budget = boost ? burstBit : 0u;
+                InterlockedAdd(totals[category],1u,index);
+            }
         }
     }
 

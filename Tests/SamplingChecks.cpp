@@ -1,6 +1,7 @@
 #include "LinearCapture.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <iostream>
 
 namespace {
@@ -69,19 +70,34 @@ int checkSampling(const std::string& base) {
               change/count < 0.105 && error <= 1.075*baseline+0.006*count))
             throw std::runtime_error("Adaptive lighting differs from fixed sampling");
     }
-    const auto budget = LinearCapture(base+"-budget.exr",385,217);
     const auto full = LinearCapture(base+"-budget-fixed.exr",385,217);
-    size_t once = 0, twice = 0;
-    for (size_t i = 0; i < full.rgb.size(); ++i) {
-        const auto ref = full.rgb[i], p = budget.rgb[i];
-        if (ref.x < 0.9f) continue;
-        if (p.y > 0.7f && p.x < 0.1f) ++once;
-        else if (p.x > 0.9f && p.y < 0.5f) ++twice;
-        else throw std::runtime_error("Invalid adaptive ray budget");
+    // A shared sample must always name a current, independently traced
+    // neighbor, even in a partial tile. Check two consecutive phases.
+    for (unsigned phase : {34u,35u}) {
+        const auto budget = LinearCapture(base+(phase==35 ? "-budget.exr" : "-budget-even.exr"),385,217);
+        size_t once = 0, twice = 0, shared = 0;
+        const auto one = [](glm::vec3 p) { return p.y > 0.7f && p.x < 0.1f && p.z < 0.6f; };
+        for (size_t i = 0; i < full.rgb.size(); ++i) {
+            const auto ref = full.rgb[i], p = budget.rgb[i];
+            if (ref.x < 0.9f) continue;
+            if (one(p)) ++once;
+            else if (p.x > 0.9f && p.y < 0.5f) ++twice;
+            else if (p.x > .5f && p.x < .6f && p.y < .2f && p.z > .9f) {
+                const auto source = [](size_t v,unsigned bits) {
+                    return (v/2)*2 + size_t(std::popcount((v/2)^bits)&1);
+                };
+                const size_t x = source(i%385,phase&0x55555555u), y = source(i/385,phase&0xaaaaaaaau);
+                if (x >= 385 || y >= 217 || !one(budget.rgb[y*385+x]))
+                    throw std::runtime_error("Shared lighting has no traced partner");
+                ++shared;
+            } else throw std::runtime_error("Invalid adaptive ray budget");
+        }
+        std::cout << "Indirect pixel counts, one ray " << once << ", two " << twice << ", shared " << shared << '\n';
+        // The rotating tile probe can find a stable sample in every
+        // tile at phase 34. Phase 35 also exercises the two-ray path.
+        if (!(once > budget.rgb.size()/3 && (phase==34 || twice > 0) && shared > budget.rgb.size()/100))
+            throw std::runtime_error("Adaptive allocation failed to vary the ray budget");
     }
-    std::cout << "Indirect pixel counts, one ray " << once << ", two " << twice << '\n';
-    if (!(once > budget.rgb.size()/3 && twice > 0))
-        throw std::runtime_error("Adaptive allocation failed to vary the ray budget");
     // The full-screen diagnostic must report the ray count that the
     // classifier assigned. Empty pixels and emitters have no gather.
     const auto uniform = LinearCapture(base+"-budget-uniform.exr",385,217);

@@ -306,6 +306,25 @@ bool extraBudget(float2 position) {
     return v.w > 0.025 || v.z <= 0 || guide.w < 2 || abs(guide.x-v.z) > 0.05*v.z;
 }
 
+// Only an ordinary broad lobe can borrow. Its partner always traces this
+// frame. Preserve each receiver's own direct visibility and material.
+bool shareBroad(uint2 pixel, float4 props) {
+    if (camera.phase < 10 || camera.cacheIteration < 10 || any(grid[0].moving.xy != 0) ||
+        props.x < .56 || props.y > .2 || props.z > 0 || props.w > 0) return false;
+    uint2 other = lightingPartner(pixel,camera.phase);
+    if (all(other == pixel) || any(other >= uint2(round(rcp(camera.texel))))) return false;
+    int3 p = int3(pixel,0), q = int3(other,0);
+    float4 match = surfaceImage.Load(q);
+    if (match.x < .56 || match.y > .2 || match.z > 0 || match.w > 0 ||
+        abs(props.x-match.x) > .12 || abs(props.y-match.y) > .08) return false;
+    float depth = sceneDepth.Load(p);
+    float otherDepth = sceneDepth.Load(q);
+    if (otherDepth <= 0 || abs(depth-otherDepth) > depth * camera.texel.y * 4) return false;
+    float4 a = normalImage.Load(p), b = normalImage.Load(q);
+    return dot(decodeNormal(a.zw),decodeNormal(b.zw)) > .98 &&
+           dot(decodeNormal(a.xy),decodeNormal(b.xy)) > .9;
+}
+
 LightSamples gatherWork(float4 position, bool burst, bool reuse) {
     float3 p, face;
     SurfaceBRDF s;
@@ -321,6 +340,13 @@ LightSamples gatherWork(float4 position, bool burst, bool reuse) {
 #ifndef COSMIC_GROUPED_GATHER
     reuse = adaptive && reuseBudget(uint2(position.xy));
     burst = extraBudget(position.xy);
+#ifdef COSMIC_BASE_GATHER
+    if (reuse && !burst && shareBroad(uint2(position.xy),surfaceImage.Load(int3(int2(position.xy),0)))) {
+        LightSamples paired = (LightSamples)0;
+        paired.diffuse.w = -1;
+        return paired;
+    }
+#endif
 #endif
     if (reuse) rays = 1;
     if (adaptiveCut()) rays = burst ? 6u : 3u;
