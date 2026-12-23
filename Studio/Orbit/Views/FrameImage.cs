@@ -30,6 +30,16 @@ internal sealed class FrameImage : Image
         InvalidateVisual();
     }
 
+    // Transfer bitmap ownership on the UI thread, without copying or
+    // retaining a frame from the native worker's reusable upload buffer.
+    internal void MoveFrameTo(FrameImage target)
+    {
+        VerifyAccess();
+        if (target.HasFrame) throw new InvalidOperationException("The destination already owns a frame.");
+        target.Source=Source;
+        Source=null;
+    }
+
     internal void Save(Stream output)
     {
         if (Source is not WriteableBitmap frame) throw new InvalidOperationException("The view has not rendered.");

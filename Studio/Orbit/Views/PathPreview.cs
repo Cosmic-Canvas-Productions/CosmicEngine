@@ -20,6 +20,7 @@ internal sealed partial class WorldView
 
     private void PathControls()
     {
+        ComparisonControls();
         pathCount.Hint("Samples per pixel in the displayed frame");
         saveStill=ActionButton("Save…",()=>_=session.TryAsync(SaveStill),"Save the displayed image without editor overlays");
         var done=ActionButton("Real time",()=>TraceStill(0),"Stop tracing and return to real-time lighting",true);
@@ -27,7 +28,11 @@ internal sealed partial class WorldView
         status.Width=155;
         status.Spacing=4;
         status.VerticalAlignment=VerticalAlignment.Center;
-        pathPanel=Surface(Row(status,saveStill,done),Brush("#ed161619"),8,6);
+        status.Margin=new(0,0,8,2);
+        var actions=new WrapPanel{Children={status,CompareStill,saveStill,done}};
+        CompareStill.Margin=new(0,1,5,1);
+        saveStill.Margin=new(0,1,5,1);
+        pathPanel=Surface(actions,Brush("#ed161619"),8,6);
         pathPanel.HorizontalAlignment=HorizontalAlignment.Left;
         pathPanel.VerticalAlignment=VerticalAlignment.Bottom;
         pathPanel.Margin=new(12);
@@ -49,6 +54,7 @@ internal sealed partial class WorldView
 
     private void ClearPaths()
     {
+        ForgetComparison();
         PathGoal=PathSamples=previousBatch=0;
         pathPanel.IsVisible=false;
     }
@@ -61,6 +67,16 @@ internal sealed partial class WorldView
         // A higher target continues the same sequence. Any restart must
         // discard an in-flight batch before displaying the next image.
         bool extend=PathGoal>0 && samples>PathGoal;
+        if (samples==0) ForgetComparison();
+        else if (!extend)
+        {
+            // A pending edit, lighting drag or late frame from another
+            // camera cannot serve as the real-time side of this shot.
+            bool matched=Settled && !Failed && session.LightPreview==null &&
+                shownPreview.Object==0 && (PathGoal==0 || HasComparison);
+            if (matched) compareVersion=CameraVersion+1;
+            else ForgetComparison();
+        }
         PathGoal=samples;
         if (!extend)
         {

@@ -123,6 +123,9 @@ internal static partial class Checks
                 await Frame(scene,"SceneTrace");
                 var original=scene.Shown.Camera;
                 Require(scene.PathSamples==8 && !s.Dirty,"Still preview changed the scene");
+                Require(scene.HasComparison,"The matched Scene image was not retained");
+                Click(scene.CompareStill);
+                Require(scene.Comparing,"Scene comparison was unavailable");
                 scene.TraceStill(512);
                 await Until(()=>scene.PathSamples>8 || scene.Failed,"Scene did not keep tracing",30);
                 uint? moved=null;
@@ -134,7 +137,8 @@ internal static partial class Checks
                 scene.SetCamera(original with {Eye=original.Eye+new Vector3(.3f,0,0)});
                 await Until(()=>moved!=null || scene.Failed,"No sample after moving the camera",30);
                 scene.Presented-=Observe;
-                Require(moved==1,"Moving the camera did not reset the path history");
+                Require(moved==1 && !scene.Comparing && !scene.HasComparison,
+                    "Moving the camera did not reset both the path history and comparison");
                 scene.TraceStill(0);
                 scene.SetCamera(null);
                 await Frame(scene,"SceneRestored");
@@ -262,11 +266,35 @@ internal static partial class Checks
                     pair.Second>pair.First && pair.Second-pair.First<=4),
                     "Extending a still interrupted the progressive sequence");
                 Console.WriteLine("Game samples per pixel "+string.Join(",",progress));
+                int presentations=game.Presentations;
+                Require(game.HasComparison && !game.Comparing,"Game comparison must be optional");
+                Click(game.CompareStill);
+                await Flush();
+                var grip=game.Area.GetVisualDescendants().OfType<Border>()
+                    .Single(c=>AutomationProperties.GetName(c)=="Still comparison divider");
+                var mouse=new Mouse(grip,MouseButton.Left);
+                double x=grip.Bounds.Width/2, y=grip.Bounds.Height/2;
+                mouse.Down(new(x,y));
+                mouse.Move(new(x-.08*game.Region().Width,y));
+                mouse.Up(new(x-.08*game.Region().Width,y));
+                Require(Math.Abs(game.Split-.42)<.001,"Dragging the comparison failed");
+                KeyPress(grip,Key.Right);
+                Require(Math.Abs(game.Split-.445)<.001,"Keyboard comparison failed");
+                KeyPress(grip,Key.Left);
+                await Frame(game,"Compare");
+                Require(game.Comparing && Math.Abs(game.Split-.42)<.001 && game.Presentations==presentations &&
+                    File.ReadAllBytes(Path.Combine(folder,"Compare.screen.png"))
+                    .SequenceEqual(File.ReadAllBytes(Path.Combine(folder,"Extended.screen.png"))),
+                    "The comparison rendered another frame or contaminated the saved PNG");
+                Click(game.CompareStill);
+                Require(!game.Comparing && game.HasComparison,"Hiding the split lost the comparison");
+                Click(game.CompareStill);
                 game.TraceStill(512);
                 await Until(()=>game.PathSamples>32 || game.Failed,"Missing first batch after extension",30);
                 game.TraceStill(0);
                 await Frame(game,"AfterTrace");
-                Require(game.PathSamples==0 && !game.Failed && host.Queue.Allocations==allocations &&
+                Require(game.PathSamples==0 && !game.Comparing && !game.HasComparison &&
+                    !game.Failed && host.Queue.Allocations==allocations &&
                     File.ReadAllBytes(Path.Combine(folder,"AfterTrace.screen.png"))
                     .SequenceEqual(File.ReadAllBytes(Path.Combine(folder,"High.screen.png"))),
                     "Cancelling a still recreated the viewport or lost the saved real-time frame");

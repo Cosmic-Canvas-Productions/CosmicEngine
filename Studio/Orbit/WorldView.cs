@@ -280,6 +280,7 @@ internal sealed partial class WorldView : IDisposable
             return;
         }
         var start=Stopwatch.GetTimestamp();
+        MatchComparison(result);
         image.Present(new(renderWidth,renderHeight),result.Pixels);
         LastTransferMs=Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         LastDrawMs=result.DrawMs;
@@ -696,6 +697,7 @@ internal sealed partial class WorldView : IDisposable
         if (Game) session.TransformChanged-=GameTransformChanged;
         session.VisibilityChanged-=OnVisibility;
         session.Changed-=OnChanged;
+        ForgetComparison();
         queue.Release(channel);
         image.Release();
     }

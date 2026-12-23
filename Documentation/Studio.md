@@ -103,7 +103,9 @@ In Edit mode use **Scene → Perspective → Path traced still** or **Game → P
 
 The viewport shows the current sample count and updates progressively at the selected output size. Increase the target to continue from those samples. Moving the camera or editing the scene restarts the accumulation. **Real time** returns to the view's lighting preset. Starting Play also ends the preview. The sample target is temporary and leaves the saved scene and layout alone.
 
-**Save…** on the progress panel or **Save frame as PNG…** in either menu captures the displayed frame at the moment you click. The file excludes Studio overlays. For [linear EXR or a repeatable reference](Renderer.md#compare-a-saved-scene), render the saved game camera with the central Player.
+Click **Compare** to put the last real-time frame on the left and the progressive still on the right. Drag the divider or focus it and use the arrow keys. Double-click to center it. **Hide split** returns to the whole still. The comparison needs a finished real-time frame from the same camera and scene. Changing the view or editing the scene releases it. Return to **Real time**, let the new frame finish and start another still to compare again.
+
+**Save…** on the progress panel or **Save frame as PNG…** in either menu captures the displayed frame at the moment you click. The file excludes Studio overlays. During a comparison the meter and saved PNG use the entire path-traced frame. For [linear EXR or a repeatable reference](Renderer.md#compare-a-saved-scene), render the saved game camera with the central Player.
 
 ## Light a scene
 
