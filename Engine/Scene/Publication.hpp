@@ -51,6 +51,10 @@ private:
 // Camera local axes are -Z forward and +Y up, including inherited roll.
 CameraPose cameraPose(const Session& session, Entity entity);
 
+// A spotlight uses the same forward axis as a camera. Range and source
+// radius are physical distances, independent of inherited object scale.
+void positionLight(cosmic::PointLight& light, const glm::mat4& world);
+
 struct PickTicket {
     Revision revision;
     uint64_t request{}, scene{}, geometry{};

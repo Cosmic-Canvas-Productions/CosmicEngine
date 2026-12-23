@@ -152,7 +152,14 @@ ExtractionStats Publication::publish(const Session& source, RenderScene& destina
         if (!flags.empty() && flags[slot]) continue;
         const auto& light=*source.document().objects[slot].light;
         next.lightsAt.push_back(slot);
-        next.lights.push_back({glm::vec3(graph.matrices()[slot][3]),light.range,light.intensity,light.radius});
+        auto& lamp=next.lights.emplace_back();
+        lamp.intensity=light.intensity;
+        lamp.sourceRadius=light.radius;
+        lamp.range=light.range;
+        lamp.spot.inner=light.innerRadians;
+        lamp.spot.outer=light.outerRadians;
+        lamp.moving=light.moving;
+        positionLight(lamp,graph.matrices()[slot]);
     }
     next.visibility=visibility;
     next.revision = graph.revision();
@@ -160,6 +167,11 @@ ExtractionStats Publication::publish(const Session& source, RenderScene& destina
     next.rendered = destination.worldRevision();
     if (rebuild) cache = std::move(fresh);
     return stats;
+}
+
+void positionLight(cosmic::PointLight& light, const glm::mat4& world) {
+    light.position=glm::vec3(world[3]);
+    if (light.spot.outer>0) light.spot.direction=-glm::normalize(glm::vec3(world[2]));
 }
 
 CameraPose cameraPose(const Session& session, Entity entity) {

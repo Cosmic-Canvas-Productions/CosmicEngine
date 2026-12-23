@@ -102,6 +102,20 @@ void publication() {
     check(target->worldRevision() == prior && target->find(second) == b,"Unresolved asset changed renderer state");
 
     const auto camera = session.world().find(2);
+    const auto light=session.world().find(3);
+    const PointLight profile{{40,60,55},12,.1f,.1f,.42f,true};
+    session.setComponents(session.revision(),light,{},{},profile);
+    const auto parent=glm::scale(glm::rotate(pose(4),.6f,glm::vec3(0,1,0)),glm::vec3(.75f,1.25f,3));
+    session.transform(session.revision(),std::array{Transform{1,0,parent}});
+    bridge.publish(session,*target);
+    const auto& spot=bridge.lights().front();
+    check(spot.spot.inner==.1f && spot.spot.outer==.42f && spot.moving &&
+          glm::distance(spot.spot.direction,-glm::normalize(glm::vec3(parent[2])))<1e-6f &&
+          spot.range==12 && spot.sourceRadius==.1f,"World pose or inherited scale changed spotlight shape");
+    session.undo(session.revision());
+    session.undo(session.revision());
+    bridge.publish(session,*target);
+    check(!bridge.lights()[0].moving && bridge.lights()[0].spot.outer==0,"Spotlight profile survived undo");
     reject([&] { cameraPose(session,session.world().find(3)); });
     session.transform(session.revision(),std::array{Transform{1,0,pose(4)}});
     check(bridge.publish(session,*target).transformed == 2 && target->instance(b).world == pose(7),

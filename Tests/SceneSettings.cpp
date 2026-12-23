@@ -173,6 +173,34 @@ void lighting() {
     check(!tiny.document().environment && !tiny.canUndo(),"Over-budget lighting edit was applied");
 }
 
+void spotlights() {
+    auto doc=example();
+    const auto legacy=doc.encode();
+    auto& lamp=*doc.objects.back().light;
+    lamp.innerRadians=.18f;
+    lamp.outerRadians=.47f;
+    lamp.moving=true;
+    const auto encoded=doc.encode();
+    check(Document::decode(encoded).objects.back().light==lamp,"Spotlight profile did not round trip");
+    auto stale=encoded;
+    std::erase(stale,' ');
+    constexpr std::string_view version=R"("cosmicScene":5)";
+    const auto at=stale.find(version);
+    check(at!=std::string::npos,"Spotlight file omitted the scene version");
+    stale[at+version.size()-1]='4';
+    reject([&]{(void)Document::decode(stale);});
+    for (auto [inner,outer] : {std::pair{.01f,0.f},std::pair{.2f,.2f},std::pair{.3f,.2f},
+                              std::pair{-.1f,.2f},std::pair{0.f,1.58f},std::pair{0.f,1e-30f}}) {
+        lamp.innerRadians=inner;
+        lamp.outerRadians=outer;
+        reject([&]{(void)doc.encode();});
+    }
+    lamp.innerRadians=lamp.outerRadians=0;
+    check(Document::decode(doc.encode()).objects.back().light==lamp,"Moving sphere lost its flag");
+    lamp.moving=false;
+    check(doc.encode()==legacy,"Returning to a sphere rewrote a legacy scene");
+}
+
 void paging() {
     auto doc=read(R"({"gravity":[0,-0.00001,0],"workers":4,"substeps":7,"maxPairs":2048})");
     auto& env=doc.environment.emplace();
@@ -215,6 +243,7 @@ int main() {
         files();
         edits();
         lighting();
+        spotlights();
         paging();
         std::cout << "Scene lighting and physics, legacy files, ownership, paging, play, edits and history passed\n";
         return 0;

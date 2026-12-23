@@ -90,6 +90,9 @@ struct PointLight {
     glm::vec3 intensity{1}; // Linear RGB, in candela.
     float range = 10;
     float radius = .05f;
+    // A nonzero outer half angle aims the light along local -Z.
+    float innerRadians{}, outerRadians{};
+    bool moving{};
     bool operator==(const PointLight&) const = default;
 };
 

@@ -55,6 +55,15 @@ void Object::validateComponents() const {
         require(light->radius >= .001f && light->range >= light->radius && light->range <= 1e5f,"Invalid point light size");
         for (int i = 0; i < 3; ++i)
             require(light->intensity[i] >= 0 && std::isfinite(light->intensity[i]),"Invalid point light intensity");
+        const auto inner=light->innerRadians,outer=light->outerRadians;
+        if (inner!=0 || outer!=0) {
+            require(inner>=0 && inner<outer && outer<=std::numbers::pi_v<float>/2,
+                    "Expected spotlight half angles 0 <= inner < outer <= 90 degrees");
+            // Match the angular falloff representation used by the renderer.
+            const auto cap=[](float angle) { const float s=std::sin(.5f*angle); return 2*s*s; };
+            const auto width=cap(outer)-cap(inner);
+            require(width>0 && std::isfinite(1.f/width),"Spotlight falloff is too narrow");
+        }
     }
 }
 
@@ -296,13 +305,24 @@ Object readObject(yyjson_val* item, uint64_t version) {
         object.camera = Camera{scalar(yyjson_obj_get(camera,"verticalFovRadians"))};
     }
     if (auto* light = yyjson_obj_get(item,"light")) {
-        fields(light,{"intensity","range","radius"});
+        fields(light,{"intensity","range","radius","spot","moving"});
         auto& component = object.light.emplace();
         const auto* rgb = yyjson_obj_get(light,"intensity");
         require(yyjson_arr_size(rgb) == 3,"Expected an RGB light intensity");
         for (int n = 0; n < 3; ++n) component.intensity[n] = scalar(yyjson_arr_get(rgb,size_t(n)));
         component.range = scalar(yyjson_obj_get(light,"range"));
         component.radius = scalar(yyjson_obj_get(light,"radius"));
+        if (auto* spot=yyjson_obj_get(light,"spot")) {
+            require(version>=5,"Spotlights require scene version 5 or later");
+            fields(spot,{"innerRadians","outerRadians"});
+            component.innerRadians=scalar(yyjson_obj_get(spot,"innerRadians"));
+            component.outerRadians=scalar(yyjson_obj_get(spot,"outerRadians"));
+            require(component.outerRadians>0,"Expected a positive spotlight outer angle");
+        }
+        if (auto* moving=yyjson_obj_get(light,"moving")) {
+            require(version>=5 && yyjson_is_bool(moving),"Expected a boolean moving flag in scene version 5 or later");
+            component.moving=yyjson_get_bool(moving);
+        }
     }
     if (auto* part = yyjson_obj_get(item,"body")) {
         require(version>=3,"Rigid bodies require scene version 3 or later");
@@ -480,6 +500,12 @@ yyjson_mut_val* writeObject(yyjson_mut_doc* doc, const Object& object) {
         for (int n = 0; n < 3; ++n) allocated(yyjson_mut_arr_add_float(doc,rgb,component.intensity[n]));
         allocated(yyjson_mut_obj_add_float(doc,light,"range",component.range));
         allocated(yyjson_mut_obj_add_float(doc,light,"radius",component.radius));
+        if (component.outerRadians>0) {
+            auto* spot=allocated(yyjson_mut_obj_add_obj(doc,light,"spot"));
+            allocated(yyjson_mut_obj_add_float(doc,spot,"innerRadians",component.innerRadians));
+            allocated(yyjson_mut_obj_add_float(doc,spot,"outerRadians",component.outerRadians));
+        }
+        if (component.moving) allocated(yyjson_mut_obj_add_bool(doc,light,"moving",true));
     }
     if (object.body) writeBody(doc,item,*object.body);
     if (!object.scripts.empty()) {
@@ -610,9 +636,10 @@ std::string Document::encode() const {
 
 std::string Document::encodeValidated() const {
     unsigned version = environment ? 5 : physics ? 4 : 1;
-    if (version==1) for (const auto& object : objects) {
-        if (object.body) { version=3; break; }
-        if (!object.scriptFields.empty()) version=2;
+    if (version<5) for (const auto& object : objects) {
+        if (object.light && (object.light->outerRadians>0 || object.light->moving)) { version=5; break; }
+        if (version<3 && object.body) version=3;
+        if (version<2 && !object.scriptFields.empty()) version=2;
     }
     if (largeScene(objects)) return encodeLarge(*this,version);
     std::unique_ptr<yyjson_mut_doc,decltype(&yyjson_mut_doc_free)> tree(

@@ -53,7 +53,7 @@ void DragPreview::apply(RenderScene& target, const glm::mat4& local) {
     }
     for (const auto& row : rows) {
         if (row.mesh) target.setTransform(*row.mesh,row.world);
-        if (row.source!=UINT32_MAX) sources[row.source].position=glm::vec3(row.world[3]);
+        if (row.source!=UINT32_MAX) scene::positionLight(sources[row.source],row.world);
     }
 }
 
