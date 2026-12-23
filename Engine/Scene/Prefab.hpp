@@ -39,7 +39,7 @@ public:
     size_t storageBytes() const noexcept;
     std::string encode() const;
     // Combine a dense transform forest from the model importer under
-    // one identity root. No scripts, lights, cameras or physics data.
+    // one identity root. Mesh instances and local lights are supported.
     static Prefab fromModel(PrefabInfo info, Document model);
     static Prefab decode(std::string_view bytes);
     static Prefab load(const std::filesystem::path& path);

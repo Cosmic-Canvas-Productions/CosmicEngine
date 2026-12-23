@@ -204,7 +204,8 @@ internal sealed record ProjectInspection(string Root,Guid Id,string Name,int Pro
                 Require(++prefabs<=GameWorkspace.MaximumPrefabs,"Prefab count exceeds the project limit");
                 Require(prefab.EndsWith(".cosmicprefab",StringComparison.Ordinal),"Use lowercase prefab extensions");
                 using var item=Document(prefab);
-                Format(item.RootElement,"cosmicPrefab",1);
+                // Version 2 uses the light components introduced in scene format 5.
+                if (Format(item.RootElement,"cosmicPrefab",2)==2) scene=Math.Max(scene,5);
                 Require(item.RootElement.TryGetProperty("project",out var owner) &&
                     owner.ValueKind==JsonValueKind.String && Guid.TryParseExact(owner.GetString(),"N",out var id) &&
                     id==game.Id,

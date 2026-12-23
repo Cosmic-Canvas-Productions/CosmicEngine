@@ -273,6 +273,10 @@ BodyComponent readBody(yyjson_val* source) {
     return BodyComponent(b);
 }
 
+bool needsLightProfile(const Object& object) {
+    return object.light && (object.light->outerRadians>0 || object.light->moving);
+}
+
 Object readObject(yyjson_val* item, uint64_t version) {
     fields(item,{"id","parent","name","local","mesh","camera","light","scripts","scriptFields","body"});
     Object object;
@@ -637,7 +641,7 @@ std::string Document::encode() const {
 std::string Document::encodeValidated() const {
     unsigned version = environment ? 5 : physics ? 4 : 1;
     if (version<5) for (const auto& object : objects) {
-        if (object.light && (object.light->outerRadians>0 || object.light->moving)) { version=5; break; }
+        if (needsLightProfile(object)) { version=5; break; }
         if (version<3 && object.body) version=3;
         if (version<2 && !object.scriptFields.empty()) version=2;
     }
@@ -790,7 +794,8 @@ std::string Prefab::encode() const {
     auto* doc=tree.get();
     auto* root=allocated(yyjson_mut_obj(doc));
     yyjson_mut_doc_set_root(doc,root);
-    allocated(yyjson_mut_obj_add_uint(doc,root,"cosmicPrefab",1));
+    const auto version=std::ranges::any_of(branch,needsLightProfile) ? 2u : 1u;
+    allocated(yyjson_mut_obj_add_uint(doc,root,"cosmicPrefab",version));
     addUuid(doc,root,"project",identity.project);
     addUuid(doc,root,"id",identity.id);
     allocated(yyjson_mut_obj_add_strn(doc,root,"name",identity.name.data(),identity.name.size()));
@@ -825,7 +830,8 @@ Prefab Prefab::decode(std::string_view bytes) {
     auto* root=yyjson_doc_get_root(tree.get());
     fields(root,{"cosmicPrefab","project","id","name","inputs","objects"});
     const auto* version=yyjson_obj_get(root,"cosmicPrefab");
-    require(yyjson_is_uint(version) && yyjson_get_uint(version)==1,"Unsupported prefab version");
+    const auto format=yyjson_get_uint(version);
+    require(yyjson_is_uint(version) && (format==1 || format==2),"Unsupported prefab version");
     const auto name=text(yyjson_obj_get(root,"name"));
     require(name.size()<=maxNameBytes,"Prefab name too long");
     PrefabInfo info{PrefabInfo::parseId(text(yyjson_obj_get(root,"project"))),
@@ -848,7 +854,7 @@ Prefab Prefab::decode(std::string_view bytes) {
     }
     std::vector<Object> objects;
     objects.reserve(count);
-    yyjson_arr_foreach(rows,i,size,item) objects.push_back(readObject(item,4));
+    yyjson_arr_foreach(rows,i,size,item) objects.push_back(readObject(item,format==1 ? 4 : 5));
     tree.reset();
     return Prefab(std::move(info),std::move(objects),std::move(names));
 }

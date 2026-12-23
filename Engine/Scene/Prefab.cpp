@@ -94,9 +94,9 @@ Prefab Prefab::fromModel(PrefabInfo info, Document model) {
         const auto& t=object.transform;
         if (!t.id || t.id>count || t.parent>count || std::exchange(seen[t.id],uint8_t{1}))
             throw std::invalid_argument("Invalid model node ID or parent");
-        if (object.body || object.camera || object.light || !object.scripts.empty() ||
+        if (object.body || object.camera || !object.scripts.empty() ||
             !object.scriptFields.all().empty())
-            throw std::invalid_argument("A model may contain only transforms and mesh instances");
+            throw std::invalid_argument("A model may contain only transforms, mesh instances and local lights");
         meshes |= object.mesh.has_value();
         next[i]=std::exchange(first[t.parent],i);
     }

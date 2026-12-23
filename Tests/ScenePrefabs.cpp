@@ -206,7 +206,7 @@ void malformed() {
         } while (all && at!=std::string::npos);
         reject([&]{(void)Prefab::decode(bad);});
     };
-    invalid("\"cosmicPrefab\": 1","\"cosmicPrefab\": 2");
+    invalid("\"cosmicPrefab\": 1","\"cosmicPrefab\": 3");
     invalid("\"cosmicPrefab\": 1","\"cosmicPrefab\": 1,\"cosmicPrefab\": 1");
     invalid("\"cosmicPrefab\": 1","\"cosmicPrefab\": 1,\"unknown\": false");
     invalid("\"project\": \"01","\"project\": \"00");
@@ -342,6 +342,8 @@ void modelAssembly() {
     doc.objects.push_back({{3,5,pose(0,9)},"C",Mesh{8,{33,32}}});
     doc.objects.push_back({{1,4,pose(7)},"D"});
     doc.objects.push_back({{5,0,pose(0,0,1)},"E"});
+    doc.objects[0].light=PointLight{{20,30,40},5,.01f,.25f,.6f,true};
+    doc.objects[3].light.emplace().moving=true;
     const auto source=doc.encode();
     auto model=Prefab::fromModel(identity(),doc);
     const auto objects=model.objects();
@@ -351,13 +353,21 @@ void modelAssembly() {
           objects[4].name=="A" && objects[5].name=="C","Model assembly order");
     Session scene(Document{});
     scene.setCatalog(scene.revision(),catalog(true));
-    const auto saved=Prefab::decode(model.encode());
+    auto encodedModel=model.encode();
+    constexpr std::string_view header="\"cosmicPrefab\": 2";
+    const auto tag=encodedModel.find(header);
+    check(tag!=std::string::npos,"Missing light profile version");
+    const auto saved=Prefab::decode(encodedModel);
+    encodedModel[tag+header.size()-1]='1';
+    reject([&]{(void)Prefab::decode(encodedModel);});
     std::array poses{PrefabPlacement{{},{},pose(17)},PrefabPlacement{}};
     const auto result=scene.instantiate(scene.revision(),saved,poses);
     const auto matrix=[&](ObjectId id){return scene.world().world(scene.world().find(id));};
     check(result.first==1 && scene.document().objects.size()==12 &&
           matrix(4)==pose(29) && matrix(5)==pose(17,8,1) && matrix(6)==pose(17,9,1) &&
           matrix(10)==pose(12) && matrix(11)==pose(0,8,1) && matrix(12)==pose(0,9,1) &&
+          scene.document().objects[4].light==doc.objects[0].light &&
+          scene.document().objects[9].light==doc.objects[3].light &&
           scene.document().objects[11].mesh->materials[0]==33 && source==doc.encode(),"Model placements");
     scene.undo(scene.revision());
     check(scene.document().objects.empty(),"Model placements require multiple undo commands");
@@ -375,7 +385,7 @@ void modelAssembly() {
     bad([](auto& d){d.objects[4].transform.parent=2;});
     bad([](auto& d){d.objects[1].transform.parent=4;});
     bad([](auto& d){for (auto& object:d.objects) object.mesh.reset();});
-    bad([](auto& d){d.objects[0].light=PointLight{};});
+    bad([](auto& d){d.objects[0].light->radius=0;});
     bad([](auto& d){d.objects[0].camera=Camera{};});
     bad([](auto& d){d.objects[0].scripts={1};});
     bad([](auto& d){d.objects[0].scriptFields=ScriptFields({{1,1,1.f}});});
