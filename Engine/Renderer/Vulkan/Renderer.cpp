@@ -224,7 +224,7 @@ std::atomic_uint64_t nextViewport{1};
 // the last submitted camera, including the case of a lost window surface.
 struct CameraBatch {
     RenderScene& world;
-    bool submitted{}, moved{}, transported{};
+    bool submitted{}, moved{}, transported{}, volumeReady{};
     uint32_t iteration{};
     SceneStats transport;
     ViewportState* uploadTarget{};
@@ -1553,7 +1553,7 @@ void Renderer::Impl::record(ViewportState& vp, Frame& frame, const BackBuffer& o
             voxels.capture(cmd,materials.set,frame.sceneData.set,frame.voxelPlan,draws);
             break;
         case Command::VoxelLighting:
-            voxels.illuminate(cmd,materials.set,frame.sceneData.set,frame.voxelPlan.region);
+            voxels.illuminate(cmd,materials.set,frame.sceneData.set,frame.voxelPlan);
             break;
         case Command::RayScene:
             tracing.record(device, cmd, frame.rays);
@@ -1790,6 +1790,8 @@ bool Renderer::Impl::render(ViewportState& vp, const View& view, std::span<const
         else if (shadowScene != world->id() || shadowRevision != world->shadowRevision() ||
                  (voxels && voxelTopology != world->topologyRevision()) ||
                  shadowDirection != view.lighting.daylight.direction) sun = Sun::Refresh;
+        else if (voxels && (!batch || !batch->volumeReady) && (view.resetTransport || voxels.needsSettle()))
+            sun = Sun::Relight;
         else sun = Sun::Cached;
     }
     using Visibility = vk::FrameGraph::Visibility;
@@ -1941,10 +1943,11 @@ bool Renderer::Impl::render(ViewportState& vp, const View& view, std::span<const
         const auto ages = vp.textureHistory.prepare(stream,vp.previousTextures,history && !vp.reference && deferredLayout);
         frame.textureAges = !ages.empty();
         frame.sceneData.update(device,*world,pending,stream,ages);
-        if (sun == Sun::Build || sun == Sun::Refresh) {
+        if (sun == Sun::Build || sun == Sun::Refresh)
             shadow = sunProjection(*world, view.lighting.daylight.direction);
-            if (voxels) frame.voxelPlan = voxels.prepare(*world,sun == Sun::Build);
-        }
+        if (voxels && (sun == Sun::Build || sun == Sun::Refresh || sun == Sun::Relight))
+            frame.voxelPlan = voxels.prepare(*world,sun == Sun::Build,
+                !view.resetTransport && shadowDirection == view.lighting.daylight.direction);
         uint64_t movedLights = 0;
         const bool lightHistory = deferredLayout && history && !vp.reference && !view.resetTransport &&
                                   vp.previousIllumination.tracks(view.lighting,&movedLights);
@@ -2109,12 +2112,14 @@ bool Renderer::Impl::render(ViewportState& vp, const View& view, std::span<const
             voxelTopology = world->topologyRevision();
         }
         pending.shadowRendered = sun == Sun::Build || sun == Sun::Refresh;
-        pending.voxelLightingUpdated = voxels && pending.shadowRendered;
+        pending.voxelLightingUpdated = voxels && (pending.shadowRendered || sun == Sun::Relight);
+        pending.voxelLightingPropagated = pending.voxelLightingUpdated && frame.voxelPlan.propagate;
         if (pending.voxelLightingUpdated) voxels.submitted(frame.voxelPlan);
         if (trace) tracing.submitted(frame.rays, *world, pending);
         poses.submitted(frame.pose,*world,pending);
         if (batch) {
             batch->moved |= frame.pose.changed;
+            batch->volumeReady |= voxels && !vp.reference;
             batch->submitted = true;
         } else world->submitted();
         if (profile && pending.surfaceTexels) {

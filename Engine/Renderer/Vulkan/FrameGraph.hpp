@@ -59,7 +59,8 @@ public:
     enum class Capture { None, Display, Linear };
     // Traced keeps the deferred passes. Absent is a reference or
     // untextured frame and must occupy a different cached plan.
-    enum class Sun { Absent, Build, Cached, Refresh, Traced };
+    // Relight keeps the depth map and the cells but recomputes irradiance.
+    enum class Sun { Absent, Build, Cached, Refresh, Relight, Traced };
     enum class Visibility { Direct, Indirect, Inspect };
     struct External {
         VkBuffer pixels, commands, readback;

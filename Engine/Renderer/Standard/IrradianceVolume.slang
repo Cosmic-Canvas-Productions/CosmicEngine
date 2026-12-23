@@ -42,9 +42,7 @@ struct IrradianceSample {
     }
 };
 
-IrradianceSample probeLighting(float3 p, float3 face, uint source = 0) {
-    float3 origin = asfloat(probeBand(0)).xyz;
-    float3 scale = asfloat(probeBand(4)).xyz;
+IrradianceSample probeLighting(float3 p, float3 face, uint source, float3 origin, float3 scale) {
     float3 u = (p-origin)*scale;
     IrradianceSample result = (IrradianceSample)0;
     if (any(u < 0) || any(u >= voxelSide)) {
@@ -88,3 +86,11 @@ IrradianceSample probeLighting(float3 p, float3 face, uint source = 0) {
     result.blue *= inv;
     return result;
 }
+
+#ifndef COSMIC_VOXEL_BUILD
+IrradianceSample probeLighting(float3 p, float3 face) {
+    // Word 3 selects the most recently completed set of coefficients.
+    uint4 origin = probeBand(0);
+    return probeLighting(p,face,origin.w,asfloat(origin.xyz),asfloat(probeBand(4)).xyz);
+}
+#endif

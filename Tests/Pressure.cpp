@@ -283,6 +283,72 @@ void checkPressure(unsigned workers, bool persist) {
 }
 
 namespace {
+// A small moving receiver between fixed world-space bounds. Only
+// continuous motion can carry light across a submission boundary.
+void volumePose() {
+    const auto model = panels(false);
+    auto geometry = model.geometry();
+    const std::vector<MeshPrimitive> parts{model.primitive(0),model.primitive(1)};
+    geometry.deformation = std::make_shared<DeformationLayout>(
+        geometry.vertices,geometry.indices,parts,std::array{0u});
+    RenderScene world({model.mesh(0),model.mesh(1)},parts,{opaque(0)},geometry.deformation,geometry.library);
+    world.add(0,glm::mat4(1),std::array{0u});
+    const auto wall = glm::scale(glm::translate(glm::mat4(1),glm::vec3(0,0,2.1f)),glm::vec3(6));
+    world.add(1,wall,std::array{0u});
+    RendererOptions opts;
+    opts.validate = true;
+    opts.optics = false;
+    opts.ambient = AmbientMode::Off;
+    opts.antialiasing = AntiAliasing::Off;
+    opts.rays = RayMode::Off;
+    opts.path = RenderPath::Visibility;
+    opts.pipelineCacheDirectory = "SunMapPipelines";
+    Renderer renderer(OffscreenTarget{128,96},geometry,shaders(geometry),opts);
+    View view{{0,0,1.8f},{0,0,0},glm::radians(61.f),0};
+    view.lighting.skyLux = 0;
+    view.lighting.sunLux = 65000;
+    view.lighting.daylight.direction = glm::normalize(glm::vec3(1,.15f,-1));
+    File capture;
+    capture.name += ".exr";
+    const auto pose = [&](float offset) {
+        std::array<DeformedVertex,4> v{};
+        for (size_t i = 0; i < v.size(); ++i)
+            v[i] = {geometry.vertices[i].position+glm::vec3(offset,0,0),{0,0,1}};
+        world.setDeformation(0,v);
+    };
+    const auto sample = [&](bool depth, bool update, bool feedback) {
+        require(renderer.render(view,world,capture.name.c_str()),"Missing animated volume frame");
+        const auto stats = renderer.sceneStats();
+        require(stats.shadowRendered == depth && stats.voxelLightingUpdated == update &&
+                stats.voxelLightingPropagated == feedback,"Incorrect pose feedback or settle cadence");
+        const LinearCapture frame(capture.name,128,96);
+        return frame.rgb[128*48+64];
+    };
+    const auto rest = sample(true,true,false);
+    require(rest.b > .01f,"No light reached the movable receiver");
+    for (int i = 0; i < 6; ++i) {
+        pose(.01f*(i+1));
+        auto value = sample(true,true,true);
+        require(value.b > .8f*rest.b && value.b < 2*rest.b,"Unstable light during pose feedback");
+    }
+    const auto settled = sample(false,true,false);
+    require(glm::length(sample(false,false,false)-settled) < 1e-5f,"Frozen pose drifted after settling");
+    view.resetTransport = true;
+    require(glm::length(sample(false,true,false)-settled) < 1e-5f,"Cold lighting differs from settled pose");
+    view.resetTransport = false;
+    pose(.07f);
+    sample(true,true,true);
+    pose(.60f);
+    pose(.08f);
+    sample(true,true,false);
+    pose(.09f);
+    sample(true,true,true);
+    pose(.10f);
+    view.lighting.daylight.direction = glm::normalize(glm::vec3(.3f,.6f,-1));
+    sample(true,true,false);
+    sample(false,false,false);
+}
+
 // The large panel is behind the camera. It must still shadow skylight
 // and return its own material color to a receiver facing away from the sun.
 void volumeBounce() {
@@ -400,6 +466,7 @@ void volumeBounce() {
 // and switching to the reference camera on the same renderer.
 void checkSunMap() {
     volumeBounce();
+    volumePose();
     const auto model = panels(false);
     const auto geometry = model.geometry();
     const auto traced = shaders(geometry);

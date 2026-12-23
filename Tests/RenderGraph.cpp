@@ -1314,7 +1314,7 @@ void framePlans() {
     for (auto [path,rays] : {std::pair{RenderPath::Forward,false},std::pair{RenderPath::Visibility,false},
                             std::pair{RenderPath::GBuffer,false},std::pair{RenderPath::Visibility,true},
                             std::pair{RenderPath::GBuffer,true}}) {
-        for (auto sun : {Sun::Build,Sun::Refresh,Sun::Cached}) {
+        for (auto sun : {Sun::Build,Sun::Refresh,Sun::Cached,Sun::Relight}) {
             FrameGraph g(sun,false,FrameGraph::Capture::Display,Vis::Direct,path,AmbientMode::Off,
                          {.rays=rays,.voxelLighting=true});
             const auto& steps = g.plan().steps;
@@ -1323,10 +1323,18 @@ void framePlans() {
             };
             const auto update = find(FrameGraph::Command::Voxelize);
             const auto integrate = find(FrameGraph::Command::VoxelLighting);
-            require((update != steps.end()) == (sun != Sun::Cached),"Incorrect voxel refresh cadence");
+            require((update != steps.end()) == (sun == Sun::Build || sun == Sun::Refresh) &&
+                    (integrate != steps.end()) == (sun != Sun::Cached),"Incorrect voxel refresh cadence");
             if (sun == Sun::Cached) continue;
             const auto light = find(path == RenderPath::Forward ? FrameGraph::Command::Scene : FrameGraph::Command::Lighting);
             if (rays) require(find(FrameGraph::Command::RayScene) < light,"Volume lighting lost ray visibility");
+            if (sun == Sun::Relight) {
+                require(find(FrameGraph::Command::Shadow) == steps.end() && integrate < light && light != steps.end() &&
+                        transition(*integrate,Access::StorageRead,Access::ComputeReadWrite) &&
+                        transition(*light,Access::ComputeReadWrite,Access::StorageRead),
+                        "A stationary pose must reuse geometry and depth when settling");
+                continue;
+            }
             require(find(FrameGraph::Command::Shadow) < update && update < integrate && integrate < light && light != steps.end() &&
                     transition(*integrate,Access::DepthWrite,Access::ShaderSample) &&
                     transition(*update,Access::StorageRead,Access::ComputeReadWrite) &&

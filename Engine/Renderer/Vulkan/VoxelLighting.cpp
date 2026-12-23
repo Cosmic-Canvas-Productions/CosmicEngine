@@ -33,7 +33,7 @@ void publish(VkCommandBuffer cmd, VkBuffer field) {
 }
 } // namespace
 
-VoxelLighting::Plan VoxelLighting::prepare(RenderScene& scene, bool reset) const {
+VoxelLighting::Plan VoxelLighting::prepare(RenderScene& scene, bool reset, bool continuous) {
     Plan plan;
     plan.scene = scene.id();
     plan.pose = scene.deformationRevision();
@@ -60,6 +60,34 @@ VoxelLighting::Plan VoxelLighting::prepare(RenderScene& scene, bool reset) const
     const auto size = glm::max(extent,glm::vec3(longest*0.25f))/float(side-8);
     plan.region = {glm::vec4(0.5f*(hi+lo)-size*float(side/2),0),glm::vec4(1.f/size,0)};
     plan.restore = shapes && stationary && previous.region == plan.region;
+    // Keep higher bounces in fixed world space during pose-only motion.
+    const auto changes = scene.meshChanges();
+    if (shapes) {
+        nextTravel.resize(changes.size());
+        for (size_t i = 0; i < changes.size(); ++i) nextTravel[i] = changes[i].travel;
+    }
+    plan.propagate = plan.restore && continuous && changes.size() == lastTravel.size();
+    if (plan.propagate) {
+        // Sum all edits since the previous successful submission. Each row
+        // norm bounds the displacement on the corresponding grid axis,
+        // including nonuniform scales and shear. Reset beyond one probe.
+        for (const auto& instance : scene.records()) {
+            if (!instance.visible()) continue;
+            const auto mesh = instance.identity.z;
+            const double travel = nextTravel[mesh] - lastTravel[mesh];
+            if (travel == 0) continue;
+            for (int i = 0; i < 3; ++i) {
+                const auto& w = instance.world;
+                const auto row = glm::vec3(w[0][i],w[1][i],w[2][i]);
+                if (travel*glm::length(row)*plan.region.scale[i] > side/probeSide) {
+                    plan.propagate = false;
+                    break;
+                }
+            }
+            if (!plan.propagate) break;
+        }
+    }
+    if (plan.propagate) plan.destination = firstBounce - previous.destination;
     return plan;
 }
 
@@ -164,18 +192,25 @@ void VoxelLighting::capture(VkCommandBuffer cmd, VkDescriptorSet material, VkDes
     place(false);
 }
 
-void VoxelLighting::illuminate(VkCommandBuffer cmd, VkDescriptorSet material, VkDescriptorSet scene, const Region& region) const {
+void VoxelLighting::illuminate(VkCommandBuffer cmd, VkDescriptorSet material, VkDescriptorSet scene, const Plan& plan) const {
     constexpr auto bind = VK_PIPELINE_BIND_POINT_COMPUTE;
     const VkDescriptorSet sets[]{material,scene};
     vkCmdBindDescriptorSets(cmd,bind,layout,0,2,sets,0,nullptr);
-    vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(region),&region);
+    vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(Region),&plan.region);
     vkCmdBindPipeline(cmd,bind,integrate);
-    const Target primary{firstBounce,0}, secondary{};
-    vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_COMPUTE_BIT,sizeof(region),sizeof(primary),&primary);
-    vkCmdDispatch(cmd,probeSide,probeSide,probeSide);
-    publish(cmd,field.handle);
-    vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_COMPUTE_BIT,sizeof(region),sizeof(secondary),&secondary);
-    vkCmdDispatch(cmd,probeSide,probeSide,probeSide);
+    auto step = [&](uint32_t slot, bool gather) {
+        const Target target{slot,uint32_t(gather)};
+        vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_COMPUTE_BIT,sizeof(Region),sizeof(target),&target);
+        vkCmdDispatch(cmd,probeSide,probeSide,probeSide);
+    };
+    if (!plan.propagate) {
+        // A stationary scene has no later update to supply indirect light.
+        step(0,false);
+        publish(cmd,field.handle);
+        step(firstBounce,true);
+        publish(cmd,field.handle);
+    }
+    step(plan.destination,true);
 }
 
 VoxelLighting::~VoxelLighting() {

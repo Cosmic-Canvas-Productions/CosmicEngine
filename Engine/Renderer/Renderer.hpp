@@ -622,6 +622,7 @@ struct SceneStats {
     uint32_t materialUploads{};
     bool shadowRendered{}; // A depth map was rasterized on this submission.
     bool voxelLightingUpdated{};
+    bool voxelLightingPropagated{}; // Bounced light reused the previous world-space field.
     uint32_t geometryBuilds{};
     uint32_t pickDraws{};
     bool raySceneBuilt{};

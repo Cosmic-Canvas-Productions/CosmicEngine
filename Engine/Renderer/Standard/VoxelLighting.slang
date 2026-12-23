@@ -71,17 +71,18 @@ float3 reflection(uint bits, float3 direction, float3 coord, bool secondary, out
     float3 center = build.origin.xyz+(floor(coord)+0.5)/build.scale.xyz;
     float3 world = center+n*(t*dot(abs(n),1/build.scale.xyz));
     if (dot(n,direction) > 0) n = -n;
+    float3 reflected = 0;
     if (secondary) {
-        IrradianceSample incoming = probeLighting(world,n,firstBounce);
+        IrradianceSample incoming = probeLighting(world,n,firstBounce-build.target,build.origin.xyz,build.scale.xyz);
         sky = albedo*incoming.visibility(n);
-        return albedo*incoming.bounce(n);
+        reflected = albedo*incoming.bounce(n);
     }
     float nl = dot(n,scene[0].solar.xyz);
-    if (nl <= 0) return 0;
+    if (nl <= 0) return reflected;
     float3 shadow = mul(scene[0].shadow,float4(world+n*0.014,1)).xyz;
     float depth = sunDepth.SampleLevel(shadow.xy*0.5+0.5,0);
     float gain = depth > shadow.z-0.00026 ? nl : 0;
-    return albedo*gain;
+    return reflected+albedo*gain;
 }
 
 [shader("compute")]
@@ -143,7 +144,8 @@ void writeBand(uint first, float4 sky, float4 sun) {
 [numthreads(64,1,1)]
 void integrateVoxelsCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     float3 position = float3(group*4)+2.5;
-    bool secondary = build.target == 0;
+    bool secondary = build.restore != 0;
+    if (lane == 0 && all(group == 0)) field[3] = build.target;
     uint first = probeIndex(group)+build.target;
     // A site inside geometry would see the illuminated back of its own
     // receiver. Mark it invalid for trilinear reconstruction.
@@ -156,7 +158,7 @@ void integrateVoxelsCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     float3 ray = float3(r*cos(lane*2.39996323),y,r*sin(lane*2.39996323));
     float3 delta = ray*build.scale.xyz;
     delta /= max(abs(delta.x),max(abs(delta.y),abs(delta.z)));
-    float3 value = 0, sky = secondary ? 0 : 1;
+    float3 value = 0, sky = 1;
     [loop] for (uint i = 0; i < voxelSide; ++i) {
         float3 coord = position+delta*(i+1.0);
         if (any(coord < 0) || any(coord >= voxelSide)) break;
@@ -171,8 +173,7 @@ void integrateVoxelsCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     lobe[lane] = float4(2*ray,1)/64;
     GroupMemoryBarrierWithGroupSync();
     if (lane < 3) {
-        uint4 stored = secondary ? probeBand(first+firstBounce+4*lane) : 0;
-        float4 sunSum = sunBand(stored), skySum = skyBand(stored);
+        float4 sunSum = 0, skySum = 0;
         [loop] for (uint i = 0; i < 64; ++i) {
             sunSum += incident[i][lane]*lobe[i];
             skySum += incidentSky[i][lane]*lobe[i];

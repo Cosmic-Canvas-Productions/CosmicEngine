@@ -84,6 +84,8 @@ FrameGraph::FrameGraph(Sun sun, bool msaa, Capture capture, Visibility visibilit
     }
 
     rg::Graph::Resource voxels;
+    if (sun == Sun::Relight && !features.voxelLighting)
+        throw std::invalid_argument("Relighting needs a voxel field");
     if (features.voxelLighting) {
         if (!shadowMap) throw std::invalid_argument("Voxel lighting needs raster shadows");
         if (cache) throw std::invalid_argument("Voxel lighting and surface cache are mutually exclusive");
@@ -91,6 +93,8 @@ FrameGraph::FrameGraph(Sun sun, bool msaa, Capture capture, Visibility visibilit
         if (sun == Sun::Build || sun == Sun::Refresh) {
             const auto update = pass(Command::Voxelize,"cosmic.voxelize");
             voxels = graph.write(update,voxels,Access::ComputeReadWrite);
+        }
+        if (sun != Sun::Cached) {
             const auto integrate = pass(Command::VoxelLighting,"cosmic.voxelLighting");
             graph.read(integrate,shadow,shadowReader);
             voxels = graph.write(integrate,voxels,Access::ComputeReadWrite);
