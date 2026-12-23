@@ -22,6 +22,13 @@ cosmic_variant(CosmicRenderer ${STANDARD}/StandardDeferred.slang lightingPS voxe
 cosmic_ray_variant(CosmicRenderer ${STANDARD}/StandardDeferred.slang lightingPS rayLightingPS "" ${RAY_LIB})
 cosmic_ray_variant(CosmicRenderer ${STANDARD}/Standard.slang standardPS rayOverlayPS "-DCOSMIC_PANE_DIRECT=1" ${RAY_LIB}
     Engine/Renderer/LightSampling.slang Engine/Renderer/Transport.slang ${STANDARD}/RayMaterial.slang)
+cosmic_ray_variant(CosmicRenderer ${STANDARD}/StandardDeferred.slang lightingPS rayVoxelLightingPS "-DCOSMIC_VOXEL=1"
+    ${RAY_LIB} ${STANDARD}/IrradianceVolume.slang ${STANDARD}/VolumeDirect.slang
+    Engine/Renderer/EmitterStrata.slang Engine/Renderer/LightSampling.slang)
+cosmic_ray_variant(CosmicRenderer ${STANDARD}/Standard.slang standardPS rayVoxelOverlayPS
+    "-DCOSMIC_PANE_DIRECT=1;-DCOSMIC_VOXEL=1" ${RAY_LIB} ${STANDARD}/IrradianceVolume.slang ${STANDARD}/VolumeDirect.slang
+    Engine/Renderer/EmitterStrata.slang Engine/Renderer/LightSampling.slang Engine/Renderer/Transport.slang
+    ${STANDARD}/RayMaterial.slang Engine/Renderer/PaneTransport.slang)
 set(TRANSPORT_LIB ${RAY_LIB} Engine/Renderer/Transport.slang ${STANDARD}/RayMaterial.slang)
 cosmic_ray_variant(CosmicRenderer ${STANDARD}/Reference.slang referencePS referencePS "" ${TRANSPORT_LIB} ${STANDARD}/ReferenceMedium.slang Engine/Renderer/Iris.slang)
 set(CACHE_LIB ${TRANSPORT_LIB} Engine/Renderer/SurfaceCache.slang ${STANDARD}/SurfaceLighting.slang
@@ -33,7 +40,7 @@ list(APPEND CACHE_LIB ${STANDARD}/SurfaceConstants.slang)
 cosmic_shader(CosmicRenderer ${STANDARD}/SelectReceivers.slang selectReceiversCS
     ${STANDARD}/SurfaceConstants.slang ${STANDARD}/Standard.slang ${LIGHTING_LIB})
 cosmic_ray_variant(CosmicRenderer ${STANDARD}/SurfaceUpdate.slang surfaceCS surfaceCaptureCS
-    "-DCOSMIC_CAPTURE_CARDS=1" ${CACHE_LIB} Engine/Renderer/SurfaceEmitters.slang)
+    "-DCOSMIC_CAPTURE_CARDS=1" ${CACHE_LIB} Engine/Renderer/SurfaceEmitters.slang Engine/Renderer/EmitterStrata.slang)
 cosmic_ray_variant(CosmicRenderer ${STANDARD}/SurfaceUpdate.slang surfaceCS surfaceUpdateCS
     "-DCOSMIC_UPDATE_CARDS=1" ${CACHE_LIB})
 cosmic_ray_variant(CosmicRenderer ${STANDARD}/StandardDeferred.slang lightingPS cacheLightingPS

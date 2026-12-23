@@ -123,6 +123,9 @@ struct RayShaders {
     // selected pipeline may then read the sun map at set 0 binding 2.
     // Custom packs keep the depth pass by default.
     bool tracedSun{};
+    // Optional direct-light ray shaders that read a voxel irradiance
+    // field. Its integration stage still needs the raster sun map.
+    std::span<const uint32_t> voxelLighting{}, voxelOverlay{};
 };
 
 // A textured pipeline may check its material ABI once per immutable
@@ -147,7 +150,7 @@ struct ShaderPair {
     bool streamTextures{}; // Understands the standard material pool addresses.
     bool halfTextures{}; // Also decodes mip-1 slots at material bindings 11 and 12.
     bool decalHistory{}; // Decal vertices use the standard instance and view projection.
-    VoxelShaders voxels{}; // Optional raster sky visibility and indirect sunlight.
+    VoxelShaders voxels{}; // Optional sky visibility and indirect sunlight without a surface atlas.
 };
 
 struct Draw {
@@ -420,7 +423,7 @@ enum class DrawMode { Automatic, Fixed, Direct };
 enum class AntiAliasing { Automatic, Off, Temporal };
 enum class PresentMode { Fifo, Mailbox, Immediate };
 enum class RayQuality : uint32_t { Balanced = 1, High = 2, Ultra = 4 };
-enum class GlobalIllumination { Automatic, Environment, SurfaceCache };
+enum class GlobalIllumination { Automatic, Environment, SurfaceCache, Volume };
 enum class RayMode { Automatic, Off, Hardware, Software };
 enum class GatherMode { Automatic, Fragment, Grouped };
 enum class RenderPath { Automatic, Forward, Visibility, GBuffer };

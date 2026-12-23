@@ -54,7 +54,8 @@ void embeddedPrograms() {
         require(!readsDepth(program),"A shared or grouped stage reads the raster shadow");
     for (const auto* rays : {&pack.rays,&pack.software}) {
         require(rays->tracedSun,"Standard ray pipelines should release the raster shadow");
-        for (auto program : {rays->lighting,rays->overlay,rays->reference,rays->surfaceCapture,
+        for (auto program : {rays->lighting,rays->overlay,rays->voxelLighting,rays->voxelOverlay,
+                             rays->reference,rays->surfaceCapture,
                              rays->surfaceUpdate,rays->cacheLighting,rays->gather,rays->cacheOverlay,
                              rays->filteredLighting,rays->mediumUpdate,rays->gatherFilm,rays->gatherDirect,
                              rays->gatherDirectFilm,rays->rawCacheOverlay,rays->cacheInspector}) {

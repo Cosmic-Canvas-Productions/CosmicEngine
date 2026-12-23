@@ -285,7 +285,7 @@ void checkPressure(unsigned workers, bool persist) {
 namespace {
 // The large panel is behind the camera. It must still shadow skylight
 // and return its own material color to a receiver facing away from the sun.
-void rasterBounce() {
+void volumeBounce() {
     const std::array<Vertex,4> vertices{{
         {{-1,-1,0},{0,0,1},{0,0}},{{1,-1,0},{0,0,1},{1,0}},
         {{1,1,0},{0,0,1},{1,1}},{{-1,1,0},{0,0,1},{0,1}}}};
@@ -302,17 +302,23 @@ void rasterBounce() {
     const auto programs = shaders(geometry);
     File capture;
     capture.name += ".exr";
-    for (auto path : {RenderPath::Visibility, RenderPath::GBuffer, RenderPath::Forward}) {
+    for (auto [path,mode] : {std::pair{RenderPath::Visibility,RayMode::Off},
+                            std::pair{RenderPath::GBuffer,RayMode::Off},
+                            std::pair{RenderPath::Forward,RayMode::Off},
+                            std::pair{RenderPath::Visibility,RayMode::Automatic},
+                            std::pair{RenderPath::GBuffer,RayMode::Software}}) {
         RendererOptions opts;
         opts.validate = true;
         opts.optics = false;
         opts.ambient = AmbientMode::Off;
         opts.antialiasing = AntiAliasing::Off;
-        opts.rays = RayMode::Off;
+        opts.rays = mode;
         opts.path = path;
         opts.pipelineCacheDirectory = "SunMapPipelines";
         Renderer renderer(OffscreenTarget{128,96},geometry,programs,opts);
-        require(renderer.info().voxelLighting,"Missing raster bounce pipeline");
+        const auto info = renderer.info();
+        require(info.voxelLighting && info.sunShadowMap && !info.surfaceCache,"Missing volume for an uncharted model");
+        require(mode == RayMode::Automatic || mode == info.rays,"Volume changed the direct-light backend");
         auto world = model.createScene();
         world->add(0,glm::mat4(1),std::array{0u});
         View view{{0,0,1.8f},{0,0,0},glm::radians(61.f),0};
@@ -320,14 +326,14 @@ void rasterBounce() {
         view.lighting.daylight.direction = glm::normalize(glm::vec3(1.f,.15f,-1.f));
         auto sample = [&](bool update) {
             require(renderer.render(view,*world,capture.name.c_str()),"Missing voxel frame");
-            require(renderer.sceneStats().voxelLightingUpdated == update,"Incorrect raster bounce invalidation");
+            require(renderer.sceneStats().voxelLightingUpdated == update,"Incorrect volume invalidation");
             const LinearCapture frame(capture.name,128,96);
             glm::vec3 total{};
             for (int y=40;y<56;++y) for (int x=56;x<72;++x) total += frame.rgb[128*y+x];
             return total/256.f;
         };
         const auto open = sample(true);
-        require(open.g > 0 && open == sample(false),"Stationary raster sky changed");
+        require(open.g > 0 && open == sample(false),"Stationary sky changed");
         view.eye.x += .03f;
         sample(false);
         view.eye.x -= .03f;
@@ -357,8 +363,27 @@ void rasterBounce() {
         world->setVisible(bounce,false);
         view.lighting.skyLux = 9000;
         view.lighting.sunLux = 0;
-        require(glm::length(sample(true)-open) < .001f,"Hiding the blocker retained raster occlusion");
-        std::cout << "Raster sky occlusion " << closed.g/open.g << ", solar bounce " << warm.r << "/" << cool.g << '\n';
+        require(glm::length(sample(true)-open) < .001f,"Hiding the blocker retained sky occlusion");
+        std::cout << "Volume sky occlusion " << closed.g/open.g << ", solar bounce " << warm.r << "/" << cool.g << '\n';
+        if (info.rays != RayMode::Off) {
+            // A clear line of sight to co-located tiny spherical lights
+            // isolates the discrete probabilities from area sampling.
+            // Moving the same power from a single high bit into both
+            // cluster words must preserve reflected light.
+            view.lighting.skyLux = 0;
+            std::array<PointLight,64> lamps;
+            const glm::vec3 power(360.f,240.f,120.f);
+            lamps.fill({{.1f,.2f,1.1f},5.f,{},.001f});
+            lamps.back().intensity = power;
+            view.lighting.points = lamps;
+            const auto one = sample(false);
+            for (auto& lamp : lamps) lamp.intensity = power/64.f;
+            const auto many = sample(false);
+            require(one.r > .01f && glm::length(one-many) < .005f*glm::length(one),
+                    "Volume direct lighting lost power across cluster words");
+            for (auto& lamp : lamps) lamp.intensity = {};
+            require(glm::length(sample(false)) < .0001f,"Volume direct lighting retained an empty cluster");
+        }
     }
 }
 } // namespace
@@ -367,7 +392,7 @@ void rasterBounce() {
 // both paths produce the same image, including a change in sun direction
 // and switching to the reference camera on the same renderer.
 void checkSunMap() {
-    rasterBounce();
+    volumeBounce();
     const auto model = panels(false);
     const auto geometry = model.geometry();
     const auto traced = shaders(geometry);

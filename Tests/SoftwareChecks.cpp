@@ -58,7 +58,7 @@ int checkSoftware(const std::string& prefix) {
 }
 
 int compareBackends(const std::string& prefix) {
-    for (const std::string name : {"paths","shadows","column","fog","cache"}) {
+    for (const std::string name : {"paths","shadows","column","fog","volume","cache"}) {
         const auto sw = LinearCapture(prefix + "-sw-" + name + ".exr",193,109);
         const auto hw = LinearCapture(prefix + "-hw-" + name + ".exr",193,109);
         if (sw.gain != hw.gain || sw.samples != hw.samples) throw std::runtime_error("Mismatched sensor metadata");

@@ -26,7 +26,7 @@ For linear comparisons specify the same EV100, exposure compensation, camera, li
 | `--breeze X Z` | [Simulate the textiles](Deformation.md) in a horizontal courtyard wind up to 12 m/s |
 | `--lamps mesh`, `sphere` | Use the FBX diffuser and bulb surfaces (default) or spherical sources |
 | `--rays off --raster-light-samples 0` | Choose automatic mesh-light projection. Use 1 to 512 for fixed triangle integration on small comparison images |
-| `--gi auto`, `cache`, `off` | Choose the available automatic lighting path, require surface GI, or use the unoccluded environment and BRDF lookup |
+| `--gi auto`, `cache`, `volume`, `off` | Choose automatic lighting, require surface GI, require a voxel field, or use the open environment and BRDF lookup |
 | `--quality balanced`, `high`, `ultra` | Use 1, [1–2](#adaptive-indirect-sampling) or 4 steady-state indirect samples and 1, 2 or 4 solar visibility samples away from [moving penumbras](#moving-shadows). Smooth reflection and local-light budgets are separate |
 | `--no-denoise` | Inspect unfiltered surface GI with its own fixed sampling budget |
 | `--render-scale .6666667` | [Temporal upscaling](#temporal-upscaling) from two thirds of the output width and height |
@@ -43,17 +43,17 @@ For linear comparisons specify the same EV100, exposure compensation, camera, li
 
 The [EXR writer](../Engine/Renderer/OpenEXR.cpp) emits uncompressed RGB scanlines with `cosmicCameraGain` and `cosmicPathSamples` metadata. Divide by the recorded gain to recover the input scale from a raw scene capture. Pixel clipping, bloom, grading and lens falloff cannot be reversed by a scalar. The tests read the scanlines directly. The format follows the [OpenEXR file layout](https://openexr.com/en/latest/OpenEXRFileLayout.html).
 
-## Indirect lighting without ray queries
+## Indirect lighting without surface charts
 
-Use `--rays off --gi auto` to see the raster path in the showcase, or select raster rendering in Studio. Standard materials in forward, G-buffer and visibility rendering can use the same [voxel field](../Engine/Renderer/Vulkan/VoxelLighting.cpp). Studio and Player share the renderer. The showcase uses the existing indirect-light exposure presets when the field is active. Set `--ev100` explicitly to compare lighting at the same camera gain. `--gi off` keeps the open environment as a control.
+Studio and Player choose the same [voxel field](../Engine/Renderer/Vulkan/VoxelLighting.cpp) for older models without surface charts. A capable device retains hardware ray queries for direct lighting, camera reflections in glass and fog. A charted scene still uses the surface cache when available. `--rays off --gi auto` selects the raster path in the showcase. Standard materials in forward, G-buffer and visibility rendering all support this volume. Use `--gi volume` to test it on a charted model or `--gi off` for the open environment. The showcase uses the existing indirect-light exposure presets when the field is active. Set `--ev100` explicitly to compare lighting at the same camera gain.
 
 The [capture pass](../Engine/Renderer/Standard/VoxelLighting.slang) fits a 128 × 128 × 128 grid around all visible shadow casters, including those outside the camera frustum. It rasterizes triangles along their dominant axis. A cell stores a plane, a diffuse color and a priority favoring samples near the center. Streamed materials use the permanent color mip chain and the pinned opacity test. A 32 × 32 × 32 grid of probes traces 64 directions through the cells. The first pass finds open sky and sunlit surfaces. The next gathers diffuse light from those surfaces. Each probe stores directional coefficients for RGB skylight and reflected sunlight. Intensities, tints, exposure and display settings can change without rewriting that data.
 
-[Reconstruction](../Engine/Renderer/Standard/IrradianceVolume.slang) skips probes inside geometry, offsets surface lookups toward the receiving side and weights nearby probes by direction. Volumetric scattering uses the same coefficients with its own phase response. The raster sun map continues to resolve direct shadows. GTAO provides fine-scale contact shading on deferred paths.
+[Reconstruction](../Engine/Renderer/Standard/IrradianceVolume.slang) skips probes inside geometry, offsets surface lookups toward the receiving side and weights nearby probes by direction. On the raster path, fog uses the same coefficients with its own phase response, and the 4096² sun map supplies both direct and reflected light. Traced fog samples its own phase direction and visibility. With a traced camera, only the indirect pass uses a depth map, at 1024². GTAO provides fine-scale contact shading on deferred paths.
 
 The field takes 11 MiB plus a 32-byte header. Deforming libraries can spend another 8 MiB to restore fixed geometry on pose-only updates while the world bounds stay stable. All views share the field. Check `RendererInfo::voxelLighting` and `SceneStats::voxelLightingUpdated` for availability and refresh. The profiler separates `cosmic.voxelize` from `cosmic.voxelLighting`. Unsupported layouts, unavailable compute resources or an allocation limit that rejects the base field retain the environment path.
 
-Resolution is shared across the scene. Thin partitions can leak light, very small rooms can have too few valid probes, and wind can move leaves between cells. Glossy surfaces use directional occlusion of the environment. The field approximates diffuse interreflection from sun and sky only. Local lamps still use the raster direct-light model. Use a matched path-traced capture for reference.
+Resolution is shared across the scene. Thin partitions can leak light, very small rooms can have too few valid probes, and wind can move leaves between cells. Glossy surfaces use directional occlusion of the environment. The field approximates diffuse interreflection from sun and sky only. Local lamps use the raster direct-light model or [sampled visibility](../Engine/Renderer/Standard/VolumeDirect.slang) according to the active tracing backend. Use a matched path-traced capture for reference.
 
 ## Scene visibility
 
@@ -312,7 +312,7 @@ Use `--debug leaf-optics` at 384 × 192 for RGB reflection, transmission and abs
 
 ## Software traversal
 
-Use `--rays software` to create the device without hardware ray-tracing features, including on an RT-capable GPU. The reference then runs as 8×8 Vulkan compute groups with a 32-bit RGBA storage image. Lighting and fog use the same triangle traversal. Software raster lighting defaults to direct visibility plus the panorama. Add `--gi cache` to run surface transport as well. In automatic mode, a device without ray queries normally selects the raster fallback. An explicit reference, GI or ray geometry request can select software traversal.
+Use `--rays software` to create the device without hardware ray-tracing features, including on an RT-capable GPU. The reference then runs as 8×8 Vulkan compute groups with a 32-bit RGBA storage image. Lighting and fog use the same triangle traversal. Software tracing defaults to direct visibility plus the voxel field where supported. Add `--gi cache` to run surface transport. In automatic mode, a device without ray queries normally selects the raster fallback. An explicit reference, surface GI or ray geometry request can select software traversal.
 
 ```powershell
 & $sample --rays software --path-trace --spp 1 --frames 32 --size 384x216 --capture out/software.exr

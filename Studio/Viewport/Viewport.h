@@ -60,7 +60,7 @@ typedef struct CosmicViewStats {
 } CosmicViewStats;
 COSMIC_API int32_t cosmic_view_stats(CosmicViewport*, CosmicViewStats*);
 enum { COSMIC_LIGHT_RASTER_SKY, COSMIC_LIGHT_RASTER_VOXELS, COSMIC_LIGHT_RAY_SKY,
-       COSMIC_LIGHT_RAY_CACHE, COSMIC_LIGHT_DIAGNOSTIC };
+       COSMIC_LIGHT_RAY_CACHE, COSMIC_LIGHT_DIAGNOSTIC, COSMIC_LIGHT_RAY_VOXELS };
 typedef struct CosmicGpuTimes {
     double geometryMs, captureMs, bounceMs, gatherMs, shadingMs, filterMs, atmosphereMs, lensMs, otherMs;
 } CosmicGpuTimes;

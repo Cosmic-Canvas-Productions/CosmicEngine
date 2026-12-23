@@ -1,3 +1,4 @@
+#pragma once
 #include "InstanceData.slang"
 
 // Set 2 is private to the deferred path. The packet number is the original

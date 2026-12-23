@@ -13,7 +13,7 @@ internal readonly record struct DisplayRequest(uint Width, uint Height, uint Fla
     internal const uint Free = 1, Pick = 2, Cut = 4, Snapshot = 8, Orthographic=256;
 }
 
-internal enum LightingPath : uint { RasterSky, RasterVoxels, RaySky, RayCache, Diagnostic }
+internal enum LightingPath : uint { RasterSky, RasterVoxels, RaySky, RayCache, Diagnostic, RayVoxels }
 
 [StructLayout(LayoutKind.Sequential)]
 internal readonly record struct GpuTimes(double GeometryMs,double CaptureMs,double BounceMs,double GatherMs,
@@ -34,6 +34,7 @@ internal readonly record struct ViewStatistics(ulong Submission,ulong Allocated,
         LightingPath.RasterVoxels=>"Raster · voxel GI",
         LightingPath.RaySky=>"Ray tracing · sky",
         LightingPath.RayCache=>"Ray tracing · surface GI",
+        LightingPath.RayVoxels=>"Ray tracing · voxel GI",
         _=>"Diagnostic"
     };
     internal string GpuTime=>Timestamps==0 ? "unavailable" : GpuMs>=0 ? $"{GpuMs:0.00} ms" : "pending";

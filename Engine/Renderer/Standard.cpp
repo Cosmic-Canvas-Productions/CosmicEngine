@@ -18,6 +18,10 @@
 #include "skyPS.h"
 #include "rayLightingPS.h"
 #include "rayOverlayPS.h"
+#include "rayVoxelLightingPS.h"
+#include "rayVoxelOverlayPS.h"
+#include "swrayVoxelLightingPS.h"
+#include "swrayVoxelOverlayPS.h"
 #include "referencePS.h"
 #include "surfaceCaptureCS.h"
 #include "surfaceUpdateCS.h"
@@ -91,10 +95,12 @@ ShaderPair shaders(const Geometry& geometry) {
         {resolvePS, lightingPS, gbuffer, gbufferPS}, skyPS,
         {rayLightingPS, rayOverlayPS, referencePS, surfaceCaptureCS, surfaceUpdateCS, cacheLightingPS,
          gatherPS, cacheOverlayPS, filteredLightingPS, mediumUpdateCS, gatherFilmPS,
-         gatherDirectPS, gatherDirectFilmPS, rawCacheOverlayPS, classifyCS, groupedCS, groupedFilmCS, true, cacheInspectPS, {}, true, true},
+         gatherDirectPS, gatherDirectFilmPS, rawCacheOverlayPS, classifyCS, groupedCS, groupedFilmCS, true, cacheInspectPS, {}, true, true,
+         rayVoxelLightingPS, rayVoxelOverlayPS},
         {swrayLightingPS, swrayOverlayPS, swreferencePS, swsurfaceCaptureCS, swsurfaceUpdateCS, swcacheLightingPS,
          swgatherPS, swcacheOverlayPS, swfilteredLightingPS, swmediumUpdateCS, swgatherFilmPS,
-         swgatherDirectPS, swgatherDirectFilmPS, swrawCacheOverlayPS, {}, {}, {}, true, swcacheInspectPS, selectReceiversCS, true, true},
+         swgatherDirectPS, swgatherDirectFilmPS, swrawCacheOverlayPS, {}, {}, {}, true, swcacheInspectPS, selectReceiversCS, true, true,
+         swrayVoxelLightingPS, swrayVoxelOverlayPS},
         cutoutShadowVS, cutoutShadowPS, cacheOverlayVS, validateTable, true, true, true,
         {clearVoxelsCS,voxelizeCS,integrateVoxelsCS,voxelPS,voxelLightingPS}};
 }

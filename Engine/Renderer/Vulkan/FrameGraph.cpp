@@ -85,7 +85,8 @@ FrameGraph::FrameGraph(Sun sun, bool msaa, Capture capture, Visibility visibilit
 
     rg::Graph::Resource voxels;
     if (features.voxelLighting) {
-        if (!shadowMap || rays) throw std::invalid_argument("Voxel lighting needs raster shadows");
+        if (!shadowMap) throw std::invalid_argument("Voxel lighting needs raster shadows");
+        if (cache) throw std::invalid_argument("Voxel lighting and surface cache are mutually exclusive");
         voxels = bind(Slot::Voxels,graph.external("Voxel irradiance",Kind::Buffer,Access::StorageRead));
         if (sun == Sun::Build || sun == Sun::Refresh) {
             const auto update = pass(Command::Voxelize,"cosmic.voxelize");
@@ -318,7 +319,8 @@ FrameGraph::FrameGraph(Sun sun, bool msaa, Capture capture, Visibility visibilit
             skyReader(inject);
             if (rays) graph.read(inject, world, worldRead);
             else graph.read(inject, shadow, shadowReader);
-            if (features.voxelLighting) graph.read(inject,voxels,Access::StorageRead);
+            // Traced fog samples its own phase direction and occlusion.
+            if (features.voxelLighting && !rays) graph.read(inject,voxels,Access::StorageRead);
             if (cache) {
                 graph.read(inject, surfaces, Access::StorageRead);
                 graph.read(inject, medium, Access::StorageRead);

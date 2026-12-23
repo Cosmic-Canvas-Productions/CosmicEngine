@@ -70,6 +70,7 @@ private:
     VkDescriptorPool pool{};
     VkSampler sampler{}, depthSampler{}, skySampler{};
     Image color, surface, shadow, lowColor, lowSurface, halfColor, halfSurface, opacity;
+    uint32_t shadowSide{};
 };
 
 } // namespace cosmic::vk

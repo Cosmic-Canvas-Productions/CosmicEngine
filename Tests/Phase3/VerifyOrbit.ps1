@@ -136,14 +136,15 @@ try {
         }
     }
     Invoke-OrbitGroup Views {
-        foreach ($mode in 'raster','auto') {
+        foreach ($mode in 'raster','auto','legacy') {
             $lighting="$dest/Lighting-$mode"
             Invoke-OrbitCase "Lighting-$mode" @('--lighting',$root,$lighting,$mode)
+            $library=if ($mode -eq 'legacy') { "$lighting/Game.library.json" } else { "$asset/Game.library.json" }
             $null=[IO.Directory]::CreateDirectory("$lighting/Frames")
             $null=[IO.Directory]::CreateDirectory("$lighting/Player")
             foreach ($tier in 'High','Performance','Balanced','Ultra') {
                 Copy-Item -LiteralPath "$lighting/Studio/$tier.screen.png" -Destination "$lighting/Frames/$tier.png"
-                $capture=@('--authored','--scene',"$lighting/Golden.scene.json",'--library',"$asset/Game.library.json",
+                $capture=@('--authored','--scene',"$lighting/Golden.scene.json",'--library',$library,
                     '--size','1280x720','--frames','8','--capture',"$lighting/Player/$tier.png",
                     '--pipeline-cache',"$root/out/Phase3/Cache",'--validation','--diagnostics')
                 if ($mode -eq 'raster') { $capture+='--raster' }

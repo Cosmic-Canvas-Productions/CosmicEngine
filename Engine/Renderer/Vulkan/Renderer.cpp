@@ -661,10 +661,19 @@ void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
             throw std::invalid_argument("Clouds require atmospheric lighting");
         {
             trace::Span stage(trace::Kind::RenderStage,0,"materials");
-            const bool rasterGI = !trace && (debug == DebugView::Lit || fogDebug) && options.gi == GlobalIllumination::Automatic &&
-                                  vk::VoxelLighting::supported(device,geometry,shaders.voxels);
+            // Uncharted models can still use ray visibility for primary
+            // lights. The field only supplies their indirect response.
+            const bool forceVolume = options.gi == GlobalIllumination::Volume;
+            const bool rayVolume = !shaders.rays.voxelLighting.empty() && !shaders.rays.voxelOverlay.empty() &&
+                device.limits.maxPerStageDescriptorStorageBuffers >= minimumBuffers+1 &&
+                device.limits.maxDescriptorSetStorageBuffers >= minimumBuffers+1;
+            const bool volume = !useCache && (debug == DebugView::Lit || fogDebug) &&
+                (forceVolume || options.gi == GlobalIllumination::Automatic) && (!trace || rayVolume) &&
+                vk::VoxelLighting::supported(device,geometry,shaders.voxels);
             materials.init(geometry,options.atmosphere,options.clouds,!(trace && shaders.rays.tracedSun),sharedSky,
-                           rasterGI ? &voxels : nullptr);
+                           volume ? &voxels : nullptr);
+            if (forceVolume && !voxels)
+                throw std::invalid_argument("Volume GI requires a compatible lit view, shaders and storage buffers");
             if (sharedSky) trace::sample(trace::Kind::ResourceBytes,
                 sizeof(uint32_t)*(Environment::brdfWords+(options.atmosphere ? 0 : Environment::cubeWords)),
                 "reusedLighting");
@@ -717,8 +726,13 @@ void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
     vk::PipelineBatch batch(device);
     if (voxels) {
         voxels.init(batch,shaders.voxels,materials.layout,sceneDataLayout,geometry,vertices.handle,indices.handle);
-        shaders.fragment = shaders.voxels.forward;
-        shaders.deferred.lighting = shaders.voxels.lighting;
+        if (trace) {
+            shaders.rays.lighting = shaders.rays.voxelLighting;
+            shaders.rays.overlay = shaders.rays.voxelOverlay;
+        } else {
+            shaders.fragment = shaders.voxels.forward;
+            shaders.deferred.lighting = shaders.voxels.lighting;
+        }
         std::cout << "Indirect: voxel sky visibility and solar bounce\n";
     }
     if (sampleTextures) feedback.init(device,batch,sceneDataLayout,deferredLayout,geometry);

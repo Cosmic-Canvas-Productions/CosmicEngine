@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -12,13 +13,27 @@ internal static partial class Checks
 {
     private static int LightingTests(string repo,string output,string mode)
     {
-        string[] flags=mode switch {"raster"=>["--raster"],"auto"=>[],_=>throw new ArgumentException("Use raster or auto")};
+        string[] flags=mode switch {"raster"=>["--raster"],"auto" or "legacy"=>[],
+            _=>throw new ArgumentException("Use raster, auto or legacy")};
         string assets=Path.Combine(repo,"Samples/Games/Meridian/Assets");
         if (Path.Exists(output)) throw new IOException("Choose a new lighting test directory.");
         Directory.CreateDirectory(output);
         string folder=Path.Combine(output,"Studio");
+        string library=Path.Combine(assets,"Game.library.json");
+        if (mode=="legacy")
+        {
+            // Exercise a pre-chart library without changing the shipped content.
+            var recipe=JsonNode.Parse(File.ReadAllText(library))!.AsObject();
+            recipe["chartDensity"]=0;
+            string source=Path.Combine(output,"Source");
+            Directory.CreateDirectory(source);
+            foreach (string file in Directory.EnumerateFiles(Path.Combine(assets,"Source")))
+                File.Copy(file,Path.Combine(source,Path.GetFileName(file)));
+            library=Path.Combine(output,"Game.library.json");
+            File.WriteAllText(library,recipe.ToJsonString());
+        }
         return Program.Launch(["--scene",Path.Combine(assets,"Game.scene.json"),
-            "--library",Path.Combine(assets,"Game.library.json"),"--save-directory",output,
+            "--library",library,"--save-directory",output,
             "--cache",Path.Combine(repo,"out/Phase3/Cache"),"--check",folder,"--validation",..flags],async host=>
         {
             var s=host.Session;
@@ -117,6 +132,12 @@ internal static partial class Checks
                 host.Game.Configure(start with {Quality=level,Statistics=true});
                 await Frame(host.Game,level.ToString());
                 var stats=host.Game.Statistics;
+                if (mode=="legacy")
+                {
+                    Console.WriteLine($"Uncharted Game lighting {stats.Lighting}");
+                    Require(stats.LightingMode is LightingPath.RayVoxels or LightingPath.RasterVoxels &&
+                        stats.Passes.GatherMs==0,"Uncharted Game view lost indirect lighting");
+                }
                 Require(host.Queue.Allocations==allocations,"Changing the light budget recreated the renderer");
                 Console.WriteLine($"{level} worker {host.Game.LastDrawMs:F2} ms, submission {stats.Submission}");
                 Require(stats.RasterWidth>0 && stats.RasterHeight>0 && (level==RenderQuality.Performance ?

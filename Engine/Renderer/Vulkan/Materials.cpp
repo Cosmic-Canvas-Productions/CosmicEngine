@@ -10,7 +10,6 @@
 
 namespace cosmic::vk {
 namespace {
-constexpr uint32_t shadowSize = 4096;
 constexpr auto sampled = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
 void barrier(VkCommandBuffer cmd, VkImage image, VkImageSubresourceRange range,
@@ -509,9 +508,24 @@ void Materials::init(const Geometry& geometry, bool atmosphere, bool clouds, boo
         }
     }
     if (stream) transfer.initializePool(color,surface,opacity,halfColor,halfSurface,*stream);
-    if (sunMap)
-        device.image(shadow, {shadowSize, shadowSize}, device.depthFormat,
-                     VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_SAMPLE_COUNT_1_BIT);
+    // A traced camera without charts only needs the depth image for the
+    // optional volume integration. Keep the pair or release both.
+    if (sunMap || voxels) {
+        // A 128-cell field needs far less detail than a camera shadow.
+        // Keep the 4096-wide kernel for the raster visibility shaders.
+        shadowSide = sunMap ? 4096u : 1024u;
+        try {
+            device.image(shadow, {shadowSide, shadowSide}, device.depthFormat,
+                         VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_SAMPLE_COUNT_1_BIT);
+        } catch (const AllocationLimitExceeded&) {
+            if (sunMap) throw;
+            voxels = nullptr;
+        }
+    }
+    if (voxels) voxels->allocate(geometry);
+    const bool volume = voxels && *voxels;
+    if (!sunMap && !volume && shadow.handle) device.destroy(shadow);
+    sunMap = sunMap || volume;
 
     VkSamplerCreateInfo info{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     info.addressModeU = info.addressModeV = info.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
@@ -531,8 +545,6 @@ void Materials::init(const Geometry& geometry, bool atmosphere, bool clouds, boo
     physical.init(device,skySampler,atmosphere,clouds);
     constexpr uint32_t count = 5;
     constexpr uint32_t total = Device::materialSamplers+1; // One SH storage buffer at binding 5.
-    if (voxels) voxels->allocate(geometry);
-    const bool volume = voxels && *voxels;
     VkDescriptorSetLayoutBinding bindings[total+1]{};
     for (uint32_t i = 0; i < count; ++i)
         bindings[i] = {i, type, 1, VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
@@ -661,11 +673,11 @@ void Materials::recordShadow(VkCommandBuffer cmd, VkBuffer vertices, VkBuffer in
     depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     depth.clearValue.depthStencil.depth = 1;
     VkRenderingInfo render{VK_STRUCTURE_TYPE_RENDERING_INFO};
-    render.renderArea.extent = {shadowSize, shadowSize};
+    render.renderArea.extent = {shadowSide, shadowSide};
     render.layerCount = 1;
     render.pDepthAttachment = &depth;
     vkCmdBeginRendering(cmd, &render);
-    VkViewport viewport{0, 0, shadowSize, shadowSize, 0, 1};
+    VkViewport viewport{0, 0, float(shadowSide), float(shadowSide), 0, 1};
     vkCmdSetViewport(cmd, 0, 1, &viewport);
     vkCmdSetScissor(cmd, 0, 1, &render.renderArea);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowPipeline);

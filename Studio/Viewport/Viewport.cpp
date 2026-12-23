@@ -210,6 +210,7 @@ void CosmicViewport::build(const CosmicViewSource& input, OffscreenTarget output
     timestamps=info.timestamps;
     if (timestamps && options.onTimings) renderer->setTimingCallback(options.onTimings);
     lightingMode=options.debug!=DebugView::Lit ? COSMIC_LIGHT_DIAGNOSTIC :
+                 info.voxelLighting && info.rays!=RayMode::Off ? COSMIC_LIGHT_RAY_VOXELS :
                  info.voxelLighting ? COSMIC_LIGHT_RASTER_VOXELS :
                  info.surfaceCache ? COSMIC_LIGHT_RAY_CACHE :
                  info.rays!=RayMode::Off ? COSMIC_LIGHT_RAY_SKY : COSMIC_LIGHT_RASTER_SKY;

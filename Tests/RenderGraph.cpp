@@ -1309,9 +1309,14 @@ void framePlans() {
                                                RenderPath::Forward,AmbientMode::Off,{.rays=true}); });
     rejects("raster shadows", [] { FrameGraph(Sun::Traced,false,FrameGraph::Capture::None,Vis::Direct,
                                                RenderPath::GBuffer,AmbientMode::Off,{.rays=true,.voxelLighting=true}); });
-    for (auto path : {RenderPath::Forward,RenderPath::Visibility,RenderPath::GBuffer}) {
+    rejects("mutually exclusive", [] { FrameGraph(Sun::Build,false,FrameGraph::Capture::None,Vis::Direct,
+        RenderPath::GBuffer,AmbientMode::Off,{.rays=true,.cache=true,.voxelLighting=true}); });
+    for (auto [path,rays] : {std::pair{RenderPath::Forward,false},std::pair{RenderPath::Visibility,false},
+                            std::pair{RenderPath::GBuffer,false},std::pair{RenderPath::Visibility,true},
+                            std::pair{RenderPath::GBuffer,true}}) {
         for (auto sun : {Sun::Build,Sun::Refresh,Sun::Cached}) {
-            FrameGraph g(sun,false,FrameGraph::Capture::Display,Vis::Direct,path,AmbientMode::Off,{.voxelLighting=true});
+            FrameGraph g(sun,false,FrameGraph::Capture::Display,Vis::Direct,path,AmbientMode::Off,
+                         {.rays=rays,.voxelLighting=true});
             const auto& steps = g.plan().steps;
             auto find = [&](auto command) {
                 return std::ranges::find_if(steps,[&](const auto& step){ return g.command(step)==command; });
@@ -1321,6 +1326,7 @@ void framePlans() {
             require((update != steps.end()) == (sun != Sun::Cached),"Incorrect voxel refresh cadence");
             if (sun == Sun::Cached) continue;
             const auto light = find(path == RenderPath::Forward ? FrameGraph::Command::Scene : FrameGraph::Command::Lighting);
+            if (rays) require(find(FrameGraph::Command::RayScene) < light,"Volume lighting lost ray visibility");
             require(find(FrameGraph::Command::Shadow) < update && update < integrate && integrate < light && light != steps.end() &&
                     transition(*integrate,Access::DepthWrite,Access::ShaderSample) &&
                     transition(*update,Access::StorageRead,Access::ComputeReadWrite) &&

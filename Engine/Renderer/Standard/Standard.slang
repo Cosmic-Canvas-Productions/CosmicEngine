@@ -67,6 +67,9 @@ float4 materialSurface(float3 uv) {
 #include "Lighting.slang"
 #ifdef COSMIC_VOXEL
 #include "IrradianceVolume.slang"
+#ifdef COSMIC_RAY_QUERY
+#include "VolumeDirect.slang"
+#endif
 #endif
 
 float3 lightSpace(float3 world) {
@@ -173,7 +176,16 @@ float4 skyPS(float2 uv : TEXCOORD0) : SV_Target {
 float sunVisibility(float3 p, float3 face, float rotation) {
 #ifdef COSMIC_RAY_QUERY
     if (dot(face, solarAxis()) <= 0) return 0;
-    return weatherTransmission(p) * sourceVisibility(rayStart(p,face), solarAxis(), sourceSine(), 150.0, rotation, 8);
+    uint count = 8;
+#ifdef COSMIC_VOXEL
+    // Rotate the disk strata under temporal AA. Cuts and unfiltered
+    // views retain the full eight directions.
+    if ((camera.flags & 1u) != 0 && camera.phase > 0) {
+        count = 2*camera.raySamples;
+        rotation = frac(rotation + float(camera.phase & 4095u)*.61803398875);
+    }
+#endif
+    return weatherTransmission(p) * sourceVisibility(rayStart(p,face), solarAxis(), sourceSine(), 150.0, rotation, count);
 #else
     return weatherTransmission(p) * visibility(p, face);
 #endif
@@ -185,37 +197,11 @@ float decalCoverage(float4 material, float alpha) {
     return saturate(material.z * (1-alpha));
 }
 
-float4 shadeSurface(float3 p, float3 geometric, float3 n, float4 base,
-                    float roughness, float metal, float kind, float depth,
-                    float diffuseVisibility = 1.0, bool directOnly = false, float2 pixel = float2(0),
-                    bool lampsOnly = false, float wet = 0) {
-    if (kind == 5) return float4(visibleEmitter(base.a), depth);
-    if (kind == 2) return float4(exposed(grid[0].photometry.w * 13000 * float3(1.63, 0.88, 0.32)), depth);
-    bool glass = kind == 1;
-    float rough = glass ? 0.12 : clamp(roughness, 0.08, 1.0);
-    SurfaceBRDF s = (SurfaceBRDF)0;
-    s.n = glass ? geometric : n;
-    s.v = normalize(object.eyeTime.xyz - p);
-    s.nv = max(saturate(dot(s.n,s.v)), 0.0001);
-    s.f0 = glass ? float3(0.04) : lerp(float3(0.04), base.rgb, metal);
-    s.diffuse = glass ? float3(0) : base.rgb * (1-metal);
-    s.alphaSquared = rough * rough * rough * rough;
-    configureLayers(s,geometric,kind,metal,wet);
-    float3 sunlight = grid[0].photometry.x * solarTint();
-    float rotation = 0;
-#ifdef COSMIC_RAY_QUERY
-    rotation = sampleRotation(pixel);
-#else
-    if (lampsOnly) rotation = sampleRotation(pixel);
-#endif
-    float3 direct = localLights(s, p, object.viewProjection, geometric, rotation, true, 4, lampsOnly);
-    bool litSide = thinSheet(s) ? sideMatches(s,geometric,solarAxis()) : topCosine(s,solarAxis()) > 0;
-    if (!lampsOnly && litSide && grid[0].photometry.x > 0) {
-        float3 side = thinSheet(s) ? incidentFace(geometric,solarAxis()) : geometric;
-        direct += evaluateDirect(s,solarAxis()) * sunlight * sunVisibility(p,side,rotation) * pathBeam(p,solarAxis(),150);
-    }
-    if (directOnly) return float4(exposed(direct), depth);
-
+// The same sky and bounce estimate applies to a primary surface and
+// to the material seen through a specular pane, including thin sheets.
+float3 environmentLight(SurfaceBRDF s, float3 p, float3 geometric, float rough,
+                        float diffuseVisibility, float3 sunlight) {
+    float wet = s.wet;
     float3 r = reflect(-s.v,s.n);
     float4 table = ggxResponse(s.nv,rough);
     float3 specular = skyLookup(r,rough*9) * singleAlbedo(s.f0,table.xy);
@@ -249,6 +235,45 @@ float4 shadeSurface(float3 p, float3 geometric, float3 n, float4 base,
     float3 reflection = front*light.bounce(axis)*diffuseVisibility + back*light.bounce(-axis);
     indirect = ambient*grid[0].photometry.y + reflection*sunlight*(weatherTransmission(p)/pi);
 #endif
+    return indirect;
+}
+
+float4 shadeSurface(float3 p, float3 geometric, float3 n, float4 base,
+                    float roughness, float metal, float kind, float depth,
+                    float diffuseVisibility = 1.0, bool directOnly = false, float2 pixel = float2(0),
+                    bool lampsOnly = false, float wet = 0) {
+    if (kind == 5) return float4(visibleEmitter(base.a), depth);
+    if (kind == 2) return float4(exposed(grid[0].photometry.w * 13000 * float3(1.63, 0.88, 0.32)), depth);
+    bool glass = kind == 1;
+    float rough = glass ? 0.12 : clamp(roughness, 0.08, 1.0);
+    SurfaceBRDF s = (SurfaceBRDF)0;
+    s.n = glass ? geometric : n;
+    s.v = normalize(object.eyeTime.xyz - p);
+    s.nv = max(saturate(dot(s.n,s.v)), 0.0001);
+    s.f0 = glass ? float3(0.04) : lerp(float3(0.04), base.rgb, metal);
+    s.diffuse = glass ? float3(0) : base.rgb * (1-metal);
+    s.alphaSquared = rough * rough * rough * rough;
+    configureLayers(s,geometric,kind,metal,wet);
+    float3 sunlight = grid[0].photometry.x * solarTint();
+    float rotation = 0;
+#ifdef COSMIC_RAY_QUERY
+    rotation = sampleRotation(pixel);
+#else
+    if (lampsOnly) rotation = sampleRotation(pixel);
+#endif
+#if defined(COSMIC_RAY_QUERY) && defined(COSMIC_VOXEL)
+    float3 direct = volumeLampsAt(s,p,geometric,uint2(pixel));
+#else
+    float3 direct = localLights(s, p, object.viewProjection, geometric, rotation, true, 4, lampsOnly);
+#endif
+    bool litSide = thinSheet(s) ? sideMatches(s,geometric,solarAxis()) : topCosine(s,solarAxis()) > 0;
+    if (!lampsOnly && litSide && grid[0].photometry.x > 0) {
+        float3 side = thinSheet(s) ? incidentFace(geometric,solarAxis()) : geometric;
+        direct += evaluateDirect(s,solarAxis()) * sunlight * sunVisibility(p,side,rotation) * pathBeam(p,solarAxis(),150);
+    }
+    if (directOnly) return float4(exposed(direct), depth);
+
+    float3 indirect = environmentLight(s,p,geometric,rough,diffuseVisibility,sunlight);
     return float4(exposed(direct + indirect), depth);
 }
 
@@ -281,10 +306,14 @@ float3 directReflection(float3 origin, float3 direction, float2 pixel) {
         value += evaluateDirect(b,solarAxis()) * solarTint() * grid[0].photometry.x *
                  sunVisibility(p,side,sampleRotation(pixel)) * pathBeam(p,solarAxis(),150);
     }
+#ifdef COSMIC_VOXEL
+    value += environmentLight(b,p,hit.face,hit.rough,1,solarTint()*grid[0].photometry.x);
+#else
     float4 table = ggxResponse(b.nv,hit.rough);
     float3 diffuse = broadAlbedo(b.f0,b.diffuse,table) * diffuseSky(b.n);
     float3 specular = skyLookup(reflect(-b.v,b.n),hit.rough*9) * singleAlbedo(b.f0,table.xy);
     value += (diffuse+specular)*grid[0].photometry.y;
+#endif
     return pathResult(path,value,rng);
 }
 #endif
