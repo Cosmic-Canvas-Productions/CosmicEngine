@@ -52,6 +52,10 @@ Frame time covers scene and animation preparation through the end of the render 
 
 For a side-by-side comparison of the [Studio lighting presets](Studio.md#navigate-and-preview), run the same animated tour with 2560 × 1440 output. `Garden` and `BalancedNative` use the output resolution. `Scaled` and `Performance` reconstruct from 1707 × 960 at High and Balanced respectively. `Volume` requests voxel indirect lighting with automatic direct visibility. `RasterGarden` disables rays. Check the actual visibility and indirect paths in `Results.csv`. Open **Pooled.csv** for one row per profile across all repetitions. The summary calculates means and nearest-rank percentiles from the individual frames. `GpuOver60Hz` and `GpuOver30Hz` count steady GPU budget misses. Compare them with the host frame counts `Over60Hz` and `Over30Hz`. Check `CutGpuMaxMs` separately. Empty counters indicate missing timestamps. The original 1080p `Balanced` case uses 0.75 scale. The four additional profiles run only when requested.
 
+`LongestOver60Hz` and `GpuLongestOver60Hz` count consecutive steady frames over 16.67 ms on each clock. A cut or new run ends a streak. An absent GPU reading also ends the GPU streak.
+
+Use `./Tools/SummarizeRenderer.ps1 <directory> -ByShot` to pool matching camera visits by position between cuts. Each row starts at `FirstFrame` in each run, including the cut that begins that visit. `Shot` is one-based. A repeat visit after a loop has its own row. The summary rejects different cut positions across rounds in this mode.
+
 ```powershell
 ./Tools/MeasureRenderer.ps1 -Frames 365 -Repeat 2 -AdaptiveCuts -Presentation offscreen `
     -Profile Garden,Scaled,BalancedNative,Performance,Volume,RasterGarden
