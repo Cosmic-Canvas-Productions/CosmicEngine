@@ -1,4 +1,5 @@
 #include "Metering.hpp"
+#include "PipelineBatch.hpp"
 #include "adaptCS.h"
 #include "meterCS.h"
 #include "resetMeterCS.h"
@@ -46,7 +47,7 @@ void MeterFrame::destroy(Device& device) {
     device.destroy(histogram);
 }
 
-void Metering::init(Device& device, uint32_t frames) {
+void Metering::init(Device& device, PipelineBatch& batch, uint32_t frames) {
     const VkDescriptorSetLayoutBinding inputs[] = {
         {0,sampled,1,compute,nullptr}, {1,storage,1,compute,nullptr},
         {2,storage,1,compute,nullptr}, {3,storage,1,compute,nullptr}
@@ -68,9 +69,9 @@ void Metering::init(Device& device, uint32_t frames) {
     pipeline.setLayoutCount = 1;
     pipeline.pSetLayouts = &bindings;
     check(vkCreatePipelineLayout(device.handle, &pipeline, nullptr, &layout), "Create metering layout");
-    clear = device.computePipeline(layout, resetMeterCS);
-    histogram = device.computePipeline(layout, meterCS);
-    adapt = device.computePipeline(layout, adaptCS);
+    batch.compute(clear,layout,resetMeterCS,"resetMeter");
+    batch.compute(histogram,layout,meterCS,"meter");
+    batch.compute(adapt,layout,adaptCS,"adapt");
 }
 
 void Metering::allocate(Device& device, MeterFrame& frame) const {

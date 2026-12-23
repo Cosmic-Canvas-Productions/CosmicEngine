@@ -21,7 +21,7 @@ using ExposureGridSets = std::array<VkDescriptorSet, ExposureGridTargets::passes
 class ExposureGrid {
 public:
     explicit operator bool() const { return build != VK_NULL_HANDLE; }
-    void init(Device& device, uint32_t frames);
+    void init(Device& device, PipelineBatch& batch, uint32_t frames);
     void allocate(Device& device, ExposureGridSets& sets) const;
     void bind(Device& device, const ExposureGridSets& sets, VkSampler sampler,
               const ExposureGridTargets& grid, const Image& source) const;

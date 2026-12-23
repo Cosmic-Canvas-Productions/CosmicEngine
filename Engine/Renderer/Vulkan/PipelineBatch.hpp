@@ -21,7 +21,7 @@ struct Job {
 unsigned execute(std::span<Job> jobs, unsigned workers);
 } // namespace pipeline_jobs
 
-// Scoped to renderer construction. Shader spans refer to the caller's
+// Scoped to construction or a live effect change. Shader spans refer to the caller's
 // original bytecode, while temporary attachment format lists are copied.
 // Job labels must survive until finish(), just like the shader bytecode.
 class PipelineBatch {

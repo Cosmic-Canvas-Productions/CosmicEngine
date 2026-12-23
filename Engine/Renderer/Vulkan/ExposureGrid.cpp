@@ -1,4 +1,5 @@
 #include "ExposureGrid.hpp"
+#include "PipelineBatch.hpp"
 #include "TargetBatch.hpp"
 #include "buildExposureCS.h"
 #include "filterExposureCS.h"
@@ -48,7 +49,7 @@ void ExposureGridTargets::destroy(Device& device) {
     cell = 0;
 }
 
-void ExposureGrid::init(Device& device, uint32_t frames) {
+void ExposureGrid::init(Device& device, PipelineBatch& batch, uint32_t frames) {
     VkFormatProperties format{};
     vkGetPhysicalDeviceFormatProperties(device.gpu,hdrFormat,&format);
     if (!device.indirect.compute || device.limits.maxComputeWorkGroupInvocations < 256 ||
@@ -76,8 +77,8 @@ void ExposureGrid::init(Device& device, uint32_t frames) {
     pipeline.setLayoutCount = 1;
     pipeline.pSetLayouts = &bindings;
     check(vkCreatePipelineLayout(device.handle,&pipeline,nullptr,&layout), "Create exposure grid layout");
-    build = device.computePipeline(layout,buildExposureCS);
-    filter = device.computePipeline(layout,filterExposureCS);
+    batch.compute(build,layout,buildExposureCS,"buildExposure");
+    batch.compute(filter,layout,filterExposureCS,"filterExposure");
 }
 
 void ExposureGrid::allocate(Device& device, ExposureGridSets& sets) const {

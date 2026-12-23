@@ -14,7 +14,7 @@ struct MeterFrame {
 class Metering {
 public:
     explicit operator bool() const { return adapt != VK_NULL_HANDLE; }
-    void init(Device& device, uint32_t frames);
+    void init(Device& device, PipelineBatch& batch, uint32_t frames);
     void allocate(Device& device, MeterFrame& frame) const;
     void bind(Device& device, const MeterFrame& frame, const Image& source, const MeterFrame& previous) const;
     void record(VkCommandBuffer cmd, const MeterFrame& frame, uint32_t step, VkExtent2D extent,

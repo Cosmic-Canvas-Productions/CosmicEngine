@@ -1,4 +1,5 @@
 #include "Sky.hpp"
+#include "PipelineBatch.hpp"
 
 #include "atmosphereTransmittanceCS.h"
 #include "atmosphereMultipleCS.h"
@@ -128,7 +129,7 @@ Sky::~Sky() {
     device->destroy(coefficients);
 }
 
-void Sky::init(Device& owner, VkSampler sampler, bool enabled, bool clouds) {
+void Sky::init(Device& owner, PipelineBatch& batch, VkSampler sampler, bool enabled, bool clouds) {
     device = &owner;
     constexpr uint32_t levels = Environment::levels;
     // Keep a valid descriptor on the imported panorama path. Its SH data
@@ -249,19 +250,19 @@ void Sky::init(Device& owner, VkSampler sampler, bool enabled, bool clouds) {
     info.setLayoutCount = 1;
     info.pSetLayouts = &bindings;
     check(vkCreatePipelineLayout(gpu,&info,nullptr,&layout),"Create sky pipeline layout");
-    passes[Transmittance] = owner.computePipeline(layout,atmosphereTransmittanceCS);
-    passes[MultipleScatter] = owner.computePipeline(layout,atmosphereMultipleCS);
-    passes[ClearDome] = owner.computePipeline(layout,atmosphereDomeCS);
-    passes[Project] = owner.computePipeline(layout,atmosphereProjectCS);
-    passes[FilterCube] = owner.computePipeline(layout,atmosphereCubeCS);
+    batch.compute(passes[Transmittance],layout,atmosphereTransmittanceCS,"atmosphereTransmittance");
+    batch.compute(passes[MultipleScatter],layout,atmosphereMultipleCS,"atmosphereMultiple");
+    batch.compute(passes[ClearDome],layout,atmosphereDomeCS,"atmosphereDome");
+    batch.compute(passes[Project],layout,atmosphereProjectCS,"atmosphereProject");
+    batch.compute(passes[FilterCube],layout,atmosphereCubeCS,"atmosphereCube");
     if (clouds) {
-        passes[CloudNoise] = owner.computePipeline(layout,cloudNoiseCS);
-        passes[CloudShadow] = owner.computePipeline(layout,cloudShadowCS);
-        passes[CloudDome] = owner.computePipeline(layout,cloudDomeCS);
-        passes[AdvectDome] = owner.computePipeline(layout,cloudReprojectCS);
-        passes[IntegrateColumns] = owner.computePipeline(layout,cloudColumnCS);
-        passes[AdvectColumns] = owner.computePipeline(layout,cloudAdvectCS);
-        passes[Relight] = owner.computePipeline(layout,cloudRelightCS);
+        batch.compute(passes[CloudNoise],layout,cloudNoiseCS,"cloudNoise");
+        batch.compute(passes[CloudShadow],layout,cloudShadowCS,"cloudShadow");
+        batch.compute(passes[CloudDome],layout,cloudDomeCS,"cloudDome");
+        batch.compute(passes[AdvectDome],layout,cloudReprojectCS,"cloudReproject");
+        batch.compute(passes[IntegrateColumns],layout,cloudColumnCS,"cloudColumn");
+        batch.compute(passes[AdvectColumns],layout,cloudAdvectCS,"cloudAdvect");
+        batch.compute(passes[Relight],layout,cloudRelightCS,"cloudRelight");
     }
 }
 

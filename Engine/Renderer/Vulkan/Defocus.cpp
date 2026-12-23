@@ -1,4 +1,5 @@
 #include "Defocus.hpp"
+#include "PipelineBatch.hpp"
 #include "TargetBatch.hpp"
 #include "Fullscreen.hpp"
 #include "defocusVS.h"
@@ -46,7 +47,7 @@ void DefocusTargets::destroy(Device& device) {
     device.destroy(background);
 }
 
-void Defocus::init(Device& device, uint32_t frames, RayQuality preset) {
+void Defocus::init(Device& device, PipelineBatch& batch, uint32_t frames, RayQuality preset) {
     quality = preset;
     VkDescriptorSetLayoutBinding entries[] = {
         {0,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,1,stages,nullptr},
@@ -71,9 +72,9 @@ void Defocus::init(Device& device, uint32_t frames, RayQuality preset) {
     pipe.pushConstantRangeCount = 1;
     pipe.pPushConstantRanges = &range;
     check(vkCreatePipelineLayout(device.handle,&pipe,nullptr,&layout),"Create defocus layout");
-    reduce = device.pipeline(layout,hdrFormat,{fullscreenVS,defocusBoundsPS},Raster::Display);
-    scatter = device.pipeline(layout,device.cameraFormat,{defocusVS,defocusPS},Raster::Scatter);
-    resolve = device.pipeline(layout,device.cameraFormat,{fullscreenVS,defocusResolvePS},Raster::Display);
+    batch.graphics(reduce,layout,hdrFormat,{fullscreenVS,defocusBoundsPS},Raster::Display,{},"defocusBounds");
+    batch.graphics(scatter,layout,device.cameraFormat,{defocusVS,defocusPS},Raster::Scatter,{},"defocus");
+    batch.graphics(resolve,layout,device.cameraFormat,{fullscreenVS,defocusResolvePS},Raster::Display,{},"defocusResolve");
 }
 
 VkDescriptorSet Defocus::allocate(Device& device) const {

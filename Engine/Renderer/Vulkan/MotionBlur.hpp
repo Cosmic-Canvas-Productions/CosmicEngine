@@ -31,7 +31,7 @@ struct MotionTargets {
 class MotionBlur {
 public:
     explicit operator bool() const { return resolve != VK_NULL_HANDLE; }
-    void init(Device& device, uint32_t frames, RayQuality quality);
+    void init(Device& device, PipelineBatch& batch, uint32_t frames, RayQuality quality);
     VkDescriptorSet allocate(Device& device) const;
     void bind(Device& device, VkDescriptorSet set, VkSampler sampler, const MotionTargets& targets,
               const Image& scene, const Image& velocity) const;

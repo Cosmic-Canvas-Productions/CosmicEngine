@@ -29,7 +29,7 @@ struct CameraPasses {
     Optics optics;
     Metering metering;
 
-    void init(Device& device, const RendererOptions& options, bool textured, uint32_t count);
+    void init(Device& device, PipelineBatch& batch, const RendererOptions& options, bool textured, uint32_t count);
     void initFog(Device& device, PipelineBatch& batch, const RendererOptions& options, uint32_t count,
                  std::span<const VkDescriptorSetLayout> layouts, bool cache, bool software, bool voxels);
     void allocate(Device& device, CameraBindings& frame) const;

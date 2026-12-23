@@ -1,4 +1,5 @@
 #include "Optics.hpp"
+#include "PipelineBatch.hpp"
 #include "TargetBatch.hpp"
 #include "Fullscreen.hpp"
 #include <Renderer/Lighting.hpp>
@@ -101,7 +102,7 @@ void OpticalTargets::destroy(Device& device) {
     for (auto& image : images) device.destroy(image);
 }
 
-void Optics::init(Device& device, uint32_t frames, bool metered, bool local) {
+void Optics::init(Device& device, PipelineBatch& batch, uint32_t frames, bool metered, bool local) {
     VkDescriptorSetLayoutBinding inputs[] = {
         {0,sampled,1,fragment,nullptr}, {1,sampled,1,fragment,nullptr},
         {2,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,fragment,nullptr}, {3,sampled,1,fragment,nullptr}
@@ -125,14 +126,12 @@ void Optics::init(Device& device, uint32_t frames, bool metered, bool local) {
     pipeline.setLayoutCount = 1;
     pipeline.pSetLayouts = &bindings;
     check(vkCreatePipelineLayout(device.handle, &pipeline, nullptr, &layout), "Create lens layout");
-    reduce = device.pipeline(layout, device.cameraFormat, {fullscreenVS,lensReducePS}, Raster::Display);
-    expand = device.pipeline(layout, device.cameraFormat, {fullscreenVS,lensExpandPS}, Raster::Display);
-    if (local)
-        resolve = metered ? device.pipeline(layout, device.cameraFormat, {fullscreenVS,autoLocalLensPS}, Raster::Display)
-                           : device.pipeline(layout, device.cameraFormat, {fullscreenVS,localLensPS}, Raster::Display);
-    else
-        resolve = metered ? device.pipeline(layout, device.cameraFormat, {fullscreenVS,autoLensPS}, Raster::Display)
-                           : device.pipeline(layout, device.cameraFormat, {fullscreenVS,lensResolvePS}, Raster::Display);
+    batch.graphics(reduce,layout,device.cameraFormat,{fullscreenVS,lensReducePS},Raster::Display,{},"lensReduce");
+    batch.graphics(expand,layout,device.cameraFormat,{fullscreenVS,lensExpandPS},Raster::Display,{},"lensExpand");
+    using Code = std::span<const uint32_t>;
+    const Code pixel = local ? (metered ? Code(autoLocalLensPS) : Code(localLensPS))
+                             : (metered ? Code(autoLensPS) : Code(lensResolvePS));
+    batch.graphics(resolve,layout,device.cameraFormat,{fullscreenVS,pixel},Raster::Display,{},"lensResolve");
 }
 
 void Optics::allocate(Device& device, OpticalSets& sets) const {

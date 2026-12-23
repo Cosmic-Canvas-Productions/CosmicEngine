@@ -18,7 +18,7 @@ class Defocus {
 public:
     RayQuality quality{};
     explicit operator bool() const { return resolve != VK_NULL_HANDLE; }
-    void init(Device& device, uint32_t frames, RayQuality preset);
+    void init(Device& device, PipelineBatch& batch, uint32_t frames, RayQuality preset);
     VkDescriptorSet allocate(Device& device) const;
     void bind(Device& device, VkDescriptorSet set, VkSampler sampler,
               const DefocusTargets& targets, const Image& pinhole) const;

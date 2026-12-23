@@ -58,6 +58,8 @@ Set `RendererOptions::liveEffects` for a textured, lit viewport that can change 
 
 A change drains pending frames, stages the new sky or camera resources, then invalidates the affected frame plans. The next draw allocates camera targets at the current resolution. The geometry, material textures, swapchain and camera handles survive. Failed staging leaves the previous frame available. A target allocation failure on draw can be retried at a smaller resolution or with fewer active effects. Switching during a speculative level load discards the prepared GPU binding, which can be prepared again from the staged upload.
 
+The sky, cloud, fog, exposure, lens, shutter and defocus pipelines share the renderer's pipeline worker budget during startup and live changes. On a live change, the entire batch finishes before any frame binds the new resources. The `renderer.pressure` check reports construction and switch times separately from drawing the accumulated image. Driver cache state, GPU load and first use all affect these timings.
+
 The original panorama stays resident for a switch back from atmosphere. At the standard 512-pixel cube size this costs about 16 MiB per distinct panorama. Fog also needs medium probes for charted indirect lighting. [The pressure test](../Tests/Pressure.cpp) covers two cameras, allocation refusal, switching quality with fog and repeated changes in both directions.
 
 ## Render graph

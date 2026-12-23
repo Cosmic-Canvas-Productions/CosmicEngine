@@ -344,33 +344,48 @@ void switchEffects(RayMode mode, unsigned workers, bool persist) {
 
     opts.setEffects(wet);
     opts.liveEffects=false;
+    using Clock=std::chrono::steady_clock;
+    auto start=Clock::now();
+    const auto milliseconds=[&]{ return std::chrono::duration<double,std::milli>(Clock::now()-start).count(); };
+    double launch{};
     const auto reference=[&] {
         Renderer fresh(target,geometry,programs,opts);
+        launch=milliseconds();
         return capture(fresh,rain);
     }();
     require(reference!=baseline,"Weather had no visible effect");
     uint64_t peak=0;
     for (unsigned round=0;round<2;++round) {
         require(renderer.render(dry,*world),"Failed to submit before switching");
+        start=Clock::now();
         require(renderer.setEffects(wet) && !renderer.setEffects(wet),"Repeated weather change reallocated passes");
+        const auto switchMs=milliseconds();
         require(capture(renderer,rain)==reference,"Live and fresh weather frames disagree");
         auxiliary(rain);
         if (!round) peak=bytes();
         else require(bytes()==peak,"Repeated weather switch leaked allocations");
+        start=Clock::now();
         require(renderer.trySetQuality(RayQuality::Balanced),"Cannot change fog resolution on an active scene");
+        const auto qualityMs=milliseconds();
         require(renderer.render(rain,*world),"No frame after live quality change");
         auto clear=wet;
         clear.clouds=false;
+        start=Clock::now();
         require(renderer.setEffects(clear),"Cloud pass did not switch off");
+        const auto cloudMs=milliseconds();
         auto view=rain;
         view.lighting.daylight.atmosphere.clouds.coverage=0;
         auxiliary(view);
+        start=Clock::now();
         require(renderer.setEffects({}) && renderer.trySetQuality(RayQuality::High),"Could not restore dry effects");
+        const auto dryMs=milliseconds();
         require(capture(renderer,dry)==baseline,"Restoring the panorama changed dry lighting");
         auxiliary(dry);
         std::cout << "Weather round " << round << " dry=" << resident << " wet=" << peak
                   << " restored=" << bytes() << " geometry=" << original << "/" << renderer.info().geometryRevision
-                  << " bound=" << renderer.usesGeometry(geometry.library) << '\n';
+                  << " bound=" << renderer.usesGeometry(geometry.library)
+                  << " launchMs=" << launch << " switchMs=" << switchMs << " qualityMs=" << qualityMs
+                  << " cloudMs=" << cloudMs << " dryMs=" << dryMs << '\n';
         require(renderer.info().geometryRevision==original && renderer.usesGeometry(geometry.library),
                 "Weather switch replaced the geometry");
         require(bytes()==resident,"Weather switch retained storage");

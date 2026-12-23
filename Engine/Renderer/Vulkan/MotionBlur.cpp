@@ -1,4 +1,5 @@
 #include "MotionBlur.hpp"
+#include "PipelineBatch.hpp"
 #include "TargetBatch.hpp"
 #include "Fullscreen.hpp"
 #include "TemporalAA.hpp"
@@ -92,7 +93,7 @@ void MotionTargets::destroy(Device& device) {
     device.destroy(result);
 }
 
-void MotionBlur::init(Device& device, uint32_t frames, RayQuality quality) {
+void MotionBlur::init(Device& device, PipelineBatch& batch, uint32_t frames, RayQuality quality) {
     samples = quality == RayQuality::Balanced ? 8u : quality == RayQuality::High ? 16u : 32u;
     VkDescriptorSetLayoutBinding entries[] = {
         {0,image,1,fragment,nullptr},{1,image,1,fragment,nullptr},
@@ -115,9 +116,9 @@ void MotionBlur::init(Device& device, uint32_t frames, RayQuality quality) {
     pipe.pushConstantRangeCount = 1;
     pipe.pPushConstantRanges = &range;
     check(vkCreatePipelineLayout(device.handle,&pipe,nullptr,&layout),"Create motion blur layout");
-    reduce = device.pipeline(layout,hdrFormat,{fullscreenVS,motionBoundsPS},Raster::Display);
-    dilate = device.pipeline(layout,hdrFormat,{fullscreenVS,motionDilatePS},Raster::Display);
-    resolve = device.pipeline(layout,device.cameraFormat,{fullscreenVS,motionResolvePS},Raster::Display);
+    batch.graphics(reduce,layout,hdrFormat,{fullscreenVS,motionBoundsPS},Raster::Display,{},"motionBounds");
+    batch.graphics(dilate,layout,hdrFormat,{fullscreenVS,motionDilatePS},Raster::Display,{},"motionDilate");
+    batch.graphics(resolve,layout,device.cameraFormat,{fullscreenVS,motionResolvePS},Raster::Display,{},"motionResolve");
 }
 
 VkDescriptorSet MotionBlur::allocate(Device& device) const {

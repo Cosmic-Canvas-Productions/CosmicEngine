@@ -12,7 +12,7 @@ namespace cosmic::vk {
 // after any older users and before all sky consumers of the new light state.
 class Sky {
 public:
-    void init(Device& owner, VkSampler sampler, bool enabled, bool clouds);
+    void init(Device& owner, PipelineBatch& batch, VkSampler sampler, bool enabled, bool clouds);
     void record(VkCommandBuffer cmd, const Daylight& sun, bool reference);
     void submitted();
     ~Sky();

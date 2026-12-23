@@ -649,6 +649,7 @@ void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
     VkPipelineLayoutCreateInfo layout{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     layout.pushConstantRangeCount = 1;
     layout.pPushConstantRanges = &range;
+    vk::PipelineBatch batch(device);
     VkDescriptorSetLayout sets[4]{};
     if (textured) {
         if (options.clouds && !options.atmosphere)
@@ -664,7 +665,7 @@ void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
             const bool volume = !useCache && (debug == DebugView::Lit || fogDebug) &&
                 (forceVolume || options.gi == GlobalIllumination::Automatic) && (!trace || rayVolume) &&
                 vk::VoxelLighting::supported(device,geometry,shaders.voxels);
-            materials.init(geometry,options.atmosphere,options.clouds,!(trace && shaders.rays.tracedSun),sharedSky,
+            materials.init(batch,geometry,options.atmosphere,options.clouds,!(trace && shaders.rays.tracedSun),sharedSky,
                            volume ? &voxels : nullptr,options.liveEffects);
             if (forceVolume && !voxels)
                 throw std::invalid_argument("Volume GI requires a compatible lit view, shaders and storage buffers");
@@ -692,10 +693,7 @@ void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
         layout.pSetLayouts = sets;
     }
     check(vkCreatePipelineLayout(gpu, &layout, nullptr, &sceneLayout), "Create scene pipeline layout");
-    effects.init(device,options,textured,count);
-    captureLens = options.captureLens;
-    if (captureLens && !effects.optics) throw std::invalid_argument("Lens capture requires a lit view with optics");
-    vk::PipelineBatch batch(device);
+    effects.init(device,batch,options,textured,count);
     if (voxels) {
         voxels.init(batch,shaders.voxels,materials.layout,sceneDataLayout,geometry,vertices.handle,indices.handle);
         if (trace) {
@@ -795,6 +793,8 @@ void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
         trace::Span pipelines(trace::Kind::Pipeline,options.pipelineWorkers);
         batch.finish(options.pipelineWorkers,options.profile || bool(options.onTimings));
     }
+    captureLens = options.captureLens;
+    if (captureLens && !effects.optics) throw std::invalid_argument("Lens capture requires a lit view with optics");
     if (primary.reference && !pathTracer.pipeline)
         throw std::invalid_argument("Path tracing requires lit mode and 32-bit floating-point targets");
     layout.setLayoutCount = 1;
@@ -2506,9 +2506,10 @@ void Renderer::configureEffects(RenderEffects next, RayQuality quality) {
     // Allocate independently of the active descriptors. Until the last
     // potentially failing allocation succeeds, the previous passes, camera
     // output and geometry remain drawable.
+    vk::PipelineBatch batch(device);
     std::unique_ptr<vk::Sky> sky;
     if (previous.atmosphere!=next.atmosphere || previous.clouds!=next.clouds)
-        sky=impl->materials.prepareSky(next.atmosphere,next.clouds);
+        sky=impl->materials.prepareSky(batch,next.atmosphere,next.clouds);
     struct Staged {
         vk::Device& device;
         vk::CameraPasses passes;
@@ -2521,19 +2522,21 @@ void Renderer::configureEffects(RenderEffects next, RayQuality quality) {
     const bool cameras=quality!=impl->quality || previous.volumetrics!=next.volumetrics ||
         previous.metering!=next.metering || previous.localExposure!=next.localExposure ||
         previous.depthOfField!=next.depthOfField || previous.motionBlur!=next.motionBlur;
+    const auto count=uint32_t(impl->primary.frames.size()*(1+impl->viewports.size()));
+    const auto& options=graphics->requested;
     if (cameras) {
-        auto setup=graphics->requested;
+        auto setup=options;
         setup.setEffects(next);
         setup.quality=quality;
-        const auto count=uint32_t(impl->primary.frames.size()*(1+impl->viewports.size()));
-        stage.passes.init(device,setup,true,count);
+        stage.passes.init(device,batch,setup,true,count);
         const VkDescriptorSetLayout sets[]={impl->materials.layout,impl->sceneDataLayout,
                                            impl->deferredLayout,impl->tracing.layout};
         const auto layouts=impl->trace ? 4u : impl->deferredLayout ? 3u : 2u;
-        vk::PipelineBatch batch(device);
         stage.passes.initFog(device,batch,setup,count,{sets,layouts},bool(impl->cache),
                              impl->software && impl->trace,bool(impl->voxels));
-        batch.finish(setup.pipelineWorkers,setup.profile || bool(impl->onTimings));
+    }
+    batch.finish(options.pipelineWorkers,options.profile || bool(impl->onTimings));
+    if (cameras) {
         stage.frames.resize(count);
         for (auto& frame : stage.frames) stage.passes.allocate(device,frame);
         if (impl->cache) impl->cache.setMedium(device,stage.passes.fog.tile);

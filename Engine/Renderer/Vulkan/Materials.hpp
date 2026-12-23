@@ -31,9 +31,9 @@ public:
     explicit Materials(Device& owner);
     Materials(const Materials&) = delete;
     ~Materials();
-    void init(const Geometry& geometry, bool atmosphere, bool clouds, bool sunMap,
+    void init(PipelineBatch& batch, const Geometry& geometry, bool atmosphere, bool clouds, bool sunMap,
               std::shared_ptr<LightingMaps> reuse = {}, VoxelLighting* voxels = nullptr, bool liveEffects = false);
-    std::unique_ptr<Sky> prepareSky(bool atmosphere, bool clouds) const;
+    std::unique_ptr<Sky> prepareSky(PipelineBatch& batch, bool atmosphere, bool clouds) const;
     void installSky(std::unique_ptr<Sky> next) noexcept;
     Sky& sky() { return *physical; }
     const Sky& sky() const { return *physical; }

@@ -1,4 +1,5 @@
 #include "Materials.hpp"
+#include "PipelineBatch.hpp"
 #include "VoxelLighting.hpp"
 #include <Assets/TextureMips.hpp>
 #include <Assets/BlockLayout.hpp>
@@ -460,7 +461,7 @@ uint64_t Materials::prepareLayers(const Geometry& geometry, uint64_t byteLimit) 
     return bytes;
 }
 
-void Materials::init(const Geometry& geometry, bool atmosphere, bool clouds, bool sunMap,
+void Materials::init(PipelineBatch& batch, const Geometry& geometry, bool atmosphere, bool clouds, bool sunMap,
                      std::shared_ptr<LightingMaps> reuse, VoxelLighting* voxels, bool liveEffects) {
     describe(geometry);
     collectLayers(true);
@@ -543,7 +544,7 @@ void Materials::init(const Geometry& geometry, bool atmosphere, bool clouds, boo
     check(vkCreateSampler(device.handle, &info, nullptr, &sampler), "Create material sampler");
 
     constexpr auto type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    physical->init(device,skySampler,atmosphere,clouds);
+    physical->init(device,batch,skySampler,atmosphere,clouds);
     constexpr uint32_t count = 5;
     constexpr uint32_t total = Device::materialSamplers+1; // One SH storage buffer at binding 5.
     VkDescriptorSetLayoutBinding bindings[total+1]{};
@@ -595,11 +596,11 @@ void Materials::init(const Geometry& geometry, bool atmosphere, bool clouds, boo
     bindSky();
 }
 
-std::unique_ptr<Sky> Materials::prepareSky(bool atmosphere, bool clouds) const {
+std::unique_ptr<Sky> Materials::prepareSky(PipelineBatch& batch, bool atmosphere, bool clouds) const {
     if (!atmosphere && (clouds || !lighting->sky.view))
         throw std::invalid_argument("Need an available panorama and no cloud layer");
     auto next=std::make_unique<Sky>();
-    next->init(device,skySampler,atmosphere,clouds);
+    next->init(device,batch,skySampler,atmosphere,clouds);
     return next;
 }
 

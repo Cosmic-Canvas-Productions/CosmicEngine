@@ -27,7 +27,7 @@ using OpticalSets = std::array<VkDescriptorSet, OpticalTargets::passes>;
 class Optics {
 public:
     explicit operator bool() const { return resolve != VK_NULL_HANDLE; }
-    void init(Device& device, uint32_t frames, bool metered, bool local);
+    void init(Device& device, PipelineBatch& batch, uint32_t frames, bool metered, bool local);
     void allocate(Device& device, OpticalSets& sets) const;
     void bind(Device& device, const OpticalSets& sets, VkSampler sampler,
               const OpticalTargets& targets, const Image& scene, VkBuffer exposure) const;

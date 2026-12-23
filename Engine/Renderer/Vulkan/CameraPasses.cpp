@@ -5,30 +5,30 @@
 
 namespace cosmic::vk {
 
-void CameraPasses::init(Device& device, const RendererOptions& options, bool textured, uint32_t count) {
+void CameraPasses::init(Device& device, PipelineBatch& batch, const RendererOptions& options, bool textured, uint32_t count) {
     if (options.motionBlur) {
         if (!textured || options.debug != DebugView::Lit || options.colorChart)
             throw std::invalid_argument("Motion blur requires lit geometry with camera depth");
-        motion.init(device,count,options.quality);
+        motion.init(device,batch,count,options.quality);
     }
     if (options.depthOfField) {
         if (!textured || options.debug != DebugView::Lit || options.colorChart)
             throw std::invalid_argument("Depth of field requires lit geometry with camera depth");
-        defocus.init(device,count,options.quality);
+        defocus.init(device,batch,count,options.quality);
     }
     if (options.metering) {
         if (!textured || !options.optics || options.debug != DebugView::Lit || options.colorChart || !device.indirect.compute ||
             device.limits.maxComputeWorkGroupInvocations < 256 || device.limits.maxComputeWorkGroupSize[0] < 256)
             throw std::invalid_argument("Automatic exposure requires scene lighting, optics and 256-thread compute groups");
-        metering.init(device, count);
+        metering.init(device,batch,count);
     }
     if (options.localExposure) {
         if (!textured || !options.optics || options.debug != DebugView::Lit || options.colorChart)
             throw std::invalid_argument("Local exposure requires a lit scene with optics");
-        exposureGrid.init(device,count);
+        exposureGrid.init(device,batch,count);
     }
     if (options.optics && options.debug == DebugView::Lit && !options.colorChart)
-        optics.init(device, count, bool(metering), bool(exposureGrid));
+        optics.init(device,batch,count,options.metering,options.localExposure);
 }
 
 void CameraPasses::initFog(Device& device, PipelineBatch& batch, const RendererOptions& options, uint32_t count,
