@@ -136,6 +136,14 @@ try {
         }
     }
     Invoke-OrbitGroup Views {
+        $rig="$dest/Lighting-import"
+        Invoke-OrbitCase LightingImport @('--lighting',$root,$rig,'import')
+        $null=[IO.Directory]::CreateDirectory("$rig/Player")
+        Invoke-OrbitCase ImportedPlayer @('--authored','--scene',"$rig/Rig/Assets/Game.scene.json",
+            '--library',"$rig/Rig/Assets/Game.library.json",'--size','1280x720','--frames','8',
+            '--capture',"$rig/Player/Rig.png",'--pipeline-cache',"$root/out/Phase3/Cache",
+            '--validation','--diagnostics') 0 "$bin/Cosmic.Player/release/Cosmic.Player.exe"
+        Invoke-OrbitCase ImportedMatch @('--compare-frames',"$rig/Frames","$rig/Player","$rig/Match.json")
         foreach ($mode in 'raster','auto','legacy') {
             $lighting="$dest/Lighting-$mode"
             Invoke-OrbitCase "Lighting-$mode" @('--lighting',$root,$lighting,$mode)
@@ -143,7 +151,7 @@ try {
             $null=[IO.Directory]::CreateDirectory("$lighting/Frames")
             $null=[IO.Directory]::CreateDirectory("$lighting/Player")
             $tiers=@('High','Performance','Balanced','Ultra','Weather','Spotlight')
-            if ($mode -eq 'auto') { $tiers+=@('Volume','QHD','UltraHD') }
+            if ($mode -eq 'auto') { $tiers+=@('Volume','QHD','UltraHD','ThreeQuarters','ScaledQHD') }
             if (Test-Path -LiteralPath "$lighting/Studio/Reference.screen.png") {
                 $tiers+=@('Reference','ReferenceWeather')
             }
@@ -151,12 +159,18 @@ try {
                 Copy-Item -LiteralPath "$lighting/Studio/$tier.screen.png" -Destination "$lighting/Frames/$tier.png"
                 $lightingScene=if ($tier -eq 'ReferenceWeather') { 'Weather' }
                     elseif ($tier -in 'Weather','Spotlight') { $tier } else { 'Golden' }
-                $size=switch ($tier) { 'QHD' {'2560x1440'} 'UltraHD' {'3840x2160'} default {'1280x720'} }
+                $size=switch ($tier) {
+                    {$_ -in 'QHD','ScaledQHD'} {'2560x1440'}
+                    'UltraHD' {'3840x2160'}
+                    default {'1280x720'}
+                }
                 $capture=@('--authored','--scene',"$lighting/$lightingScene.scene.json",'--library',$library,
                     '--size',$size,'--frames','8','--capture',"$lighting/Player/$tier.png",
                     '--pipeline-cache',"$root/out/Phase3/Cache",'--validation','--diagnostics')
                 if ($mode -eq 'raster') { $capture+='--raster' }
                 if ($tier -like 'Reference*') { $capture+='--path-trace' }
+                elseif ($tier -eq 'ThreeQuarters') { $capture+=@('--render-scale','0.75') }
+                elseif ($tier -eq 'ScaledQHD') { $capture+=@('--render-scale','0.6666667') }
                 elseif ($tier -eq 'Volume') { $capture+=@('--gi','volume') }
                 elseif ($tier -eq 'UltraHD') { $capture+=@('--quality','performance') }
                 elseif ($tier -notin 'High','Weather','Spotlight','QHD') { $capture+=@('--quality',$tier.ToLowerInvariant()) }

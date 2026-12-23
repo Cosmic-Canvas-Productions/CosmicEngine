@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Text.Json.Nodes;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -11,6 +12,95 @@ namespace Cosmic.OrbitChecks;
 
 internal static partial class Checks
 {
+    // Exercise the same project creator, native importer and inspector a
+    // level artist uses. Keep generated art separate from the sample.
+    private static int ImportedLighting(string repo,string output)
+    {
+        if (Path.Exists(output)) throw new IOException("Choose a new lighting test directory.");
+        string art=Path.Combine(output,"Source");
+        Directory.CreateDirectory(art);
+        foreach (string file in Directory.EnumerateFiles(Path.Combine(repo,"Samples/Games/Meridian/Assets/Source")))
+            File.Copy(file,Path.Combine(art,Path.GetFileName(file)));
+        string model=Path.Combine(art,"Meridian.gltf");
+        var data=JsonNode.Parse(File.ReadAllBytes(model))!.AsObject();
+        var nodes=data["nodes"]!.AsArray();
+        int n=nodes.Count;
+        data["extensionsUsed"]=new JsonArray("KHR_lights_punctual");
+        data["extensionsRequired"]=new JsonArray("KHR_lights_punctual");
+        data["extensions"]=JsonNode.Parse("""
+            {"KHR_lights_punctual":{"lights":[
+                {"type":"spot","name":"Amber","color":[1,0.5,0.125],"intensity":1600,"range":12,
+                 "spot":{"innerConeAngle":0.275,"outerConeAngle":0.625}},
+                {"type":"point","name":"Ice","color":[0.125,0.5,1],"intensity":820,"range":10}
+            ]}}
+            """);
+        data["scenes"]![0]!["nodes"]!.AsArray().Add(n);
+        nodes.Add(new JsonObject {["name"]="Stage",["translation"]=new JsonArray(0,.5,2.25),
+            ["children"]=new JsonArray(n+1,n+2)});
+        nodes.Add(JsonNode.Parse("""
+            {"translation":[-1.25,0,0],"extensions":{"KHR_lights_punctual":{"light":0}}}
+            """));
+        nodes.Add(JsonNode.Parse("""
+            {"translation":[2.25,-0.5,-1],"extensions":{"KHR_lights_punctual":{"light":1}}}
+            """));
+        File.WriteAllText(model,data.ToJsonString());
+        var game=GameWorkspace.FromModel(Path.Combine(output,"Rig"),"Rig",new(model,256))
+            .GetAwaiter().GetResult().Workspace;
+        string folder=Path.Combine(output,"Studio");
+        Directory.CreateDirectory(Path.Combine(output,"Frames"));
+        return Program.Launch(["--project",game.Root,"--trust-project","--cache",
+            Path.Combine(repo,"out/Phase3/Cache"),"--check",folder,"--validation"],async host=>
+        {
+            var s=host.Session;
+            var p=s.Project;
+            var view=host.Game;
+            string Stamp()=>s.Tools.Status().Revision;
+            var env=s.Tools.Lighting(Stamp()).Settings;
+            // Imported IDs are persistent but not row indices. A transform-only
+            // parent may receive its ID after the first light beneath it.
+            var lamps=Enumerable.Range(0,(int)p.State.Count).Select(i=>p.At((uint)i))
+                .Where(item=>item.Light!=null).ToArray();
+            var spot=lamps.Single(item=>item.Name=="Amber");
+            var point=lamps.Single(item=>item.Name=="Ice");
+            ulong amber=spot.Id;
+            var profile=new LightProfile(.275f,.625f,0);
+            Require(s.Ready && !s.Dirty && p.Library.Models==1 && env.SunLux==0 && env.SkyLux==0 &&
+                env.Metering==MeterMode.Automatic && lamps.Length==2 && spot.Light?.Range==12 &&
+                spot.Light.Intensity[1]==800 && spot.Light.Intensity[2]==200 &&
+                spot.World.Translation==new Vector3(-1.25f,.5f,2.25f) && point.Light?.Range==10 &&
+                s.Tools.LampProfile(Stamp(),amber)==profile && s.Tools.LampProfile(Stamp(),point.Id)==default,
+                "The game did not retain the imported lamps or their level lighting");
+            host.Dock.Show("game");
+            host.Dock.Show("inspector");
+            s.Select(amber);
+            await Until(()=>view.Failed || view.Settled,"No imported lighting in Game",90);
+            await Flush();
+            Require(!view.Failed && host.Inspector.Fields[new(PropertyKind.SpotOuter)].IsEnabled,
+                "No editable spotlight on the imported hierarchy");
+            StudioWindow.Capture(host.Shell,Path.Combine(folder,"Imported.png"));
+            using (var file=File.Create(Path.Combine(output,"Frames","Rig.png"))) view.SaveImage(file);
+            var digest=p.WorldDigest(p.State.Revision);
+            var prior=p.State.Count;
+            var placed=await s.Tools.PlaceModel(game,Stamp(),0,p.ModelAt(0).Id,
+                [new(Local:Matrix4x4.CreateTranslation(10,0,0))],default);
+            s.Refresh();
+            var root=placed.Instances.FirstId;
+            var lights=Enumerable.Range(1,(int)placed.Instances.Stride-1)
+                .Select(i=>p.Find(root+(ulong)i)).Where(item=>item.Light!=null).ToArray();
+            var duplicate=lights.Single(item=>item.Name=="Amber");
+            Require(lights.Length==2 && duplicate.World.Translation==spot.World.Translation+new Vector3(10,0,0) &&
+                s.Tools.LampProfile(Stamp(),duplicate.Id)==profile && s.Tools.Lighting(Stamp()).Settings==env,
+                "Placing the rig lost its spotlight or overwrote level lighting");
+            host.Invoke("undo");
+            // Creating objects permanently advances the document's ID high
+            // water mark. Compare the restored world and its lighting.
+            Require(p.State.Count==prior && p.WorldDigest(p.State.Revision)==digest &&
+                s.Tools.LampProfile(Stamp(),amber)==profile && s.Tools.Lighting(Stamp()).Settings==env,
+                "Placement did not restore the world and original lighting");
+            Console.WriteLine("Passed full-project light import, Game view, inspector, placement and undo.");
+        });
+    }
+
     private static void AimMath()
     {
         var local=Matrix4x4.CreateScale(-.5f,1.5f,-3)*Matrix4x4.CreateRotationY(.8f)*

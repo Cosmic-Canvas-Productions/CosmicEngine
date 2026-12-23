@@ -14,8 +14,9 @@ internal static partial class Checks
 {
     private static int LightingTests(string repo,string output,string mode)
     {
+        if (mode=="import") return ImportedLighting(repo,output);
         string[] flags=mode switch {"raster"=>["--raster"],"auto" or "legacy"=>[],
-            _=>throw new ArgumentException("Use raster, auto or legacy")};
+            _=>throw new ArgumentException("Use raster, auto, legacy or import")};
         string assets=Path.Combine(repo,"Samples/Games/Meridian/Assets");
         var swatches=new DisplayHistogram();
         swatches.Measure([0xff000000,0xffffffff,0xffff0000,0xff00ff00,0xff0000ff],5,1,new(9,9,0,0),1);
@@ -282,6 +283,21 @@ internal static partial class Checks
                 .SequenceEqual(File.ReadAllBytes(Path.Combine(folder,"High.screen.png"))),"Performance mode failed to change sampling");
             if (mode=="auto")
             {
+                foreach (var (inputScale,width,height) in new[]{
+                    (InputScale.FiveSixths,1067,600),(InputScale.ThreeQuarters,960,540),
+                    (InputScale.TwoThirds,853,480),(InputScale.Half,640,360),(InputScale.Native,1280,720)})
+                {
+                    var setting=start with {Resolution=inputScale,Statistics=true};
+                    host.Game.Configure(setting);
+                    await Frame(host.Game,inputScale.ToString());
+                    var stats=host.Game.Statistics;
+                    Require(stats.RasterWidth==width && stats.RasterHeight==height &&
+                        setting.ScaleLabel(inputScale).EndsWith($"{width} × {height}",StringComparison.Ordinal) &&
+                        host.Queue.Allocations==allocations && host.Scene.Settings.Resolution==InputScale.Preset &&
+                        !s.Dirty && p.State.Revision==stamp,"Custom render scale leaked or disagreed with the menu");
+                }
+                Require(File.ReadAllBytes(Path.Combine(folder,"Native.screen.png"))
+                    .SequenceEqual(File.ReadAllBytes(Path.Combine(folder,"High.screen.png"))),"Native scale changed High");
                 foreach (var (size,quality,width,height) in new[]{
                     (ViewSize.QHD,RenderQuality.High,2560,1440),
                     (ViewSize.UltraHD,RenderQuality.Performance,3840,2160)})
@@ -296,6 +312,10 @@ internal static partial class Checks
                         "High-resolution output changed camera, viewport ownership or raster size");
                     Console.WriteLine($"{size} {quality}, GPU {stats.GpuMs:F2} ms, allocated {stats.Allocated} bytes");
                 }
+                host.Game.Configure(start with {Size=ViewSize.QHD,Resolution=InputScale.TwoThirds,Statistics=true});
+                await Frame(host.Game,"ScaledQHD");
+                Require(host.Game.Statistics is {RasterWidth:1707,RasterHeight:960} && host.Queue.Allocations==allocations,
+                    "Custom scale did not survive an output size change");
                 host.Game.Configure(start with {Statistics=true});
                 await Frame(host.Game,"BackToHD");
                 Require(File.ReadAllBytes(Path.Combine(folder,"BackToHD.screen.png"))
@@ -388,6 +408,22 @@ internal static partial class Checks
                     File.ReadAllBytes(Path.Combine(folder,"AfterTrace.screen.png"))
                     .SequenceEqual(File.ReadAllBytes(Path.Combine(folder,"High.screen.png"))),
                     "Cancelling a still recreated the viewport or lost the saved real-time frame");
+                game.Configure(start with {Resolution=InputScale.Half,Statistics=true});
+                await Frame(game,"ScaledInput");
+                game.TraceStill(8);
+                await Frame(game,"FullTrace");
+                Require(game.PathSamples==8 && game.Statistics is {RasterWidth:1280,RasterHeight:720} &&
+                    File.ReadAllBytes(Path.Combine(folder,"FullTrace.screen.png"))
+                    .SequenceEqual(File.ReadAllBytes(Path.Combine(folder,"Reference.screen.png"))),
+                    "The real-time scale reduced the resolution of the reference");
+                game.TraceStill(0);
+                await Frame(game,"ScaledAgain");
+                Require(game.Statistics is {RasterWidth:640,RasterHeight:360} &&
+                    File.ReadAllBytes(Path.Combine(folder,"ScaledAgain.screen.png"))
+                    .SequenceEqual(File.ReadAllBytes(Path.Combine(folder,"Half.screen.png"))),
+                    "The path tracer did not restore the real-time resolution");
+                game.Configure(start with {Statistics=true});
+                await Frame(game,"RestoredScale");
             }
             if (mode=="auto")
             {
