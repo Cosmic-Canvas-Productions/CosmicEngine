@@ -41,7 +41,6 @@
 #include "groupedFilmCS.h"
 #include "gatherFilmPS.h"
 #include "gatherDirectPS.h"
-#include "gatherDirectFilmPS.h"
 #include "filteredLightingPS.h"
 #include "cacheOverlayPS.h"
 #include "rawCacheOverlayPS.h"
@@ -55,7 +54,6 @@
 #include "swgatherPS.h"
 #include "swgatherFilmPS.h"
 #include "swgatherDirectPS.h"
-#include "swgatherDirectFilmPS.h"
 #include "swcacheOverlayPS.h"
 #include "swrawCacheOverlayPS.h"
 #include "resolvePS.h"
@@ -95,18 +93,46 @@ void validateTable(std::span<const SceneMaterial> materials, uint32_t layers) {
 ShaderPair shaders(const Geometry& geometry) {
     const auto gbuffer = geometry.deformation ? std::span<const uint32_t>(gbufferPoseVS)
                                               : std::span<const uint32_t>(gbufferVS);
-    return {standardVS, standardPS, shadowVS,
-        {resolvePS, lightingPS, gbuffer, gbufferPS}, skyPS,
-        {rayLightingPS, rayOverlayPS, referencePS, surfaceCaptureCS, surfaceUpdateCS, cacheLightingPS,
-         gatherPS, cacheOverlayPS, filteredLightingPS, mediumUpdateCS, gatherFilmPS,
-         gatherDirectPS, gatherDirectFilmPS, rawCacheOverlayPS, classifyCS, groupedCS, groupedFilmCS, true, cacheInspectPS, {}, true, true,
-         rayVoxelLightingPS, rayVoxelOverlayPS, groupedBroadCS, groupedSheetCS, groupedSharpSheetCS, selectMotionCS, groupedSharpCS},
-        {swrayLightingPS, swrayOverlayPS, swreferencePS, swsurfaceCaptureCS, swsurfaceUpdateCS, swcacheLightingPS,
-         swgatherPS, swcacheOverlayPS, filteredLightingPS, swmediumUpdateCS, swgatherFilmPS,
-         swgatherDirectPS, swgatherDirectFilmPS, swrawCacheOverlayPS, {}, {}, {}, true, swcacheInspectPS, selectReceiversCS, true, true,
-         swrayVoxelLightingPS, swrayVoxelOverlayPS},
-        cutoutShadowVS, cutoutShadowPS, cacheOverlayVS, validateTable, true, true, true,
-        {clearVoxelsCS,voxelizeCS,integrateVoxelsCS,voxelPS,voxelLightingPS},true};
+    return {
+        .vertex = standardVS,
+        .fragment = standardPS,
+        .shadowVertex = shadowVS,
+        .deferred = {resolvePS, lightingPS, gbuffer, gbufferPS},
+        .skyFragment = skyPS,
+        .rays = {
+            .lighting = rayLightingPS, .overlay = rayOverlayPS, .reference = referencePS,
+            .surfaceCapture = surfaceCaptureCS, .surfaceUpdate = surfaceUpdateCS,
+            .cacheLighting = cacheLightingPS, .gather = gatherPS, .cacheOverlay = cacheOverlayPS,
+            .filteredLighting = filteredLightingPS, .mediumUpdate = mediumUpdateCS,
+            .gatherFilm = gatherFilmPS, .gatherDirect = gatherDirectPS, .rawCacheOverlay = rawCacheOverlayPS,
+            .classify = classifyCS, .grouped = groupedCS, .groupedFilm = groupedFilmCS,
+            .indexedLayers = true, .cacheInspector = cacheInspectPS, .stationaryIrradiance = true,
+            .tracedSun = true, .voxelLighting = rayVoxelLightingPS, .voxelOverlay = rayVoxelOverlayPS,
+            .groupedBroad = groupedBroadCS, .groupedSheet = groupedSheetCS,
+            .groupedSharpSheet = groupedSharpSheetCS, .selectMotion = selectMotionCS,
+            .groupedSharp = groupedSharpCS,
+        },
+        .software = {
+            .lighting = swrayLightingPS, .overlay = swrayOverlayPS, .reference = swreferencePS,
+            .surfaceCapture = swsurfaceCaptureCS, .surfaceUpdate = swsurfaceUpdateCS,
+            .cacheLighting = swcacheLightingPS, .gather = swgatherPS, .cacheOverlay = swcacheOverlayPS,
+            .filteredLighting = filteredLightingPS, .mediumUpdate = swmediumUpdateCS,
+            .gatherFilm = swgatherFilmPS, .gatherDirect = swgatherDirectPS,
+            .rawCacheOverlay = swrawCacheOverlayPS, .indexedLayers = true,
+            .cacheInspector = swcacheInspectPS, .selectReceivers = selectReceiversCS,
+            .stationaryIrradiance = true, .tracedSun = true, .voxelLighting = swrayVoxelLightingPS,
+            .voxelOverlay = swrayVoxelOverlayPS,
+        },
+        .cutoutShadowVertex = cutoutShadowVS,
+        .cutoutShadowFragment = cutoutShadowPS,
+        .cacheOverlayVertex = cacheOverlayVS,
+        .validateMaterials = validateTable,
+        .streamTextures = true,
+        .halfTextures = true,
+        .decalHistory = true,
+        .voxels = {clearVoxelsCS,voxelizeCS,integrateVoxelsCS,voxelPS,voxelLightingPS},
+        .packedPoseHistory = true,
+    };
 }
 
 namespace {

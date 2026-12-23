@@ -72,10 +72,9 @@ cosmic_ray_variant(CosmicRenderer ${STANDARD}/StandardDeferred.slang gatherPS ga
     "${FILTER_DEFINES};-DCOSMIC_BASE_GATHER=1" ${CACHE_LIB} ${STANDARD}/CacheGather.slang Engine/Renderer/DirectionProposal.slang)
 cosmic_ray_variant(CosmicRenderer ${STANDARD}/StandardDeferred.slang gatherPS gatherFilmPS
     "${FILTER_DEFINES};-DCOSMIC_FILM_GATHER=1" ${CACHE_LIB} ${STANDARD}/CacheGather.slang)
+# Direct light uses a single draw across dry, wet and transmitting materials.
 cosmic_ray_variant(CosmicRenderer ${STANDARD}/StandardDeferred.slang gatherDirectPS gatherDirectPS
-    "${FILTER_DEFINES};-DCOSMIC_BASE_GATHER=1" ${CACHE_LIB} ${STANDARD}/CacheGather.slang Engine/Renderer/DirectionProposal.slang)
-cosmic_ray_variant(CosmicRenderer ${STANDARD}/StandardDeferred.slang gatherDirectPS gatherDirectFilmPS
-    "${FILTER_DEFINES};-DCOSMIC_FILM_GATHER=1" ${CACHE_LIB} ${STANDARD}/CacheGather.slang)
+    "${FILTER_DEFINES}" ${CACHE_LIB} ${STANDARD}/CacheGather.slang)
 # Composition only reads reconstructed signals. The shared source also
 # defines gather entry points, so allow their query syntax at compile
 # time, but ship one ordinary fragment module for both backends.

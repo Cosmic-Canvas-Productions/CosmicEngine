@@ -64,6 +64,8 @@ void embeddedPrograms() {
     const auto& module = composite.GetShaderModule();
     for (uint32_t i = 0; i < module.capability_count; ++i)
         require(module.capabilities[i].value != SpvCapabilityRayQueryKHR,"Shared composition requires hardware ray queries");
+    require(pack.rays.gatherDirectFilm.empty() && pack.software.gatherDirectFilm.empty(),
+            "Standard direct lighting should handle every material in one draw");
     for (const auto* rays : {&pack.rays,&pack.software}) {
         require(rays->tracedSun,"Standard ray pipelines should release the raster shadow");
         require(reads(rays->gather,3,0) && !reads(rays->filteredLighting,3,0) && !reads(rays->filteredLighting,2,10),
@@ -72,7 +74,7 @@ void embeddedPrograms() {
                              rays->reference,rays->surfaceCapture,
                              rays->surfaceUpdate,rays->cacheLighting,rays->gather,rays->cacheOverlay,
                              rays->filteredLighting,rays->mediumUpdate,rays->gatherFilm,rays->gatherDirect,
-                             rays->gatherDirectFilm,rays->rawCacheOverlay,rays->cacheInspector}) {
+                             rays->rawCacheOverlay,rays->cacheInspector}) {
             code(program);
             require(!readsDepth(program),"A traced lighting stage reads the raster shadow");
         }
