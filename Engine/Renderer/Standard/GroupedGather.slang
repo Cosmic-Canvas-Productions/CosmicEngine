@@ -33,7 +33,7 @@ void classifyCS(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
     bool valid = all(pixel < uint2(round(rcp(camera.texel))));
     // The rotating variance probe covers exactly one aligned 16x16
     // workgroup. Even a partial tile always has a valid lane zero.
-    if (lane == 0) tileReuse = adaptiveBudget() && reuseBudget(pixel) ? lowBit : 0u;
+    if (lane == 0) tileReuse = adaptiveGather() && reuseBudget(pixel) ? lowBit : 0u;
     // Both the counters and the tile decision are consumed below.
     GroupMemoryBarrierWithGroupSync();
     uint category = 0, index = 0, budget = 0;
@@ -48,7 +48,7 @@ void classifyCS(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
             bool layer = props.z > 0 || sheetKind(kind);
             bool reduced = tileReuse != 0;
             bool boost = extraBudget(float2(pixel)+0.5,reduced);
-            if (tileReuse != 0 && !boost && shareBroad(pixel,props)) {
+            if (tileReuse != 0 && reduced && !boost && shareBroad(pixel,props)) {
                 diffuseOutput[pixel] = float4(0,0,0,-1);
                 glossyOutput[pixel] = 0;
                 valid = false;

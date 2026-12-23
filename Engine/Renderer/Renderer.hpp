@@ -502,7 +502,7 @@ struct RendererOptions {
     AntiAliasing antialiasing = AntiAliasing::Automatic;
     float renderScale = 1; // 0.5..1. Deferred temporal input relative to the display extent.
     RayQuality quality = RayQuality::High;
-    bool adaptiveSampling = true; // High filtered GI only. Fixed sampling remains available for comparisons.
+    bool adaptiveSampling = true; // Balanced and High filtered GI. Ultra always samples independently.
     bool adaptiveCuts = false; // High filtered GI only. Allocate initial indirect rays by local surface support.
     uint32_t surfaceBudgetMiB = 512; // Per-instance GI records, including both radiance buffers.
     bool gpuSkinning = true; // Compute when supported. Software hierarchies refit CPU poses.

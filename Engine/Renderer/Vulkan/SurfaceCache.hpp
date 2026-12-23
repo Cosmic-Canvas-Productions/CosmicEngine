@@ -95,7 +95,7 @@ private:
     bool refineLights{}, compact{};
     bool local{}, tracking{}, replay{}, clipSources{};
     uint32_t linkOffset{}, lampRays{};
-    bool adaptiveLamps() const { return fixedPeriod > 1 && lampRays == 8; }
+    bool adaptiveLamps() const { return fixedPeriod > 1 && lampRays >= 4; }
     bool sampledLast{}, settle{}, solarOnly{};
     uint32_t solarHistory{};
     bool recapture = true;

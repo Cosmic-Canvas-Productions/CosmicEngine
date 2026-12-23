@@ -18,9 +18,9 @@ float3 movingEmitterLight(float3 p, float3 n, float3 face, uint count, uint2 pix
         else total += importance(b,p,face,source,true);
     }
     // The full proposal mass is known before drawing any visibility
-    // sample. Only halve the budget when the local light estimate is
-    // below 0.2% of the incident sun. Close mesh emitters keep all eight
-    // paths since their contribution is outside this distribution.
+    // sample. Use four paths on Balanced and High when the estimate is
+    // below 0.2% of the incident sun. Close mesh emitters keep their
+    // full rate since they are outside this distribution.
     uint seed = 7919u;
     if ((update.motion & 32u) != 0 && nearby.reach == 0 && total < grid[0].photometry.x*0.002) {
         paths = 4;

@@ -244,6 +244,13 @@ bool adaptiveBudget() {
     return (camera.flags & 2u) != 0 && camera.raySamples == 2 && camera.history != 0;
 }
 
+// On Balanced keep the one-ray sequence intact. A stable tile may
+// still share that sample between compatible pixels after warm-up.
+bool adaptiveGather() {
+    return adaptiveBudget() || ((camera.flags & 2u) != 0 && camera.raySamples == 1 &&
+                                camera.history != 0 && camera.phase >= 12 && camera.cacheIteration >= 12);
+}
+
 // Sample one point per 16x16 tile, rotating through its strata. Keep the
 // unconditioned sample stream independent of the variance decision. A
 // bad prediction changes ray count only, never the reuse of radiance.
@@ -306,13 +313,18 @@ bool extraBudget(float2 position, inout bool reduced) {
         reduced = support == 4;
         return support < 3;
     }
-    if ((camera.flags & 10u) != 10u || camera.raySamples != 2 || camera.history == 0 || camera.phase <= 6)
-        return false;
+    if ((camera.flags & 10u) != 10u || camera.history == 0 || camera.phase <= 6 ||
+        (camera.raySamples != 2 && !reduced)) return false;
     float4 v = velocityImage.Load(int3(int2(position),0));
     int2 size = int2(round(rcp(camera.texel)));
     int2 prior = clamp(int2(position + v.xy/camera.texel),0,size-1);
     float4 guide = previousGuide.Load(int3(prior,0));
-    return v.w > 0.025 || v.z <= 0 || guide.w < 2 || abs(guide.x-v.z) > 0.05*v.z;
+    bool uncovered = v.w > 0.025 || v.z <= 0 || guide.w < 2 || abs(guide.x-v.z) > 0.05*v.z;
+    if (camera.raySamples == 1) {
+        reduced = reduced && !uncovered;
+        return false;
+    }
+    return uncovered;
 }
 
 // Only an ordinary broad lobe can borrow. Its partner always traces this
@@ -347,10 +359,11 @@ LightSamples gatherWork(float4 position, bool burst, bool reduced) {
     uint rays = camera.history == 0 ? cutRays() : camera.raySamples;
     bool adaptive = adaptiveBudget();
 #ifndef COSMIC_GROUPED_GATHER
-    reduced = adaptive && reuseBudget(uint2(position.xy));
+    bool share = adaptiveGather();
+    reduced = share && reuseBudget(uint2(position.xy));
     burst = extraBudget(position.xy,reduced);
 #ifdef COSMIC_BASE_GATHER
-    if (adaptive && reduced && !burst && shareBroad(uint2(position.xy),surfaceImage.Load(int3(int2(position.xy),0)))) {
+    if (share && reduced && !burst && shareBroad(uint2(position.xy),surfaceImage.Load(int3(int2(position.xy),0)))) {
         LightSamples paired = (LightSamples)0;
         paired.diffuse.w = -1;
         return paired;

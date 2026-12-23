@@ -720,7 +720,7 @@ void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
         if (grouped) filter.queue.init(device,batch,sets,shaders.rays);
         filter.init(device, batch, sceneLayout, shaders.rays);
         std::cout << "Indirect gather: " << (grouped ? "grouped compute" : "fragment") << '\n';
-        adaptiveSampling = quality == RayQuality::High && options.adaptiveSampling;
+        adaptiveSampling = quality != RayQuality::Ultra && options.adaptiveSampling;
         adaptiveCuts = quality == RayQuality::High && options.adaptiveCuts;
         std::cout << "Indirect sampling: " << (adaptiveSampling ? "adaptive" : "fixed")
                   << ", cuts " << (adaptiveCuts ? "adaptive" : "uniform") << '\n';
@@ -2112,7 +2112,7 @@ bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<co
                 std::cout << " | retained lamps " << pending.reusedLightCount;
             if (pending.lampRays)
                 std::cout << " | moving lamps " << pending.movingReceivers << " x "
-                          << (pending.adaptiveLamps ? "4.." : "") << pending.lampRays
+                          << (pending.adaptiveLamps && pending.lampRays > 4 ? "4.." : "") << pending.lampRays
                           << (pending.adaptiveLamps ? " (weak down to 1/4 rate)" : "");
             if (pending.fixedBouncePeriod > 1)
                 std::cout << " | fixed bounces 1/" << pending.fixedBouncePeriod;
@@ -2506,7 +2506,7 @@ bool Renderer::trySetQuality(RayQuality quality) {
         configureEffects(options.effects(),quality);
     }
     options.quality = impl->quality = quality;
-    impl->adaptiveSampling = impl->filter && quality == RayQuality::High && options.adaptiveSampling;
+    impl->adaptiveSampling = impl->filter && quality != RayQuality::Ultra && options.adaptiveSampling;
     impl->adaptiveCuts = impl->filter && quality == RayQuality::High && options.adaptiveCuts;
     if (impl->cache) impl->cache.setQuality(quality);
     impl->primary.previousScene = 0;

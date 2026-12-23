@@ -35,6 +35,11 @@ function(render variant)
            log MATCHES "iteration 32 [^\n]*fixed bounces")
             message(FATAL_ERROR "Missing fixed receiver cadence or incomplete warmup")
         endif()
+    elseif(variant STREQUAL "shadeBalanced")
+        if(NOT log MATCHES "iteration 13 [^\n]*moving lamps [0-9]+ x 4 .weak down to 1/4 rate" OR
+           log MATCHES "iteration 12 [^\n]*fixed bounces")
+            message(FATAL_ERROR "Incorrect Balanced emitter cadence")
+        endif()
     elseif(log MATCHES "fixed bounces")
         message(FATAL_ERROR "Unexpected fixed receiver cadence for ${variant}")
     endif()
@@ -91,6 +96,7 @@ set(shaded --lighting night --sun-lux 85000 --sun-angle 0 -90 --ev100 4.5
     --rays hardware --debug cache-direct --frames 53)
 render(shade ${shaded})
 render(shadeDense ${shaded} --quality ultra)
+render(shadeBalanced ${shaded} --quality balanced)
 render(shadeVelocity --rays off --debug velocity --first-frame 51 --frames 2)
 # A held pose gives both passes the same four samples on moving cards.
 # Only fixed mesh lighting may differ. Test with the sun below the floor.

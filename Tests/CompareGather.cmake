@@ -26,6 +26,8 @@ if(unavailable)
 endif()
 compare_gather(cut 385x217 --quality balanced --tour --at 5.9 --frames 4 --sky atmosphere)
 compare_gather(budget 385x217 --quality high --view 1 --frames 36 --debug ray-budget)
+compare_gather(balanced 451x257 --quality balanced --tour --frames 36
+    --garden citrus --fabric both --breeze 3.8 2.3)
 compare_gather(spatial 513x297 --quality high --cut-sampling adaptive --tour --at 23.9 --frames 4
     --fabric both --wet 0.7 --puddles 0.9)
 compare_gather(close 451x257 --quality ultra --frames 6 --sampling fixed --gbuffer

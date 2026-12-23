@@ -123,6 +123,7 @@ void images(const std::string& prefix, const LinearCapture& raster, const Linear
     checkLampEnergy(read("sampled"),read("dense"),&velocity,&coverage);
     const auto shadeVelocity = read("shadeVelocity");
     checkLampEnergy(read("shade"),read("shadeDense"),&shadeVelocity,nullptr);
+    checkLampEnergy(read("shadeBalanced"),read("shadeDense"),&shadeVelocity,nullptr);
     checkLampEnergy(read("fixed"),read("fixedDense"),nullptr,nullptr);
     const auto local = read("local"), every = read("every");
     require(local.rgb==read("full").rgb,"Mixed fabric and plant cache update lost radiance");

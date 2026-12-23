@@ -72,9 +72,10 @@ int checkSampling(const std::string& base) {
     }
     const auto full = LinearCapture(base+"-budget-fixed.exr",385,217);
     // A shared sample must always name a current, independently traced
-    // neighbor, even in a partial tile. Check two consecutive phases.
-    for (unsigned phase : {34u,35u}) {
-        const auto budget = LinearCapture(base+(phase==35 ? "-budget.exr" : "-budget-even.exr"),385,217);
+    // neighbor, even in a partial tile. Balanced can share its single
+    // path after warm-up, but must never schedule High's second ray.
+    auto checkBudget = [&](const char* name, unsigned phase, bool balanced, bool adaptive) {
+        const auto budget = LinearCapture(base+"-budget"+name+".exr",385,217);
         size_t once = 0, twice = 0, shared = 0;
         const auto one = [](glm::vec3 p) { return p.y > 0.7f && p.x < 0.1f && p.z < 0.6f; };
         for (size_t i = 0; i < full.rgb.size(); ++i) {
@@ -95,9 +96,15 @@ int checkSampling(const std::string& base) {
         std::cout << "Indirect pixel counts, one ray " << once << ", two " << twice << ", shared " << shared << '\n';
         // The rotating tile probe can find a stable sample in every
         // tile at phase 34. Phase 35 also exercises the two-ray path.
-        if (!(once > budget.rgb.size()/3 && (phase==34 || twice > 0) && shared > budget.rgb.size()/100))
-            throw std::runtime_error("Adaptive allocation failed to vary the ray budget");
-    }
+        if (once <= budget.rgb.size()/3 || (balanced && twice) ||
+            (!balanced && phase == 35 && !twice) ||
+            (adaptive ? shared <= budget.rgb.size()/100 : shared != 0))
+            throw std::runtime_error("Incorrect indirect ray allocation");
+    };
+    checkBudget("-even",34,false,true);
+    checkBudget("",35,false,true);
+    checkBudget("-balanced",35,true,true);
+    checkBudget("-independent",35,true,false);
     // The full-screen diagnostic must report the ray count that the
     // classifier assigned. Empty pixels and emitters have no gather.
     const auto uniform = LinearCapture(base+"-budget-uniform.exr",385,217);

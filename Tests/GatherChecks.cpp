@@ -44,6 +44,7 @@ int checkGather(const std::string& prefix) {
     compare(prefix+"-regions",2113,1057);
     compare(prefix+"-cut",385,217);
     compare(prefix+"-budget",385,217);
+    compare(prefix+"-balanced",451,257);
     compare(prefix+"-spatial",513,297);
     compare(prefix+"-close",451,257);
     return 0;
