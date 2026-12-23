@@ -266,11 +266,12 @@ FilterOutput waveletPS(float4 position : SV_Position) {
     if (guide.x <= 0) return (FilterOutput)0;
 
     const int stride = COSMIC_STRIDE;
-    // Keep the 5x5 cubic spline on a cut and its first three successors.
-    // Once temporal reconstruction has four frames of history, sample the
-    // inner diamond. Wider passes keep the 3x3 binomial kernel.
+    // Stay on the 5x5 cubic spline through each preset's startup.
+    // Balanced keeps its twelve independent frames before any spatial
+    // sharing. Wider passes keep the 3x3 binomial kernel.
     const int radius = stride <= 2 ? 2 : 1;
-    bool compact = radius == 2 && (camera.flags & 3u) == 3u && camera.raySamples <= 2 && camera.phase >= 4;
+    uint warmup = camera.raySamples == 1 ? 12u : 4u;
+    bool compact = radius == 2 && (camera.flags & 3u) == 3u && camera.raySamples <= 2 && camera.phase >= warmup;
     float2 uv = position.xy * camera.texel;
     float4 farPoint = mul(camera.inverseViewProjection, float4(uv * 2 - 1, 0, 1));
     float3 ray = farPoint.xyz - view.eyeTime.xyz * farPoint.w;
