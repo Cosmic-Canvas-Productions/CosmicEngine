@@ -8,6 +8,7 @@
 #include <Renderer/Vulkan/TemporalAA.hpp>
 #include <Renderer/Vulkan/Metering.hpp>
 
+#include <Renderer/Vulkan/PassProfiler.hpp>
 #include <Renderer/Vulkan/PipelineBlob.hpp>
 #include <Renderer/Vulkan/PipelineBatch.hpp>
 #include <Renderer/Vulkan/PipelineProbe.hpp>
@@ -70,6 +71,22 @@ void workerLifetime() {
         pool.run(1,[&](size_t) { ++live; });
         require(live == 1,"Batch did not recover after exception");
     }
+}
+
+void passTimestamps() {
+    using cosmic::vk::PassClock;
+    // A compute marker ends before the preceding shading work. It
+    // contributes no extra interval and the next pass starts at 141.
+    PassClock clock{100,UINT64_MAX};
+    require(clock.advance(141)==41 && clock.advance(111)==0 && clock.advance(129)==0 &&
+            clock.advance(141)==0 && clock.advance(147)==6,"Counted overlapping GPU intervals twice");
+    PassClock wrapped{UINT64_MAX-2,UINT64_MAX};
+    require(wrapped.advance(2)==5 && wrapped.advance(UINT64_MAX)==0 && wrapped.advance(3)==1,
+            "Incorrect GPU timestamps at a 64-bit wrap");
+    // Discard any non-counter high bits returned for a narrower queue.
+    PassClock narrow{0x3fe,0xff};
+    require(narrow.advance(0x102)==4 && narrow.advance(0x5ff)==0 && narrow.advance(0x204)==2,
+            "Incorrect masked GPU timeline");
 }
 
 void pipelineBuilds() {
@@ -1404,6 +1421,7 @@ void checkFaults();
 int main() {
     try {
         workerLifetime();
+        passTimestamps();
         pipelineBuilds();
         checkSunClock();
         checkSurfaceRefresh();

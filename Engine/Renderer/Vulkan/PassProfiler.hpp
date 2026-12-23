@@ -7,6 +7,22 @@
 
 namespace cosmic::vk {
 
+// Count only progress along the GPU timeline. A marker from overlapping
+// work can arrive behind the preceding boundary. Charging its unsigned
+// difference as a wrap adds a full counter period to the frame. Keep the
+// last completed boundary until time advances again. Successive markers
+// must be less than half the hardware timestamp range apart.
+struct PassClock {
+    uint64_t latest, mask;
+
+    constexpr uint64_t advance(uint64_t timestamp) noexcept {
+        const uint64_t ticks = (timestamp - latest) & mask;
+        if (ticks > mask/2) return 0;
+        latest = timestamp;
+        return ticks;
+    }
+};
+
 // One pool per frame slot. Resolve only after the slot's fence signals.
 class PassProfiler {
 public:

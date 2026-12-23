@@ -77,14 +77,18 @@ void PassProfiler::resolve(Device& device, bool print, const TimingCallback& onT
     const auto count = static_cast<uint32_t>(pending->steps.size() + (canvasMeasured ? 3 : 1));
     device.faults.check(vkGetQueryPoolResults(gpu, pool, 0, count, ticks.size() * sizeof(uint64_t), ticks.data(),
                                 sizeof(uint64_t), VK_QUERY_RESULT_64_BIT), "Read pass timestamps");
-    if (canvasMeasured) canvasMs=double((ticks[canvasBase+1]-ticks[canvasBase]) & mask)*milliseconds;
+    if (canvasMeasured) {
+        PassClock canvas{ticks[canvasBase],mask};
+        canvasMs = double(canvas.advance(ticks[canvasBase+1])) * milliseconds;
+    }
     if (print) std::cout << "GPU intervals (ms)";
     auto* recorder = trace::current().recorder;
     const bool tracing = recorder && recorder->accepts(origin);
     double totalMs{};
+    PassClock clock{ticks[0],mask};
     intervals.clear();
     for (size_t i = 0; i < pending->steps.size(); ++i) {
-        const auto elapsed = (ticks[i + 1] - ticks[i]) & mask;
+        const auto elapsed = clock.advance(ticks[i+1]);
         const double ms = double(elapsed) * milliseconds;
         const auto& name = pending->steps[i].name;
         if (tracing) {
