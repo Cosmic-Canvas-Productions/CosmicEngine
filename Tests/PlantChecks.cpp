@@ -60,6 +60,41 @@ void checkPose(const Sponza& asset) {
     require(plants == 15 && hinges > 20000 && largest > 0.02f && largest < 0.7f,"Frozen or unstable garden motion");
 }
 
+// Undo the cache inspector's visualization for a linear energy comparison.
+double lampIntensity(vec3 c) {
+    require(glm::all(glm::greaterThanEqual(c,vec3(0))) && glm::all(glm::lessThan(c,vec3(1))),
+            "Invalid cache inspection color");
+    return double(glm::dot(0.18f*c/(1.f-c),vec3(0.2126f,0.7152f,0.0722f)));
+}
+
+void checkLampEnergy(const LinearCapture& sampled, const LinearCapture& dense,
+                     const LinearCapture& velocity, const LinearCapture* coverage) {
+    double total = 0, target = 0, mse = 0, ref = 0;
+    size_t count = 0;
+    for (size_t i = 0; i < dense.rgb.size(); ++i) {
+        const auto v = velocity.rgb[i];
+        if (std::max(std::abs(v.r-v.b),std::abs(v.g-v.b)) <= 0.009f) continue;
+        if (coverage) {
+            if (coverage->rgb[i].g < 0.5f) continue;
+        } else if (glm::any(glm::greaterThanEqual(dense.rgb[i],vec3(.95f)))) {
+            // Exclude the few sunlit pixels using the reference alone.
+            continue;
+        }
+        double a = lampIntensity(sampled.rgb[i]), b = lampIntensity(dense.rgb[i]);
+        total += a;
+        target += b;
+        mse += (a-b)*(a-b);
+        ref += b*b;
+        ++count;
+    }
+    require(count > 3000 && target > 1 && ref > 0,"No lamp-lit moving receivers");
+    std::cout << (coverage ? "Moving" : "Shaded") << " lamp energy " << total/target
+              << ", normalized RMS " << std::sqrt(mse/ref) << ", receivers " << count << '\n';
+    const double limit = coverage ? .40 : .34;
+    require(std::abs(total/target-1) < 0.07 && mse/ref < limit*limit,
+            "Moving receiver radiance diverged from all-emitter integration");
+}
+
 void images(const std::string& prefix, const LinearCapture& raster, const LinearCapture& velocity) {
     auto read = [&](const char* id) { return LinearCapture(prefix+id+".exr",w,h); };
     const auto hw = read("hw"), sw = read("sw"), cpu = read("cpu"), gbuffer = read("gbuffer");
@@ -82,28 +117,8 @@ void images(const std::string& prefix, const LinearCapture& raster, const Linear
     require(badHW < 60 && badSW < 60 && badCpu < 30 && badMotion < 30 && badNormal < 55,
             "CPU/GPU skin or ray traversal mismatch");
     require(moving > 3200 && missing < moving/40,"Missing deforming leaf charts");
-    const auto dense = read("dense"), sampled = read("sampled");
-    double total = 0, target = 0, mse = 0, ref = 0;
-    for (size_t i = 0; i < dense.rgb.size(); ++i) {
-        const auto v = velocity.rgb[i];
-        if (std::max(std::abs(v.r-v.b),std::abs(v.g-v.b)) <= 0.009f || coverage.rgb[i].g < 0.5f) continue;
-        // Undo the cache inspector's visualization for a linear energy
-        // comparison. The camera, exposure, pose and sun state match.
-        auto intensity = [](vec3 c) {
-            require(glm::all(glm::greaterThanEqual(c,vec3(0))) && glm::all(glm::lessThan(c,vec3(1))),
-                    "Invalid cache inspection color");
-            return double(glm::dot(0.18f*c/(1.f-c),vec3(0.2126f,0.7152f,0.0722f)));
-        };
-        double a = intensity(sampled.rgb[i]), b = intensity(dense.rgb[i]);
-        total += a;
-        target += b;
-        mse += (a-b)*(a-b);
-        ref += b*b;
-    }
-    require(target > 1 && ref > 0,"No lamp-lit moving receivers");
-    std::cout << "Moving lamp energy " << total/target << ", normalized RMS " << std::sqrt(mse/ref) << '\n';
-    require(std::abs(total/target-1) < 0.07 && mse/ref < 0.16,
-            "Moving receiver radiance diverged from all-emitter integration");
+    checkLampEnergy(read("sampled"),read("dense"),velocity,&coverage);
+    checkLampEnergy(read("shade"),read("shadeDense"),read("shadeVelocity"),nullptr);
     const auto local = read("local"), every = read("every");
     require(local.rgb==read("full").rgb,"Mixed fabric and plant cache update lost radiance");
     // The indirect inspector is bounded and tone compressed. Check both

@@ -631,7 +631,7 @@ struct SceneStats {
     uint64_t poseUploadBytes{};
     bool reusedOccluders{}, solarVisibilityOnly{};
     uint32_t lampRays{}, movingReceivers{}; // Maximum lamp paths per moving receiver side.
-    bool adaptiveLamps{}; // Weak local sources may use half the maximum.
+    bool adaptiveLamps{}; // Weak local sources may use half the maximum every fourth frame.
     uint32_t fixedBouncePeriod{1}; // During vertex-only motion, 1 means every frame.
     uint32_t relitLights{}; // Mobile sources updated without restarting surface GI
     uint32_t reusedLightCount{}; // Leading fixed local lights whose irradiance was reused

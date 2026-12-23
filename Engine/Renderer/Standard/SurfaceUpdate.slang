@@ -249,10 +249,11 @@ void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     bool keepLamp = !fixedCard && update.links != 0 && update.period > 1;
     float3 direct;
     if (keepLamp && update.lampRays != 0) {
+        float history = fresh ? 0 : lampRetention(texel.position,m.n,address,(update.motion & 4u) != 0);
         float3 lamp = movingEmitterLight(texel.position,m.n,m.face,update.points,
-                                         uint2(address,task.x),update.iteration,update.lampRays);
-        if (!fresh) lamp = reuseLamp(lamp,texel.position,m.n,address,linkAddress,(update.motion & 4u) != 0);
-        captureBuffer.Store(linkAddress,packLamp(lamp));
+                                         uint2(address,task.x),update.iteration,update.lampRays,address-lane,history);
+        if (history > 0) lamp = lerp(lamp,unpackLamp(captureBuffer.Load(linkAddress)),history);
+        if (history < 1) captureBuffer.Store(linkAddress,packLamp(lamp));
         direct = sun/pi + lamp;
     } else {
         float3 energy = keepLamp ? float3(0) : sun;

@@ -26,7 +26,7 @@ function(render variant)
             message(FATAL_ERROR "Missing animated receiver")
         endif()
     endif()
-    if(variant STREQUAL "local" OR variant STREQUAL "full" OR variant STREQUAL "night")
+    if(variant STREQUAL "local" OR variant STREQUAL "full" OR variant STREQUAL "night" OR variant STREQUAL "shade")
         if(NOT log MATCHES "iteration 33 [^\n]*moving lamps [0-9]+ x 4[.][.]8 [^\n]*fixed bounces 1/4" OR
            log MATCHES "iteration 32 [^\n]*fixed bounces")
             message(FATAL_ERROR "Missing fixed receiver cadence or incomplete warmup")
@@ -81,6 +81,13 @@ file(SHA256 "${prefix}nightFull.exr" fixed)
 if(NOT adaptive STREQUAL fixed)
     message(FATAL_ERROR "Adaptive motion sampling changed lamp-only radiance")
 endif()
+# Point the artificial sun into the floor. Keep the daytime proposal
+# threshold active but expose the shaded receivers for lamp light.
+set(shaded --lighting night --sun-lux 85000 --sun-angle 0 -90 --ev100 4.5
+    --rays hardware --debug cache-direct --frames 53)
+render(shade ${shaded})
+render(shadeDense ${shaded} --quality ultra)
+render(shadeVelocity --rays off --debug velocity --first-frame 51 --frames 2)
 # Holding a pose must finish its direct integration exactly once, then
 # resume stochastic sampling when animation starts again.
 execute_process(COMMAND "${SANDBOX}" --validation --profile --smoke --garden citrus
