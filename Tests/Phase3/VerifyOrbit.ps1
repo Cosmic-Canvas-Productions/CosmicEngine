@@ -150,6 +150,8 @@ try {
                 if ($tier -ne 'High') { $capture+=@('--quality',$tier.ToLowerInvariant()) }
                 Invoke-OrbitCase "LightingPlayer-$mode-$tier" $capture 0 "$bin/Cosmic.Player/release/Cosmic.Player.exe"
             }
+            Copy-Item -LiteralPath "$lighting/Studio/Raster.screen.png" -Destination "$lighting/Frames/Raster.png"
+            Copy-Item -LiteralPath "$dest/Lighting-raster/Player/High.png" -Destination "$lighting/Player/Raster.png"
             Invoke-OrbitCase "LightingMatch-$mode" @('--compare-frames',"$lighting/Frames","$lighting/Player","$lighting/Match.json")
         }
         Invoke-OrbitCase SceneNavigation (@('--scene-navigation')+$common+@('--validation','--check',"$dest/SceneNavigation"))

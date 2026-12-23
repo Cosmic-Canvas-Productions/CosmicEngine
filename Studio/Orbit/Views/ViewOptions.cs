@@ -12,7 +12,7 @@ internal enum RenderQuality { High, Balanced, Ultra, Performance }
 internal sealed record ViewOptions(Shading Shading=Shading.Lit,ViewSize Size=ViewSize.HD,
     bool Parallel=false,bool Grid=false,bool Guides=true,bool Axes=true,bool Handles=true,bool LocalMove=false,
     bool Statistics=false,float Metres=.25f,float Degrees=15,float Scale=.1f,float Speed=4,int Limit=0,
-    RenderQuality Quality=RenderQuality.High)
+    RenderQuality Quality=RenderQuality.High,bool Raster=false)
 {
     internal (int Width,int Height) Pixels=>Size switch
     {
@@ -21,7 +21,7 @@ internal sealed record ViewOptions(Shading Shading=Shading.Lit,ViewSize Size=Vie
         ViewSize.Square=>(840,840),_=>throw new ArgumentOutOfRangeException(nameof(Size))
     };
     internal uint Style=>((uint)Shading<<8) | (Statistics ? 65536u : 0u) |
-                          (Shading==Shading.Lit ? (uint)Quality<<2 : 0u);
+                          (Shading==Shading.Lit ? ((uint)Quality<<2) | (Raster ? 2u : 0u) : 0u);
     internal void Check(bool? game=null)
     {
         if (!Enum.IsDefined(Quality) || !Enum.IsDefined(Size) || !Enum.IsDefined(Shading) || Limit is not (0 or 15 or 30 or 60 or 120) ||
@@ -102,6 +102,8 @@ internal sealed partial class WorldView
             };
             Option(tiers,title,()=>Configure(Settings with {Quality=level}),Settings.Quality==level);
         }
+        Option(menu,"Use raster lighting",()=>Configure(Settings with {Raster=!Settings.Raster}),
+            Settings.Raster || session.Options.Raster,!session.Options.Raster && Settings.Shading==Shading.Lit);
         var sizes=Option(menu,"Render size");
         foreach (var size in Enum.GetValues<ViewSize>())
         {

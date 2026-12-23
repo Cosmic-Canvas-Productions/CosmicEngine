@@ -11,6 +11,7 @@ internal sealed class ProfilerPanel : IDisposable
     internal readonly ComboBox Mode,View;
     private readonly Button save;
     private readonly FrameGraph chart=new();
+    private readonly PassChart passes=new();
     private readonly TextBlock duration=Label("Ready",12,Muted),frame=Label("",12,Muted),ticks=Label("",12,Muted),
         memory=Label("",12,Muted),script=Label("",12,Muted),range=Label("",12,Muted);
     private readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromMilliseconds(250)};
@@ -58,7 +59,7 @@ internal sealed class ProfilerPanel : IDisposable
         Resize(900);
         body.SizeChanged+=(_,e)=>Resize(e.NewSize.Width);
         foreach (var c in new[]{frame,ticks,script,memory}) c.TextWrapping=TextWrapping.Wrap;
-        var stats=Column(ticks,script,memory);
+        var stats=Column(passes.Root,ticks,script,memory);
         stats.Margin=new(0,5,0,0);
         Root=Surface(Scroll(Down("Auto,*,Auto",toolbar,body,stats)),PanelBg,8);
         View.SelectionChanged+=(_,_)=>host.Session.Try(Update);
@@ -104,8 +105,10 @@ internal sealed class ProfilerPanel : IDisposable
     }
     private void Describe(RenderSample? sample)
     {
+        passes.Set(sample?.Renderer ?? default);
         if (sample is not {} f) { frame.Text="No frames yet. Make this view visible to capture its output.";return; }
-        frame.Text=$"#{f.Sequence}   {f.Width}×{f.Height}   Tick {f.Tick}   Worker {f.DrawMs:F2} ms   GPU {f.Renderer.GpuMs:F2} ms   " +
+        var p=f.Renderer;
+        frame.Text=$"#{f.Sequence}   {p.Resolution(f.Width,f.Height)}   {p.Lighting}   Tick {f.Tick}   Worker {f.DrawMs:F2} ms   GPU {p.GpuTime}   " +
             $"Fence {f.Renderer.FenceMs:F2} ms   UI {f.UI.Instances} quads   UI cache {f.UI.CachedBytes/1024.0:N0} KiB";
     }
     private void Fill(int row,Distribution d)
@@ -146,6 +149,58 @@ internal sealed class ProfilerPanel : IDisposable
         closed=true;
         timer.Stop();
         Capture.Dispose();
+    }
+
+    private sealed class PassChart
+    {
+        private readonly Grid bar=new(){Height=7,Margin=new(0,0,0,3)};
+        private readonly WrapPanel legend=new();
+        private readonly List<TextBlock> labels=[];
+        internal readonly Control Root;
+        private static readonly (string Name,string Color,string Hint)[] stages=
+        [
+            ("Geometry","#93c5fc","Visibility, acceleration structures, geometry buffers and sun depth"),
+            ("GI capture","#f9bb82","Surface lighting capture or voxelization"),
+            ("Bounce","#ff899f","Diffuse transport in the surface cache or voxel field"),
+            ("Gather","#c6abff","Ray gathering from the surface cache"),
+            ("Shading","#73e2be","Direct lighting, material and environment evaluation"),
+            ("Filter","#d8da79","Ambient occlusion, denoising, resolve and temporal upscaling"),
+            ("Air","#86dfef","Sky, scattering and fog"),
+            ("Lens","#dfa6d3","Exposure, bloom, lens effects, motion blur and focus"),
+            ("Other","#b3b7c1","Transfers, output, picking and remaining GPU work")
+        ];
+        internal PassChart()
+        {
+            foreach (var (_,color,hint) in stages)
+            {
+                var brush=Brush(color);
+                var block=new Border{Background=brush};
+                bar.ColumnDefinitions.Add(new ColumnDefinition());
+                Grid.SetColumn(block,labels.Count);
+                bar.Children.Add(block);
+                var label=Label("",12,brush).Hint(hint);
+                label.Margin=new(0,0,16,2);
+                labels.Add(label);
+                legend.Children.Add(label);
+            }
+            Root=Column(bar,legend);
+            Root.IsVisible=false;
+        }
+        internal void Set(ViewStatistics sample)
+        {
+            Root.IsVisible=sample.GpuMs>0;
+            if (!Root.IsVisible) return;
+            var p=sample.Passes;
+            ReadOnlySpan<double> times=[p.GeometryMs,p.CaptureMs,p.BounceMs,p.GatherMs,p.ShadingMs,p.FilterMs,
+                p.AtmosphereMs,p.LensMs,p.OtherMs];
+            for (int i=0;i<times.Length;i++)
+            {
+                double ms=times[i];
+                bar.ColumnDefinitions[i].Width=new GridLength(ms,GridUnitType.Star);
+                labels[i].IsVisible=ms>0;
+                labels[i].Text=$"{stages[i].Name}  {ms.ToString(ms<.1 ? "F3" : "F2")} ms";
+            }
+        }
     }
 
     private sealed class FrameGraph : Control
@@ -220,7 +275,7 @@ internal sealed class ProfilerPanel : IDisposable
                 }
                 c.DrawGeometry(null,pen,path);
             }
-            Trace(delivery,f=>f.IntervalMs,true);Trace(worker,f=>f.DrawMs);Trace(gpu,f=>f.Renderer.GpuMs);
+            Trace(delivery,f=>f.IntervalMs,true);Trace(worker,f=>f.DrawMs);Trace(gpu,f=>f.Renderer.GpuMs,true);
             if (current>=0) c.DrawLine(cross,new(X(current),0),new(X(current),h));
         }
     }

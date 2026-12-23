@@ -90,6 +90,10 @@ internal static partial class Checks
                 data.Ticks.All(t=>t.Mode=="scripts") && data.Summary.FixedTicks.Capture.Mode=="phases","History rollover or restore.");
             Require(view.Samples>200 && view.Interval.Count>200 && view.Gpu.MedianMs>0 && view.UiCpu.Count>0 && view.UiGpu.Count>0 &&
                 data.Frames.Any(f=>f.Renderer.Allocated>0 && f.UI.Instances>0),"Missing GPU or UI statistics.");
+            Require(data.Frames.Where(f=>f.Renderer.GpuMs>0).All(f=>
+                Math.Abs(f.Renderer.Passes.TotalMs-f.Renderer.GpuMs)<.00001) &&
+                data.Frames.Any(f=>f.Renderer.LightingMode==LightingPath.RasterVoxels &&
+                    f.Renderer.Passes.ShadingMs>0 && f.Renderer.RasterWidth>0),"Incomplete GPU breakdown");
             var stored=File.ReadAllBytes(At("Gallery.json"));
             try {await capture.Save(At("Gallery.json"),default);throw new Exception("Overwrote profile.");}
             catch(IOException) {}

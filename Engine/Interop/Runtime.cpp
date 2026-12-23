@@ -759,6 +759,13 @@ int32_t cosmic_view_stats(CosmicViewport* view, CosmicViewStats* output) {
     });
 }
 
+int32_t cosmic_view_profile(CosmicViewport* view, CosmicViewProfile* output, uint32_t bytes) {
+    return protect([&] {
+        require(view && output && bytes==sizeof(*output),"Invalid viewport profile destination");
+        *output = view->profile();
+    });
+}
+
 void cosmic_view_close(CosmicViewport* view) { delete view; }
 uint32_t cosmic_view_errors() { return cosmic::Renderer::validationErrors(); }
 

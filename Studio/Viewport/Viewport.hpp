@@ -35,6 +35,7 @@ struct CosmicViewport final {
     void previewLighting(CosmicStamp expected, const cosmic::scene::EnvironmentSettings& settings);
     CosmicViewFrame draw(const CosmicViewRequest& request, std::span<uint32_t> pixels);
     CosmicViewStats statistics() const;
+    CosmicViewProfile profile() const;
     void timings(bool enabled);
     CosmicCanvasStats canvasStats() const;
     CosmicViewPoint point(bool nearest);
@@ -58,6 +59,9 @@ private:
     cosmic::trace::Ids observationIds{};
     cosmic::RendererOptions options;
     double gpuMs = -1;
+    uint32_t lightingMode{};
+    bool timestamps{};
+    CosmicGpuTimes gpuTimes{};
     cosmic::ui::Transfer canvasTransfer;
     cosmic::OffscreenTarget size{};
     std::shared_ptr<const cosmic::scene::AssetCatalog> catalog;

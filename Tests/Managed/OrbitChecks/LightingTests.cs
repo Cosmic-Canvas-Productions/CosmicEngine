@@ -109,12 +109,18 @@ internal static partial class Checks
             Require(Read()==golden && !s.Dirty && pane.Value==golden,"Reload did not restore scene lighting");
             await Frame(host.Game,"Reopened");
             var start=host.Game.Settings;
-            Require(start.Quality==RenderQuality.High,"Unexpected starting preview quality");
+            Require(start.Quality==RenderQuality.High && !start.Raster,"Unexpected starting preview quality");
             stamp=p.State.Revision;
             foreach (var level in new[]{RenderQuality.Performance,RenderQuality.Balanced,RenderQuality.Ultra,RenderQuality.High})
             {
-                host.Game.Configure(start with {Quality=level});
+                host.Game.Configure(start with {Quality=level,Statistics=true});
                 await Frame(host.Game,level.ToString());
+                var stats=host.Game.Statistics;
+                Require(stats.RasterWidth>0 && stats.RasterHeight>0 && (level==RenderQuality.Performance ?
+                    stats.RasterWidth<1280 && stats.RasterHeight<720 : stats.RasterWidth==1280 && stats.RasterHeight==720),
+                    "Reported viewport resolution disagrees with quality");
+                Require(stats.Timestamps==0 ? stats.GpuMs<0 : stats.GpuMs>0 && stats.Passes.ShadingMs>0 &&
+                    Math.Abs(stats.GpuMs-stats.Passes.TotalMs)<.00001,"Missing or double-counted GPU work");
                 Require(!s.Dirty && p.State.Revision==stamp && Read()==golden && host.Scene.Settings.Quality==RenderQuality.High,
                     "Game quality changed the scene or Scene view");
             }
@@ -122,6 +128,16 @@ internal static partial class Checks
                 .SequenceEqual(File.ReadAllBytes(Path.Combine(folder,"High.screen.png"))),"High failed to restore the saved view");
             Require(!File.ReadAllBytes(Path.Combine(folder,"Performance.screen.png"))
                 .SequenceEqual(File.ReadAllBytes(Path.Combine(folder,"High.screen.png"))),"Performance mode failed to change sampling");
+            host.Game.Configure(start with {Raster=true,Statistics=true});
+            await Frame(host.Game,"Raster");
+            var raster=host.Game.Statistics;
+            Require(!s.Dirty && p.State.Revision==stamp && host.Game.Settings.Raster && !host.Scene.Settings.Raster &&
+                raster.LightingMode==LightingPath.RasterVoxels && raster.Passes.GatherMs==0,
+                "Per-view raster mode did not select voxel lighting or modified the scene");
+            host.Game.Configure(start);
+            await Frame(host.Game,"Restored");
+            Require(File.ReadAllBytes(Path.Combine(folder,"Restored.screen.png"))
+                .SequenceEqual(File.ReadAllBytes(Path.Combine(folder,"High.screen.png"))),"Changing the lighting path lost the saved view");
             Require(failures.Count==0,string.Join(", ",failures));
             Console.WriteLine("Passed Studio lighting, live preview, stale and cancelled gestures, history, save and Game view.");
         });

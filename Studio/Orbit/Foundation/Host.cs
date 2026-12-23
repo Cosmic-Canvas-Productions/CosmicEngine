@@ -13,9 +13,33 @@ internal readonly record struct DisplayRequest(uint Width, uint Height, uint Fla
     internal const uint Free = 1, Pick = 2, Cut = 4, Snapshot = 8, Orthographic=256;
 }
 
+internal enum LightingPath : uint { RasterSky, RasterVoxels, RaySky, RayCache, Diagnostic }
+
+[StructLayout(LayoutKind.Sequential)]
+internal readonly record struct GpuTimes(double GeometryMs,double CaptureMs,double BounceMs,double GatherMs,
+    double ShadingMs,double FilterMs,double AtmosphereMs,double LensMs,double OtherMs)
+{
+    internal double IndirectMs=>CaptureMs+BounceMs+GatherMs;
+    internal double TotalMs=>GeometryMs+IndirectMs+ShadingMs+FilterMs+AtmosphereMs+LensMs+OtherMs;
+}
+
 [StructLayout(LayoutKind.Sequential)]
 internal readonly record struct ViewStatistics(ulong Submission,ulong Allocated,ulong TransientBytes,
-    double GpuMs,double FenceMs,double CaptureMs,uint UploadCount,uint PickDraws,uint SkinnedVertices,uint ViewPhase);
+    double GpuMs,double FenceMs,double CaptureMs,uint UploadCount,uint PickDraws,uint SkinnedVertices,uint ViewPhase,
+    uint RasterWidth,uint RasterHeight,LightingPath LightingMode,uint Timestamps,GpuTimes Passes)
+{
+    public string Lighting=>LightingMode switch
+    {
+        LightingPath.RasterSky=>"Raster · sky",
+        LightingPath.RasterVoxels=>"Raster · voxel GI",
+        LightingPath.RaySky=>"Ray tracing · sky",
+        LightingPath.RayCache=>"Ray tracing · surface GI",
+        _=>"Diagnostic"
+    };
+    internal string GpuTime=>Timestamps==0 ? "unavailable" : GpuMs>=0 ? $"{GpuMs:0.00} ms" : "pending";
+    internal string Resolution(int width,int height)=>RasterWidth!=0 && (RasterWidth!=width || RasterHeight!=height)
+        ? $"{RasterWidth}×{RasterHeight} → {width}×{height}" : $"{width}×{height}";
+}
 
 [StructLayout(LayoutKind.Sequential)]
 internal readonly record struct DragPose(Revision Expected, ulong Object, Matrix4x4 Local);
@@ -38,7 +62,7 @@ internal static unsafe partial class Host
     private const string Library = "CosmicNative";
     internal static void Verify()
     {
-        if (sizeof(Pose) != 40 || sizeof(DisplayRequest) != 64 || sizeof(DisplayFrame) != 80 || sizeof(ViewStatistics)!=64 ||
+        if (sizeof(Pose) != 40 || sizeof(DisplayRequest) != 64 || sizeof(DisplayFrame) != 80 || sizeof(ViewStatistics)!=152 ||
             sizeof(ViewMotion)!=40 || sizeof(CharacterFrame)!=48 || sizeof(UiCommand)!=64 ||
             sizeof(Batch) != 40 || sizeof(ControlBinding) != 4 || sizeof(TickInput) != 24 || sizeof(DragPose)!=96 ||
             sizeof(ControllerState)!=16)
@@ -59,7 +83,7 @@ internal static unsafe partial class Host
         uint count, out DisplayFrame frame);
     [LibraryImport(Library)] internal static partial void cosmic_view_close(nint view);
     [LibraryImport(Library)] internal static partial uint cosmic_view_errors();
-    [LibraryImport(Library)] internal static partial int cosmic_view_stats(nint view,out ViewStatistics statistics);
+    [LibraryImport(Library)] internal static partial int cosmic_view_profile(nint view,out ViewStatistics statistics,uint bytes);
     [LibraryImport(Library)] internal static partial int cosmic_view_timings(nint view,uint enabled);
 
     [LibraryImport(Library)] internal static partial int cosmic_studio_clock(ControlBinding* keys, uint count, out nint clock);
@@ -180,7 +204,7 @@ internal sealed unsafe partial class Display : IDisposable
     internal ViewStatistics Statistics()
     {
         ObjectDisposedException.ThrowIf(view==0,this);
-        Native.Check(Host.cosmic_view_stats(view,out var stats));
+        Native.Check(Host.cosmic_view_profile(view,out var stats,(uint)sizeof(ViewStatistics)));
         return stats;
     }
 

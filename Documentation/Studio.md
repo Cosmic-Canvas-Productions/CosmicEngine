@@ -80,7 +80,9 @@ Use Q to pick or draw a box over mesh bounds centers. Ctrl or Shift extends the 
 
 **Preview** sets a Game view's independent lighting quality, render size, frame limit and diagnostic overlay. **Full screen** chooses the display. Shift+Esc releases input and returns a full-screen window to its tab. Main-window Play remains available.
 
-Choose **Lighting quality** in Scene's **Perspective** menu or Game's **Preview** menu. Each lit view keeps its own preference in the layout. Quality changes leave the scene, camera settings and other views untouched. Turn on **Rendering statistics** to see how much GPU time a view uses.
+Choose **Lighting quality** in Scene's **Perspective** menu or Game's **Preview** menu. Each lit view keeps its own preference in the layout. Quality changes leave the scene, camera settings and other views untouched. **Use raster lighting** previews the path available without hardware ray queries, including [voxel lighting](Transport.md#indirect-lighting-without-ray-queries) on supported devices. Turn it off to return to automatic selection. Launching Studio with `--raster` forces raster lighting in every view.
+
+**Rendering statistics** shows the active lighting path, internal and output resolutions, GPU time and allocated memory. **GI passes** adds the time spent on surface capture or voxelization, indirect transport and ray gathering. A static view can reuse the lighting data for free on that frame. **Shading** includes the cost of applying lighting at visible surfaces. The **Tools → Profiler** timeline shows the distribution of GPU time below the selected frame. Move the pointer across the timeline or use the arrow keys to inspect a spike. Hover over the colored labels for details. The saved JSON includes each group in `renderer.passes`. The top-level `renderer.captureMs` measures host readback. The GPU capture time is `renderer.passes.captureMs`.
 
 | Choice | Internal resolution | Lighting | Player argument |
 | --- | --- | --- | --- |

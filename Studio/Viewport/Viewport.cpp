@@ -9,6 +9,7 @@
 #include <limits>
 #include <mutex>
 #include <stdexcept>
+#include <string_view>
 
 namespace {
 using namespace cosmic;
@@ -26,6 +27,26 @@ CameraPose decode(const CosmicViewCamera& source) {
 CosmicViewCamera encode(const CameraPose& pose) {
     return {pose.eye.x,pose.eye.y,pose.eye.z,pose.target.x,pose.target.y,pose.target.z,
             pose.up.x,pose.up.y,pose.up.z,pose.verticalFovRadians};
+}
+
+// Partition each GPU timestamp exactly once. Keep unknown passes visible in
+// Other so new frame graph work cannot silently disappear from the total.
+double& category(CosmicGpuTimes& t, std::string_view name) {
+    if (!name.starts_with("cosmic.")) return t.otherMs;
+    name.remove_prefix(7);
+    if (name=="surfaceCapture" || name=="voxelize") return t.captureMs;
+    if (name=="surfaceTransport" || name=="voxelLighting") return t.bounceMs;
+    if (name=="gather") return t.gatherMs;
+    if (name=="lighting" || name=="forward" || name=="directLight" || name=="pathTrace") return t.shadingMs;
+    if (name.starts_with("lightFilter") || name=="lightHistory" || name.starts_with("gtao") ||
+        name.starts_with("temporal") || name=="resolve") return t.filterMs;
+    if (name.starts_with("fog") || name=="atmosphere" || name=="mediumTransport") return t.atmosphereMs;
+    if (name.starts_with("bloom") || name.starts_with("defocus") || name.starts_with("motion") ||
+        name.starts_with("localExposure") || name=="eyeAdaptation" || name=="lens" ||
+        name=="meter" || name=="resetMeter") return t.lensMs;
+    if (name=="gbuffer" || name=="cull" || name=="visibility" || name=="rayScene" ||
+        name=="depthPyramid" || name=="sun" || name=="decalHistory" || name=="uploadPose") return t.geometryMs;
+    return t.otherMs;
 }
 } // namespace
 
@@ -179,10 +200,21 @@ void CosmicViewport::build(const CosmicViewSource& input, OffscreenTarget output
     if (renderer) renderer->replaceGeometry(geometry,shaders);
     else {
         auto setup=options;
+        // Enable the callback once the device has reported timestamp support.
+        setup.onTimings = {};
         if (prepared) setup.allocationLimit=input.gpuBytes;
         renderer = std::make_unique<Renderer>(output,geometry,shaders,setup);
         size = output;
     }
+    const auto info=renderer->info();
+    timestamps=info.timestamps;
+    if (timestamps && options.onTimings) renderer->setTimingCallback(options.onTimings);
+    lightingMode=options.debug!=DebugView::Lit ? COSMIC_LIGHT_DIAGNOSTIC :
+                 info.voxelLighting ? COSMIC_LIGHT_RASTER_VOXELS :
+                 info.surfaceCache ? COSMIC_LIGHT_RAY_CACHE :
+                 info.rays!=RayMode::Off ? COSMIC_LIGHT_RAY_SKY : COSMIC_LIGHT_RASTER_SKY;
+    gpuMs=-1;
+    gpuTimes={};
     catalog = input.catalog;
     model = std::move(next.bound);
     if (prepared) prepared->releaseUpload();
@@ -299,20 +331,30 @@ void CosmicViewport::timings(bool enabled) {
     TimingCallback callback;
     if (enabled) callback = [this](std::span<const PassTiming> passes) {
         gpuMs = 0;
-        for (const auto& pass : passes) gpuMs += pass.milliseconds;
+        gpuTimes = {};
+        for (const auto& pass : passes) {
+            gpuMs += pass.milliseconds;
+            category(gpuTimes,pass.name) += pass.milliseconds;
+        }
     };
-    if (renderer) renderer->setTimingCallback(callback);
+    if (renderer && timestamps) renderer->setTimingCallback(callback);
     options.onTimings = std::move(callback);
     gpuMs = -1;
+    gpuTimes = {};
     canvasTransfer = {};
 }
 
 CosmicViewStats CosmicViewport::statistics() const {
+    return profile().stats;
+}
+
+CosmicViewProfile CosmicViewport::profile() const {
     if (!renderer) throw std::logic_error("The viewport has not rendered");
     const auto scene = renderer->sceneStats();
     const auto memory = renderer->memoryStats();
-    return {scene.submissionId,memory.allocatedBytes(),memory.transientBytes,gpuMs,scene.host.wait,
-            scene.host.capture,scene.instanceUploads,scene.pickDraws,scene.skinnedVertices,scene.viewPhase};
+    return {{scene.submissionId,memory.allocatedBytes(),memory.transientBytes,gpuMs,scene.host.wait,
+             scene.host.capture,scene.instanceUploads,scene.pickDraws,scene.skinnedVertices,scene.viewPhase},
+            memory.rasterWidth,memory.rasterHeight,lightingMode,uint32_t(timestamps),gpuTimes};
 }
 
 void CosmicViewport::exclude(std::span<const uint64_t> ids) {

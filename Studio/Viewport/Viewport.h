@@ -59,6 +59,17 @@ typedef struct CosmicViewStats {
     uint32_t uploadCount, pickDraws, skinnedVertices, viewPhase;
 } CosmicViewStats;
 COSMIC_API int32_t cosmic_view_stats(CosmicViewport*, CosmicViewStats*);
+enum { COSMIC_LIGHT_RASTER_SKY, COSMIC_LIGHT_RASTER_VOXELS, COSMIC_LIGHT_RAY_SKY,
+       COSMIC_LIGHT_RAY_CACHE, COSMIC_LIGHT_DIAGNOSTIC };
+typedef struct CosmicGpuTimes {
+    double geometryMs, captureMs, bounceMs, gatherMs, shadingMs, filterMs, atmosphereMs, lensMs, otherMs;
+} CosmicGpuTimes;
+typedef struct CosmicViewProfile {
+    CosmicViewStats stats;
+    uint32_t rasterWidth, rasterHeight, lightingMode, timestamps;
+    CosmicGpuTimes passes;
+} CosmicViewProfile;
+COSMIC_API int32_t cosmic_view_profile(CosmicViewport*, CosmicViewProfile*, uint32_t bytes);
 COSMIC_API int32_t cosmic_view_timings(CosmicViewport*, uint32_t enabled);
 typedef struct CosmicCanvasStats {
     double prepareMs, gpuMs, coveredPixels;
