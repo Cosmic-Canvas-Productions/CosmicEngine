@@ -19,6 +19,9 @@ float3 averageScattering(RayMaterial m, out float3 transmitted, out float3 singl
     float3 dry = broadAlbedo(f0,rho,mean.xyxy);
     single = singleAlbedo(f0,mean)*(1-m.layer);
     if (m.layer <= 0) return dry;
+    // The film interface still reflects lamp light even when the
+    // substrate absorbs everything. Transmission also includes losses.
+    single += m.layer*asfloat(grid[0].moving.w);
     // Integrate over both hemispheres. Shiny camera-dependent terms
     // are evaluated at a ray hit and never written into the diffuse field.
     float3 transmission = grid[0].filmMean.rgb;
@@ -234,13 +237,13 @@ float3 fallbackLight(RayContact hit, float3 p, float3 d, uint points, inout Samp
     RayMaterial m = rayMaterial(hit,d,clamp(0.02*hit.t,0.005,0.16));
     // Mesh lights are integrated explicitly at the receiving vertex.
     if (m.kind == 5) return 0;
+    float3 lamps;
+    float3 incident = uncoveredHemisphere(m,p,points,rng,lamps);
     float3 back, single;
     float3 front = averageScattering(m,back,single);
-    // Match the resident card. The dry lobe's hemispherical average
+    // Match the resident card. The hemispherical single-scatter average
     // applies to lamps only. Sheets already include it in front.
-    float3 lamps;
-    float3 value = front*uncoveredHemisphere(m,p,points,rng,lamps);
-    value += single*lamps;
+    float3 value = front*incident + single*lamps;
     if (sheetKind(m.kind) && any(back > 0)) {
         m.face = -m.face;
         m.n = -m.n;

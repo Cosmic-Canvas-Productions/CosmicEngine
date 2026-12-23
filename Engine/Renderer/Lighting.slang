@@ -31,7 +31,7 @@ struct LightGrid {
     float4 fogCenter;
     float4 film, filmMean, filmRecycle;
     float4 filmDirections[128];
-    uint4 moving;
+    uint4 moving; // xy = changed lamps, z = bound geometry, w = projected film reflectance (float)
     EmitterProjection projections[64];
 };
 [[vk::binding(2, 1)]] StructuredBuffer<LightGrid> grid;

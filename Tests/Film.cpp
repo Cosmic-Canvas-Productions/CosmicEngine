@@ -93,6 +93,23 @@ void testWaterFilm() {
               << ", absorbing bounce series " << loss << '\n';
     expect(error < 0.002 && furnace < 0.002 && loss < 0.00015, "Layered water energy regression");
     expect(tinted.mean.x > tinted.mean.y && tinted.mean.y > tinted.mean.z, "Absorption channel order");
+    // The local-light estimate integrates the interface over projected
+    // solid angle. Absorption changes transmission, never reflection.
+    FilmCache coat;
+    (void)coat.update(film);
+    const float reflected = coat.meanReflection();
+    const auto tau = film.absorption;
+    film.absorption = {};
+    const auto& clear = coat.update(film);
+    expect(reflected > 0 && std::abs(reflected+clear.mean.x-1) < 2e-6f &&
+           std::abs(reflected-coat.meanReflection()) < 2e-6f, "Incorrect projected water reflectance");
+    film.absorption = tau;
+    film.coverage = 0;
+    (void)coat.update(film);
+    expect(coat.meanReflection() == 0, "Dry surface retained water reflection");
+    film.coverage = 1;
+    (void)coat.update(film);
+    expect(coat.meanReflection() == reflected, "Water reflection lost after reactivation");
     FilmCache cache;
     auto first = cache.update(film);
     film.coverage = 0;

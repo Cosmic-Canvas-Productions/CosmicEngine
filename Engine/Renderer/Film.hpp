@@ -33,6 +33,9 @@ struct FilmTable {
     explicit FilmTable(const WaterFilm& film);
     FilmTable() = default;
     glm::vec4 sample(float cosine) const;
+private:
+    friend class FilmCache;
+    float integrate(const WaterFilm& film);
 };
 static_assert(sizeof(FilmTable) == (3 + FilmTable::count) * 16);
 
@@ -41,9 +44,11 @@ static_assert(sizeof(FilmTable) == (3 + FilmTable::count) * 16);
 class FilmCache {
 public:
     const FilmTable& update(const WaterFilm& film);
+    float meanReflection() const { return response.settings.x > 0 ? reflection : 0; }
 private:
     std::optional<WaterFilm> previous;
     FilmTable response;
+    float reflection{};
 };
 
 } // namespace cosmic

@@ -224,8 +224,10 @@ void LightGrid::movement(const LightState& previous, uint64_t changed) {
 
 void LightGrid::build(const Lighting& lighting, const glm::mat4& camera, const Environment::Header& sky,
                       FilmCache* films) {
-    film = films ? films->update(lighting.film) : FilmTable(lighting.film);
-    moving = {0,0,uint32_t(lighting.emitterScene != 0),0};
+    std::optional<FilmCache> temporary;
+    if (!films) films = &temporary.emplace();
+    film = films->update(lighting.film);
+    moving = {0,0,uint32_t(lighting.emitterScene != 0),std::bit_cast<uint32_t>(films->meanReflection())};
     if (lighting.points.size() > capacity) throw std::length_error("At most 64 point lights per view");
     if (!(lighting.sunLux >= 0 && lighting.sunLux <= 1e6f && lighting.skyLux >= 0 && lighting.skyLux <= 1e6f &&
           lighting.emissionScale >= 0 && lighting.emissionScale <= 1000 &&

@@ -5,6 +5,7 @@
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
+#include <glm/ext/matrix_transform.hpp>
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
@@ -184,7 +185,7 @@ void chartTest(RenderPath path, RayMode ray, bool cache, unsigned workers, bool 
 // the camera goes via the conductor behind the eye. Give the conductor
 // more texels than the small budget can hold, keeping the matte card
 // resident. Missing GI coverage must not discard the metal's lamp lobe.
-double reflectedSpot(uint32_t budget) {
+std::array<double,2> reflectedSpot(uint32_t budget) {
     constexpr float s = .25f;
     const std::array<Vertex,4> cardVertices{{
         {{-s,-s,0},{0,0,1},{0,0}},{{s,-s,0},{0,0,1},{1,0}},
@@ -197,12 +198,15 @@ double reflectedSpot(uint32_t budget) {
     const std::array<uint8_t,4> paint{150,150,150,255}, color{240,225,182,255};
     const std::array<uint8_t,4> matte{128,128,255,0}, metal{128,128,176,255};
     const std::array layers{TextureLayer{{1,paint},{1,matte}},TextureLayer{{1,color},{1,metal}}};
-    const std::array table{opaque(0),opaque(1)};
+    const std::array table{opaque(0),opaque(1,{.wettable=1})};
     Model model(sources,layers,table,48);
     auto geometry = model.geometry();
     auto world = model.createScene();
-    (void)world->add(0,glm::mat4(1),std::array{0u});
-    (void)world->add(1,glm::mat4(1),std::array{1u});
+    // Tilt both cards together so the reflector faces up and can hold a film.
+    const auto turn = glm::rotate(glm::mat4(1),glm::radians(77.f),glm::vec3(1,0,0));
+    const glm::vec3 axis = turn[2];
+    (void)world->add(0,turn,std::array{0u});
+    (void)world->add(1,turn,std::array{1u});
     RendererOptions opts;
     opts.path = RenderPath::Visibility;
     opts.rays = RayMode::Automatic;
@@ -214,23 +218,29 @@ double reflectedSpot(uint32_t budget) {
     opts.validate = true;
     opts.pipelineCacheDirectory = "StationaryPipelines";
     Renderer renderer(target,geometry,shaders(geometry),opts);
-    auto view = View{{0,0,.25f},{0,0,0},glm::radians(56.f),0};
+    auto view = View{.25f*axis,{0,0,0},glm::radians(56.f),0};
     view.lighting.sunLux = view.lighting.skyLux = 0;
     view.lighting.ev100 = 8;
-    const SpotCone cone{{0,0,1},glm::radians(50.f),glm::radians(72.f)};
-    auto light = spotLight({0,0,.10f},cone,1700,blackbody(3650),8,.012f);
+    const SpotCone cone{axis,glm::radians(50.f),glm::radians(72.f)};
+    auto light = spotLight(.10f*axis,cone,1700,blackbody(3650),8,.012f);
     view.lighting.points = {&light,1};
-    const auto image = expose(renderer,*world,view,24);
+    const auto reflected = [&](float wet) {
+        view.lighting.film.coverage = wet;
+        const auto image = expose(renderer,*world,view,24);
+        double total = 0;
+        for (const auto& rgb : image.rgb) total += LinearCapture::luma(rgb);
+        return total/image.rgb.size();
+    };
+    const double mean = reflected(0), partial = reflected(.5f), coated = reflected(1);
     const auto stats = renderer.sceneStats();
-    double total = 0;
-    for (const auto& rgb : image.rgb) total += LinearCapture::luma(rgb);
-    const double mean = total/image.rgb.size();
     std::cout << "Conductor budget " << budget << " MiB, " << stats.surfaceTexels
               << "/" << stats.surfaceDemand << " resident, capacity " << stats.surfaceCapacity
-              << ", mean reflected luminance " << mean << std::endl;
+              << ", reflected luminance " << mean << ", partial " << partial << ", coated " << coated << std::endl;
     require(stats.surfaceTexels > 0 && (stats.surfaceTexels < stats.surfaceDemand) == (budget == 1),
             "Conductor residency test failed to exercise both paths");
-    return mean;
+    require(coated > .025*mean && coated < .20*mean && std::abs(partial-.5*(mean+coated)) < .04*mean,
+            "The projected lamp response did not follow water coverage");
+    return {mean,coated};
 }
 
 // Exercise the exact FP32 irradiance checkpoint. A 64-light list can
@@ -324,10 +334,11 @@ Images checkpointSeries(RayMode ray, bool local, bool constrained) {
 void checkStationaryLights() {
     SDL_SetMainReady();
     if (!SDL_Init(0)) throw std::runtime_error(SDL_GetError());
-    const double resident = reflectedSpot(8);
-    const double missing = reflectedSpot(1);
-    require(resident > .001 && std::abs(missing/resident-1) < .15,
-            "Missing surface chart changed the conductor reflected lamp energy");
+    const auto resident = reflectedSpot(8);
+    const auto missing = reflectedSpot(1);
+    for (size_t i=0;i<resident.size();++i)
+        require(resident[i] > .0001 && std::abs(missing[i]/resident[i]-1) < .15,
+                "Missing surface chart changed the conductor reflected lamp energy");
     for (const auto ray : {RayMode::Automatic,RayMode::Software}) {
         const auto reference = checkpointSeries(ray,false,false);
         for (bool constrained : {false,true}) {

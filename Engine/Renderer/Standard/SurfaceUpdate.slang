@@ -230,7 +230,7 @@ void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     float3 transmission, single;
     float3 front = averageScattering(m,transmission,single);
     // Lamp direction is lost at capture. Retain the hemispheric mean
-    // of the dry single-scatter lobe. Sunlight has a directional term
+    // of the dry and coated single-scatter lobes. Sunlight has a directional term
     // evaluated separately at the hit. Sheets store incident energy.
     float3 solarResponse = sheet ? float3(1) : front;
     float3 lampResponse = solarResponse + single;

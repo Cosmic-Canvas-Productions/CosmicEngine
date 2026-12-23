@@ -38,10 +38,12 @@ void WaterFilm::validate() const {
                                     "0.05..1, IOR 1.01..2.5, thickness 0..100 mm and absorption 0..1e6/m");
 }
 
-FilmTable::FilmTable(const WaterFilm& film) {
+FilmTable::FilmTable(const WaterFilm& film) { integrate(film); }
+
+float FilmTable::integrate(const WaterFilm& film) {
     film.validate();
     settings = parameters(film);
-    if (!film.coverage) return;
+    if (!film.coverage) return 0;
     const double eta = film.ior, inv = 1.0 / (eta*eta);
     const double alpha = double(film.roughness) * film.roughness;
     const auto tau = glm::dvec3(film.absorption) * double(film.thickness);
@@ -57,18 +59,21 @@ FilmTable::FilmTable(const WaterFilm& film) {
     // muInside d(muInside) = muOutside d(muOutside) / eta^2.
     const double critical = std::sqrt(1-inv);
     glm::dvec3 transmission(0), internal(0);
+    double reflection = 0;
     constexpr int steps = 4096;
     for (int i = 0; i < steps; ++i) {
         const double mu = (i + 0.5) / steps;
         const double inside = std::sqrt(1 - (1-mu*mu)*inv);
         const double weight = 2*mu / steps;
         const auto f = sample(float(mu));
+        reflection += weight * f.a;
         transmission += weight * glm::dvec3(f);
         internal += weight * (inv * double(f.a) * glm::exp(-2.0*tau / inside)
                             + (1-inv) * glm::exp(-2.0*tau / (critical*mu)));
     }
     mean = glm::vec4(transmission, inv);
     recycle = glm::vec4(internal, eta);
+    return float(reflection);
 }
 
 glm::vec4 FilmTable::sample(float cosine) const {
@@ -82,7 +87,7 @@ const FilmTable& FilmCache::update(const WaterFilm& film) {
     if (film.coverage > 0 && (!previous || previous->roughness != film.roughness ||
             previous->ior != film.ior || previous->thickness != film.thickness ||
             previous->absorption != film.absorption)) {
-        response = FilmTable(film);
+        reflection = response.integrate(film);
         previous = film;
     }
     response.settings = parameters(film);

@@ -61,7 +61,7 @@ struct LightGrid {
     std::array<glm::uvec2, width * height * slices> masks;
     Fog fog;
     FilmTable film;
-    glm::uvec4 moving{}; // xy = changed local sources, z = bound emissive geometry
+    glm::uvec4 moving{}; // xy = changed local sources, z = bound geometry, w = projected film reflectance (float)
     std::array<EmitterProjection,capacity> projections;
 
     void movement(const LightState& previous, uint64_t changed);
