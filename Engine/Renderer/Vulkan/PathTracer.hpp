@@ -36,6 +36,8 @@ struct PathTracer {
     void record(VkCommandBuffer cmd, VkPipelineLayout layout, VkExtent2D extent, VkImageView output,
                 const glm::mat4& camera, const View& view, std::span<const VkDescriptorSet> sets,
                 const PathHistory& history) const;
+    void save(Device& device, VkImage accumulation, VkExtent2D extent,
+              const PathHistory& history, const char* filename) const;
     void destroy(Device& device);
 };
 

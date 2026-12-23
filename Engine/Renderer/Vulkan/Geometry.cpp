@@ -16,12 +16,47 @@ Device::StaticTransfer::~StaticTransfer() {
     owner->destroy(staging);
 }
 
+VkCommandBuffer Device::beginTransfer(StaticTransfer& batch) {
+    if (batch.owner) throw std::logic_error("Static transfer already in flight");
+    batch.owner=this;
+    VkCommandPoolCreateInfo pool{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+    pool.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
+    pool.queueFamilyIndex = family;
+    check(vkCreateCommandPool(handle, &pool, nullptr, &batch.pool), "Create transfer pool");
+    VkCommandBufferAllocateInfo alloc{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    alloc.commandPool = batch.pool;
+    alloc.commandBufferCount = 1;
+    VkCommandBuffer cmd{};
+    check(vkAllocateCommandBuffers(handle, &alloc, &cmd), "Allocate transfer command buffer");
+    VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    check(vkBeginCommandBuffer(cmd, &begin), "Begin transfer");
+    return cmd;
+}
+
+void Device::submitTransfer(StaticTransfer& batch, VkCommandBuffer cmd, bool wait) {
+    check(vkEndCommandBuffer(cmd), "End transfer");
+
+    VkFenceCreateInfo fence{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    check(vkCreateFence(handle, &fence, nullptr, &batch.done), "Create transfer fence");
+    VkCommandBufferSubmitInfo command{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
+    command.commandBuffer = cmd;
+    VkSubmitInfo2 submit{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
+    submit.commandBufferInfoCount = 1;
+    submit.pCommandBufferInfos = &command;
+    faults.check(vkQueueSubmit2(queue, 1, &submit, batch.done), "Submit transfer");
+    batch.submitted=true;
+    if (wait) {
+        faults.check(vkWaitForFences(handle, 1, &batch.done, VK_TRUE, UINT64_MAX), "Wait for transfer");
+        batch.submitted=false;
+    }
+}
+
 // Static streams go through one staging allocation and one startup submission.
 void Device::uploadStatic(std::span<const StaticUpload> streams, StaticTransfer* pending) {
     StaticTransfer immediate;
     auto& batch=pending ? *pending : immediate;
-    if (batch.owner) throw std::logic_error("Static transfer already in flight");
-    batch.owner=this;
+    const auto cmd=beginTransfer(batch);
     constexpr auto usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     size_t size = 0;
     for (const auto& stream : streams) {
@@ -38,18 +73,6 @@ void Device::uploadStatic(std::span<const StaticUpload> streams, StaticTransfer*
     }
     check(vmaFlushAllocation(allocator, batch.staging.allocation, 0, VK_WHOLE_SIZE), "Flush static staging");
 
-    VkCommandPoolCreateInfo pool{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
-    pool.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
-    pool.queueFamilyIndex = family;
-    check(vkCreateCommandPool(handle, &pool, nullptr, &batch.pool), "Create mesh pool");
-    VkCommandBufferAllocateInfo alloc{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
-    alloc.commandPool = batch.pool;
-    alloc.commandBufferCount = 1;
-    VkCommandBuffer cmd{};
-    check(vkAllocateCommandBuffers(handle, &alloc, &cmd), "Allocate mesh command buffer");
-    VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    check(vkBeginCommandBuffer(cmd, &begin), "Begin mesh upload");
     VkDeviceSize offset = 0;
     for (const auto& stream : streams) {
         const VkBufferCopy copies[] = {
@@ -77,20 +100,6 @@ void Device::uploadStatic(std::span<const StaticUpload> streams, StaticTransfer*
     dependency.memoryBarrierCount = 1;
     dependency.pMemoryBarriers = &visibility;
     vkCmdPipelineBarrier2(cmd, &dependency);
-    check(vkEndCommandBuffer(cmd), "End mesh upload");
-
-    VkFenceCreateInfo fence{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-    check(vkCreateFence(handle, &fence, nullptr, &batch.done), "Create mesh fence");
-    VkCommandBufferSubmitInfo command{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
-    command.commandBuffer = cmd;
-    VkSubmitInfo2 submit{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
-    submit.commandBufferInfoCount = 1;
-    submit.pCommandBufferInfos = &command;
-    faults.check(vkQueueSubmit2(queue, 1, &submit, batch.done), "Submit mesh upload");
-    batch.submitted=true;
-    if (!pending) {
-        faults.check(vkWaitForFences(handle, 1, &batch.done, VK_TRUE, UINT64_MAX), "Wait for mesh upload");
-        batch.submitted=false;
-    }
+    submitTransfer(batch,cmd,!pending);
 }
 } // namespace cosmic::vk

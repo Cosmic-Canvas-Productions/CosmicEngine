@@ -790,6 +790,9 @@ public:
     // Optional exposure uses the same fence as the pixels.
     void renderDisplay(const View& view, RenderScene& scene, std::span<uint32_t> output,
                        DisplayExposure* exposure = nullptr);
+    // Save the last published offscreen primary reference before display
+    // optics. This does not submit a new sample or change camera history.
+    void saveReferenceEXR(const char* filename);
     RendererInfo info() const;
     SceneStats sceneStats() const;
     // Poll between frames without waiting. Results retain the scene, library

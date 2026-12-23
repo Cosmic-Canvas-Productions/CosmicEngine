@@ -2667,6 +2667,16 @@ bool Renderer::render(const View& view, std::span<const Draw> draws, const char*
     return impl->render(impl->primary,view, draws, capture, nullptr);
 }
 
+void Renderer::saveReferenceEXR(const char* filename) {
+    impl->device.faults.requireActive();
+    const auto& vp = impl->primary;
+    if (!filename || !*filename || !vp.offscreen || !vp.reference || impl->pendingPresent ||
+        !impl->published(vp) || !vp.stats.pathSamples || vp.stats.pathSamples != vp.path.samples)
+        throw std::invalid_argument("A completed offscreen path-traced frame and EXR filename are required");
+    const auto& frame = vp.frames[1-vp.nextFrame];
+    impl->pathTracer.save(impl->device,frame.targets.hdr.handle,vp.extent,vp.path,filename);
+}
+
 void Renderer::renderDisplay(const View& view, RenderScene& scene, std::span<uint32_t> output,
                              DisplayExposure* exposure) {
     auto& primary = impl->primary;

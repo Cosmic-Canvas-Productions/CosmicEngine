@@ -731,9 +731,26 @@ void checkSunMap() {
             require(first != second,"Sun direction did not change lighting");
             render(false);
             if (rays && renderer.canPathTrace()) {
+                File raw;
+                raw.name += ".exr";
+                bool stale = false;
+                try { renderer.saveReferenceEXR(raw.name.c_str()); }
+                catch (const std::invalid_argument&) { stale = true; }
+                require(stale && !fs::exists(raw.name),"Real-time view exported a stale reference");
                 renderer.setPathTracing(true);
                 render(false);
                 require(renderer.sceneStats().pathSamples > 0,"Traced sun reused the deferred plan for the path camera");
+                require(renderer.render(view,*world,raw.name.c_str()),"Missing linear path frame");
+                const auto expected = raw.read();
+                const auto previous = renderer.sceneStats();
+                const auto bytes = renderer.memoryStats().allocatedBytes();
+                File copy;
+                copy.name += ".copy.exr";
+                renderer.saveReferenceEXR(copy.name.c_str());
+                require(copy.read() == expected && renderer.sceneStats().submissionId == previous.submissionId &&
+                        renderer.memoryStats().allocatedBytes() == bytes,"Reference export changed history or retained its readback");
+                render(false);
+                require(renderer.sceneStats().pathSamples == previous.pathSamples + 1,"Reference export interrupted accumulation");
                 renderer.setPathTracing(false);
                 render(false);
                 require(!renderer.sceneStats().pathSamples,"The deferred view retained path history");
