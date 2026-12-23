@@ -36,7 +36,7 @@ internal sealed class RenderQueue : IDisposable
     }
     internal readonly record struct Submission(DisplayRequest Draw,Revision World,ulong Camera,bool Game,DragPose Gesture,
         uint Style=0,bool Extend=false,ulong Sequence=0,ViewProbe? Probe=null,ulong[]? Excluded=null,
-        PosePreview? Pose=null,UiFrame? Design=null,bool PrepareOnly=false);
+        PosePreview? Pose=null,UiFrame? Design=null,bool PrepareOnly=false,LightingPreview? Lighting=null);
     internal readonly record struct Presentation(Submission Request,DisplayFrame Frame,uint[] Pixels,
         ReadOnlyMemory<UiTarget> Targets,double DrawMs,double TotalMs,ViewStatistics Stats,bool Shared,SurfacePoint Point,
         CanvasStatistics Canvas);
@@ -77,7 +77,7 @@ internal sealed class RenderQueue : IDisposable
             {
                 var match=other.Request;
                 if (!other.Retired && match.Draw==request.Draw && match.World==request.World && match.Style==request.Style &&
-                    match.Gesture==request.Gesture && match.Design==request.Design)
+                    match.Gesture==request.Gesture && match.Design==request.Design && match.Lighting==request.Lighting)
                 {
                     other.Sharing.Add(target);
                     return;
@@ -175,6 +175,7 @@ internal sealed class RenderQueue : IDisposable
                         Dispatch.UIThread.Post(()=>Complete(channel,null),DispatcherPriority.Render);
                         continue;
                     }
+                    if (request.Lighting is {} preview) display.PreviewLighting(preview);
                     if (request.Excluded is {Length:>0} mask && !request.Game) display.Exclude(mask);
                     channel.Frame=display.Draw(draw,channel.Pixels);
                     channel.Point=channel.Frame.Picked==0 ? default : display.Hit(request.Probe?.Nearest==true);

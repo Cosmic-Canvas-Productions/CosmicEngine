@@ -85,6 +85,7 @@ internal sealed partial class WorldView : IDisposable
         Root.PropertyChanged+=(_,e)=>{ if (e.Property==Visual.IsVisibleProperty) Schedule(); };
         Area.SizeChanged+=(_,_)=>{ CancelGesture(); overlay.InvalidateVisual(); Schedule(); };
         session.Tick+=Schedule;
+        session.LightingChanged+=LightChanged;
         if (game) session.TransformChanged+=GameTransformChanged;
         if (!Game) session.VisibilityChanged+=OnVisibility;
         session.Changed+=OnChanged;
@@ -138,6 +139,16 @@ internal sealed partial class WorldView : IDisposable
         Schedule();
     }
 
+    private void LightChanged()
+    {
+        if (Settings.Shading!=Shading.Lit || disposed) return;
+        ++CameraVersion;
+        // A cancelled drag must not publish the last in-flight preview.
+        if (session.LightPreview==null) epoch=CameraVersion;
+        dirty=true;
+        Schedule();
+    }
+
     // Paused MCP clients expect the same game camera and HUD as the player
     // even if the user's Scene tab is active. Render one exact revision with
     // the real Game channel, without selecting a tab or taking input.
@@ -187,12 +198,14 @@ internal sealed partial class WorldView : IDisposable
         uint flags=(snapshot ? DisplayRequest.Snapshot : 0u) | (camera!=null ? DisplayRequest.Free : 0u) |
             (pick!=null && pendingProbe?.Box==null ? DisplayRequest.Pick : 0u) | (cut ? DisplayRequest.Cut : 0u) |
             (Settings.Parallel ? DisplayRequest.Orthographic : 0u);
-        var request=new DisplayRequest((uint)renderWidth,(uint)renderHeight,flags,Settings.Shading!=Shading.Lit ? 1u :
+        var light=!state.Playing && Settings.Shading==Shading.Lit && session.LightPreview?.Stamp==state.Revision
+            ? session.LightPreview : null;
+        var request=new DisplayRequest((uint)renderWidth,(uint)renderHeight,flags,Settings.Shading!=Shading.Lit || light!=null ? 1u :
             cut || snapshot ? 8u :
             state.Playing || Navigating || transform.Object!=0 ? 1u : 3u,camera.GetValueOrDefault(),pick.GetValueOrDefault());
         var pose=!state.Playing && gesture==null && Audition?.Root.Expected==state.Revision ? Audition : null;
         queue.Submit(channel,new(request,state.Revision,CameraVersion,Game,pose?.Root ?? transform,Settings.Style|(profiling ? 65536u : 0),extendPick,
-            pickSequence,pendingProbe,state.Playing ? null : excluded,pose),reuseHidden:true);
+            pickSequence,pendingProbe,state.Playing ? null : excluded,pose,Lighting:light),reuseHidden:true);
         pendingProbe=null;
         cut=dirty=false;
         pick=null;
@@ -629,6 +642,7 @@ internal sealed partial class WorldView : IDisposable
         release.Stop();
         ExitFullScreen();
         session.Tick-=Schedule;
+        session.LightingChanged-=LightChanged;
         if (Game) session.TransformChanged-=GameTransformChanged;
         session.VisibilityChanged-=OnVisibility;
         session.Changed-=OnChanged;

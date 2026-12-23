@@ -24,6 +24,14 @@ typedef struct CosmicSceneLoad CosmicSceneLoad;
 typedef struct CosmicLevel CosmicLevel;
 typedef struct CosmicSceneCopy CosmicSceneCopy;
 typedef struct CosmicStamp { uint64_t generation, revision, tick; } CosmicStamp;
+/* Linear Rec.709 colors, radians for the sun and sky, degrees for bloom.
+   Tone maps in order are ACES, AgX, Filmic and Neutral. */
+typedef struct CosmicSceneEnvironment {
+    CosmicVector3 sunDirection, sunColor, skyTint;
+    float sunLux, skyLux, sunRadius, skyRotation, emissionScale, ev100;
+    float whiteBalance, tint, bloom, bloomAngle, vignette, sharpness;
+    uint32_t toneMap;
+} CosmicSceneEnvironment;
 /* Read-only engine diagnostics, all sizes in bytes. Zero gpuSubmission means
    no device sample. A zero GPU or streaming limit means no application cap.
    The driver figures are valid only when gpuReportsBudget is nonzero. */
@@ -513,6 +521,12 @@ COSMIC_API int32_t cosmic_scene_physics(CosmicRuntime* owner, CosmicStamp stamp,
                                         CosmicScenePhysics* output, uint32_t* present);
 COSMIC_API int32_t cosmic_set_scene_physics(CosmicRuntime* owner, CosmicStamp stamp,
                                             const CosmicScenePhysics* settings);
+// The getter supplies legacy defaults and present=0 for unauthored scenes.
+// Pass NULL to clear the block in one undoable edit.
+COSMIC_API int32_t cosmic_scene_environment(CosmicRuntime* owner, CosmicStamp stamp,
+                                            CosmicSceneEnvironment* output, uint32_t* present);
+COSMIC_API int32_t cosmic_set_scene_environment(CosmicRuntime* owner, CosmicStamp stamp,
+                                                const CosmicSceneEnvironment* settings);
 // Replace or remove each addressed body as one undoable edit.
 COSMIC_API int32_t cosmic_set_bodies(CosmicRuntime* owner, CosmicStamp stamp,
                                      const CosmicBodyEdit* items, uint32_t count);

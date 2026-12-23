@@ -46,6 +46,10 @@ static_assert(sizeof(CosmicProfilePage)==40 && offsetof(CosmicProfilePage,count)
 static_assert(sizeof(CosmicLogPage) == 32 && offsetof(CosmicLogPage,count) == 24);
 static_assert(sizeof(CosmicCreation) == 176 && offsetof(CosmicCreation,body)==168);
 static_assert(sizeof(CosmicBodyEdit)==96 && offsetof(CosmicBodyEdit,settings)==16);
+static_assert(sizeof(CosmicSceneEnvironment)==88 && sizeof(EnvironmentSettings)==sizeof(CosmicSceneEnvironment) &&
+              offsetof(EnvironmentSettings,sunLux)==offsetof(CosmicSceneEnvironment,sunLux) &&
+              offsetof(EnvironmentSettings,ev100)==offsetof(CosmicSceneEnvironment,ev100) &&
+              offsetof(EnvironmentSettings,toneMap)==offsetof(CosmicSceneEnvironment,toneMap));
 static_assert(sizeof(CosmicFieldPatch) == 40 && offsetof(CosmicFieldPatch,reset) == 24);
 static_assert(sizeof(CosmicFieldEdit) == 32 && offsetof(CosmicFieldEdit,fields) == 16);
 static_assert(sizeof(CosmicSnapshotKey) == 40);
@@ -694,6 +698,13 @@ int32_t cosmic_view_build(CosmicViewport* view, const CosmicViewSource* source, 
 }
 
 void cosmic_view_release(CosmicViewSource* source) { delete source; }
+
+int32_t cosmic_view_preview_lighting(CosmicViewport* view, CosmicStamp stamp, const CosmicSceneEnvironment* settings) {
+    return protect([&] {
+        require(view && settings,"Missing lighting preview");
+        view->previewLighting(stamp,std::bit_cast<EnvironmentSettings>(*settings));
+    });
+}
 
 int32_t cosmic_view_draw(CosmicViewport* view, const CosmicViewRequest* request, uint32_t* pixels,
                          uint32_t count, CosmicViewFrame* output) {
@@ -1834,6 +1845,24 @@ int32_t cosmic_set_scene_physics(CosmicRuntime* owner, CosmicStamp stamp, const 
         std::optional<PhysicsSettings> next;
         if (settings) next.emplace(*settings);
         session.setPhysics(session.revision(),next);
+    });
+}
+
+int32_t cosmic_scene_environment(CosmicRuntime* owner, CosmicStamp stamp,
+                                 CosmicSceneEnvironment* output, uint32_t* present) {
+    return command(owner,stamp,[&](Session& session) {
+        require(output && present,"Missing scene lighting destination");
+        const auto& saved=session.document().environment;
+        *output=std::bit_cast<CosmicSceneEnvironment>(saved.value_or(EnvironmentSettings{}));
+        *present=saved ? 1u : 0u;
+    });
+}
+
+int32_t cosmic_set_scene_environment(CosmicRuntime* owner, CosmicStamp stamp, const CosmicSceneEnvironment* settings) {
+    return command(owner,stamp,[&](Session& session) {
+        std::optional<EnvironmentSettings> next;
+        if (settings) next=std::bit_cast<EnvironmentSettings>(*settings);
+        session.setEnvironment(session.revision(),next);
     });
 }
 

@@ -26,16 +26,32 @@ inline auto meshSlots(const standard::Model& gallery) {
     return slots;
 }
 
-inline void illuminate(View& view, std::span<const PointLight> lights) {
-    view.lighting.daylight.direction = {-.81f,.94f,.32f};
-    view.lighting.daylight.color = {1.28f,.96f,.63f};
-    view.lighting.daylight.skyTint = {.53f,.78f,1.54f};
-    view.lighting.sunLux = 2400;
-    view.lighting.skyLux = 1020;
-    view.lighting.ev100 = 9.0f;
+// Studio and Player resolve the same validated document against the
+// same view. Keep the legacy gallery appearance for unauthored scenes.
+inline void illuminate(View& view, std::span<const PointLight> lights,
+                       const scene::EnvironmentSettings& env={}) {
+    static_assert(uint32_t(scene::DisplayCurve::ACES)==uint32_t(ToneMap::ACES) &&
+                  uint32_t(scene::DisplayCurve::AgX)==uint32_t(ToneMap::AgX) &&
+                  uint32_t(scene::DisplayCurve::Filmic)==uint32_t(ToneMap::Filmic) &&
+                  uint32_t(scene::DisplayCurve::Neutral)==uint32_t(ToneMap::Neutral));
+    auto& sun=view.lighting.daylight;
+    sun.direction=env.sunDirection;
+    sun.color=env.sunColor;
+    sun.skyTint=env.skyTint;
+    sun.angularRadius=env.sunRadius;
+    sun.skyRotation=env.skyRotation;
+    view.lighting.sunLux=env.sunLux;
+    view.lighting.skyLux=env.skyLux;
+    view.lighting.ev100=env.ev100;
+    view.lighting.emissionScale=env.emissionScale;
     view.lighting.points = lights;
-    view.lens.bloom = .032f;
-    view.lens.vignette = .32f;
+    view.lens.whiteBalance=env.whiteBalance;
+    view.lens.tint=env.tint;
+    view.lens.bloom=env.bloom;
+    view.lens.bloomAngle=env.bloomAngle;
+    view.lens.vignette=env.vignette;
+    view.lens.sharpness=env.sharpness;
+    view.toneMap=ToneMap(env.toneMap);
 }
 
 } // namespace cosmic::gallery

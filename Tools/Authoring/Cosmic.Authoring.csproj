@@ -2,6 +2,7 @@
   <PropertyGroup>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DisableRuntimeMarshalling>true</DisableRuntimeMarshalling>
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="../../Engine/Version.json" WithCulture="false" LogicalName="Cosmic.Engine.Version.json" />

@@ -177,10 +177,10 @@ public:
     void select(Revision expected, Entity entity);
     void rename(Revision expected, Entity entity, std::string_view name);
     void transform(Revision expected, std::span<const Transform> replacements);
-    // Each body and its collider form one component. The group is one
-    // history entry. Duplicate, stale or nonrigid targets reject the group.
     void setPhysics(Revision expected, std::optional<PhysicsSettings> settings);
     void setEnvironment(Revision expected, std::optional<EnvironmentSettings> settings);
+    // Each body and its collider form one component. The group is one
+    // history entry. Duplicate, stale or nonrigid targets reject the group.
     void setBodies(Revision expected, std::span<const BodyEdit> changes);
     void setScripts(Revision expected, Entity entity, std::span<const AssetId> scripts);
     // Replace just one attached script's authored values. Empty restores

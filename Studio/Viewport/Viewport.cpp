@@ -110,6 +110,9 @@ std::unique_ptr<CosmicViewSource> CosmicViewport::sync(const scene::Session& sce
         return expected.generation==current.generation && expected.revision==current.revision &&
                expected.tick==current.tick;
     };
+    // Lighting edits do not change the component revision. Copy the
+    // value while the project gate protects this exact scene stamp.
+    environment=scene.document().environment.value_or(scene::EnvironmentSettings{});
     const auto subject=matches(gesture.expected) ? gesture.object : 0;
     if (!animation && subject && subject==previewObject && matches(stamp)) {
         previewLocal=std::bit_cast<glm::mat4>(gesture.local);
@@ -191,6 +194,13 @@ void CosmicViewport::build(const CosmicViewSource& input, OffscreenTarget output
     available = false;
 }
 
+void CosmicViewport::previewLighting(CosmicStamp expected,const scene::EnvironmentSettings& settings) {
+    if (!available || expected.generation!=stamp.generation || expected.revision!=stamp.revision ||
+        expected.tick!=stamp.tick) return;
+    settings.validate();
+    environment=settings;
+}
+
 CosmicViewFrame CosmicViewport::draw(const CosmicViewRequest& request, std::span<uint32_t> pixels) {
     picked.reset();
     const OffscreenTarget output{request.width,request.height};
@@ -234,7 +244,7 @@ CosmicViewFrame CosmicViewport::draw(const CosmicViewRequest& request, std::span
     std::array<PointLight,64> active;
     size_t count=0;
     for (size_t i=0;i<lights.size();++i) if (!hiddenLights[i]) active[count++]=lights[i];
-    cosmic::gallery::illuminate(view,{active.data(),count});
+    cosmic::gallery::illuminate(view,{active.data(),count},environment);
     while (renderer->pollPick()) {} // Discard any result from a failed draw.
     for (uint32_t i = 1; i < request.samples; ++i) {
         if (!renderer->render(view,target)) throw std::runtime_error("Offscreen accumulation failed");

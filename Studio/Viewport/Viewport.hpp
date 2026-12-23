@@ -32,6 +32,7 @@ struct CosmicViewport final {
                                           cosmic::content::CharacterPtr character={},
                                           const CosmicViewMotion* animation=nullptr);
     void build(const CosmicViewSource& input, cosmic::OffscreenTarget output);
+    void previewLighting(CosmicStamp expected, const cosmic::scene::EnvironmentSettings& settings);
     CosmicViewFrame draw(const CosmicViewRequest& request, std::span<uint32_t> pixels);
     CosmicViewStats statistics() const;
     void timings(bool enabled);
@@ -68,6 +69,7 @@ private:
     const cosmic::scene::Publication& bindings() const { return cast ? cast->bindings() : *model.publication; }
     std::unique_ptr<cosmic::Renderer> renderer;
     std::optional<cosmic::CameraPose> camera;
+    cosmic::scene::EnvironmentSettings environment;
     std::optional<cosmic::PickHit> picked;
     std::optional<cosmic::CameraFrame> latest;
     std::vector<cosmic::InstanceHandle> hidden;

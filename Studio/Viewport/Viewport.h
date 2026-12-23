@@ -97,6 +97,9 @@ COSMIC_API int32_t cosmic_view_sync_motion(CosmicRuntime*,CosmicViewport*,const 
 COSMIC_API int32_t cosmic_view_ui(CosmicViewport*,const void* commands,uint32_t count,
                                   const void* text,uint32_t units);
 COSMIC_API int32_t cosmic_view_build(CosmicViewport*, const CosmicViewSource*, uint32_t width, uint32_t height);
+// Optional transient lighting after sync. Ignored for a different stamp
+// and cleared by the next sync, including a reused transform preview.
+COSMIC_API int32_t cosmic_view_preview_lighting(CosmicViewport*, CosmicStamp, const CosmicSceneEnvironment*);
 COSMIC_API void cosmic_view_release(CosmicViewSource*);
 COSMIC_API int32_t cosmic_view_draw(CosmicViewport*, const CosmicViewRequest*, uint32_t* pixels,
                                     uint32_t count, CosmicViewFrame* output);

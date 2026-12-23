@@ -641,7 +641,8 @@ Report play(const char* source, const char* catalog, const char* capture, const 
         view.time = float(app.simulation().seconds());
         view.cut = cut;
         view.resetTransport=restartLighting;
-        cosmic::gallery::illuminate(view,assets.lights());
+        cosmic::gallery::illuminate(view,assets.lights(),
+                                    current().document().environment.value_or(sc::EnvironmentSettings{}));
         if (settings.readUi) overlay.attach(view);
         const bool finished=liveReplay ? app.simulation().atTickLimit() && !frame.held :
                                          frame.index+1==settings.frames;
