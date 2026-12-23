@@ -52,6 +52,14 @@ Sponza FBX → RenderScene
 | Quality | Both deferred paths use one sample. Forward supports 4× MSAA when color and depth allow it. All paths share the display interface. |
 | Shader boundary | The application supplies forward vertex and fragment shaders, an optional sun vertex shader and optional deferred material and lighting entry points. The renderer owns GPU resources and offers a replaceable fullscreen display pass. |
 
+## Live weather and camera effects
+
+Set `RendererOptions::liveEffects` for a textured, lit viewport that can change weather or camera effects between frames. Supply initial flags with `RendererOptions::setEffects`. Later, `Renderer::setEffects` returns immediately when the flags match. Animate continuous values such as cloud position, fog extinction, focus distance and compensation through `View`.
+
+A change drains pending frames, stages the new sky or camera resources, then invalidates the affected frame plans. The next draw allocates camera targets at the current resolution. The geometry, material textures, swapchain and camera handles survive. Failed staging leaves the previous frame available. A target allocation failure on draw can be retried at a smaller resolution or with fewer active effects. Switching during a speculative level load discards the prepared GPU binding, which can be prepared again from the staged upload.
+
+The original panorama stays resident for a switch back from atmosphere. At the standard 512-pixel cube size this costs about 16 MiB per distinct panorama. Fog also needs medium probes for charted indirect lighting. [The pressure test](../Tests/Pressure.cpp) covers two cameras, allocation refusal, switching quality with fog and repeated changes in both directions.
+
 ## Render graph
 
 The [native compiler](../Engine/Renderer/RenderGraph.cpp) takes named passes and versioned resources. A write discards the old contents and returns a new version. A read names the version it needs. Presentation, host readback and explicit side effects keep their producers alive. After removing unused work, the compiler orders surviving reads before any overwrite, breaks ties by declaration order and records first use, last use and the final resource state. The [CPU tests](../Tests/RenderGraph.cpp) exercise the same compiler and Vulkan frame plans used in the sample.

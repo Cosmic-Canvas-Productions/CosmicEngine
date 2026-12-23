@@ -184,6 +184,8 @@ add_library(CosmicRenderer STATIC
     Engine/Renderer/Vulkan/TemporalAA.cpp
     Engine/Renderer/Vulkan/Metering.hpp
     Engine/Renderer/Vulkan/Metering.cpp
+    Engine/Renderer/Vulkan/CameraPasses.cpp
+    Engine/Renderer/Vulkan/CameraPasses.hpp
     Engine/Renderer/Vulkan/ExposureGrid.cpp
     Engine/Renderer/Vulkan/ExposureGrid.hpp
     Engine/Renderer/Vulkan/Optics.hpp

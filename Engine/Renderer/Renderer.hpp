@@ -461,6 +461,14 @@ struct PassTiming {
 // pass names are valid only for the duration of the callback.
 using TimingCallback = std::function<void(std::span<const PassTiming>)>;
 
+// Expensive resources that can change when entering another level. Values
+// such as the fog density and the shutter fraction still belong to View.
+struct RenderEffects {
+    bool atmosphere{}, clouds{}, volumetrics{};
+    bool metering{}, localExposure{}, depthOfField{}, motionBlur{};
+    bool operator==(const RenderEffects&) const = default;
+};
+
 struct RendererOptions {
     bool validate = false;
     bool multisample = true;
@@ -510,6 +518,21 @@ struct RendererOptions {
     // An embedded host can live beside a shared runtime such as dotnet.
     // Supply its own absolute application folder for Assets/Display.clut.
     std::filesystem::path applicationDirectory;
+    // Keep the original sky available and the fog shader ready for level
+    // changes. Allocate the weather and optical targets only when selected.
+    bool liveEffects = false;
+    RenderEffects effects() const {
+        return {atmosphere,clouds,volumetrics,metering,localExposure,depthOfField,motionBlur};
+    }
+    void setEffects(RenderEffects next) {
+        atmosphere=next.atmosphere;
+        clouds=next.clouds;
+        volumetrics=next.volumetrics;
+        metering=next.metering;
+        localExposure=next.localExposure;
+        depthOfField=next.depthOfField;
+        motionBlur=next.motionBlur;
+    }
 };
 
 // Snapshot in bytes. Allocator totals cover this Renderer, including
@@ -713,10 +736,14 @@ public:
     // input extent or a native/upscaled switch restarts this view's history
     // and may block for target allocation. The output size stays fixed.
     void setRenderScale(float scale);
-    // Change the lighting budget between frames. The renderer keeps its
-    // device, geometry and targets and restarts temporal history. Returns
-    // false without changing anything when the preset requires a rebuild.
+    // Change the lighting budget between frames. Preserve geometry and
+    // restart temporal history. Live fog, motion and defocus can require
+    // new targets. Returns false if a full host rebuild is required.
     bool trySetQuality(RayQuality quality);
+    // Requires liveEffects and a textured, lit viewport. Returns false if
+    // unchanged. A switch keeps geometry, cameras and the presentation
+    // surface, drains in-flight draws and restarts camera histories.
+    bool setEffects(RenderEffects effects);
 
     // Independent render-to-texture cameras on this device. These share
     // geometry, materials and pipelines with the window. A standalone
@@ -770,6 +797,7 @@ private:
     GeometryProgress prepareGeometry(Geometry geometry, ShaderPair shaders, bool analysed, uint64_t budget);
     void discardGeometry() noexcept;
     void installGeometry(Geometry geometry, ShaderPair shaders, bool prepared);
+    void configureEffects(RenderEffects next, RayQuality quality);
     struct Graphics;
     struct Impl;
     std::unique_ptr<Graphics> graphics;

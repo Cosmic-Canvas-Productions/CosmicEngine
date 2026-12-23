@@ -73,17 +73,13 @@ void SurfaceCache::init(Device& device, PipelineBatch& batch, std::span<const Vk
     batch.compute(update, layout, shaders.surfaceUpdate, "surfaceTransport", flags);
     if (software && local && !shaders.selectReceivers.empty())
         batch.compute(selectReceivers, layout, shaders.selectReceivers, "selectReceivers");
-    dimension = volumeTile == 0 ? 1 : volumeTile <= 8 ? 128 : volumeTile <= 12 ? 96 : 64;
-    if (volumeTile) {
+    if (volumeTile || (options.liveEffects && !shaders.mediumUpdate.empty())) {
         if (shaders.mediumUpdate.empty()) throw std::invalid_argument("Surface fog needs a medium transport shader");
         batch.compute(probeUpdate, layout, shaders.mediumUpdate, "mediumUpdate");
     }
-    const auto probeBytes = 16ull * dimension * dimension * dimension;
-    if (probeBytes > device.maxStorageRange) throw std::length_error("Medium probes exceed buffer range");
-    // All variants share the descriptor interface. With no fog, the single
-    // dummy record stays bound but never participates in lighting.
-    device.localBuffer(medium, probeBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-    if (volumeTile) std::cout << "Medium: " << dimension << "^3 probes, " << probeBytes / 1048576.0 << " MiB\n";
+    setMedium(device,volumeTile);
+    if (volumeTile) std::cout << "Medium: " << dimension << "^3 probes, "
+                              << 16.0*dimension*dimension*dimension/1048576.0 << " MiB\n";
     ranges = atlas.ranges;
     std::vector<uint32_t> built;
     if (shaders.indexedLayers && direct) {
@@ -414,6 +410,24 @@ void SurfaceCache::reuse(Device& device, SurfaceFrame& frame, VkDescriptorSet se
         map(device,frame,scene,draws,{},nullptr,false);
     frame.storage = storage;
     bind(device,frame,set,true);
+}
+
+void SurfaceCache::setMedium(Device& device, uint32_t volumeTile) {
+    // All variants share the descriptor interface. With no fog, the single
+    // dummy record stays bound but never participates in lighting.
+    const uint32_t side = volumeTile == 0 ? 1 : volumeTile <= 8 ? 128 : volumeTile <= 12 ? 96 : 64;
+    if (side==dimension) return;
+    // On the initial allocation the pipeline batch has not finished yet.
+    if (dimension && volumeTile && !probeUpdate)
+        throw std::invalid_argument("Surface fog needs a medium transport shader");
+    const auto bytes=16ull*side*side*side;
+    if (bytes>device.maxStorageRange) throw std::length_error("Medium probes exceed buffer range");
+    Buffer next;
+    device.localBuffer(next,bytes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    device.destroy(medium);
+    medium=next;
+    dimension=side;
+    restart();
 }
 
 void SurfaceCache::bind(Device& device, SurfaceFrame& frame, VkDescriptorSet set, bool shared) {

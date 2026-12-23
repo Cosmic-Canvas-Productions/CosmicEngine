@@ -461,7 +461,7 @@ uint64_t Materials::prepareLayers(const Geometry& geometry, uint64_t byteLimit) 
 }
 
 void Materials::init(const Geometry& geometry, bool atmosphere, bool clouds, bool sunMap,
-                     std::shared_ptr<LightingMaps> reuse, VoxelLighting* voxels) {
+                     std::shared_ptr<LightingMaps> reuse, VoxelLighting* voxels, bool liveEffects) {
     describe(geometry);
     collectLayers(true);
     const auto limit=device.limits.maxImageDimension2D;
@@ -470,13 +470,14 @@ void Materials::init(const Geometry& geometry, bool atmosphere, bool clouds, boo
     const size_t surfaceBytes=size_t(surfaceSide)*surfaceSide*4;
     Transfer transfer{device};
     if (!reuse && !geometry.environment) throw std::invalid_argument("Textured scenes require environment lighting");
-    if (reuse && (&reuse->device!=&device || !reuse->brdf.view || (!atmosphere && !reuse->sky.view)))
+    const bool panorama=!atmosphere || liveEffects;
+    if (reuse && (&reuse->device!=&device || !reuse->brdf.view || (panorama && !reuse->sky.view)))
         throw std::invalid_argument("Incompatible environment maps");
     lighting=reuse ? reuse : std::make_shared<LightingMaps>(device);
     auto& sky=lighting->sky;
     auto& brdf=lighting->brdf;
     auto bytes = std::max(colorBytes,surfaceBytes);
-    if (!reuse) bytes=std::max(bytes,sizeof(uint32_t)*Environment::cubeWords);
+    if (!reuse) bytes=std::max(bytes,sizeof(uint32_t)*(panorama ? Environment::cubeWords : Environment::brdfWords));
     if (geometry.textures) {
         const auto& source = *geometry.textures;
         if (source.encoding == TextureEncoding::BC7 && !device.bcTextures)
@@ -490,7 +491,7 @@ void Materials::init(const Geometry& geometry, bool atmosphere, bool clouds, boo
     if (!reuse || !layersReady()) transfer.init(bytes);
     if (!reuse) {
         lighting->header=geometry.environment->header;
-        if (!atmosphere) transfer.uploadEnvironment(sky, geometry.environment->radiance, true);
+        if (panorama) transfer.uploadEnvironment(sky, geometry.environment->radiance, true);
         transfer.uploadEnvironment(brdf, geometry.environment->brdf, false);
     }
     environment=lighting->header;
@@ -542,7 +543,7 @@ void Materials::init(const Geometry& geometry, bool atmosphere, bool clouds, boo
     check(vkCreateSampler(device.handle, &info, nullptr, &sampler), "Create material sampler");
 
     constexpr auto type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    physical.init(device,skySampler,atmosphere,clouds);
+    physical->init(device,skySampler,atmosphere,clouds);
     constexpr uint32_t count = 5;
     constexpr uint32_t total = Device::materialSamplers+1; // One SH storage buffer at binding 5.
     VkDescriptorSetLayoutBinding bindings[total+1]{};
@@ -573,39 +574,55 @@ void Materials::init(const Geometry& geometry, bool atmosphere, bool clouds, boo
     // Keep a valid descriptor in the unused binding. A traced view
     // has no depth map to transition, rasterize or preserve on resize.
     const VkDescriptorImageInfo depth{sunMap ? depthSampler : skySampler, sunMap ? shadow.view : brdf.view, sampled};
-    VkDescriptorImageInfo images[] = {{sampler, color.view, sampled}, {sampler, surface.view, sampled},
-                                      depth, {skySampler, atmosphere ? physical.cube.view : sky.view, sampled},
-                                      {skySampler, brdf.view, sampled}};
-    VkWriteDescriptorSet writes[total+1]{};
-    for (uint32_t i = 0; i < count; ++i) {
-        writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        writes[i].dstSet = set;
-        writes[i].dstBinding = i;
-        writes[i].descriptorCount = 1;
-        writes[i].descriptorType = type;
-        writes[i].pImageInfo = &images[i];
-    }
-    const VkDescriptorBufferInfo sh{physical.coefficients.handle,0,VK_WHOLE_SIZE};
-    writes[count] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,set,count,0,1,
-                     VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,nullptr,&sh,nullptr};
-    const VkDescriptorImageInfo cloud{skySampler,clouds ? physical.shadow.view : brdf.view,sampled};
-    writes[count+1] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,set,count+1,0,1,type,&cloud,nullptr,nullptr};
-    const auto dome = clouds ? physical.cloudView() : images[4];
-    writes[count+2] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,set,count+2,0,1,type,&dome,nullptr,nullptr};
-    const auto tailColor = stream ? VkDescriptorImageInfo{sampler,lowColor.view,sampled} : images[0];
-    const auto tailSurface = stream ? VkDescriptorImageInfo{sampler,lowSurface.view,sampled} : images[1];
-    writes[count+3] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,set,count+3,0,1,type,&tailColor,nullptr,nullptr};
-    writes[count+4] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,set,count+4,0,1,type,&tailSurface,nullptr,nullptr};
-    const auto mask = opacity.view ? VkDescriptorImageInfo{sampler,opacity.view,sampled} : images[0];
-    writes[count+5] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,set,count+5,0,1,type,&mask,nullptr,nullptr};
-    const auto midColor = halfColor.view ? VkDescriptorImageInfo{sampler,halfColor.view,sampled} : images[0];
-    const auto midSurface = halfSurface.view ? VkDescriptorImageInfo{sampler,halfSurface.view,sampled} : images[1];
-    writes[count+6] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,set,count+6,0,1,type,&midColor,nullptr,nullptr};
-    writes[count+7] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,set,count+7,0,1,type,&midSurface,nullptr,nullptr};
+    const VkDescriptorImageInfo paint{sampler,color.view,sampled}, detail{sampler,surface.view,sampled};
+    const VkDescriptorImageInfo images[] = {
+        paint,detail,depth,{skySampler,brdf.view,sampled},
+        stream ? VkDescriptorImageInfo{sampler,lowColor.view,sampled} : paint,
+        stream ? VkDescriptorImageInfo{sampler,lowSurface.view,sampled} : detail,
+        opacity.view ? VkDescriptorImageInfo{sampler,opacity.view,sampled} : paint,
+        halfColor.view ? VkDescriptorImageInfo{sampler,halfColor.view,sampled} : paint,
+        halfSurface.view ? VkDescriptorImageInfo{sampler,halfSurface.view,sampled} : detail
+    };
+    constexpr uint32_t slots[]={0,1,2,4,8,9,10,11,12};
+    static_assert(std::size(slots)==std::size(images));
+    VkWriteDescriptorSet writes[std::size(slots)+1]{};
+    for (uint32_t i=0;i<std::size(slots);++i)
+        writes[i]={VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,set,slots[i],0,1,type,&images[i],nullptr,nullptr};
     const VkDescriptorBufferInfo field{volume ? voxels->data() : VK_NULL_HANDLE,0,VK_WHOLE_SIZE};
-    writes[total] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,set,total,0,1,
-                     VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,nullptr,&field,nullptr};
-    vkUpdateDescriptorSets(device.handle,desc.bindingCount,writes,0,nullptr);
+    writes[std::size(slots)]={VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,set,total,0,1,
+                              VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,nullptr,&field,nullptr};
+    vkUpdateDescriptorSets(device.handle,uint32_t(std::size(slots))+uint32_t(volume),writes,0,nullptr);
+    bindSky();
+}
+
+std::unique_ptr<Sky> Materials::prepareSky(bool atmosphere, bool clouds) const {
+    if (!atmosphere && (clouds || !lighting->sky.view))
+        throw std::invalid_argument("Need an available panorama and no cloud layer");
+    auto next=std::make_unique<Sky>();
+    next->init(device,skySampler,atmosphere,clouds);
+    return next;
+}
+
+void Materials::installSky(std::unique_ptr<Sky> next) noexcept {
+    physical.swap(next);
+    bindSky();
+}
+
+void Materials::bindSky() const noexcept {
+    constexpr auto type=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    const bool clouds=physical->shadow.view!=VK_NULL_HANDLE;
+    const VkDescriptorImageInfo cube{skySampler,*physical ? physical->cube.view : lighting->sky.view,sampled};
+    const VkDescriptorBufferInfo sh{physical->coefficients.handle,0,VK_WHOLE_SIZE};
+    const VkDescriptorImageInfo fallback{skySampler,lighting->brdf.view,sampled};
+    const VkDescriptorImageInfo cloud=clouds ? VkDescriptorImageInfo{skySampler,physical->shadow.view,sampled} : fallback;
+    const auto dome=clouds ? physical->cloudView() : fallback;
+    const VkWriteDescriptorSet writes[]={
+        {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,set,3,0,1,type,&cube,nullptr,nullptr},
+        {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,set,5,0,1,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,nullptr,&sh,nullptr},
+        {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,set,6,0,1,type,&cloud,nullptr,nullptr},
+        {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,set,7,0,1,type,&dome,nullptr,nullptr}
+    };
+    vkUpdateDescriptorSets(device.handle,uint32_t(std::size(writes)),writes,0,nullptr);
 }
 
 VkDeviceSize Materials::stagingBytes() const {

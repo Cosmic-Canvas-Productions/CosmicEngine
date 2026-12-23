@@ -266,6 +266,118 @@ void exercise(SDL_Window& window, RayMode mode, bool cache, unsigned workers, bo
               << " acceleration storage, cache " << cache << ", all captures matched\n";
 }
 
+// Compare switching a live editor renderer with creating Player directly in
+// the same weather. Include a second camera and an in-flight submission.
+void switchEffects(RayMode mode, unsigned workers, bool persist) {
+    const bool cache=mode!=RayMode::Off;
+    const auto model=panels(cache);
+    const auto geometry=model.geometry();
+    const auto programs=shaders(geometry);
+    auto world=model.createScene();
+    world->add(0,glm::mat4(1),std::array{0u});
+    world->add(1,glm::scale(glm::translate(glm::mat4(1),glm::vec3(.22f,.13f,.5f)),glm::vec3(.3f)),std::array{0u});
+    RendererOptions opts;
+    opts.validate=true;
+    opts.liveEffects=true;
+    opts.path=RenderPath::Visibility;
+    opts.rays=mode;
+    opts.gi=cache ? GlobalIllumination::SurfaceCache : GlobalIllumination::Automatic;
+    opts.surfaceBudgetMiB=16;
+    opts.viewportCapacity=1;
+    opts.pipelineWorkers=workers;
+    if (persist) opts.pipelineCacheDirectory="PressurePipelines";
+    constexpr OffscreenTarget target{233,137};
+    Renderer renderer(target,geometry,programs,opts);
+    const auto original=renderer.info().geometryRevision;
+    const auto second=renderer.createViewport(112,91);
+    const auto bytes=[&]{ return renderer.memoryStats().allocatedBytes(); };
+
+    const View dry{{0,0,3},{0,0,0},glm::radians(61.f),0};
+    View rain=dry;
+    rain.lighting.daylight.direction={-.51f,.42f,.37f};
+    auto& air=rain.lighting.daylight.atmosphere;
+    air.enabled=true;
+    air.clouds.coverage=.64f;
+    rain.fog.extinction=.019f;
+    rain.lighting.film.coverage=.71f;
+    rain.lighting.film.pooling=.52f;
+    rain.apertureRadius=.008f;
+    rain.focusDistance=2.5f;
+    rain.shutter.fraction=.48f;
+    rain.lens.localExposure=.4f;
+    rain.lighting.ev100=11.5f;
+    const RenderEffects wet{.atmosphere=true,.clouds=true,.volumetrics=true,.metering=true,
+                            .localExposure=true,.depthOfField=true,.motionBlur=true};
+    const auto capture=[&](Renderer& subject,View view) {
+        std::vector<uint32_t> result(target.width*target.height);
+        for (int i=0;i<8;++i) {
+            view.cut=view.resetTransport=i==0;
+            if (i<7) require(subject.render(view,*world),"Missed a weather frame");
+            else subject.renderDisplay(view,*world,result);
+        }
+        return result;
+    };
+    const auto auxiliary=[&](View view) {
+        // Fill both slots before taking a baseline. Each has a separate
+        // scene upload, light buffer and indirect draw list.
+        for (int i=0;i<2;++i)
+            require(renderer.renderViewport(second,view,*world),"Weather destroyed the auxiliary camera");
+        renderer.waitIdle();
+    };
+    const auto baseline=capture(renderer,dry);
+    auxiliary(dry);
+    const auto before=renderer.info();
+    const auto resident=bytes();
+    try {
+        renderer.setEffects({.clouds=true});
+        throw std::runtime_error("Clouds accepted without a physical sky");
+    } catch (const std::invalid_argument&) {}
+    renderer.setAllocationLimit(resident);
+    try {
+        renderer.setEffects(wet);
+        throw std::runtime_error("Live weather bypassed the device budget");
+    } catch (const AllocationLimitExceeded&) {}
+    renderer.setAllocationLimit(0);
+    require(!renderer.setEffects({}) && bytes()==resident && renderer.info().targetRevision==before.targetRevision,
+            "Rejected weather invalidated existing resources");
+    require(capture(renderer,dry)==baseline,"A rejected weather change altered the dry image");
+
+    opts.setEffects(wet);
+    opts.liveEffects=false;
+    const auto reference=[&] {
+        Renderer fresh(target,geometry,programs,opts);
+        return capture(fresh,rain);
+    }();
+    require(reference!=baseline,"Weather had no visible effect");
+    uint64_t peak=0;
+    for (unsigned round=0;round<2;++round) {
+        require(renderer.render(dry,*world),"Failed to submit before switching");
+        require(renderer.setEffects(wet) && !renderer.setEffects(wet),"Repeated weather change reallocated passes");
+        require(capture(renderer,rain)==reference,"Live and fresh weather frames disagree");
+        auxiliary(rain);
+        if (!round) peak=bytes();
+        else require(bytes()==peak,"Repeated weather switch leaked allocations");
+        require(renderer.trySetQuality(RayQuality::Balanced),"Cannot change fog resolution on an active scene");
+        require(renderer.render(rain,*world),"No frame after live quality change");
+        auto clear=wet;
+        clear.clouds=false;
+        require(renderer.setEffects(clear),"Cloud pass did not switch off");
+        auto view=rain;
+        view.lighting.daylight.atmosphere.clouds.coverage=0;
+        auxiliary(view);
+        require(renderer.setEffects({}) && renderer.trySetQuality(RayQuality::High),"Could not restore dry effects");
+        require(capture(renderer,dry)==baseline,"Restoring the panorama changed dry lighting");
+        auxiliary(dry);
+        std::cout << "Weather round " << round << " dry=" << resident << " wet=" << peak
+                  << " restored=" << bytes() << " geometry=" << original << "/" << renderer.info().geometryRevision
+                  << " bound=" << renderer.usesGeometry(geometry.library) << '\n';
+        require(renderer.info().geometryRevision==original && renderer.usesGeometry(geometry.library),
+                "Weather switch replaced the geometry");
+        require(bytes()==resident,"Weather switch retained storage");
+    }
+    std::cout << "Live weather dryBytes=" << resident << " wetBytes=" << peak << " exact=1\n";
+}
+
 // Two skinned meshes bracket one rigid gap and one CPU-driven mesh.
 // Compare the velocity field before and after reversing both kinds of
 // motion. A missing history write can otherwise pass a final-color check.
@@ -327,6 +439,8 @@ void poseHistory(unsigned workers, bool persist) {
 
 void checkPressure(unsigned workers, bool persist) {
     poseHistory(workers,persist);
+    switchEffects(RayMode::Off,workers,persist);
+    switchEffects(RayMode::Automatic,workers,persist);
     SDL_SetMainReady();
     if (!SDL_Init(SDL_INIT_VIDEO)) throw std::runtime_error(SDL_GetError());
     for (auto mode : {RayMode::Off,RayMode::Automatic,RayMode::Software}) {

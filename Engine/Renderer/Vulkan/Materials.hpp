@@ -32,7 +32,11 @@ public:
     Materials(const Materials&) = delete;
     ~Materials();
     void init(const Geometry& geometry, bool atmosphere, bool clouds, bool sunMap,
-              std::shared_ptr<LightingMaps> reuse = {}, VoxelLighting* voxels = nullptr);
+              std::shared_ptr<LightingMaps> reuse = {}, VoxelLighting* voxels = nullptr, bool liveEffects = false);
+    std::unique_ptr<Sky> prepareSky(bool atmosphere, bool clouds) const;
+    void installSky(std::unique_ptr<Sky> next) noexcept;
+    Sky& sky() { return *physical; }
+    const Sky& sky() const { return *physical; }
     // At most two outstanding transfers, each to disjoint array layers.
     // Reclaim each slot only when its own fence signals.
     uint64_t prepareLayers(const Geometry& geometry, uint64_t byteLimit);
@@ -55,9 +59,10 @@ public:
     Environment::Header environment;
     std::shared_ptr<LightingMaps> lighting;
     uint32_t layerCount{};
-    Sky physical;
 
 private:
+    std::unique_ptr<Sky> physical=std::make_unique<Sky>();
+    void bindSky() const noexcept;
     Device& device;
     struct PatchUpload;
     std::unique_ptr<PatchUpload> pending;

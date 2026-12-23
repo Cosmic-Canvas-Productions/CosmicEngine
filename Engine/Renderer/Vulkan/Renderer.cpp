@@ -13,7 +13,7 @@
 #include "PassProfiler.hpp"
 #include "HeapStats.hpp"
 #include "Picking.hpp"
-#include "Metering.hpp"
+#include "CameraPasses.hpp"
 #include "Materials.hpp"
 #include "VoxelLighting.hpp"
 #include "TextureFeedback.hpp"
@@ -39,6 +39,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <type_traits>
 
 #include "fullscreenVS.h"
 #include "viewportPS.h"
@@ -169,12 +170,9 @@ struct Frame {
     vk::PassProfiler profiler;
     // Keep replaced pipelines alive through this submission's fence.
     std::shared_ptr<DisplayPipeline> display;
-    VkDescriptorSet sampledColor{}, resolveColor{}, fogSet{};
-    VkDescriptorSet pupilSet{}, shutterSet{};
+    VkDescriptorSet sampledColor{}, resolveColor{};
     vk::ExposureMotion sweep{};
-    vk::ExposureGridSets gridSets{};
-    vk::OpticalSets optical{};
-    vk::MeterFrame meter;
+    vk::CameraBindings cameraPasses;
     float gain = 1;
     uint32_t stationary{}, phase{};
     bool sceneMotion{}, textureAges{};
@@ -394,12 +392,7 @@ struct Renderer::Impl {
     vk::SurfaceCache cache;
     vk::LightingFilter filter;
     vk::TemporalAA temporal;
-    vk::Volumetrics fog;
-    vk::Defocus defocus;
-    vk::MotionBlur motion;
-    vk::ExposureGrid exposureGrid;
-    vk::Optics optics;
-    vk::Metering metering;
+    vk::CameraPasses effects;
     bool captureLens{};
     RayQuality quality{};
     bool adaptiveSampling{}, adaptiveCuts{};
@@ -672,11 +665,11 @@ void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
                 (forceVolume || options.gi == GlobalIllumination::Automatic) && (!trace || rayVolume) &&
                 vk::VoxelLighting::supported(device,geometry,shaders.voxels);
             materials.init(geometry,options.atmosphere,options.clouds,!(trace && shaders.rays.tracedSun),sharedSky,
-                           volume ? &voxels : nullptr);
+                           volume ? &voxels : nullptr,options.liveEffects);
             if (forceVolume && !voxels)
                 throw std::invalid_argument("Volume GI requires a compatible lit view, shaders and storage buffers");
             if (sharedSky) trace::sample(trace::Kind::ResourceBytes,
-                sizeof(uint32_t)*(Environment::brdfWords+(options.atmosphere ? 0 : Environment::cubeWords)),
+                sizeof(uint32_t)*(Environment::brdfWords+(options.atmosphere && !options.liveEffects ? 0 : Environment::cubeWords)),
                 "reusedLighting");
         }
         materialCheck = shaders.validateMaterials;
@@ -699,31 +692,9 @@ void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
         layout.pSetLayouts = sets;
     }
     check(vkCreatePipelineLayout(gpu, &layout, nullptr, &sceneLayout), "Create scene pipeline layout");
-    if (options.motionBlur) {
-        if (!textured || debug != DebugView::Lit || colorChart)
-            throw std::invalid_argument("Motion blur requires lit geometry with camera depth");
-        motion.init(device,count,options.quality);
-    }
-    if (options.depthOfField) {
-        if (!textured || debug != DebugView::Lit || colorChart)
-            throw std::invalid_argument("Depth of field requires lit geometry with camera depth");
-        defocus.init(device,count,options.quality);
-    }
-    if (options.metering) {
-        if (!textured || !options.optics || debug != DebugView::Lit || colorChart || !device.indirect.compute ||
-            device.limits.maxComputeWorkGroupInvocations < 256 || device.limits.maxComputeWorkGroupSize[0] < 256)
-            throw std::invalid_argument("Automatic exposure requires scene lighting, optics and 256-thread compute groups");
-        metering.init(device, count);
-    }
-    if (options.localExposure) {
-        if (!textured || !options.optics || debug != DebugView::Lit || colorChart)
-            throw std::invalid_argument("Local exposure requires a lit scene with optics");
-        exposureGrid.init(device,count);
-    }
-    if (options.optics && debug == DebugView::Lit && !colorChart)
-        optics.init(device, count, bool(metering), bool(exposureGrid));
+    effects.init(device,options,textured,count);
     captureLens = options.captureLens;
-    if (captureLens && !optics) throw std::invalid_argument("Lens capture requires a lit view with optics");
+    if (captureLens && !effects.optics) throw std::invalid_argument("Lens capture requires a lit view with optics");
     vk::PipelineBatch batch(device);
     if (voxels) {
         voxels.init(batch,shaders.voxels,materials.layout,sceneDataLayout,geometry,vertices.handle,indices.handle);
@@ -738,14 +709,10 @@ void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
     }
     if (sampleTextures) feedback.init(device,batch,sceneDataLayout,deferredLayout,geometry);
     poses.initSkin(device,batch,count);
-    if (fogDebug || options.volumetrics) {
-        if (!deferred || (debug != DebugView::Lit && !fogDebug) || !vk::Volumetrics::supported(device))
-            throw std::invalid_argument("Volumetric fog requires deferred lighting and 3D storage images");
-        fog.init(device, batch, {sets, layout.setLayoutCount}, useCache, quality, count, software && trace, bool(voxels));
-    }
+    effects.initFog(device,batch,options,count,{sets,layout.setLayoutCount},useCache,software && trace,bool(voxels));
     if (useCache) {
         trace::Span stage(trace::Kind::RenderStage,0,"surfaceCache");
-        cache.init(device,batch,sets,geometry,shaders.rays,fog.tile,options,
+        cache.init(device,batch,sets,geometry,shaders.rays,effects.fog.tile,options,
                    software,deferUploads ? &surfaceTransfer.emplace() : nullptr);
     }
     if (filterLight) {
@@ -883,12 +850,7 @@ void Renderer::Impl::initFrame(Frame& frame, bool offscreen) {
     poses.initFrame(device,frame.pose,vertices.handle);
     if (trace) tracing.initFrame(device, frame.rays);
     if (temporal) frame.resolveColor = temporal.allocate(device);
-    if (fog) frame.fogSet = fog.allocate(device);
-    if (motion) frame.shutterSet = motion.allocate(device);
-    if (defocus) frame.pupilSet = defocus.allocate(device);
-    if (exposureGrid) exposureGrid.allocate(device,frame.gridSets);
-    if (optics) optics.allocate(device, frame.optical);
-    if (metering) metering.allocate(device, frame.meter);
+    effects.allocate(device,frame.cameraPasses);
     if (culling.pipeline) {
         set.pSetLayouts = &culling.bindings;
         check(vkAllocateDescriptorSets(gpu, &set, &frame.indirect.set), "Allocate GPU culling descriptor");
@@ -942,7 +904,7 @@ void Renderer::Impl::destroyView(ViewportState& vp) {
     for (auto& frame : vp.frames) {
         frame.surfaces.storage.reset();
         device.destroy(frame.surfaces.mapping);
-        frame.meter.destroy(device);
+        frame.cameraPasses.destroy(device);
         frame.rays.destroy(device);
         frame.deferred.destroy(device);
         device.destroy(frame.pose.upload);
@@ -986,12 +948,7 @@ Renderer::Impl::~Impl() {
     vkDestroyPipeline(gpu,layerPipeline,nullptr);
     canvas.destroy(device);
     temporal.destroy(device);
-    fog.destroy(device);
-    motion.destroy(device);
-    defocus.destroy(device);
-    exposureGrid.destroy(device);
-    optics.destroy(device);
-    metering.destroy(device);
+    effects.destroy(device);
     filter.destroy(device);
     cache.destroy(device);
     picking.destroy(device);
@@ -1090,11 +1047,11 @@ vk::FrameGraph& Renderer::Impl::graph(const ViewportState& vp, Capture capture, 
             .rays = trace, .pathTrace = vp.reference, .cache = !vp.reference && bool(cache),
             .filterLighting = !vp.reference && bool(filter), .splitLighting = !vp.reference && filter.split(),
             .temporalAA = !vp.reference && bool(temporal), .upscale = vp.upscale(),
-            .volumeTile = vp.reference ? 0u : fog.tile, .optics = bool(optics), .captureLens = captureLens,
-            .meter = bool(metering), .software = trace && software, .atmosphere = bool(materials.physical),
-            .defocus = !vp.reference && bool(defocus), .motion = !vp.reference && bool(motion), .quality = quality,
+            .volumeTile = vp.reference ? 0u : effects.fog.tile, .optics = bool(effects.optics), .captureLens = captureLens,
+            .meter = bool(effects.metering), .software = trace && software, .atmosphere = bool(materials.sky()),
+            .defocus = !vp.reference && bool(effects.defocus), .motion = !vp.reference && bool(effects.motion), .quality = quality,
             .deformation = bool(poses), .grouped = !vp.reference && bool(filter.queue),
-            .localExposure = bool(exposureGrid), .picking = pick, .offscreen = vp.offscreen, .sharedTransport = shared,
+            .localExposure = bool(effects.exposureGrid), .picking = pick, .offscreen = vp.offscreen, .sharedTransport = shared,
             .textureFeedback = !vp.reference && bool(feedback), .textureStreaming = bool(materials.stream),
             .decalHistory = !vp.reference && bool(decalHistory), .voxelLighting = !vp.reference && bool(voxels)};
         cached.emplace(sun, device.samples != VK_SAMPLE_COUNT_1_BIT, capture, visibility, path,
@@ -1144,14 +1101,14 @@ void Renderer::Impl::createTargets(ViewportState& vp, Frame& frame, const vk::Fr
         device.image(frame.targets.texture,vp.extent,format,VK_IMAGE_USAGE_SAMPLED_BIT |
                      VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,VK_SAMPLE_COUNT_1_BIT);
     if (!vp.reference && ao.reduce) frame.targets.ao.bindPyramid(device, ao.inputLayout, frame.targets.depth.view);
-    if (!vp.reference && motion)
-        motion.bind(device,frame.shutterSet,sampler,frame.targets.motion,frame.targets.focusSource(),frame.targets.gbuffer[3]);
-    if (!vp.reference && defocus)
-        defocus.bind(device,frame.pupilSet,sampler,frame.targets.defocus,frame.targets.pinholeSource());
-    if (exposureGrid)
-        exposureGrid.bind(device,frame.gridSets,sampler,frame.targets.optics.grid,frame.targets.linearSource());
-    if (optics)
-        optics.bind(device, frame.optical, sampler, frame.targets.optics, frame.targets.linearSource(), frame.meter.result.handle);
+    if (!vp.reference && effects.motion)
+        effects.motion.bind(device,frame.cameraPasses.shutterSet,sampler,frame.targets.motion,frame.targets.focusSource(),frame.targets.gbuffer[3]);
+    if (!vp.reference && effects.defocus)
+        effects.defocus.bind(device,frame.cameraPasses.pupilSet,sampler,frame.targets.defocus,frame.targets.pinholeSource());
+    if (effects.exposureGrid)
+        effects.exposureGrid.bind(device,frame.cameraPasses.gridSets,sampler,frame.targets.optics.grid,frame.targets.linearSource());
+    if (effects.optics)
+        effects.optics.bind(device, frame.cameraPasses.optical, sampler, frame.targets.optics, frame.targets.linearSource(), frame.cameraPasses.meter.result.handle);
     VkDescriptorImageInfo texture{sampler, frame.targets.displaySource().view, sampledLayout};
     VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
     write.dstSet = frame.sampledColor;
@@ -1270,9 +1227,9 @@ bool Renderer::Impl::refreshSurface() try {
 void Renderer::Impl::allocateTargets(ViewportState& vp, const vk::FrameGraph& compiled) {
     for (auto& frame : vp.frames)
         createTargets(vp, frame, compiled);
-    if (metering) {
+    if (effects.metering) {
         for (size_t i = 0; i < vp.frames.size(); ++i)
-            metering.bind(device, vp.frames[i].meter, vp.frames[i].targets.linearSource(), vp.frames[1-i].meter);
+            effects.metering.bind(device, vp.frames[i].cameraPasses.meter, vp.frames[i].targets.linearSource(), vp.frames[1-i].cameraPasses.meter);
     }
     // Both history images must exist before either slot binds its predecessor.
     if (deferredLayout) {
@@ -1490,7 +1447,7 @@ void Renderer::Impl::record(ViewportState& vp, Frame& frame, const BackBuffer& o
     if (vp.offscreen && !frame.outputReady)
         vk::prepareSample(cmd,frame.targets.texture.handle,0,rg::Access::Undefined);
     const auto& targets = frame.targets.ao;
-    if (!vp.reference && fog && !vp.previousScene) {
+    if (!vp.reference && effects.fog && !vp.previousScene) {
         for (auto& slot : vp.frames)
             vk::prepareSample(cmd, slot.targets.volume.scattering.handle, 0, rg::Access::Undefined, rg::Access::ShaderSample);
     }
@@ -1531,8 +1488,8 @@ void Renderer::Impl::record(ViewportState& vp, Frame& frame, const BackBuffer& o
                              {pixels.handle, frame.indirect.commands.handle, frame.indirect.readback.handle,
                               cache.surfaceBuffer(), frame.sharedTransport ? cache.previous() : cache.output(),
                               frame.sharedTransport ? cache.output() : cache.previous(), cache.mediumBuffer(),
-                              frame.meter.histogram.handle, frame.meter.result.handle, vp.frames[1-vp.nextFrame].meter.result.handle,
-                              materials.physical.coefficients.handle,frame.pick.readback.handle,
+                              frame.cameraPasses.meter.histogram.handle, frame.cameraPasses.meter.result.handle, vp.frames[1-vp.nextFrame].cameraPasses.meter.result.handle,
+                              materials.sky().coefficients.handle,frame.pick.readback.handle,
                               frame.pick.ids.handle,frame.pick.depth.handle,frame.feedback.readback.handle,voxels.data()});
         switch (compiled.command(step)) {
         case Command::Pick:
@@ -1545,7 +1502,7 @@ void Renderer::Impl::record(ViewportState& vp, Frame& frame, const BackBuffer& o
             poses.record(cmd,frame.pose,vertices.handle,tracing.softwareWorld());
             break;
         case Command::Atmosphere:
-            materials.physical.record(cmd,view.lighting.daylight,vp.reference);
+            materials.sky().record(cmd,view.lighting.daylight,vp.reference);
             break;
         case Command::Shadow:
             materials.recordShadow(cmd, vertices.handle, indices.handle, draws, sceneLayout, frame.sceneData.set);
@@ -1608,9 +1565,9 @@ void Renderer::Impl::record(ViewportState& vp, Frame& frame, const BackBuffer& o
             ambientPass(ao.temporal, targets.history);
             break;
         case Command::Scatter: case Command::Integrate: case Command::ApplyFog: {
-            const VkDescriptorSet sets[] = {materials.set, frame.sceneData.set, frame.fogSet, frame.rays.set};
+            const VkDescriptorSet sets[] = {materials.set, frame.sceneData.set, frame.cameraPasses.fogSet, frame.rays.set};
             const auto operation = uint32_t(compiled.command(step)) - uint32_t(Command::Scatter);
-            fog.record(cmd, operation, {sets, trace ? 4u : 3u}, vp.rasterSize, frame.targets.volume, view, debug);
+            effects.fog.record(cmd, operation, {sets, trace ? 4u : 3u}, vp.rasterSize, frame.targets.volume, view, debug);
             break;
         }
         case Command::DecalHistory:
@@ -1624,25 +1581,25 @@ void Renderer::Impl::record(ViewportState& vp, Frame& frame, const BackBuffer& o
                             std::clamp(1.f-std::exp2(-view.deltaSeconds/.078f),.15f,.45f));
             break;
         case Command::PupilBounds: case Command::PupilNear: case Command::PupilFar: case Command::PupilResolve:
-            defocus.record(cmd,frame.pupilSet,uint32_t(compiled.command(step))-uint32_t(Command::PupilBounds),
+            effects.defocus.record(cmd,frame.cameraPasses.pupilSet,uint32_t(compiled.command(step))-uint32_t(Command::PupilBounds),
                            vp.extent,frame.targets.defocus,view);
             break;
         case Command::MotionBounds: case Command::MotionDilate: case Command::MotionResolve:
-            motion.record(cmd,frame.shutterSet,uint32_t(compiled.command(step))-uint32_t(Command::MotionBounds),
+            effects.motion.record(cmd,frame.cameraPasses.shutterSet,uint32_t(compiled.command(step))-uint32_t(Command::MotionBounds),
                           vp.extent,frame.targets.motion,view,frame.sweep);
             break;
         case Command::Inspect:
             frame.indirect.copyResults(cmd);
             break;
         case Command::ResetMeter: case Command::Meter: case Command::Adapt:
-            metering.record(cmd, frame.meter, uint32_t(compiled.command(step)) - uint32_t(Command::ResetMeter),
+            effects.metering.record(cmd, frame.cameraPasses.meter, uint32_t(compiled.command(step)) - uint32_t(Command::ResetMeter),
                             vp.extent, view, frame.phase == (view.exposure ? view.exposure->index : 0u));
             break;
         case Command::ExposureGrid:
-            exposureGrid.record(cmd,frame.gridSets,compiled.gridIndex(step),vp.extent,frame.targets.optics.grid);
+            effects.exposureGrid.record(cmd,frame.cameraPasses.gridSets,compiled.gridIndex(step),vp.extent,frame.targets.optics.grid);
             break;
         case Command::Optical:
-            optics.record(cmd, frame.optical, frame.targets.optics, compiled.opticalIndex(step), view, !vp.reference && bool(temporal));
+            effects.optics.record(cmd, frame.cameraPasses.optical, frame.targets.optics, compiled.opticalIndex(step), view, !vp.reference && bool(temporal));
             break;
         case Command::Display:
             composite(vp, frame, output, view,timed);
@@ -1670,8 +1627,8 @@ void Renderer::Impl::record(ViewportState& vp, Frame& frame, const BackBuffer& o
 
 void Renderer::Impl::save(const ViewportState& vp, const char* filename, Capture type, const View& view, const Frame& frame) {
     float meteredGain = 1.f;
-    if (metering) {
-        const auto exposure = frame.meter.read(device);
+    if (effects.metering) {
+        const auto exposure = frame.cameraPasses.meter.read(device);
         std::cout << "Meter EV100 " << exposure.x << ", target " << exposure.y << ", gain " << exposure.z << '\n';
         if (captureLens) meteredGain = exposure.z;
     }
@@ -1743,22 +1700,22 @@ void Renderer::Impl::validate(const ViewportState& vp, const View& view, std::sp
             return draw.masked && draw.castShadow;
         }))
         throw std::invalid_argument("Masked shadow casters require cutout shaders");
-    if (!materials.physical.shadow.handle && view.lighting.daylight.atmosphere.clouds.coverage != 0)
+    if (!materials.sky().shadow.handle && view.lighting.daylight.atmosphere.clouds.coverage != 0)
         throw std::invalid_argument("Cloud coverage requires a renderer with weather resources");
-    if (bool(materials.physical) != view.lighting.daylight.atmosphere.enabled)
+    if (bool(materials.sky()) != view.lighting.daylight.atmosphere.enabled)
         throw std::invalid_argument("Daylight atmosphere must match the renderer sky option");
     vk::Volumetrics::validate(view.fog);
     vk::ExposureMotion::validate(view.shutter);
     if (view.exposure && (!vp.reference || view.shutter.fraction != 0 || view.shutter.previous))
         throw std::invalid_argument("An explicit exposure supplies its own path-traced camera samples");
-    if (!motion && !vp.reference && view.shutter.fraction != 0)
+    if (!effects.motion && !vp.reference && view.shutter.fraction != 0)
         throw std::invalid_argument("Enable motion blur before specifying a nonzero shutter fraction");
-    if (defocus || vp.reference) photography::validate(view.apertureRadius,view.focusDistance,view.iris);
-    if (view.lens.localExposure != 0 && !exposureGrid)
+    if (effects.defocus || vp.reference) photography::validate(view.apertureRadius,view.focusDistance,view.iris);
+    if (view.lens.localExposure != 0 && !effects.exposureGrid)
         throw std::invalid_argument("Enable local exposure before specifying a nonzero strength");
-    if (optics) vk::Optics::validate(view.lens);
-    if (metering) vk::Metering::validate(view.meter, view.deltaSeconds);
-    if (!fog && view.fog.extinction > 0 && !vp.reference)
+    if (effects.optics) vk::Optics::validate(view.lens);
+    if (effects.metering) vk::Metering::validate(view.meter, view.deltaSeconds);
+    if (!effects.fog && view.fog.extinction > 0 && !vp.reference)
         throw std::invalid_argument("Enable volumetrics before setting positive extinction");
     if (!(view.lighting.ev100 >= -10 && view.lighting.ev100 <= 30 && std::abs(view.lighting.compensation) <= 16))
         throw std::invalid_argument("Invalid camera exposure or illuminance");
@@ -2005,8 +1962,8 @@ bool Renderer::Impl::render(ViewportState& vp, const View& view, std::span<const
                 .solarTravel = frame.solarTravel, .shutter = frame.sweep.fraction, .renderScale = vp.scale(),
                 .pose = poses.parameters(frame.pose,batch && batch->moved), .textureAges = frame.textureAges
             });
-            if (fog && !vp.reference)
-                fog.bind(device, frame.fogSet, sampler, frame.targets, vp.frames[1-vp.nextFrame].targets.volume,
+            if (effects.fog && !vp.reference)
+                effects.fog.bind(device, frame.cameraPasses.fogSet, sampler, frame.targets, vp.frames[1-vp.nextFrame].targets.volume,
                          frame.deferred, vertices.handle, indices.handle);
             stamp(host.surfaces);
             if (trace) tracing.prepare(device, frame.rays, *world, draws);
@@ -2078,7 +2035,7 @@ bool Renderer::Impl::render(ViewportState& vp, const View& view, std::span<const
     }
     if (compiled.inspect()) frame.indirect.submitted();
     if (feedback && !vp.reference) frame.feedback.submitted(*world,view);
-    if (materials.physical) materials.physical.submitted();
+    if (materials.sky()) materials.sky().submitted();
     if (world) {
         vp.phase = frame.phase+1;
         vp.previousExposure = view.lighting.compensation - view.lighting.ev100;
@@ -2516,8 +2473,11 @@ bool Renderer::trySetQuality(RayQuality quality) {
     auto& options = graphics->requested;
     // These passes specialize their storage or pipeline at construction.
     // Don't invalidate a pending library exchange or any in-flight plans.
-    if (impl->preparing || impl->fog || impl->motion || impl->defocus ||
-        (impl->cache && !options.localSurfaceUpdates)) return false;
+    if (impl->preparing || (impl->cache && !options.localSurfaceUpdates)) return false;
+    if (impl->effects.fog || impl->effects.motion || impl->effects.defocus) {
+        if (!options.liveEffects) return false;
+        configureEffects(options.effects(),quality);
+    }
     options.quality = impl->quality = quality;
     impl->adaptiveSampling = impl->filter && quality == RayQuality::High && options.adaptiveSampling;
     impl->adaptiveCuts = impl->filter && quality == RayQuality::High && options.adaptiveCuts;
@@ -2525,6 +2485,81 @@ bool Renderer::trySetQuality(RayQuality quality) {
     impl->primary.previousScene = 0;
     for (auto& vp : impl->viewports) vp->previousScene = 0;
     return true;
+}
+
+bool Renderer::setEffects(RenderEffects next) {
+    if (graphics->requested.effects()==next) return false;
+    configureEffects(next,impl->quality);
+    return true;
+}
+
+void Renderer::configureEffects(RenderEffects next, RayQuality quality) {
+    const auto previous=graphics->requested.effects();
+    if (!graphics->requested.liveEffects || !impl->sceneDataLayout || impl->debug!=DebugView::Lit || impl->colorChart)
+        throw std::invalid_argument("Live effects require a lit material scene with liveEffects enabled");
+    if (next.clouds && !next.atmosphere)
+        throw std::invalid_argument("Clouds require atmospheric lighting");
+    if (impl->pendingPresent)
+        throw std::runtime_error("Cannot switch effects after a presentation failure. Recreate the renderer.");
+    waitIdle();
+    auto& device=impl->device;
+    // Allocate independently of the active descriptors. Until the last
+    // potentially failing allocation succeeds, the previous passes, camera
+    // output and geometry remain drawable.
+    std::unique_ptr<vk::Sky> sky;
+    if (previous.atmosphere!=next.atmosphere || previous.clouds!=next.clouds)
+        sky=impl->materials.prepareSky(next.atmosphere,next.clouds);
+    struct Staged {
+        vk::Device& device;
+        vk::CameraPasses passes;
+        std::vector<vk::CameraBindings> frames;
+        ~Staged() {
+            for (auto& frame : frames) frame.destroy(device);
+            passes.destroy(device);
+        }
+    } stage{device,{},{}};
+    const bool cameras=quality!=impl->quality || previous.volumetrics!=next.volumetrics ||
+        previous.metering!=next.metering || previous.localExposure!=next.localExposure ||
+        previous.depthOfField!=next.depthOfField || previous.motionBlur!=next.motionBlur;
+    if (cameras) {
+        auto setup=graphics->requested;
+        setup.setEffects(next);
+        setup.quality=quality;
+        const auto count=uint32_t(impl->primary.frames.size()*(1+impl->viewports.size()));
+        stage.passes.init(device,setup,true,count);
+        const VkDescriptorSetLayout sets[]={impl->materials.layout,impl->sceneDataLayout,
+                                           impl->deferredLayout,impl->tracing.layout};
+        const auto layouts=impl->trace ? 4u : impl->deferredLayout ? 3u : 2u;
+        vk::PipelineBatch batch(device);
+        stage.passes.initFog(device,batch,setup,count,{sets,layouts},bool(impl->cache),
+                             impl->software && impl->trace,bool(impl->voxels));
+        batch.finish(setup.pipelineWorkers,setup.profile || bool(impl->onTimings));
+        stage.frames.resize(count);
+        for (auto& frame : stage.frames) stage.passes.allocate(device,frame);
+        if (impl->cache) impl->cache.setMedium(device,stage.passes.fog.tile);
+    }
+
+    // No target can keep a graph pointer across this exchange. Images are
+    // rebuilt lazily at the next requested resolution, as on a resize.
+    static_assert(std::is_nothrow_swappable_v<vk::CameraPasses> && std::is_nothrow_swappable_v<vk::CameraBindings>);
+    size_t i=0;
+    const auto reset=[&](ViewportState& vp) {
+        impl->releaseTargets(vp);
+        vp.previousScene=0;
+        if (cameras) for (auto& frame : vp.frames)
+            std::swap(frame.cameraPasses,stage.frames[i++]);
+    };
+    reset(impl->primary);
+    for (auto& vp : impl->viewports) reset(*vp);
+    for (auto& graph : impl->graphs) graph.reset();
+    if (cameras) std::swap(impl->effects,stage.passes);
+    if (sky) impl->materials.installSky(std::move(sky));
+    impl->cache.restart();
+    impl->shadowScene=0;
+    // A speculative level upload has the old attachment plan. Its eventual
+    // publication will prepare against the newly selected effects instead.
+    impl->preparing.reset();
+    graphics->requested.setEffects(next);
 }
 
 void Renderer::setRenderScale(ViewportHandle viewport, float scale) {
