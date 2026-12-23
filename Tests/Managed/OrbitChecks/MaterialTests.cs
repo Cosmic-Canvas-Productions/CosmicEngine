@@ -5,6 +5,7 @@ using System.Text.Json;
 using Avalonia.Input;
 using Cosmic.Studio;
 using Cosmic.Tools;
+using SkiaSharp;
 
 namespace Cosmic.OrbitChecks;
 internal static partial class Checks
@@ -42,6 +43,8 @@ internal static partial class Checks
                 await Flush();
                 StudioWindow.Capture(host.Shell,Path.Combine(folder,name+".png"));
             }
+            float[] Local(float x,float y,float z,float w=1,float h=1,float d=1)=>
+                EditService.Matrix(Matrix4x4.CreateScale(w,h,d)*Matrix4x4.CreateTranslation(x,y,z));
             if (pass=="create")
             {
                 host.Scene.SetCamera(new(new(3.2f,2.4f,5.5f),new(0,.66f,0),Vector3.UnitY,.87f));
@@ -57,8 +60,6 @@ internal static partial class Checks
                 Require(baseSurface.Base.SequenceEqual(reference.Base) && baseSurface.Packed.SequenceEqual(reference.Packed) &&
                     !baseSurface.Base.SequenceEqual(otherSurface.Base),"Compiled textures differ from preview.");
                 Pass("Published graph and instance, exact native texture readback",new{result.Bytes,result.Side,result.Library});
-                float[] Local(float x,float y,float z,float w=1,float h=1,float d=1)=>
-                    EditService.Matrix(Matrix4x4.CreateScale(w,h,d)*Matrix4x4.CreateTranslation(x,y,z));
                 var made=s.Tools.CreateBatch(Stamp(),[
                     new("Plinth",Local:Local(0,-.125f,0,5,.25f,3),Components:new(new("1",["2"]),null,null)),
                     new("Pattern",Local:Local(-1,.68f,0,1.35f,1.35f,1.35f),Components:new(new("3",["7"]),null,null)),
@@ -97,6 +98,7 @@ internal static partial class Checks
             var fabric=SurfaceProfile.New(SurfaceModel.Textile) with {Weight=.32f};
             var window=SurfaceProfile.New(SurfaceModel.Glass) with {Ior=1.42f,OpticalDepth=.16f};
             var leaf=SurfaceProfile.New(SurfaceModel.Foliage) with {Weight=.57f};
+            var light=SurfaceProfile.New(SurfaceModel.Emitter) with {Weight=12500};
             void VerifySurfaces()
             {
                 var current=book.Open(7,s.Token).Graph;
@@ -107,7 +109,10 @@ internal static partial class Checks
                 Require(copy.Graph.Profile(0)==window,"Fork lost glass optics.");
                 Require(book.Open(9,s.Token).Graph.Profile(0)==leaf && BakedSurface.Read(s,9).Profile==leaf,
                     "Foliage thickness was lost.");
-                Pass("Verified material models after publication and fork",new{fabric,window,leaf,p.Library.Digest});
+                Require(current.Profile(2)==light && current.Instances[2].Material=="10" &&
+                    Host.MaterialPixels(s,10).Profile==light && p.Find(6).Mesh!.Materials[0]==10,
+                    "Material area light did not survive publication.");
+                Pass("Verified material models after publication and fork",new{fabric,window,leaf,light,p.Library.Digest});
             }
             if (pass.StartsWith("ui",StringComparison.Ordinal))
             {
@@ -188,7 +193,48 @@ internal static partial class Checks
                 StudioWindow.Capture(host.Shell,Path.Combine(folder,"Foliage.png"));
                 await pane.Publish();
                 Require(!pane.Dirty && book.Open(9,s.Token).Graph.Current(1,0).Value==2,"Visual graph did not publish.");
+                await pane.Open(7,false);
+                pane.AddInstance("Amber strip");
+                foreach (int id in new[]{1,2})
+                {
+                    pane.Select(id);
+                    pane.Value!.Text="#ff631a";
+                    KeyPress(pane.Value,Key.Return);
+                }
+                Model(SurfaceModel.Emitter);
+                SetNumber("12500");
+                await Until(()=>pane.PreviewReady,"Emitter preview missing.");
+                await Flush();
+                StudioWindow.Capture(host.Shell,Path.Combine(folder,"Emitter.png"));
+                await pane.Publish();
+                s.Tools.CreateBatch(Stamp(),[new("Amber strip",Local:Local(0,1.35f,-.58f,.18f,2.7f,.18f),
+                    Components:new(new("1",["10"]),null,null))]);
+                s.Refresh();
                 VerifySurfaces();
+                var studio=s.Tools.Lighting(Stamp()).Settings with {SunLux=150,SkyLux=210,Ev100=8.5f,Bloom=.04f};
+                host.Dock.Show("game");
+                async Task<SKBitmap> Lamp(float power,string name)
+                {
+                    s.Edit((t,r)=>t.SetLighting(r,studio with {EmissionScale=power}));
+                    await Until(()=>host.Game.Failed || host.Game.Settled && host.Game.Shown.Stamp==p.State.Revision,
+                        "Missing area light comparison",90);
+                    Require(!host.Game.Failed,"Area light preview failed.");
+                    await Flush();
+                    string file=Path.Combine(folder,name+".png");
+                    using (var stream=File.Create(file)) host.Game.SaveImage(stream);
+                    return SKBitmap.Decode(file);
+                }
+                using var off=await Lamp(0,"Unpowered");
+                using var on=await Lamp(1,"Lit");
+                int bright=0;
+                // Receiver region on the left of the strip. A glowing
+                // source with no direct light cannot pass this comparison.
+                for (int y=on.Height*3/8;y<on.Height*3/4;y++)
+                for (int x=on.Width/4;x<on.Width*47/100;x++)
+                    if (on.GetPixel(x,y).Red>off.GetPixel(x,y).Red+10) ++bright;
+                Require(bright>500,"Area emitter did not illuminate the receiver.");
+                await s.Save();
+                Pass("Emission reached another surface",new{bright});
                 Pass("Live published texture graph",new{p.Library.Digest,pane.Document.Origin});
             }
             if (pass=="reopen") VerifySurfaces();

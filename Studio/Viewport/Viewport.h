@@ -32,7 +32,7 @@ COSMIC_API int32_t cosmic_studio_read_surface(const CosmicViewSource*, uint64_t 
 // Optical parameters are separate from baked maps and alpha coverage.
 // Read with null color and surface and zero bytes for metadata only.
 typedef struct CosmicSurfaceProfile {
-    uint32_t model; // 0 solid, 1 glass, 2 textile, 3 foliage
+    uint32_t model; // 0 solid, 1 glass, 2 textile, 3 foliage, 4 emitter
     float weight, ior, opticalDepth;
 } CosmicSurfaceProfile;
 COSMIC_API int32_t cosmic_studio_surface_v2(const CosmicViewSource*, uint64_t mesh, uint32_t side,

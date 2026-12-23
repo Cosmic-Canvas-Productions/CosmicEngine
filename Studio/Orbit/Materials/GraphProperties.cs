@@ -33,6 +33,11 @@ internal sealed partial class MaterialPane
             Absorption=edit("Optical depth   ·   0 is clear",EditService.Number(profile.OpticalDepth),
                 v=>Change(graph.WithProfile(instance,profile with {OpticalDepth=Float(v)})));
         }
+        else if (profile.Model==SurfaceModel.Emitter)
+        {
+            Value=edit("White luminance   ·   cd/m²",EditService.Number(profile.Weight),
+                v=>Change(graph.WithProfile(instance,profile with {Weight=Float(v)})));
+        }
         else
         {
             string label=profile.Model switch
@@ -48,6 +53,7 @@ internal sealed partial class MaterialPane
         }
         string note=profile.Model switch
         {
+            SurfaceModel.Emitter=>"A one-sided area light. The mean base color tints the whole emitter. Use a separate object per light.",
             SurfaceModel.Glass=>"Use one sheet per pane. The graph keeps its maps for other surfaces. Glass ignores them.",
             SurfaceModel.Textile=>"The metal thread input replaces the dyed weave. Lower it for softer cloth.",
             SurfaceModel.Foliage=>"White transmits more light. Black blocks it. Use base alpha and a cutoff for cutouts.",

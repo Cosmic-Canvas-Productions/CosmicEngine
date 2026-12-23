@@ -5,7 +5,7 @@ using System.Text.Json.Serialization;
 namespace Cosmic.Studio;
 
 [JsonConverter(typeof(JsonStringEnumConverter<SurfaceModel>))]
-internal enum SurfaceModel : uint { Solid,Glass,Textile,Foliage }
+internal enum SurfaceModel : uint { Solid,Glass,Textile,Foliage,Emitter }
 
 // Exact counterpart of CosmicSurfaceProfile. A null instance profile
 // inherits the graph base. A null base uses the original solid surface.
@@ -16,7 +16,7 @@ internal readonly record struct SurfaceProfile(SurfaceModel Model,float Weight,f
     internal static SurfaceProfile New(SurfaceModel model)=>Default with
     {
         Model=model,
-        Weight=model switch {SurfaceModel.Textile=>.18f,SurfaceModel.Foliage=>.7f,_=>1}
+        Weight=model switch {SurfaceModel.Textile=>.18f,SurfaceModel.Foliage=>.7f,SurfaceModel.Emitter=>1000,_=>1}
     };
     internal void Validate(float cutoff)
     {
@@ -26,11 +26,18 @@ internal readonly record struct SurfaceProfile(SurfaceModel Model,float Weight,f
             if (Weight!=1 || Ior is not (>=1 and <=3) || OpticalDepth is not (>=0 and <=10000))
                 throw new InvalidDataException("Glass requires an IOR of 1–3 and optical depth of 0–10,000.");
         }
+        else if (Model==SurfaceModel.Emitter)
+        {
+            if (cutoff!=0) throw new InvalidDataException("Set the base alpha cutoff to zero before choosing an emitter.");
+            if (Weight is not (>=0 and <=100000) || Ior!=Default.Ior || OpticalDepth!=0)
+                throw new InvalidDataException("White luminance must be between 0 and 100,000 cd/m².");
+        }
         else if (!Enum.IsDefined(Model) || Weight is not (>=0 and <=1) || Ior!=Default.Ior || OpticalDepth!=0)
             throw new InvalidDataException("Choose a surface model and a value between zero and one.");
     }
     internal string Summary=>Model switch
     {
+        SurfaceModel.Emitter=>$"Emitter   ·   White {Weight:G6} cd/m²",
         SurfaceModel.Glass=>$"Glass   ·   IOR {Ior:G4}   ·   Optical depth {OpticalDepth:G4}",
         SurfaceModel.Textile=>$"Textile   ·   Transmission {Weight:P0}",
         SurfaceModel.Foliage=>$"Foliage   ·   Thickness map × {Weight:G4}",
@@ -38,6 +45,7 @@ internal readonly record struct SurfaceProfile(SurfaceModel Model,float Weight,f
     };
     internal JsonObject ToRecipe()=>Model switch
     {
+        SurfaceModel.Emitter=>new(){["model"]="emitter",["nits"]=Weight},
         SurfaceModel.Glass=>new(){["model"]="glass",["ior"]=Ior,["opticalDepth"]=OpticalDepth},
         SurfaceModel.Textile=>new(){["model"]="textile",["transmission"]=Weight},
         SurfaceModel.Foliage=>new(){["model"]="foliage",["thickness"]=Weight},

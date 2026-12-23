@@ -213,7 +213,8 @@ internal sealed class SurfaceCanvas : Control
             {
                 var p=In(n,i);
                 dc.DrawEllipse(n.Inputs[i]!=0 ? Link : Inset,new Pen(n.Inputs[i]!=0 ? Inset : Edge,1.8),p,5.4,5.4);
-                Text(dc,ports[i],p.X+14,p.Y-9,output && model==SurfaceModel.Glass ? Edge : Muted);
+                bool unused=output && (model==SurfaceModel.Glass || model==SurfaceModel.Emitter && i>0);
+                Text(dc,ports[i],p.X+14,p.Y-9,unused ? Edge : Muted);
             }
             if (n.Op==SurfaceOp.Channel) Text(dc,"RGBA"[(int)n.Value].ToString(),n.X+115,n.Y+39,Gold);
             if (n.Op==SurfaceOp.Checker) Text(dc,$"× {n.Value:G3}",n.X+85,n.Y+39,Gold);

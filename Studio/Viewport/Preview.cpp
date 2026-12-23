@@ -21,6 +21,7 @@ struct Layer {
     float cutoff{};
     bool decal{}, emissive{};
     content::SurfaceProfile profile{};
+    vec3 radiance{};
 };
 struct Surface {
     vec3 base;
@@ -111,6 +112,7 @@ void leaf(vec3 pigment,float q,vec3& front,vec3& back) {
 uint32_t light(const Layer& layer,vec2 uv,vec3 n,vec3 tangent,float orientation,vec2 screen) {
     n=normalized(n,{0,0,1});
     if (n.z<0) n=-n;
+    if (layer.profile.model==content::SurfaceModel::Emitter) return pixel(layer.radiance*(1.f/1200.f),1);
     if (layer.profile.model==content::SurfaceModel::Glass) return glass(layer.profile,n,screen);
     const auto s=sample(layer,uv);
     if (s.coverage<.01f) return 0;
@@ -171,7 +173,7 @@ Layer paint(const CosmicViewSource& input,uint64_t id) {
         const auto* surface=input.library->material(id);
         if (!surface) throw std::invalid_argument("Missing material");
         const auto& d=*surface->data;
-        return {d.color,d.surface,input.library->textureSize(),d.cutoff,d.decal,false,d.profile};
+        return {d.color,d.surface,input.library->textureSize(),d.cutoff,d.decal,false,d.profile,d.profile.radiance(d.color)};
     }
     const auto key=resolve(gallery::materialSources,input.catalog->find(scene::AssetKind::Material,id));
     const auto g=galleryModel().geometry();
@@ -240,7 +242,8 @@ void CosmicViewSource::thumbnail(uint64_t meshId,uint64_t materialId,uint32_t si
                                   cosmic::content::SurfaceProfile profile) const {
     if (!catalog) throw std::invalid_argument("No project catalog");
     std::ranges::fill(output,0u);
-    const auto layer=textureSide ? Layer{base,surface,textureSide,cutoff,false,false,profile} : paint(*this,materialId);
+    const auto layer=textureSide ? Layer{base,surface,textureSide,cutoff,false,false,profile,profile.radiance(base)}
+                                 : paint(*this,materialId);
     if (!meshId) {
         constexpr float pi=3.14159265f;
         for (uint32_t y=0;y<side;++y) for (uint32_t x=0;x<side;++x) {

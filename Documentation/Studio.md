@@ -187,6 +187,7 @@ Select **Surface** on the canvas or click the current model next to **Sphere**. 
 - **Glass** is a smooth sheet. Try an index of refraction of 1.52 and an optical depth of 0.12. Set the base cutoff to zero and use a single layer of triangles for a window. The maps stay connected for other instances. A fixed patterned background in the swatch helps you see changes in absorption.
 - **Textile** adds sheen and controls how much light reaches the back of the fabric. Lower the **Metal thread** input to see more of the woven layer.
 - **Foliage** uses the metallic input as a thickness map. Higher map values let more light through the sheet. Use base alpha and the cutoff to shape the silhouette.
+- **Emitter** makes a one-sided area light. Use a solid base color for the tint and try 1,000 cd/m² indoors. A white material emits the selected luminance. A texture contributes its average tint. The light follows the mesh, including scale and visibility. Set the base cutoff to zero and keep the total of visible emitting objects, points and spots within 64.
 
 The swatch and asset thumbnails approximate these models under two fixed lights. Check the result under the actual project lighting in Scene and Game. See [surface models](Content.md#surface-models) for units, pack versions and limits.
 
