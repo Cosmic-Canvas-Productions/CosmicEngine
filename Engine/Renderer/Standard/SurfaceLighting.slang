@@ -212,14 +212,16 @@ void addEmitters(inout float3 irradiance, float3 p, RayMaterial m, uint count,
 }
 #endif
 
-float3 uncoveredHemisphere(RayMaterial m, float3 p, uint points, inout SampleSequence rng) {
+float3 uncoveredHemisphere(RayMaterial m, float3 p, uint points, inout SampleSequence rng,
+                           out float3 lamps) {
     uint links;
     float solarVisibility;
     float3 value = cacheSun(p,m,rng,1,solarVisibility,0xffffffffu,links) / pi;
     SurfaceBRDF b = (SurfaceBRDF)0;
     b.n = m.n;
     b.diffuse = 1;
-    value += offscreenLights(b,p,m.face,points,rng,true);
+    lamps = offscreenLights(b,p,m.face,points,rng,true);
+    value += lamps;
     float3 sky = cosineDirection(m.n,nextPair(rng));
     if (dot(m.face,sky) > 0)
         value += skyValue(sky)*pathBeam(p,sky,150)*beamVisibility(rayStart(p,m.face),sky,150);
@@ -234,11 +236,15 @@ float3 fallbackLight(RayContact hit, float3 p, float3 d, uint points, inout Samp
     if (m.kind == 5) return 0;
     float3 back, single;
     float3 front = averageScattering(m,back,single);
-    float3 value = front*uncoveredHemisphere(m,p,points,rng);
+    // Match the resident card. The dry lobe's hemispherical average
+    // applies to lamps only. Sheets already include it in front.
+    float3 lamps;
+    float3 value = front*uncoveredHemisphere(m,p,points,rng,lamps);
+    value += single*lamps;
     if (sheetKind(m.kind) && any(back > 0)) {
         m.face = -m.face;
         m.n = -m.n;
-        value += back*uncoveredHemisphere(m,p,points,rng);
+        value += back*uncoveredHemisphere(m,p,points,rng,lamps);
     }
     return value;
 }

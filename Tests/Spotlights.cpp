@@ -180,6 +180,59 @@ void chartTest(RenderPath path, RayMode ray, bool cache, unsigned workers, bool 
     std::cout << "Releasing spotlight renderer, path " << int(path) << std::endl;
 }
 
+// The light faces away from the visible matte card. The only path to
+// the camera goes via the conductor behind the eye. Give the conductor
+// more texels than the small budget can hold, keeping the matte card
+// resident. Missing GI coverage must not discard the metal's lamp lobe.
+double reflectedSpot(uint32_t budget) {
+    constexpr float s = .25f;
+    const std::array<Vertex,4> cardVertices{{
+        {{-s,-s,0},{0,0,1},{0,0}},{{s,-s,0},{0,0,1},{1,0}},
+        {{s,s,0},{0,0,1},{1,1}},{{-s,s,0},{0,0,1},{0,1}}}};
+    const std::array<Vertex,4> panel{{
+        {{2,-2,1},{0,0,-1},{0,0}},{{-2,-2,1},{0,0,-1},{1,0}},
+        {{-2,2,1},{0,0,-1},{1,1}},{{2,2,1},{0,0,-1},{0,1}}}};
+    const std::array<uint32_t,6> indices{0,1,2,0,2,3};
+    const std::array sources{MeshSource{cardVertices,indices},MeshSource{panel,indices}};
+    const std::array<uint8_t,4> paint{150,150,150,255}, color{240,225,182,255};
+    const std::array<uint8_t,4> matte{128,128,255,0}, metal{128,128,176,255};
+    const std::array layers{TextureLayer{{1,paint},{1,matte}},TextureLayer{{1,color},{1,metal}}};
+    const std::array table{opaque(0),opaque(1)};
+    Model model(sources,layers,table,48);
+    auto geometry = model.geometry();
+    auto world = model.createScene();
+    (void)world->add(0,glm::mat4(1),std::array{0u});
+    (void)world->add(1,glm::mat4(1),std::array{1u});
+    RendererOptions opts;
+    opts.path = RenderPath::Visibility;
+    opts.rays = RayMode::Automatic;
+    opts.gi = GlobalIllumination::SurfaceCache;
+    opts.surfaceBudgetMiB = budget;
+    opts.ambient = AmbientMode::Off;
+    opts.antialiasing = AntiAliasing::Off;
+    opts.multisample = opts.optics = false;
+    opts.validate = true;
+    opts.pipelineCacheDirectory = "StationaryPipelines";
+    Renderer renderer(target,geometry,shaders(geometry),opts);
+    auto view = View{{0,0,.25f},{0,0,0},glm::radians(56.f),0};
+    view.lighting.sunLux = view.lighting.skyLux = 0;
+    view.lighting.ev100 = 8;
+    const SpotCone cone{{0,0,1},glm::radians(50.f),glm::radians(72.f)};
+    auto light = spotLight({0,0,.10f},cone,1700,blackbody(3650),8,.012f);
+    view.lighting.points = {&light,1};
+    const auto image = expose(renderer,*world,view,24);
+    const auto stats = renderer.sceneStats();
+    double total = 0;
+    for (const auto& rgb : image.rgb) total += LinearCapture::luma(rgb);
+    const double mean = total/image.rgb.size();
+    std::cout << "Conductor budget " << budget << " MiB, " << stats.surfaceTexels
+              << "/" << stats.surfaceDemand << " resident, capacity " << stats.surfaceCapacity
+              << ", mean reflected luminance " << mean << std::endl;
+    require(stats.surfaceTexels > 0 && (stats.surfaceTexels < stats.surfaceDemand) == (budget == 1),
+            "Conductor residency test failed to exercise both paths");
+    return mean;
+}
+
 // Exercise the exact FP32 irradiance checkpoint. A 64-light list can
 // straddle three 31-bit link groups, two change-mask words and include
 // static lights interleaved after the first mobile one.
@@ -271,6 +324,10 @@ Images checkpointSeries(RayMode ray, bool local, bool constrained) {
 void checkStationaryLights() {
     SDL_SetMainReady();
     if (!SDL_Init(0)) throw std::runtime_error(SDL_GetError());
+    const double resident = reflectedSpot(8);
+    const double missing = reflectedSpot(1);
+    require(resident > .001 && std::abs(missing/resident-1) < .15,
+            "Missing surface chart changed the conductor reflected lamp energy");
     for (const auto ray : {RayMode::Automatic,RayMode::Software}) {
         const auto reference = checkpointSeries(ray,false,false);
         for (bool constrained : {false,true}) {
