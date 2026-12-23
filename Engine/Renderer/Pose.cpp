@@ -112,7 +112,12 @@ struct PreparedPose {
         }
     }
 };
-struct MeshPose { Bounds bounds; double travel{}; bool changed{}; };
+struct MeshPose {
+    Bounds bounds;
+    double travel{};
+    bool changed{};
+    std::optional<Bounds> deformable;
+};
 struct InstancePose { uint32_t slot; glm::vec4 lower, upper; };
 } // namespace
 
@@ -195,6 +200,15 @@ void RenderScene::submitPose(std::span<const PoseUpdate> edits, PoseWorkspace::D
                 next.travel += change->travel;
             }
             const auto& b = change ? change->local : primitives[id].bounds;
+            // Cover every movable section, including ones unchanged in
+            // this edit. A lighting cache can miss multiple pose updates.
+            if (mesh.primitiveCount > 1 && shapes->section(id)) {
+                if (!next.deformable) next.deformable = b;
+                else {
+                    next.deformable->lower = glm::min(next.deformable->lower,b.lower);
+                    next.deformable->upper = glm::max(next.deformable->upper,b.upper);
+                }
+            }
             if (j == 0) next.bounds = b;
             else {
                 next.bounds.lower = glm::min(next.bounds.lower,b.lower);
@@ -236,6 +250,7 @@ void RenderScene::submitPose(std::span<const PoseUpdate> edits, PoseWorkspace::D
         meshes[i].bounds = pending[i].bounds;
         meshMotion[i].revision = deformationVersion;
         meshMotion[i].travel += pending[i].travel;
+        meshMotion[i].deformable = pending[i].deformable;
     }
     for (const auto& update : updates) {
         data[update.slot].lower = update.lower;

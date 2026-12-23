@@ -216,7 +216,7 @@ std::vector<Beam> influences(std::span<const Bounds> occluders, const Lighting& 
 Changes compare(std::span<const Pose> previous, std::span<const InstanceData> current, const Lighting& lighting,
                 std::span<const MeshChange> shapes) {
     if (previous.size() != current.size()) return {};
-    std::vector<Bounds> occluders;
+    std::vector<Bounds> occluders, shadowBounds;
     Changes changes;
     unsigned movers = 0;
     changes.moved.resize(current.size());
@@ -265,20 +265,31 @@ Changes compare(std::span<const Pose> previous, std::span<const InstanceData> cu
         // blocker. Keep disjoint poses separate to avoid recapturing a
         // whole room when a caster teleports across it.
         const Bounds after{vec3(now.lower),vec3(now.upper)};
+        // Keep the full motion envelope for transport cadence. For
+        // visibility replay only the deformable sections can have moved
+        // when both instance transforms are identical. Fall back on the
+        // full box at either endpoint without a published section bound.
+        const auto beforeShadow = !rigid && previous[i].shape.deformable ?
+            transform(previous[i].world,*previous[i].shape.deformable,0) : box;
+        const auto afterShadow = !rigid && shape.deformable ?
+            transform(now.world,*shape.deformable,0) : after;
         const auto full = unite(box,after);
         const auto sides = glm::max(box.upper-box.lower,after.upper-after.lower);
         if (glm::all(glm::lessThanEqual(full.upper-full.lower,1.3f*sides+0.001f))) {
             occluders.push_back(full);
+            shadowBounds.push_back(unite(beforeShadow,afterShadow));
         } else {
             occluders.push_back(box);
             occluders.push_back(after);
+            shadowBounds.push_back(beforeShadow);
+            shadowBounds.push_back(afterShadow);
         }
     }
     if (!changes.shapeOnly) changes.beams = influences(occluders,lighting);
     else if (!occluders.empty() && occluders.size() <= 32) {
         // Even when all static shadow rays are blocked this is bounded by
         // mover count x lights, independent of receiver texel count.
-        const auto beams = influences(occluders,lighting);
+        const auto beams = influences(shadowBounds,lighting);
         auto& table = changes.projections;
         table.resize(32,glm::uvec4(0));
         table.reserve(32+4*beams.size());

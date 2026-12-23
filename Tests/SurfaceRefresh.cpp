@@ -634,6 +634,26 @@ void checkSurfaceRefresh() {
            !cloth.moved[0],"Missed a change inside fixed outer bounds");
     verify(cloth.projections.size() == 40 && cloth.projections[31] == glm::uvec4(32,2,0,0),
            "Missing solar clip ranges");
+    // A cloth panel can share a mesh with a much larger rigid support.
+    // Clip solar and lamp replay to both moving endpoints only. Preserve
+    // the full bounds for transport and for any rigid transform change.
+    {
+        auto baseline = previous;
+        auto update = poses;
+        baseline[5].shape.deformable = baseline[7].shape.deformable = Bounds{vec3(-.2f),vec3(.1f)};
+        update[1].deformable = Bounds{vec3(.15f),vec3(.3f)};
+        const auto narrow = cards::compare(baseline,live,lights,update);
+        const auto first = narrow.projections.at(31).x;
+        auto lo = glm::uintBitsToFloat(narrow.projections.at(first)).x;
+        auto hi = glm::uintBitsToFloat(narrow.projections.at(first+1)).x;
+        verify(lo < -.2f && lo > -.25f && hi > .3f && hi < .35f &&
+               narrow.deformation.at(0).lower.x <= -1.f,"Moving parts lost coverage or included rigid mounts");
+        auto translated = live;
+        translated[5].world[3].x = .01f;
+        const auto rigid = cards::compare(baseline,translated,lights,update);
+        verify(!rigid.shapeOnly && !rigid.beams.empty() &&
+               glm::uintBitsToFloat(rigid.beams.front().planes()[0]).x <= -1.f,"Rigid transform clipped a fixed part");
+    }
     std::array<PointLight,64> lamps;
     for (auto& lamp : lamps) lamp = {vec3(3,0,0),10.f,vec3(1),0.15f};
     Lighting manyLights = lights;

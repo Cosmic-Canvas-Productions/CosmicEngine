@@ -88,6 +88,9 @@ void checkDeformation() {
             scene.instance(b).previous == mirror && scene.topologyRevision() == topology &&
             scene.shadowRevision() == shadow+2 && !scene.emissionRevision() && scene.poseRevision(0) == 1 &&
             scene.meshChanges()[0].travel >= 6,"Pose lost transform history or invalidated unrelated state");
+    const auto firstPose = scene.meshChanges()[0].deformable;
+    require(firstPose && firstPose->lower.z == -6 && firstPose->upper.z == 2,
+            "Section envelope must include unchanged movable sheets");
     for (auto handle : {a,b}) {
         const auto& instance = scene.instance(handle);
         for (auto v : changed)
@@ -143,6 +146,13 @@ void checkDeformation() {
     require(scene.emissionRevision() == emission+1 && scene.primitive(0).bounds.lower.z == 0 &&
             scene.instance(b).lower.z == 1 && scene.posedVertices()[7].uv == source[7].uv &&
             scene.posedVertices()[7].normal == source[7].normal,"Failed to restore bind pose");
+    // Put both movable sheets below the rigid one. Only the complete
+    // instance needs to cover that fixture on a deformation-only edit.
+    scene.setDeformation(2,changed);
+    const auto secondPose = scene.meshChanges()[0].deformable;
+    require(secondPose && secondPose->lower.z == -6 && secondPose->upper.z == 0 &&
+            scene.instance(a).upper.z == 4 && firstPose->upper.z == 2,
+            "Mixed mesh exposed the wrong visibility or instance bounds");
     std::cout << "Deformable streams, shared bounds, mesh lights and " << staged.size()
               << " software nodes passed\n";
 }

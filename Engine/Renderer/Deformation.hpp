@@ -3,6 +3,7 @@
 #include <Assets/TriangleHierarchy.hpp>
 #include <Renderer/Skinning.hpp>
 #include <memory>
+#include <optional>
 #include <span>
 #include <variant>
 #include <vector>
@@ -42,6 +43,9 @@ struct PoseUpdate {
 struct MeshChange {
     uint64_t revision{};
     double travel{}; // Sum of conservative per-edit displacements in local meters.
+    // Local envelope of every deformable section in a mixed mesh.
+    // An empty value requires the complete instance bounds.
+    std::optional<Bounds> deformable{};
 };
 
 class DeformationLayout {
