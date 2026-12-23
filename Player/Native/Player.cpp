@@ -448,6 +448,10 @@ Report play(const char* source, const char* catalog, const char* capture, const 
     cosmic::diagnostics::Benchmark timing(csv ? settings.frames : 0);
     RendererOptions options;
     cosmic::gallery::configure(options,cosmic::gallery::RenderQuality(settings.quality));
+    options.setEffects(cosmic::gallery::effects(scene.document().environment.value_or(sc::EnvironmentSettings{})));
+    // Fixed captures never switch levels and can release their original
+    // panorama when the authored sky is atmospheric.
+    options.liveEffects=runtime!=nullptr;
     if (settings.application) options.applicationDirectory=fromUtf8(settings.application);
     if (stream) options.allocationLimit=stream->deviceLimit();
     if (assets.characters) options.allocationLimit=uint64_t(settings.motion->gpuMiB)<<20;
@@ -641,11 +645,15 @@ Report play(const char* source, const char* catalog, const char* capture, const 
         if (stream) stream->pump(frame.index);
         View view{};
         view.setCamera(sc::cameraPose(current(),camera));
-        view.time = float(app.simulation().seconds());
+        const auto environment=current().document().environment.value_or(sc::EnvironmentSettings{});
+        if (renderer->setEffects(cosmic::gallery::effects(environment))) cut=restartLighting=true;
+        const double seconds=authored ? 0.0 : app.simulation().seconds();
+        view.time=float(seconds);
+        if (!authored) view.deltaSeconds=frameLimit ? float(frameTicks)/120.f :
+            std::chrono::duration<float>(frame.elapsed).count();
         view.cut = cut;
         view.resetTransport=restartLighting;
-        cosmic::gallery::illuminate(view,assets.lights(),
-                                    current().document().environment.value_or(sc::EnvironmentSettings{}));
+        cosmic::gallery::illuminate(view,assets.lights(),environment,seconds);
         if (settings.readUi) overlay.attach(view);
         const bool finished=liveReplay ? app.simulation().atTickLimit() && !frame.held :
                                          frame.index+1==settings.frames;

@@ -75,6 +75,7 @@ private:
     std::unique_ptr<cosmic::Renderer> renderer;
     std::optional<cosmic::CameraPose> camera;
     cosmic::scene::EnvironmentSettings environment;
+    std::optional<cosmic::scene::EnvironmentSettings> displayedLighting;
     std::optional<cosmic::PickHit> picked;
     std::optional<cosmic::CameraFrame> latest;
     std::vector<cosmic::InstanceHandle> hidden;
@@ -84,6 +85,6 @@ private:
     cosmic::studio::DragPreview preview;
     uint64_t previewObject{};
     glm::mat4 previewLocal{1};
-    uint64_t token{}, cameraRevision{}, cameraGeneration{}, cameraId{};
+    uint64_t token{}, cameraRevision{}, cameraGeneration{}, cameraId{}, lastDrawTick{};
     bool cut = true, restartLighting = true, available{};
 };

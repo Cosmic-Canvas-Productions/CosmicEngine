@@ -4,6 +4,7 @@
 #include <Scene/Publication.hpp>
 
 #include <array>
+#include <cmath>
 #include <stdexcept>
 
 namespace cosmic::gallery {
@@ -14,6 +15,7 @@ enum class RenderQuality : uint32_t { High, Balanced, Ultra, Performance };
 
 inline void configure(RendererOptions& options, RenderQuality quality) {
     options.renderScale = 1.f;
+    options.liveEffects = options.debug==DebugView::Lit;
     // The renderer applies this to filtered High only, including after
     // switching back from another preset on a live Studio viewport.
     options.adaptiveCuts = true;
@@ -48,10 +50,17 @@ inline auto meshSlots(const standard::Model& gallery) {
     return slots;
 }
 
+inline RenderEffects effects(const scene::EnvironmentSettings& env) {
+    const bool sky=env.skyModel==scene::SkyModel::Atmosphere;
+    return {.atmosphere=sky, .clouds=sky && env.cloudCoverage>0, .volumetrics=env.fogDensity>0,
+            .metering=env.metering==scene::MeterMode::Automatic, .localExposure=env.localExposure>0,
+            .depthOfField=env.apertureRadius>0, .motionBlur=env.shutter>0};
+}
+
 // Studio and Player resolve the same validated document against the
 // same view. Keep the legacy gallery appearance for unauthored scenes.
 inline void illuminate(View& view, std::span<const PointLight> lights,
-                       const scene::EnvironmentSettings& env={}) {
+                       const scene::EnvironmentSettings& env={}, double seconds=0, bool lit=true) {
     static_assert(uint32_t(scene::DisplayCurve::ACES)==uint32_t(ToneMap::ACES) &&
                   uint32_t(scene::DisplayCurve::AgX)==uint32_t(ToneMap::AgX) &&
                   uint32_t(scene::DisplayCurve::Filmic)==uint32_t(ToneMap::Filmic) &&
@@ -66,7 +75,53 @@ inline void illuminate(View& view, std::span<const PointLight> lights,
     view.lighting.skyLux=env.skyLux;
     view.lighting.ev100=env.ev100;
     view.lighting.emissionScale=env.emissionScale;
-    view.lighting.points = lights;
+    view.lighting.points=lights;
+    view.lighting.compensation=env.compensation;
+    view.lighting.film.coverage=env.wetness;
+    view.lighting.film.pooling=env.pooling;
+    if (env.skyModel==scene::SkyModel::Atmosphere) {
+        auto& air=sun.atmosphere;
+        air.enabled=lit;
+        air.sourceLux=env.sourceLux;
+        air.sourceTint=env.sunColor/glm::dot(env.sunColor,glm::vec3(.2126f,.7152f,.0722f));
+        air.aerosol=env.aerosol;
+        air.ozone=env.ozone;
+        if (!lit) {
+            // Diagnostics do not provision weather images. Keep the physical
+            // direct sun in the light inspection pass.
+            const auto beam=solarBeam(air,glm::clamp(glm::normalize(sun.direction).y,-1.f,1.f),sun.angularRadius);
+            sun.color=beam.tint;
+            view.lighting.sunLux=beam.illuminance;
+        } else if (env.cloudCoverage>0) {
+            auto& layer=air.clouds;
+            layer.coverage=env.cloudCoverage;
+            layer.base=env.cloudBase;
+            layer.depth=env.cloudDepth;
+            layer.extinction=env.cloudDensity;
+            layer.moving=env.windX!=0 || env.windZ!=0;
+            // Advect in world space with the same bounded coordinates as
+            // the sandbox. Replays seek directly by simulation time.
+            layer.offset={float(std::remainder(-seconds*env.windX,2e6)),
+                          float(std::remainder(-seconds*env.windZ,2e6))};
+        }
+    }
+    if (!lit) return;
+    view.fog.extinction=env.fogDensity;
+    view.fog.baseHeight=env.fogBase;
+    view.fog.falloff=env.fogFalloff;
+    view.fog.radius=env.fogRadius;
+    view.fog.anisotropy=env.fogAnisotropy;
+    view.fog.albedo=env.fogColor;
+    view.fog.center=env.fogCenter;
+    view.meter.manual=env.metering==scene::MeterMode::Manual;
+    view.meter.minEV=env.minEV;
+    view.meter.maxEV=env.maxEV;
+    view.meter.speedUp=env.speedUp;
+    view.meter.speedDown=env.speedDown;
+    view.lens.localExposure=env.localExposure;
+    view.focusDistance=env.focusDistance;
+    view.apertureRadius=env.apertureRadius;
+    view.shutter.fraction=env.shutter;
     view.lens.whiteBalance=env.whiteBalance;
     view.lens.tint=env.tint;
     view.lens.bloom=env.bloom;

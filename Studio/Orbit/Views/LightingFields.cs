@@ -52,13 +52,13 @@ internal sealed partial class LightingPane
     {
         // A logarithmic track keeps low lux and subtle glare adjustments
         // accessible. The adjacent input always shows the physical value.
-        double Scale(float v)=>log ? Math.Log(1+v/(double)step) : v;
-        float Unscale(double v)=>(float)(log ? (Math.Exp(v)-1)*step : v);
+        double Scale(float v)=>log ? Math.CopySign(Math.Log(1+Math.Abs(v)/(double)step),v) : v;
+        float Unscale(double v)=>(float)(log ? Math.CopySign((Math.Exp(Math.Abs(v))-1)*step,v) : v);
         var slider=new Slider{Minimum=Scale(minimum),Maximum=Scale(maximum),MinWidth=16,Height=40,
             SmallChange=log ? .05 : step,LargeChange=log ? .5 : (maximum-minimum)/10,Margin=new(0,-5,6,-5)};
         slider.Hint(name+" · drag to preview, release to apply, Esc to cancel");
         AutomationProperties.SetName(slider,name+" slider");
-        var display=step<.01f ? "0.####" : "0.##";
+        var display=step<.01f || log ? "0.####" : "0.##";
         var box=Field(name,x=>read(x).ToString(display,Numeric),(x,text)=>
         {
             if (!float.TryParse(text,NumberStyles.Float,Numeric,out float n) || !(n>=minimum && n<=maximum))
@@ -90,29 +90,53 @@ internal sealed partial class LightingPane
         return Across("92,*,74",Label(name,12,Muted),slider,box);
     }
 
-    private static Color Swatch(Vector3 v)
+    private Control Position(string name,Func<SceneLighting,Vector3> read,Func<SceneLighting,Vector3,SceneLighting> write)
     {
-        v/=MathF.Max(v.X,MathF.Max(v.Y,v.Z));
+        TextBox Axis(int index)
+        {
+            string label=name+" "+"XYZ"[index];
+            var field=Field(label,x=>read(x)[index].ToString("0.###",Numeric),(x,input)=>
+            {
+                if (!float.TryParse(input,NumberStyles.Float,Numeric,out float n) || !(MathF.Abs(n)<=100000))
+                    throw new ArgumentException($"Enter {label} between −100000 and 100000 meters.");
+                var next=read(x);
+                next[index]=n;
+                return write(x,next);
+            });
+            ToolTip.SetTip(field,label+" in world meters");
+            field.Foreground=AxisColors[index];
+            return field;
+        }
+        var values=Across("*,*,*",Axis(0),Axis(1),Axis(2));
+        values.ColumnSpacing=4;
+        return Across("92,*",Label(name,12,Muted),values);
+    }
+
+    private static Color Swatch(Vector3 v,bool tint=true)
+    {
+        if (tint) v/=MathF.Max(v.X,MathF.Max(v.Y,v.Z));
         return Color.FromRgb(GraphMap.Srgb(v.X),GraphMap.Srgb(v.Y),GraphMap.Srgb(v.Z));
     }
-    private Control ColorField(string name,Func<SceneLighting,Vector3> read,Func<SceneLighting,Vector3,SceneLighting> write)
+    private Control ColorField(string name,Func<SceneLighting,Vector3> read,Func<SceneLighting,Vector3,SceneLighting> write,
+        bool tint=true)
     {
         var chip=Surface(new Panel(),Inset,0,4);
         chip.Height=21;
         chip.Margin=new(0,0,8,0);
-        bind.Add(x=>chip.Background=new SolidColorBrush(Swatch(read(x))));
+        bind.Add(x=>chip.Background=new SolidColorBrush(Swatch(read(x),tint)));
         var box=Field(name,x=>
         {
-            var c=Swatch(read(x));
+            var c=Swatch(read(x),tint);
             return $"#{c.R:X2}{c.G:X2}{c.B:X2}";
         },(x,text)=>
         {
             if (text.StartsWith('#')) text=text[1..];
-            if (text.Length!=6 || !uint.TryParse(text,NumberStyles.HexNumber,Numeric,out uint rgb) || rgb==0)
-                throw new ArgumentException("Enter a non-black six-digit sRGB color, such as #FFD098.");
+            if (text.Length!=6 || !uint.TryParse(text,NumberStyles.HexNumber,Numeric,out uint rgb) || (tint && rgb==0))
+                throw new ArgumentException(tint ? "Enter a non-black six-digit sRGB color, such as #FFD098." :
+                    "Enter a six-digit sRGB color, such as #BED8FF.");
             return write(x,new(GraphMap.Linear((byte)(rgb>>16)),GraphMap.Linear((byte)(rgb>>8)),GraphMap.Linear((byte)rgb)));
         });
-        ToolTip.SetTip(box,"sRGB tint · brightness is set in lux");
+        ToolTip.SetTip(box,tint ? "sRGB tint · brightness is set in lux" : "Fog scattering albedo in sRGB");
         return Across("92,*,88",Label(name,12,Muted),chip,box);
     }
 }

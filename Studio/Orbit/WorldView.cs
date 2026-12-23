@@ -37,7 +37,7 @@ internal sealed partial class WorldView : IDisposable
     private readonly StackPanel tools=Row();
     private readonly StackPanel viewMenus=Row();
     private readonly Gizmo overlay;
-    private bool cut=true,dirty=true,disposed,playing;
+    private bool cut=true,dirty=true,disposed,playing,finishLighting;
     private Vector2? pick;
     private Revision pickStamp;
     private Manipulator? gesture;
@@ -144,7 +144,11 @@ internal sealed partial class WorldView : IDisposable
         if (Settings.Shading!=Shading.Lit || disposed) return;
         ++CameraVersion;
         // A cancelled drag must not publish the last in-flight preview.
-        if (session.LightPreview==null) epoch=CameraVersion;
+        if (session.LightPreview==null)
+        {
+            epoch=CameraVersion;
+            finishLighting=true;
+        }
         dirty=true;
         Schedule();
     }
@@ -190,7 +194,7 @@ internal sealed partial class WorldView : IDisposable
         if (pick!=null && pickStamp!=state.Revision) ResetPicks();
         if (!dirty && Shown.Stamp==state.Revision && pick==null) return;
         if (SkipFrame(state)) return;
-        bool snapshot=state.Playing && !session.Player.Stream.Running;
+        bool snapshot=state.Playing ? !session.Player.Stream.Running : finishLighting;
         var source=Game ? session.TransformSource : this;
         var transform=source?.preview ?? default;
         if (state.Playing || transform.Expected!=state.Revision) transform=default;
@@ -200,6 +204,7 @@ internal sealed partial class WorldView : IDisposable
             (Settings.Parallel ? DisplayRequest.Orthographic : 0u);
         var light=!state.Playing && Settings.Shading==Shading.Lit && session.LightPreview?.Stamp==state.Revision
             ? session.LightPreview : null;
+        if (!state.Playing && Settings.Shading==Shading.Lit && light==null) flags|=DisplayRequest.SettleLighting;
         var request=new DisplayRequest((uint)renderWidth,(uint)renderHeight,flags,Settings.Shading!=Shading.Lit || light!=null ? 1u :
             cut || snapshot ? 8u :
             state.Playing || Navigating || transform.Object!=0 ? 1u : 3u,camera.GetValueOrDefault(),pick.GetValueOrDefault());
@@ -207,7 +212,7 @@ internal sealed partial class WorldView : IDisposable
         queue.Submit(channel,new(request,state.Revision,CameraVersion,Game,pose?.Root ?? transform,Settings.Style|(profiling ? 65536u : 0),extendPick,
             pickSequence,pendingProbe,state.Playing ? null : excluded,pose,Lighting:light),reuseHidden:true);
         pendingProbe=null;
-        cut=dirty=false;
+        cut=dirty=finishLighting=false;
         pick=null;
     }
 

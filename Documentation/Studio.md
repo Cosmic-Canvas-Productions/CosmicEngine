@@ -101,11 +101,25 @@ To try a gamepad, turn on **Game → Preview → Controller input**, start Play 
 
 Open **Tools → Scene lighting and exposure** or choose the same command in the Scene shading or Game preview menu. The Lighting tab docks beside the Inspector. Work in **Lit** mode to see the result. Changes affect the whole scene, including the Game camera.
 
-1. Try **Daylight**, **Golden** or **Dusk** for a starting combination of sun, sky, exposure and display response.
+1. In **Sun & sky**, try **Daylight**, **Golden** or **Dusk** for a manual setup. In **Weather**, try **Clear**, **Overcast** or **After rain** for an atmospheric sky and automatic exposure. Each preset is one undoable edit.
 2. Drag the sun marker to aim it. The center line is the horizon. Azimuth rotates from +X toward +Z and elevation rises toward +Y. Use the sliders or type angles in degrees for precision.
-3. Use lux to control intensity and six-digit sRGB colors to set tints. A larger sun radius broadens ray-traced penumbrae. Raise EV100 to darken the shot. Use the tone map and white balance to shape highlights and color before adjusting bloom.
+3. For **Panorama**, control sun and sky intensity in lux. For **Atmosphere**, set source lux, sun direction, haze and ozone. The renderer calculates the light reaching the ground. A larger sun radius broadens ray-traced penumbras. Use six-digit sRGB colors to grade the sun and sky.
 4. Drag a slider to preview. Release to commit one edit, or press **Esc** to cancel. A number commits on **Enter** or when it loses focus. **Ctrl+Z** and **Ctrl+Y** include lighting changes.
 5. Save with **Ctrl+S**. Studio and Player read the same [scene environment](Scenes.md#scene-lighting). It requires a version 5 reader. **Reset** removes the block and restores the original defaults. Lighting edits are disabled in Play.
+
+### Weather
+
+Clouds use the atmospheric sky. Adjust coverage, base altitude, depth and extinction, then enter wind speeds in world X and Z. Wind follows simulation time in Play. A paused or static authoring view holds the sky still. The fog controls work with either sky. Fog occupies a sphere in world meters, so check the center and radius if a distant part of the level looks clear. The color controls how much light the fog scatters. Black absorbs the light. Lower the falloff for a deeper layer.
+
+**Wetness** coats the scene with a water film. **Pooling** breaks up that film. This is a material response and does not simulate rainfall.
+
+### Camera
+
+In manual mode, raise **EV100** to darken a shot. Automatic metering follows the image brightness within **Min EV** and **Max EV**. Speeds are in stops per second. Positive **Bias EV** brightens either mode. **Local** compresses the brightest and darkest regions while retaining edges. Choose a tone map and white balance before adjusting bloom.
+
+Set **Focus m** in meters and increase **Radius mm** for shallower depth of field. This is the pupil radius. **Shutter °** controls how much of a moving frame contributes to motion blur. At 180° it spans half a frame. Set either radius or shutter to zero to disable the corresponding pass.
+
+Enabling or disabling an effect may briefly pause the preview as Studio allocates GPU resources. Switching quality with fog or lens effects also changes render targets. Existing meshes and textures stay loaded.
 
 ## Select and edit groups
 

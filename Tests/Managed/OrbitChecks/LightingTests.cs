@@ -101,6 +101,8 @@ internal static partial class Checks
             Require(!pane.Authored && Read()==defaults,"Clearing the environment left stale settings");
             host.Invoke("undo");
             Require(Read()==golden,"Undo after reset");
+            Click(pane.Pages["Camera"]);
+            await Flush();
             var input=pane.Root.GetVisualDescendants().OfType<TextBox>().Single(c=>AutomationProperties.GetName(c)=="EV100");
             input.Focus();
             input.Text="10.25";
@@ -113,6 +115,7 @@ internal static partial class Checks
             string path=Path.Combine(output,"Golden.scene.json");
             await s.Save(path);
             Require(!s.Dirty,"Save left a dirty scene");
+            Click(pane.Pages["Sun & sky"]);
             Click(pane.Presets["Dusk"]);
             Require(Read().ToneMap==DisplayCurve.Filmic && s.Dirty,"Second preset failed");
             await Frame(host.Game,"Dusk");
@@ -162,6 +165,63 @@ internal static partial class Checks
             await Frame(host.Game,"Restored");
             Require(File.ReadAllBytes(Path.Combine(folder,"Restored.screen.png"))
                 .SequenceEqual(File.ReadAllBytes(Path.Combine(folder,"High.screen.png"))),"Changing the lighting path lost the saved view");
+            // Exercise a live resource change on the existing Game camera,
+            // followed by a fresh host opening the same authored result.
+            var beforeWeather=host.Queue.Allocations;
+            Click(pane.Pages["Weather"]);
+            await Flush();
+            Click(pane.Presets["After rain"]);
+            var wet=Read();
+            Require(wet.SkyModel==SkyModel.Atmosphere && wet.Metering==MeterMode.Automatic && wet.CloudCoverage>0 &&
+                wet.WindZ<0 && wet.FogDensity>0 && wet.Wetness>0 && wet.LocalExposure>0 && wet==pane.Value,
+                "Incomplete atmospheric weather preset");
+            await Frame(host.Game,"AfterRain");
+            void Enter(string name,string text)
+            {
+                var field=pane.Root.GetVisualDescendants().OfType<TextBox>()
+                    .Single(c=>AutomationProperties.GetName(c)==name);
+                Require(field.IsEffectivelyVisible && field.Focus(),"Cannot edit "+name);
+                field.Text=text;
+                KeyPress(field,Key.Return);
+            }
+            Enter("Base height","-0.05");
+            Enter("Center m Z","-1.25");
+            Enter("Fog color","#000000");
+            Require(Read().FogBase==-.05f && Read().FogCenter.Z==-1.25f && Read().FogColor==default,
+                "Fog bounds or absorptive color were clamped");
+            host.Invoke("undo");
+            Require(Read().FogColor==wet.FogColor,"Fog color undo");
+            Click(pane.Pages["Camera"]);
+            await Flush();
+            Enter("Focus m","4");
+            Enter("Radius mm","8");
+            Enter("Shutter °","135");
+            Enter("Bias EV","-0.35");
+            var authored=Read();
+            Require(authored.FocusDistance==4 && authored.ApertureRadius==.008f && authored.Shutter==.375f &&
+                authored.Compensation==-.35f,"Camera units changed");
+            await Frame(host.Game,"Camera");
+            host.Game.Configure(start with {Quality=RenderQuality.Performance,Statistics=true});
+            await Frame(host.Game,"WetPerformance");
+            host.Game.Configure(start);
+            await Frame(host.Game,"WetHigh");
+            Require(host.Queue.Allocations==beforeWeather,"Editing weather or quality recreated the viewport");
+            Require(File.ReadAllBytes(Path.Combine(folder,"Camera.screen.png"))
+                .SequenceEqual(File.ReadAllBytes(Path.Combine(folder,"WetHigh.screen.png"))),"Weather changed on quality restore");
+            string weatherPath=Path.Combine(output,"Weather.scene.json");
+            await s.Save(weatherPath);
+            Click(pane.Pages["Sun & sky"]);
+            await Flush();
+            Click(pane.Presets["Golden"]);
+            Require(Read().SkyModel==SkyModel.Panorama && Read().FogDensity==0 &&
+                Read().Metering==MeterMode.Manual,"Panorama preset left weather active");
+            await Frame(host.Game,"DryAgain");
+            await s.Open(weatherPath,discardAt:s.Tools.Status().Revision);
+            Require(!s.Dirty && pane.Value==authored && Read()==authored,"Weather save and reopen");
+            Click(pane.Pages["Weather"]);
+            await Frame(host.Game,"Weather");
+            Require(File.ReadAllBytes(Path.Combine(folder,"WetHigh.screen.png"))
+                .SequenceEqual(File.ReadAllBytes(Path.Combine(folder,"Weather.screen.png"))),"Weather changed after reopening");
             Require(failures.Count==0,string.Join(", ",failures));
             Console.WriteLine("Passed Studio lighting, live preview, stale and cancelled gestures, history, save and Game view.");
         });
