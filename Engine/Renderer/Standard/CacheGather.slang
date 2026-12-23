@@ -252,32 +252,40 @@ bool adaptiveGather() {
                                 camera.history != 0 && camera.phase >= 12 && camera.cacheIteration >= 12);
 }
 
-// Sample one point per 16x16 tile, rotating through its strata. Keep the
-// unconditioned sample stream independent of the variance decision. A
-// bad prediction changes ray count only, never the reuse of radiance.
+// A missing history sample and a noisy estimate need different budgets.
+// Return -1 for excessive variance, 0 for no support and 1 for stable.
+int probeBudget(int2 tile, int2 extent, uint step) {
+    int2 probe = min(tile + int2(step&15,(step>>4)&15),extent-1);
+    float z = sceneDepth.Load(int3(probe,0));
+    if (z <= 0) return 0;
+    float2 uv = (float2(probe)+0.5)*camera.texel;
+    float4 h = mul(camera.inverseViewProjection,float4(uv*2-1,z,1));
+    float4 clip = mul(camera.previousViewProjection,h);
+    if (clip.w <= 0) return 0;
+    float2 prev = clip.xy/clip.w*0.5+0.5;
+    if (any(prev < 0) || any(prev >= 1)) return 0;
+    int3 q = int3(min(int2(prev*extent),extent-1),0);
+    float4 guide = previousGuide.Load(q);
+    float expected = clip.w/h.w;
+    if (guide.w < 6 || abs(guide.x-expected) > expected*0.05) return 0;
+    float4 d = previousDiffuse.Load(q);
+    float mean = brightness(d.rgb);
+    float variance = max(0,d.w-mean*mean);
+    return variance < square(mean+0.0001)*30.0 ? 1 : -1;
+}
+
+// Rotate through the 16x16 tile. If the primary probe is missing during
+// motion, two further probes in different quadrants must agree to reduce
+// the tile. The per-pixel check still protects fast or uncovered samples.
 bool reuseBudget(uint2 pixel) {
     if (camera.phase <= 6 || camera.cacheIteration < 6 ||
         camera.gainAndEye.x < 0.0625 || camera.gainAndEye.x > 16) return false;
     int2 extent = int2(round(rcp(camera.texel)));
     int2 tile = int2(pixel & ~15u);
     uint step = camera.phase * 37u;
-    int2 probe = min(tile + int2(step&15,(step>>4)&15),extent-1);
-    float z = sceneDepth.Load(int3(probe,0));
-    if (z <= 0) return false;
-    float2 uv = (float2(probe)+0.5)*camera.texel;
-    float4 h = mul(camera.inverseViewProjection,float4(uv*2-1,z,1));
-    float4 clip = mul(camera.previousViewProjection,h);
-    if (clip.w <= 0) return false;
-    float2 prev = clip.xy/clip.w*0.5+0.5;
-    if (any(prev < 0) || any(prev >= 1)) return false;
-    int3 q = int3(min(int2(prev*extent),extent-1),0);
-    float4 guide = previousGuide.Load(q);
-    float expected = clip.w/h.w;
-    if (guide.w < 6 || abs(guide.x-expected) > expected*0.05) return false;
-    float4 d = previousDiffuse.Load(q);
-    float mean = brightness(d.rgb);
-    float variance = max(0,d.w-mean*mean);
-    return variance < square(mean+0.0001)*30.0;
+    int first = probeBudget(tile,extent,step);
+    if (first != 0 || (camera.flags&8u) == 0) return first > 0;
+    return probeBudget(tile,extent,step^0x84u) > 0 && probeBudget(tile,extent,step^0x48u) > 0;
 }
 
 bool adaptiveCut() {
@@ -332,19 +340,19 @@ bool extraBudget(float2 position, inout bool reduced) {
 // frame. Preserve each receiver's own direct visibility and material.
 bool shareBroad(uint2 pixel, float4 props) {
     if (camera.phase < 10 || camera.cacheIteration < 10 || any(grid[0].moving.xy != 0) ||
-        props.x < .56 || props.y > .2 || props.z > 0 || props.w > 0) return false;
+        props.x < .48 || props.y > .2 || props.z > 0 || props.w > 0) return false;
     uint2 other = lightingPartner(pixel,camera.phase);
     if (all(other == pixel) || any(other >= uint2(round(rcp(camera.texel))))) return false;
     int3 p = int3(pixel,0), q = int3(other,0);
     float4 match = surfaceImage.Load(q);
-    if (match.x < .56 || match.y > .2 || match.z > 0 || match.w > 0 ||
+    if (match.x < .48 || match.y > .2 || match.z > 0 || match.w > 0 ||
         abs(props.x-match.x) > .12 || abs(props.y-match.y) > .08) return false;
     float depth = sceneDepth.Load(p);
     float otherDepth = sceneDepth.Load(q);
     if (otherDepth <= 0 || abs(depth-otherDepth) > depth * camera.texel.y * 4) return false;
     float4 a = normalImage.Load(p), b = normalImage.Load(q);
     return dot(decodeNormal(a.zw),decodeNormal(b.zw)) > .98 &&
-           dot(decodeNormal(a.xy),decodeNormal(b.xy)) > .9;
+           dot(decodeNormal(a.xy),decodeNormal(b.xy)) > (min(props.x,match.x) < .56 ? .97 : .9);
 }
 
 LightSamples gatherWork(float4 position, bool burst, bool reduced) {
