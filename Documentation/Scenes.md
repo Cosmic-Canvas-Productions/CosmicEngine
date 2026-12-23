@@ -159,6 +159,18 @@ The optional top-level `environment` object records the light and camera respons
 | `bloom`, `bloomAngle` | Fraction of light redistributed from 0 to 1 and half-energy radius from 0.01 to 10 degrees |
 | `vignette`, `sharpness` | Amount from 0 to 1 |
 | `toneMap` | `aces` (default), `agx`, `filmic` or `neutral` |
+| `skyModel` | `panorama` (default) or `atmosphere`. The latter computes sky and direct illuminance from the sun direction and incident light. |
+| `sourceLux`, `aerosol`, `ozone` | Incident light from 0 to 1,000,000 lux, relative aerosol density from 0 to 12, ozone from 0 to 1,000 Dobson units |
+| `cloudCoverage`, `cloudBase`, `cloudDepth`, `cloudDensity` | Atmospheric sky coverage from 0 to 1, height from 300 to 12,000 m, thickness from 100 to 8,000 m and peak extinction from 0 to 0.2 per meter |
+| `windX`, `windZ` | Horizontal cloud velocity along the world axes, −100 to 100 m/s |
+| `fogDensity`, `fogBase`, `fogFalloff` | Extinction from 0 to 10 per meter, base height ±10,000 m, height falloff from 0 to 10 per meter |
+| `fogColor`, `fogAnisotropy` | Scattering albedo in linear RGB from 0 to 1, phase asymmetry from −0.95 to 0.95 |
+| `fogCenter`, `fogRadius` | World-space center within ±100,000 m per axis and radius from 0.1 to 150 m |
+| `wetness`, `pooling` | Surface water coverage and concentration in pools, each from 0 to 1 |
+| `metering`, `compensation` | `manual` (default) or `auto`, compensation from −16 to 16 stops |
+| `minEV`, `maxEV`, `speedUp`, `speedDown` | Automatic exposure range within −10 to 30 EV100, adaptation rates above 0 and up to 100 stops/s |
+| `localExposure` | Edge-aware compression from 0 to 1 |
+| `focusDistance`, `apertureRadius`, `shutter` | Focus from 0.05 to 10,000 m, pupil radius from 0 to 0.1 m and shutter duration from 0 to 1 frame |
 
 ## Script overrides
 

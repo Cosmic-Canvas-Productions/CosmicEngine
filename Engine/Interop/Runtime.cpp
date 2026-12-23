@@ -46,10 +46,13 @@ static_assert(sizeof(CosmicProfilePage)==40 && offsetof(CosmicProfilePage,count)
 static_assert(sizeof(CosmicLogPage) == 32 && offsetof(CosmicLogPage,count) == 24);
 static_assert(sizeof(CosmicCreation) == 176 && offsetof(CosmicCreation,body)==168);
 static_assert(sizeof(CosmicBodyEdit)==96 && offsetof(CosmicBodyEdit,settings)==16);
-static_assert(sizeof(CosmicSceneEnvironment)==88 && sizeof(EnvironmentSettings)==sizeof(CosmicSceneEnvironment) &&
+static_assert(sizeof(CosmicSceneEnvironment)==220 && sizeof(EnvironmentSettings)==sizeof(CosmicSceneEnvironment) &&
               offsetof(EnvironmentSettings,sunLux)==offsetof(CosmicSceneEnvironment,sunLux) &&
               offsetof(EnvironmentSettings,ev100)==offsetof(CosmicSceneEnvironment,ev100) &&
-              offsetof(EnvironmentSettings,toneMap)==offsetof(CosmicSceneEnvironment,toneMap));
+              offsetof(EnvironmentSettings,toneMap)==offsetof(CosmicSceneEnvironment,toneMap) &&
+              offsetof(EnvironmentSettings,fogColor)==offsetof(CosmicSceneEnvironment,fogColor) &&
+              offsetof(EnvironmentSettings,metering)==offsetof(CosmicSceneEnvironment,metering) &&
+              offsetof(EnvironmentSettings,shutter)==offsetof(CosmicSceneEnvironment,shutter));
 static_assert(sizeof(CosmicFieldPatch) == 40 && offsetof(CosmicFieldPatch,reset) == 24);
 static_assert(sizeof(CosmicFieldEdit) == 32 && offsetof(CosmicFieldEdit,fields) == 16);
 static_assert(sizeof(CosmicSnapshotKey) == 40);
@@ -699,9 +702,11 @@ int32_t cosmic_view_build(CosmicViewport* view, const CosmicViewSource* source, 
 
 void cosmic_view_release(CosmicViewSource* source) { delete source; }
 
-int32_t cosmic_view_preview_lighting(CosmicViewport* view, CosmicStamp stamp, const CosmicSceneEnvironment* settings) {
+int32_t cosmic_view_preview_lighting_v2(CosmicViewport* view, CosmicStamp stamp,
+                                        const CosmicSceneEnvironment* settings, uint32_t bytes) {
     return protect([&] {
         require(view && settings,"Missing lighting preview");
+        require(bytes==sizeof(*settings),"Mismatched scene lighting layout");
         view->previewLighting(stamp,std::bit_cast<EnvironmentSettings>(*settings));
     });
 }
@@ -1862,18 +1867,21 @@ int32_t cosmic_set_scene_physics(CosmicRuntime* owner, CosmicStamp stamp, const 
     });
 }
 
-int32_t cosmic_scene_environment(CosmicRuntime* owner, CosmicStamp stamp,
-                                 CosmicSceneEnvironment* output, uint32_t* present) {
+int32_t cosmic_scene_environment_v2(CosmicRuntime* owner, CosmicStamp stamp,
+                                    CosmicSceneEnvironment* output, uint32_t* present, uint32_t bytes) {
     return command(owner,stamp,[&](Session& session) {
         require(output && present,"Missing scene lighting destination");
+        require(bytes==sizeof(*output),"Mismatched scene lighting layout");
         const auto& saved=session.document().environment;
         *output=std::bit_cast<CosmicSceneEnvironment>(saved.value_or(EnvironmentSettings{}));
         *present=saved ? 1u : 0u;
     });
 }
 
-int32_t cosmic_set_scene_environment(CosmicRuntime* owner, CosmicStamp stamp, const CosmicSceneEnvironment* settings) {
+int32_t cosmic_set_scene_environment_v2(CosmicRuntime* owner, CosmicStamp stamp,
+                                        const CosmicSceneEnvironment* settings, uint32_t bytes) {
     return command(owner,stamp,[&](Session& session) {
+        require(bytes==sizeof(*settings),"Mismatched scene lighting layout");
         std::optional<EnvironmentSettings> next;
         if (settings) next=std::bit_cast<EnvironmentSettings>(*settings);
         session.setEnvironment(session.revision(),next);

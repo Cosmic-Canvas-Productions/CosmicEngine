@@ -24,11 +24,11 @@ internal sealed partial class Session
 internal static unsafe partial class Host
 {
     [LibraryImport(Library)]
-    internal static partial int cosmic_view_preview_lighting(nint view,Revision stamp,in SceneLighting settings);
+    internal static partial int cosmic_view_preview_lighting_v2(nint view,Revision stamp,in SceneLighting settings,uint bytes);
 }
 
 internal sealed unsafe partial class Display
 {
     internal void PreviewLighting(LightingPreview preview) =>
-        Native.Check(Host.cosmic_view_preview_lighting(view,preview.Stamp,preview.Settings));
+        Native.Check(Host.cosmic_view_preview_lighting_v2(view,preview.Stamp,preview.Settings,(uint)sizeof(SceneLighting)));
 }

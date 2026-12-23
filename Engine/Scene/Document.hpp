@@ -114,6 +114,8 @@ void validateScripts(std::span<const AssetId> scripts);
 // Scene-wide daylight and physical camera response. Keep defaults in the
 // document layer so a headless edit and a legacy game use the same light.
 enum class DisplayCurve : uint32_t { ACES, AgX, Filmic, Neutral };
+enum class SkyModel : uint32_t { Panorama, Atmosphere };
+enum class MeterMode : uint32_t { Manual, Automatic };
 struct EnvironmentSettings {
     glm::vec3 sunDirection{-.81f,.94f,.32f}; // Toward the sun, Y up.
     glm::vec3 sunColor{1.28f,.96f,.63f};     // Linear Rec.709 tints.
@@ -125,6 +127,16 @@ struct EnvironmentSettings {
     float bloom=.032f, bloomAngle=.35f;     // Intensity and half-energy angle in degrees.
     float vignette=.32f, sharpness=.32f;
     DisplayCurve toneMap=DisplayCurve::ACES;
+    SkyModel skyModel=SkyModel::Panorama;
+    float sourceLux=130000, aerosol=1, ozone=300; // Before atmospheric losses, relative haze and Dobson units.
+    float cloudCoverage=0, cloudBase=1400, cloudDepth=1700, cloudDensity=.024f;
+    float windX=0, windZ=0; // Meters per second of simulation time.
+    float fogDensity=0, fogBase=0, fogFalloff=.1f, fogRadius=36, fogAnisotropy=.48f;
+    glm::vec3 fogColor{.95f,.965f,.98f}, fogCenter{};
+    float wetness=0, pooling=0;
+    MeterMode metering=MeterMode::Manual;
+    float compensation=0, minEV=1, maxEV=16, speedUp=3, speedDown=1.5f, localExposure=0;
+    float focusDistance=5, apertureRadius=0, shutter=0; // Meters, meters and fraction of a frame.
     bool operator==(const EnvironmentSettings&) const = default;
     void validate() const;
 };

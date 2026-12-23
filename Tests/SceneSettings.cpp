@@ -113,14 +113,30 @@ void lighting() {
         R"({"sunLux":-1})", R"({"skyLux":1000001})", R"({"sunRadius":0})", R"({"skyRotation":"north"})",
         R"({"ev100":31})", R"({"whiteBalance":1})", R"({"tint":1.1})", R"({"emissionScale":-1})",
         R"({"bloom":-1})", R"({"bloomAngle":11})", R"({"vignette":2})", R"({"sharpness":2})",
-        R"({"toneMap":1})", R"({"toneMap":"custom"})"
+        R"({"toneMap":1})", R"({"toneMap":"custom"})", R"({"skyModel":"sky"})", R"({"metering":"off"})",
+        R"({"skyModel":"atmosphere","skyModel":"panorama"})", R"({"sourceLux":1000001})",
+        R"({"aerosol":-1})", R"({"ozone":1001})", R"({"cloudCoverage":1.1})", R"({"cloudBase":0})",
+        R"({"cloudDepth":9000})", R"({"cloudDensity":0.21})", R"({"windZ":-101})", R"({"windX":101})",
+        R"({"fogDensity":11})", R"({"fogBase":10001})", R"({"fogFalloff":-1})", R"({"fogRadius":151})",
+        R"({"fogAnisotropy":-0.96})", R"({"fogColor":[1,1.1,1]})", R"({"fogCenter":[0,-100001,0]})",
+        R"({"wetness":-1})", R"({"pooling":2})", R"({"compensation":17})", R"({"minEV":4,"maxEV":3})",
+        R"({"speedUp":0})", R"({"speedDown":101})", R"({"localExposure":1.01})", R"({"focusDistance":0})",
+        R"({"apertureRadius":0.11})", R"({"shutter":-1})", R"({"shutter":0.3,"shutter":0.7})"
     }) reject<std::invalid_argument>([&]{ (void)decode(json); });
     const auto doc=decode(R"({"sunDirection":[0.5,0.2,-1],"sunColor":[1,0.8,0.5],"skyTint":[0.6,0.7,1],)"
                           R"("sunLux":10240,"skyLux":1310,"skyRotation":0.8,"sunRadius":0.04,"emissionScale":2,)"
                           R"("ev100":10.25,"whiteBalance":5000,"tint":-0.1,"bloom":0.075,"bloomAngle":1.5,)"
-                          R"("vignette":0.15,"sharpness":0.6,"toneMap":"agx"})");
+                          R"("vignette":0.15,"sharpness":0.6,"toneMap":"agx","skyModel":"atmosphere",)"
+                          R"("sourceLux":95000,"aerosol":2,"ozone":221,"cloudCoverage":0.62,"cloudBase":1280,)"
+                          R"("cloudDepth":910,"cloudDensity":0.013,"windX":10,"windZ":-4,"fogDensity":0.003,)"
+                          R"("fogBase":1,"fogFalloff":0.3,"fogRadius":41,"fogAnisotropy":0.8,)"
+                          R"("fogColor":[0.7,0.9,1],"fogCenter":[3,1,-1],"wetness":0.9,"pooling":0.5,)"
+                          R"("metering":"auto","compensation":-1,"minEV":2,"maxEV":14,"speedUp":5,"speedDown":2,)"
+                          R"("localExposure":0.3,"focusDistance":3,"apertureRadius":0.003,"shutter":0.5})");
     const auto settings=*doc.environment;
     check(settings.toneMap==DisplayCurve::AgX && settings.ev100==10.25f && settings.sunColor.z==.5f &&
+          settings.skyModel==SkyModel::Atmosphere && settings.metering==MeterMode::Automatic &&
+          settings.cloudCoverage==.62f && settings.fogCenter.z==-1 && settings.shutter==.5f &&
           Document::decode(doc.encode()).environment==settings,"Lighting round trip");
     auto invalid=doc;
     invalid.environment->bloom=std::numeric_limits<float>::quiet_NaN();
@@ -159,7 +175,12 @@ void lighting() {
 
 void paging() {
     auto doc=read(R"({"gravity":[0,-0.00001,0],"workers":4,"substeps":7,"maxPairs":2048})");
-    doc.environment.emplace().sunLux=8700;
+    auto& env=doc.environment.emplace();
+    env.sunLux=8700;
+    env.skyModel=SkyModel::Atmosphere;
+    env.cloudCoverage=.9f;
+    env.metering=MeterMode::Automatic;
+    env.fogDensity=.012f;
     doc.lastId=4099;
     for (ObjectId i=1;i<=doc.lastId;++i) doc.objects.push_back({{i,0,pose(float(i))},"Crate"});
     doc.objects[3000].body=BodyComponent(bodyDefaults(COSMIC_DYNAMIC,COSMIC_SPHERE,{.25f,0,0}));

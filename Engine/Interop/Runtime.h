@@ -25,12 +25,20 @@ typedef struct CosmicLevel CosmicLevel;
 typedef struct CosmicSceneCopy CosmicSceneCopy;
 typedef struct CosmicStamp { uint64_t generation, revision, tick; } CosmicStamp;
 /* Linear Rec.709 colors, radians for the sun and sky, degrees for bloom.
-   Tone maps in order are ACES, AgX, Filmic and Neutral. */
+   Tone maps in order are ACES, AgX, Filmic and Neutral. Sky and metering
+   are 0 for panorama/manual, 1 for atmosphere/auto. Distances in meters. */
 typedef struct CosmicSceneEnvironment {
     CosmicVector3 sunDirection, sunColor, skyTint;
     float sunLux, skyLux, sunRadius, skyRotation, emissionScale, ev100;
     float whiteBalance, tint, bloom, bloomAngle, vignette, sharpness;
-    uint32_t toneMap;
+    uint32_t toneMap, skyModel;
+    float sourceLux, aerosol, ozone, cloudCoverage, cloudBase, cloudDepth, cloudDensity, windX, windZ;
+    float fogDensity, fogBase, fogFalloff, fogRadius, fogAnisotropy;
+    CosmicVector3 fogColor, fogCenter;
+    float wetness, pooling;
+    uint32_t metering;
+    float compensation, minEV, maxEV, speedUp, speedDown, localExposure;
+    float focusDistance, apertureRadius, shutter;
 } CosmicSceneEnvironment;
 /* Read-only engine diagnostics, all sizes in bytes. Zero gpuSubmission means
    no device sample. A zero GPU or streaming limit means no application cap.
@@ -523,10 +531,10 @@ COSMIC_API int32_t cosmic_set_scene_physics(CosmicRuntime* owner, CosmicStamp st
                                             const CosmicScenePhysics* settings);
 // The getter supplies legacy defaults and present=0 for unauthored scenes.
 // Pass NULL to clear the block in one undoable edit.
-COSMIC_API int32_t cosmic_scene_environment(CosmicRuntime* owner, CosmicStamp stamp,
-                                            CosmicSceneEnvironment* output, uint32_t* present);
-COSMIC_API int32_t cosmic_set_scene_environment(CosmicRuntime* owner, CosmicStamp stamp,
-                                                const CosmicSceneEnvironment* settings);
+COSMIC_API int32_t cosmic_scene_environment_v2(CosmicRuntime* owner, CosmicStamp stamp,
+                                               CosmicSceneEnvironment* output, uint32_t* present, uint32_t bytes);
+COSMIC_API int32_t cosmic_set_scene_environment_v2(CosmicRuntime* owner, CosmicStamp stamp,
+                                                   const CosmicSceneEnvironment* settings, uint32_t bytes);
 // Replace or remove each addressed body as one undoable edit.
 COSMIC_API int32_t cosmic_set_bodies(CosmicRuntime* owner, CosmicStamp stamp,
                                      const CosmicBodyEdit* items, uint32_t count);

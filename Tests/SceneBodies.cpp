@@ -92,7 +92,9 @@ void invalidData() {
     const std::string part=R"({"motion":"dynamic","collider":{"type":"sphere","radius":0.25})";
     auto normal=parse(part+"}");
     check(normal.objects[0].body==BodyComponent(sphere),"Incorrect body defaults");
-    for (auto version : {1u,2u,5u}) reject<std::exception>([&]{ parse(part+"}",version); });
+    for (auto version : {4u,5u})
+        check(parse(part+"}",version).objects[0].body==BodyComponent(sphere),"Later versions changed body defaults");
+    for (auto version : {1u,2u,6u}) reject<std::exception>([&]{ parse(part+"}",version); });
     for (auto key : {R"("sensor":1)",R"("sensor":true,"continuous":true)",R"("motion":"static")",
                      R"("friction":null)",R"("layer":8)",R"("mask":-1)",R"("mask":1.5)",R"("mask":256)",
                      R"("mass":0)",R"("mass":1e9)",R"("linearVelocity":[999,999,0])",R"("angularVelocity":[0,0])",

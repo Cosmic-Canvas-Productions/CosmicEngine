@@ -73,6 +73,21 @@ void EnvironmentSettings::validate() const {
             std::abs(tint)<=1 && toneMap<=DisplayCurve::Neutral,"Invalid exposure, white balance or tone map");
     require(bloom>=0 && bloom<=1 && bloomAngle>=.01f && bloomAngle<=10 &&
             vignette>=0 && vignette<=1 && sharpness>=0 && sharpness<=1,"Invalid lens settings");
+    require(skyModel<=SkyModel::Atmosphere && sourceLux>=0 && sourceLux<=1e6f &&
+            aerosol>=0 && aerosol<=12 && ozone>=0 && ozone<=1000,"Invalid atmospheric lighting");
+    require(cloudCoverage>=0 && cloudCoverage<=1 && cloudBase>=300 && cloudBase<=12000 &&
+            cloudDepth>=100 && cloudDepth<=8000 && cloudDensity>=0 && cloudDensity<=.2f &&
+            std::abs(windX)<=100 && std::abs(windZ)<=100,"Invalid clouds or wind velocity");
+    require(fogDensity>=0 && fogDensity<=10 && std::abs(fogBase)<=1e4f && fogFalloff>=0 && fogFalloff<=10 &&
+            fogRadius>=.1f && fogRadius<=150 && std::abs(fogAnisotropy)<=.95f,"Invalid fog density, bounds or phase");
+    for (int i=0;i<3;++i)
+        require(fogColor[i]>=0 && fogColor[i]<=1 && std::abs(fogCenter[i])<=1e5f,"Invalid fog albedo or center");
+    require(wetness>=0 && wetness<=1 && pooling>=0 && pooling<=1,"Invalid water film");
+    require(metering<=MeterMode::Automatic && std::abs(compensation)<=16 && minEV>=-10 &&
+            minEV<=maxEV && maxEV<=30 && speedUp>0 && speedUp<=100 && speedDown>0 && speedDown<=100 &&
+            localExposure>=0 && localExposure<=1,"Invalid camera metering or local exposure");
+    require(focusDistance>=.05f && focusDistance<=10000 && apertureRadius>=0 && apertureRadius<=.1f &&
+            shutter>=0 && shutter<=1,"Invalid focus distance, aperture or shutter");
 }
 
 namespace {
@@ -83,6 +98,8 @@ using json::text;
 using json::scalar;
 
 constexpr std::array curves{"aces","agx","filmic","neutral"};
+constexpr std::array skies{"panorama","atmosphere"};
+constexpr std::array meters{"manual","auto"};
 // Keep the names and defaults used by both sizes of the scene writer in
 // sync with the reader. A missing member uses the original gallery value.
 constexpr std::pair<const char*,float EnvironmentSettings::*> environmentNumbers[]={
@@ -91,31 +108,57 @@ constexpr std::pair<const char*,float EnvironmentSettings::*> environmentNumbers
     {"emissionScale",&EnvironmentSettings::emissionScale},{"ev100",&EnvironmentSettings::ev100},
     {"whiteBalance",&EnvironmentSettings::whiteBalance},{"tint",&EnvironmentSettings::tint},
     {"bloom",&EnvironmentSettings::bloom},{"bloomAngle",&EnvironmentSettings::bloomAngle},
-    {"vignette",&EnvironmentSettings::vignette},{"sharpness",&EnvironmentSettings::sharpness}
+    {"vignette",&EnvironmentSettings::vignette},{"sharpness",&EnvironmentSettings::sharpness},
+    {"sourceLux",&EnvironmentSettings::sourceLux},{"aerosol",&EnvironmentSettings::aerosol},
+    {"ozone",&EnvironmentSettings::ozone},{"cloudCoverage",&EnvironmentSettings::cloudCoverage},
+    {"cloudBase",&EnvironmentSettings::cloudBase},{"cloudDepth",&EnvironmentSettings::cloudDepth},
+    {"cloudDensity",&EnvironmentSettings::cloudDensity},{"windX",&EnvironmentSettings::windX},
+    {"windZ",&EnvironmentSettings::windZ},{"fogDensity",&EnvironmentSettings::fogDensity},
+    {"fogBase",&EnvironmentSettings::fogBase},{"fogFalloff",&EnvironmentSettings::fogFalloff},
+    {"fogRadius",&EnvironmentSettings::fogRadius},{"fogAnisotropy",&EnvironmentSettings::fogAnisotropy},
+    {"wetness",&EnvironmentSettings::wetness},{"pooling",&EnvironmentSettings::pooling},
+    {"compensation",&EnvironmentSettings::compensation},{"minEV",&EnvironmentSettings::minEV},
+    {"maxEV",&EnvironmentSettings::maxEV},{"speedUp",&EnvironmentSettings::speedUp},
+    {"speedDown",&EnvironmentSettings::speedDown},{"localExposure",&EnvironmentSettings::localExposure},
+    {"focusDistance",&EnvironmentSettings::focusDistance},{"apertureRadius",&EnvironmentSettings::apertureRadius},
+    {"shutter",&EnvironmentSettings::shutter}
 };
 constexpr std::pair<const char*,glm::vec3 EnvironmentSettings::*> environmentVectors[]={
     {"sunDirection",&EnvironmentSettings::sunDirection},{"sunColor",&EnvironmentSettings::sunColor},
-    {"skyTint",&EnvironmentSettings::skyTint}
+    {"skyTint",&EnvironmentSettings::skyTint},{"fogColor",&EnvironmentSettings::fogColor},
+    {"fogCenter",&EnvironmentSettings::fogCenter}
 };
 
 EnvironmentSettings readEnvironment(yyjson_val* source) {
-    fields(source,{"sunDirection","sunColor","skyTint","sunLux","skyLux","sunRadius","skyRotation",
-                   "emissionScale","ev100","whiteBalance","tint","bloom","bloomAngle","vignette","sharpness","toneMap"});
+    require(yyjson_is_obj(source),"Expected a lighting object");
+    // Visit each supported name once. Even a duplicate of a supported key
+    // leaves a member unaccounted for, just like an unrecognized name.
+    size_t read{};
+    const auto member=[&](const char* key) {
+        auto* value=yyjson_obj_get(source,key);
+        if (value) ++read;
+        return value;
+    };
     EnvironmentSettings result;
     for (auto [key,field] : environmentNumbers)
-        if (auto* value=yyjson_obj_get(source,key)) result.*field=scalar(value);
+        if (auto* value=member(key)) result.*field=scalar(value);
     for (auto [key,field] : environmentVectors) {
-        auto* value=yyjson_obj_get(source,key);
+        auto* value=member(key);
         if (!value) continue;
         require(yyjson_is_arr(value) && yyjson_arr_size(value)==3,"Expected a three-component lighting vector");
         for (int i=0;i<3;++i) (result.*field)[i]=scalar(yyjson_arr_get(value,i));
     }
-    if (auto* value=yyjson_obj_get(source,"toneMap")) {
-        const auto name=text(value);
-        const auto it=std::ranges::find(curves,name);
-        require(it!=curves.end(),"Unknown scene tone map");
-        result.toneMap=DisplayCurve(it-curves.begin());
-    }
+    const auto choice=[&]<typename T>(const char* key,const auto& names,T& field) {
+        if (auto* value=member(key)) {
+            const auto it=std::ranges::find(names,text(value));
+            require(it!=names.end(),"Unknown lighting mode");
+            field=T(it-names.begin());
+        }
+    };
+    choice("toneMap",curves,result.toneMap);
+    choice("skyModel",skies,result.skyModel);
+    choice("metering",meters,result.metering);
+    require(read==yyjson_obj_size(source),"Unknown or duplicate lighting field");
     result.validate();
     return result;
 }
@@ -359,6 +402,10 @@ yyjson_mut_val* writeEnvironment(yyjson_mut_doc* doc,const EnvironmentSettings& 
         if (settings.*field!=initial.*field) allocated(yyjson_mut_obj_add_float(doc,item,key,settings.*field));
     if (settings.toneMap!=initial.toneMap)
         allocated(yyjson_mut_obj_add_str(doc,item,"toneMap",curves.at(size_t(settings.toneMap))));
+    if (settings.skyModel!=initial.skyModel)
+        allocated(yyjson_mut_obj_add_str(doc,item,"skyModel",skies.at(size_t(settings.skyModel))));
+    if (settings.metering!=initial.metering)
+        allocated(yyjson_mut_obj_add_str(doc,item,"metering",meters.at(size_t(settings.metering))));
     return item;
 }
 
