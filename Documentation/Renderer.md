@@ -204,7 +204,7 @@ The [material response](Transport.md#material-energy) uses height-correlated Smi
 
 [Sponza](../Samples/Renderer/Sponza.cpp) groups 44 lamp primitives by instance. The 22 lamp groups are [mesh emitters](Transport.md#mesh-lights) with the flux of 450 cd spherical sources. Use `--lamps sphere` for the older unshadowed-shell approximation with a 9 cm source radius. A smooth fade over the last 20% reaches zero at 18 m. The [light grid](../Engine/Renderer/Lighting.cpp) conservatively bins view-aligned light bounds on the CPU into 32 × 18 tiles with 16 logarithmic depth slices. Each cell has a 64-bit mask. Exceeding 64 lights per view raises an error. Frame slots retain separate buffers.
 
-The deferred ray path tests visibility to the solar disk and local lights. The [surface cache](Transport.md#surface-cache) supports distant sky occlusion, indirect bounces and reflections. With `--rays off` or the forward path, the shadow map covers the sun, the sky uses IBL and local lights are unshadowed. Use `--view 3 --sun-lux 0 --sky-lux 0 --ev100 6` to isolate the lamps. Add `--lamp-scale 0` to check blackout.
+The deferred ray path tests visibility to the solar disk and local lights. The [surface cache](Transport.md#surface-cache) supports distant sky occlusion, indirect bounces and reflections. With `--rays off` or the forward path, a shadow map covers the sun. The voxel field supplies sky occlusion, reflected light and [coarse local shadows](LocalLights.md). Disabling GI leaves the sky and lamps unoccluded. Use `--view 3 --sun-lux 0 --sky-lux 0 --ev100 6` to isolate the lamps. Add `--lamp-scale 0` to check blackout.
 
 ### Image-based lighting
 

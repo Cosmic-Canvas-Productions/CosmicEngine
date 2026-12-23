@@ -460,7 +460,7 @@ void volumeBounce() {
         require(glm::length(sample(true)) < .0001f,"Removing lamps retained indirect light");
         world->setVisible(bounce,false);
         sample(true);
-        if (info.rays != RayMode::Off) {
+        {
             // A clear line of sight to co-located tiny spherical lights
             // isolates the discrete probabilities from area sampling.
             // Moving the same power from a single high bit into both
@@ -476,6 +476,15 @@ void volumeBounce() {
             const auto many = sample(true);
             require(one.r > .01f && glm::length(one-many) < .005f*glm::length(one),
                     "Volume direct lighting lost power across cluster words");
+            for (auto& lamp : lamps) lamp.position.z = 3.2f;
+            const auto distant = sample(true);
+            world->setMaterial(bounce,0,3);
+            world->setVisible(bounce,true);
+            const auto blocked = sample(true);
+            require(distant.r > .001f && glm::length(blocked) < .005f*glm::length(distant),
+                    "Off-camera wall did not shadow both lamp words");
+            world->setVisible(bounce,false);
+            require(glm::length(sample(true)-distant) < .0001f,"Removing the wall retained lamp shadows");
             for (auto& lamp : lamps) lamp.intensity = {};
             require(glm::length(sample(true)) < .0001f,"Volume direct lighting retained an empty cluster");
         }

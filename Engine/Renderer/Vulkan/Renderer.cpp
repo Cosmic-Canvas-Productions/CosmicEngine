@@ -1553,7 +1553,7 @@ void Renderer::Impl::record(ViewportState& vp, Frame& frame, const BackBuffer& o
             voxels.capture(cmd,materials.set,frame.sceneData.set,frame.voxelPlan,draws);
             break;
         case Command::VoxelLighting:
-            voxels.illuminate(cmd,materials.set,frame.sceneData.set,frame.voxelPlan);
+            voxels.illuminate(cmd,materials.set,frame.sceneData.set,frame.voxelPlan,!trace);
             break;
         case Command::RayScene:
             tracing.record(device, cmd, frame.rays);

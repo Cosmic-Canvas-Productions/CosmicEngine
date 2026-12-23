@@ -9,7 +9,7 @@ namespace {
 constexpr uint32_t side = 128, probeSide = side/4;
 constexpr uint32_t cells = side*side*side;
 constexpr uint32_t firstBounce = 12*probeSide*probeSide*probeSide;
-constexpr uint32_t staticOffset = cells+3*firstBounce;
+constexpr uint32_t staticOffset = cells+3*firstBounce+2*probeSide*probeSide*probeSide;
 constexpr size_t bytes = sizeof(uint32_t)*(8+staticOffset);
 constexpr size_t posedBytes = bytes+sizeof(uint32_t)*cells;
 struct Target { uint32_t offset, restore; };
@@ -206,14 +206,15 @@ void VoxelLighting::capture(VkCommandBuffer cmd, VkDescriptorSet material, VkDes
     place(false);
 }
 
-void VoxelLighting::illuminate(VkCommandBuffer cmd, VkDescriptorSet material, VkDescriptorSet scene, const Plan& plan) const {
+void VoxelLighting::illuminate(VkCommandBuffer cmd, VkDescriptorSet material, VkDescriptorSet scene,
+                               const Plan& plan, bool localShadows) const {
     constexpr auto bind = VK_PIPELINE_BIND_POINT_COMPUTE;
     const VkDescriptorSet sets[]{material,scene};
     vkCmdBindDescriptorSets(cmd,bind,layout,0,2,sets,0,nullptr);
     vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(Region),&plan.region);
     vkCmdBindPipeline(cmd,bind,integrate);
-    auto step = [&](uint32_t slot, bool gather) {
-        const Target target{slot,uint32_t(gather)+2*plan.phase};
+    auto step = [&](uint32_t slot, bool gather, bool masks = false) {
+        const Target target{slot,uint32_t(gather) | (plan.phase<<1) | (masks ? 16u : 0u)};
         vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_COMPUTE_BIT,sizeof(Region),sizeof(target),&target);
         vkCmdDispatch(cmd,probeSide,probeSide,probeSide);
     };
@@ -224,7 +225,7 @@ void VoxelLighting::illuminate(VkCommandBuffer cmd, VkDescriptorSet material, Vk
         step(firstBounce,true);
         publish(cmd,field.handle);
     }
-    step(plan.destination,true);
+    step(plan.destination,true,localShadows);
 }
 
 VoxelLighting::~VoxelLighting() {

@@ -165,6 +165,9 @@ float3 evaluateDirect(SurfaceBRDF s, float3 l) {
 #include "EmitterProjection.slang"
 #endif
 #include "NearEmitters.slang"
+#if defined(COSMIC_VOXEL) && !defined(COSMIC_RAY_QUERY)
+#include "Standard/LampVisibility.slang"
+#endif
 
 uint2 clusterMask(float3 p, float4x4 viewProjection) {
     float4 clip = mul(viewProjection, float4(p,1));
@@ -180,6 +183,10 @@ float3 localLights(SurfaceBRDF s, float3 p, float4x4 viewProjection,
                    float3 face = float3(0), float rotation = 0, bool shadows = false, uint shadowSamples = 4,
                    bool lampsOnly = false) {
     uint2 mask = clusterMask(p, viewProjection);
+#if defined(COSMIC_VOXEL) && !defined(COSMIC_RAY_QUERY)
+    LampVisibility occlusion = lampVisibility(p,face,shadows && !lampsOnly && any(mask));
+    mask &= occlusion.anyVisible;
+#endif
     NearEmitters nearby = (NearEmitters)0;
     bool useDirections = shadows;
 #ifndef COSMIC_RAY_QUERY
@@ -194,6 +201,9 @@ float3 localLights(SurfaceBRDF s, float3 p, float4x4 viewProjection,
             uint index = 32 * word + firstbitlow(bits);
             bits &= bits - 1;
             PointSource light = grid[0].points[index];
+#if defined(COSMIC_VOXEL) && !defined(COSMIC_RAY_QUERY)
+            light.intensityRadius.rgb *= occlusion.fraction(index);
+#endif
             float3 delta = light.positionRange.xyz - p;
             float d2 = dot(delta, delta);
             float range = light.positionRange.w;

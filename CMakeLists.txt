@@ -257,7 +257,8 @@ foreach(entry IN ITEMS injectCS integrateCS fogPS)
     cosmic_shader(CosmicRenderer Engine/Renderer/Volumetric.slang ${entry} ${FOG_LIB})
 endforeach()
 cosmic_variant(CosmicRenderer Engine/Renderer/Volumetric.slang injectCS voxelInjectCS
-    "-DCOSMIC_VOXEL=1" ${FOG_LIB} Engine/Renderer/Standard/IrradianceVolume.slang)
+    "-DCOSMIC_VOXEL=1" ${FOG_LIB} Engine/Renderer/Standard/IrradianceVolume.slang
+    Engine/Renderer/Standard/LampVisibility.slang)
 cosmic_ray_variant(CosmicRenderer Engine/Renderer/Volumetric.slang injectCS rayInjectCS
     "" ${FOG_LIB})
 cosmic_ray_variant(CosmicRenderer Engine/Renderer/Volumetric.slang injectCS cacheInjectCS

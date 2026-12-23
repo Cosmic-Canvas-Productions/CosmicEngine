@@ -17,9 +17,9 @@ foreach(entry IN ITEMS clearVoxelsCS voxelizeCS integrateVoxelsCS)
         Engine/Renderer/GeometryStreams.slang Engine/Renderer/Coverage.slang Engine/Renderer/InstanceData.slang)
 endforeach()
 cosmic_variant(CosmicRenderer ${STANDARD}/Standard.slang standardPS voxelPS "-DCOSMIC_VOXEL=1"
-    ${RAY_LIB} ${STANDARD}/IrradianceVolume.slang)
+    ${RAY_LIB} ${STANDARD}/IrradianceVolume.slang ${STANDARD}/LampVisibility.slang)
 cosmic_variant(CosmicRenderer ${STANDARD}/StandardDeferred.slang lightingPS voxelLightingPS "-DCOSMIC_VOXEL=1"
-    ${RAY_LIB} ${STANDARD}/IrradianceVolume.slang ${STANDARD}/MaterialChart.slang)
+    ${RAY_LIB} ${STANDARD}/IrradianceVolume.slang ${STANDARD}/LampVisibility.slang ${STANDARD}/MaterialChart.slang)
 cosmic_ray_variant(CosmicRenderer ${STANDARD}/StandardDeferred.slang lightingPS rayLightingPS "" ${RAY_LIB})
 cosmic_ray_variant(CosmicRenderer ${STANDARD}/Standard.slang standardPS rayOverlayPS "-DCOSMIC_PANE_DIRECT=1" ${RAY_LIB}
     Engine/Renderer/LightSampling.slang Engine/Renderer/Transport.slang ${STANDARD}/RayMaterial.slang)

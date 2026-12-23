@@ -35,7 +35,8 @@ public:
     void submitted(const Plan& plan, const Lighting& lighting);
     void capture(VkCommandBuffer cmd, VkDescriptorSet material, VkDescriptorSet scene, const Plan& plan,
                  std::span<const Draw> draws) const;
-    void illuminate(VkCommandBuffer cmd, VkDescriptorSet material, VkDescriptorSet scene, const Plan& plan) const;
+    void illuminate(VkCommandBuffer cmd, VkDescriptorSet material, VkDescriptorSet scene, const Plan& plan,
+                    bool localShadows) const;
 
 private:
     Device& device;

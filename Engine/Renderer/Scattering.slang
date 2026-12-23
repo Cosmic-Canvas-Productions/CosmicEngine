@@ -6,6 +6,9 @@
 float3 volumeLamps(float3 p, float3 direction, float g, uint seed, out float3 moment) {
     moment = 0;
     float3 total = 0;
+#if defined(COSMIC_VOXEL) && !defined(COSMIC_RAY_QUERY)
+    LampVisibility occlusion = lampVisibility(p,0,grid[0].skyFrame.z > 0);
+#endif
 #ifdef COSMIC_RAY_QUERY
     float3 toward = 0;
     float3 observer = float3(.2126,.7152,.0722);
@@ -19,6 +22,11 @@ float3 volumeLamps(float3 p, float3 direction, float g, uint seed, out float3 mo
     // at its sampled endpoint and divided by the source probability.
     for (uint i = 0; i < uint(grid[0].skyFrame.z); ++i) {
         PointSource source = grid[0].points[i];
+#if defined(COSMIC_VOXEL) && !defined(COSMIC_RAY_QUERY)
+        float gain = occlusion.fraction(i);
+        if (gain == 0) continue;
+        source.intensityRadius.rgb *= gain;
+#endif
 #ifdef COSMIC_RAY_QUERY
         if (nearEmitter(source,p)) {
             nearby.includeLight(i,source);

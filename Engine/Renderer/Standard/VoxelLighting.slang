@@ -139,6 +139,7 @@ void voxelizeCS(uint3 id : SV_DispatchThreadID) {
 
 groupshared float3 incident[64], incidentSky[64], incidentLocal[64];
 groupshared float4 lobe[64];
+groupshared uint lampBits[64];
 void writeBand(uint first, float4 sky, float4 sun) {
     uint4 low = asuint(int4(round(clamp(sky*16384,-32768,32767))));
     uint4 high = asuint(int4(round(clamp(sun*16384,-32768,32767))));
@@ -152,18 +153,27 @@ void writeBand(uint first, float4 sky, float4 sun) {
 [numthreads(64,1,1)]
 void integrateVoxelsCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     float3 position = float3(group*4)+2.5;
-    bool secondary = build.restore != 0;
+    // Integration packs the secondary flag, lamp phase and visibility flag
+    // in the same word used to restore fixed geometry during capture.
+    bool secondary = (build.restore&1u) != 0;
     if (lane == 0 && all(group == 0)) field[3] = build.target;
     uint first = probeIndex(group)+build.target;
     // A site inside geometry would see the illuminated back of its own
     // receiver. Mark it invalid for trilinear reconstruction.
     if (field[voxelIndex(uint3(position))] != 0) {
-        if (lane == 0) writeBand(first,float4(0,0,0,-1),0);
+        if (lane == 0) {
+            writeBand(first,float4(0,0,0,-1),0);
+            if ((build.restore&16u) != 0) {
+                uint index = visibilityIndex(group);
+                field[index] = field[index+1] = 0;
+            }
+        }
         return;
     }
     // Once a light field is established, refresh its local-lamp
     // coefficients on a staggered lattice. Never carry invalid probes.
-    uint phase = build.restore>>1;
+    bool masks = (build.restore&16u) != 0 && scene[0].skyFrame.z > 0;
+    uint phase = (build.restore>>1)&7u;
     uint prior = probeIndex(group)+firstBounce-build.target;
     bool refresh = phase == 0 || ((group.x+2*group.y+3*group.z+phase)&3u) == 0;
     if (!refresh && skyBand(probeBand(prior)).w < 0) refresh = true;
@@ -184,11 +194,31 @@ void integrateVoxelsCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
             break;
         }
     }
+    if (masks) {
+        uint bits = 0;
+        if (lane < uint(scene[0].skyFrame.z)) {
+            PointSource lamp = scene[0].points[lane];
+            float3 p = position/build.scale.xyz + build.origin.xyz;
+            float radius = lamp.positionRange.w+length(4/build.scale.xyz);
+            float3 offset = p-lamp.positionRange.xyz;
+            // A mesh source occupies cells of its own. Stop one major-axis
+            // step outside its enclosing sphere to avoid self occlusion.
+            float margin = lamp.triangles != 0 ? 1 : 0;
+            if (dot(offset,offset) < radius*radius && visibleLamp(position,lamp,margin))
+                bits = 1u << (lane&31u);
+        }
+        lampBits[lane] = bits;
+    }
     incident[lane] = value;
     incidentSky[lane] = sky;
     incidentLocal[lane] = lamps;
     lobe[lane] = float4(2*ray,1)/64;
     GroupMemoryBarrierWithGroupSync();
+    if (masks && lane < 2) {
+        uint mask = 0;
+        [unroll] for (uint j = 0; j < 32; ++j) mask |= lampBits[32*lane+j];
+        field[visibilityIndex(group)+lane] = mask;
+    }
     if (lane < 3) {
         float4 sunSum = 0, skySum = 0, lampSum = 0;
         [loop] for (uint i = 0; i < 64; ++i) {

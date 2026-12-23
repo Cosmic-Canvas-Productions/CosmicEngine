@@ -12,13 +12,15 @@ static const uint firstBounce = probeWords*probeSide*probeSide*probeSide;
 // Separate pages keep the sky and sun reads contiguous on scenes with
 // no local light. Each pair of signed HDR coefficients shares a word.
 static const uint lampOffset = voxelCount+2*firstBounce;
-static const uint staticOffset = lampOffset+firstBounce;
+static const uint visibilityOffset = lampOffset+firstBounce;
+static const uint staticOffset = visibilityOffset+2*probeSide*probeSide*probeSide;
 uint lampIndex(uint probe) {
     return voxelHeader+lampOffset+(probe-voxelHeader-voxelCount)/2;
 }
 uint cellIndex(uint3 cell, uint side) {
     return cell.x + side*(cell.y + side*cell.z);
 }
+uint visibilityIndex(uint3 site) { return voxelHeader+visibilityOffset+2*cellIndex(site,probeSide); }
 uint voxelIndex(uint3 cell) { return voxelHeader+cellIndex(cell,voxelSide); }
 uint probeIndex(uint3 probe) { return voxelHeader+voxelCount+cellIndex(probe,probeSide)*probeWords; }
 
@@ -59,6 +61,33 @@ struct IrradianceSample {
     }
 };
 
+// Light transport and lamp visibility must agree on which side of a
+// surface owns the lookup. A zero face denotes participating media.
+struct ProbeFootprint {
+    float3 u, normal, blend;
+    uint3 base;
+    bool medium;
+    uint3 site(uint i) { return base+(uint3(i,i>>1,i>>2)&1); }
+    float weight(uint3 position) {
+        float3 w = lerp(1-blend,blend,float3(position-base));
+        float3 delta = float3(position*4)+2.5-u;
+        return w.x*w.y*w.z * (medium ? 1 : smoothstep(-1.0,1.0,dot(normal,delta)));
+    }
+};
+
+ProbeFootprint probeFootprint(float3 u, float3 face, float3 scale) {
+    ProbeFootprint result;
+    result.u = u;
+    result.medium = dot(face,face) == 0;
+    // Scale displacement and plane normals in opposite ways.
+    float3 offsetNormal = result.medium ? 0 : normalize(face*scale);
+    result.normal = result.medium ? 0 : normalize(face/scale);
+    float3 f = clamp((u+offsetNormal*1.25-2.5)*.25,0,probeSide-1.0001);
+    result.base = uint3(f);
+    result.blend = f - result.base;
+    return result;
+}
+
 IrradianceSample probeLighting(float3 p, float3 face, uint source, float3 origin, float3 scale, bool local) {
     float3 u = (p-origin)*scale;
     IrradianceSample result = (IrradianceSample)0;
@@ -66,26 +95,16 @@ IrradianceSample probeLighting(float3 p, float3 face, uint source, float3 origin
         result.skyR.w = result.skyG.w = result.skyB.w = 1;
         return result;
     }
-    // Scale displacement and plane normals in opposite ways. A probe
-    // behind a wall in world space must remain behind it in grid space.
-    bool medium = dot(face,face) == 0;
-    float3 offsetNormal = medium ? 0 : normalize(face*scale);
-    float3 normal = medium ? 0 : normalize(face/scale);
-    float3 f = clamp((u+offsetNormal*1.25-2.5)*0.25,0,probeSide-1.0001);
-    uint3 base = uint3(f);
-    f -= base;
+    ProbeFootprint footprint = probeFootprint(u,face,scale);
     float sum = 0;
     [loop] for (uint i = 0; i < 8; ++i) {
-        uint3 offset = uint3(i,i>>1,i>>2)&1;
-        uint3 site = base + offset;
+        uint3 site = footprint.site(i);
         uint first = source+probeIndex(site);
         uint4 red = probeBand(first);
         float4 skyR = skyBand(red);
         if (skyR.w < 0) continue;
         uint4 green = probeBand(first+4), blue = probeBand(first+8);
-        float3 w = lerp(1-f,f,float3(offset));
-        float3 delta = float3(site*4)+2.5-u;
-        float weight = w.x*w.y*w.z * (medium ? 1 : smoothstep(-1.0,1.0,dot(normal,delta)));
+        float weight = footprint.weight(site);
         result.skyR += skyR*weight;
         result.skyG += skyBand(green)*weight;
         result.skyB += skyBand(blue)*weight;

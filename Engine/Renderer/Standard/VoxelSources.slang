@@ -13,13 +13,12 @@ float emissionPattern(PointSource lamp, float3 direction, float inverseDistance)
 
 // The field includes off-camera occluders and emitters. Stop at the
 // source radius and leave the receiver on the front side of its cell.
-bool visibleLamp(float3 p, float3 normal, PointSource lamp) {
+bool visibleLamp(float3 start, PointSource lamp, float margin = 0) {
     float3 scale = build.scale.xyz;
-    float3 start = (p-build.origin.xyz)*scale + normalize(normal*scale)*1.25;
     float3 delta = (lamp.positionRange.xyz-build.origin.xyz)*scale-start;
     float distance = length(delta/scale);
     float count = max(abs(delta.x),max(abs(delta.y),abs(delta.z)));
-    float end = min(float(voxelSide),count*(1-lamp.intensityRadius.w/max(distance,1e-5)));
+    float end = min(float(voxelSide),count*(1-lamp.intensityRadius.w/max(distance,1e-5))-margin);
     float3 step = delta/max(count,1);
     [loop] for (float i = .5; i < end; i += 1) {
         float3 v = start + step*i;
@@ -59,5 +58,6 @@ float3 voxelLamps(float3 p, float3 n, uint seed) {
         }
     }
     if (!(sum > 0) || !isfinite(sum)) return 0;
-    return visibleLamp(p,n,scene[0].points[selected]) ? min(tint*sum,1e6) : 0;
+    float3 start = (p-build.origin.xyz)*build.scale.xyz + normalize(n*build.scale.xyz)*1.25;
+    return visibleLamp(start,scene[0].points[selected]) ? min(tint*sum,1e6) : 0;
 }
