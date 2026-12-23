@@ -9,7 +9,7 @@ internal sealed class FrameImage : Image
 {
     internal bool HasFrame=>Source!=null;
 
-    internal void Present(PixelSize size,uint[] pixels)
+    internal void Present(PixelSize size,DisplayPixels pixels)
     {
         VerifyAccess();
         var current=Source as WriteableBitmap;

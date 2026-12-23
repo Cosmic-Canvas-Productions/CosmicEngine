@@ -142,7 +142,29 @@ internal static partial class Checks
             }
             await Begin();
             int warm=game.Presentations;
-            await Until(()=>game.Presentations>=warm+120,"Warm-up stalled.");
+            // Read a live shared buffer, hold only its token, and verify
+            // that a later submission cannot be mistaken for that image.
+            DisplayPixels? previous=null;
+            void Remember(WorldView _,RenderQueue.Presentation frame)
+            {
+                if (previous!=null) return;
+                frame.Pixels.Read(2560*1440,static (pixels,count)=>
+                    Require(pixels.Length==count,"Mapped viewport dimensions changed."));
+                previous=frame.Pixels;
+            }
+            if (preset!=null) game.Sample+=Remember;
+            try {await Until(()=>game.Presentations>=warm+120,"Warm-up stalled.");}
+            finally {game.Sample-=Remember;}
+            if (preset!=null)
+            {
+                bool expired=false;
+                if (previous is {} old)
+                {
+                    try {old.Read(0,static (_,_)=>{});}
+                    catch (InvalidOperationException) {expired=true;}
+                }
+                Require(expired,"A stale viewport token survived display reuse.");
+            }
             Memory("Before sustained Play",false);
             var baseline=GC.GetTotalAllocatedBytes();
             var cpu=process.TotalProcessorTime;

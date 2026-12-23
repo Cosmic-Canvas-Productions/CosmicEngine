@@ -15,7 +15,7 @@ internal sealed class RenderQueue : IDisposable
         internal readonly Action<Presentation> Presented=presented;
         internal readonly Action<Exception> Failed=failed;
         internal Display? Display;
-        internal uint[] Pixels=[];
+        internal DisplayPixels Pixels;
         internal ReadOnlyMemory<UiTarget> Targets;
         internal DisplayFrame Frame;
         internal Submission Request;
@@ -39,7 +39,7 @@ internal sealed class RenderQueue : IDisposable
         uint Style=0,bool Extend=false,ulong Sequence=0,ViewProbe? Probe=null,ulong[]? Excluded=null,
         PosePreview? Pose=null,UiFrame? Design=null,bool PrepareOnly=false,LightingPreview? Lighting=null,bool Accumulate=false,
         bool RefreshComparison=false);
-    internal readonly record struct Presentation(Submission Request,DisplayFrame Frame,uint[] Pixels,
+    internal readonly record struct Presentation(Submission Request,DisplayFrame Frame,DisplayPixels Pixels,
         ReadOnlyMemory<UiTarget> Targets,double DrawMs,double TotalMs,ViewStatistics Stats,bool Shared,SurfacePoint Point,
         CanvasStatistics Canvas,ViewReadings Readings)
     {
@@ -191,9 +191,8 @@ internal sealed class RenderQueue : IDisposable
                         channel.TakeFrom=null;
                         channel.Display=previous.Display;
                         channel.Style=previous.Style;
-                        channel.Pixels=previous.Pixels;
                         previous.Display=null;
-                        previous.Pixels=[];
+                        previous.Pixels=default;
                         previous.Targets=default;
                         // Force both a camera cut and transport reset even
                         // when the next tab shows the same world generation.
@@ -219,9 +218,7 @@ internal sealed class RenderQueue : IDisposable
                     bool refine=request.Accumulate && channel.Display!=null;
                     if (channel.Display==null) ++Allocations;
                     var display=channel.Display ??= new(session.Options,channel.Style);
-                    int count=checked((int)(request.Draw.Width*request.Draw.Height));
-                    if (channel.Pixels.Length!=count)
-                        channel.Pixels=GC.AllocateUninitializedArray<uint>(count,pinned:true);
+                    channel.Pixels=default;
                     // Reuse the exact publication of the visible frame, including
                     // its hidden objects and any sampled character poses. A new
                     // scene revision is rejected on presentation by WorldView.
@@ -234,7 +231,7 @@ internal sealed class RenderQueue : IDisposable
                     }
                     if (request.Lighting is {} preview) display.PreviewLighting(preview);
                     if (!refine && request.Excluded is {Length:>0} mask && !request.Game) display.Exclude(mask);
-                    channel.Frame=display.Draw(draw,channel.Pixels);
+                    channel.Frame=display.DrawMapped(draw,out channel.Pixels);
                     channel.Point=channel.Frame.Picked==0 ? default : display.Hit(request.Probe?.Nearest==true);
                     if (request.Probe?.Box is {} box)
                     {
@@ -303,9 +300,20 @@ internal sealed class RenderQueue : IDisposable
         Deliver(channel);
     }
 
-    internal static unsafe void Copy(WriteableBitmap bitmap,uint[] pixels)
+    internal static void Copy(WriteableBitmap bitmap,DisplayPixels pixels)
     {
         using var buffer=bitmap.Lock();
+        pixels.Read(buffer,static (source,destination)=>Copy(destination,source));
+    }
+
+    internal static void Copy(WriteableBitmap bitmap,ReadOnlySpan<uint> pixels)
+    {
+        using var buffer=bitmap.Lock();
+        Copy(buffer,pixels);
+    }
+
+    private static unsafe void Copy(ILockedFramebuffer buffer,ReadOnlySpan<uint> pixels)
+    {
         int row=checked(buffer.Size.Width*4);
         if (pixels.Length!=buffer.Size.Width*buffer.Size.Height || buffer.RowBytes<row)
             throw new InvalidOperationException("The viewport changed size during presentation.");

@@ -239,13 +239,14 @@ void CosmicViewport::previewLighting(CosmicStamp expected,const scene::Environme
     environment=settings;
 }
 
-CosmicViewFrame CosmicViewport::draw(const CosmicViewRequest& request, std::span<uint32_t> pixels) {
+CosmicViewFrame CosmicViewport::draw(const CosmicViewRequest& request, std::span<uint32_t> pixels,
+                                     std::span<const uint32_t>* mapped) {
     picked.reset();
     const OffscreenTarget output{request.width,request.height};
     checkSize(output);
     if (!available) throw std::logic_error("Publish a scene before rendering");
     if ((request.flags & ~(31u | COSMIC_VIEW_REFERENCE | COSMIC_VIEW_LIGHT_MASK | COSMIC_VIEW_ORTHOGRAPHIC)) || request.samples == 0 || request.samples > 32 ||
-        pixels.size() != size_t(output.width)*output.height)
+        (mapped ? !pixels.empty() : pixels.size() != size_t(output.width)*output.height))
         throw std::invalid_argument("Invalid Studio display request");
     const auto group=request.flags&COSMIC_VIEW_LIGHT_MASK;
     if (group && options.debug!=DebugView::Lit)
@@ -335,7 +336,8 @@ CosmicViewFrame CosmicViewport::draw(const CosmicViewRequest& request, std::span
     canvasTransfer={};
     if (!(request.flags&COSMIC_VIEW_ORBIT)) overlay.attach(view,options.onTimings ? &canvasTransfer : nullptr);
     DisplayExposure reading;
-    renderer->renderDisplay(view,target,pixels,&reading);
+    if (mapped) *mapped=renderer->renderMappedDisplay(view,target,&reading);
+    else renderer->renderDisplay(view,target,pixels,&reading);
     latest.emplace(pose,float(output.width)/output.height,view.orthographicHeight);
     restartLighting = false;
     displayedLighting=environment;

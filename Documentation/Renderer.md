@@ -81,6 +81,8 @@ PNG stores the display result. A filename ending in `.exr` selects linear, unton
 
 [Studio's linear export](Studio.md#render-a-still) calls `Renderer::saveReferenceEXR` on its graphics worker. The offscreen primary viewport must have a published path-traced frame. A one-time copy reads that FP32 accumulation and restores its sampled image layout before continuing. This preserves the sample count and avoids allocating readback storage during interactive rendering. The native pressure test checks byte equality with a direct capture, continued convergence and release of the temporary buffer.
 
+`Renderer::renderDisplay` copies into caller-owned storage. For an immediate reader, `renderMappedDisplay` returns the same BGRA rows after the frame fence and host invalidation. An RGBA target uses a conversion buffer. Consume the span before another render, target change, export or shutdown. Studio's queue uses a generation per native display, including when a display moves between tabs. The worker withdraws access before reuse. Only the UI bitmap copy, histogram samples and explicit snapshots read the buffer, and old tokens cannot read a newer submission.
+
 ## Render graph
 
 The [native compiler](../Engine/Renderer/RenderGraph.cpp) takes named passes and versioned resources. A write discards the old contents and returns a new version. A read names the version it needs. Presentation, host readback and explicit side effects keep their producers alive. After removing unused work, the compiler orders surviving reads before any overwrite, breaks ties by declaration order and records first use, last use and the final resource state. The [CPU tests](../Tests/RenderGraph.cpp) exercise the same compiler and Vulkan frame plans used in the sample.

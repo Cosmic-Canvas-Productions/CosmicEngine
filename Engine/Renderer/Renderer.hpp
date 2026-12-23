@@ -795,6 +795,11 @@ public:
     // Optional exposure uses the same fence as the pixels.
     void renderDisplay(const View& view, RenderScene& scene, std::span<uint32_t> output,
                        DisplayExposure* exposure = nullptr);
+    // Same frame and packing as renderDisplay. The renderer owns the
+    // storage. Finish reading before the next rendering, capture, target
+    // change or destruction. Copy with renderDisplay for longer lifetimes.
+    std::span<const uint32_t> renderMappedDisplay(const View& view, RenderScene& scene,
+                                                  DisplayExposure* exposure = nullptr);
     // Save the last published offscreen primary reference before display
     // optics. This does not submit a new sample or change camera history.
     void saveReferenceEXR(const char* filename);

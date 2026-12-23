@@ -93,6 +93,8 @@ internal static unsafe partial class Host
     [LibraryImport(Library)] internal static partial void cosmic_view_release(nint source);
     [LibraryImport(Library)] internal static partial int cosmic_view_draw(nint view, in DisplayRequest request, uint* pixels,
         uint count, out DisplayFrame frame);
+    [LibraryImport(Library)] internal static partial int cosmic_view_draw_mapped(nint view,in DisplayRequest request,
+        out nint pixels,uint count,out DisplayFrame frame);
     [LibraryImport(Library)] internal static partial void cosmic_view_close(nint view);
     [LibraryImport(Library)] internal static partial uint cosmic_view_errors();
     [LibraryImport(Library,StringMarshalling=StringMarshalling.Utf8)]
@@ -120,6 +122,7 @@ internal static unsafe partial class Host
 internal sealed unsafe partial class Display : IDisposable
 {
     private nint view;
+    private readonly DisplayPixels.Storage storage=new();
     private DragPose preview;
     private readonly GameAnimation? limits;
     private readonly Func<RuntimeHandle,Cosmic.Dispatcher,ulong,nint> publish;
@@ -192,6 +195,7 @@ internal sealed unsafe partial class Display : IDisposable
                        DragPose gesture = default,bool gameView=true)
     {
         ObjectDisposedException.ThrowIf(view == 0,this);
+        storage.Invalidate();
         preview=gesture;
         uiWidth=(int)request.Width;
         uiHeight=(int)request.Height;
@@ -210,6 +214,7 @@ internal sealed unsafe partial class Display : IDisposable
     internal DisplayFrame Draw(DisplayRequest request, Span<uint> pixels)
     {
         ObjectDisposedException.ThrowIf(view == 0,this);
+        storage.Invalidate();
         fixed (uint* data = pixels)
         {
             Native.Check(Host.cosmic_view_draw(view,in request,data,(uint)pixels.Length,out var result));
@@ -217,9 +222,20 @@ internal sealed unsafe partial class Display : IDisposable
         }
     }
 
+    internal DisplayFrame DrawMapped(DisplayRequest request,out DisplayPixels pixels)
+    {
+        ObjectDisposedException.ThrowIf(view==0,this);
+        storage.Invalidate();
+        int count=checked((int)(request.Width*request.Height));
+        Native.Check(Host.cosmic_view_draw_mapped(view,in request,out var data,(uint)count,out var result));
+        pixels=storage.Publish(data,count);
+        return result;
+    }
+
     internal void Timings(bool enabled)=>Native.Check(Host.cosmic_view_timings(view,enabled ? 1u : 0u));
     internal bool TryQuality(uint style)
     {
+        storage.Invalidate();
         uint profile=((style>>2)&3u) | ((style>>17)<<16);
         Native.Check(Host.cosmic_view_quality(view,profile,out var applied));
         return applied!=0;
@@ -227,6 +243,7 @@ internal sealed unsafe partial class Display : IDisposable
     internal void SaveReference(string filename,uint samples)
     {
         ObjectDisposedException.ThrowIf(view==0,this);
+        storage.Invalidate();
         Native.Check(Host.cosmic_view_save_reference(view,filename,samples));
     }
     internal ViewReadings Readings()
@@ -243,6 +260,7 @@ internal sealed unsafe partial class Display : IDisposable
 
     public void Dispose()
     {
+        storage.Invalidate();
         Host.cosmic_view_close(view);
         view = 0;
     }

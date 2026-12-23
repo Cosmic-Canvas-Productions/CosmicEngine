@@ -148,6 +148,11 @@ COSMIC_API int32_t cosmic_view_preview_lighting_v2(CosmicViewport*, CosmicStamp,
 COSMIC_API void cosmic_view_release(CosmicViewSource*);
 COSMIC_API int32_t cosmic_view_draw(CosmicViewport*, const CosmicViewRequest*, uint32_t* pixels,
                                     uint32_t count, CosmicViewFrame* output);
+// Same BGRA rows as cosmic_view_draw, owned by the display. Finish reading
+// before rendering, synchronizing, reconfiguring, exporting or closing it.
+// Statistics, readings and picks leave the buffer intact.
+COSMIC_API int32_t cosmic_view_draw_mapped(CosmicViewport*, const CosmicViewRequest*, const uint32_t** pixels,
+                                           uint32_t count, CosmicViewFrame* output);
 COSMIC_API void cosmic_view_close(CosmicViewport*);
 COSMIC_API uint32_t cosmic_view_errors(void);
 

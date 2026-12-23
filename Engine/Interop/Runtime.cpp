@@ -748,6 +748,21 @@ int32_t cosmic_view_draw(CosmicViewport* view, const CosmicViewRequest* request,
     });
 }
 
+int32_t cosmic_view_draw_mapped(CosmicViewport* view, const CosmicViewRequest* request, const uint32_t** pixels,
+                                uint32_t count, CosmicViewFrame* output) {
+    if (pixels) *pixels = nullptr;
+    return protect([&] {
+        require(view && request && pixels && output && uint64_t(request->width)*request->height == count,
+                "Invalid mapped display arguments");
+        trace::Binding binding(view->observation(true));
+        trace::Span render(trace::Kind::Render);
+        std::span<const uint32_t> mapped;
+        *output = view->draw(*request,{},&mapped);
+        require(mapped.size()==count,"Mismatched display dimensions");
+        *pixels = mapped.data();
+    });
+}
+
 int32_t cosmic_view_exclude(CosmicViewport* view, const uint64_t* ids, uint32_t count) {
     return protect([&] {
         require(view && (!count || ids),"Missing viewport filter");

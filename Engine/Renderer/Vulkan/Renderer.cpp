@@ -371,6 +371,7 @@ struct Renderer::Impl {
     VkDevice gpu{};
     SDL_Window* window{};
     vk::Buffer vertices, indices, pixels;
+    std::vector<uint32_t> convertedDisplay; // Only for mapped reads of RGBA targets.
     vk::DeformationStream poses;
     vk::Picking picking;
     vk::TextureFeedback feedback;
@@ -458,7 +459,7 @@ struct Renderer::Impl {
                   const RenderScene* world, size_t priorPicks = 0) const;
     bool render(ViewportState& vp, const View& view, std::span<const Draw> draws, const char* capture,
                 RenderScene* world, CameraBatch* batch = nullptr, std::span<uint32_t> outputPixels = {},
-                DisplayExposure* outputExposure = nullptr);
+                DisplayExposure* outputExposure = nullptr, std::span<const uint32_t>* mapped = nullptr);
 };
 
 void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry, ShaderPair shaders,
@@ -1740,7 +1741,7 @@ const View& litView(const View& input,RenderScene* scene,std::optional<View>& st
 
 bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<const Draw> draws, const char* capture,
                             RenderScene* world, CameraBatch* batch, std::span<uint32_t> outputPixels,
-                            DisplayExposure* outputExposure) {
+                            DisplayExposure* outputExposure, std::span<const uint32_t>* mapped) {
     using Clock = std::chrono::steady_clock;
     auto observation = trace::ticket();
     const bool timed = profile || timings(vp) || (observation && device.timestampBits);
@@ -1777,7 +1778,7 @@ bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<co
     auto mode = Visibility::Direct;
     if (world && !vp.reference && culling.supports(device, draws.size()))
         mode = culling.inspect() ? Visibility::Inspect : Visibility::Indirect;
-    auto type = outputPixels.empty() ? Capture::None : Capture::Display;
+    auto type = outputPixels.empty() && !mapped ? Capture::None : Capture::Display;
     if (capture) {
         const std::string_view filename(capture);
         type = filename.size() >= 4 && SDL_strcasecmp(capture + filename.size() - 4, ".exr") == 0 ?
@@ -2176,12 +2177,20 @@ bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<co
             const auto beginCopy = timed ? Clock::now() : Clock::time_point{};
             check(vmaInvalidateAllocation(device.allocator,pixels.allocation,0,VK_WHOLE_SIZE),"Read display pixels");
             const auto* src = static_cast<const uint32_t*>(pixels.mapped);
-            if (format==VK_FORMAT_B8G8R8A8_SRGB || format==VK_FORMAT_B8G8R8A8_UNORM)
-                std::copy_n(src,outputPixels.size(),outputPixels.data());
-            else
+            const size_t count = size_t(vp.extent.width)*vp.extent.height;
+            if (format==VK_FORMAT_B8G8R8A8_SRGB || format==VK_FORMAT_B8G8R8A8_UNORM) {
+                if (mapped) *mapped = {src,count};
+                else std::copy_n(src,outputPixels.size(),outputPixels.data());
+            } else {
+                if (mapped) {
+                    convertedDisplay.resize(count);
+                    outputPixels = convertedDisplay;
+                }
                 std::transform(src,src+outputPixels.size(),outputPixels.data(),[](uint32_t value) {
                     return (value&0xff00ff00u) | ((value&0x00ff0000u)>>16) | ((value&0xffu)<<16);
                 });
+                if (mapped) *mapped = outputPixels;
+            }
             if (timed) host.displayCopy = std::chrono::duration<double,std::milli>(Clock::now()-beginCopy).count();
         }
         stamp(host.capture);
@@ -2690,6 +2699,18 @@ void Renderer::renderDisplay(const View& view, RenderScene& scene, std::span<uin
     // A project opened from this Studio session can use the completed
     // pipelines while its parent window is still running.
     impl->device.pipelines.afterDisplay(impl->device.handle);
+}
+
+std::span<const uint32_t> Renderer::renderMappedDisplay(const View& view, RenderScene& scene,
+                                                         DisplayExposure* exposure) {
+    auto& primary = impl->primary;
+    if (!primary.offscreen) throw std::invalid_argument("Expected an offscreen display");
+    std::span<const uint32_t> mapped;
+    if (!impl->render(primary,view,scene.draws(),nullptr,&scene,nullptr,{},exposure,&mapped) ||
+        mapped.size()!=size_t(primary.requested.width)*primary.requested.height)
+        throw std::runtime_error("Offscreen display frame was not delivered");
+    impl->device.pipelines.afterDisplay(impl->device.handle);
+    return mapped;
 }
 
 bool Renderer::render(const View& view, RenderScene& scene, const char* capture) {

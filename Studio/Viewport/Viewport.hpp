@@ -34,7 +34,8 @@ struct CosmicViewport final {
                                           const CosmicViewMotion* animation=nullptr);
     void build(const CosmicViewSource& input, cosmic::OffscreenTarget output);
     void previewLighting(CosmicStamp expected, const cosmic::scene::EnvironmentSettings& settings);
-    CosmicViewFrame draw(const CosmicViewRequest& request, std::span<uint32_t> pixels);
+    CosmicViewFrame draw(const CosmicViewRequest& request, std::span<uint32_t> pixels,
+                         std::span<const uint32_t>* mapped = nullptr);
     CosmicViewStats statistics() const;
     CosmicViewProfile profile() const;
     CosmicViewReadings readings() const;

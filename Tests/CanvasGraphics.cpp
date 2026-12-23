@@ -122,6 +122,12 @@ void checks(bool temporal,const char* save) {
     auto reference=out;
     draw();
     check(transfer.uploadedMaskBytes>0 && out==reference,"Independent upload for the second frame slot");
+    // Both fenced slots must expose the same packed rows as an owning
+    // readback. Consume the span before rendering the next frame.
+    for (int i=0;i<2;++i) {
+        const auto mapped=renderer.renderMappedDisplay(view,*scene);
+        check(std::ranges::equal(mapped,reference),"Mapped display changed BGRA pixels");
+    }
     auto active=usage(renderer);
     auto at=[](uint32_t x,uint32_t y){return size_t(y)*w+x;};
     expect(out,at(2,2),opaque(dark));

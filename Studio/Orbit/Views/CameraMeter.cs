@@ -67,7 +67,9 @@ internal sealed partial class WorldView
             result.Request.Gesture.Object!=0;
         if (moving && Histogram.Updated!=0 &&
             Stopwatch.GetElapsedTime(Histogram.Updated,LastPresented).TotalMilliseconds<100) return;
-        Histogram.Measure(result.Pixels,renderWidth,renderHeight,result.Exposure,LastPresented);
+        result.Pixels.Read((Histogram,renderWidth,renderHeight,result.Exposure,LastPresented),
+            static (pixels,state)=>state.Histogram.Measure(pixels,state.renderWidth,state.renderHeight,
+                                                          state.Exposure,state.LastPresented));
     }
 }
 
