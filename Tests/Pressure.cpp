@@ -294,9 +294,11 @@ void volumeBounce() {
     const std::array<uint8_t,4> neutral{195,195,195,255}, red{255,0,0,255}, green{0,255,0,255};
     const std::array<uint8_t,4> black{0,0,0,255};
     const std::array<uint8_t,4> surface{128,128,245,0};
+    const std::array<uint8_t,4> metal{128,128,38,255};
     const std::array layers{TextureLayer{{1,neutral},{1,surface}},TextureLayer{{1,red},{1,surface}},
-                            TextureLayer{{1,green},{1,surface}},TextureLayer{{1,black},{1,surface}}};
-    const std::array table{opaque(0),opaque(1),opaque(2),opaque(3)};
+                            TextureLayer{{1,green},{1,surface}},TextureLayer{{1,black},{1,surface}},
+                            TextureLayer{{1,neutral},{1,metal}}};
+    const std::array table{opaque(0),opaque(1),opaque(2),opaque(3),opaque(4)};
     const Model model(sources,layers,table,0);
     auto geometry = model.geometry();
     const auto programs = shaders(geometry);
@@ -320,7 +322,7 @@ void volumeBounce() {
         require(info.voxelLighting && info.sunShadowMap && !info.surfaceCache,"Missing volume for an uncharted model");
         require(mode == RayMode::Automatic || mode == info.rays,"Volume changed the direct-light backend");
         auto world = model.createScene();
-        world->add(0,glm::mat4(1),std::array{0u});
+        const auto receiver = world->add(0,glm::mat4(1),std::array{0u});
         View view{{0,0,1.8f},{0,0,0},glm::radians(61.f),0};
         view.lighting.sunLux = 0;
         view.lighting.daylight.direction = glm::normalize(glm::vec3(1.f,.15f,-1.f));
@@ -356,6 +358,11 @@ void volumeBounce() {
         sample(true);
         require(warm.r > .01f && warm.g+warm.b < .001f,"Missing or contaminated red solar reflection");
         require(cool.g > .01f && cool.r+cool.b < .001f,"Stale opaque material in reflected light");
+        world->setMaterial(receiver,0,4);
+        const auto polished = sample(true);
+        require(polished.g > .5f*cool.g && polished.r+polished.b < .001f,
+                "A metallic receiver lost the bounced sunlight");
+        world->setMaterial(receiver,0,0);
         view.lighting.daylight.direction = glm::normalize(glm::vec3(0.7f,.15f,-1.f));
         sample(true);
         world->setTransform(bounce,glm::translate(wall,glm::vec3(.02f,0,0)));

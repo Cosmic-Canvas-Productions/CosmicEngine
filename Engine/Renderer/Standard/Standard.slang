@@ -201,41 +201,47 @@ float decalCoverage(float4 material, float alpha) {
 // to the material seen through a specular pane, including thin sheets.
 float3 environmentLight(SurfaceBRDF s, float3 p, float3 geometric, float rough,
                         float diffuseVisibility, float3 sunlight) {
-    float wet = s.wet;
     float3 r = reflect(-s.v,s.n);
     float4 table = ggxResponse(s.nv,rough);
-    float3 specular = skyLookup(r,rough*9) * singleAlbedo(s.f0,table.xy);
-    float3 diffuse = broadAlbedo(s.f0,s.diffuse,table) * diffuseSky(s.n) * diffuseVisibility;
+    float3 mirror = singleAlbedo(s.f0,table.xy);
+    float3 front = broadAlbedo(s.f0,s.diffuse,table), back = 0;
     if (thinSheet(s)) {
-        SheetAlbedo albedo = sheetAlbedo(s,rough,false);
-        specular = skyLookup(r,rough*9) * albedo.single;
-        diffuse = albedo.front*diffuseSky(s.n)*diffuseVisibility + albedo.back*diffuseSky(-s.n);
-    } else if (s.wet > 0) {
-        float3 waterSky = skyLookup(reflect(-s.v,s.coat), grid[0].film.z * 9);
-        float3 wetSpecular = waterSky * filmResponse(dot(s.v,s.coat)).a;
-        float3 wetDiffuse = filmDiffuse(s) * diffuseSky(s.coat) * diffuseVisibility;
-        specular = lerp(specular, wetSpecular, wet);
-        diffuse = lerp(diffuse, wetDiffuse, wet);
+        SheetAlbedo a = sheetAlbedo(s,rough,false);
+        front = a.front;
+        back = a.back;
+        mirror = a.single;
     }
-    float3 indirect = (diffuse + specular) * grid[0].photometry.y;
+    float3 specular = skyLookup(r,rough*9) * mirror;
+    float3 diffuse = front * diffuseSky(s.n) * diffuseVisibility;
+    if (thinSheet(s)) {
+        diffuse += back * diffuseSky(-s.n);
+    } else if (s.wet > 0) {
+        float3 waterSky = skyLookup(reflect(-s.v,s.coat),grid[0].film.z*9);
+        float3 film = filmDiffuse(s);
+        float fresnel = filmResponse(dot(s.v,s.coat)).a;
+        specular = lerp(specular,waterSky*fresnel,s.wet);
+        diffuse = lerp(diffuse,film*diffuseSky(s.coat)*diffuseVisibility,s.wet);
+        mirror = lerp(mirror,float3(fresnel),s.wet);
+        front = lerp(front,film,s.wet);
+    }
 #ifdef COSMIC_VOXEL
     IrradianceSample light = probeLighting(p,geometric);
     float3 axis = s.wet > 0 ? normalize(lerp(s.n,s.coat,s.wet)) : s.n;
+    float alpha = lerp(rough*rough,grid[0].film.z*grid[0].film.z,s.wet);
     float3 access = light.visibility(axis);
-    float3 glossy = lerp(light.visibility(reflect(-s.v,axis)),access,rough*rough);
+    float3 reflected = reflect(-s.v,axis);
+    float3 glossy = lerp(light.visibility(reflected),access,alpha);
     float3 ambient = diffuse*access+specular*glossy;
-    float3 front = broadAlbedo(s.f0,s.diffuse,table);
-    float3 back = 0;
-    if (thinSheet(s)) {
-        SheetAlbedo a = sheetAlbedo(s,rough,false);
-        ambient += a.back*diffuseSky(-s.n)*(light.visibility(-s.n)-access);
-        front = a.front;
-        back = a.back;
-    } else if (s.wet > 0) front = lerp(front,filmDiffuse(s),wet);
-    float3 reflection = front*light.bounce(axis)*diffuseVisibility + back*light.bounce(-axis);
-    indirect = ambient*grid[0].photometry.y + reflection*sunlight*(weatherTransmission(p)/pi);
+    if (thinSheet(s)) ambient += back*diffuseSky(-s.n)*(light.visibility(-s.n)-access);
+    // The cosine kernel attenuates the first directional band by 2/3.
+    // Undo that factor for a mirror, blending to diffuse at high roughness.
+    float3 lobe = lerp(1.5*reflected,axis,alpha);
+    float3 reflection = front*light.bounce(axis)*diffuseVisibility + back*light.bounce(-axis)
+                      + mirror*light.bounce(lobe);
+    return ambient*grid[0].photometry.y + reflection*sunlight*(weatherTransmission(p)/pi);
+#else
+    return (diffuse + specular) * grid[0].photometry.y;
 #endif
-    return indirect;
 }
 
 float4 shadeSurface(float3 p, float3 geometric, float3 n, float4 base,
