@@ -141,12 +141,15 @@ try {
             Invoke-OrbitCase "Lighting-$mode" @('--lighting',$root,$lighting,$mode)
             $null=[IO.Directory]::CreateDirectory("$lighting/Frames")
             $null=[IO.Directory]::CreateDirectory("$lighting/Player")
-            Copy-Item -LiteralPath "$lighting/Studio/Reopened.screen.png" -Destination "$lighting/Frames/Golden.png"
-            $capture=@('--authored','--scene',"$lighting/Golden.scene.json",'--library',"$asset/Game.library.json",
-                '--size','1280x720','--frames','8','--capture',"$lighting/Player/Golden.png",
-                '--pipeline-cache',"$root/out/Phase3/Cache",'--validation','--diagnostics')
-            if ($mode -eq 'raster') { $capture+='--raster' }
-            Invoke-OrbitCase "LightingPlayer-$mode" $capture 0 "$bin/Cosmic.Player/release/Cosmic.Player.exe"
+            foreach ($tier in 'High','Performance','Balanced','Ultra') {
+                Copy-Item -LiteralPath "$lighting/Studio/$tier.screen.png" -Destination "$lighting/Frames/$tier.png"
+                $capture=@('--authored','--scene',"$lighting/Golden.scene.json",'--library',"$asset/Game.library.json",
+                    '--size','1280x720','--frames','8','--capture',"$lighting/Player/$tier.png",
+                    '--pipeline-cache',"$root/out/Phase3/Cache",'--validation','--diagnostics')
+                if ($mode -eq 'raster') { $capture+='--raster' }
+                if ($tier -ne 'High') { $capture+=@('--quality',$tier.ToLowerInvariant()) }
+                Invoke-OrbitCase "LightingPlayer-$mode-$tier" $capture 0 "$bin/Cosmic.Player/release/Cosmic.Player.exe"
+            }
             Invoke-OrbitCase "LightingMatch-$mode" @('--compare-frames',"$lighting/Frames","$lighting/Player","$lighting/Match.json")
         }
         Invoke-OrbitCase SceneNavigation (@('--scene-navigation')+$common+@('--validation','--check',"$dest/SceneNavigation"))

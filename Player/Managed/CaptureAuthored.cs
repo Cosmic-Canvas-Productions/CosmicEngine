@@ -24,6 +24,13 @@ internal static unsafe partial class Program
         return (Number(sizes[0],8192),Number(sizes[1],8192));
     }
 
+    // Values match gallery::RenderQuality in both native hosts.
+    private static uint ParseQuality(string value)=>value switch
+    {
+        "high"=>0, "balanced"=>1, "ultra"=>2, "performance"=>3,
+        _=>throw new ArgumentException("Choose performance, balanced, high or ultra for --quality")
+    };
+
     private static string StageImage(string capture,uint frames)
     {
         string? folder=Path.GetDirectoryName(capture);
@@ -38,7 +45,7 @@ internal static unsafe partial class Program
         if (GameHost) throw new ArgumentException("The contents of an exported game are fixed");
         string? scene=null,assets=null,capture=null,cache=null;
         Mode flags=Mode.Authored;
-        uint width=640,height=360,frames=8;
+        uint width=640,height=360,frames=8,quality=0;
         var seen=new HashSet<string>(StringComparer.Ordinal);
         for (int i=1;i<args.Length;++i)
         {
@@ -60,6 +67,7 @@ internal static unsafe partial class Program
                 case "--size": (width,height)=ImageSize(Value()); break;
                 case "--validation": flags|=Mode.Validate; break;
                 case "--raster": flags|=Mode.Raster; break;
+                case "--quality": quality=ParseQuality(Value()); break;
                 case "--diagnostics": flags|=Mode.Diagnostics; break;
                 default: throw new ArgumentException($"Unsupported authored capture option {key}");
             }
@@ -70,12 +78,16 @@ internal static unsafe partial class Program
             throw new ArgumentException("Use distinct pipeline cache and PNG paths");
         CheckLayout();
         staged=StageImage(capture,frames);
-        Settings settings=new() { Width=width,Height=height,Frames=frames,Flags=flags,TapX=-1,TapY=-1 };
         byte* error=stackalloc byte[1024];
-        int code=cosmic_player_run(scene,assets,staged,cache,null,in settings,null,0,
-                                   out var report,error,1024);
-        if (code!=0)
-            throw new InvalidOperationException(Marshal.PtrToStringUTF8((nint)error) ?? "Capture failed");
+        Report report;
+        fixed (byte* application=System.Text.Encoding.UTF8.GetBytes(AppContext.BaseDirectory+"\0"))
+        {
+            Settings settings=new() { Width=width,Height=height,Frames=frames,Flags=flags,TapX=-1,TapY=-1,
+                                      Quality=quality,Application=(nint)application };
+            int code=cosmic_player_run(scene,assets,staged,cache,null,in settings,null,0,out report,error,1024);
+            if (code!=0)
+                throw new InvalidOperationException(Marshal.PtrToStringUTF8((nint)error) ?? "Capture failed");
+        }
         if (report.Frames!=frames || report.Ticks!=0 || report.Dropped!=0)
             throw new InvalidDataException("Authored capture changed the simulation clock");
         File.Move(staged,capture,false);

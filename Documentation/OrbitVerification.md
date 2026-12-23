@@ -34,7 +34,7 @@ python Tools/CharacterStudy/Mica.py "$art\Mica.glb"
 
 ## Extended desktop verification
 
-The Views group exercises the Lighting tab in raster and automatic modes. It checks transient previews, cancellation, stale input, undo, redo, the unsaved-changes guard and a saved scene reopened in Game view. The same Player executable used by the build renders the saved scene at 1280 × 720 for eight frames. See `Lighting-raster/Match.json` and `Lighting-auto/Match.json` for RGB differences. Automatic mode follows the GPU capabilities on the test machine.
+The Views group exercises the Lighting tab in raster and automatic modes. It checks transient previews, cancellation, stale input, undo, redo, the unsaved-changes guard and a saved scene reopened in Game view. It cycles through all four quality presets, verifies the Scene view and scene revision stay unchanged and compares Game to Player at 1280 × 720 after eight frames. See `Lighting-raster/Match.json` and `Lighting-auto/Match.json` for RGB differences. Automatic mode follows the GPU capabilities on the test machine.
 
 The Views group runs [SceneNavigationTests](../Tests/Managed/OrbitChecks/SceneNavigationTests.cs) with `--scene-navigation`. Inspect `SceneNavigation/Navigation.json`, `Look.png` and `Orbit.png`. A perspective right drag must leave the eye fixed, even after a movement key is released. An Alt+left orbit must preserve both pivot and radius. The test also covers pitch limits, frame selection, pan, zoom, fly speed, focus, cancellation and keyboard repeat. `RotationTiming.json` reports 120 routed moves per gesture after 20 warmups. Arrival ends at the accepted Scene bitmap.
 

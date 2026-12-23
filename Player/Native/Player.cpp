@@ -86,7 +86,7 @@ struct Settings {
     const char* title; // UTF-8 for the duration of a packaged game.
     PlayerProfile* profile;
     const CosmicPoolRule* pools;
-    uint32_t poolCount, reserved;
+    uint32_t poolCount, quality;
     CosmicRuntime* runtime;
     PlayerDrive drive;
     const MotionSettings* motion;
@@ -94,6 +94,7 @@ struct Settings {
     int32_t (*hitUi)(void*,int32_t,int32_t,float,float);
     int32_t tapX,tapY;
     const player::FilmSettings* film;
+    const char* application;
     enum : uint32_t { Validate = 1, Raster = 2, WindowCheck = 4, Diagnostics = 8, Library = 16, ApplyAt = 32,
                       Inspect = 64, HasSolver = 128, Authored = 256, LiveReplay = 512 };
 };
@@ -101,7 +102,7 @@ struct Report {
     uint64_t frames{}, ticks{}, retries{}, dropped{}, digest{};
 };
 static_assert(sizeof(PlayerProfile) == 56 && offsetof(PlayerProfile,page) == 16);
-static_assert(sizeof(Settings) == 152 && offsetof(Settings,film)==144 && offsetof(Settings,tapX)==136 && offsetof(Settings,readUi)==120 && offsetof(Settings,motion)==112 && offsetof(Settings,runtime)==96 && offsetof(Settings,pools)==80 && sizeof(Report) == 40 && sizeof(CosmicInput) == 8);
+static_assert(sizeof(Settings) == 160 && offsetof(Settings,application)==152 && offsetof(Settings,film)==144 && offsetof(Settings,tapX)==136 && offsetof(Settings,readUi)==120 && offsetof(Settings,motion)==112 && offsetof(Settings,runtime)==96 && offsetof(Settings,pools)==80 && sizeof(Report) == 40 && sizeof(CosmicInput) == 8);
 static_assert(sizeof(CosmicTickInput) == 24 && sizeof(ActionBinding) == 4);
 using Clock = std::chrono::steady_clock;
 using Ms = std::chrono::duration<double,std::milli>;
@@ -353,7 +354,7 @@ Report play(const char* source, const char* catalog, const char* capture, const 
         (check && settings.frames < 6) || (capture && !settings.frames))
         throw std::invalid_argument("Incorrect player settings");
     auto alternative = settings.reloadSource ? fromUtf8(settings.reloadSource) : std::filesystem::path{};
-    if (settings.reserved || settings.poolCount>sc::Document::maxObjects ||
+    if (settings.poolCount>sc::Document::maxObjects ||
         bool(settings.pools)!=bool(settings.poolCount))
         throw std::invalid_argument("Invalid player spawn configuration");
     const std::span<const CosmicPoolRule> pools(settings.pools,settings.poolCount);
@@ -446,6 +447,8 @@ Report play(const char* source, const char* catalog, const char* capture, const 
     }
     cosmic::diagnostics::Benchmark timing(csv ? settings.frames : 0);
     RendererOptions options;
+    cosmic::gallery::configure(options,cosmic::gallery::RenderQuality(settings.quality));
+    if (settings.application) options.applicationDirectory=fromUtf8(settings.application);
     if (stream) options.allocationLimit=stream->deviceLimit();
     if (assets.characters) options.allocationLimit=uint64_t(settings.motion->gpuMiB)<<20;
     if (csv) options.onTimings = [&](auto passes) { timing.gpu(passes); };

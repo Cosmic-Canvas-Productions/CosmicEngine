@@ -4,8 +4,27 @@
 #include <Scene/Publication.hpp>
 
 #include <array>
+#include <stdexcept>
 
 namespace cosmic::gallery {
+
+// Host preference, independent of the authored camera and scene. Zero
+// keeps existing projects and Studio layouts at native-resolution High.
+enum class RenderQuality : uint32_t { High, Balanced, Ultra, Performance };
+
+inline void configure(RendererOptions& options, RenderQuality quality) {
+    options.renderScale = 1.f;
+    switch (quality) {
+    case RenderQuality::High: options.quality = RayQuality::High; break;
+    case RenderQuality::Balanced: options.quality = RayQuality::Balanced; break;
+    case RenderQuality::Ultra: options.quality = RayQuality::Ultra; break;
+    case RenderQuality::Performance:
+        options.quality = RayQuality::Balanced;
+        if (options.debug == DebugView::Lit) options.renderScale = 2.f/3.f;
+        break;
+    default: throw std::invalid_argument("Unknown rendering quality");
+    }
+}
 
 // Keys follow the procedural provider's model slots. Document IDs and
 // artist-facing names live in the project catalog, independent of order.

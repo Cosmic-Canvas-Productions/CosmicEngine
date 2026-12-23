@@ -170,7 +170,8 @@ internal sealed partial class WorldView
             var p=Statistics;
             var gpu=p.GpuMs>=0 ? $"{p.GpuMs:0.00} ms" : "pending";
             string pace=session.Player.Stream.Running ? $"{Rate:0} fps" : session.State.Playing ? "Paused" : "Edit";
-            stats.Text=$"{size}     {Settings.Shading}     {pace}\nGPU     {gpu}      VRAM allocated     {p.Allocated/1048576d:0} MiB\n"+
+            string shading=Settings.Shading==Shading.Lit ? $"Lit · {Settings.Quality}" : Settings.Shading.ToString();
+            stats.Text=$"{size}     {shading}     {pace}\nGPU     {gpu}      VRAM allocated     {p.Allocated/1048576d:0} MiB\n"+
                 $"Worker     {LastDrawMs:0.00} ms     Copy     {LastTransferMs:0.00} ms\n"+
                 $"Wait     {p.FenceMs:0.00} ms     Capture     {p.CaptureMs:0.00} ms\n"+
                 $"Submission     {p.Submission}      Pick draws     {p.PickDraws}\n"+

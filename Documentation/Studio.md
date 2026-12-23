@@ -78,7 +78,18 @@ For exact framing choose **Perspective → Set Scene view…**. Enter the eye, t
 
 Use Q to pick or draw a box over mesh bounds centers. Ctrl or Shift extends the selection. I isolates the current branches in that view. It leaves the authored scene, other views and Play alone. With a single selection drag the move arrows, rotation arcs or scale handles. The center grip moves in the image plane or scales uniformly. Hold Ctrl for temporary snapping. The magnet or G toggles snapping. The Snap menu displays the current step. Use it or **Perspective → Navigation and snapping** to change the steps, choose local translation or arm a snap, then click another mesh. Surface snap places the pivot at the depth-tested sample. Vertex snap uses the nearest indexed vertex in the picked section of a static library mesh.
 
-**Preview** sets a Game view's independent render size, frame limit and diagnostic overlay. **Full screen** chooses the display. Shift+Esc releases input and returns a full-screen window to its tab. Main-window Play remains available.
+**Preview** sets a Game view's independent lighting quality, render size, frame limit and diagnostic overlay. **Full screen** chooses the display. Shift+Esc releases input and returns a full-screen window to its tab. Main-window Play remains available.
+
+Choose **Lighting quality** in Scene's **Perspective** menu or Game's **Preview** menu. Each lit view keeps its own preference in the layout. Quality changes leave the scene, camera settings and other views untouched. Turn on **Rendering statistics** to see how much GPU time a view uses.
+
+| Choice | Internal resolution | Lighting | Player argument |
+| --- | --- | --- | --- |
+| Performance | Two thirds per axis, temporal reconstruction | Balanced | `--quality performance` |
+| Balanced | Native | One broad indirect sample per pixel after a cut | `--quality balanced` |
+| High (default) | Native | Adaptive indirect samples | `--quality high` |
+| Ultra | Native | Four broad samples and all local lamps on moving charts | `--quality ultra` |
+
+Lighting budgets apply to surface GI. Raster previews use the same output sizes. Performance requires deferred lighting and temporal AA. Diagnostic views run at native size. The Player and its `--authored` capture mode use the same presets. Match the render size, quality, ray mode and frame count when comparing a Player screenshot to Game.
 
 To try a gamepad, turn on **Game → Preview → Controller input**, start Play and click inside Game. The overlay shows whether SDL found a controller. The first available gamepad keeps control until disconnected. The left stick, D-pad, buttons and triggers use the game's input bindings. Only the focused Game view samples input. Moving focus, detaching the pane or pressing Shift+Esc releases capture. The setting lasts for this Studio session. Record and replay use fixed-tick actions. Game movement and Scene fly controls follow physical key positions across keyboard layouts.
 

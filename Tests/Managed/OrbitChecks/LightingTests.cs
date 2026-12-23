@@ -108,6 +108,20 @@ internal static partial class Checks
             await s.Open(path,discardAt:s.Tools.Status().Revision);
             Require(Read()==golden && !s.Dirty && pane.Value==golden,"Reload did not restore scene lighting");
             await Frame(host.Game,"Reopened");
+            var start=host.Game.Settings;
+            Require(start.Quality==RenderQuality.High,"Unexpected starting preview quality");
+            stamp=p.State.Revision;
+            foreach (var level in new[]{RenderQuality.Performance,RenderQuality.Balanced,RenderQuality.Ultra,RenderQuality.High})
+            {
+                host.Game.Configure(start with {Quality=level});
+                await Frame(host.Game,level.ToString());
+                Require(!s.Dirty && p.State.Revision==stamp && Read()==golden && host.Scene.Settings.Quality==RenderQuality.High,
+                    "Game quality changed the scene or Scene view");
+            }
+            Require(File.ReadAllBytes(Path.Combine(folder,"Reopened.screen.png"))
+                .SequenceEqual(File.ReadAllBytes(Path.Combine(folder,"High.screen.png"))),"High failed to restore the saved view");
+            Require(!File.ReadAllBytes(Path.Combine(folder,"Performance.screen.png"))
+                .SequenceEqual(File.ReadAllBytes(Path.Combine(folder,"High.screen.png"))),"Performance mode failed to change sampling");
             Require(failures.Count==0,string.Join(", ",failures));
             Console.WriteLine("Passed Studio lighting, live preview, stale and cancelled gestures, history, save and Game view.");
         });

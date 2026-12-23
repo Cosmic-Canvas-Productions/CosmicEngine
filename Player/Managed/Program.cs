@@ -16,9 +16,9 @@ internal static unsafe partial class Program
     private readonly record struct Settings(uint Width, uint Height, uint Frames, Mode Flags, uint ReloadFrame,
                                             uint InputTicks, nint Inputs, nint ReloadSource, nint Bindings,
                                             uint BindingCount, uint RecordingCapacity, nint Recording, nint Title,
-                                            nint Profile, nint Pools, uint PoolCount, uint Reserved,
+                                            nint Profile, nint Pools, uint PoolCount, uint Quality,
                                             nint Runtime=0, nint Drive=0, nint Motion=0, nint ReadUi=0, nint HitUi=0,
-                                            int TapX=-1,int TapY=-1,nint Film=0);
+                                            int TapX=-1,int TapY=-1,nint Film=0,nint Application=0);
     private readonly record struct Step(uint Ticks, Vector2 Move, string[]? Held, string[]? Taps);
     [StructLayout(LayoutKind.Sequential)]
     private readonly record struct Report(ulong Frames, ulong Ticks, ulong Retries, ulong Dropped, ulong Digest);
@@ -172,6 +172,7 @@ internal static unsafe partial class Program
             string? timings=null;
             string? telemetryPath=null;
             uint frames = 0, width = 1280, height = 720, reloadFrame = 0;
+            uint? quality=null;
             int tapX=-1,tapY=-1;
             Mode flags = 0;
             bool verify = false, snapshot = false, provider = false;
@@ -281,6 +282,7 @@ internal static unsafe partial class Program
                         break;
                     case "--validation": flags |= Mode.Validate; break;
                     case "--raster": flags |= Mode.Raster; break;
+                    case "--quality" when !quality.HasValue: quality=ParseQuality(Value()); break;
                     case "--diagnostics": flags |= Mode.Diagnostics; break;
                     case "--profile" when mode==ProfileMode.Off:
                         mode=Value() switch
@@ -443,6 +445,7 @@ internal static unsafe partial class Program
                 fixed (ulong* scripts = controllers)
                 fixed (byte* rig = motion.PathBytes)
                 fixed (byte* folder = film?.Folder)
+                fixed (byte* application = Encoding.UTF8.GetBytes(AppContext.BaseDirectory+"\0"))
                 {
                     PlayerProfile profile=new() { Mode=mode,Capacity=(uint)history.Length,Ticks=records };
                     var animation=motion.Describe(rig,scripts,controllers.Length,false);
@@ -452,13 +455,13 @@ internal static unsafe partial class Program
                                                 (uint)recorded.Length, (nint)trace, (nint)name,
                                                 mode==ProfileMode.Off ? 0 : (nint)(&profile),
                                                 driver==null ? (nint)rules : 0,
-                                                driver==null ? (uint)dispatcher.PoolRules.Length : 0,0,
+                                                driver==null ? (uint)dispatcher.PoolRules.Length : 0,quality ?? 0,
                                                 lifetime?.DangerousGetHandle() ?? 0,
                                                 driver==null ? 0 : (nint)(delegate* unmanaged[Cdecl]<nint,RunPhase,TickInput*,ulong*,int>)&PlayerDriver.Drive,
                                                 rig==null && scripts==null ? 0 : (nint)(&animation),
                                                 !dispatcher.HasUI ? 0 : (nint)(delegate* unmanaged[Cdecl]<nint,UiBuffer*,int>)&ReadUI,
                                                 !dispatcher.HasUI ? 0 : (nint)(delegate* unmanaged[Cdecl]<nint,int,int,float,float,int>)&HitUI,tapX,tapY,
-                                                film==null ? 0 : (nint)(&filmSettings));
+                                                film==null ? 0 : (nint)(&filmSettings),(nint)application);
                     int code = telemetryPath == null
                         ? cosmic_player_run(scene, catalog, staged, cache, stagedCsv, in settings,
                             driver==null ? &Dispatcher.Dispatch : null, GCHandle.ToIntPtr(handle), out report, error, 1024)

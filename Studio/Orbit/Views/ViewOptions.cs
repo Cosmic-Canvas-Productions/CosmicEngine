@@ -7,9 +7,12 @@ namespace Cosmic.Studio;
 // raster path are available to Studio. No setting changes game lighting.
 internal enum Shading { Lit=0, Albedo=1, Normals=2, Surface=3, Depth=5, Triangles=6, DirectLight=12, Wireframe=50 }
 internal enum ViewSize { HD, Half, FullHD, Classic, Wide, Portrait, Square }
+// Bits 2 and 3 of the native view flags match gallery::RenderQuality.
+internal enum RenderQuality { High, Balanced, Ultra, Performance }
 internal sealed record ViewOptions(Shading Shading=Shading.Lit,ViewSize Size=ViewSize.HD,
     bool Parallel=false,bool Grid=false,bool Guides=true,bool Axes=true,bool Handles=true,bool LocalMove=false,
-    bool Statistics=false,float Metres=.25f,float Degrees=15,float Scale=.1f,float Speed=4,int Limit=0)
+    bool Statistics=false,float Metres=.25f,float Degrees=15,float Scale=.1f,float Speed=4,int Limit=0,
+    RenderQuality Quality=RenderQuality.High)
 {
     internal (int Width,int Height) Pixels=>Size switch
     {
@@ -17,10 +20,11 @@ internal sealed record ViewOptions(Shading Shading=Shading.Lit,ViewSize Size=Vie
         ViewSize.Classic=>(960,720),ViewSize.Wide=>(1680,720),ViewSize.Portrait=>(720,1280),
         ViewSize.Square=>(840,840),_=>throw new ArgumentOutOfRangeException(nameof(Size))
     };
-    internal uint Style=>((uint)Shading<<8) | (Statistics ? 65536u : 0u);
+    internal uint Style=>((uint)Shading<<8) | (Statistics ? 65536u : 0u) |
+                          (Shading==Shading.Lit ? (uint)Quality<<2 : 0u);
     internal void Check(bool? game=null)
     {
-        if (!Enum.IsDefined(Size) || !Enum.IsDefined(Shading) || Limit is not (0 or 15 or 30 or 60 or 120) ||
+        if (!Enum.IsDefined(Quality) || !Enum.IsDefined(Size) || !Enum.IsDefined(Shading) || Limit is not (0 or 15 or 30 or 60 or 120) ||
             !(Metres is >=.001f and <=100 && Degrees is >=.1f and <=180 && Scale is >=.001f and <=10 &&
               Speed is >=.01f and <=500) || Parallel && NeedsPerspective(Shading) ||
               game==true && (Shading!=Shading.Lit || Parallel))
@@ -86,6 +90,18 @@ internal sealed partial class WorldView
     }
     private void Quality(ItemsControl menu)
     {
+        var tiers=Option(menu,"Lighting quality",enabled:Settings.Shading==Shading.Lit);
+        foreach (var level in new[]{RenderQuality.Performance,RenderQuality.Balanced,RenderQuality.High,RenderQuality.Ultra})
+        {
+            string title=level switch
+            {
+                RenderQuality.Performance=>"Performance · 67% resolution + temporal upscale",
+                RenderQuality.Balanced=>"Balanced · native resolution",
+                RenderQuality.High=>"High · native resolution",
+                _=>"Ultra · full light sampling"
+            };
+            Option(tiers,title,()=>Configure(Settings with {Quality=level}),Settings.Quality==level);
+        }
         var sizes=Option(menu,"Render size");
         foreach (var size in Enum.GetValues<ViewSize>())
         {
@@ -102,7 +118,7 @@ internal sealed partial class WorldView
     }
     private void GameBar()
     {
-        ToolMenu("Preview","Game size, frame limit, controller input and renderer timings",menu=>
+        ToolMenu("Preview","Lighting quality, game size, frame limit, controller input and renderer timings",menu=>
         {
             Quality(menu);
             Option(menu,"Controller input",session.ToggleController,session.Controllers!=null);
