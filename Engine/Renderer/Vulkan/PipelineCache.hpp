@@ -31,7 +31,7 @@ private:
     std::filesystem::path file;
     std::mutex feedbackMutex;
     bool profile{}, awaitingDisplay{};
-    uint32_t created{}, hits{}, valid{};
+    uint32_t created{}, hits{}, valid{}, savedMisses{};
     uint64_t nanoseconds{};
     size_t loaded{}, persisted{};
     uint64_t previousHash{};

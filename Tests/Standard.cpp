@@ -3,6 +3,7 @@
 #include <Renderer/StandardModel.hpp>
 #include <Renderer/Emitters.hpp>
 #include <Renderer/EmitterProjection.hpp>
+#include <Renderer/Vulkan/ShaderFeatures.hpp>
 #include <glm/gtc/packing.hpp>
 #include <spirv_reflect.h>
 
@@ -42,6 +43,13 @@ void embeddedPrograms() {
         const spv_reflect::ShaderModule reflection(words.size_bytes(),words.data());
         require(reflection.GetResult() == SPV_REFLECT_RESULT_SUCCESS,"Cannot reflect a standard program");
         const auto& module = reflection.GetShaderModule();
+        uint32_t expected = 0;
+        for (uint32_t i = 0; i < module.spec_constant_count; ++i) {
+            const auto bit = module.spec_constants[i].constant_id - cosmic::vk::features::first;
+            if (bit < cosmic::vk::features::count) expected |= 1u<<bit;
+        }
+        require(cosmic::vk::features::declared(words) == expected,
+                "Pipeline specialization disagrees with reflected shader constants");
         for (uint32_t i = 0; i < module.descriptor_binding_count; ++i) {
             const auto& b = module.descriptor_bindings[i];
             if (b.set == set && b.binding == binding && b.accessed) return true;

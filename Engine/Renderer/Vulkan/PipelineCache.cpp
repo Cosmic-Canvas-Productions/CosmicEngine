@@ -74,8 +74,15 @@ void PipelineCache::persist(VkDevice device, bool save, bool final) noexcept {
     if (!handle) return;
     try {
         size_t bytes = 0;
-        if (save && (!file.empty() || profile) && vkGetPipelineCacheData(device,handle,&bytes,nullptr) == VK_SUCCESS &&
-            !file.empty() && bytes > sizeof(VkPipelineCacheHeaderVersionOne)) {
+        // A confirmed application cache hit cannot introduce a missing
+        // pipeline. Unknown feedback always counts as a miss. Once Studio
+        // has saved after its first display, avoid fetching and hashing
+        // the entire blob again unless another pipeline needed a build.
+        const uint32_t misses = created - hits;
+        const bool changed = !file.empty() && (persisted == 0 || misses != savedMisses);
+        if (save && (changed || (profile && final)) &&
+            vkGetPipelineCacheData(device,handle,&bytes,nullptr) == VK_SUCCESS &&
+            changed && bytes > sizeof(VkPipelineCacheHeaderVersionOne)) {
             // vkGetPipelineCacheData may emit a reusable subset when the
             // supplied storage is smaller than the full driver cache. Only
             // the driver can trim the contents of its opaque payload.
@@ -91,10 +98,11 @@ void PipelineCache::persist(VkDevice device, bool save, bool final) noexcept {
                 header.driver = properties.driverVersion;
                 header.bytes = written;
                 header.hash = checksum(data);
-                if (compatible(properties,data) && (persisted != written || previousHash != header.hash)) {
-                    if (storeCache(file,header,data)) {
+                if (compatible(properties,data)) {
+                    if ((persisted == written && previousHash == header.hash) || storeCache(file,header,data)) {
                         persisted = written;
                         previousHash = header.hash;
+                        savedMisses = misses;
                     } else {
                         std::clog << "Pipeline cache write skipped\n";
                     }

@@ -1,4 +1,5 @@
 #include "Device.hpp"
+#include "ShaderFeatures.hpp"
 #include "FrameGraph.hpp"
 #include <Renderer/Renderer.hpp>
 #include <spirv_reflect.h>
@@ -14,15 +15,31 @@ namespace {
 // full-range camera targets (2703), local light shapes (2704) and raster
 // mesh-light quadrature (2705), material streaming (2706) and angular
 // sampling of compact emitters (2707).
-constexpr VkSpecializationMapEntry features[] = {{2701,0,4},{2702,4,4},{2703,8,4},{2704,12,4},{2705,16,4},
-                                                 {2706,20,4},{2707,24,4}};
+// Some drivers include the entire specialization payload in the cache
+// key. Keep it independent of options that the shader does not read.
 struct ShaderOptions {
-    uint32_t values[std::size(features)];
-    VkSpecializationInfo info{uint32_t(std::size(features)),features,sizeof(values),values};
-    explicit ShaderOptions(const Device& device)
-        : values{uint32_t(device.opaqueQueries),uint32_t(!device.thinSheets),
-                 uint32_t(device.cameraFormat == referenceFormat),uint32_t(device.localLights),
-                 device.rasterLightSamples,device.streamTextures,uint32_t(device.angularEmitters)} {}
+    VkSpecializationMapEntry entries[features::count]{};
+    uint32_t values[features::count]{};
+    VkSpecializationInfo info{0,entries,0,values};
+
+    ShaderOptions(const Device& device, std::span<const uint32_t> code) {
+        const uint32_t options[] = {uint32_t(device.opaqueQueries),uint32_t(!device.thinSheets),
+                                   uint32_t(device.cameraFormat == referenceFormat),uint32_t(device.localLights),
+                                   device.rasterLightSamples,device.streamTextures,uint32_t(device.angularEmitters)};
+        static_assert(std::size(options) == features::count);
+        const auto used = features::declared(code);
+        for (uint32_t i = 0; i < features::count; ++i) {
+            if (!(used & (1u<<i))) continue;
+            uint32_t j = info.mapEntryCount++;
+            entries[j] = {features::first+i,4*j,4};
+            values[j] = options[i];
+            info.dataSize += 4;
+        }
+    }
+
+    ShaderOptions(const ShaderOptions&) = delete;
+    ShaderOptions& operator=(const ShaderOptions&) = delete;
+    const VkSpecializationInfo* data() const { return info.mapEntryCount ? &info : nullptr; }
 };
 
 struct Module {
@@ -47,8 +64,8 @@ VkPipeline Device::computePipeline(VkPipelineLayout layout, std::span<const uint
     info.layout = layout;
     info.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0,
                   VK_SHADER_STAGE_COMPUTE_BIT, module.handle, "main"};
-    const ShaderOptions options(*this);
-    info.stage.pSpecializationInfo = &options.info;
+    const ShaderOptions options(*this,code);
+    info.stage.pSpecializationInfo = options.data();
     VkPipeline pipeline{};
     VkPipelineCreationFeedback feedback{};
     VkPipelineCreationFeedbackCreateInfo query{VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO};
@@ -125,8 +142,8 @@ VkPipeline Device::pipeline(VkPipelineLayout layout, VkFormat format, ShaderPair
          frag ? frag->handle : VK_NULL_HANDLE, "main"}
     };
 
-    const ShaderOptions options(*this);
-    if (frag) stages[1].pSpecializationInfo = &options.info;
+    const ShaderOptions options(*this,shaders.fragment);
+    if (frag) stages[1].pSpecializationInfo = options.data();
     VkVertexInputBindingDescription binding{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
     VkVertexInputAttributeDescription attributes[]{
         {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, position)},
