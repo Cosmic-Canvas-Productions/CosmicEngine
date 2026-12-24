@@ -4,6 +4,7 @@
 #include <Core/Diagnostics.hpp>
 #include <cstring>
 #include <map>
+#include <memory_resource>
 #include <tuple>
 
 namespace cosmic::content {
@@ -168,9 +169,9 @@ struct Input {
         digest = hash(data);
     }
 
-    Digest key(uint32_t size, std::initializer_list<float> factors) const {
+    Digest key(uint32_t size, std::initializer_list<float> factors, bool padded = false) const {
         Hasher h;
-        h.field("PBR layer 1");
+        h.field(padded ? "PBR masked RGB 2" : "PBR layer 1");
         h.scalar(size);
         h.field(mime);
         h.field(digest);
@@ -202,6 +203,46 @@ uint8_t srgb(float x) {
     return unit(x <= .0031308f ? 12.92f*x : 1.055f*std::pow(x,1/2.4f)-.055f);
 }
 
+// The GPU filters straight sRGB independently of the coverage test.
+// Extend pigment under zero alpha before building mips. The two
+// separable passes minimize Manhattan distance on a repeating texture.
+// A cheapest point on a line is a valid seam: no shorter route to a
+// pixel can pass through that point from another source.
+void padCutout(Input& image, std::span<uint8_t> pixels, size_t side) {
+    std::pmr::vector<uint16_t> distance(&image.plan.scratch);
+    distance.resize(side*side);
+    for (size_t i=0;i<distance.size();++i)
+        distance[i] = pixels[4*i+3] ? 0 : UINT16_MAX;
+
+    const auto extend = [&](size_t first, size_t stride) {
+        const auto last = first+(side-1)*stride;
+        auto seam = first;
+        for (auto i=first;i<=last && distance[seam];i+=stride)
+            if (distance[i]<distance[seam]) seam = i;
+        if (distance[seam]==UINT16_MAX) return;
+        for (bool reverse : {false,true}) {
+            auto from = seam;
+            for (size_t k=1;k<side;++k) {
+                const auto to = reverse ? (from==first ? last : from-stride) :
+                                          (from==last ? first : from+stride);
+                if (distance[to]>distance[from]+1) {
+                    distance[to] = uint16_t(distance[from]+1);
+                    std::memcpy(&pixels[4*to],&pixels[4*from],3);
+                }
+                from = to;
+            }
+        }
+    };
+    for (size_t row=0;row<side;++row) {
+        checkStop(image.output.stop);
+        extend(row*side,1);
+    }
+    for (size_t column=0;column<side;++column) {
+        checkStop(image.output.stop);
+        extend(column,side);
+    }
+}
+
 void baseColor(Input& image, const Paint& paint, uint32_t side, Pixels& result) {
     const bool coverage = paint.decal || paint.cutoff > 0;
     auto& out = result.color;
@@ -215,8 +256,13 @@ void baseColor(Input& image, const Paint& paint, uint32_t side, Pixels& result) 
         const float alpha = v*paint.color[3];
         lut[3][i] = coverage ? unit(paint.decal ? 1-alpha : alpha) : 255;
     }
-    for (size_t i = 0; i < out.size(); i += 4)
+    size_t empty = 0;
+    for (size_t i = 0; i < out.size(); i += 4) {
         for (int c = 0; c < 4; ++c) out[i+c] = lut[c][out[i+c]];
+        empty += out[i+3] == 0;
+    }
+    if (paint.cutoff > 0 && !paint.decal && empty && empty < out.size()/4)
+        padCutout(image,out,side);
 }
 
 void finish(Input& image, const Paint& paint, uint32_t side, Pixels& result) {
@@ -261,7 +307,7 @@ void bake(Builder& output, Files& files, std::span<const Paint> paints, size_t f
         Input mr(output,files,paint.surface,refs[1],plan);
         Input normal(output,files,paint.normal,refs[2],plan);
         layer.channels[0] = base.key(size,{paint.color[0],paint.color[1],paint.color[2],paint.color[3],
-                                          float(paint.decal),float(paint.cutoff > 0)});
+                                          float(paint.decal),float(paint.cutoff > 0)},paint.cutoff > 0 && !paint.decal);
         layer.channels[1] = mr.key(size,{paint.roughness,paint.metallic});
         layer.channels[2] = normal.key(size,{paint.normalScale});
         Hasher hash;

@@ -450,6 +450,30 @@ void verify(unsigned cycles, bool rays) {
     check(capture() == initial && !assets.target().materialLights() && session.selection() == childId,
           "Surface profile reload did not round trip");
 
+    // Identical coverage and pigment. Only the RGB under zero alpha
+    // changes. Check both a magnified edge and a minified texture.
+    const auto panel=[&](float distance) {
+        assets.publish();
+        auto view=camera();
+        view.eye={.125f,0,distance};
+        view.target={.125f,0,0};
+        view.cut=view.resetTransport=true;
+        const auto pixels=renderer.renderMappedDisplay(view,assets.target());
+        return std::vector<uint32_t>(pixels.begin(),pixels.end());
+    };
+    const auto baseline=panel(28);
+    write(f.source/f.texture,image(maskPink));
+    await(assets.requestReload(),ReloadState::Patched);
+    const auto edge=panel(3), distant=panel(28);
+    check(distant!=baseline && edge!=distant,"Missing minified cutout");
+    write(f.source/f.texture,image(maskDark));
+    const auto unchanged=await(assets.requestReload(),ReloadState::Unchanged);
+    check(!unchanged.patchedBytes && panel(3)==edge && panel(28)==distant,
+          "Hidden pixels changed the rendered cutout");
+    write(f.source/f.texture,image(blue));
+    await(assets.requestReload(),ReloadState::Patched);
+    check(panel(28)==baseline,"Mask test could not restore the original surface");
+
     const auto obsolete = assets.requestReload();
     session.setCatalog(session.revision(),original->catalog());
     await(obsolete,ReloadState::Stale);

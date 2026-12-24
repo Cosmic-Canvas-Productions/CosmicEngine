@@ -135,6 +135,58 @@ void importModel() {
     reject([&] { cc::Library::open(f.recipe,edited,4,stop.get_token()); });
 }
 
+// 7x7 with red at (0,0), blue at (3,3) and partial purple at
+// (4,4). The remaining green pixels have zero alpha.
+constexpr std::array<uint8_t,92> maskOdd{
+    137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,7,0,0,0,7,8,6,0,0,
+    0,196,82,87,211,0,0,0,35,73,68,65,84,120,218,99,184,196,192,240,159,161,129,129,1,43,198,41,
+    65,154,36,195,137,255,120,117,198,48,20,176,80,110,39,0,96,213,27,105,50,191,198,123,0,0,0,0,
+    73,69,78,68,174,66,96,130};
+constexpr std::array<uint8_t,74> maskEmpty{
+    137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,7,0,0,0,7,8,6,0,0,
+    0,196,82,87,211,0,0,0,17,73,68,65,84,120,218,99,96,96,120,193,128,27,15,37,73,0,134,210,
+    44,105,239,9,142,160,0,0,0,0,73,69,78,68,174,66,96,130};
+
+void cutoutColors() {
+    Fixture f;
+    write(f.root/f.texture,image(maskPink));
+    const auto pink=f.create();
+    write(f.source/f.texture,image(maskDark));
+    const auto dark=cc::Library::open(f.recipe,pink);
+    const auto& base=pink->material(1)->data->color;
+    check(dark->material(1)->data->color==base,"Hidden background color leaked into a cutout");
+    for (size_t i=0;i<256;++i) {
+        const auto covered=(i%16+i/16)%2==0;
+        check(base[4*i]==12 && base[4*i+1]==base[1] && base[4*i+2]==54 &&
+              base[4*i+3]==(covered ? 191 : 0),"Padding changed mask or visible color");
+    }
+    dark->saveNew(f.pack);
+    check(cc::Library::open(f.pack)->material(1)->data->color==base &&
+          cc::Library::open(f.recipe)->material(1)->data->color==base,"Cooked mask changed on reopen");
+    check(read(f.root/f.texture)==image(maskPink) && read(f.source/f.texture)==image(maskDark),
+          "Padding rewrote authored pixels");
+    write(f.source/"Panel.gltf",change(model(),R"("alphaMode":"MASK","alphaCutoff":0.2)",R"("alphaMode":"OPAQUE")"));
+    const auto opaque=cc::Library::open(f.recipe,dark);
+    const auto& color=opaque->material(1)->data->color;
+    check(!color[4] && !color[5] && !color[6] && color[7]==255,"Opaque RGB was filled from the mask");
+
+    Fixture odd;
+    odd.options.textureSize=7;
+    write(odd.root/odd.texture,image(maskOdd));
+    const auto wrapped=odd.create();
+    const auto& rgba=wrapped->material(1)->data->color;
+    for (size_t i : {0,6,42,48})
+        check(rgba[4*i]==210 && !rgba[4*i+1] && !rgba[4*i+2] && rgba[4*i+3]==(i ? 0 : 191),
+              "Cutout did not wrap across both texture axes");
+    check(rgba[4*24+2]==200 && rgba[4*25+2]==200 && rgba[4*32]==92 &&
+          rgba[4*32+2]==112 && rgba[4*32+3]==3,"Padding lost a second color or partial coverage");
+    write(odd.source/odd.texture,image(maskEmpty));
+    const auto empty=cc::Library::open(odd.recipe,wrapped);
+    const auto& hidden=empty->material(1)->data->color;
+    for (size_t i=0;i<hidden.size();i+=4)
+        check(hidden[i+2]==232 && !hidden[i+3],"All-transparent layer changed without a source color");
+}
+
 void largeImageReload() {
     Fixture f;
     const auto source = f.create();
@@ -1029,6 +1081,7 @@ void failures() {
 int main() {
     try {
         importModel();
+        cutoutColors();
         largeImageReload();
         composition();
         liveAddition();
