@@ -117,7 +117,9 @@ void injectCS(uint3 id : SV_DispatchThreadID) {
     }
     float3 world = fog.eye.xyz + wi * radialDistance(float(id.z) + 0.5 + shift.z, span);
     float3 accumulated = 0;
-    float rephase = 0;
+    float g = grid[0].scatter.w;
+    float3 previous = wi;
+    float maxChange = 0;
     float missed = 0;
     float count = 1;
     float gain = camera.gainAndEye.x;
@@ -137,19 +139,17 @@ void injectCS(uint3 id : SV_DispatchThreadID) {
             float trust = smoothstep(0.94, 0.999, agreement);
             count = 1 + clamp(last.a, 0, movingLightAt(world) ? 1 : 15) * trust;
             accumulated = last.rgb * gain;
-            // The previous sample is at the same world location but saw
-            // the sun from another direction. The HG normalization cancels
-            // in 1-HG(previous)/HG(current). Keep indirect and local light
-            // independent of that change in the solar lobe.
-            if (grid[0].photometry.x > 0 && any(fog.eye.xyz != camera.gainAndEye.yzw)) {
-                float g = grid[0].scatter.w;
-                float3 pole = (2*g)*solarAxis();
-                float k = 1+g*g;
-                float ratio = (k-dot(axis,pole))/(k-dot(previousAxis,pole));
-                rephase = 1-ratio*sqrt(ratio);
-                // Even a rapidly departing forward peak must leave a
-                // nonnegative weight on the new direct sample.
-                count = min(count, 1 + rcp(max(abs(rephase),1e-5)));
+            if (count > 1 && g != 0 && any(fog.eye.xyz != camera.gainAndEye.yzw)) {
+                // Transport the jitter with the ray, so rotation and a
+                // stationary eye never introduce angular noise.
+                previous = normalize(wi + (previousAxis-axis));
+                // Maximum of HG(old,w)/HG(new,w) over all unit w.
+                // Bound it before sampling any lights so a bright random
+                // direction cannot change the history weight.
+                float z = abs(g)*length(wi-previous)/(1-g*g);
+                float t = sqrt(1+z*z)+z;
+                maxChange = t*t*t-1;
+                count = min(count, 1 + rcp(max(maxChange,1e-5)));
             }
         }
     }
@@ -160,8 +160,9 @@ void injectCS(uint3 id : SV_DispatchThreadID) {
     bool rest = ((camera.phase ^ block) & 3u) == 0;
     // On a skipped sample all the light comes from the previous eye.
     // The other three samples each cover a third of that phase change.
-    // Above a 2% change evaluate every sample, even in a mature cell.
-    if (abs(rephase) < .02 && (camera.flags & 2u) != 0 && (camera.flags & 12u) != 4u &&
+    // Even at count 16, (15/16 + 1/3)*.04 < 1/16, so the extra
+    // correction cannot make a sampled light's net weight negative.
+    if (maxChange < .04 && (camera.flags & 2u) != 0 && (camera.flags & 12u) != 4u &&
         count >= 13 && grid[0].medium.x * grid[0].medium.w < 0.25 && !variableSun() && !any(grid[0].moving.xy != 0)) {
         if (rest) {
             scatter[id] = float4(clamp(accumulated,0,65504),min(count-1,12));
@@ -170,17 +171,18 @@ void injectCS(uint3 id : SV_DispatchThreadID) {
         missed = 1.0/3.0;
     }
 #endif
-    float3 directSun;
+    PhaseShift phaseShift = {previous, g};
+    float3 correction;
 #ifdef COSMIC_RAY_QUERY
     SampleSequence rng = sequenceAt(id.xy, camera.phase, 11243 + id.z);
-    float3 value = exposed(sampleVolume(world, wi, rng, directSun));
+    float3 value = exposed(sampleVolume(world, wi, rng, phaseShift, correction));
 #else
-    float3 value = exposed(sampleVolume(world, wi, directSun));
+    float3 value = exposed(sampleVolume(world, wi, phaseShift, correction));
 #endif
-    // Only the fresh, visibility-tested sunlight estimates the correction.
-    // No solar correction is added inside a shadow.
+    // Exposure applies to signed radiance differences too.
     float history = 1 - rcp(count);
-    value = lerp(value, accumulated, history) + exposed(directSun)*((history+missed)*rephase);
+    value = lerp(value, accumulated, history);
+    if (maxChange > 0) value += correction * (grid[0].photometry.z * (history+missed));
     scatter[id] = float4(clamp(value,0,65504), count);
 }
 

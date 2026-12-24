@@ -3,7 +3,22 @@
 #include "Standard/IrradianceVolume.slang"
 #endif
 
-float3 volumeLamps(float3 p, float3 direction, float g, uint seed, out float3 moment) {
+// The same world sample sees the previous eye along a different axis.
+// Reuse each light and its visibility, changing just the phase response.
+struct PhaseShift {
+    float3 previous;
+    float g;
+    // 1 - HG(previous)/HG(current). The normalization cancels.
+    float delta(float3 direction, float3 toward) {
+        float3 pole = (2*g)*toward;
+        float k = 1+g*g;
+        float ratio = (k-dot(direction,pole))/(k-dot(previous,pole));
+        return 1-ratio*sqrt(ratio);
+    }
+};
+
+float3 volumeLamps(float3 p, float3 direction, float g, uint seed, out float3 moment,
+                   PhaseShift phaseShift, inout float3 correction) {
     moment = 0;
     float3 total = 0;
 #if defined(COSMIC_VOXEL) && !defined(COSMIC_RAY_QUERY)
@@ -56,8 +71,12 @@ float3 volumeLamps(float3 p, float3 direction, float g, uint seed, out float3 mo
             const uint samples = 4;
             for (uint j = 0; j < samples; ++j) {
                 MeshSample m = sampleEmitter(source,p,emitterSequence(j,samples,offset));
-                if (m.pdf > 0) total += m.light*(hgPhase(dot(direction,m.direction),g)*
-                                                   pathBeam(p,m.direction,m.reach)/samples);
+                if (m.pdf > 0) {
+                    float3 incident = m.light*(hgPhase(dot(direction,m.direction),g)*
+                                               pathBeam(p,m.direction,m.reach)/samples);
+                    total += incident;
+                    correction += incident * phaseShift.delta(direction,m.direction);
+                }
             }
         } else if (spotSource(source)) {
             if (spotImportance(source,axis,min(1.0,r/d)) <= 0) continue;
@@ -65,10 +84,16 @@ float3 volumeLamps(float3 p, float3 direction, float g, uint seed, out float3 mo
             float2 offset = float2(0,frac(.75487766*(i+1)));
             for (uint j = 0; j < samples; ++j) {
                 SphereSample q = sampleSphere(source,delta,d2,emitterSequence(j,samples,offset));
-                total += source.intensityRadius.rgb*(q.gain*hgPhase(dot(direction,q.direction),g)*
-                                                       pathBeam(p,q.direction,q.reach)/samples);
+                float3 incident = source.intensityRadius.rgb*(q.gain*hgPhase(dot(direction,q.direction),g)*
+                                                             pathBeam(p,q.direction,q.reach)/samples);
+                total += incident;
+                correction += incident * phaseShift.delta(direction,q.direction);
             }
-        } else total += value * pathBeam(p,axis,d);
+        } else {
+            float3 incident = value * pathBeam(p,axis,d);
+            total += incident;
+            correction += incident * phaseShift.delta(direction,axis);
+        }
 #endif
     }
 #ifdef COSMIC_RAY_QUERY
@@ -79,6 +104,7 @@ float3 volumeLamps(float3 p, float3 direction, float g, uint seed, out float3 mo
         float3 wi = samplePhase(direction,g,uv);
         close = incidentMesh(p,0,wi,nearby);
         moment = wi*dot(close,observer);
+        correction += close * phaseShift.delta(direction,wi);
     }
     if (selectedWeight <= 0) return close;
     PointSource source = grid[0].points[selected];
@@ -100,9 +126,17 @@ float3 volumeLamps(float3 p, float3 direction, float g, uint seed, out float3 mo
     }
     total *= (sum/selectedWeight) * pathBeam(p, toward, reach);
     moment += toward*dot(total,observer);
+    correction += total * phaseShift.delta(direction,toward);
     total += close;
 #endif
     return total;
+}
+
+// Medium probes integrate isotropic illumination without camera history.
+float3 volumeLamps(float3 p, float3 direction, float g, uint seed, out float3 moment) {
+    PhaseShift phaseShift = {direction, g};
+    float3 unused = 0;
+    return volumeLamps(p, direction, g, seed, moment, phaseShift, unused);
 }
 
 #include "PaneTransport.slang"
@@ -111,9 +145,9 @@ float3 volumeLamps(float3 p, float3 direction, float g, uint seed, out float3 mo
 #endif
 
 #ifdef COSMIC_RAY_QUERY
-float3 sampleVolume(float3 p, float3 direction, inout SampleSequence rng, out float3 directSun)
+float3 sampleVolume(float3 p, float3 direction, inout SampleSequence rng, PhaseShift phaseShift, out float3 correction)
 #else
-float3 sampleVolume(float3 p, float3 direction, out float3 directSun)
+float3 sampleVolume(float3 p, float3 direction, PhaseShift phaseShift, out float3 correction)
 #endif
 {
     float g = grid[0].scatter.w;
@@ -127,7 +161,7 @@ float3 sampleVolume(float3 p, float3 direction, out float3 directSun)
         float tr = beamVisibility(p,l,150)*pathBeam(p,l,150);
         value += solarTint() * weatherTransmission(p) * (grid[0].photometry.x * hgPhase(dot(direction, l), g) * tr * 2 / (2 - sourceCap()));
     }
-    directSun = value * grid[0].scatter.rgb;
+    correction = value * phaseShift.delta(direction,l);
     // A phase-function sample sees either the dome, an occluder, or the
     // same outgoing surface radiance as a diffuse camera ray.
     float3 wi = samplePhase(direction, g, nextPair(rng));
@@ -148,24 +182,33 @@ float3 sampleVolume(float3 p, float3 direction, out float3 directSun)
         }
     }
 #endif
-    value += pathResult(path,bounced,rng);
+    // The sample already contains the current phase divided by its
+    // sampling density. Weight it by the same ratio as explicit lights.
+    float3 environment = pathResult(path,bounced,rng);
+    correction += environment * phaseShift.delta(direction,wi);
+    value += environment;
 #else
     float tr = pathBeam(p, sun, 150);
     value = solarTint() * weatherTransmission(p) * (grid[0].photometry.x * hgPhase(dot(direction, sun), g) * tr * fallbackShadow(p));
-    directSun = value * grid[0].scatter.rgb;
+    correction = value * phaseShift.delta(direction,sun);
     float3 sky = max(skyCoefficient(0),0)*grid[0].skyColor.rgb*grid[0].photometry.y;
 #ifdef COSMIC_VOXEL
     // The first directional moment of Henyey-Greenstein has weight
     // 3g instead of the diffuse cosine kernel's 2.
     IrradianceSample light = probeLighting(p,float3(0));
     float3 axis = direction*(1.5*g);
-    value += sky*light.visibility(axis) + light.lamps(axis)/pi + light.bounce(axis)*solarTint() *
-             (grid[0].photometry.x*weatherTransmission(p)/pi);
+    float3 previous = phaseShift.previous*(1.5*g);
+    float3 scale = solarTint() * (grid[0].photometry.x*weatherTransmission(p)/pi);
+    float3 indirect = sky*light.visibility(axis) + light.lamps(axis)/pi + light.bounce(axis)*scale;
+    // The same voxel coefficients evaluate both directions.
+    correction += indirect - (sky*light.visibility(previous) + light.lamps(previous)/pi + light.bounce(previous)*scale);
+    value += indirect;
 #else
     value += sky;
 #endif
 #endif
     float3 moment;
-    value += volumeLamps(p, direction, g, seed, moment);
+    value += volumeLamps(p, direction, g, seed, moment, phaseShift, correction);
+    correction *= grid[0].scatter.rgb;
     return value * grid[0].scatter.rgb;
 }

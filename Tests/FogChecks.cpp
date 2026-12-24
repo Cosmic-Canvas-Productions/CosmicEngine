@@ -8,6 +8,31 @@ namespace {
 constexpr int width = 384, height = 216;
 constexpr size_t pixels = width * height;
 
+void checkPhase(const std::string& stem, double energyLimit, double absoluteLimit) {
+    // Fog inspection encodes each channel as radiance/(0.18+radiance).
+    // Compare the clear upper center, away from architectural edges.
+    const LinearCapture descend(stem + "-moving.exr", width, height);
+    const LinearCapture held(stem + "-held.exr", width, height);
+    double moving = 0, steady = 0, error = 0;
+    for (int y = height / 8; y < 3 * height / 8; ++y) {
+        for (int x = 3 * width / 8; x < 5 * width / 8; ++x) {
+            const auto light = [&](const LinearCapture& frame) {
+                const double a = frame.rgb[y * width + x].g;
+                return 0.18 * a / std::max(1.0 - a, 0.0001);
+            };
+            const double a = light(descend), b = light(held);
+            moving += a;
+            steady += b;
+            error += std::abs(a - b);
+        }
+    }
+    if (!(steady > 0)) throw std::runtime_error("Scattering control scene was dark");
+    std::cout << "Fog " << stem << " moving vs settled phase " << moving / steady
+              << ", relative error " << error / steady << '\n';
+    if (!(std::abs(moving - steady) < energyLimit * steady && error < absoluteLimit * steady))
+        throw std::runtime_error("Scattering retained a previous viewing angle");
+}
+
 int checkAbsorption(const std::string& prefix) {
     auto load = [&](const char* name) { return LinearCapture(prefix + "-" + name + ".exr", width, height); };
     const auto depth = load("depth"), uniform = load("uniform"), heightFog = load("height"), empty = load("empty");
@@ -50,27 +75,8 @@ int checkAbsorption(const std::string& prefix) {
     if (clipped < pixels / 6 || total / pixels > 0.0007 || peak > 0.006 || largest > 0.001)
         throw std::runtime_error("Incorrect extinction integral or stale volume on camera cut");
 
-    // Fog inspection encodes each channel as radiance/(0.18+radiance).
-    // Compare the clear upper center, away from architectural edges.
-    const auto descend = load("descend"), held = load("held");
-    double moving = 0, steady = 0, error = 0;
-    for (int y = height / 8; y < 3 * height / 8; ++y) {
-        for (int x = 3 * width / 8; x < 5 * width / 8; ++x) {
-            const auto light = [&](const LinearCapture& frame) {
-                const double a = frame.rgb[y * width + x].g;
-                return 0.18 * a / std::max(1.0 - a, 0.0001);
-            };
-            const double a = light(descend), b = light(held);
-            moving += a;
-            steady += b;
-            error += std::abs(a - b);
-        }
-    }
-    if (!(steady > 0)) throw std::runtime_error("Solar scattering control scene was dark");
-    std::cout << "Fog moving vs settled solar phase " << moving / steady
-              << ", relative error " << error / steady << '\n';
-    if (!(std::abs(moving - steady) < 0.04 * steady && error < 0.06 * steady))
-        throw std::runtime_error("Solar scattering retained a previous viewing angle");
+    checkPhase(prefix + "-sun", 0.04, 0.06);
+    checkPhase(prefix + "-sky", 0.06, 0.09);
     return 0;
 }
 
@@ -95,6 +101,8 @@ int checkReference(const std::string& prefix) {
     if (lit.gain != clear.gain || lit.gain != path.gain || path.gain != pathClear.gain ||
         path.samples != 384 || pathClear.samples != 384)
         throw std::runtime_error("Invalid volumetric reference capture");
+    // One sampled sky direction per cell adds variance to this comparison.
+    checkPhase(prefix + "-tracedSky", 0.06, 0.15);
     auto full = load("fullFog"), adaptive = load("interleavedFog");
     double total = 0, delta = 0, absolute = 0;
     for (size_t i = 0; i < pixels; ++i) {
