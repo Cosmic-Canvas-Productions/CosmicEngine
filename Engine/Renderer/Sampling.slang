@@ -3,8 +3,11 @@
 // The unoccluded mesh-light diagnostic must launch the same
 // directions from the same origin as the visibility path.
 float3 rayStart(float3 p, float3 face) {
-    float magnitude = max(abs(p.x), max(abs(p.y), abs(p.z)));
-    return p + face * (0.0006 + 0.000002 * magnitude);
+    // Per-axis minima together give at least a .6 mm offset along
+    // a unit face. An unrelated large coordinate cannot push the
+    // launch point across a thin gap on a perpendicular axis.
+    const float epsilon = 1.1920929e-7;
+    return p + face*(.0006+4*epsilon*abs(p));
 }
 
 float sampleRotation(float2 pixel) {

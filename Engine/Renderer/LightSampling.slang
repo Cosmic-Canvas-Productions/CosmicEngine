@@ -62,7 +62,7 @@ float3 visibleSource(LightReservoir selected, SurfaceBRDF s, float3 p, float3 fa
     if (selected.weight <= 0) return 0;
     PointSource light = grid[0].points[selected.index];
     bool mesh = meshSource(light);
-    float3 l, origin, beam, energy;
+    float3 l, origin, beam, energy, direction;
     float reach, maximum, gain = 1, disk = 0;
     if (mesh) {
         MeshSample m = sampleEmitter(light,p,uv);
@@ -72,6 +72,7 @@ float3 visibleSource(LightReservoir selected, SurfaceBRDF s, float3 p, float3 fa
         energy = m.light;
         origin = rayStart(p,incidentFace(face,l));
         maximum = emitterSegment(origin,m,beam);
+        direction = l;
     } else {
         float3 delta = light.positionRange.xyz-p;
         float d2 = dot(delta,delta);
@@ -84,17 +85,17 @@ float3 visibleSource(LightReservoir selected, SurfaceBRDF s, float3 p, float3 fa
             float sin2 = min(1.0,r*r/d2);
             disk = sin2/(1+sqrt(1-sin2));
             l = delta/d;
-            beam = projectedSphere(s.n,l,d,sin2,uv,reach);
+            direction = projectedSphere(s.n,l,d,sin2,uv,reach);
             gain = (1-smoothstep(.8*range,range,d))/d2;
         } else {
             SphereSample q = sampleSphere(light,delta,d2,uv);
             if (q.gain <= 0 || !sideMatches(s,face,q.direction)) return 0;
-            l = beam = q.direction;
+            l = direction = q.direction;
             reach = q.reach;
             gain = q.gain;
         }
-        maximum = reach;
-        origin = rayStart(p,incidentFace(face,beam));
+        origin = rayStart(p,incidentFace(face,direction));
+        maximum = sphereSegment(p,origin,direction,reach,beam);
         energy = light.intensityRadius.rgb;
     }
 
@@ -104,7 +105,7 @@ float3 visibleSource(LightReservoir selected, SurfaceBRDF s, float3 p, float3 fa
     float visibility = beamVisibility(origin,beam,maximum);
     if (visibility <= 0) return 0;
     float3 brdf = diffuseOnly ? s.diffuse*(saturate(dot(s.n,l))/pi) : evaluateDirect(s,l,disk);
-    float medium = pathBeam(mesh ? p : origin,mesh ? l : beam,max(0,reach));
+    float medium = pathBeam(p,direction,reach);
     return energy * brdf * (gain*visibility*(selected.total/selected.weight)*medium);
 }
 

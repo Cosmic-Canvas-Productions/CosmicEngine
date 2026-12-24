@@ -214,7 +214,7 @@ void addEmitters(inout float3 irradiance, float3 p, RayMaterial m, uint count,
                 float nl = dot(m.n,q.direction);
                 if (nl <= 0 || dot(m.face,q.direction) <= 0 || q.gain <= 0) continue;
                 bool potential;
-                float visibility = beamVisibility(origin,q.direction,q.reach,potential);
+                float visibility = sphereVisibility(p,origin,q.direction,q.reach,potential);
                 if (potential) links |= bit;
                 irradiance += source.intensityRadius.rgb*(nl*visibility*q.gain*pathBeam(p,q.direction,q.reach)/samples);
             }

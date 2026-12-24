@@ -123,6 +123,23 @@ void sphereOcclusion(RayMode mode, unsigned workers, bool persist) {
             std::cout << "Unblocked sphere flux error " << error/power << '\n';
             require(power>0 && error<.002*power,"Changing unobstructed lamp size added noise");
         }
+        // A grazing source entirely below an edge immediately in front
+        // of it. Biasing the origin must not shift the endpoint upward.
+        for (bool cone : {false,true}) {
+            lamp.position = {1,0,.1f};
+            lamp.sourceRadius = .001f;
+            lamp.spot = cone ? SpotCone{{-1,0,0},.8f,1.f} : SpotCone{};
+            const double whole = measure();
+            const auto pose = glm::translate(glm::mat4(1),glm::vec3(.99f,0,.12010f));
+            const auto edge = glm::rotate(pose,glm::half_pi<float>(),glm::vec3(0,1,0));
+            const auto id = scene->add(0,glm::scale(edge,glm::vec3(.01f,.05f,1)),std::array{0u});
+            const double transmitted = measure();
+            scene->remove(id);
+            std::cout << "Near-lamp clearance " << transmitted/whole << " spot " << cone << '\n';
+            require(whole>0 && std::abs(transmitted/whole-1)<.01,"Ray origin offset moved the lamp endpoint");
+        }
+        lamp.sourceRadius = 1;
+        lamp.spot = {};
         lamp.position = {2,0,-.125f};
         const double low = measure();
         lamp.spot = {{-1,0,0},.8f,1.f};

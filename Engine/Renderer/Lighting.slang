@@ -292,7 +292,7 @@ float3 localLights(SurfaceBRDF s, float3 p, float4x4 viewProjection,
                     SphereSample m = sampleSphere(light,delta,d2,emitterSequence(j,count,offset));
                     if (m.gain <= 0 || !sideMatches(s,geometric,m.direction)) continue;
 #ifdef COSMIC_RAY_QUERY
-                    if (shadows) m.gain *= beamVisibility(rayStart(p,incidentFace(geometric,m.direction)),m.direction,m.reach);
+                    if (shadows) m.gain *= sphereVisibility(p,rayStart(p,incidentFace(geometric,m.direction)),m.direction,m.reach);
 #endif
                     float3 f = s.alphaSquared > 0 ? evaluateDirect(s,m.direction)
                                                    : s.diffuse*(saturate(dot(s.n,m.direction))/pi);

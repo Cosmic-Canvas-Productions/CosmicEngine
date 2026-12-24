@@ -264,6 +264,27 @@ float2 emitterSequence(uint i, uint n, float2 offset) {
 }
 
 #ifdef COSMIC_RAY_QUERY
+// The geometric offset belongs only to the origin. Connect the new
+// origin to the sampled point on the source, preserving the original
+// direction and distance for the BRDF, light density and medium.
+float sphereSegment(float3 p, float3 origin, float3 l, float reach, out float3 beam) {
+    float3 segment = l*reach - (origin-p);
+    float distance = length(segment);
+    beam = segment/max(distance,.0001);
+    return reach > 0 && dot(segment,l) > 0 ? distance : 0;
+}
+
+float sphereVisibility(float3 p, float3 origin, float3 l, float reach, out bool potential) {
+    float3 beam;
+    float maximum = sphereSegment(p,origin,l,reach,beam);
+    return beamVisibility(origin,beam,maximum,potential);
+}
+
+float sphereVisibility(float3 p, float3 origin, float3 l, float reach) {
+    bool potential;
+    return sphereVisibility(p,origin,l,reach,potential);
+}
+
 // When the whole lamp is above the horizon, sample its orthographic
 // projection onto the receiver. The silhouette circle projects to an
 // ellipse. Uniform area on it draws directions in proportion to n.l,
@@ -295,7 +316,7 @@ float sphereTransmission(float3 p, float3 origin, float3 n, float3 axis, float d
         float reach;
         float3 l = projectedSphere(n,axis,d,sin2,emitterSequence(j,count,offset),reach);
         bool open;
-        sum += beamVisibility(origin,l,reach,open)*pathBeam(p,l,reach);
+        sum += sphereVisibility(p,origin,l,reach,open)*pathBeam(p,l,reach);
         potential = potential || open;
     }
     return sum/count;

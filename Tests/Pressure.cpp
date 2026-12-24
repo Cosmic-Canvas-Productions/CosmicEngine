@@ -633,6 +633,68 @@ void solarArea() {
     }
 }
 
+// A 6 mm gap is well resolved in local Z even after a 4 km translation
+// parallel to the receiver. The screen lies outside the camera, between
+// the central pixels and a grazing sun. Repeat for tilted and mirrored walls.
+void offsetShadows() {
+    constexpr unsigned side = 64;
+    const auto model = panels(true);
+    const auto geometry = model.geometry();
+    const auto programs = shaders(geometry);
+    File file;
+    file.name += ".exr";
+    RendererOptions opts;
+    opts.validate = true;
+    opts.optics = false;
+    opts.ambient = AmbientMode::Off;
+    opts.antialiasing = AntiAliasing::Off;
+    opts.path = RenderPath::Visibility;
+    opts.gi = GlobalIllumination::SurfaceCache;
+    opts.pipelineCacheDirectory = "SunMapPipelines";
+    for (auto mode : {RayMode::Automatic, RayMode::Software}) {
+        opts.rays = mode;
+        for (auto debug : {DebugView::SunReference, DebugView::CacheDirect}) {
+            opts.debug = debug;
+            Renderer renderer(OffscreenTarget{side,side},geometry,programs,opts);
+            // Hold the orientation of the mapped normal fixed for each control.
+            for (float angle : {0.f,.38f}) for (float scale : {.12f,-.12f}) {
+                double reference = 0;
+                for (glm::vec3 at : {glm::vec3(0),glm::vec3(0,4096,0),glm::vec3(0,-4096,0),
+                                     glm::vec3(0,0,4096),glm::vec3(0,0,-4096)}) {
+                    auto scene = model.createScene();
+                    const auto wall = glm::rotate(glm::translate(glm::mat4(1),at),angle,glm::vec3(0,1,0));
+                    scene->add(0,glm::scale(wall,glm::vec3(scale,.4f,1)),std::array{0u});
+                    const auto pose = glm::translate(wall,glm::vec3(.078f,0,.006f));
+                    const auto screen = scene->add(1,glm::scale(pose,glm::vec3(.052f,.5f,1)),std::array{0u});
+                    View view{at+glm::mat3(wall)*glm::vec3(0,0,.4f),at,.08f,0};
+                    view.lighting.daylight.direction = glm::normalize(glm::mat3(wall)*glm::vec3(16,0,1));
+                    view.lighting.skyLux = 0;
+                    view.lighting.sunLux = 80000;
+                    view.lighting.ev100 = 10;
+                    view.cut = true;
+                    const auto sample = [&] {
+                        require(renderer.render(view,*scene,file.name.c_str()),"Missing near-shadow image");
+                        const LinearCapture image(file.name,side,side);
+                        double sum = 0;
+                        for (unsigned y = 24; y < 40; ++y) for (unsigned x = 24; x < 40; ++x)
+                            sum += image.rgb[y*side+x].g;
+                        return sum/256;
+                    };
+                    const auto blocked = sample();
+                    scene->setVisible(screen,false);
+                    const auto clear = sample();
+                    if (at == glm::vec3(0)) reference = clear;
+                    std::cout << "Near shadow scale " << scale << " angle " << angle << " at Y " << at.y
+                              << " Z " << at.z << " blocked " << blocked
+                              << " clear " << clear << '\n';
+                    require(clear>.01 && std::abs(clear-reference)<.01*reference,"Translated wall shadowed itself");
+                    require(blocked<.01*clear,"World translation skipped a nearby caster");
+                }
+            }
+        }
+    }
+}
+
 // A small moving receiver between fixed world-space bounds. Only
 // continuous motion can carry light across a submission boundary.
 // A changing transform warms both slots' pose and ray uploads without
@@ -1078,6 +1140,7 @@ void volumeBounce() {
 // both paths produce the same image, including a change in sun direction
 // and switching to the reference camera on the same renderer.
 void checkSunMap() {
+    offsetShadows();
     solarArea();
     volumeBounce();
     volumePose();

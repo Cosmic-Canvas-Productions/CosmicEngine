@@ -148,9 +148,9 @@ float3 sampleLamps(float3 p, float3 face, SurfaceBRDF s, float2 chance, uint cou
             float mis = (j == 0 ? 1 : ratio)/(1+ratio*ratio);
             float3 origin = rayStart(p,incidentFace(face,l));
             float nearDistance = projected-sqrt(max(0,inside));
-            float visibility = beamVisibility(origin,l,nearDistance);
+            float visibility = sphereVisibility(p,origin,l,nearDistance);
             if (visibility <= 0) continue;
-            float transmittance = visibility*pathBeam(origin,l,max(0,nearDistance));
+            float transmittance = visibility*pathBeam(p,l,max(0,nearDistance));
             total += evaluateDirect(s,l)*light.intensityRadius.rgb*(gain*mis*profile*transmittance);
         }
     }
