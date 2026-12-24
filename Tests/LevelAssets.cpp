@@ -81,10 +81,14 @@ void limits(float density) {
     auto geometry=latest->meshes()[0].data;
     auto charts=latest->meshes()[0].charts;
     latest.reset();
-    check(store.activeBytes()==shapeBytes,"Geometry did not hold its page");
+    const auto geometryBytes=geometry->bytes(), chartBytes=charts ? charts->bytes() : 0;
+    check(store.activeBytes()==shapeBytes && geometryBytes+chartBytes==shapeBytes,"Missing shape data");
     geometry.reset();
-    check(store.activeBytes()==(density ? shapeBytes : 0),"Chart reference did not share the page charge");
+    check(store.activeBytes()==chartBytes,"A retained chart pinned the mesh payload");
     charts.reset();
+    geometry=store.prepare(both)->meshes()[0].data;
+    check(store.activeBytes()==geometryBytes,"A retained mesh pinned its lighting charts");
+    geometry.reset();
     check(!store.activeBytes() && store.peakBytes()==full,"Leaked page or wrong peak");
 
     auto constrained=cc::StreamPack::open(f.pack,index,full-1);

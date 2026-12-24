@@ -48,7 +48,8 @@ public:
     LevelView& operator=(const LevelView&)=delete;
 
     const LevelAssetsPtr& assets() const noexcept { return resources; }
-    // When every future scene uses this fixed binding, shed the CPU copy.
+    // Release the selection for a fixed GPU binding. Material lights
+    // retain only geometry, including sections that may emit later.
     // assets() is then empty until another successful replace().
     void releasePayload() noexcept { resources.reset(); }
     RenderScene& target() const noexcept { return *live.target; }

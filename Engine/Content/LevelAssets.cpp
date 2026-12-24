@@ -42,18 +42,12 @@ public:
     bool empty() const noexcept { return !bytes; }
 };
 
-// Destroy vectors before returning their budget. Both references into a
-// shape share one control block, including when retained outside LevelAssets.
-struct ShapePage {
-    explicit ShapePage(Charge charge) noexcept : held(std::move(charge)) {}
+// Destroy arrays before returning their budget. A material light needs
+// the triangle list after preload but can release its lighting atlas.
+template<class T> struct PayloadPage {
+    explicit PayloadPage(Charge charge) noexcept : held(std::move(charge)) {}
     Charge held;
-    Geometry geometry;
-    SurfaceAtlas charts;
-};
-struct PixelPage {
-    explicit PixelPage(Charge charge) noexcept : held(std::move(charge)) {}
-    Charge held;
-    Pixels pixels;
+    T data;
 };
 
 template<class T> struct Group {
@@ -140,21 +134,24 @@ void readShape(pack::Reader& reader, const StreamDirectory& store, uint32_t page
                Charge& reservation) {
     const auto& range=store.layout.shapes[page];
     const auto size=store.meshBytes(page);
-    auto block=std::make_shared<ShapePage>(reservation.take(size));
-    auto& geo=block->geometry;
+    auto block=std::make_shared<PayloadPage<Geometry>>(reservation.take(size));
+    auto& geo=block->data;
     reader.select(range,size);
     reader.array(geo.vertices,UINT32_MAX);
     reader.array(geo.indices,UINT32_MAX);
     reader.array(geo.sections,maxSections);
-    if (store.density) reader.charts(block->charts,geo.sections.size());
+    SurfaceAtlas charts;
+    if (store.density) reader.charts(charts,geo.sections.size());
     reader.finishPage(range);
-    require(geo.bytes()+block->charts.bytes()==size,"Incorrect indexed geometry size");
+    require(geo.bytes()+charts.bytes()==size,"Incorrect indexed geometry size");
     const auto* asset=store.assets.find(scene::AssetKind::Mesh,target.id);
     require(asset && geo.sections.size()==asset->slots,"Indexed mesh slots differ from the catalog");
     target.chartTests=validateShape(geo,store.density,target.bounds,reader.stop);
     if (store.density) {
-        block->charts.validate(geo.sections,store.density,reader.stop);
-        target.charts=std::shared_ptr<const SurfaceAtlas>(block,&block->charts);
+        charts.validate(geo.sections,store.density,reader.stop);
+        auto atlas=std::make_shared<PayloadPage<SurfaceAtlas>>(block->held.take(charts.bytes()));
+        atlas->data=std::move(charts);
+        target.charts=std::shared_ptr<const SurfaceAtlas>(atlas,&atlas->data);
     }
     target.data=std::shared_ptr<const Geometry>(block,&geo);
 }
@@ -163,8 +160,8 @@ void readLayer(pack::Reader& reader, const StreamDirectory& store, uint32_t page
                Charge& reservation) {
     const auto& range=store.layout.layers[page];
     const auto size=store.layerBytes(page);
-    auto block=std::make_shared<PixelPage>(reservation.take(size));
-    auto& image=block->pixels;
+    auto block=std::make_shared<PayloadPage<Pixels>>(reservation.take(size));
+    auto& image=block->data;
     reader.select(range,size);
     pack::readSurface(reader,image,store.profiled);
     reader.array(image.color,size/2);

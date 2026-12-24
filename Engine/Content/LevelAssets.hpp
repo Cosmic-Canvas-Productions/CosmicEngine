@@ -76,7 +76,8 @@ using LevelAssetsPtr = std::shared_ptr<const LevelAssets>;
 // One immutable catalog and one shared payload budget per opened store.
 // Multiple concurrent reads are allowed. The returned arrays hold leases
 // on that budget until the last reference, including exported spans' owners,
-// is released. No content object stores a reference to a scene or renderer.
+// is released. Mesh and chart arrays are read together and can retire
+// independently. No content object stores a reference to a scene or renderer.
 class StreamPack final {
 public:
     // Create both in an unpublished staging directory. Neither file is ever

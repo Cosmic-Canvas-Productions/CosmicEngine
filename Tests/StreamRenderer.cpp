@@ -3,6 +3,7 @@
 #include <Content/LevelView.hpp>
 #include <Core/Telemetry.hpp>
 #include <Core/JobScheduler.hpp>
+#include <Renderer/Emitters.hpp>
 #include <Renderer/PreparedSurface.hpp>
 #include <Renderer/Standard.hpp>
 #include <SDL3/SDL.h>
@@ -330,6 +331,46 @@ void exercise(bool rays, bool windowed) {
         fallback.replace(renderer,b,charted);
         check(renderer.usesSurfaceCache() && renderer.render(start,fallback.target()),"Prepared atlas was not installed");
         std::cout << "Staged charted level from uncharted world, mesh " << mesh << " bytes, total " << bytes << '\n';
+    }
+    if (rays) {
+        // With an emitting material, any section in the installed
+        // binding can become a light after the initial preload.
+        write(f.recipe,change(read(f.recipe),R"("select": "Gold")",
+                              R"("select": "Gold", "surface":{"model":"emitter","nits":3000})"));
+        const auto lit=cc::Library::open(f.recipe,source);
+        const auto pack=f.root/"Lights.cpack", directory=f.root/"Lights.cindex";
+        cc::StreamPack::saveNew(*lit,pack,directory);
+        auto lamps=cc::StreamPack::open(pack,directory,full);
+        auto room=sc::Session::load(f.scene);
+        const auto id=room.world().find(room.document().objects[1].transform.id);
+        room.setCatalog(room.revision(),lamps.catalog());
+        room.setComponents(room.revision(),id,sc::Mesh{1,{1,2}},{},{});
+        std::optional<cc::LevelUpload> staged(std::in_place,lamps.prepare(room.document()),full);
+        const auto data=staged->geometry();
+        renderer.replaceGeometry(data,cosmic::standard::shaders(data));
+        cc::LevelView fixed(renderer,room,*staged);
+        staged.reset();
+        const auto& mesh=fixed.assets()->meshes().front();
+        check(bool(mesh.charts),"Missing emitter chart");
+        const auto retained=mesh.data->bytes(), charts=mesh.charts->bytes();
+        fixed.releasePayload();
+        std::cout << "Preloaded lights retained " << lamps.activeBytes() << ", geometry " << retained
+                  << ", charts " << charts << std::endl;
+        check(charts && lamps.activeBytes()==retained,"Light geometry retained unrelated chart or texture pages");
+        const auto emitter=[&] {
+            auto& target=fixed.target();
+            cosmic::Lighting lighting;
+            check(target.materialLights()!=nullptr,"Missing streamed emitters");
+            target.materialLights()->bind(target,lighting);
+            check(lighting.points.size()==1 && lighting.triangles.size()==1,"Bad light after preload");
+            check(renderer.render(start,target),"Could not render a preloaded emitter");
+            const auto& t=lighting.triangles.front();
+            return t.a+(t.u+t.v)/3.f;
+        };
+        const auto beforeChange=emitter();
+        room.setComponents(room.revision(),id,sc::Mesh{1,{2,1}},{},{});
+        fixed.publish(room);
+        check(emitter()!=beforeChange && lamps.activeBytes()==retained,"Changing a light lost the mesh lease");
     }
     std::cout << "Level swap preserved pixels after a failed graphics upload and a return. CPU payload peak "
               << pool.peakBytes() << ", upload " << stage << ", GPU steady " << after << " bytes.\n";
