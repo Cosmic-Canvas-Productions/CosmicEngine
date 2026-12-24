@@ -1,8 +1,8 @@
 # Cosmic renderer measurements
 
-[Progress and release priorities](RendererProgress.md) · [Running the tests](../README.md) · [Session recording](Stability.md)
+[Native High results](RendererWorklog.md) · [Repeat the native runs](RendererWorklog.md#repeat-the-native-runs) · [Running the tests](../README.md) · [Session recording](Stability.md)
 
-These are Windows x64 Release measurements on one Ryzen 7 5700X and NVIDIA RTX 5070 Ti. Each section describes its scene, options and renderer version. The tests span several builds. The [progress report](RendererProgress.md#evidence-and-budget) tracks current failures separately from historical results.
+These are historical Windows x64 Release measurements on one Ryzen 7 5700X and NVIDIA RTX 5070 Ti. Each section describes its scene, options and renderer version. The tests span several builds. See the [earlier handoff](RendererProgress.md#evidence-and-budget) for the corresponding targets and open issues.
 
 ## Rendering tests
 

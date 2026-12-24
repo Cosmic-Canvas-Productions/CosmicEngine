@@ -1,6 +1,6 @@
 # Cosmic renderer progress and handoff
 
-For the 23 December integration, see the [renderer worklog](RendererWorklog.md) and [Studio lighting controls](Studio.md#light-a-scene). This page records the earlier handoff.
+For the 23–24 December integration, see the [renderer worklog](RendererWorklog.md), [native High timings](RendererWorklog.md#where-a-frame-spends-time) and [Studio lighting controls](Studio.md#light-a-scene). This page records the earlier handoff.
 
 13 December 2026 · Windows x64 · C++23, Vulkan 1.3 and Slang
 
