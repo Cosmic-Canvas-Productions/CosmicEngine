@@ -68,7 +68,8 @@ struct RaySnapshot {
     uint32_t capacity{}, instanceCount{};
     uint64_t sceneId{}, revision{}, instanceRevision{};
     // Only the hardware path retains this subset. Mesh addresses are
-    // stable in the owning RayScene until the geometry is retired.
+    // stable after a successful reservation or submission. Failed builds
+    // drop all references before returning their new allocations.
     std::vector<RayMesh*> deforming;
 };
 
@@ -81,6 +82,7 @@ struct RayFrame {
     uint32_t count{};
     bool dirty{}, wroteInstances{};
     std::vector<RayMesh*> pending;
+    std::vector<uint64_t> newMeshes;
     void destroy(Device& device);
 };
 
@@ -91,6 +93,15 @@ public:
               bool partitionedTriangles);
     void initFrame(Device& device, RayFrame& frame);
     void bindPrevious(Device& device, RayFrame& frame, VkImageView previous, VkImageView current);
+    // Hold newly allocated bottom levels until the entire frame has
+    // either reached the queue or completed an explicit preflight.
+    struct MeshReservation {
+        RayScene& owner;
+        RayFrame& frame;
+        void retain() noexcept { frame.newMeshes.clear(); }
+        ~MeshReservation();
+    };
+
     void prepare(Device& device, RayFrame& frame, const RenderScene& scene, std::span<const Draw> draws);
     void record(Device& device, VkCommandBuffer cmd, const RayFrame& frame) const;
     void submitted(RayFrame& frame, const RenderScene& scene, SceneStats& stats);

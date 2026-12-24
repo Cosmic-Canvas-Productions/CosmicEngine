@@ -255,6 +255,25 @@ bool RayScene::useSubmitted(Device& device, RayFrame& frame, const RenderScene& 
     return true;
 }
 
+RayScene::MeshReservation::~MeshReservation() {
+    if (frame.newMeshes.empty()) return;
+    // writeInstances owns this fenced snapshot exclusively. Invalidate
+    // its instance addresses and both pointer lists before erasing keys.
+    auto& snapshot = *frame.snapshot;
+    snapshot.sceneId = 0;
+    snapshot.deforming.clear();
+    frame.pending.clear();
+    for (auto key : frame.newMeshes) {
+        const auto it = owner.meshes.find(key);
+        if (it == owner.meshes.end()) continue;
+        auto& mesh = it->second;
+        owner.totalBytes -= mesh.bottom.bytes;
+        mesh.bottom.destroy(snapshot.owner);
+        owner.meshes.erase(it);
+    }
+    frame.newMeshes.clear();
+}
+
 void RayScene::writeInstances(Device& device, RayFrame& frame, const RenderScene& scene, std::span<const Draw> draws,
                               RayScratch& work) {
     auto& snapshot = *frame.snapshot;
@@ -304,16 +323,20 @@ void RayScene::writeInstances(Device& device, RayFrame& frame, const RenderScene
 
         for (const auto& part : partition.parts(d,selection)) {
             const uint64_t key = (uint64_t(part.firstIndex) << 32) | part.indexCount;
-            auto& mesh = meshes[key];
-            if (!mesh.bottom.handle) {
+            auto it = meshes.find(key);
+            if (it == meshes.end()) {
                 if (part.indexCount / 3 > device.rays.limits.maxPrimitiveCount)
                     throw std::length_error("Mesh exceeds acceleration structure primitive count");
+                frame.newMeshes.push_back(key);
+                it = meshes.try_emplace(key).first;
+                auto& mesh = it->second;
                 mesh.range = part;
                 mesh.primitive = d.primitiveIndex;
                 mesh.dynamic = scene.deformation() && scene.deformation()->section(d.primitiveIndex);
                 allocate(device, mesh.bottom, bottom, triangles(part), part.indexCount / 3, mesh.dynamic);
                 totalBytes += mesh.bottom.bytes;
             }
+            auto& mesh = it->second;
             if (mesh.dynamic) mesh.enqueue(snapshot.deforming);
             else if (!mesh.submitted && mesh.enqueue(frame.pending)) work.add(mesh.scratch());
 

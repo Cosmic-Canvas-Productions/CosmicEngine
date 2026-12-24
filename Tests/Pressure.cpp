@@ -721,6 +721,77 @@ void poseHistory(unsigned workers, bool persist) {
     }
 }
 
+// A failed reveal must not pin the subset of meshes that happened
+// to fit. Keep the instance capacity fixed and warm both frame slots.
+void refusedReveal(unsigned workers, bool persist) {
+    constexpr uint32_t count=12;
+    const auto model=panels(false,count);
+    const auto geometry=model.geometry();
+    RendererOptions opts;
+    opts.validate=true;
+    opts.optics=false;
+    opts.ambient=AmbientMode::Off;
+    opts.antialiasing=AntiAliasing::Off;
+    opts.path=RenderPath::Visibility;
+    opts.rays=RayMode::Automatic;
+    opts.gi=GlobalIllumination::Environment;
+    opts.debug=DebugView::RayIdentity;
+    opts.pipelineWorkers=workers;
+    if (persist) opts.pipelineCacheDirectory="PressurePipelines";
+    Renderer renderer(OffscreenTarget{128,96},geometry,shaders(geometry),opts);
+    if (renderer.info().rays!=RayMode::Hardware) return;
+
+    auto scene=model.createScene();
+    const auto center=scene->add(0,glm::mat4(1),std::array{0u});
+    std::vector<InstanceHandle> extra;
+    for (unsigned i=1;i<count;++i) {
+        const auto m=glm::translate(glm::mat4(1),{float(i)*.08f,0,.4f});
+        extra.push_back(scene->add(i,m,std::array{0u}));
+        scene->setVisible(extra.back(),false);
+    }
+    File file;
+    file.name+=".exr";
+    View view{{0,0,4},{0,0,0},.8f};
+    view.cut=true;
+    auto capture=[&] {
+        require(renderer.render(view,*scene,file.name.c_str()),"Missing recovery frame");
+        return LinearCapture(file.name,128,96).rgb;
+    };
+    require(renderer.reserveFrames(view,*scene,file.name.c_str()),"Missing preflight");
+    for (int i=0;i<4;++i) {
+        scene->setTransform(center,glm::translate(glm::mat4(1),{i%2 ? 0.f : .1f,0,0}));
+        capture();
+        require(renderer.sceneStats().geometryBuilds==(i==0 ? 1u : 0u),"Unexpected preflight builds");
+    }
+    const auto before=capture();
+    const auto resident=renderer.memoryStats().allocatedBytes();
+    uint64_t cap=resident;
+    for (auto handle:extra) scene->setVisible(handle,true);
+    const auto serial=renderer.sceneStats().submissionId;
+    for (unsigned i=0;i<count-1;++i) {
+        renderer.setAllocationLimit(cap);
+        try {
+            renderer.render(view,*scene,file.name.c_str());
+            throw std::runtime_error("Missed the ray mesh allocation limit");
+        } catch (const AllocationLimitExceeded& e) {
+            require(e.active+e.requested>cap && renderer.sceneStats().submissionId==serial,
+                    "Refused ray scene advanced a frame");
+            cap=e.active+e.requested;
+        }
+        renderer.setAllocationLimit(0);
+        const auto remaining=renderer.memoryStats().allocatedBytes();
+        std::cout << "Refused mesh batch " << i << ", resident " << resident
+                  << ", remaining " << remaining << std::endl;
+        require(remaining==resident,"Refused reveal kept unsubmitted ray meshes");
+    }
+    for (auto handle:extra) scene->setVisible(handle,false);
+    require(capture()==before && !renderer.sceneStats().geometryBuilds,"Reverting changed ray hits");
+    for (auto handle:extra) scene->setVisible(handle,true);
+    const auto after=capture();
+    require(after!=before && renderer.sceneStats().geometryBuilds==count-1,"Retry lost ray meshes");
+    require(capture()==after && !renderer.sceneStats().geometryBuilds,"Retry did not retain the new ray scene");
+}
+
 // More than 32 disjoint pose intervals. Alternate full, sparse and
 // history-only work across both frame slots, comparing every pixel.
 void scatteredPoses(unsigned workers, bool persist) {
@@ -802,6 +873,7 @@ void scatteredPoses(unsigned workers, bool persist) {
 } // namespace
 
 void checkPressure(unsigned workers, bool persist) {
+    refusedReveal(workers,persist);
     poseHistory(workers,persist);
     scatteredPoses(workers,persist);
     switchEffects(RayMode::Off,workers,persist);

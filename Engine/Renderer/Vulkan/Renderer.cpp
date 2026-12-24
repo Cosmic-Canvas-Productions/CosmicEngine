@@ -2025,6 +2025,7 @@ bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<co
     pending.submissionId = serial+1;
     pending.viewPhase = frame.phase;
     if (!vp.reference) pending.submission = compiled.indirect() ? submissionMode(culling.mode) : Submission::Direct;
+    vk::RayScene::MeshReservation rayMeshes{tracing,frame.rays};
     auto shadow = shadowProjection;
     if (world) {
         if (view.pick) {
@@ -2133,7 +2134,10 @@ bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<co
             frame.indirect.invalidate(); // A direct frame may have replaced the instance buffer.
     }
     stamp(host.indirect);
-    if (reserveSlot) return true;
+    if (reserveSlot) {
+        rayMeshes.retain();
+        return true;
+    }
     uint32_t index{};
     BackBuffer output;
     if (vp.offscreen) {
@@ -2175,6 +2179,7 @@ bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<co
     // Keep the fence signaled if acquisition returned early during resize.
     check(vkResetFences(gpu, 1, &frame.completed), "Reset frame fence");
     device.faults.check(vkQueueSubmit2(device.queue, 1, &submit, frame.completed), "Submit graphics");
+    rayMeshes.retain();
     serial = frame.submission = pending.submissionId;
     if (cache && !vp.reference && world) cache.readBy(serial);
     stamp(host.submit);
