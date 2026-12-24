@@ -913,10 +913,11 @@ void constrainedShadows() {
     // the same fixed wall. Compare projected updates with complete
     // recaptures for both small displacements and disjoint endpoints.
     world.remove(actor);
+    std::vector<InstanceHandle> crowd;
     for (int y = 0; y < 6; ++y) for (int x = 0; x < 6; ++x) {
         const glm::vec3 center{(x-2.5f)*.75f,(y-2.5f)*.75f,3.4f};
         const auto place = glm::translate(glm::mat4(1),center);
-        world.add(0,glm::scale(place,glm::vec3(.2f)),std::array{0u});
+        crowd.push_back(world.add(0,glm::scale(place,glm::vec3(.2f)),std::array{0u}));
     }
     view.lighting.points = {};
     view.lighting.daylight.direction = {0,0,1};
@@ -925,9 +926,15 @@ void constrainedShadows() {
         for (size_t i = 0; i < v.size(); ++i)
             v[i] = {geometry.vertices[i].position+glm::vec3(offset,0,0),{0,0,1}};
         world.setDeformation(0,v);
+        // Restarting the bounce sequence alone keeps direct captures.
+        // Vary an unused emitter scale to force an independent recapture.
+        if (reset) view.lighting.emissionScale=view.lighting.emissionScale==1.f ? .75f : 1.f;
         view.cut = view.resetTransport = reset;
         const auto display = renderer.renderMappedDisplay(view,world);
-        if (!reset) require(renderer.sceneStats().reusedOccluders,"Crowd disabled shadow replay");
+        const auto stats=renderer.sceneStats();
+        if (reset) require(stats.capturedSurfaces && !stats.partialCapture && !stats.reusedOccluders &&
+                           stats.surfaceIteration==1,"Missing full crowd control");
+        else require(stats.surfaceIteration>1 && stats.reusedOccluders,"Crowd disabled shadow replay");
         return std::vector<uint32_t>(display.begin(),display.end());
     };
     const auto blocked = sample(0,true);
@@ -935,6 +942,22 @@ void constrainedShadows() {
         const auto projected = sample(dx,false);
         require(projected == sample(dx,true),"Grouped shadows missed a moving caster");
         if (dx==2.25f) require(projected != blocked,"Off-camera crowd cast no moving shadow");
+    }
+    // Move one actor through its instance root with the shared pose
+    // held and changing. The same wall must brighten and darken again.
+    const auto walker=crowd[14];
+    const auto rest=world.instance(walker).world;
+    for (float offset : {0.f,.02f,0.f}) {
+        auto shifted=rest;
+        shifted[3].x+=offset==.02f ? .18f : 5.f;
+        world.setTransform(walker,shifted);
+        const auto moving=sample(offset,false);
+        require(moving==sample(offset,true),
+                "A character root lost cached shadow history");
+        if (!offset) require(moving!=blocked,"Moving a character did not expose the wall");
+        world.setTransform(walker,rest);
+        const auto restored=sample(offset,false);
+        require(restored==sample(offset,true),"A character root left stale direct lighting");
     }
 }
 

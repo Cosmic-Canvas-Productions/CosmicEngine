@@ -46,6 +46,9 @@ struct MeshChange {
     // Local envelope of every deformable section in a mixed mesh.
     // An empty value requires the complete instance bounds.
     std::optional<Bounds> deformable{};
+    // A transform change moves only variable blockers if every section
+    // of this mesh is already marked deformable in the ray hierarchy.
+    bool fullyDeformable{};
 };
 
 class DeformationLayout {

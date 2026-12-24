@@ -285,7 +285,7 @@ Changes compare(std::span<const Pose> previous, std::span<const InstanceData> cu
         const bool deformed = previous[i].shape.revision != shape.revision;
         const bool rigid = previous[i].world != now.world;
         if (!deformed && !rigid) continue;
-        changes.shapeOnly &= !rigid;
+        changes.shapeOnly &= !rigid || shape.fullyDeformable;
         if (++movers > 8 && !changes.shapeOnly) return {}; // widespread rigid edit
         // Transform the previous world box by the difference of the two
         // poses. The largest displacement in an affine box occurs at a

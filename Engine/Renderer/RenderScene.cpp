@@ -80,12 +80,15 @@ RenderScene::RenderScene(std::vector<MeshAsset> meshAssets, std::vector<MeshPrim
             throw std::invalid_argument("Panes require a separate transparent material with valid optical parameters");
         if (cutoff > 0) material.parameters.w = cutoff;
     }
-    for (const auto& mesh : meshes) {
+    for (size_t i=0;i<meshes.size();++i) {
+        const auto& mesh=meshes[i];
         if (!valid(mesh.bounds) || !mesh.primitiveCount || mesh.firstPrimitive > primitives.size() ||
             mesh.primitiveCount > primitives.size() - mesh.firstPrimitive)
             throw std::invalid_argument("Invalid scene mesh");
+        if (shapes) meshMotion[i].fullyDeformable=true;
         for (uint32_t j = 0; j < mesh.primitiveCount; ++j) {
             const auto& p = primitives[mesh.firstPrimitive + j];
+            if (shapes && !shapes->section(mesh.firstPrimitive+j)) meshMotion[i].fullyDeformable=false;
             if (!valid(p.bounds) || !p.range.indexCount || p.range.indexCount % 3 ||
                 glm::any(glm::lessThan(p.bounds.lower, mesh.bounds.lower)) ||
                 glm::any(glm::greaterThan(p.bounds.upper, mesh.bounds.upper)))

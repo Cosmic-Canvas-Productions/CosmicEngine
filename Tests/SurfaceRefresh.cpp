@@ -844,6 +844,15 @@ void checkSurfaceRefresh() {
     verify(!cards::compare(previous,live,lights,poses).local,"Widespread rigid edits must recheck visibility");
     live[5].lower.x += 0.02f;
     live[5].upper.x += 0.02f;
+    poses[1].fullyDeformable=true;
+    const auto actor=cards::compare(previous,live,lights,poses);
+    verify(actor.local && actor.shapeOnly && actor.moved[5] && actor.projections[31].y==9 &&
+           actor.deformation.size()==9,"Animated root forced a crowd-wide invalidation");
+    auto quiet=previous;
+    for (const auto i : {5u,7u}) quiet[i].shape=poses[1];
+    const auto rigidActor=cards::compare(quiet,live,lights,poses);
+    verify(rigidActor.local && rigidActor.shapeOnly && rigidActor.moved[5]==12 &&
+           !rigidActor.moved[7],"Moving a held pose lost root motion");
     const auto smooth = cards::compare(previous,live,lights);
     verify(smooth.local && smooth.moved[5] == 12 && smooth.beams.size() == 1,
            "Small motion should preserve short history and combine shadow bounds");

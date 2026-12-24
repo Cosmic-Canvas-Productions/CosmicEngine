@@ -71,8 +71,8 @@ struct Changes {
     std::vector<Beam> beams;
     std::vector<LightVolume> lights;
     bool local{};
-    // Only vertices changed. A static occluder still blocks every sample
-    // it blocked previously. No CPU receiver tree traversal is necessary.
+    // Only deformable sections moved, by pose or instance transform.
+    // All previously permanent blockers remain fixed.
     bool shapeOnly{};
     // Shape-only updates may clip against a small array of signed slab
     // coefficients on the GPU. Headers are keyed by visibility mask bit.
