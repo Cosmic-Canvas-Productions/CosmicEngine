@@ -151,6 +151,77 @@ void checkFrames(RenderPath path) {
               << " tested " << tested << " frames, worst normal error " << worst << std::endl;
 }
 
+// A chart stores the receiver in its original projection. Stretching
+// a missing third dimension cannot change the albedo of an XY wall.
+void checkCaptureFootprint() {
+    const std::array<Vertex,4> wall{{
+        {{-1,-1,0},{0,0,1},{0,0}},{{1,-1,0},{0,0,1},{1,0}},
+        {{1,1,0},{0,0,1},{1,1}},{{-1,1,0},{0,0,1},{0,1}}}};
+    const std::array indices{0u,1u,2u,0u,2u,3u};
+    const std::array meshes{MeshSource{wall,indices},MeshSource{wall,indices}};
+    std::array<uint8_t,side*side*4> paint{};
+    for (unsigned i = 0; i < side*side; ++i) {
+        const auto level = uint8_t(i&4 ? 235 : 35);
+        std::ranges::copy(Texel{level,level,level,255},paint.data()+4*i);
+    }
+    const Texel normal{128,128,165,0};
+    const std::array layers{TextureLayer{{side,paint},{1,normal}}};
+    const std::array materials{opaque(0)};
+    Model model(meshes,layers,materials,32);
+    auto geometry = model.geometry();
+    const std::vector<MeshPrimitive> parts{model.primitive(0),model.primitive(1)};
+    geometry.deformation = std::make_shared<DeformationLayout>(
+        geometry.vertices,geometry.indices,parts,std::array{1u});
+    RenderScene scene({model.mesh(0),model.mesh(1)},parts,{opaque(0)},geometry.deformation,geometry.library);
+    RendererOptions opts;
+    opts.validate = true;
+    opts.path = RenderPath::Visibility;
+    opts.ambient = AmbientMode::Off;
+    opts.antialiasing = AntiAliasing::Off;
+    opts.gi = GlobalIllumination::SurfaceCache;
+    opts.optics = false;
+    opts.debug = DebugView::CacheAlbedo;
+    opts.pipelineCacheDirectory = "NormalPipelines";
+    Renderer renderer(OffscreenTarget{side,side},geometry,shaders(geometry),opts);
+    Result file;
+    View view{{0,0,4},{0,0,0},2*std::atan(.25f),0};
+    view.cut = true;
+    view.resetTransport = true;
+    const auto read = [&] {
+        if (!renderer.render(view,scene,file.path.c_str()))
+            throw std::runtime_error("Missing surface-cache material image");
+        return LinearCapture(file.path,side,side).rgb;
+    };
+    for (uint32_t mesh : {0u,1u}) {
+        const auto id = scene.add(mesh,glm::mat4(1),std::array{0u});
+        const auto base = read();
+        float contrast = 0;
+        for (size_t i = 4; i < base.size(); ++i)
+            contrast += std::abs(base[i].g-base[i-4].g);
+        if (!(contrast > side*side*.2f)) throw std::runtime_error("Surface chart lost the control stripes");
+        for (vec3 axis : {vec3{0,0,16},vec3{5,-6,1}}) {
+            glm::mat4 transform(1);
+            transform[2] = glm::vec4(axis,0);
+            scene.setTransform(id,transform);
+            if (read()!=base) throw std::runtime_error("A perpendicular stretch changed cached albedo");
+        }
+        if (mesh) {
+            // Compress the live pose and undo it with the instance scale.
+            // Barycentrics, UVs and the final world positions all agree.
+            std::array<DeformedVertex,4> pose{};
+            for (size_t i = 0; i < pose.size(); ++i)
+                pose[i] = {wall[i].position*vec3(.25f,.5f,1),wall[i].normal};
+            glm::mat4 restore(1);
+            restore[0].x = 4;
+            restore[1].y = 2;
+            scene.setDeformation(1,pose);
+            scene.setTransform(id,restore);
+            if (read()!=base) throw std::runtime_error("Compensated pose changed cached albedo");
+        }
+        scene.remove(id);
+    }
+}
+
 // A remote lamp can reset light history but cannot change the footprint
 // of a stationary normal map. Keep both camera and temporal phases fixed.
 void checkStaticDetail() {
@@ -500,6 +571,7 @@ void checkNormalFrames() {
     if (!SDL_Init(0)) throw std::runtime_error(SDL_GetError());
     checkFrames(RenderPath::Visibility);
     checkFrames(RenderPath::GBuffer);
+    checkCaptureFootprint();
     checkStaticDetail();
     checkHighlights();
     checkSolarHighlights();

@@ -12,15 +12,11 @@ static const uint measurePoses = staggerPoses | 256u;
 #ifdef COSMIC_CAPTURE_CARDS
 #include "SurfaceEmitters.slang"
 
-float2 capturePlane(float3 p, uint axis) {
-    return axis == 0 ? p.yz : axis == 1 ? p.zx : p.xy;
-}
-
 // A partially covered cell may have its representative point in a hole.
 // Reproject a 5x5 subgrid into the original triangle, testing the exact
 // opacity function. Never borrow lighting across a fold or from another
 // triangle. Empty cells stay invalid and go to the hit-shading fallback.
-bool refineCoverage(inout RayContact hit, uint projection, float density, bool posed) {
+bool refineCoverage(inout RayContact hit, uint axis, float density, bool posed) {
     if (coveredHit(hit.packet,hit.triangle,hit.barycentric)) return true;
     uint4 packet = drawPackets[hit.packet];
     uint first = packet.x + 3*hit.triangle;
@@ -33,8 +29,6 @@ bool refineCoverage(inout RayContact hit, uint projection, float density, bool p
         v1.position = vertexPosition(bindIndex(a1));
         v2.position = vertexPosition(bindIndex(a2));
     }
-    uint axes = cards[projection+15+hit.triangle/16];
-    uint axis = (axes >> (2*(hit.triangle&15))) & 3;
     float2 a = capturePlane(v0.position,axis)*density;
     float2 u = capturePlane(v1.position,axis)*density - a;
     float2 v = capturePlane(v2.position,axis)*density - a;
@@ -214,15 +208,21 @@ void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     float2 uv = float2(uint2(bary, bary >> 16) & 0xffffu) / 65535.0;
     uv.y = min(uv.y, 1 - uv.x);
     RayContact hit = {0, task.x, cards[sample], uv, false};
+    uint axes = cards[(map.x & chartAddress)+15+hit.triangle/16];
+    uint axis = (axes >> (2*(hit.triangle&15))) & 3;
+    float density = abs(asfloat(map.w));
+    bool posed = (map.y & movingCard) != 0;
     SurfaceSample texel;
-    if (paired && !refineCoverage(hit,map.x & chartAddress,abs(asfloat(map.w)),(map.y & movingCard) != 0)) {
+    if (paired && !refineCoverage(hit,axis,density,posed)) {
         texel = (SurfaceSample)0;
         texel.diffuse = uncoveredTexel;
         writeSurface(address,texel);
         if (update.links != 0) captureBuffer.Store(linkAddress,0);
         return;
     }
-    RayMaterial m = rayMaterial(hit, float3(0), asfloat(task.w), texel.position, paired && (offset & 1u) != 0);
+    float alpha;
+    RayMaterial m = resolveRayMaterial(hit,0,rcp(density),texel.position,alpha,
+                                       paired && (offset & 1u) != 0,axis,posed);
     const bool sheet = sheetKind(m.kind) && paired;
     float wet = sheet ? 0 : m.layer;
     if (wet > 0) m.n = normalize(lerp(m.n,m.face,wet*(1-grid[0].film.w)));
