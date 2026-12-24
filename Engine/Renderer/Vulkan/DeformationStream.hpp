@@ -27,18 +27,25 @@ public:
     void submitted(const PoseFrame& frame, const RenderScene& scene, SceneStats& stats);
 
 private:
+    void prepareSkin(Device& device, PoseFrame& frame, const RenderScene& scene);
     std::shared_ptr<const DeformationLayout> layout;
     VkDeviceSize first{}, rest{}, bytes{};
-    uint64_t sceneId{}, revision{};
-    VkDeviceSize directBytes{};
-    bool gpu{}, packed{}, historyInitialized{};
+    uint64_t sceneId{}, revision{}, historyRevision{};
+    VkDeviceSize directCapacity{}, directBytes{};
+    bool gpu{}, packed{}, historyInitialized{}, foreignHistory{};
     VkPipeline skin{};
     VkPipelineLayout skinLayout{};
     VkDescriptorSetLayout bindings{};
     VkDescriptorPool pool{};
     Buffer weights, work;
     uint32_t groups{}, initialGroups{};
-    std::vector<uint32_t> direct;
+    // Task intervals are immutable. Reuse the CPU recording scratch
+    // between command buffers, keeping all mapped uploads frame-local.
+    struct Run { uint32_t first, count; bool historyOnly; };
+    std::vector<uint32_t> offsets;
+    std::vector<Run> runs;
+    uint32_t skinned{};
+    VkDeviceSize jointBytes{};
     std::vector<VkBufferCopy> remember, updates, regions;
     std::vector<HierarchyNode> nodes;
 };

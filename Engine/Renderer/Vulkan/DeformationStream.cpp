@@ -11,7 +11,7 @@
 namespace cosmic::vk {
 namespace {
 struct SkinRange {
-    uint32_t bindOffset, previousOffset, groups;
+    uint32_t bindOffset, previousOffset, firstGroup, groups, historyOnly;
 };
 constexpr uint32_t previousSlot = 24;
 static_assert(sizeof(Vertex) == 40 && offsetof(Vertex,normal) == 12 && previousSlot+12 <= sizeof(Vertex));
@@ -42,7 +42,7 @@ void DeformationStream::selectSkin(const Device& device, bool allowGpu, bool pac
 void DeformationStream::initSkin(Device& device, PipelineBatch& batch, uint32_t frames) {
     if (!layout) return;
     if (!gpu) {
-        directBytes = bytes;
+        directCapacity = directBytes = bytes;
         remember.push_back({first,rest+bytes,bytes});
         updates.push_back({0,first,bytes});
         return;
@@ -55,21 +55,19 @@ void DeformationStream::initSkin(Device& device, PipelineBatch& batch, uint32_t 
             tasks.emplace_back(i,UINT32_MAX,0u,std::min(64u,end-i));
     };
     for (const auto& part : layout->sections()) {
+        offsets.push_back(uint32_t(tasks.size()));
         if (packed) sections.emplace_back(part.firstVertex,part.firstVertex+part.vertexCount);
         if (part.skin) {
             for (uint32_t j = 0; j < part.vertexCount; j += 64)
                 tasks.emplace_back(part.firstVertex+j,part.skin.firstWeight+j,part.skin.firstJoint,
                                    std::min(64u,part.vertexCount-j));
         } else {
-            const auto offset = sizeof(Vertex)*part.firstVertex, size = sizeof(Vertex)*part.vertexCount;
-            direct.push_back(part.primitive);
             if (packed) save(part.firstVertex,part.firstVertex+part.vertexCount);
-            else remember.push_back({offset,rest+bytes+offset-first,size});
-            updates.push_back({directBytes,offset,size});
-            directBytes += size;
+            directCapacity += sizeof(Vertex)*part.vertexCount;
         }
     }
     groups = uint32_t(tasks.size());
+    offsets.push_back(groups);
     if (packed) {
         // The shader tests an envelope. Initialize the gaps once, on
         // the first pose submission. Rigid vertices never change after
@@ -157,22 +155,80 @@ glm::uvec4 DeformationStream::parameters(const PoseFrame& frame, bool sharedMoti
     return {layout->firstVertex(),uint32_t(layout->rest().size()),uint32_t(rest / sizeof(Vertex)),history};
 }
 
+void DeformationStream::prepareSkin(Device& device, PoseFrame& frame, const RenderScene& scene) {
+    // All cameras share the live and previous positions. Retire motion
+    // from the last changed submission once, even after any idle frames.
+    // A scene switch replaces all live vertices and leaves the previous
+    // stream in the other scene until the next changed submission.
+    const bool replace = sceneId && scene.id() != sceneId;
+    const auto parts = layout->sections();
+    constexpr size_t maxRuns = 32;
+    runs.clear();
+    remember.clear();
+    updates.clear();
+    skinned = 0;
+    jointBytes = directBytes = 0;
+    auto append = [&](uint32_t begin, uint32_t end, bool historyOnly) {
+        if (begin == end || runs.size() > maxRuns) return;
+        if (!runs.empty() && runs.back().first+runs.back().count == begin &&
+            runs.back().historyOnly == historyOnly) runs.back().count += end-begin;
+        else runs.push_back({begin,end-begin,historyOnly});
+    };
+    for (size_t i = 0; i < parts.size(); ++i) {
+        const auto& part = parts[i];
+        const auto stamp = scene.poseRevision(part.primitive);
+        const bool changed = replace || stamp > revision;
+        if (!changed && historyInitialized && !foreignHistory && stamp <= historyRevision) continue;
+        append(offsets[i],offsets[i+1],!changed);
+        if (part.skin) {
+            if (changed) skinned += part.vertexCount;
+        } else {
+            const auto offset = sizeof(Vertex)*part.firstVertex, size = sizeof(Vertex)*part.vertexCount;
+            if (!packed) remember.push_back({offset,rest+bytes+offset-first,size});
+            if (changed) {
+                const auto vertices = scene.directPose(part.primitive);
+                auto* out = static_cast<std::byte*>(frame.upload.mapped);
+                std::memcpy(out+directBytes,vertices.data(),size);
+                updates.push_back({directBytes,offset,size});
+                directBytes += size;
+            }
+        }
+    }
+    if (!historyInitialized) append(groups,initialGroups,true);
+    // Bound command recording even for an adversarial interleaving of
+    // moving and held sections. Fully animated layouts use one dispatch.
+    if (runs.size() > maxRuns || skinned == layout->skinWeights().size()) {
+        runs.assign(1,Run{0,historyInitialized ? groups : initialGroups,false});
+        skinned = uint32_t(layout->skinWeights().size());
+    }
+
+    const auto joints = scene.jointTransforms();
+    if (skinned == layout->skinWeights().size()) {
+        std::memcpy(frame.joints.mapped,joints.data(),joints.size_bytes());
+        jointBytes = joints.size_bytes();
+    } else if (skinned) {
+        for (const auto& part : parts) {
+            if (!part.skin || scene.poseRevision(part.primitive) <= revision) continue;
+            const auto span = joints.subspan(part.skin.firstJoint,part.skin.jointCount);
+            auto* out = static_cast<std::byte*>(frame.joints.mapped);
+            std::memcpy(out+sizeof(SkinTransform)*part.skin.firstJoint,span.data(),span.size_bytes());
+            jointBytes += span.size_bytes();
+        }
+    }
+    if (jointBytes)
+        check(vmaFlushAllocation(device.allocator,frame.joints.allocation,0,joints.size_bytes()),"Flush joint matrices");
+}
+
 void DeformationStream::prepare(Device& device, PoseFrame& frame, const RenderScene& scene, const SoftwareWorld& cpu) {
     if (layout.get() != scene.deformation())
         throw std::invalid_argument("Scene and renderer must share the same deformation layout");
     frame.changed = layout && (revision != scene.deformationRevision() || (sceneId && sceneId != scene.id()));
     if (!frame.changed) return;
-    const auto total = directBytes + sizeof(HierarchyNode) * cpu.refit.size();
+    const auto total = directCapacity + sizeof(HierarchyNode) * cpu.refit.size();
     if (total && !frame.upload.handle) device.buffer(frame.upload,total,VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
     auto* out = static_cast<std::byte*>(frame.upload.mapped);
     if (skin) {
-        const auto joints = scene.jointTransforms();
-        std::memcpy(frame.joints.mapped,joints.data(),joints.size_bytes());
-        check(vmaFlushAllocation(device.allocator,frame.joints.allocation,0,joints.size_bytes()),"Flush joint matrices");
-        for (size_t i = 0; i < direct.size(); ++i) {
-            const auto part = scene.directPose(direct[i]);
-            std::memcpy(out+updates[i].srcOffset,part.data(),part.size_bytes());
-        }
+        prepareSkin(device,frame,scene);
     } else {
         const auto posed = scene.posedVertices();
         std::memcpy(out,posed.data(),bytes);
@@ -189,7 +245,8 @@ void DeformationStream::prepare(Device& device, PoseFrame& frame, const RenderSc
             std::memcpy(out+bytes,nodes.data(),total-bytes);
         }
     }
-    if (total) check(vmaFlushAllocation(device.allocator,frame.upload.allocation,0,total),"Flush deformation staging");
+    const auto written = skin ? directBytes : total;
+    if (written) check(vmaFlushAllocation(device.allocator,frame.upload.allocation,0,written),"Flush deformation staging");
 }
 
 void DeformationStream::record(VkCommandBuffer cmd, const PoseFrame& frame, VkBuffer vertices, const SoftwareWorld& cpu) const {
@@ -213,13 +270,15 @@ void DeformationStream::record(VkCommandBuffer cmd, const PoseFrame& frame, VkBu
     constexpr auto access = VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
     auto stages = skin ? copy | compute : copy;
     barrier(all,VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,stages,read | write | (skin ? access : 0));
-    if (skin) {
-        const auto count = historyInitialized ? groups : initialGroups;
-        const SkinRange push{uint32_t(rest-first),uint32_t(rest-first+(packed ? previousSlot : bytes)),count};
+    if (skin && !runs.empty()) {
         vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,skin);
         vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,skinLayout,0,1,&frame.set,0,nullptr);
-        vkCmdPushConstants(cmd,skinLayout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(push),&push);
-        vkCmdDispatch(cmd,std::min(count,1024u),(count+1023u)/1024u,1);
+        for (const auto& run : runs) {
+            const SkinRange push{uint32_t(rest-first),uint32_t(rest-first+(packed ? previousSlot : bytes)),
+                                 run.first,run.count,uint32_t(run.historyOnly)};
+            vkCmdPushConstants(cmd,skinLayout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(push),&push);
+            vkCmdDispatch(cmd,std::min(run.count,1024u),(run.count+1023u)/1024u,1);
+        }
         if (!updates.empty()) barrier(compute,access,copy,read | write);
     }
     if (!remember.empty()) {
@@ -235,14 +294,16 @@ void DeformationStream::record(VkCommandBuffer cmd, const PoseFrame& frame, VkBu
 
 void DeformationStream::submitted(const PoseFrame& frame, const RenderScene& scene, SceneStats& stats) {
     if (!layout) return;
-    sceneId = scene.id();
-    revision = scene.deformationRevision();
     if (frame.changed) {
         historyInitialized = true;
-        stats.skinnedVertices = skin ? uint32_t(layout->skinWeights().size()) : 0;
-        stats.poseVertices = uint32_t(directBytes/sizeof(Vertex))+stats.skinnedVertices;
-        stats.poseUploadBytes = directBytes+(skin ? scene.jointTransforms().size_bytes() : 0);
+        foreignHistory = sceneId && sceneId != scene.id();
+        historyRevision = revision;
+        stats.skinnedVertices = skinned;
+        stats.poseVertices = uint32_t(directBytes/sizeof(Vertex))+skinned;
+        stats.poseUploadBytes = directBytes+jointBytes;
     }
+    sceneId = scene.id();
+    revision = scene.deformationRevision();
 }
 
 } // namespace cosmic::vk

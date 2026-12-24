@@ -469,6 +469,57 @@ void poseHistory(unsigned workers, bool persist) {
                     motion(66)*motion(234)<0 && motion(66)*motion(318)>0,"Stale or missing vertex motion");
             result.insert(result.end(),frame.rgb.begin(),frame.rgb.end());
         }
+        // Alternate independent sections across both frame slots. A held
+        // frame does not consume previous-position data on the GPU. The
+        // next partial update must retire the old velocity exactly once.
+        auto step = [&](int part, float distance, uint32_t skinned, uint32_t direct) {
+            if (part==0 || part==3) {
+                const std::array joints{SkinTransform(glm::translate(glm::mat4(1),{distance,0,0}))};
+                world.setSkin(uint32_t(part),joints);
+            } else if (part==2) {
+                std::array<DeformedVertex,4> points{};
+                for (size_t i=0;i<points.size();++i)
+                    points[i]={geometry.vertices[8+i].position+glm::vec3(distance,0,0),{0,0,1}};
+                world.setDeformation(2,points);
+            }
+            require(renderer.render(view,world,file.name.c_str()),"Missing partial pose field");
+            if (compute) {
+                const auto stats = renderer.sceneStats();
+                require(stats.skinnedVertices==skinned && stats.poseVertices==skinned+direct,
+                        "Unchanged section was processed as a new pose");
+                const auto bytes = (skinned/4)*sizeof(SkinTransform) + direct*sizeof(Vertex);
+                require(stats.poseUploadBytes==bytes,"Unchanged palette or vertex data was uploaded");
+            }
+            const auto frame=LinearCapture(file.name,384,128);
+            for (int i=0;i<4;++i) {
+                float dx = std::abs(frame.rgb[64*384+66+84*i].r-.5f);
+                require(i==part ? dx>.03f : dx<.001f,"Velocity leaked across independent poses");
+            }
+            result.insert(result.end(),frame.rgb.begin(),frame.rgb.end());
+        };
+        step(0,.125f,4,0);
+        step(-1,0,0,0);
+        step(3,-.125f,4,0);
+        step(2,.125f,0,4);
+        step(2,0,0,4);
+        step(0,0,4,0);
+        step(3,0,4,0);
+        // Reusing the geometry with a different scene leaves
+        // all previous positions in the other scene, including parts
+        // with revision zero in this one. Clear them on the next change.
+        RenderScene other({model.mesh(0),model.mesh(1),model.mesh(2),model.mesh(3)},parts,
+                          {opaque(0)},geometry.deformation,geometry.library);
+        for (uint32_t i=0;i<4;++i)
+            other.add(i,glm::translate(glm::mat4(1),{(float(i)-1.5f)*2.4f,0,0}),std::array{0u});
+        step(0,.125f,4,0);
+        require(renderer.render(view,other),"Scene switch failed");
+        const std::array joints{SkinTransform(glm::translate(glm::mat4(1),{-.125f,0,0}))};
+        other.setSkin(3,joints);
+        require(renderer.render(view,other,file.name.c_str()),"Missing post-switch velocity");
+        const auto swapped=LinearCapture(file.name,384,128);
+        require(std::abs(swapped.rgb[64*384+66].r-.5f)<.001f &&
+                std::abs(swapped.rgb[64*384+318].r-.5f)>.03f,"Motion crossed scene identities");
+        result.insert(result.end(),swapped.rgb.begin(),swapped.rgb.end());
         return result;
     };
     for (auto path : {RenderPath::Visibility,RenderPath::GBuffer}) {

@@ -1,8 +1,8 @@
 // The bind tail can also hold the previous position after its normal. Each
-// workgroup owns up to 64 disjoint vertices of one primitive. All parts
-// share one dispatch even when their joints and offsets differ.
+// workgroup owns up to 64 disjoint vertices of one primitive. A dispatch
+// covers a run of adjacent sections with the same update requirements.
 struct SkinRange {
-    uint bindOffset, previousOffset, groups;
+    uint bindOffset, previousOffset, firstGroup, groups, historyOnly;
 };
 struct Joint {
     float4 x, y, z;
@@ -52,7 +52,7 @@ float3 transformNormal(Joint m, float3 n) {
 void skinCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     uint i = group.x + 1024u * group.y;
     if (i >= range.groups) return;
-    uint4 task = tasks[i];
+    uint4 task = tasks[range.firstGroup+i];
     if (lane >= task.w) return;
     uint address = 40u * (task.x + lane);
     uint source = address + range.bindOffset;
@@ -60,7 +60,7 @@ void skinCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     vertices.Store3(address + range.previousOffset, previous);
     // Copy-only tasks cover rigid holes and direct pose uploads in the
     // compact layout. Keep their live positions and normals unchanged.
-    if (task.y == 0xffffffffu) return;
+    if (task.y == 0xffffffffu || range.historyOnly != 0) return;
     float3 p = asfloat(vertices.Load3(source));
     float3 n = asfloat(vertices.Load3(source+12u));
     Joint m = blended(influences[task.y + lane],task.z);
