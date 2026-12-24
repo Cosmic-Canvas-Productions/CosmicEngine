@@ -58,11 +58,19 @@ Integrating over solid angle gives `2π (a + (b − a) / 3)` steradians. Dividin
 
 The finite emitter has directional radiance `I f(direction) / (π r²)`. [Surface lighting](../Engine/Renderer/Standard/SurfaceLighting.slang), [volume scattering](../Engine/Renderer/Scattering.slang), direct raster illumination and both path-tracing backends evaluate the profile for the sampled direction. Source selection [allows for the edge of the disk](../Engine/Renderer/Emitters.slang) even when its center is outside the cone. The emitter has no visible mesh. Add a fixture separately if the player can see it. The raster fallback estimates local occlusion from probes when voxel lighting is enabled. The spot profile is rotationally symmetric. Arbitrary measured photometric distributions remain future work.
 
+## Shadows from spherical lamps
+
+The radius of a `PointLight` controls the angular size of the source. When the entire lamp is above a diffuse surface, changing the radius at fixed candela leaves its unoccluded irradiance unchanged. The shadow softens as the lamp grows. A light whose center is below the horizon can still illuminate a surface through its upper rim.
+
+For a fully visible sphere, [the real-time sampler](../Engine/Renderer/Emitters.slang) projects the lamp's silhouette onto the receiver, draws a point uniformly in this ellipse, and lifts it to the unit hemisphere. This gives each ray the correct cosine weight. Each shadow ray ends on the near side of the sphere in its own direction. A blocker next to the rim can lie beyond the nearest point of the lamp. Partly visible lamps and spotlights integrate individual directions.
+
+[The aperture test](../Tests/Spotlights.cpp) compares a square opening across a large sphere with an independent screen integral. It also checks the light at grazing angles and an unobstructed tilted card under two source radii in both ray backends.
+
 ## Spherical reflections
 
 The radius controls both shadow softness and the size of the reflected source. At distance `d` a sphere of radius `r` subtends a disk with half angle `asin(r/d)`. In real time the [GGX response](../Engine/Renderer/Microfacet.slang) averages the sharp reflection over this disk, with an elongated footprint at grazing angles. A polished material reflects the finite radiance of the source. Broad lobes retain the projected illuminance calibration. This also applies to the water coat.
 
-On the traced real-time path, a separate sampled segment still tests visibility and fog. A partial blocker can dim the whole reflection instead of cutting its exact shape. Sources crossing the geometric or shading horizon, spotlights and thin sheets retain directional sampling on that path. Raster uses the center direction for spherical lamp attenuation and horizon rejection. Use a path-traced still to inspect partial visibility, large nearby sources or grazing reflections.
+On the traced real-time path, a separate sampled segment still tests visibility and fog. A partial blocker can dim the whole reflection instead of cutting its exact shape. Sources crossing the geometric or shading horizon, spotlights and thin sheets retain directional sampling on that path. Raster integrates the visible rim for a sphere crossing a horizon. Its voxel shadows still use probe interpolation and a center segment for small lamps. Use a path-traced still to inspect partial visibility, large nearby sources or grazing reflections.
 
 The [highlight test](../Tests/NormalFrames.cpp) integrates 16,384 directions per reference point across two axes of the reflection. The raster and automatic paths cover metal and wet surfaces at three view angles and three angular radii. It checks the center peak separately from integrated absolute error across the profile.
 

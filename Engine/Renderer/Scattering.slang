@@ -48,8 +48,6 @@ float3 volumeLamps(float3 p, float3 direction, float g, uint seed, out float3 mo
         if (u * sum < weight) {
             selectedWeight = weight;
             selected = i;
-            toward = axis;
-            total = value;
         }
 #else
         if (meshSource(source)) {
@@ -66,7 +64,7 @@ float3 volumeLamps(float3 p, float3 direction, float g, uint seed, out float3 mo
             const uint samples = 4;
             float2 offset = float2(0,frac(.75487766*(i+1)));
             for (uint j = 0; j < samples; ++j) {
-                SpotSample q = sampleSpot(source,delta,d2,emitterSequence(j,samples,offset));
+                SphereSample q = sampleSphere(source,delta,d2,emitterSequence(j,samples,offset));
                 total += source.intensityRadius.rgb*(q.gain*hgPhase(dot(direction,q.direction),g)*
                                                        pathBeam(p,q.direction,q.reach)/samples);
             }
@@ -84,23 +82,22 @@ float3 volumeLamps(float3 p, float3 direction, float g, uint seed, out float3 mo
     }
     if (selectedWeight <= 0) return close;
     PointSource source = grid[0].points[selected];
-    float reach = max(0,length(source.positionRange.xyz-p)-source.intensityRadius.w);
+    float reach;
+    float2 uv = float2(uint2(hash32(seed+719),hash32(seed+1079)) >> 8)/16777216.0;
     if (meshSource(source)) {
-        float2 uv = float2(uint2(hash32(seed+719),hash32(seed+1079)) >> 8)/16777216.0;
         MeshSample m = sampleEmitter(source,p,uv);
         if (m.pdf <= 0 || !emitterVisible(p,m)) return close;
         reach = m.reach;
         toward = m.direction;
         total = m.light*hgPhase(dot(direction,toward),g);
-    } else if (spotSource(source)) {
-        float2 uv = float2(uint2(hash32(seed+719),hash32(seed+1079)) >> 8)/16777216.0;
+    } else {
         float3 delta = source.positionRange.xyz-p;
-        SpotSample q = sampleSpot(source,delta,dot(delta,delta),uv);
+        SphereSample q = sampleSphere(source,delta,dot(delta,delta),uv);
         if (q.gain <= 0) return close;
         reach = q.reach;
         toward = q.direction;
         total = source.intensityRadius.rgb*(q.gain*hgPhase(dot(direction,toward),g)*beamVisibility(p,toward,reach));
-    } else total *= beamVisibility(p,toward,reach);
+    }
     total *= (sum/selectedWeight) * pathBeam(p, toward, reach);
     moment += toward*dot(total,observer);
     total += close;

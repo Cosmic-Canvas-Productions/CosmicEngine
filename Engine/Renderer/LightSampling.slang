@@ -74,28 +74,27 @@ float3 visibleSource(LightReservoir selected, SurfaceBRDF s, float3 p, float3 fa
         maximum = emitterSegment(origin,m,beam);
     } else {
         float3 delta = light.positionRange.xyz-p;
-        float d2 = dot(delta,delta), range = light.positionRange.w;
-        float r = light.intensityRadius.w, distance = sqrt(d2);
-        float sin2 = min(1.0,r*r/d2);
-        float cap = sin2/(1+sqrt(1-sin2));
-        l = capDirection(delta/distance,cap,uv);
-        if (!sideMatches(s,face,l)) return 0;
-        float h = cap*uv.x;
-        reach = distance*(1-h)-sqrt(max(0,r*r-d2*h*(2-h)));
-        origin = rayStart(p,incidentFace(face,l));
-        beam = l;
-        maximum = reach;
-        float fade = 1-smoothstep(0.8*range,range,distance);
-        gain = 2*fade/((2-cap)*max(d2,r*r))*angularPower(light,l);
-        // Keep visibility on the sampled segment. For a sphere fully
-        // above the horizon, integrate the glossy lobe over its disk
-        // instead of hoping a single direction lands on a glint.
-        if (!diffuseOnly && !spotSource(light) && !thinSheet(s) &&
-            dot(face,delta)>r && dot(s.n,delta)>r && (s.wet<=0 || dot(s.coat,delta)>r)) {
-            disk = cap;
-            l = delta/distance;
-            gain = fade/max(d2,r*r);
+        float d2 = dot(delta,delta);
+        float r = light.intensityRadius.w;
+        // Integrate the full disk analytically when it lies above both
+        // horizons. Visibility and fog still use the sampled segment.
+        if (!spotSource(light) && !thinSheet(s) && dot(face,delta)>r && dot(s.n,delta)>r &&
+            (s.wet<=0 || dot(s.coat,delta)>r)) {
+            float d = sqrt(d2), range = light.positionRange.w;
+            float sin2 = min(1.0,r*r/d2);
+            disk = sin2/(1+sqrt(1-sin2));
+            l = delta/d;
+            beam = projectedSphere(s.n,l,d,sin2,uv,reach);
+            gain = (1-smoothstep(.8*range,range,d))/d2;
+        } else {
+            SphereSample q = sampleSphere(light,delta,d2,uv);
+            if (q.gain <= 0 || !sideMatches(s,face,q.direction)) return 0;
+            l = beam = q.direction;
+            reach = q.reach;
+            gain = q.gain;
         }
+        maximum = reach;
+        origin = rayStart(p,incidentFace(face,beam));
         energy = light.intensityRadius.rgb;
     }
 

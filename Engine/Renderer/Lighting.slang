@@ -179,7 +179,7 @@ uint2 clusterMask(float3 p, float4x4 viewProjection) {
 }
 
 float3 localLights(SurfaceBRDF s, float3 p, float4x4 viewProjection,
-                   float3 face = float3(0), float rotation = 0, bool shadows = false, uint shadowSamples = 4,
+                   float3 face = float3(0), float2 rotation = float2(0), bool shadows = false, uint shadowSamples = 4,
                    bool lampsOnly = false) {
     uint2 mask = clusterMask(p, viewProjection);
 #if defined(COSMIC_VOXEL) && !defined(COSMIC_RAY_QUERY)
@@ -274,17 +274,22 @@ float3 localLights(SurfaceBRDF s, float3 p, float4x4 viewProjection,
                 cone = bound*bound >= inner;
             }
 #endif
-            if (cone) {
-                float3 geometric = dot(face,face) > 0 ? face : s.n;
+            float3 geometric = dot(face,face) > 0 ? face : s.n;
+            // Integrate directions individually when the disk crosses a
+            // geometric or shading horizon. Other omnidirectional lamps
+            // keep their analytic glossy lobe and projected flux.
+            bool partial = abs(dot(geometric,delta)) < radius || abs(dot(s.n,delta)) < radius ||
+                           (s.wet > 0 && abs(dot(s.coat,delta)) < radius);
+            if (cone || partial) {
                 uint count = 12;
 #ifdef COSMIC_RAY_QUERY
                 if (shadows) count = max(1u,shadowSamples);
 #else
                 if (lampsOnly) count = max(1u,shadowSamples);
 #endif
-                float2 offset = float2(0,frac(rotation+(index+1)*.75487766));
+                float2 offset = float2(rotation.y,frac(rotation.x+(index+1)*.75487766));
                 for (uint j = 0; j < count; ++j) {
-                    SpotSample m = sampleSpot(light,delta,d2,emitterSequence(j,count,offset));
+                    SphereSample m = sampleSphere(light,delta,d2,emitterSequence(j,count,offset));
                     if (m.gain <= 0 || !sideMatches(s,geometric,m.direction)) continue;
 #ifdef COSMIC_RAY_QUERY
                     if (shadows) m.gain *= beamVisibility(rayStart(p,incidentFace(geometric,m.direction)),m.direction,m.reach);
@@ -309,16 +314,18 @@ float3 localLights(SurfaceBRDF s, float3 p, float4x4 viewProjection,
 #ifdef COSMIC_RAY_QUERY
             if (shadows && any(reflected > 0)) {
                 if (!sideMatches(s,face,l)) continue;
-                float distance = sqrt(d2);
-                float reach = max(0.001, distance - min(radius, distance * 0.5));
-                reflected *= sourceVisibility(rayStart(p,incidentFace(face,l)), l, radius / max(distance,radius),
-                                              reach, rotation, shadowSamples);
+                float3 origin = rayStart(p,incidentFace(face,l));
+                float2 offset = float2(rotation.y,frac(rotation.x+(index+1)*.75487766));
+                bool potential;
+                result += reflected*sphereTransmission(p,origin,incidentFace(s.n,l),l,sqrt(d2),sin2,
+                                                        max(1u,shadowSamples),offset,potential);
+                continue;
             }
 #endif
             result += reflected * pathBeam(p, l, max(0, sqrt(d2) - radius));
         }
     }
     if (useDirections)
-        result += gatherNearby(s,p,face,nearby,uint2(asuint(rotation),239),0,24,false);
+        result += gatherNearby(s,p,face,nearby,uint2(asuint(rotation.x),239),0,24,false);
     return result;
 }

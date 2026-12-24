@@ -284,12 +284,11 @@ float4 shadeSurface(float3 p, float3 geometric, float3 n, float4 base,
     s.alphaSquared = rough * rough * rough * rough;
     configureLayers(s,geometric,kind,metal,wet);
     float3 sunlight = grid[0].photometry.x * solarTint();
-    float rotation = 0;
-#ifdef COSMIC_RAY_QUERY
-    rotation = sampleRotation(pixel);
-#else
-    if (lampsOnly) rotation = sampleRotation(pixel);
+    float2 rotation = 0;
+#ifndef COSMIC_RAY_QUERY
+    if (lampsOnly)
 #endif
+        rotation = float2(sampleRotation(pixel),sampleRotation(pixel.yx+7));
 #if defined(COSMIC_RAY_QUERY) && defined(COSMIC_VOXEL)
     float3 direct = volumeLampsAt(s,p,geometric,uint2(pixel));
 #else
@@ -298,7 +297,7 @@ float4 shadeSurface(float3 p, float3 geometric, float3 n, float4 base,
     bool litSide = thinSheet(s) ? sideMatches(s,geometric,solarAxis()) : topCosine(s,solarAxis()) > 0;
     if (!lampsOnly && litSide && grid[0].photometry.x > 0) {
         float3 side = thinSheet(s) ? incidentFace(geometric,solarAxis()) : geometric;
-        direct += evaluateDirect(s,solarAxis(),sourceCap()) * sunlight * sunVisibility(p,side,rotation) * pathBeam(p,solarAxis(),150);
+        direct += evaluateDirect(s,solarAxis(),sourceCap()) * sunlight * sunVisibility(p,side,rotation.x) * pathBeam(p,solarAxis(),150);
     }
     if (directOnly) return float4(exposed(direct), depth);
 

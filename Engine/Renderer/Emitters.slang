@@ -85,7 +85,7 @@ float spotImportance(PointSource source, float3 l, float size) {
     return max(.0125,x*x);
 }
 
-struct SpotSample {
+struct SphereSample {
     float3 direction;
     float reach;
     float gain;
@@ -93,16 +93,16 @@ struct SpotSample {
 
 // Uniform solid angle of a finite spherical emitter with radiance
 // I f(-l)/(pi r^2). The area-to-solid-angle conversion cancels r^2.
-SpotSample sampleSpot(PointSource source, float3 delta, float d2, float2 uv) {
+SphereSample sampleSphere(PointSource source, float3 delta, float d2, float2 uv) {
     float r = source.intensityRadius.w, d = sqrt(d2), range = source.positionRange.w;
     float sin2 = min(1.0,r*r/d2);
     float cap = sin2/(1+sqrt(1-sin2));
-    SpotSample s;
+    SphereSample s;
     s.direction = capDirection(delta/d,cap,uv);
     float h = cap*uv.x;
     s.reach = max(0,d*(1-h)-sqrt(max(0,r*r-d2*h*(2-h))));
     float fade = 1-smoothstep(.8*range,range,d);
-    s.gain = spotWeight(source,s.direction)*((2*fade)/((2-cap)*max(d2,r*r)));
+    s.gain = angularPower(source,s.direction)*((2*fade)/((2-cap)*max(d2,r*r)));
     return s;
 }
 
@@ -262,3 +262,42 @@ bool emitterVisible(float3 origin, inout MeshSample point) {
 float2 emitterSequence(uint i, uint n, float2 offset) {
     return frac(float2((i+0.5)/float(n),i*0.61803398875)+offset);
 }
+
+#ifdef COSMIC_RAY_QUERY
+// When the whole lamp is above the horizon, sample its orthographic
+// projection onto the receiver. The silhouette circle projects to an
+// ellipse. Uniform area on it draws directions in proportion to n.l,
+// so unoccluded diffuse irradiance stays exact at every sample count.
+float3 projectedSphere(float3 n, float3 axis, float d, float sin2, float2 uv, out float reach) {
+    float cosine = sqrt(1-sin2);
+    float3 u = tangentAxis(axis), v = cross(axis,u);
+    float angle = 6.283185307*uv.y;
+    float3 disk = axis*cosine + (u*cos(angle)+v*sin(angle))*sqrt(sin2*uv.x);
+    // Lift the disk along n onto the unit hemisphere. Use 1-|disk|^2
+    // in factored form so tiny lamps still have a finite depth.
+    float z = dot(n,disk);
+    float gap = sin2*(1-uv.x);
+    float lift = gap / max(1e-12,sqrt(z*z+gap)+z);
+    // Solve for the near intersection. axis.l = cosine + h.
+    float h = lift*dot(n,axis);
+    reach = d*max(0,cosine+h-sqrt(h*(2*cosine+h)));
+    return disk + n*lift;
+}
+
+float sphereTransmission(float3 p, float3 origin, float3 n, float3 axis, float d, float sin2,
+                         uint count, float2 offset, out bool potential) {
+    float sum = 0;
+    potential = false;
+#ifdef COSMIC_SOFTWARE
+    [loop]
+#endif
+    for (uint j = 0; j < count; ++j) {
+        float reach;
+        float3 l = projectedSphere(n,axis,d,sin2,emitterSequence(j,count,offset),reach);
+        bool open;
+        sum += beamVisibility(origin,l,reach,open)*pathBeam(p,l,reach);
+        potential = potential || open;
+    }
+    return sum/count;
+}
+#endif

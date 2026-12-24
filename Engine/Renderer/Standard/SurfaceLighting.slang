@@ -105,10 +105,9 @@ void addEmitters(inout float3 irradiance, float3 p, RayMaterial m, uint count,
             float range = source.positionRange.w;
             float d2 = dot(delta, delta);
             if (d2 >= range*range || (d2 < 1e-8 && !meshSource(source))) continue;
-            if (meshSource(source) || spotSource(source)) {
-                float radius = source.intensityRadius.w;
-                if (dot(m.n,delta) < -radius || dot(m.face,delta) < -radius || !any(source.intensityRadius.rgb > 0)) continue;
-            } else if (dot(m.n,delta) <= 0 || dot(m.face,delta) <= 0) continue;
+            // A lamp whose center lies below the horizon may have a visible rim.
+            float radius = source.intensityRadius.w;
+            if (dot(m.n,delta) < -radius || dot(m.face,delta) < -radius || !any(source.intensityRadius.rgb > 0)) continue;
             eligible |= 1u << (i-start);
         }
         proof |= eligible;
@@ -193,33 +192,32 @@ void addEmitters(inout float3 irradiance, float3 p, RayMaterial m, uint count,
             float range = source.positionRange.w;
             float d2 = dot(delta,delta);
             if (d2 >= range*range || d2 < 1e-8) continue;
-            if (!spotSource(source) && (dot(m.n,delta) <= 0 || dot(m.face,delta) <= 0)) continue;
-            if (spotSource(source)) {
-                float2 offset = nextPair(stream);
-                if (spotImportance(source,delta*rsqrt(d2),min(1.0,source.intensityRadius.w*rsqrt(d2))) <= 0)
-                    continue;
-#ifdef COSMIC_SOFTWARE
-                [loop]
-#endif
-                for (uint j = 0; j < samples; ++j) {
-                    SpotSample q = sampleSpot(source,delta,d2,emitterSequence(j,samples,offset));
-                    float nl = dot(m.n,q.direction);
-                    if (nl <= 0 || dot(m.face,q.direction) <= 0 || q.gain <= 0) continue;
-                    bool potential;
-                    float visibility = beamVisibility(origin,q.direction,q.reach,potential);
-                    if (potential) links |= bit;
-                    irradiance += source.intensityRadius.rgb*(nl*visibility*q.gain*pathBeam(p,q.direction,q.reach)/samples);
-                }
+            float radius = source.intensityRadius.w;
+            float2 offset = nextPair(stream);
+            if (!spotSource(source) && dot(m.n,delta) > radius && dot(m.face,delta) > radius) {
+                float d = sqrt(d2);
+                float3 l = delta/d;
+                bool potential;
+                float tr = sphereTransmission(p,origin,m.n,l,d,min(1.0,radius*radius/d2),samples,offset,potential);
+                if (potential) links |= bit;
+                float flux = (1-smoothstep(.8*range,range,d))/d2;
+                irradiance += source.intensityRadius.rgb*(dot(m.n,l)*tr*flux);
                 continue;
             }
-            float rotation = nextPair(stream).x;
-            float d = sqrt(d2), radius = source.intensityRadius.w;
-            float3 l = delta / d;
-            float attenuation = (1 - smoothstep(range * 0.8, range, d)) / max(d2, radius*radius);
-            bool potential;
-            float visibility = sourceVisibility(origin,l,min(radius/d,1.0),max(d-radius,0.001),rotation,samples,potential);
-            if (potential) links |= bit;
-            irradiance += source.intensityRadius.rgb * (saturate(dot(m.n,l)) * visibility * attenuation * pathBeam(p,l,max(0,d-radius)));
+            if (spotImportance(source,delta*rsqrt(d2),min(1.0,radius*rsqrt(d2))) <= 0)
+                continue;
+#ifdef COSMIC_SOFTWARE
+            [loop]
+#endif
+            for (uint j = 0; j < samples; ++j) {
+                SphereSample q = sampleSphere(source,delta,d2,emitterSequence(j,samples,offset));
+                float nl = dot(m.n,q.direction);
+                if (nl <= 0 || dot(m.face,q.direction) <= 0 || q.gain <= 0) continue;
+                bool potential;
+                float visibility = beamVisibility(origin,q.direction,q.reach,potential);
+                if (potential) links |= bit;
+                irradiance += source.intensityRadius.rgb*(nl*visibility*q.gain*pathBeam(p,q.direction,q.reach)/samples);
+            }
         }
         advancePairs(rng,countbits(eligible));
     }

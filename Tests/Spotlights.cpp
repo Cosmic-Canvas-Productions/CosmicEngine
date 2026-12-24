@@ -6,10 +6,13 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <glm/ext/matrix_transform.hpp>
+#include <glm/gtc/constants.hpp>
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <iostream>
+#include <vector>
 
 namespace {
 using namespace cosmic;
@@ -50,6 +53,96 @@ LinearCapture expose(Renderer& renderer, RenderScene& world, View view, unsigned
                 "Offscreen spotlight capture failed");
     }
     return {capture.path,side,side};
+}
+
+// A square opening outside the emitter's volume, just beyond the
+// nearest point of the sphere. The sampled rays to its rim still cross
+// the screen. Integrate the projected opening with a separate CPU rule.
+void sphereOcclusion(RayMode mode, unsigned workers, bool persist) {
+    constexpr float aperture = .45f, height = 1.1f;
+    constexpr int steps = 192;
+    constexpr double spacing = 2.*aperture/steps;
+    double expected = 0;
+    for (int j = 0; j < steps; ++j) for (int i = 0; i < steps; ++i) {
+        const double x = (i+.5)*spacing-aperture, y = (j+.5)*spacing-aperture;
+        const double z2 = double(height)*height;
+        const double distance2 = x*x+y*y+z2;
+        if (x*x+y*y < .25*distance2) expected += z2*spacing*spacing/(distance2*distance2);
+    }
+    expected /= .25*glm::pi<double>();
+    const auto model = card();
+    const auto geometry = model.geometry();
+    const auto programs = shaders(geometry);
+    for (auto debug : {DebugView::CacheDirect,DebugView::LampLight}) {
+        auto scene = model.createScene();
+        scene->add(0,glm::scale(glm::mat4(1),glm::vec3(.02f)),std::array{0u});
+        RendererOptions opts;
+        opts.validate = true;
+        opts.path = RenderPath::Visibility;
+        opts.rays = mode;
+        opts.gi = debug==DebugView::CacheDirect ? GlobalIllumination::SurfaceCache :
+                                                  GlobalIllumination::Environment;
+        opts.debug = debug;
+        opts.ambient = AmbientMode::Off;
+        opts.antialiasing = AntiAliasing::Off;
+        opts.multisample = opts.optics = opts.denoise = false;
+        opts.pipelineWorkers = workers;
+        if (persist) opts.pipelineCacheDirectory = "SpotlightPipelines";
+        Renderer renderer(target,geometry,programs,opts);
+        View view{{0,0,.2f},{0,0,0},.25f,0};
+        view.lighting.sunLux = view.lighting.skyLux = 0;
+        view.lighting.ev100 = 8;
+        PointLight lamp{{0,0,2},6.f,glm::vec3(1200),1};
+        view.lighting.points = {&lamp,1};
+        const auto measure = [&](std::vector<double>* curve = nullptr) {
+            auto image = expose(renderer,*scene,view,1);
+            double sum = 0;
+            for (const auto& rgb : image.rgb) {
+                require(rgb.g>=0 && rgb.g<1,"Invalid sphere lighting");
+                const double value = rgb.g/(1.-rgb.g); // Undo the debug view's compression.
+                if (curve) curve->push_back(value);
+                sum += value;
+            }
+            return sum/image.rgb.size();
+        };
+        const double clear = measure();
+        if (debug == DebugView::CacheDirect) {
+            // The whole disk lies above the horizon. At fixed candela
+            // changing its radius cannot change irradiance on a clear card.
+            lamp.position = {1.6f,0,1.2f};
+            std::vector<double> broad, narrow;
+            measure(&broad);
+            lamp.sourceRadius = .01f;
+            measure(&narrow);
+            lamp.sourceRadius = 1;
+            double error = 0, power = 0;
+            for (size_t i = 0; i < narrow.size(); ++i) {
+                error += std::abs(narrow[i]-broad[i]);
+                power += narrow[i];
+            }
+            std::cout << "Unblocked sphere flux error " << error/power << '\n';
+            require(power>0 && error<.002*power,"Changing unobstructed lamp size added noise");
+        }
+        lamp.position = {2,0,-.125f};
+        const double low = measure();
+        lamp.spot = {{-1,0,0},.8f,1.f};
+        const double lowSpot = measure();
+        lamp.spot = {};
+        lamp.position = {0,0,2};
+        const auto panel = [&](float x, float y, float halfX, float halfY) {
+            const auto pose = glm::translate(glm::mat4(1),glm::vec3(x,y,height));
+            scene->add(0,glm::scale(pose,glm::vec3(halfX*.5f,halfY*.5f,1)),std::array{0u});
+        };
+        for (float sign : {-1.f,1.f}) {
+            panel(sign*(aperture+1),0,1,2);
+            panel(0,sign*(aperture+1),aperture,1);
+        }
+        const double visible = measure()/clear;
+        std::cout << "Sphere shadow " << visible << " expected " << expected
+                  << ", grazing " << low << " vs full cone " << lowSpot << '\n';
+        require(clear>0 && std::abs(visible-expected)<.045,"Sphere shadow missed blockers near the rim");
+        require(lowSpot>0 && std::abs(low/lowSpot-1)<.05,"Partially visible source lost its upper cap");
+    }
 }
 
 // Identical candela and geometry cancel the BRDF and distance. Compute the
@@ -369,6 +462,7 @@ void checkStationaryLights() {
 void checkSpotlights(unsigned workers, bool persist) {
     SDL_SetMainReady();
     if (!SDL_Init(0)) throw std::runtime_error(SDL_GetError());
+    for (auto mode : {RayMode::Automatic,RayMode::Software}) sphereOcclusion(mode,workers,persist);
     chartTest(RenderPath::Forward,RayMode::Off,false,workers,persist);
     chartTest(RenderPath::GBuffer,RayMode::Off,false,workers,persist);
     chartTest(RenderPath::Visibility,RayMode::Automatic,true,workers,persist);
