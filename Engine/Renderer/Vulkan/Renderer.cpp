@@ -354,21 +354,22 @@ struct Renderer::Impl {
     VkFence retirement{};
     bool retired{};
     struct Origin {
-        uint64_t geometry{}, surface{}, limit{}, targets{};
-        uint32_t width{}, height{};
+        // Ordinary resizes change attachment storage, not the library,
+        // pipeline formats or the device that owns a pending transfer.
+        uint64_t geometry{}, reconnects{}, limit{};
         float scale{};
         VkFormat format{};
         bool reference{}, custom{}, invalid{};
         bool operator==(const Origin&) const = default;
     } origin;
     Origin preparationOrigin() const noexcept {
-        return {geometryRevision,surfaceRevision,device.allocationLimit,primary.targetRevision,
-                primary.extent.width,primary.extent.height,primary.renderScale,format,
+        return {geometryRevision,surfaceReconnects,device.allocationLimit,primary.renderScale,format,
                 primary.reference,customDisplay,presentation.invalid};
     }
     vk::RenderProfile preparedProfile{};
     std::optional<vk::Device::StaticTransfer> meshTransfer, surfaceTransfer;
     bool initialized{}, stagedTargets{};
+    void invalidatePreparedTargets();
     void prepareTargets(const Impl& current);
     uint64_t geometryRevision = 1;
     bool customDisplay{}, pendingPresent{};
@@ -1206,7 +1207,10 @@ bool Renderer::Impl::refreshSurface() try {
     const auto chosen = chooseFormat(device.gpu,device.surface);
     // Keep camera histories and render targets when a new swapchain has
     // the same layout. None of the working images are swapchain images.
-    if (sizeChanged || format != chosen.format) releaseTargets(primary);
+    if (sizeChanged || format != chosen.format) {
+        releaseTargets(primary);
+        invalidatePreparedTargets();
+    }
     primary.extent = next;
     if (format != chosen.format) {
         setDisplayPass({post->name, post->shader}, chosen.format);
@@ -2278,6 +2282,17 @@ RendererRestartPlan::RendererRestartPlan(const Renderer& current)
 }
 
 Renderer::~Renderer() = default;
+void Renderer::Impl::invalidatePreparedTargets() {
+    if (!preparing || !preparing->initialized) return;
+    preparing->primary.requested = primary.requested;
+    if (preparing->stagedTargets) {
+        // These attachments have never been submitted. An in-flight
+        // texture or geometry transfer has no dependency on them.
+        preparing->releaseTargets(preparing->primary);
+        preparing->stagedTargets = false;
+    }
+}
+
 void Renderer::Impl::prepareTargets(const Impl& current) {
     const bool presentable=!current.presentation.invalid && current.swapchain && current.format==format;
     if (presentable || (current.primary.offscreen && current.primary.targetPlan)) {
@@ -2391,9 +2406,10 @@ void Renderer::installGeometry(Geometry geometry, ShaderPair shaders, bool prepa
     if (!prepared || (next && (next->library!=geometry.library || next->origin!=impl->preparationOrigin())))
         next.reset();
     if (!next) next=std::make_unique<Impl>(*graphics);
-    // Only the complete resident player binding can overlap. All other
-    // exchanges retain the original synchronous drain and rollback path.
-    const bool ready=next->initialized && next->stagedTargets;
+    // An initialized binding already owns the complete library. Wait on
+    // its transfer fences below even if a resize requires fresh targets.
+    // Other exchanges retain the synchronous drain and rollback path.
+    const bool ready=next->initialized;
     if (!ready) waitIdle();
     vk::RenderProfile& profile = graphics->device;
     const auto previous = profile;
@@ -2436,7 +2452,9 @@ void Renderer::installGeometry(Geometry geometry, ShaderPair shaders, bool prepa
             dst.reference = src.reference;
         }
         next->surfaceRevision = impl->surfaceRevision;
-        if (!next->stagedTargets) next->primary.targetRevision = impl->primary.targetRevision;
+        // A live draw may have advanced the counter since prefetch.
+        // Count the staged allocation or the one about to be made, once.
+        next->primary.targetRevision = impl->primary.targetRevision+uint64_t(next->stagedTargets);
         next->surfaceReconnects = impl->surfaceReconnects;
         next->presentation = impl->presentation;
         const bool presentable = !impl->presentation.invalid && impl->swapchain && impl->format == next->format;
@@ -2685,16 +2703,7 @@ void Renderer::resize(OffscreenTarget output) {
     auto& r = *impl;
     if (r.primary.requested.width == extent.width && r.primary.requested.height == extent.height) return;
     r.primary.requested = extent;
-    // Publication can occur before the active view draws at this size.
-    // Keep uploaded geometry and pipelines. Only the unpublished targets
-    // are obsolete, and no submission has ever used those images.
-    if (auto* next = r.preparing.get(); next && next->initialized) {
-        next->primary.requested = extent;
-        if (next->stagedTargets) {
-            next->releaseTargets(next->primary);
-            next->stagedTargets = false;
-        }
-    }
+    r.invalidatePreparedTargets();
     // Reservations are valid for one more draw at the same size only.
     // The mapped read waited for its producing fence. Studio drains the
     // old CPU reader before changing the dimensions of its display.

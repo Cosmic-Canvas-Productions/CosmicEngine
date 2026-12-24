@@ -4,6 +4,7 @@
 #include <Core/Telemetry.hpp>
 #include <Core/JobScheduler.hpp>
 #include <Renderer/Standard.hpp>
+#include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 
 #include <iostream>
@@ -12,14 +13,15 @@ namespace {
 using namespace content_test;
 namespace sc=cosmic::scene;
 
-void exercise(bool rays) {
+void exercise(bool rays, bool windowed) {
     Fixture f;
     const auto source=f.create();
     const auto index=f.root/"Game.cindex";
     cc::StreamPack::saveNew(*source,f.pack,index);
     const auto full=source->stats().payloadBytes;
     const auto pool=cc::StreamPack::open(f.pack,index,full);
-    cosmic::Application application({.mode=cosmic::WindowMode::Offscreen});
+    cosmic::Application application({.width=320, .height=180,
+        .mode=windowed ? cosmic::WindowMode::Hidden : cosmic::WindowMode::Offscreen});
     auto a=sc::Session::load(f.scene), b=sc::Session::load(f.scene);
     const auto camera=a.document().objects[2].transform.id;
     auto bind=[&](sc::Session& room,uint64_t layer) {
@@ -50,7 +52,9 @@ void exercise(bool rays) {
     const auto geometry=first->geometry();
     cosmic::trace::Recorder recorder(128);
     cosmic::trace::Binding binding(recorder,{1,2,7,0});
-    cosmic::Renderer renderer(cosmic::OffscreenTarget{320,180},geometry,cosmic::standard::shaders(geometry),options);
+    const auto programs=cosmic::standard::shaders(geometry);
+    auto renderer=windowed ? cosmic::Renderer(*application.window(),geometry,programs,options) :
+                             cosmic::Renderer(cosmic::OffscreenTarget{320,180},geometry,programs,options);
     cc::LevelView live(renderer,a,*first);
     check(!first->pending(),"Initial upload was not consumed");
     first.reset();
@@ -175,28 +179,68 @@ void exercise(bool rays) {
     check(!pool.activeBytes() && !live.assets(),"The fixed GPU binding retained CPU pages");
     a.setCatalog(a.revision(),pool.catalog());
     check(capture(a)==expected && !pool.activeBytes(),"Releasing CPU payload changed presentation");
-    // A prepared binding may own complete attachments for the current
-    // extent. Resize after it becomes ready, without an intervening draw.
+    // The active world keeps drawing during a level prefetch. A resize
+    // must not discard texture progress or an uploaded library, even if
+    // the old level uses the new dimensions before publication.
     cc::LevelUpload resized(pool.prepare(b.document()),stage);
     cosmic::JobScheduler jobs(2);
     (void)resized.prepareSurface(renderer.surfacePlan(),jobs,128ull<<20);
-    for (int i=0;;++i) {
-        const auto step=live.prepare(renderer,resized,32ull<<20).stage;
-        if (step==cosmic::GeometryStage::Ready) break;
-        check(i<31 && step!=cosmic::GeometryStage::Direct,"Resize test did not stage a binding");
+    const auto incoming=resized.geometry();
+    const auto layerBytes=uint64_t(incoming.baseColor.size)*incoming.baseColor.size*4;
+    const auto firstLayer=live.prepare(renderer,resized,layerBytes,false);
+    check(firstLayer.stage==cosmic::GeometryStage::Textures && firstLayer.bytes==layerBytes,
+          "Resize test missed the first texture slice");
+    uint64_t uploaded=firstLayer.bytes;
+    auto drawCurrent=[&] {
         live.publish(a);
         check(renderer.render(start,live.target()),"Missing frame during resize preparation");
+    };
+    auto resize=[&](uint32_t width,uint32_t height) {
+        if (windowed) {
+            if (!SDL_SetWindowSize(application.window(),int(width),int(height)) || !SDL_SyncWindow(application.window()))
+                throw std::runtime_error(SDL_GetError());
+            renderer.resize();
+        } else renderer.resize(cosmic::OffscreenTarget{width,height});
+    };
+    const auto surface=renderer.info().surfaceRevision;
+    resize(307,171);
+    drawCurrent();
+    for (int i=0;;++i) {
+        const auto step=live.prepare(renderer,resized,32ull<<20);
+        if (step.stage==cosmic::GeometryStage::Textures) uploaded+=step.bytes;
+        if (step.stage==cosmic::GeometryStage::Ready) break;
+        check(i<31 && step.stage!=cosmic::GeometryStage::Direct,"Resize test did not stage a binding");
+        drawCurrent();
     }
-    renderer.resize(cosmic::OffscreenTarget{281,159});
+    const auto payload=incoming.baseColor.rgba.size_bytes()+incoming.surface.rgba.size_bytes();
+    std::cout << "Texture bytes during resize: " << uploaded << " for " << payload << " bytes of data\n";
+    check(uploaded==payload,"Resize uploaded a texture twice");
+    // Resize once before a draw and once with a live render in between.
+    resize(281,159);
     check(live.prepare(renderer,resized,32ull<<20).stage==cosmic::GeometryStage::Ready,
           "Resize restarted geometry uploads");
-    renderer.resize(cosmic::OffscreenTarget{277,149});
+    drawCurrent();
+    const auto ready=live.prepare(renderer,resized,32ull<<20);
+    check(ready.stage==cosmic::GeometryStage::Ready && !ready.bytes,"Active draw discarded a prepared level");
+    // The Player can publish directly from Ready, without pumping the
+    // upload again after the user resizes the window.
+    resize(277,149);
+    drawCurrent();
+    const auto targets=renderer.info().targetRevision;
+    const auto frames=renderer.memoryStats().frameLeases;
     live.replace(renderer,b,resized);
+    check(frames && renderer.memoryStats().frameLeases==frames &&
+          renderer.info().targetRevision==targets+1,"Resize forced a cold level exchange");
     live.publish(b);
-    const auto mapped=renderer.renderMappedDisplay(start,live.target());
+    if (windowed) {
+        check(renderer.render(start,live.target()) && renderer.info().surfaceRevision>surface,
+              "Window resize did not refresh the swapchain");
+    } else {
+        const auto mapped=renderer.renderMappedDisplay(start,live.target());
+        check(mapped.size()==277*149,"Prepared level returned the wrong mapped size");
+    }
     const auto size=renderer.memoryStats();
-    check(mapped.size()==277*149 && size.width==277 && size.height==149,
-          "Prepared level replacement reverted an offscreen resize");
+    check(size.width==277 && size.height==149,"Prepared level replacement reverted a resize");
     std::cout << "Level swap preserved pixels after a failed graphics upload and a return. CPU payload peak "
               << pool.peakBytes() << ", upload " << stage << ", GPU steady " << after << " bytes.\n";
 }
@@ -204,8 +248,10 @@ void exercise(bool rays) {
 
 int main(int argc,char** argv) {
     try {
-        if (argc>2 || (argc==2 && std::string_view(argv[1])!="--rays")) throw std::invalid_argument("Use [--rays]");
-        exercise(argc==2);
+        const std::string_view mode=argc==2 ? argv[1] : "";
+        if (argc>2 || (argc==2 && mode!="--rays" && mode!="--window"))
+            throw std::invalid_argument("Use [--rays|--window]");
+        exercise(mode=="--rays",mode=="--window");
         check(!cosmic::Renderer::validationErrors(),"GPU validation errors during level swap");
         return 0;
     } catch (const std::exception& e) {

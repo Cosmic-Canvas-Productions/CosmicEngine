@@ -83,7 +83,7 @@ The sample asks the exported player to save after an accepted change. `TryReques
 | `item.GameTick` | Total committed game ticks including earlier levels and restored time. A loading wait consumes no simulation ticks. |
 | `item.IsRestoring` | True at startup of the directly restored world. Use it when arrival should have a different effect from loading a save. |
 
-The old world keeps running while a prefetch finishes. If entry comes first, interactive play can present the previous view while the new scene finishes loading. A failed read or startup leaves the previous world playable. A cleanup error after a successful switch belongs to the old scene. Check `LevelResult.CleanupFailed` before deciding whether to repeat anything that grants progress.
+The old world keeps running while a prefetch finishes. Resizing the window or offscreen target during that time preserves the incoming texture uploads and pipelines. The renderer replaces only the incoming images sized to the old output, even if the current level draws at the new size first. A surface reconnect, format change or new allocation limit can still invalidate the prepared level. If entry comes first, interactive play can present the previous view while the new scene finishes loading. A failed read or startup leaves the previous world playable. A cleanup error after a successful switch belongs to the old scene. Check `LevelResult.CleanupFailed` before deciding whether to repeat anything that grants progress.
 
 Only the last held-button state carries across a live crossing. Startup receives neutral input. A button already down does not generate an extra press. An actual press, release or one-tick pulse is delivered on the appropriate fixed update. Opening a save begins a fresh input session.
 
