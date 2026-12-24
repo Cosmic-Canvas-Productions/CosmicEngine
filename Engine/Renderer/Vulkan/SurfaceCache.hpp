@@ -25,6 +25,7 @@ struct SurfaceFrame {
     std::shared_ptr<SurfaceAllocation> storage;
     Buffer mapping;
     size_t entries{};
+    bool lookupOnly{};
     uint64_t sceneId{}, revision{};
     uint32_t groups{}, packets{}, texels{}, posed{}, motionCells{}, sunCells{};
 };
@@ -68,8 +69,10 @@ public:
 private:
     void bind(Device& device, SurfaceFrame& frame, VkDescriptorSet set, bool shared);
     void reserve(Device& device, std::span<const Draw> draws, bool stationary);
+    enum class Mapping { Tasks, Lookup };
     void map(Device& device, SurfaceFrame& frame, const RenderScene& scene, std::span<const Draw> draws,
-             const cards::Changes& changes, const streaming::TextureQueue* textures, bool reserveQueue, bool heldView);
+             const cards::Changes& changes, const streaming::TextureQueue* textures, bool reserveQueue,
+             bool heldView, Mapping mode);
     VkPipelineLayout layout{};
     VkPipeline capture{}, update{}, probeUpdate{}, selectReceivers{};
     std::vector<SurfaceAtlas::Range> ranges;

@@ -185,11 +185,14 @@ void SurfaceCache::reserve(Device& device, std::span<const Draw> draws, bool sta
 }
 
 void SurfaceCache::map(Device& device, SurfaceFrame& frame, const RenderScene& scene, std::span<const Draw> draws,
-                       const cards::Changes& changes, const streaming::TextureQueue* textures, bool reserveQueue, bool heldView) {
+                       const cards::Changes& changes, const streaming::TextureQueue* textures, bool reserveQueue,
+                       bool heldView, Mapping mode) {
+    const bool lookupOnly = mode == Mapping::Lookup;
     // The packet table is followed by compact work records. Threads in the
     // same workgroup always touch one material on one instance.
-    std::vector<glm::uvec4> table(draws.size(), glm::uvec4(UINT32_MAX));
-    table.reserve(draws.size()*2+capacity/groupSize);
+    std::vector<glm::uvec4> table;
+    if (!lookupOnly) table.reserve(draws.size()*2+capacity/groupSize);
+    table.resize(draws.size(),glm::uvec4(UINT32_MAX));
     std::vector<glm::uvec4> dirty;
     std::vector<uint32_t> selected, lit;
     // Geometry changes can affect other receivers through shadows. A
@@ -216,9 +219,6 @@ void SurfaceCache::map(Device& device, SurfaceFrame& frame, const RenderScene& s
         active+=count;
         const auto& r = ranges[draw.primitiveIndex];
         const uint32_t sides = count/r.count;
-        const auto& transform = scene.records()[draw.instanceSlot].world;
-        float scale = 0;
-        for (int c = 0; c < 3; ++c) scale = std::max(scale, glm::length(glm::vec3(transform[c])));
         // Word addresses occupy at most 30 bits in the byte-addressable
         // buffer. Use bit 31 to select the bind-pose chart at a ray hit.
         if (posed) frame.posed += count;
@@ -229,6 +229,13 @@ void SurfaceCache::map(Device& device, SurfaceFrame& frame, const RenderScene& s
         const bool shown=changes.local && poses[draw.instanceSlot].hidden;
         table[i] = {projection,r.samples | (posed ? 0x80000000u : 0u),address | (shown ? 0x80000000u : 0u),
                     std::bit_cast<uint32_t>(sides == 2 ? -r.density : r.density)};
+        address += count;
+        // A shared camera reads only the packet-to-chart mapping. It
+        // never dispatches capture, selection or bounce integration.
+        if (lookupOnly) continue;
+        const auto& transform = scene.records()[draw.instanceSlot].world;
+        float scale = 0;
+        for (int c = 0; c < 3; ++c) scale = std::max(scale, glm::length(glm::vec3(transform[c])));
         const size_t first = table.size();
         const auto layer = scene.materials()[draw.materialIndex].parameters.x;
         const bool changed = textures && textures->changedSince(uint32_t(layer),textureRevision);
@@ -271,7 +278,6 @@ void SurfaceCache::map(Device& device, SurfaceFrame& frame, const RenderScene& s
                 }
             }
         }
-        address += count;
     }
     const auto limit = device.maxStorageRange / sizeof(glm::uvec4);
     const auto groups = table.size() - draws.size();
@@ -332,6 +338,7 @@ void SurfaceCache::map(Device& device, SurfaceFrame& frame, const RenderScene& s
     frame.texels = active;
     frame.sceneId = scene.id();
     frame.revision = scene.worldRevision();
+    frame.lookupOnly = lookupOnly;
 }
 
 void SurfaceCache::prepare(Device& device, SurfaceFrame& frame, VkDescriptorSet set, const RenderScene& scene,
@@ -439,10 +446,10 @@ void SurfaceCache::prepare(Device& device, SurfaceFrame& frame, VkDescriptorSet 
         }
     }
     frame.sunCells = 0;
-    if (frame.storage != storage || changes.local || remap || (movingLights && !receiverOnly) ||
+    if (frame.lookupOnly || frame.storage != storage || changes.local || remap || (movingLights && !receiverOnly) ||
         frame.sceneId != scene.id() || frame.revision != scene.worldRevision() ||
         (compact && frame.entries < queueEntries(frame.packets,frame.groups,frame.texels)))
-        map(device,frame,scene,draws,changes,remap ? textures : nullptr,compact,heldView);
+        map(device,frame,scene,draws,changes,remap ? textures : nullptr,compact,heldView,Mapping::Tasks);
     if (compact && frame.groups) {
         const auto offset = sizeof(glm::uvec4)*(size_t(frame.packets)+frame.groups);
         const uint32_t clear = 0;
@@ -466,7 +473,7 @@ void SurfaceCache::reuse(Device& device, SurfaceFrame& frame, VkDescriptorSet se
     // This view only reads transport. It never writes a selection list.
     frame.sunCells = 0;
     if (frame.storage != storage || frame.sceneId != scene.id() || frame.revision != scene.worldRevision())
-        map(device,frame,scene,draws,{},nullptr,false,false);
+        map(device,frame,scene,draws,{},nullptr,false,false,Mapping::Lookup);
     frame.storage = storage;
     bind(device,frame,set,true);
 }

@@ -412,6 +412,10 @@ void grouped(SDL_Window& window, RayMode mode) {
             view.eye.y += .02f;
             view.cut = i == 7;
             view.resetTransport = i == 8;
+            // On the last frame the mirror takes ownership with the
+            // same scene revision. Its last two slots held only lookups.
+            const bool swapOwner = i == 9;
+            if (swapOwner) view.lighting.skyLux *= .25f;
             if (multi) {
                 for (auto& request : set) request.view = view;
                 set[0].view.eye += glm::vec3(-1,.03f*i,.5f);
@@ -432,6 +436,7 @@ void grouped(SDL_Window& window, RayMode mode) {
                 if (i == 2) renderer.setRenderScale(edit,1.f);
                 if (i == 4) renderer.recreateSurface();
                 if (i == 6) renderer.setRenderScale(edit,.5f);
+                if (swapOwner) std::swap(set[0],set[1]);
                 require(renderer.renderViews(*scene,set),"Lost presentation during a camera batch");
                 require(renderer.info().surfaceReconnects == (i >= 4 ? 1u : 0u),
                         "Camera group lost its surface refresh");
@@ -440,10 +445,13 @@ void grouped(SDL_Window& window, RayMode mode) {
                 const auto side = renderer.sceneStats(edit);
                 require(game.sharedTransport && !game.capturedSurfaces && game.surfaceIteration &&
                         game.surfaceIteration == mirror.surfaceIteration &&
-                        mirror.sharedTransport == (i != 5 && i != 6) &&
-                        !side.sharedTransport && game.viewPhase == mirror.viewPhase &&
-                        game.submissionId == side.submissionId+2,
+                        mirror.sharedTransport == (i != 5 && i != 6 && !swapOwner) &&
+                        side.sharedTransport == swapOwner && game.viewPhase == mirror.viewPhase &&
+                        game.submissionId == side.submissionId+(swapOwner ? 1 : 2),
                         "Lighting or camera phase advanced incorrectly in a batch");
+                if (swapOwner)
+                    require(mirror.capturedSurfaces && mirror.capturedTexels && mirror.surfaceIteration == 1,
+                            "Read-only camera failed to rebuild its surface work");
                 if (i == 5 || i == 6)
                     require(side.pathSamples && !game.pathSamples,"Mixed reference and real-time camera failed");
                 require(scene->records()[panel.slot].previous == scene->records()[panel.slot].world &&
