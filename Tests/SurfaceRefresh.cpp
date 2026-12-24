@@ -293,7 +293,15 @@ void reservations() {
            "Stationary light storage not available at the exact limit");
     auto tight = cards::reserve(ranges,draws,0,35000*80-1,UINT32_MAX,false,true);
     auto narrow = cards::reserve(ranges,draws,0,budget,35000*48-1,false,true);
-    auto posed = cards::reserve(ranges,draws,0,budget,UINT32_MAX,true,true);
+    auto posed = cards::reserve(ranges,draws,0,35000*80,UINT32_MAX,true,true);
+    auto shared = cards::reserve(ranges,draws,0,budget,UINT32_MAX,true,true);
+    const auto both = shared.capacity*84u;
+    const auto rangeLimit = shared.capacity*52u;
+    verify(shared.linkOffset==32*shared.capacity && shared.stationaryOffset==36*shared.capacity &&
+           cards::reserve(ranges,draws,0,both,rangeLimit,true,true).stationaryOffset==shared.stationaryOffset &&
+           !cards::reserve(ranges,draws,0,both-1,rangeLimit,true,true).stationaryOffset &&
+           !cards::reserve(ranges,draws,0,both,rangeLimit-1,true,true).stationaryOffset,
+           "Stationary light prefix overlapped visibility links or exceeded the allocation");
     verify(tight.capacity>=35000 && narrow.capacity>=35000 && !tight.stationaryOffset &&
            !narrow.stationaryOffset && posed.linkOffset && !posed.stationaryOffset,
            "Stationary light storage displaced a receiver or a visibility link");

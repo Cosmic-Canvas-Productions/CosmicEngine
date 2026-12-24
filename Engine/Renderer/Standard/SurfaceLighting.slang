@@ -82,7 +82,8 @@ void addEmitters(inout float3 irradiance, float3 p, RayMaterial m, uint count,
     // Rigid charts can keep the exact accumulation and RNG state
     // immediately before the first mobile source. Save a prefix only.
     // Remaining fixed and mobile sources retain their original ordering.
-    // This tail and visibility replay are mutually exclusive.
+    // With visibility links the suffix contains only analytic mobile
+    // lights. The caller restores the prefix's original link bits.
     uint base = (update.stationary & ~1u) + address*16;
     uint begin = 0;
     bool retained = (update.stationary & 1u) != 0;
@@ -115,6 +116,9 @@ void addEmitters(inout float3 irradiance, float3 p, RayMaterial m, uint count,
         }
         proof |= eligible;
         uint live = eligible & sources;
+        // A replay can change the prefix while the first mobile source
+        // is blocked. Visit its slot to save the sum even in that case.
+        if (replay && update.stationary != 0) live |= 1u << update.firstMobile;
         [loop] while (live != 0) {
             uint bit = live & (0u-live);
             uint i = start+firstbitlow(live);
@@ -123,8 +127,10 @@ void addEmitters(inout float3 irradiance, float3 p, RayMaterial m, uint count,
             advancePairs(stream,countbits(eligible & (bit-1u)));
             // A mobile light always has an eligible slot, including
             // outside its range. Never start from a quantized RGB value.
-            if (update.stationary != 0 && !retained && i == update.firstMobile)
+            if (update.stationary != 0 && !retained && i == update.firstMobile) {
                 captureBuffer.Store4(base,uint4(asuint(irradiance),stream.stream));
+                if ((sources & bit) == 0) continue;
+            }
             PointSource source = grid[0].points[i];
             if (meshSource(source)) {
                 float2 offset = nextPair(stream);

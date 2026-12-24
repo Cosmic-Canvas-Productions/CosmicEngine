@@ -147,7 +147,7 @@ void SurfaceCache::init(Device& device, PipelineBatch& batch, std::span<const Vk
     // sequence on moving receivers.
     allowShadowReplay = !software && shaders.fixedEmitterReplay;
     allowLinks = geometry.deformation && (local || quality != RayQuality::Ultra);
-    allowStationary = local && !geometry.deformation && shaders.stationaryIrradiance;
+    allowStationary = local && shaders.stationaryIrradiance && (!geometry.deformation || shaders.stationaryWithLinks);
 }
 
 SurfaceAllocation::~SurfaceAllocation() {
@@ -156,15 +156,19 @@ SurfaceAllocation::~SurfaceAllocation() {
 }
 
 void SurfaceCache::reserve(Device& device, std::span<const Draw> draws, bool stationary, bool withReplay) {
+    if (allowLinks && device.allocationLimit) stationary = false;
     const auto next = cards::reserve(ranges,draws,capacity,budget,device.maxStorageRange,allowLinks,stationary);
     requested = next.requested;
     if (next.capacity == capacity && next.linkOffset == linkOffset && next.stationaryOffset == stationaryOffset) return;
     // Grow only with the underlying allocation. Toggling lights must
     // never double the working set or evict charts. Respect applications
     // reserving the remaining space for other work under a hard limit.
-    const auto offset = withReplay && !device.allocationLimit ? next.replayOffset(budget,device.maxStorageRange) : 0u;
-    const auto tail = next.linkOffset ? cards::maskBytes : next.stationaryOffset ? cards::stationaryBytes : 0u;
-    const auto attributes = VkDeviceSize(next.capacity)*(surfaceBytes+tail+(offset ? sizeof(uint32_t) : 0u));
+    // A mesh-only rig and a rig with mobile sources are mutually
+    // exclusive. They may share the space following visibility links.
+    const auto offset = (withReplay || next.stationaryOffset) && !device.allocationLimit ?
+        next.replayOffset(budget,device.maxStorageRange) : 0u;
+    const auto tail = next.stationaryOffset ? cards::stationaryBytes : offset ? sizeof(uint32_t) : 0u;
+    const auto attributes = VkDeviceSize(next.capacity)*(surfaceBytes+(next.linkOffset ? cards::maskBytes : 0u)+tail);
     const auto history = VkDeviceSize(next.capacity)*lightingBytes;
     auto replacement = std::make_shared<SurfaceAllocation>(device);
     auto fallback = [&] {
@@ -192,7 +196,7 @@ void SurfaceCache::reserve(Device& device, std::span<const Draw> draws, bool sta
     std::cout << "Surface cache: " << pages << " pages, " << samples << " mesh samples, "
               << capacity << " instance texels, "
               << (attributes+2*history+atlasBytes)/1048576.0 << " MiB, " << requested << " requested"
-              << (offset ? ", mesh shadow replay" : "") << '\n';
+              << (stationaryOffset ? ", stationary lights" : offset ? ", mesh shadow replay" : "") << '\n';
 }
 
 void SurfaceCache::map(Device& device, SurfaceFrame& frame, const RenderScene& scene, std::span<const Draw> draws,
@@ -414,6 +418,11 @@ void SurfaceCache::prepare(Device& device, SurfaceFrame& frame, VkDescriptorSet 
     // application has used the path tracer or skipped a frame since then.
     const auto firstMobile = std::ranges::find(lights.points,true,&PointLight::moving);
     stationaryCount = firstMobile == lights.points.end() ? 0u : uint32_t(firstMobile-lights.points.begin());
+    // Retaining the fixed prefix must leave a unique visibility bit
+    // for every remaining emitter. Otherwise use the ordinary replay.
+    if (allowLinks && stationaryCount && (lights.points.size() > 31 ||
+        !std::ranges::all_of(firstMobile,lights.points.end(),[](const auto& p) { return p.moving && !p.mesh.count; })))
+        stationaryCount = 0;
     // Every eligible mesh source owns a distinct bit. Changes to this
     // set, including sun motion and lamp type, invalidate the capture via
     // LightState::tracks. Never interpret old words using a new layout.
@@ -490,7 +499,7 @@ void SurfaceCache::prepare(Device& device, SurfaceFrame& frame, VkDescriptorSet 
     // The full pass records the FP32 prefix in source order. Any geometry,
     // sun, material or profile change must write a new checkpoint before
     // we can use this shortcut again, even if a beam is moving as well.
-    reuseStationary = stationaryOffset && stationaryCount && movingLights &&
+    reuseStationary = stationaryOffset && stationaryCount && movingLights && !sampledLast &&
                       !sceneChanged && !newTextures && !solarStep;
     // With only mobile emitters in flight, every fixed receiver can
     // test both ends of the step from its stored world position. Reuse

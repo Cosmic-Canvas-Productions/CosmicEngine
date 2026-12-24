@@ -1307,13 +1307,16 @@ void constrainedShadows() {
 // receiver. Compare the first dense resolve and both beam endpoints
 // with an independent renderer that always recaptures every chart.
 void heldLighting() {
+    enum class Lamps { Interleaved, Suffix, Capped };
     const auto model=panels(true);
     auto geometry=model.geometry();
     const std::vector<MeshPrimitive> parts{model.primitive(0),model.primitive(1)};
     geometry.deformation=std::make_shared<DeformationLayout>(
         geometry.vertices,geometry.indices,parts,std::array{0u});
     const auto programs=shaders(geometry);
-    for (auto mode : {RayMode::Automatic,RayMode::Software}) {
+    for (auto mode : {RayMode::Automatic,RayMode::Software})
+    for (auto order : {Lamps::Interleaved,Lamps::Suffix,Lamps::Capped}) {
+        const bool suffix = order != Lamps::Interleaved;
         RenderScene scene({model.mesh(0),model.mesh(1)},parts,{opaque(0)},geometry.deformation,geometry.library);
         scene.add(0,glm::mat4(1),std::array{0u});
         const auto place=glm::translate(glm::mat4(1),{0,0,-1});
@@ -1330,6 +1333,7 @@ void heldLighting() {
         Renderer local(OffscreenTarget{96,64},geometry,programs,opts);
         opts.localSurfaceUpdates=false;
         Renderer full(OffscreenTarget{96,64},geometry,programs,opts);
+        if (order==Lamps::Capped) local.setAllocationLimit(512ull<<20);
         // Keep a fixed light after the mobile one. Losing its random
         // sample when the mobile source goes out of range is also a bug.
         std::array lights{
@@ -1340,9 +1344,13 @@ void heldLighting() {
         view.lighting.sunLux=view.lighting.skyLux=0;
         view.lighting.ev100=8;
         view.lighting.points=lights;
+        if (suffix) {
+            std::swap(lights[1],lights[2]);
+            view.lighting.sunLux=300;
+        }
         std::vector<uint32_t> far;
         for (unsigned step=0;step<35;++step) {
-            lights[1].position.x=.375f*std::abs(17.f-step);
+            lights[suffix ? 2 : 1].position.x=.375f*std::abs(17.f-step);
             const bool bend=step==1 || step==2 || step==30;
             if (bend) {
                 std::array<DeformedVertex,4> pose{};
@@ -1360,6 +1368,9 @@ void heldLighting() {
                 require(stats.receiverLightCulling && stats.relitLights==1 && !stats.lampRays,
                         "Held poses lost local light culling");
             if (bend) require(stats.lampRays,"Moving character did not resume lamp sampling");
+            const bool settled=step>3 && step!=30 && step!=31;
+            require(stats.reusedLightCount==(settled && order==Lamps::Suffix ? 2u : 0u),
+                    "Unexpected stationary prefix across a pose, light order or memory limit");
         }
     }
 }

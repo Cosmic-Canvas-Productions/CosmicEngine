@@ -112,7 +112,7 @@ ShaderPair shaders(const Geometry& geometry) {
             .groupedBroad = groupedBroadCS, .groupedSheet = groupedSheetCS,
             .groupedSharpSheet = groupedSharpSheetCS, .selectMotion = selectMotionCS,
             .groupedSharp = groupedSharpCS, .fixedEmitterReplay = true, .partitionedTriangles = true,
-            .selectInvalidated = true, .groupedCoat = groupedCoatCS,
+            .selectInvalidated = true, .groupedCoat = groupedCoatCS, .stationaryWithLinks = true,
         },
         .software = {
             .lighting = swrayLightingPS, .overlay = swrayOverlayPS, .reference = swreferencePS,
@@ -123,7 +123,7 @@ ShaderPair shaders(const Geometry& geometry) {
             .rawCacheOverlay = swrawCacheOverlayPS, .indexedLayers = true,
             .cacheInspector = swcacheInspectPS, .selectReceivers = selectReceiversCS,
             .stationaryIrradiance = true, .tracedSun = true, .voxelLighting = swrayVoxelLightingPS,
-            .voxelOverlay = swrayVoxelOverlayPS,
+            .voxelOverlay = swrayVoxelOverlayPS, .stationaryWithLinks = true,
         },
         .cutoutShadowVertex = cutoutShadowVS,
         .cutoutShadowFragment = cutoutShadowPS,

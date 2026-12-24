@@ -76,6 +76,7 @@ void embeddedPrograms() {
             "Standard direct lighting should handle every material in one draw");
     for (const auto* rays : {&pack.rays,&pack.software}) {
         require(rays->tracedSun,"Standard ray pipelines should release the raster shadow");
+        require(rays->stationaryIrradiance && rays->stationaryWithLinks,"Missing stationary lamp checkpoint");
         require(reads(rays->gather,3,0) && !reads(rays->filteredLighting,3,0) && !reads(rays->filteredLighting,2,10),
                 "Filtered composition must consume the reconstructed light without tracing or reading AO again");
         for (auto program : {rays->lighting,rays->overlay,rays->voxelLighting,rays->voxelOverlay,

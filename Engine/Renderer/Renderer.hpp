@@ -165,6 +165,9 @@ struct RayShaders {
     // the narrow sheet queue layout. Both stages must honor bit 4
     // in the specialization mask for disjoint ownership.
     std::span<const uint32_t> groupedCoat{};
+    // Save stationary light prefixes alongside deformation visibility
+    // links. The mobile suffix must have distinct source bits.
+    bool stationaryWithLinks{};
 };
 
 // A textured pipeline may check its material ABI once per immutable

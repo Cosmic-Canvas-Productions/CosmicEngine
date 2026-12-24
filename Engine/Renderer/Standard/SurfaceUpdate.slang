@@ -269,7 +269,9 @@ void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     uint initialStream = rng.stream;
     float3 sun = 0;
     bool retained = (update.stationary & 1u) != 0;
-    if (retained) {
+    // A posed lamp prefix excludes the sun. Re-evaluate the solar
+    // term exactly as in the dense resolve before adding it separately.
+    if (retained && !keepLamp) {
         solarVisibility = float(captureBuffer.Load(address*32+20) >> 24) / 255.0;
         links = 0;
     } else if (orbit) {
@@ -295,6 +297,13 @@ void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         float3 energy = keepLamp ? float3(0) : sun*(solarResponse/max(lampResponse,1e-8));
         uint proof = rng.stream != initialStream ? solarPair : 0u;
         addEmitters(energy,texel.position,m,update.points,rng,sources,links,replay,packed,address,fixedCard,proof);
+        if (retained && fixedCard && update.links != 0) {
+            // The analytic suffix is evaluated relative to firstMobile.
+            // Replace just its source bits. Keep the sun, mesh masks and
+            // packed area samples for the next deformation replay.
+            uint suffix = (1u << update.points) - (1u << update.firstMobile);
+            links = (captureBuffer.Load(linkAddress) & ~suffix) | (links << update.firstMobile);
+        }
         if (fixedCard && update.replayOffset != 0) captureBuffer.Store(update.replayOffset + address*4,proof);
         if (keepLamp) captureBuffer.Store(linkAddress,packLamp(energy/pi));
         direct = (energy/pi)*lampResponse;

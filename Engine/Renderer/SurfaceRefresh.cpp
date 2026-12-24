@@ -55,7 +55,11 @@ Reservation reserve(std::span<const SurfaceAtlas::Range> ranges, std::span<const
     const auto target = current ? need+std::max<uint64_t>(need/8,4096) : (need+1023)/1024*1024;
     const auto capacity = current >= need ? current : std::min(enable ? linked : keep ? fixed : dense,target);
     const auto tail = uint32_t(capacity*surfaceBytes);
-    return {demand,uint32_t(capacity),enable ? tail : 0u,keep ? tail : 0u};
+    // Mixed scenes cannot trade a visibility mask, a resident chart or
+    // even capacity slack for the checkpoint. Place it after the masks.
+    const bool paired = enable && stationary && capacity <= limit(surfaceBytes+maskBytes+stationaryBytes);
+    return {demand,uint32_t(capacity),enable ? tail : 0u,
+            paired ? uint32_t(tail+maskBytes*capacity) : keep ? tail : 0u};
 }
 
 namespace {
