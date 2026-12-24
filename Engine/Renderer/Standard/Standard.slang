@@ -332,14 +332,7 @@ float3 directReceiver(RadiancePath path, float2 pixel, inout SampleSequence rng)
         value += evaluateDirect(b,solarAxis(),sourceCap()) * solarTint() * grid[0].photometry.x *
                  sunVisibility(p,side,sampleRotation(pixel)) * pathBeam(p,solarAxis(),150);
     }
-#ifdef COSMIC_VOXEL
     value += environmentLight(b,p,hit.face,hit.rough,1,solarTint()*grid[0].photometry.x);
-#else
-    float4 table = ggxResponse(b.nv,hit.rough);
-    float3 diffuse = broadAlbedo(b.f0,b.diffuse,table) * diffuseSky(b.n);
-    float3 specular = skyLookup(reflect(-b.v,b.n),hit.rough*9) * singleAlbedo(b.f0,table.xy);
-    value += (diffuse+specular)*grid[0].photometry.y;
-#endif
     return pathResult(path,value,rng);
 }
 

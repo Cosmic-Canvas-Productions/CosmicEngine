@@ -564,6 +564,80 @@ void checkSolarHighlights() {
         }
     }
 }
+// Looking down at a surface from the reflected eye must agree with
+// seeing it in a pane. A strongly absorbing slab isolates the first
+// reflection, whose Fresnel factor we compute independently per pixel.
+void checkPaneLighting() {
+    const std::array<Vertex,4> floor{{
+        {{-4,-1,4},{0,1,0},{}},{{4,-1,4},{0,1,0},{}},
+        {{4,-1,-4},{0,1,0},{}},{{-4,-1,-4},{0,1,0},{}}}};
+    const std::array<Vertex,4> mirror{{
+        {{-1,-.6f,-.8f},{0,-.8f,.6f},{}},{{1,-.6f,-.8f},{0,-.8f,.6f},{}},
+        {{1,.6f,.8f},{0,-.8f,.6f},{}},{{-1,.6f,.8f},{0,-.8f,.6f},{}}}};
+    const std::array indices{0u,1u,2u,0u,2u,3u};
+    const std::array meshes{MeshSource{floor,indices},MeshSource{mirror,indices}};
+    constexpr Texel color{217,171,105,255}, surface{128,128,154,0}, leaf{128,128,154,130};
+    const std::array layers{TextureLayer{{1,color},{1,surface}},TextureLayer{{1,color},{1,leaf}}};
+    const std::array materials{glass(0,{2,.1f,600}),opaque(0),textile(0,{.85f}),foliage(1),
+                               opaque(0,{.wettable = 1})};
+    Model model(meshes,layers,materials,0);
+    const auto geometry = model.geometry();
+    const auto programs = shaders(geometry);
+    RendererOptions opts;
+    opts.path = RenderPath::Visibility;
+    opts.gi = GlobalIllumination::Environment;
+    opts.optics = false;
+    opts.ambient = AmbientMode::Off;
+    opts.antialiasing = AntiAliasing::Off;
+    opts.validate = true;
+    opts.pipelineCacheDirectory = "NormalPipelines";
+    Result capture;
+    constexpr float fov = .48f;
+    const double scale = std::tan(.5*fov)/side;
+    bool matched = true;
+    for (auto mode : {RayMode::Automatic,RayMode::Software}) {
+        opts.rays = mode;
+        Renderer renderer(OffscreenTarget{side,side},geometry,programs,opts);
+        for (uint32_t m = 1; m < materials.size(); ++m) {
+            auto scene = model.createScene();
+            scene->add(0,glm::mat4(1),std::array{m});
+            const auto render = [&](vec3 eye) {
+                View view{eye,{0,0,0},fov};
+                view.lighting.sunLux = 0;
+                view.lighting.film.coverage = 1;
+                view.lighting.film.absorption = {400,800,1200};
+                view.cut = true;
+                if (!renderer.render(view,*scene,capture.path.c_str()))
+                    throw std::runtime_error("Missing glass reflection capture");
+                return LinearCapture(capture.path,side,side);
+            };
+            // Reflect (0,0,2) across the plane with normal (0,-.8,.6).
+            const auto direct = render({0,1.92f,.56f});
+            scene->add(1,glm::mat4(1),std::array{0u});
+            const auto reflected = render({0,0,2});
+            double sum = 0, error = 0;
+            for (unsigned y = side/4; y < 3*side/4; ++y) {
+                for (unsigned x = side/4; x < 3*side/4; ++x) {
+                    const double u = (2.*x+1-side)*scale, v = (side-1.-2*y)*scale;
+                    const double a = (.6+.8*v)/std::sqrt(1+u*u+v*v);
+                    const double b = std::sqrt(1-(1-a*a)/4);
+                    const double rs = (a-2*b)/(a+2*b), rp = (b-2*a)/(b+2*a);
+                    // The mirror reverses the vertical image axis.
+                    for (int c = 0; c < 3; ++c) {
+                        const double target = .5*(rs*rs+rp*rp)*direct.rgb[(side-1-y)*side+x][c];
+                        sum += target;
+                        error += std::abs(target-reflected.rgb[y*side+x][c]);
+                    }
+                }
+            }
+            std::cout << "Pane " << (mode == RayMode::Automatic ? "auto " : "software ")
+                      << std::array{"glass","dry","cloth","leaf","wet"}[m] << " relative error " << error/sum << std::endl;
+            matched &= sum > 0 && error < .01*sum;
+        }
+    }
+    if (!matched) throw std::runtime_error("Pane reflection disagrees with the reflected eye");
+}
+
 } // namespace
 
 void checkNormalFrames() {
@@ -575,6 +649,7 @@ void checkNormalFrames() {
     checkStaticDetail();
     checkHighlights();
     checkSolarHighlights();
+    checkPaneLighting();
     SDL_Quit();
     if (Renderer::validationErrors()) throw std::runtime_error("Validation error on normal frames");
 }
