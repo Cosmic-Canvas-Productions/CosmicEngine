@@ -81,11 +81,13 @@ void rayPartitions() {
         {{-10,-1,0},{0,0,1}},{{-9,-1,0},{0,0,1}},{{-10,1,0},{0,0,1}},
         {{9,-1,0},{0,0,1}},{{10,-1,0},{0,0,1}},{{10,1,0},{0,0,1}}}};
     std::vector<uint32_t> indices{0,1,2};
-    for (const auto count : {1u,1502u}) {
+    // Include gaps at the midpoint, off the uniform grid and at either
+    // extreme of a detailed packet. Both boxes should stay tight.
+    for (const auto sizes : std::array<glm::uvec2,5>{{{1,1},{1502,1502},{1387,1617},{1,6300},{6300,1}}}) {
         indices.resize(3);
         for (auto i : {0u,3u})
-            for (unsigned j=0;j<count;++j) indices.insert(indices.end(),{i,i+1,i+2});
-        const MeshRange range{3,6*count};
+            for (unsigned j=0;j<sizes[i/3];++j) indices.insert(indices.end(),{i,i+1,i+2});
+        const MeshRange range{3,3*(sizes.x+sizes.y)};
         std::array primitives{MeshPrimitive{range,bounds}};
         Geometry source{vertices,indices};
         auto draw=Draw{range};
@@ -94,7 +96,8 @@ void rayPartitions() {
         const auto plan=vk::RayPartitions::plan(source);
         const auto choice=plan.select(std::span(&draw,1),UINT32_MAX);
         const auto pieces=plan.parts(draw,choice);
-        require(pieces.size()>=2 && pieces[0].firstIndex==3,"Missed a disjoint primitive");
+        require(pieces.size()==2 && pieces[0].firstIndex==3 && pieces[0].indexCount==3*sizes.x,
+                "A partition straddled disconnected islands");
         uint32_t first=3;
         for (const auto& piece : pieces) {
             require(piece.firstIndex==first && piece.indexCount && piece.indexCount%3==0,
@@ -115,7 +118,7 @@ void rayPartitions() {
         mismatch.primitiveIndex=UINT32_MAX;
         require(plan.parts(mismatch,choice).size()==1,"Unknown primitive acquired partitions");
         require(!plan.select(std::vector<Draw>(8192,draw),UINT32_MAX).extra,"Unbounded crowd expansion");
-        if (count==1) {
+        if (sizes.x+sizes.y==2) {
             source.deformation=std::make_shared<DeformationLayout>(vertices,indices,primitives,std::array{0u});
             require(vk::RayPartitions::plan(source).parts(draw,choice).size()==1,"Split a deformable primitive");
             source.deformation.reset();

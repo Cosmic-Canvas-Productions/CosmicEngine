@@ -14,6 +14,8 @@ constexpr uint32_t maxTriangles = 2u << 20;
 static_assert(maxTriangles <= (1u << 23)); // Available triangle base bits.
 constexpr uint32_t maxExtraInstances = 4096;
 constexpr uint32_t maxParts = 128;
+constexpr uint32_t coarseSteps = 384;
+static_assert(coarseSteps%2 == 0);
 
 float area(const Bounds& box) {
     const auto d = box.upper-box.lower;
@@ -28,7 +30,7 @@ void extend(Bounds& box, const Bounds& other) {
 struct Step {
     Bounds box;
     float cost;
-    uint32_t previous;
+    uint32_t previous, end;
 };
 
 // Minimize the sum of box surface areas plus a per-instance charge.
@@ -45,25 +47,66 @@ struct Planner {
         if (!extra || count > triangles || !intervals) return;
         // Exact cuts on small pieces. On detailed meshes use coarse
         // contiguous blocks to bound the quadratic search.
-        const auto steps = count <= 2048 ? count : 384u;
-        // Spread the remainder across all blocks. Evenly spaced seams
-        // (e.g. two equal pieces) still land exactly on block boundaries.
-        const auto cut = [&](uint32_t i) { return uint32_t(uint64_t(i)*count/steps); };
+        const auto steps = count <= 2048 ? count : coarseSteps;
+        // A detailed mesh often has many small gaps. Charge more for
+        // each extra structure to limit the cost of the larger top level.
+        if (steps < count) charge *= 4;
+
+        // Keep even seams, including the midpoint. For each pair of
+        // coarse blocks, put their shared boundary at the largest gap
+        // between consecutive triangle boxes. A connected sequence
+        // keeps the ordinary equal split. No sorting or index changes.
+        const auto stream = source.indices.subspan(mesh.firstIndex,mesh.indexCount);
+        const auto read = [&](uint32_t t, Bounds& box) {
+            const auto a = stream[3*t], b = stream[3*t+1], c = stream[3*t+2];
+            if (std::max({a,b,c}) >= source.vertices.size()) return false;
+            const auto p = source.vertices[a].position;
+            const auto q = source.vertices[b].position;
+            const auto r = source.vertices[c].position;
+            box = {glm::min(p,glm::min(q,r)),glm::max(p,glm::max(q,r))};
+            return true;
+        };
         triangles -= count;
         path.resize(steps+1);
         path[0].cost = 0;
+        path[0].end = 0;
+        for (uint32_t i=1;i<=steps;) {
+            auto& left = path[i];
+            const auto start = path[i-1].end;
+            if (steps==count) {
+                if (!read(start,left.box)) return;
+                left.end = i;
+                ++i;
+                continue;
+            }
+
+            auto& right = path[i+1];
+            const auto middle = uint32_t(uint64_t(i)*count/steps);
+            right.end = uint32_t(uint64_t(i+1)*count/steps);
+            Bounds block;
+            if (!read(start,block)) return;
+            auto last = block;
+            float best = 0;
+            left.end = middle;
+            for (auto k=start+1;k<right.end;++k) {
+                Bounds box;
+                if (!read(k,box)) return;
+                const auto gap = glm::max(glm::max(last.lower-box.upper,box.lower-last.upper),glm::vec3(0));
+                const auto distance = glm::dot(gap,gap);
+                if (distance>best || (k==middle && best==0)) {
+                    left.end = k;
+                    left.box = block;
+                    right.box = box;
+                    best = distance;
+                } else if (k>left.end) extend(right.box,box);
+                extend(block,box);
+                last = box;
+            }
+            i+=2;
+        }
         Bounds whole{};
-        const auto stream = source.indices.subspan(mesh.firstIndex,mesh.indexCount);
         for (uint32_t i=1;i<=steps;++i) {
             auto& step = path[i];
-            const auto first = cut(i-1);
-            const auto end = cut(i);
-            for (auto k=3*first;k<3*end;++k) {
-                if (stream[k] >= source.vertices.size()) return;
-                const auto p = source.vertices[stream[k]].position;
-                if (k==3*first) step.box = {p,p};
-                else extend(step.box,{p,p});
-            }
             if (i==1) whole = step.box;
             else extend(whole,step.box);
             step.cost = area(whole)+charge;
@@ -93,7 +136,7 @@ struct Planner {
         output.resize(start+parts);
         auto end = mesh.indexCount;
         for (auto i=steps;i;i=path[i].previous) {
-            const auto begin = cut(path[i].previous)*3;
+            const auto begin = path[path[i].previous].end*3;
             output[start+(--parts)] = {mesh.firstIndex+begin,end-begin};
             end = begin;
         }
