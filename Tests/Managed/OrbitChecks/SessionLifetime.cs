@@ -21,6 +21,7 @@ internal static partial class Checks
         var process=Process.GetCurrentProcess();
         var samples=new List<object>();
         var launches=new List<double>();
+        var starts=new List<object>();
         var stops=new List<double>();
         using var report=File.CreateText(Path.Combine(folder,"Lifetime.log"));
         report.AutoFlush=true;
@@ -104,12 +105,22 @@ internal static partial class Checks
         async Task Begin()
         {
             long first=0;
+            uint samples=0,phase=0;
+            void Measure(WorldView view,RenderQueue.Presentation frame)
+            {
+                if (first!=0 || frame.Frame.Stamp.Generation!=s.Project.State.Revision.Generation) return;
+                samples=frame.Request.Draw.Samples;
+                phase=frame.Stats.ViewPhase;
+                starts.Add(new{samples,phase,frame.DrawMs,view.Delivery.RequestTick,
+                    ShownTick=frame.Frame.Stamp.Tick,view.Delivery.ArrivalTick});
+            }
             void Presented(WorldView view)
             {
                 if (first==0 && view.Shown.Stamp.Generation==s.Project.State.Revision.Generation)
                     first=view.LastPresented;
             }
             game.Presented+=Presented;
+            if (preset!=null) game.Sample+=Measure;
             var stamp=Stopwatch.GetTimestamp();
             try
             {
@@ -117,9 +128,11 @@ internal static partial class Checks
                 Require(s.State.Playing && s.Player.Stream.Running,"Play failed. "+string.Join(" / ",messages));
                 await Until(()=>game.Failed || first!=0,"Missing game view");
                 Require(!game.Failed,"Game failed.");
+                if (preset!=null) Require(samples==1 && phase==0,
+                    $"First live Play frame accumulated {samples} samples at phase {phase}.");
                 launches.Add(Stopwatch.GetElapsedTime(stamp,first).TotalMilliseconds);
             }
-            finally {game.Presented-=Presented;}
+            finally {game.Presented-=Presented;game.Sample-=Measure;}
         }
         async Task End()
         {
@@ -206,7 +219,7 @@ internal static partial class Checks
             await End();
             await Task.Delay(500);
             Memory("Returned to Edit",true);
-            File.WriteAllText(Path.Combine(folder,"Samples.json"),JsonSerializer.Serialize(new{launches,stops,intervals,worker,transfer}));
+            File.WriteAllText(Path.Combine(folder,"Samples.json"),JsonSerializer.Serialize(new{launches,starts,stops,intervals,worker,transfer}));
             if (gpu!=null && passes!=null)
             {
                 var arrivals=delivery!;

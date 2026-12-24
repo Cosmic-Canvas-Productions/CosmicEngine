@@ -252,11 +252,14 @@ internal sealed partial class WorldView : IDisposable
         if (!state.Playing && Settings.Shading==Shading.Lit && light==null) flags|=DisplayRequest.SettleLighting;
         if (trace) flags|=DisplayRequest.Reference;
         flags|=(uint)LightingGroup<<(int)DisplayRequest.LightGroupShift;
+        // Live cuts get the same single submission as Player. Resolving a
+        // frozen tick eight times delays every Play start and level change.
+        bool live=state.Playing && !snapshot;
         var request=new DisplayRequest((uint)renderWidth,(uint)renderHeight,flags,
             trace ? (refine ? PathBatch() : 1u) :
-            Settings.Shading!=Shading.Lit || light!=null || interactive ? 1u :
+            Settings.Shading!=Shading.Lit || light!=null || interactive || live ? 1u :
             reset || snapshot ? 8u :
-            state.Playing || Navigating || transform.Object!=0 ? 1u : 3u,camera.GetValueOrDefault(),pick.GetValueOrDefault());
+            Navigating || transform.Object!=0 ? 1u : 3u,camera.GetValueOrDefault(),pick.GetValueOrDefault());
         var pose=!state.Playing && gesture==null && Audition?.Root.Expected==state.Revision ? Audition : null;
         queue.Submit(channel,new(request,state.Revision,CameraVersion,Game,pose?.Root ?? transform,Settings.Style|(profiling ? 65536u : 0),extendPick,
             pickSequence,pendingProbe,state.Playing ? null : excluded,pose,Lighting:light,Accumulate:refine,
