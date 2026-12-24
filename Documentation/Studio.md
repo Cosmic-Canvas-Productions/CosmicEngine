@@ -125,6 +125,8 @@ Click **Compare** to put the last real-time frame on the left and the progressiv
 
 Open **Save** on the progress panel or use the view menu. **Save frame as PNG…** captures the displayed image at the moment you click, including the display lens and tone mapping. **Save linear EXR…** becomes available when the selected sample count finishes. It saves 32-bit floating-point RGB before display optics and tone mapping, including values above white, camera gain and sample metadata. You can continue sampling after export. Inspecting a surface or box-selecting in the current still preserves the image and the sample count. Changing the camera or editing the world starts a new image.
 
+Switching tabs can lend the renderer to another view to limit GPU memory use. If that happens, the tab keeps its last displayed image and restarts tracing when you return. Wait for the selected sample count to finish again before saving a linear EXR. Save a long render before leaving the tab to avoid waiting for a second pass.
+
 Both formats exclude editor overlays. During a comparison the meter and both exports use the entire path-traced frame. To reproduce a saved Game camera or capture real-time lighting as EXR, use the [central Player](Renderer.md#compare-a-saved-scene).
 
 ## Light a scene

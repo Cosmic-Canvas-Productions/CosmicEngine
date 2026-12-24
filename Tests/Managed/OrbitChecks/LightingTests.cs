@@ -135,6 +135,25 @@ internal static partial class Checks
                 await scene.SaveReference(after);
                 Require(File.ReadAllBytes(before).SequenceEqual(File.ReadAllBytes(after)),
                     "Inspection changed the linear still");
+                // Switch back as soon as the worker has been assigned this
+                // display. Do not edit the returning camera to trigger a draw.
+                int lent=host.Queue.Transfers;
+                int devices=host.Queue.Allocations;
+                host.Dock.Show("game");
+                host.Game.SetCamera(null);
+                await Until(()=>host.Queue.Transfers>lent || host.Game.Failed,"Missing still display transfer",30);
+                Require(!host.Game.Failed,"Failed to switch away from the traced view");
+                host.Dock.Show("scene");
+                await Flush();
+                await Frame(scene,"ReturnedTrace");
+                var returned=Path.Combine(folder,"ReturnedTrace.exr");
+                await scene.SaveReference(returned);
+                Require(scene.PathSamples==8 && scene.HasComparison && scene.Shown.Camera==original &&
+                    !s.Dirty && File.ReadAllBytes(before).SequenceEqual(File.ReadAllBytes(returned)),
+                    "A round trip through Game changed the Scene still");
+                Require(host.Queue.Allocations==devices && host.Queue.Transfers==lent+2,
+                    "Returning to the completed still opened a second renderer");
+                Console.WriteLine("Recovered the exact linear still after lending its display to Game");
                 Click(scene.CompareStill);
                 Require(scene.Comparing,"Scene comparison was unavailable");
                 var pan=new Mouse(scene.Area,MouseButton.Middle);

@@ -116,7 +116,10 @@ internal sealed class RenderQueue : IDisposable
             for (int i=hidden.Count-1;i>=0;i--)
             {
                 var previous=hidden[i];
-                if (!previous.OwnsDisplay || previous.Retired || previous.Waiting!=null ||
+                // A tab can be hidden again before its first draw on a
+                // borrowed display completes. Deliver checks ownership
+                // before transferring the display back to the waiting tab.
+                if ((!previous.OwnsDisplay && !previous.Busy) || previous.Retired || previous.Waiting!=null ||
                     previous.Request.Draw.Width!=request.Draw.Width || previous.Request.Draw.Height!=request.Draw.Height)
                     continue;
                 uint changed=(previous.Busy ? previous.Request.Style : previous.Style)^request.Style;

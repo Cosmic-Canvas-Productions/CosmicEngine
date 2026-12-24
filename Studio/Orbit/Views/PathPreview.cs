@@ -12,6 +12,9 @@ internal sealed partial class WorldView
         !session.Options.Raster && !Settings.Raster;
     private bool deviceCanTrace;
     private uint previousBatch;
+    // A hidden tab can lend its native display and keep its last bitmap.
+    // The bitmap cannot supply the linear image or continue a sequence.
+    private bool MissingReference=>PathSamples!=0 && !channel.OwnsDisplay;
     private bool MorePaths=>PathGoal>PathSamples && PathSamples!=0;
     private readonly TextBlock pathCount=Label("",12,Fore,true);
     private readonly ProgressBar pathProgress=new(){Height=3,Minimum=0,ShowProgressText=false,Foreground=Warn,Background=Rule};

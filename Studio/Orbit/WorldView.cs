@@ -16,7 +16,7 @@ internal sealed partial class WorldView : IDisposable
     internal ulong Displayed {get; private set;}
     internal Pose? Orbit {get; private set;}
     internal bool Loaded => image.HasFrame;
-    internal bool Settled=>Loaded && !MorePaths && !channel.Busy && !dirty && pick==null && Displayed==CameraVersion &&
+    internal bool Settled=>Loaded && !MorePaths && !MissingReference && !channel.Busy && !dirty && pick==null && Displayed==CameraVersion &&
         Shown.Stamp==session.Project.State.Revision;
     internal int Presentations {get; private set;}
     internal long FirstPresented {get; private set;}
@@ -224,7 +224,7 @@ internal sealed partial class WorldView : IDisposable
         if (pick!=null && pickStamp!=state.Revision) ResetPicks();
         if (pick!=null && !state.Playing && Shown.Stamp==state.Revision && InspectDisplay()) return;
         bool clean=!dirty && Shown.Stamp==state.Revision && pick==null;
-        if (clean && !MorePaths) return;
+        if (clean && !MorePaths && !MissingReference) return;
         if (SkipFrame(state)) return;
         // Use the state at submission. Session notifications can precede
         // or follow the first request for a newly installed document.
