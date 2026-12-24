@@ -375,7 +375,7 @@ internal sealed partial class WorldView : IDisposable
         // Only a live, high-resolution Game view needs room for a
         // previous draw to finish while publishing the next frame.
         bool rotate=Game && session.Player.Stream.Running && result.Pixels.Length>=2*1024*1024;
-        image.Present(new(renderWidth,renderHeight),result.Pixels,rotate);
+        image.Present(new(renderWidth,renderHeight),result.Pixels,rotate,result.Images);
         LastPresented=Stopwatch.GetTimestamp();
         LastTransferMs=Stopwatch.GetElapsedTime(start,LastPresented).TotalMilliseconds;
         MeasureImage(result);

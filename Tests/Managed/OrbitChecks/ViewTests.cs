@@ -86,6 +86,7 @@ internal static partial class Checks
     {
         var image=new FrameImage();
         var still=new FrameImage();
+        var peer=new FrameImage();
         var storage=new DisplayPixels.Storage();
         static byte[] Read(FrameImage target)
         {
@@ -116,8 +117,40 @@ internal static partial class Checks
             Present(47,0xff900000,true);
             Require(first.AsSpan().SequenceEqual(Read(still)) && third.AsSpan().SequenceEqual(Present(53,0xff002030,false)),
                 "Resize or transfer invalidated a retained frame.");
+            still.Release();
+            void Share(FrameImage a,FrameImage b,uint value,bool closeFirst=false)
+            {
+                long before=a.Copies+b.Copies;
+                using var batch=new FrameImage.Delivery();
+                var pixels=new uint[47*31];
+                pixels.AsSpan().Fill(value);
+                fixed (uint* p=pixels)
+                {
+                    var current=storage.Publish((nint)p,pixels.Length);
+                    try {a.Present(new(47,31),current,true,batch);}
+                    finally {storage.Invalidate();}
+                    // Once the first reader accepts, even closing it must
+                    // leave the publication alive for the next reader.
+                    if (closeFirst) a.Release();
+                    b.Present(new(47,31),current,true,batch);
+                }
+                Require(a.Copies+b.Copies==before+1 && b.Transfer==default,"Repeated a shared display read.");
+                if (!closeFirst) Require(Read(a).AsSpan().SequenceEqual(Read(b)),"Shared pixels disagree.");
+            }
+            Share(image,peer,0xff900000);
+            Share(peer,image,0xff008000);
+            Share(image,peer,0xff900000);
+            Require(image.HasSpare && peer.HasSpare,"Lost a rotating bitmap on a reader order change.");
+            Present(47,0xff008000,false);
+            Require(first.AsSpan().SequenceEqual(Read(peer)),"An independent view overwrote a shared frame.");
+            Share(peer,image,0xff008000);
+            peer.MoveFrameTo(still);
+            Present(47,0xff900000,true);
+            Share(image,peer,0xff900000,true);
+            Require(second.AsSpan().SequenceEqual(Read(still)) && first.AsSpan().SequenceEqual(Read(peer)),
+                "Closing or resizing a sibling invalidated a retained frame.");
         }
-        finally {image.Release();still.Release();}
+        finally {image.Release();still.Release();peer.Release();}
     }
 
     private static async Task Views(StudioWindow host)
@@ -488,9 +521,17 @@ internal static partial class Checks
         second.Configure(game.Settings);
         await Until(()=>second.Failed || second.Loaded && second.Displayed==second.CameraVersion,"Second Game never rendered");
         Require(!second.Failed,"Second Game failed.");
+        var primaryImage=game.Area.Children.OfType<FrameImage>().Single();
+        var secondaryImage=second.Area.Children.OfType<FrameImage>().Single();
+        long copiesBefore=primaryImage.Copies+secondaryImage.Copies;
+        int shownBefore=game.Presentations+second.Presentations;
+        int sharedBefore=game.SharedFrames+second.SharedFrames;
         s.PauseResume();
-        await Until(()=>second.SharedFrames+game.SharedFrames>=10,"Identical previews were not coalesced");
-        int shared=second.SharedFrames+game.SharedFrames;
+        await Until(()=>second.SharedFrames+game.SharedFrames>=sharedBefore+10,"Identical previews were not coalesced");
+        int shared=second.SharedFrames+game.SharedFrames-sharedBefore;
+        int shown=game.Presentations+second.Presentations-shownBefore;
+        long copies=primaryImage.Copies+secondaryImage.Copies-copiesBefore;
+        Require(shown-copies>=10,$"Identical views made {copies} copies for {shown} presentations and {shared} joins.");
         second.Configure(second.Settings with {Size=ViewSize.Portrait,Statistics=false});
         await Until(()=>second.Displayed==second.CameraVersion,"Portrait preview");
         await Flush();
@@ -590,7 +631,7 @@ internal static partial class Checks
         var endMemory=process.PrivateMemorySize64/1048576d;
         s.PlayStop();
         await Flush();
-        File.WriteAllText(Path.Combine(folder,"PlayViews.json"),JsonSerializer.Serialize(new{screenCases,shared,resizeRender=resizing.Data,
+        File.WriteAllText(Path.Combine(folder,"PlayViews.json"),JsonSerializer.Serialize(new{screenCases,shared,shown,copies,resizeRender=resizing.Data,
             resizeLayout=Pace.Times(resizeMs),memoryMiB=new{startMemory,endMemory},hidden},Json));
     }
 }

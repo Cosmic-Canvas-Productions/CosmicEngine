@@ -73,7 +73,8 @@ internal sealed class RenderQueue : IDisposable
     }
     internal readonly record struct Presentation(Submission Request,DisplayFrame Frame,DisplayPixels Pixels,
         ReadOnlyMemory<UiTarget> Targets,double DrawMs,double TotalMs,ViewStatistics Stats,bool Shared,SurfacePoint Point,
-        CanvasStatistics Canvas,ViewReadings Readings,double WaitMs,double PublishMs,double DispatchMs,bool Retained)
+        CanvasStatistics Canvas,ViewReadings Readings,double WaitMs,double PublishMs,double DispatchMs,bool Retained,
+        FrameImage.Delivery? Images=null)
     {
         internal CameraExposure Exposure=>Readings.Exposure;
     }
@@ -327,6 +328,9 @@ internal sealed class RenderQueue : IDisposable
         if (stop.IsCancellationRequested) return;
         channel.OwnsDisplay=failure==null;
         if (channel.Request.Game) games.Remove(channel);
+        // Do not retain native pixels in the shared image. A view may
+        // close during delivery or start rendering the next tick.
+        using var images=channel.Sharing.Count==0 ? null : new FrameImage.Delivery();
         // Shared readers consume the frame first. The owner may enqueue
         // the next tick during its final bitmap copy under a pixel lock.
         void Deliver(Channel reader)
@@ -351,7 +355,7 @@ internal sealed class RenderQueue : IDisposable
                     channel.Point,channel.Canvas,channel.Readings,
                     Stopwatch.GetElapsedTime(queued,Math.Max(queued,channel.Started)).TotalMilliseconds,
                     Stopwatch.GetElapsedTime(channel.Started,channel.Published).TotalMilliseconds,
-                    Stopwatch.GetElapsedTime(Math.Max(queued,channel.Ready),now).TotalMilliseconds,channel.Retained));
+                    Stopwatch.GetElapsedTime(Math.Max(queued,channel.Ready),now).TotalMilliseconds,channel.Retained,images));
             }
             catch (Exception e) {request.Probe?.Done.TrySetException(e);reader.Failed(e);}
             finally

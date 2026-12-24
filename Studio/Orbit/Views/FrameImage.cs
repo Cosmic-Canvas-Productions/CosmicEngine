@@ -9,10 +9,49 @@ namespace Cosmic.Studio;
 internal sealed class FrameImage : Image
 {
     internal bool HasFrame=>Source!=null;
-    internal bool HasSpare=>spare!=null;
+    internal bool HasSpare=>Current?.Spare!=null;
     private long ready;
-    private WriteableBitmap? spare;
 
+    // Each displayed image has one owner per view plus a temporary
+    // owner during shared delivery. A saved comparison can hold the
+    // old frame indefinitely. Only the last owner can recycle it.
+    internal sealed class Backing(WriteableBitmap bitmap)
+    {
+        private int owners=1;
+        internal WriteableBitmap Bitmap=bitmap;
+        internal WriteableBitmap? Spare;
+        internal bool Exclusive=>owners==1;
+
+        internal Backing Retain()
+        {
+            ++owners;
+            return this;
+        }
+
+        internal void Release(Backing? next=null)
+        {
+            if (--owners!=0) return;
+            Spare?.Dispose();
+            if (next!=null && next.Spare==null && next.Bitmap.PixelSize==Bitmap.PixelSize)
+                next.Spare=Bitmap;
+            else Bitmap.Dispose();
+        }
+    }
+
+    // One instance for one coalesced request on the UI thread. The
+    // first accepted view makes the copy, even if a sibling is stale.
+    internal sealed class Delivery : IDisposable
+    {
+        internal Backing? Published {get; private set;}
+        internal void Publish(Backing frame)=>Published=frame.Retain();
+        public void Dispose()
+        {
+            Published?.Release();
+            Published=null;
+        }
+    }
+
+    internal long Copies {get; private set;}
     internal long Paints {get; private set;}
     internal long Replaced {get; private set;}
     internal double LastPaintMs {get; private set;}
@@ -21,18 +60,20 @@ internal sealed class FrameImage : Image
     // A bitmap can be replaced before Avalonia records a draw. Repaints
     // of an unchanged bitmap are not new frames. This stops at UI drawing,
     // before compositor scheduling or physical output.
-    private sealed class TrackedImage(FrameImage owner,WriteableBitmap bitmap) : IImage
+    private sealed class TrackedImage(FrameImage owner,Backing frame) : IImage
     {
-        internal WriteableBitmap Bitmap {get; set;}=bitmap;
-        public Size Size=>Bitmap.Size;
+        internal Backing Frame {get; set;}=frame;
+        public Size Size=>Frame.Bitmap.Size;
         public void Draw(DrawingContext context,Rect sourceRect,Rect destRect)
         {
-            ((IImage)Bitmap).Draw(context,sourceRect,destRect);
+            ((IImage)Frame.Bitmap).Draw(context,sourceRect,destRect);
             if (owner.Source==this) owner.Painted();
         }
     }
 
-    private WriteableBitmap? Current=>(Source as TrackedImage)?.Bitmap;
+    private Backing? Current=>(Source as TrackedImage)?.Frame;
+    private static WriteableBitmap Create(PixelSize size)=>new(size,new(96,96),PixelFormat.Bgra8888,AlphaFormat.Opaque);
+
     private void Painted()
     {
         if (ready==0 || !HasFrame) return;
@@ -41,37 +82,58 @@ internal sealed class FrameImage : Image
         ready=0;
     }
 
-    internal void Present(PixelSize size,DisplayPixels pixels,bool rotate=false)
+    internal void Present(PixelSize size,DisplayPixels pixels,bool rotate=false,Delivery? delivery=null)
     {
         VerifyAccess();
-        var current=Current;
-        if (Source is TrackedImage image && image.Bitmap.PixelSize==size)
+        var image=Source as TrackedImage;
+        var current=image?.Frame;
+        bool same=current!=null && current.Bitmap.PixelSize==size;
+        Backing next;
+        if (delivery?.Published is {} shared)
         {
-            if (rotate)
-            {
-                // A draw may still be reading the last frame. Keep at most
-                // one spare, owned by this control and resized with it.
-                var next=spare??=new WriteableBitmap(size,new(96,96),PixelFormat.Bgra8888,AlphaFormat.Opaque);
-                Transfer=RenderQueue.Copy(next,pixels);
-                spare=image.Bitmap;
-                image.Bitmap=next;
-            }
-            else
-            {
-                ReleaseSpare();
-                Transfer=RenderQueue.Copy(image.Bitmap,pixels);
-            }
+            if (shared.Bitmap.PixelSize!=size) throw new InvalidOperationException("Shared display size changed.");
+            next=shared==current ? shared : shared.Retain();
+            Transfer=default;
         }
         else
         {
-            var next=new WriteableBitmap(size,new(96,96),PixelFormat.Bgra8888,AlphaFormat.Opaque);
-            try {Transfer=RenderQueue.Copy(next,pixels);}
-            catch {next.Dispose();throw;}
-            Source=new TrackedImage(this,next);
-            current?.Dispose();
-            ReleaseSpare();
+            // Reuse a spare across the entire group, regardless of which
+            // view accepts the next frame first. Never write into a frame
+            // still displayed by another view.
+            if (same && current is {Exclusive:true})
+            {
+                next=current;
+                if (rotate)
+                {
+                    var spare=next.Spare??=Create(size);
+                    Transfer=RenderQueue.Copy(spare,pixels);
+                    next.Spare=next.Bitmap;
+                    next.Bitmap=spare;
+                }
+                else
+                {
+                    ReleaseSpare();
+                    Transfer=RenderQueue.Copy(next.Bitmap,pixels);
+                }
+            }
+            else
+            {
+                var bitmap=same && current?.Spare is {} spare ? spare : Create(size);
+                if (same) current!.Spare=null;
+                try {Transfer=RenderQueue.Copy(bitmap,pixels);}
+                catch {bitmap.Dispose();throw;}
+                next=new(bitmap);
+            }
+            ++Copies;
+            delivery?.Publish(next);
         }
-        // Copy has unlocked the bitmap. Reusing the same Source does not
+        if (same) image!.Frame=next;
+        else Source=new TrackedImage(this,next);
+        // The last reader leaving a shared image returns its bitmap
+        // to the successor as the spare for the next presentation.
+        if (current!=next)
+            current?.Release(rotate || delivery!=null ? next : null);
+        // The copied image is ready. Reusing the same Source does not
         // invalidate the Image, and an overlay can cover only a few pixels.
         if (ready!=0) ++Replaced;
         ready=Stopwatch.GetTimestamp();
@@ -85,22 +147,23 @@ internal sealed class FrameImage : Image
         VerifyAccess();
         if (target.HasFrame) throw new InvalidOperationException("The destination already owns a frame.");
         ready=0;
-        if (Current is {} bitmap) target.Source=new TrackedImage(target,bitmap);
-        Source=null;
         ReleaseSpare();
+        if (Current is {} frame) target.Source=new TrackedImage(target,frame);
+        Source=null;
     }
 
     internal void ReleaseSpare()
     {
         VerifyAccess();
-        spare?.Dispose();
-        spare=null;
+        if (Current is not {} frame) return;
+        frame.Spare?.Dispose();
+        frame.Spare=null;
     }
 
     internal void Save(Stream output)
     {
         if (Current is not {} frame) throw new InvalidOperationException("The view has not rendered.");
-        frame.Save(output,PngBitmapEncoderOptions.Default);
+        frame.Bitmap.Save(output,PngBitmapEncoderOptions.Default);
     }
 
     internal void Release()
@@ -108,7 +171,6 @@ internal sealed class FrameImage : Image
         ready=0;
         var current=Current;
         Source=null;
-        current?.Dispose();
-        ReleaseSpare();
+        current?.Release();
     }
 }
