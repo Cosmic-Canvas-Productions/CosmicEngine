@@ -34,6 +34,42 @@ internal static partial class Checks
         File.WriteAllText(file,scene.ToJsonString());
     }
 
+    // A package can fit before the first frame's targets are known.
+    // Size this check from the local adapter, including its alignment.
+    private static async Task CheckPreloadBudget(string build,string output,string cache,string split,
+                                                  string camera,CancellationToken cancel)
+    {
+        string root=CopyCourse(build,Path.Combine(output,"Budget"));
+        string manifest=Path.Combine(root,"Game.cosmicbuild");
+        var data=JsonNode.Parse(File.ReadAllBytes(manifest))!;
+        var limits=data["streaming"]!;
+        var estimate=JsonNode.Parse(File.ReadAllBytes(Path.Combine(output,"Estimate.json")))!;
+        long together=(estimate["togetherBytes"]!.GetValue<long>()+1048575)>>20;
+        limits["uploadMiB"]=together;
+        limits["preloadMiB"]=together;
+        File.WriteAllText(manifest,data.ToJsonString());
+        string[] controls=["--verify","--validation","--diagnostics","--raster","--size","480x270",
+            "--pipeline-cache",cache,"--frames","1"];
+        string full=await RunCourse(root,output,cancel,"Warm",true,[..controls,"--no-checkpoints",
+            "--capture",Path.Combine(output,"Warm.png")]);
+        static string Assets(string log)=>log.Split('\n',StringSplitOptions.TrimEntries)
+            .Single(s=>s.StartsWith("Level assets ",StringComparison.Ordinal));
+        var loaded=Assets(full);
+        Require(loaded.EndsWith("preload=1",StringComparison.Ordinal),"The optional levels were not preloaded");
+        long used=long.Parse(loaded.Split(" gpu=")[1].Split(' ')[0],CultureInfo.InvariantCulture);
+        limits["gpuMiB"]=(used-1)>>20;
+        File.WriteAllText(manifest,data.ToJsonString());
+        string image=Path.Combine(output,"Reduced.png");
+        string reduced=await RunCourse(root,output,cancel,"Reduced",true,[..controls,"--capture",image,
+            "--checkpoint-directory",split,"--checkpoint-slot","0","--resume-checkpoint"]);
+        Require(reduced.Split("Initial GPU budget requires per-level loading").Length==2 &&
+            Assets(reduced).EndsWith("preload=0",StringComparison.Ordinal) &&
+            reduced.Contains("Validation errors: 0") && reduced.Contains("Managed fixed callback bytes=0") &&
+            reduced.Split('\n',StringSplitOptions.TrimEntries).Contains(camera) &&
+            File.ReadAllBytes(image).SequenceEqual(File.ReadAllBytes(Path.Combine(output,"FirstFrame.png"))),
+            "Budget fallback changed the restored scene or the first frame. "+reduced);
+    }
+
     private static async Task ResumeCourse(string root,string output,string cache,CancellationToken cancel)
     {
         Guid game=JsonSerializer.Deserialize<JsonElement>(File.ReadAllBytes(Path.Combine(root,"Game.cosmicbuild")))
@@ -85,6 +121,7 @@ internal static partial class Checks
             return lines.Single(l=>l.StartsWith("Level view camera=",StringComparison.Ordinal));
         }
         string saved=await View("FirstFrame",true);
+        await CheckPreloadBudget(root,output,cache,split,saved,cancel);
         Require(saved==await View("SameTick",false) &&
             entry.Revision==new GameSaveSlot(split,game,0).Read().Revision,
             "The restored camera, world, visibility or read-only save changed");

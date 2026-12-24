@@ -1,5 +1,7 @@
 #include "PlayerStream.hpp"
+#include <Content/GalleryBindings.hpp>
 #include <Core/Telemetry.hpp>
+#include <Interop/GameView.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -131,7 +133,7 @@ LevelUpload PlayerStream::initial() const {
     return {active,uploadLimit};
 }
 
-void PlayerStream::attach(Renderer& renderer, const scene::Session& scene, LevelUpload& first, bool diagnostics) {
+void PlayerStream::attach(Renderer& renderer, const scene::Session& scene, LevelUpload& first, bool diagnostics, const char* capture) {
     if (device) throw std::logic_error("A renderer is already attached");
     // The edit session still points to Start. Delay binding the saved
     // level's mesh slots until its verified world reaches publication.
@@ -142,6 +144,20 @@ void PlayerStream::attach(Renderer& renderer, const scene::Session& scene, Level
         return;
     }
     view.emplace(renderer,scene,first);
+    if (warmed) {
+        // Keep the all-level leases until the initial scene has a working
+        // set. No script has run and a reduced selection can still reuse
+        // these pages, including when restoring directly into another level.
+        try {
+            View start{};
+            start.setCamera(scene::cameraPose(scene,scene.world().find(playerCamera(scene.document()))));
+            gallery::illuminate(start,view->lights(),scene.document().environment.value_or(scene::EnvironmentSettings{}),0);
+            renderer.reserveFrames(start,view->target(),capture);
+        } catch (...) {
+            view.reset();
+            throw;
+        }
+    }
     device=&renderer;
     reporting=diagnostics;
     const auto usage=active->usage();

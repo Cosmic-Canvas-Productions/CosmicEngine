@@ -27,11 +27,8 @@ internal static partial class Checks
         return result.Output;
     }
 
-    private static async Task TestCourse(string build,string output,string cache,string expected,CancellationToken cancel)
+    private static string CopyCourse(string build,string root)
     {
-        // Only alter a detached test copy. Compare its on-demand mode with the
-        // installed preloaded mode using one recording and one Studio result.
-        string root=Path.Combine(output,"Standalone");
         Require(!Path.Exists(root),"Expected a clean course test directory");
         foreach (string input in Directory.EnumerateFiles(build,"*",SearchOption.AllDirectories))
         {
@@ -39,6 +36,14 @@ internal static partial class Checks
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             File.Copy(input,target);
         }
+        return root;
+    }
+
+    private static async Task TestCourse(string build,string output,string cache,string expected,CancellationToken cancel)
+    {
+        // Only alter a detached test copy. Compare its on-demand mode with the
+        // installed preloaded mode using one recording and one Studio result.
+        string root=CopyCourse(build,Path.Combine(output,"Standalone"));
         Task<string> Run(string stage,bool ok,params string[] controls)=>RunCourse(root,output,cancel,stage,ok,controls);
 
         string manifest=Path.Combine(root,"Game.cosmicbuild");

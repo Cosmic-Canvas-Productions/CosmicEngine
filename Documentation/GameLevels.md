@@ -123,6 +123,10 @@ Use whole MiB. The first three limits range from 1 to 65,536. Preload ranges fro
 
 The player prints bytes for `largest`, `maxUpload`, `overlap` and `together` during `--verify-build`. These are the largest individual CPU payload, largest individual staging allocation, largest two-scene union and total reachable payload. For example, an overlap of 81,547,116 bytes needs at least 78 MiB. A total of 84,682,192 needs 81 MiB to preload. Verification checks the files and model bindings without a graphics device. It cannot prove a GPU budget will fit.
 
+Before committing an all-level preload, the Player tries to allocate the render targets, scene data, lighting, ray structures and requested capture buffer for the initial view. If that exceeds the GPU limit, it retries with only the required level before starting gameplay. Look for `Initial GPU budget requires per-level loading` in the diagnostic log. A direct checkpoint restore selects the saved level on retry.
+
+This check uses the initial scene before scripts run. A minimized window can defer allocation. Different effects in a saved scene, a resize, script-created objects, UI or later level changes can still need more memory. Test the actual transitions and the largest target resolution you plan to ship.
+
 During play, `--diagnostics` reports actual page reads, reused bytes, the active CPU selection, the payload high-water mark, upload bytes, tracked graphics allocations and graphics installation time at each successful crossing. A full preload drops the CPU model arrays after startup. On demand, pages shared with the last installed selection can be reused. A destination that needs different bindings can still pause the game while the renderer installs them, especially with ray tracing. Use `TryPrepare` to get disk reads and CPU work out of the way early. Provide a visible model in Start for on-demand play.
 
 Save the streaming profile and choose **Review build**. Check any CPU, upload, GPU or preload limit reported by the review before choosing **Export**. Include the start scene and at least one other level in a model library project.

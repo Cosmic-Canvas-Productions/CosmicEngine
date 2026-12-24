@@ -71,7 +71,7 @@ public:
     void finishInspection(uint32_t count) const;
     bool reduce(const scene::Session& scene);
     content::LevelUpload initial() const;
-    void attach(Renderer& renderer, const scene::Session& scene, content::LevelUpload& first, bool diagnostics);
+    void attach(Renderer& renderer, const scene::Session& scene, content::LevelUpload& first, bool diagnostics, const char* capture);
     void detach() noexcept;
     void pump(uint64_t frame);
     void commit(const scene::Session& scene, Request& request);

@@ -247,9 +247,9 @@ struct PlayerAssets {
         else if (imported) imported->releaseUpload();
         else gallery.reset();
     }
-    void attach(Renderer& renderer, sc::Session& scene, bool diagnostics) {
+    void attach(Renderer& renderer, sc::Session& scene, bool diagnostics, const char* capture) {
         if (stream) {
-            stream->attach(renderer,scene,*staged,diagnostics);
+            stream->attach(renderer,scene,*staged,diagnostics,capture);
             staged.reset();
         } else releaseUpload();
     }
@@ -479,9 +479,11 @@ Report play(const char* source, const char* catalog, const char* capture, const 
             shaders.rays.reference = {};
             shaders.software.reference = {};
         }
-        return app.window()
+        auto candidate = app.window()
             ? std::make_unique<Renderer>(*app.window(),geometry,shaders,options)
             : std::make_unique<Renderer>(OffscreenTarget{settings.width,settings.height},geometry,shaders,options);
+        assets.attach(*candidate,scene,diagnostics,writer ? ".png" : capture);
+        return candidate;
     };
     std::unique_ptr<Renderer> renderer;
     try { renderer=createRenderer(); }
@@ -494,7 +496,6 @@ Report play(const char* source, const char* catalog, const char* capture, const 
         if (diagnostics) std::cerr << "Initial GPU budget requires per-level loading\n";
         renderer=createRenderer();
     }
-    assets.attach(*renderer,scene,diagnostics);
     if (diagnostics)
         std::cout << "Renderer ready initializationMs=" << Ms(Clock::now()-prepared).count() << std::endl;
 

@@ -251,6 +251,7 @@ struct FrameDelivery {
     DisplayExposure* outputExposure{};
     std::span<const uint32_t>* mapped{};
     bool historyOnly{};
+    std::optional<size_t> reserveSlot{};
 };
 
 struct BackBuffer {
@@ -1850,7 +1851,7 @@ const View& litView(const View& input,RenderScene* scene,std::optional<View>& st
 
 bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<const Draw> draws,
                             RenderScene* world, FrameDelivery delivery, CameraBatch* batch) {
-    auto& [capture,outputPixels,outputExposure,mapped,historyOnly] = delivery;
+    auto& [capture,outputPixels,outputExposure,mapped,historyOnly,reserveSlot] = delivery;
     using Clock = std::chrono::steady_clock;
     auto observation = trace::ticket();
     const bool timed = profile || timings(vp) || (observation && device.timestampBits);
@@ -1948,7 +1949,8 @@ bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<co
         }
     }
 
-    auto& frame = vp.frames[vp.nextFrame];
+    const auto slot = reserveSlot.value_or(vp.nextFrame);
+    auto& frame = vp.frames[slot];
     stamp(host.setup);
     device.faults.check(vkWaitForFences(gpu, 1, &frame.completed, VK_TRUE, UINT64_MAX), "Wait for frame");
     frame.display.reset();
@@ -2086,7 +2088,7 @@ bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<co
                                frame.gain >= 1.f/16 && frame.gain <= 16;
             frame.solarTravel = compatible && !vp.reference ? vp.previousIllumination.solarTravel(view.lighting.daylight) : 0.f;
             frame.sceneMotion = moving;
-            frame.stationary = fixed && !moving ? std::min(vp.frames[1-vp.nextFrame].stationary+1, 128u) : 0;
+            frame.stationary = fixed && !moving ? std::min(vp.frames[1-slot].stationary+1, 128u) : 0;
             if (decalHistory) vk::DecalHistory::prepare(frame.decals,draws,*world,ages,frame.stationary != 0);
             const auto cameraDebug = (debug == DebugView::InScattering || debug == DebugView::Transmittance) ?
                                      DebugView::Lit : debug;
@@ -2103,10 +2105,14 @@ bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<co
                 .pose = poses.parameters(frame.pose,batch && batch->moved), .textureAges = frame.textureAges
             });
             if (effects.fog && !vp.reference)
-                effects.fog.bind(device, frame.cameraPasses.fogSet, sampler, frame.targets, vp.frames[1-vp.nextFrame].targets.volume,
+                effects.fog.bind(device, frame.cameraPasses.fogSet, sampler, frame.targets, vp.frames[1-slot].targets.volume,
                          frame.deferred, vertices.handle, indices.handle);
             stamp(host.surfaces);
-            if (trace) tracing.prepare(device, frame.rays, *world, draws);
+            // An unchanged world shares the first submitted ray scene.
+            // Reserving its second copy now would build a second scratch
+            // arena and retain an unused top-level structure as a spare.
+            if (trace && (!reserveSlot || slot == vp.nextFrame))
+                tracing.prepare(device, frame.rays, *world, draws);
             if (vp.reference) vp.path.prepare(pathTracer.settings,*world,view,frame.camera,history,frame.sweep.previous,frame.sweep.fraction);
         }
         stamp(host.rays);
@@ -2116,6 +2122,7 @@ bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<co
             frame.indirect.invalidate(); // A direct frame may have replaced the instance buffer.
     }
     stamp(host.indirect);
+    if (reserveSlot) return true;
     uint32_t index{};
     BackBuffer output;
     if (vp.offscreen) {
@@ -2930,6 +2937,19 @@ bool Renderer::retainMappedDisplay() {
     }
     std::swap(r.pixels,r.sparePixels);
     std::swap(r.pixelCapacity,r.spareCapacity);
+    return true;
+}
+
+bool Renderer::reserveFrames(const View& view, RenderScene& scene, const char* capture) {
+    if (impl->serial || impl->materials.stream || view.pick || view.exposure || view.canvas || !view.layers.empty())
+        throw std::invalid_argument("Reserve a fixed scene before its first submission without overlays or picks");
+    auto& vp = impl->primary;
+    const auto draws = scene.draws();
+    // Both in-flight slots need their own scene and lighting buffers.
+    // Use the ordinary preparation path up to (but never including) acquire.
+    for (size_t slot = 0; slot < vp.frames.size(); ++slot) {
+        if (!impl->render(vp,view,draws,&scene,{.capture=capture,.reserveSlot=slot})) return false;
+    }
     return true;
 }
 

@@ -813,6 +813,12 @@ public:
     // exposure, jitter, temporal reconstruction and reference samples.
     bool renderViews(RenderScene& scene, std::span<const CameraRender> cameras);
 
+    // Reserve the initial primary view's render targets and scene buffers
+    // before submitting any frames. No presentation, capture or history
+    // advance. An optional filename selects the readback format only.
+    // For fixed texture libraries without overlays, picks or shutter slices.
+    // A minimized window can return false. Later changes can require more.
+    bool reserveFrames(const View& view, RenderScene& scene, const char* capture = nullptr);
     // Procedural geometry uses draws. Textured geometry uses an editable RenderScene.
     // A .exr path exports the linear RGB input to the display pass. Other
     // paths save the presented frame as a PNG.

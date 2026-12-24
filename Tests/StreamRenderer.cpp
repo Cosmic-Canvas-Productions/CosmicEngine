@@ -66,7 +66,25 @@ void exercise(bool rays, bool windowed) {
     live.publish(a);
     cosmic::View start{};
     start.setCamera(sc::cameraPose(a,a.world().find(camera)));
+    const auto initial=renderer.memoryStats().allocatedBytes();
+    renderer.setAllocationLimit(initial);
+    bool limited=false;
+    try { renderer.reserveFrames(start,live.target()); }
+    catch (const cosmic::AllocationLimitExceeded&) { limited=true; }
+    check(limited && !renderer.sceneStats().submissionId &&
+          !renderer.memoryStats().frameLeases && renderer.memoryStats().allocatedBytes()==initial,
+          "Failed startup reservation leaked resources or submitted a frame");
+    renderer.setAllocationLimit(0);
+    check(renderer.reserveFrames(start,live.target()),"Missing initial frame reservation");
+    const auto reserved=renderer.memoryStats().allocatedBytes();
+    const auto targetVersion=renderer.info().targetRevision;
+    check(reserved>initial && !renderer.sceneStats().submissionId && !recorder.memory().device.submission &&
+          !renderer.memoryStats().frameLeases && renderer.reserveFrames(start,live.target()) &&
+          reserved==renderer.memoryStats().allocatedBytes(),"Startup reservation was not idempotent");
     check(renderer.render(start,live.target()),"No initial asynchronous submission");
+    check(renderer.sceneStats().submissionId==1 && renderer.info().targetRevision==targetVersion &&
+          renderer.memoryStats().allocatedBytes()==reserved,"The initial frame ignored its reservation");
+    reject([&] { (void)renderer.reserveFrames(start,live.target()); });
     const auto sample=recorder.memory();
     check(!sample.traceBytes && sample.device.submission && sample.device.world==7 &&
           sample.device.frameLeases==1 && sample.device.allocated &&
