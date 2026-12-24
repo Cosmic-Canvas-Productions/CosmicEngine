@@ -82,6 +82,24 @@ float roughness(float4 material) {
     return material.z > 0 && !sheetKind(round(material.w*255)) ? lerp(base, grid[0].film.z, saturate(material.z * 4)) : base;
 }
 
+// Local radiance is nonnegative. Carry three material bits in the
+// signs of its RGB channels between reprojection and the first pass.
+// The sun visibility in alpha is independent of the surface tint.
+uint3 lampTint(float3 base) {
+    // Ignore small differences in textured midtones. Distinguish near
+    // black and channels more than two stops below the brightest one.
+    float peak = max(base.r,max(base.g,base.b));
+    return uint3(base >= max(.015,.25*peak))*0x80000000u;
+}
+
+float3 tagLamp(float3 color, uint3 tint) {
+    return asfloat(asuint(abs(color)) | tint);
+}
+
+bool sameLampTint(float3 value, uint3 tint) {
+    return all((asuint(value)&0x80000000u) == tint);
+}
+
 [shader("fragment")]
 LightHistory reprojectLightPS(float4 position : SV_Position) {
     int3 p = int3(int2(position.xy),0);
@@ -92,6 +110,11 @@ LightHistory reprojectLightPS(float4 position : SV_Position) {
     float3 world = h.xyz / h.w;
     float4 normal = normalImage.Load(p);
     float4 broad = diffuseImage.Load(p);
+    // A borrowed sample has a negative count. An emitter has no
+    // lighting estimate and must never seed a black lighting history.
+    float4 packed = surfaceImage.Load(p);
+    uint kind = uint(round(packed.w*255));
+    if (broad.a == 0 && (kind == 2 || kind == 5)) return (LightHistory)0;
     int3 source = broad.a < 0 ? int3(lightingPartner(uint2(p.xy),camera.phase),0) : p;
     float4 specular = glossyImage.Load(source);
     // Keep the frame count in the integer part and a bounded reflection
@@ -103,6 +126,8 @@ LightHistory reprojectLightPS(float4 position : SV_Position) {
     result.diffuse = packDiffuseHistory(currentDiffuse);
     result.glossy = float4(specular.rgb, brightness(specular.rgb));
     result.direct = localImage.Load(p);
+    uint3 tint = lampTint(baseImage.Load(p).rgb);
+    result.direct.rgb = tagLamp(result.direct.rgb,tint);
     // Decode before any early return or diagnostic override. Only raw
     // direct alpha carries this bit. History always stores visibility.
     bool fixedSun = result.direct.a < 0;
@@ -135,6 +160,7 @@ LightHistory reprojectLightPS(float4 position : SV_Position) {
     int2 base = int2(floor(samplePoint));
     float2 fraction = frac(samplePoint);
     float weight = 0, age = 0, distanceHistory = 0;
+    float lampWeight = 0;
     float4 diffuse = 0, glossy = 0, direct = 0;
     [unroll] for (int i = 0; i < 4; ++i) {
         if (stationary && i != 0) continue;
@@ -151,17 +177,20 @@ LightHistory reprojectLightPS(float4 position : SV_Position) {
         distanceHistory += w * frac(old.w);
         diffuse += w * diffuseMoments(previousDiffuse.Load(q));
         glossy += w * glossyMoments(previousGlossy.Load(q));
-        direct += w * previousLocal.Load(q);
+        float4 lamp = previousLocal.Load(q);
+        float wl = sameLampTint(lamp.rgb,tint) ? w : 0;
+        direct += float4(wl*abs(lamp.rgb),w*lamp.a);
+        lampWeight += wl;
     }
     if (weight < 0.08) return result;
     float4 correction = float4(gain, gain, gain, gain*gain) / weight;
     diffuse *= correction;
     glossy *= correction;
-    direct *= float4(gain, gain, gain, 1) / weight;
+    float lampSupport = max(lampWeight,.001);
+    direct *= float4(gain, gain, gain, 1) / float4(lampSupport.xxx,weight);
     age = clamp(age / weight + 1, 1, 48);
     float trust = smoothstep(0.04, 0.8, weight);
     float blend = (1 - 1 / age) * trust;
-    float4 packed = surfaceImage.Load(p);
     float rough = roughness(packed);
     float3 oldView = normalize(camera.gainAndEye.yzw - world);
     float motion = length(v - oldView);
@@ -221,7 +250,11 @@ LightHistory reprojectLightPS(float4 position : SV_Position) {
     // Cap the local-light history. Repeated bilinear reprojection
     // otherwise softens texture detail on the stone and glass.
     float lampTrust = packed.z > 0 ? exp2(-motion / (0.008 + rough*rough)) : 1;
-    result.direct.rgb = min(lerp(result.direct.rgb, direct.rgb, min(blend,0.92)*lampTrust*lampTrustScale),65504.0);
+    // Only a fraction of the surviving bilinear taps may have compatible
+    // color. Normalize their energy separately and shorten their memory.
+    float confidence = saturate(lampWeight / weight);
+    float3 lit = lerp(abs(result.direct.rgb),direct.rgb,min(blend,0.92)*lampTrust*lampTrustScale*confidence);
+    result.direct.rgb = tagLamp(min(lit,65504.0),tint);
     float delta = abs(result.direct.a-direct.a);
     bool movingShadow = dynamicScene && !fixedSun;
     float retention = movingShadow ? 0.84 * (1-smoothstep(0.32,0.88,delta)) : 0.92;
@@ -325,7 +358,10 @@ FilterOutput waveletPS(float4 position : SV_Position) {
     float4 diffuse = centerD, glossy = centerS;
     float weightD = 1, weightS = 1;
 #if COSMIC_STRIDE == 1
-    float4 centerL = stableLocal.Load(p), direct = centerL;
+    float4 centerL = stableLocal.Load(p);
+    uint3 tint = asuint(centerL.rgb)&0x80000000u;
+    centerL.rgb = abs(centerL.rgb);
+    float4 direct = centerL;
     float2 weightL = 1;
 #endif
     float3 axisX = mul(camera.inverseViewProjection, float4(camera.texel.x * 2, 0, 0, 0)).xyz;
@@ -411,11 +447,14 @@ FilterOutput waveletPS(float4 position : SV_Position) {
         weightS += ws;
 #if COSMIC_STRIDE == 1
         float4 l = stableLocal.Load(q);
+        bool match = sameLampTint(l.rgb,tint);
+        l.rgb = abs(l.rgb);
         float difference = abs(l.a - centerL.a);
         float wsun = common * exp2(-difference * (2 + 8 * saturate(count / 8)));
         float lampDifference = abs(brightness(l.rgb) - brightness(centerL.rgb));
         float lampScale = brightness(l.rgb) + brightness(centerL.rgb) + 0.0001;
         float wlamp = common * smooth * smooth * exp2(-2 * lampDifference / lampScale);
+        if (!match) wlamp = 0;
         direct += float4(l.rgb * wlamp, l.a * wsun);
         weightL += float2(wlamp, wsun);
 #endif

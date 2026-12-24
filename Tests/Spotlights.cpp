@@ -56,6 +56,90 @@ LinearCapture expose(Renderer& renderer, RenderScene& world, View view, unsigned
     return {capture.path,side,side};
 }
 
+// Two coplanar surfaces deliberately make depth and normal tests
+// inconclusive. A glow has no lighting sample to lend. A red diffuse
+// surface cannot lend its already shaded lamp color to a green one.
+void checkLightEdges(RayMode mode,unsigned workers,bool persist) {
+    const std::array<Vertex,4> vertices{{
+        {{-2,-2,0},{0,0,1},{0,0}},{{2,-2,0},{0,0,1},{1,0}},
+        {{2,2,0},{0,0,1},{1,1}},{{-2,2,0},{0,0,1},{0,1}}}};
+    const std::array indices{0u,1u,2u,0u,2u,3u};
+    const std::array sources{MeshSource{vertices,indices}};
+    using Color=std::array<uint8_t,4>;
+    constexpr Color red{255,0,0,255}, green{0,148,0,255}, surface{128,128,255,0};
+    const std::array layers{TextureLayer{{1,red},{1,surface}},TextureLayer{{1,green},{1,surface}}};
+    std::array table{opaque(0),opaque(1),opaque(0)};
+    table[2].parameters.y=2;
+    const Model model(sources,layers,table,12);
+    auto world=model.createScene();
+    const auto geometry=model.geometry();
+    const auto half=[](float x) {
+        glm::mat4 m(1);
+        m[3].x=x-1.f/side;
+        return m;
+    };
+    world->add(0,half(-2),std::array{0u});
+    const auto right=world->add(0,half(2),std::array{1u});
+    RendererOptions opts;
+    opts.rays=mode;
+    opts.gather=mode==RayMode::Software ? GatherMode::Fragment : GatherMode::Automatic;
+    opts.path=RenderPath::Visibility;
+    opts.gi=GlobalIllumination::SurfaceCache;
+    opts.validate=true;
+    opts.denoise=true;
+    opts.ambient=AmbientMode::Off;
+    opts.antialiasing=AntiAliasing::Off;
+    opts.multisample=opts.optics=false;
+    opts.pipelineWorkers=workers;
+    if (persist) opts.pipelineCacheDirectory="SpotlightPipelines";
+    Renderer renderer(target,geometry,shaders(geometry),opts);
+    auto view=View{{0,0,4},{0,0,0},2*std::atan(.5f),0};
+    PointLight lamp{{0,0,3},12.f,glm::vec3(3000),.005f};
+    view.lighting.points={&lamp,1};
+    view.lighting.sunLux=view.lighting.skyLux=0;
+    view.lighting.emissionScale=0;
+    view.lighting.ev100=8;
+    Capture file;
+    bool valid=true;
+    // The boundary stays between the same two pixels through a
+    // half-pixel camera move, so temporal color leakage is visible too.
+    for (int i=0;i<18;++i) {
+        view.cut=i==0;
+        if (i==17) view.eye.x=view.target.x=2.f/side;
+        const bool measure=i==0 || i>=16;
+        require(renderer.render(view,*world,measure ? file.path.c_str() : nullptr),"Missing color edge");
+        if (!measure) continue;
+        const LinearCapture image(file.path,side,side);
+        const auto mean=[&](int x) {
+            glm::dvec3 value{};
+            for (unsigned row=48;row<=144;++row) value+=image.rgb[int(side*row+center)+x];
+            return value/97.;
+        };
+        auto a=mean(-1),b=mean(0),left=mean(-8),rightColor=mean(7);
+        double spill=std::max((a.g-left.g)/rightColor.g,(b.r-rightColor.r)/left.r);
+        std::cout << "Lamp edge " << int(mode) << " phase " << i << " spill " << spill
+                  << ", edge red " << a.r/left.r << " green " << b.g/rightColor.g << std::endl;
+        valid &= left.r>0 && rightColor.g>0 && spill<.025 && a.r>.95*left.r && b.g>.95*rightColor.g;
+    }
+
+    view.eye.x=view.target.x=0;
+    view.lighting.points={};
+    view.lighting.skyLux=500;
+    world->setMaterial(right,0,2);
+    for (unsigned frames : {1u,20u}) {
+        const auto image=expose(renderer,*world,view,frames);
+        double edge=0,interior=0;
+        for (unsigned row=48;row<=144;++row) {
+            edge+=image.rgb[side*row+center-1].r;
+            interior+=image.rgb[side*row+center-36].r;
+        }
+        std::cout << "Glow edge " << int(mode) << " frames " << frames
+                  << ", wall ratio " << edge/interior << std::endl;
+        valid &= interior>0 && std::abs(edge/interior-1)<.06;
+    }
+    require(valid,"Filtered lighting crossed the material boundary");
+}
+
 // A square opening outside the emitter's volume, just beyond the
 // nearest point of the sphere. The sampled rays to its rim still cross
 // the screen. Integrate the projected opening with a separate CPU rule.
@@ -605,6 +689,7 @@ void checkStationaryLights() {
 void checkSpotlights(unsigned workers, bool persist) {
     SDL_SetMainReady();
     if (!SDL_Init(0)) throw std::runtime_error(SDL_GetError());
+    for (auto mode : {RayMode::Automatic,RayMode::Software}) checkLightEdges(mode,workers,persist);
     for (auto mode : {RayMode::Automatic,RayMode::Software}) sphereOcclusion(mode,workers,persist);
     chartTest(RenderPath::Forward,RayMode::Off,false,workers,persist);
     chartTest(RenderPath::GBuffer,RayMode::Off,false,workers,persist);

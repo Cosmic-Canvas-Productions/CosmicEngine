@@ -264,7 +264,7 @@ FrameGraph::FrameGraph(Sun sun, bool msaa, Capture capture, Visibility visibilit
             const auto temporal = pass(Command::ReprojectLight, "cosmic.lightHistory");
             for (auto signal : raw) graph.read(temporal, signal, Access::Sampled);
             graph.read(temporal, depth, Access::DepthReadSampled);
-            for (auto slot : {Slot::Normal, Slot::Surface, Slot::Velocity})
+            for (auto slot : {Slot::Base, Slot::Normal, Slot::Surface, Slot::Velocity})
                 graph.read(temporal, surface[channel(slot)], Access::Sampled);
             for (size_t i = 0; i < history.size(); ++i) {
                 const auto prior = bind(Slot(size_t(Slot::PriorDiffuse)+i),
