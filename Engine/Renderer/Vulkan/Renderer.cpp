@@ -418,6 +418,7 @@ struct Renderer::Impl {
     SurfacePlan surfacePreparation{};
     vk::LightingFilter filter;
     vk::TemporalAA temporal;
+    bool motionVectors{};
     vk::CameraPasses effects;
     bool captureLens{};
     RayQuality quality{};
@@ -788,6 +789,7 @@ void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
         temporal.init(device,count);
     else if (options.antialiasing == AntiAliasing::Temporal)
         throw std::invalid_argument("Temporal AA requires a lit view with filterable HDR color");
+    motionVectors = temporal && shaders.motionVectors;
     if (temporal && materials.stream && shaders.decalHistory)
         decalHistory.init(device,batch,sceneLayout);
     if (primary.renderScale < 1.f && !temporal)
@@ -2064,7 +2066,11 @@ bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<co
                     if (batch) batch->iteration = cache.iteration();
                 }
             }
-            const bool moving = cache && !vp.reference && cache.trackingMotion();
+            // A direct or voxel-lit camera still has object velocity.
+            // Keep its reprojection independent of surface GI availability.
+            const bool changed = vp.previousWorldRevision != world->worldRevision();
+            const bool moving = !vp.reference && (cache ? cache.trackingMotion() :
+                motionVectors && history && changed && world->motionHistoryValid());
             // Standard decals invalidate their own final color. Keep the
             // conservative reset for other overlay projections or devices
             // without a blendable, sampleable age target.
@@ -2073,7 +2079,7 @@ bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<co
                 const auto layer = uint32_t(world->materials()[draw.materialIndex].parameters.x);
                 return stream->changedSince(layer,vp.previousTextures);
             });
-            const bool compatible = history && !overlayChange && (moving || vp.previousWorldRevision == world->worldRevision()) &&
+            const bool compatible = history && !overlayChange && (moving || !changed) &&
                                     lightHistory && view.fog == vp.previousFog;
             frame.gain = compatible ? std::exp2(view.lighting.compensation - view.lighting.ev100 - vp.previousExposure) : 0.f;
             // Exact scene, pose and lighting agreement allows linear subpixel

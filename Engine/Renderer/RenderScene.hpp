@@ -128,6 +128,11 @@ public:
     // Changes on transport edits, never on a history-only upload.
     uint64_t worldRevision() const { return worldVersion; }
     uint64_t lastWorldRevision() const { return submittedWorld; }
+    // Can the opaque motion buffer describe all geometry edits since
+    // submitted()? The camera must also have seen that same submission.
+    bool motionHistoryValid() const {
+        return submittedTopology==topologyVersion && visibilityVersion<=submittedWorld && !movedOverlay;
+    }
     const MeshPrimitive& primitive(uint32_t index) const { return primitives.at(index); }
     // Changes to visible emitter membership, materials, transforms or poses.
     uint64_t emissionRevision() const { return emissionVersion; }
@@ -179,7 +184,8 @@ private:
     std::unique_ptr<MaterialLights> emission;
     uint64_t sceneId;
     GeometryKey library;
-    uint64_t instanceVersion{}, visibilityVersion{};
+    uint64_t instanceVersion{}, visibilityVersion{}, submittedTopology{};
+    bool movedOverlay{};
     uint64_t version{}, submittedVersion{}, submittedWorld{}, shadowVersion{}, topologyVersion{}, worldVersion{}, emissionVersion{};
     std::vector<MeshAsset> meshes;
     std::vector<MeshPrimitive> primitives;

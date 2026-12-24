@@ -257,6 +257,9 @@ void RenderScene::moveInstance(uint32_t i, const glm::mat4& world, const Placeme
     // Showing a parked instance publishes its current transform, bounds
     // and motion origin together. Until then it cannot affect transport.
     if (!old.visible()) return;
+    // Blended fragments do not write their own velocity or depth.
+    if (!movedOverlay)
+        movedOverlay=std::ranges::any_of(slots[i].bindings,[&](uint32_t m){ return table[m].alphaBlend; });
     ++worldVersion;
     if (castsShadow(i)) ++shadowVersion;
     if (emits(i)) ++emissionVersion;
@@ -351,6 +354,8 @@ std::span<const Draw> RenderScene::draws() {
 void RenderScene::submitted() {
     submittedVersion = version;
     submittedWorld = worldVersion;
+    submittedTopology = topologyVersion;
+    movedOverlay = false;
     for (auto i : moving) {
         if (!slots[i].moved) continue;
         data[i].previous = data[i].world;

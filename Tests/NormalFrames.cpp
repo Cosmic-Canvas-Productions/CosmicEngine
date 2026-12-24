@@ -222,6 +222,103 @@ void checkCaptureFootprint() {
     }
 }
 
+// A dark object crosses the middle of the frame. The striped wall above
+// it sees the same lighting throughout. Discarding all history for each
+// object transform makes those stripes swim with the camera jitter.
+void checkMotionDetail(RenderPath path,float scale,GlobalIllumination gi) {
+    constexpr float tile=.61f;
+    const std::array<Vertex,4> wall{{
+        {{-1,-1,0},{0,0,1},{0,0}},{{1,-1,0},{0,0,1},{tile,0}},
+        {{1,1,0},{0,0,1},{tile,tile}},{{-1,1,0},{0,0,1},{0,tile}}}};
+    const std::array indices{0u,1u,2u,0u,2u,3u};
+    const std::array meshes{MeshSource{wall,indices}};
+    std::array<uint8_t,side*side*4> paint{}, dark{};
+    for (unsigned i=0;i<side*side;++i) {
+        const auto v=uint8_t(i&1 ? 235 : 92);
+        std::ranges::copy(Texel{v,v,v,255},paint.data()+4*i);
+        dark[4*i+3]=255;
+    }
+    const Texel matte{128,128,255,0}, metal{128,128,255,255};
+    const std::array layers{TextureLayer{{side,paint},{1,matte}},TextureLayer{{side,dark},{1,metal}}};
+    std::array table{opaque(0),opaque(1)};
+    table[1].castShadow=false;
+    const Model model(meshes,layers,table,0);
+    const auto geometry=model.geometry();
+    auto scene=model.createScene();
+    scene->add(0,glm::mat4(1),std::array{0u});
+    const auto actor=scene->add(0,glm::mat4(1),std::array{1u});
+    RendererOptions opts;
+    opts.path=path;
+    opts.rays=RayMode::Off;
+    opts.gi=gi;
+    opts.ambient=AmbientMode::Off;
+    opts.antialiasing=AntiAliasing::Temporal;
+    opts.optics=opts.multisample=opts.denoise=false;
+    opts.validate=true;
+    opts.renderScale=scale;
+    opts.pipelineCacheDirectory="NormalPipelines";
+    Renderer renderer(OffscreenTarget{side,side},geometry,shaders(geometry),opts);
+    auto view=View{{0,0,4},{0,0,0},2*std::atan(.25f),0};
+    view.lighting.skyLux=0;
+    view.lighting.ev100=14;
+    view.lighting.daylight.direction={0,0,1};
+    Result file;
+    using Profile=std::array<double,side>;
+    // Rejecting all history is a flicker control. Contrast should be
+    // judged against normal accumulation with the actor standing still.
+    const auto sequence=[&](bool reset,bool moving,Profile& profile) {
+        view.resetTransport=reset;
+        double delta=0, energy=0, subject=0, uncovered=0;
+        std::vector<vec3> prior;
+        for (int i=0;i<32;++i) {
+            view.cut=i==0;
+            glm::mat4 transform(1);
+            transform[0].x=.10f;
+            transform[1].y=.18f;
+            const float dx=moving ? float(i-16)*.035f : 0.f;
+            transform[3]={dx,0,1,1};
+            scene->setTransform(actor,transform);
+            if (!renderer.render(view,*scene,i>=15 ? file.path.c_str() : nullptr))
+                throw std::runtime_error("Missed motion detail frame");
+            if (i<15) continue;
+            LinearCapture image(file.path,side,side);
+            if (!prior.empty()) {
+                for (int x=5;x<59;++x) {
+                    const auto k=side*10+x;
+                    delta+=std::abs(LinearCapture::luma(image.rgb[k]-prior[k]));
+                    energy+=LinearCapture::luma(image.rgb[k]);
+                    profile[x]+=LinearCapture::luma(image.rgb[k]);
+                }
+                const int center=32+int(std::round(dx*32/.75f));
+                subject+=LinearCapture::luma(image.rgb[side*32+center]);
+                uncovered+=LinearCapture::luma(image.rgb[side*32+center-8]);
+            }
+            prior=std::move(image.rgb);
+        }
+        if (!(energy>0 && uncovered>0 && subject<.1*uncovered))
+            throw std::runtime_error("Moving foreground lost the dark strip or its revealed background");
+        return delta/energy;
+    };
+    Profile fresh{}, reference{}, resolved{};
+    const auto reset=sequence(true,true,fresh), tracked=sequence(false,true,resolved);
+    const auto resting=sequence(false,false,reference);
+    double error=0, energy=0, edges=0, detail=0;
+    for (int x=6;x<59;++x) {
+        energy+=reference[x];
+        error+=std::abs(reference[x]-resolved[x]);
+        edges+=std::abs(reference[x]-reference[x-1]);
+        detail+=std::abs(resolved[x]-resolved[x-1]);
+    }
+    std::cout << "Moving foreground " << int(path) << " scale " << scale << " GI " << int(gi)
+              << ", relative wall change " << reset << " reset, " << tracked << " tracked, "
+              << resting << " stationary, mean profile drift "
+              << error/energy << ", contrast ratio " << detail/edges << std::endl;
+    if (!(reset>.005 && tracked<.6*reset))
+        throw std::runtime_error("Moving geometry discarded the whole camera history");
+    if (!(error<.12*energy && detail>.8*edges && detail<1.25*edges))
+        throw std::runtime_error("Reprojection lost stationary wall detail");
+}
+
 // A remote lamp can reset light history but cannot change the footprint
 // of a stationary normal map. Keep both camera and temporal phases fixed.
 void checkStaticDetail() {
@@ -646,6 +743,9 @@ void checkNormalFrames() {
     checkFrames(RenderPath::Visibility);
     checkFrames(RenderPath::GBuffer);
     checkCaptureFootprint();
+    checkMotionDetail(RenderPath::Visibility,1.f,GlobalIllumination::Environment);
+    checkMotionDetail(RenderPath::GBuffer,.67f,GlobalIllumination::Environment);
+    checkMotionDetail(RenderPath::Visibility,1.f,GlobalIllumination::Volume);
     checkStaticDetail();
     checkHighlights();
     checkSolarHighlights();

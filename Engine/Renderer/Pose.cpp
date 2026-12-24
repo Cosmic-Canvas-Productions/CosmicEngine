@@ -230,7 +230,7 @@ void RenderScene::submitPose(std::span<const PoseUpdate> edits, PoseWorkspace::D
         }
     }
     updates.clear();
-    bool visible = false, shadow = false, light = false;
+    bool visible = false, shadow = false, light = false, overlay = false;
     for (uint32_t i = 0; i < data.size(); ++i) {
         const auto mesh = data[i].identity.z;
         if (!data[i].identity.w || !pending[mesh].changed) continue;
@@ -245,6 +245,7 @@ void RenderScene::submitPose(std::span<const PoseUpdate> edits, PoseWorkspace::D
             const auto& material = table[slots[i].bindings[j]];
             shadow |= material.castShadow;
             light |= material.emissive;
+            overlay |= material.alphaBlend;
         }
     }
 
@@ -256,6 +257,7 @@ void RenderScene::submitPose(std::span<const PoseUpdate> edits, PoseWorkspace::D
     ++deformationVersion;
     if (shadow) ++shadowVersion;
     if (light) ++emissionVersion;
+    movedOverlay |= overlay;
     for (size_t i = 0; i < edits.size(); ++i) {
         const auto& change = prepared[i];
         if (change.changed || change.paletteEdit) change.publish();

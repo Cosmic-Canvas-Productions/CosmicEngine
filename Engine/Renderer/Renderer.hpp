@@ -196,6 +196,9 @@ struct ShaderPair {
     // Supports the compact GPU history in Deferred.slang. Bind UVs
     // must come from the live vertex stream when this is enabled.
     bool packedPoseHistory{};
+    // Opaque outputs supply motion, prior depth and material travel as
+    // in StandardDeferred.slang, also when using direct or voxel lighting.
+    bool motionVectors{};
 };
 
 struct Draw {

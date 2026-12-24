@@ -210,6 +210,17 @@ void instances() {
     rejects([&] { scene.remove(copy); });
     scene.submitted();
     require(scene.instance(replacement).previous == origin && scene.contains(source), "History leaked into reused slot");
+    scene.setTransform(replacement,glm::translate(origin,{1,0,0}));
+    require(!scene.motionHistoryValid(),"Blended motion inherited the opaque velocity");
+    scene.submitted();
+    scene.setMaterial(replacement,0,0);
+    require(!scene.motionHistoryValid(),"Material edit retained motion history");
+    scene.submitted();
+    scene.setTransform(replacement,origin);
+    require(scene.motionHistoryValid(),"Opaque motion lost its previous transform");
+    scene.setVisible(replacement,false);
+    scene.setVisible(replacement,true);
+    require(!scene.motionHistoryValid(),"Revealed coverage retained old velocity");
 }
 
 void clearSky() {

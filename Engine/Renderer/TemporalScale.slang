@@ -166,6 +166,16 @@ Reconstructed temporalScalePS(float4 position : SV_Position) {
     float reactive = clipped ? disagreement : disagreement*saturate(0.5-2*stddev.x);
     float still = taa.stationary > 0 ? 1 : 0;
     float instability = max(reject,0.23*reactive*(1-still));
+    // At rest on a moving frame, a jittered low-resolution footprint
+    // can miss a thin stationary feature entirely. Keep its accumulated
+    // color unless the current neighborhood contradicts that history.
+    if (taa.sceneMotion != 0 && depth > 0 && age <= 0 && trajectory.w == 0 &&
+        pixels < .003 && length(state.zw) < .003 && gap < .6) {
+        float excursion = max(0,max(low.x-old.x,old.x-high.x));
+        float conflict = smoothstep(.07,.25,excursion);
+        safe = lerp(oldPixel.rgb*taa.gain,safe,conflict);
+        instability *= conflict;
+    }
     safe = lerp(safe,oldPixel.rgb*taa.gain,still);
     float scale = ratio.x*ratio.y;
     float capacity = still > 0 ? 64*scale : lerp(6*scale,0.7+1.6*scale,movement);

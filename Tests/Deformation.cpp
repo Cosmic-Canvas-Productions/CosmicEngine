@@ -84,6 +84,7 @@ void checkDeformation() {
     require(!scene.deformationRevision() && scene.posedVertices()[1].position == source[1].position,
             "Partial mutation after rejected shape");
     scene.setDeformation(0,changed);
+    require(scene.motionHistoryValid(),"A moving opaque pose lost its previous positions");
     require(scene.instance(a).previous == origin && scene.instance(a).world == motion &&
             scene.instance(b).previous == mirror && scene.topologyRevision() == topology &&
             scene.shadowRevision() == shadow+2 && !scene.emissionRevision() && scene.poseRevision(0) == 1 &&
@@ -107,6 +108,14 @@ void checkDeformation() {
     auto rig = lights.build(scene,vec3(120),15);
     require(rig.sources.size() == 1 && std::abs(rig.sources[0].position.z) < 1e-5f,
             "Mesh light ignored deformed geometry");
+
+    {
+        RenderScene overlay({mesh},parts,{{{}},{{},false,true}},layout);
+        overlay.add(0,origin,std::array{1u,0u,0u});
+        overlay.submitted();
+        overlay.setDeformation(0,changed);
+        require(!overlay.motionHistoryValid(),"Posed overlay retained opaque motion history");
+    }
 
     const auto hierarchy = TriangleHierarchy::build(source,indices,parts);
     DeformationRefit refit;
