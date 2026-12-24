@@ -40,6 +40,7 @@ public:
     // At most two outstanding transfers, each to disjoint array layers.
     // Reclaim each slot only when its own fence signals.
     uint64_t prepareLayers(const Geometry& geometry, uint64_t byteLimit);
+    void finishLayers() { collectLayers(true); }
     bool layersReady() const noexcept { return layerCount && uploaded==2ull*layerCount && !loading[0] && !loading[1]; }
     void recordShadow(VkCommandBuffer cmd, VkBuffer vertices, VkBuffer indices, std::span<const Draw> draws,
                       VkPipelineLayout sceneLayout, VkDescriptorSet sceneData);

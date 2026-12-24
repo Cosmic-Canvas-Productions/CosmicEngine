@@ -377,7 +377,8 @@ struct Renderer::Impl {
     }
     vk::RenderProfile preparedProfile{};
     std::optional<vk::Device::StaticTransfer> meshTransfer, surfaceTransfer;
-    bool initialized{}, stagedTargets{};
+    bool speculative{}, initialized{}, stagedTargets{};
+    void finishUploads();
     void invalidatePreparedTargets();
     void prepareTargets(const Impl& current);
     uint64_t geometryRevision = 1;
@@ -584,7 +585,14 @@ void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
     surfacePreparation = preferCache ? SurfacePlan{device.maxStorageRange,options.localSurfaceUpdates,
                                                     shaders.rays.indexedLayers} : SurfacePlan{};
     const bool useCache = preferCache && hasAtlas;
+    const bool textured = !shaders.shadowVertex.empty();
+    const bool uniform=textured && !geometry.environment;
+    auto sharedSky=uniform ? graphics.uniform.lock() : nullptr;
+    if (sharedSky && trace && !sharedSky->distribution.handle) sharedSky.reset();
     if (slice) {
+        // Switching to a tracing backend can require a new environment
+        // distribution. Its synchronous upload belongs to activation.
+        if (!sharedSky) return;
         // Charge exactly the incoming buffers, including any derived layer
         // index. Never build missing analysis in a speculative render tick.
         uint64_t bytes = geometry.vertices.size_bytes()+geometry.indices.size_bytes();
@@ -673,13 +681,9 @@ void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
     check(vkCreateDescriptorSetLayout(gpu, &layoutInfo, nullptr, &sampledLayoutHandle), "Create texture layout");
 
     const auto count = uint32_t(primary.frames.size())*(1u+options.viewportCapacity);
-    const bool textured = !shaders.shadowVertex.empty();
     // Geometry is consumed synchronously, including the sky distribution
     // for the reference integrator. Keep the fallback alive through init.
     std::optional<Environment> fallback;
-    const bool uniform=textured && !geometry.environment;
-    auto sharedSky=uniform ? graphics.uniform.lock() : nullptr;
-    if (sharedSky && trace && !sharedSky->distribution.handle) sharedSky.reset();
     if (uniform && !sharedSky) geometry.environment=&fallback.emplace(Environment::uniform());
     if (textured) culling.init(device, options);
     const bool sampleTextures = ids && options.textureFeedback && geometry.textures &&
@@ -994,10 +998,34 @@ void Renderer::Impl::destroyView(ViewportState& vp) {
     }
 }
 
+void Renderer::Impl::finishUploads() {
+    materials.finishLayers();
+    for (auto* transfer : {&meshTransfer,&surfaceTransfer}) {
+        if (!*transfer || !(*transfer)->submitted) continue;
+        device.faults.check(vkWaitForFences(gpu,1,&(*transfer)->done,VK_TRUE,UINT64_MAX),
+                            "Complete prepared level transfers");
+        (*transfer)->submitted=false;
+    }
+    meshTransfer.reset();
+    surfaceTransfer.reset();
+}
+
 Renderer::Impl::~Impl() {
     if (!gpu)
         return;
-    const auto completion = retired ? VK_SUCCESS : vkDeviceWaitIdle(gpu);
+    // An unpublished binding has only submitted private uploads. Its
+    // destinations must outlive those copies, but cancelling it must not
+    // drain the old world's later frames. Fall back on any wait failure.
+    bool drain = !retired;
+    if (speculative && !device.faults.lost()) {
+        try {
+            finishUploads();
+            drain = false;
+        } catch (const std::exception& e) {
+            std::cerr << "Could not finish level uploads: " << e.what() << '\n';
+        }
+    }
+    const auto completion = drain ? vkDeviceWaitIdle(gpu) : VK_SUCCESS;
     if (!device.faults.lost() && completion == VK_ERROR_DEVICE_LOST) {
         try {
             device.faults.observe(completion,"Drain device during teardown");
@@ -1005,7 +1033,7 @@ Renderer::Impl::~Impl() {
             std::cerr << error.what() << '\n';
         }
     }
-    if (!retired && completion == VK_SUCCESS && !device.faults.lost()) {
+    if (drain && !speculative && completion == VK_SUCCESS && !device.faults.lost()) {
         try {
             resolveResults();
         } catch (const std::exception& error) {
@@ -2376,6 +2404,7 @@ GeometryProgress Renderer::prepareGeometry(Geometry geometry, ShaderPair shaders
             if (used>device.allocationLimit/2 || budget>device.allocationLimit-2*used) return {};
         }
         pending=std::make_unique<Impl>(*graphics);
+        pending->speculative=true;
         pending->origin=origin;
         pending->library=geometry.library;
         pending->gpu=active.gpu;
@@ -2454,14 +2483,7 @@ void Renderer::installGeometry(Geometry geometry, ShaderPair shaders, bool prepa
             trace::Span preparedBinding(trace::Kind::RenderStage,next->stagedTargets ? 2 : 1,"preparedBinding");
             // Validate both upload completions before publication without
             // draining the later live-world draws queued behind them.
-            for (auto* transfer : {&next->meshTransfer,&next->surfaceTransfer}) {
-                if (!*transfer || !(*transfer)->submitted) continue;
-                impl->device.faults.check(vkWaitForFences(impl->gpu,1,&(*transfer)->done,VK_TRUE,UINT64_MAX),
-                                           "Complete prepared level transfers");
-                (*transfer)->submitted=false;
-            }
-            next->meshTransfer.reset();
-            next->surfaceTransfer.reset();
+            next->finishUploads();
         }
         if (impl->customDisplay) {
             next->setDisplayPass({impl->post->name,impl->post->shader},next->format);
@@ -2506,6 +2528,7 @@ void Renderer::installGeometry(Geometry geometry, ShaderPair shaders, bool prepa
         profile = previous;
         throw;
     }
+    next->speculative=false;
     next->onTimings.swap(impl->onTimings);
     next->serial = impl->serial;
     next->primary.stats.submissionId = impl->primary.stats.submissionId;

@@ -262,20 +262,52 @@ void exercise(bool rays, bool windowed) {
         check(data.surfaces && mesh+data.surfaces->words.size()*sizeof(uint32_t)>limit,
               "Invalid atlas slice fixture");
         using Step=cosmic::GeometryStage;
-        cosmic::GeometryProgress pending;
-        for (int i=0;i<32;++i) {
-            pending=fallback.prepare(renderer,charted,limit);
-            if (pending.stage!=Step::Textures && pending.stage!=Step::Waiting) break;
-            check(pending.bytes<=limit && renderer.render(start,fallback.target()),"Texture prefetch exceeded slice");
+        const auto prepareLibrary=[&](cosmic::Renderer& active) {
+            for (int i=0;i<32;++i) {
+                const auto step=fallback.prepare(active,charted,limit);
+                if (step.stage!=Step::Textures && step.stage!=Step::Waiting) return step;
+                check(step.bytes<=limit && active.render(start,fallback.target()),"Texture prefetch exceeded slice");
+            }
+            throw std::runtime_error("Texture prefetch stalled");
+        };
+        {
+            // An untraced sky has no sampling distribution. Enabling
+            // tracing must not hide a new sky upload in the mesh slice.
+            auto basic=cosmic::standard::shaders(uncharted);
+            basic.deferred={};
+            auto environment=options;
+            environment.gi=cosmic::GlobalIllumination::Environment;
+            environment.atmosphere=false;
+            cosmic::Renderer forward(cosmic::OffscreenTarget{128,96},uncharted,basic,environment);
+            check(forward.info().path==cosmic::RenderPath::Forward && forward.render(start,fallback.target()),
+                  "Initial forward level was not rendered");
+            const auto sky=prepareLibrary(forward);
+            check(sky.stage==Step::Direct && !sky.bytes,"Missing sky distribution bypassed upload limit");
+            fallback.cancel(forward);
+            check(forward.render(start,fallback.target()),"Forward world lost after cancelled sky upload");
+            forward.replaceGeometry(data,cosmic::standard::shaders(data));
+            check(forward.info().rays==cosmic::RayMode::Hardware,"Direct activation did not enable tracing");
         }
+        auto pending=prepareLibrary(renderer);
         check(pending.stage==Step::Direct && !pending.bytes,"Unprepared atlas bypassed the upload limit");
         check(charted.prepareSurface(renderer.surfacePlan(),jobs,128ull<<20)>0,
               "Uncharted level did not request incoming atlas analysis");
+        // Cancel immediately after the mesh and chart copies are
+        // submitted. The old level may still have later work in flight.
         const auto& indexed=charted.geometry().preparedSurface->upload();
         const auto bytes=mesh+sizeof(uint32_t)*(indexed.empty() ? data.surfaces->words.size() : indexed.size());
         check(fallback.prepare(renderer,charted,bytes-1).stage==Step::Direct,"Atlas exceeded slice by a byte");
         pending=fallback.prepare(renderer,charted,bytes);
         check(pending.stage==Step::Library && pending.bytes==bytes,"Library miscounted incoming surface data");
+        check(renderer.render(start,fallback.target()),"Failed to queue a draw during prefetch");
+        fallback.cancel(renderer);
+        check(renderer.render(start,fallback.target()),"Cancellation damaged the active world");
+        for (int i=0;i<32;++i) {
+            pending=fallback.prepare(renderer,charted,bytes);
+            if (pending.stage!=Step::Textures && pending.stage!=Step::Waiting) break;
+            check(renderer.render(start,fallback.target()),"Cancelled library could not be restaged");
+        }
+        check(pending.stage==Step::Library && pending.bytes==bytes,"Cancelled upload could not retry");
         check(fallback.prepare(renderer,charted,bytes).stage==Step::Ready,"No incoming lighting targets");
         fallback.replace(renderer,b,charted);
         check(renderer.usesSurfaceCache() && renderer.render(start,fallback.target()),"Prepared atlas was not installed");
