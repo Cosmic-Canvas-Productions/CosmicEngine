@@ -9,6 +9,7 @@ namespace Cosmic.Studio;
 internal sealed class FrameImage : Image
 {
     internal bool HasFrame=>Source!=null;
+    internal bool HasSpare=>spare!=null;
     private long ready;
     private WriteableBitmap? spare;
 

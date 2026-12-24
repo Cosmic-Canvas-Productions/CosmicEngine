@@ -552,6 +552,14 @@ internal static partial class Checks
         game.Presented-=resizing.Record;
         Capture("Resize",(Control)detachable.Content!,detachable.RenderScaling);
         Require(game.Presentations>before+5 && host.Play.TranslatePoint(default,host.Shell)==playCenter,"Resize or Play position");
+        // High-resolution live previews rotate two images. Keep the
+        // displayed frame but retire the extra surface with the worker.
+        var normal=game.Settings;
+        var image=game.Area.Children.OfType<FrameImage>().Single();
+        game.Configure(normal with {Size=ViewSize.QHD});
+        await Until(()=>game.Failed || game.Displayed==game.CameraVersion && image.HasSpare,
+            "No rotating QHD preview",30);
+        Require(!game.Failed,"QHD preview failed");
         dock.Dock("console","project");
         dock.Show("project");
         dock.Dock("game","scene");
@@ -561,6 +569,23 @@ internal static partial class Checks
         await Task.Delay(400);
         Require(hidden==game.Presentations && sessionRunning(),"Hidden Game still submitting or simulation stopped");
         bool sessionRunning()=>s.Player.Stream.Running;
+        byte[] SavedFrame()
+        {
+            using var png=new MemoryStream();
+            game.SaveImage(png);
+            png.Position=0;
+            return SHA256.HashData(png);
+        }
+        var snapshot=SavedFrame();
+        await Until(()=>!image.HasSpare,"Hidden Game retained its QHD spare bitmap",9);
+        Require(hidden==game.Presentations && sessionRunning() && snapshot.SequenceEqual(SavedFrame()),
+            "Releasing the hidden Game changed its last saved image or simulation");
+        dock.Show("game");
+        await Until(()=>game.Failed || game.Presentations>hidden && image.HasSpare,"No resumed QHD preview",30);
+        Require(!game.Failed && sessionRunning(),"Reopening the QHD Game stopped Play");
+        Console.WriteLine("Released the hidden QHD spare, preserved the saved frame and resumed Play");
+        game.Configure(normal);
+        dock.Show("scene");
         process.Refresh();
         var endMemory=process.PrivateMemorySize64/1048576d;
         s.PlayStop();

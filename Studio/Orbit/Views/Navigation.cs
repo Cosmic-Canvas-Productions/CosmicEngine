@@ -33,8 +33,10 @@ internal sealed partial class WorldView
             release.Stop();
             if (disposed || Area.IsAttachedToVisualTree()) return;
             // Keep the last presentation, retire GPU allocations and the
-            // pinned staging buffer after a tab has stayed hidden.
+            // pinned staging buffer after a tab has stayed hidden. A retired
+            // worker cannot deliver a late frame and recreate the spare.
             queue.Release(channel);
+            image.ReleaseSpare();
             channel=new(Present,Fail);
             cut=dirty=true;
         };
