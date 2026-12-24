@@ -353,7 +353,8 @@ Changes compare(std::span<const Pose> previous, std::span<const InstanceData> cu
         // Keep both kinds of movement in the bounce and sun envelopes.
         changes.deformation.insert(changes.deformation.end(),rigidBounds.begin(),rigidBounds.end());
         std::array<Bounds,32> groups;
-        const auto beams = project(shadowBounds,groups);
+        changes.animated = project(shadowBounds,groups);
+        const auto& beams = changes.animated;
         auto& table = changes.projections;
         table.resize(32,glm::uvec4(0));
         table.reserve(32+4*beams.size());

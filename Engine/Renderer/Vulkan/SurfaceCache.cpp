@@ -225,6 +225,11 @@ void SurfaceCache::map(Device& device, SurfaceFrame& frame, const RenderScene& s
     const bool prune = local && !solarHistory && !changes.mixed &&
                        (changes.local ? !changes.shapeOnly : textures || !changes.lights.empty());
     uint32_t address = 0, texels = 0, active = 0;
+    // A held pose may be excluded only for a pure animation step with
+    // unchanged emitters, sky, materials, transforms and bindings.
+    const bool independent = !lookupOnly && local && poseHistory && changes.shapeOnly;
+    size_t kept = table.size();
+    uint32_t skipped = 0;
     frame.posed = 0;
     const bool refineRigid = changes.mixed && selectInvalidated && !changes.beams.empty() &&
                              changes.beams.size() <= 32;
@@ -284,7 +289,19 @@ void SurfaceCache::map(Device& device, SurfaceFrame& frame, const RenderScene& s
                 mask |= 1u << uint32_t(j);
             }
         }
-        const bool relightPose = posed && (shown || mask);
+        bool settled = false;
+        if (independent && posed && !cap) {
+            // The live box covers every receiver even with a deformed
+            // silhouette. A new shadow can enter from either endpoint.
+            auto& current = pending[draw.instanceSlot];
+            settled = std::ranges::none_of(changes.animated,
+                [&](const auto& beam) { return beam.affects(current.box); });
+            current.settled = settled;
+        }
+        // Bit 18 already forces a dense resolve if no rigid projection
+        // table is present. Keep it even on skipped tasks so a failed
+        // optional list allocation falls back to the same exact result.
+        const bool relightPose = posed && (shown || mask || settled);
         // Built-in shaders can use the scale word as a mask for the
         // small rigid table. Custom shaders retain the original value.
         const uint32_t extra = refineRigid ? mask : std::bit_cast<uint32_t>(scale/r.density);
@@ -294,6 +311,11 @@ void SurfaceCache::map(Device& device, SurfaceFrame& frame, const RenderScene& s
             const uint32_t work = std::min(count-t,groupSize) | (cap << 8) |
                                   (uint32_t(changed) << 16) | (uint32_t(relightPose) << 18);
             table.push_back({uint32_t(i), t, work, extra});
+        }
+        if (settled && (!sampledLast || poses[draw.instanceSlot].settled)) {
+            dirty.insert(dirty.end(),table.begin()+kept,table.begin()+first);
+            kept = table.size();
+            skipped += count;
         }
         // A moved rigid occluder can expose a receiver with no previous
         // link to that light. Force a new visibility proof for the moved
@@ -354,7 +376,13 @@ void SurfaceCache::map(Device& device, SurfaceFrame& frame, const RenderScene& s
     if (groups > size_t(device.limits.maxComputeWorkGroupCount[1])*dispatchWidth)
         throw std::length_error("Surface work exceeds the device dispatch height");
     const auto required = std::max<size_t>(1, table.size());
-    if (prune && dirty.size() < groups && table.size()+dirty.size() <= limit) {
+    if (skipped) {
+        // Copy only the capture tasks. Transport still visits all charts
+        // in its original order, including both sides of each sheet.
+        dirty.insert(dirty.end(),table.begin()+kept,table.end());
+        texels = active-skipped;
+    }
+    if ((prune || skipped) && dirty.size() < groups && table.size()+dirty.size() <= limit) {
         selection = {uint32_t(table.size()),uint32_t(dirty.size()),texels,true};
         table.insert(table.end(),dirty.begin(),dirty.end());
     }
@@ -691,11 +719,13 @@ void SurfaceCache::record(VkCommandBuffer cmd, const SurfaceFrame& frame, std::s
     // An orbit needs a solar update on every fixed receiver. Clouds
     // are evaluated after capture and leave the visibility mask intact.
     // Older selectors cannot see a newly unblocked fixed receiver.
+    // A pose-only capture subset still ends immediately before the
+    // projection table, and carries the original packet and lane IDs.
     // Tiny charts can add many partial groups. Fall back to dense work
     // if the output allocation cannot cover every batch of four.
     const bool packReplay = capturePass && !software && selectReceivers && replay && clipSources &&
         tracking && !remap && !movingLights && !illumination.daylight.moving &&
-        (!mixedReplay || selectInvalidated) && frame.posed && !selection.partial &&
+        (!mixedReplay || selectInvalidated) && frame.posed &&
         (size_t(push.groups)+3)/4*65 <= capacity;
     if (packReplay) {
         push.motion |= 512u;

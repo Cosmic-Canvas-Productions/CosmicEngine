@@ -65,12 +65,17 @@ struct Pose {
     bool hidden{};
     // Stable for this instance until its material bindings change.
     bool affectsTransport{true};
+    // The slot already received a dense resolve while other actors
+    // kept moving. Advance only with the submitted pose snapshot.
+    bool settled{};
 };
 struct Changes {
     // Zero for stationary slots, otherwise the maximum number of bounce
     // samples worth averaging at this rate of travel (1 discards history).
     std::vector<uint8_t> moved;
     std::vector<Beam> beams;
+    // Same finite sweeps as projections, retained for whole-pose tests.
+    std::vector<Beam> animated;
     std::vector<LightVolume> lights;
     bool local{};
     // Only deformable sections moved, by pose or instance transform.

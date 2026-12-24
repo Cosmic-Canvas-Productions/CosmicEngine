@@ -1489,6 +1489,39 @@ void constrainedShadows() {
     const auto remote=renderer.sceneStats();
     require(remote.partialCapture && remote.capturedTexels==0 && remote.movingReceivers,
             "A distant prop forced the entire parked rig to relight");
+
+    // A held actor and a walking actor can share a skinned mesh.
+    // First move both through the shared pose, then move only the distant
+    // instance root. The foreground actor should settle exactly once.
+    const auto distant=world.add(0,placed(70),std::array{0u});
+    const auto settled=sample(0,true);
+    sample(.0001f,false);
+    sample(0,false);
+    const auto active=renderer.sceneStats();
+    require(active.lampRays && active.movingReceivers,"Both actors missed moving lamp integration");
+    for (unsigned i=0;i<6;++i) {
+        world.setTransform(distant,placed(71.f+i));
+        const auto display=renderHeld();
+        const auto step=renderer.sceneStats();
+        std::cout << "Distant actor step " << i << " capture " << step.capturedTexels
+                  << " / " << active.capturedTexels << " moving " << step.movingReceivers
+                  << " exact " << (display==settled) << std::endl;
+        require(display==settled && step.surfaceIteration>1 && step.lampRays,
+                "An unrelated walking actor unsettled a stationary character");
+        if (i) require(step.partialCapture &&
+                       step.capturedTexels+active.movingReceivers/2==active.capturedTexels,
+                       "An unrelated walking actor forced a parked character to relight");
+    }
+    // Both endpoints of an intervening shadow must wake the character.
+    for (float x : {0.f,80.f}) {
+        world.setTransform(distant,placed(x));
+        const auto changed=renderHeld();
+        require(renderer.sceneStats().capturedTexels==active.capturedTexels,
+                "An approaching or departing actor failed to update the receiver");
+        if (!x) require(changed!=settled,"A walking actor cast no shadow");
+    }
+    world.setTransform(distant,placed(81));
+    require(renderHeld()==settled,"A resting character retained a departed shadow");
 }
 
 // Pause and resume a rig while a flashlight crosses the stationary
