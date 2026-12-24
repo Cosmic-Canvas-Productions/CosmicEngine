@@ -244,6 +244,14 @@ bool sameLighting(const Lighting& a, const Lighting& b) {
            a.daylight == b.daylight && a.film == b.film && equal(a.points,b.points) && equal(a.triangles,b.triangles);
 }
 
+struct FrameDelivery {
+    const char* capture{};
+    std::span<uint32_t> outputPixels{};
+    DisplayExposure* outputExposure{};
+    std::span<const uint32_t>* mapped{};
+    bool historyOnly{};
+};
+
 struct BackBuffer {
     VkImage image{};
     VkImageView view{};
@@ -464,13 +472,12 @@ struct Renderer::Impl {
     void composite(const ViewportState& vp, Frame& frame, const BackBuffer& output, const View& view,bool timed);
     void record(ViewportState& vp, Frame& frame, const BackBuffer& output, const View& view,
                 std::span<const Draw> draws, const vk::FrameGraph& compiled, const streaming::TextureQueue::Chunk& upload,
-                bool timed);
+                bool timed, bool historyOnly);
     void save(const ViewportState& vp, const char* filename, Capture type, const View& view, const Frame& frame);
     void validate(const ViewportState& vp, const View& view, std::span<const Draw> draws,
                   const RenderScene* world, size_t priorPicks = 0) const;
-    bool render(ViewportState& vp, const View& view, std::span<const Draw> draws, const char* capture,
-                RenderScene* world, CameraBatch* batch = nullptr, std::span<uint32_t> outputPixels = {},
-                DisplayExposure* outputExposure = nullptr, std::span<const uint32_t>* mapped = nullptr);
+    bool render(ViewportState& vp, const View& view, std::span<const Draw> draws,
+                RenderScene* world, FrameDelivery delivery, CameraBatch* batch = nullptr);
 };
 
 void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry, ShaderPair shaders,
@@ -1487,7 +1494,7 @@ void Renderer::Impl::composite(const ViewportState& vp, Frame& frame, const Back
 
 void Renderer::Impl::record(ViewportState& vp, Frame& frame, const BackBuffer& output, const View& view,
                             std::span<const Draw> draws, const vk::FrameGraph& compiled, const streaming::TextureQueue::Chunk& upload,
-                            bool timed) {
+                            bool timed, bool historyOnly) {
     using Command = vk::FrameGraph::Command;
     const auto& plan = compiled.plan();
     frame.display = post;
@@ -1646,14 +1653,19 @@ void Renderer::Impl::record(ViewportState& vp, Frame& frame, const BackBuffer& o
             effects.metering.record(cmd, frame.cameraPasses.meter, uint32_t(compiled.command(step)) - uint32_t(Command::ResetMeter),
                             vp.extent, view, frame.phase == (view.exposure ? view.exposure->index : 0u));
             break;
+        // Keep one storage plan, all layout transitions and the meter
+        // above. Only the final sample needs the display-only draws.
         case Command::ExposureGrid:
-            effects.exposureGrid.record(cmd,frame.cameraPasses.gridSets,compiled.gridIndex(step),vp.extent,frame.targets.optics.grid);
+            if (!historyOnly)
+                effects.exposureGrid.record(cmd,frame.cameraPasses.gridSets,compiled.gridIndex(step),vp.extent,frame.targets.optics.grid);
             break;
         case Command::Optical:
-            effects.optics.record(cmd, frame.cameraPasses.optical, frame.targets.optics, compiled.opticalIndex(step), view, !vp.reference && bool(temporal));
+            if (!historyOnly)
+                effects.optics.record(cmd, frame.cameraPasses.optical, frame.targets.optics, compiled.opticalIndex(step), view, !vp.reference && bool(temporal));
             break;
         case Command::Display:
-            composite(vp, frame, output, view,timed);
+            if (!historyOnly)
+                composite(vp, frame, output, view,timed);
             break;
         case Command::CaptureLinear:
         case Command::Capture: {
@@ -1783,9 +1795,9 @@ const View& litView(const View& input,RenderScene* scene,std::optional<View>& st
 }
 } // namespace
 
-bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<const Draw> draws, const char* capture,
-                            RenderScene* world, CameraBatch* batch, std::span<uint32_t> outputPixels,
-                            DisplayExposure* outputExposure, std::span<const uint32_t>* mapped) {
+bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<const Draw> draws,
+                            RenderScene* world, FrameDelivery delivery, CameraBatch* batch) {
+    auto& [capture,outputPixels,outputExposure,mapped,historyOnly] = delivery;
     using Clock = std::chrono::steady_clock;
     auto observation = trace::ticket();
     const bool timed = profile || timings(vp) || (observation && device.timestampBits);
@@ -2071,7 +2083,7 @@ bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<co
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     check(vkBeginCommandBuffer(frame.cmd, &begin), "Begin frame");
-    record(vp, frame, output, view, draws, compiled, upload, timed);
+    record(vp, frame, output, view, draws, compiled, upload, timed, historyOnly);
     check(vkEndCommandBuffer(frame.cmd), "End frame");
     stamp(host.record);
 
@@ -2095,7 +2107,7 @@ bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<co
     stamp(host.submit);
     serial = pending.submissionId;
     device.faults.submitted();
-    frame.outputReady = vp.offscreen;
+    frame.outputReady = vp.offscreen && !historyOnly;
     vp.historyReady = true;
     observation.ids.submission = serial;
     if (failure::enabled()) failure::record(failure::Phase::Submitted,trace::Kind::Count,observation.ids);
@@ -2684,7 +2696,7 @@ void Renderer::setPathTracing(ViewportHandle viewport, bool enabled) {
 }
 
 bool Renderer::renderViewport(ViewportHandle viewport, const View& view, RenderScene& scene, const char* capture) {
-    return impl->render(impl->lookup(viewport),view,scene.draws(),capture,&scene);
+    return impl->render(impl->lookup(viewport),view,scene.draws(),&scene,{.capture=capture});
 }
 
 void Renderer::resize() {
@@ -2763,7 +2775,7 @@ void Renderer::resetDisplayPass() {
     impl->customDisplay = false;
 }
 bool Renderer::render(const View& view, std::span<const Draw> draws, const char* capture) {
-    return impl->render(impl->primary,view, draws, capture, nullptr);
+    return impl->render(impl->primary,view, draws, nullptr, {.capture=capture});
 }
 
 void Renderer::saveReferenceEXR(const char* filename) {
@@ -2776,13 +2788,21 @@ void Renderer::saveReferenceEXR(const char* filename) {
     impl->pathTracer.save(impl->device,frame.targets.hdr.handle,vp.extent,vp.path,filename);
 }
 
+void Renderer::accumulate(const View& view, RenderScene& scene) {
+    auto& primary = impl->primary;
+    if (!primary.offscreen || view.pick || view.canvas || !view.layers.empty())
+        throw std::invalid_argument("Intermediate samples require an offscreen camera without picks or overlays");
+    if (!impl->render(primary,view,scene.draws(),&scene,{.historyOnly=true}))
+        throw std::runtime_error("Offscreen accumulation failed");
+}
+
 void Renderer::renderDisplay(const View& view, RenderScene& scene, std::span<uint32_t> output,
                              DisplayExposure* exposure) {
     auto& primary = impl->primary;
     if (!primary.offscreen || !output.data() ||
         output.size()!=size_t(primary.requested.width)*primary.requested.height)
         throw std::invalid_argument("Expected the complete offscreen display buffer");
-    if (!impl->render(primary,view,scene.draws(),nullptr,&scene,nullptr,output,exposure))
+    if (!impl->render(primary,view,scene.draws(),&scene,{.outputPixels=output,.outputExposure=exposure}))
         throw std::runtime_error("Offscreen display frame was not delivered");
     // A project opened from this Studio session can use the completed
     // pipelines while its parent window is still running.
@@ -2794,7 +2814,7 @@ std::span<const uint32_t> Renderer::renderMappedDisplay(const View& view, Render
     auto& primary = impl->primary;
     if (!primary.offscreen) throw std::invalid_argument("Expected an offscreen display");
     std::span<const uint32_t> mapped;
-    if (!impl->render(primary,view,scene.draws(),nullptr,&scene,nullptr,{},exposure,&mapped) ||
+    if (!impl->render(primary,view,scene.draws(),&scene,{.outputExposure=exposure,.mapped=&mapped}) ||
         mapped.size()!=size_t(primary.requested.width)*primary.requested.height)
         throw std::runtime_error("Offscreen display frame was not delivered");
     impl->device.pipelines.afterDisplay(impl->device.handle);
@@ -2830,7 +2850,7 @@ bool Renderer::retainMappedDisplay() {
 }
 
 bool Renderer::render(const View& view, RenderScene& scene, const char* capture) {
-    return impl->render(impl->primary,view, scene.draws(), capture, &scene);
+    return impl->render(impl->primary,view, scene.draws(), &scene, {.capture=capture});
 }
 
 bool Renderer::renderViews(RenderScene& scene, std::span<const CameraRender> cameras) {
@@ -2909,7 +2929,7 @@ bool Renderer::renderViews(RenderScene& scene, std::span<const CameraRender> cam
         } else batch.uploadTarget = slots.back();
     }
     for (size_t i = 0; i < cameras.size(); ++i)
-        if (!impl->render(*slots[i],cameras[i].view,draws,cameras[i].capture,&scene,&batch)) return false;
+        if (!impl->render(*slots[i],cameras[i].view,draws,&scene,{.capture=cameras[i].capture},&batch)) return false;
     // A secondary camera can complete before the window rejects a frame.
     // Publish the group's picks together so a retry never duplicates one.
     for (size_t i = 0; i < cameras.size(); ++i) {

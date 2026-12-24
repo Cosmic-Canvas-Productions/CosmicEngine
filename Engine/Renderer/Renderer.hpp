@@ -807,6 +807,11 @@ public:
     // Returns false if the surface is unavailable or needs rebuilding. A capture is synchronous.
     bool render(const View& view, std::span<const Draw> draws, const char* capture = nullptr);
     bool render(const View& view, RenderScene& scene, const char* capture = nullptr);
+    // Advance a primary offscreen camera without publishing its display.
+    // Includes exposure adaptation, scene submission and all view histories.
+    // Submit a normal render for the last sample, including picks, layers
+    // and any canvas. A reference is exportable only after publication.
+    void accumulate(const View& view, RenderScene& scene);
     // Synchronous display readback for an embedded editor. Offscreen
     // primary only. Supply exactly width * height packed 0xAARRGGBB pixels,
     // top row first. The destination is borrowed only for this call.

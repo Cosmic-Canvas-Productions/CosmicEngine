@@ -109,6 +109,7 @@ void run(SDL_Window& window, RayMode mode) {
     };
 
     // No swapchain, independent metering, jitter, upscaling and picking.
+    reject([&] { renderer.accumulate(game,*world); });
     auto sample = game;
     sample.pick = PickRequest{{.5f,.5f},11};
     const auto early = submit(a,sample,true);
@@ -794,6 +795,7 @@ void checkHeadless() {
         const auto monitor = renderer.createViewport(107,83);
         Capture image;
         view.pick = PickRequest{{.5f,.5f},17};
+        reject([&] { renderer.accumulate(view,*world); });
         require(renderer.render(view,*world,image.name.c_str()),"First offscreen frame failed");
         const auto baseline = image.read();
         const auto hit = renderer.pollPick();
@@ -826,6 +828,7 @@ void checkHeadless() {
         std::array<CameraRender,2> group{{{monitor,view},{{},view,image.name.c_str()}}};
         group.front().view.eye.x += .7f;
         group.back().view.layers = {&inset,1};
+        reject([&] { renderer.accumulate(group.back().view,*world); });
         require(renderer.renderViews(*world,group) && image.read() != baseline &&
                 renderer.viewportInfo(monitor).ready,"Cannot compose into an offscreen primary");
         const auto stats = renderer.sceneStats();
@@ -843,7 +846,26 @@ void checkHeadless() {
         require(renderer.render(view,*world,image.name.c_str()) && image.read() == baseline &&
                 renderer.memoryStats().rasterWidth == 240 && renderer.memoryStats().width == 320,
                 "Restoring input scale changed game pixels or display size");
-        unsigned frames = 8;
+        // Compare an odd-sized, upscaled sequence, including the first
+        // submission after a resize. Pick only on the final display.
+        auto settle = [&](bool skip) {
+            renderer.resize(other);
+            auto shot = view;
+            for (int i=0;i<7;++i) {
+                shot.cut = i==0;
+                if (skip) renderer.accumulate(shot,*world);
+                else require(renderer.render(shot,*world),"Incomplete settled view");
+            }
+            shot.pick = PickRequest{{.5f,.5f},23};
+            const auto mapped = renderer.renderMappedDisplay(shot,*world);
+            const auto selected = renderer.pollPick();
+            require(selected && selected->id==23 && selected->hit && selected->hit->instance==panel &&
+                    renderer.sceneStats().viewPhase==7,"Intermediate sample disrupted picking or history");
+            return std::vector<uint32_t>(mapped.begin(),mapped.end());
+        };
+        const auto settled = settle(true);
+        require(settled==settle(false),"Intermediate samples changed settled pixels");
+        unsigned frames = 8 + 16;
         if (renderer.canPathTrace()) {
             renderer.setPathTracing(true);
             for (unsigned i = 1; i <= 3; ++i) {

@@ -311,12 +311,13 @@ void switchEffects(RayMode mode, unsigned workers, bool persist) {
     const RenderEffects wet{.atmosphere=true,.clouds=true,.volumetrics=true,.metering=true,
                             .localExposure=true,.depthOfField=true,.motionBlur=true};
     DisplayExposure reading;
-    const auto capture=[&](Renderer& subject,View view) {
+    const auto capture=[&](Renderer& subject,View view,bool intermediate=false) {
         std::vector<uint32_t> result(target.width*target.height);
         for (int i=0;i<8;++i) {
             view.cut=view.resetTransport=i==0;
-            if (i<7) require(subject.render(view,*world),"Missed a weather frame");
-            else subject.renderDisplay(view,*world,result,&reading);
+            if (i==7) subject.renderDisplay(view,*world,result,&reading);
+            else if (intermediate) subject.accumulate(view,*world);
+            else require(subject.render(view,*world),"Missed a weather frame");
         }
         return result;
     };
@@ -376,7 +377,9 @@ void switchEffects(RayMode mode, unsigned workers, bool persist) {
         start=Clock::now();
         require(renderer.setEffects(wet) && !renderer.setEffects(wet),"Repeated weather change reallocated passes");
         const auto switchMs=milliseconds();
-        require(capture(renderer,rain)==reference && reading==automatic,"Live and fresh weather frames disagree");
+        // Exercise both the complete display and Studio's unpublished
+        // samples against an independent renderer with a full lens pass.
+        require(capture(renderer,rain,round!=0)==reference && reading==automatic,"Live and fresh weather frames disagree");
         const auto paired=renderer.memoryStats();
         require(paired.transientBytes<=separate.transientBytes,"Shared scratch grew the working set");
         for (const auto& attachment:separate.attachments) {
@@ -1026,6 +1029,15 @@ void checkSunMap() {
                         renderer.memoryStats().allocatedBytes() == bytes,"Reference export changed history or retained its readback");
                 render(false);
                 require(renderer.sceneStats().pathSamples == previous.pathSamples + 1,"Reference export interrupted accumulation");
+                view.cut=true;
+                renderer.accumulate(view,*world);
+                view.cut=false;
+                stale=false;
+                try { renderer.saveReferenceEXR(copy.name.c_str()); }
+                catch (const std::invalid_argument&) { stale=true; }
+                require(stale && renderer.sceneStats().pathSamples==1,"Published an intermediate reference");
+                require(renderer.render(view,*world,raw.name.c_str()) && raw.read()==expected,
+                        "Skipping an intermediate display changed the linear reference");
                 renderer.setPathTracing(false);
                 render(false);
                 require(!renderer.sceneStats().pathSamples,"The deferred view retained path history");

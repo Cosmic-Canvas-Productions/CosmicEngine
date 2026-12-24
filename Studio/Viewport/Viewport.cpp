@@ -331,7 +331,7 @@ CosmicViewFrame CosmicViewport::draw(const CosmicViewRequest& request, std::span
     }
     while (renderer->pollPick()) {} // Discard any result from a failed draw.
     for (uint32_t i = 1; i < samples; ++i) {
-        if (!renderer->render(view,target)) throw std::runtime_error("Offscreen accumulation failed");
+        renderer->accumulate(view,target);
         view.cut = false;
         view.resetTransport = false;
     }
