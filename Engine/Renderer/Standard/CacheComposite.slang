@@ -29,14 +29,22 @@ float3 integratedSpecular(SurfaceBRDF s, float rough) {
     return integratedSpecular(s,rough,unused);
 }
 
-float3 integratedDiffuse(SurfaceBRDF s, float rough) {
+float3 integratedFront(SurfaceBRDF s, float rough, out float3 back) {
+    back = 0;
     if (thinSheet(s)) {
         SheetAlbedo a = sheetAlbedo(s,rough,false);
-        return a.front + a.back;
+        back = a.back;
+        return a.front;
     }
     float3 dry = broadAlbedo(s.f0,s.diffuse,ggxResponse(s.nv,rough));
     if (s.wet <= 0) return dry;
     return lerp(dry, filmDiffuse(s), s.wet);
+}
+
+float3 integratedDiffuse(SurfaceBRDF s, float rough) {
+    float3 back;
+    float3 front = integratedFront(s,rough,back);
+    return front + back;
 }
 
 // At the horizon the disk center alone would drop all front lighting.

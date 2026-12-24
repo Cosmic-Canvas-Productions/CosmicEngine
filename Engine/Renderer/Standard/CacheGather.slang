@@ -36,11 +36,15 @@ float3 diffuseDirectionWeight(SurfaceBRDF s, float3 direction) {
     return lerp(dry,wet*wetCosine,s.wet);
 }
 
+float oppositeChance(float3 total, float3 back) {
+    float3 observer = float3(0.2126,0.7152,0.0722);
+    return clamp(dot(back,observer)/max(dot(total,observer),1e-6),0.08,0.88);
+}
+
 float oppositeChance(SurfaceBRDF s, float rough) {
     if (!thinSheet(s) || s.weave.y <= 0) return 0;
     SheetAlbedo a = sheetAlbedo(s,rough,false);
-    float3 observer = float3(0.2126,0.7152,0.0722);
-    return clamp(dot(a.back,observer)/max(dot(a.front+a.back,observer),1e-6),0.08,0.88);
+    return oppositeChance(a.front+a.back,a.back);
 }
 
 float3 sampleMirror(float3 origin, SurfaceBRDF s, float3 face, float rough, bool coat,
@@ -184,7 +188,6 @@ float3 glossyReceiver(RadiancePath path, float cameraDistance, float rough,
         RayMaterial material = rayMaterial(hit,direction,clamp(footprint,0.00001,0.25));
         if (material.kind == 5 || material.kind == 2) return pathResult(path,pathEmission(path,cameraRay),rng);
         SurfaceBRDF b = rayBRDF(material, -direction);
-        float3 start = rayStart(p, material.face);
         if (sideMatches(b,material.face,solarAxis()) && grid[0].photometry.x > 0)
             value += beamVisibility(rayStart(p,incidentFace(material.face,solarAxis())),solarAxis(),150) * solarTint() * grid[0].photometry.x * weatherTransmission(p) * evaluateDirect(b, solarAxis(),sourceCap()) * pathBeam(p, solarAxis(), 150);
         float3 local = offscreenLights(b, p, material.face, camera.pointCount, rng, false);
@@ -195,6 +198,10 @@ float3 glossyReceiver(RadiancePath path, float cameraDistance, float rough,
         }
 #endif
         value += local;
+        float3 back;
+        float3 front = integratedFront(b,material.rough,back);
+        float3 specular = integratedSpecular(b,material.rough);
+        float3 weight = front + back + specular;
         float3 irradiance = 0;
         if (address != invalidCard) {
             SurfaceSample texel = surfaceSamples[address];
@@ -204,11 +211,25 @@ float3 glossyReceiver(RadiancePath path, float cameraDistance, float rough,
             irradiance = indirect / max(mean,0.025);
             if (cameraRay || rough < 0.15) irradiance = filteredIrradiance(hit,p,material.face,irradiance,cameraRay);
         } else {
-            float3 l = cosineDirection(b.n, nextPair(rng));
-            if (dot(material.face,l) > 0)
-                irradiance = beamVisibility(start,l,150) * skyValue(l) * pathBeam(p,l,150);
+            // A missing chart still gets one sky ray. Split the azimuth
+            // interval by reflected and transmitted energy, then remap
+            // each side to the full circle without consuming another pair.
+            float2 uv = nextPair(rng);
+            float sign = 1;
+            if (any(back > 0)) {
+                float q = oppositeChance(weight,back);
+                bool reverse = uv.y < q;
+                float probability = reverse ? q : 1-q;
+                uv.y = (reverse ? uv.y : uv.y-q)/probability;
+                weight = (reverse ? back : front+specular)/probability;
+                sign = reverse ? -1 : 1;
+            }
+            float3 face = sign*material.face;
+            float3 l = cosineDirection(sign*b.n,uv);
+            if (dot(face,l) > 0)
+                irradiance = beamVisibility(rayStart(p,face),l,150) * skyValue(l) * pathBeam(p,l,150);
         }
-        value += irradiance * (integratedDiffuse(b, material.rough) + integratedSpecular(b, material.rough));
+        value += irradiance * weight;
     }
     return pathResult(path,value,rng);
 }

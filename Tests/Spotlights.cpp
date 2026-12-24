@@ -1,3 +1,4 @@
+#include <Assets/Environment.hpp>
 #include <Renderer/Lighting.hpp>
 #include <Renderer/StandardModel.hpp>
 #include "LinearCapture.hpp"
@@ -291,11 +292,7 @@ void chartTest(RenderPath path, RayMode ray, bool cache, unsigned workers, bool 
     std::cout << "Releasing spotlight renderer, path " << int(path) << std::endl;
 }
 
-// The lamp faces away from the visible matte card. The only lamp path to
-// the camera goes via the conductor behind the eye. Give the conductor
-// more texels than the small budget can hold, keeping the matte card
-// resident. Missing GI coverage must retain metal reflections from all sources.
-std::array<double,6> reflectedConductor(uint32_t budget) {
+Model opposingCards(std::span<const TextureLayer> layers,std::span<const SceneMaterial> materials) {
     constexpr float s = .25f;
     const std::array<Vertex,4> cardVertices{{
         {{-s,-s,0},{0,0,1},{0,0}},{{s,-s,0},{0,0,1},{1,0}},
@@ -305,11 +302,80 @@ std::array<double,6> reflectedConductor(uint32_t budget) {
         {{-2,2,1},{0,0,-1},{1,1}},{{2,2,1},{0,0,-1},{0,1}}}};
     const std::array<uint32_t,6> indices{0,1,2,0,2,3};
     const std::array sources{MeshSource{cardVertices,indices},MeshSource{panel,indices}};
+    return {sources,layers,materials,48};
+}
+
+// Only the +Z sky face is bright. The camera looks along -Z at a
+// polished metal mirror. Reflected rays hit a transmitting leaf behind
+// the eye, so light along +Z must cross the sheet to reach the camera.
+std::array<double,2> reflectedSheet(const Environment& sky,RayMode mode,uint32_t budget) {
+    const std::array<uint8_t,4> white{255,255,255,255};
+    const std::array<uint8_t,4> mirror{128,128,20,255}, leaf{128,128,190,255};
+    const std::array layers{TextureLayer{{1,white},{1,mirror}},TextureLayer{{1,white},{1,leaf}}};
+    const auto model=opposingCards(layers,std::array{opaque(0),foliage(1)});
+    const auto geometry=model.geometry(&sky);
+    auto scene=model.createScene();
+    scene->add(0,glm::mat4(1),std::array{0u});
+    scene->add(1,glm::mat4(1),std::array{1u});
+    RendererOptions opts;
+    opts.path=RenderPath::Visibility;
+    opts.rays=mode;
+    opts.gi=GlobalIllumination::SurfaceCache;
+    opts.surfaceBudgetMiB=budget;
+    opts.ambient=AmbientMode::Off;
+    opts.antialiasing=AntiAliasing::Off;
+    opts.multisample=opts.optics=false;
+    opts.validate=true;
+    opts.pipelineCacheDirectory="StationaryPipelines";
+    Renderer renderer(target,geometry,shaders(geometry),opts);
+    auto view=View{{0,0,.25f},{0,0,0},glm::radians(35.f),0};
+    view.lighting.sunLux=0;
+    view.lighting.skyLux=1500;
+    view.lighting.ev100=8;
+    const auto measure=[&](float rotation) {
+        view.lighting.daylight.skyRotation=rotation;
+        const auto image=expose(renderer,*scene,view,24);
+        double total=0;
+        for (const auto& rgb : image.rgb) total+=LinearCapture::luma(rgb);
+        return total/image.rgb.size();
+    };
+    const auto back=measure(0), front=measure(glm::pi<float>());
+    const auto stats=renderer.sceneStats();
+    std::cout << "Reflected leaf " << int(mode) << ", " << budget << " MiB, " << stats.surfaceTexels
+              << "/" << stats.surfaceDemand << " resident, transmitted " << back << ", reflected " << front << std::endl;
+    require(stats.surfaceTexels && (stats.surfaceTexels<stats.surfaceDemand)==(budget==1),
+            "Leaf test did not exercise the missing chart");
+    return {back,front};
+}
+
+void checkReflectedSheet() {
+    auto sky=Environment::uniform();
+    size_t base=0;
+    for (uint32_t edge=Environment::side;edge;edge>>=1) {
+        const size_t words=2*edge*edge;
+        for (unsigned face=0;face<6;++face,base+=words)
+            if (face!=4) std::fill_n(sky.radiance.begin()+base,words,0u);
+    }
+    for (auto mode : {RayMode::Automatic,RayMode::Software}) {
+        const auto cached=reflectedSheet(sky,mode,8);
+        const auto fallback=reflectedSheet(sky,mode,1);
+        require(cached[0]>.01 && cached[1]>0 && cached[0]>5*cached[1],
+                "Missing difference between reflection and transmission");
+        require(std::abs(fallback[0]/cached[0]-1)<.15 && fallback[1]<.2*cached[0],
+                "Glossy reflection sampled sky on the wrong side of an uncached leaf");
+    }
+}
+
+// The lamp faces away from the visible matte card. The only lamp path to
+// the camera goes via the conductor behind the eye. Give the conductor
+// more texels than the small budget can hold, keeping the matte card
+// resident. Missing GI coverage must retain metal reflections from all sources.
+std::array<double,6> reflectedConductor(uint32_t budget) {
     const std::array<uint8_t,4> paint{150,150,150,255}, color{240,225,182,255};
     const std::array<uint8_t,4> matte{128,128,255,0}, metal{128,128,176,255};
     const std::array layers{TextureLayer{{1,paint},{1,matte}},TextureLayer{{1,color},{1,metal}}};
     const std::array table{opaque(0),opaque(1,{.wettable=1})};
-    Model model(sources,layers,table,48);
+    auto model=opposingCards(layers,table);
     auto geometry = model.geometry();
     auto world = model.createScene();
     // Tilt both cards together so the reflector faces up and can hold a film.
@@ -513,6 +579,7 @@ Images checkpointSeries(RayMode ray, bool local, bool constrained) {
 void checkStationaryLights() {
     SDL_SetMainReady();
     if (!SDL_Init(0)) throw std::runtime_error(SDL_GetError());
+    checkReflectedSheet();
     const auto resident = reflectedConductor(8);
     const auto missing = reflectedConductor(1);
     for (size_t i=0;i<resident.size();++i)
