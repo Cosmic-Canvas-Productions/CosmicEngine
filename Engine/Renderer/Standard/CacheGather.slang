@@ -561,7 +561,18 @@ LightSamples gatherWork(float4 position, bool burst, bool reduced) {
         uint specularRays = camera.history == 0 ? (camera.raySamples == 4 ? 3u : 2u) : (s.wet > 0 ? max(1u,rays / 2) : 1);
         for (uint j = 0; j < specularRays; ++j) {
             uint index = (camera.phase == 0 ? 0 : (camera.phase - 1) * specularRays + 3) + j;
-            SampleSequence rng = sequenceAt(uint2(position.xy), index, 1483);
+            uint seed = 1483;
+#ifndef COSMIC_BASE_GATHER
+            // A wet pixel can alternate between one and two reflection
+            // samples. Tying the index to that varying count would repeat
+            // an earlier burst when the phase doubled. Advance the first
+            // stream every frame and keep an independent second stream.
+            if (adaptive && camera.phase > 6 && s.wet > 0) {
+                index = camera.phase + 2;
+                if (j != 0) seed = 0x5ca49d13u;
+            }
+#endif
+            SampleSequence rng = sequenceAt(uint2(position.xy), index, seed);
             float hitDistance = 0;
             if (separate && s.wet < 1)
                 spec += (1-s.wet) * sampleMirror(start,s,face,rough,false,rng,hitDistance) / float(specularRays);
