@@ -83,7 +83,7 @@ std::unique_ptr<CosmicViewSource> CosmicViewport::sync(const scene::Session& sce
                                                        content::LibraryPtr library, CosmicStamp current,
                                                        const CosmicViewDrag& gesture,
                                                        content::CharacterPtr character,const CosmicViewMotion* animation,
-                                                       uint64_t gameOrigin) {
+                                                       uint64_t gameOrigin, bool timeline) {
     available = sampled = false;
     latest.reset();
     picked.reset();
@@ -141,6 +141,10 @@ std::unique_ptr<CosmicViewSource> CosmicViewport::sync(const scene::Session& sce
                expected.tick==current.tick;
     };
     const auto subject=matches(gesture.expected) ? gesture.object : 0;
+    // The timeline pins a target independently of the hierarchy.
+    // Validate drags even when reusing an existing preview subtree.
+    if (subject && (scene.playing() || (!timeline && scene.selection()!=subject)))
+        throw std::invalid_argument("Inspect the selected edit object before dragging");
     if (!animation && subject && subject==previewObject && matches(stamp)) {
         previewLocal=std::bit_cast<glm::mat4>(gesture.local);
         available=true;

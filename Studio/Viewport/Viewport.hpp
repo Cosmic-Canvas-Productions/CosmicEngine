@@ -31,7 +31,8 @@ struct CosmicViewport final {
                                           cosmic::content::LibraryPtr library, CosmicStamp stamp,
                                           const CosmicViewDrag& gesture,
                                           cosmic::content::CharacterPtr character={},
-                                          const CosmicViewMotion* animation=nullptr, uint64_t gameOrigin=0);
+                                          const CosmicViewMotion* animation=nullptr, uint64_t gameOrigin=0,
+                                          bool timeline=false);
     void build(const CosmicViewSource& input, cosmic::OffscreenTarget output);
     void previewLighting(CosmicStamp expected, const cosmic::scene::EnvironmentSettings& settings);
     CosmicViewFrame draw(const CosmicViewRequest& request, std::span<uint32_t> pixels,

@@ -109,8 +109,23 @@ internal static partial class Checks
                     Vector3.Distance(start.Points[11],mid.Points[11])>.02f &&
                     p.State.Revision==revision && p.Find(1).Local==rest && !p.State.Playing,
                     "Scrubbing mutated the edit scene or failed to sample a blend.");
+                int displays=host.Queue.Allocations;
+                s.Select(0);
+                await Frame("Deselected");
+                Require(host.Scene.DisplayedPose is {Root.Object:1} pinned && pinned.Clip==mid.Clip &&
+                    pinned.Root.Local==mid.Root.Local && pane.Actor==1 && p.State.Selection==0,
+                    "Changing selection detached the timeline target.");
+                pane.Change(pane.Value with {States=[]});
+                await Frame("RootOnly");
+                Require(host.Scene.DisplayedPose is {Root.Object:1,Clip:null} root && root.Root.Local==mid.Root.Local,
+                    "A root-only take needs no selected handle or bone sample.");
+                pane.Undo(false);
+                s.Select(1);
                 pane.Seek(236);
                 await Frame("Wave");
+                Require(host.Queue.Allocations==displays && p.Find(1).Local==rest && !p.State.Playing,
+                    "Selection rebuilt the display or committed the preview.");
+                Pass("Kept the timeline target through deselection, root motion and reselection",new{displays});
                 Require(!File.ReadAllBytes(Path.Combine(folder,"Fade.screen.png")).SequenceEqual(
                     File.ReadAllBytes(Path.Combine(folder,"Wave.screen.png"))),"GPU frames were identical.");
                 using var sampler=new SkeletonSampler(p);

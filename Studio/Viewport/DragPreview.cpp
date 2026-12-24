@@ -9,8 +9,7 @@ void DragPreview::bind(const scene::Session& scene, const RenderScene& target,
                        const scene::Publication& published, scene::ObjectId object) {
     const auto& graph=scene.world();
     const auto subject=graph.find(object);
-    if (!subject || scene.playing() || scene.selection()!=object)
-        throw std::invalid_argument("Inspect the selected edit object before dragging");
+    if (!subject) throw std::invalid_argument("Missing preview object");
     const auto above=graph.parent(subject);
     basis=above ? graph.world(above) : glm::mat4(1);
     const auto lights=published.lights();

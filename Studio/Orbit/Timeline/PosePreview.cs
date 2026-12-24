@@ -13,26 +13,28 @@ internal sealed unsafe partial class Display
 {
     private Project? timeline;
     private UiFrame? design;
-    private AnimationSample? sample;
+    private PosePreview? posePreview;
     internal void Sync(Project project,RenderQueue.Submission request,CancellationToken cancel)
     {
         timeline=project;
-        sample=request.Pose?.Clip;
+        posePreview=request.Pose;
         design=request.Design;
         try {Sync(project,request.Draw,cancel,request.Gesture,request.Game);}
-        finally {timeline=null;sample=null;design=null;}
+        finally {timeline=null;posePreview=null;design=null;}
     }
+
+    // WithAnimationHandle holds the project gate. A queued pose can
+    // outlive its edit revision. Root-only takes have no clip sample.
+    private bool PreviewCurrent=>posePreview!=null && preview.Object!=0 &&
+        timeline!.State is {Playing:false} state && preview.Expected==state.Revision;
 
     private bool Audition(RuntimeHandle owner,out nint result)
     {
         result=0;
-        // The Project gate is held by WithAnimationHandle. A level switch
-        // or a Play transition can win while the submission is queued.
-        if (sample is not {} cursor || preview.Object==0 || timeline!.State is not {Playing:false} state ||
-            preview.Expected!=state.Revision) return false;
+        if (posePreview?.Clip is not {} cursor || !PreviewCurrent) return false;
         CharacterFrame data=new(new(preview.Object,0,cursor));
         ViewMotion motion=new(0,(nint)(&data),0,1,limits!.Slots,limits.SolverMiB,limits.UploadMiB,limits.GpuMiB);
-        Native.Check(Host.cosmic_view_sync_game(owner,view,in preview,&motion,0,out result));
+        result=Publish(owner,&motion,0);
         return true;
     }
 }

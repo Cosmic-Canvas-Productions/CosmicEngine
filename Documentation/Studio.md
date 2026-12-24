@@ -237,7 +237,7 @@ The swatch and asset thumbnails approximate these models under two fixed lights.
 
 ## Animation
 
-Open a trusted character project such as the Courier timeline exercise and select **Performer**. **Tools → Animation timeline** (Ctrl+Shift+T) opens below Scene. Choose **Open**, select **Platform wave** and click **Use selection** to retarget. New takes on rigid objects provide root and event tracks. Wheel zooms around the pointer and F fits the take. Scrub or use left and right arrows. Shift moves 12 ticks. Space auditions without starting Play. **Skeleton** can isolate a joint readout or hide the skeleton. The eye clears the preview.
+Open a trusted character project such as the Courier timeline exercise and select **Performer**. **Tools → Animation timeline** (Ctrl+Shift+T) opens below Scene. Choose **Open**, select **Platform wave** and click **Use selection** to retarget. The preview stays on that actor while you select or inspect other objects. Use the same button to switch actors. New takes on rigid objects provide root and event tracks. Wheel zooms around the pointer and F fits the take. Scrub or use left and right arrows. Shift moves 12 ticks. Space auditions without starting Play. **Skeleton** can isolate a joint readout or hide the skeleton. The eye clears the preview.
 
 Double-click a track or use Enter to add or edit a key. Start root and clip tracks at tick 0. Fade lengths and source offsets are ticks at 120 Hz. Root keys are additive parent-space metres, local degrees and scale multipliers. Drag to move a key and Escape to cancel. Ctrl+Z and Ctrl+Y edit the take while it has focus. Click its name to set duration and repeat. Repeating takes wrap before the end tick. Use a matching final root key for a seamless loop.
 

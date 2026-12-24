@@ -146,6 +146,10 @@ COSMIC_API int32_t cosmic_view_sync_motion(CosmicRuntime*,CosmicViewport*,const 
 // snapshot. Pass null motion for a project without character assets.
 COSMIC_API int32_t cosmic_view_sync_game(CosmicRuntime*,CosmicViewport*,const CosmicViewDrag*,
                                          const CosmicViewMotion*,uint64_t gameOrigin,CosmicViewSource**);
+// An edit-only timeline pose belongs to the pinned actor, which may
+// differ from the current selection. Motion may be null for rigid scenes.
+COSMIC_API int32_t cosmic_view_sync_pose(CosmicRuntime*,CosmicViewport*,const CosmicViewDrag*,
+                                         const CosmicViewMotion*,CosmicViewSource**);
 COSMIC_API int32_t cosmic_view_ui(CosmicViewport*,const void* commands,uint32_t count,
                                   const void* text,uint32_t units);
 COSMIC_API int32_t cosmic_view_build(CosmicViewport*, const CosmicViewSource*, uint32_t width, uint32_t height);

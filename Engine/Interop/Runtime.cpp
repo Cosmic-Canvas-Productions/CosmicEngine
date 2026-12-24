@@ -691,16 +691,26 @@ int32_t cosmic_view_create(uint32_t flags, const char* cache, const char* applic
     });
 }
 
-int32_t cosmic_view_sync_game(CosmicRuntime* owner, CosmicViewport* view, const CosmicViewDrag* gesture,
-                              const CosmicViewMotion* animation, uint64_t gameOrigin, CosmicViewSource** source) {
+static int32_t syncViewport(CosmicRuntime* owner, CosmicViewport* view, const CosmicViewDrag* gesture,
+                            const CosmicViewMotion* animation, uint64_t gameOrigin, bool timeline, CosmicViewSource** source) {
     static_assert(sizeof(CosmicViewDrag)==96 && sizeof(CosmicViewMotion)==40 && sizeof(content::CharacterFrame)==48);
     return accessScene(owner,[&](Session& session) {
         require(view && source && gesture,"Missing viewport input or source destination");
         require(bool(owner->character)==bool(animation),"Animation inputs must match the character project");
         const auto stamp=owner->stamp();
-        *source=view->sync(session,owner->library,stamp,*gesture,owner->character,animation,gameOrigin).release();
+        *source=view->sync(session,owner->library,stamp,*gesture,owner->character,animation,gameOrigin,timeline).release();
         view->observe(owner->telemetry,stamp);
     });
+}
+
+int32_t cosmic_view_sync_game(CosmicRuntime* owner, CosmicViewport* view, const CosmicViewDrag* gesture,
+                              const CosmicViewMotion* animation, uint64_t gameOrigin, CosmicViewSource** source) {
+    return syncViewport(owner,view,gesture,animation,gameOrigin,false,source);
+}
+
+int32_t cosmic_view_sync_pose(CosmicRuntime* owner, CosmicViewport* view, const CosmicViewDrag* pose,
+                              const CosmicViewMotion* animation, CosmicViewSource** source) {
+    return syncViewport(owner,view,pose,animation,0,true,source);
 }
 
 int32_t cosmic_view_sync(CosmicRuntime* owner, CosmicViewport* view, const CosmicViewDrag* gesture,

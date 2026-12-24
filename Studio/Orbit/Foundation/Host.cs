@@ -85,6 +85,8 @@ internal static unsafe partial class Host
     internal static partial int cosmic_view_create(uint flags, string? cache, string application, out nint view);
     [LibraryImport(Library)] internal static partial int cosmic_view_sync_game(RuntimeHandle owner,nint view,
         in DragPose gesture,ViewMotion* animation,ulong gameOrigin,out nint source);
+    [LibraryImport(Library)] internal static partial int cosmic_view_sync_pose(RuntimeHandle owner,nint view,
+        in DragPose pose,ViewMotion* animation,out nint source);
     [LibraryImport(Library)] internal static partial int cosmic_view_ui(nint view,UiCommand* commands,
         uint count,char* text,uint units);
     [LibraryImport(Library)] internal static partial int cosmic_view_build(nint view, nint source, uint width, uint height);
@@ -165,12 +167,16 @@ internal sealed unsafe partial class Display : IDisposable
         }
         // WithAnimationHandle holds the project gate here. The animation
         // tick can be absent, even while the world clock is running.
-        return limits==null ? Publish(owner,scripts.GameTime(0)) : PublishMotion(owner,scripts,tick);
+        return limits==null ? Publish(owner,null,scripts.GameTime(0)) : PublishMotion(owner,scripts,tick);
     }
 
-    private nint Publish(RuntimeHandle owner,ulong gameOrigin)
+    private nint Publish(RuntimeHandle owner,ViewMotion* motion,ulong gameOrigin)
     {
-        Native.Check(Host.cosmic_view_sync_game(owner,view,in preview,null,gameOrigin,out nint source));
+        nint source;
+        if (PreviewCurrent)
+            Native.Check(Host.cosmic_view_sync_pose(owner,view,in preview,motion,out source));
+        else
+            Native.Check(Host.cosmic_view_sync_game(owner,view,in preview,motion,gameOrigin,out source));
         return source;
     }
 
@@ -188,8 +194,7 @@ internal sealed unsafe partial class Display : IDisposable
         {
             ViewMotion request=new((nint)ids,(nint)data,(uint)types.Length,(uint)count,limits.Slots,
                                    limits.SolverMiB,limits.UploadMiB,limits.GpuMiB);
-            Native.Check(Host.cosmic_view_sync_game(owner,view,in preview,&request,scripts.GameTime(0),out nint source));
-            return source;
+            return Publish(owner,&request,scripts.GameTime(0));
         }
     }
 
