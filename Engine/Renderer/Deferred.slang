@@ -89,8 +89,8 @@ uint bindIndex(uint index) {
     return camera.pose.z + (index - camera.pose.x);
 }
 
-float3 previousPosition(uint index, float3 current) {
-    if (camera.pose.w != 0 && index - camera.pose.x < camera.pose.y) {
+float3 previousPosition(uint index, float3 current, float samePose = 0) {
+    if (samePose == 0 && camera.pose.w != 0 && index - camera.pose.x < camera.pose.y) {
         if (camera.pose.w == 2)
             return asfloat(vertexStream.Load3(40u * bindIndex(index) + 24u));
         return vertexPosition(bindIndex(index) + camera.pose.y);
@@ -162,8 +162,9 @@ ResolvedVertex resolveVertex(uint4 packet, uint2 hit, InstanceData instance, flo
     float3 w = s.weight;
     float3 world = pa * w.x + pb * w.y + pc * w.z;
     // The same barycentric material point at the previous submission.
-    float3 local = previousPosition(ia,a.position) * w.x + previousPosition(ib,b.position) * w.y +
-                   previousPosition(ic,c.position) * w.z;
+    float3 local = previousPosition(ia,a.position,instance.upper.w) * w.x +
+                   previousPosition(ib,b.position,instance.upper.w) * w.y +
+                   previousPosition(ic,c.position,instance.upper.w) * w.z;
     float3 na = normalize(mul(instance.normal, float4(a.normal, 0)).xyz);
     float3 nb = normalize(mul(instance.normal, float4(b.normal, 0)).xyz);
     float3 nc = normalize(mul(instance.normal, float4(c.normal, 0)).xyz);

@@ -25,7 +25,7 @@ struct SceneMaterial {
 // Column-major matrices. Keep this storage layout aligned with the vertex shader.
 struct InstanceData {
     glm::mat4 world, previous, normal;
-    glm::vec4 lower, upper;
+    glm::vec4 lower, upper; // upper.w selects current local positions for a pose new to this instance
     glm::uvec4 identity; // slot, generation, mesh, state (0 retired, 1 visible, 2 hidden)
     bool visible() const { return identity.w==1; }
 };

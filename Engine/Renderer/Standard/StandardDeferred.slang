@@ -84,7 +84,7 @@ MaterialVertex gbufferVS(float3 position : POSITION, float3 normal : NORMAL, flo
 [shader("vertex")]
 MaterialVertex gbufferPoseVS(float3 position : POSITION, float3 normal : NORMAL, float2 uv : TEXCOORD0,
                              uint slot : SV_VulkanInstanceID, uint index : SV_VulkanVertexID) {
-    return materialVertex(position,normal,uv,slot,previousPosition(index,position));
+    return materialVertex(position,normal,uv,slot,previousPosition(index,position,instances[slot].upper.w));
 }
 
 [shader("fragment")]

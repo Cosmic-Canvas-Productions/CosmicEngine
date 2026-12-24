@@ -542,6 +542,53 @@ void poseHistory(unsigned workers, bool persist) {
         require(std::abs(swapped.rgb[64*384+66].r-.5f)<.001f &&
                 std::abs(swapped.rgb[64*384+318].r-.5f)>.03f,"Motion crossed scene identities");
         result.insert(result.end(),swapped.rgb.begin(),swapped.rgb.end());
+        // A newly visible sibling shares the moving mesh, but did not
+        // occupy its previous pose. Preserve motion on the visible copy.
+        const auto place = [](float x) {
+            return glm::scale(glm::translate(glm::mat4(1),{x,0,0}),glm::vec3(.85f));
+        };
+        RenderScene actors({model.mesh(0),model.mesh(1),model.mesh(2),model.mesh(3)},parts,
+                           {opaque(0)},geometry.deformation,geometry.library);
+        auto actor = actors.add(0,place(-3.6f),std::array{0u});
+        auto parked = actors.duplicate(actor,place(-1.2f));
+        auto direct = actors.add(2,place(1.2f),std::array{0u});
+        auto hidden = actors.duplicate(direct,place(3.6f));
+        actors.setVisible(parked,false);
+        actors.setVisible(hidden,false);
+        require(renderer.render(view,actors),"Missing parked pose");
+        const auto pose = [&](float dx) {
+            animate(actors,0,dx);
+            std::array<DeformedVertex,4> points{};
+            for (size_t i=0;i<points.size();++i)
+                points[i]={geometry.vertices[8+i].position+glm::vec3(dx,0,0),{0,0,1}};
+            actors.setDeformation(2,points);
+        };
+        const auto verify = [&](bool first) {
+            require(renderer.render(view,actors,file.name.c_str()),"Missing shared pose field");
+            const auto frame=LinearCapture(file.name,384,128);
+            for (int i=0;i<4;++i) {
+                const auto pixel=frame.rgb[64*384+66+84*i];
+                const float speed=std::abs(pixel.r-.5f);
+                std::cout << "Sibling " << i << " speed " << speed << " first " << first << '\n';
+                require((first && i%2) ? speed<.001f : speed>.03f,"Shared pose leaked motion to a new instance");
+            }
+            result.insert(result.end(),frame.rgb.begin(),frame.rgb.end());
+        };
+        actors.setVisible(parked,true);
+        pose(.125f);
+        actors.setVisible(hidden,true);
+        verify(true);
+        pose(-.125f);
+        verify(false);
+        actors.remove(parked);
+        actors.remove(hidden);
+        pose(.125f);
+        parked=actors.duplicate(actor,place(-1.2f));
+        hidden=actors.duplicate(direct,place(3.6f));
+        verify(true);
+        pose(0);
+        verify(false);
+
         return result;
     };
     for (auto path : {RenderPath::Visibility,RenderPath::GBuffer}) {

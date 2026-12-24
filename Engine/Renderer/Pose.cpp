@@ -265,6 +265,10 @@ void RenderScene::submitPose(std::span<const PoseUpdate> edits, PoseWorkspace::D
     for (const auto& update : updates) {
         data[update.slot].lower = update.lower;
         data[update.slot].upper = update.upper;
+        // A pose before the first visible submission is its own history.
+        // A later pose clears this override. Rigid motion still uses the
+        // previous instance transform even while local vertices are held.
+        if (slots[update.slot].created > submittedVersion) data[update.slot].upper.w = 1;
         slots[update.slot].revision = version;
     }
 }

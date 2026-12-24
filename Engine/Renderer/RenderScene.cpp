@@ -150,6 +150,8 @@ InstanceHandle RenderScene::attach(uint32_t mesh, InstanceData record, std::vect
         data[index] = record;
     }
     data[index].identity = {index, generation, mesh, 1};
+    // New instances cannot inherit an older local pose from a sibling.
+    if (shapes && meshMotion[mesh].revision) data[index].upper.w = 1;
     ++version;
     slots[index] = {std::move(overrides), version, version, false};
     ++topologyVersion;
@@ -247,7 +249,7 @@ void RenderScene::moveInstance(uint32_t i, const glm::mat4& world, const Placeme
     old.world = world;
     old.normal = glm::mat4(placement.normal);
     old.lower = {placement.bounds.lower,0};
-    old.upper = {placement.bounds.upper,0};
+    old.upper = {placement.bounds.upper,old.upper.w};
     ++instanceVersion;
     // Showing a parked instance publishes its current transform, bounds
     // and motion origin together. Until then it cannot affect transport.
@@ -268,6 +270,7 @@ void RenderScene::showInstance(uint32_t i, bool visible) noexcept {
     auto& slot=slots[i];
     record.identity.w=visible ? 1u : 2u;
     record.previous=record.world;
+    if (visible && shapes && meshMotion[record.identity.z].revision) record.upper.w=1;
     slot.created=slot.revision=++version;
     ++instanceVersion;
     slot.visibilityStamp=++worldVersion;
