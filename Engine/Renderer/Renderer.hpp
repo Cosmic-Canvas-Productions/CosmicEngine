@@ -729,6 +729,7 @@ struct SceneStats {
     bool sharedTransport{}; // Gathered the same GI solution as an earlier camera this tick.
     Submission submission{};
     HostTimings host;
+    uint32_t rayInstanceUploads{}; // Hardware TLAS input records written on this submission.
 };
 
 // Version 1 replaces cosmic.display with a fullscreen fragment shader.

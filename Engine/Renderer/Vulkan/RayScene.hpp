@@ -65,8 +65,11 @@ struct RaySnapshot {
     Device& owner;
     Acceleration top;
     Buffer instances;
-    uint32_t capacity{};
-    uint64_t sceneId{}, revision{};
+    uint32_t capacity{}, instanceCount{};
+    uint64_t sceneId{}, revision{}, instanceRevision{};
+    // Only the hardware path retains this subset. Mesh addresses are
+    // stable in the owning RayScene until the geometry is retired.
+    std::vector<RayMesh*> deforming;
 };
 
 struct RayFrame {
@@ -76,7 +79,7 @@ struct RayFrame {
     VkDeviceSize scratchBytes{}, reusableBytes{};
     uint64_t scratchScene{}, scratchTopology{};
     uint32_t count{};
-    bool dirty{};
+    bool dirty{}, wroteInstances{};
     std::vector<RayMesh*> pending;
     void destroy(Device& device);
 };
@@ -98,6 +101,8 @@ public:
 private:
     bool useSubmitted(Device& device, RayFrame& frame, const RenderScene& scene);
     void bindWorld(Device& device, RayFrame& frame);
+    void writeInstances(Device& device, RayFrame& frame, const RenderScene& scene, std::span<const Draw> draws,
+                        RayScratch& work);
     std::weak_ptr<RaySnapshot> submittedWorld;
     std::shared_ptr<RaySnapshot> spare;
     VkAccelerationStructureGeometryKHR triangles(MeshRange range) const;

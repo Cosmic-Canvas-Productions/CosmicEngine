@@ -255,28 +255,9 @@ bool RayScene::useSubmitted(Device& device, RayFrame& frame, const RenderScene& 
     return true;
 }
 
-void RayScene::prepare(Device& device, RayFrame& frame, const RenderScene& scene, std::span<const Draw> draws) {
-    // Drop a large first-use scratch arena once this slot's fence is signaled.
-    if (frame.scratchBytes > std::max<VkDeviceSize>(frame.reusableBytes * 2, 1ull << 20)) {
-        device.destroy(frame.scratch);
-        frame.scratchBytes = 0;
-    }
-    frame.pending.clear();
-    frame.dirty = !useSubmitted(device,frame,scene);
-    if (!frame.dirty) return;
-    if (frame.snapshot.use_count() != 1) {
-        if (spare) frame.snapshot = std::move(spare);
-        else frame.snapshot = std::make_shared<RaySnapshot>(device);
-    }
+void RayScene::writeInstances(Device& device, RayFrame& frame, const RenderScene& scene, std::span<const Draw> draws,
+                              RayScratch& work) {
     auto& snapshot = *frame.snapshot;
-    // CPU writes invalidate any prior snapshot, even if allocation or
-    // submission fails later. Only submitted() publishes a new key.
-    snapshot.sceneId = 0;
-    if (cpu) {
-        cpu.prepare(device,frame,scene,draws);
-        bindWorld(device,frame);
-        return;
-    }
     if (draws.size() > 0x1000000u || draws.size() > device.rays.limits.maxInstanceCount)
         throw std::length_error("Too many ray scene instances");
 
@@ -305,10 +286,8 @@ void RayScene::prepare(Device& device, RayFrame& frame, const RenderScene& scene
         snapshot.instances = instances;
         snapshot.top = replacement;
     }
-    bindWorld(device,frame);
-
     frame.count = 0;
-    RayScratch work{snapshot.top.scratchSize}, reuse{snapshot.top.scratchSize};
+    snapshot.deforming.clear();
     auto* out = static_cast<VkAccelerationStructureInstanceKHR*>(snapshot.instances.mapped);
     for (uint32_t i = 0; i < draws.size(); ++i) {
         const auto& d = draws[i];
@@ -335,12 +314,8 @@ void RayScene::prepare(Device& device, RayFrame& frame, const RenderScene& scene
                 allocate(device, mesh.bottom, bottom, triangles(part), part.indexCount / 3, mesh.dynamic);
                 totalBytes += mesh.bottom.bytes;
             }
-            const bool changed = mesh.dynamic && (mesh.sceneId != scene.id() ||
-                                                   mesh.revision != scene.poseRevision(mesh.primitive));
-            if ((!mesh.submitted || changed) && mesh.enqueue(frame.pending)) {
-                work.add(mesh.scratch());
-                if (mesh.dynamic) reuse.add(mesh.bottom.updateScratch);
-            }
+            if (mesh.dynamic) mesh.enqueue(snapshot.deforming);
+            else if (!mesh.submitted && mesh.enqueue(frame.pending)) work.add(mesh.scratch());
 
             // Bit 5 selects deformable transport blockers alone.
             if (mesh.dynamic && (record.mask & (1u | 8u))) record.mask |= 32u;
@@ -353,6 +328,50 @@ void RayScene::prepare(Device& device, RayFrame& frame, const RenderScene& scene
         }
     }
     check(vmaFlushAllocation(device.allocator, snapshot.instances.allocation, 0, VK_WHOLE_SIZE), "Flush ray instances");
+    snapshot.instanceCount = frame.count;
+}
+
+void RayScene::prepare(Device& device, RayFrame& frame, const RenderScene& scene, std::span<const Draw> draws) {
+    // Drop a large first-use scratch arena once this slot's fence is signaled.
+    if (frame.scratchBytes > std::max<VkDeviceSize>(frame.reusableBytes * 2, 1ull << 20)) {
+        device.destroy(frame.scratch);
+        frame.scratchBytes = 0;
+    }
+    frame.pending.clear();
+    frame.dirty = !useSubmitted(device,frame,scene);
+    if (!frame.dirty) return;
+    if (frame.snapshot.use_count() != 1) {
+        if (spare) frame.snapshot = std::move(spare);
+        else frame.snapshot = std::make_shared<RaySnapshot>(device);
+    }
+    auto& snapshot = *frame.snapshot;
+    // CPU writes invalidate any prior snapshot, even if allocation or
+    // submission fails later. Only submitted() publishes a new key.
+    frame.wroteInstances = !cpu && (snapshot.sceneId != scene.id() ||
+                                      snapshot.instanceRevision != scene.instanceRevision());
+    snapshot.sceneId = 0;
+    if (cpu) {
+        cpu.prepare(device,frame,scene,draws);
+        bindWorld(device,frame);
+        return;
+    }
+
+    // Poses change BLAS bounds but leave their addresses, instance
+    // masks, transforms and packet indices intact. Rebuild the TLAS
+    // from this fenced snapshot without walking every static draw.
+    RayScratch work{};
+    if (frame.wroteInstances) writeInstances(device,frame,scene,draws,work);
+    else frame.count = snapshot.instanceCount;
+    bindWorld(device,frame);
+    work.largest = std::max(work.largest,snapshot.top.scratchSize);
+    RayScratch reuse{snapshot.top.scratchSize};
+    for (auto* mesh : snapshot.deforming) {
+        if (mesh->submitted && mesh->sceneId == scene.id() && mesh->revision == scene.poseRevision(mesh->primitive))
+            continue;
+        frame.pending.push_back(mesh);
+        work.add(mesh->scratch());
+        reuse.add(mesh->bottom.updateScratch);
+    }
     const auto alignment = device.rays.limits.minAccelerationStructureScratchOffsetAlignment;
     const auto bytes = work.capacity(alignment);
     // Different animation ticks can touch different rigs. Keep the
@@ -426,6 +445,8 @@ void RayScene::submitted(RayFrame& frame, const RenderScene& scene, SceneStats& 
     if (!frame.dirty) return;
     frame.snapshot->sceneId = scene.id();
     frame.snapshot->revision = scene.worldRevision();
+    frame.snapshot->instanceRevision = scene.instanceRevision();
+    if (frame.wroteInstances) stats.rayInstanceUploads = frame.count;
     stats.raySceneBuilt = true;
     activeScene = scene.id();
     for (auto* mesh : frame.pending) {

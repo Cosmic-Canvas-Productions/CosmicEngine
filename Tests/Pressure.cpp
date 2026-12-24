@@ -1059,6 +1059,9 @@ void collapsedReceivers() {
             view.lighting.ev100=6;
             view.cut=view.resetTransport=true;
             require(renderer.render(view,world),"Missing open receiver");
+            const bool hardware = renderer.info().rays==RayMode::Hardware;
+            if (hardware) require(renderer.sceneStats().rayInstanceUploads==2,
+                                  "A switched scene borrowed another world's ray instances");
             view.cut=view.resetTransport=false;
             std::array<DeformedVertex,4> direct{};
             for (size_t i=0;i<direct.size();++i) {
@@ -1077,6 +1080,8 @@ void collapsedReceivers() {
             world.resetDeformation(1);
             require(renderer.render(view,world,image.name.c_str()) && renderer.sceneStats().lampRays,
                     "Missing animated lamp history");
+            if (hardware) require(!renderer.sceneStats().rayInstanceUploads && renderer.sceneStats().geometryRefits==2,
+                                  "Reopening a folded rig lost a refit or rewrote instance records");
             const LinearCapture open(image.name,128,64);
             require(open.rgb!=folded.rgb,"Reopening the receiver had no effect");
             return open.rgb;
@@ -1111,6 +1116,7 @@ void constrainedShadows() {
     const std::array lights{PointLight{{-1,1,1},6,glm::vec3(4000),.02f}};
     view.lighting.points = lights;
     view.lighting.daylight.direction = glm::normalize(glm::vec3(.4f,.3f,1));
+    const bool hardware = renderer.info().rays==RayMode::Hardware;
     const auto sequence = [&](bool capped) {
         std::vector<uint32_t> initial, last;
         uint64_t resident = 0;
@@ -1127,8 +1133,13 @@ void constrainedShadows() {
                 resident = renderer.memoryStats().allocatedBytes();
                 if (capped) renderer.setAllocationLimit(resident);
             }
-            if (step <= 6) continue;
             const auto stats = renderer.sceneStats();
+            if (hardware) {
+                if (step<=6) require(stats.rayInstanceUploads==2,"A transform reused stale ray instances");
+                if (step>=9) require(stats.raySceneBuilt && stats.geometryRefits==1 && !stats.rayInstanceUploads,
+                                     "A pose rebuilt static ray records or skipped its hierarchy update");
+            }
+            if (step <= 6) continue;
             require(stats.capturedSurfaces && stats.movingReceivers && stats.movingReceivers < stats.surfaceTexels,
                     "Missing mixed receiver motion");
             if (capped) require(renderer.memoryStats().allocatedBytes() <= resident,
@@ -1153,7 +1164,8 @@ void constrainedShadows() {
         require(renderer.render(view,world),"Could not render parked pose");
         return renderer.sceneStats();
     };
-    park(.22f);
+    const auto parked=park(.22f);
+    if (hardware) require(parked.rayInstanceUploads==1,"Hidden actor survived the ray instance list");
     park(.22f);
     const auto held = park(.33f);
     require(!held.capturedSurfaces && !held.raySceneBuilt && !held.shadowRendered,
@@ -1170,6 +1182,8 @@ void constrainedShadows() {
     world.setVisible(actor,true);
     const auto pixels = renderer.renderMappedDisplay(view,world);
     const std::vector<uint32_t> revealed(pixels.begin(),pixels.end());
+    if (hardware) require(renderer.sceneStats().rayInstanceUploads==2 && renderer.sceneStats().geometryRefits==1,
+                          "Restoring visibility lost a parked actor");
     require(renderer.sceneStats().poseUploadBytes && renderer.sceneStats().capturedSurfaces,
             "Visible pose did not publish its new surface");
     view.resetTransport=true;
