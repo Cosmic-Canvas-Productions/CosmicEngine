@@ -153,6 +153,7 @@ struct Frame {
     VkCommandPool pool{};
     VkCommandBuffer cmd{};
     VkFence completed{};
+    uint64_t submission{};
     VkSemaphore acquired{};
     vk::Targets targets;
     vk::SceneBuffers sceneData;
@@ -1125,6 +1126,7 @@ void Renderer::Impl::collectRetirement() {
 
 void Renderer::Impl::resolveResults(const TimingCallback* inherited) {
     collectRetirement();
+    cache.completeThrough(serial);
     materials.collectPatch();
     auto collect = [&](ViewportState& vp) {
         for (size_t i = 0; i < vp.frames.size(); ++i) {
@@ -1956,6 +1958,7 @@ bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<co
     stamp(host.setup);
     device.faults.check(vkWaitForFences(gpu, 1, &frame.completed, VK_TRUE, UINT64_MAX), "Wait for frame");
     frame.display.reset();
+    cache.completeThrough(frame.submission);
     materials.collectPatch();
     stamp(host.wait);
     frame.profiler.resolve(device,profile,timings(vp));
@@ -2166,8 +2169,9 @@ bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<co
     // Keep the fence signaled if acquisition returned early during resize.
     check(vkResetFences(gpu, 1, &frame.completed), "Reset frame fence");
     device.faults.check(vkQueueSubmit2(device.queue, 1, &submit, frame.completed), "Submit graphics");
+    serial = frame.submission = pending.submissionId;
+    if (cache && !vp.reference && world) cache.readBy(serial);
     stamp(host.submit);
-    serial = pending.submissionId;
     device.faults.submitted();
     frame.outputReady = vp.offscreen && !historyOnly;
     vp.historyReady = true;
@@ -2845,6 +2849,7 @@ PickResult Renderer::pickDisplay(const PickRequest& request, RenderScene& scene)
     vk::PickStream::validatePosition(request);
     auto& frame = vp.frames[1-vp.nextFrame];
     r.device.faults.check(vkWaitForFences(r.gpu,1,&frame.completed,VK_TRUE,UINT64_MAX),"Wait for displayed geometry");
+    r.cache.completeThrough(frame.submission);
     // Preserve any ordinary queued result before reusing its 1x1 targets.
     auto& pick = frame.pick;
     pick.resolve(r.device);
@@ -3107,6 +3112,7 @@ std::optional<PickResult> Renderer::pollPick() {
             if (status == VK_NOT_READY) continue;
             impl->device.faults.check(status,"Poll pick completion");
             frame.display.reset();
+            impl->cache.completeThrough(frame.submission);
             frame.pick.resolve(impl->device);
         }
     };

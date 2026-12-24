@@ -8,6 +8,7 @@
 #include <Renderer/TextureQueue.hpp>
 #include <array>
 #include <memory>
+#include <vector>
 
 namespace cosmic::vk {
 
@@ -17,12 +18,13 @@ struct SurfaceAllocation {
     SurfaceAllocation& operator=(const SurfaceAllocation&) = delete;
     ~SurfaceAllocation();
     Device& owner;
+    uint64_t lastReader{};
     Buffer surfaces;
     std::array<Buffer,2> lighting{};
 };
 
 struct SurfaceFrame {
-    std::shared_ptr<SurfaceAllocation> storage;
+    uint64_t generation{};
     Buffer mapping;
     size_t entries{};
     bool lookupOnly{};
@@ -47,6 +49,10 @@ public:
     void recordMedium(VkCommandBuffer cmd, std::span<const VkDescriptorSet> sets) const;
     void record(VkCommandBuffer cmd, const SurfaceFrame& frame, std::span<const VkDescriptorSet> sets,
                 bool capture) const;
+    // Every camera using the cache reads its current generation, even
+    // when another camera was responsible for the transport update.
+    void readBy(uint64_t submission) noexcept { storage->lastReader = submission; }
+    void completeThrough(uint64_t submission);
     void submitted(const RenderScene& scene, const SurfaceFrame& frame, SceneStats& stats);
     void destroy(Device& device);
     explicit operator bool() const { return update != VK_NULL_HANDLE; }
@@ -77,7 +83,9 @@ private:
     std::vector<SurfaceAtlas::Range> ranges;
     Buffer atlasData, medium;
     uint32_t dimension{};
-    std::shared_ptr<SurfaceAllocation> storage;
+    std::unique_ptr<SurfaceAllocation> storage;
+    std::vector<std::unique_ptr<SurfaceAllocation>> retired;
+    uint64_t generation{}, completed{};
     bool allowLinks{}, software{}, selectInvalidated{};
     bool allowShadowReplay{}, shadowReplay{};
     uint32_t replayOffset{};

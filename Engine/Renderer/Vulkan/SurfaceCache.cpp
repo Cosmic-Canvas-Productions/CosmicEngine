@@ -155,6 +155,13 @@ SurfaceAllocation::~SurfaceAllocation() {
     for (auto& b : lighting) owner.destroy(b);
 }
 
+void SurfaceCache::completeThrough(uint64_t submission) {
+    if (submission <= completed) return;
+    completed = submission;
+    if (!retired.empty())
+        std::erase_if(retired,[&](const auto& allocation) { return allocation->lastReader <= completed; });
+}
+
 void SurfaceCache::reserve(Device& device, std::span<const Draw> draws, bool stationary, bool withReplay) {
     if (allowLinks && device.allocationLimit) stationary = false;
     const auto next = cards::reserve(ranges,draws,capacity,budget,device.maxStorageRange,allowLinks,stationary);
@@ -170,7 +177,7 @@ void SurfaceCache::reserve(Device& device, std::span<const Draw> draws, bool sta
     const auto tail = next.stationaryOffset ? cards::stationaryBytes : offset ? sizeof(uint32_t) : 0u;
     const auto attributes = VkDeviceSize(next.capacity)*(surfaceBytes+(next.linkOffset ? cards::maskBytes : 0u)+tail);
     const auto history = VkDeviceSize(next.capacity)*lightingBytes;
-    auto replacement = std::make_shared<SurfaceAllocation>(device);
+    auto replacement = std::make_unique<SurfaceAllocation>(device);
     auto fallback = [&] {
         replacement.reset();
         reserve(device,draws,false,false);
@@ -185,9 +192,11 @@ void SurfaceCache::reserve(Device& device, std::span<const Draw> draws, bool sta
         if (!offset && !next.stationaryOffset) throw;
         return fallback();
     }
-    // Previous submissions retain the old allocation through their fenced
-    // slot. The new topology requires a fresh capture and bounce history.
+    // A parked camera may never reuse its slot. All readers submit on
+    // one graphics queue, so any later completed fence covers them too.
+    if (storage && storage->lastReader > completed) retired.push_back(std::move(storage));
     storage = std::move(replacement);
+    ++generation;
     capacity = next.capacity;
     linkOffset = next.linkOffset;
     replayOffset = offset;
@@ -544,7 +553,7 @@ void SurfaceCache::prepare(Device& device, SurfaceFrame& frame, VkDescriptorSet 
             if (draw.castShadow || draw.pane) pending[draw.instanceSlot].affectsTransport = true;
     }
     frame.sunCells = 0;
-    if (frame.lookupOnly || frame.storage != storage || changes.local || remap || (movingLights && !receiverOnly) ||
+    if (frame.lookupOnly || frame.generation != generation || changes.local || remap || (movingLights && !receiverOnly) ||
         frame.sceneId != scene.id() || frame.revision != scene.worldRevision() ||
         (compact && frame.entries < queueEntries(frame.packets,frame.groups,frame.texels)))
         map(device,frame,scene,draws,changes,remap ? textures : nullptr,compact,heldView,Mapping::Tasks);
@@ -554,7 +563,7 @@ void SurfaceCache::prepare(Device& device, SurfaceFrame& frame, VkDescriptorSet 
         check(vmaCopyMemoryToAllocation(device.allocator,&clear,frame.mapping.allocation,offset,sizeof(clear)),
               "Reset surface selection count");
     }
-    frame.storage = storage;
+    frame.generation = generation;
     const auto paths = period == 8 ? 4u : period == 4 ? 8u : 0u;
     // A rigid-only edit is not a new pose. Resolve affected characters
     // immediately, without carrying the previous blocker into the estimate.
@@ -573,9 +582,9 @@ void SurfaceCache::reuse(Device& device, SurfaceFrame& frame, VkDescriptorSet se
         throw std::logic_error("Shared transport requires the same world snapshot");
     // This view only reads transport. It never writes a selection list.
     frame.sunCells = 0;
-    if (frame.storage != storage || frame.sceneId != scene.id() || frame.revision != scene.worldRevision())
+    if (frame.generation != generation || frame.sceneId != scene.id() || frame.revision != scene.worldRevision())
         map(device,frame,scene,draws,{},nullptr,false,false,Mapping::Lookup);
-    frame.storage = storage;
+    frame.generation = generation;
     bind(device,frame,set,true);
 }
 
@@ -754,6 +763,7 @@ void SurfaceCache::submitted(const RenderScene& scene, const SurfaceFrame& frame
 }
 
 void SurfaceCache::destroy(Device& device) {
+    retired.clear();
     storage.reset();
     device.destroy(atlasData);
     device.destroy(medium);

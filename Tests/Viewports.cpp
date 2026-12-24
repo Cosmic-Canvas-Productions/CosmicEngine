@@ -519,6 +519,40 @@ void grouped(SDL_Window& window, RayMode mode) {
             require(renderer.renderViewport(moving[1].target,view,*scene) &&
                     !renderer.sceneStats(moving[1].target).raySceneBuilt,
                     "Retiring a camera invalidated a shared hierarchy");
+
+            // Park the last companion immediately after two shared reads.
+            // Grow the receiver allocation twice without a device idle.
+            // Completed submissions must retire the old buffers even if
+            // this camera never returns. Its own mapping may still grow.
+            const auto peer=moving[1].target;
+            const auto demand=renderer.sceneStats(peer).surfaceDemand;
+            require(demand && demand<=renderer.sceneStats(peer).surfaceCapacity,"Missing initial receiver allocation");
+            size_t instances=1;
+            for (int step=0;step<2;++step) {
+                const std::array<CameraRender,2> pair{{{peer,view},{{},view}}};
+                require(renderer.renderViews(*scene,pair) && renderer.renderViews(*scene,pair),
+                        "Lost a camera before storage growth");
+                const auto capacity=renderer.sceneStats().surfaceCapacity;
+                while (instances*demand<=capacity) {
+                    const auto shift=glm::vec3(3.f*float(++instances),0,0);
+                    (void)scene->duplicate(panel,glm::translate(glm::mat4(1),shift));
+                }
+                for (int i=0;i<4;++i)
+                    require(renderer.render(view,*scene),"Storage growth lost the primary camera");
+                require(renderer.sceneStats().surfaceCapacity>capacity,"Receiver allocation did not grow");
+                const auto parked=renderer.memoryStats().allocatedBytes();
+                renderer.waitIdle();
+                const auto idle=renderer.memoryStats();
+                require(!idle.frameLeases,"Idle camera retained a display pipeline");
+                require(renderer.renderViewport(peer,view,*scene) && renderer.renderViewport(peer,view,*scene),
+                        "Failed to resume the parked camera");
+                renderer.waitIdle();
+                const auto resumed=renderer.memoryStats().allocatedBytes();
+                std::cout << "Parked camera at capacity " << capacity << ", bytes " << parked << " after growth, "
+                          << idle.allocatedBytes() << " idle, " << resumed << " resumed" << std::endl;
+                require(parked<=resumed && idle.allocatedBytes()<=resumed,
+                        "Resuming a parked camera released a retired lighting allocation");
+            }
         }
     }
     std::cout << "Camera batch: " << count << " moving game frames byte-identical with 2 extra cameras\n";
