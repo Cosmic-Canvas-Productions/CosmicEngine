@@ -14,6 +14,7 @@ struct SkinRange {
     uint32_t bindOffset, previousOffset, firstGroup, groups, historyOnly;
 };
 constexpr uint32_t previousSlot = 24;
+constexpr size_t maxRuns = 32;
 static_assert(sizeof(Vertex) == 40 && offsetof(Vertex,normal) == 12 && previousSlot+12 <= sizeof(Vertex));
 
 // Preserve the CPU palette and quantized influences. Only the GPU copy
@@ -137,6 +138,9 @@ void DeformationStream::initSkin(Device& device, PipelineBatch& batch, uint32_t 
         {work,std::as_bytes(std::span(tasks)),0}
     };
     device.uploadStatic(streams);
+    // Each section can contribute at most one run, plus rigid gaps
+    // on the first frame. Smaller layouts never need CPU task data.
+    if (sections.size() >= maxRuns) taskList = std::move(tasks);
     constexpr auto storage = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     constexpr auto compute = VK_SHADER_STAGE_COMPUTE_BIT;
     const VkDescriptorSetLayoutBinding inputs[] = {
@@ -184,6 +188,7 @@ void DeformationStream::initFrame(Device& device, PoseFrame& frame, VkBuffer ver
         w.pBufferInfo = &buffers[i];
     }
     vkUpdateDescriptorSets(device.handle,uint32_t(std::size(writes)),writes,0,nullptr);
+    frame.taskBinding = work.handle;
 }
 
 void DeformationStream::destroy(Device& device) {
@@ -225,6 +230,45 @@ void DeformationStream::selectSections(const RenderScene& scene, std::span<const
     selectionTopology = scene.topologyRevision();
 }
 
+void DeformationStream::schedule(Device& device, PoseFrame& frame) {
+    // Limit command recording when moving and held actors alternate.
+    // The slot fence has retired, so its work binding can safely change.
+    const bool full = skinned == layout->skinWeights().size();
+    const bool fragmented = runs.size() > maxRuns;
+    const bool compact = fragmented && !full && (frame.tasks.handle || !device.allocationLimit);
+    if (compact) {
+        if (!frame.tasks.handle)
+            device.buffer(frame.tasks,taskList.size()*sizeof(glm::uvec4),VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        auto* out = static_cast<glm::uvec4*>(frame.tasks.mapped);
+        uint32_t next = 0;
+        for (const auto& run : runs) {
+            for (auto task : std::span(taskList).subspan(run.first,run.count)) {
+                if (run.historyOnly) task.y = UINT32_MAX;
+                out[next++] = task;
+            }
+        }
+        taskBytes = next*sizeof(glm::uvec4);
+        check(vmaFlushAllocation(device.allocator,frame.tasks.allocation,0,taskBytes),"Flush skin work");
+        runs.assign(1,Run{0,next,false});
+    } else if (full || fragmented) {
+        // Keep the original single dispatch under an allocation limit.
+        runs.assign(1,Run{0,historyInitialized ? groups : initialGroups,false});
+        skinned = uint32_t(layout->skinWeights().size());
+    }
+
+    const auto binding = compact ? frame.tasks.handle : work.handle;
+    if (binding == frame.taskBinding) return;
+    const VkDescriptorBufferInfo tasks{binding,0,VK_WHOLE_SIZE};
+    VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    write.dstSet = frame.set;
+    write.dstBinding = 3;
+    write.descriptorCount = 1;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    write.pBufferInfo = &tasks;
+    vkUpdateDescriptorSets(device.handle,1,&write,0,nullptr);
+    frame.taskBinding = binding;
+}
+
 void DeformationStream::prepareSections(Device& device, PoseFrame& frame, const RenderScene& scene) {
     // All cameras share the live and previous positions. Retire motion
     // from the last changed submission once, even after any idle frames.
@@ -232,14 +276,13 @@ void DeformationStream::prepareSections(Device& device, PoseFrame& frame, const 
     // stream in the other scene until the next changed submission.
     const bool replace = sceneId && scene.id() != sceneId;
     const auto parts = layout->sections();
-    constexpr size_t maxRuns = 32;
     runs.clear();
     remember.clear();
     updates.clear();
     skinned = 0;
-    jointBytes = directBytes = 0;
+    taskBytes = jointBytes = directBytes = 0;
     auto append = [&](uint32_t begin, uint32_t end, bool historyOnly) {
-        if (begin == end || runs.size() > maxRuns) return;
+        if (begin == end) return;
         if (!runs.empty() && runs.back().first+runs.back().count == begin &&
             runs.back().historyOnly == historyOnly) runs.back().count += end-begin;
         else runs.push_back({begin,end-begin,historyOnly});
@@ -268,13 +311,7 @@ void DeformationStream::prepareSections(Device& device, PoseFrame& frame, const 
     }
     if (!skin) return;
     if (!historyInitialized) append(groups,initialGroups,true);
-    // Bound command recording even for an adversarial interleaving of
-    // moving and held sections. Fully animated layouts use one dispatch.
-    if (runs.size() > maxRuns || skinned == layout->skinWeights().size()) {
-        runs.assign(1,Run{0,historyInitialized ? groups : initialGroups,false});
-        skinned = uint32_t(layout->skinWeights().size());
-    }
-
+    schedule(device,frame);
     if (!skinned) return;
     const auto joints = scene.jointTransforms();
     const bool full = skinned == layout->skinWeights().size();
@@ -396,7 +433,7 @@ void DeformationStream::submitted(const PoseFrame& frame, const RenderScene& sce
         revision = scene.deformationRevision();
         stats.skinnedVertices = skinned;
         stats.poseVertices = uint32_t(directBytes/sizeof(Vertex))+skinned;
-        stats.poseUploadBytes = directBytes+jointBytes;
+        stats.poseUploadBytes = directBytes+jointBytes+taskBytes;
     }
     sceneId = scene.id();
     visibleRevision = scene.visibleDeformationRevision();

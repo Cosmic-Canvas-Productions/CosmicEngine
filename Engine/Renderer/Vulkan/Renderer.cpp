@@ -972,6 +972,8 @@ void Renderer::Impl::releaseView(ViewportState& vp) {
         frame.rays = {.set = frame.rays.set};
         frame.deferred.releasePackets(device);
         device.destroy(frame.pose.upload);
+        device.destroy(frame.pose.tasks);
+        frame.pose.taskBinding = VK_NULL_HANDLE;
         const auto indirect = frame.indirect.set;
         frame.indirect.destroy(device);
         frame.indirect = {};

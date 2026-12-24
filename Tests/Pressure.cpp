@@ -698,10 +698,90 @@ void poseHistory(unsigned workers, bool persist) {
         require(capture(path,true,true)==expected,"Packed GPU pose history changed motion");
     }
 }
+
+// More than 32 disjoint pose intervals. Alternate full, sparse and
+// history-only work across both frame slots, comparing every pixel.
+void scatteredPoses(unsigned workers, bool persist) {
+    constexpr uint32_t count = 72;
+    const auto model = panels(false,count);
+    auto geometry = model.geometry();
+    const auto weight = SkinWeights::rigid(0);
+    const std::array weights{weight,weight,weight,weight};
+    std::vector<uint32_t> ids;
+    std::vector<SkinBinding> bindings;
+    std::vector<MeshAsset> meshes;
+    std::vector<MeshPrimitive> parts;
+    for (uint32_t i = 0; i < count; ++i) {
+        ids.push_back(i);
+        bindings.push_back({i,1,weights});
+        meshes.push_back(model.mesh(i));
+        parts.push_back(model.primitive(i));
+    }
+    geometry.deformation = std::make_shared<DeformationLayout>(geometry.vertices,geometry.indices,parts,ids,bindings);
+    auto capture = [&](bool compute, bool packed, bool capped=false) {
+        RendererOptions opts;
+        opts.validate=true;
+        opts.rays=RayMode::Off;
+        opts.debug=DebugView::Velocity;
+        opts.gpuSkinning=compute;
+        opts.optics=false;
+        opts.pipelineWorkers=workers;
+        if (persist) opts.pipelineCacheDirectory="PressurePipelines";
+        auto programs=shaders(geometry);
+        programs.packedPoseHistory=packed;
+        Renderer renderer(OffscreenTarget{256,256},geometry,programs,opts);
+        RenderScene scene(meshes,parts,{opaque(0)},geometry.deformation,geometry.library);
+        for (auto i : ids)
+            scene.add(i,glm::translate(glm::mat4(1),{(float(i%9)-4)*2.5f,(float(i/9)-3.5f)*2.5f,0}),
+                      std::array{0u});
+        File file;
+        file.name+=".exr";
+        View eye{{0,0,32},{0,0,0},.7f};
+        std::vector<glm::vec3> result;
+        // Warm both frame slots, then prohibit optional allocations.
+        for (int i=0;i<2;++i)
+            require(renderer.render(eye,scene,file.name.c_str()),"Missing crowd bind pose");
+        if (capped) renderer.setAllocationLimit(renderer.memoryStats().allocatedBytes());
+        auto move = [&](uint32_t first, uint32_t step, float dx, uint32_t tasks) {
+            for (auto i = first; i < count; i += step)
+                scene.setSkin(i,std::array{SkinTransform(glm::translate(glm::mat4(1),{dx,0,0}))});
+            require(renderer.render(eye,scene,file.name.c_str()),"Missing crowd motion");
+            const auto stats = renderer.sceneStats();
+            const auto edited = capped ? count : count/step;
+            if (capped) tasks = 0;
+            if (compute)
+                std::cout << "Scattered edits " << edited << ", skinned " << stats.skinnedVertices
+                          << ", bytes " << stats.poseUploadBytes << '\n';
+            require(stats.poseVertices==edited*4 && stats.skinnedVertices==(compute ? edited*4 : 0u) &&
+                    stats.poseUploadBytes==(compute ? edited*sizeof(SkinTransform)+tasks*sizeof(glm::uvec4)
+                                                    : edited*4*sizeof(Vertex)),
+                    "Partial crowd update evaluated unrelated actors");
+            const auto frame=LinearCapture(file.name,256,256);
+            result.insert(result.end(),frame.rgb.begin(),frame.rgb.end());
+        };
+        move(0,2,.15f,count);
+        move(1,2,-.12f,count);
+        if (capped) {
+            renderer.setAllocationLimit(0);
+            capped=false;
+        }
+        move(0,2,-.20f,count);
+        move(0,1,.20f,0);
+        move(0,1,0,0);
+        move(0,2,-.17f,count);
+        move(0,2,0,count/2);
+        return result;
+    };
+    const auto expected = capture(false,false);
+    require(capture(true,false)==expected,"Separate history lost scattered poses");
+    require(capture(true,true)==expected,"Packed history lost scattered poses");
+    require(capture(true,true,true)==expected,"Capped fallback lost scattered poses");
+}
 } // namespace
 
 void checkPressure(unsigned workers, bool persist) {
     poseHistory(workers,persist);
+    scatteredPoses(workers,persist);
     switchEffects(RayMode::Off,workers,persist);
     switchEffects(RayMode::Automatic,workers,persist);
     SDL_SetMainReady();

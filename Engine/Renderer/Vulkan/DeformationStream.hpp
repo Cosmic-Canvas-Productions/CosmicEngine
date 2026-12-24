@@ -7,8 +7,9 @@ namespace cosmic::vk {
 // Each CPU upload belongs to a fenced frame. Current and previous poses
 // live on the GPU and advance in graphics submission order.
 struct PoseFrame {
-    Buffer upload, joints;
+    Buffer upload, joints, tasks;
     VkDescriptorSet set{};
+    VkBuffer taskBinding{};
     bool changed{};
 };
 
@@ -29,6 +30,7 @@ public:
 
 private:
     void selectSections(const RenderScene& scene, std::span<const Draw> draws);
+    void schedule(Device& device, PoseFrame& frame);
     void prepareSections(Device& device, PoseFrame& frame, const RenderScene& scene);
     std::shared_ptr<const DeformationLayout> layout;
     VkDeviceSize first{}, rest{}, bytes{};
@@ -59,7 +61,8 @@ private:
     std::vector<JointCopy> copies;
     std::vector<Run> runs;
     uint32_t skinned{};
-    VkDeviceSize jointBytes{};
+    VkDeviceSize jointBytes{}, taskBytes{};
+    std::vector<glm::uvec4> taskList;
     std::vector<VkBufferCopy> remember, updates, regions;
     std::vector<HierarchyNode> nodes;
 };
