@@ -341,6 +341,7 @@ struct Renderer::Impl {
     ViewportState& lookup(ViewportHandle id) const;
     VkExtent2D checkedExtent(uint32_t width, uint32_t height) const;
     const TimingCallback& timings(const ViewportState& vp) const { return &vp == &primary ? onTimings : vp.timings; }
+    void releaseView(ViewportState& vp);
     void destroyView(ViewportState& vp);
     vk::Device& device;
     GeometryKey library;
@@ -919,22 +920,41 @@ void Renderer::Impl::releaseSurface() {
     canRetain = false;
 }
 
-void Renderer::Impl::destroyView(ViewportState& vp) {
+// Called after the last submission drains, both for a closed tab and
+// for full teardown. Keep the command pools, fixed bindings and descriptor
+// sets from initFrame so re-opening a slot never consumes a second set.
+void Renderer::Impl::releaseView(ViewportState& vp) {
     releaseTargets(vp);
+    vp.demand = {};
+    vp.textureHistory = {};
     for (auto& frame : vp.frames) {
-        frame.surfaces.storage.reset();
         device.destroy(frame.surfaces.mapping);
-        frame.cameraPasses.destroy(device);
+        frame.surfaces = {};
         frame.rays.destroy(device);
-        frame.deferred.destroy(device);
+        frame.rays = {.set = frame.rays.set};
+        frame.deferred.releasePackets(device);
         device.destroy(frame.pose.upload);
-        device.destroy(frame.pose.joints);
+        const auto indirect = frame.indirect.set;
         frame.indirect.destroy(device);
+        frame.indirect = {};
+        frame.indirect.set = indirect;
         frame.pick.destroy(device);
+        frame.pick = {};
         frame.sceneData.destroy(device);
+        frame.sceneData = {.set = frame.sceneData.set};
         frame.canvas.destroy(device);
         device.destroy(frame.textureUpload);
         device.destroy(frame.feedback.readback);
+        frame.feedback.capacity = 0;
+    }
+}
+
+void Renderer::Impl::destroyView(ViewportState& vp) {
+    releaseView(vp);
+    for (auto& frame : vp.frames) {
+        frame.cameraPasses.destroy(device);
+        frame.deferred.destroy(device);
+        device.destroy(frame.pose.joints);
         vkDestroyFence(gpu, frame.completed, nullptr);
         vkDestroySemaphore(gpu, frame.acquired, nullptr);
         vkDestroyCommandPool(gpu, frame.pool, nullptr);
@@ -2502,8 +2522,7 @@ void Renderer::resizeViewport(ViewportHandle viewport, uint32_t width, uint32_t 
 void Renderer::destroyViewport(ViewportHandle viewport) {
     auto& vp = impl->lookup(viewport);
     waitIdle();
-    impl->releaseTargets(vp);
-    for (auto& frame : vp.frames) frame.surfaces.storage.reset();
+    impl->releaseView(vp);
     vp.handle = {};
     vp.requested = vp.extent = vp.rasterSize = {};
     vp.previousScene = vp.targetRevision = vp.nextFrame = 0;

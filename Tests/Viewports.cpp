@@ -292,6 +292,31 @@ void run(SDL_Window& window, RayMode mode) {
     require(renderer.memoryStats().allocatedBytes() < activeBytes && !renderer.info().activeViewports,
             "Closed viewport retained images");
     renderer.waitIdle();
+    // A one-shot preview can be much larger than the game. Both slots
+    // must release per-scene storage and pick buffers when the tab closes.
+    const auto idle = renderer.memoryStats().allocatedBytes();
+    auto preview = renderer.createViewport(171,209);
+    InstanceHandle last{};
+    for (int i = 0; i < 2048; ++i)
+        last = world->add(0,glm::translate(glm::mat4(1),glm::vec3(20.f+i,0,0)),std::array{0u});
+    auto probe = game;
+    probe.pick = PickRequest{{.5f,.5f},701};
+    submit(preview,probe);
+    world->setTransform(last,glm::translate(glm::mat4(1),glm::vec3(18,0,0)));
+    submit(preview,game);
+    const auto expanded = renderer.memoryStats().allocatedBytes();
+    renderer.destroyViewport(preview);
+    const auto closed = renderer.memoryStats().allocatedBytes();
+    const auto savedPick = renderer.pollPick();
+    std::cout << "Temporary viewport bytes " << idle << " -> " << expanded << " -> " << closed << '\n';
+    require(savedPick && savedPick->id == 701 && savedPick->viewport == preview && savedPick->hit,
+            "Closing the viewport lost a pending pick");
+    require(expanded > idle && closed <= idle,"Closed preview kept its scene working set");
+    const auto reopened = renderer.createViewport(171,209);
+    submit(reopened,game);
+    submit(reopened,editor);
+    renderer.destroyViewport(reopened);
+    require(renderer.memoryStats().allocatedBytes() <= idle,"Reopened preview retained per-scene allocations");
     if (info.timestamps)
         require(correct && windows == presented && textures == published,"GPU timings crossed cameras");
     std::cout << "Viewport test: " << textures << " texture frames and " << windows

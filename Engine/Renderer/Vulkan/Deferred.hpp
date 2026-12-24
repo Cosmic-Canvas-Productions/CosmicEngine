@@ -35,6 +35,7 @@ struct DeferredFrame {
     void bindTargets(Device& device, const Targets& targets, const Image& previous);
     void update(Device& device, const RenderScene& scene, std::span<const Draw> draws,
                 bool visibility, const DeferredView& view);
+    void releasePackets(Device& device);
     void destroy(Device& device);
 
 private:

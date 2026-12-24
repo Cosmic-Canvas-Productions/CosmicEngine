@@ -182,9 +182,14 @@ void DeferredFrame::update(Device& device, const RenderScene& scene, std::span<c
     revision = scene.topologyRevision();
 }
 
-void DeferredFrame::destroy(Device& device) {
-    device.destroy(camera);
+void DeferredFrame::releasePackets(Device& device) {
     device.destroy(packets);
+    capacity = sceneId = revision = 0;
+}
+
+void DeferredFrame::destroy(Device& device) {
+    releasePackets(device);
+    device.destroy(camera);
 }
 
 } // namespace cosmic::vk
