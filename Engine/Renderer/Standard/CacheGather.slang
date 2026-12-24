@@ -470,7 +470,9 @@ LightSamples gatherWork(float4 position, bool burst, bool reduced) {
     CosineProposal cosineSampler = cosineProposal(s.n);
     SurfaceBRDF glossySampler = reflectionProposal(s,cosineSampler.primary);
 #endif
-#if defined(COSMIC_BROAD_GATHER) || defined(COSMIC_COAT_GATHER)
+#ifdef COSMIC_SHEET_DIFFUSE
+    bool separate = rough < .48;
+#elif defined(COSMIC_BROAD_GATHER) || defined(COSMIC_COAT_GATHER)
     // The substrate's broad lobe shares the diffuse incident samples.
     const bool separate = false;
 #elif defined(COSMIC_SHORT_GATHER) && !defined(COSMIC_BASE_GATHER)
@@ -481,6 +483,7 @@ LightSamples gatherWork(float4 position, bool burst, bool reduced) {
     float3 spec = 0;
     float distance = 0;
     float dryDistance = 0;
+#ifndef COSMIC_SHEET_MIRROR
     // At higher roughness the two lobes have overlapping support. A
     // mixture PDF lets both estimators use the same incident samples,
     // with finite weights even at grazing angles.
@@ -583,9 +586,10 @@ LightSamples gatherWork(float4 position, bool burst, bool reduced) {
         if (!separate && s.wet < 1 && !reverse) spec += transport*sharpResponse(s,d);
     }
     spec *= (1 - s.wet) / float(rays);
+#endif
 #ifndef COSMIC_BROAD_GATHER
-    // Broad variants receive only dry receivers with roughness >= .48.
-    // Exclude the entire secondary reflection integrator at compile time.
+    // Narrow sheets send this part to the paired reflection pass.
+    // Broad variants can exclude the secondary reflection integrator.
     if ((separate && s.wet < 1) || s.wet > 0) {
         uint specularRays = camera.history == 0 ? (camera.raySamples == 4 ? 3u : 2u) : (s.wet > 0 ? max(1u,rays / 2) : 1);
         for (uint j = 0; j < specularRays; ++j) {
@@ -621,8 +625,12 @@ LightSamples gatherWork(float4 position, bool burst, bool reduced) {
     }
 #endif
     LightSamples result;
+#ifdef COSMIC_SHEET_MIRROR
+    result.diffuse = 0; // The earlier pass already published this pixel's diffuse result.
+#else
     float3 mean = integratedDiffuse(s,rough);
     result.diffuse = float4(min(exposed(irradiance / (max(mean,1e-6)*float(rays))),65504), float(rays));
+#endif
     float coatEnergy;
     float3 energy = integratedSpecular(s,rough,coatEnergy);
     if (separate && s.wet > 0 && s.wet < 1) {

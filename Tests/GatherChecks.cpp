@@ -115,6 +115,7 @@ int checkGather(const std::string& prefix) {
     compare(prefix+"-balanced",451,257);
     compare(prefix+"-spatial",513,297);
     compare(prefix+"-close",451,257);
+    compare(prefix+"-sheets",641,361);
     nightReflections(prefix+"-night.exr");
     wetReflections(prefix+"-wet.exr");
     diffuseExposure(prefix);

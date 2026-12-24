@@ -41,6 +41,7 @@ struct RayQueue {
 
 private:
     VkPipelineLayout layout{};
+    bool pairedSheets{};
     VkPipeline classify{}, broad{}, base{}, sheet{}, film{}, sharp{}, sharpSheet{}, coat{};
 };
 

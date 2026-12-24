@@ -32,6 +32,10 @@ compare_gather(spatial 513x297 --quality high --cut-sampling adaptive --tour --a
     --fabric both --wet 0.7 --puddles 0.9)
 compare_gather(close 451x257 --quality ultra --frames 6 --sampling fixed --gbuffer
     --fabric both --breeze 3.8 2.3 --eye 5.2 4.12 -.53 --target 3.92 4.49 -2.37 --fov 64)
+# The approach fills both layered lists. With fixed sampling the
+# grouped and fragment paths must agree even at partial tile edges.
+compare_gather(sheets 641x361 --quality high --sampling fixed --frames 17 --tour --at 28.5
+    --garden both --fabric both --breeze 3.8 2.3 --sky atmosphere --fog .003)
 function(capture_reflections name)
     execute_process(COMMAND "${SANDBOX}" --validation --offscreen --rays hardware --gi cache --gather grouped
         --size 2560x1440 --fps 30 --quality high --fog .003 --cut-sampling adaptive

@@ -113,6 +113,7 @@ ShaderPair shaders(const Geometry& geometry) {
             .groupedSharpSheet = groupedSharpSheetCS, .selectMotion = selectMotionCS,
             .groupedSharp = groupedSharpCS, .fixedEmitterReplay = true, .partitionedTriangles = true,
             .selectInvalidated = true, .groupedCoat = groupedCoatCS, .stationaryWithLinks = true,
+            .pairedSheetGather = true,
         },
         .software = {
             .lighting = swrayLightingPS, .overlay = swrayOverlayPS, .reference = swreferencePS,

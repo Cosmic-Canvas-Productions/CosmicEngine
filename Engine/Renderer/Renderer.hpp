@@ -168,6 +168,10 @@ struct RayShaders {
     // Save stationary light prefixes alongside deformation visibility
     // links. The mobile suffix must have distinct source bits.
     bool stationaryWithLinks{};
+    // Classify and both sheet programs agree on bit 5. The first
+    // program publishes diffuse light for narrow sheets. The second
+    // completes the reflection or sends the whole pixel for one retry.
+    bool pairedSheetGather{};
 };
 
 // A textured pipeline may check its material ABI once per immutable

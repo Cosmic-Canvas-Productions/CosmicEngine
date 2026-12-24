@@ -64,6 +64,7 @@ void RayQueue::init(Device& device, PipelineBatch& batch, std::span<const VkDesc
         batch.compute(sharp,layout,shaders.groupedSharp,"groupedGatherSharp");
     // PipelineBatch fills the destination handles after setup.
     const bool splitSheets = device.thinSheets && !shaders.groupedSheet.empty() && !shaders.groupedSharpSheet.empty();
+    pairedSheets = splitSheets && shaders.pairedSheetGather;
     if (splitSheets)
         batch.compute(sharpSheet,layout,shaders.groupedSharpSheet,"groupedGatherSharpSheet");
     if ((!device.thinSheets || splitSheets) && !shaders.groupedCoat.empty())
@@ -74,6 +75,7 @@ void RayQueue::record(VkCommandBuffer cmd, VkExtent2D extent, VkBuffer work, con
                       const View& view, std::span<const VkDescriptorSet> sets, bool layered) const {
     vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,layout,0,uint32_t(sets.size()),sets.data(),0,nullptr);
     // Bit 4 splits the same input list between dry sheets and water.
+    // Bit 5 lets the sheet programs share the output at the barrier.
     // Old packs use the original sheet pass and its ordinary retries.
     const bool wet = coat && view.lighting.film.coverage > 0;
     // With no sheets, the coat pass owns every layered token. Still
@@ -81,7 +83,7 @@ void RayQueue::record(VkCommandBuffer cmd, VkExtent2D extent, VkBuffer work, con
     const bool narrow = sharpSheet || wet;
     const uint32_t specialized = uint32_t(broad != VK_NULL_HANDLE) | (uint32_t(sheet || wet) << 1) |
                                  (uint32_t(narrow) << 2) | (uint32_t(sharp != VK_NULL_HANDLE) << 3) |
-                                 (uint32_t(wet) << 4);
+                                 (uint32_t(wet) << 4) | (uint32_t(pairedSheets) << 5);
     const auto tile = region(extent);
     for (uint32_t y = 0; y < extent.height; y += tile.height) {
         for (uint32_t x = 0; x < extent.width; x += tile.width) {
@@ -107,7 +109,7 @@ void RayQueue::record(VkCommandBuffer cmd, VkExtent2D extent, VkBuffer work, con
             };
             sync(cmd,compute,write,compute,read | write);
             // The broad passes append to distinct retry lists. Publish
-            // both lists before reusing the fronts for the sharp passes.
+            // both lists and diffuse sheet results before the sharp passes.
             if (broad) gather(broad);
             if (layered && sheet) gather(sheet);
             if (broad || (layered && sheet))

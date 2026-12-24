@@ -43,6 +43,8 @@ void classifyCS(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
     // Both the counters and the tile decision are consumed below.
     GroupMemoryBarrierWithGroupSync();
     uint category = 0, index = 0, budget = 0;
+    bool paired = false;
+    uint diffuseIndex = 0;
     if (valid) {
         float4 props = surfaceImage.Load(int3(pixel,0));
         uint kind = uint(round(props.w*255));
@@ -65,6 +67,10 @@ void classifyCS(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
                     category = sheetKind(kind) && props.x >= .48 ? 2u : 3u;
                 budget = boost ? burstBit : reduced ? lowBit : 0u;
                 InterlockedAdd(totals[category],1u,index);
+                // A narrow sheet occupies one slot in each array. The
+                // opposite ends hold only ordinary, non-sheet receivers.
+                paired = (object.materialIndex & 32u) != 0 && category == 3 && sheetKind(kind);
+                if (paired) InterlockedAdd(totals[2],1u,diffuseIndex);
             }
         }
     }
@@ -80,7 +86,9 @@ void classifyCS(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
     GroupMemoryBarrierWithGroupSync();
     if (!valid) return;
     uint address = slotFor(category >= 2,(category & 1u) != 0,first[category]+index);
-    rayQueue[address] = id.x | (id.y << 16) | budget;
+    uint token = id.x | (id.y << 16) | budget;
+    rayQueue[address] = token;
+    if (paired) rayQueue[slotFor(true,false,first[2]+diffuseIndex)] = token;
 }
 
 [shader("compute")]
@@ -131,16 +139,33 @@ void groupedCS(uint3 id : SV_DispatchThreadID) {
     // independent of queue reservation order and workgroup scheduling.
     LightSamples result = gatherWork(float4(float2(pixel)+0.5,0,1),burst,reduced);
 #ifdef COSMIC_BROAD_GATHER
+#ifdef COSMIC_SHEET_DIFFUSE
+    // A narrow sheet already owns a token in the reflection pass.
+    // Publish its diffuse result or its failure there before the barrier.
+    if (surfaceImage.Load(int3(pixel,0)).x < .48) {
+        diffuseOutput[pixel] = result.diffuse;
+        return;
+    }
+#endif
     if (result.diffuse.w < 0) {
-        // One retry per original token at most. The total of the general
-        // and layered queues can never exceed the number of tile pixels.
+        // A broad failure can append one token. The other end of this
+        // array holds only receivers of the opposite material class.
         uint retry;
         InterlockedAdd(rayQueue[category+1],1u,retry);
         rayQueue[slotFor(category == 2,true,retry)] = token;
         return;
     }
 #elif defined(COSMIC_SHORT_GATHER)
-    if (result.diffuse.w < 0) {
+    bool retryPixel = result.diffuse.w < 0;
+#ifdef COSMIC_SHEET_MIRROR
+    // If either pass failed, let the full integrator overwrite both
+    // outputs. Never read a partial result from an unpaired pack.
+    if (!retryPixel) {
+        if ((object.materialIndex & 32u) == 0) retryPixel = true;
+        else retryPixel = diffuseOutput[pixel].w < 0;
+    }
+#endif
+    if (retryPixel) {
         // Both broad readers have finished. Each back token has one
         // owner, so all retries still fit in the corresponding front.
         uint retry;
@@ -149,6 +174,8 @@ void groupedCS(uint3 id : SV_DispatchThreadID) {
         return;
     }
 #endif
+#ifndef COSMIC_SHEET_MIRROR
     diffuseOutput[pixel] = result.diffuse;
+#endif
     glossyOutput[pixel] = result.glossy;
 }

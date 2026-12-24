@@ -29,6 +29,8 @@ template<class F> void reject(F&& operation, const char* message) {
 
 void embeddedPrograms() {
     const auto pack = cosmic::standard::shaders({});
+    require(pack.rays.pairedSheetGather && !pack.software.pairedSheetGather &&
+            !cosmic::RayShaders{}.pairedSheetGather,"Unexpected sheet queue specialization");
     auto code = [](std::span<const uint32_t> words) {
         require(words.size() > 5 && words.front() == 0x07230203u,"Invalid built-in shader module");
     };
