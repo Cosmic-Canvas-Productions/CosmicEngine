@@ -68,7 +68,7 @@ float3 cacheSun(float3 p, RayMaterial m, inout SampleSequence rng, uint sunSampl
 #ifdef COSMIC_CAPTURE_CARDS
 void addEmitters(inout float3 irradiance, float3 p, RayMaterial m, uint count,
                  inout SampleSequence rng, uint sources, inout uint links,
-                 bool replay, uint packed, uint address, bool fixedCard) {
+                 bool replay, uint packed, uint address, bool fixedCard, inout uint proof) {
     const uint samples = 4;
     const uint allSamples = (1u << samples)-1u;
     float3 origin = rayStart(p,m.face);
@@ -111,6 +111,7 @@ void addEmitters(inout float3 irradiance, float3 p, RayMaterial m, uint count,
             } else if (dot(m.n,delta) <= 0 || dot(m.face,delta) <= 0) continue;
             eligible |= 1u << (i-start);
         }
+        proof |= eligible;
         uint live = eligible & sources;
         [loop] while (live != 0) {
             uint bit = live & (0u-live);
@@ -133,9 +134,13 @@ void addEmitters(inout float3 irradiance, float3 p, RayMaterial m, uint count,
                 bool stored = shift + samples <= 31u;
                 uint alive = replay && stored ? ((packed >> shift) & allSamples) : allSamples;
                 uint liveRays = 0u;
+                // Accumulate visibility over the samples replay can
+                // visit. Near-field sampling and glass always fall back.
+                uint states = 0;
                 NearEmitters nearby = (NearEmitters)0;
                 AngularEmitter panel = (AngularEmitter)0;
                 if (nearEmitter(source,p)) {
+                    states = 3;
                     panel.prepare(source,p);
                     if (panel.omega == 0) nearby.includeLight(i,source);
                 }
@@ -143,15 +148,9 @@ void addEmitters(inout float3 irradiance, float3 p, RayMaterial m, uint count,
                 // bounding sphere. Keep four link bits and one RNG pair
                 // per light regardless of the visibility sample count.
                 uint paths = samples;
-                if (fixedCard && (update.motion & 64u) != 0 && nearby.reach == 0 && panel.omega == 0) {
-                    float d = max(0,length(source.positionRange.xyz-p) - source.intensityRadius.w);
-                    float3 intensity = source.intensityRadius.rgb;
-                    float power = max(intensity.x,max(intensity.y,intensity.z));
-                    float daylight = grid[0].photometry.x*d*d;
-                    if (power < .00015*daylight) {
-                        paths = power < .000045*daylight ? 1u : 2u;
-                        alive &= (1u<<paths)-1u;
-                    }
+                if (fixedCard && nearby.reach == 0 && panel.omega == 0) {
+                    paths = meshPaths(source,p);
+                    alive &= (1u<<paths)-1u;
                 }
                 [loop] while (alive != 0) {
                     uint j = firstbitlow(alive);
@@ -173,10 +172,16 @@ void addEmitters(inout float3 irradiance, float3 p, RayMaterial m, uint count,
                     } else point = sampleEmitter(source,p,uv);
                     float nl = dot(m.n,point.direction);
                     if (point.pdf <= 0 || nl <= 0 || dot(m.face,point.direction) <= 0) continue;
-                    bool potential;
-                    if (emitterVisible(origin,point,potential))
+                    bool potential, binary;
+                    bool visible = emitterVisible(origin,point,potential,binary);
+                    if (!stored || potential) states |= binary ? (visible ? 1u : 2u) : 3u;
+                    if (visible)
                         irradiance += point.light*(nl*pathBeam(p,point.direction,point.reach)/paths);
                     if (potential) liveRays |= 1u<<j;
+                }
+                if ((replay || liveRays != 0) && states != 1) {
+                    if (states == 2) proof &= ~bit;
+                    else proof |= replayException(slot);
                 }
                 if (liveRays != 0) {
                     links |= bit;

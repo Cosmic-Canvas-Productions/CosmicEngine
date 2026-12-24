@@ -146,6 +146,9 @@ struct RayShaders {
     // Optional narrow opaque pass. Its presence enables the sixth
     // counter. Panes and uncached hits still use the full integrator.
     std::span<const uint32_t> groupedSharp{};
+    // Capture and selectMotion share an optional per-receiver word of
+    // fixed mesh light sample states. Requires hardware ray queries.
+    bool fixedEmitterReplay{};
 };
 
 // A textured pipeline may check its material ABI once per immutable

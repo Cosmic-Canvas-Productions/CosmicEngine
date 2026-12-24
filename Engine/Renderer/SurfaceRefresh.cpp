@@ -18,6 +18,19 @@ uint32_t surfaceCount(std::span<const SurfaceAtlas::Range> ranges, const Draw& d
     return r.count * (draw.masked || draw.thinSheet ? 2 : 1);
 }
 
+bool replayLights(const Lighting& lights) {
+    return !lights.daylight.moving && !lights.points.empty() && lights.points.size() <= 30 &&
+           std::ranges::all_of(lights.points,[](const PointLight& light) { return light.mesh.count && !light.moving; });
+}
+
+uint32_t Reservation::replayOffset(uint64_t budget, uint32_t maxRange) const {
+    if (!linkOffset) return 0;
+    const auto offset = uint64_t(linkOffset)+uint64_t(capacity)*maskBytes;
+    const auto attributes = offset+uint64_t(capacity)*sizeof(uint32_t);
+    if (attributes > maxRange || attributes + uint64_t(capacity)*2*lightingBytes > budget) return 0;
+    return uint32_t(offset);
+}
+
 Reservation reserve(std::span<const SurfaceAtlas::Range> ranges, std::span<const Draw> draws,
                     uint32_t current, uint64_t budget, uint32_t maxRange, bool links, bool stationary) {
     uint64_t demand = 0;

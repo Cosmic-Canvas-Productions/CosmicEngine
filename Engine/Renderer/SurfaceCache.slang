@@ -13,7 +13,8 @@ struct SurfaceSample {
 [[vk::binding(4,3)]] StructuredBuffer<uint4> cardMap;
 // Capture also owns a packed uint per texel after the surface array for
 // scenes with deforming meshes. It holds a source mask on static charts
-// and lamp history on posed charts. Rigid scenes can instead keep a
+// and lamp history on posed charts. The hardware selector can append
+// one visibility word per receiver. Rigid scenes can instead keep a
 // 16-byte irradiance and RNG checkpoint per receiver. Other passes
 // see the same 32-byte records regardless of the optional tail.
 static const uint movingCard = 0x80000000u;

@@ -238,12 +238,17 @@ float emitterSegment(float3 origin, MeshSample point, out float3 direction) {
     return distance > 0.0002 ? distance-0.00005 : 0;
 }
 
-bool emitterVisible(float3 origin, inout MeshSample point, out bool potential) {
+bool emitterVisible(float3 origin, inout MeshSample point, out bool potential, out bool binary) {
     float3 direction;
     float maximum = emitterSegment(origin,point,direction);
-    float visibility = beamVisibility(origin,direction,maximum,potential);
+    float visibility = beamVisibility(origin,direction,maximum,potential,binary);
     point.light *= visibility;
     return visibility > 0;
+}
+
+bool emitterVisible(float3 origin, inout MeshSample point, out bool potential) {
+    bool binary;
+    return emitterVisible(origin,point,potential,binary);
 }
 
 bool emitterVisible(float3 origin, inout MeshSample point) {

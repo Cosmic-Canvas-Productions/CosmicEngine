@@ -35,12 +35,90 @@ void selectReceiversCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     if (keep) tasks.Store(tail+16+4*(first+index),id*64+lane);
 }
 #else
+#include "Deferred.slang"
+#include "RayMaterial.slang"
+
+[[vk::binding(3,3)]] StructuredBuffer<uint> cards;
 [[vk::binding(4,3)]] StructuredBuffer<uint4> cardMap;
 [[vk::binding(5,3)]] ByteAddressBuffer receivers;
 // Transport overwrites this frame's bounce output after capture.
 // Borrow its sample words for a count and up to 256 one-byte IDs.
 // Every batch owns 65 words and needs no cross-group synchronization.
 [[vk::binding(7,3)]] RWByteAddressBuffer queue;
+
+// An empty segment was visible at the previous capture. Any
+// geometric intersection, even an alpha hole, asks for a full replay.
+bool touchesPose(float3 origin, MeshSample point) {
+    RayDesc ray;
+    ray.Origin = origin;
+    ray.TMin = 0.0001;
+    ray.TMax = emitterSegment(origin,point,ray.Direction);
+    if (ray.TMax <= ray.TMin) return false;
+    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_FORCE_OPAQUE> query;
+    query.TraceRayInline(rayWorld,RAY_FLAG_NONE,deformingMask,ray);
+    while (query.Proceed()) {}
+    return query.CommittedStatus() != COMMITTED_NOTHING;
+}
+
+// Match resolveRayMaterial's unquantized geometric offset and normal
+// sign. The packed normal can move a silhouette query across an edge.
+float3 captureFace(uint id, uint triangle) {
+    uint4 packet = drawPackets[id];
+    InstanceData instance = instances[packet.y];
+    uint first = packet.x + 3u*triangle;
+    MeshVertex a = loadVertex(indexStream[first]);
+    MeshVertex b = loadVertex(indexStream[first + 1]);
+    MeshVertex c = loadVertex(indexStream[first + 2]);
+    float3 e1 = mul(instance.world, float4(b.position - a.position, 0)).xyz;
+    float3 e2 = mul(instance.world, float4(c.position - a.position, 0)).xyz;
+    float3 face = normalize(cross(e1,e2));
+    if (materials[packet.z].y == 5) return face;
+    return captureFront(instance,face,a.normal + b.normal + c.normal);
+}
+
+// Verify only links inside the projected pose bounds. Reject uncertain
+// cases back to ordinary full capture, including all sheets and solar rays.
+bool dirtyShadow(uint4 task, uint4 map, uint lane, uint address, float3 p, uint packed, uint sources, uint affected) {
+    if ((affected & 0x80000000u) != 0 || asfloat(map.w) < 0) return true;
+    uint proof = receivers.Load(update.replayOffset + address*4);
+    if ((proof & replayVeto) != 0) return true;
+    uint triangle = cards[map.y + 2*(task.y+lane)];
+    float3 face = captureFace(task.x,triangle);
+    float3 origin = rayStart(p,face);
+    SampleSequence rng = sequenceAt(uint2(address,task.x),0,341);
+    advancePairs(rng,proof>>31);
+    [loop] while (affected != 0) {
+        uint bit = affected & (0u-affected);
+        affected ^= bit;
+        PointSource source = grid[0].points[firstbitlow(bit)];
+        SampleSequence stream = rng;
+        advancePairs(stream,countbits((proof | sources) & (bit-1u)));
+        float2 offset = nextPair(stream);
+        uint paths = meshPaths(source,p);
+        uint slot = countbits(sources & (bit-1u));
+        if ((proof & replayException(slot)) != 0) return true;
+        uint shift = update.points + 4*slot;
+        uint live = (1u<<paths)-1u;
+        if (shift+4 <= 31u) live &= packed>>shift;
+        [loop] while (live != 0) {
+            uint j = firstbitlow(live);
+            live &= live-1;
+            MeshSample point = sampleEmitter(source,p,emitterSequence(j,paths,offset));
+            if (point.pdf <= 0 || dot(face,point.direction) <= 0) continue;
+            if ((proof & bit) != 0) {
+                if (touchesPose(origin,point)) return true;
+            } else {
+                // An old opaque shadow can stay dark only if a real
+                // blocker remains, including the cutout coverage test.
+                uint blocker;
+                float3 d;
+                float t = emitterSegment(origin,point,d);
+                if (t <= 0.0001 || blockerTag(origin,d,t,blocker) != 1u) return true;
+            }
+        }
+    }
+    return false;
+}
 
 groupshared uint ids[256];
 groupshared uint count;
@@ -64,7 +142,11 @@ void selectReceiversCS(uint3 group : SV_GroupID, uint thread : SV_GroupIndex) {
             uint packed = receivers.Load((update.links & ~3u) + address*4);
             uint mask = (1u << min(update.points,31u))-1u;
             uint sources = packed & (0x80000000u | mask);
-            keep = sources != 0 && needsRelight(cardMap,asfloat(receivers.Load3(32*address)),sources);
+            float3 p = asfloat(receivers.Load3(32*address));
+            uint affected = touchedSources(cardMap,p,sources,update.replayOffset == 0);
+            keep = affected != 0;
+            if (keep && update.replayOffset != 0)
+                keep = dirtyShadow(task,map,lane,address,p,packed,sources,affected);
         }
     }
     if (keep) {

@@ -17,9 +17,14 @@ inline constexpr uint32_t groupSize = 64;
 inline constexpr uint32_t surfaceBytes = 32, lightingBytes = 16, maskBytes = 4, stationaryBytes = 16;
 uint32_t surfaceCount(std::span<const SurfaceAtlas::Range> ranges, const Draw& draw);
 
+// Fixed samples consume one bit per lamp, plus the sun and a veto bit.
+bool replayLights(const Lighting& lights);
+
 struct Reservation {
     uint64_t requested{};
     uint32_t capacity{}, linkOffset{}, stationaryOffset{};
+    // Last priority after both resident texels and occlusion links.
+    uint32_t replayOffset(uint64_t budget, uint32_t maxRange) const;
 };
 Reservation reserve(std::span<const SurfaceAtlas::Range> ranges, std::span<const Draw> draws,
                     uint32_t current, uint64_t budget, uint32_t maxRange, bool links, bool stationary = false);

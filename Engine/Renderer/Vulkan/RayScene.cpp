@@ -333,6 +333,9 @@ void RayScene::prepare(Device& device, RayFrame& frame, const RenderScene& scene
                 record.transform.matrix[r][c] = world[c][r];
         record.instanceCustomIndex = i & 0x00ffffffu;
         record.mask = d.rayMask();
+        // Bit 5 selects deformable transport blockers alone. Keep the
+        // usual camera, shadow, pane and decal masks unchanged (Trace.slang).
+        if (mesh.dynamic && (record.mask & (1u | 8u))) record.mask |= 32u;
         record.instanceShaderBindingTableRecordOffset = d.pane ? 1 : 0;
         record.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
         if (d.masked) record.flags |= VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR;

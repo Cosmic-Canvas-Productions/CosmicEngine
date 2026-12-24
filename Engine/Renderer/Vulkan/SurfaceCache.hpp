@@ -68,7 +68,7 @@ public:
 
 private:
     void bind(Device& device, SurfaceFrame& frame, VkDescriptorSet set, bool shared);
-    void reserve(Device& device, std::span<const Draw> draws, bool stationary);
+    void reserve(Device& device, std::span<const Draw> draws, bool stationary, bool withReplay);
     enum class Mapping { Tasks, Lookup };
     void map(Device& device, SurfaceFrame& frame, const RenderScene& scene, std::span<const Draw> draws,
              const cards::Changes& changes, const streaming::TextureQueue* textures, bool reserveQueue,
@@ -80,6 +80,8 @@ private:
     uint32_t dimension{};
     std::shared_ptr<SurfaceAllocation> storage;
     bool allowLinks{}, software{};
+    bool allowShadowReplay{}, shadowReplay{};
+    uint32_t replayOffset{};
     bool allowStationary{}, attemptedStationary{}, reuseStationary{};
     uint32_t stationaryOffset{}, stationaryCount{};
     uint32_t samples{}, pages{};

@@ -251,6 +251,7 @@ void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     // The lamp resolve also restores full solar quality on pause.
     bool reduce = stochastic && (update.motion & staggerPoses) != 0 && retention > .74 &&
                   (priorSun == 0 || priorSun == 255);
+    uint initialStream = rng.stream;
     float3 sun = 0;
     bool retained = (update.stationary & 1u) != 0;
     if (retained) {
@@ -277,7 +278,9 @@ void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         // sunlight into the same units before adding any lamp energy
         // so replay can resume with exactly the original FP32 sum.
         float3 energy = keepLamp ? float3(0) : sun*(solarResponse/max(lampResponse,1e-8));
-        addEmitters(energy,texel.position,m,update.points,rng,sources,links,replay,packed,address,fixedCard);
+        uint proof = rng.stream != initialStream ? solarPair : 0u;
+        addEmitters(energy,texel.position,m,update.points,rng,sources,links,replay,packed,address,fixedCard,proof);
+        if (fixedCard && update.replayOffset != 0) captureBuffer.Store(update.replayOffset + address*4,proof);
         if (keepLamp) captureBuffer.Store(linkAddress,packLamp(energy/pi));
         direct = (energy/pi)*lampResponse;
         if (keepLamp) direct += (sun/pi)*solarResponse;

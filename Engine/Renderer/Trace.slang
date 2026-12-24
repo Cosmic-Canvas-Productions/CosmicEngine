@@ -6,6 +6,9 @@ static const uint shadowMask = 1u;
 static const uint surfaceMask = 2u;
 static const uint paneMask = 8u;
 static const uint decalMask = 16u;
+// RayScene marks deforming shadow casters and panes with an additional
+// bit so fixed, previously clear segments need test only the new pose.
+static const uint deformingMask = 32u;
 static const uint transportMask = shadowMask | paneMask;
 static const uint maxPaneEvents = 16;
 #include "Pane.slang"
@@ -103,7 +106,10 @@ float2 hitPane(RayContact hit, float3 direction, out float3 face) {
 bool variableOccluder(uint packet);
 #endif
 
-float beamVisibility(float3 start, float3 direction, float maximum, out bool potential) {
+float beamVisibility(float3 start, float3 direction, float maximum, out bool potential, out bool binary) {
+    // Only a miss or an opaque first hit can be replayed as one bit.
+    // Fractional pane visibility requires the complete integration.
+    binary = false;
     // Conservatively retain clear, transmissive and movable connections.
     // Only an opaque stationary hit proves this segment cannot light the
     // same receiver again while only deformable vertices are changing.
@@ -124,6 +130,7 @@ float beamVisibility(float3 start, float3 direction, float maximum, out bool pot
     if (tag != 2u) {
 #ifdef COSMIC_CAPTURE_CARDS
         if (tag == 1u) potential = variableOccluder(blocker);
+        binary = true;
 #endif
         return tag == 0 ? 1 : 0;
     }
@@ -144,6 +151,11 @@ float beamVisibility(float3 start, float3 direction, float maximum, out bool pot
         if (minimum >= maximum || total <= 0) return total;
     }
     return 0;
+}
+
+float beamVisibility(float3 start, float3 direction, float maximum, out bool potential) {
+    bool stable;
+    return beamVisibility(start,direction,maximum,potential,stable);
 }
 
 float beamVisibility(float3 start, float3 direction, float maximum) {

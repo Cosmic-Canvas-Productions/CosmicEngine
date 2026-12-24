@@ -140,3 +140,8 @@ if(unavailable)
 endif()
 pair(shutter 12 45 --shutter-angle 180 --rays hardware --ev100 10)
 pair(localLamps 8 45 --debug cache --lighting blue --lamps sphere --rays hardware)
+# Moving cutouts cross the stationary mesh lights with no solar term.
+# Compare every frame, including the first pose and both fenced slots.
+set(scenario --fps 30 --quality high --rays hardware)
+pair(meshShadows 9 100 --debug cache-direct
+    --garden both --fabric both --breeze 3.8 2.3 --lighting night --sun-lux 0 --ev100 4.5 --glass-layers 3)

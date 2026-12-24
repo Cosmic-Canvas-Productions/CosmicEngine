@@ -38,8 +38,8 @@ set(CACHE_LIB ${TRANSPORT_LIB} Engine/Renderer/SurfaceCache.slang ${STANDARD}/Su
 cosmic_ray_variant(CosmicRenderer ${STANDARD}/MediumUpdate.slang mediumUpdateCS mediumUpdateCS
     "-DCOSMIC_UPDATE_CARDS=1;-DCOSMIC_MEDIUM_UPDATE=1" ${CACHE_LIB})
 list(APPEND CACHE_LIB ${STANDARD}/SurfaceConstants.slang)
-cosmic_variant(CosmicRenderer ${STANDARD}/SelectReceivers.slang selectReceiversCS selectMotionCS "-DCOSMIC_SELECT_MOTION=1"
-    ${STANDARD}/SurfaceConstants.slang ${STANDARD}/Standard.slang ${LIGHTING_LIB})
+cosmic_variant(CosmicRenderer ${STANDARD}/SelectReceivers.slang selectReceiversCS selectMotionCS
+    "-DCOSMIC_RAY_QUERY=1;-capability;spvRayQueryKHR;-DCOSMIC_SELECT_MOTION=1" ${TRANSPORT_LIB} ${STANDARD}/SurfaceConstants.slang)
 cosmic_shader(CosmicRenderer ${STANDARD}/SelectReceivers.slang selectReceiversCS
     ${STANDARD}/SurfaceConstants.slang ${STANDARD}/Standard.slang ${LIGHTING_LIB})
 cosmic_ray_variant(CosmicRenderer ${STANDARD}/SurfaceUpdate.slang surfaceCS surfaceCaptureCS

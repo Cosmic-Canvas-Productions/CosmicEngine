@@ -60,7 +60,7 @@ struct Push {
     uint32_t packets, groups, iteration, points;
     uint32_t period = 1, warmup = 0, motion = 0, links = 0;
     uint32_t lampRays = 0, movingOnly = 0, sunMotion = 0, sunHistory = 0;
-    uint32_t stationary = 0, firstMobile = 0, motionCells = 0;
+    uint32_t stationary = 0, firstMobile = 0, motionCells = 0, replayOffset = 0;
 };
 } // namespace
 
@@ -145,6 +145,7 @@ void SurfaceCache::init(Device& device, PipelineBatch& batch, std::span<const Vk
     // The optional tail holds masks on stationary surfaces and local
     // lighting on posed ones. Dense and local updates sample the same
     // sequence on moving receivers.
+    allowShadowReplay = !software && shaders.fixedEmitterReplay;
     allowLinks = geometry.deformation && (local || quality != RayQuality::Ultra);
     allowStationary = local && !geometry.deformation && shaders.stationaryIrradiance;
 }
@@ -154,34 +155,44 @@ SurfaceAllocation::~SurfaceAllocation() {
     for (auto& b : lighting) owner.destroy(b);
 }
 
-void SurfaceCache::reserve(Device& device, std::span<const Draw> draws, bool stationary) {
+void SurfaceCache::reserve(Device& device, std::span<const Draw> draws, bool stationary, bool withReplay) {
     const auto next = cards::reserve(ranges,draws,capacity,budget,device.maxStorageRange,allowLinks,stationary);
     requested = next.requested;
     if (next.capacity == capacity && next.linkOffset == linkOffset && next.stationaryOffset == stationaryOffset) return;
+    // Grow only with the underlying allocation. Toggling lights must
+    // never double the working set or evict charts. Respect applications
+    // reserving the remaining space for other work under a hard limit.
+    const auto offset = withReplay && !device.allocationLimit ? next.replayOffset(budget,device.maxStorageRange) : 0u;
     const auto tail = next.linkOffset ? cards::maskBytes : next.stationaryOffset ? cards::stationaryBytes : 0u;
-    const auto attributes = VkDeviceSize(next.capacity)*(surfaceBytes+tail);
+    const auto attributes = VkDeviceSize(next.capacity)*(surfaceBytes+tail+(offset ? sizeof(uint32_t) : 0u));
     const auto history = VkDeviceSize(next.capacity)*lightingBytes;
     auto replacement = std::make_shared<SurfaceAllocation>(device);
+    auto fallback = [&] {
+        replacement.reset();
+        reserve(device,draws,false,false);
+    };
     try {
         device.localBuffer(replacement->surfaces,attributes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
         for (auto& b : replacement->lighting) device.localBuffer(b,history,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     } catch (const AllocationLimitExceeded&) {
-        if (!next.stationaryOffset) throw;
-        replacement.reset();
-        // Keep the existing dense allocation when enabling a flashlight
-        // would exceed the application's limit. Never publish a partial set.
-        return reserve(device,draws,false);
+        if (!offset && !next.stationaryOffset) throw;
+        return fallback();
+    } catch (const VulkanMemoryError&) {
+        if (!offset && !next.stationaryOffset) throw;
+        return fallback();
     }
     // Previous submissions retain the old allocation through their fenced
     // slot. The new topology requires a fresh capture and bounce history.
     storage = std::move(replacement);
     capacity = next.capacity;
     linkOffset = next.linkOffset;
+    replayOffset = offset;
     stationaryOffset = next.stationaryOffset;
     recapture = true;
     std::cout << "Surface cache: " << pages << " pages, " << samples << " mesh samples, "
               << capacity << " instance texels, "
-              << (attributes+2*history+atlasBytes)/1048576.0 << " MiB, " << requested << " requested\n";
+              << (attributes+2*history+atlasBytes)/1048576.0 << " MiB, " << requested << " requested"
+              << (offset ? ", mesh shadow replay" : "") << '\n';
 }
 
 void SurfaceCache::map(Device& device, SurfaceFrame& frame, const RenderScene& scene, std::span<const Draw> draws,
@@ -349,11 +360,15 @@ void SurfaceCache::prepare(Device& device, SurfaceFrame& frame, VkDescriptorSet 
     // application has used the path tracer or skipped a frame since then.
     const auto firstMobile = std::ranges::find(lights.points,true,&PointLight::moving);
     stationaryCount = firstMobile == lights.points.end() ? 0u : uint32_t(firstMobile-lights.points.begin());
+    // Every eligible mesh source owns a distinct bit. Changes to this
+    // set, including sun motion and lamp type, invalidate the capture via
+    // LightState::tracks. Never interpret old words using a new layout.
+    const bool fixedEmitters = allowShadowReplay && selectReceivers && cards::replayLights(lights);
     const bool retain = allowStationary && stationaryCount != 0;
     if (!storage || scene.id()!=sceneId || topology!=scene.topologyRevision() || (retain && !attemptedStationary)) {
         // Keep the optional tail across lamp toggles. A new topology
         // can drop it to fit more receivers, or retry a previous refusal.
-        reserve(device,draws,retain || stationaryOffset != 0);
+        reserve(device,draws,retain || stationaryOffset != 0,fixedEmitters);
         attemptedStationary = retain || stationaryOffset != 0;
     }
     selection = {};
@@ -431,6 +446,7 @@ void SurfaceCache::prepare(Device& device, SurfaceFrame& frame, VkDescriptorSet 
     clipSources = false;
     recapture = reset || sceneChanged || solarStep || newTextures || changedLights;
     if (reset) {
+        shadowReplay = fixedEmitters && replayOffset;
         fog = layer;
         illumination.assign(lights);
     } else {
@@ -549,6 +565,7 @@ void SurfaceCache::record(VkCommandBuffer cmd, const SurfaceFrame& frame, std::s
         push.sunMotion = uint32_t(illumination.daylight.moving) | (uint32_t(solarOnly) << 1);
         push.links = linkOffset | uint32_t(replay) | (uint32_t(clipSources)<<1);
         push.lampRays = lampRays;
+        if (shadowReplay) push.replayOffset = replayOffset;
         if (adaptiveLamps()) push.motion |= 32u;
         // The visibility mask stores one bit per sample. Keep the same
         // sample count from initial capture through every partial replay.

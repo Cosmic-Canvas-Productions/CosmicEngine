@@ -14,6 +14,13 @@ float2 uvFootprint(float3 offset, float3 gu, float3 gv, float2 uv1, float2 uv2) 
     return dot(offset, gu) * uv1 + dot(offset, gv) * uv2;
 }
 
+// Capture and shadow replay both offset the ray from this exact side.
+// Quantizing the geometric normal first would move silhouette rays.
+float3 captureFront(InstanceData instance, float3 face, float3 normals) {
+    float3 front = mul(instance.normal,float4(normals,0)).xyz;
+    return dot(front,face) < 0 ? -face : face;
+}
+
 RayMaterial resolveRayMaterial(RayContact hit, float3 direction, float diameter, out float3 position,
                                out float alpha, bool captureBack = false) {
     alpha = 1;
@@ -40,8 +47,7 @@ RayMaterial resolveRayMaterial(RayContact hit, float3 direction, float diameter,
     }
     if (all(direction == 0)) {
         // At capture time the original mesh normals select the outward side.
-        float3 front = mul(instance.normal, float4(a.normal + b.normal + c.normal, 0)).xyz;
-        if (dot(front, face) < 0) face = -face;
+        face = captureFront(instance,face,a.normal + b.normal + c.normal);
         if (captureBack) face = -face;
         direction = -face;
     } else if (dot(face, direction) > 0) face = -face;

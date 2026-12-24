@@ -88,6 +88,20 @@ void sheetQuadrature() {
 // Every potentially visible stratum must survive, even when bits alias.
 // Skipped and wholly blocked emitters must not change later random pairs.
 void sourceReplay() {
+    std::array<PointLight,31> panels{};
+    for (auto& panel : panels) panel.mesh.count=2;
+    Lighting lights;
+    verify(!cards::replayLights(lights),"Empty light set requested shadow storage");
+    lights.points=panels;
+    verify(!cards::replayLights(lights),"Too many sources for the replay word");
+    lights.points=std::span(panels).first(30);
+    verify(cards::replayLights(lights),"Lost the last distinct mesh light bit");
+    lights.daylight.moving=true;
+    verify(!cards::replayLights(lights),"Orbiting sun reused fixed shadow strata");
+    lights.daylight.moving=false;
+    panels[29].mesh.count=0;
+    verify(!cards::replayLights(lights),"Analytical light used mesh replay");
+
     std::mt19937 gen(7301);
     constexpr unsigned solar = 1u << 31;
     for (unsigned count = 0; count <= 64; ++count) {
@@ -208,6 +222,13 @@ void reservations() {
     auto first = cards::reserve(ranges,draws,0,budget,UINT32_MAX,true);
     verify(first.requested==25000 && first.capacity>=25000 &&
            first.linkOffset==32*first.capacity,"Ignored a copy or double-counted a sheet");
+    // The replay word is optional even on a device with room for links.
+    // Test both byte limits independently, including alignment slack.
+    const auto bytes = uint64_t(first.capacity)*72;
+    const auto storageBytes = first.capacity*40;
+    verify(first.replayOffset(bytes,storageBytes)==36*first.capacity &&
+           !first.replayOffset(bytes-1,storageBytes) && !first.replayOffset(bytes,storageBytes-1),
+           "Shadow replay displaced a receiver or exceeded the device range");
     auto smaller = cards::reserve(ranges,std::span(draws).first(1),first.capacity,budget,UINT32_MAX,true);
     verify(smaller.capacity==first.capacity && smaller.requested==5000,"Thrashing surface residency");
     draws.push_back(draws[1]);
@@ -229,6 +250,9 @@ void reservations() {
     verify(tight.capacity>=35000 && narrow.capacity>=35000 && !tight.stationaryOffset &&
            !narrow.stationaryOffset && posed.linkOffset && !posed.stationaryOffset,
            "Stationary light storage displaced a receiver or a visibility link");
+    verify(!fixed.replayOffset(budget,UINT32_MAX) && !dense.replayOffset(budget,UINT32_MAX) &&
+           !cards::Reservation{0,UINT32_MAX/36,UINT32_MAX/36*32}.replayOffset(UINT64_MAX,UINT32_MAX),
+           "Shadow replay requires real links and addressable storage");
     auto empty = cards::reserve(ranges,{},0,budget,UINT32_MAX,true);
     verify(!empty.requested && empty.capacity,"Empty scene requires a legal binding");
     draws.resize(600);
