@@ -19,6 +19,10 @@ struct ModelUpload {
     PublishedModel bound;
 
     void build(LibraryPtr library, std::stop_token stop = {});
+    // A compatible edit may have no changed pixels. The layer spans
+    // borrow from 'after' and must be submitted before it is released.
+    enum class Change { Layout, Geometry, Layers };
+    static Change compare(const Library& before, const Library& after, std::vector<TexturePatch>& patches);
     // Rigid streams precede the relocated skin slots for a character.
     static void attachLights(RenderScene& target,std::span<const Mesh> meshes,
                              std::span<const Material> materials,uint32_t skinSlots=0);

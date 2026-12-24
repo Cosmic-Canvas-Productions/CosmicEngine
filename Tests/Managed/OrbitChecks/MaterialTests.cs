@@ -68,12 +68,40 @@ internal static partial class Checks
                 s.Select(ulong.Parse(made.Ids[2]));
                 await s.Save();
                 await Frame("Assignments");
+                // Warm both frame slots. Base color has no temporal
+                // lighting, so a round trip must restore identical pixels.
+                var originalOptions=host.Scene.Settings;
+                host.Scene.Configure(originalOptions with {Shading=Shading.Albedo,Statistics=true});
+                async Task<string> Pixels()
+                {
+                    await Until(()=>host.Scene.Settled,"No settled frame after publishing material.");
+                    using var pixels=new MemoryStream();
+                    host.Scene.SaveImage(pixels);
+                    return Convert.ToHexString(SHA256.HashData(pixels.ToArray()));
+                }
+                for (int i=0;i<2;++i) {
+                    await Pixels();
+                    host.Scene.SetCamera(host.Scene.Orbit);
+                }
+                var before=await Pixels();
                 var initial=book.Open(7,s.Token);
                 var second=initial.Graph.Change(initial.Graph.Current(3,0) with {Value=12});
                 var revised=await book.Publish(initial with {Graph=second},Stamp(),s.Token);
                 Require(p.Find(5).Mesh!.Materials[0]==8 && p.Find(4).Mesh!.Materials[0]==7 &&
                     !baseSurface.Base.SequenceEqual(BakedSurface.Read(s,7).Base) &&
                     !otherSurface.Base.SequenceEqual(BakedSurface.Read(s,8).Base),"Instance propagation lost bindings.");
+                var changed=await Pixels();
+                uint uploads=host.Scene.Statistics.UploadCount;
+                Require(changed!=before,"Texture publication left the previous image on screen.");
+                var back=await book.Publish(revised.Document with {Graph=initial.Graph},Stamp(),s.Token);
+                Require(await Pixels()==before,"Restoring the material did not restore the viewport.");
+                uploads+=host.Scene.Statistics.UploadCount;
+                revised=await book.Publish(back.Document with {Graph=second},Stamp(),s.Token);
+                Require(await Pixels()==changed,"Republishing the material changed its appearance.");
+                uploads+=host.Scene.Statistics.UploadCount;
+                Pass("Republished layers in a live Scene view",new{before,changed,uploads});
+                Require(uploads==0,"Texture-only edits rebuilt the Scene instance buffers.");
+                host.Scene.Configure(originalOptions);
                 string digest=p.Library.Digest,recipe=Hash(s.Game!.Assets);
                 try {await book.Publish(initial,Stamp(),s.Token);throw new Exception("Stale graph accepted.");}
                 catch (InvalidOperationException ex) when (ex.Message.Contains("changed")) {}

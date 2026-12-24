@@ -218,34 +218,38 @@ template<class T> bool equalStream(const std::vector<T>& a, const std::vector<T>
     return a.size() == b.size() && (a.empty() || !std::memcmp(a.data(),b.data(),a.size()*sizeof(T)));
 }
 
-bool retainGeometry(Job& job, const Library& after) {
-    const auto& before = *job.previous;
-    if (&before.catalog() == &after.catalog()) return true;
-    if (before.chartDensity() != after.chartDensity() || before.textureSize() != after.textureSize()) return false;
+} // namespace
+
+ModelUpload::Change ModelUpload::compare(const Library& before, const Library& after,
+                                         std::vector<TexturePatch>& patches) {
+    patches.clear();
+    if (!before.sameLayout(after)) return Change::Layout;
+    if (&before.catalog() == &after.catalog()) return Change::Layers;
+    if (before.chartDensity() != after.chartDensity() || before.textureSize() != after.textureSize()) return Change::Geometry;
     // Reused imports take just an identity check. Packs need byte
     // comparisons because their source hashes describe the input art.
     for (size_t i = 0; i < after.meshes().size(); ++i) {
-        if (before.meshes()[i].storage != after.meshes()[i].storage) return false;
+        if (before.meshes()[i].storage != after.meshes()[i].storage) return Change::Geometry;
         if (after.meshes()[i].storage.owner != i) continue;
         const auto& a = *before.meshes()[i].data;
         const auto& b = *after.meshes()[i].data;
         if (&a != &b && (!equalStream(a.vertices,b.vertices) || !equalStream(a.indices,b.indices) ||
-                         !equalStream(a.sections,b.sections))) return false;
+                         !equalStream(a.sections,b.sections))) return Change::Geometry;
         const auto& left = before.meshes()[i].charts;
         const auto& right = after.meshes()[i].charts;
         if (left != right && (!left || !right || !equalStream(left->ranges,right->ranges) ||
-                              !equalStream(left->words,right->words))) return false;
+                              !equalStream(left->words,right->words))) return Change::Geometry;
     }
     for (size_t i = 0; i < after.materials().size(); ++i) {
         // A shared layer that splits into two different images needs a
         // new model. Patching the old slot would change both materials.
-        if (before.materials()[i].storage != after.materials()[i].storage) return false;
+        if (before.materials()[i].storage != after.materials()[i].storage) return Change::Geometry;
         const auto& a = *before.materials()[i].data;
         const auto& b = *after.materials()[i].data;
-        if (a.cutoff != b.cutoff || a.decal != b.decal || a.profile != b.profile) return false;
+        if (a.cutoff != b.cutoff || a.decal != b.decal || a.profile != b.profile) return Change::Geometry;
         // A tint edit changes the radiance as well as the GPU texture.
         // Decide before accepting any patch, even for an unrelated layer.
-        if (b.profile.model==SurfaceModel::Emitter && &a!=&b && !equalStream(a.color,b.color)) return false;
+        if (b.profile.model==SurfaceModel::Emitter && &a!=&b && !equalStream(a.color,b.color)) return Change::Geometry;
     }
     for (uint32_t i = 0; i < after.materials().size(); ++i) {
         const auto stream = after.materials()[i].storage;
@@ -257,22 +261,26 @@ bool retainGeometry(Job& job, const Library& after) {
         if (!equalStream(a.color,b.color)) patch.color = b.color;
         if (!equalStream(a.surface,b.surface)) patch.surface = b.surface;
         if (patch.color.empty() && patch.surface.empty()) continue;
-        job.patches.push_back(patch);
-        job.report.patchedBytes += patch.color.size()+patch.surface.size();
-        ++job.report.patchedLayers;
+        patches.push_back(patch);
     }
-    return true;
+    return Change::Layers;
 }
 
+namespace {
 void prepare(Job& job, Loader& loader) noexcept {
     const auto start = Clock::now();
     try {
         auto candidate = loader.open(job.source,job.previous,job.cancel);
         job.report.stats = candidate->stats();
-        if (!candidate->sameLayout(*job.previous))
+        const auto change = ModelUpload::compare(*job.previous,*candidate,job.patches);
+        if (change == ModelUpload::Change::Layout)
             throw std::invalid_argument("Live reload requires the same asset IDs, names and material slots");
-        if (retainGeometry(job,*candidate)) job.next.bound.assets = std::move(candidate);
-        else if (!job.cancel.stop_requested()) job.next.build(std::move(candidate),job.cancel);
+        if (change == ModelUpload::Change::Layers) {
+            for (const auto& patch : job.patches)
+                job.report.patchedBytes += patch.color.size()+patch.surface.size();
+            job.report.patchedLayers = uint32_t(job.patches.size());
+            job.next.bound.assets = std::move(candidate);
+        } else if (!job.cancel.stop_requested()) job.next.build(std::move(candidate),job.cancel);
     } catch (...) {
         job.report.error = std::current_exception();
     }

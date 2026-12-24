@@ -183,6 +183,24 @@ std::unique_ptr<CosmicViewSource> CosmicViewport::sync(const scene::Session& sce
 
 void CosmicViewport::build(const CosmicViewSource& input, OffscreenTarget output) {
     checkSize(output);
+    // A reimport can publish a new catalog for a texture-only edit.
+    // Keep the resident targets, geometry and publication in that case.
+    // Validate the entire layout before touching a single shared layer.
+    if (renderer && !cast && !input.character && model.assets && input.library) {
+        std::vector<TexturePatch> patches;
+        const auto change=content::ModelUpload::compare(*model.assets,*input.library,patches);
+        if (change==content::ModelUpload::Change::Layers) {
+            if (!patches.empty()) renderer->replaceTextureLayers(model.target->geometryKey(),patches);
+            model.assets=input.library;
+            catalog=input.catalog;
+            gpuMs=-1;
+            gpuTimes={};
+            previewObject=0;
+            restartLighting=cut=true;
+            available=false;
+            return;
+        }
+    }
     content::ModelUpload next;
     std::unique_ptr<content::CharacterScene> prepared;
     std::unique_ptr<WorkBatch> team;
