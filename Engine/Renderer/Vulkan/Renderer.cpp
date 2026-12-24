@@ -1619,7 +1619,7 @@ void Renderer::Impl::record(ViewportState& vp, Frame& frame, const BackBuffer& o
             poses.record(cmd,frame.pose,vertices.handle,tracing.softwareWorld());
             break;
         case Command::Atmosphere:
-            materials.sky().record(cmd,view.lighting.daylight,vp.reference);
+            materials.sky().record(cmd,view.lighting.daylight,vp.reference,view.resetTransport);
             break;
         case Command::Shadow:
             materials.recordShadow(cmd, vertices.handle, indices.handle, draws, sceneLayout, frame.sceneData.set);

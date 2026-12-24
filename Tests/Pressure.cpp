@@ -374,6 +374,44 @@ void switchEffects(RayMode mode, unsigned workers, bool persist) {
             automatic.ev100>=rain.meter.minEV && automatic.ev100<=rain.meter.maxEV &&
             automatic.targetEV>=rain.meter.minEV && automatic.targetEV<=rain.meter.maxEV,
             "Missing target or adapted automatic exposure");
+    // At 120 Hz the editor's After rain wind moves just over 4 m in
+    // 60 ticks. One jump requires a full sky. Two smaller steps permit
+    // reprojection, but an explicit lighting restart must match the jump.
+    const auto restartSky=[&](bool orbit) {
+        auto weather=[&](float t) {
+            View view=rain;
+            view.target={0,2.4f,0};
+            auto& sun=view.lighting.daylight;
+            sun.moving=orbit;
+            if (orbit) sun.direction.x+=.001f*t;
+            sun.atmosphere.clouds.moving=true;
+            sun.atmosphere.clouds.offset=glm::vec2(-3.75f,1.5f)*t;
+            return view;
+        };
+        const auto goal=weather(1);
+        const auto exact=capture(renderer,goal);
+        auto advance=[&](float t) {
+            require(renderer.render(weather(t),*world),"Missed a live cloud frame");
+        };
+        auto compare=[&] {
+            auto result=capture(renderer,goal,true);
+            size_t changed=0;
+            for (size_t i=0;i<exact.size();++i) changed+=exact[i]!=result[i];
+            return changed;
+        };
+        advance(0);
+        advance(.5f);
+        const auto step=compare();
+        // Stop on a reprojected frame after a complete phase cycle.
+        // Its phase and parameters alone cannot tell it from a fresh sky.
+        advance(0);
+        for (int i=1;i<=16;++i) advance(i/16.f);
+        const auto held=compare();
+        const auto repeat=compare();
+        std::cout << "Restarted clouds, orbit " << orbit << ", changed pixels at step "
+                  << step << ", held " << held << ", repeat " << repeat << '\n';
+        return step+held+repeat;
+    };
     uint64_t peak=0;
     for (unsigned round=0;round<2;++round) {
         require(renderer.render(dry,*world),"Failed to submit before switching");
@@ -397,6 +435,11 @@ void switchEffects(RayMode mode, unsigned workers, bool persist) {
         auxiliary(rain);
         if (!round) peak=bytes();
         else require(bytes()==peak,"Repeated weather switch leaked allocations");
+        if (round && mode==RayMode::Automatic) {
+            const auto wind=restartSky(false);
+            const auto orbit=restartSky(true);
+            require(wind+orbit==0,"Restarted sky depends on the route to a paused tick");
+        }
         start=Clock::now();
         require(renderer.trySetQuality(RayQuality::Balanced),"Cannot change fog resolution on an active scene");
         const auto qualityMs=milliseconds();

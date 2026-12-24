@@ -297,7 +297,7 @@ void Sky::prepareColumns() {
     }
 }
 
-void Sky::record(VkCommandBuffer cmd, const Daylight& sun, bool reference) {
+void Sky::record(VkCommandBuffer cmd, const Daylight& sun, bool reference, bool reset) {
     const auto& air = sun.atmosphere;
     air.validate();
     const auto axis = glm::normalize(sun.direction);
@@ -321,9 +321,13 @@ void Sky::record(VkCommandBuffer cmd, const Daylight& sun, bool reference) {
     const bool temporal = !reference && layer.temporal && layer.coverage > 0;
     pendingMoving = temporal && layer.moving;
     pendingPhase = phase;
+    pendingApproximate = approximate;
     pendingOrbit.reset();
     if (temporal && sun.moving) pendingOrbit = Orbit{rotation,axis,0};
-    if (previous == state && moving == pendingMoving && bool(orbit) == bool(pendingOrbit)) {
+    // An explicit lighting restart at a paused tick must not retain
+    // advected clouds. The phase wraps even while the sky is approximate.
+    if (previous == state && moving == pendingMoving && bool(orbit) == bool(pendingOrbit) &&
+        !(reset && approximate)) {
         pendingOrbit = orbit;
         return;
     }
@@ -334,11 +338,11 @@ void Sky::record(VkCommandBuffer cmd, const Daylight& sun, bool reference) {
     }
     const auto delta = glm::vec2(state.weather-stationary.weather);
     const bool windOnly = previous == stationary;
-    const bool continuousWind = moving && pendingMoving &&
+    const bool continuousWind = !reset && moving && pendingMoving &&
                                 glm::length(delta) <= 0.001f*CloudLayer::stepLimit;
     bool continuousSun = false;
     unsigned refresh = 1;
-    if (orbit && pendingOrbit && previous && (delta == glm::vec2(0) || continuousWind)) {
+    if (!reset && orbit && pendingOrbit && previous && (delta == glm::vec2(0) || continuousWind)) {
         // Only solar direction, orbital radius and continuous advection can
         // change without invalidating the cached optical field.
         auto aligned = stationary;
@@ -360,7 +364,8 @@ void Sky::record(VkCommandBuffer cmd, const Daylight& sun, bool reference) {
         }
     }
     const bool reuse = !orbit && !pendingOrbit && windOnly && continuousWind;
-    pendingPhase = (reuse || continuousSun) ? (phase+refresh)%16 : 0;
+    pendingApproximate = reuse || continuousSun;
+    pendingPhase = pendingApproximate ? (phase+refresh)%16 : 0;
     // The azimuth is a rotation at sample time. Only elevation, observer
     // height, weather, the solar profile or a grade can affect this bake.
     const bool extinction = !previous || state.absorption != previous->absorption;
@@ -477,6 +482,7 @@ void Sky::submitted() {
         previous = pending;
         orbit = pendingOrbit;
         moving = pendingMoving;
+        approximate = pendingApproximate;
         phase = pendingPhase;
     }
 }

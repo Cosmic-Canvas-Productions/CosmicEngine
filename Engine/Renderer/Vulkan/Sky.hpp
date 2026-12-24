@@ -13,7 +13,7 @@ namespace cosmic::vk {
 class Sky {
 public:
     void init(Device& owner, PipelineBatch& batch, VkSampler sampler, bool enabled, bool clouds);
-    void record(VkCommandBuffer cmd, const Daylight& sun, bool reference);
+    void record(VkCommandBuffer cmd, const Daylight& sun, bool reference, bool reset);
     void submitted();
     ~Sky();
     Sky() = default;
@@ -59,6 +59,7 @@ private:
     std::array<VkDescriptorSet,Environment::levels+3> sets{};
     std::optional<Parameters> previous, pending;
     bool moving{}, pendingMoving{};
+    bool approximate{}, pendingApproximate{};
     unsigned phase{}, pendingPhase{};
 };
 } // namespace cosmic::vk
