@@ -83,67 +83,87 @@ float4 motionDilatePS(float2 uv : TEXCOORD0) : SV_Target {
     return dominant;
 }
 
-// Integrate a centered shutter along the local trajectory. Taps crossing
-// onto a nearer object moving along an unrelated path are not a valid
-// continuation of the receiver. Handle such occluders separately below.
-float3 track(float2 pixel, float4 center, float2 v, float speed) {
-    if (speed < 0.20) return center.rgb;
-    uint n = min(shutter.pairs,uint(ceil(speed)));
-    float2 step = v/(float(n)+0.5);
+// Integrate the center texel and the two half trajectories separately.
+// In major-axis pixels the center occupies [-1/2,1/2]. The two tails
+// each start at the next texel, so they cannot double count the center.
+float3 track(float2 pixel, float4 center, float2 v) {
+    float extent = max(abs(v.x),abs(v.y));
+    if (extent <= .5) return center.rgb;
+    float tail = extent-.5;
+    uint n = min(shutter.pairs,uint(ceil(tail)));
+    float step = tail/float(n);
     float4 sum = float4(center.rgb,1);
     [loop] for (int i = -int(n); i <= int(n); ++i) {
         if (i == 0) continue;
-        float2 position = pixel+float(i)*step;
+        float offset = max(1.0,.5+(abs(float(i))-.5)*step);
+        float time = sign(float(i))*offset/extent;
+        float2 position = pixel+time*v;
         if (any(position < 0) || any(position >= float2(shutter.size))) continue;
         float4 sample = linearImage.SampleLevel(position/float2(shutter.size),0);
         float closer = smoothstep(0.005,0.06,(center.a-sample.a)/max(0.01,center.a));
-        float w = 1;
+        float w = step;
         if (closer > 0) {
             float2 other = travel(uint2(position),sample.a);
-            float agreement = length(other-v)*abs(float(i))/(float(n)+0.5);
-            w -= closer*smoothstep(0.30,1.30,agreement);
+            w *= 1-closer*smoothstep(0.30,1.30,length(other-v)*abs(time));
         }
         sum += float4(sample.rgb,1)*w;
     }
     return sum.rgb/sum.a;
 }
 
+// Clip the source pixel's motion against the destination square over
+// shutter time [-1,1]. A stationary component spans the entire interval
+// in the same row or column and misses all others.
+float4 incoming(int2 index, int2 delta, float depth, float2 v) {
+    int2 at = index+delta;
+    if (any(at < 0) || any(at >= int2(shutter.size))) return 0;
+    float4 source = sensor.Load(int3(at,0));
+    float closer = smoothstep(0.005,0.06,(depth-source.a)/max(0.01,depth));
+    if (closer <= 0) return 0;
+    float2 other = travel(uint2(at),source.a);
+    float2 d = select(other < 0,-delta,delta);
+    float2 scale = rcp(max(abs(other),1e-5));
+    float2 start = (d-.5)*scale, end = (d+.5)*scale;
+    float begin = max(-1.0,max(start.x,start.y));
+    float stop = min(1.0,min(end.x,end.y));
+    if (begin >= stop) return 0;
+    float distinct = max(abs(v.x),abs(v.y)) <= .5 ? 1 :
+        smoothstep(0.30,1.30,length(other-v)*abs(.5*(begin+stop)));
+    return float4(source.rgb,1)*(.5*(stop-begin)*distinct*closer);
+}
+
 [shader("fragment")]
-float4 motionResolvePS(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
+float4 motionResolvePS(float4 position : SV_Position) : SV_Target {
     uint2 index = uint2(position.xy);
     float4 center = sensor.Load(int3(index,0));
     if (shutter.halfTime == 0) return center;
     float4 tile = neighborhood.Load(int3(index/16,0));
     if (tile.z < 0.20) return center;
-    float2 pixel = uv*float2(shutter.size);
+    float2 pixel = float2(index)+.5;
     float2 v = travel(index,center.a);
-    float speed = length(v);
-    float3 rgb = track(pixel,center,v,speed);
+    float3 rgb = track(pixel,center,v);
 
-    // Probe the second motion direction only when a distinct moving
-    // foreground could enter the shutter. A sample must both reach the
-    // receiver and pass it in the perpendicular direction.
-    float2 axis = tile.xy/max(tile.z,1e-5);
-    float variance = max(tile.z-tile.w,length(tile.xy-v));
-    if (variance > 0.35 && tile.z > 0.5 && length(tile.xy-v) > 0.35) {
-        uint n = min(shutter.pairs,uint(ceil(tile.z)));
-        float step = tile.z/(float(n)+0.5);
+    // Visit every cell crossed by the dominant trajectory. Each column
+    // spans at most two rows. Test actual source velocity and depth there.
+    bool vertical = abs(tile.y) > abs(tile.x);
+    float2 line = vertical ? tile.yx : tile.xy;
+    float reach = abs(line.x);
+    if (reach > .5 && length(tile.xy-v) > .35) {
+        float slope = line.y/line.x;
+        int n = int(ceil(reach-.5));
+        float halfSlope = .5*abs(slope);
         float4 front = 0;
-        [loop] for (int i = -int(n); i <= int(n); ++i) {
+        [loop] for (int i = -n; i <= n; ++i) {
             if (i == 0) continue;
-            float2 offset = float(i)*step*axis;
-            float2 point = pixel+offset;
-            if (any(point < 0) || any(point >= float2(shutter.size))) continue;
-            float4 source = sensor.Load(int3(uint2(point),0));
-            float closer = smoothstep(0.005,0.06,(center.a-source.a)/max(0.01,center.a));
-            if (closer <= 0) continue;
-            float2 other = travel(uint2(point),source.a);
-            float radius = length(other);
-            float sideways = abs(dot(offset,float2(other.y,-other.x)))/max(0.01,radius);
-            float reaches = saturate(radius+0.5-abs(float(i)*step))*(1-smoothstep(0.35,1.6,sideways));
-            float distinct = smoothstep(0.25,1.25,length(other-v)*abs(float(i)*step)/max(0.5,radius));
-            float w = closer*reaches*distinct*step/max(1.0,2*radius);
-            front += float4(source.rgb,1)*w;
+            float y = float(i)*slope;
+            int lo = int(floor(y+.5-halfSlope));
+            int hi = int(ceil(y-.5+halfSlope));
+            int2 a = vertical ? int2(lo,i) : int2(i,lo);
+            front += incoming(int2(index),a,center.a,v);
+            if (hi > lo) {
+                int2 b = vertical ? int2(hi,i) : int2(i,hi);
+                front += incoming(int2(index),b,center.a,v);
+            }
         }
         if (front.a > 0) rgb = lerp(rgb,front.rgb/front.a,saturate(front.a));
     }
