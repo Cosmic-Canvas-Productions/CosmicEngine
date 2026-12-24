@@ -629,6 +629,34 @@ void poseHistory(unsigned workers, bool persist) {
         require(std::abs(std::abs(reset.rgb[64*384+66].r-.5f)-reversal)<.001f,
                 "Reveal missed the last parked pose");
         result.insert(result.end(),reset.rgb.begin(),reset.rgb.end());
+        actors.setVisible(actor,false);
+        // Keep the direct section moving while all copies of the skin
+        // are parked. Reveal without another pose edit. The latest hidden
+        // palette must survive a different section's successful submission.
+        for (auto dx : {.15f,.25f}) {
+            pose(dx);
+            require(renderer.render(view,actors,file.name.c_str()),"Missing mixed visible and hidden pose");
+            const auto stats=renderer.sceneStats();
+            std::cout << "Parked skin with moving neighbor, vertices " << stats.poseVertices
+                      << ", skinned " << stats.skinnedVertices << ", bytes " << stats.poseUploadBytes << '\n';
+            if (compute)
+                require(!stats.skinnedVertices && stats.poseVertices==4 && stats.poseUploadBytes==4*sizeof(Vertex),
+                        "Visible direct motion uploaded an unrelated parked skin");
+        }
+        actors.setVisible(actor,true);
+        require(renderer.render(view,actors,file.name.c_str()),"Missing mixed pose catch-up");
+        if (compute)
+            require(renderer.sceneStats().skinnedVertices==4 && renderer.sceneStats().poseUploadBytes==sizeof(SkinTransform),
+                    "A different pose update retired the hidden skin");
+        const auto mixed=LinearCapture(file.name,384,128);
+        require(std::abs(mixed.rgb[64*384+66].r-.5f)<.001f,"Mixed pose reveal inherited velocity");
+        result.insert(result.end(),mixed.rgb.begin(),mixed.rgb.end());
+        pose(0);
+        require(renderer.render(view,actors,file.name.c_str()),"Missing mixed pose release");
+        const auto release=LinearCapture(file.name,384,128);
+        require(std::abs(std::abs(release.rgb[64*384+66].r-.5f)-reversal)<.001f,
+                "Mixed motion did not restore the last parked palette");
+        result.insert(result.end(),release.rgb.begin(),release.rgb.end());
         if (renderer.info().pickingAvailable) {
             // Inspect the last submitted pose without publishing another
             // sample. This must not consume or overwrite a queued pick.

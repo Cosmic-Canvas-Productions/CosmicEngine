@@ -22,18 +22,28 @@ public:
     explicit operator bool() const { return bool(layout); }
     Device::StaticUpload stream(Buffer& buffer, std::span<const Vertex> vertices, VkBufferUsageFlags usage) const;
     glm::uvec4 parameters(const PoseFrame& frame, bool sharedMotion = false) const;
-    void prepare(Device& device, PoseFrame& frame, const RenderScene& scene, const SoftwareWorld& cpu);
+    void prepare(Device& device, PoseFrame& frame, const RenderScene& scene,
+                 std::span<const Draw> draws, const SoftwareWorld& cpu);
     void record(VkCommandBuffer cmd, const PoseFrame& frame, VkBuffer vertices, const SoftwareWorld& cpu) const;
     void submitted(const PoseFrame& frame, const RenderScene& scene, SceneStats& stats);
 
 private:
+    void selectSections(const RenderScene& scene, std::span<const Draw> draws);
     void prepareSkin(Device& device, PoseFrame& frame, const RenderScene& scene);
     std::shared_ptr<const DeformationLayout> layout;
     VkDeviceSize first{}, rest{}, bytes{};
-    uint64_t sceneId{}, revision{}, historyRevision{};
+    uint64_t sceneId{}, revision{};
     uint64_t visibleRevision{}, visibilityRevision{}, topologyRevision{};
     VkDeviceSize directCapacity{}, directBytes{};
-    bool gpu{}, packed{}, historyInitialized{}, foreignHistory{};
+    bool gpu{}, packed{}, historyInitialized{}, deferred{};
+    // Only submitted() advances uploaded or retire. write describes
+    // the proposed update, visible is shared across all camera slots.
+    struct SectionState {
+        uint64_t uploaded{};
+        bool retire{true}, visible{}, write{};
+    };
+    std::vector<SectionState> sections;
+    uint64_t selectionScene{}, selectionVisibility{}, selectionTopology{};
     VkPipeline skin{};
     VkPipelineLayout skinLayout{};
     VkDescriptorSetLayout bindings{};

@@ -76,17 +76,18 @@ void DeformationStream::initSkin(Device& device, PipelineBatch& batch, uint32_t 
         return;
     }
 
+    sections.resize(layout->sections().size());
     std::vector<WeightWords> gpuWeights;
     uint32_t nextJoint = 0;
     std::vector<glm::uvec4> tasks;
-    std::vector<std::pair<uint32_t,uint32_t>> sections;
+    std::vector<std::pair<uint32_t,uint32_t>> spans;
     const auto save = [&](uint32_t start, uint32_t end) {
         for (uint32_t i = start; i < end; i += 64)
             tasks.emplace_back(i,UINT32_MAX,0u,std::min(64u,end-i));
     };
     for (const auto& part : layout->sections()) {
         offsets.push_back({uint32_t(tasks.size()),uint32_t(copies.size())});
-        if (packed) sections.emplace_back(part.firstVertex,part.firstVertex+part.vertexCount);
+        if (packed) spans.emplace_back(part.firstVertex,part.firstVertex+part.vertexCount);
         if (part.skin) {
             const auto& binding = part.skin;
             const auto begin = jointCount == layout->jointCount() ? binding.firstJoint : nextJoint;
@@ -114,8 +115,8 @@ void DeformationStream::initSkin(Device& device, PipelineBatch& batch, uint32_t 
         // the first pose submission. Rigid vertices never change after
         // that, even if a different scene uses the same geometry.
         uint32_t cursor = layout->firstVertex();
-        std::ranges::sort(sections);
-        for (auto [start,end] : sections) {
+        std::ranges::sort(spans);
+        for (auto [start,end] : spans) {
             save(cursor,start);
             cursor = end;
         }
@@ -197,6 +198,24 @@ glm::uvec4 DeformationStream::parameters(const PoseFrame& frame, bool sharedMoti
     return {layout->firstVertex(),uint32_t(layout->rest().size()),uint32_t(rest / sizeof(Vertex)),history};
 }
 
+void DeformationStream::selectSections(const RenderScene& scene, std::span<const Draw> draws) {
+    // All copies of one primitive share a vertex stream. One shown copy
+    // is enough, even outside the camera or without a shadow material.
+    // These keys cache only the CPU selection, never an upload receipt.
+    if (selectionScene == scene.id() && selectionVisibility == scene.visibilityRevision() &&
+        selectionTopology == scene.topologyRevision()) return;
+    for (auto& section : sections) section.visible = false;
+    const auto parts = layout->sections();
+    for (const auto& draw : draws) {
+        if (draw.hidden) continue;
+        if (const auto* part = layout->section(draw.primitiveIndex))
+            sections[size_t(part-parts.data())].visible = true;
+    }
+    selectionScene = scene.id();
+    selectionVisibility = scene.visibilityRevision();
+    selectionTopology = scene.topologyRevision();
+}
+
 void DeformationStream::prepareSkin(Device& device, PoseFrame& frame, const RenderScene& scene) {
     // All cameras share the live and previous positions. Retire motion
     // from the last changed submission once, even after any idle frames.
@@ -219,8 +238,10 @@ void DeformationStream::prepareSkin(Device& device, PoseFrame& frame, const Rend
     for (size_t i = 0; i < parts.size(); ++i) {
         const auto& part = parts[i];
         const auto stamp = scene.poseRevision(part.primitive);
-        const bool changed = replace || stamp > revision;
-        if (!changed && historyInitialized && !foreignHistory && stamp <= historyRevision) continue;
+        auto& state = sections[i];
+        const bool changed = replace || stamp != state.uploaded;
+        state.write = changed && (replace || state.visible);
+        if (!state.write && (!state.visible || !state.retire)) continue;
         append(offsets[i].group,offsets[i+1].group,!changed);
         if (part.skin) {
             if (changed) skinned += part.vertexCount;
@@ -253,7 +274,7 @@ void DeformationStream::prepareSkin(Device& device, PoseFrame& frame, const Rend
     } else {
         auto* out = static_cast<std::byte*>(frame.joints.mapped);
         for (size_t i = 0; i < parts.size(); ++i) {
-            if (!full && scene.poseRevision(parts[i].primitive) <= revision) continue;
+            if (!full && !sections[i].write) continue;
             for (uint32_t j = offsets[i].copy; j < offsets[i+1].copy; ++j) {
                 const auto& copy = copies[j];
                 const auto span = joints.subspan(copy.first,copy.count);
@@ -266,22 +287,25 @@ void DeformationStream::prepareSkin(Device& device, PoseFrame& frame, const Rend
           "Flush joint matrices");
 }
 
-void DeformationStream::prepare(Device& device, PoseFrame& frame, const RenderScene& scene, const SoftwareWorld& cpu) {
+void DeformationStream::prepare(Device& device, PoseFrame& frame, const RenderScene& scene,
+                                std::span<const Draw> draws, const SoftwareWorld& cpu) {
     if (layout.get() != scene.deformation())
         throw std::invalid_argument("Scene and renderer must share the same deformation layout");
-    frame.changed = layout && (revision != scene.deformationRevision() || (sceneId && sceneId != scene.id()));
-    // Animation can keep advancing on parked objects. Defer those
-    // writes until a visible change, reveal or new instance needs them.
-    // The uploaded revision stays behind, so the next update includes
-    // every deferred section even if it did not move again.
-    if (frame.changed && sceneId==scene.id() && visibleRevision==scene.visibleDeformationRevision() &&
-        visibilityRevision==scene.visibilityRevision() && topologyRevision==scene.topologyRevision())
-        frame.changed=false;
+    if (!layout) return;
+    const bool population = scene.visibilityRevision()!=visibilityRevision ||
+                            scene.topologyRevision()!=topologyRevision;
+    const bool replace = sceneId && scene.id()!=sceneId;
+    // A visible update can advance the overall revision past a parked
+    // section. Recheck that section on reveal even without another edit.
+    frame.changed = replace || (population && deferred) ||
+                    (revision != scene.deformationRevision() &&
+                     (sceneId != scene.id() || population || visibleRevision != scene.visibleDeformationRevision()));
     if (!frame.changed) return;
     const auto total = directCapacity + sizeof(HierarchyNode) * cpu.refit.size();
     if (total && !frame.upload.handle) device.buffer(frame.upload,total,VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
     auto* out = static_cast<std::byte*>(frame.upload.mapped);
     if (skin) {
+        selectSections(scene,draws);
         prepareSkin(device,frame,scene);
     } else {
         const auto posed = scene.posedVertices();
@@ -350,8 +374,15 @@ void DeformationStream::submitted(const PoseFrame& frame, const RenderScene& sce
     if (!layout) return;
     if (frame.changed) {
         historyInitialized = true;
-        foreignHistory = sceneId && sceneId != scene.id();
-        historyRevision = revision;
+        const auto parts = layout->sections();
+        deferred = false;
+        for (size_t i = 0; i < sections.size(); ++i) {
+            auto& state = sections[i];
+            const auto stamp = scene.poseRevision(parts[i].primitive);
+            if (state.write) state.uploaded = stamp;
+            if (state.write || state.visible) state.retire = state.write;
+            deferred |= state.uploaded != stamp;
+        }
         revision = scene.deformationRevision();
         stats.skinnedVertices = skinned;
         stats.poseVertices = uint32_t(directBytes/sizeof(Vertex))+skinned;

@@ -2025,7 +2025,7 @@ bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<co
             frame.pick.prepare(device,vp.extent,view,*world,draws,geometryRevision,pending);
             frame.pick.metadata.viewport = vp.handle;
         }
-        poses.prepare(device,frame.pose,*world,tracing.softwareWorld());
+        poses.prepare(device,frame.pose,*world,draws,tracing.softwareWorld());
         stamp(host.pose);
         visibility::orderPanes(frame.panes,draws,*world,frame.camera);
         // Culling binds the instance buffer separately. Its descriptor
