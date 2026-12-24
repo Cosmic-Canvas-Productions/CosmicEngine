@@ -9,6 +9,9 @@ uint64_t PreparedSurface::requiredBytes(const Geometry& geometry, SurfacePlan pl
     if (!geometry.surfaces || !geometry.library || !plan.storageRange || (!plan.layers && !plan.coverage))
         return 0;
     const auto& atlas=*geometry.surfaces;
+    // An automatic renderer may fall back on lighting without a cache.
+    // Avoid work on a library whose original atlas cannot be bound.
+    if (atlas.words.empty() || atlas.words.size()>plan.storageRange/sizeof(uint32_t)) return 0;
     uint64_t estimate=plan.coverage ? Coverage::requiredBytes(atlas) : 0;
     if (plan.layers) {
         const auto capacity=LayerIndex::wordCapacity(atlas.words.size(),plan.storageRange);

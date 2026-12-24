@@ -412,6 +412,7 @@ struct Renderer::Impl {
     vk::RayScene tracing;
     vk::PathTracer pathTracer;
     vk::SurfaceCache cache;
+    SurfacePlan surfacePreparation{};
     vk::LightingFilter filter;
     vk::TemporalAA temporal;
     vk::CameraPasses effects;
@@ -445,8 +446,10 @@ struct Renderer::Impl {
     bool canCapture{};
 
     ~Impl();
+    // A speculative upload can decline the slice before any GPU work.
+    struct UploadSlice { uint64_t budget, bytes{}; };
     void init(SDL_Window* host, VkExtent2D output, Geometry geometry, ShaderPair shaders, RendererOptions options,
-              VkFormat inheritedFormat = VK_FORMAT_UNDEFINED, bool deferUploads = false);
+              VkFormat inheritedFormat = VK_FORMAT_UNDEFINED, UploadSlice* slice = nullptr);
     void initFrame(Frame& frame, bool offscreen = false);
     bool published(const ViewportState& vp) const {
         // A layer from a superseded library must be rendered again before
@@ -482,7 +485,7 @@ struct Renderer::Impl {
 };
 
 void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry, ShaderPair shaders,
-                          RendererOptions options, VkFormat inheritedFormat, bool deferUploads) {
+                          RendererOptions options, VkFormat inheritedFormat, UploadSlice* slice) {
     trace::Span setup(trace::Kind::RendererSetup);
     if (geometry.vertices.empty() || geometry.indices.empty() || geometry.indices.size() > UINT32_MAX ||
         std::ranges::max(geometry.indices) >= geometry.vertices.size())
@@ -553,13 +556,15 @@ void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
     trace = canTrace && (requiresRays || usesLighting);
     if (options.rasterLightSamples > 512 || (options.rasterLightSamples && trace))
         throw std::invalid_argument("Fixed mesh-light quadrature requires raster lighting and 1 to 512 samples");
-    const bool canCache = trace && geometry.surfaces && !geometry.surfaces->words.empty() &&
+    const bool hasAtlas = geometry.surfaces && !geometry.surfaces->words.empty() &&
+        geometry.surfaces->words.size() <= device.maxStorageRange / sizeof(uint32_t);
+    const bool canCache = trace &&
         !shaders.rays.surfaceCapture.empty() && !shaders.rays.surfaceUpdate.empty() && !shaders.rays.cacheLighting.empty() &&
-        geometry.surfaces->words.size() <= device.maxStorageRange / sizeof(uint32_t) &&
         device.limits.maxPerStageDescriptorStorageBuffers >= minimumBuffers + 6 &&
         device.limits.maxDescriptorSetStorageBuffers >= minimumBuffers + 6;
     const bool wantCache = inspectCache || inspectFilter || ((debug == DebugView::Lit || fogDebug) && options.gi == GlobalIllumination::SurfaceCache);
-    if (wantCache && !canCache) throw std::invalid_argument("Surface GI requires a tracing backend and a cooked surface atlas");
+    if (wantCache && (!canCache || !hasAtlas))
+        throw std::invalid_argument("Surface GI requires a tracing backend and a cooked surface atlas");
     const bool canFilter = canCache && device.limits.maxPerStageDescriptorSampledImages >= rayImages + vk::LightingFilter::bindingCount &&
         device.limits.maxDescriptorSetSampledImages >= rayImages + vk::LightingFilter::bindingCount &&
         !shaders.rays.gather.empty() && !shaders.rays.cacheOverlay.empty() && !shaders.rays.filteredLighting.empty();
@@ -573,7 +578,25 @@ void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
         device.limits.maxDescriptorSetStorageBuffers >= minimumBuffers+1;
     const bool canVolume = litTarget && !shaders.shadowVertex.empty() && (!trace || rayVolume) &&
         vk::VoxelLighting::supported(device,geometry,shaders.voxels);
-    const bool useCache = wantCache || (!software && litTarget && autoGI && canFilter && !(preferVolume && canVolume));
+    // A later level may carry usable charts even if this one does not.
+    // The worker needs the device's plan before its geometry is available.
+    const bool preferCache = wantCache || (!software && litTarget && autoGI && canFilter && !(preferVolume && canVolume));
+    surfacePreparation = preferCache ? SurfacePlan{device.maxStorageRange,options.localSurfaceUpdates,
+                                                    shaders.rays.indexedLayers} : SurfacePlan{};
+    const bool useCache = preferCache && hasAtlas;
+    if (slice) {
+        // Charge exactly the incoming buffers, including any derived layer
+        // index. Never build missing analysis in a speculative render tick.
+        uint64_t bytes = geometry.vertices.size_bytes()+geometry.indices.size_bytes();
+        if (useCache) {
+            const auto& prepared = geometry.preparedSurface;
+            if (!prepared || !prepared->matches(geometry,surfacePreparation)) return;
+            const auto& indexed = prepared->upload();
+            bytes += sizeof(uint32_t)*(indexed.empty() ? geometry.surfaces->words.size() : indexed.size());
+        }
+        if (bytes > slice->budget) return;
+        slice->bytes = bytes;
+    }
     quality = options.quality;
     if (quality != RayQuality::Balanced && quality != RayQuality::High && quality != RayQuality::Ultra)
         throw std::invalid_argument("Invalid ray sample budget");
@@ -625,7 +648,7 @@ void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
             trace::Span upload(trace::Kind::RenderStage,streams[0].bytes.size()+streams[1].bytes.size()+
                                streams[2].bytes.size(),"staticUpload");
             device.uploadStatic(std::span(streams).first(data.empty() ? 2 : 3),
-                                deferUploads ? &meshTransfer.emplace() : nullptr);
+                                slice ? &meshTransfer.emplace() : nullptr);
         }
         vk::traceBuffer(device,vertices,"vertices");
         vk::traceBuffer(device,indices,"indices");
@@ -738,7 +761,7 @@ void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
     if (useCache) {
         trace::Span stage(trace::Kind::RenderStage,0,"surfaceCache");
         cache.init(device,batch,sets,geometry,shaders.rays,effects.fog.tile,options,
-                   software,deferUploads ? &surfaceTransfer.emplace() : nullptr);
+                   surfacePreparation,software,slice ? &surfaceTransfer.emplace() : nullptr);
     }
     if (filterLight) {
         if (grouped) filter.queue.init(device,batch,sets,shaders.rays);
@@ -2376,23 +2399,18 @@ GeometryProgress Renderer::prepareGeometry(Geometry geometry, ShaderPair shaders
         }
         if (!analysed) return {GeometryStage::Waiting,0};
         if (!next.initialized) {
-            uint64_t bytes=geometry.vertices.size_bytes()+geometry.indices.size_bytes();
-            if (active.cache && geometry.surfaces) {
-                if (!geometry.preparedSurface || !geometry.preparedSurface->matches(geometry,active.cache.plan()))
-                    return {GeometryStage::Direct,0};
-                const auto& indexed=geometry.preparedSurface->upload();
-                bytes+=sizeof(uint32_t)*(indexed.empty() ? geometry.surfaces->words.size() : indexed.size());
-            }
-            if (bytes>budget) return {GeometryStage::Direct,0};
+            if (geometry.vertices.size_bytes()+geometry.indices.size_bytes()>budget) return {GeometryStage::Direct,0};
+            Impl::UploadSlice slice{budget};
             auto options=graphics->requested;
             options.pathTrace=active.primary.reference;
             options.renderScale=active.primary.renderScale;
             static_cast<vk::RenderProfile&>(device)=graphics->startup;
             next.init(active.window,active.primary.requested,std::move(geometry),shaders,std::move(options),
-                      active.format,true);
+                      active.format,&slice);
+            if (!slice.bytes) return {GeometryStage::Direct,0};
             next.preparedProfile=device;
             next.initialized=true;
-            return {GeometryStage::Library,bytes};
+            return {GeometryStage::Library,slice.bytes};
         }
         if (!next.stagedTargets) {
             static_cast<vk::RenderProfile&>(device)=next.preparedProfile;
@@ -2754,7 +2772,7 @@ uint32_t Renderer::readPresentationTimings(std::span<PresentTiming> output) {
     return impl->presentClock.read(impl->device,impl->swapchain,impl->surfaceRevision,output);
 }
 bool Renderer::usesSurfaceCache() const { return bool(impl->cache); }
-SurfacePlan Renderer::surfacePlan() const noexcept { return impl->cache.plan(); }
+SurfacePlan Renderer::surfacePlan() const noexcept { return impl->surfacePreparation; }
 bool Renderer::canPathTrace() const { return impl->pathTracer.pipeline != VK_NULL_HANDLE; }
 void Renderer::setPathTracing(bool enabled) {
     if (enabled && !canPathTrace()) throw std::invalid_argument("Path tracing unavailable");

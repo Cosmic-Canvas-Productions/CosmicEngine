@@ -36,7 +36,7 @@ class SurfaceCache {
 public:
     void init(Device& device, PipelineBatch& batch, std::span<const VkDescriptorSetLayout> sets, const Geometry& geometry,
               const RayShaders& shaders, uint32_t volumeTile, const RendererOptions& options,
-              bool softwareTracing, Device::StaticTransfer* transfer = nullptr);
+              SurfacePlan preparation, bool softwareTracing, Device::StaticTransfer* transfer = nullptr);
     void prepare(Device& device, SurfaceFrame& frame, VkDescriptorSet set, const RenderScene& scene,
                  std::span<const Draw> draws, const Lighting& lighting, const Fog& layer,
                  const streaming::TextureQueue* textures, const LightState* motionHistory, bool heldView);
@@ -50,7 +50,6 @@ public:
     void submitted(const RenderScene& scene, const SurfaceFrame& frame, SceneStats& stats);
     void destroy(Device& device);
     explicit operator bool() const { return update != VK_NULL_HANDLE; }
-    SurfacePlan plan() const noexcept { return preparation; }
     VkBuffer surfaceBuffer() const { return storage ? storage->surfaces.handle : VK_NULL_HANDLE; }
     VkBuffer mediumBuffer() const { return medium.handle; }
     VkBuffer output() const { return storage ? storage->lighting[write].handle : VK_NULL_HANDLE; }
@@ -95,7 +94,6 @@ private:
         uint32_t first{}, groups{}, texels{};
         bool partial{};
     } selection;
-    SurfacePlan preparation;
     std::shared_ptr<const cards::SurfaceLookup> lookup;
     std::vector<cards::Pose> poses, pending;
     uint64_t topology{};

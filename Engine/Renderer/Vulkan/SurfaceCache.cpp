@@ -74,12 +74,11 @@ void SurfaceCache::setQuality(RayQuality quality) {
 
 void SurfaceCache::init(Device& device, PipelineBatch& batch, std::span<const VkDescriptorSetLayout> sets, const Geometry& geometry,
                         const RayShaders& shaders, uint32_t volumeTile, const RendererOptions& options,
-                        bool softwareTracing, Device::StaticTransfer* transfer) {
+                        SurfacePlan preparation, bool softwareTracing, Device::StaticTransfer* transfer) {
     const auto& atlas = *geometry.surfaces;
-    local = options.localSurfaceUpdates;
+    local = preparation.coverage;
     adaptiveBounces = options.adaptiveBounces;
     const auto quality = options.quality;
-    preparation={device.maxStorageRange,local,shaders.indexedLayers};
     const auto* prepared=geometry.preparedSurface.get();
     if (prepared && !prepared->matches(geometry,preparation)) prepared=nullptr;
     std::shared_ptr<cards::SurfaceLookup> direct;
@@ -121,7 +120,7 @@ void SurfaceCache::init(Device& device, PipelineBatch& batch, std::span<const Vk
                               << 16.0*dimension*dimension*dimension/1048576.0 << " MiB\n";
     ranges = atlas.ranges;
     std::vector<uint32_t> built;
-    if (shaders.indexedLayers && direct) {
+    if (preparation.layers && direct) {
         trace::Span stage(trace::Kind::RenderStage,0,"layerIndex");
         built = direct->layers.build(atlas,geometry.vertices,geometry.indices,device.maxStorageRange);
     }

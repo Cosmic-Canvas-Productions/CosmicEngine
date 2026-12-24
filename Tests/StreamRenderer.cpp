@@ -3,10 +3,12 @@
 #include <Content/LevelView.hpp>
 #include <Core/Telemetry.hpp>
 #include <Core/JobScheduler.hpp>
+#include <Renderer/PreparedSurface.hpp>
 #include <Renderer/Standard.hpp>
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 
+#include <algorithm>
 #include <iostream>
 
 namespace {
@@ -241,6 +243,44 @@ void exercise(bool rays, bool windowed) {
     }
     const auto size=renderer.memoryStats();
     check(size.width==277 && size.height==149,"Prepared level replacement reverted a resize");
+    if (rays && renderer.usesSurfaceCache()) {
+        // Automatic GI can change when travelling between levels. Drop
+        // the current charts but keep the same renderer, device and art.
+        cc::LevelUpload plain(pool.prepare(a.document(),live.assets()),stage);
+        live.releasePayload();
+        auto uncharted=plain.geometry();
+        uncharted.surfaces=nullptr;
+        renderer.replaceGeometry(uncharted,cosmic::standard::shaders(uncharted));
+        cc::LevelView fallback(renderer,a,plain);
+        check(!renderer.usesSurfaceCache() && renderer.render(start,fallback.target()),
+              "Missing level without a surface atlas");
+        cc::LevelUpload charted(pool.prepare(b.document(),fallback.assets()),stage);
+        const auto data=charted.geometry();
+        const auto mesh=data.vertices.size_bytes()+data.indices.size_bytes();
+        const auto layer=uint64_t(data.baseColor.size)*data.baseColor.size*4;
+        const auto limit=std::max<uint64_t>(mesh,layer);
+        check(data.surfaces && mesh+data.surfaces->words.size()*sizeof(uint32_t)>limit,
+              "Invalid atlas slice fixture");
+        using Step=cosmic::GeometryStage;
+        cosmic::GeometryProgress pending;
+        for (int i=0;i<32;++i) {
+            pending=fallback.prepare(renderer,charted,limit);
+            if (pending.stage!=Step::Textures && pending.stage!=Step::Waiting) break;
+            check(pending.bytes<=limit && renderer.render(start,fallback.target()),"Texture prefetch exceeded slice");
+        }
+        check(pending.stage==Step::Direct && !pending.bytes,"Unprepared atlas bypassed the upload limit");
+        check(charted.prepareSurface(renderer.surfacePlan(),jobs,128ull<<20)>0,
+              "Uncharted level did not request incoming atlas analysis");
+        const auto& indexed=charted.geometry().preparedSurface->upload();
+        const auto bytes=mesh+sizeof(uint32_t)*(indexed.empty() ? data.surfaces->words.size() : indexed.size());
+        check(fallback.prepare(renderer,charted,bytes-1).stage==Step::Direct,"Atlas exceeded slice by a byte");
+        pending=fallback.prepare(renderer,charted,bytes);
+        check(pending.stage==Step::Library && pending.bytes==bytes,"Library miscounted incoming surface data");
+        check(fallback.prepare(renderer,charted,bytes).stage==Step::Ready,"No incoming lighting targets");
+        fallback.replace(renderer,b,charted);
+        check(renderer.usesSurfaceCache() && renderer.render(start,fallback.target()),"Prepared atlas was not installed");
+        std::cout << "Staged charted level from uncharted world, mesh " << mesh << " bytes, total " << bytes << '\n';
+    }
     std::cout << "Level swap preserved pixels after a failed graphics upload and a return. CPU payload peak "
               << pool.peakBytes() << ", upload " << stage << ", GPU steady " << after << " bytes.\n";
 }

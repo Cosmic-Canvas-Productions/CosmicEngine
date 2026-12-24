@@ -183,10 +183,11 @@ if(COSMIC_BUILD_TESTS)
     cosmic_target_runtime(CosmicStreamRendererTests)
     cosmic_warnings(CosmicStreamRendererTests)
     add_test(NAME content.stream-gpu COMMAND CosmicStreamRendererTests)
+    add_test(NAME content.stream-rays COMMAND CosmicStreamRendererTests --rays)
     add_test(NAME content.stream-window COMMAND CosmicStreamRendererTests --window)
     set_tests_properties(content.stream-window PROPERTIES LABELS "gpu;window" TIMEOUT 180
         ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1")
-    set_tests_properties(content.stream-gpu PROPERTIES LABELS "gpu;headless" TIMEOUT 180
+    set_tests_properties(content.stream-gpu content.stream-rays PROPERTIES LABELS "gpu;headless" TIMEOUT 180
         ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;SDL_VIDEO_DRIVER=invalid-driver")
     add_executable(CosmicContentRendererTests Tests/ContentRenderer.cpp Tests/ContentFixture.hpp)
     target_link_libraries(CosmicContentRendererTests PRIVATE Cosmic::ContentRenderer)
