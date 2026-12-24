@@ -257,8 +257,23 @@ float4 lightingPS(Pixel pixel) : SV_Target {
     if (camera.debug >= 7 && camera.debug <= 11) return float4(float3(visibilityTerm), 1);
 #endif
     float depth = sceneDepth.Load(coord);
-    if (depth == 0.0)
-        return camera.debug == 0 ? skyRadiance(pixel.uv,camera.texel,object.viewProjection,object.eyeTime.xyz) : float4(0, 0, 0, 1);
+    if (depth == 0.0) {
+        if (camera.debug != 0) return float4(0,0,0,1);
+        SkyPixel sky = skyPixel(pixel.uv,camera.texel,object.viewProjection);
+        // Testing an independently averaged disk against a jittered
+        // silhouette leaks energy when only the empty sky is visible.
+        [branch] if ((camera.flags & 1u) != 0 && sky.disk != sky.sampledDisk) {
+            int2 last = int2(round(rcp(camera.texel)))-1;
+            float nearest = 0;
+            [unroll] for (int j=-1;j<=1;++j)
+                [unroll] for (int i=-1;i<=1;++i) {
+                    int2 q = clamp(coord.xy+int2(i,j),0,last);
+                    nearest = max(nearest,sceneDepth.Load(int3(q,0)));
+                }
+            if (nearest > 0) sky.disk = sky.sampledDisk;
+        }
+        return exposeSky(sky,object.eyeTime.xyz);
+    }
     float4 h = mul(camera.inverseViewProjection, float4(pixel.uv * 2.0 - 1.0, depth, 1.0));
     float3 p = h.xyz / h.w;
     float4 base = baseImage.Load(coord);

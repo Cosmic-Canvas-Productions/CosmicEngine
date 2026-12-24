@@ -136,23 +136,52 @@ float3 diskRadiance(float3 origin, float3 direction) {
     return solarRadiance(origin);
 }
 
-float4 skyRadiance(float2 uv, float2 texel, float4x4 viewProjection, float3 eye) {
+struct SkyPixel {
+    float3 background;
+    float disk;
+    float sampledDisk;
+};
+
+SkyPixel skyPixel(float2 uv, float2 texel, float4x4 viewProjection) {
     float2 ndc = uv * 2 - 1;
     float3 forward = viewProjection[3].xyz;
     float2 jitter = float2(dot(forward, viewProjection[0].xyz), dot(forward, viewProjection[1].xyz));
     float3 right = viewProjection[0].xyz - jitter.x * forward;
     float3 down = viewProjection[1].xyz - jitter.y * forward;
-    // The solar cone is integrated over the whole unjittered pixel. The
-    // jittered depth test still estimates visibility at geometry edges.
+    // Keep analytic energy for the clear sky and subpixel highlights.
     right /= dot(right,right);
     down /= dot(down,down);
     float3 ray = forward + ndc.x*right + ndc.y*down;
-    float3 color = visibleSky(normalize(ray)) * grid[0].photometry.y;
+    SkyPixel sky;
+    sky.background = visibleSky(normalize(ray)) * grid[0].photometry.y;
+    sky.disk = 0;
+    sky.sampledDisk = 0;
     if (grid[0].photometry.x > 0) {
-        float disk = solarCoverage(solarAxis(),sourceSine(),ray,2*texel.x*right,2*texel.y*down);
-        if (disk > 0) color += solarRadiance(eye)*disk;
+        float3 dx = 2*texel.x*right, dy = 2*texel.y*down;
+        sky.disk = solarCoverage(solarAxis(),sourceSine(),ray,dx,dy);
+        sky.sampledDisk = sky.disk;
+        if (sky.disk > 0 && sky.disk < 1) {
+            // At a silhouette estimate the disk at the same pinhole
+            // direction as the raster sample. Small disks may be missed
+            // for a whole jitter cycle, so blend in only as they resolve.
+            float3 d = ray - jitter.x*right - jitter.y*down;
+            float3 radial = cross(solarAxis(),d);
+            float r2 = sourceSine()*sourceSine()*dot(d,d);
+            float radius = sqrt(r2/max(dot(dx,dx),dot(dy,dy)));
+            float visible = dot(radial,radial) <= r2 ? 1 : 0;
+            sky.sampledDisk = lerp(sky.disk,visible,smoothstep(.5,1.5,radius));
+        }
     }
-    return float4(exposed(color), 150);
+    return sky;
+}
+
+float4 exposeSky(SkyPixel sky, float3 eye) {
+    if (sky.disk > 0) sky.background += solarRadiance(eye)*sky.disk;
+    return float4(exposed(sky.background),150);
+}
+
+float4 skyRadiance(float2 uv, float2 texel, float4x4 viewProjection, float3 eye) {
+    return exposeSky(skyPixel(uv,texel,viewProjection),eye);
 }
 
 bool atmosphereEnabled() { return grid[0].skyFrame.w != 0; }

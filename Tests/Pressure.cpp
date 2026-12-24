@@ -977,6 +977,58 @@ void grazingSun() {
     }
 }
 
+// A roof tangent to the top of the sun hides the entire disk. Jitter
+// can see the sky above the roof in some samples of that same pixel.
+void roofline() {
+    constexpr unsigned side=257;
+    const auto model=panels(false);
+    const auto geometry=model.geometry();
+    RendererOptions opts;
+    opts.validate=true;
+    opts.optics=false;
+    opts.rays=RayMode::Off;
+    opts.ambient=AmbientMode::Off;
+    opts.antialiasing=AntiAliasing::Temporal;
+    opts.path=RenderPath::Visibility;
+    opts.pipelineCacheDirectory="SunMapPipelines";
+    Renderer renderer(OffscreenTarget{side,side},geometry,shaders(geometry),opts);
+    auto scene=model.createScene();
+    const auto block=scene->add(0,glm::mat4(1),std::array{0u});
+    File file;
+    file.name+=".exr";
+    const auto angle=glm::radians(.265f);
+    const auto radius=std::tan(angle);
+    // Keep the angular size of the sun. Zoom until the radius projects
+    // to five pixels, placing both limbs on pixel centers.
+    View view{{0,0,1},{0,0,0},2*std::atan(side*.5f*radius/5),0};
+    view.lighting.daylight.direction={0,0,-1};
+    view.lighting.daylight.angularRadius=angle;
+    view.lighting.sunLux=300;
+    view.lighting.skyLux=0;
+    view.lighting.ev100=11;
+    const auto flux=[&](float height) {
+        scene->setTransform(block,glm::translate(glm::mat4(1),{0,height*radius-1,0}));
+        for (int i=0;i<17;++i) {
+            view.cut=i==0;
+            require(renderer.render(view,*scene,i==16 ? file.name.c_str() : nullptr),"Missing roofline frame");
+        }
+        const LinearCapture image(file.name,side,side);
+        double total=0;
+        for (auto color : image.rgb) total+=color.g;
+        return total;
+    };
+    const auto open=flux(-3);
+    require(open>0,"Missing solar disk over the roof");
+    for (float height : {0.f,.5f,.95f,1.01f,1.2f}) {
+        const double y=std::min(1.f,height);
+        const double expected=(std::acos(y)-y*std::sqrt(1-y*y))/glm::pi<double>();
+        const double actual=flux(height)/open;
+        std::cout << "Roofline " << height << " visible " << actual << " vs " << expected << std::endl;
+        require(std::abs(actual-expected)<(height>=1 ? .0001 : .012),
+                "A roof leaked sunlight or lost the visible rim");
+    }
+}
+
 // A square entirely inside the old single-sample ring and then its
 // complement. The center of the image sees the same area ratio at two
 // distances. Rotating a ray without changing its radius cannot measure it.
@@ -2053,6 +2105,7 @@ void volumeBounce() {
 // both paths produce the same image, including a change in sun direction
 // and switching to the reference camera on the same renderer.
 void checkSunMap() {
+    roofline();
     decorativeMotion();
     grazingSun();
     offsetShadows();
