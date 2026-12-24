@@ -135,7 +135,17 @@ internal sealed partial class WorldView : IDisposable
         // never publish an image and can't satisfy a pending refresh.
         bool incoming=channel.Busy && !channel.Request.PrepareOnly && channel.Request.Probe==null &&
             channel.Request.World==session.State.Revision && channel.Request.Camera==CameraVersion;
-        if (!incoming && !session.Player.Stream.Running && Shown.Stamp!=session.State.Revision) dirty=true;
+        if (!incoming && !session.Player.Stream.Running && Shown.Stamp!=session.State.Revision)
+        {
+            // A selection changes the gizmo and the command stamp. Keep
+            // an idle publication, including both sides of a comparison.
+            bool keep=(!Game || PathSamples!=0) && Loaded && !Failed && !dirty && !cut && !MorePaths && Displayed==CameraVersion &&
+                pick==null && gesture==null && shownPreview.Object==0 && Audition==null &&
+                session.LightPreview==null && session.OnlySelectionChanged(Shown.Stamp) &&
+                channel.AcceptSelection(Shown.Stamp,session.State.Revision,Displayed);
+            if (keep) Shown=Shown with {Stamp=session.State.Revision};
+            else dirty=true;
+        }
         overlay.InvalidateVisual();
         if (session.State.Playing!=playing)
         {

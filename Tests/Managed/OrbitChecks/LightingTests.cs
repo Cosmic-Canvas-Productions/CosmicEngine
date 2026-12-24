@@ -129,12 +129,26 @@ internal static partial class Checks
                 var after=Path.Combine(folder,"AfterProbe.exr");
                 int shown=scene.Presentations;
                 await scene.SaveReference(before);
+                Click(scene.CompareStill);
+                var oldSelection=p.State.Selection;
+                s.Select(oldSelection==1 ? 0UL : 1UL);
+                await Frame(scene,"SelectionChanged");
+                Require(scene.Comparing && scene.HasComparison && scene.Presentations==shown &&
+                    scene.Shown.Stamp==p.State.Revision && scene.PathSamples==8 && !s.Dirty,
+                    "Selecting an object replaced a settled still");
                 var probe=await scene.Probe(new(.5f,.5f));
                 Require(probe.Stamp==scene.Shown.Stamp && scene.Settled && scene.Presentations==shown &&
                     scene.PathSamples==8 && scene.HasComparison,"Inspection replaced the displayed still");
                 await scene.SaveReference(after);
                 Require(File.ReadAllBytes(before).SequenceEqual(File.ReadAllBytes(after)),
                     "Inspection changed the linear still");
+                s.Select(oldSelection);
+                await Frame(scene,"SelectionRestored");
+                Require(scene.Comparing && scene.Presentations==shown &&
+                    scene.Shown.Stamp==p.State.Revision && scene.PathSamples==8,
+                    "Restoring the selection replaced a settled still");
+                Click(scene.CompareStill);
+                Console.WriteLine("Kept the displayed pair and exact linear still through selection and inspection");
                 // Switch back as soon as the worker has been assigned this
                 // display. Do not edit the returning camera to trigger a draw.
                 int lent=host.Queue.Transfers;
@@ -170,6 +184,11 @@ internal static partial class Checks
                 Require(scene.PathSamples==8 && scene.HasComparison && scene.Comparing && scene.Shown.Camera==released &&
                     scene.PathGoal==8 && !s.Dirty,"The camera did not resume both sides of the comparison");
                 await scene.Probe(new(.31f,.53f),true);
+                s.SelectMany([1UL,2UL]);
+                await Frame(scene,"MultiSelected");
+                Require(scene.Comparing && scene.HasComparison && scene.PathSamples==8 &&
+                    scene.Shown.Stamp==p.State.Revision && s.Selection.Count==2,
+                    "Multiselect discarded a settled comparison");
                 uint? continued=null;
                 void Extension(WorldView view)=>continued??=view.PathSamples;
                 scene.Presented+=Extension;
@@ -184,6 +203,7 @@ internal static partial class Checks
                     if (view.Displayed==view.CameraVersion) moved??=view.PathSamples;
                 }
                 scene.Presented+=Observe;
+                s.Select(oldSelection);
                 scene.SetCamera(original with {Eye=original.Eye+new Vector3(.3f,0,0)});
                 await Until(()=>moved!=null || scene.Failed,"No sample after moving the camera",30);
                 scene.Presented-=Observe;

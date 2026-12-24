@@ -18,6 +18,30 @@ internal sealed class RenderQueue : IDisposable
         internal DisplayPixels Pixels;
         internal ReadOnlyMemory<UiTarget> Targets;
         internal DisplayFrame Frame;
+        // The native publication is immutable between Sync operations.
+        // An idle owner can accept a selection-only UI revision without
+        // discarding the sample sequence. Retain the source stamp to
+        // check every subsequent refinement of this exact publication.
+        private Revision? selectedSource;
+        internal bool AcceptSelection(Revision before,Revision after,ulong camera)
+        {
+            if (Busy || Retired || !OwnsDisplay || Waiting!=null || Request.Camera!=camera ||
+                Frame.Stamp!=before || Request.World!=before || Request.PrepareOnly ||
+                Request.Gesture.Object!=0 || Request.Pose!=null || Request.Lighting!=null ||
+                Request.Design!=null || Request.Probe!=null && !Request.InspectOnly) return false;
+            selectedSource??=before;
+            Frame=Frame with {Stamp=after};
+            Request=Request with {World=after};
+            return true;
+        }
+
+        internal void CompleteDraw(DisplayFrame drawn,bool reuse)
+        {
+            if (!reuse) selectedSource=null;
+            if (selectedSource==drawn.Stamp && Frame.Stamp==Request.World)
+                drawn=drawn with {Stamp=Frame.Stamp};
+            Frame=drawn;
+        }
         // Worker-only. RebuildFilter replaces its immutable array on
         // every change. The displayed stamp identifies the actual
         // publication, even if a newer edit won while Sync was queued.
@@ -262,7 +286,7 @@ internal sealed class RenderQueue : IDisposable
                     }
                     if (request.Lighting is {} preview) display.PreviewLighting(preview);
                     if (!reuse && request.Excluded is {Length:>0} mask && !request.Game) display.Exclude(mask);
-                    channel.Frame=display.DrawMapped(draw,out channel.Pixels);
+                    channel.CompleteDraw(display.DrawMapped(draw,out channel.Pixels),reuse);
                     if (!refine && channel.Frame.Errors==0 && channel.Frame.Stamp==request.World)
                         channel.Filter=filter;
                     ReadSelection(channel,display,request);

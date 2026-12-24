@@ -58,7 +58,7 @@ internal sealed partial class Session
             var next=(extend ? Selection.Concat(ids) : ids).Distinct().Take(4097).ToArray();
             if (next.Length>4096) throw new InvalidOperationException("Select at most 4,096 objects at once.");
             if (next.Any(id=>id==0 || !Tree.Objects.TryGetValue(id,out _))) throw new InvalidOperationException("Selection changed.");
-            if (!Project.State.Playing) Tools.Select(Tools.Status().Revision,next.LastOrDefault().ToString());
+            if (!Project.State.Playing) SelectInEditor(next.LastOrDefault());
             else if (State.Revision.Generation!=Project.State.Revision.Generation)
                 throw new InvalidOperationException("Wait for the new play world before selecting a group.");
             Selection.Clear();
