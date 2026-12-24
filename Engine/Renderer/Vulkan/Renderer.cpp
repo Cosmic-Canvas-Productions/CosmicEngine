@@ -211,7 +211,8 @@ struct ViewportState {
     }
     uint32_t phase{};
     glm::mat4 previousCamera{1}, previousProjection{1};
-    glm::vec3 previousEye{};
+    CameraPose previousPose{};
+    float previousOrtho{};
     float previousExposure{};
     uint64_t previousScene{}, previousWorldRevision{}, previousTextures{};
     LightState previousIllumination;
@@ -1955,7 +1956,7 @@ bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<co
     // fails. Only an accepted queue submission publishes this view.
     frame.phase = history ? vp.phase : 0;
     frame.sweep = vk::ExposureMotion::prepare(view,vp.extent,deferredLayout != VK_NULL_HANDLE,!vp.reference && bool(temporal),
-                                               vp.previousCamera,vp.previousEye,frame.phase,vp.rasterSize,vp.upscale());
+                                               vp.previousCamera,vp.previousPose.eye,frame.phase,vp.rasterSize,vp.upscale());
     if (vp.reference && frame.sweep.previous == frame.camera) frame.sweep.fraction = 0;
     if (!vp.reference && temporal)
         frame.camera = vk::TemporalAA::jitter(frame.camera,vk::TemporalAA::sample(frame.phase,vp.upscale()),vp.rasterSize);
@@ -2043,7 +2044,7 @@ bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<co
                 .history = history, .debug = cameraDebug,
                 .iteration = shared ? batch->iteration : cache.iteration(),
                 .points = uint32_t(view.lighting.points.size()), .phase = frame.phase, .gain = frame.gain,
-                .previousEye = vp.reference ? frame.sweep.eye : vp.previousEye, .quality = quality,
+                .previousEye = vp.reference ? frame.sweep.eye : vp.previousPose.eye, .quality = quality,
                 .temporal = bool(temporal), .adaptiveSampling = adaptiveSampling, .adaptiveCuts = adaptiveCuts,
                 .stationary = fixed && !vp.reference, .moving = moving, .cameraMoved = cameraMoved,
                 .solarTravel = frame.solarTravel, .shutter = frame.sweep.fraction, .renderScale = vp.scale(),
@@ -2127,7 +2128,8 @@ bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<co
     if (world) {
         vp.phase = frame.phase+1;
         vp.previousExposure = view.lighting.compensation - view.lighting.ev100;
-        vp.previousEye = view.eye;
+        vp.previousPose = view.camera();
+        vp.previousOrtho = view.orthographicHeight;
         vp.previousCamera = frame.camera;
         vp.previousProjection = projection;
         vp.previousScene = world->id();
@@ -2776,6 +2778,46 @@ void Renderer::resetDisplayPass() {
 }
 bool Renderer::render(const View& view, std::span<const Draw> draws, const char* capture) {
     return impl->render(impl->primary,view, draws, nullptr, {.capture=capture});
+}
+
+PickResult Renderer::pickDisplay(const PickRequest& request, RenderScene& scene) {
+    auto& r = *impl;
+    auto& vp = r.primary;
+    r.device.faults.requireActive();
+    // Geometry and texture streams can be shared by several cameras.
+    // Only the most recent submission may borrow them without a redraw.
+    if (!vp.offscreen || !r.supportsPicking || r.pendingPresent || !r.published(vp) ||
+        vp.stats.submissionId != r.serial || vp.previousScene != scene.id() ||
+        vp.previousWorldRevision != scene.worldRevision() ||
+        (r.materials.stream && vp.previousTextures != r.materials.stream->stats().revision))
+        throw std::invalid_argument("Picking needs a current offscreen display and its unchanged scene");
+    vk::PickStream::validatePosition(request);
+    auto& frame = vp.frames[1-vp.nextFrame];
+    r.device.faults.check(vkWaitForFences(r.gpu,1,&frame.completed,VK_TRUE,UINT64_MAX),"Wait for displayed geometry");
+    // Preserve any ordinary queued result before reusing its 1x1 targets.
+    auto& pick = frame.pick;
+    pick.resolve(r.device);
+    r.picking.init(r.device,r.sceneLayout);
+    View view{};
+    view.setCamera(vp.previousPose);
+    view.orthographicHeight = vp.previousOrtho;
+    view.pick = request;
+    SceneStats stats{.submissionId=vp.stats.submissionId};
+    const auto draws = scene.draws();
+    pick.prepare(r.device,vp.extent,view,scene,draws,r.geometryRevision,stats);
+
+    using rg::Access;
+    vk::Device::StaticTransfer transfer;
+    const auto cmd = r.device.beginTransfer(transfer);
+    vk::prepareSample(cmd,pick.ids.handle,0,Access::Undefined,Access::ColorWrite);
+    vk::prepareSample(cmd,pick.depth.handle,0,Access::Undefined,Access::DepthWrite,VK_IMAGE_ASPECT_DEPTH_BIT);
+    r.picking.record(cmd,pick,r.sceneLayout,r.materials.set,frame.sceneData.set,r.vertices.handle,r.indices.handle,draws);
+    vk::prepareSample(cmd,pick.ids.handle,0,Access::ColorWrite,Access::CopySource);
+    pick.copy(cmd);
+    r.device.submitReadback(transfer,cmd);
+    auto result = pick.metadata;
+    pick.read(r.device,result);
+    return result;
 }
 
 void Renderer::saveReferenceEXR(const char* filename) {

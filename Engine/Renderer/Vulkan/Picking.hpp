@@ -12,6 +12,7 @@ public:
         PickResult result;
         bool ready{};
     };
+    static void validatePosition(const PickRequest& request);
     void validate(const PickRequest& request, size_t earlier = 0) const;
     Entry* submit(PickResult result);
     std::optional<PickResult> poll();
@@ -39,6 +40,7 @@ public:
         void prepare(Device& device, VkExtent2D extent, const View& view, const RenderScene& world,
                      std::span<const Draw> draws, uint64_t geometryRevision, SceneStats& stats);
         void copy(VkCommandBuffer cmd) const;
+        void read(Device& device, PickResult& result) const;
         void resolve(Device& device);
         void destroy(Device& device);
     };

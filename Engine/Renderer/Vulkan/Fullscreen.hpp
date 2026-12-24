@@ -11,5 +11,5 @@ inline void fullscreen(VkCommandBuffer cmd, VkExtent2D extent, VkImageView outpu
     fullscreen(cmd, extent, {&output, 1}, pipeline);
 }
 void prepareSample(VkCommandBuffer cmd, VkImage image, uint32_t level, rg::Access before,
-                   rg::Access after = rg::Access::Sampled);
+                   rg::Access after = rg::Access::Sampled, VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT);
 } // namespace cosmic::vk

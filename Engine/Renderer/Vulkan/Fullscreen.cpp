@@ -35,7 +35,8 @@ void fullscreen(VkCommandBuffer cmd, VkExtent2D extent, std::span<const VkImageV
     vkCmdEndRendering(cmd);
 }
 
-void prepareSample(VkCommandBuffer cmd, VkImage image, uint32_t level, rg::Access before, rg::Access after) {
+void prepareSample(VkCommandBuffer cmd, VkImage image, uint32_t level, rg::Access before, rg::Access after,
+                   VkImageAspectFlags aspect) {
     const auto src = scope(before);
     const auto dst = scope(after);
     VkImageMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
@@ -47,7 +48,7 @@ void prepareSample(VkCommandBuffer cmd, VkImage image, uint32_t level, rg::Acces
     barrier.newLayout = dst.layout;
     barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     barrier.image = image;
-    barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, level, 1, 0, 1};
+    barrier.subresourceRange = {aspect, level, 1, 0, 1};
     VkDependencyInfo info{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
     info.imageMemoryBarrierCount = 1;
     info.pImageMemoryBarriers = &barrier;

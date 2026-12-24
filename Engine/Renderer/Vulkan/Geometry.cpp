@@ -52,6 +52,21 @@ void Device::submitTransfer(StaticTransfer& batch, VkCommandBuffer cmd, bool wai
     }
 }
 
+// Publish the transfer writes to the host before waiting on the fence.
+// The caller invalidates the appropriate allocation before reading.
+void Device::submitReadback(StaticTransfer& batch, VkCommandBuffer cmd) {
+    VkMemoryBarrier2 host{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    host.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+    host.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    host.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
+    host.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+    VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    dependency.memoryBarrierCount = 1;
+    dependency.pMemoryBarriers = &host;
+    vkCmdPipelineBarrier2(cmd,&dependency);
+    submitTransfer(batch,cmd,true);
+}
+
 // Static streams go through one staging allocation and one startup submission.
 void Device::uploadStatic(std::span<const StaticUpload> streams, StaticTransfer* pending) {
     StaticTransfer immediate;

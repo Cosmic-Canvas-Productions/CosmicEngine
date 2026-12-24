@@ -328,6 +328,8 @@ Run `ctest --test-dir out/Build/win-x64/Desktop -C Release -R "renderer.(graph|r
 
 The [one-pixel pass](../Engine/Renderer/Vulkan/Picking.cpp) uses the current scene vertices and instance transforms. It tests cutout coverage with the same base-level alpha rule as visibility. A small cropped projection rejects unrelated objects. A hit includes the live slot and generation at submission, the mesh primitive, a world position and metric depth. Only 16 bytes are copied from the GPU. The two small attachments and staging buffer per frame slot are allocated on first use.
 
+For read-only inspection of a completed offscreen primary on the render thread, call `renderer.pickDisplay({uv, token}, *world)`. The call waits for the one-pixel result and returns a `PickResult` with the original submission ID. It leaves the bitmap, sampling history and queued picks intact. Use it immediately after a published render with the same scene. A later camera submission, changed geometry or visibility, an intermediate accumulation or a pending resize invalidates that opportunity. Redraw the current view before inspecting it again.
+
 Check `renderer.info().pickingAvailable` for the current textured pipeline. Give the request a token chosen by the game. Keep it on retries. Clear the request on success and drain results between frames on the render thread.
 
 ```cpp

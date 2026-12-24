@@ -629,6 +629,39 @@ void poseHistory(unsigned workers, bool persist) {
         require(std::abs(std::abs(reset.rgb[64*384+66].r-.5f)-reversal)<.001f,
                 "Reveal missed the last parked pose");
         result.insert(result.end(),reset.rgb.begin(),reset.rgb.end());
+        if (renderer.info().pickingAvailable) {
+            // Inspect the last submitted pose without publishing another
+            // sample. This must not consume or overwrite a queued pick.
+            const glm::vec2 uv{66.5f/384,.5f};
+            const auto reject = [&](RenderScene& scene,glm::vec2 pixel) {
+                try { renderer.pickDisplay({pixel,99},scene); }
+                catch (const std::invalid_argument&) { return; }
+                throw std::runtime_error("Stale or invalid display inspection succeeded");
+            };
+            reject(world,uv);
+            reject(actors,{1,.5f});
+            renderer.setAllocationLimit(renderer.memoryStats().allocatedBytes());
+            try {
+                renderer.pickDisplay({uv,40},actors);
+                throw std::runtime_error("Inspection ignored the allocation cap");
+            } catch (const AllocationLimitExceeded&) {}
+            renderer.setAllocationLimit(0);
+            const auto first=renderer.pickDisplay({uv,41},actors);
+            require(first.hit && first.hit->instance==actor && first.id==41 && !renderer.pollPick(),
+                    "Inspection failed to recover from memory pressure");
+            view.pick=PickRequest{uv,42};
+            require(renderer.render(view,actors),"Missing selection frame");
+            view.pick.reset();
+            const auto id=renderer.sceneStats().submissionId;
+            const auto live=renderer.pickDisplay({{234.5f/384,.5f},43},actors);
+            const auto pending=renderer.pollPick();
+            require(live.hit && live.id==43 && live.hit->instance==direct && live.submissionId==id &&
+                    pending && pending->id==42 && pending->hit && pending->hit->instance==actor &&
+                    pending->submissionId==id && !renderer.pollPick() && renderer.sceneStats().submissionId==id,
+                    "Inspection advanced the display or lost a queued pick");
+            actors.setVisible(actor,false);
+            reject(actors,uv);
+        }
 
         return result;
     };

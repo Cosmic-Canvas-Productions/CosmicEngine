@@ -138,6 +138,7 @@ public:
     };
     VkCommandBuffer beginTransfer(StaticTransfer& batch);
     void submitTransfer(StaticTransfer& batch, VkCommandBuffer cmd, bool wait);
+    void submitReadback(StaticTransfer& batch, VkCommandBuffer cmd);
     void uploadStatic(std::span<const StaticUpload> streams, StaticTransfer* pending = nullptr);
     void image(Image& out, VkExtent2D extent, VkFormat format, VkImageUsageFlags usage,
                VkSampleCountFlagBits samples, uint32_t levels = 1, uint32_t depth = 1);

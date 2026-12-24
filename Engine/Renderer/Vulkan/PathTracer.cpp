@@ -116,16 +116,7 @@ void PathTracer::save(Device& device, VkImage accumulation, VkExtent2D extent,
     copy.imageExtent = {extent.width,extent.height,1};
     vkCmdCopyImageToBuffer(cmd,accumulation,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,readback.staging.handle,1,&copy);
     prepareSample(cmd,accumulation,0,rg::Access::CopySource,prior);
-    VkMemoryBarrier2 host{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
-    host.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
-    host.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-    host.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
-    host.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
-    VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-    dependency.memoryBarrierCount = 1;
-    dependency.pMemoryBarriers = &host;
-    vkCmdPipelineBarrier2(cmd,&dependency);
-    device.submitTransfer(readback,cmd,true);
+    device.submitReadback(readback,cmd);
     check(vmaInvalidateAllocation(device.allocator,readback.staging.allocation,0,VK_WHOLE_SIZE),"Read path history");
     saveLinearEXR(filename,extent.width,extent.height,true,
                   {static_cast<const std::byte*>(readback.staging.mapped),bytes},std::exp2(history.stops)/1.2f,

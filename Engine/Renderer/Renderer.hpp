@@ -828,6 +828,10 @@ public:
     // reconfiguration, export or shutdown ends the extended lifetime.
     // If unavailable, finish reading before starting another draw.
     bool retainMappedDisplay();
+    // Synchronous, unjittered surface inspection. The last render must
+    // have published the offscreen primary using this unchanged scene.
+    // Preserves the image, temporal histories and queued pick results.
+    PickResult pickDisplay(const PickRequest& request, RenderScene& scene);
     // Save the last published offscreen primary reference before display
     // optics. This does not submit a new sample or change camera history.
     void saveReferenceEXR(const char* filename);

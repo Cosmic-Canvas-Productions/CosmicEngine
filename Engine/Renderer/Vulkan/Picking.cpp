@@ -25,10 +25,14 @@ bool intersects(const visibility::Frustum& planes, const InstanceData& instance)
 }
 } // namespace
 
-void PickStream::validate(const PickRequest& request, size_t earlier) const {
+void PickStream::validatePosition(const PickRequest& request) {
     auto u = request.uv;
     if (!(u.x >= 0 && u.y >= 0 && u.x < 1 && u.y < 1))
         throw std::invalid_argument("Invalid picking coordinate");
+}
+
+void PickStream::validate(const PickRequest& request, size_t earlier) const {
+    validatePosition(request);
     if (earlier >= entries.size()-count) throw std::length_error("Pick queue full, drain results using pollPick()");
 }
 
@@ -149,18 +153,21 @@ void Picking::Frame::copy(VkCommandBuffer cmd) const {
 
 void Picking::Frame::resolve(Device& device) {
     if (!pending) return;
+    read(device,pending->result);
+    pending->ready = true;
+    pending = nullptr;
+}
+
+void Picking::Frame::read(Device& device, PickResult& result) const {
     check(vmaInvalidateAllocation(device.allocator,readback.allocation,0,VK_WHOLE_SIZE),"Read selection result");
     glm::uvec4 pixel{};
     std::memcpy(&pixel,readback.mapped,sizeof(pixel));
-    auto& result = pending->result;
     if (pixel.x != UINT32_MAX) {
         const auto sample = std::bit_cast<float>(pixel.w);
         const auto z = camera->orthographic() ?
             glm::mix(CameraFrame::farPlane,CameraFrame::nearPlane,glm::clamp(sample,0.f,1.f)) : sample;
         result.hit = PickHit{{result.scene,pixel.x,pixel.y},pixel.z,camera->unproject({result.uv,z}),z};
     }
-    pending->ready = true;
-    pending = nullptr;
 }
 
 void Picking::Frame::destroy(Device& device) {
