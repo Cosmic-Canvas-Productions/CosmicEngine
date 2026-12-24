@@ -109,8 +109,9 @@ ExtractionStats Publication::publish(const Session& source, RenderScene& destina
     const auto& graph = source.world();
     const bool rebuild = cache.generation != graph.generation() || cache.components != source.componentRevision();
     const auto visibility=source.visibilityRevision();
-    if (!rebuild && cache.revision == graph.revision() && cache.visibility==visibility && cache.scene == destination.id() &&
-        cache.rendered == destination.worldRevision()) {
+    const bool current = !rebuild && cache.scene == destination.id() &&
+                         cache.rendered == destination.instanceRevision();
+    if (current && cache.revision == graph.revision() && cache.visibility==visibility) {
         ExtractionStats same{};
         same.unchanged = uint32_t(cache.inputs.size());
         return same;
@@ -118,10 +119,13 @@ ExtractionStats Publication::publish(const Session& source, RenderScene& destina
     Cache fresh;
     if (rebuild) fresh = prepare(source);
     auto& next = rebuild ? fresh : cache;
+    bool extract = !current;
     if (!rebuild && cache.revision != graph.revision()) {
         auto copy = [&](uint32_t slot) {
             const auto packet = next.slots[slot];
-            if (packet != UINT32_MAX) next.inputs[packet].world = graph.matrices()[slot];
+            if (packet == UINT32_MAX) return;
+            next.inputs[packet].world = graph.matrices()[slot];
+            extract = true;
         };
         // At high refresh rates a frame can contain zero ticks. After a
         // catch-up batch the latest affected list covers only its last tick.
@@ -135,7 +139,9 @@ ExtractionStats Publication::publish(const Session& source, RenderScene& destina
     if (next.visibility!=visibility) {
         auto apply=[&](uint32_t slot) {
             const auto packet=next.slots[slot];
-            if (packet!=UINT32_MAX) next.inputs[packet].visible=flags[slot]==0;
+            if (packet==UINT32_MAX) return;
+            next.inputs[packet].visible=flags[slot]==0;
+            extract = true;
         };
         if (visibility-next.visibility==1) {
             for (auto slot : source.visibilityChanges()) apply(slot);
@@ -143,7 +149,11 @@ ExtractionStats Publication::publish(const Session& source, RenderScene& destina
             for (uint32_t slot=0;slot<graph.size();++slot) apply(slot);
         }
     }
-    const auto stats = destination.extract(next.inputs,workers);
+    // A camera or light alone can advance the graph. Still update lights
+    // below, but avoid comparing every mesh and binding on that tick.
+    ExtractionStats stats{};
+    if (extract) stats = destination.extract(next.inputs,workers);
+    else stats.unchanged = uint32_t(next.inputs.size());
     // Retain every packet and light binding in the owner. Pass only
     // currently visible lights to the renderer, still in persistent ID order.
     next.lights.clear();
@@ -164,7 +174,7 @@ ExtractionStats Publication::publish(const Session& source, RenderScene& destina
     next.visibility=visibility;
     next.revision = graph.revision();
     next.scene = destination.id();
-    next.rendered = destination.worldRevision();
+    next.rendered = destination.instanceRevision();
     if (rebuild) cache = std::move(fresh);
     return stats;
 }

@@ -152,6 +152,7 @@ InstanceHandle RenderScene::attach(uint32_t mesh, InstanceData record, std::vect
     ++version;
     slots[index] = {std::move(overrides), version, version, false};
     ++topologyVersion;
+    ++instanceVersion;
     ++worldVersion;
     topologyChanged = true;
     if (castsShadow(index)) ++shadowVersion;
@@ -186,6 +187,7 @@ void RenderScene::retire(uint32_t i) {
     data[i].identity.w = 0;
     slots[i] = {{}, ++version, 0, false};
     ++topologyVersion;
+    ++instanceVersion;
     ++worldVersion;
     topologyChanged = true;
 }
@@ -221,7 +223,7 @@ void RenderScene::setTransform(InstanceHandle handle, const glm::mat4& world) {
 void RenderScene::moveInstance(uint32_t i, const glm::mat4& world, const Placement& placement) {
     auto& old = data[i];
     // Before the first submission there is no prior position to reproject.
-    if (slots[i].created <= submittedVersion) {
+    if (old.visible() && slots[i].created <= submittedVersion) {
         if (!slots[i].moved) moving.push_back(i);
         slots[i].moved = true;
     } else old.previous = world;
@@ -230,6 +232,10 @@ void RenderScene::moveInstance(uint32_t i, const glm::mat4& world, const Placeme
     old.normal = glm::mat4(placement.normal);
     old.lower = {placement.bounds.lower,0};
     old.upper = {placement.bounds.upper,0};
+    ++instanceVersion;
+    // Showing a parked instance publishes its current transform, bounds
+    // and motion origin together. Until then it cannot affect transport.
+    if (!old.visible()) return;
     ++worldVersion;
     if (castsShadow(i)) ++shadowVersion;
     if (emits(i)) ++emissionVersion;
@@ -247,6 +253,7 @@ void RenderScene::showInstance(uint32_t i, bool visible) noexcept {
     record.identity.w=visible ? 1u : 2u;
     record.previous=record.world;
     slot.created=slot.revision=++version;
+    ++instanceVersion;
     slot.visibilityStamp=++worldVersion;
     if (castsShadow(i)) ++shadowVersion;
     if (emits(i)) ++emissionVersion;
@@ -268,6 +275,7 @@ void RenderScene::setMaterial(InstanceHandle handle, uint32_t primitive, uint32_
     if (next.emissive || prior.emissive) ++emissionVersion;
     binding = material;
     ++topologyVersion;
+    ++instanceVersion;
     ++worldVersion;
     topologyChanged = true;
 }

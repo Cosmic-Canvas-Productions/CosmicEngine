@@ -205,6 +205,13 @@ void displayBindings() {
           bridge.lights().size()==1 && bridge.lightSlots()[0]==5 && bridge.lights()[0].intensity==glm::vec3(1,2,3),
           "First play snapshot kept disabled geometry or the wrong light");
     check(bridge.publish(session,*target).unchanged==2,"Repeated hidden frame invalidated the cache");
+    // Out-of-band edits to a hidden slot must still be noticed by
+    // publication even though no rendering work is needed.
+    const auto before=target->worldRevision();
+    const auto hidden=target->instance(a).world;
+    target->setTransform(a,pose(317));
+    check(bridge.publish(session,*target).transformed==1 && target->instance(a).world==hidden &&
+          target->worldRevision()==before,"Publication lost a hidden transform edit");
     set(1,true);
     set(4,false);
     set(16,false);
@@ -334,6 +341,25 @@ void visibilityFrames(cosmic::RayMode rays, cosmic::DrawMode mode) {
     game->setVisible(front,false);
     const auto initial=draw(*game,wall,true);
     check(pixels==rearOnly && initial.pickDraws==1,"Hidden geometry changed the independent rear image");
+    // Warm both frame slots, then move only the invisible panel.
+    // The rear object and its lighting have not changed.
+    (void)draw(*game,wall);
+    game->setTransform(front,pose(10));
+    const auto parked=draw(*game,wall);
+    check(!parked.shadowRendered && !parked.raySceneBuilt && !parked.capturedSurfaces,
+          "Hidden move repeated shadow, ray or surface work");
+    if (lit) {
+        renderer.setPathTracing(true);
+        view.cut=false;
+        const auto startSamples=draw(*game,wall).pathSamples;
+        game->setTransform(front,pose(20));
+        const auto continued=draw(*game,wall);
+        check(startSamples && continued.pathSamples>startSamples && !continued.raySceneBuilt,
+              "Hidden movement reset the reference image");
+        renderer.setPathTracing(false);
+        view.cut=true;
+    }
+    game->setTransform(front,pose(0));
     game->setVisible(front,true);
     const auto full=draw(*game,front,true);
     const auto shown=pixels;

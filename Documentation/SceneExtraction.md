@@ -28,13 +28,18 @@ Each `InstanceKey` consists of two opaque 64-bit values. The object can be a per
 | Change | Renderer behavior |
 | --- | --- |
 | Same snapshot, even after reordering | Keeps handles and all revisions. |
-| Transform update | Retains the handle and motion from the last successful submission. New objects start with no prior motion. |
+| Visible transform update | Retains the handle and motion from the last successful submission. New objects start with no prior motion. |
+| Hidden transform update | Keeps the new bounds and transform. Showing the object starts motion at its new position. |
 | Material change | Retains the handle. Rebuilds the draw list and invalidates affected light or shadow data. |
 | Different mesh at the same key | Retires the previous generation. A delayed hit on one mesh cannot select its replacement. |
 | Removal followed by undo | Restores the game identity with a new renderer generation. |
 | Duplicate key, invalid mesh or binding, singular or nonfinite transform | Throws before publishing any part of the change. |
 
 Use `world.find(key)` to get an optional live handle and `world.key(handle)` to look up its current game identity. An unowned, stale or foreign handle has no key. `world.materialBindings(handle)` reads material indices in **mesh-local primitive order**. Its span is borrowed until the next edit. Extraction copies changed bindings before publishing any edits. This allows two objects to exchange material spans in one call.
+
+To hide a part temporarily, keep its key in the snapshot and set `visible` to false. The handle and material bindings survive. Moving this part while hidden leaves shadow maps, acceleration structures and accumulated reference samples valid. Showing it refreshes the affected lighting.
+
+Use `instanceRevision()` to detect edits to the mesh instances you published, including hidden transforms. Updating a skeleton or advancing motion history alone leaves this counter unchanged. Use `worldRevision()` for changes that affect transport, including deformation.
 
 ## Picking and scene changes
 

@@ -180,9 +180,15 @@ void instanceVisibility() {
     scene.setVisible(body,false);
     check(scene.extract(snapshot).unchanged==2 && revisions(scene)==unchanged,"No-op visibility dirtied the scene");
     scene.submitted();
+    const auto parked=revisions(scene);
     snapshot.front().world=glm::translate(origin,vec3(500,3,7));
-    scene.extract(snapshot);
+    result=scene.extract(snapshot);
+    check(result.transformed==1 && scene.instance(body).world==snapshot.front().world &&
+          scene.instance(body).previous==snapshot.front().world && scene.revision()>parked[0],
+          "A hidden instance lost its new placement");
     scene.submitted();
+    check(scene.worldRevision()==parked[1] && scene.shadowRevision()==parked[3] &&
+          scene.emissionRevision()==parked[4],"Hidden motion invalidated visible lighting");
     snapshot.front().world=glm::translate(origin,vec3(2,1,-1));
     snapshot.front().visible=true;
     result=scene.extract(snapshot);

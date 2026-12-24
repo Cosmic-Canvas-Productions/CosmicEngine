@@ -104,6 +104,9 @@ public:
     uint64_t id() const { return sceneId; }
     const GeometryKey& geometryKey() const { return library; }
     uint64_t revision() const { return version; }
+    // Tracks the inputs to scene extraction, including parked transforms
+    // but excluding history uploads and per-vertex animation.
+    uint64_t instanceRevision() const { return instanceVersion; }
     uint64_t topologyRevision() const { return topologyVersion; }
     // Changes on transport edits, never on a history-only upload.
     uint64_t worldRevision() const { return worldVersion; }
@@ -157,6 +160,7 @@ private:
     std::unique_ptr<MaterialLights> emission;
     uint64_t sceneId;
     GeometryKey library;
+    uint64_t instanceVersion{};
     uint64_t version{}, submittedVersion{}, submittedWorld{}, shadowVersion{}, topologyVersion{}, worldVersion{}, emissionVersion{};
     std::vector<MeshAsset> meshes;
     std::vector<MeshPrimitive> primitives;
