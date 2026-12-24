@@ -11,6 +11,18 @@ float3 cardFresnel(RayMaterial m, float wet) {
     return f0;
 }
 
+// A chart holds one directional lobe. Mix GGX slope parameters in
+// proportion to each lobe's single-scattered energy. A small amount
+// of water over a bright metal must not focus the whole reflection.
+float projectedRoughness(RayMaterial m, float wet, float3 single) {
+    if (wet <= 0) return m.rough;
+    float coat = grid[0].film.z;
+    if (wet >= 1) return coat;
+    float total = dot(single, float3(0.2126,0.7152,0.0722));
+    float share = saturate(wet*asfloat(grid[0].moving.w) / max(total,1e-8));
+    return sqrt(lerp(m.rough*m.rough,coat*coat,share));
+}
+
 float3 averageScattering(RayMaterial m, out float3 transmitted, out float3 single) {
     single = 0;
     transmitted = 0;
@@ -271,9 +283,10 @@ float3 fallbackLight(RayContact hit, float3 p, float3 d, uint points, inout Samp
         // Match broadReflectance for sky and preserve the directional
         // solar lobe. The one-sample cacheSun already includes weather.
         float3 f0 = cardFresnel(m,wet);
-        float3 reflected = singleAlbedo(f0,ggxResponse(1,m.rough).zw);
+        float roughness = projectedRoughness(m,wet,single);
+        float3 reflected = singleAlbedo(f0,ggxResponse(1,roughness).zw);
         value += (min(0.999,front+reflected)-front)*sky;
-        value += solarReflection(m.n,f0,m.rough,d,visible);
+        value += solarReflection(m.n,f0,roughness,d,visible);
     } else if (any(back > 0)) {
         m.face = -m.face;
         m.n = -m.n;

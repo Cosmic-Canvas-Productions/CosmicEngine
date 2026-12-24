@@ -454,7 +454,7 @@ void checkReflectedSheet() {
 // the camera goes via the conductor behind the eye. Give the conductor
 // more texels than the small budget can hold, keeping the matte card
 // resident. Missing GI coverage must retain metal reflections from all sources.
-std::array<double,6> reflectedConductor(uint32_t budget) {
+std::array<double,10> reflectedConductor(uint32_t budget) {
     const std::array<uint8_t,4> paint{150,150,150,255}, color{240,225,182,255};
     const std::array<uint8_t,4> matte{128,128,255,0}, metal{128,128,176,255};
     const std::array layers{TextureLayer{{1,paint},{1,matte}},TextureLayer{{1,color},{1,metal}}};
@@ -505,13 +505,27 @@ std::array<double,6> reflectedConductor(uint32_t budget) {
     view.lighting.points = {};
     view.lighting.daylight.direction = glm::normalize(glm::vec3(.45f,0,0)-axis);
     view.lighting.sunLux = 1500;
-    const auto sun = reflected(0), wetSun = reflected(1);
+    const auto sun = reflected(0), halfSun = reflected(.5f), wetSun = reflected(1);
     view.lighting.sunLux = 0;
     view.lighting.skyLux = 1500;
-    const auto sky = reflected(0), wetSky = reflected(1);
+    const auto sky = reflected(0), halfSky = reflected(.5f), wetSky = reflected(1);
+    // Full coverage leaves the water interface in charge of the
+    // reflected lobe. A rough top surface loses more single scattering.
+    view.lighting.film.roughness = 1;
+    const auto roughSky = reflected(1);
+    view.lighting.sunLux = 1500;
+    view.lighting.skyLux = 0;
+    const auto roughSun = reflected(1);
+    std::cout << "Half-covered sun " << halfSun << ", sky " << halfSky
+              << ", rough coat sun " << roughSun << ", sky " << roughSky << std::endl;
     std::cout << "Conductor budget " << budget << " MiB, sun " << sun << ", wet sun " << wetSun
               << ", sky " << sky << ", wet sky " << wetSky << std::endl;
-    return {mean,coated,sun,wetSun,sky,wetSky};
+    require(wetSun > roughSun*1.3 && wetSky > roughSky*1.1,
+            "Bounced sunlight or sky ignored the water roughness");
+    require(std::abs(halfSun-.5*(sun+wetSun)) < .08*sun &&
+            std::abs(halfSky-.5*(sky+wetSky)) < .08*sky,
+            "Half coverage changed the reflected conductor energy");
+    return {mean,coated,sun,wetSun,sky,wetSky,roughSun,roughSky,halfSun,halfSky};
 }
 
 // The dry lobe of a tilted polish sees a dark board beyond the camera.

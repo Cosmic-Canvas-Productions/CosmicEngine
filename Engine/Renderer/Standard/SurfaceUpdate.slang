@@ -243,6 +243,7 @@ void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     // evaluated separately at the hit. Sheets store incident energy.
     float3 solarResponse = sheet ? float3(1) : front;
     float3 lampResponse = solarResponse + single;
+    float roughness = projectedRoughness(m,wet,single);
     texel.diffuse = packDiffuse(front);
     float solarVisibility;
     uint links;
@@ -319,7 +320,7 @@ void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     // A small displacement and consistent normals permit a longer
     // history even if another joint on this mesh moved quickly.
     if (measure && retention > .74) texel.specular |= stablePose;
-    texel.light = packLighting(direct, m.rough, solarVisibility);
+    texel.light = packLighting(direct, roughness, solarVisibility);
     writeSurface(address,texel);
 #else
     SurfaceSample texel = (SurfaceSample)0;
