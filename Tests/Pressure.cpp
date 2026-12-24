@@ -431,7 +431,24 @@ void poseHistory(unsigned workers, bool persist) {
     auto geometry = model.geometry();
     const std::vector<MeshPrimitive> parts{model.primitive(0),model.primitive(1),model.primitive(2),model.primitive(3)};
     const std::array weights{SkinWeights::rigid(0),SkinWeights::rigid(0),SkinWeights::rigid(0),SkinWeights::rigid(0)};
-    const std::array skins{SkinBinding{3,1,weights},SkinBinding{0,1,weights}};
+    // Section order differs from binding order. Only four of the nine
+    // authored joints contribute, in a different order from the palette.
+    const auto mix = SkinWeights::blend({6,2,3,7},{1,2,3,4});
+    const std::array sparse{mix,mix,mix,mix};
+    const std::array skins{SkinBinding{3,9,sparse},SkinBinding{0,1,weights}};
+    const auto animate = [](RenderScene& scene, uint32_t part, float distance) {
+        const auto move = [](float dx) { return SkinTransform(glm::translate(glm::mat4(1),{dx,0,0})); };
+        if (part==0) scene.setSkin(part,std::array{move(distance)});
+        else {
+            std::array<SkinTransform,9> pose;
+            pose.fill(move(-.5f));
+            pose[6]=move(distance*.25f);
+            pose[2]=move(distance*.5f);
+            pose[3]=move(distance*.75f);
+            pose[7]=move(distance*1.5f);
+            scene.setSkin(part,pose);
+        }
+    };
     geometry.deformation = std::make_shared<DeformationLayout>(
         geometry.vertices,geometry.indices,parts,std::array{3u,2u,0u},skins);
     auto capture = [&](RenderPath path, bool compute, bool packed) {
@@ -460,12 +477,13 @@ void poseHistory(unsigned workers, bool persist) {
             std::array<DeformedVertex,4> direct{};
             for (size_t i=0;i<direct.size();++i)
                 direct[i]={geometry.vertices[8+i].position+glm::vec3(-dx,0,0),{0,0,1}};
-            const std::array joints{SkinTransform(glm::translate(glm::mat4(1),{dx,0,0}))};
-            world.setSkin(0,joints);
-            world.setSkin(3,joints);
+            animate(world,0,dx);
+            animate(world,3,dx);
             world.setDeformation(2,direct);
             require(renderer.render(view,world,file.name.c_str()),"Missing pose field");
             require(renderer.sceneStats().skinnedVertices==(compute ? 8u : 0u),"Wrong skinning backend");
+            if (compute) require(renderer.sceneStats().poseUploadBytes==5*sizeof(SkinTransform)+4*sizeof(Vertex),
+                                 "Unused joints were uploaded for a full pose");
             const auto frame=LinearCapture(file.name,384,128);
             const auto motion=[&](size_t x) { return frame.rgb[64*384+x].r-.5f; };
             require(std::abs(motion(150))<.001f && std::abs(motion(66))>.03f &&
@@ -477,8 +495,7 @@ void poseHistory(unsigned workers, bool persist) {
         // next partial update must retire the old velocity exactly once.
         auto step = [&](int part, float distance, uint32_t skinned, uint32_t direct) {
             if (part==0 || part==3) {
-                const std::array joints{SkinTransform(glm::translate(glm::mat4(1),{distance,0,0}))};
-                world.setSkin(uint32_t(part),joints);
+                animate(world,uint32_t(part),distance);
             } else if (part==2) {
                 std::array<DeformedVertex,4> points{};
                 for (size_t i=0;i<points.size();++i)
@@ -490,7 +507,8 @@ void poseHistory(unsigned workers, bool persist) {
                 const auto stats = renderer.sceneStats();
                 require(stats.skinnedVertices==skinned && stats.poseVertices==skinned+direct,
                         "Unchanged section was processed as a new pose");
-                const auto bytes = (skinned/4)*sizeof(SkinTransform) + direct*sizeof(Vertex);
+                const auto used = part==3 ? 4u : part==0 ? 1u : 0u;
+                const auto bytes = used*sizeof(SkinTransform) + direct*sizeof(Vertex);
                 require(stats.poseUploadBytes==bytes,"Unchanged palette or vertex data was uploaded");
             }
             const auto frame=LinearCapture(file.name,384,128);
@@ -516,8 +534,7 @@ void poseHistory(unsigned workers, bool persist) {
             other.add(i,glm::translate(glm::mat4(1),{(float(i)-1.5f)*2.4f,0,0}),std::array{0u});
         step(0,.125f,4,0);
         require(renderer.render(view,other),"Scene switch failed");
-        const std::array joints{SkinTransform(glm::translate(glm::mat4(1),{-.125f,0,0}))};
-        other.setSkin(3,joints);
+        animate(other,3,-.125f);
         require(renderer.render(view,other,file.name.c_str()),"Missing post-switch velocity");
         const auto swapped=LinearCapture(file.name,384,128);
         require(std::abs(swapped.rgb[64*384+66].r-.5f)<.001f &&

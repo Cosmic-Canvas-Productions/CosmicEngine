@@ -3,7 +3,7 @@
 #include "skinCS.h"
 
 #include <algorithm>
-
+#include <array>
 #include <cstring>
 #include <stdexcept>
 #include <utility>
@@ -15,6 +15,32 @@ struct SkinRange {
 };
 constexpr uint32_t previousSlot = 24;
 static_assert(sizeof(Vertex) == 40 && offsetof(Vertex,normal) == 12 && previousSlot+12 <= sizeof(Vertex));
+
+// Preserve the CPU palette and quantized influences. Only the GPU copy
+// needs dense local joint indices. A section using a contiguous prefix
+// already has those indices, even if its skeleton has unused joints.
+using WeightWords = std::array<uint32_t,4>;
+static_assert(sizeof(WeightWords) == sizeof(SkinWeights));
+
+void compactWeights(std::vector<WeightWords>& gpuWeights, std::span<const SkinWeights> input,
+                    const SkinSection& skin, uint32_t count) {
+    if (skin.supports.back().joint+1 == skin.supports.size()) return;
+    if (gpuWeights.empty()) {
+        gpuWeights.resize(input.size());
+        std::memcpy(gpuWeights.data(),input.data(),input.size_bytes());
+    }
+    std::vector<uint32_t> remap(skin.jointCount);
+    for (uint32_t slot = 0; slot < skin.supports.size(); ++slot)
+        remap[skin.supports[slot].joint] = slot;
+    for (uint32_t k = 0; k < count; ++k) {
+        const auto i = skin.firstWeight+k;
+        auto& words = gpuWeights[i];
+        const auto& w = input[i];
+        words[0] = words[1] = 0;
+        for (unsigned j = 0; j < 4 && w.weight(j); ++j)
+            words[j/2] |= remap[w.joint(j)] << (16*(j&1));
+    }
+}
 } // namespace
 
 void DeformationStream::init(const Geometry& geometry) {
@@ -30,10 +56,12 @@ void DeformationStream::selectSkin(const Device& device, bool allowGpu, bool pac
     if (!layout) return;
     // Choose the physical layout before allocating the shared vertex
     // buffer. Only the GPU kernel writes the compact previous positions.
-    gpu = layout->jointCount() && allowGpu && device.indirect.compute &&
+    jointCount = 0;
+    for (const auto& part : layout->sections()) jointCount += uint32_t(part.skin.supports.size());
+    gpu = jointCount && allowGpu && device.indirect.compute &&
           rest+(packedHistory ? 1 : 2)*bytes <= device.maxStorageRange &&
           layout->skinWeights().size_bytes() <= device.maxStorageRange &&
-          sizeof(SkinTransform)*layout->jointCount() <= device.maxStorageRange;
+          sizeof(SkinTransform)*jointCount <= device.maxStorageRange;
     packed = gpu && packedHistory;
     if (rest + (packed ? 1 : 2)*bytes > UINT32_MAX)
         throw std::length_error("Deformation history exceeds shader byte addressing");
@@ -48,6 +76,8 @@ void DeformationStream::initSkin(Device& device, PipelineBatch& batch, uint32_t 
         return;
     }
 
+    std::vector<WeightWords> gpuWeights;
+    uint32_t nextJoint = 0;
     std::vector<glm::uvec4> tasks;
     std::vector<std::pair<uint32_t,uint32_t>> sections;
     const auto save = [&](uint32_t start, uint32_t end) {
@@ -55,11 +85,22 @@ void DeformationStream::initSkin(Device& device, PipelineBatch& batch, uint32_t 
             tasks.emplace_back(i,UINT32_MAX,0u,std::min(64u,end-i));
     };
     for (const auto& part : layout->sections()) {
-        offsets.push_back(uint32_t(tasks.size()));
+        offsets.push_back({uint32_t(tasks.size()),uint32_t(copies.size())});
         if (packed) sections.emplace_back(part.firstVertex,part.firstVertex+part.vertexCount);
         if (part.skin) {
+            const auto& binding = part.skin;
+            const auto begin = jointCount == layout->jointCount() ? binding.firstJoint : nextJoint;
+            nextJoint += uint32_t(binding.supports.size());
+            // Record one transfer per consecutive range. A dense layout
+            // keeps original binding order and allows a full-pose memcpy.
+            for (uint32_t k = 0; k < binding.supports.size(); ++k) {
+                const auto source = binding.firstJoint+binding.supports[k].joint;
+                if (k && source == copies.back().first+copies.back().count) ++copies.back().count;
+                else copies.push_back({source,begin+k,1});
+            }
+            compactWeights(gpuWeights,layout->skinWeights(),binding,part.vertexCount);
             for (uint32_t j = 0; j < part.vertexCount; j += 64)
-                tasks.emplace_back(part.firstVertex+j,part.skin.firstWeight+j,part.skin.firstJoint,
+                tasks.emplace_back(part.firstVertex+j,binding.firstWeight+j,begin,
                                    std::min(64u,part.vertexCount-j));
         } else {
             if (packed) save(part.firstVertex,part.firstVertex+part.vertexCount);
@@ -67,7 +108,7 @@ void DeformationStream::initSkin(Device& device, PipelineBatch& batch, uint32_t 
         }
     }
     groups = uint32_t(tasks.size());
-    offsets.push_back(groups);
+    offsets.push_back({groups,uint32_t(copies.size())});
     if (packed) {
         // The shader tests an envelope. Initialize the gaps once, on
         // the first pose submission. Rigid vertices never change after
@@ -82,7 +123,8 @@ void DeformationStream::initSkin(Device& device, PipelineBatch& batch, uint32_t 
     }
     initialGroups = uint32_t(tasks.size());
     const Device::StaticUpload streams[] = {
-        {weights,std::as_bytes(layout->skinWeights()),0}, {work,std::as_bytes(std::span(tasks)),0}
+        {weights,gpuWeights.empty() ? std::as_bytes(layout->skinWeights()) : std::as_bytes(std::span(gpuWeights)),0},
+        {work,std::as_bytes(std::span(tasks)),0}
     };
     device.uploadStatic(streams);
     constexpr auto storage = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
@@ -113,7 +155,7 @@ void DeformationStream::initSkin(Device& device, PipelineBatch& batch, uint32_t 
 
 void DeformationStream::initFrame(Device& device, PoseFrame& frame, VkBuffer vertices) const {
     if (!skin) return;
-    device.buffer(frame.joints,sizeof(SkinTransform)*layout->jointCount(),VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    device.buffer(frame.joints,sizeof(SkinTransform)*jointCount,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     alloc.descriptorPool = pool;
     alloc.descriptorSetCount = 1;
@@ -179,7 +221,7 @@ void DeformationStream::prepareSkin(Device& device, PoseFrame& frame, const Rend
         const auto stamp = scene.poseRevision(part.primitive);
         const bool changed = replace || stamp > revision;
         if (!changed && historyInitialized && !foreignHistory && stamp <= historyRevision) continue;
-        append(offsets[i],offsets[i+1],!changed);
+        append(offsets[i].group,offsets[i+1].group,!changed);
         if (part.skin) {
             if (changed) skinned += part.vertexCount;
         } else {
@@ -202,21 +244,26 @@ void DeformationStream::prepareSkin(Device& device, PoseFrame& frame, const Rend
         skinned = uint32_t(layout->skinWeights().size());
     }
 
+    if (!skinned) return;
     const auto joints = scene.jointTransforms();
-    if (skinned == layout->skinWeights().size()) {
+    const bool full = skinned == layout->skinWeights().size();
+    if (full && jointCount == joints.size()) {
         std::memcpy(frame.joints.mapped,joints.data(),joints.size_bytes());
         jointBytes = joints.size_bytes();
-    } else if (skinned) {
-        for (const auto& part : parts) {
-            if (!part.skin || scene.poseRevision(part.primitive) <= revision) continue;
-            const auto span = joints.subspan(part.skin.firstJoint,part.skin.jointCount);
-            auto* out = static_cast<std::byte*>(frame.joints.mapped);
-            std::memcpy(out+sizeof(SkinTransform)*part.skin.firstJoint,span.data(),span.size_bytes());
-            jointBytes += span.size_bytes();
+    } else {
+        auto* out = static_cast<std::byte*>(frame.joints.mapped);
+        for (size_t i = 0; i < parts.size(); ++i) {
+            if (!full && scene.poseRevision(parts[i].primitive) <= revision) continue;
+            for (uint32_t j = offsets[i].copy; j < offsets[i+1].copy; ++j) {
+                const auto& copy = copies[j];
+                const auto span = joints.subspan(copy.first,copy.count);
+                std::memcpy(out+sizeof(SkinTransform)*copy.slot,span.data(),span.size_bytes());
+                jointBytes += span.size_bytes();
+            }
         }
     }
-    if (jointBytes)
-        check(vmaFlushAllocation(device.allocator,frame.joints.allocation,0,joints.size_bytes()),"Flush joint matrices");
+    check(vmaFlushAllocation(device.allocator,frame.joints.allocation,0,sizeof(SkinTransform)*jointCount),
+          "Flush joint matrices");
 }
 
 void DeformationStream::prepare(Device& device, PoseFrame& frame, const RenderScene& scene, const SoftwareWorld& cpu) {

@@ -38,11 +38,14 @@ private:
     VkDescriptorSetLayout bindings{};
     VkDescriptorPool pool{};
     Buffer weights, work;
-    uint32_t groups{}, initialGroups{};
+    uint32_t groups{}, initialGroups{}, jointCount{};
     // Task intervals are immutable. Reuse the CPU recording scratch
     // between command buffers, keeping all mapped uploads frame-local.
     struct Run { uint32_t first, count; bool historyOnly; };
-    std::vector<uint32_t> offsets;
+    struct Offset { uint32_t group, copy; };
+    struct JointCopy { uint32_t first, slot, count; };
+    std::vector<Offset> offsets;
+    std::vector<JointCopy> copies;
     std::vector<Run> runs;
     uint32_t skinned{};
     VkDeviceSize jointBytes{};
