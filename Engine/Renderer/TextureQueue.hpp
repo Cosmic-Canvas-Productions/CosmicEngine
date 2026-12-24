@@ -9,7 +9,7 @@
 namespace cosmic::streaming {
 
 // Results belong to one camera. A topology mismatch invalidates packet
-// numbers. A camera cut invalidates the projected footprint estimate.
+// numbers. Visibility toggles and cuts invalidate the projected footprint.
 struct Feedback {
     CameraPose camera{};
     uint64_t scene{}, topology{};
@@ -20,6 +20,7 @@ struct Feedback {
     // estimate. x measures the tail deficit and y the mip-zero contribution.
     std::vector<glm::vec2> estimate;
     uint32_t observations{};
+    uint64_t visibility{};
     void integrate(const CameraPose& pose, bool reset);
     bool applies(const RenderScene& world, const View& view) const;
 };

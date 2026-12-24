@@ -617,6 +617,20 @@ void priorityTest() {
     view.textures = hint;
     render(false);
     require(queue.resident(1),"Feedback displaced an explicit full-detail hint");
+    // The total weight exceeds any opaque projection, but the finest
+    // level still needs the screen-space fallback for secondary views.
+    view.textures = {};
+    input.weights = {0,80,60,0};
+    input.finest = {0,0,4,0};
+    render(true);
+    require(queue.resident(2),"Coarse observations displaced the finest mip");
+    auto close = glm::mat4(1);
+    close[3].z = 2.8f;
+    for (int i = 0; i < 4; ++i) world->add(0,close,std::array{1u});
+    input.topology = world->topologyRevision();
+    render(true);
+    require(queue.resident(1) && queue.detail(2) == TextureDetail::Half,
+            "Repeated projections skipped an unsaturated fine mip");
     std::cout << "Per-mip visibility, noisy tiles, cuts and game priority passed\n";
 }
 
@@ -853,8 +867,21 @@ void gpuTest(RenderPath path, DebugView diagnostic) {
                 measured.feedbackViews >= before.feedbackViews+4 && measured.feedbackSamples &&
                 measured.visibleWeight > 0 && measured.visibleWeight == measured.residentWeight,
                 "Real visibility did not replace bounds after the camera fences");
+        // Packet ordinals are stable across visibility changes. Both
+        // cameras must discard old weights even before reading the next
+        // fence, when the shared pool chooses the blocking upload.
+        const auto topology = world->topologyRevision();
+        world->setVisible(panel,false);
+        const auto rear = submit(2);
+        require(renderer.textureResident(1) && renderer.textureStats().feedbackViews == measured.feedbackViews &&
+                rear != visible,"Hidden panel kept the front layer resident");
+        for (int i = 0; i < 6; ++i) require(submit(2) == rear,"Revealed layer lost detail");
+        world->setVisible(occluded,false);
+        world->setVisible(panel,true);
+        const auto views = renderer.textureStats().feedbackViews;
+        require(submit(2) == fine[2] && renderer.textureStats().feedbackViews == views &&
+                world->topologyRevision() == topology,"Reappearing layer used stale texture feedback");
         world->remove(occluded);
-        const auto views = measured.feedbackViews;
         require(submit(1) == fine[1] && renderer.textureStats().feedbackViews == views,
                 "Old packet addresses survived a topology change");
         renderer.resize({243,143});
@@ -941,6 +968,26 @@ void gpuTest(RenderPath path, DebugView diagnostic) {
         require(sample(2,swapped) == second,"Reconstructed pair differs from a cold full upload");
         require(sample(2,order) == mid && sample(1,order) == first,
                 "GPU downgrade differs from a fresh mip-1 load");
+        if (renderer.textureStats().feedback) {
+            // Exercise the individual camera and its 16-frame estimate.
+            auto behind = glm::mat4(1);
+            behind[3].z = -.1f;
+            const auto back = world->add(0,behind,std::array{2u});
+            view.cut = false;
+            for (int i = 0; i < 18; ++i) require(renderer.render(view,*world),"Tiered feedback warmup failed");
+            const auto seen = renderer.textureStats().feedbackViews;
+            require(renderer.textureResident(1) && seen > 0,"Front mip was not observed");
+            world->setVisible(panel,false);
+            for (int i = 0; i < 6; ++i) {
+                require(renderer.render(view,*world) && renderer.textureResident(2),
+                        "Hidden mip-zero estimate displaced the newly visible surface");
+                if (!i) require(renderer.textureStats().feedbackViews == seen,"Consumed a stale visibility tile");
+            }
+            require(renderer.textureStats().feedbackViews > seen,"Feedback did not resume after hiding an object");
+            world->setVisible(panel,true);
+            world->remove(back);
+            view.cut = true;
+        }
     };
     exercise(tierSource(false),false);
 #ifdef COSMIC_TEST_BC7

@@ -16,7 +16,7 @@ public:
         VkExtent2D raster{}, tiles{};
         size_t capacity{};
         CameraPose pose{};
-        uint64_t scene{}, topology{};
+        uint64_t scene{}, topology{}, visibility{};
         float mipGap{};
         bool cut{};
         void resolve(Device& device, streaming::Feedback& result, const RenderScene& world,

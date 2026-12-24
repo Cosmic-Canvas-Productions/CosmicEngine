@@ -108,6 +108,8 @@ public:
     // but excluding history uploads and per-vertex animation.
     uint64_t instanceRevision() const { return instanceVersion; }
     uint64_t topologyRevision() const { return topologyVersion; }
+    // Hiding a packet keeps its index but invalidates prior coverage.
+    uint64_t visibilityRevision() const { return visibilityVersion; }
     // Changes on transport edits, never on a history-only upload.
     uint64_t worldRevision() const { return worldVersion; }
     uint64_t lastWorldRevision() const { return submittedWorld; }
@@ -160,7 +162,7 @@ private:
     std::unique_ptr<MaterialLights> emission;
     uint64_t sceneId;
     GeometryKey library;
-    uint64_t instanceVersion{};
+    uint64_t instanceVersion{}, visibilityVersion{};
     uint64_t version{}, submittedVersion{}, submittedWorld{}, shadowVersion{}, topologyVersion{}, worldVersion{}, emissionVersion{};
     std::vector<MeshAsset> meshes;
     std::vector<MeshPrimitive> primitives;

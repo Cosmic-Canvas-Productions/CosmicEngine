@@ -162,7 +162,8 @@ void TextureQueue::validate(std::span<const SceneMaterial> materials, std::span<
 }
 
 bool Feedback::applies(const RenderScene& world, const View& view) const {
-    if (!scene || scene != world.id() || topology != world.topologyRevision() || view.cut ||
+    if (!scene || scene != world.id() || topology != world.topologyRevision() ||
+        visibility != world.visibilityRevision() || view.cut ||
         !samples || pixels <= 0 || !camera.valid()) return false;
     const auto a = glm::normalize(view.target-view.eye);
     const auto b = glm::normalize(camera.target-camera.eye);
@@ -235,9 +236,16 @@ void TextureQueue::observe(RenderScene& scene, const View& view, uint32_t width,
             } else if (weight > 0) request(i,float(weight));
         }
     }
+    const auto viewportPixels = float(width)*height;
     for (const auto& draw : scene.draws()) {
         const auto layer = uint32_t(scene.materials()[draw.materialIndex].parameters.x);
-        if (draw.hidden || state[layer].pinned || draw.pane) continue;
+        const auto& item = state[layer];
+        if (draw.hidden || item.pinned || draw.pane) continue;
+        // A projection cannot exceed the viewport, even at the near plane.
+        // Another instance or view may already dominate both mip scores.
+        const float factor = measured ? (draw.alphaBlend ? .015625f : .0001f) : 1.f;
+        const float limit = .01f + (1.f + viewportPixels*factor);
+        if (item.score >= limit && item.fineScore >= limit) continue;
         const auto bounds = scene.primitive(draw.primitiveIndex).bounds;
         const auto& world = scene.records()[draw.instanceSlot].world;
         // A secondary ray or shadow can see an offscreen surface. Leave
@@ -247,7 +255,7 @@ void TextureQueue::observe(RenderScene& scene, const View& view, uint32_t width,
             const float size = coverage(camera*world,bounds,width,height);
             // After a few frames, actual visible detail dominates box
             // size. Blended surfaces do not contribute visibility IDs.
-            area += 1.f + size*(measured ? (draw.alphaBlend ? .015625f : .0001f) : 1.f);
+            area += 1.f + size*factor;
         }
         request(layer,area);
     }

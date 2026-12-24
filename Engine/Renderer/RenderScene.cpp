@@ -255,6 +255,7 @@ void RenderScene::showInstance(uint32_t i, bool visible) noexcept {
     slot.created=slot.revision=++version;
     ++instanceVersion;
     slot.visibilityStamp=++worldVersion;
+    visibilityVersion=slot.visibilityStamp;
     if (castsShadow(i)) ++shadowVersion;
     if (emits(i)) ++emissionVersion;
     // The sort key and the GPU batch are unchanged. The sorted packet

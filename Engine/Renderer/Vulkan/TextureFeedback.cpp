@@ -103,6 +103,7 @@ void TextureFeedback::Frame::submitted(const RenderScene& world, const View& vie
     cut = view.cut;
     scene = world.id();
     topology = world.topologyRevision();
+    visibility = world.visibilityRevision();
 }
 
 void TextureFeedback::Frame::resolve(Device& device, streaming::Feedback& result, const RenderScene& world,
@@ -110,7 +111,8 @@ void TextureFeedback::Frame::resolve(Device& device, streaming::Feedback& result
     if (!scene) return;
     // The visibility buffer indexes the old draw array. A changed
     // topology can reuse the same packet number for a different object.
-    if (scene == world.id() && topology == world.topologyRevision()) {
+    // A visibility toggle keeps the index but may uncover another layer.
+    if (scene == world.id() && topology == world.topologyRevision() && visibility == world.visibilityRevision()) {
         const auto count = size_t(tiles.width)*tiles.height;
         check(vmaInvalidateAllocation(device.allocator,readback.allocation,0,count*stride),"Read texture demand");
         result.weights.assign(layers,0.f);
@@ -132,10 +134,12 @@ void TextureFeedback::Frame::resolve(Device& device, streaming::Feedback& result
             }
         }
         if (mipGap > 0) result.integrate(pose,cut || result.scene != scene || result.topology != topology ||
+                                        result.visibility != visibility ||
                                         result.samples != count || result.pixels != float(raster.width)*raster.height);
         result.camera = pose;
         result.scene = scene;
         result.topology = topology;
+        result.visibility = visibility;
         result.samples = uint32_t(count);
         result.pixels = float(raster.width)*raster.height;
     }
