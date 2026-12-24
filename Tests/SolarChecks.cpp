@@ -45,6 +45,11 @@ int checkSolar(const std::string& prefix) {
                                flux(large,12,-26.5,9.5),flux(raw,0.53,23.5,7),
                                flux(load("scaled",509,255),0.53,23.5,7),
                                flux(load("tiny",97,65),0.02,0,0)};
+    const auto glint = flux(load("glint-center",97,65),.02,0,0);
+    const auto edge = flux(load("glint-edge",96,65),.02,0,0);
+    const auto sharpened = difference(load("glint-control",97,65),load("glint-bloom",97,65));
+    std::cout << "Sharpened subpixel lux at center " << glint << " and edge " << edge
+              << ", change with bloom " << sharpened << '\n';
     const double bloom = flux(blur,0.53,0,0);
     const double exposure = difference(raw,load("exposure"));
     const double temporal = difference(raw,load("aa"));
@@ -70,7 +75,8 @@ int checkSolar(const std::string& prefix) {
               << ", bloom EV " << response << '\n';
     for (double value : measured)
         if (!(std::abs(value/illuminance - 1) < 0.001)) return 1;
-    return lit == 4 && peak > 300000 && exposure < 1e-5 && temporal < 0.0005 &&
+    return std::abs(glint/illuminance-1)<.001 && std::abs(edge/illuminance-1)<.001 &&
+           sharpened<.0001 && lit == 4 && peak > 300000 && exposure < 1e-5 && temporal < 0.0005 &&
            fog < 0.0001 && forward < 0.0005 && response < 1e-5 &&
            mixture/energy < 1e-5 && std::abs(bloom/illuminance-1) < 0.035 ? 0 : 1;
 }

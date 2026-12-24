@@ -725,7 +725,7 @@ Manual exposure is the default. `--meter auto` provisions a GPU histogram and en
 | `--meter-range` | 1 16 | Minimum and maximum EV100 |
 | `--meter-speeds` | 3 1.5 | Asymmetric adaptation rates in stops per second |
 | `--bloom`, `--bloom-angle` | 0.055, 0.35 | Glare fraction and nominal angular half-energy radius in degrees |
-| `--sharpness` | 0.32 | Contrast-limited restoration with temporal AA |
+| `--sharpness` | 0.32 | Contrast-limited restoration with temporal AA. The center and four neighbors set the contrast so a one-pixel highlight gets no extra boost against a dark background. |
 | `--white-balance`, `--tint` | 6504, 0 | Illuminant kelvin and green–magenta adjustment |
 | `--vignette` | 0.32 | Fraction of physical cosine-fourth-power falloff |
 | `--no-optics` | Off | Bypass the optical stage |

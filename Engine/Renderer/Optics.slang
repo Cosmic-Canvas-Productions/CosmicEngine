@@ -54,6 +54,11 @@ float3 recoverDetail(float2 uv, float3 c) {
     float level = brightness(c);
     float low = min(min(neighbors.x,neighbors.y), min(neighbors.z,neighbors.w));
     float high = max(max(neighbors.x,neighbors.y), max(neighbors.z,neighbors.w));
+    // An isolated highlight has four similar neighbors, just like a
+    // flat field. Include its own luminance in the contrast test so it
+    // does not pulse when it moves between one and two sensor pixels.
+    low = min(low,level);
+    high = max(high,level);
     float contrast = (high - low) / (high + low + 0.004);
     float gain = lens.controls.z * (1 - smoothstep(0.35,0.9,contrast));
     float residual = level - dot(neighbors, 0.25);

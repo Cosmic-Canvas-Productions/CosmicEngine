@@ -21,6 +21,13 @@ endif()
 # Subpixel disk straddling four pixel corners. Test a much larger
 # oblique ellipse at an odd resolution too.
 render(pin --size 96x64 --sun-diameter 0.02)
+# A subpixel glint can fit in one pixel or straddle two. Sharpening
+# must not inject light as it moves between those alignments.
+set(glint --sun-diameter 0.02 --taa on --frames 17 --capture-lens)
+render(glint-center ${glint} --size 97x65 --bloom 0 --sharpness 0.32)
+render(glint-edge ${glint} --size 96x65 --bloom 0 --sharpness 0.32)
+render(glint-bloom ${glint} --size 97x65 --bloom 0.055 --sharpness 0.32)
+render(glint-control ${glint} --size 97x65 --bloom 0.055)
 render(large --size 509x255 --sun-angle -26.5 9.5 --sun-diameter 12)
 set(offaxis --sun-angle 23.5 7)
 render(raw ${offaxis})
