@@ -180,6 +180,8 @@ On a continuous path the cache keeps lamp irradiance separate from directional v
 
 ### Moving shadows
 
+Shadow rays sample a disk of radius `sin(angularRadius)` in the plane perpendicular to the sun. A sample at radial distance `r` has axial component `sqrt(1 - r²)`. This preserves the requested cone angle, including wide sources. The [area check](../Tests/Pressure.cpp) integrates the projection of all four edges of a square blocker and compares its shadow and an opening of the same size.
+
 Compare `--debug filtered-sun` and `--debug sun-reference` at the same timestamp. The reference traces 256 directions on the solar disk per receiver. It bypasses spatial and temporal visibility filtering. Both views include the instantaneous cloud transmission. Use EXR to compare them linearly.
 
 ```powershell

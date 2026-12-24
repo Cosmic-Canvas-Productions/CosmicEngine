@@ -697,7 +697,7 @@ namespace {
 // distances. Rotating a ray without changing its radius cannot measure it.
 void solarArea() {
     constexpr unsigned side = 64;
-    constexpr float angle = .12f, halfSide = .43f;
+    constexpr float angle = .2f;
     const auto model = panels(true);
     const auto geometry = model.geometry();
     const auto programs = shaders(geometry);
@@ -717,6 +717,10 @@ void solarArea() {
         for (auto debug : {DebugView::SunReference, DebugView::FilteredSun}) {
             opts.debug = debug;
             Renderer renderer(OffscreenTarget{side,side},geometry,programs,opts);
+            // The smaller mask fits inside the first single-ray ring.
+            // A second mask reaches the rim, where using sin(angle)
+            // as a tangent instead changes the covered area measurably.
+            const float halfSide = debug == DebugView::FilteredSun ? .43f : .66f;
             for (float distance : {4.f,7.f}) for (bool opening : {false,true}) {
                 auto scene = model.createScene();
                 scene->add(0,glm::mat4(1),std::array{0u});
@@ -744,11 +748,17 @@ void solarArea() {
                 double visible = 0;
                 for (unsigned y = 24; y < 40; ++y) for (unsigned x = 24; x < 40; ++x)
                     visible += image.rgb[y*side+x].r/256;
-                const float fraction = 4*halfSide*halfSide/glm::pi<float>();
+                // Project the four square edges onto the unit sphere.
+                // Integrating (x dy - y dx)/2 along them gives the
+                // cosine-weighted area seen by a parallel receiver.
+                const float r = std::sin(angle), a = halfSide*r;
+                const float t = a/std::sqrt(1+a*a);
+                const float fraction = 4*t*std::atan(t)/(glm::pi<float>()*r*r);
                 const float expected = opening ? fraction : 1-fraction;
                 std::cout << "Solar disk area " << visible << ", expected " << expected
                           << ", distance " << distance << ", frames " << frames << '\n';
-                require(std::abs(visible-expected)<.04,"Single sun rays missed the center of the disk");
+                require(std::abs(visible-expected)<(frames==1 ? .005 : .04),
+                        "Visibility did not match the projected solar disk");
             }
         }
     }

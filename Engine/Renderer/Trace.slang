@@ -205,7 +205,9 @@ float sourceVisibility(float3 origin, float3 axis, float radiusOverDistance, flo
         float offset = distribute ? diskAzimuth(i,sampleCount) : float(i)*0.38196601125;
         float angle = 6.283185307 * (rotation + offset);
         float radius = radiusOverDistance * sqrt((float(i) + 0.5) / float(sampleCount));
-        float3 direction = normalize(axis + (cos(angle) * u + sin(angle) * v) * radius);
+        // A projected radius is sin(theta). Preserve the specified
+        // angular radius even for large disks.
+        float3 direction = axis * sqrt(max(0,1-radius*radius)) + (cos(angle)*u+sin(angle)*v)*radius;
         bool open;
         visible += beamVisibility(origin,direction,reach,open);
         potential = potential || open;
