@@ -21,9 +21,9 @@ void selectReceiversCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     uint4 map = tasks.Load4(16*task.x);
     uint address = (map.z & 0x7fffffffu) + task.y + lane;
     bool keep = lane < (task.z & 255u);
-    // Geometry and coverage are fixed throughout this update. Posed
-    // charts also carry running lamp history and must always advance.
-    if (keep && (map.y & 0x80000000u) == 0)
+    // A held rig can use its last receiver positions after the first
+    // dense resolve. Until then its lamp history must still advance.
+    if (keep && ((map.y & 0x80000000u) == 0 || (update.motion & settledPose) != 0))
         keep = movingLightAt(asfloat(receivers.Load3(32*address)));
 
     uint index = 0;

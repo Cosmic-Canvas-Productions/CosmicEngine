@@ -304,10 +304,18 @@ void SurfaceCache::map(Device& device, SurfaceFrame& frame, const RenderScene& s
                 for (auto index : lit) table[first+index].z |= 1u << 17;
         }
         if (prune) {
-            if (changed || (posed && (changes.local || sampledLast || !changes.lights.empty())) ||
-                (changes.local && changes.moved[draw.instanceSlot])) {
-                // The static receiver tree cannot prune a deformed shape.
-                // Revisit its cards even if only a different caster moved.
+            if (posed && !cap && !sampledLast) {
+                // A rigid edit can leave a character completely still.
+                // Its bind-pose chart tree is unsafe, but the live world
+                // bound contains every receiver. Include both light and
+                // blocker endpoints and always settle a sampled pose.
+                const auto& now = scene.records()[draw.instanceSlot];
+                const Bounds box{glm::vec3(now.lower),glm::vec3(now.upper)};
+                const auto affects = [&](const auto& region) { return region.affects(box); };
+                if (std::ranges::none_of(changes.beams,affects) &&
+                    std::ranges::none_of(changes.lights,affects)) continue;
+            }
+            if (posed || changed || (changes.local && changes.moved[draw.instanceSlot])) {
                 dirty.insert(dirty.end(),table.begin()+first,table.end());
                 texels += count;
             } else {
@@ -539,7 +547,10 @@ void SurfaceCache::prepare(Device& device, SurfaceFrame& frame, VkDescriptorSet 
     }
     frame.storage = storage;
     const auto paths = period == 8 ? 4u : period == 4 ? 8u : 0u;
-    lampRays = tracking && linkOffset && frame.posed && illumination.local.size() > paths/4 ? paths : 0;
+    // A rigid-only edit is not a new pose. Resolve affected characters
+    // immediately, without carrying the previous blocker into the estimate.
+    const bool posedMotion = tracking && (changes.shapeOnly || changes.mixed);
+    lampRays = posedMotion && linkOffset && frame.posed && illumination.local.size() > paths/4 ? paths : 0;
     // A held pose would otherwise retain its last stochastic shading
     // indefinitely. Resolve those receivers once, preserving bounces.
     settle = !recapture && sampledLast;
@@ -642,7 +653,12 @@ void SurfaceCache::record(VkCommandBuffer cmd, const SurfaceFrame& frame, std::s
         // An orbit can change sunLux without refreshing the local links.
         if (period > 1 && adaptiveBounces && linkOffset && !illumination.daylight.moving)
             push.motion |= 64u;
-        if (refineLights) push.motion |= compact ? 16u : 8u;
+        if (refineLights) {
+            push.motion |= compact ? 16u : 8u;
+            // Pure lamp motion can test held rigs too. The first frame
+            // after stochastic sampling still owes them a full resolve.
+            if (!replay && !sampledLast) push.motion |= 1024u;
+        }
         if (stationaryOffset && stationaryCount) {
             push.stationary = stationaryOffset | uint32_t(reuseStationary);
             push.firstMobile = stationaryCount;

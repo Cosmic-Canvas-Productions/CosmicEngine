@@ -9,6 +9,8 @@ struct SurfaceConstants {
 // The selector and dense hardware and software paths test the same
 // receiver, links and projection table, including their tolerance.
 static const uint compactShadowReplay = 512u;
+// A settled pose has a dense light solution and unchanged world positions.
+static const uint settledPose = 1024u;
 
 bool intersectsBeam(StructuredBuffer<uint4> cardMap, float3 p, uint index) {
     float4 lower = asfloat(cardMap[index]);

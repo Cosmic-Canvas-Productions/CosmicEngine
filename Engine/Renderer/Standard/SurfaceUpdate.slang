@@ -182,7 +182,7 @@ void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     // A pure light update can reuse the complete mapping. Mixed
     // updates can refine the CPU's replay list with the same test.
     // Both need this view's old lights to match the surface cache.
-    if ((update.motion & 8u) != 0 && fixedCard && !newMaterial) {
+    if ((update.motion & 8u) != 0 && (fixedCard || (update.motion & settledPose) != 0) && !newMaterial) {
         bool onlyLights = (update.motion & 3u) == 0 && update.sunHistory == 0;
         if ((onlyLights || relight) && !movingLightAt(readSurface(address).position)) {
             if (onlyLights) return;

@@ -12,6 +12,7 @@
 #include <cmath>
 #include <fstream>
 #include <iostream>
+#include <numeric>
 #include <stdexcept>
 
 namespace {
@@ -1272,6 +1273,95 @@ void constrainedShadows() {
     world.setVisible(prop,true);
     const auto shaded=sample(.0001f,false);
     require(shaded==sample(.0001f,true) && shaded!=bright,"Character missed an incoming lamp shadow");
+
+    // Leave the actual pose untouched. The only change is the blocker
+    // behind the eye, which must affect the very next submitted frame.
+    const auto renderHeld=[&] {
+        view.cut=view.resetTransport=false;
+        const auto display=renderer.renderMappedDisplay(view,world);
+        return std::vector<uint32_t>(display.begin(),display.end());
+    };
+    for (bool visible : {false,true}) {
+        world.setVisible(prop,visible);
+        const auto result=renderHeld();
+        const auto stats=renderer.sceneStats();
+        const auto reference=sample(.0001f,true);
+        const auto differences=std::inner_product(result.begin(),result.end(),reference.begin(),
+                                                  0u,std::plus<>(),std::not_equal_to<>());
+        std::cout << "Held pose with " << (visible ? "incoming" : "departing")
+                  << " prop, lamp rays " << stats.lampRays << ", changed pixels " << differences << std::endl;
+        require(reference!=shaded || visible,"Held reference did not see the light");
+        require(!differences && !stats.lampRays && stats.surfaceIteration>1,
+                "Rigid edit left a lamp shadow on a parked character");
+    }
+    world.setTransform(prop,placed(70));
+    renderHeld();
+    world.setVisible(prop,false);
+    renderHeld();
+    const auto remote=renderer.sceneStats();
+    require(remote.partialCapture && remote.capturedTexels==0 && remote.movingReceivers,
+            "A distant prop forced the entire parked rig to relight");
+}
+
+// Pause and resume a rig while a flashlight crosses the stationary
+// receiver. Compare the first dense resolve and both beam endpoints
+// with an independent renderer that always recaptures every chart.
+void heldLighting() {
+    const auto model=panels(true);
+    auto geometry=model.geometry();
+    const std::vector<MeshPrimitive> parts{model.primitive(0),model.primitive(1)};
+    geometry.deformation=std::make_shared<DeformationLayout>(
+        geometry.vertices,geometry.indices,parts,std::array{0u});
+    const auto programs=shaders(geometry);
+    for (auto mode : {RayMode::Automatic,RayMode::Software}) {
+        RenderScene scene({model.mesh(0),model.mesh(1)},parts,{opaque(0)},geometry.deformation,geometry.library);
+        scene.add(0,glm::mat4(1),std::array{0u});
+        const auto place=glm::translate(glm::mat4(1),{0,0,-1});
+        scene.add(1,glm::scale(place,glm::vec3(3)),std::array{0u});
+        RendererOptions opts;
+        opts.validate=true;
+        opts.optics=false;
+        opts.ambient=AmbientMode::Off;
+        opts.path=RenderPath::Visibility;
+        opts.rays=mode;
+        opts.gi=GlobalIllumination::SurfaceCache;
+        opts.debug=DebugView::CacheDirect;
+        opts.pipelineCacheDirectory="SunMapPipelines";
+        Renderer local(OffscreenTarget{96,64},geometry,programs,opts);
+        opts.localSurfaceUpdates=false;
+        Renderer full(OffscreenTarget{96,64},geometry,programs,opts);
+        // Keep a fixed light after the mobile one. Losing its random
+        // sample when the mobile source goes out of range is also a bug.
+        std::array lights{
+            PointLight{{-.8f,0,2},8,glm::vec3(120),.15f},
+            PointLight{{0,0,2},4,glm::vec3(3500),.02f,{},{{0,0,-1},.21f,.31f},true},
+            PointLight{{.5f,.5f,2},8,glm::vec3(240),.1f}};
+        View view{{0,0,3},{0,0,0},.8f};
+        view.lighting.sunLux=view.lighting.skyLux=0;
+        view.lighting.ev100=8;
+        view.lighting.points=lights;
+        std::vector<uint32_t> far;
+        for (unsigned step=0;step<35;++step) {
+            lights[1].position.x=.375f*std::abs(17.f-step);
+            const bool bend=step==1 || step==2 || step==30;
+            if (bend) {
+                std::array<DeformedVertex,4> pose{};
+                for (uint32_t i=0;i<4;++i)
+                    pose[i]={geometry.vertices[i].position+glm::vec3(.001f*step,0,0),{0,0,1}};
+                scene.setDeformation(0,pose);
+            }
+            const auto result=local.renderMappedDisplay(view,scene);
+            const auto stats=local.sceneStats();
+            const auto reference=full.renderMappedDisplay(view,scene);
+            require(std::ranges::equal(result,reference),"Held character disagreed with full beam capture");
+            if (step==6) far.assign(result.begin(),result.end());
+            if (step==17) require(!std::ranges::equal(result,far),"Beam did not light the held character");
+            if (step && !bend)
+                require(stats.receiverLightCulling && stats.relitLights==1 && !stats.lampRays,
+                        "Held poses lost local light culling");
+            if (bend) require(stats.lampRays,"Moving character did not resume lamp sampling");
+        }
+    }
 }
 
 // A single material slot owns two disconnected panels. Their coverage
@@ -1819,6 +1909,7 @@ void checkSunMap() {
     partitionedHits();
     collapsedReceivers();
     constrainedShadows();
+    heldLighting();
     const auto model = panels(false);
     const auto geometry = model.geometry();
     const auto traced = shaders(geometry);
