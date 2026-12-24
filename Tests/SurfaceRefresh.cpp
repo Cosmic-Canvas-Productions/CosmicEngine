@@ -739,6 +739,14 @@ void refreshGroups() {
            "Tiny or rejected chart allocated candidate storage");
     coverage.select(selected,0,transform,false,true,beams,&scratch);
     verify(selected == std::vector<uint32_t>({0,1,2}),"Scratch lost overlapping beam groups");
+    // A broad query can encompass the unused power-of-two tail.
+    // Neither single nor double-sided work may spill to the next draw.
+    for (bool paired : {false,true}) {
+        coverage.select(selected,0,transform,paired,true,beams,&scratch,true);
+        const auto tasks = paired ? 5u : 3u;
+        verify(selected.size()==tasks && selected.front()==0 && selected.back()==tasks-1 &&
+               std::ranges::is_sorted(selected),"Coarse shadow search crossed the chart boundary");
+    }
     const auto capacity = scratch.candidates.capacity();
     const PointLight testLamp{vec3(-.5f,.375f,0),1.5f,vec3(1),.05f};
     const cards::LightVolume lampRegion(testLamp);

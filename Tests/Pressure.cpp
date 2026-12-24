@@ -983,6 +983,29 @@ void constrainedShadows() {
     world.setVisible(prop,true);
     const auto revealedAgain=sample(2.25f,false);
     require(revealedAgain==sample(2.25f,true) && revealedAgain==covered,"Revealed rigid caster lost its shadow");
+
+    // Invert the roles. Even a nearly stationary animated receiver
+    // must lose its accumulated lamp shadow as soon as the prop leaves.
+    for (const auto person : crowd) world.remove(person);
+    world.add(0,glm::scale(glm::mat4(1),glm::vec3(3)),std::array{0u});
+    const std::array lamps{
+        PointLight{{-.2f,0,5},10,glm::vec3(5600),.02f},
+        PointLight{{ .2f,0,5},10,glm::vec3(5600),.02f},
+        PointLight{{0,.2f,5},10,glm::vec3(5600),.02f}};
+    view.lighting.points=lamps;
+    view.lighting.skyLux=view.lighting.sunLux=0;
+    view.lighting.ev100=8;
+    const auto dark=sample(0,true);
+    for (unsigned i=0;i<34;++i) sample(i%2 ? .0001f : -.0001f,false);
+    world.setVisible(prop,false);
+    const auto bright=sample(0,false);
+    const auto response=renderer.sceneStats();
+    require(response.lampRays && (renderer.info().rays!=RayMode::Hardware || response.fixedBouncePeriod>1),
+            "Mixed motion did not retain the warmed lighting schedule");
+    require(bright!=dark && bright==sample(0,true),"Rigid blocker left stale lamp history on a character");
+    world.setVisible(prop,true);
+    const auto shaded=sample(.0001f,false);
+    require(shaded==sample(.0001f,true) && shaded!=bright,"Character missed an incoming lamp shadow");
 }
 
 // A single material slot owns two disconnected panels. Their coverage

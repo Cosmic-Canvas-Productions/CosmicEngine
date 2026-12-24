@@ -27,7 +27,7 @@ struct SurfaceFrame {
     size_t entries{};
     bool lookupOnly{};
     uint64_t sceneId{}, revision{};
-    uint32_t groups{}, packets{}, texels{}, posed{}, motionCells{}, sunCells{};
+    uint32_t groups{}, packets{}, texels{}, posed{}, motionCells{}, sunCells{}, rigidBeams{};
 };
 
 // Lighting lives independently of the swapchain and camera. Each submission

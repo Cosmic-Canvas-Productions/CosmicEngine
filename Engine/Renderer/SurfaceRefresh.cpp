@@ -506,8 +506,8 @@ void Coverage::build(const SurfaceAtlas& atlas, std::span<const Vertex> vertices
 }
 
 void Coverage::select(std::vector<uint32_t>& result, uint32_t primitive, const glm::mat4& world,
-                      bool paired, bool masked, std::span<const Beam> beams, Scratch* scratch) const {
-    visitRegions(result,primitive,world,paired,masked,beams,scratch);
+                      bool paired, bool masked, std::span<const Beam> beams, Scratch* scratch, bool refineOnGpu) const {
+    visitRegions(result,primitive,world,paired,masked,beams,scratch,refineOnGpu);
 }
 
 void Coverage::selectLights(std::vector<uint32_t>& result, uint32_t primitive, const glm::mat4& world,
@@ -517,7 +517,7 @@ void Coverage::selectLights(std::vector<uint32_t>& result, uint32_t primitive, c
 
 template<class Region>
 void Coverage::visitRegions(std::vector<uint32_t>& result, uint32_t primitive, const glm::mat4& world,
-                           bool paired, bool masked, std::span<const Region> regions, Scratch* scratch) const {
+                           bool paired, bool masked, std::span<const Region> regions, Scratch* scratch, bool refineOnGpu) const {
     result.clear();
     const auto& tree = trees.at(primitive);
     if (!tree.count || regions.empty()) return;
@@ -538,15 +538,19 @@ void Coverage::visitRegions(std::vector<uint32_t>& result, uint32_t primitive, c
     for (size_t j = 0; j < regions.size(); ++j)
         if (regions[j].affects(root)) candidates.push_back(j);
     if (candidates.empty()) return;
+    // A second test at the exact receiver position can cheaply reject
+    // extra tasks. Bound CPU work by stopping four levels higher.
+    const auto span = refineOnGpu ? 16u*perTask : perTask;
     // A subgroup inherits only the regions that reached its parent. In-place
     // partitioning leaves the parent's complete set available to its sibling.
     auto visit = [&](auto& recurse, uint32_t node, uint32_t start, uint32_t length, size_t count) -> void {
         if (start >= tree.count) return;
         const auto receiver = transform(world,nodes[tree.first+node],padding);
-        if (length <= perTask) {
+        if (length <= span) {
             for (size_t j = 0; j < count; ++j) {
                 if (regions[candidates[j]].affects(receiver)) {
-                    result.push_back(start/perTask);
+                    const auto end = std::min(start+length,tree.count);
+                    for (auto k=start;k<end;k+=perTask) result.push_back(k/perTask);
                     break;
                 }
             }

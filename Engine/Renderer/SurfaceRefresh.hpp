@@ -105,13 +105,15 @@ public:
     // Keep scratch with the query, since coverage is shared by cameras.
     struct Scratch { std::vector<size_t> candidates; };
     void select(std::vector<uint32_t>& result, uint32_t primitive, const glm::mat4& world,
-                bool paired, bool masked, std::span<const Beam> beams, Scratch* scratch = nullptr) const;
+                bool paired, bool masked, std::span<const Beam> beams, Scratch* scratch = nullptr,
+                bool refineOnGpu = false) const;
     void selectLights(std::vector<uint32_t>& result, uint32_t primitive, const glm::mat4& world,
                       bool paired, bool masked, std::span<const LightVolume> lights, Scratch* scratch = nullptr) const;
 private:
     template<class Region>
     void visitRegions(std::vector<uint32_t>& result, uint32_t primitive, const glm::mat4& world,
-                      bool paired, bool masked, std::span<const Region> regions, Scratch* scratch) const;
+                      bool paired, bool masked, std::span<const Region> regions, Scratch* scratch,
+                      bool refineOnGpu = false) const;
     struct Tree {
         uint32_t first{}, leaves{}, count{};
         float padding{};

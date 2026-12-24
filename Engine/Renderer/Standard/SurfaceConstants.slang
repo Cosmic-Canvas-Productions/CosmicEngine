@@ -10,6 +10,30 @@ struct SurfaceConstants {
 // receiver, links and projection table, including their tolerance.
 static const uint compactShadowReplay = 512u;
 
+bool intersectsBeam(StructuredBuffer<uint4> cardMap, float3 p, uint index) {
+    float4 lower = asfloat(cardMap[index]);
+    float3 upper = asfloat(cardMap[index+1].xyz);
+    float3 a = asfloat(cardMap[index+2].xyz), b = asfloat(cardMap[index+3].xyz);
+    float3 ta = (p-upper)*a, tb = (lower.xyz-p)*b;
+    float3 first = max(select(a>0,ta,0),select(b>0,tb,0));
+    float3 last = min(select(a>0,lower.www,ta),select(b>0,lower.www,tb));
+    float entry = max(0,max(first.x,max(first.y,first.z)));
+    float exit = min(lower.w,min(last.x,min(last.y,last.z)));
+    return entry <= exit*(1+1e-5) + 1e-6;
+}
+
+// Capture and selection borrow the bounce grid offset for rigid slabs.
+// Unavailable optional data always keeps the broad CPU decision.
+bool inRigidShadow(StructuredBuffer<uint4> cardMap, float3 p, uint mask) {
+    if (update.motionCells == 0 || mask == 0) return true;
+    [loop] while (mask != 0) {
+        uint j = firstbitlow(mask);
+        mask &= mask-1;
+        if (intersectsBeam(cardMap,p,update.motionCells+4*j)) return true;
+    }
+    return false;
+}
+
 // Test only sources that have no permanent blocker. This is the same
 // finite-cone overlap used by cards::Beam::affects, here for one exact
 // world position. Near-parallel rays and shared light bits err toward
@@ -23,15 +47,7 @@ uint touchedSources(StructuredBuffer<uint4> cardMap, float3 p, uint sources, boo
         uint2 group = cardMap[table+bit].xy;
         [loop] for (uint j = 0; j < group.y; ++j) {
             uint index = table + group.x + j*4;
-            float4 lower = asfloat(cardMap[index]);
-            float3 upper = asfloat(cardMap[index+1].xyz);
-            float3 a = asfloat(cardMap[index+2].xyz), b = asfloat(cardMap[index+3].xyz);
-            float3 ta = (p-upper)*a, tb = (lower.xyz-p)*b;
-            float3 first = max(select(a>0,ta,0),select(b>0,tb,0));
-            float3 last = min(select(a>0,lower.www,ta),select(b>0,lower.www,tb));
-            float entry = max(0,max(first.x,max(first.y,first.z)));
-            float exit = min(lower.w,min(last.x,min(last.y,last.z)));
-            if (entry <= exit*(1+1e-5) + 1e-6) {
+            if (intersectsBeam(cardMap,p,index)) {
                 affected |= 1u << bit;
                 if (firstOnly) return affected;
                 break;

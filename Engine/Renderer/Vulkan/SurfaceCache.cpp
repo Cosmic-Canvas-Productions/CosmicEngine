@@ -213,6 +213,8 @@ void SurfaceCache::map(Device& device, SurfaceFrame& frame, const RenderScene& s
                        (changes.local ? !changes.shapeOnly : textures || !changes.lights.empty());
     uint32_t address = 0, texels = 0, active = 0;
     frame.posed = 0;
+    const bool refineRigid = changes.mixed && selectInvalidated && !changes.beams.empty() &&
+                             changes.beams.size() <= 32;
     for (size_t i = 0; i < draws.size(); ++i) {
         const auto& draw = draws[i];
         const bool posed = scene.deformation() && scene.deformation()->section(draw.primitiveIndex);
@@ -251,23 +253,45 @@ void SurfaceCache::map(Device& device, SurfaceFrame& frame, const RenderScene& s
         const size_t first = table.size();
         const auto layer = scene.materials()[draw.materialIndex].parameters.x;
         const bool changed = textures && textures->changedSince(uint32_t(layer),textureRevision);
-        const uint32_t cap = changed ? 1u : changes.local ? changes.moved[draw.instanceSlot] : 0u;
+        // A rigid attachment may share a slot with an animated section.
+        // Its own chart moved only if the instance transform changed.
+        const bool moved = changes.local && (posed || shown || poses[draw.instanceSlot].world != transform);
+        const uint32_t cap = changed ? 1u : moved ? changes.moved[draw.instanceSlot] : 0u;
+        // A moving prop can cast a new shadow on an otherwise stable
+        // character. Test both endpoints before blending lamp history
+        // or reducing any solar samples on that character.
+        uint32_t mask = 0;
+        if (changes.mixed && (posed || (refineRigid && mixedReplay && !cap))) {
+            const auto& now = scene.records()[draw.instanceSlot];
+            const Bounds box{glm::vec3(now.lower),glm::vec3(now.upper)};
+            for (size_t j=0;j<changes.beams.size();++j) {
+                const auto& beam = changes.beams[j];
+                if (!beam.affects(box) && !(posed && beam.affects(poses[draw.instanceSlot].box))) continue;
+                if (!refineRigid) { mask = ~0u; break; }
+                mask |= 1u << uint32_t(j);
+            }
+        }
+        const bool relightPose = posed && (shown || mask);
+        // Built-in shaders can use the scale word as a mask for the
+        // small rigid table. Custom shaders retain the original value.
+        const uint32_t extra = refineRigid ? mask : std::bit_cast<uint32_t>(scale/r.density);
         for (uint32_t t = 0; t < count; t += groupSize) {
             // Low byte is the lane count. Bits 8..15 limit history.
             // Bit 16 forces fresh material and visibility at this task.
-            const uint32_t work = std::min(count-t,groupSize) | (cap << 8) | (uint32_t(changed) << 16);
-            table.push_back({uint32_t(i), t, work, std::bit_cast<uint32_t>(scale / r.density)});
+            const uint32_t work = std::min(count-t,groupSize) | (cap << 8) |
+                                  (uint32_t(changed) << 16) | (uint32_t(relightPose) << 18);
+            table.push_back({uint32_t(i), t, work, extra});
         }
         // A moved rigid occluder can expose a receiver with no previous
         // link to that light. Force a new visibility proof for the moved
         // object and for groups touched by either endpoint. Other fixed
         // receivers can replay just the deforming shadow casters.
-        if (mixedReplay && !posed && !changed) {
+        if (mixedReplay && !posed && !changed && (cap || !refineRigid || mask)) {
             if (cap) {
                 for (auto k=first;k<table.size();++k) table[k].z |= 1u << 16;
             } else {
                 lookup->coverage.select(selected,draw.primitiveIndex,transform,sides==2,draw.masked,
-                                        changes.beams,&scratch);
+                                        changes.beams,&scratch,refineRigid);
                 for (auto index : selected) table[first+index].z |= 1u << 16;
             }
         }
@@ -326,6 +350,15 @@ void SurfaceCache::map(Device& device, SurfaceFrame& frame, const RenderScene& s
         clipSources = true;
         table.insert(table.end(),changes.projections.begin(),changes.projections.end());
     }
+    frame.rigidBeams = 0;
+    const size_t planes = 4*changes.beams.size();
+    if (refineRigid && table.size()+planes+(priority ? gridEntries : 0)<=limit) {
+        frame.rigidBeams = uint32_t(table.size());
+        for (const auto& beam : changes.beams) {
+            const auto slab = beam.planes();
+            table.insert(table.end(),slab.begin(),slab.end());
+        }
+    }
     frame.motionCells = 0;
     if (priority) {
         const auto cells = cards::motionCells(changes.deformation);
@@ -351,7 +384,7 @@ void SurfaceCache::map(Device& device, SurfaceFrame& frame, const RenderScene& s
         selection = {};
         clipSources = false;
         if (reserveQueue) compact = refineLights = false;
-        frame.motionCells = frame.sunCells = 0;
+        frame.rigidBeams = frame.motionCells = frame.sunCells = 0;
     }
     reserveMap(device,frame,required);
     frame.sceneId = 0;
@@ -418,7 +451,8 @@ void SurfaceCache::prepare(Device& device, SurfaceFrame& frame, VkDescriptorSet 
     // secondary bounce and use the same schedule with full recapture.
     const auto& clouds = sun.atmosphere.clouds;
     const bool animatedSun = sun.moving || (clouds.moving && clouds.coverage > 0);
-    poseHistory = tracking && changes.shapeOnly && !newTextures && !changedLights && !animatedSun && age != 0;
+    poseHistory = tracking && (changes.shapeOnly || (changes.mixed && selectInvalidated)) &&
+                  !newTextures && !changedLights && !animatedSun;
     fixedPeriod = adaptiveBounces && poseHistory && age >= warmup ? std::min(period,4u) : 1u;
     replay = local && linkOffset && changes.local && (changes.shapeOnly || changes.mixed) &&
              (!newTextures || remap);
@@ -581,6 +615,9 @@ void SurfaceCache::record(VkCommandBuffer cmd, const SurfaceFrame& frame, std::s
         // Task bit 16 and motion bit 1 already force a material and
         // visibility rebuild. This invalidation belongs to capture only.
         if (mixedReplay) push.motion |= 2u;
+        // The bounce grid is not read during capture. Use that push
+        // word for the optional rigid projection table instead.
+        if (tracking) push.motionCells = frame.rigidBeams;
         push.links = linkOffset | uint32_t(replay) | (uint32_t(clipSources)<<1);
         push.lampRays = lampRays;
         if (shadowReplay) push.replayOffset = replayOffset;

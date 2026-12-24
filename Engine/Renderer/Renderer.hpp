@@ -157,6 +157,9 @@ struct RayShaders {
     bool partitionedTriangles{};
     // The hardware motion selector retains fixed tasks with bit 16
     // set even when a previous blocker suppressed all their links.
+    // With simultaneous rigid and deforming motion it also supports
+    // the rigid beam mask in task.w, capture's optional table in
+    // motionCells and per-receiver history invalidation in bit 18.
     bool selectInvalidated{};
 };
 

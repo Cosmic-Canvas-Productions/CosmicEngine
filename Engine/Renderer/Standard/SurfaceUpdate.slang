@@ -135,7 +135,7 @@ void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         if (active) prior = outgoing[address];
         // Keep posed cards and both halves of sheets on the same tick.
         // Only single-sided groups may diverge before the sheet barrier.
-        bool fixedReceiver = (map.y & movingCard) == 0 && !paired;
+        bool fixedReceiver = (map.y & movingCard) == 0 && !paired && (task.z & 0xff00u) == 0;
         uint motion = update.motion & ~measurePoses;
         if ((motion == 0 || (motion == 1 && fixedReceiver)) &&
             !variableSun() && update.period > 1 && sampleIndex >= update.warmup) {
@@ -166,8 +166,7 @@ void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     uint linkAddress = (update.links & ~3u) + address*4;
     bool fixedCard = (map.y & movingCard) == 0;
     if (update.movingOnly != 0 && fixedCard) return;
-    // A material can flip the shading normal and change visibility
-    // candidates. Rebuild its links even when only the cloth moved.
+    // Rebuild links on a material edit or a changed rigid shadow.
     bool newMaterial = (update.motion & 2u) != 0 && (task.z & 65536u) != 0;
     bool relight = (update.motion & 4u) != 0 && (task.z & 131072u) != 0;
 #ifndef COSMIC_SOFTWARE
@@ -241,11 +240,17 @@ void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     // partial replay. Posed attachments use the spare link word for a
     // running estimate of incident local light, independent of the sun.
     bool keepLamp = !fixedCard && update.links != 0 && update.period > 1;
-    bool stochastic = keepLamp && update.lampRays != 0;
+    // Bit 18 marks an animated receiver in a changed rigid shadow.
+    // Replace its local lamp estimate immediately, even at rest.
+    bool relightPose = (update.motion & 1u) != 0 && (task.z & 262144u) != 0;
+    if (relightPose && !fresh)
+        relightPose = inRigidShadow(cardMap,texel.position,task.w) ||
+                      inRigidShadow(cardMap,readSurface(address).position,task.w);
+    bool stochastic = keepLamp && update.lampRays != 0 && !relightPose;
     bool measure = !fixedCard && (update.motion & measurePoses) != 0;
     float retention = 0;
     uint priorSun = 0;
-    if (!fresh && (stochastic || measure))
+    if (!fresh && !relightPose && (stochastic || measure))
         retention = lampRetention(texel.position,m.n,address,(update.motion & 4u) != 0,priorSun);
     // Only the posed lamp path is eligible for early termination.
     // The lamp resolve also restores full solar quality on pause.
@@ -371,7 +376,7 @@ void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     // At most 13.5 mm per step. A half-rate history of 12 estimates
     // spans the same 24 steps and less than the 35 cm travel bound.
     if (stable) cap = halfRate ? 12u : 24u;
-    if ((update.motion & measurePoses) != 0 && (map.y & movingCard) == 0) cap = 32;
+    if ((update.motion & measurePoses) != 0 && (map.y & movingCard) == 0 && localCap == 0) cap = 32;
     if (update.sunHistory != 0) cap = min(cap,update.sunHistory);
     if ((update.motion & 4u) != 0) cap = min(cap,6u);
     uint count = min((prior.samples >> 24)+1u,cap);
