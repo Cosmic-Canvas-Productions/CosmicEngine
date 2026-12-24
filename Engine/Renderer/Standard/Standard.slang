@@ -178,7 +178,15 @@ float filteredRoughness(float rough, float3 normal, float3 nx, float3 ny, float 
 }
 
 float3 validShadingNormal(float3 n, float3 face, float3 view) {
-    return dot(n,view) > 0.0001 && dot(n,face) >= 0.01 ? n : face;
+    // Do not discard the whole tangent component when quantization
+    // puts a normal just outside the disk or it crosses the silhouette.
+    // The face points toward the viewer, so lifting toward the view
+    // cannot undo the first correction.
+    float nf = dot(n,face), nv = dot(n,view);
+    if (nf >= 0.01 && nv >= 0.0001) return n;
+    n += face * max(0,0.01-nf);
+    n += view * max(0,0.0001-dot(n,view));
+    return dot(n,n) > 1e-12 ? normalize(n) : face;
 }
 
 [shader("fragment")]

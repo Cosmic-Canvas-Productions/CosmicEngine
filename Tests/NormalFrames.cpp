@@ -19,7 +19,9 @@ using Texel = std::array<uint8_t,4>;
 
 constexpr unsigned side = 64;
 constexpr Texel white{255,255,255,255};
-constexpr std::array maps{Texel{195,128,168,0},Texel{128,202,168,0},Texel{87,188,168,0}};
+enum : uint32_t { rimInside = 3, rimOutside, diagonal };
+constexpr std::array maps{Texel{195,128,168,0},Texel{128,202,168,0},Texel{87,188,168,0},
+                          Texel{254,128,168,0},Texel{255,128,168,0},Texel{218,128,168,0}};
 
 struct Result {
     std::string path = (std::filesystem::temp_directory_path()/("cosmic-normal-"+
@@ -88,7 +90,7 @@ void checkFrames(RenderPath path) {
             world->setTransform(receiver,transform);
             View view{{.14f,.02f,frame.back ? -2.f : 2.f},{0,0,0},.42f,0};
             view.cut = true;
-            for (uint32_t i = 0; i < (mesh ? 1u : maps.size()); ++i) {
+            for (uint32_t i = 0; i < (mesh ? 1u : rimInside); ++i) {
                 world->setMaterial(receiver,0,i);
                 if (!renderer.render(view,*world,file.path.c_str()))
                     throw std::runtime_error("Missing surface normal image");
@@ -108,6 +110,39 @@ void checkFrames(RenderPath path) {
                     }
                 }
                 ++tested;
+            }
+        }
+        // At the rim of a two-channel UNORM map the last code can be
+        // just outside the unit disk. Also sweep through the view
+        // horizon of a 45-degree perturbation, on both faces and UV signs.
+        if (!mesh) for (float sign : {-1.f,1.f}) for (float face : {-1.f,1.f}) {
+            glm::mat4 transform(1);
+            transform[0].x = sign;
+            world->setTransform(receiver,transform);
+            const auto sample = [&](uint32_t material, float angle) {
+                const auto a = glm::radians(angle);
+                const vec3 eye{-sign*std::sin(a),0,face*std::cos(a)};
+                View view{2.f*eye,{0,0,0},.2f,0};
+                view.cut = true;
+                world->setMaterial(receiver,0,material);
+                if (!renderer.render(view,*world,file.path.c_str()))
+                    throw std::runtime_error("Missing steep normal image");
+                const LinearCapture capture(file.path,side,side);
+                const auto n = 2.f*capture.rgb[32*side+32]-1.f;
+                if (!(sign*n.x>.59f && face*n.z>.007f && glm::dot(n,eye)>-.004f &&
+                      std::abs(glm::length(n)-1)<.003f))
+                    throw std::runtime_error("Steep normal left the visible hemisphere or snapped flat");
+                return n;
+            };
+            const auto edge = sample(rimInside,0);
+            if (!(glm::length(edge-sample(rimOutside,0))<.15f))
+                throw std::runtime_error("Discontinuous normal at the map boundary");
+            auto prior = sample(diagonal,39);
+            for (int angle = 40; angle <= 51; ++angle) {
+                const auto n = sample(diagonal,float(angle));
+                if (!(glm::length(n-prior)<.035f))
+                    throw std::runtime_error("Discontinuous normal across the view horizon");
+                prior = n;
             }
         }
         world->remove(receiver);
