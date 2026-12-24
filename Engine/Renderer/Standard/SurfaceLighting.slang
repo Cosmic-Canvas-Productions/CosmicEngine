@@ -5,6 +5,12 @@
 #include "SurfaceCache.slang"
 #include "Scattering.slang"
 
+float3 cardFresnel(RayMaterial m, float wet) {
+    float3 f0 = lerp(float3(0.04),m.albedo,m.metal);
+    if (wet > 0) f0 = lerp(f0,float3(dielectricFresnel(1,grid[0].filmRecycle.w)),wet);
+    return f0;
+}
+
 float3 averageScattering(RayMaterial m, out float3 transmitted, out float3 single) {
     single = 0;
     transmitted = 0;
@@ -216,9 +222,8 @@ void addEmitters(inout float3 irradiance, float3 p, RayMaterial m, uint count,
 #endif
 
 float3 uncoveredHemisphere(RayMaterial m, float3 p, uint points, inout SampleSequence rng,
-                           out float3 lamps) {
+                           out float3 lamps, out float3 skyLight, out float solarVisibility) {
     uint links;
-    float solarVisibility;
     float3 value = cacheSun(p,m,rng,1,solarVisibility,0xffffffffu,links) / pi;
     SurfaceBRDF b = (SurfaceBRDF)0;
     b.n = m.n;
@@ -226,9 +231,10 @@ float3 uncoveredHemisphere(RayMaterial m, float3 p, uint points, inout SampleSeq
     lamps = offscreenLights(b,p,m.face,points,rng,true);
     value += lamps;
     float3 sky = cosineDirection(m.n,nextPair(rng));
+    skyLight = 0;
     if (dot(m.face,sky) > 0)
-        value += skyValue(sky)*pathBeam(p,sky,150)*beamVisibility(rayStart(p,m.face),sky,150);
-    return value;
+        skyLight = skyValue(sky)*pathBeam(p,sky,150)*beamVisibility(rayStart(p,m.face),sky,150);
+    return value + skyLight;
 }
 
 // Trace the relevant hemispheres on a miss, including the opposite
@@ -237,17 +243,26 @@ float3 fallbackLight(RayContact hit, float3 p, float3 d, uint points, inout Samp
     RayMaterial m = rayMaterial(hit,d,clamp(0.02*hit.t,0.005,0.16));
     // Mesh lights are integrated explicitly at the receiving vertex.
     if (m.kind == 5) return 0;
-    float3 lamps;
-    float3 incident = uncoveredHemisphere(m,p,points,rng,lamps);
+    bool sheet = sheetKind(m.kind);
+    float wet = sheet ? 0 : m.layer;
+    if (wet > 0) m.n = normalize(lerp(m.n,m.face,wet*(1-grid[0].film.w)));
+    float3 lamps, sky;
+    float visible;
+    float3 incident = uncoveredHemisphere(m,p,points,rng,lamps,sky,visible);
     float3 back, single;
     float3 front = averageScattering(m,back,single);
-    // Match the resident card. The hemispherical single-scatter average
-    // applies to lamps only. Sheets already include it in front.
     float3 value = front*incident + single*lamps;
-    if (sheetKind(m.kind) && any(back > 0)) {
+    if (!sheet) {
+        // Match broadReflectance for sky and preserve the directional
+        // solar lobe. The one-sample cacheSun already includes weather.
+        float3 f0 = cardFresnel(m,wet);
+        float3 reflected = singleAlbedo(f0,ggxResponse(1,m.rough).zw);
+        value += (min(0.999,front+reflected)-front)*sky;
+        value += solarReflection(m.n,f0,m.rough,d,visible);
+    } else if (any(back > 0)) {
         m.face = -m.face;
         m.n = -m.n;
-        value += back*uncoveredHemisphere(m,p,points,rng,lamps);
+        value += back*uncoveredHemisphere(m,p,points,rng,lamps,sky,visible);
     }
     return value;
 }

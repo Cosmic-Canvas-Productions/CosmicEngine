@@ -181,11 +181,11 @@ void chartTest(RenderPath path, RayMode ray, bool cache, unsigned workers, bool 
     std::cout << "Releasing spotlight renderer, path " << int(path) << std::endl;
 }
 
-// The light faces away from the visible matte card. The only path to
+// The lamp faces away from the visible matte card. The only lamp path to
 // the camera goes via the conductor behind the eye. Give the conductor
 // more texels than the small budget can hold, keeping the matte card
-// resident. Missing GI coverage must not discard the metal's lamp lobe.
-std::array<double,2> reflectedSpot(uint32_t budget) {
+// resident. Missing GI coverage must retain metal reflections from all sources.
+std::array<double,6> reflectedConductor(uint32_t budget) {
     constexpr float s = .25f;
     const std::array<Vertex,4> cardVertices{{
         {{-s,-s,0},{0,0,1},{0,0}},{{s,-s,0},{0,0,1},{1,0}},
@@ -240,7 +240,18 @@ std::array<double,2> reflectedSpot(uint32_t budget) {
             "Conductor residency test failed to exercise both paths");
     require(coated > .025*mean && coated < .20*mean && std::abs(partial-.5*(mean+coated)) < .04*mean,
             "The projected lamp response did not follow water coverage");
-    return {mean,coated};
+    // The matte card faces away from the sun. Direct solar energy
+    // must reach it via the conductor, even without a resident chart.
+    view.lighting.points = {};
+    view.lighting.daylight.direction = glm::normalize(glm::vec3(.45f,0,0)-axis);
+    view.lighting.sunLux = 1500;
+    const auto sun = reflected(0), wetSun = reflected(1);
+    view.lighting.sunLux = 0;
+    view.lighting.skyLux = 1500;
+    const auto sky = reflected(0), wetSky = reflected(1);
+    std::cout << "Conductor budget " << budget << " MiB, sun " << sun << ", wet sun " << wetSun
+              << ", sky " << sky << ", wet sky " << wetSky << std::endl;
+    return {mean,coated,sun,wetSun,sky,wetSky};
 }
 
 // Exercise the exact FP32 irradiance checkpoint. A 64-light list can
@@ -334,11 +345,11 @@ Images checkpointSeries(RayMode ray, bool local, bool constrained) {
 void checkStationaryLights() {
     SDL_SetMainReady();
     if (!SDL_Init(0)) throw std::runtime_error(SDL_GetError());
-    const auto resident = reflectedSpot(8);
-    const auto missing = reflectedSpot(1);
+    const auto resident = reflectedConductor(8);
+    const auto missing = reflectedConductor(1);
     for (size_t i=0;i<resident.size();++i)
         require(resident[i] > .0001 && std::abs(missing[i]/resident[i]-1) < .15,
-                "Missing surface chart changed the conductor reflected lamp energy");
+                "Missing surface chart changed the reflected conductor radiance");
     for (const auto ray : {RayMode::Automatic,RayMode::Software}) {
         const auto reference = checkpointSeries(ray,false,false);
         for (bool constrained : {false,true}) {

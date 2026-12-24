@@ -287,9 +287,7 @@ void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         texel.diffuse |= sheetBit;
         texel.specular = packDiffuse(transmission) | ((offset & 1u) != 0 ? sheetBit : 0u);
     } else {
-        float3 f0 = lerp(float3(0.04),m.albedo,m.metal);
-        if (wet > 0) f0 = lerp(f0,float3(dielectricFresnel(1,grid[0].filmRecycle.w)),wet);
-        texel.specular = packDiffuse(f0);
+        texel.specular = packDiffuse(cardFresnel(m,wet));
     }
     // A small displacement and consistent normals permit a longer
     // history even if another joint on this mesh moved quickly.
@@ -332,15 +330,16 @@ void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         float3 axis = n;
         if (sheet) axis = nextPair(rng).x < 0.5 ? back : n;
         float3 d = cosineDirection(axis,xi);
-        float3 incident = 0;
-        if (dot(face,d) > 0) incident = incidentRadiance(origin,d,update.points,update.iteration == 0,rng);
+        // Keep only the normalized mixture weights live over traversal.
+        float2 weight = float2(1,0);
         if (sheet) {
             float a = saturate(dot(n,d)), b = saturate(dot(back,d));
-            float norm = 2/max(a+b,1e-8);
-            opposite = incident*(b*norm);
-            incident *= a*norm;
+            weight = float2(a,b)*(2/max(a+b,1e-8));
         }
-        radiance = broadReflectance(texel)*incident;
+        float3 incident = 0;
+        if (dot(face,d) > 0) incident = incidentRadiance(origin,d,update.points,update.iteration == 0,rng);
+        opposite = incident*weight.y;
+        radiance = broadReflectance(texel)*(incident*weight.x);
     }
     if (paired) {
         // Dispatches start on pair boundaries. The last group must reach
