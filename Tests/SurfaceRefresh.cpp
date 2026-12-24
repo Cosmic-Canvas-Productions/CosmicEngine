@@ -887,5 +887,10 @@ void checkSurfaceRefresh() {
            "Missing previous or current occluder envelope");
     for (auto& i : live) i.world[3].x = 5;
     verify(!cards::compare(previous,live,lights).local,"Widespread edit did not choose dense refresh");
+    previous[0].affectsTransport=false;
+    const auto sparse=cards::compare(previous,live,lights);
+    verify(sparse.local && !sparse.moved[0] && sparse.moved[1],"Non-caster used a rigid motion slot");
+    live[0].identity.w=2;
+    verify(cards::compare(previous,live,lights).local,"Hiding a non-caster used a rigid motion slot");
     std::cout << "Surface changes, 16000 finite rays, 16000 light volumes and paired task pruning passed\n";
 }

@@ -270,7 +270,7 @@ Changes compare(std::span<const Pose> previous, std::span<const InstanceData> cu
     changes.shapeOnly = !shapes.empty();
     for (size_t i = 0; i < current.size(); ++i) {
         const auto& now = current[i];
-        if (!now.identity.w) continue;
+        if (!now.identity.w || !previous[i].affectsTransport) continue;
         if (!shapes.empty() && now.identity.z >= shapes.size()) return {};
         const auto shape = shapes.empty() ? MeshChange{} : shapes[now.identity.z];
         if (previous[i].hidden || !now.visible()) {

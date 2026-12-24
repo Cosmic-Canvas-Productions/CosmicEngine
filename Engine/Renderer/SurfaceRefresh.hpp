@@ -63,6 +63,8 @@ struct Pose {
     Bounds box;
     MeshChange shape{};
     bool hidden{};
+    // Stable for this instance until its material bindings change.
+    bool affectsTransport{true};
 };
 struct Changes {
     // Zero for stationary slots, otherwise the maximum number of bounce

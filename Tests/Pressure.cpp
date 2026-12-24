@@ -1311,6 +1311,71 @@ void partitionedHits() {
     std::cout << "Partitioned ray identity, coverage, mirror and pane edits passed\n";
 }
 
+// Camera-only draws may still need a new ray hierarchy. They never
+// participate in the cached light field. A transparent pane does.
+void decorativeMotion() {
+    const auto model=panels(true);
+    auto geometry=model.geometry();
+    geometry.opaqueQueries=false;
+    auto prop=opaque(0);
+    prop.castShadow=false;
+    RenderScene world({model.mesh(0),model.mesh(1)},{model.primitive(0),model.primitive(1)},
+                      {opaque(0),prop,decal(0),glass(0,{.absorption=150})},{},geometry.library);
+    world.add(0,glm::mat4(1),std::array{0u});
+    const auto at=[](float x) { return glm::translate(glm::mat4(1),{x,0,1}); };
+    const auto pane=world.add(1,at(5),std::array{3u});
+    std::array<InstanceHandle,12> props;
+    for (unsigned i=0;i<props.size();++i)
+        props[i]=world.add(1,at(3+float(i)),std::array{1u+(i&1u)});
+    const auto move=[&](float x) {
+        for (unsigned i=0;i<props.size();++i) world.setTransform(props[i],at(x+float(i)));
+    };
+    RendererOptions opts;
+    opts.validate=true;
+    opts.optics=false;
+    opts.ambient=AmbientMode::Off;
+    opts.antialiasing=AntiAliasing::Off;
+    opts.path=RenderPath::Visibility;
+    opts.gi=GlobalIllumination::SurfaceCache;
+    opts.debug=DebugView::CacheDirect;
+    opts.pipelineCacheDirectory="SunMapPipelines";
+    Renderer renderer(OffscreenTarget{64,64},geometry,shaders(geometry),opts);
+    View view{{0,0,.4f},{0,0,0},.6f};
+    view.lighting.daylight.direction={0,0,1};
+    view.lighting.skyLux=0;
+    view.lighting.sunLux=3500;
+    File file;
+    file.name+=".exr";
+    const auto read=[&] {
+        require(renderer.render(view,world,file.name.c_str()),"Missing decorative motion frame");
+        return LinearCapture(file.name,64,64).rgb;
+    };
+    const auto clear=read();
+    move(0);
+    world.setVisible(props[1],false);
+    require(read()==clear,"A non-caster blocked sunlight");
+    const auto unchanged=renderer.sceneStats();
+    std::cout << "Decorative capture " << unchanged.capturedTexels << '/' << unchanged.surfaceTexels
+              << ", iteration " << unchanged.surfaceIteration << '\n';
+    require(!unchanged.capturedSurfaces && unchanged.surfaceIteration==2 && unchanged.raySceneBuilt,
+            "Camera-only motion restarted surface lighting");
+    move(-13);
+    world.setVisible(props[1],true);
+    world.setTransform(pane,at(0));
+    const auto dark=read();
+    require(dark!=clear && renderer.sceneStats().surfaceIteration==3,"Missed a moving pane in a crowd");
+    view.resetTransport=true;
+    require(read()==dark,"Local pane lighting differed from full capture");
+    view.resetTransport=false;
+    world.setVisible(pane,false);
+    move(0);
+    require(read()==clear,"Hiding the pane retained an obsolete blocker");
+    world.setMaterial(props[0],0,0);
+    require(read()!=clear && renderer.sceneStats().surfaceIteration==1,"Shadow material change was ignored");
+    world.setTransform(props[0],at(4));
+    require(read()==clear,"Moving a newly opaque prop left a stale shadow");
+}
+
 // The camera lies between a receiver and an alpha-cutout blocker. Its
 // direct card sees only the sun. An unrelated posed mesh exercises
 // cached blocker links when the texture edit coincides with motion.
@@ -1637,6 +1702,7 @@ void volumeBounce() {
 // both paths produce the same image, including a change in sun direction
 // and switching to the reference camera on the same renderer.
 void checkSunMap() {
+    decorativeMotion();
     grazingSun();
     offsetShadows();
     solarArea();

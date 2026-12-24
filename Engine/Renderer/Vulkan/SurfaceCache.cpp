@@ -422,9 +422,17 @@ void SurfaceCache::prepare(Device& device, SurfaceFrame& frame, VkDescriptorSet 
     uint64_t changedLights = 0;
     const bool reset = recapture || scene.id() != sceneId || topology != scene.topologyRevision() ||
                        !illumination.tracks(lights,&changedLights) || layer != fog;
-    const bool sceneChanged = revision != scene.worldRevision();
+    bool sceneChanged = revision != scene.worldRevision();
     if (!reset && sceneChanged)
         changes = cards::compare(poses,scene.records(),lights,scene.meshChanges());
+    // A non-caster or a decal can still need motion vectors and fresh
+    // camera rays. Preserve reprojection without recapturing lighting or
+    // disrupting a pending final update of the last animated pose.
+    cameraOnly = changes.local && std::ranges::all_of(changes.moved,[](uint8_t cap) { return cap == 0; });
+    if (cameraOnly) {
+        changes = {};
+        sceneChanged = false;
+    }
     tracking = age > 0 && changes.local;
     movingLights = age && !reset && (!sceneChanged || changes.local) ? changedLights : 0;
     // Compare with the last successful GI dispatch, even if several
@@ -506,10 +514,17 @@ void SurfaceCache::prepare(Device& device, SurfaceFrame& frame, VkDescriptorSet 
     if (recapture && !solarOnly) {
         pending.clear();
         pending.reserve(scene.records().size());
+        const bool sameBindings = scene.id() == sceneId && topology == scene.topologyRevision() &&
+                                  poses.size() == scene.records().size();
         for (const auto& r : scene.records()) {
             const auto shape = r.identity.w && !scene.meshChanges().empty() ? scene.meshChanges()[r.identity.z] : MeshChange{};
-            pending.push_back({r.world,{glm::vec3(r.lower),glm::vec3(r.upper)},shape,!r.visible()});
+            const bool affects = sameBindings && poses[pending.size()].affectsTransport;
+            pending.push_back({r.world,{glm::vec3(r.lower),glm::vec3(r.upper)},shape,!r.visible(),affects});
         }
+        // Match transportMask even for currently hidden draws. Revealing
+        // a pane affects the field although it has no opaque shadow bit.
+        if (!sameBindings) for (const auto& draw : draws)
+            if (draw.castShadow || draw.pane) pending[draw.instanceSlot].affectsTransport = true;
     }
     frame.sunCells = 0;
     if (frame.lookupOnly || frame.storage != storage || changes.local || remap || (movingLights && !receiverOnly) ||

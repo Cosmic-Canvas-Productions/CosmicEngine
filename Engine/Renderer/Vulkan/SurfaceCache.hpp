@@ -63,7 +63,7 @@ public:
     // new probe grid without touching chart data or surface storage.
     void setMedium(Device& device, uint32_t volumeTile);
     uint32_t iteration() const { return recapture && !tracking && !solarHistory && !remap && !movingLights ? 0u : age; }
-    bool trackingMotion() const { return tracking; }
+    bool trackingMotion() const { return tracking || cameraOnly; }
 
 private:
     void bind(Device& device, SurfaceFrame& frame, VkDescriptorSet set, bool shared);
@@ -99,7 +99,7 @@ private:
     uint64_t topology{};
     uint64_t movingLights{};
     bool refineLights{}, compact{};
-    bool local{}, tracking{}, replay{}, mixedReplay{}, clipSources{};
+    bool local{}, tracking{}, cameraOnly{}, replay{}, mixedReplay{}, clipSources{};
     uint32_t linkOffset{}, lampRays{};
     // The direct estimator has its own short retention test. Give High
     // two full eight-ray cycles before adapting weak moving sources.
