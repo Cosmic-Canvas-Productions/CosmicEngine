@@ -105,6 +105,7 @@ internal sealed partial class WorldView
     }
     private void UpdateCadence()
     {
+        ResetRate();
         lastBucket=null;
         bool fast=!disposed && displayWindow is {WindowState:not WindowState.Minimized} && Area.IsEffectivelyVisible && FrameLimit>60;
         if (fast==requestedFast) return;

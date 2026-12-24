@@ -148,29 +148,42 @@ internal sealed partial class WorldView
         ReleaseInput();
     }
 
+    private void ResetRate()
+    {
+        rateStart=statsTime=0;
+        rateFrames=0;
+        Rate=0;
+    }
+
     private void Record(RenderQueue.Presentation result)
     {
         if (result.Shared) ++SharedFrames;
         LastTotalMs=result.TotalMs+LastTransferMs;
         Statistics=result.Stats;
-        if (rateStart==0) rateStart=LastPresented;
-        ++rateFrames;
-        double seconds=Stopwatch.GetElapsedTime(rateStart,LastPresented).TotalSeconds;
-        if (seconds>=.5)
+        bool running=session.Player.Stream.Running;
+        if (running)
         {
-            Rate=rateFrames/seconds;
-            rateStart=LastPresented;
-            rateFrames=0;
+            // Count intervals between live deliveries. Edits, pauses and
+            // time spent hidden don't belong to the next half-second.
+            if (rateStart==0) rateStart=LastPresented;
+            else ++rateFrames;
+            double seconds=Stopwatch.GetElapsedTime(rateStart,LastPresented).TotalSeconds;
+            if (seconds>=.5)
+            {
+                Rate=rateFrames/seconds;
+                rateStart=LastPresented;
+                rateFrames=0;
+            }
+            if (statsTime!=0 && Stopwatch.GetElapsedTime(statsTime,LastPresented).TotalMilliseconds<250) return;
         }
-        if (session.Player.Stream.Running && Stopwatch.GetElapsedTime(statsTime).TotalMilliseconds<250) return;
         statsTime=LastPresented;
         string size=$"{renderWidth} × {renderHeight}";
-        info.Text=Game ? size+"     "+(session.Player.Stream.Running ? $"{Rate:0} fps" : $"{LastDrawMs:0.0} ms") :
+        string pace=running ? (Rate>0 ? $"{Rate:0} fps" : "Measuring…") : session.State.Playing ? "Paused" : "Edit";
+        info.Text=Game ? size+"     "+(running ? pace : $"{LastDrawMs:0.0} ms") :
             size;
         if (Settings.Statistics)
         {
             var p=Statistics;
-            string pace=session.Player.Stream.Running ? $"{Rate:0} fps" : session.State.Playing ? "Paused" : "Edit";
             string shading=p.LightingMode==LightingPath.PathTracing ? $"{PathSamples} spp" :
                 Settings.Shading==Shading.Lit ? $"Lit · {Settings.Quality}" : Settings.Shading.ToString();
             var cost=p.GpuMs<0 ? "" : $"GI passes     {p.Passes.IndirectMs:0.00} ms     Shading     {p.Passes.ShadingMs:0.00} ms\n";

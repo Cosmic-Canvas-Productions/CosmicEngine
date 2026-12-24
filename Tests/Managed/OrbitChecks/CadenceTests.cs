@@ -24,7 +24,23 @@ internal static partial class Checks
         {
             game.Configure(game.Settings with {Limit=requested});
             int warm=game.Presentations;
-            await Until(()=>game.Presentations>=warm+15,"Cadence warmup failed.");
+            Require(game.Rate==0,"Game retained a previous frame rate after a cadence change.");
+            // Measure the first complete window independently. The initial
+            // presentation is its time origin and contributes no interval.
+            long first=0;
+            double expected=0,displayed=0;
+            void Observe(WorldView view)
+            {
+                if (first==0) first=view.LastPresented;
+                if (displayed!=0 || view.Rate<=0) return;
+                displayed=view.Rate;
+                expected=(view.Presentations-warm-1)/Stopwatch.GetElapsedTime(first,view.LastPresented).TotalSeconds;
+            }
+            game.Presented+=Observe;
+            try {await Until(()=>displayed>0 && game.Presentations>=warm+15,"Cadence warmup failed.");}
+            finally {game.Presented-=Observe;}
+            Require(Math.Abs(expected-displayed)<.0001,
+                $"FPS indicator counted {displayed:F2} instead of {expected:F2} on the first window.");
             int limit=game.FrameLimit;
             Require(s.Player.RequestEveryTick==(limit>60),"A hidden view changed frame demand.");
             int sceneCount=scene.Presentations;
@@ -38,7 +54,7 @@ internal static partial class Checks
             double duration=Stopwatch.GetElapsedTime(time,game.LastPresented).TotalSeconds;
             double gameHz=metrics.Count/duration,sceneHz=(scene.Presentations-sceneCount)/duration;
             double simulation=(game.Shown.Stamp.Tick-start)/duration;
-            results.Add(new{requested,limit,split,gameHz,sceneHz,simulation,metrics.Data,dropped=s.Player.Stream.Dropped});
+            results.Add(new{requested,limit,split,gameHz,sceneHz,simulation,expected,displayed,metrics.Data,dropped=s.Player.Stream.Dropped});
             File.WriteAllText(report,JsonSerializer.Serialize(new{screens,results},Json));
             Require(s.State.Revision.Generation==generation && s.Player.Stream.Running && !scene.Failed && !game.Failed,
                 "Frame pacing changed the running game.");
@@ -47,6 +63,16 @@ internal static partial class Checks
             Require(split ? sceneHz is >18 and <34 : sceneHz==0,"Scene and Game cadence leaked.");
         }
         await Sample(0,120);
+        s.PauseResume();
+        await Until(()=>!s.Player.Stream.Running && game.Shown.Stamp==s.Project.State.Revision,
+            "The Game view did not pause.");
+        Require(game.Rate==0,"Paused Game retained its live rate.");
+        s.Step();
+        await Until(()=>game.Shown.Stamp==s.Project.State.Revision,"Game never presented the paused step.");
+        Require(game.Rate==0,"A paused step advanced the live FPS window.");
+        s.PauseResume();
+        await Until(()=>s.Player.Stream.Running && game.Rate>0,"FPS measurement did not resume.");
+        Console.WriteLine("Passed FPS reset during pause, step and resume.");
         await Sample(15,35);
         await Sample(30,75);
         await Sample(60,150);
@@ -59,6 +85,7 @@ internal static partial class Checks
         var tick=s.Project.State.RunTick;
         await Task.Delay(500);
         var advance=s.Project.State.RunTick-tick;
+        Require(game.Rate==0,"Hidden Game retained a live FPS reading.");
         Require(game.Presentations==before && advance>20,"Minimizing should stop redraws but preserve Play.");
         host.WindowState=state;
         await Until(()=>s.Player.RequestEveryTick && game.Presentations>=before+30,"Did not resume after restoring the window.");
@@ -75,6 +102,7 @@ internal static partial class Checks
         host.Dock.Dock("game","scene");
         host.Invoke("play");
         await Until(()=>!s.State.Playing && scene.Shown.Stamp==s.Project.State.Revision,"Edit view not restored.");
+        Require(game.Rate==0,"Stopping Play retained a live FPS reading.");
         Require(!s.Player.RequestEveryTick,"High refresh demand survived detachment.");
 
         // Stop from another surface while the owner is minimized. A hidden

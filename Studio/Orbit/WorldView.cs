@@ -127,7 +127,11 @@ internal sealed partial class WorldView : IDisposable
             RebuildFilter();
         if (gesture!=null && session.State.Revision!=preview.Expected) CancelGesture();
         if (PickingSurface && !CanAim) CancelAim();
-        if (Game && !session.Player.Stream.Running) ReleaseInput();
+        if (!session.Player.Stream.Running)
+        {
+            ResetRate();
+            if (Game) ReleaseInput();
+        }
         if (PreviewId!=0) FollowCamera();
         // A second inspector refresh while the worker is drawing the same
         // revision must not schedule another camera cut. That would advance
