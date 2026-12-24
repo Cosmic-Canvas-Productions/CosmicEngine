@@ -115,13 +115,26 @@ float3 resampleLights(SurfaceBRDF s, float3 p, float3 face, uint2 mask, uint2 pi
     SampleSequence rng = sequenceAt(pixel, sampleIndex, 44021);
     float2 uv = nextPair(rng);
     NearEmitters nearby = (NearEmitters)0;
+    // Each pixel still samples its own point on the light. Stratify
+    // just the reservoir decisions across an 8 by 4 camera block.
     uint key = hash32(rng.stream ^ (sampleIndex * 0x9e3779b9u));
+    uint rank = 0;
+    if (split) {
+        uint2 tile = pixel >> uint2(3,2);
+        key = hash32(sequenceAt(tile,sampleIndex,89173u).stream ^ (sampleIndex * 0x9e3779b9u));
+        rank = ((pixel.x&1u)<<4) | ((pixel.y&1u)<<3) |
+               ((pixel.x&2u)<<1) | (pixel.y&2u) | ((pixel.x>>2u)&1u);
+    }
     [unroll] for (uint word = 0; word < 2; ++word) {
         uint bits = mask[word];
         while (bits != 0) {
             uint index = 32 * word + firstbitlow(bits);
             bits &= bits - 1;
-            float replace = float(hash32(key + index) >> 8) * (1.0 / 16777216.0);
+            // Low five bits select an odd multiplier (a permutation
+            // modulo 32). Upper bits give an independent uniform shift.
+            uint h = hash32(key + index);
+            uint perm = (rank * (h | 1u)) & 31u;
+            float replace = float((h >> 8) ^ (perm << 19)) * (1.0 / 16777216.0);
             PointSource light = grid[0].points[index];
             if (nearEmitter(light,p)) {
                 nearby.includeLight(index,light);
