@@ -71,6 +71,12 @@ public:
     // its handle, and manual add/duplicate instances stay independent.
     // Borrow inputs only for this call. Failed validation publishes nothing.
     ExtractionStats extract(std::span<const InstanceInput> snapshot, WorkBatch* workers = nullptr);
+    // Apply just the specified transform/visibility changes to the last
+    // keyed snapshot. Ordinals in the key-sorted input must be strictly
+    // increasing. Only those entries are read. Check the revision and
+    // all modified bindings before publishing any change.
+    ExtractionStats updateMotion(std::span<const InstanceInput> ordered, std::span<const uint32_t> modified,
+                                 uint64_t expectedRevision);
     std::optional<InstanceHandle> find(InstanceKey key) const;
     std::optional<InstanceKey> key(InstanceHandle handle) const;
     std::optional<InstanceKey> pickedKey(const PickResult& pick) const;
@@ -163,7 +169,8 @@ private:
     void showInstance(uint32_t slot, bool visible) noexcept;
     void moveInstance(uint32_t slot, const glm::mat4& world, const Placement& placement);
     static Placement place(const glm::mat4& world, Bounds local);
-    std::optional<ExtractionStats> moveSnapshot(std::span<const InstanceInput> snapshot, WorkBatch* workers);
+    std::optional<ExtractionStats> moveSnapshot(std::span<const InstanceInput> snapshot, WorkBatch* workers,
+                                                std::span<const uint32_t> modified = {});
     void checkBindings(uint32_t mesh, std::span<const uint32_t> materials) const;
     void require(InstanceHandle id) const;
     static InstanceData transformInstance(const glm::mat4& world, Bounds local);

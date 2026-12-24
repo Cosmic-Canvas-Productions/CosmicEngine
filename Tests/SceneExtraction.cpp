@@ -245,6 +245,49 @@ void parallelVisibility() {
     }
 }
 
+void sparseMotion() {
+    auto scene=makeWorld();
+    std::vector<InstanceInput> inputs;
+    for (uint32_t i=0;i<2049;++i) inputs.push_back({{i+1,3},0,origin,a});
+    scene.extract(inputs);
+    scene.submitted();
+    // Warm several worker batches with actual changes. A sparse patch
+    // must not replay any entry left in an idle worker's storage.
+    for (auto& item:inputs) item.world[3].x=5;
+    scene.extract(inputs);
+    scene.submitted();
+    const auto rev=scene.instanceRevision();
+    const auto first=scene.find(inputs.front().key).value();
+    const auto last=scene.find(inputs.back().key).value();
+    inputs.front().world[3].x=6;
+    inputs.back().visible=false;
+    const std::array patch{0u,2048u};
+    auto update=[&] { return scene.updateMotion(inputs,patch,rev); };
+    reject(scene,[&] { scene.updateMotion(inputs,std::array{1u,0u},rev); });
+    reject(scene,[&] { scene.updateMotion(inputs,std::array{0u,0u},rev); });
+    reject(scene,[&] { scene.updateMotion(inputs,std::array{0u,2049u},rev); });
+    reject(scene,[&] { scene.updateMotion(std::span(inputs).first(2),{},rev); });
+    for (int kind=0;kind<4;++kind) {
+        auto saved=inputs.back();
+        if (kind==0) inputs.back().materials=b;
+        if (kind==1) inputs.back().mesh=1;
+        if (kind==2) inputs.back().key.part=4;
+        if (kind==3) inputs.back().world=mat4(0);
+        reject(scene,update);
+        inputs.back()=saved;
+    }
+    check(scene.instance(first).world[3].x==5 && scene.instance(last).visible() &&
+          scene.updateMotion(inputs,{},rev).unchanged==inputs.size(),"Partial motion escaped validation");
+    inputs[2047].world=mat4(0); // Outside the patch, so it must not be read.
+    const auto result=update();
+    check(result.transformed==1 && result.visibilityChanged==1 && result.unchanged==inputs.size()-2 &&
+          scene.instance(first).world[3].x==6 && scene.instance(first).previous[3].x==5 &&
+          !scene.instance(last).visible(),"Motion patch changed untouched records");
+    reject(scene,update);
+    inputs[2047].world=inputs.back().world;
+    check(scene.extract(inputs).unchanged==inputs.size(),"Patch differed from full extraction");
+}
+
 void orderedMotion() {
     WorkBatch workers(4);
     auto scene = makeWorld();
@@ -345,6 +388,7 @@ void checkSceneExtraction() {
     identity();
     instanceVisibility();
     parallelVisibility();
+    sparseMotion();
     orderedMotion();
     parallelUpdates();
     std::cout << "Keyed extraction, rejected edits, 24 ordered and 24 shuffled snapshots passed\n";

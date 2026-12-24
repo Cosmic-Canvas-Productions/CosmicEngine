@@ -57,20 +57,37 @@ std::span<const uint32_t> RenderScene::materialBindings(InstanceHandle handle) c
     return slots[handle.slot].bindings;
 }
 
+ExtractionStats RenderScene::updateMotion(std::span<const InstanceInput> ordered, std::span<const uint32_t> modified,
+                                          uint64_t expectedRevision) {
+    if (expectedRevision != instanceRevision() || ordered.size() != indexed.size())
+        throw std::logic_error("Stale instance motion batch");
+    if (modified.empty()) return {.unchanged = uint32_t(indexed.size())};
+    for (size_t i=0;i<modified.size();++i)
+        if (modified[i] >= indexed.size() || (i && modified[i] <= modified[i-1]))
+            throw std::invalid_argument("Invalid instance motion ordinal");
+    if (auto delta=moveSnapshot(ordered,nullptr,modified)) return *delta;
+    throw std::invalid_argument("Instance motion changed a key, mesh or material");
+}
+
 // Ordered snapshots usually keep their meshes and bindings. Validate
 // that fast path and prepare its sparse transform changes in one walk.
 // A structural change anywhere uses the general merge below.
-std::optional<ExtractionStats> RenderScene::moveSnapshot(std::span<const InstanceInput> snapshot, WorkBatch* workers) {
+std::optional<ExtractionStats> RenderScene::moveSnapshot(std::span<const InstanceInput> snapshot, WorkBatch* workers,
+                                                         std::span<const uint32_t> modified) {
     constexpr size_t width = 512;
-    const auto count = (snapshot.size()+width-1)/width;
-    motionBatches.resize(count);
+    const auto size = modified.empty() ? snapshot.size() : modified.size();
+    const auto count = (size+width-1)/width;
+    // Keep dense worker storage warm across sparse updates.
+    if (modified.empty() || count > motionBatches.size()) motionBatches.resize(count);
+    auto batches = std::span(motionBatches).first(count);
     auto inspect = [&](size_t group) {
-        auto& batch = motionBatches[group];
+        auto& batch = batches[group];
         batch.structural = false;
         batch.transforms=batch.toggles=0;
         batch.changes.clear();
-        const auto end = std::min(snapshot.size(),(group+1)*width);
-        for (auto k = group*width; k < end; ++k) {
+        const auto end = std::min(size,(group+1)*width);
+        for (auto i = group*width; i < end; ++i) {
+            const auto k = modified.empty() ? i : modified[i];
             const auto& item = snapshot[k];
             const auto& entry = indexed[k];
             const auto& record = data[entry.slot];
@@ -93,14 +110,14 @@ std::optional<ExtractionStats> RenderScene::moveSnapshot(std::span<const Instanc
     else for (size_t group = 0; group < count; ++group) inspect(group);
     ExtractionStats stats;
     stats.unchanged=uint32_t(snapshot.size());
-    for (const auto& batch : motionBatches) {
+    for (const auto& batch : batches) {
         if (batch.structural) return {};
         stats.transformed+=batch.transforms;
         stats.visibilityChanged+=batch.toggles;
         stats.unchanged-=uint32_t(batch.changes.size());
     }
     provide(moving,moving.size()+stats.transformed);
-    for (const auto& batch : motionBatches)
+    for (const auto& batch : batches)
         for (const auto& change : batch.changes) {
             const auto n = change.ordinal;
             const auto slot=indexed[n].slot;

@@ -1,6 +1,7 @@
 #include "Publication.hpp"
 
 #include <algorithm>
+#include <array>
 #include <stdexcept>
 #include <utility>
 
@@ -119,13 +120,21 @@ ExtractionStats Publication::publish(const Session& source, RenderScene& destina
     Cache fresh;
     if (rebuild) fresh = prepare(source);
     auto& next = rebuild ? fresh : cache;
-    bool extract = !current;
+    // The packet order is fixed until a component or membership edit.
+    // Collect only a small patch. Dense motion uses parallel extraction.
+    std::array<uint32_t,256> touched;
+    size_t count = 0;
+    bool full = !current;
+    auto mark = [&](uint32_t packet) {
+        if (count < touched.size()) touched[count++] = packet;
+        else full = true;
+    };
     if (!rebuild && cache.revision != graph.revision()) {
         auto copy = [&](uint32_t slot) {
             const auto packet = next.slots[slot];
             if (packet == UINT32_MAX) return;
             next.inputs[packet].world = graph.matrices()[slot];
-            extract = true;
+            mark(packet);
         };
         // A fast simulation can move a mesh before the final camera
         // tick. Each view catches up independently from its last publish.
@@ -138,7 +147,7 @@ ExtractionStats Publication::publish(const Session& source, RenderScene& destina
             const auto packet=next.slots[slot];
             if (packet==UINT32_MAX) return;
             next.inputs[packet].visible=flags[slot]==0;
-            extract = true;
+            mark(packet);
         };
         if (visibility-next.visibility==1) {
             for (auto slot : source.visibilityChanges()) apply(slot);
@@ -149,8 +158,14 @@ ExtractionStats Publication::publish(const Session& source, RenderScene& destina
     // A camera or light alone can advance the graph. Still update lights
     // below, but avoid comparing every mesh and binding on that tick.
     ExtractionStats stats{};
-    if (extract) stats = destination.extract(next.inputs,workers);
-    else stats.unchanged = uint32_t(next.inputs.size());
+    if (full || count > next.inputs.size()/4) {
+        stats = destination.extract(next.inputs,workers);
+    } else if (count) {
+        auto patch = std::span(touched).first(count);
+        std::ranges::sort(patch);
+        const auto tail = std::ranges::unique(patch);
+        stats = destination.updateMotion(next.inputs,patch.first(patch.size()-tail.size()),next.rendered);
+    } else stats.unchanged = uint32_t(next.inputs.size());
     // Retain every packet and light binding in the owner. Pass only
     // currently visible lights to the renderer, still in persistent ID order.
     next.lights.clear();

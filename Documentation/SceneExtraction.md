@@ -41,6 +41,12 @@ To hide a part temporarily, keep its key in the snapshot and set `visible` to fa
 
 Use `instanceRevision()` to detect edits to the mesh instances you published, including hidden transforms. Updating a skeleton or advancing motion history alone leaves this counter unchanged. Use `worldRevision()` for changes that affect transport, including deformation.
 
+## Sparse motion
+
+The scene adapter already handles this case. A custom client that keeps a complete array sorted by `InstanceKey` can call `world.updateMotion(ordered, modified, revision)` when only poses and visibility change. Retain the same scene and its `instanceRevision()` from the last successful publication. Supply the changed array positions in strictly increasing order. These are positions in the sorted snapshot, independent of GPU slots or draw order.
+
+Only entries at the supplied positions are read. An empty list leaves the scene unchanged. Each entry must preserve its key, mesh and material bindings. A stale revision, wrong count, invalid position or invalid edit rejects the whole batch. The returned `unchanged` count includes untouched keys. Save the new revision on success. Use `extract` when membership or bindings change, or if you cannot account for every edit since publication.
+
 ## Picking and scene changes
 
 A result belongs to a specific submitted scene, viewport and generation. [The pick pass](UsingRenderer.md#picking-on-the-gpu) returns asynchronously. Keep the click token in the game. Compare the viewport too if the editor has switched between views.
