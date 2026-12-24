@@ -4,6 +4,7 @@
 #include "SoftwareWorld.hpp"
 #include <Renderer/RenderScene.hpp>
 #include <algorithm>
+#include <memory>
 #include <unordered_map>
 #include <vector>
 
@@ -51,16 +52,29 @@ struct RayScratch {
     }
 };
 
-// The renderer waits for this slot's fence before touching its top level or
-// input data. The two slots may reference different world revisions.
+// A submitted hierarchy is read-only. Each camera keeps its reference
+// until its own fence signals, including a view skipped on later ticks.
+// The software backend stores both its tree and instances in the buffer.
+struct RaySnapshot {
+    explicit RaySnapshot(Device& device) : owner(device) {}
+    RaySnapshot(const RaySnapshot&) = delete;
+    RaySnapshot& operator=(const RaySnapshot&) = delete;
+    ~RaySnapshot();
+
+    Device& owner;
+    Acceleration top;
+    Buffer instances;
+    uint32_t capacity{};
+    uint64_t sceneId{}, revision{};
+};
+
 struct RayFrame {
     VkDescriptorSet set{};
-    Acceleration top;
-    Buffer instances, scratch;
+    std::shared_ptr<RaySnapshot> snapshot;
+    Buffer scratch;
     VkDeviceSize scratchBytes{}, reusableBytes{};
-    uint64_t scratchTopology{};
-    uint32_t capacity{}, count{};
-    uint64_t sceneId{}, revision{};
+    uint64_t scratchScene{}, scratchTopology{};
+    uint32_t count{};
     bool dirty{};
     std::vector<RayMesh*> pending;
     void destroy(Device& device);
@@ -80,6 +94,10 @@ public:
     VkDescriptorSetLayout layout{};
 
 private:
+    bool useSubmitted(Device& device, RayFrame& frame, const RenderScene& scene);
+    void bindWorld(Device& device, RayFrame& frame);
+    std::weak_ptr<RaySnapshot> submittedWorld;
+    std::shared_ptr<RaySnapshot> spare;
     VkAccelerationStructureGeometryKHR triangles(MeshRange range) const;
     VkDescriptorPool pool{};
     VkDeviceAddress vertices{}, indices{};

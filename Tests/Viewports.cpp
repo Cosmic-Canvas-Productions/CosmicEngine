@@ -443,6 +443,9 @@ void grouped(SDL_Window& window, RayMode mode) {
                 const auto game = renderer.sceneStats();
                 const auto mirror = renderer.sceneStats(copy);
                 const auto side = renderer.sceneStats(edit);
+                const auto builds = int(game.raySceneBuilt) + int(mirror.raySceneBuilt) + int(side.raySceneBuilt);
+                require(builds == (i == 0 || (i >= 2 && i < 7) ? 1 : 0),
+                        "Cameras rebuilt a shared ray world or skipped a moving frame");
                 require(game.sharedTransport && !game.capturedSurfaces && game.surfaceIteration &&
                         game.surfaceIteration == mirror.surfaceIteration &&
                         mirror.sharedTransport == (i != 5 && i != 6 && !swapOwner) &&
@@ -472,6 +475,24 @@ void grouped(SDL_Window& window, RayMode mode) {
             scene->setTransform(panel,glm::translate(glm::mat4(1),glm::vec3(.3f,0,0)));
             require(renderer.render(view,*scene) && renderer.renderViewport(copy,view,*scene) &&
                     !renderer.sceneStats(copy).viewPhase,"Skipped motion replayed the wrong prior pose");
+            // No blocking captures here. Overlap successive poses with
+            // rotating first cameras and a peer that skips several frames.
+            std::array<CameraRender,3> moving{{{copy,view},{edit,view},{{},view}}};
+            for (int tick = 0; tick < 11; ++tick) {
+                scene->setTransform(panel,glm::translate(glm::mat4(1),glm::vec3(.02f*tick,.16f,0)));
+                if (tick%3 == 0) std::swap(moving[0],moving[1]);
+                const auto requests = std::span(moving).subspan(tick%4 < 2 ? 1 : 0);
+                require(renderer.renderViews(*scene,requests),"Skipped peer broke a camera batch");
+                for (const auto& request : requests) {
+                    const auto stats = request.target ? renderer.sceneStats(request.target) : renderer.sceneStats();
+                    require(stats.raySceneBuilt == (&request == requests.data()),
+                            "A shared ray hierarchy was stale or built twice");
+                }
+            }
+            renderer.destroyViewport(moving[0].target);
+            require(renderer.renderViewport(moving[1].target,view,*scene) &&
+                    !renderer.sceneStats(moving[1].target).raySceneBuilt,
+                    "Retiring a camera invalidated a shared hierarchy");
         }
     }
     std::cout << "Camera batch: " << count << " moving game frames byte-identical with 2 extra cameras\n";

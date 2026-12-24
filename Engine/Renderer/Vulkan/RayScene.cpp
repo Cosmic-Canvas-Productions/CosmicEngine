@@ -92,9 +92,13 @@ void Acceleration::destroy(Device& device) {
     *this = {};
 }
 
+RaySnapshot::~RaySnapshot() {
+    top.destroy(owner);
+    owner.destroy(instances);
+}
+
 void RayFrame::destroy(Device& device) {
-    top.destroy(device);
-    device.destroy(instances);
+    snapshot.reset();
     device.destroy(scratch);
 }
 
@@ -210,23 +214,73 @@ VkAccelerationStructureGeometryKHR RayScene::triangles(MeshRange range) const {
     return geometry;
 }
 
+// Only binding zero belongs to the snapshot. Camera images, queues,
+// cache history and all other descriptors remain private to the slot.
+void RayScene::bindWorld(Device& device, RayFrame& frame) {
+    auto& snapshot = *frame.snapshot;
+    VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    VkWriteDescriptorSetAccelerationStructureKHR link{
+        VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR};
+    const VkDescriptorBufferInfo storage{snapshot.instances.handle,0,VK_WHOLE_SIZE};
+    write.dstSet = frame.set;
+    write.descriptorCount = 1;
+    if (cpu) {
+        write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        write.pBufferInfo = &storage;
+    } else {
+        link.accelerationStructureCount = 1;
+        link.pAccelerationStructures = &snapshot.top.handle;
+        write.pNext = &link;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
+    }
+    vkUpdateDescriptorSets(device.handle,1,&write,0,nullptr);
+}
+
+bool RayScene::useSubmitted(Device& device, RayFrame& frame, const RenderScene& scene) {
+    // Deformation changes shared BLAS in place. A matching TLAS from
+    // this scene may reference an intervening scene's pose.
+    if (scene.deformation() && activeScene != scene.id()) return false;
+    const auto matches = [&](const std::shared_ptr<RaySnapshot>& entry) {
+        return entry && entry->sceneId == scene.id() && entry->revision == scene.worldRevision();
+    };
+    if (matches(frame.snapshot)) return true;
+    auto latest = submittedWorld.lock();
+    if (!matches(latest)) return false;
+    // The last camera to release the previous version can pass its
+    // storage to the next builder. Retain at most one such spare.
+    if (frame.snapshot.use_count() == 1 && (!spare || spare->capacity < frame.snapshot->capacity))
+        spare = std::move(frame.snapshot);
+    frame.snapshot = std::move(latest);
+    bindWorld(device,frame);
+    return true;
+}
+
 void RayScene::prepare(Device& device, RayFrame& frame, const RenderScene& scene, std::span<const Draw> draws) {
-    if (cpu) return cpu.prepare(device,frame,scene,draws);
     // Drop a large first-use scratch arena once this slot's fence is signaled.
     if (frame.scratchBytes > std::max<VkDeviceSize>(frame.reusableBytes * 2, 1ull << 20)) {
         device.destroy(frame.scratch);
         frame.scratchBytes = 0;
     }
-    // The slot's TLAS may still match after switching back to this scene.
-    // Shared, in-place BLAS poses can belong to the intervening scene.
-    frame.dirty = frame.sceneId != scene.id() || frame.revision != scene.worldRevision() ||
-                  (scene.deformation() && activeScene != scene.id());
     frame.pending.clear();
+    frame.dirty = !useSubmitted(device,frame,scene);
     if (!frame.dirty) return;
+    if (frame.snapshot.use_count() != 1) {
+        if (spare) frame.snapshot = std::move(spare);
+        else frame.snapshot = std::make_shared<RaySnapshot>(device);
+    }
+    auto& snapshot = *frame.snapshot;
+    // CPU writes invalidate any prior snapshot, even if allocation or
+    // submission fails later. Only submitted() publishes a new key.
+    snapshot.sceneId = 0;
+    if (cpu) {
+        cpu.prepare(device,frame,scene,draws);
+        bindWorld(device,frame);
+        return;
+    }
     if (draws.size() > 0x1000000u || draws.size() > device.rays.limits.maxInstanceCount)
         throw std::length_error("Too many ray scene instances");
 
-    if (!frame.capacity || frame.capacity < draws.size()) {
+    if (!snapshot.capacity || snapshot.capacity < draws.size()) {
         const auto capacity = uint32_t(std::min<uint64_t>(device.rays.limits.maxInstanceCount,
             std::bit_ceil(std::max(1u, uint32_t(draws.size())))));
         Buffer instances;
@@ -238,28 +292,17 @@ void RayScene::prepare(Device& device, RayFrame& frame, const RenderScene& scene
             device.destroy(instances);
             throw;
         }
-        // If a later allocation or acquisition fails this new TLAS has
-        // never been built, even if the application returns to the old scene.
-        frame.sceneId = 0;
-        frame.top.destroy(device);
-        device.destroy(frame.instances);
-        frame.capacity = capacity;
-        frame.instances = instances;
-        frame.top = replacement;
-        VkWriteDescriptorSetAccelerationStructureKHR link{
-            VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR};
-        link.accelerationStructureCount = 1;
-        link.pAccelerationStructures = &frame.top.handle;
-        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, &link};
-        write.dstSet = frame.set;
-        write.descriptorCount = 1;
-        write.descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
-        vkUpdateDescriptorSets(device.handle, 1, &write, 0, nullptr);
+        snapshot.top.destroy(device);
+        device.destroy(snapshot.instances);
+        snapshot.capacity = capacity;
+        snapshot.instances = instances;
+        snapshot.top = replacement;
     }
+    bindWorld(device,frame);
 
     frame.count = 0;
-    RayScratch work{frame.top.scratchSize}, reuse{frame.top.scratchSize};
-    auto* out = static_cast<VkAccelerationStructureInstanceKHR*>(frame.instances.mapped);
+    RayScratch work{snapshot.top.scratchSize}, reuse{snapshot.top.scratchSize};
+    auto* out = static_cast<VkAccelerationStructureInstanceKHR*>(snapshot.instances.mapped);
     for (uint32_t i = 0; i < draws.size(); ++i) {
         const auto& d = draws[i];
         if (!d.rayMask()) continue;
@@ -296,14 +339,15 @@ void RayScene::prepare(Device& device, RayFrame& frame, const RenderScene& scene
         record.accelerationStructureReference = mesh.bottom.address;
         out[frame.count++] = record;
     }
-    check(vmaFlushAllocation(device.allocator, frame.instances.allocation, 0, VK_WHOLE_SIZE), "Flush ray instances");
+    check(vmaFlushAllocation(device.allocator, snapshot.instances.allocation, 0, VK_WHOLE_SIZE), "Flush ray instances");
     const auto alignment = device.rays.limits.minAccelerationStructureScratchOffsetAlignment;
     const auto bytes = work.capacity(alignment);
     // Different animation ticks can touch different rigs. Keep the
     // largest refit batch for this topology, excluding first-use builds.
-    if (frame.sceneId != scene.id() || frame.scratchTopology != scene.topologyRevision())
+    if (frame.scratchScene != scene.id() || frame.scratchTopology != scene.topologyRevision())
         frame.reusableBytes = reuse.capacity(alignment);
     else frame.reusableBytes = std::max(frame.reusableBytes,reuse.capacity(alignment));
+    frame.scratchScene = scene.id();
     frame.scratchTopology = scene.topologyRevision();
     if (frame.scratchBytes < bytes) {
         Buffer scratch;
@@ -316,6 +360,7 @@ void RayScene::prepare(Device& device, RayFrame& frame, const RenderScene& scene
 
 void RayScene::record(Device& device, VkCommandBuffer cmd, const RayFrame& frame) const {
     if (!frame.dirty) return;
+    const auto& snapshot = *frame.snapshot;
     const auto base = device.address(frame.scratch.handle);
     const auto start = alignUp(base, device.rays.limits.minAccelerationStructureScratchOffsetAlignment);
     if (!frame.pending.empty()) {
@@ -354,9 +399,9 @@ void RayScene::record(Device& device, VkCommandBuffer cmd, const RayFrame& frame
         }
         submit(uint32_t(count));
     }
-    const auto input = instanceGeometry(device.address(frame.instances.handle));
+    const auto input = instanceGeometry(device.address(snapshot.instances.handle));
     auto build = description(top, input);
-    build.dstAccelerationStructure = frame.top.handle;
+    build.dstAccelerationStructure = snapshot.top.handle;
     build.scratchData.deviceAddress = start;
     const VkAccelerationStructureBuildRangeInfoKHR range{frame.count, 0, 0, 0};
     const auto* ranges = &range;
@@ -364,9 +409,10 @@ void RayScene::record(Device& device, VkCommandBuffer cmd, const RayFrame& frame
 }
 
 void RayScene::submitted(RayFrame& frame, const RenderScene& scene, SceneStats& stats) {
+    submittedWorld = frame.snapshot;
     if (!frame.dirty) return;
-    frame.sceneId = scene.id();
-    frame.revision = scene.worldRevision();
+    frame.snapshot->sceneId = scene.id();
+    frame.snapshot->revision = scene.worldRevision();
     stats.raySceneBuilt = true;
     activeScene = scene.id();
     for (auto* mesh : frame.pending) {
@@ -384,6 +430,8 @@ void RayScene::submitted(RayFrame& frame, const RenderScene& scene, SceneStats& 
 }
 
 void RayScene::destroy(Device& device) {
+    submittedWorld.reset();
+    spare.reset();
     for (auto& entry : meshes) entry.second.bottom.destroy(device);
     skyDistribution=VK_NULL_HANDLE;
     device.destroy(cpu.geometry);

@@ -77,8 +77,7 @@ void SoftwareWorld::bind(Device& device, VkDescriptorSet set) const {
 void SoftwareWorld::prepare(Device& device, RayFrame& frame, const RenderScene& scene,
                             std::span<const Draw> draws) const {
     const auto start = std::chrono::steady_clock::now();
-    frame.dirty = frame.sceneId != scene.id() || frame.revision != scene.worldRevision();
-    if (!frame.dirty) return;
+    auto& snapshot = *frame.snapshot;
     if (draws.size() > UINT32_MAX) throw std::length_error("Too many software ray packets");
     std::vector<Transform> records;
     std::vector<Bounds> boxes;
@@ -105,28 +104,24 @@ void SoftwareWorld::prepare(Device& device, RayFrame& frame, const RenderScene& 
     const auto total = offset + instances.size();
     if (total > device.maxStorageRange || total > UINT32_MAX)
         throw std::length_error("Software instance tree exceeds device storage buffer range");
-    if (frame.capacity < total) {
+    const bool first = !snapshot.capacity;
+    if (snapshot.capacity < total) {
         const auto capacity = uint32_t(std::min<size_t>(device.maxStorageRange,std::bit_ceil(total)));
         Buffer replacement;
         device.buffer(replacement,capacity,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-        writeStorage(device,frame.set,0,replacement.handle);
-        device.destroy(frame.instances);
-        frame.instances = replacement;
-        frame.capacity = capacity;
+        device.destroy(snapshot.instances);
+        snapshot.instances = replacement;
+        snapshot.capacity = capacity;
     }
-    // The top-level tree is updated in place. If submission is aborted
-    // after this write, the previous scene must rebuild it before use.
-    const bool first = !frame.sceneId;
-    frame.sceneId = 0;
     frame.count = uint32_t(records.size());
     const glm::uvec4 header(frame.count,uint32_t(offset),triangleOffset,hierarchy.depth);
-    auto* out = static_cast<std::byte*>(frame.instances.mapped);
+    auto* out = static_cast<std::byte*>(snapshot.instances.mapped);
     std::memcpy(out,&header,sizeof(header));
     if (frame.count) {
         std::memcpy(out+sizeof(header),nodes.data(),nodes.size());
         std::memcpy(out+offset,instances.data(),instances.size());
     }
-    check(vmaFlushAllocation(device.allocator,frame.instances.allocation,0,total),"Flush software TLAS");
+    check(vmaFlushAllocation(device.allocator,snapshot.instances.allocation,0,total),"Flush software TLAS");
     if (first) {
         const auto elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now()-start);
         std::cout << "Software TLAS: " << frame.count << " instances, depth " << hierarchy.depth
