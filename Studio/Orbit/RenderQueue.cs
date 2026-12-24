@@ -18,6 +18,10 @@ internal sealed class RenderQueue : IDisposable
         internal DisplayPixels Pixels;
         internal ReadOnlyMemory<UiTarget> Targets;
         internal DisplayFrame Frame;
+        // Worker-only. RebuildFilter replaces its immutable array on
+        // every change. The displayed stamp identifies the actual
+        // publication, even if a newer edit won while Sync was queued.
+        internal ulong[]? Filter;
         internal Submission Request;
         internal double DrawMs;
         internal uint Style;
@@ -38,7 +42,11 @@ internal sealed class RenderQueue : IDisposable
     internal readonly record struct Submission(DisplayRequest Draw,Revision World,ulong Camera,bool Game,DragPose Gesture,
         uint Style=0,bool Extend=false,ulong Sequence=0,ViewProbe? Probe=null,ulong[]? Excluded=null,
         PosePreview? Pose=null,UiFrame? Design=null,bool PrepareOnly=false,LightingPreview? Lighting=null,bool Accumulate=false,
-        bool RefreshComparison=false);
+        bool RefreshComparison=false)
+    {
+        internal ulong[]? StableFilter => !Game && !PrepareOnly && Gesture.Object==0 &&
+            Pose==null && Design==null && Lighting==null && Excluded is {Length:>0} ? Excluded : null;
+    }
     internal readonly record struct Presentation(Submission Request,DisplayFrame Frame,DisplayPixels Pixels,
         ReadOnlyMemory<UiTarget> Targets,double DrawMs,double TotalMs,ViewStatistics Stats,bool Shared,SurfacePoint Point,
         CanvasStatistics Canvas,ViewReadings Readings,double WaitMs,double PublishMs,double DispatchMs,bool Retained)
@@ -190,6 +198,7 @@ internal sealed class RenderQueue : IDisposable
                     if (channel.TakeFrom is {} previous)
                     {
                         channel.TakeFrom=null;
+                        channel.Filter=previous.Filter=null;
                         channel.Display=previous.Display;
                         channel.Style=previous.Style;
                         previous.Display=null;
@@ -201,6 +210,7 @@ internal sealed class RenderQueue : IDisposable
                     }
                     if (channel.Style!=request.Style)
                     {
+                        channel.Filter=null;
                         uint changed=channel.Style^request.Style;
                         if (channel.Display is {} current && (changed&~MutableStyle)==0 &&
                             ((changed&QualityMask)==0 || current.TryQuality(request.Style)))
@@ -221,10 +231,14 @@ internal sealed class RenderQueue : IDisposable
                     var display=channel.Display ??= new(session.Options,channel.Style);
                     channel.Retained=channel.RetainDisplay && display.TryRetainDisplay(draw);
                     channel.Pixels=default;
-                    // Reuse the exact publication of the visible frame, including
-                    // its hidden objects and any sampled character poses. A new
-                    // scene revision is rejected on presentation by WorldView.
-                    if (!refine) display.Sync(session.Project,request,stop.Token);
+                    // An orbit or pick on the same isolated scene can use
+                    // its existing publication. Republish on any edit or
+                    // mask change so genuine visibility edits survive.
+                    var filter=request.StableFilter;
+                    bool reuse=refine || filter!=null && ReferenceEquals(filter,channel.Filter) &&
+                        channel.Frame.Stamp==request.World;
+                    channel.Filter=null;
+                    if (!reuse) display.Sync(session.Project,request,stop.Token);
                     if (stop.IsCancellationRequested) break;
                     channel.Published=Stopwatch.GetTimestamp();
                     if (request.PrepareOnly)
@@ -233,8 +247,10 @@ internal sealed class RenderQueue : IDisposable
                         continue;
                     }
                     if (request.Lighting is {} preview) display.PreviewLighting(preview);
-                    if (!refine && request.Excluded is {Length:>0} mask && !request.Game) display.Exclude(mask);
+                    if (!reuse && request.Excluded is {Length:>0} mask && !request.Game) display.Exclude(mask);
                     channel.Frame=display.DrawMapped(draw,out channel.Pixels);
+                    if (!refine && channel.Frame.Errors==0 && channel.Frame.Stamp==request.World)
+                        channel.Filter=filter;
                     channel.Point=channel.Frame.Picked==0 ? default : display.Hit(request.Probe?.Nearest==true);
                     if (request.Probe?.Box is {} box)
                     {
@@ -253,6 +269,7 @@ internal sealed class RenderQueue : IDisposable
                 {
                     channel.Display?.Dispose();
                     channel.Display=null;
+                    channel.Filter=null;
                     Dispatch.UIThread.Post(()=>Complete(channel,e));
                 }
             }

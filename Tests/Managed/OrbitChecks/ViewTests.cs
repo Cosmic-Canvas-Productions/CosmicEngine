@@ -260,9 +260,25 @@ internal static partial class Checks
             await Frame(custom);
             Require((await custom.Probe(keyDuv)).Object==0 && (await custom.Probe(keyAuv)).Object==14 &&
                 s.Project.Find(15).Visible,"Isolation leaked or stale pick");
+            // Orbit with a stable exclusion list. Let both camera slots
+            // observe the filter, then check that it stays published.
+            uint uploads=0;
+            for (int step=0;step<5;++step)
+            {
+                custom.SetCamera(parallel with {Eye=parallel.Eye+new Vector3(.02f*step,0,0)});
+                await Frame(custom);
+                if (step>=2) uploads+=custom.Statistics.UploadCount;
+            }
+            custom.SetCamera(parallel);
+            await Frame(custom);
+            Require(uploads==0 && custom.Statistics.Allocated>0,
+                $"Camera-only isolation uploaded {uploads} unchanged instances.");
+            Require((await custom.Probe(keyDuv)).Object==0 && (await custom.Probe(keyAuv)).Object==14,
+                "Moving the isolated camera lost its filter.");
             Capture("Isolation",custom.Root);
             custom.Isolate();
             await Frame(custom);
+            Require((await custom.Probe(keyDuv)).Object==15,"Clearing isolation left a stale hidden mesh.");
             var delayed=custom.Probe(keyAuv);
             custom.SetCamera(parallel);
             bool rejected=false;
