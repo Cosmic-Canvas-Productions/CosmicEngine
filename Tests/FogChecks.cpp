@@ -49,6 +49,28 @@ int checkAbsorption(const std::string& prefix) {
               << ", inside " << clipped << ", camera cut maximum delta " << largest << '\n';
     if (clipped < pixels / 6 || total / pixels > 0.0007 || peak > 0.006 || largest > 0.001)
         throw std::runtime_error("Incorrect extinction integral or stale volume on camera cut");
+
+    // Fog inspection encodes each channel as radiance/(0.18+radiance).
+    // Compare the clear upper center, away from architectural edges.
+    const auto descend = load("descend"), held = load("held");
+    double moving = 0, steady = 0, error = 0;
+    for (int y = height / 8; y < 3 * height / 8; ++y) {
+        for (int x = 3 * width / 8; x < 5 * width / 8; ++x) {
+            const auto light = [&](const LinearCapture& frame) {
+                const double a = frame.rgb[y * width + x].g;
+                return 0.18 * a / std::max(1.0 - a, 0.0001);
+            };
+            const double a = light(descend), b = light(held);
+            moving += a;
+            steady += b;
+            error += std::abs(a - b);
+        }
+    }
+    if (!(steady > 0)) throw std::runtime_error("Solar scattering control scene was dark");
+    std::cout << "Fog moving vs settled solar phase " << moving / steady
+              << ", relative error " << error / steady << '\n';
+    if (!(std::abs(moving - steady) < 0.04 * steady && error < 0.06 * steady))
+        throw std::runtime_error("Solar scattering retained a previous viewing angle");
     return 0;
 }
 

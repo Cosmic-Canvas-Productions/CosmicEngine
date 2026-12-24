@@ -111,9 +111,9 @@ float3 volumeLamps(float3 p, float3 direction, float g, uint seed, out float3 mo
 #endif
 
 #ifdef COSMIC_RAY_QUERY
-float3 sampleVolume(float3 p, float3 direction, inout SampleSequence rng)
+float3 sampleVolume(float3 p, float3 direction, inout SampleSequence rng, out float3 directSun)
 #else
-float3 sampleVolume(float3 p, float3 direction)
+float3 sampleVolume(float3 p, float3 direction, out float3 directSun)
 #endif
 {
     float g = grid[0].scatter.w;
@@ -127,6 +127,7 @@ float3 sampleVolume(float3 p, float3 direction)
         float tr = beamVisibility(p,l,150)*pathBeam(p,l,150);
         value += solarTint() * weatherTransmission(p) * (grid[0].photometry.x * hgPhase(dot(direction, l), g) * tr * 2 / (2 - sourceCap()));
     }
+    directSun = value * grid[0].scatter.rgb;
     // A phase-function sample sees either the dome, an occluder, or the
     // same outgoing surface radiance as a diffuse camera ray.
     float3 wi = samplePhase(direction, g, nextPair(rng));
@@ -151,6 +152,7 @@ float3 sampleVolume(float3 p, float3 direction)
 #else
     float tr = pathBeam(p, sun, 150);
     value = solarTint() * weatherTransmission(p) * (grid[0].photometry.x * hgPhase(dot(direction, sun), g) * tr * fallbackShadow(p));
+    directSun = value * grid[0].scatter.rgb;
     float3 sky = max(skyCoefficient(0),0)*grid[0].skyColor.rgb*grid[0].photometry.y;
 #ifdef COSMIC_VOXEL
     // The first directional moment of Henyey-Greenstein has weight

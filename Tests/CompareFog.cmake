@@ -25,6 +25,11 @@ render(empty.exr ${pose} --debug transmittance --fog 0.13 --fog-center 13 1.65 -
 render(black.exr ${pose} --fog 0.05 --sun-lux 0 --sky-lux 0 --lamp-scale 0)
 render(cut.exr --rays off --fog 0.008 --tour --at 5 --fps 30 --frames 31 --taa on)
 render(reset.exr --rays off --fog 0.008 --at 6 --taa on)
+# At the end of the descent the same 3 m volume should have the
+# same solar lobe as a stationary exposure at the final pose.
+set(shaft --rays off --taa off --debug fog --fog .003 --fog-g .48 --fog-falloff 0 --fog-center -4.83 6.19 .87 --fog-range 3 --sun-lux 16000 --sky-lux 0 --lamp-scale 0)
+render(descend.exr ${shaft} --tour --at 24 --fps 30 --frames 61)
+render(held.exr ${shaft} --at 26 --frames 61)
 render(smoke.png --smoke --fog 0.002 --rays off --ev100 11)
 execute_process(COMMAND "${COMPARE}" --check-fog fog-check RESULT_VARIABLE status)
 if(NOT status EQUAL 0)

@@ -117,6 +117,8 @@ void injectCS(uint3 id : SV_DispatchThreadID) {
     }
     float3 world = fog.eye.xyz + wi * radialDistance(float(id.z) + 0.5 + shift.z, span);
     float3 accumulated = 0;
+    float rephase = 0;
+    float missed = 0;
     float count = 1;
     float gain = camera.gainAndEye.x;
     if (camera.history != 0 && gain > 0.0625 && gain < 16) {
@@ -130,10 +132,25 @@ void injectCS(uint3 id : SV_DispatchThreadID) {
         float3 uvw = float3(clip.xy * (0.5 / max(clip.w,1e-6)) + 0.5, radialCoordinate(d,prior));
         if (column.y > column.x && clip.w > 0 && d > prior.x && d < prior.y && all(uvw >= 0) && all(uvw <= 1)) {
             float4 last = priorScatter.SampleLevel(uvw, 0);
-            float agreement = dot(axis, normalize(previousRay));
+            float3 previousAxis = normalize(previousRay);
+            float agreement = dot(axis, previousAxis);
             float trust = smoothstep(0.94, 0.999, agreement);
             count = 1 + clamp(last.a, 0, movingLightAt(world) ? 1 : 15) * trust;
             accumulated = last.rgb * gain;
+            // The previous sample is at the same world location but saw
+            // the sun from another direction. The HG normalization cancels
+            // in 1-HG(previous)/HG(current). Keep indirect and local light
+            // independent of that change in the solar lobe.
+            if (grid[0].photometry.x > 0 && any(fog.eye.xyz != camera.gainAndEye.yzw)) {
+                float g = grid[0].scatter.w;
+                float3 pole = (2*g)*solarAxis();
+                float k = 1+g*g;
+                float ratio = (k-dot(axis,pole))/(k-dot(previousAxis,pole));
+                rephase = 1-ratio*sqrt(ratio);
+                // Even a rapidly departing forward peak must leave a
+                // nonnegative weight on the new direct sample.
+                count = min(count, 1 + rcp(max(abs(rephase),1e-5)));
+            }
         }
     }
 #ifdef COSMIC_FOG_CACHE
@@ -141,19 +158,29 @@ void injectCS(uint3 id : SV_DispatchThreadID) {
     // pairs of depth slices. Rest at most one frame in every four.
     uint block = hash32((id.x >> 2) + (id.y >> 2)*191u + (id.z >> 1)*10123u + (camera.phase >> 2)*613u);
     bool rest = ((camera.phase ^ block) & 3u) == 0;
-    if (rest && (camera.flags & 2u) != 0 && (camera.flags & 12u) != 4u &&
+    // On a skipped sample all the light comes from the previous eye.
+    // The other three samples each cover a third of that phase change.
+    // Above a 2% change evaluate every sample, even in a mature cell.
+    if (abs(rephase) < .02 && (camera.flags & 2u) != 0 && (camera.flags & 12u) != 4u &&
         count >= 13 && grid[0].medium.x * grid[0].medium.w < 0.25 && !variableSun() && !any(grid[0].moving.xy != 0)) {
-        scatter[id] = float4(clamp(accumulated,0,65504),min(count-1,12));
-        return;
+        if (rest) {
+            scatter[id] = float4(clamp(accumulated,0,65504),min(count-1,12));
+            return;
+        }
+        missed = 1.0/3.0;
     }
 #endif
+    float3 directSun;
 #ifdef COSMIC_RAY_QUERY
     SampleSequence rng = sequenceAt(id.xy, camera.phase, 11243 + id.z);
-    float3 value = exposed(sampleVolume(world, wi, rng));
+    float3 value = exposed(sampleVolume(world, wi, rng, directSun));
 #else
-    float3 value = exposed(sampleVolume(world, wi));
+    float3 value = exposed(sampleVolume(world, wi, directSun));
 #endif
-    value = lerp(value, accumulated, 1 - rcp(count));
+    // Only the fresh, visibility-tested sunlight estimates the correction.
+    // No solar correction is added inside a shadow.
+    float history = 1 - rcp(count);
+    value = lerp(value, accumulated, history) + exposed(directSun)*((history+missed)*rephase);
     scatter[id] = float4(clamp(value,0,65504), count);
 }
 
