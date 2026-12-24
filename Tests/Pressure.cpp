@@ -959,6 +959,30 @@ void constrainedShadows() {
         const auto restored=sample(offset,false);
         require(restored==sample(offset,true),"A character root left stale direct lighting");
     }
+    // A solid prop can be the sole reason a fixed receiver had no
+    // potential light links. Move it away together with the crowd.
+    const auto placed=[](float x) {
+        return glm::scale(glm::translate(glm::mat4(1),{x,0,3.f}),glm::vec3(1.35f));
+    };
+    // The grid at rest covers every central sample of the coarse
+    // wall chart. Move it between the samples to test the prop alone.
+    const auto clear=sample(2.25f,true);
+    const auto prop=world.add(1,placed(0),std::array{0u});
+    const auto covered=sample(2.25f,true);
+    require(covered!=clear,"Fixed prop did not cover any visible wall samples");
+    for (float dx : {2.3f,.2f,0.f}) {
+        world.setTransform(prop,placed(dx));
+        const auto mixed=sample(2.25f+.01f*dx,false);
+        require(mixed==sample(2.25f+.01f*dx,true),"Rigid and animated shadows disagreed with full capture");
+        if (!dx) require(mixed==covered,"Returning a prop left a stale shadow");
+    }
+    world.setVisible(prop,false);
+    const auto hidden=sample(2.27f,false);
+    require(hidden==sample(2.27f,true),"Hidden rigid prop left a permanent blocker");
+    require(hidden!=covered,"Hiding the prop did not reveal the wall");
+    world.setVisible(prop,true);
+    const auto revealedAgain=sample(2.25f,false);
+    require(revealedAgain==sample(2.25f,true) && revealedAgain==covered,"Revealed rigid caster lost its shadow");
 }
 
 // A single material slot owns two disconnected panels. Their coverage

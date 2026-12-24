@@ -841,7 +841,22 @@ void checkSurfaceRefresh() {
     const auto many = cards::compare(previous,live,lights,poses);
     verify(many.local && many.shapeOnly && many.moved[8] && many.beams.empty(),"Many shapes lost lighting history");
     live[5].world[3].x = 0.02f;
-    verify(!cards::compare(previous,live,lights,poses).local,"Widespread rigid edits must recheck visibility");
+    const auto combined=cards::compare(previous,live,lights,poses);
+    verify(combined.local && combined.mixed && !combined.shapeOnly && combined.beams.size()==1 &&
+           combined.deformation.size()==9 && combined.projections.at(31).y==8,
+           "Pose changes exhausted the rigid occluder allowance");
+    for (unsigned index : {0u,8u}) {
+        auto shifted=live;
+        shifted[5].world=mat4(1);
+        shifted[index].world[3].x=0.01f;
+        const auto reordered=cards::compare(previous,shifted,lights,poses);
+        verify(reordered.mixed && reordered.beams.size()==1 && reordered.projections.at(31).y==8,
+               "Mixed motion depended on slot order");
+        shifted[index].identity.w=2;
+        const auto hidden=cards::compare(previous,shifted,lights,poses);
+        verify(hidden.mixed && hidden.moved[index]==1 && hidden.beams.size()==1 &&
+               hidden.deformation.size()==9,"Hiding one rigid caster reset a crowd");
+    }
     live[5].lower.x += 0.02f;
     live[5].upper.x += 0.02f;
     poses[1].fullyDeformable=true;

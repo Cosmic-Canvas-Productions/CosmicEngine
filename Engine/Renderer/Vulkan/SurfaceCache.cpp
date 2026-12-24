@@ -209,8 +209,8 @@ void SurfaceCache::map(Device& device, SurfaceFrame& frame, const RenderScene& s
     cards::Coverage::Scratch scratch;
     // Geometry changes can affect other receivers through shadows. A
     // change of mip detail cannot alter coverage (cutouts are pinned).
-    const bool prune = local && !solarHistory && ((changes.local && !changes.shapeOnly) ||
-                                                (!changes.local && (textures || !changes.lights.empty())));
+    const bool prune = local && !solarHistory && !changes.mixed &&
+                       (changes.local ? !changes.shapeOnly : textures || !changes.lights.empty());
     uint32_t address = 0, texels = 0, active = 0;
     frame.posed = 0;
     for (size_t i = 0; i < draws.size(); ++i) {
@@ -257,6 +257,19 @@ void SurfaceCache::map(Device& device, SurfaceFrame& frame, const RenderScene& s
             // Bit 16 forces fresh material and visibility at this task.
             const uint32_t work = std::min(count-t,groupSize) | (cap << 8) | (uint32_t(changed) << 16);
             table.push_back({uint32_t(i), t, work, std::bit_cast<uint32_t>(scale / r.density)});
+        }
+        // A moved rigid occluder can expose a receiver with no previous
+        // link to that light. Force a new visibility proof for the moved
+        // object and for groups touched by either endpoint. Other fixed
+        // receivers can replay just the deforming shadow casters.
+        if (mixedReplay && !posed && !changed) {
+            if (cap) {
+                for (auto k=first;k<table.size();++k) table[k].z |= 1u << 16;
+            } else {
+                lookup->coverage.select(selected,draw.primitiveIndex,transform,sides==2,draw.masked,
+                                        changes.beams,&scratch);
+                for (auto index : selected) table[first+index].z |= 1u << 16;
+            }
         }
         // A moved source can reveal blockers that were permanent at its
         // old position. Invalidate those visibility links before replay.
@@ -407,7 +420,9 @@ void SurfaceCache::prepare(Device& device, SurfaceFrame& frame, VkDescriptorSet 
     const bool animatedSun = sun.moving || (clouds.moving && clouds.coverage > 0);
     poseHistory = tracking && changes.shapeOnly && !newTextures && !changedLights && !animatedSun && age != 0;
     fixedPeriod = adaptiveBounces && poseHistory && age >= warmup ? std::min(period,4u) : 1u;
-    replay = local && linkOffset && changes.local && changes.shapeOnly && (!newTextures || remap);
+    replay = local && linkOffset && changes.local && (changes.shapeOnly || changes.mixed) &&
+             (!newTextures || remap);
+    mixedReplay = replay && changes.mixed;
     // A view can skip frames, cut, or switch between raster and path
     // tracing. Only trust its old beam profiles for per-texel rejection
     // if they refer to the same previous solution as the world cache.
@@ -563,6 +578,9 @@ void SurfaceCache::record(VkCommandBuffer cmd, const SurfaceFrame& frame, std::s
     }
     if (capturePass) {
         push.sunMotion = uint32_t(illumination.daylight.moving) | (uint32_t(solarOnly) << 1);
+        // Task bit 16 and motion bit 1 already force a material and
+        // visibility rebuild. This invalidation belongs to capture only.
+        if (mixedReplay) push.motion |= 2u;
         push.links = linkOffset | uint32_t(replay) | (uint32_t(clipSources)<<1);
         push.lampRays = lampRays;
         if (shadowReplay) push.replayOffset = replayOffset;

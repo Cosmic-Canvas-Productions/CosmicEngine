@@ -101,7 +101,7 @@ private:
     uint64_t topology{};
     uint64_t movingLights{};
     bool refineLights{}, compact{};
-    bool local{}, tracking{}, replay{}, clipSources{};
+    bool local{}, tracking{}, replay{}, mixedReplay{}, clipSources{};
     uint32_t linkOffset{}, lampRays{};
     // The direct estimator has its own short retention test. Give High
     // two full eight-ray cycles before adapting weak moving sources.

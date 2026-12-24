@@ -74,7 +74,10 @@ struct Changes {
     // Only deformable sections moved, by pose or instance transform.
     // All previously permanent blockers remain fixed.
     bool shapeOnly{};
-    // Shape-only updates may clip against a small array of signed slab
+    // With both kinds of movement, beams holds the rigid endpoints
+    // and projections describes the deforming shadow casters.
+    bool mixed{};
+    // Deforming shadows may clip against a small array of signed slab
     // coefficients on the GPU. Headers are keyed by visibility mask bit.
     std::vector<glm::uvec4> projections;
     std::vector<Bounds> deformation;

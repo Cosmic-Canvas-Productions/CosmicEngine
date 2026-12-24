@@ -261,9 +261,11 @@ std::vector<Beam> influences(std::span<const Bounds> occluders, const Lighting& 
 Changes compare(std::span<const Pose> previous, std::span<const InstanceData> current, const Lighting& lighting,
                 std::span<const MeshChange> shapes) {
     if (previous.size() != current.size()) return {};
-    std::vector<Bounds> occluders, shadowBounds;
+    std::vector<Bounds> rigidBounds, shadowBounds;
     Changes changes;
-    unsigned movers = 0;
+    // Only changes to a formerly fixed blocker require a CPU search.
+    // Wind and a crowd can move many other instances on the same tick.
+    unsigned rigidMoves = 0;
     changes.moved.resize(current.size());
     changes.shapeOnly = !shapes.empty();
     for (size_t i = 0; i < current.size(); ++i) {
@@ -273,20 +275,23 @@ Changes compare(std::span<const Pose> previous, std::span<const InstanceData> cu
         const auto shape = shapes.empty() ? MeshChange{} : shapes[now.identity.z];
         if (previous[i].hidden || !now.visible()) {
             if (previous[i].hidden && !now.visible()) continue;
-            if (++movers>8) return {};
+            if (++rigidMoves>8) return {};
             changes.shapeOnly=false;
             changes.moved[i]=1;
             // A hidden pose casts no shadow. Only the occupied endpoint
             // can affect other receivers. Never sweep a parked instance.
-            if (now.visible()) occluders.push_back({vec3(now.lower),vec3(now.upper)});
-            else occluders.push_back(previous[i].box);
+            if (now.visible()) rigidBounds.push_back({vec3(now.lower),vec3(now.upper)});
+            else rigidBounds.push_back(previous[i].box);
             continue;
         }
         const bool deformed = previous[i].shape.revision != shape.revision;
         const bool rigid = previous[i].world != now.world;
         if (!deformed && !rigid) continue;
-        changes.shapeOnly &= !rigid || shape.fullyDeformable;
-        if (++movers > 8 && !changes.shapeOnly) return {}; // widespread rigid edit
+        const bool fixedMoved = rigid && !shape.fullyDeformable;
+        if (fixedMoved) {
+            changes.shapeOnly = false;
+            if (++rigidMoves > 8) return {};
+        }
         // Transform the previous world box by the difference of the two
         // poses. The largest displacement in an affine box occurs at a
         // corner. Bound the spatial trail to a fraction of a meter.
@@ -318,20 +323,26 @@ Changes compare(std::span<const Pose> previous, std::span<const InstanceData> cu
             transform(previous[i].world,*previous[i].shape.deformable,0) : box;
         const auto afterShadow = !rigid && shape.deformable ?
             transform(now.world,*shape.deformable,0) : after;
+        auto& occluders = fixedMoved ? rigidBounds : changes.deformation;
         const auto full = unite(box,after);
         const auto sides = glm::max(box.upper-box.lower,after.upper-after.lower);
         if (glm::all(glm::lessThanEqual(full.upper-full.lower,1.3f*sides+0.001f))) {
             occluders.push_back(full);
-            shadowBounds.push_back(unite(beforeShadow,afterShadow));
+            if (!fixedMoved) shadowBounds.push_back(unite(beforeShadow,afterShadow));
         } else {
             occluders.push_back(box);
             occluders.push_back(after);
-            shadowBounds.push_back(beforeShadow);
-            shadowBounds.push_back(afterShadow);
+            if (!fixedMoved) {
+                shadowBounds.push_back(beforeShadow);
+                shadowBounds.push_back(afterShadow);
+            }
         }
     }
-    if (!changes.shapeOnly) changes.beams = influences(occluders,lighting);
-    else if (!shadowBounds.empty()) {
+    if (!rigidBounds.empty()) changes.beams = influences(rigidBounds,lighting);
+    if (!shadowBounds.empty()) {
+        changes.mixed = !rigidBounds.empty();
+        // Keep both kinds of movement in the bounce and sun envelopes.
+        changes.deformation.insert(changes.deformation.end(),rigidBounds.begin(),rigidBounds.end());
         // Even when all static shadow rays are blocked this is bounded by
         // mover count x lights, independent of receiver texel count.
         std::array<Bounds,32> groups;
@@ -354,7 +365,6 @@ Changes compare(std::span<const Pose> previous, std::span<const InstanceData> cu
             }
         }
     }
-    if (changes.shapeOnly) changes.deformation = std::move(occluders);
     changes.local = true;
     return changes;
 }
