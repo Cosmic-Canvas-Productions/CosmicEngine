@@ -35,9 +35,42 @@ bool stable(const InstanceData& instance, double radius, double density) {
     return density*(residual + 128*std::numeric_limits<float>::epsilon()*scale) < 0.5;
 }
 
+// Widely separated layers can interleave in triangle order. When that
+// happens, even a narrow depth span can include almost the entire cell.
+// Append masks of original indices for half-width bins in these cells.
+// Keep the complete coarse table for shaders that only understand spans.
+// A leading empty span marks the extension. Ordinary tables always begin
+// with the bin containing the lowest layer minus the guard.
+int fineBin(float z) { return int(std::floor(z*(2/binWidth))); }
+
+bool useMasks(std::span<const float> depths, int base, std::span<const uint16_t> spans, bool bounded) {
+    if (depths.size()<16 || spans.size()>=maxBins || 2*spans.size()>depths.size()*32) return false;
+    const auto row = [base](float z) { return fineBin(z)-2*base; };
+    // Estimate both costs at the actual receiver depths. Skip short
+    // scans and require a reduction of at least one fifth.
+    uint32_t scans=0;
+    for (auto z : depths) scans += bounded ? spans[row(z)/2]>>8 : uint32_t(depths.size());
+    if (scans<=depths.size()*8) return false;
+    std::array<uint16_t,2*maxBins> counts;
+    std::fill_n(counts.begin(),2*spans.size(),uint16_t(0));
+    for (auto z : depths)
+        for (int j=row(z-guard); j<=row(z+guard); ++j) ++counts[j];
+    uint32_t sparse=0;
+    for (auto z : depths) sparse+=counts[row(z)];
+    return 5*sparse<=4*scans;
+}
+
+constexpr unsigned maskWords(unsigned layers) { return (layers+31)/32; }
+
+size_t tableWords(const uint32_t* table, unsigned layers) {
+    const auto bins=table[1]&maxBins;
+    const auto prefix=2+(bins+1)/2;
+    return prefix+((table[2]&0xffffu) ? 0 : 2*(bins-1)*maskWords(layers));
+}
+
 // Compute the smallest *contiguous* span for each depth interval. A
 // filtered lookup visits candidates in the original order, including ties.
-// Each receiver can overlap at most three bins, independent of layer count.
+// Each receiver can overlap at most three coarse bins, independent of layer count.
 template<class Claim>
 bool encode(uint32_t original, size_t available, std::span<const float> depths, Claim&& claim) {
     const auto [low,high] = std::minmax_element(depths.begin(),depths.end());
@@ -60,12 +93,32 @@ bool encode(uint32_t original, size_t available, std::span<const float> depths, 
             spans[j] = uint16_t(first | count << 8);
         }
     }
-    if (2*candidates > bins*depths.size()) return false;
-    auto* words=claim(size);
+    const bool bounded=2*candidates<=bins*depths.size();
+    const bool masked=useMasks(depths,base,{spans.data(),bins},bounded);
+    if (!bounded && !masked) return false;
+    // Decide the representation before applying the storage limit. This
+    // keeps parallel page preparation identical to the scalar prefix.
+    const unsigned padding=masked ? 1u : 0u;
+    const auto prefix=2+(bins+padding+1)/2;
+    const auto stride=maskWords(unsigned(depths.size()));
+    const auto total=prefix+(masked ? 2*bins*stride : 0);
+    if (total>available) return false;
+    auto* words=claim(total);
     if (!words) return false;
     words[0]=original;
-    words[1]=(uint32_t(base) << 10) | bins;
-    for (unsigned i=0;i<bins;++i) words[2+i/2] |= uint32_t(spans[i]) << (16*(i%2));
+    words[1]=((uint32_t(base)-padding)<<10) | (bins+padding);
+    for (unsigned i=0;i<bins;++i) {
+        const auto j=i+padding;
+        words[2+j/2] |= uint32_t(spans[i]) << (16*(j%2));
+    }
+    if (masked) {
+        for (uint32_t i=0; i<depths.size(); ++i) {
+            const auto first=fineBin(depths[i]-guard)-2*base;
+            const auto last=fineBin(depths[i]+guard)-2*base;
+            for (int j=first; j<=last; ++j)
+                words[prefix+j*stride+i/32] |= 1u << (i&31);
+        }
+    }
     return true;
 }
 
@@ -248,9 +301,8 @@ bool LayerIndex::Batch::finish(LayerIndex& index, std::vector<uint32_t>& upload,
             const auto offset=packed[cell];
             if (!offset || offset>>24) continue;
             const auto* table=tables.data()+offset-1;
-            const auto bins=table[1]&maxBins;
             const auto start=(packed.size()+3)&~size_t(3);
-            const auto size=2+(bins+1)/2;
+            const auto size=tableWords(table,atlas->words[cell]>>24);
             if (start+size>capacity) {
                 packed[cell]=atlas->words[cell];
                 continue;

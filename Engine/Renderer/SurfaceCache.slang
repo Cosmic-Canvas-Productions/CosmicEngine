@@ -187,6 +187,29 @@ float3 cardPoint(RayContact hit, uint address, float3 local) {
     return a + hit.barycentric.x*(b-a) + hit.barycentric.y*(c-a);
 }
 
+void tryLayer(uint offset, uint4 map, bool paired, float3 direction, float3x3 world, float3x3 inverse,
+              float3 p, float density, inout float cost, inout uint closest) {
+    uint address = receiverBase(map) + (paired ? offset*2 : offset);
+    SurfaceSample candidate = readSurface(address);
+    if ((candidate.diffuse & uncoveredTexel) != 0) return;
+    float3 face = cardNormal(candidate.normals);
+    if (dot(face, direction) > 0) {
+        if (!paired) return;
+        // Position and plane are shared. The reverse side has its own
+        // shading normal, visibility, direct and indirect radiance.
+        ++address;
+    }
+    float3 localFace = normalize(mul(face, world));
+    float3 delta = mul(inverse, candidate.position - p) * density;
+    float plane = abs(dot(delta, localFace));
+    if (plane > 0.25 || dot(delta, delta) > 4) return;
+    float distance = plane + 0.05 * dot(delta,delta);
+    if (distance < cost) {
+        closest = address;
+        cost = distance;
+    }
+}
+
 // Reject the back of a wall and any point too far from the captured tangent
 // plane. A miss triggers explicit shading instead of a sample from the wrong
 // room. Distances are in local texels so nonuniform instance scale is safe.
@@ -204,42 +227,52 @@ uint findCard(RayContact hit, float3 p, float3 direction) {
     float3 local = cardPoint(hit,map.y,mul(inverse,p-center))*density;
     float2 uv = axis == 0 ? local.yz : axis == 1 ? local.zx : local.xy;
     uint list = cardSlot(projection,int2(floor(uv)));
+    uint maskStart = 0;
     if (depthTable(projection,list)) {
         uint table = list*4u;
         list = cards[table];
         // Posed, paired and poorly conditioned instances keep the full
-        // list. Otherwise use the span overlapping the ray attachment.
+        // list. Otherwise test just the layers overlapping the attachment.
         if ((projection & narrowLayers) != 0) {
             uint meta = cards[table+1u];
-            uint bin = uint(int(floor(local[axis]*0.25)) - (int(meta)>>10));
-            if (bin >= (meta & 1023u)) return invalidCard;
-            uint span = cards[table+2u+(bin>>1u)] >> (16u*(bin & 1u));
-            list = ((list & 0x00ffffff) + (span & 255u)) | ((span << 16) & 0xff000000);
+            uint bins = meta & 1023u;
+            int base = int(meta)>>10;
+            if ((cards[table+2u] & 65535u) == 0) {
+                // A leading empty span marks the bit masks after
+                // the coarse table. Each original bin covers two rows.
+                uint rows = 2u*(bins-1u);
+                uint bin = uint(int(floor(local[axis]*0.5)) - 2*(base+1));
+                if (bin >= rows) return invalidCard;
+                uint first = table+2u+((bins+1u)>>1u);
+                uint count = ((list>>24)+31u)>>5u;
+                maskStart = first+bin*count;
+                list = (list & 0x00ffffffu) | (count<<24);
+            } else {
+                uint bin = uint(int(floor(local[axis]*0.25)) - base);
+                if (bin >= bins) return invalidCard;
+                uint span = cards[table+2u+(bin>>1u)] >> (16u*(bin & 1u));
+                list = ((list & 0x00ffffff) + (span & 255u)) | ((span << 16) & 0xff000000);
+            }
         }
     }
     uint closest = invalidCard;
     float cost = 1e5;
+    // Narrow lookups only apply to unpaired rigid geometry. Visit
+    // set bits least-first so equal costs retain the original winner.
+    if (maskStart != 0) {
+        for (uint j = 0; j < (list >> 24); ++j) {
+            uint bits = cards[maskStart+j];
+            while (bits != 0) {
+                uint offset = (list & 0x00ffffff) + j*32u + firstbitlow(bits);
+                tryLayer(offset, map, false, direction, (float3x3)instance.world, inverse, p, density, cost, closest);
+                bits &= bits-1u;
+            }
+        }
+        return closest;
+    }
     for (uint j = 0; j < (list >> 24); ++j) {
         uint offset = (list & 0x00ffffff) + j;
-        uint address = receiverBase(map) + (paired ? offset*2 : offset);
-        SurfaceSample candidate = readSurface(address);
-        if ((candidate.diffuse & uncoveredTexel) != 0) continue;
-        float3 face = cardNormal(candidate.normals);
-        if (dot(face, direction) > 0) {
-            if (!paired) continue;
-            // Position and plane are shared. The reverse side has its own
-            // shading normal, visibility, direct and indirect radiance.
-            ++address;
-        }
-        float3 localFace = normalize(mul(face, (float3x3)instance.world));
-        float3 delta = mul(inverse, candidate.position - p) * density;
-        float plane = abs(dot(delta, localFace));
-        if (plane > 0.25 || dot(delta, delta) > 4) continue;
-        float distance = plane + 0.05 * dot(delta,delta);
-        if (distance < cost) {
-            closest = address;
-            cost = distance;
-        }
+        tryLayer(offset, map, paired, direction, (float3x3)instance.world, inverse, p, density, cost, closest);
     }
     return closest;
 }

@@ -451,6 +451,72 @@ void beamEnvelopes() {
            "Local influence reaches beyond the lamp");
 }
 
+// The depth order deliberately jumps between opposite sides of a
+// chart. Decode the coarse table like an earlier shader and the fine
+// table like the current one. Both must include all possible hits.
+void checkLayerMasks(unsigned axis, unsigned count, std::span<const Vertex> vertices,
+                     std::span<const uint32_t> indices) {
+    using Index = cards::LayerIndex;
+    const SurfaceAtlas::Request request{{0,uint32_t(indices.size())},1};
+    const auto atlas=SurfaceAtlas::bake(vertices,indices,{&request,1});
+    const auto& range=atlas.ranges[0];
+    const auto page=atlas.words[atlas.words[range.projection+5*axis+4]];
+    Index index;
+    const auto upload=index.build(atlas,vertices,indices,UINT32_MAX);
+    verify(index.cells()==1 && (atlas.words[page]>>24)==count,"Missing deep layer index");
+    const auto table=upload[page]*4;
+    verify(upload.at(table)==atlas.words[page],"Masks changed unfiltered chart lookup");
+    const int base=std::bit_cast<int32_t>(upload.at(table+1))>>10;
+    const auto bins=upload[table+1]&1023u;
+    const auto first=table+2+(bins+1)/2;
+    const auto stride=(count+31)/32;
+    const auto rows=2*(bins-1);
+    verify(bins>=3 && base<0 && (upload.at(table+2)&65535u)==0 &&
+           first+rows*stride==upload.size(),"Invalid extended depth table");
+    for (unsigned j=0;j<rows;++j) {
+        const auto coarse=1+j/2;
+        const auto span=upload[table+2+coarse/2]>>(16*(coarse&1));
+        const auto lo=span&255u, end=lo+((span>>8)&255u);
+        verify(end<=count,"Coarse span outside cell");
+        const int row=2*(base+1)+int(j);
+        for (unsigned i=0;i<stride*32;++i) {
+            const auto word=upload[first+j*stride+i/32];
+            const bool set=(word & (1u<<(i&31)))!=0;
+            if (i>=count) {
+                verify(!set,"Unused mask bit set");
+                continue;
+            }
+            const auto triangle=atlas.words[range.samples+2*i];
+            const auto z=vertices[indices[3*triangle]].position[axis];
+            // The quantized barycentric sum can round either way at
+            // exactly three texels. Check the original plane against
+            // the entire two-texel bin independently of that rounding.
+            const float distance=std::abs(z-(2*row+1.f))-1.f;
+            if (distance<2.999f) verify(set,"Mask excluded a possible layer");
+            if (distance>3.001f) verify(!set,"Mask included a remote layer");
+            if (set) verify(lo<=i && i<end,"Legacy span lost a masked layer");
+        }
+    }
+    const auto bytes=uint32_t(upload.size()*4);
+    verify(index.build(atlas,vertices,indices,bytes-4).empty() &&
+           index.build(atlas,vertices,indices,bytes)==upload &&
+           index.build(atlas,vertices,indices,bytes+4)==upload,"Partial mask table admitted");
+
+    if (axis || count!=33) return;
+    std::array<SurfaceAtlas::Request,96> requests;
+    requests.fill(request);
+    const auto many=SurfaceAtlas::bake(vertices,indices,requests);
+    const auto scalar=index.build(many,vertices,indices,UINT32_MAX);
+    Index::Batch reverse;
+    verify(reverse.begin(many,vertices,indices,UINT32_MAX,8ull<<20,{}) && reverse.tasks()>1,
+           "Missing parallel mask tasks");
+    for (auto task=reverse.tasks();task;--task) reverse.run(task-1,{});
+    Index parallel;
+    std::vector<uint32_t> batched;
+    verify(reverse.finish(parallel,batched,{}) && index.cells()>0 && parallel.cells()==index.cells() &&
+           batched==scalar,"Page order changed masked tables");
+}
+
 void layerIntervals() {
     using Index = cards::LayerIndex;
     std::mt19937 random(9873);
@@ -597,6 +663,13 @@ void layerIntervals() {
                     }
                 }
             }
+        }
+        // Exercise bit 31, partial words and the maximum layer count.
+        for (unsigned count : {16u,31u,32u,33u,63u,64u,65u,127u,128u,255u}) {
+            vertices.clear();
+            indices.clear();
+            for (unsigned j=0; j<count; ++j) triangle(0,float(int(j*37%count)-int(count/2))+axis*.25f);
+            checkLayerMasks(axis,count,vertices,indices);
         }
     }
     std::cout << "Surface layer intervals, 255 layers, all axes and fallback transforms passed\n";
