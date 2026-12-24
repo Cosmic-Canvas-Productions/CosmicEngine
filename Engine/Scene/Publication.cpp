@@ -127,13 +127,10 @@ ExtractionStats Publication::publish(const Session& source, RenderScene& destina
             next.inputs[packet].world = graph.matrices()[slot];
             extract = true;
         };
-        // At high refresh rates a frame can contain zero ticks. After a
-        // catch-up batch the latest affected list covers only its last tick.
-        if (graph.revision()-cache.revision == 1) {
-            for (auto slot : graph.affected()) copy(slot);
-        } else {
+        // A fast simulation can move a mesh before the final camera
+        // tick. Each view catches up independently from its last publish.
+        if (!graph.visitAffectedSince(cache.revision,copy))
             for (uint32_t i = 0; i < graph.size(); ++i) copy(i);
-        }
     }
     const auto flags=source.visibilityFlags();
     if (next.visibility!=visibility) {

@@ -886,8 +886,7 @@ uint32_t TransformGraph::applyRows(std::span<const uint32_t> rowBySlot, Select&&
     }
     if (count) {
         worlds.swap(staged);
-        published.swap(pending);
-        ++version;
+        publishChanges();
     }
     return count;
 }
@@ -961,9 +960,23 @@ bool TransformGraph::applyRoots(std::span<const TransformEdit> batch) {
         pending[i]=slot;
         locals[slot]=worlds[slot]=*edit.local;
     }
+    publishChanges();
+    return true;
+}
+
+void TransformGraph::publishChanges() noexcept {
+    // Preserve the last successful list before trading the two buffers.
+    // Membership changes restart version at zero with a fresh generation.
+    if (version) {
+        auto& tick=recent[version%recent.size()];
+        tick.count=none;
+        if (published.size()<=tick.slots.size()) {
+            tick.count=uint32_t(published.size());
+            std::ranges::copy(published,tick.slots.begin());
+        }
+    }
     published.swap(pending);
     ++version;
-    return true;
 }
 
 void TransformGraph::apply(std::span<const TransformEdit> batch, std::optional<uint64_t> expectedRevision,
@@ -1028,8 +1041,7 @@ void TransformGraph::apply(std::span<const TransformEdit> batch, std::optional<u
     if (completeBuffer || pending.size() == size()) worlds.swap(staged);
     else for (auto slot : pending) worlds[slot] = staged[slot];
     clearScratch();
-    published.swap(pending);
-    ++version;
+    publishChanges();
 }
 
 PoseBindings::PoseBindings(const TransformGraph& graph, uint32_t rowCount, std::span<const Binding> bindings)

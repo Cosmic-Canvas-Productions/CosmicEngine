@@ -76,7 +76,81 @@ void catalogReload() {
     std::cout << "Asset catalog replacement, invalidation and recovery passed\n";
 }
 
+// The editor and player can publish at different cadences. Meshes that
+// move on the first tick of a frame must survive the later camera ticks.
+void sparsePublication() {
+    using Clock=std::chrono::steady_clock;
+    constexpr uint32_t count=65536;
+    auto model=fixture();
+    auto target=model.createScene(), delayed=model.createScene();
+    Document doc{count+3};
+    doc.objects.reserve(count+3);
+    doc.objects.push_back({{1,0,pose(0)},"Rig"});
+    doc.objects.push_back({{2,1,pose(0,0,4)},"Camera",{},Camera{1.04f}});
+    doc.objects.push_back({{3,1,pose(1,2,2)},"Light",{},{},PointLight{{40,60,55},12,.1f}});
+    for (uint32_t i=0;i<count;++i)
+        doc.objects.push_back({{count+3-i,0,pose(0)},"Board",Mesh{UINT64_MAX,{301}}});
+    Session session(std::move(doc));
+    session.enterPlay(session.revision());
+    Publication live(meshes,materials),other(meshes,materials);
+    live.publish(session,*target);
+    other.publish(session,*delayed);
+    const auto& graph=session.world();
+    const auto rig=graph.find(1), camera=graph.find(2), board=graph.find(4);
+    const auto a=target->find(first).value(), b=delayed->find(first).value();
+    const auto tick=[&](Entity item,float x) {
+        session.simulate(std::array{TransformEdit{item,pose(x),{}}});
+    };
+    constexpr unsigned frames=48;
+    for (bool moving : {false,true}) {
+        auto elapsed=Clock::duration::zero();
+        for (unsigned i=1;i<=frames;++i) {
+            tick(moving ? board : rig,float(i));
+            tick(camera,-float(i));
+            const auto start=Clock::now();
+            const auto stats=live.publish(session,*target);
+            elapsed+=Clock::now()-start;
+            const auto expected=moving ? pose(float(i)) : pose(0);
+            check(stats.transformed==uint32_t(moving) && stats.unchanged+stats.transformed==count &&
+                  target->instance(a).world==expected,"A camera update lost a mesh transform");
+            check(live.lights().size()==1 && live.lights()[0].position.x==1+(moving ? float(frames) : float(i)),
+                  "Sparse updates left a stale child light");
+            if (i%4==0) {
+                other.publish(session,*delayed);
+                check(delayed->instance(b).world==expected && other.lights()[0].position==live.lights()[0].position,
+                      "One reader consumed the changes of another");
+            }
+        }
+        std::cout << "Publication meshes=" << count << " ticks=2 frames=" << frames << " moving=" << moving
+                  << " meanUs=" << std::chrono::duration<double,std::micro>(elapsed).count()/frames << '\n';
+    }
+    // A duplicate within one observation window is one transform, and
+    // visibility changes apply to the final transform in the same commit.
+    tick(board,180);
+    tick(board,240);
+    session.simulate({},nullptr,std::array{VisibilityEdit{board,false}});
+    auto stats=live.publish(session,*target);
+    check(stats.transformed==1 && stats.visibilityChanged==1 && stats.unchanged==count-1 &&
+          target->instance(a).world==pose(240) && !target->instance(a).visible(),"Duplicate sparse edit");
+    // Reparent, then move the new parent. Cover both a delayed reader
+    // and a long gap that needs the complete snapshot.
+    session.simulate(std::array{TransformEdit{board,pose(5),rig}});
+    tick(rig,4);
+    live.publish(session,*target);
+    check(target->instance(a).world==pose(9),"A changed parent missed its new child");
+    for (int i=0;i<10;++i) tick(camera,float(i));
+    other.publish(session,*delayed);
+    check(delayed->instance(b).world==pose(9) && !delayed->instance(b).visible(),"Long catch-up missed a hidden child");
+    std::array<TransformEdit,64> batch;
+    for (uint32_t i=0;i<batch.size();++i) batch[i]={graph.find(20+i),pose(700+float(i)),{}};
+    session.simulate(batch);
+    tick(camera,8);
+    check(live.publish(session,*target).transformed==batch.size() &&
+          other.publish(session,*delayed).transformed==batch.size(),"Dense intervening change was dropped");
+}
+
 void publication() {
+    sparsePublication();
     catalogReload();
     auto model = fixture();
     auto target = model.createScene();

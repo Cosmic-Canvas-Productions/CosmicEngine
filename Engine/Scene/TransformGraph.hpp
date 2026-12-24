@@ -2,6 +2,7 @@
 
 #include <glm/mat4x4.hpp>
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <memory_resource>
@@ -102,6 +103,22 @@ public:
     // Borrowed until the next successful edit. Includes the affected
     // descendants, once each, even if a recomputed matrix is identical.
     std::span<const uint32_t> affected() const noexcept { return published; }
+    // Visit every affected slot after an earlier revision of this
+    // generation. A slot can recur across ticks. False means a complete
+    // snapshot is needed and the visitor has not been called.
+    template<class Visitor>
+    bool visitAffectedSince(uint64_t before, Visitor&& visit) const {
+        if (before == version) return true;
+        if (before > version || version-before > recent.size()+1) return false;
+        for (auto rev=before+1; rev<version; ++rev)
+            if (recent[rev%recent.size()].count==none) return false;
+        for (auto rev=before+1; rev<version; ++rev) {
+            const auto& tick=recent[rev%recent.size()];
+            for (uint32_t i=0;i<tick.count;++i) visit(tick.slots[i]);
+        }
+        for (auto slot : published) visit(slot);
+        return true;
+    }
     // Same slot order for the lifetime of this generation. Batch readers
     // can validate the generation once, then gather a set of known slots.
     std::span<const ObjectId> objectIds() const noexcept { return ids; }
@@ -131,6 +148,14 @@ private:
     void changeGroup(const Transform& root, std::span<const Transform> children, bool adding);
     void finishMembership(uint64_t fresh) noexcept;
     uint64_t version{};
+    // At 120 Hz, seven old sparse lists plus the current one cover a
+    // 15 Hz view. Larger edits retain the normal full-snapshot fallback.
+    struct Changes {
+        std::array<uint32_t,32> slots;
+        uint32_t count=none;
+    };
+    std::array<Changes,7> recent;
+    void publishChanges() noexcept;
     // Only the current play graph needs to propagate a parent change to
     // inherited properties. Pure movement needs no second scan of the edits.
     uint64_t lastReparent{};

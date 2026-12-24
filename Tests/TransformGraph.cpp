@@ -153,6 +153,42 @@ void exactComposition() {
     }
 }
 
+void delayedReaders() {
+    std::array<Transform,64> nodes{};
+    for (unsigned i=0;i<nodes.size();++i) nodes[i].id=i+1;
+    cosmic::TrackingResource memory;
+    TransformGraph graph(nodes,&memory);
+    const auto allocations=memory.stats().totalAllocations;
+    std::vector<uint32_t> seen;
+    auto read=[&](uint64_t before) {
+        seen.clear();
+        return graph.visitAffectedSince(before,[&](uint32_t slot) { seen.push_back(slot); });
+    };
+    for (unsigned i=0;i<24;++i) {
+        const auto next=graph.at(i%5);
+        graph.apply(std::array{TransformEdit{next,moveX(float(i+1)),{}}});
+        graph.apply({});
+        reject([&] { graph.apply(std::array{TransformEdit{next,glm::mat4(0),{}}}); });
+        const auto version=graph.revision();
+        check(read(version) && seen.empty() && !read(version+1) && seen.empty(),"Invalid history boundary");
+        if (version>8) check(!read(version-9) && seen.empty(),"Expired transform history was partially visited");
+        for (unsigned age=1;age<=std::min<uint64_t>(8,version);++age) {
+            check(read(version-age) && seen.size()==age,"Delayed reader missed a sparse tick");
+            for (unsigned k=0;k<age;++k)
+                check(seen[k]==(version-age+k)%5,"Wrong sparse tick after wrap");
+        }
+    }
+    const auto prior=graph.revision();
+    std::array<TransformEdit,64> large{};
+    for (unsigned i=0;i<large.size();++i) large[i]={graph.at(i),moveX(-1),{}};
+    graph.apply(large);
+    check(read(prior) && seen.size()==large.size(),"Latest dense change unavailable");
+    graph.apply(std::array{TransformEdit{graph.at(7),moveX(9),{}}});
+    check(!read(prior-1) && seen.empty() && read(prior+1) && seen==std::vector<uint32_t>{7},
+          "Dense change leaked partial history");
+    check(allocations==memory.stats().totalAllocations,"Sparse change history grew storage");
+}
+
 void transactions() {
     constexpr ObjectId high = UINT64_MAX;
     const std::array nodes{Transform{4,2,moveX(4)},Transform{2,1,moveX(2)},Transform{1,0,moveX(1)},
@@ -539,6 +575,7 @@ int main() {
         run("Matrix validation",invalidMatrices);
         run("Exact composition",exactComposition);
         run("Transactions",transactions);
+        run("Delayed transform readers",delayedReaders);
         run("Deep chain",deepChain);
         run("Independent roots",flatMotion);
         run("Dense batches",denseBatches);
