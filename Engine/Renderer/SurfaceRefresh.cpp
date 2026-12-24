@@ -445,34 +445,46 @@ void Coverage::build(const SurfaceAtlas& atlas, std::span<const Vertex> vertices
 }
 
 void Coverage::select(std::vector<uint32_t>& result, uint32_t primitive, const glm::mat4& world,
-                      bool paired, bool masked, std::span<const Beam> beams) const {
-    visitRegions(result,primitive,world,paired,masked,beams);
+                      bool paired, bool masked, std::span<const Beam> beams, Scratch* scratch) const {
+    visitRegions(result,primitive,world,paired,masked,beams,scratch);
 }
 
 void Coverage::selectLights(std::vector<uint32_t>& result, uint32_t primitive, const glm::mat4& world,
-                            bool paired, bool masked, std::span<const LightVolume> lights) const {
-    visitRegions(result,primitive,world,paired,masked,lights);
+                            bool paired, bool masked, std::span<const LightVolume> lights, Scratch* scratch) const {
+    visitRegions(result,primitive,world,paired,masked,lights,scratch);
 }
 
 template<class Region>
 void Coverage::visitRegions(std::vector<uint32_t>& result, uint32_t primitive, const glm::mat4& world,
-                           bool paired, bool masked, std::span<const Region> regions) const {
+                           bool paired, bool masked, std::span<const Region> regions, Scratch* scratch) const {
     result.clear();
     const auto& tree = trees.at(primitive);
     if (!tree.count || regions.empty()) return;
     const auto perTask = paired ? 1u : 2u;
     const auto padding = masked ? tree.padding : 0.f;
+    const auto root = transform(world,nodes[tree.first+1],padding);
+    if (tree.leaves <= perTask) {
+        for (const auto& region : regions)
+            if (region.affects(root)) {
+                result.push_back(0);
+                break;
+            }
+        return;
+    }
+    Scratch local;
+    auto& candidates = (scratch ? *scratch : local).candidates;
+    candidates.clear();
+    for (size_t j = 0; j < regions.size(); ++j)
+        if (regions[j].affects(root)) candidates.push_back(j);
+    if (candidates.empty()) return;
     // A subgroup inherits only the regions that reached its parent. In-place
     // partitioning leaves the parent's complete set available to its sibling.
-    std::vector<const Region*> candidates;
-    candidates.reserve(regions.size());
-    for (const auto& region : regions) candidates.push_back(&region);
     auto visit = [&](auto& recurse, uint32_t node, uint32_t start, uint32_t length, size_t count) -> void {
         if (start >= tree.count) return;
         const auto receiver = transform(world,nodes[tree.first+node],padding);
         if (length <= perTask) {
             for (size_t j = 0; j < count; ++j) {
-                if (candidates[j]->affects(receiver)) {
+                if (regions[candidates[j]].affects(receiver)) {
                     result.push_back(start/perTask);
                     break;
                 }
@@ -480,12 +492,14 @@ void Coverage::visitRegions(std::vector<uint32_t>& result, uint32_t primitive, c
             return;
         }
         auto end = std::partition(candidates.begin(),candidates.begin()+count,
-                                  [&](const Region* region){ return region->affects(receiver); });
+                                  [&](size_t i){ return regions[i].affects(receiver); });
         const auto active = size_t(end-candidates.begin());
         if (!active) return;
         recurse(recurse,2*node,start,length/2,active);
         recurse(recurse,2*node+1,start+length/2,length/2,active);
     };
-    visit(visit,1,0,tree.leaves,candidates.size());
+    const auto half = tree.leaves/2;
+    visit(visit,2,0,half,candidates.size());
+    visit(visit,3,half,half,candidates.size());
 }
 } // namespace cosmic::cards

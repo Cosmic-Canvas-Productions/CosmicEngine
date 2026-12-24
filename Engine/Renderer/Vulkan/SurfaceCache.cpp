@@ -195,6 +195,7 @@ void SurfaceCache::map(Device& device, SurfaceFrame& frame, const RenderScene& s
     table.resize(draws.size(),glm::uvec4(UINT32_MAX));
     std::vector<glm::uvec4> dirty;
     std::vector<uint32_t> selected, lit;
+    cards::Coverage::Scratch scratch;
     // Geometry changes can affect other receivers through shadows. A
     // change of mip detail cannot alter coverage (cutouts are pinned).
     const bool prune = local && !solarHistory && ((changes.local && !changes.shapeOnly) ||
@@ -250,7 +251,7 @@ void SurfaceCache::map(Device& device, SurfaceFrame& frame, const RenderScene& s
         // old position. Invalidate those visibility links before replay.
         lit.clear();
         if (!posed && !changes.lights.empty() && (prune || replay)) {
-            lookup->coverage.selectLights(lit,draw.primitiveIndex,transform,sides == 2,draw.masked,changes.lights);
+            lookup->coverage.selectLights(lit,draw.primitiveIndex,transform,sides == 2,draw.masked,changes.lights,&scratch);
             if (replay)
                 for (auto index : lit) table[first+index].z |= 1u << 17;
         }
@@ -263,7 +264,7 @@ void SurfaceCache::map(Device& device, SurfaceFrame& frame, const RenderScene& s
                 texels += count;
             } else {
                 if (changes.local) {
-                    lookup->coverage.select(selected,draw.primitiveIndex,transform,sides == 2,draw.masked,changes.beams);
+                    lookup->coverage.select(selected,draw.primitiveIndex,transform,sides == 2,draw.masked,changes.beams,&scratch);
                     if (!lit.empty()) {
                         const auto split = selected.size();
                         selected.insert(selected.end(),lit.begin(),lit.end());

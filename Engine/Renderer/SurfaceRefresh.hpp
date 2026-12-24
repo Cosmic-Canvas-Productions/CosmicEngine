@@ -93,14 +93,17 @@ public:
     static uint64_t requiredBytes(const SurfaceAtlas& atlas);
     uint64_t bytes() const noexcept { return trees.capacity()*sizeof(Tree)+nodes.capacity()*sizeof(Bounds); }
     // Returns unique indices of affected workgroups within this primitive.
+    // Callers walking several primitives may reuse candidate capacity.
+    // Keep scratch with the query, since coverage is shared by cameras.
+    struct Scratch { std::vector<size_t> candidates; };
     void select(std::vector<uint32_t>& result, uint32_t primitive, const glm::mat4& world,
-                bool paired, bool masked, std::span<const Beam> beams) const;
+                bool paired, bool masked, std::span<const Beam> beams, Scratch* scratch = nullptr) const;
     void selectLights(std::vector<uint32_t>& result, uint32_t primitive, const glm::mat4& world,
-                      bool paired, bool masked, std::span<const LightVolume> lights) const;
+                      bool paired, bool masked, std::span<const LightVolume> lights, Scratch* scratch = nullptr) const;
 private:
     template<class Region>
     void visitRegions(std::vector<uint32_t>& result, uint32_t primitive, const glm::mat4& world,
-                      bool paired, bool masked, std::span<const Region> regions) const;
+                      bool paired, bool masked, std::span<const Region> regions, Scratch* scratch) const;
     struct Tree {
         uint32_t first{}, leaves{}, count{};
         float padding{};

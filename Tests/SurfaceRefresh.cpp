@@ -548,6 +548,7 @@ void refreshGroups() {
     }
     atlas.texels = 131;
     atlas.ranges.push_back({{0,393},4,0,0,131});
+    atlas.ranges.push_back({{0,393},4,0,0,32});
     cards::Coverage coverage;
     coverage.build(atlas,vertices,indices);
     auto transform = glm::scale(mat4(1),vec3(-2,1.5f,0.7f));
@@ -579,6 +580,30 @@ void refreshGroups() {
     const std::array<Bounds,2> occluders{{{{-1,2,-1},{10,3,41}},{{-2,1,2},{10,4,36}}}};
     coverage.select(selected,0,transform,true,false,cards::influences(occluders,lighting));
     verify(selected == std::vector<uint32_t>({0,1,2,3,4}),"Overlapping influences duplicated tasks");
+    // Many instances share one tiny chart and a short list of movers.
+    // A one-task query or a rejected root should need no candidate buffer.
+    cards::Coverage::Scratch scratch;
+    const auto beams = cards::influences(occluders,lighting);
+    auto farWorld = transform;
+    farWorld[3].x = 100.f;
+    for (int i = 0; i < 4096; ++i) {
+        coverage.select(selected,i&1,farWorld,i&2,i&4,beams,&scratch);
+        verify(selected.empty(),"Rejected root retained a task");
+    }
+    coverage.select(selected,1,transform,true,true,beams,&scratch);
+    verify(selected == std::vector<uint32_t>{0} && !scratch.candidates.capacity(),
+           "Tiny or rejected chart allocated candidate storage");
+    coverage.select(selected,0,transform,false,true,beams,&scratch);
+    verify(selected == std::vector<uint32_t>({0,1,2}),"Scratch lost overlapping beam groups");
+    const auto capacity = scratch.candidates.capacity();
+    const PointLight testLamp{vec3(-.5f,.375f,0),1.5f,vec3(1),.05f};
+    const cards::LightVolume lampRegion(testLamp);
+    coverage.selectLights(selected,0,transform,true,false,{&lampRegion,1},&scratch);
+    verify(selected == std::vector<uint32_t>{0} && scratch.candidates.capacity() == capacity,
+           "Lamp query failed to reuse storage or inherited a beam");
+    coverage.select(selected,0,transform,true,true,{},&scratch);
+    verify(selected.empty(),"Empty query inherited a lamp");
+
     atlas.words[0] = 131;
     try {
         coverage.build(atlas,vertices,indices);
