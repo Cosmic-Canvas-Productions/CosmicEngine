@@ -18,7 +18,7 @@ internal static unsafe partial class Program
                                             uint BindingCount, uint RecordingCapacity, nint Recording, nint Title,
                                             nint Profile, nint Pools, uint PoolCount, uint Quality,
                                             nint Runtime=0, nint Drive=0, nint Motion=0, nint ReadUi=0, nint HitUi=0,
-                                            int TapX=-1,int TapY=-1,nint Film=0,nint Application=0);
+                                            int TapX=-1,int TapY=-1,nint Film=0,nint Application=0,ulong GameOrigin=0);
     private readonly record struct Step(uint Ticks, Vector2 Move, string[]? Held, string[]? Taps);
     [StructLayout(LayoutKind.Sequential)]
     private readonly record struct Report(ulong Frames, ulong Ticks, ulong Retries, ulong Dropped, ulong Digest);
@@ -464,7 +464,8 @@ internal static unsafe partial class Program
                                                 rig==null && scripts==null ? 0 : (nint)(&animation),
                                                 !dispatcher.HasUI ? 0 : (nint)(delegate* unmanaged[Cdecl]<nint,UiBuffer*,int>)&ReadUI,
                                                 !dispatcher.HasUI ? 0 : (nint)(delegate* unmanaged[Cdecl]<nint,int,int,float,float,int>)&HitUI,tapX,tapY,
-                                                film==null ? 0 : (nint)(&filmSettings),(nint)application);
+                                                film==null ? 0 : (nint)(&filmSettings),(nint)application,
+                                                save?.Restore?.Tick ?? 0);
                     int code = telemetryPath == null
                         ? cosmic_player_run(scene, catalog, staged, cache, stagedCsv, in settings,
                             driver==null ? &Dispatcher.Dispatch : null, GCHandle.ToIntPtr(handle), out report, error, 1024)

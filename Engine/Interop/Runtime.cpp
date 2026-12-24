@@ -691,25 +691,27 @@ int32_t cosmic_view_create(uint32_t flags, const char* cache, const char* applic
     });
 }
 
-int32_t cosmic_view_sync(CosmicRuntime* owner, CosmicViewport* view, const CosmicViewDrag* gesture,
-                         CosmicViewSource** source) {
-    static_assert(sizeof(CosmicViewDrag)==96);
+int32_t cosmic_view_sync_game(CosmicRuntime* owner, CosmicViewport* view, const CosmicViewDrag* gesture,
+                              const CosmicViewMotion* animation, uint64_t gameOrigin, CosmicViewSource** source) {
+    static_assert(sizeof(CosmicViewDrag)==96 && sizeof(CosmicViewMotion)==40 && sizeof(content::CharacterFrame)==48);
     return accessScene(owner,[&](Session& session) {
         require(view && source && gesture,"Missing viewport input or source destination");
-        require(!owner->character,"A character project requires animation-aware viewport synchronization");
-        *source = view->sync(session,owner->library,owner->stamp(),*gesture).release();
-        view->observe(owner->telemetry,owner->stamp());
+        require(bool(owner->character)==bool(animation),"Animation inputs must match the character project");
+        const auto stamp=owner->stamp();
+        *source=view->sync(session,owner->library,stamp,*gesture,owner->character,animation,gameOrigin).release();
+        view->observe(owner->telemetry,stamp);
     });
+}
+
+int32_t cosmic_view_sync(CosmicRuntime* owner, CosmicViewport* view, const CosmicViewDrag* gesture,
+                         CosmicViewSource** source) {
+    return cosmic_view_sync_game(owner,view,gesture,nullptr,0,source);
 }
 
 int32_t cosmic_view_sync_motion(CosmicRuntime* owner,CosmicViewport* view,const CosmicViewDrag* gesture,
                                 const CosmicViewMotion* animation,CosmicViewSource** source) {
-    static_assert(sizeof(CosmicViewMotion)==40 && sizeof(content::CharacterFrame)==48);
-    return accessScene(owner,[&](Session& session) {
-        require(owner->character && view && source && gesture && animation,"Missing character viewport input");
-        *source=view->sync(session,owner->library,owner->stamp(),*gesture,owner->character,animation).release();
-        view->observe(owner->telemetry,owner->stamp());
-    });
+    if (!animation) return protect([] { require(false,"Missing character viewport input"); });
+    return cosmic_view_sync_game(owner,view,gesture,animation,0,source);
 }
 
 int32_t cosmic_view_ui(CosmicViewport* view,const void* commands,uint32_t count,const void* text,uint32_t units) {

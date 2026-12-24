@@ -1,3 +1,6 @@
+using Cosmic.Studio;
+using Cosmic.Tools;
+using System.Reflection;
 using System.Globalization;
 using System.IO;
 using System.Security.Cryptography;
@@ -11,6 +14,13 @@ internal static partial class Checks
     private static void CourseVariant(string file,byte[] original,bool night)
     {
         JsonNode scene=JsonNode.Parse(original)!;
+        // Moving clouds expose a reset render clock even when all saved
+        // transforms and the local tick of the returning level match.
+        scene["cosmicScene"]=5;
+        scene["environment"]=new JsonObject
+        {
+            ["skyModel"]="atmosphere",["cloudCoverage"]=.57f,["windX"]=100,["windZ"]=-80
+        };
         var objects=scene["objects"]!.AsArray();
         int replaced=0;
         foreach (var item in objects)
@@ -68,6 +78,44 @@ internal static partial class Checks
             reduced.Split('\n',StringSplitOptions.TrimEntries).Contains(camera) &&
             File.ReadAllBytes(image).SequenceEqual(File.ReadAllBytes(Path.Combine(output,"FirstFrame.png"))),
             "Budget fallback changed the restored scene or the first frame. "+reduced);
+    }
+
+    // Exercise the real Studio publication without a character or a UI
+    // animation supplying a clock. The two visits to Start have identical
+    // geometry, lighting settings, camera, cut phase and local tick.
+    private static void StudioWeather(GameWorkspace game,string build,string cache)
+    {
+        var scripts=Assembly.LoadFrom(Path.Combine(build,"Scripts","Game.dll"));
+        using var project=Project.OpenEditable(game.Id,game.Scene,game.Assets,game.Cache,scripts);
+        var options=new Options(game.Scene,null,game.Assets,null,false,null,null,cache,null,false,true,true);
+        using var display=new Display(options);
+        Revision Now()=>project.State.Revision;
+        uint[] Draw()
+        {
+            var request=new DisplayRequest(480,270,DisplayRequest.Cut|DisplayRequest.Snapshot,8);
+            var pixels=new uint[480*270];
+            display.Sync(project,request);
+            var frame=display.Draw(request,pixels);
+            Require(frame.Stamp==Now() && frame.HasCamera!=0 && frame.Errors==0,"Invalid Studio weather frame");
+            return pixels;
+        }
+        project.Play(Now());
+        var first=Draw();
+        project.Advance(Now(),60);
+        Require(project.State.LevelId==1,"Weather test missed the second level");
+        project.Advance(Now(),120);
+        Require(project.State.LevelId==0 && Now().Tick==0 && project.State.GameTick==180,
+                "Weather test missed the return to Start");
+        var second=Draw();
+        var checkpoint=project.CaptureState(Now());
+        project.Stop(Now());
+        project.Play(Now(),checkpoint);
+        var restored=Draw();
+        project.Stop(Now());
+        Require(!first.SequenceEqual(second),"Weather restarted at a level boundary");
+        Require(restored.SequenceEqual(second),"Restoring game time changed Studio weather");
+        Require(first.SequenceEqual(Draw()),"Edit inherited the last Play clock");
+        Console.WriteLine("Studio weather continued through two levels and matched its restored frame.");
     }
 
     private static async Task ResumeCourse(string root,string output,string cache,CancellationToken cancel)

@@ -190,6 +190,8 @@ The optional top-level `environment` object records the light and camera respons
 | `localExposure` | Edge-aware compression from 0 to 1 |
 | `focusDistance`, `apertureRadius`, `shutter` | Focus from 0.05 to 10,000 m, pupil radius from 0 to 0.1 m and shutter duration from 0 to 1 frame |
 
+Studio Play and Player use the game clock for cloud motion and shader time. The clock advances at 120 ticks per second across level changes. Resuming a checkpoint includes its saved ticks. For example, 100 m/s along X moves the clouds 50 m by tick 60, even when that tick is the first in another level. Returning to Edit restores time zero. Frame stamps and selection still use the local scene revision.
+
 ## Script overrides
 
 When changing script code, [migrate field IDs explicitly](ScriptComponents.md#change-a-saved-field). A successful change to an override marks that history position as modified. Save a copy and reopen it to check the new version.

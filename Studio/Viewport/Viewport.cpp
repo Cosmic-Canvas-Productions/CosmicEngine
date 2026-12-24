@@ -82,7 +82,8 @@ CosmicViewport::CosmicViewport(uint32_t flags, const std::filesystem::path& cach
 std::unique_ptr<CosmicViewSource> CosmicViewport::sync(const scene::Session& scene,
                                                        content::LibraryPtr library, CosmicStamp current,
                                                        const CosmicViewDrag& gesture,
-                                                       content::CharacterPtr character,const CosmicViewMotion* animation) {
+                                                       content::CharacterPtr character,const CosmicViewMotion* animation,
+                                                       uint64_t gameOrigin) {
     available = sampled = false;
     latest.reset();
     picked.reset();
@@ -93,6 +94,7 @@ std::unique_ptr<CosmicViewSource> CosmicViewport::sync(const scene::Session& sce
     // Lighting edits do not change the component revision. Copy the
     // value before a new catalog can request its initial render setup.
     environment=scene.document().environment.value_or(scene::EnvironmentSettings{});
+    seconds=cosmic::gallery::gameSeconds(scene.playing() ? gameOrigin : 0,current.tick);
     std::span<const scene::AssetId> scripts;
     scene::ObjectId audition{};
     if (animation) {
@@ -298,7 +300,6 @@ CosmicViewFrame CosmicViewport::draw(const CosmicViewRequest& request, std::span
             throw std::invalid_argument("Orthographic inspection needs a free surface camera");
         view.orthographicHeight = 2.f*glm::distance(pose.eye,pose.target)*std::tan(.5f*pose.verticalFovRadians);
     }
-    const double seconds=double(stamp.tick)/120.0;
     view.time=float(seconds);
     if (options.liveEffects && renderer->setEffects(cosmic::gallery::effects(environment)))
         cut=restartLighting=true;

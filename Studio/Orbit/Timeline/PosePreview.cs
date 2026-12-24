@@ -32,7 +32,7 @@ internal sealed unsafe partial class Display
             preview.Expected!=state.Revision) return false;
         CharacterFrame data=new(new(preview.Object,0,cursor));
         ViewMotion motion=new(0,(nint)(&data),0,1,limits!.Slots,limits.SolverMiB,limits.UploadMiB,limits.GpuMiB);
-        Native.Check(Host.cosmic_view_sync_motion(owner,view,in preview,in motion,out result));
+        Native.Check(Host.cosmic_view_sync_game(owner,view,in preview,&motion,0,out result));
         return true;
     }
 }

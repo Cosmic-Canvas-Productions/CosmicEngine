@@ -105,6 +105,7 @@ internal static partial class Checks
             CourseVariant(level,second,true);
             string demand=await PublishCourse(small,cancel,tight:true);
             await ResumeCourse(demand,small.Folder,launch.Arguments[5],cancel);
+            StudioWeather(game,demand,launch.Arguments[5]);
         }
         finally
         {

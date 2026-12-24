@@ -95,6 +95,7 @@ struct Settings {
     int32_t tapX,tapY;
     const player::FilmSettings* film;
     const char* application;
+    uint64_t gameOrigin; // Application ticks already span levels, but start at zero on restore.
     enum : uint32_t { Validate = 1, Raster = 2, WindowCheck = 4, Diagnostics = 8, Library = 16, ApplyAt = 32,
                       Inspect = 64, HasSolver = 128, Authored = 256, LiveReplay = 512, Reference = 1024, PreferVolume = 2048 };
 };
@@ -102,7 +103,7 @@ struct Report {
     uint64_t frames{}, ticks{}, retries{}, dropped{}, digest{};
 };
 static_assert(sizeof(PlayerProfile) == 56 && offsetof(PlayerProfile,page) == 16);
-static_assert(sizeof(Settings) == 160 && offsetof(Settings,application)==152 && offsetof(Settings,film)==144 && offsetof(Settings,tapX)==136 && offsetof(Settings,readUi)==120 && offsetof(Settings,motion)==112 && offsetof(Settings,runtime)==96 && offsetof(Settings,pools)==80 && sizeof(Report) == 40 && sizeof(CosmicInput) == 8);
+static_assert(sizeof(Settings) == 168 && offsetof(Settings,gameOrigin)==160 && offsetof(Settings,application)==152 && offsetof(Settings,film)==144 && offsetof(Settings,tapX)==136 && offsetof(Settings,readUi)==120 && offsetof(Settings,motion)==112 && offsetof(Settings,runtime)==96 && offsetof(Settings,pools)==80 && sizeof(Report) == 40 && sizeof(CosmicInput) == 8);
 static_assert(sizeof(CosmicTickInput) == 24 && sizeof(ActionBinding) == 4);
 using Clock = std::chrono::steady_clock;
 using Ms = std::chrono::duration<double,std::milli>;
@@ -340,7 +341,7 @@ Report play(const char* source, const char* catalog, const char* capture, const 
         if ((settings.flags & ~allowed) || !capture || !settings.frames || csv || callback || context ||
             settings.inputTicks || settings.inputs || settings.reloadFrame || settings.reloadSource ||
             settings.bindings || settings.bindingCount || settings.recording || settings.recordingCapacity ||
-            settings.title || settings.profile || settings.pools || settings.poolCount)
+            settings.title || settings.profile || settings.pools || settings.poolCount || settings.gameOrigin)
             throw std::invalid_argument("Invalid authored scene capture");
     }
     if (!settings.width || !settings.height || settings.width > 8192 || settings.height > 8192 ||
@@ -658,7 +659,7 @@ Report play(const char* source, const char* catalog, const char* capture, const 
         view.setCamera(sc::cameraPose(current(),camera));
         const auto environment=current().document().environment.value_or(sc::EnvironmentSettings{});
         if (renderer->setEffects(cosmic::gallery::effects(environment))) cut=restartLighting=true;
-        const double seconds=authored ? 0.0 : app.simulation().seconds();
+        const double seconds=authored ? 0.0 : cosmic::gallery::gameSeconds(settings.gameOrigin,app.simulation().ticks());
         view.time=float(seconds);
         if (!authored) view.deltaSeconds=frameLimit ? float(frameTicks)/120.f :
             std::chrono::duration<float>(frame.elapsed).count();

@@ -142,6 +142,10 @@ typedef struct CosmicViewMotion {
 } CosmicViewMotion;
 COSMIC_API int32_t cosmic_view_sync_motion(CosmicRuntime*,CosmicViewport*,const CosmicViewDrag*,
                                            const CosmicViewMotion*,CosmicViewSource**);
+// Publish the current level's starting game tick with the same world
+// snapshot. Pass null motion for a project without character assets.
+COSMIC_API int32_t cosmic_view_sync_game(CosmicRuntime*,CosmicViewport*,const CosmicViewDrag*,
+                                         const CosmicViewMotion*,uint64_t gameOrigin,CosmicViewSource**);
 COSMIC_API int32_t cosmic_view_ui(CosmicViewport*,const void* commands,uint32_t count,
                                   const void* text,uint32_t units);
 COSMIC_API int32_t cosmic_view_build(CosmicViewport*, const CosmicViewSource*, uint32_t width, uint32_t height);

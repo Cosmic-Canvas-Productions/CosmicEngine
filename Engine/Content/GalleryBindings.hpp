@@ -9,6 +9,13 @@
 
 namespace cosmic::gallery {
 
+// Weather and shader animation follow the saved game clock. Scene
+// revisions, the per-level input position and frame deltas stay local.
+inline double gameSeconds(uint64_t origin, uint64_t elapsed) {
+    if (elapsed > UINT64_MAX-origin) throw std::overflow_error("Game clock exhausted");
+    return double(origin+elapsed)/120.0;
+}
+
 // Host preference, independent of the authored camera and scene. Zero
 // keeps existing projects and Studio layouts at native-resolution High.
 enum class RenderQuality : uint32_t { High, Balanced, Ultra, Performance };
