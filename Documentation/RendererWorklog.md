@@ -4,7 +4,7 @@
 
 Started 23 December 2026 at 16:48 UTC on `main` from `4f4b47f`. Continue in the central Desktop Release build and the same Studio and Player. [First session and usage](#first-session) · [Running log](#progress) · [Previous measurements](#measured-performance)
 
-### Results on 24 December at 13:53 UTC
+### Results on 24 December at 13:59 UTC
 
 **Native 1440p High falls short of a sustained 60 FPS in Garden.** With 60 simulation steps/s, [two full tours](../out/Tests/RendererNative-4f4b47f/final-tick-60-01/Pooled.csv) on the RTX 5070 Ti averaged **53.73 FPS**. The frame took 18.61 ms on average, 21.30 ms at p95. Meeting the 16.67 ms target would require saving another 1.94 ms on average and 4.63 ms at p95. [Four of the five views](../out/Tests/RendererNative-4f4b47f/streaks-final-01/final-tick-60-01-Shots.csv) missed for nearly the entire shot.
 
@@ -14,7 +14,7 @@ Started 23 December 2026 at 16:48 UTC on `main` from `4f4b47f`. Continue in the 
 
 **Meridian in Studio and Player.** [24 Play and Stop cycles](../out/Tests/RendererNative-4f4b47f/studio-release-01-play/Pacing.csv) averaged 60.00 arrivals and 59.94 paints/s at native High. [Player](../out/Tests/RendererNative-4f4b47f/player-release-01-flow/Delivery.csv) averaged 10.32 ms offscreen and matched all 22 transforms on replay. The [hidden FIFO window](../out/Tests/RendererNative-4f4b47f/player-release-01-flow/Pacing.csv) averaged 16.81 ms without optional diagnostics, p95 29.76 ms. The queue timing varied and the display supplied too few timestamps to assess visible smoothness.
 
-**Integration.** [Studio](../OpenStudio.cmd), Player and the benchmark [link the same renderer](../out/Tests/RendererNative-4f4b47f/hosts-release-01.csv) in the central Desktop Release build on `main`. The final 156-test Release run is in progress. [Everyday project checks](#checks-for-everyday-projects) · [Timings](#where-a-frame-spends-time) · [Repeat these runs](#repeat-the-native-runs) · [Visual checks and tradeoffs](#independent-investigations)
+**Integration.** [Studio](../OpenStudio.cmd), Player and the benchmark [link the same renderer](../out/Tests/RendererNative-4f4b47f/hosts-release-01.csv) in the central Desktop Release build on `main`. The final 156-test Release run is in progress. [Everyday project checks](#checks-for-everyday-projects) · [Timings](#where-a-frame-spends-time) · [Repeat these runs](#repeat-the-native-runs) · [Visual checks](#visual-changes-against-the-same-reference) · [Tradeoffs](#independent-investigations)
 
 **Target.** Deliver one frame in 16.67 ms at High with both input and output at 2560 × 1440. Keep animated vegetation and fabric, fog, atmospheric sky, the original lighting paths and camera settings. Measure GPU, offscreen frame time and actual Studio arrivals independently. Report the mean, p95, misses and camera cuts. Keep the 365-frame paired tour comparable with the first session, and use the longer five-cut tour to expose view-dependent spikes.
 
@@ -72,6 +72,22 @@ Garden and Palace use two complete tours with separate warm-up and cut measureme
 Player runs a fixed workload with four simulation ticks per normal frame. The hidden window check also tests input and clock changes. Both rows exclude frames 1–32. Studio runs live at 120 simulation ticks per second and schedules the newest visible state within its preview limit. Its interval ends when the UI has accepted a bitmap. These three measurements use the same scene, with different clocks and presentation paths. They cannot establish physical input-to-display latency.
 
 With the editor's automatic 60 Hz preview limit, [3,600 arrivals took 60.0005 seconds](../out/Tests/RendererNative-4f4b47f/studio-ahead-02/Lifetime/Lifetime.json). Avalonia drew all 3,599 preceding images before the next arrived. Each advanced exactly two simulation ticks. The GPU exceeded 16.67 ms twice. The interval between accepted images exceeded that mark 2,004 times, with a worst interval of 22.21 ms. The average met 60 Hz in this scene. Delivery still has jitter, and the animated Garden tour remains over budget.
+
+### Visual changes against the same reference
+
+The [six-camera comparison](../out/Tests/RendererNative-4f4b47f/final-images-01/ImageComparison.csv) uses the first and final native High images of the follow-up. For each pair, the path-traced reference is identical. Camera, resolution, lighting and exposure match. Each value below uses all 3,686,400 pixels per image. The error in stops is the average absolute log₂ luminance ratio after adding 0.002 to both luminances to limit the influence of near-black pixels.
+
+| View | Reference samples per pixel | Mean error before → after, stops | Pixels over one stop off, before → after |
+| --- | ---: | ---: | ---: |
+| Average of six views | 256 | 0.2555 → 0.2505 | 2.14% → 2.08% |
+| Night arcade | 256 | 0.1530 → 0.1302 | 0.71% → 0.55% |
+| Foliage | 256 | 0.19937 → 0.19940 | 0.504% → 0.509% |
+| [Wet stone](../out/Tests/RendererNative-4f4b47f/water-bounce-01/MoistView.png) | 2,048 | 0.1939 → 0.1867 | 2.08% → 1.29% |
+| [Fabric and wet floor](../out/Tests/RendererNative-4f4b47f/water-bounce-01/ClothView.png) | 2,048 | 0.1692 → 0.1371 | 0.71% → 0.63% |
+
+Averaging each camera’s total absolute luminance error divided by its reference luminance sum gave 9.86% before and 9.20% after at 256 samples. The wet stone view was sensitive to the reference sample count. At 256 samples, its mean error worsened from 0.3241 to 0.3305 stops. The higher-sample comparison above showed an improvement. The close view and foliage each worsened by less than 0.0001 stops. Wet reflections still spread too broadly in some places. The two linked previews come from the water lighting change. Their [linear captures](../out/Tests/RendererNative-4f4b47f/final-images-01/Control.csv) matched the final build byte for byte.
+
+[Meridian in Studio](../out/Tests/RendererNative-4f4b47f/studio-release-01-play/Lifetime/Studio.png) shows the Scene view before switching to native High Game playback. The last two fixes are covered separately by [cloud restarts](../out/Tests/RendererNative-4f4b47f/cloud-reset-01.xml) and [moving glass](../out/Tests/RendererNative-4f4b47f/overlay-motion-01.xml).
 
 ### Repeat the native runs
 
@@ -677,3 +693,4 @@ Surface capture and transport averaged 8.95 ms native and 8.92 ms reconstructed.
 - **13:50 UTC** · **Player frame pacing is a separate issue.** [Four window checks](../out/Tests/RendererNative-4f4b47f/player-release-01-flow/Pacing.csv) used the same scene and hidden FIFO window. Two runs without optional diagnostics averaged 16.81 ms per frame (59.48/s), p95 29.76 ms. Two runs with diagnostics averaged 17.15 ms, p95 29.98 ms. GPU mean was 10.53–10.54 ms with no GPU overruns in 1,792 frames. In each uninstrumented window run p95 time outside the frame-slot wait was under 0.76 ms. Only 32 pairs of consecutive first-pixel-out timestamps and no first-pixel-visible pairs were available in the two runs with feedback. Extrapolating the displayed cadence from these results would be unreliable.
 - **13:53 UTC** · **Where the Player wait occurs.** [Joined queue-end intervals](../out/Tests/RendererNative-4f4b47f/player-release-01-flow/Queue.csv) to later CPU frames from the same swapchain. Of 863 pairs with data in the two runs with diagnostics, all 195 host frames above 25 ms followed a queue interval above 25 ms two submissions earlier. GPU work for those frames averaged 10.64–10.69 ms. The frame fence and subsequent cleanup took about 30 ms, including the wait for that queue. [The renderer](../Engine/Renderer/Vulkan/Renderer.cpp) checks the frame fence before it acquires a new image. The test uses a hidden three-image FIFO swapchain. There is no basis here to change presentation behavior in visible games. Preserve the pacing caveat separately from the native offscreen GPU limit.
 - **13:55 UTC** · **Verify the central output.** All [126 active renderer shader variants](../out/Tests/RendererNative-4f4b47f/shaders-release-01.csv) matched their compiled header and dependency hashes. The recorded inputs span 77 distinct source files and 1,990 dependencies across variants. No dependency or recipe was newer than its build stamp. The benchmark executable hash still matches both sets of final timings after the full Desktop build. All [nine Studio runtime files](../out/Tests/RendererNative-4f4b47f/studio-release-01-assemblies.csv) checked by the Orbit verification script matched the editor. Reviewed new engine, editor and Player code for scene-name and device-name special cases. The benchmark scene names stay out of renderer decisions.
+- **13:59 UTC** · **Visual comparison from the first to the last native captures.** Rechecked all six shots at 256 samples per pixel and both wet views at 2,048 samples per pixel. The [comparison table](#visual-changes-against-the-same-reference) includes the slight foliage error increase and the change in the wet view result at higher reference quality. This compares still images at specific poses. Separate tests exercise moving geometry and camera history.
