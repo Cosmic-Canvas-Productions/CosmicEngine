@@ -261,6 +261,9 @@ bool gatherMaterial(float4 position, out float3 p, out float3 face, out SurfaceB
     // Surfaces with either layer were excluded above.
     s.wet = 0;
     s.weave = 0;
+#elif defined(COSMIC_COAT_GATHER)
+    // Only wet, non-sheet tokens reach this entry.
+    s.weave = 0;
 #elif defined(COSMIC_BROAD_GATHER)
     // Only dry sheets enter this variant. The third material channel
     // controls transmission, independent of the water layer.
@@ -405,10 +408,14 @@ LightSamples gatherWork(float4 position, bool burst, bool reduced) {
 #ifdef COSMIC_BASE_GATHER
     // A broad non-burst token here already failed broadIncident.
     if (!burst && rough >= (adaptiveCut() ? .60 : .48)) return deferred;
+#elif defined(COSMIC_COAT_GATHER)
+    // A broad substrate shares its incident paths. Only the water
+    // needs a separate reflection. Other tokens retry unchanged.
+    if (rough < .48 || s.wet <= 0 || grid[0].film.z >= .48) return deferred;
 #else
     if (rough >= .48 || s.wet > 0) return deferred;
-#endif
     s.wet = 0;
+#endif
 #endif
     float3 start = rayStart(p, face);
 
@@ -442,8 +449,8 @@ LightSamples gatherWork(float4 position, bool burst, bool reduced) {
     CosineProposal cosineSampler = cosineProposal(s.n);
     SurfaceBRDF glossySampler = reflectionProposal(s,cosineSampler.primary);
 #endif
-#ifdef COSMIC_BROAD_GATHER
-    // Classification sends narrow reflections and water elsewhere.
+#if defined(COSMIC_BROAD_GATHER) || defined(COSMIC_COAT_GATHER)
+    // The substrate's broad lobe shares the diffuse incident samples.
     const bool separate = false;
 #elif defined(COSMIC_SHORT_GATHER) && !defined(COSMIC_BASE_GATHER)
     const bool separate = true;
@@ -576,11 +583,12 @@ LightSamples gatherWork(float4 position, bool burst, bool reduced) {
             float hitDistance = 0;
             if (separate && s.wet < 1)
                 spec += (1-s.wet) * sampleMirror(start,s,face,rough,false,rng,hitDistance) / float(specularRays);
-#ifdef COSMIC_SHORT_GATHER
-            if (hitDistance < 0) return deferred;
-#elif !defined(COSMIC_BASE_GATHER)
+#if !defined(COSMIC_BASE_GATHER) && (!defined(COSMIC_SHORT_GATHER) || defined(COSMIC_COAT_GATHER))
             if (s.wet > 0)
                 spec += s.wet * sampleMirror(start,s,face,grid[0].film.z,true,rng,hitDistance) / float(specularRays);
+#endif
+#ifdef COSMIC_SHORT_GATHER
+            if (hitDistance < 0) return deferred;
 #endif
             distance += hitDistance;
         }

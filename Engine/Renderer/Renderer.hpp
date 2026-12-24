@@ -161,6 +161,10 @@ struct RayShaders {
     // the rigid beam mask in task.w, capture's optional table in
     // motionCells and per-receiver history invalidation in bit 18.
     bool selectInvalidated{};
+    // Optional short path for water over a broad substrate. Uses
+    // the narrow sheet queue layout. Both stages must honor bit 4
+    // in the specialization mask for disjoint ownership.
+    std::span<const uint32_t> groupedCoat{};
 };
 
 // A textured pipeline may check its material ABI once per immutable

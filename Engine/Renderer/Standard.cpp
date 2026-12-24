@@ -38,6 +38,7 @@
 #include "groupedSheetCS.h"
 #include "groupedSharpSheetCS.h"
 #include "groupedSharpCS.h"
+#include "groupedCoatCS.h"
 #include "groupedFilmCS.h"
 #include "gatherFilmPS.h"
 #include "gatherDirectPS.h"
@@ -111,7 +112,7 @@ ShaderPair shaders(const Geometry& geometry) {
             .groupedBroad = groupedBroadCS, .groupedSheet = groupedSheetCS,
             .groupedSharpSheet = groupedSharpSheetCS, .selectMotion = selectMotionCS,
             .groupedSharp = groupedSharpCS, .fixedEmitterReplay = true, .partitionedTriangles = true,
-            .selectInvalidated = true,
+            .selectInvalidated = true, .groupedCoat = groupedCoatCS,
         },
         .software = {
             .lighting = swrayLightingPS, .overlay = swrayOverlayPS, .reference = swreferencePS,

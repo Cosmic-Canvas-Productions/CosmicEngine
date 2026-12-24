@@ -112,6 +112,19 @@ void groupedCS(uint3 id : SV_DispatchThreadID) {
     uint offset = back ? index-frontCount : index;
     uint token = rayQueue[slotFor(category == 2,back,offset)];
     uint2 pixel = tileOrigin() + uint2(token & (lowBit-1u), token >> 16);
+#if defined(COSMIC_SHORT_GATHER) && !defined(COSMIC_BASE_GATHER)
+    // Share the back list, with disjoint pixel ownership and a common
+    // atomic retry counter. Only one reader may process each token.
+    if ((object.materialIndex & 16u) != 0) {
+        float4 props = surfaceImage.Load(int3(pixel,0));
+        bool water = !sheetKind(round(props.w*255)) && props.z > 0;
+#ifdef COSMIC_COAT_GATHER
+        if (!water) return;
+#else
+        if (water) return;
+#endif
+    }
+#endif
     bool burst = (token & burstBit) != 0;
     bool reduced = (token & lowBit) != 0;
     // Keep pixel centers, sequence identities and camera sample ordinals
@@ -128,8 +141,8 @@ void groupedCS(uint3 id : SV_DispatchThreadID) {
     }
 #elif defined(COSMIC_SHORT_GATHER)
     if (result.diffuse.w < 0) {
-        // Both broad readers have finished. The two sharp readers own
-        // disjoint back lists so their retries fit in the old fronts.
+        // Both broad readers have finished. Each back token has one
+        // owner, so all retries still fit in the corresponding front.
         uint retry;
         InterlockedAdd(rayQueue[5-category/2],1u,retry);
         rayQueue[slotFor(category == 2,false,retry)] = token;

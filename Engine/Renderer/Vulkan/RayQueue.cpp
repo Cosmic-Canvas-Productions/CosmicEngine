@@ -62,15 +62,22 @@ void RayQueue::init(Device& device, PipelineBatch& batch, std::span<const VkDesc
     batch.compute(film,layout,shaders.groupedFilm,"groupedGatherFilm");
     if (!shaders.groupedBroad.empty() && !shaders.groupedSharp.empty())
         batch.compute(sharp,layout,shaders.groupedSharp,"groupedGatherSharp");
-    if (device.thinSheets && !shaders.groupedSheet.empty() && !shaders.groupedSharpSheet.empty())
+    if (device.thinSheets && !shaders.groupedSheet.empty() && !shaders.groupedSharpSheet.empty()) {
         batch.compute(sharpSheet,layout,shaders.groupedSharpSheet,"groupedGatherSharpSheet");
+        if (!shaders.groupedCoat.empty())
+            batch.compute(coat,layout,shaders.groupedCoat,"groupedGatherCoat");
+    }
 }
 
 void RayQueue::record(VkCommandBuffer cmd, VkExtent2D extent, VkBuffer work, const glm::mat4& camera,
                       const View& view, std::span<const VkDescriptorSet> sets, bool layered) const {
     vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,layout,0,uint32_t(sets.size()),sets.data(),0,nullptr);
+    // Bit 4 splits the same input list between dry sheets and water.
+    // Old packs use the original sheet pass and its ordinary retries.
+    const bool wet = coat && view.lighting.film.coverage > 0;
     const uint32_t specialized = uint32_t(broad != VK_NULL_HANDLE) | (uint32_t(sheet != VK_NULL_HANDLE) << 1) |
-                                 (uint32_t(sharpSheet != VK_NULL_HANDLE) << 2) | (uint32_t(sharp != VK_NULL_HANDLE) << 3);
+                                 (uint32_t(sharpSheet != VK_NULL_HANDLE) << 2) | (uint32_t(sharp != VK_NULL_HANDLE) << 3) |
+                                 (uint32_t(wet) << 4);
     const auto tile = region(extent);
     for (uint32_t y = 0; y < extent.height; y += tile.height) {
         for (uint32_t x = 0; x < extent.width; x += tile.width) {
@@ -104,7 +111,10 @@ void RayQueue::record(VkCommandBuffer cmd, VkExtent2D extent, VkBuffer work, con
             // The narrow passes share memory bandwidth and tracing
             // resources. Finish the sheets first before launching
             // the dry pass, then let both full integrators consume retries.
-            if (layered && sharpSheet) gather(sharpSheet);
+            if (layered && sharpSheet) {
+                gather(sharpSheet);
+                if (wet) gather(coat);
+            }
             if (sharp && layered && sharpSheet)
                 sync(cmd,compute,write,compute,read | write);
             if (sharp) gather(sharp);
@@ -123,6 +133,7 @@ void RayQueue::destroy(Device& device) {
     vkDestroyPipeline(device.handle,sheet,nullptr);
     vkDestroyPipeline(device.handle,sharp,nullptr);
     vkDestroyPipeline(device.handle,sharpSheet,nullptr);
+    vkDestroyPipeline(device.handle,coat,nullptr);
     vkDestroyPipeline(device.handle,film,nullptr);
     vkDestroyPipelineLayout(device.handle,layout,nullptr);
 }

@@ -68,6 +68,8 @@ cosmic_variant(CosmicRenderer ${GROUPED_SOURCE} groupedCS groupedSharpCS
     "${GROUPED_FLAGS};-DCOSMIC_BASE_GATHER=1;-DCOSMIC_SHORT_GATHER=1" ${GROUPED_LIB} Engine/Renderer/DirectionProposal.slang)
 cosmic_variant(CosmicRenderer ${GROUPED_SOURCE} groupedCS groupedSharpSheetCS
     "${GROUPED_FLAGS};-DCOSMIC_FILM_GATHER=1;-DCOSMIC_SHORT_GATHER=1" ${GROUPED_LIB})
+cosmic_variant(CosmicRenderer ${GROUPED_SOURCE} groupedCS groupedCoatCS
+    "${GROUPED_FLAGS};-DCOSMIC_FILM_GATHER=1;-DCOSMIC_SHORT_GATHER=1;-DCOSMIC_COAT_GATHER=1" ${GROUPED_LIB})
 cosmic_ray_variant(CosmicRenderer ${STANDARD}/StandardDeferred.slang gatherPS gatherPS
     "${FILTER_DEFINES};-DCOSMIC_BASE_GATHER=1" ${CACHE_LIB} ${STANDARD}/CacheGather.slang Engine/Renderer/DirectionProposal.slang)
 cosmic_ray_variant(CosmicRenderer ${STANDARD}/StandardDeferred.slang gatherPS gatherFilmPS
