@@ -138,7 +138,9 @@ void selectReceiversCS(uint3 group : SV_GroupID, uint thread : SV_GroupIndex) {
         uint4 map = cardMap[task.x];
         uint address = (map.z & 0x7fffffffu) + task.y + lane;
         keep = lane < (task.z & 255u);
-        if (keep && (map.y & 0x80000000u) == 0) {
+        // A rigid edit can unblock a source missing from the old mask,
+        // or move the receiver itself. Rebuild the entire marked group.
+        if (keep && (map.y & 0x80000000u) == 0 && (task.z & 65536u) == 0) {
             uint packed = receivers.Load((update.links & ~3u) + address*4);
             uint mask = (1u << min(update.points,31u))-1u;
             uint sources = packed & (0x80000000u | mask);

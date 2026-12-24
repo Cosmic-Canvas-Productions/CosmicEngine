@@ -103,6 +103,7 @@ void SurfaceCache::init(Device& device, PipelineBatch& batch, std::span<const Vk
     info.pSetLayouts = sets.data();
     check(vkCreatePipelineLayout(device.handle, &info, nullptr, &layout), "Create surface cache layout");
     software = softwareTracing;
+    selectInvalidated = shaders.selectInvalidated;
     const VkPipelineCreateFlags flags = software ? VK_PIPELINE_CREATE_DISPATCH_BASE_BIT : 0;
     batch.compute(capture, layout, shaders.surfaceCapture, "surfaceCapture", flags);
     batch.compute(update, layout, shaders.surfaceUpdate, "surfaceTransport", flags);
@@ -602,12 +603,15 @@ void SurfaceCache::record(VkCommandBuffer cmd, const SurfaceFrame& frame, std::s
         push.packets = selection.first;
         push.groups = selection.groups;
     }
-    // Only pure pose motion has a complete fixed-receiver projection
-    // test, with no pending light, weather or material invalidations.
+    // An orbit needs a solar update on every fixed receiver. Clouds
+    // are evaluated after capture and leave the visibility mask intact.
+    // Older selectors cannot see a newly unblocked fixed receiver.
     // Tiny charts can add many partial groups. Fall back to dense work
     // if the output allocation cannot cover every batch of four.
     const bool packReplay = capturePass && !software && selectReceivers && replay && clipSources &&
-        poseHistory && frame.posed && !selection.partial && (size_t(push.groups)+3)/4*65 <= capacity;
+        tracking && !remap && !movingLights && !illumination.daylight.moving &&
+        (!mixedReplay || selectInvalidated) && frame.posed && !selection.partial &&
+        (size_t(push.groups)+3)/4*65 <= capacity;
     if (packReplay) {
         push.motion |= 512u;
         push.links &= ~2u; // Projection clipping already ran during selection.

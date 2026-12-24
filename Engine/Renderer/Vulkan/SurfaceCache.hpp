@@ -79,7 +79,7 @@ private:
     Buffer atlasData, medium;
     uint32_t dimension{};
     std::shared_ptr<SurfaceAllocation> storage;
-    bool allowLinks{}, software{};
+    bool allowLinks{}, software{}, selectInvalidated{};
     bool allowShadowReplay{}, shadowReplay{};
     uint32_t replayOffset{};
     bool allowStationary{}, attemptedStationary{}, reuseStationary{};

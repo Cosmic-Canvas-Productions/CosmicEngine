@@ -155,6 +155,9 @@ struct RayShaders {
     // Hardware stages decode the low pane bit and the 23-bit triangle
     // base in the instance SBT offset, including on candidate hits.
     bool partitionedTriangles{};
+    // The hardware motion selector retains fixed tasks with bit 16
+    // set even when a previous blocker suppressed all their links.
+    bool selectInvalidated{};
 };
 
 // A textured pipeline may check its material ABI once per immutable
