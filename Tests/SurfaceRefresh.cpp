@@ -23,6 +23,53 @@ void verify(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
 }
 
+// More moving bounds than the GPU's per-source projection budget.
+// Teleports should still leave the empty middle of the room alone.
+void crowdShadows() {
+    std::array<PointLight,64> lamps;
+    for (auto& lamp : lamps) lamp = {vec3(3,10,0),256.f,vec3(1),.15f};
+    Lighting lights;
+    lights.daylight.direction = vec3(0,1,0);
+    lights.points = lamps;
+    for (uint32_t count : {16u,17u,32u,33u,64u,257u}) for (bool teleport : {false,true}) {
+        std::vector<cards::Pose> poses(count);
+        std::vector<InstanceData> live(count);
+        for (size_t i = 0; i < count; ++i) {
+            vec3 p{float(int(i%8)-4),0,float(int(i/8)-16)};
+            if (teleport) p.x -= 50;
+            poses[i] = {mat4(1),{p-.25f,p+.25f}};
+            if (teleport) p.x += 100;
+            live[i].world = mat4(1);
+            live[i].lower = vec4(p-.25f,0);
+            live[i].upper = vec4(p+.25f,0);
+            live[i].identity = {0,0,0,1};
+        }
+        const std::array shapes{MeshChange{1,.05}};
+        const auto result = cards::compare(poses,live,lights,shapes);
+        const auto& table = result.projections;
+        const auto boxes = count*(teleport ? 2 : 1);
+        verify(result.shapeOnly && result.deformation.size()==boxes,"Grouped shadows changed motion coverage");
+        verify(table.size()==32+4*65*std::min(boxes,32u),"Missing or unbounded crowd shadow projections");
+        for (uint32_t bit : {0u,1u,30u,31u}) {
+            const auto group = table[bit];
+            const unsigned aliases = bit<2 ? 3 : bit==31 ? 1 : 2;
+            verify(group.y==aliases*std::min(boxes,32u),"Missing aliased crowd light");
+            for (const auto& box : result.deformation) {
+                bool covered = false;
+                for (uint32_t j = 0; j < group.y; ++j) {
+                    const auto k = group.x+j*4;
+                    const vec3 lo = glm::uintBitsToFloat(table.at(k));
+                    const vec3 hi = glm::uintBitsToFloat(table.at(k+1));
+                    if (teleport) verify(lo.x>0 || hi.x<0,"Crowd shadow bound bridged a teleport");
+                    if (glm::all(glm::lessThanEqual(lo,box.lower)) &&
+                        glm::all(glm::greaterThanEqual(hi,box.upper))) covered = true;
+                }
+                verify(covered,"A moving caster escaped its shadow group");
+            }
+        }
+    }
+}
+
 void motionCells() {
     const std::array<Bounds,3> edits{{
         {vec3(-12,-9,-8),vec3(-11,-7,-7)},
@@ -645,6 +692,7 @@ void checkSurfaceRefresh() {
     lampPacking();
     reservations();
     beamEnvelopes();
+    crowdShadows();
     motionCells();
     movingLamps();
     layerIntervals();

@@ -91,6 +91,38 @@ bool outside(Bounds receiver, vec3 point, float reach) {
     return glm::dot(d,d) > reach*reach;
 }
 
+// Limit the number of slab tests per light without dropping projection
+// culling when a crowd crosses the limit. Split on the widest center axis
+// so disjoint poses tend to stay separate. Only shadow bounds are merged.
+// Motion history and bounce scheduling still see the exact endpoints.
+void groupBlockers(std::span<Bounds> boxes, std::span<Bounds> groups) {
+    if (boxes.size() == groups.size()) {
+        std::ranges::copy(boxes,groups.begin());
+        return;
+    }
+    if (groups.size() == 1) {
+        auto box = boxes.front();
+        for (const auto& other : boxes.subspan(1)) box = unite(box,other);
+        groups.front() = box;
+        return;
+    }
+    const auto center = [](Bounds b) { return b.lower*.5f + b.upper*.5f; };
+    auto lo = center(boxes.front()), hi = lo;
+    for (const auto& box : boxes.subspan(1)) {
+        const auto p = center(box);
+        lo = glm::min(lo,p);
+        hi = glm::max(hi,p);
+    }
+    const auto size = hi-lo;
+    int axis = size.y > size.x ? 1 : 0;
+    if (size.z > size[axis]) axis = 2;
+    const auto split = boxes.size()/2;
+    std::ranges::nth_element(boxes,boxes.begin()+split,{},[&](Bounds b) { return center(b)[axis]; });
+    const auto half = groups.size()/2;
+    groupBlockers(boxes.first(split),groups.first(half));
+    groupBlockers(boxes.subspan(split),groups.subspan(half));
+}
+
 } // namespace
 
 LightVolume::LightVolume(const PointLight& source)
@@ -299,10 +331,16 @@ Changes compare(std::span<const Pose> previous, std::span<const InstanceData> cu
         }
     }
     if (!changes.shapeOnly) changes.beams = influences(occluders,lighting);
-    else if (!occluders.empty() && occluders.size() <= 32) {
+    else if (!shadowBounds.empty()) {
         // Even when all static shadow rays are blocked this is bounded by
         // mover count x lights, independent of receiver texel count.
-        const auto beams = influences(shadowBounds,lighting);
+        std::array<Bounds,32> groups;
+        std::span<const Bounds> bounds = shadowBounds;
+        if (shadowBounds.size() > groups.size()) {
+            groupBlockers(shadowBounds,groups);
+            bounds = groups;
+        }
+        const auto beams = influences(bounds,lighting);
         auto& table = changes.projections;
         table.resize(32,glm::uvec4(0));
         table.reserve(32+4*beams.size());

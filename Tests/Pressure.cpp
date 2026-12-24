@@ -658,6 +658,34 @@ void constrainedShadows() {
     view.resetTransport=true;
     const auto cold = renderer.renderMappedDisplay(view,world);
     require(std::ranges::equal(revealed,cold),"A hidden pose was stale on reveal");
+
+    // A six-by-six grid of animated casters behind the eye casts onto
+    // the same fixed wall. Compare projected updates with complete
+    // recaptures for both small displacements and disjoint endpoints.
+    world.remove(actor);
+    for (int y = 0; y < 6; ++y) for (int x = 0; x < 6; ++x) {
+        const glm::vec3 center{(x-2.5f)*.75f,(y-2.5f)*.75f,3.4f};
+        const auto place = glm::translate(glm::mat4(1),center);
+        world.add(0,glm::scale(place,glm::vec3(.2f)),std::array{0u});
+    }
+    view.lighting.points = {};
+    view.lighting.daylight.direction = {0,0,1};
+    const auto sample = [&](float offset, bool reset) {
+        std::array<DeformedVertex,4> v{};
+        for (size_t i = 0; i < v.size(); ++i)
+            v[i] = {geometry.vertices[i].position+glm::vec3(offset,0,0),{0,0,1}};
+        world.setDeformation(0,v);
+        view.cut = view.resetTransport = reset;
+        const auto display = renderer.renderMappedDisplay(view,world);
+        if (!reset) require(renderer.sceneStats().reusedOccluders,"Crowd disabled shadow replay");
+        return std::vector<uint32_t>(display.begin(),display.end());
+    };
+    const auto blocked = sample(0,true);
+    for (float dx : {.125f,2.25f,0.f}) {
+        const auto projected = sample(dx,false);
+        require(projected == sample(dx,true),"Grouped shadows missed a moving caster");
+        if (dx==2.25f) require(projected != blocked,"Off-camera crowd cast no moving shadow");
+    }
 }
 
 // The camera lies between a receiver and an alpha-cutout blocker. Its
