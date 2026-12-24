@@ -45,6 +45,15 @@ endfunction()
 # Exercise a settled FP16 history and a moving camera at the native High target.
 capture_reflections(night --lighting night --sun-lux 0 --ev100 4.5 --view 3 --frames 181)
 capture_reflections(wet --tour --at 6 --wet .58 --puddles .86 --ev100 11 --frames 61)
+foreach(ev IN ITEMS 10 2)
+    execute_process(COMMAND "${SANDBOX}" --validation --offscreen --rays hardware --gi cache --gather grouped
+        --size 384x216 --fps 30 --quality high --frames 48 --taa off --no-optics --sky atmosphere --view 1
+        --sampling fixed --debug variance --ev100 ${ev} --capture gather-ev${ev}.exr
+        TIMEOUT 210 RESULT_VARIABLE status OUTPUT_VARIABLE log ERROR_VARIABLE errors)
+    if(NOT status EQUAL 0 OR NOT log MATCHES "Validation errors: 0" OR errors MATCHES "VUID|undefined values")
+        message(FATAL_ERROR "Diffuse variance at EV${ev} failed (${status})\n${log}\n${errors}")
+    endif()
+endforeach()
 execute_process(COMMAND "${COMPARE}" --check-gather gather RESULT_VARIABLE status)
 if(NOT status EQUAL 0)
     message(FATAL_ERROR "Grouped ray queues changed the image")

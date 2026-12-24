@@ -306,7 +306,7 @@ int probeBudget(int2 tile, int2 extent, uint step) {
     if (guide.w < 6 || abs(guide.x-expected) > expected*0.05) return 0;
     float4 d = previousDiffuse.Load(q);
     float mean = brightness(d.rgb);
-    float variance = max(0,d.w-mean*mean);
+    float variance = max(0,diffuseMoment(d.w)-mean*mean);
     return variance < square(mean+0.0001)*30.0 ? 1 : -1;
 }
 

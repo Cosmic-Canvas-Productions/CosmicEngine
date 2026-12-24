@@ -17,8 +17,16 @@ struct LightHistory {
     float4 guide : SV_Target3;
 };
 
-float4 radianceMoments(float3 color) {
-    return float4(color, min(square(brightness(color)), 65504.0));
+// A valid four-stop exposure change scales the second moment by 256.
+// Keep the full precision of ordinary half moments. Values beyond that
+// range use negative RMS instead of clipping the variance of bright light.
+float4 packDiffuseHistory(float4 value) {
+    return float4(min(value.rgb,65504.0),
+                  value.a > 65504.0 ? -min(sqrt(value.a),65504.0) : value.a);
+}
+
+float4 diffuseMoments(float4 encoded) {
+    return float4(encoded.rgb,diffuseMoment(encoded.a));
 }
 
 // A single bright reflection can exceed sqrt(65504) before temporal
@@ -30,7 +38,7 @@ float4 glossyMoments(float4 encoded) {
 }
 
 float4 packGlossy(float4 moments) {
-    return float4(moments.rgb,min(sqrt(max(0,moments.a)),65504.0));
+    return float4(min(moments.rgb,65504.0),min(sqrt(max(0,moments.a)),65504.0));
 }
 
 // For reflection motion, project the virtual point behind the reflector.
@@ -90,7 +98,9 @@ LightHistory reprojectLightPS(float4 position : SV_Position) {
     // distance in the fractional part of the fp16 guide.
     float distanceCode = 0.875 * specular.w / (3 + specular.w);
     LightHistory result;
-    result.diffuse = radianceMoments(broad.a < 0 ? diffuseImage.Load(source).rgb : broad.rgb);
+    float3 sampleD = broad.a < 0 ? diffuseImage.Load(source).rgb : broad.rgb;
+    float4 currentDiffuse = float4(sampleD,square(brightness(sampleD)));
+    result.diffuse = packDiffuseHistory(currentDiffuse);
     result.glossy = float4(specular.rgb, brightness(specular.rgb));
     result.direct = localImage.Load(p);
     // Decode before any early return or diagnostic override. Only raw
@@ -139,7 +149,7 @@ LightHistory reprojectLightPS(float4 position : SV_Position) {
         weight += w;
         age += w * floor(old.w);
         distanceHistory += w * frac(old.w);
-        diffuse += w * previousDiffuse.Load(q);
+        diffuse += w * diffuseMoments(previousDiffuse.Load(q));
         glossy += w * glossyMoments(previousGlossy.Load(q));
         direct += w * previousLocal.Load(q);
     }
@@ -200,7 +210,7 @@ LightHistory reprojectLightPS(float4 position : SV_Position) {
         glossyTrust *= 0.65;
         if (movingLightAt(world)) lampTrustScale *= 0.04;
     }
-    result.diffuse = lerp(result.diffuse, diffuse, diffuseBlend);
+    result.diffuse = packDiffuseHistory(lerp(currentDiffuse,diffuse,diffuseBlend));
     // In a stationary TAA shot the final image integrates subpixel
     // coverage a second time. A long inner average would heavily weight
     // the first few jittered reflections and keep their outliers alive.
@@ -211,7 +221,7 @@ LightHistory reprojectLightPS(float4 position : SV_Position) {
     // Cap the local-light history. Repeated bilinear reprojection
     // otherwise softens texture detail on the stone and glass.
     float lampTrust = packed.z > 0 ? exp2(-motion / (0.008 + rough*rough)) : 1;
-    result.direct.rgb = lerp(result.direct.rgb, direct.rgb, min(blend,0.92)*lampTrust*lampTrustScale);
+    result.direct.rgb = min(lerp(result.direct.rgb, direct.rgb, min(blend,0.92)*lampTrust*lampTrustScale),65504.0);
     float delta = abs(result.direct.a-direct.a);
     bool movingShadow = dynamicScene && !fixedSun;
     float retention = movingShadow ? 0.84 * (1-smoothstep(0.32,0.88,delta)) : 0.92;
@@ -252,11 +262,11 @@ struct FilterOutput {
 
 float4 diffuseAt(int3 p) {
 #if COSMIC_STRIDE == 1
-    return stableDiffuse.Load(p);
+    return diffuseMoments(stableDiffuse.Load(p));
 #elif COSMIC_STRIDE == 4
-    return diffuseImage.Load(p);
+    return diffuseMoments(diffuseImage.Load(p));
 #else
-    return tempDiffuse.Load(p);
+    return diffuseMoments(tempDiffuse.Load(p));
 #endif
 }
 
@@ -412,7 +422,7 @@ FilterOutput waveletPS(float4 position : SV_Position) {
     }
 
     FilterOutput result;
-    result.diffuse = diffuse / weightD;
+    result.diffuse = packDiffuseHistory(diffuse / weightD);
     result.glossy = packGlossy(glossy / weightS);
 #if COSMIC_STRIDE == 1
     result.direct = direct / weightL.xxxy;

@@ -34,3 +34,9 @@ uint2 lightingPartner(uint2 pixel, uint phase) {
 
 float brightness(float3 x) { return dot(x, float3(0.2126,0.7152,0.0722)); }
 float square(float x) { return x * x; }
+
+// Decode only accumulated or filtered light. On a fresh gather the sign
+// signals a borrowed sample and the magnitude holds a ray budget.
+float diffuseMoment(float encoded) {
+    return encoded < 0 ? square(encoded) : encoded;
+}

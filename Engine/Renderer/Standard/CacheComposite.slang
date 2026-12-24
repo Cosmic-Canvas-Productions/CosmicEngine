@@ -61,7 +61,7 @@ float4 compositeLight(int3 coord, SurfaceBRDF s, float rough, float kind, float 
     if (camera.debug >= 23) {
         if (camera.debug == 25) return float4(float3(floor(lightGuide.Load(coord).w) / 48), 1);
         if (camera.debug == 26) {
-            float sigma = sqrt(max(diffuse.w - square(brightness(diffuse.rgb)), 0));
+            float sigma = sqrt(max(diffuseMoment(diffuse.w) - square(brightness(diffuse.rgb)), 0));
             return float4(float3(sigma / (0.2 + sigma)), 1);
         }
         if (camera.debug == 27 || camera.debug == sunReferenceView) return float4(float3(direct.a), 1);

@@ -87,6 +87,25 @@ void wetReflections(const std::string& path) {
           light > .135 && light < .25 && light > 2.75*dark))
         throw std::runtime_error("Incorrect wet reflection energy or contrast in motion");
 }
+// The variance view displays sigma/(0.2+sigma). With identical rays
+// and weights, opening eight stops scales the recovered deviation by
+// 256. Restrict the comparison to a resolvable range at both gains.
+void diffuseExposure(const std::string& prefix) {
+    const LinearCapture normal(prefix+"-ev10.exr",384,216), high(prefix+"-ev2.exr",384,216);
+    uint32_t count = 0, outliers = 0;
+    for (size_t i = 0; i < normal.rgb.size(); ++i) {
+        const double a = normal.rgb[i].r, b = high.rgb[i].r;
+        if (!(a >= 0 && a <= 1 && b >= 0 && b <= 1))
+            throw std::runtime_error("Invalid diffuse variance");
+        if (a <= 0.05 || a >= 0.45) continue;
+        ++count;
+        const double expected = 256*a/(1-a);
+        if (!(b > 0 && b < 1 && std::abs(std::log2(b/(1-b)/expected)) < 0.5)) ++outliers;
+    }
+    std::cout << "Diffuse variance changed by half a stop at " << outliers << " of " << count << " pixels\n";
+    if (count < 5000 || outliers > count/50)
+        throw std::runtime_error("Diffuse history lost variance under increased exposure");
+}
 } // namespace
 
 int checkGather(const std::string& prefix) {
@@ -98,5 +117,6 @@ int checkGather(const std::string& prefix) {
     compare(prefix+"-close",451,257);
     nightReflections(prefix+"-night.exr");
     wetReflections(prefix+"-wet.exr");
+    diffuseExposure(prefix);
     return 0;
 }
