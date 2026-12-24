@@ -459,6 +459,7 @@ LightSamples gatherWork(float4 position, bool burst, bool reduced) {
 #endif
     float3 spec = 0;
     float distance = 0;
+    float dryDistance = 0;
     // At higher roughness the two lobes have overlapping support. A
     // mixture PDF lets both estimators use the same incident samples,
     // with finite weights even at grazing angles.
@@ -584,8 +585,10 @@ LightSamples gatherWork(float4 position, bool burst, bool reduced) {
             if (separate && s.wet < 1)
                 spec += (1-s.wet) * sampleMirror(start,s,face,rough,false,rng,hitDistance) / float(specularRays);
 #if !defined(COSMIC_BASE_GATHER) && (!defined(COSMIC_SHORT_GATHER) || defined(COSMIC_COAT_GATHER))
-            if (s.wet > 0)
+            if (s.wet > 0) {
+                dryDistance += hitDistance;
                 spec += s.wet * sampleMirror(start,s,face,grid[0].film.z,true,rng,hitDistance) / float(specularRays);
+            }
 #endif
 #ifdef COSMIC_SHORT_GATHER
             if (hitDistance < 0) return deferred;
@@ -593,12 +596,23 @@ LightSamples gatherWork(float4 position, bool burst, bool reduced) {
             distance += hitDistance;
         }
         distance /= float(specularRays);
+        dryDistance /= float(specularRays);
     }
 #endif
     LightSamples result;
     float3 mean = integratedDiffuse(s,rough);
     result.diffuse = float4(min(exposed(irradiance / (max(mean,1e-6)*float(rays))),65504), float(rays));
-    result.glossy = float4(min(exposed(spec / integratedSpecular(s, rough)),65504), distance);
+    float coatEnergy;
+    float3 energy = integratedSpecular(s,rough,coatEnergy);
+    if (separate && s.wet > 0 && s.wet < 1) {
+        // With two narrow lobes, mix d/(3+d) in the guide's distance
+        // space, then decode. Weight by integrated reflectance so a
+        // single bright sample cannot choose its own temporal trust.
+        float t = saturate(coatEnergy / max(brightness(energy),1e-8));
+        distance = (3*lerp(dryDistance,distance,t) + dryDistance*distance) /
+                   (3+lerp(distance,dryDistance,t));
+    }
+    result.glossy = float4(min(exposed(spec / energy),65504), distance);
     return result;
 }
 

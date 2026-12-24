@@ -15,10 +15,18 @@ SurfaceBRDF makeBRDF(float3 p, float3 face, float3 n, float3 base, float4 proper
     return s;
 }
 
-float3 integratedSpecular(SurfaceBRDF s, float rough) {
+float3 integratedSpecular(SurfaceBRDF s, float rough, out float coatEnergy) {
     float3 dry = max(0.001,(1-s.weave.x)*singleAlbedo(s.f0,ggxResponse(s.nv,rough).xy));
+    coatEnergy = 0;
     if (s.wet <= 0) return dry;
-    return lerp(dry, float3(filmResponse(dot(s.coat,s.v)).a), s.wet);
+    float film = filmResponse(dot(s.coat,s.v)).a;
+    coatEnergy = s.wet * film;
+    return lerp(dry, float3(film), s.wet);
+}
+
+float3 integratedSpecular(SurfaceBRDF s, float rough) {
+    float unused;
+    return integratedSpecular(s,rough,unused);
 }
 
 float3 integratedDiffuse(SurfaceBRDF s, float rough) {

@@ -398,7 +398,7 @@ FilterOutput waveletPS(float4 position : SV_Position) {
         float otherRough = roughness(neighbor);
         float hitChange = abs(frac(guide.w) - frac(other.w));
         float normalWeight = 1 - smooth;
-        if (wet && neighbor.z > 0)
+        if (wet && neighbor.z > 0 && !sheetKind(round(neighbor.w*255)))
             normalWeight = lerp(1-alignment, normalWeight, square(grid[0].film.w));
         float glossyEdge = normalWeight * normalScale;
         glossyEdge += abs(neighbor.z - material.z)*5;

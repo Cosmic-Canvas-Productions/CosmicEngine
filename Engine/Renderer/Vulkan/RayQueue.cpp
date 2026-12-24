@@ -62,11 +62,12 @@ void RayQueue::init(Device& device, PipelineBatch& batch, std::span<const VkDesc
     batch.compute(film,layout,shaders.groupedFilm,"groupedGatherFilm");
     if (!shaders.groupedBroad.empty() && !shaders.groupedSharp.empty())
         batch.compute(sharp,layout,shaders.groupedSharp,"groupedGatherSharp");
-    if (device.thinSheets && !shaders.groupedSheet.empty() && !shaders.groupedSharpSheet.empty()) {
+    // PipelineBatch fills the destination handles after setup.
+    const bool splitSheets = device.thinSheets && !shaders.groupedSheet.empty() && !shaders.groupedSharpSheet.empty();
+    if (splitSheets)
         batch.compute(sharpSheet,layout,shaders.groupedSharpSheet,"groupedGatherSharpSheet");
-        if (!shaders.groupedCoat.empty())
-            batch.compute(coat,layout,shaders.groupedCoat,"groupedGatherCoat");
-    }
+    if ((!device.thinSheets || splitSheets) && !shaders.groupedCoat.empty())
+        batch.compute(coat,layout,shaders.groupedCoat,"groupedGatherCoat");
 }
 
 void RayQueue::record(VkCommandBuffer cmd, VkExtent2D extent, VkBuffer work, const glm::mat4& camera,
@@ -75,8 +76,11 @@ void RayQueue::record(VkCommandBuffer cmd, VkExtent2D extent, VkBuffer work, con
     // Bit 4 splits the same input list between dry sheets and water.
     // Old packs use the original sheet pass and its ordinary retries.
     const bool wet = coat && view.lighting.film.coverage > 0;
-    const uint32_t specialized = uint32_t(broad != VK_NULL_HANDLE) | (uint32_t(sheet != VK_NULL_HANDLE) << 1) |
-                                 (uint32_t(sharpSheet != VK_NULL_HANDLE) << 2) | (uint32_t(sharp != VK_NULL_HANDLE) << 3) |
+    // With no sheets, the coat pass owns every layered token. Still
+    // classify them at the back and send retries to the front.
+    const bool narrow = sharpSheet || wet;
+    const uint32_t specialized = uint32_t(broad != VK_NULL_HANDLE) | (uint32_t(sheet || wet) << 1) |
+                                 (uint32_t(narrow) << 2) | (uint32_t(sharp != VK_NULL_HANDLE) << 3) |
                                  (uint32_t(wet) << 4);
     const auto tile = region(extent);
     for (uint32_t y = 0; y < extent.height; y += tile.height) {
@@ -111,14 +115,14 @@ void RayQueue::record(VkCommandBuffer cmd, VkExtent2D extent, VkBuffer work, con
             // The narrow passes share memory bandwidth and tracing
             // resources. Finish the sheets first before launching
             // the dry pass, then let both full integrators consume retries.
-            if (layered && sharpSheet) {
-                gather(sharpSheet);
+            if (layered && narrow) {
+                if (sharpSheet) gather(sharpSheet);
                 if (wet) gather(coat);
             }
-            if (sharp && layered && sharpSheet)
+            if (sharp && layered && narrow)
                 sync(cmd,compute,write,compute,read | write);
             if (sharp) gather(sharp);
-            if (sharp || (layered && sharpSheet))
+            if (sharp || (layered && narrow))
                 sync(cmd,compute,write,compute,read | write);
             gather(base);
             if (layered) gather(film);

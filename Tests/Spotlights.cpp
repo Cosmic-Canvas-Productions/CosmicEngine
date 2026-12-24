@@ -364,6 +364,64 @@ std::array<double,6> reflectedConductor(uint32_t budget) {
     return {mean,coated,sun,wetSun,sky,wetSky};
 }
 
+// The dry lobe of a tilted polish sees a dark board beyond the camera.
+// A flat water film sees primarily sky. One coverage step must not
+// switch the dry reflection's spatial filter to the water's distance.
+void partialPolish(RayMode mode) {
+    const std::array<Vertex,4> floor{{
+        {{-4,0,4},{0,1,0},{0,0}},{{4,0,4},{0,1,0},{1,0}},
+        {{4,0,-4},{0,1,0},{1,1}},{{-4,0,-4},{0,1,0},{0,1}}}};
+    const std::array<Vertex,4> board{{
+        {{.8f,2.4f,-4},{0,-1,0},{}},{{2.7f,2.4f,-4},{0,-1,0},{}},
+        {{2.7f,2.4f,4},{0,-1,0},{}},{{.8f,2.4f,4},{0,-1,0},{}}}};
+    const std::array indices{0u,1u,2u,0u,2u,3u};
+    const std::array sources{MeshSource{floor,indices},MeshSource{board,indices}};
+    const std::array<uint8_t,4> white{235,235,235,255}, black{0,0,0,255};
+    const std::array<uint8_t,4> tilted{167,128,64,255}, matte{128,128,245,255};
+    const std::array layers{TextureLayer{{1,white},{1,tilted}},TextureLayer{{1,black},{1,matte}}};
+    const std::array materials{opaque(0,{.wettable=1}),opaque(1)};
+    Model model(sources,layers,materials,8);
+    auto world = model.createScene();
+    world->add(0,glm::mat4(1),std::array{0u});
+    world->add(1,glm::mat4(1),std::array{1u});
+    const auto geometry = model.geometry();
+    RendererOptions opts;
+    opts.path = RenderPath::Visibility;
+    opts.rays = mode;
+    opts.gi = GlobalIllumination::SurfaceCache;
+    opts.ambient = AmbientMode::Off;
+    opts.antialiasing = AntiAliasing::Off;
+    opts.multisample = opts.optics = false;
+    opts.debug = DebugView::Reflections;
+    opts.validate = true;
+    opts.pipelineCacheDirectory = "StationaryPipelines";
+    Renderer renderer(target,geometry,shaders(geometry),opts);
+    View view{{0,1.8f,.42f},{0,0,0},.86f};
+    view.lighting.sunLux = 0;
+    view.lighting.skyLux = 600;
+    view.lighting.ev100 = 11;
+    view.lighting.film.normalStrength = 0;
+    const auto sample = [&](float wet) {
+        view.lighting.film.coverage = wet;
+        return expose(renderer,*world,view,1);
+    };
+    const auto dry = sample(0);
+    const auto trace = sample(1.f/254);
+    const auto half = sample(.5f);
+    const auto full = sample(1);
+    const auto error = [&](const LinearCapture& image) {
+        double sum = 0;
+        for (size_t i=0;i<dry.rgb.size();++i)
+            sum += std::abs(LinearCapture::luma(image.rgb[i]-dry.rgb[i]));
+        return sum/dry.rgb.size();
+    };
+    const auto first=error(trace), middle=error(half), total=error(full);
+    std::cout << "Polished reflection " << int(mode) << ", first step " << first
+              << ", half " << middle << ", full " << total << std::endl;
+    require(total>.1 && middle>.15*total && middle<.8*total,"Missing polish transition");
+    require(first<.01*total,"A thin film displaced the dry reflection");
+}
+
 // Exercise the exact FP32 irradiance checkpoint. A 64-light list can
 // straddle three 31-bit link groups, two change-mask words and include
 // static lights interleaved after the first mobile one.
@@ -461,6 +519,7 @@ void checkStationaryLights() {
         require(resident[i] > .0001 && std::abs(missing[i]/resident[i]-1) < .15,
                 "Missing surface chart changed the reflected conductor radiance");
     for (const auto ray : {RayMode::Automatic,RayMode::Software}) {
+        partialPolish(ray);
         const auto reference = checkpointSeries(ray,false,false);
         for (bool constrained : {false,true}) {
             const auto measured = checkpointSeries(ray,true,constrained);
