@@ -122,8 +122,12 @@ void DeformationRefit::build(const DeformationLayout& layout, const TriangleHier
     copies.clear();
     corners.clear();
     vertices = uint32_t(layout.rest().size());
-    std::vector<uint32_t> targets;
+    batches.clear();
+    batches.reserve(layout.sections().size());
+    struct Target { uint32_t address, batch; };
+    std::vector<Target> targets;
     for (const auto& section : layout.sections()) {
+        const auto first = uint32_t(work.size());
         auto root = std::ranges::find_if(tree.roots,[&](const auto& r) { return same(r.mesh,section.range); });
         if (root == tree.roots.end()) throw std::invalid_argument("No hierarchy for a deformable primitive");
         auto visit = [&](auto& recurse, uint32_t i, uint32_t depth) -> void {
@@ -142,19 +146,26 @@ void DeformationRefit::build(const DeformationLayout& layout, const TriangleHier
                 recurse(recurse,node.first+1,depth+1);
             }
             work.push_back({i,node.first,node.count,index});
-            targets.push_back(i);
+            targets.push_back({i,uint32_t(batches.size())});
         };
         visit(visit,root->node,1);
+        batches.push_back({first,uint32_t(work.size())-first,section.firstVertex-layout.firstVertex(),
+                           section.vertexCount,{}});
     }
-    std::ranges::sort(targets);
+    std::ranges::sort(targets,{},&Target::address);
     for (uint32_t i = 0; i < targets.size(); ++i) {
-        if (i && targets[i] == targets[i-1])
+        const auto [address,batch] = targets[i];
+        if (i && address == targets[i-1].address)
             throw std::invalid_argument("Shared hierarchy nodes in deformable sections");
-        if (copies.empty() || targets[i] != targets[i-1]+1) copies.push_back({i,targets[i],1});
-        else ++copies.back().count;
+        const bool adjacent = i && address == targets[i-1].address+1;
+        if (adjacent) ++copies.back().count;
+        else copies.push_back({i,address,1});
+        auto& ranges = batches[batch].ranges;
+        if (adjacent && batch == targets[i-1].batch) ++ranges.back().count;
+        else ranges.push_back({i,address,1});
     }
     auto slot = [&](uint32_t address) {
-        return uint32_t(std::ranges::lower_bound(targets,address)-targets.begin());
+        return uint32_t(std::ranges::lower_bound(targets,address,{},&Target::address)-targets.begin());
     };
     for (auto& t : work) {
         t.slot = slot(t.slot);
@@ -165,13 +176,27 @@ void DeformationRefit::build(const DeformationLayout& layout, const TriangleHier
 void DeformationRefit::evaluate(std::span<const Vertex> posed, std::span<HierarchyNode> output) const {
     if (posed.size() != vertices || output.size() != work.size())
         throw std::invalid_argument("Incompatible hierarchy refit streams");
-    for (const auto& task : work) {
+    evaluate(work,posed,0,output);
+}
+
+std::span<const DeformationRefit::Copy> DeformationRefit::evaluateSection(
+        size_t section, std::span<const Vertex> posed, std::span<HierarchyNode> output) const {
+    const auto& batch = batches.at(section);
+    if (posed.size() != batch.vertices || output.size() != work.size())
+        throw std::invalid_argument("Incompatible section refit streams");
+    evaluate(std::span(work).subspan(batch.first,batch.count),posed,batch.vertex,output);
+    return batch.ranges;
+}
+
+void DeformationRefit::evaluate(std::span<const Task> tasks, std::span<const Vertex> posed, uint32_t origin,
+                                std::span<HierarchyNode> output) const {
+    for (const auto& task : tasks) {
         Bounds bounds;
         if (task.count) {
             const auto* indices = corners.data()+task.input;
-            bounds.lower = bounds.upper = posed[indices[0]].position;
+            bounds.lower = bounds.upper = posed[indices[0]-origin].position;
             for (size_t j = 1; j < 3ull*task.count; ++j) {
-                const auto p = posed[indices[j]].position;
+                const auto p = posed[indices[j]-origin].position;
                 bounds.lower = glm::min(bounds.lower,p);
                 bounds.upper = glm::max(bounds.upper,p);
             }

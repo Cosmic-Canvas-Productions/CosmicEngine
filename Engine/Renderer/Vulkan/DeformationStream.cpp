@@ -41,6 +41,17 @@ void compactWeights(std::vector<WeightWords>& gpuWeights, std::span<const SkinWe
             words[j/2] |= remap[w.joint(j)] << (16*(j&1));
     }
 }
+
+void appendCopy(std::vector<VkBufferCopy>& list, VkBufferCopy copy) {
+    if (!list.empty()) {
+        auto& last = list.back();
+        if (last.srcOffset+last.size == copy.srcOffset && last.dstOffset+last.size == copy.dstOffset) {
+            last.size += copy.size;
+            return;
+        }
+    }
+    list.push_back(copy);
+}
 } // namespace
 
 void DeformationStream::init(const Geometry& geometry) {
@@ -69,14 +80,12 @@ void DeformationStream::selectSkin(const Device& device, bool allowGpu, bool pac
 
 void DeformationStream::initSkin(Device& device, PipelineBatch& batch, uint32_t frames) {
     if (!layout) return;
+    sections.resize(layout->sections().size());
     if (!gpu) {
-        directCapacity = directBytes = bytes;
-        remember.push_back({first,rest+bytes,bytes});
-        updates.push_back({0,first,bytes});
+        for (const auto& part : layout->sections()) directCapacity += sizeof(Vertex)*part.vertexCount;
         return;
     }
 
-    sections.resize(layout->sections().size());
     std::vector<WeightWords> gpuWeights;
     uint32_t nextJoint = 0;
     std::vector<glm::uvec4> tasks;
@@ -216,7 +225,7 @@ void DeformationStream::selectSections(const RenderScene& scene, std::span<const
     selectionTopology = scene.topologyRevision();
 }
 
-void DeformationStream::prepareSkin(Device& device, PoseFrame& frame, const RenderScene& scene) {
+void DeformationStream::prepareSections(Device& device, PoseFrame& frame, const RenderScene& scene) {
     // All cameras share the live and previous positions. Retire motion
     // from the last changed submission once, even after any idle frames.
     // A scene switch replaces all live vertices and leaves the previous
@@ -242,21 +251,22 @@ void DeformationStream::prepareSkin(Device& device, PoseFrame& frame, const Rend
         const bool changed = replace || stamp != state.uploaded;
         state.write = changed && (replace || state.visible);
         if (!state.write && (!state.visible || !state.retire)) continue;
-        append(offsets[i].group,offsets[i+1].group,!changed);
-        if (part.skin) {
+        if (skin) append(offsets[i].group,offsets[i+1].group,!changed);
+        if (skin && part.skin) {
             if (changed) skinned += part.vertexCount;
         } else {
             const auto offset = sizeof(Vertex)*part.firstVertex, size = sizeof(Vertex)*part.vertexCount;
-            if (!packed) remember.push_back({offset,rest+bytes+offset-first,size});
+            if (!packed) appendCopy(remember,{offset,rest+bytes+offset-first,size});
             if (changed) {
-                const auto vertices = scene.directPose(part.primitive);
+                const auto vertices = scene.posedSection(part.primitive);
                 auto* out = static_cast<std::byte*>(frame.upload.mapped);
                 std::memcpy(out+directBytes,vertices.data(),size);
-                updates.push_back({directBytes,offset,size});
+                appendCopy(updates,{directBytes,offset,size});
                 directBytes += size;
             }
         }
     }
+    if (!skin) return;
     if (!historyInitialized) append(groups,initialGroups,true);
     // Bound command recording even for an adversarial interleaving of
     // moving and held sections. Fully animated layouts use one dispatch.
@@ -303,27 +313,27 @@ void DeformationStream::prepare(Device& device, PoseFrame& frame, const RenderSc
     if (!frame.changed) return;
     const auto total = directCapacity + sizeof(HierarchyNode) * cpu.refit.size();
     if (total && !frame.upload.handle) device.buffer(frame.upload,total,VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
-    auto* out = static_cast<std::byte*>(frame.upload.mapped);
-    if (skin) {
-        selectSections(scene,draws);
-        prepareSkin(device,frame,scene);
-    } else {
-        const auto posed = scene.posedVertices();
-        std::memcpy(out,posed.data(),bytes);
-        if (cpu) {
-            if (regions.empty()) {
-                for (const auto& r : cpu.refit.ranges())
-                    regions.push_back({bytes + r.first*sizeof(HierarchyNode),r.destination*sizeof(HierarchyNode),
-                                       r.count*sizeof(HierarchyNode)});
-                nodes.resize(cpu.refit.size());
+    selectSections(scene,draws);
+    prepareSections(device,frame,scene);
+    auto written = directBytes;
+    regions.clear();
+    if (cpu) {
+        // Refit in cached RAM. Parent visits repeatedly read both children,
+        // which would be expensive on a write-combined staging allocation.
+        nodes.resize(cpu.refit.size());
+        auto* out = static_cast<std::byte*>(frame.upload.mapped);
+        const auto parts = layout->sections();
+        for (size_t i = 0; i < parts.size(); ++i) {
+            if (!sections[i].write) continue;
+            const auto posed = scene.posedSection(parts[i].primitive);
+            for (const auto& range : cpu.refit.evaluateSection(i,posed,nodes)) {
+                const auto changed = std::span(nodes).subspan(range.first,range.count);
+                std::memcpy(out+written,changed.data(),changed.size_bytes());
+                appendCopy(regions,{written,range.destination*sizeof(HierarchyNode),changed.size_bytes()});
+                written += changed.size_bytes();
             }
-            // Refit in cached RAM. Parent visits repeatedly read both children,
-            // which would be expensive on a write-combined staging allocation.
-            cpu.refit.evaluate(posed,nodes);
-            std::memcpy(out+bytes,nodes.data(),total-bytes);
         }
     }
-    const auto written = skin ? directBytes : total;
     if (written) check(vmaFlushAllocation(device.allocator,frame.upload.allocation,0,written),"Flush deformation staging");
 }
 

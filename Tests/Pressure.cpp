@@ -511,14 +511,13 @@ void poseHistory(unsigned workers, bool persist) {
                 world.setDeformation(2,points);
             }
             require(renderer.render(view,world,file.name.c_str()),"Missing partial pose field");
-            if (compute) {
-                const auto stats = renderer.sceneStats();
-                require(stats.skinnedVertices==skinned && stats.poseVertices==skinned+direct,
-                        "Unchanged section was processed as a new pose");
-                const auto used = part==3 ? 4u : part==0 ? 1u : 0u;
-                const auto bytes = used*sizeof(SkinTransform) + direct*sizeof(Vertex);
-                require(stats.poseUploadBytes==bytes,"Unchanged palette or vertex data was uploaded");
-            }
+            const auto stats = renderer.sceneStats();
+            require(stats.skinnedVertices==(compute ? skinned : 0u) && stats.poseVertices==skinned+direct,
+                    "Unchanged section was processed as a new pose");
+            const auto used = part==3 ? 4u : part==0 ? 1u : 0u;
+            const auto bytes = compute ? used*sizeof(SkinTransform) + direct*sizeof(Vertex)
+                                       : (skinned+direct)*sizeof(Vertex);
+            require(stats.poseUploadBytes==bytes,"Unchanged palette or vertex data was uploaded");
             const auto frame=LinearCapture(file.name,384,128);
             for (int i=0;i<4;++i) {
                 float dx = std::abs(frame.rgb[64*384+66+84*i].r-.5f);
@@ -639,15 +638,15 @@ void poseHistory(unsigned workers, bool persist) {
             const auto stats=renderer.sceneStats();
             std::cout << "Parked skin with moving neighbor, vertices " << stats.poseVertices
                       << ", skinned " << stats.skinnedVertices << ", bytes " << stats.poseUploadBytes << '\n';
-            if (compute)
-                require(!stats.skinnedVertices && stats.poseVertices==4 && stats.poseUploadBytes==4*sizeof(Vertex),
-                        "Visible direct motion uploaded an unrelated parked skin");
+            require(!stats.skinnedVertices && stats.poseVertices==4 && stats.poseUploadBytes==4*sizeof(Vertex),
+                    "Visible direct motion uploaded an unrelated parked skin");
         }
         actors.setVisible(actor,true);
         require(renderer.render(view,actors,file.name.c_str()),"Missing mixed pose catch-up");
-        if (compute)
-            require(renderer.sceneStats().skinnedVertices==4 && renderer.sceneStats().poseUploadBytes==sizeof(SkinTransform),
-                    "A different pose update retired the hidden skin");
+        const auto caught = renderer.sceneStats();
+        require(caught.poseVertices==4 && caught.skinnedVertices==(compute ? 4u : 0u) &&
+                caught.poseUploadBytes==(compute ? sizeof(SkinTransform) : 4*sizeof(Vertex)),
+                "A different pose update retired the hidden skin");
         const auto mixed=LinearCapture(file.name,384,128);
         require(std::abs(mixed.rgb[64*384+66].r-.5f)<.001f,"Mixed pose reveal inherited velocity");
         result.insert(result.end(),mixed.rgb.begin(),mixed.rgb.end());

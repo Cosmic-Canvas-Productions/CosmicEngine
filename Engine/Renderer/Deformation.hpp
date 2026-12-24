@@ -98,11 +98,22 @@ public:
     std::span<const Copy> ranges() const { return copies; }
     size_t size() const { return work.size(); }
     void evaluate(std::span<const Vertex> posed, std::span<HierarchyNode> output) const;
+    // Evaluate only the requested layout section. Other node slots in
+    // output are untouched. Copy just the returned ranges to the device.
+    std::span<const Copy> evaluateSection(size_t section, std::span<const Vertex> posed,
+                                          std::span<HierarchyNode> output) const;
 
 private:
     struct Task {
         uint32_t slot, first, count, input;
     };
+    struct Batch {
+        uint32_t first, count, vertex, vertices;
+        std::vector<Copy> ranges;
+    };
+    void evaluate(std::span<const Task> tasks, std::span<const Vertex> posed, uint32_t origin,
+                  std::span<HierarchyNode> output) const;
+    std::vector<Batch> batches;
     uint32_t vertices{};
     std::vector<uint32_t> corners;
     std::vector<Task> work;

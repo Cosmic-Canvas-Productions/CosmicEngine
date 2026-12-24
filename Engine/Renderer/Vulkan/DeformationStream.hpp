@@ -29,7 +29,7 @@ public:
 
 private:
     void selectSections(const RenderScene& scene, std::span<const Draw> draws);
-    void prepareSkin(Device& device, PoseFrame& frame, const RenderScene& scene);
+    void prepareSections(Device& device, PoseFrame& frame, const RenderScene& scene);
     std::shared_ptr<const DeformationLayout> layout;
     VkDeviceSize first{}, rest{}, bytes{};
     uint64_t sceneId{}, revision{};

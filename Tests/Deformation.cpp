@@ -114,6 +114,31 @@ void checkDeformation() {
     std::vector<HierarchyNode> staged(refit.size());
     auto updated = hierarchy.nodes;
     refit.evaluate(scene.posedVertices(),staged);
+    // Refit either end of the layout in isolation. Unrelated nodes
+    // must not be touched, even in the CPU scratch used by other batches.
+    for (size_t i = 0; i < layout->sections().size(); ++i) {
+        const auto& section = layout->sections()[i];
+        const auto local = scene.posedSection(section.primitive);
+        std::vector<HierarchyNode> sparse(refit.size());
+        for (auto& n : sparse) n.first = UINT32_MAX;
+        rejects([&]{ refit.evaluateSection(i,local.subspan(1),sparse); });
+        rejects([&]{ refit.evaluateSection(i,local,std::span(sparse).subspan(1)); });
+        const auto copies = refit.evaluateSection(i,local,sparse);
+        bool hasRoot = false;
+        for (const auto& copy : copies) {
+            for (uint32_t j = 0; j < copy.count; ++j) {
+                hasRoot |= copy.destination+j == hierarchy.roots[section.primitive].node;
+                const auto& expected = staged.at(copy.first+j);
+                auto& node = sparse.at(copy.first+j);
+                require(node.first == expected.first && node.count == expected.count &&
+                        node.lower == expected.lower && node.upper == expected.upper,
+                        "Partial refit differs from the full hierarchy");
+                node.first = UINT32_MAX;
+            }
+        }
+        require(hasRoot,"Section refit missed the root");
+        for (const auto& n : sparse) require(n.first == UINT32_MAX,"Partial refit wrote an unrelated node");
+    }
     for (auto range : refit.ranges()) {
         for (uint32_t j = 0; j < range.count; ++j) {
             const auto& node = staged[range.first+j];
