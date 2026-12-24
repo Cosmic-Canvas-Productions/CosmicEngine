@@ -64,8 +64,10 @@ uint64_t PlayerStream::Request::prepare(const scene::Document& scene, std::stop_
     if (restoring) pack.verifyLevel(restoring,scene,cancel);
     if (!source) {
         usage=pack.preloadedUsage(scene,cancel);
+        const auto retained=pack.activeBytes();
+        if (retained>payloadLimit) throw std::length_error("Retained light geometry exceeds the level budget");
         ready=true;
-        return 0;
+        return retained;
     }
     next=readers->read(pack,scene,source,cancel,true);
     usage=next->usage();
@@ -162,8 +164,8 @@ void PlayerStream::attach(Renderer& renderer, const scene::Session& scene, Level
     reporting=diagnostics;
     const auto usage=active->usage();
     if (warmed) {
-        // Publication needs the catalog and dense GPU slots. No later
-        // transition can need the source pixels, sections or charts.
+        // The fixed GPU slots need no more reads. Pixel and atlas
+        // pages can retire even if lights still need the mesh data.
         view->releasePayload();
         active.reset();
     }

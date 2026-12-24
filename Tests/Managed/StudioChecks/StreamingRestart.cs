@@ -59,18 +59,26 @@ internal static partial class Checks
         limits["preloadMiB"]=together;
         File.WriteAllText(manifest,data.ToJsonString());
         string[] controls=["--verify","--validation","--diagnostics","--raster","--size","480x270",
-            "--pipeline-cache",cache,"--frames","1"];
-        string full=await RunCourse(root,output,cancel,"Warm",true,[..controls,"--no-checkpoints",
+            "--pipeline-cache",cache];
+        string full=await RunCourse(root,output,cancel,"Warm",true,[..controls,"--frames","60","--no-checkpoints",
             "--capture",Path.Combine(output,"Warm.png")]);
         static string Assets(string log)=>log.Split('\n',StringSplitOptions.TrimEntries)
             .Single(s=>s.StartsWith("Level assets ",StringComparison.Ordinal));
-        var loaded=Assets(full);
-        Require(loaded.EndsWith("preload=1",StringComparison.Ordinal),"The optional levels were not preloaded");
+        var visits=full.Split('\n',StringSplitOptions.TrimEntries)
+            .Where(s=>s.StartsWith("Level assets ",StringComparison.Ordinal)).ToArray();
+        Require(visits.Length==3 && visits.All(v=>v.EndsWith("preload=1",StringComparison.Ordinal)) &&
+            visits.Skip(1).All(v=>v.Contains(" read=0 ") && v.Contains(" upload=0 ")) &&
+            full.Contains("Validation errors: 0"),"A warmed level was not resident. "+full);
+        var loaded=visits[0];
+        static long Resident(string line)=>long.Parse(line.Split(" resident=")[1].Split(' ')[0],CultureInfo.InvariantCulture);
+        long retained=Resident(loaded);
+        Require(retained>0 && retained<estimate["startBytes"]!.GetValue<long>() &&
+            visits.All(v=>Resident(v)==retained),"Preloaded lights lost their geometry accounting. "+full);
         long used=long.Parse(loaded.Split(" gpu=")[1].Split(' ')[0],CultureInfo.InvariantCulture);
         limits["gpuMiB"]=(used-1)>>20;
         File.WriteAllText(manifest,data.ToJsonString());
         string image=Path.Combine(output,"Reduced.png");
-        string reduced=await RunCourse(root,output,cancel,"Reduced",true,[..controls,"--capture",image,
+        string reduced=await RunCourse(root,output,cancel,"Reduced",true,[..controls,"--frames","1","--capture",image,
             "--checkpoint-directory",split,"--checkpoint-slot","0","--resume-checkpoint"]);
         Require(reduced.Split("Initial GPU budget requires per-level loading").Length==2 &&
             Assets(reduced).EndsWith("preload=0",StringComparison.Ordinal) &&
@@ -184,6 +192,7 @@ internal static partial class Checks
         }
         byte[] Frame(string name)=>SHA256.HashData(File.ReadAllBytes(Path.Combine(output,name+".png")));
         Require(Frame("Resume").SequenceEqual(Frame("Continuous")),"The camera or scene changed after resume");
+        Require(Frame("Warm").SequenceEqual(Frame("Continuous")),"Preloading changed the emissive course");
         Console.WriteLine("Streamed course matched uninterrupted play after an entry save, direct resume and return.");
     }
 }

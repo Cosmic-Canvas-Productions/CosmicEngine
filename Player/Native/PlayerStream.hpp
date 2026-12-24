@@ -62,7 +62,9 @@ public:
 
     PlayerStream(scene::Session& scene, content::StreamPack store, uint64_t stagingLimit,
                  uint64_t deviceLimit, uint64_t preloadLimit, unsigned workers, uint32_t resumeOrdinal);
-    uint64_t payloadBytes() const noexcept { return active ? active->usage().residentBytes : 0; }
+    // A fixed binding has no level reads in flight. Material lights
+    // can still own the geometry pages after dropping the selection.
+    uint64_t payloadBytes() const noexcept { return active ? active->usage().residentBytes : pack.activeBytes(); }
     const content::StreamPack& store() const noexcept { return pack; }
     uint64_t deviceLimit() const noexcept { return gpuLimit; }
 

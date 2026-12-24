@@ -96,6 +96,7 @@ internal static partial class Checks
         Require(File.ReadAllBytes(game.Scene).SequenceEqual(home) && File.ReadAllBytes(level).SequenceEqual(second),
             "An export changed the project");
         await TestCourse(build,output,launch.Arguments[5],expected,cancel);
+        var materials=File.ReadAllBytes(game.Assets);
         var small=writer with { Folder=Directory.CreateDirectory(Path.Combine(output,"Return")).FullName };
         try
         {
@@ -103,12 +104,20 @@ internal static partial class Checks
             // A fresh camera ID catches stale bindings on direct startup.
             CourseVariant(game.Scene,home,false);
             CourseVariant(level,second,true);
+            // Give the copper material a small emission. The fixed binding
+            // must keep its CPU triangle source through both crossings.
+            var library=System.Text.Json.Nodes.JsonNode.Parse(materials)!;
+            var copper=library["sources"]![0]!["materials"]!.AsArray()
+                .Single(m=>m?["name"]?.GetValue<string>()=="Copper")!;
+            copper["surface"]=new System.Text.Json.Nodes.JsonObject { ["model"]="emitter",["nits"]=40 };
+            File.WriteAllText(game.Assets,library.ToJsonString());
             string demand=await PublishCourse(small,cancel,tight:true);
             await ResumeCourse(demand,small.Folder,launch.Arguments[5],cancel);
             StudioWeather(game,demand,launch.Arguments[5]);
         }
         finally
         {
+            File.WriteAllBytes(game.Assets,materials);
             File.WriteAllBytes(game.Scene,home);
             File.WriteAllBytes(level,second);
         }
