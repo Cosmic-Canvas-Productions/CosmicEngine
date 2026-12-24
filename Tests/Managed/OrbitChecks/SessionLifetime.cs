@@ -61,6 +61,10 @@ internal static partial class Checks
         var gpu=preset==null ? null : new double[frames];
         var passes=preset==null ? null : new GpuTimes[frames];
         var preparation=new double[gpu?.Length??0];
+        // An arrival may reuse a display image, and a distinct submission
+        // may lack GPU timestamps. Both series refer back to the UI frame.
+        var submittedAt=new int[preparation.Length];
+        var timedAt=new int[preparation.Length];
         var fence=new double[preparation.Length];
         var completion=new double[preparation.Length];
         var readback=new double[preparation.Length];
@@ -78,6 +82,7 @@ internal static partial class Checks
             if (gpu!=null && view.Statistics.Submission!=current.Submission)
             {
                 current=view.Statistics;
+                submittedAt[submissions]=n;
                 preparation[submissions]=current.PreparationMs;
                 fence[submissions]=current.FenceMs;
                 completion[submissions]=current.CompletionMs;
@@ -86,6 +91,7 @@ internal static partial class Checks
                 peakBytes=Math.Max(peakBytes,current.Allocated);
                 if (current.Timestamps!=0 && current.GpuMs>=0)
                 {
+                    timedAt[timed]=n;
                     gpu[timed]=current.GpuMs;
                     passes![timed++]=current.Passes;
                 }
@@ -242,7 +248,12 @@ internal static partial class Checks
                     completion=Submitted(completion),readback=Submitted(readback)};
                 foreach (var values in new[]{intervalsByStage.preparation,intervalsByStage.fence,intervalsByStage.completion,intervalsByStage.readback})
                     Require(values.All(t=>double.IsFinite(t) && t>=0),"Invalid viewport host interval.");
-                File.WriteAllText(Path.Combine(folder,"RendererSamples.json"),JsonSerializer.Serialize(new{totals,stages,host=intervalsByStage,delivery,ticksShown}));
+                // Sample wall time once, outside the measured frame loop.
+                var intervalOriginUtc=DateTimeOffset.UtcNow-Stopwatch.GetElapsedTime(begin);
+                var submissionFrames=submittedAt.AsSpan(0,submissions).ToArray();
+                var timestampFrames=timedAt.AsSpan(0,timed).ToArray();
+                File.WriteAllText(Path.Combine(folder,"RendererSamples.json"),JsonSerializer.Serialize(new{
+                    intervalOriginUtc,submissionFrames,timestampFrames,totals,stages,host=intervalsByStage,delivery,ticksShown}));
                 Distribution Stage(Func<GpuTimes,double> read)=>Distribution.Measure(stages.Select(read).ToArray());
                 var rendering=new{quality=preset.ToString(),output="2560x1440",current.RasterWidth,current.RasterHeight,
                     current.Lighting,peakBytes,current.Allocated,submissions,timed,gpu=Distribution.Measure(totals),
