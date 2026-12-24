@@ -67,6 +67,29 @@ void crowdShadows() {
                 verify(covered,"A moving caster escaped its shadow group");
             }
         }
+        // Turn the same edits into rigid transforms. Each source must
+        // still cover every occupied endpoint, including distant jumps.
+        for (auto& item : live) {
+            item.world[3].x = teleport ? 100.f : .01f;
+            if (!teleport) {
+                item.lower.x += .01f;
+                item.upper.x += .01f;
+            }
+        }
+        const auto rigid = cards::compare(poses,live,lights);
+        verify(rigid.local && !rigid.shapeOnly && !rigid.mixed && rigid.beams.size()==16*65,
+               "Rigid crowd lost lighting history or exceeded the per-light search budget");
+        for (const auto& box : result.deformation) {
+            uint32_t covered = 0;
+            for (const auto& beam : rigid.beams) {
+                const auto planes = beam.planes();
+                const vec3 lo = glm::uintBitsToFloat(planes[0]), hi = glm::uintBitsToFloat(planes[1]);
+                if (teleport) verify(lo.x>0 || hi.x<0,"Rigid group bridged a teleport");
+                if (glm::all(glm::lessThanEqual(lo,box.lower)) && glm::all(glm::greaterThanEqual(hi,box.upper)))
+                    covered |= 1u << beam.sourceBit();
+            }
+            verify(covered==UINT32_MAX,"A rigid endpoint escaped one or more lights");
+        }
     }
 }
 
@@ -894,11 +917,14 @@ void checkSurfaceRefresh() {
     verify(update.local && update.moved[5] == 1 && !update.moved[4] && update.beams.size() == 2,
            "Missing previous or current occluder envelope");
     for (auto& i : live) i.world[3].x = 5;
-    verify(!cards::compare(previous,live,lights).local,"Widespread edit did not choose dense refresh");
+    const auto widespread=cards::compare(previous,live,lights);
+    verify(widespread.local && widespread.beams.size()==10 &&
+           std::ranges::all_of(widespread.moved,[](uint8_t cap) { return cap==1; }),
+           "Moving nine rigid instances discarded history or lost an endpoint");
     previous[0].affectsTransport=false;
     const auto sparse=cards::compare(previous,live,lights);
-    verify(sparse.local && !sparse.moved[0] && sparse.moved[1],"Non-caster used a rigid motion slot");
+    verify(sparse.local && !sparse.moved[0] && sparse.moved[1] && sparse.beams.size()==9,"Non-caster cast a shadow");
     live[0].identity.w=2;
-    verify(cards::compare(previous,live,lights).local,"Hiding a non-caster used a rigid motion slot");
+    verify(cards::compare(previous,live,lights).beams.size()==9,"Hiding a non-caster changed shadow bounds");
     std::cout << "Surface changes, 16000 finite rays, 16000 light volumes and paired task pruning passed\n";
 }

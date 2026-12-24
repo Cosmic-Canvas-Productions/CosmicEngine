@@ -267,9 +267,6 @@ Changes compare(std::span<const Pose> previous, std::span<const InstanceData> cu
     if (previous.size() != current.size()) return {};
     std::vector<Bounds> rigidBounds, shadowBounds;
     Changes changes;
-    // Only changes to a formerly fixed blocker require a CPU search.
-    // Wind and a crowd can move many other instances on the same tick.
-    unsigned rigidMoves = 0;
     changes.moved.resize(current.size());
     changes.shapeOnly = !shapes.empty();
     for (size_t i = 0; i < current.size(); ++i) {
@@ -279,7 +276,6 @@ Changes compare(std::span<const Pose> previous, std::span<const InstanceData> cu
         const auto shape = shapes.empty() ? MeshChange{} : shapes[now.identity.z];
         if (previous[i].hidden || !now.visible()) {
             if (previous[i].hidden && !now.visible()) continue;
-            if (++rigidMoves>8) return {};
             changes.shapeOnly=false;
             changes.moved[i]=1;
             // A hidden pose casts no shadow. Only the occupied endpoint
@@ -292,10 +288,7 @@ Changes compare(std::span<const Pose> previous, std::span<const InstanceData> cu
         const bool rigid = previous[i].world != now.world;
         if (!deformed && !rigid) continue;
         const bool fixedMoved = rigid && !shape.fullyDeformable;
-        if (fixedMoved) {
-            changes.shapeOnly = false;
-            if (++rigidMoves > 8) return {};
-        }
+        if (fixedMoved) changes.shapeOnly = false;
         // Transform the previous world box by the difference of the two
         // poses. The largest displacement in an affine box occurs at a
         // corner. Bound the spatial trail to a fraction of a meter.
@@ -342,20 +335,25 @@ Changes compare(std::span<const Pose> previous, std::span<const InstanceData> cu
             }
         }
     }
-    if (!rigidBounds.empty()) changes.beams = influences(rigidBounds,lighting);
+    // Bound the shadow search per light, not the number of moving
+    // instances. Keep both endpoints for history even when a group
+    // conservatively selects extra receivers. The CPU tree visits at
+    // most 16 rigid regions per light, the GPU at most 32 posed ones.
+    const auto project = [&](std::vector<Bounds>& boxes, std::span<Bounds> groups) {
+        if (boxes.size() <= groups.size()) return influences(boxes,lighting);
+        groupBlockers(boxes,groups);
+        return influences(groups,lighting);
+    };
+    if (!rigidBounds.empty()) {
+        std::array<Bounds,16> groups;
+        changes.beams = project(rigidBounds,groups);
+    }
     if (!shadowBounds.empty()) {
         changes.mixed = !rigidBounds.empty();
         // Keep both kinds of movement in the bounce and sun envelopes.
         changes.deformation.insert(changes.deformation.end(),rigidBounds.begin(),rigidBounds.end());
-        // Even when all static shadow rays are blocked this is bounded by
-        // mover count x lights, independent of receiver texel count.
         std::array<Bounds,32> groups;
-        std::span<const Bounds> bounds = shadowBounds;
-        if (shadowBounds.size() > groups.size()) {
-            groupBlockers(shadowBounds,groups);
-            bounds = groups;
-        }
-        const auto beams = influences(bounds,lighting);
+        const auto beams = project(shadowBounds,groups);
         auto& table = changes.projections;
         table.resize(32,glm::uvec4(0));
         table.reserve(32+4*beams.size());

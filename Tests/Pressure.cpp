@@ -1358,6 +1358,35 @@ void constrainedShadows() {
     const auto revealedAgain=sample(2.25f,false);
     require(revealedAgain==sample(2.25f,true) && revealedAgain==covered,"Revealed rigid caster lost its shadow");
 
+    // Move, hide and reveal many rigid casters on the same tick as
+    // the animated grid. Only one prop casts onto the visible wall.
+    // Distant activity must neither erase history nor miss that shadow.
+    std::vector<InstanceHandle> props{prop};
+    for (int i=0;i<24;++i)
+        props.push_back(world.add(1,placed(30.f+3.f*(i+1)),std::array{0u}));
+    const auto clusterShadow=sample(2.25f,true);
+    for (unsigned step=0;step<4;++step) {
+        for (size_t i=0;i<props.size();++i) {
+            if (step<2) {
+                const auto x=i ? 30.f+3.f*float(i) : 0.f;
+                world.setTransform(props[i],placed(x+(step ? 0.f : 2.3f)));
+            } else world.setVisible(props[i],step==3);
+        }
+        const float pose=step%2 ? 2.25f : 2.27f;
+        const auto projected=sample(pose,false);
+        require(projected==sample(pose,true),"A rigid crowd left stale lighting during animation");
+        require((projected==clusterShadow)==(step%2!=0),"A grouped rigid shadow never left or failed to return");
+    }
+    // With the pose held, hiding every distant prop can skip the
+    // complete direct pass. No chart on the wall sees their shadows.
+    for (size_t i=1;i<props.size();++i) world.setVisible(props[i],false);
+    view.cut=view.resetTransport=false;
+    const auto parkedWall=renderer.renderMappedDisplay(view,world);
+    const auto parkedStats=renderer.sceneStats();
+    require(parkedStats.partialCapture && !parkedStats.capturedTexels && parkedStats.surfaceIteration>1 &&
+            std::ranges::equal(parkedWall,clusterShadow),"Hiding a distant crowd invalidated fixed lighting");
+    for (size_t i=1;i<props.size();++i) world.remove(props[i]);
+
     // Invert the roles. Even a nearly stationary animated receiver
     // must lose its accumulated lamp shadow as soon as the prop leaves.
     for (const auto person : crowd) world.remove(person);
