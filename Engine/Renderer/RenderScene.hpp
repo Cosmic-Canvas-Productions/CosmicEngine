@@ -88,10 +88,17 @@ public:
     const DeformationLayout* deformation() const { return shapes.get(); }
     // Requesting a full CPU pose materializes any pending skin changes.
     std::span<const Vertex> posedVertices() const;
+    // Section-local positions for consumers such as authored lights.
+    // Other skinned primitives can remain GPU-only until requested.
+    std::span<const Vertex> posedSection(uint32_t primitive) const;
     std::span<const Vertex> directPose(uint32_t primitive) const;
     std::span<const SkinTransform> jointTransforms() const { return palette; }
     std::span<const MeshChange> meshChanges() const { return meshMotion; }
+    // Bounds and vertices include hidden and uninstantiated meshes.
+    // Only batches that affect at least one visible instance advance
+    // both the world revision and the visible pose counter.
     uint64_t deformationRevision() const { return deformationVersion; }
+    uint64_t visibleDeformationRevision() const { return visibleDeformationVersion; }
     uint64_t poseRevision(uint32_t primitive) const { return shapes ? primitiveMotion.at(primitive) : 0; }
     void setTransform(InstanceHandle id, const glm::mat4& world);
     // Retain the handle and geometry. Showing a previously hidden instance
@@ -114,7 +121,7 @@ public:
     uint64_t worldRevision() const { return worldVersion; }
     uint64_t lastWorldRevision() const { return submittedWorld; }
     const MeshPrimitive& primitive(uint32_t index) const { return primitives.at(index); }
-    // Only emitter membership, material and world transforms affect mesh lights.
+    // Changes to visible emitter membership, materials, transforms or poses.
     uint64_t emissionRevision() const { return emissionVersion; }
     // Optional source for emissive materials. Ordinary application
     // lighting and manually bound mesh lights keep the original path.
@@ -149,6 +156,7 @@ private:
         bool structural{};
         uint32_t transforms{}, toggles{};
     };
+    std::span<const Vertex> materialize(const DeformationLayout::Section& part) const;
     void submitPose(std::span<const PoseUpdate> edits, PoseWorkspace::Data& storage, WorkBatch* workers);
     void showInstance(uint32_t slot, bool visible) noexcept;
     void moveInstance(uint32_t slot, const glm::mat4& world, const Placement& placement);
@@ -169,11 +177,12 @@ private:
     std::vector<SceneMaterial> table;
     std::shared_ptr<const DeformationLayout> shapes;
     mutable std::vector<Vertex> posed;
-    mutable bool skinDirty{};
+    mutable std::vector<uint8_t> pendingSkin;
+    mutable uint32_t pendingSkins{};
     std::vector<SkinTransform> palette;
     std::vector<MeshChange> meshMotion;
     std::vector<uint64_t> primitiveMotion;
-    uint64_t deformationVersion{};
+    uint64_t deformationVersion{}, visibleDeformationVersion{};
     std::vector<Slot> slots;
     std::vector<MotionBatch> motionBatches;
     std::vector<Binding> indexed; // Sorted by key, independent of GPU slot order

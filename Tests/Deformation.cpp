@@ -153,6 +153,25 @@ void checkDeformation() {
     require(secondPose && secondPose->lower.z == -6 && secondPose->upper.z == 0 &&
             scene.instance(a).upper.z == 4 && firstPose->upper.z == 2,
             "Mixed mesh exposed the wrong visibility or instance bounds");
+    // The two instances share a pose. Hiding an emitting copy must
+    // leave the other copy's shadows live without relighting the lamp.
+    scene.setVisible(a,false);
+    const auto parkedLight = scene.emissionRevision(), visibleShadow = scene.shadowRevision();
+    scene.setDeformation(0,changed);
+    require(scene.emissionRevision()==parkedLight && scene.shadowRevision()==visibleShadow+1,
+            "Hidden emitter changed illumination for a visible sibling");
+    scene.setVisible(b,false);
+    const auto parkedWorld = scene.worldRevision(), parkedShadow = scene.shadowRevision();
+    const auto hiddenRevision = scene.deformationRevision();
+    scene.resetDeformation(0);
+    scene.resetDeformation(2);
+    require(scene.worldRevision()==parkedWorld && scene.shadowRevision()==parkedShadow &&
+            scene.emissionRevision()==parkedLight && scene.deformationRevision()==hiddenRevision+2 &&
+            scene.instance(a).lower.z==3 && scene.instance(a).upper.z==5,
+            "Hidden pose invalidated transport or lost current bounds");
+    scene.setVisible(a,true);
+    require(scene.worldRevision()==parkedWorld+1 && scene.emissionRevision()==parkedLight+1 &&
+            scene.shadowRevision()==parkedShadow+1,"Showing a posed emitter failed to publish lighting");
     std::cout << "Deformable streams, shared bounds, mesh lights and " << staged.size()
               << " software nodes passed\n";
 }

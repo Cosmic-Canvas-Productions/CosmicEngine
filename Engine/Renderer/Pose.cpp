@@ -217,12 +217,16 @@ void RenderScene::submitPose(std::span<const PoseUpdate> edits, PoseWorkspace::D
         }
     }
     updates.clear();
-    bool shadow = false, light = false;
+    bool visible = false, shadow = false, light = false;
     for (uint32_t i = 0; i < data.size(); ++i) {
         const auto mesh = data[i].identity.z;
         if (!data[i].identity.w || !pending[mesh].changed) continue;
         const auto next = transformInstance(data[i].world,pending[mesh].bounds);
         updates.push_back({i,next.lower,next.upper});
+        // Keep parked bounds ready for culling on reveal. No hidden
+        // instance can currently cast a shadow or emit into the scene.
+        if (!data[i].visible()) continue;
+        visible = true;
         for (uint32_t j = 0; j < meshes[mesh].primitiveCount; ++j) {
             if (!affected[meshes[mesh].firstPrimitive+j]) continue;
             const auto& material = table[slots[i].bindings[j]];
@@ -232,7 +236,10 @@ void RenderScene::submitPose(std::span<const PoseUpdate> edits, PoseWorkspace::D
     }
 
     ++version;
-    ++worldVersion;
+    if (visible) {
+        ++worldVersion;
+        ++visibleDeformationVersion;
+    }
     ++deformationVersion;
     if (shadow) ++shadowVersion;
     if (light) ++emissionVersion;
@@ -243,7 +250,10 @@ void RenderScene::submitPose(std::span<const PoseUpdate> edits, PoseWorkspace::D
         primitiveMotion[id] = deformationVersion;
         primitives[id].bounds = change.local;
         change.publish();
-        skinDirty |= !change.current.empty();
+        if (!change.current.empty() && !pendingSkin[id]) {
+            pendingSkin[id] = 1;
+            ++pendingSkins;
+        }
     }
     for (size_t i = 0; i < meshes.size(); ++i) {
         if (!pending[i].changed) continue;

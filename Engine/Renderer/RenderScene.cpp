@@ -59,6 +59,7 @@ RenderScene::RenderScene(std::vector<MeshAsset> meshAssets, std::vector<MeshPrim
         const auto rest = shapes->rest();
         posed.assign(rest.begin(),rest.end());
         palette.resize(shapes->jointCount());
+        if (!palette.empty()) pendingSkin.resize(primitives.size());
         meshMotion.resize(meshes.size());
         primitiveMotion.resize(primitives.size());
     }
@@ -192,18 +193,33 @@ void RenderScene::retire(uint32_t i) {
     topologyChanged = true;
 }
 
-std::span<const Vertex> RenderScene::posedVertices() const {
-    if (skinDirty) {
-        for (const auto& part : shapes->sections()) {
-            const auto& skin = part.skin;
-            if (!skin) continue;
-            const auto weights = shapes->skinWeights().subspan(skin.firstWeight,part.vertexCount);
-            auto output = std::span(posed).subspan(part.firstVertex-shapes->firstVertex(),part.vertexCount);
-            skin.apply(shapes->rest(part.primitive),weights,jointTransforms().subspan(skin.firstJoint,skin.jointCount),output);
-        }
-        skinDirty = false;
+std::span<const Vertex> RenderScene::materialize(const DeformationLayout::Section& part) const {
+    const auto offset = part.firstVertex-shapes->firstVertex();
+    auto output = std::span(posed).subspan(offset,part.vertexCount);
+    const auto& skin = part.skin;
+    if (skin && pendingSkin[part.primitive]) {
+        const auto weights = shapes->skinWeights().subspan(skin.firstWeight,part.vertexCount);
+        skin.apply(shapes->rest().subspan(offset,part.vertexCount),weights,
+                   jointTransforms().subspan(skin.firstJoint,skin.jointCount),output);
+        pendingSkin[part.primitive] = 0;
+        --pendingSkins;
     }
+    return output;
+}
+
+std::span<const Vertex> RenderScene::posedVertices() const {
+    if (pendingSkins)
+        for (const auto& part : shapes->sections()) {
+            if (pendingSkin[part.primitive]) materialize(part);
+            if (!pendingSkins) break;
+        }
     return posed;
+}
+
+std::span<const Vertex> RenderScene::posedSection(uint32_t primitive) const {
+    const auto* part = shapes ? shapes->section(primitive) : nullptr;
+    if (!part) throw std::invalid_argument("Primitive has no deformation stream");
+    return materialize(*part);
 }
 
 std::span<const Vertex> RenderScene::directPose(uint32_t primitive) const {

@@ -607,6 +607,37 @@ void constrainedShadows() {
     };
     const auto limited = sequence(true);
     require(sequence(false) == limited,"Degraded cached direct lighting at the memory cap");
+    // A parked actor can still receive animation ticks. The visible
+    // wall and the light rig have not changed. Keep both fenced slots,
+    // the ray world, and any progressive samples current.
+    world.setVisible(actor,false);
+    const auto park = [&](float offset) {
+        std::array<DeformedVertex,4> v{};
+        for (size_t i=0;i<v.size();++i)
+            v[i]={geometry.vertices[i].position+glm::vec3(offset,0,0),{0,0,1}};
+        world.setDeformation(0,v);
+        require(renderer.render(view,world),"Could not render parked pose");
+        return renderer.sceneStats();
+    };
+    park(.22f);
+    park(.22f);
+    const auto held = park(.33f);
+    require(!held.capturedSurfaces && !held.raySceneBuilt && !held.shadowRendered,
+            "Hidden-only pose restarted visible transport");
+    if (renderer.canPathTrace()) {
+        renderer.setPathTracing(true);
+        const auto first = park(.33f), second = park(.11f);
+        require(first.pathSamples && second.pathSamples > first.pathSamples && !second.raySceneBuilt,
+                "Hidden-only pose restarted the reference integration");
+        renderer.setPathTracing(false);
+    }
+    world.setVisible(actor,true);
+    const auto pixels = renderer.renderMappedDisplay(view,world);
+    const std::vector<uint32_t> revealed(pixels.begin(),pixels.end());
+    require(renderer.sceneStats().capturedSurfaces,"Visible pose did not publish its new surface");
+    view.resetTransport=true;
+    const auto cold = renderer.renderMappedDisplay(view,world);
+    require(std::ranges::equal(revealed,cold),"A hidden pose was stale on reveal");
 }
 
 // The camera lies between a receiver and an alpha-cutout blocker. Its
@@ -677,6 +708,7 @@ void editedCoverage() {
     require(read() > .99*open,"A cached blocker returned after an edit");
 }
 
+// Hidden-only poses keep the last published shadow and irradiance fields.
 void volumePose() {
     const auto model = panels(false);
     auto geometry = model.geometry();
@@ -684,7 +716,7 @@ void volumePose() {
     geometry.deformation = std::make_shared<DeformationLayout>(
         geometry.vertices,geometry.indices,parts,std::array{0u});
     RenderScene world({model.mesh(0),model.mesh(1)},parts,{opaque(0)},geometry.deformation,geometry.library);
-    world.add(0,glm::mat4(1),std::array{0u});
+    const auto actor = world.add(0,glm::mat4(1),std::array{0u});
     const auto wall = glm::scale(glm::translate(glm::mat4(1),glm::vec3(0,0,2.1f)),glm::vec3(6));
     world.add(1,wall,std::array{0u});
     RendererOptions opts;
@@ -739,6 +771,15 @@ void volumePose() {
     view.lighting.daylight.direction = glm::normalize(glm::vec3(.3f,.6f,-1));
     sample(true,true,false);
     sample(false,false,false);
+    world.setVisible(actor,false);
+    sample(true,true,false);
+    sample(false,false,false);
+    pose(.2f);
+    sample(false,false,false);
+    pose(.05f);
+    sample(false,false,false);
+    world.setVisible(actor,true);
+    sample(true,true,false);
 }
 
 // The large panel is behind the camera. It must still shadow skylight

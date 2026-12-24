@@ -1,4 +1,5 @@
 #include <Renderer/RenderScene.hpp>
+#include <Renderer/Emitters.hpp>
 #include <Core/WorkBatch.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -119,7 +120,10 @@ void checkSkinning() {
     const uint32_t bindings[]{0,0,0};
     const auto t = SkinTransform(glm::translate(mat4(1),vec3(0,0,4)));
     const SkinTransform palette[]{SkinTransform{},t};
+    const auto parked = scene.worldRevision();
     scene.setSkin(2,palette);
+    require(scene.worldRevision()==parked && scene.poseRevision(2)==1,
+            "An uninstantiated rig invalidated transport");
     const auto handle = scene.add(0,mat4(1),bindings);
     scene.submitted();
     const auto next = scene.duplicate(handle,glm::scale(mat4(1),vec3(1,1,-2)));
@@ -197,5 +201,25 @@ void checkSkinning() {
     scene.setPose(restore,&workers);
     require(scene.instance(handle).upper.z==2 && scene.instance(handle).lower.z==0 &&
             scene.posedVertices()[6].position==source[6].position,"Pose reset did not restore all sections");
+    // A light should only need CPU positions from its own section.
+    // The full CPU fallback must still resolve both pending palettes.
+    RenderScene emitters({mesh},parts,{{{}},{{},true,false,0,false,true}},layout);
+    const auto light = emitters.add(0,mat4(1),std::array{1u,0u,0u});
+    const auto cpu = emitters.posedVertices();
+    emitters.setPose(edits);
+    EmitterGeometry lamps;
+    lamps.add(0,parts[0].range,source,indices);
+    lamps.add(1,parts[1].range,source,indices);
+    auto rig = lamps.build(emitters,vec3(120),15);
+    require(rig.sources.size()==1 && rig.sources[0].position.z==4 && cpu[0].position.z==4 &&
+            cpu[7].position.z==2,"A mesh light skinned unrelated actors");
+    emitters.setMaterial(light,0,0);
+    emitters.setMaterial(light,1,1);
+    emitters.setDeformation(1,plane);
+    rig = lamps.build(emitters,vec3(120),15);
+    require(rig.sources.size()==1 && rig.sources[0].position.z==-1 && cpu[7].position.z==2,
+            "A direct emitter skinned unrelated actors");
+    require(emitters.posedVertices()[7].position.z==6 && cpu[0].position.z==4,
+            "The CPU fallback missed pending skin changes");
     std::cout << "Validated 96,000 affine blends, atomic poses, support bounds and skinned software refits\n";
 }

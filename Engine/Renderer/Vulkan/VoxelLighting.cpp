@@ -36,8 +36,8 @@ void publish(VkCommandBuffer cmd, VkBuffer field) {
 VoxelLighting::Plan VoxelLighting::prepare(RenderScene& scene, bool reset, bool continuous) {
     Plan plan;
     plan.scene = scene.id();
-    plan.pose = scene.deformationRevision();
-    // Every pose edit increments both revisions. The difference advances
+    plan.pose = scene.visibleDeformationRevision();
+    // Visible poses increment both revisions. The difference advances
     // only on other transport edits, including opaque material rebinds.
     plan.placement = scene.worldRevision()-plan.pose;
     const bool stationary = !reset && previous.scene == plan.scene && previous.placement == plan.placement;

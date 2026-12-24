@@ -205,8 +205,9 @@ MeshLights extractLights(RenderScene& scene,glm::vec3 intensity,float range,Look
             double sectionArea = 0;
             const auto* layout = scene.deformation();
             const auto* part = layout ? layout->section(draw.primitiveIndex) : nullptr;
+            const auto pose = part ? scene.posedSection(draw.primitiveIndex) : std::span<const Vertex>{};
             auto point = [&](size_t i) {
-                auto p = part ? scene.posedVertices()[part->indices.at(i)-layout->firstVertex()].position : positions(i);
+                auto p = part ? pose[part->indices.at(i)-part->firstVertex].position : positions(i);
                 return glm::vec3(transform*glm::vec4(p,1));
             };
             for (size_t i = 0; i < draw.mesh.indexCount; i += 3) {
