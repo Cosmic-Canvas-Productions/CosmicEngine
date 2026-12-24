@@ -135,6 +135,7 @@ ShaderPair shaders(const Geometry& geometry) {
         .voxels = {clearVoxelsCS,voxelizeCS,integrateVoxelsCS,voxelPS,voxelLightingPS},
         .packedPoseHistory = true,
         .motionVectors = true,
+        .planarPoseHistory = true,
     };
 }
 

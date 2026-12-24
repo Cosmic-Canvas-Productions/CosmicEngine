@@ -199,6 +199,9 @@ struct ShaderPair {
     // Opaque outputs supply motion, prior depth and material travel as
     // in StandardDeferred.slang, also when using direct or voxel lighting.
     bool motionVectors{};
+    // With packedPoseHistory, also read the three FP32 position,
+    // normal and previous-position arrays in Deferred.slang.
+    bool planarPoseHistory{};
 };
 
 struct Draw {

@@ -122,6 +122,7 @@ public:
         // skinning can store history in that copy, omitting a second one.
         VkDeviceSize tailOffset{}, tailBytes{};
         bool singleTail{};
+        VkDeviceSize reserve{}; // Tail initialized by the first GPU update.
     };
     // Unpublished geometry can keep the staging storage and fence until
     // publication. All destinations must outlive the transfer.

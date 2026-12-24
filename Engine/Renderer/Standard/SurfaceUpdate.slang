@@ -25,9 +25,9 @@ bool refineCoverage(inout RayContact hit, uint axis, float density, bool posed) 
     // original UVs stay on the live mesh even when its positions move.
     MeshVertex v0 = loadVertex(a0), v1 = loadVertex(a1), v2 = loadVertex(a2);
     if (posed) {
-        v0.position = vertexPosition(bindIndex(a0));
-        v1.position = vertexPosition(bindIndex(a1));
-        v2.position = vertexPosition(bindIndex(a2));
+        v0.position = bindPosition(a0);
+        v1.position = bindPosition(a1);
+        v2.position = bindPosition(a2);
     }
     float2 a = capturePlane(v0.position,axis)*density;
     float2 u = capturePlane(v1.position,axis)*density - a;

@@ -12,8 +12,10 @@ namespace cosmic::vk {
 namespace {
 struct SkinRange {
     uint32_t bindOffset, previousOffset, firstGroup, groups, historyOnly;
+    uint32_t stride, normalOffset, initialize;
 };
 constexpr uint32_t previousSlot = 24;
+constexpr uint32_t vectorBytes = 3*sizeof(float);
 constexpr size_t maxRuns = 32;
 static_assert(sizeof(Vertex) == 40 && offsetof(Vertex,normal) == 12 && previousSlot+12 <= sizeof(Vertex));
 
@@ -64,18 +66,22 @@ void DeformationStream::init(const Geometry& geometry) {
     bytes = layout->rest().size_bytes();
 }
 
-void DeformationStream::selectSkin(const Device& device, bool allowGpu, bool packedHistory) {
+void DeformationStream::selectSkin(const Device& device, bool allowGpu, const ShaderPair& shaders) {
     if (!layout) return;
     // Choose the physical layout before allocating the shared vertex
     // buffer. Only the GPU kernel writes the compact previous positions.
     jointCount = 0;
     for (const auto& part : layout->sections()) jointCount += uint32_t(part.skin.supports.size());
+    const bool packedHistory = shaders.packedPoseHistory;
+    const auto tail = !packedHistory ? 2*bytes :
+                      shaders.planarPoseHistory ? 3*vectorBytes*layout->rest().size() : bytes;
     gpu = jointCount && allowGpu && device.indirect.compute &&
-          rest+(packedHistory ? 1 : 2)*bytes <= device.maxStorageRange &&
+          rest+tail <= device.maxStorageRange &&
           layout->skinWeights().size_bytes() <= device.maxStorageRange &&
           sizeof(SkinTransform)*jointCount <= device.maxStorageRange;
     packed = gpu && packedHistory;
-    if (rest + (packed ? 1 : 2)*bytes > UINT32_MAX)
+    planar = packed && shaders.planarPoseHistory;
+    if (rest + (gpu ? tail : 2*bytes) > UINT32_MAX)
         throw std::length_error("Deformation history exceeds shader byte addressing");
 }
 
@@ -202,13 +208,19 @@ void DeformationStream::destroy(Device& device) {
 
 Device::StaticUpload DeformationStream::stream(Buffer& buffer, std::span<const Vertex> vertices,
                                                 VkBufferUsageFlags usage) const {
+    if (planar)
+        return {buffer,std::as_bytes(vertices),usage,0,0,false,3*vectorBytes*layout->rest().size()};
     if (layout && !packed) usage |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
     return {buffer,std::as_bytes(vertices),usage,first,bytes,packed};
 }
 
 glm::uvec4 DeformationStream::parameters(const PoseFrame& frame, bool sharedMotion) const {
     if (!layout) return {};
-    const uint32_t history = frame.changed || sharedMotion ? (packed ? 2u : 1u) : 0u;
+    // Until the first pose dispatch the live array is the bind pose.
+    if (planar && !historyInitialized && !frame.changed)
+        return {layout->firstVertex(),uint32_t(layout->rest().size()),layout->firstVertex(),0};
+    const bool moved = frame.changed || sharedMotion;
+    const uint32_t history = planar ? (moved ? 4u : 3u) : moved ? (packed ? 2u : 1u) : 0u;
     return {layout->firstVertex(),uint32_t(layout->rest().size()),uint32_t(rest / sizeof(Vertex)),history};
 }
 
@@ -293,7 +305,12 @@ void DeformationStream::prepareSections(Device& device, PoseFrame& frame, const 
         auto& state = sections[i];
         const bool changed = replace || stamp != state.uploaded;
         state.write = changed && (replace || state.visible);
-        if (!state.write && (!state.visible || !state.retire)) continue;
+        if (!state.write && (!state.visible || !state.retire)) {
+            // Parked sections can be shown later, after the live array
+            // has changed. Save their bind data before the first write.
+            if (planar && !historyInitialized) append(offsets[i].group,offsets[i+1].group,true);
+            continue;
+        }
         if (skin) append(offsets[i].group,offsets[i+1].group,!changed);
         if (skin && part.skin) {
             if (changed) skinned += part.vertexCount;
@@ -398,9 +415,13 @@ void DeformationStream::record(VkCommandBuffer cmd, const PoseFrame& frame, VkBu
     if (skin && !runs.empty()) {
         vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,skin);
         vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,skinLayout,0,1,&frame.set,0,nullptr);
+        const auto stride = planar ? vectorBytes : uint32_t(sizeof(Vertex));
+        const auto base = uint32_t(rest) - stride*layout->firstVertex();
+        const auto normal = planar ? vectorBytes*uint32_t(layout->rest().size()) : vectorBytes;
+        const auto previous = planar ? 2*normal : packed ? previousSlot : uint32_t(bytes);
         for (const auto& run : runs) {
-            const SkinRange push{uint32_t(rest-first),uint32_t(rest-first+(packed ? previousSlot : bytes)),
-                                 run.first,run.count,uint32_t(run.historyOnly)};
+            const SkinRange push{base,base+previous,run.first,run.count,uint32_t(run.historyOnly),
+                                 stride,normal,uint32_t(planar && !historyInitialized)};
             vkCmdPushConstants(cmd,skinLayout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(push),&push);
             vkCmdDispatch(cmd,std::min(run.count,1024u),(run.count+1023u)/1024u,1);
         }

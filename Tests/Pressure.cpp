@@ -454,11 +454,12 @@ void poseHistory(unsigned workers, bool persist) {
     };
     geometry.deformation = std::make_shared<DeformationLayout>(
         geometry.vertices,geometry.indices,parts,std::array{3u,2u,0u},skins);
-    auto capture = [&](RenderPath path, bool compute, bool packed) {
+    auto capture = [&](RenderPath path, bool compute, bool packed, bool planar=false) {
         RenderScene world({model.mesh(0),model.mesh(1),model.mesh(2),model.mesh(3)},parts,
                           {opaque(0)},geometry.deformation,geometry.library);
+        InstanceHandle last{};
         for (uint32_t i=0;i<4;++i)
-            world.add(i,glm::translate(glm::mat4(1),{(float(i)-1.5f)*2.4f,0,0}),std::array{0u});
+            last=world.add(i,glm::translate(glm::mat4(1),{(float(i)-1.5f)*2.4f,0,0}),std::array{0u});
         RendererOptions opts;
         opts.validate=true;
         opts.rays=RayMode::Off;
@@ -470,6 +471,7 @@ void poseHistory(unsigned workers, bool persist) {
         if (persist) opts.pipelineCacheDirectory="PressurePipelines";
         auto programs=shaders(geometry);
         programs.packedPoseHistory=packed;
+        programs.planarPoseHistory=planar;
         Renderer renderer(OffscreenTarget{384,128},geometry,programs,opts);
         View view{{0,0,6},{0,0,0},.6f};
         require(renderer.render(view,world),"Missing bind pose");
@@ -482,6 +484,24 @@ void poseHistory(unsigned workers, bool persist) {
         std::vector<glm::vec3> result;
         File file;
         file.name+=".exr";
+        // The first pose dispatch must preserve the bind data of a
+        // skin with no visible instances. Catch it up on first reveal.
+        world.setVisible(last,false);
+        animate(world,0,.125f);
+        animate(world,3,-.25f);
+        require(renderer.render(view,world),"Missing first partial dispatch");
+        require(renderer.sceneStats().poseVertices==4,"First update evaluated an invisible skin");
+        world.setVisible(last,true);
+        require(renderer.render(view,world,file.name.c_str()),"Missing first exposed pose");
+        const auto exposed=LinearCapture(file.name,384,128);
+        result.insert(result.end(),exposed.rgb.begin(),exposed.rgb.end());
+        animate(world,0,0);
+        animate(world,3,0);
+        require(renderer.render(view,world,file.name.c_str()),"Missing return from first exposed pose");
+        const auto returned=LinearCapture(file.name,384,128);
+        require(std::abs(returned.rgb[64*384+318].r-.5f)>.03f,"First exposure lost its bind vertices");
+        result.insert(result.end(),returned.rgb.begin(),returned.rgb.end());
+
         for (float dx : {.125f,-.125f,0.f}) {
             std::array<DeformedVertex,4> direct{};
             for (size_t i=0;i<direct.size();++i)
@@ -697,6 +717,7 @@ void poseHistory(unsigned workers, bool persist) {
         const auto expected=capture(path,false,false);
         require(capture(path,true,false)==expected,"Separate GPU pose history changed motion");
         require(capture(path,true,true)==expected,"Packed GPU pose history changed motion");
+        require(capture(path,true,true,true)==expected,"Planar GPU pose history changed motion");
     }
 }
 

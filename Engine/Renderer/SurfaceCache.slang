@@ -181,9 +181,9 @@ uint cardLayers(uint projection, int2 cell) {
 float3 cardPoint(RayContact hit, uint address, float3 local) {
     if ((address & movingCard) == 0) return local;
     uint first = drawPackets[hit.packet].x + hit.triangle * 3;
-    float3 a = vertexPosition(bindIndex(indexStream[first]));
-    float3 b = vertexPosition(bindIndex(indexStream[first+1]));
-    float3 c = vertexPosition(bindIndex(indexStream[first+2]));
+    float3 a = bindPosition(indexStream[first]);
+    float3 b = bindPosition(indexStream[first+1]);
+    float3 c = bindPosition(indexStream[first+2]);
     return a + hit.barycentric.x*(b-a) + hit.barycentric.y*(c-a);
 }
 

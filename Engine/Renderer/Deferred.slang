@@ -21,7 +21,7 @@ struct DeferredCamera {
     float shutterFraction;
     float renderScale;
     // First dynamic vertex, envelope count, bind base, history layout
-    // (0 unchanged, 1 separate previous stream, 2 packed with bind pose).
+    // (0 unchanged, 1 separate, 2 interleaved, 3/4 planar at rest/in motion).
     uint4 pose;
 };
 #include "GeometryStreams.slang"
@@ -89,8 +89,22 @@ uint bindIndex(uint index) {
     return camera.pose.z + (index - camera.pose.x);
 }
 
+// Plane offsets use the envelope origin, not mesh-local indices.
+// Three tightly packed float3 arrays follow the live vertices.
+float3 posePosition(uint index, uint plane) {
+    uint slot = index - camera.pose.x + plane * camera.pose.y;
+    return asfloat(vertexStream.Load3(40u * camera.pose.z + 12u * slot));
+}
+
+float3 bindPosition(uint index) {
+    if (camera.pose.w >= 3) return posePosition(index,0);
+    return vertexPosition(bindIndex(index));
+}
+
 float3 previousPosition(uint index, float3 current, float samePose = 0) {
     if (samePose == 0 && camera.pose.w != 0 && index - camera.pose.x < camera.pose.y) {
+        if (camera.pose.w == 4) return posePosition(index,2);
+        if (camera.pose.w == 3) return current;
         if (camera.pose.w == 2)
             return asfloat(vertexStream.Load3(40u * bindIndex(index) + 24u));
         return vertexPosition(bindIndex(index) + camera.pose.y);

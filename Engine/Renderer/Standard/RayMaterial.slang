@@ -75,9 +75,9 @@ RayMaterial resolveRayMaterial(RayContact hit, float3 direction, float diameter,
         // triangle for the tangent frame and into UV space for the mips.
         float3 v0 = a.position, v1 = b.position, v2 = c.position;
         if (posed) {
-            v0 = vertexPosition(bindIndex(indexStream[first]));
-            v1 = vertexPosition(bindIndex(indexStream[first+1]));
-            v2 = vertexPosition(bindIndex(indexStream[first+2]));
+            v0 = bindPosition(indexStream[first]);
+            v1 = bindPosition(indexStream[first+1]);
+            v2 = bindPosition(indexStream[first+2]);
         }
         float2 u = capturePlane(v1-v0,chartAxis), v = capturePlane(v2-v0,chartAxis);
         float det = u.x*v.y-u.y*v.x;

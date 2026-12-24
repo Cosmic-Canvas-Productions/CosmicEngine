@@ -16,7 +16,7 @@ struct PoseFrame {
 class DeformationStream {
 public:
     void init(const Geometry& geometry);
-    void selectSkin(const Device& device, bool allowGpu, bool packedHistory);
+    void selectSkin(const Device& device, bool allowGpu, const ShaderPair& shaders);
     void initSkin(Device& device, PipelineBatch& batch, uint32_t frames);
     void initFrame(Device& device, PoseFrame& frame, VkBuffer vertices) const;
     void destroy(Device& device);
@@ -37,7 +37,7 @@ private:
     uint64_t sceneId{}, revision{};
     uint64_t visibleRevision{}, visibilityRevision{}, topologyRevision{};
     VkDeviceSize directCapacity{}, directBytes{};
-    bool gpu{}, packed{}, historyInitialized{}, deferred{};
+    bool gpu{}, packed{}, planar{}, historyInitialized{}, deferred{};
     // Only submitted() advances uploaded or retire. write describes
     // the proposed update, visible is shared across all camera slots.
     struct SectionState {

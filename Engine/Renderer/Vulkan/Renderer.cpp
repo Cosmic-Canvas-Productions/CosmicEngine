@@ -618,7 +618,7 @@ void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
     if (!grouped && options.gather == GatherMode::Grouped)
         throw std::invalid_argument("Grouped gather needs filtered hardware GI, compute shaders and storage images");
     drawStreams = ids || trace || (deferred && poses);
-    poses.selectSkin(device,options.gpuSkinning && !(software && trace),shaders.packedPoseHistory);
+    poses.selectSkin(device,options.gpuSkinning && !(software && trace),shaders);
     if (trace) std::cout << (software ? "Tracing: software BVH (hardware RT disabled)\n" : "Tracing: Vulkan ray queries\n");
     forwardOcclusion = !deferred && options.ambient != AmbientMode::Off;
     if (!deferred || (debug >= DebugView::Photometry && !inspectFilter) || (debug >= DebugView::Base && debug <= DebugView::TriangleIds))

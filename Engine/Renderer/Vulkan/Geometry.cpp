@@ -76,7 +76,7 @@ void Device::uploadStatic(std::span<const StaticUpload> streams, StaticTransfer*
     size_t size = 0;
     for (const auto& stream : streams) {
         const auto extra = stream.tailBytes * (stream.singleTail ? 1 : 2);
-        localBuffer(stream.buffer, stream.bytes.size() + extra, stream.usage | usage);
+        localBuffer(stream.buffer, stream.bytes.size() + extra + stream.reserve, stream.usage | usage);
         size += stream.bytes.size();
     }
 

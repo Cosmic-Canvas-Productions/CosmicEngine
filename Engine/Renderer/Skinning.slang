@@ -1,8 +1,9 @@
-// The bind tail can also hold the previous position after its normal. Each
+// The bind tail can also hold previous positions. Each
 // workgroup owns up to 64 disjoint vertices of one primitive. A dispatch
 // covers a run of adjacent sections with the same update requirements.
 struct SkinRange {
     uint bindOffset, previousOffset, firstGroup, groups, historyOnly;
+    uint stride, normalOffset, initialize;
 };
 struct Joint {
     float4 x, y, z;
@@ -54,15 +55,22 @@ void skinCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     if (i >= range.groups) return;
     uint4 task = tasks[range.firstGroup+i];
     if (lane >= task.w) return;
-    uint address = 40u * (task.x + lane);
-    uint source = address + range.bindOffset;
+    uint index = task.x + lane;
+    uint address = 40u * index;
+    uint source = range.stride * index + range.bindOffset;
     uint3 previous = vertices.Load3(address);
-    vertices.Store3(address + range.previousOffset, previous);
+    vertices.Store3(range.stride * index + range.previousOffset, previous);
+    // On the first pose each lane owns both its original vertex and
+    // its tail slots, including rigid gaps and parked sections.
+    if (range.initialize != 0) {
+        vertices.Store3(source, previous);
+        vertices.Store3(source + range.normalOffset, vertices.Load3(address+12u));
+    }
     // Copy-only tasks cover rigid holes and direct pose uploads in the
     // compact layout. Keep their live positions and normals unchanged.
     if (task.y == 0xffffffffu || range.historyOnly != 0) return;
     float3 p = asfloat(vertices.Load3(source));
-    float3 n = asfloat(vertices.Load3(source+12u));
+    float3 n = asfloat(vertices.Load3(source + range.normalOffset));
     Joint m = blended(influences[task.y + lane],task.z);
     if (any(m.x != float4(1,0,0,0)) || any(m.y != float4(0,1,0,0)) || any(m.z != float4(0,0,1,0))) {
         p = mapVector(m,float4(p,1));
