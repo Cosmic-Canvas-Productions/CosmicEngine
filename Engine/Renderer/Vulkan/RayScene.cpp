@@ -12,7 +12,6 @@ constexpr auto bottom = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
 constexpr auto top = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
 constexpr auto addressable = VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
 constexpr auto instanceData = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | addressable;
-constexpr VkDeviceSize scratchBudget = 64ull << 20;
 constexpr auto pass = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
 
 VkDeviceSize alignUp(VkDeviceSize n, VkDeviceSize alignment) {
@@ -39,8 +38,9 @@ void allocate(Device& device, Acceleration& out, VkAccelerationStructureTypeKHR 
     device.rays.sizes(device.handle, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &build, &count, &size);
     Acceleration next{};
     next.bytes = size.accelerationStructureSize;
-    const auto scratch = dynamic ? std::max(size.buildScratchSize,size.updateScratchSize) : size.buildScratchSize;
-    next.scratchSize = alignUp(scratch,device.rays.limits.minAccelerationStructureScratchOffsetAlignment);
+    const auto alignment = device.rays.limits.minAccelerationStructureScratchOffsetAlignment;
+    next.scratchSize = alignUp(size.buildScratchSize,alignment);
+    if (dynamic) next.updateScratch = alignUp(size.updateScratchSize,alignment);
     device.localBuffer(next.storage, next.bytes, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | addressable);
     try {
         VkAccelerationStructureCreateInfoKHR create{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR};
@@ -258,7 +258,7 @@ void RayScene::prepare(Device& device, RayFrame& frame, const RenderScene& scene
     }
 
     frame.count = 0;
-    VkDeviceSize sum = 0, largest = frame.top.scratchSize, refits = 0;
+    RayScratch work{frame.top.scratchSize}, reuse{frame.top.scratchSize};
     auto* out = static_cast<VkAccelerationStructureInstanceKHR*>(frame.instances.mapped);
     for (uint32_t i = 0; i < draws.size(); ++i) {
         const auto& d = draws[i];
@@ -276,11 +276,9 @@ void RayScene::prepare(Device& device, RayFrame& frame, const RenderScene& scene
         }
         const bool changed = mesh.dynamic && (mesh.sceneId != scene.id() ||
                                               mesh.revision != scene.poseRevision(mesh.primitive));
-        if ((!mesh.submitted || changed) && std::ranges::find(frame.pending, &mesh) == frame.pending.end()) {
-            frame.pending.push_back(&mesh);
-            if (mesh.dynamic) refits += mesh.bottom.scratchSize;
-            sum += mesh.bottom.scratchSize;
-            largest = std::max(largest, mesh.bottom.scratchSize);
+        if ((!mesh.submitted || changed) && mesh.enqueue(frame.pending)) {
+            work.add(mesh.scratch());
+            if (mesh.dynamic) reuse.add(mesh.bottom.updateScratch);
         }
 
         // One BLAS per primitive lets an instance override just
@@ -299,11 +297,14 @@ void RayScene::prepare(Device& device, RayFrame& frame, const RenderScene& scene
         out[frame.count++] = record;
     }
     check(vmaFlushAllocation(device.allocator, frame.instances.allocation, 0, VK_WHOLE_SIZE), "Flush ray instances");
-    const auto bytes = std::max(largest, std::min(sum, scratchBudget)) +
-                       device.rays.limits.minAccelerationStructureScratchOffsetAlignment;
-    if (refits || !frame.reusableBytes)
-        frame.reusableBytes = std::max(frame.top.scratchSize,std::min(refits,scratchBudget)) +
-                              device.rays.limits.minAccelerationStructureScratchOffsetAlignment;
+    const auto alignment = device.rays.limits.minAccelerationStructureScratchOffsetAlignment;
+    const auto bytes = work.capacity(alignment);
+    // Different animation ticks can touch different rigs. Keep the
+    // largest refit batch for this topology, excluding first-use builds.
+    if (frame.sceneId != scene.id() || frame.scratchTopology != scene.topologyRevision())
+        frame.reusableBytes = reuse.capacity(alignment);
+    else frame.reusableBytes = std::max(frame.reusableBytes,reuse.capacity(alignment));
+    frame.scratchTopology = scene.topologyRevision();
     if (frame.scratchBytes < bytes) {
         Buffer scratch;
         device.localBuffer(scratch, bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | addressable);
@@ -337,7 +338,7 @@ void RayScene::record(Device& device, VkCommandBuffer cmd, const RayFrame& frame
         };
         for (uint32_t i = 0; i < count; ++i) {
             const auto& mesh = *frame.pending[i];
-            if (cursor + mesh.bottom.scratchSize > base + frame.scratchBytes) submit(i);
+            if (cursor + mesh.scratch() > base + frame.scratchBytes) submit(i);
             inputs[i] = triangles(mesh.range);
             builds[i] = description(bottom, inputs[i], mesh.dynamic);
             if (mesh.submitted) {
@@ -347,7 +348,7 @@ void RayScene::record(Device& device, VkCommandBuffer cmd, const RayFrame& frame
             }
             builds[i].dstAccelerationStructure = mesh.bottom.handle;
             builds[i].scratchData.deviceAddress = cursor;
-            cursor += mesh.bottom.scratchSize;
+            cursor += mesh.scratch();
             ranges[i].primitiveCount = mesh.range.indexCount / 3;
             pointers[i] = &ranges[i];
         }

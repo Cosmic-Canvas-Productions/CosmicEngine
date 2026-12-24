@@ -3,7 +3,9 @@
 #include "Device.hpp"
 #include "SoftwareWorld.hpp"
 #include <Renderer/RenderScene.hpp>
+#include <algorithm>
 #include <unordered_map>
+#include <vector>
 
 namespace cosmic::vk {
 
@@ -11,7 +13,7 @@ struct Acceleration {
     Buffer storage;
     VkAccelerationStructureKHR handle{};
     VkDeviceAddress address{};
-    VkDeviceSize scratchSize{}, bytes{};
+    VkDeviceSize scratchSize{}, updateScratch{}, bytes{};
     void destroy(Device& device);
 };
 
@@ -21,6 +23,32 @@ struct RayMesh {
     uint32_t primitive{};
     bool submitted{}, dynamic{};
     uint64_t sceneId{}, revision{};
+    // A mesh can occur in many draw packets. Validate the remembered
+    // slot against this prepare's list, which also handles a retry after
+    // failed acquisition or another camera submitting in between.
+    uint32_t pendingIndex{};
+    bool enqueue(std::vector<RayMesh*>& work) {
+        if (pendingIndex < work.size() && work[pendingIndex] == this) return false;
+        pendingIndex = uint32_t(work.size());
+        work.push_back(this);
+        return true;
+    }
+    VkDeviceSize scratch() const { return submitted ? bottom.updateScratch : bottom.scratchSize; }
+};
+
+// Build several structures in parallel up to the batch budget, but a
+// single build or refit must always fit. Reuse the same arena for the
+// top level after the last batch barrier.
+struct RayScratch {
+    static constexpr VkDeviceSize batchBudget = 64ull << 20;
+    VkDeviceSize largest{}, sum{};
+    void add(VkDeviceSize bytes) {
+        largest = std::max(largest,bytes);
+        sum += bytes;
+    }
+    VkDeviceSize capacity(VkDeviceSize alignment) const {
+        return std::max(largest,std::min(sum,batchBudget)) + alignment;
+    }
 };
 
 // The renderer waits for this slot's fence before touching its top level or
@@ -30,6 +58,7 @@ struct RayFrame {
     Acceleration top;
     Buffer instances, scratch;
     VkDeviceSize scratchBytes{}, reusableBytes{};
+    uint64_t scratchTopology{};
     uint32_t capacity{}, count{};
     uint64_t sceneId{}, revision{};
     bool dirty{};

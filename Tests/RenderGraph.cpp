@@ -9,6 +9,7 @@
 #include <Renderer/Vulkan/Metering.hpp>
 
 #include <Renderer/Vulkan/PassProfiler.hpp>
+#include <Renderer/Vulkan/RayScene.hpp>
 #include <Renderer/Vulkan/PipelineBlob.hpp>
 #include <Renderer/Vulkan/PipelineBatch.hpp>
 #include <Renderer/Vulkan/PipelineProbe.hpp>
@@ -71,6 +72,35 @@ void workerLifetime() {
         pool.run(1,[&](size_t) { ++live; });
         require(live == 1,"Batch did not recover after exception");
     }
+}
+
+void rayBuildList() {
+    using namespace cosmic::vk;
+    std::vector<RayMesh> meshes(16384);
+    std::vector<RayMesh*> pending;
+    // Rotate the list between attempts. Every instance of a primitive
+    // contributes exactly one build, even on an abandoned submission.
+    for (unsigned first : {0u,37u,0u}) {
+        pending.clear();
+        for (size_t j=0;j<meshes.size();++j)
+            require(meshes[(first+j)%meshes.size()].enqueue(pending),"Missed a ray build on retry");
+        for (auto& m : meshes) require(!m.enqueue(pending),"Duplicate ray build");
+        require(pending.size()==meshes.size(),"Wrong number of pending ray builds");
+    }
+
+    constexpr VkDeviceSize mib=1ull<<20;
+    auto& dynamic = meshes[0];
+    dynamic.bottom.scratchSize=192*mib;
+    dynamic.bottom.updateScratch=12*mib;
+    require(dynamic.scratch()==192*mib,"New mesh used refit storage");
+    dynamic.submitted=true;
+    RayScratch plan{2*mib};
+    plan.add(dynamic.scratch());
+    require(plan.capacity(256)==12*mib+256,"Refit retained build scratch");
+    for (unsigned i=0;i<32;++i) plan.add(4*mib);
+    require(plan.capacity(256)==RayScratch::batchBudget+256,"Unbounded ray batch");
+    plan.add(151*mib);
+    require(plan.capacity(256)==151*mib+256,"Single large refit truncated to batch budget");
 }
 
 void passTimestamps() {
@@ -1421,6 +1451,7 @@ void checkFaults();
 int main() {
     try {
         workerLifetime();
+        rayBuildList();
         passTimestamps();
         pipelineBuilds();
         checkSunClock();
