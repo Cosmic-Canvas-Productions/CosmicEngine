@@ -22,7 +22,7 @@ struct TemporalAA {
     void record(VkCommandBuffer cmd, VkDescriptorSet set, const Targets& targets, VkExtent2D extent,
                 VkExtent2D raster,
                 const glm::mat4& current, const glm::mat4& previous, uint32_t phase, float gain, uint32_t stationary,
-                bool motion, float solarTravel, bool decals, float textureResponse) const;
+                bool motion, float solarTravel, uint32_t overlayRegion, bool decals, float textureResponse) const;
     void destroy(Device& device);
 };
 } // namespace cosmic::vk

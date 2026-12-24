@@ -212,6 +212,23 @@ void instances() {
     require(scene.instance(replacement).previous == origin && scene.contains(source), "History leaked into reused slot");
     scene.setTransform(replacement,glm::translate(origin,{1,0,0}));
     require(!scene.motionHistoryValid(),"Blended motion inherited the opaque velocity");
+    require(scene.overlayMotion().size()==2 && scene.overlayMotion().front().lower==box.lower &&
+            scene.overlayMotion().back().upper==box.upper+glm::vec3(1,0,0),"Missing either end of a blended move");
+    scene.submitted();
+    require(scene.overlayMotion().empty(),"Submitted overlay motion persisted");
+    scene.setVisible(replacement,false);
+    require(scene.overlayMotion().size()==1 && scene.overlayMotion().front().lower==box.lower+glm::vec3(1,0,0),
+            "Hidden glass retained its coverage");
+    scene.submitted();
+    scene.setTransform(replacement,origin);
+    require(scene.overlayMotion().empty(),"Parked glass discarded screen history");
+    scene.setVisible(replacement,true);
+    require(scene.overlayMotion().size()==1 && scene.overlayMotion().front().lower==box.lower,"Missed newly visible glass");
+    for (unsigned i=1;i<=12;++i)
+        scene.setTransform(replacement,glm::translate(origin,{float(i),0,0}));
+    require(!scene.overlayMotion().empty() && scene.overlayMotion().back().upper.x>=box.upper.x+12,
+            "An overflow of overlay motion lost the final position");
+    scene.setTransform(replacement,glm::translate(origin,{1,0,0}));
     scene.submitted();
     scene.setMaterial(replacement,0,0);
     require(!scene.motionHistoryValid(),"Material edit retained motion history");
@@ -564,6 +581,19 @@ void spotLighting() {
 void clusteredLighting() {
     const View view{{0,0,0}, {0,0,-1}, glm::radians(70.f), 0};
     const auto camera = visibility::camera(view, 16.f/9, true);
+    const auto region=[&](glm::mat4 current, Bounds bounds) {
+        const std::array changes{bounds,Bounds{{-80,-1,-1},{-70,1,-1}},Bounds{{60,-1,-1},{75,1,-1}}};
+        return visibility::overlayRegion(current,camera,changes,{1.f/320,1.f/180});
+    };
+    require(!region(camera,{{1,1,1},{2,2,2}}) && !region(camera,{{25,1,-2},{28,4,-1}}),
+            "Off-screen glass discarded visible detail");
+    require(region(camera,box)==0xffff0000u,"An overlay crossing the eye plane lost coverage");
+    const auto shift=glm::translate(camera,glm::vec3(2,0,0));
+    const auto rect=glm::unpackUnorm4x8(region(shift,{{0,0,-4},{0,0,-4}}));
+    const auto clip=shift*glm::vec4(0,0,-4,1);
+    require(rect.x<=.5f-3.f/320 && rect.z>=.5f+.5f*clip.x/clip.w+3.f/320 &&
+            rect.x>.45f && rect.z<.8f && rect.y>.45f && rect.w<.55f,
+            "Incorrect projection of old and new overlay coverage");
     std::array<PointLight, 65> points;
     points.fill({{0,0,5}, 1, glm::vec3(100), 0.1f});
     points[0].position.z = -5;

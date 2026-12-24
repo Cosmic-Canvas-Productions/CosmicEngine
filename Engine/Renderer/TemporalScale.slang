@@ -121,6 +121,7 @@ Reconstructed temporalScalePS(float4 position : SV_Position) {
     float2 motion = raw+(taa.jitter-taa.priorJitter)/taa.sourceSize;
     float2 historyUV = uv+motion;
     if (any(historyUV < 0) || any(historyUV >= 1)) return result;
+    if (movedOverlay(uv,historyUV)) return result;
     float2 motionPixels = motion/taa.texel;
     result.state.zw = clamp(motionPixels,-65000,65000);
 

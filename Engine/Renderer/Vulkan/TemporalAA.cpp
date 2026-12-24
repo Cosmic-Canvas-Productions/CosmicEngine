@@ -20,10 +20,10 @@ struct Push {
     uint32_t stationary, sceneMotion;
     float shadowResponse;
     float textureResponse;
-    uint32_t decals;
+    uint32_t decals, overlayRegion;
 };
-static_assert(sizeof(Push) == 124 && offsetof(Push, phase) == 92 && offsetof(Push, stationary) == 104 &&
-              offsetof(Push, shadowResponse) == 112 && offsetof(Push, decals) == 120);
+static_assert(sizeof(Push) == 128 && offsetof(Push, phase) == 92 && offsetof(Push, stationary) == 104 &&
+              offsetof(Push, shadowResponse) == 112 && offsetof(Push, decals) == 120 && offsetof(Push, overlayRegion) == 124);
 
 float radicalInverse(uint32_t n, uint32_t base) {
     float x = 0, scale = 1.f;
@@ -158,13 +158,14 @@ void TemporalAA::bind(Device& device, VkDescriptorSet set, VkSampler sampler, co
 void TemporalAA::record(VkCommandBuffer cmd, VkDescriptorSet set, const Targets& targets, VkExtent2D extent,
                         VkExtent2D raster,
                         const glm::mat4& current, const glm::mat4& previous, uint32_t phase, float gain, uint32_t stationary,
-                        bool motion, float solarTravel, bool decals, float textureResponse) const {
+                        bool motion, float solarTravel, uint32_t overlayRegion, bool decals, float textureResponse) const {
     const float response = targets.light.history[2].view ?
         std::max(motion ? 0.85f : 0.f,std::clamp(solarTravel*12.f,0.f,1.f)) : 0.f;
     const bool scaled = targets.scaleState.view != VK_NULL_HANDLE;
     const Push push{previous * glm::inverse(current), {1.f/extent.width, 1.f/extent.height},
                     sample(phase,scaled), sample(phase ? phase-1 : 0,scaled), gain, phase,
-                    {float(raster.width),float(raster.height)},stationary,uint32_t(motion),response,textureResponse,uint32_t(decals)};
+                    {float(raster.width),float(raster.height)},stationary,uint32_t(motion),response,textureResponse,
+                    uint32_t(decals),overlayRegion};
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &set, 0, nullptr);
     vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
     VkImageView views[] = {targets.resolved.view,targets.scaleState.view};

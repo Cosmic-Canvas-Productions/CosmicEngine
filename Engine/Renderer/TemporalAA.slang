@@ -13,6 +13,7 @@ struct TemporalView {
     float shadowResponse;
     float textureResponse; // 0 inactive, 1 instant capture, otherwise the new sample weight
     uint decals;
+    uint overlayRegion;
 };
 [[vk::push_constant]] ConstantBuffer<TemporalView> taa;
 [[vk::binding(0,0)]] Texture2D<float4> currentHDR;
@@ -22,6 +23,16 @@ struct TemporalView {
 [[vk::binding(4,0)]] Texture2D<float4> currentSun;
 [[vk::binding(5,0)]] Texture2D<float4> priorSun;
 [[vk::binding(7,0)]] Texture2D<float> decalSamples;
+
+// The depth and velocity under a moving transparent surface describe
+// its background. Reject history both where it is fetched and where
+// the current overlay may cover a different part of the background.
+bool movedOverlay(float2 uv, float2 historyUV) {
+    if (taa.overlayRegion == 0) return false;
+    float4 rect = float4((uint4(taa.overlayRegion) >> uint4(0,8,16,24)) & 255u) * (1.0/255.0);
+    return (all(uv >= rect.xy) && all(uv <= rect.zw)) ||
+           (all(historyUV >= rect.xy) && all(historyUV <= rect.zw));
+}
 
 // A marked sample represents a changed overlay in front of this receiver.
 // 255 means uncovered. One is the first frame with the new texture pair.
@@ -276,6 +287,7 @@ float4 temporalAAPS(float4 position : SV_Position) : SV_Target {
     float2 historyUV = uv + motion;
     if ((z > 0 ? trajectory.z : previous.w) <= 0 || any(historyUV < 0) || any(historyUV >= 1)) return current;
 
+    if (movedOverlay(uv,historyUV)) return current;
     float speed = length(motion / taa.texel);
     float oldZ = priorHDR.SampleLevel((floor(historyUV / taa.texel) + 0.5) * taa.texel, 0).a;
     float expected = z > 0 && trajectory.w > 0 ? trajectory.z : current.a * previous.w;

@@ -125,7 +125,7 @@ struct MeshPose {
     bool changed{};
     std::optional<Bounds> deformable;
 };
-struct InstancePose { uint32_t slot; glm::vec4 lower, upper; };
+struct InstancePose { uint32_t slot; glm::vec4 lower, upper; bool overlay{}; };
 } // namespace
 
 struct PoseWorkspace::Data {
@@ -230,7 +230,7 @@ void RenderScene::submitPose(std::span<const PoseUpdate> edits, PoseWorkspace::D
         }
     }
     updates.clear();
-    bool visible = false, shadow = false, light = false, overlay = false;
+    bool visible = false, shadow = false, light = false;
     for (uint32_t i = 0; i < data.size(); ++i) {
         const auto mesh = data[i].identity.z;
         if (!data[i].identity.w || !pending[mesh].changed) continue;
@@ -245,7 +245,7 @@ void RenderScene::submitPose(std::span<const PoseUpdate> edits, PoseWorkspace::D
             const auto& material = table[slots[i].bindings[j]];
             shadow |= material.castShadow;
             light |= material.emissive;
-            overlay |= material.alphaBlend;
+            updates.back().overlay |= material.alphaBlend;
         }
     }
 
@@ -257,7 +257,6 @@ void RenderScene::submitPose(std::span<const PoseUpdate> edits, PoseWorkspace::D
     ++deformationVersion;
     if (shadow) ++shadowVersion;
     if (light) ++emissionVersion;
-    movedOverlay |= overlay;
     for (size_t i = 0; i < edits.size(); ++i) {
         const auto& change = prepared[i];
         if (change.changed || change.paletteEdit) change.publish();
@@ -278,8 +277,10 @@ void RenderScene::submitPose(std::span<const PoseUpdate> edits, PoseWorkspace::D
         meshMotion[i].deformable = pending[i].deformable;
     }
     for (const auto& update : updates) {
+        if (update.overlay) includeOverlay(data[update.slot]);
         data[update.slot].lower = update.lower;
         data[update.slot].upper = update.upper;
+        if (update.overlay) includeOverlay(data[update.slot]);
         // A pose before the first visible submission is its own history.
         // A later pose clears this override. Rigid motion still uses the
         // previous instance transform even while local vertices are held.

@@ -115,6 +115,12 @@ void checkDeformation() {
         overlay.submitted();
         overlay.setDeformation(0,changed);
         require(!overlay.motionHistoryValid(),"Posed overlay retained opaque motion history");
+        require(overlay.overlayMotion().size()==2 && overlay.overlayMotion().back().lower.z<=-6.f,
+                "Posed overlay omitted its new extent");
+        overlay.submitted();
+        overlay.resetDeformation(0);
+        require(overlay.overlayMotion().size()==2 && overlay.overlayMotion().front().lower.z<=-6.f,
+                "Restored overlay omitted its old extent");
     }
 
     const auto hierarchy = TriangleHierarchy::build(source,indices,parts);

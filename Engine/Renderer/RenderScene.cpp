@@ -119,6 +119,20 @@ bool RenderScene::emits(uint32_t slot) const {
     return std::ranges::any_of(slots[slot].bindings, [&](uint32_t m) { return table[m].emissive; });
 }
 
+bool RenderScene::blended(uint32_t slot) const {
+    return std::ranges::any_of(slots[slot].bindings, [&](uint32_t m) { return table[m].alphaBlend; });
+}
+
+void RenderScene::includeOverlay(const InstanceData& record) noexcept {
+    const Bounds box{glm::vec3(record.lower),glm::vec3(record.upper)};
+    if (overlayCount < movedOverlays.size()) movedOverlays[overlayCount++] = box;
+    else {
+        auto& tail = movedOverlays.back();
+        tail.lower = glm::min(tail.lower,box.lower);
+        tail.upper = glm::max(tail.upper,box.upper);
+    }
+}
+
 void RenderScene::checkBindings(uint32_t mesh, std::span<const uint32_t> bindings) const {
     const auto& asset = meshes.at(mesh);
     if (bindings.size() != asset.primitiveCount ||
@@ -248,6 +262,10 @@ void RenderScene::moveInstance(uint32_t i, const glm::mat4& world, const Placeme
         if (!slots[i].moved) moving.push_back(i);
         slots[i].moved = true;
     } else old.previous = world;
+    // A translated overlay can reveal one part of a static wall while
+    // covering another. Neither its depth nor its velocity reaches TAA.
+    const bool overlay = old.visible() && blended(i);
+    if (overlay) includeOverlay(old);
     slots[i].revision = ++version;
     old.world = world;
     old.normal = glm::mat4(placement.normal);
@@ -257,9 +275,7 @@ void RenderScene::moveInstance(uint32_t i, const glm::mat4& world, const Placeme
     // Showing a parked instance publishes its current transform, bounds
     // and motion origin together. Until then it cannot affect transport.
     if (!old.visible()) return;
-    // Blended fragments do not write their own velocity or depth.
-    if (!movedOverlay)
-        movedOverlay=std::ranges::any_of(slots[i].bindings,[&](uint32_t m){ return table[m].alphaBlend; });
+    if (overlay) includeOverlay(old);
     ++worldVersion;
     if (castsShadow(i)) ++shadowVersion;
     if (emits(i)) ++emissionVersion;
@@ -274,6 +290,7 @@ void RenderScene::showInstance(uint32_t i, bool visible) noexcept {
     auto& record=data[i];
     if (record.visible()==visible) return;
     auto& slot=slots[i];
+    if (blended(i)) includeOverlay(record);
     record.identity.w=visible ? 1u : 2u;
     record.previous=record.world;
     if (visible && shapes && meshMotion[record.identity.z].revision) record.upper.w=1;
@@ -355,7 +372,7 @@ void RenderScene::submitted() {
     submittedVersion = version;
     submittedWorld = worldVersion;
     submittedTopology = topologyVersion;
-    movedOverlay = false;
+    overlayCount = 0;
     for (auto i : moving) {
         if (!slots[i].moved) continue;
         data[i].previous = data[i].world;

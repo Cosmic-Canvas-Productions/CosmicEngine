@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 
 namespace cosmic::visibility {
@@ -77,6 +78,44 @@ bool lightingChange(glm::mat4 projection, glm::vec2 texel, uint64_t changed,
         changed &= changed-1;
     }
     return false;
+}
+
+// Pack an outward-rounded rectangle in normalized display coordinates.
+// Project each endpoint before combining them. An off-screen move or a
+// teleport past the camera need not invalidate the entire viewport.
+uint32_t overlayRegion(const glm::mat4& current, const glm::mat4& previous,
+                       std::span<const Bounds> changes, glm::vec2 texel) {
+    constexpr uint32_t full = 0xffff0000u;
+    glm::vec2 lower(1), upper(0);
+    for (const auto& box : changes) for (const auto* camera : {&current,&previous}) {
+        glm::vec2 lo(std::numeric_limits<float>::max()), hi(-lo);
+        unsigned behind = 0;
+        for (unsigned i=0; i<8; ++i) {
+            const auto clip = *camera * glm::vec4(i & 1 ? box.upper.x : box.lower.x,
+                                                  i & 2 ? box.upper.y : box.lower.y,
+                                                  i & 4 ? box.upper.z : box.lower.z, 1);
+            if (clip.w <= 0) {
+                ++behind;
+                continue;
+            }
+            const auto uv = glm::vec2(clip)*(.5f/clip.w)+.5f;
+            if (!std::isfinite(uv.x) || !std::isfinite(uv.y)) return full;
+            lo = glm::min(lo,uv);
+            hi = glm::max(hi,uv);
+        }
+        if (behind == 8) continue;
+        if (behind) return full;
+        // Allow for subpixel jitter and the reconstruction footprint.
+        lo -= 3.f*texel;
+        hi += 3.f*texel;
+        if (glm::any(glm::greaterThan(lo,glm::vec2(1))) || glm::any(glm::lessThan(hi,glm::vec2(0)))) continue;
+        lower = glm::min(lower,lo);
+        upper = glm::max(upper,hi);
+    }
+    if (lower.x > upper.x) return 0;
+    const auto lo = glm::uvec2(glm::floor(glm::clamp(lower,0.f,1.f)*255.f));
+    const auto hi = glm::uvec2(glm::ceil(glm::clamp(upper,0.f,1.f)*255.f));
+    return lo.x | (lo.y<<8) | (hi.x<<16) | (hi.y<<24);
 }
 
 bool visible(const Frustum& frustum, const glm::mat4& world, Bounds local) {

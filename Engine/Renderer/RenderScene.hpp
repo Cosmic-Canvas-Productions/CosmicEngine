@@ -2,6 +2,7 @@
 
 #include <Renderer/Renderer.hpp>
 #include <Renderer/Deformation.hpp>
+#include <array>
 #include <compare>
 #include <optional>
 #include <vector>
@@ -131,8 +132,11 @@ public:
     // Can the opaque motion buffer describe all geometry edits since
     // submitted()? The camera must also have seen that same submission.
     bool motionHistoryValid() const {
-        return submittedTopology==topologyVersion && visibilityVersion<=submittedWorld && !movedOverlay;
+        return submittedTopology==topologyVersion && visibilityVersion<=submittedWorld && !overlayCount;
     }
+    // Conservative world bounds of the old and new blended coverage.
+    // Every camera in the submission projects these independently.
+    std::span<const Bounds> overlayMotion() const { return {movedOverlays.data(),overlayCount}; }
     const MeshPrimitive& primitive(uint32_t index) const { return primitives.at(index); }
     // Changes to visible emitter membership, materials, transforms or poses.
     uint64_t emissionRevision() const { return emissionVersion; }
@@ -181,11 +185,16 @@ private:
     static InstanceData transformInstance(const glm::mat4& world, Bounds local);
     bool castsShadow(uint32_t slot) const;
     bool emits(uint32_t slot) const;
+    bool blended(uint32_t slot) const;
+    void includeOverlay(const InstanceData& record) noexcept;
     std::unique_ptr<MaterialLights> emission;
     uint64_t sceneId;
     GeometryKey library;
     uint64_t instanceVersion{}, visibilityVersion{}, submittedTopology{};
-    bool movedOverlay{};
+    // Keep distinct endpoints for per-camera culling. Bound both the
+    // storage and the projection cost during large animation updates.
+    std::array<Bounds,16> movedOverlays{};
+    size_t overlayCount{};
     uint64_t version{}, submittedVersion{}, submittedWorld{}, shadowVersion{}, topologyVersion{}, worldVersion{}, emissionVersion{};
     std::vector<MeshAsset> meshes;
     std::vector<MeshPrimitive> primitives;

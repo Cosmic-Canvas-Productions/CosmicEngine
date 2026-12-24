@@ -176,7 +176,7 @@ struct Frame {
     vk::ExposureMotion sweep{};
     vk::CameraBindings cameraPasses;
     float gain = 1;
-    uint32_t stationary{}, phase{};
+    uint32_t stationary{}, phase{}, overlayRegion{};
     bool sceneMotion{}, textureAges{};
     float solarTravel{};
 };
@@ -1695,7 +1695,7 @@ void Renderer::Impl::record(ViewportState& vp, Frame& frame, const BackBuffer& o
         case Command::Antialias:
             temporal.record(cmd, frame.resolveColor, frame.targets, vp.extent, vp.rasterSize,
                             frame.camera, vp.previousCamera, frame.phase, frame.gain, frame.stationary, frame.sceneMotion, frame.solarTravel,
-                            !frame.decals.empty(), !frame.textureAges ? 0.f : view.waitForTextures ? 1.f :
+                            frame.overlayRegion, !frame.decals.empty(), !frame.textureAges ? 0.f : view.waitForTextures ? 1.f :
                             std::clamp(1.f-std::exp2(-view.deltaSeconds/.078f),.15f,.45f));
             break;
         case Command::PupilBounds: case Command::PupilNear: case Command::PupilFar: case Command::PupilResolve:
@@ -2100,6 +2100,8 @@ bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<co
                                frame.gain >= 1.f/16 && frame.gain <= 16;
             frame.solarTravel = compatible && !vp.reference ? vp.previousIllumination.solarTravel(view.lighting.daylight) : 0.f;
             frame.sceneMotion = moving;
+            frame.overlayRegion = compatible && temporal && moving && !world->overlayMotion().empty() ?
+                visibility::overlayRegion(frame.camera,vp.previousCamera,world->overlayMotion(),1.f/raster) : 0;
             frame.stationary = fixed && !moving ? std::min(vp.frames[1-slot].stationary+1, 128u) : 0;
             if (decalHistory) vk::DecalHistory::prepare(frame.decals,draws,*world,ages,frame.stationary != 0);
             const auto cameraDebug = (debug == DebugView::InScattering || debug == DebugView::Transmittance) ?

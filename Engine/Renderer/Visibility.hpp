@@ -29,6 +29,9 @@ Frustum extract(const glm::mat4& viewProjection);
 // Conservative support for mobile analytical sources in a direct-only view.
 bool lightingChange(glm::mat4 projection, glm::vec2 texel, uint64_t changed,
                     std::span<const PointLight> previous, std::span<const PointLight> current);
+// Packed UNORM8 bounds of moving overlays for the final color resolve.
+uint32_t overlayRegion(const glm::mat4& current, const glm::mat4& previous,
+                       std::span<const Bounds> changes, glm::vec2 texel);
 void orderPanes(std::vector<uint32_t>& order, std::span<const Draw> draws,
                 const RenderScene& world, const glm::mat4& camera);
 // Independent eight-corner reference for tests and validation captures.

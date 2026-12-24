@@ -301,6 +301,87 @@ void glassReflection(RayMode mode) {
     clip(151,true);
     clip(.047f,false);
 }
+// A transparent edge has no motion vector. Move it one raster sample over
+// a uniformly emitting wall, where only the foreground can change the color.
+void movingPane(RayMode mode, float scale) {
+    const std::array<Vertex,4> quad{{
+        {{-1,-1,0},{0,0,1},{0,0}},{{1,-1,0},{0,0,1},{1,0}},
+        {{1,1,0},{0,0,1},{1,1}},{{-1,1,0},{0,0,1},{0,1}}}};
+    const std::array<uint32_t,6> indices{0,1,2,0,2,3};
+    const std::array sources{MeshSource{quad,indices}};
+    const std::array<uint8_t,4> color{255,255,255,255}, surface{128,128,255,0};
+    const std::array layers{TextureLayer{{1,color},{1,surface}}};
+    const std::array materials{glass(0,{1,.01f,100*std::log(2.f)}),meshEmitter(0),opaque(0)};
+    Model model(sources,layers,materials,4);
+    auto world=model.createScene();
+    world->add(0,glm::mat4(1),std::array{1u});
+    glm::mat4 offscreen(1);
+    offscreen[3].x=4;
+    world->add(0,offscreen,std::array{2u});
+    const auto at=[](float right) {
+        glm::mat4 m(1);
+        m[0].x=m[1].y=24*pitch;
+        m[3]={pitch*(right-24),0,eye-1,1};
+        return m;
+    };
+    const auto pane=world->add(0,at(0),std::array{0u});
+    const auto outside=world->add(0,at(210),std::array{0u});
+    // A separate stationary subpixel edge should keep its old coverage.
+    world->add(0,at(80.5f),std::array{0u});
+    EmitterGeometry emitters;
+    emitters.add(0,{0,6},quad,indices);
+    auto rig=emitters.build(*world,glm::vec3(radiance),8);
+    auto geometry=model.geometry();
+    RendererOptions opts;
+    opts.path=RenderPath::Visibility;
+    opts.rays=mode;
+    opts.gi=GlobalIllumination::SurfaceCache;
+    opts.ambient=AmbientMode::Off;
+    opts.antialiasing=AntiAliasing::Temporal;
+    opts.optics=opts.multisample=false;
+    opts.validate=true;
+    opts.renderScale=scale;
+    opts.pipelineCacheDirectory="PanelPipelines";
+    Renderer renderer(OffscreenTarget{width,height},geometry,shaders(geometry),opts);
+    if (renderer.info().rays==RayMode::Off) return;
+    auto view=View{{0,0,eye},{0,0,0},2*std::atan(.5f*height*pitch),0};
+    view.lighting.sunLux=view.lighting.skyLux=0;
+    view.lighting.ev100=8;
+    rig.bind(view.lighting);
+    Capture file;
+    const auto capture=[&](unsigned steps) {
+        for (unsigned i=0;i<steps;++i)
+            require(renderer.render(view,*world,i+1==steps ? file.path.c_str() : nullptr),"Missing moving glass frame");
+        return LinearCapture(file.path,width,height);
+    };
+    const auto sample=[](const LinearCapture& image,unsigned x) {
+        double y=0;
+        for (unsigned row=height/2-8;row<height/2+8;++row)
+            y+=LinearCapture::luma(image.rgb[row*width+width/2+x]);
+        return y/16;
+    };
+    const unsigned step=scale==1 ? 1u : 3u;
+    const auto open=capture(32);
+    world->setTransform(pane,at(float(step)));
+    world->setTransform(outside,at(212));
+    const auto entering=capture(1);
+    const auto closed=capture(31);
+    world->setTransform(pane,at(0));
+    world->setTransform(outside,at(210));
+    const auto leaving=capture(1);
+    const auto x=step/2;
+    std::cout << "Moving glass " << int(mode) << " at " << scale << ", open " << sample(open,x)
+              << ", entering " << sample(entering,x) << ", closed " << sample(closed,x)
+              << ", leaving " << sample(leaving,x) << ", distant " << sample(open,80)
+              << " to " << sample(entering,80) << std::endl;
+    require(std::abs(sample(open,x)-1)<.06 && std::abs(sample(closed,x)-.5)<.06,
+            "Incorrect steady glass transmission");
+    require(std::abs(sample(entering,x)-sample(closed,x))<.12 &&
+            std::abs(sample(leaving,x)-sample(open,x))<.12,"Moving glass retained the background color");
+    if (scale==1)
+        require(std::abs(sample(open,80)-sample(entering,80))<.08,"Glass motion reset a separate edge");
+}
+
 } // namespace
 
 void checkNearEmitters() {
@@ -312,6 +393,10 @@ void checkNearEmitters() {
     panel(RayMode::Off,24);
     glassReflection(RayMode::Automatic);
     glassReflection(RayMode::Software);
+    for (auto mode : {RayMode::Automatic,RayMode::Software}) {
+        movingPane(mode,1);
+        movingPane(mode,2.f/3);
+    }
     SDL_Quit();
     require(Renderer::validationErrors() == 0,"Vulkan errors while rendering near emitters");
 }
