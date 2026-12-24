@@ -107,6 +107,8 @@ private:
     std::unordered_map<uint64_t, RayMesh> meshes;
     VkBuffer skyDistribution{}; // Owned by this binding's lighting maps.
     RayPartitions partition;
+    RayPartitions::Selection selection;
+    uint64_t selectionScene{}, selectionTopology{};
     SoftwareWorld cpu;
     VkDeviceSize totalBytes{};
     uint64_t activeScene{};

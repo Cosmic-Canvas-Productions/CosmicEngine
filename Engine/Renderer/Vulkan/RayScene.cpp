@@ -2,7 +2,6 @@
 #include <Renderer/Lighting.hpp>
 
 #include <algorithm>
-#include <bit>
 #include <iostream>
 #include <stdexcept>
 
@@ -281,11 +280,16 @@ void RayScene::prepare(Device& device, RayFrame& frame, const RenderScene& scene
     if (draws.size() > 0x1000000u || draws.size() > device.rays.limits.maxInstanceCount)
         throw std::length_error("Too many ray scene instances");
 
-    const auto selection = partition.select(draws,device.rays.limits.maxInstanceCount);
+    // The planner counts hidden instances too. Animation, transforms
+    // and visibility cannot change the layout of a rigid primitive.
+    if (selectionScene != scene.id() || selectionTopology != scene.topologyRevision()) {
+        selection = partition.select(draws,device.rays.limits.maxInstanceCount);
+        selectionScene = scene.id();
+        selectionTopology = scene.topologyRevision();
+    }
     const auto required = uint32_t(draws.size())+selection.extra;
     if (!snapshot.capacity || snapshot.capacity < required) {
-        const auto capacity = uint32_t(std::min<uint64_t>(device.rays.limits.maxInstanceCount,
-            std::bit_ceil(std::max(1u,required))));
+        const auto capacity = selection.capacity(uint32_t(draws.size()),device.rays.limits.maxInstanceCount);
         Buffer instances;
         Acceleration replacement{};
         device.buffer(instances, capacity * sizeof(VkAccelerationStructureInstanceKHR), instanceData);

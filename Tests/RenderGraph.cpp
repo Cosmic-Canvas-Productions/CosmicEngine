@@ -154,6 +154,17 @@ void rayPartitions() {
     require(selected.extra==1 && plan.parts(copies.front(),selected).size()==2 &&
             plan.parts(copies[1],selected).size()==1 && plan.parts(copies.back(),selected).size()==1,
             "Crowd changed the BLAS layout of unrelated scenery");
+    copies.pop_back();
+    require(plan.select(copies,UINT32_MAX).extra==4096,"Split did not return after removing a clone");
+    copies.resize(65536,prop);
+    const auto large=plan.select(copies,UINT32_MAX);
+    const auto capacity=large.capacity(65536,UINT32_MAX);
+    require(large.extra==1 && capacity>=65537 && capacity<=65536+4096 &&
+            large.capacity(65536,65540)==65540,"One split doubled a large ray hierarchy");
+    const auto limited=plan.select(copies,65536);
+    require(!limited.extra && limited.capacity(65536,65536)==65536,"Full ray hierarchy grew");
+    require(limited.capacity(0,UINT32_MAX)==1 && limited.capacity(65537,UINT32_MAX)==131072,
+            "Ordinary ray hierarchy lost geometric growth");
 }
 
 void rayBuildList() {

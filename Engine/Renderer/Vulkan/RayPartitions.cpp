@@ -3,6 +3,7 @@
 #include <Renderer/Deformation.hpp>
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 
 namespace cosmic::vk {
@@ -150,6 +151,15 @@ std::span<const MeshRange> RayPartitions::parts(const Draw& draw, const Selectio
         if (!split.empty() && !selection.excluded[offsets[draw.primitiveIndex]]) return split;
     }
     return {&draw.mesh,1};
+}
+
+uint32_t RayPartitions::Selection::capacity(uint32_t packets, uint64_t limit) const {
+    // One optional part just beyond a power of two must not double
+    // every camera's top-level structure and mapped instance buffer.
+    // Keep geometric growth within the same extra-instance allowance.
+    const auto ordinary = std::bit_ceil(std::max(1u,packets));
+    const auto desired = std::bit_ceil(std::max(1u,packets+extra));
+    return uint32_t(std::min<uint64_t>(limit,std::min(desired,ordinary+maxExtraInstances)));
 }
 
 RayPartitions::Selection RayPartitions::select(std::span<const Draw> draws, uint64_t limit) const {

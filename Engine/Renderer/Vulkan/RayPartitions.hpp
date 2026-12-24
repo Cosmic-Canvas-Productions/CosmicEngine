@@ -17,6 +17,8 @@ public:
     struct Selection {
         uint32_t extra{};
         std::bitset<2*maxExtraMeshes> excluded;
+        // Reserve slots for the ordinary packets and the selected splits.
+        uint32_t capacity(uint32_t packets, uint64_t limit) const;
     };
     Selection select(std::span<const Draw> draws, uint64_t limit) const;
     std::span<const MeshRange> parts(const Draw& draw, const Selection& selection) const;

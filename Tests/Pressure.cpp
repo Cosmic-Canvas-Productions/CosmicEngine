@@ -1097,6 +1097,7 @@ void partitionedHits() {
     opts.path=RenderPath::Visibility;
     opts.debug=DebugView::RayIdentity;
     opts.gi=GlobalIllumination::Environment;
+    opts.viewportCapacity=1;
     opts.pipelineCacheDirectory="SunMapPipelines";
     constexpr uint32_t width=161,height=89;
     View view{{0,0,4},{0,0,0},glm::radians(49.f),0};
@@ -1146,6 +1147,45 @@ void partitionedHits() {
         verify(mirror,0);
         scene->setMaterial(mirror,0,0);
         verify(mirror,15);
+        // Keep the only visible draw unchanged as the hidden population
+        // crosses the limit for keeping two pieces per copy.
+        if (!split) continue;
+        const LinearCapture reference(file.name,width,height);
+        const auto inspector=renderer.createViewport(width,height);
+        const auto inspect=[&] {
+            require(renderer.renderViewport(inspector,view,*scene,file.name.c_str()) &&
+                    LinearCapture(file.name,width,height).rgb==reference.rgb,"Stale inspector ray layout");
+        };
+        inspect();
+        for (unsigned i=2;i<4096;++i) scene->duplicate(panel,glm::mat4(1));
+        const auto before=renderer.sceneStats().submissionId;
+        renderer.setAllocationLimit(renderer.memoryStats().allocatedBytes());
+        try {
+            renderer.render(view,*scene);
+            throw std::runtime_error("Missed the ray crowd allocation limit");
+        } catch (const AllocationLimitExceeded&) {
+            require(renderer.sceneStats().submissionId==before,"Failed ray layout was published");
+        }
+        renderer.setAllocationLimit(0);
+        const auto check=[&](uint32_t builds=0) {
+            require(renderer.render(view,*scene,file.name.c_str()) &&
+                    LinearCapture(file.name,width,height).rgb==reference.rgb,"Threshold changed visible ray hits");
+            require(renderer.sceneStats().geometryBuilds==builds,"Rebuilt a resident ray layout");
+        };
+        check();
+        for (unsigned i=0;i<5;++i) {
+            const auto last=scene->duplicate(panel,glm::mat4(1));
+            check(i==0 ? 1u : 0u);
+            // Allocate both inspector frame slots at peak size before
+            // leaving it idle for several layout changes under the cap.
+            if (i<2 || i==4) inspect();
+            scene->remove(last);
+            check();
+            if (i==2) renderer.setAllocationLimit(renderer.memoryStats().allocatedBytes());
+        }
+        renderer.setAllocationLimit(0);
+        inspect();
+        renderer.destroyViewport(inspector);
     }
     // The pane probe traverses both halves including the second base.
     // The sun probe uses a masked blocker behind the eye, exercising the
