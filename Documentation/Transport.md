@@ -182,6 +182,17 @@ On a continuous path the cache keeps lamp irradiance separate from directional v
 
 Shadow rays sample a disk of radius `sin(angularRadius)` in the plane perpendicular to the sun. A sample at radial distance `r` has axial component `sqrt(1 - r²)`. This preserves the requested cone angle, including wide sources. The [area check](../Tests/Pressure.cpp) integrates the projection of all four edges of a square blocker and compares its shadow and an opening of the same size.
 
+A receiver can see part of the disk even after the center drops below its horizon. For diffuse light on a flat receiver, let `r = sin(angularRadius)`, `c = cos(angularRadius)`, `t = dot(normal, sunDirection)` and `L = sqrt(r² − t²)`. Inside the crossing interval `−r < t < r`, project the visible arc and its horizon onto the receiver. The irradiance relative to normal incidence is
+
+```text
+alpha = acos(−t c / (r sqrt(1 − t²)))
+F = (t r² alpha + atan2(L,c) − c L) / (π r²)
+```
+
+[The shader](../Engine/Renderer/Lighting.slang) expands the small difference between the angle and its tangent to retain precision for a physical sun. Card shadows exclude samples below either the geometric or shading horizon. For dry opaque camera surfaces, only the geometric horizon affects the visibility passed through the shadow filter. The composite evaluates the shading normal separately. Each path compensates for the portion counted by visibility, so tangent sunlight does not fade twice.
+
+The two horizons coincide on a flat panel. With a normal map, the camera approximates the overlap of two clipped disks by the smaller visible area. The projected mean direction also approximates the specular response. Thin sheets and wet coats keep their existing camera response. Partial blockers can correlate with the cosine across the disk. Use the path tracer for a sample-by-sample comparison.
+
 Compare `--debug filtered-sun` and `--debug sun-reference` at the same timestamp. The reference traces 256 directions on the solar disk per receiver. It bypasses spatial and temporal visibility filtering. Both views include the instantaneous cloud transmission. Use EXR to compare them linearly.
 
 ```powershell

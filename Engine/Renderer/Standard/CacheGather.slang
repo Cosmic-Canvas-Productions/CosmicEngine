@@ -670,7 +670,9 @@ float4 gatherDirectPS(float4 position : SV_Position) : SV_Target {
     uint rays = camera.history == 0 ? cutRays() : camera.raySamples;
     float rotation = frac(sampleRotation(position.xy) + float(camera.phase & 4095) * 0.61803398875);
     float sunVis = 0;
-    bool litSide = thinSheet(s) ? sideMatches(s,face,solarAxis()) : dot(face,solarAxis()) > 0;
+    bool dry = !thinSheet(s) && s.wet <= 0;
+    bool litSide = dry ? dot(face,solarAxis()) > -sourceSine() :
+                   thinSheet(s) ? sideMatches(s,face,solarAxis()) : dot(face,solarAxis()) > 0;
     if (litSide && grid[0].photometry.x > 0) {
         bool fixedSun = staticSunReceiver(p,position.xy);
         uint solarSamples = sunBudget(position.xy,rays,fixedSun);
@@ -682,8 +684,10 @@ float4 gatherDirectPS(float4 position : SV_Position) : SV_Target {
             radius *= sqrt(2*area);
         }
         bool potential;
-        sunVis = sourceVisibility(rayStart(p,incidentFace(face,solarAxis())),solarAxis(),radius,
-                                  150,rotation,solarSamples,potential,adaptiveBudget() && solarTravel() < .002);
+        float3 side = dry ? face : incidentFace(face,solarAxis());
+        sunVis = sourceVisibility(rayStart(p,side),solarAxis(),radius,
+                                  150,rotation,solarSamples,potential,adaptiveBudget() && solarTravel() < .002,
+                                  0u,dry ? face : 0);
         // Carry the classification to reprojection in the sign of the
         // raw scalar. Use a distinct zero marker to survive FP16 storage.
         if (fixedSun) sunVis = sunVis > 0 ? -sunVis : -2;

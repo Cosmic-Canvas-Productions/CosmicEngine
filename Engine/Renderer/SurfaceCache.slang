@@ -90,7 +90,7 @@ float3 fixedLighting(SurfaceSample texel) {
 // Keep lamp irradiance separate when either the sun direction or the
 // cloud transmittance varies. A wind-only frame reuses solar visibility.
 float3 cardSun(SurfaceSample texel) {
-    float cosine = saturate(dot(cardNormal(texel.normals >> 16), solarAxis()));
+    float cosine = sunCosine(dot(cardNormal(texel.normals >> 16), solarAxis()));
     float visibility = float(texel.light.y >> 24) / 255;
     return solarTint() * (grid[0].photometry.x * cosine * visibility / pi);
 }

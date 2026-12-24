@@ -55,6 +55,39 @@ float sourceSine() { return grid[0].solar.w; }
 float sourceCap() { return grid[0].solarColor.w; }
 float3 solarTint() { return grid[0].solarColor.rgb; }
 
+// Integrals over the solar disk clipped to one horizon. Return the
+// projected cosine integral and projected disk area, each scaled by
+// pi. The caller only evaluates this for a partially visible disk.
+float2 sunSegment(float t, float r) {
+    float u = t/r, r2 = r*r;
+    float angle = acos(clamp(-u*sqrt((1-r2)/(1-t*t)),-1,1));
+    float q2 = max(0,(1-u*u)/(1-r2));
+    float q = sqrt(q2);
+    // x = r*q <= tan(0.2). Expand (x - atan(x))/x^3 to avoid
+    // subtracting nearly equal terms for the physical solar radius.
+    float x2 = r2*q2;
+    float term = 1.0/3 - x2*(1.0/5 - x2*(1.0/7 - x2/9));
+    float area = angle + u*q*(1-x2*term);
+    float flux = t*angle + r*q*(1-q2*term);
+    return float2(flux,area);
+}
+
+// Card shadows already exclude samples below the shading normal.
+// Camera shadows are geometric so they can be filtered across normal
+// maps. Approximate the overlap of two clipped disks by the smaller
+// segment. Equal normals and a fully exposed face both give the exact
+// unshadowed diffuse integral in the limit of enough visibility rays.
+float sunCosine(float t, float face = -1) {
+    float r = sourceSine();
+    if (t >= r) return saturate(t);
+    if (t <= -r) return 0;
+    float2 segment = sunSegment(t,r);
+    float area = segment.y;
+    if (face >= r) area = pi;
+    else if (face > t) area = sunSegment(face,r).y;
+    return clamp(segment.x/max(area,1e-5),0,t+r);
+}
+
 float3 rotateSky(float3 v, float sign) {
     float2 cs = grid[0].skyFrame.xy * float2(1, sign);
     return float3(v.x*cs.x - v.z*cs.y, v.y, v.z*cs.x + v.x*cs.y);

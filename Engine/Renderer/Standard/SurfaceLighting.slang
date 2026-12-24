@@ -45,12 +45,15 @@ float3 cacheSun(float3 p, RayMaterial m, inout SampleSequence rng, uint sunSampl
     solarVisibility = 0;
     float3 origin = rayStart(p, m.face);
     float3 irradiance = 0;
-    if (grid[0].photometry.x > 0 && dot(m.face, solarAxis()) > 0 && dot(m.n, solarAxis()) > 0) {
+    float cosine = dot(m.n,solarAxis());
+    float horizon = min(dot(m.face,solarAxis()),cosine);
+    if (grid[0].photometry.x > 0 && horizon > -sourceSine()) {
         float rotation = nextPair(rng).x;
         float visibility = 0;
         if ((sources & 0x80000000u) != 0) {
             bool potential;
-            visibility = sourceVisibility(origin,solarAxis(),sourceSine(),150,rotation,sunSamples,potential,false,priorExtreme);
+            visibility = sourceVisibility(origin,solarAxis(),sourceSine(),150,rotation,sunSamples,potential,
+                                          false,horizon < sourceSine() ? 0u : priorExtreme,m.face,m.n);
             if (potential) links |= 0x80000000u;
         }
         visibility *= pathBeam(p, solarAxis(), 150);
@@ -58,7 +61,7 @@ float3 cacheSun(float3 p, RayMaterial m, inout SampleSequence rng, uint sunSampl
         // factors moving weather out of the baked direct term.
         if (sunSamples == 1 || !variableSun()) {
             visibility *= weatherTransmission(p);
-            irradiance = solarTint() * (grid[0].photometry.x * saturate(dot(m.n, solarAxis())) * visibility);
+            irradiance = solarTint() * (grid[0].photometry.x * sunCosine(cosine) * visibility);
         }
         solarVisibility = visibility;
     }

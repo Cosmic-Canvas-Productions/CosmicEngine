@@ -189,7 +189,8 @@ float diskAzimuth(uint i, uint count) {
 // Project stratified points on the source disk. The direct BRDF is evaluated
 // at its center. Angular variation of visibility gives contact hardening.
 float sourceVisibility(float3 origin, float3 axis, float radiusOverDistance, float reach,
-                       float rotation, uint sampleCount, out bool potential, bool distribute = false, uint priorExtreme = 0) {
+                       float rotation, uint sampleCount, out bool potential, bool distribute = false, uint priorExtreme = 0,
+                       float3 face = 0, float3 normal = 0) {
     potential = false;
     float3 u = tangentAxis(axis);
     float3 v = cross(axis, u);
@@ -208,6 +209,9 @@ float sourceVisibility(float3 origin, float3 axis, float radiusOverDistance, flo
         // A projected radius is sin(theta). Preserve the specified
         // angular radius even for large disks.
         float3 direction = axis * sqrt(max(0,1-radius*radius)) + (cos(angle)*u+sin(angle)*v)*radius;
+        // A ray below either horizon cannot carry front-side light.
+        // Include it in the denominator even at an open mesh boundary.
+        if (dot(face,direction) < 0 || dot(normal,direction) < 0) continue;
         bool open;
         visible += beamVisibility(origin,direction,reach,open);
         potential = potential || open;

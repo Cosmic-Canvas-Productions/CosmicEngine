@@ -692,6 +692,90 @@ void checkPressure(unsigned workers, bool persist) {
 }
 
 namespace {
+// A flat Lambertian panel sees a finite portion of the source even
+// when its center is below the horizon. Normalize to a fully lit angle
+// to remove albedo, exposure and the surface cache's fixed response.
+void grazingSun() {
+    constexpr uint32_t side = 64;
+    const std::array<Vertex,4> vertices{{
+        {{-1,-1,0},{0,0,1},{}},{{1,-1,0},{0,0,1},{}},
+        {{1,1,0},{0,0,1},{}},{{-1,1,0},{0,0,1},{}}}};
+    const std::array<uint32_t,6> indices{0,1,2,0,2,3};
+    auto tilted=vertices;
+    for (auto& vertex : tilted) vertex.normal={-.6f,0,.8f};
+    const std::array sources{MeshSource{vertices,indices},MeshSource{tilted,indices}};
+    const std::array<uint8_t,4> paint{250,250,250,255}, surface{128,128,255,0};
+    const std::array layers{TextureLayer{{1,paint},{1,surface}}};
+    const std::array materials{opaque(0)};
+    const Model model(sources,layers,materials,32);
+    const auto geometry=model.geometry();
+    const auto programs=shaders(geometry);
+    auto scene=model.createScene();
+    scene->add(0,glm::mat4(1),std::array{0u});
+    File file;
+    file.name+=".exr";
+    RendererOptions opts;
+    opts.validate=true;
+    opts.optics=false;
+    opts.ambient=AmbientMode::Off;
+    opts.antialiasing=AntiAliasing::Off;
+    opts.path=RenderPath::Visibility;
+    opts.gi=GlobalIllumination::SurfaceCache;
+    opts.pipelineCacheDirectory="SunMapPipelines";
+    for (auto mode : {RayMode::Automatic,RayMode::Software})
+    for (auto debug : {DebugView::CacheDirect,DebugView::Lit,DebugView::FilteredSun}) {
+        opts.rays=mode;
+        opts.debug=debug;
+        Renderer renderer(OffscreenTarget{side,side},geometry,programs,opts);
+        View view{{0,0,2},{0,0,0},.8f};
+        view.lighting.skyLux=0;
+        view.lighting.sunLux=4000;
+        view.lighting.ev100=10;
+        view.cut=view.resetTransport=true;
+        if (debug==DebugView::FilteredSun) {
+            // The camera filter shares shadow visibility across normal
+            // maps. A shading normal pointed away from the sun must not
+            // report a blocker when the entire disk is above the face.
+            auto away=model.createScene();
+            away->add(1,glm::mat4(1),std::array{0u});
+            view.lighting.daylight.direction={.96f,0,.28f};
+            view.lighting.daylight.angularRadius=.2f;
+            require(renderer.render(view,*away,file.name.c_str()),"Missing tilted panel");
+            const LinearCapture image(file.name,side,side);
+            for (const auto& rgb : image.rgb)
+                require(rgb.g>.99f,"The shading normal occluded geometric visibility");
+            continue;
+        }
+        const auto measure=[&](double t) {
+            const float tangent=float(std::sqrt(.5*(1-t*t)));
+            view.lighting.daylight.direction={tangent,-tangent,float(t)};
+            require(renderer.render(view,*scene,file.name.c_str()),"Missing low-angle sun");
+            const LinearCapture image(file.name,side,side);
+            double result=0;
+            for (const auto& rgb : image.rgb) {
+                const double c=rgb.g;
+                result+=debug==DebugView::CacheDirect ? .18*c/(1-c) : c;
+            }
+            return result/image.rgb.size();
+        };
+        for (double angle : {.2,.00465}) {
+            view.lighting.daylight.angularRadius=float(angle);
+            const double r=std::sin(angle), c=std::cos(angle);
+            const double full=measure(1.05*r);
+            require(full>0,"Missing daylight above the horizon");
+            for (double u : {-1.05,-.5,0.,.5}) {
+                const double t=u*r, l=std::sqrt(std::max(0.,r*r-t*t));
+                const double alpha=std::acos(std::clamp(-u*c/std::sqrt(1-t*t),-1.,1.));
+                const double expected=(t*r*r*alpha + std::atan2(l,c)-c*l)/(glm::pi<double>()*r*r);
+                const double actual=measure(t)*1.05*r/full;
+                std::cout << "Sun limb angle " << angle << " step " << u << " cosine "
+                          << actual << " vs " << expected << " cache " << (debug==DebugView::CacheDirect) << '\n';
+                require(std::abs(expected-actual)<.025*r,"Incorrect projected daylight at the horizon");
+            }
+        }
+    }
+}
+
 // A square entirely inside the old single-sample ring and then its
 // complement. The center of the image sees the same area ratio at two
 // distances. Rotating a ray without changing its radius cannot measure it.
@@ -1553,6 +1637,7 @@ void volumeBounce() {
 // both paths produce the same image, including a change in sun direction
 // and switching to the reference camera on the same renderer.
 void checkSunMap() {
+    grazingSun();
     offsetShadows();
     solarArea();
     volumeBounce();

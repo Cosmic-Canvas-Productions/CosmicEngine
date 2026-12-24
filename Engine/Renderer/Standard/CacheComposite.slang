@@ -31,6 +31,19 @@ float3 integratedDiffuse(SurfaceBRDF s, float rough) {
     return lerp(dry, filmDiffuse(s), s.wet);
 }
 
+// At the horizon the disk center alone would drop all front lighting.
+// Match the visible part's mean projected cosine, preserving azimuth.
+float3 filteredSunResponse(SurfaceBRDF s) {
+    float3 l = solarAxis();
+    float t = dot(s.n,l);
+    if (s.wet <= 0 && !thinSheet(s) && abs(t) < sourceSine()) {
+        // Dry materials keep the unperturbed face in coat.
+        float c = sunCosine(t,dot(s.coat,l));
+        l = (l - s.n*t)*sqrt((1-c*c)/(1-t*t)) + s.n*c;
+    }
+    return evaluateDirect(s,l,sourceCap());
+}
+
 float4 compositeLight(int3 coord, SurfaceBRDF s, float rough, float kind, float alpha, float3 lampScale) {
     float4 diffuse = diffuseImage.Load(coord);
     float4 glossy = glossyImage.Load(coord);
@@ -69,6 +82,6 @@ float4 compositeLight(int3 coord, SurfaceBRDF s, float rough, float kind, float 
         return float4(value / (0.08 + value), 1);
     }
     if (kind == 2) return float4(exposed(grid[0].photometry.w * 13000 * float3(1.63,0.88,0.32)), alpha);
-    float3 sunTerm = exposed(sunlight * evaluateDirect(s, solarAxis(),sourceCap()) * direct.a);
+    float3 sunTerm = exposed(sunlight * filteredSunResponse(s) * direct.a);
     return float4(cameraColor(sunTerm + direct.rgb * lampScale + diffuseTerm + specularTerm), alpha);
 }

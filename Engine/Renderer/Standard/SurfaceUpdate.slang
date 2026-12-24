@@ -69,9 +69,11 @@ float sampleSolarDisk(SurfaceSample texel, SampleSequence rng) {
     if (grid[0].photometry.x <= 0 || (texel.diffuse & uncoveredTexel) != 0) return 0;
     float3 face = cardNormal(texel.normals);
     float3 direction = solarAxis();
-    if (dot(face,direction) <= 0 || dot(cardNormal(texel.normals >> 16),direction) <= 0) return 0;
+    float3 n = cardNormal(texel.normals >> 16);
+    if (min(dot(face,direction),dot(n,direction)) <= -sourceSine()) return 0;
     float3 origin = rayStart(texel.position,face);
-    return sourceVisibility(origin,direction,sourceSine(),150,nextPair(rng).x,4) *
+    bool potential;
+    return sourceVisibility(origin,direction,sourceSine(),150,nextPair(rng).x,4,potential,false,0u,face,n) *
            pathBeam(texel.position,direction,150);
 }
 
