@@ -16,6 +16,7 @@ internal sealed class ViewProbe(bool nearest,Vector4? box=null)
 }
 internal static unsafe partial class Host
 {
+    [LibraryImport(Library)] internal static partial int cosmic_view_pick_display(nint view,float u,float v,out ulong id);
     [LibraryImport(Library)] internal static partial int cosmic_view_point(nint view,uint nearest,out SurfacePoint result);
     [LibraryImport(Library)] internal static partial int cosmic_view_exclude(nint view,ulong* ids,uint length);
     [LibraryImport(Library)] internal static partial int cosmic_view_box(nint view,float left,float top,float right,float bottom,
@@ -26,6 +27,11 @@ internal sealed unsafe partial class Display
     internal void Exclude(ulong[] ids)
     {
         fixed (ulong* ptr=ids) Native.Check(Host.cosmic_view_exclude(view,ptr,(uint)ids.Length));
+    }
+    internal ulong PickDisplay(Vector2 uv)
+    {
+        Native.Check(Host.cosmic_view_pick_display(view,uv.X,uv.Y,out var id));
+        return id;
     }
     internal SurfacePoint Hit(bool nearest)
     {
@@ -141,6 +147,27 @@ internal sealed partial class WorldView
         Schedule();
         return probe.Done.Task;
     }
+    // Inspect the exact displayed frame. A shared Game bitmap can
+    // belong to another channel. Path-traced frames always have one owner.
+    private bool InspectDisplay()
+    {
+        if (dirty || cut || Displayed!=CameraVersion || !channel.OwnsDisplay || channel.Frame.Stamp!=Shown.Stamp)
+            return false;
+        if (PathSamples==0 && (Game || pendingProbe==null)) return false;
+        var prior=channel.Request;
+        if (prior.Camera!=Displayed || prior.PrepareOnly || prior.Probe!=null && !prior.InspectOnly) return false;
+        uint flags=prior.Draw.Flags & ~DisplayRequest.Pick;
+        if (pendingProbe?.Box==null) flags|=DisplayRequest.Pick;
+        queue.Submit(channel,prior with
+        {
+            Draw=prior.Draw with {Flags=flags,Pointer=pick.GetValueOrDefault()},Sequence=pickSequence,
+            Extend=extendPick,Probe=pendingProbe,InspectOnly=true
+        });
+        pendingProbe=null;
+        pick=null;
+        return true;
+    }
+
     private void ResolvePick(RenderQueue.Presentation result)
     {
         var request=result.Request;

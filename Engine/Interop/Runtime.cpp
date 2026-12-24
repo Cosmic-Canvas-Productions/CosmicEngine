@@ -785,6 +785,13 @@ int32_t cosmic_view_box(CosmicViewport* view, float left, float top, float right
     });
 }
 
+int32_t cosmic_view_pick_display(CosmicViewport* view, float u, float v, uint64_t* object) {
+    return protect([&] {
+        require(view && object,"Invalid display selection request");
+        *object=view->pickDisplay(u,v);
+    });
+}
+
 int32_t cosmic_view_point(CosmicViewport* view, uint32_t nearest, CosmicViewPoint* output) {
     return protect([&] {
         require(view && output && nearest<=1,"Invalid viewport point request");

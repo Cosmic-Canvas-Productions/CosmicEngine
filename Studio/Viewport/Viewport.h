@@ -116,6 +116,9 @@ typedef struct CosmicViewPoint {
     uint32_t hasVertex,materialSlot;
 } CosmicViewPoint;
 // Query on the rendering thread immediately after the matching pick.
+// Inspect the most recent display without drawing or accumulating.
+// The returned object is zero on a miss. Read the hit with cosmic_view_point.
+COSMIC_API int32_t cosmic_view_pick_display(CosmicViewport*, float u, float v, uint64_t* object);
 COSMIC_API int32_t cosmic_view_point(CosmicViewport*, uint32_t nearest, CosmicViewPoint*);
 COSMIC_API int32_t cosmic_view_box(CosmicViewport*, float left, float top, float right, float bottom,
                                   uint64_t* ids, uint32_t capacity, uint32_t* count);

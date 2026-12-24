@@ -481,6 +481,18 @@ uint32_t CosmicViewport::box(glm::vec4 bounds, std::span<uint64_t> output) {
     return count;
 }
 
+uint64_t CosmicViewport::pickDisplay(float u, float v) {
+    if (!available || !latest || !displayed) throw std::logic_error("Draw before inspecting a viewport");
+    picked.reset();
+    auto& target=targetScene();
+    const auto hit=renderer->pickDisplay({{u,v},++token},target);
+    if (const auto key=target.pickedKey(hit); key && !key->part) {
+        picked=hit.hit;
+        return key->object;
+    }
+    return 0;
+}
+
 CosmicViewPoint CosmicViewport::point(bool nearest) {
     if (!picked) return {};
     const auto& hit=*picked;

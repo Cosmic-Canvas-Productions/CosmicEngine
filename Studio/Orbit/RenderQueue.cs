@@ -42,7 +42,7 @@ internal sealed class RenderQueue : IDisposable
     internal readonly record struct Submission(DisplayRequest Draw,Revision World,ulong Camera,bool Game,DragPose Gesture,
         uint Style=0,bool Extend=false,ulong Sequence=0,ViewProbe? Probe=null,ulong[]? Excluded=null,
         PosePreview? Pose=null,UiFrame? Design=null,bool PrepareOnly=false,LightingPreview? Lighting=null,bool Accumulate=false,
-        bool RefreshComparison=false)
+        bool RefreshComparison=false,bool InspectOnly=false)
     {
         internal ulong[]? StableFilter => !Game && !PrepareOnly && Gesture.Object==0 &&
             Pose==null && Design==null && Lighting==null && Excluded is {Length:>0} ? Excluded : null;
@@ -92,7 +92,7 @@ internal sealed class RenderQueue : IDisposable
         target.Submitted=Stopwatch.GetTimestamp();
         // Two path-traced views can have identical cameras but different
         // sample histories. Keep each progressive sequence on its owner.
-        if (request.Game && (request.Draw.Flags&DisplayRequest.Reference)==0)
+        if (!request.InspectOnly && request.Game && (request.Draw.Flags&DisplayRequest.Reference)==0)
         {
             // Share only identical requests, including cut/snapshot state, UI
             // dimensions and diagnostic flags. No sharing across world ticks.
@@ -195,6 +195,17 @@ internal sealed class RenderQueue : IDisposable
                     active.Add(channel);
                     var request=channel.Request;
                     var draw=request.Draw;
+                    if (request.InspectOnly)
+                    {
+                        var owner=channel.Display ?? throw new InvalidOperationException("The view has closed.");
+                        channel.Published=start;
+                        ulong id=request.Probe?.Box==null ? owner.PickDisplay(draw.Pointer) : 0;
+                        channel.Frame=channel.Frame with {Picked=id,Errors=Host.cosmic_view_errors()};
+                        ReadSelection(channel,owner,request);
+                        channel.Ready=Stopwatch.GetTimestamp();
+                        Dispatch.UIThread.Post(()=>Complete(channel,null),DispatcherPriority.Render);
+                        continue;
+                    }
                     if (channel.TakeFrom is {} previous)
                     {
                         channel.TakeFrom=null;
@@ -251,12 +262,7 @@ internal sealed class RenderQueue : IDisposable
                     channel.Frame=display.DrawMapped(draw,out channel.Pixels);
                     if (!refine && channel.Frame.Errors==0 && channel.Frame.Stamp==request.World)
                         channel.Filter=filter;
-                    channel.Point=channel.Frame.Picked==0 ? default : display.Hit(request.Probe?.Nearest==true);
-                    if (request.Probe?.Box is {} box)
-                    {
-                        try {request.Probe.Objects=display.InBox(box);}
-                        catch (InvalidOperationException e) {request.Probe.Done.TrySetException(e);}
-                    }
+                    ReadSelection(channel,display,request);
                     channel.Readings=display.Readings();
                     channel.Stats=(request.Style&TimingMask)!=0 ? display.Statistics() : default;
                     channel.Canvas=(request.Style&TimingMask)!=0 && request.Game ? display.CanvasStats() : default;
@@ -279,6 +285,16 @@ internal sealed class RenderQueue : IDisposable
             foreach (var item in active) item.Display?.Dispose();
         }
     }
+    private static void ReadSelection(Channel channel,Display display,Submission request)
+    {
+        channel.Point=channel.Frame.Picked==0 ? default : display.Hit(request.Probe?.Nearest==true);
+        if (request.Probe?.Box is {} box)
+        {
+            try {request.Probe.Objects=display.InBox(box);}
+            catch (InvalidOperationException e) {request.Probe.Done.TrySetException(e);}
+        }
+    }
+
     private void Complete(Channel channel,Exception? failure)
     {
         if (stop.IsCancellationRequested) return;

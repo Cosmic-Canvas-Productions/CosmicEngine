@@ -125,6 +125,16 @@ internal static partial class Checks
                 var original=scene.Shown.Camera;
                 Require(scene.PathSamples==8 && !s.Dirty,"Still preview changed the scene");
                 Require(scene.HasComparison,"The matched Scene image was not retained");
+                var before=Path.Combine(folder,"BeforeProbe.exr");
+                var after=Path.Combine(folder,"AfterProbe.exr");
+                int shown=scene.Presentations;
+                await scene.SaveReference(before);
+                var probe=await scene.Probe(new(.5f,.5f));
+                Require(probe.Stamp==scene.Shown.Stamp && scene.Settled && scene.Presentations==shown &&
+                    scene.PathSamples==8 && scene.HasComparison,"Inspection replaced the displayed still");
+                await scene.SaveReference(after);
+                Require(File.ReadAllBytes(before).SequenceEqual(File.ReadAllBytes(after)),
+                    "Inspection changed the linear still");
                 Click(scene.CompareStill);
                 Require(scene.Comparing,"Scene comparison was unavailable");
                 var pan=new Mouse(scene.Area,MouseButton.Middle);
@@ -140,8 +150,15 @@ internal static partial class Checks
                 await Frame(scene,"PanCompared");
                 Require(scene.PathSamples==8 && scene.HasComparison && scene.Comparing && scene.Shown.Camera==released &&
                     scene.PathGoal==8 && !s.Dirty,"The camera did not resume both sides of the comparison");
+                await scene.Probe(new(.31f,.53f),true);
+                uint? continued=null;
+                void Extension(WorldView view)=>continued??=view.PathSamples;
+                scene.Presented+=Extension;
                 scene.TraceStill(512);
                 await Until(()=>scene.PathSamples>8 || scene.Failed,"Scene did not keep tracing",30);
+                scene.Presented-=Extension;
+                Require(continued is >8,"A probe discarded the first eight samples before extension");
+                Console.WriteLine($"Preserved the linear still across inspection, continued at {continued} spp");
                 uint? moved=null;
                 void Observe(WorldView view)
                 {

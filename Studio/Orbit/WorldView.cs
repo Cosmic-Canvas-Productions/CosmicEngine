@@ -222,6 +222,7 @@ internal sealed partial class WorldView : IDisposable
             return;
         }
         if (pick!=null && pickStamp!=state.Revision) ResetPicks();
+        if (pick!=null && !state.Playing && Shown.Stamp==state.Revision && InspectDisplay()) return;
         bool clean=!dirty && Shown.Stamp==state.Revision && pick==null;
         if (clean && !MorePaths) return;
         if (SkipFrame(state)) return;
@@ -238,10 +239,10 @@ internal sealed partial class WorldView : IDisposable
         bool interactive=PathGoal!=0 && (movingCamera || transform.Object!=0 || light!=null);
         bool compare=PathGoal!=0 && PrepareComparison(interactive);
         bool trace=PathGoal!=0 && !interactive && !compare;
-        // A probe may have advanced the GPU without replacing the image.
-        // Reacquire the world and start at sample zero after any such draw.
+        // Only a probe served directly from the display leaves history intact.
         bool refine=trace && clean && !cut && Displayed==CameraVersion && channel.OwnsDisplay &&
-            channel.Request.Probe==null && (channel.Request.Draw.Flags&DisplayRequest.Reference)!=0;
+            (channel.Request.Probe==null || channel.Request.InspectOnly) &&
+            (channel.Request.Draw.Flags&DisplayRequest.Reference)!=0;
         bool reset=cut || Shown.Stamp.Generation!=state.Revision.Generation || trace && !refine;
         bool snapshot=state.Playing ? !session.Player.Stream.Running : finishLighting || compare;
         var camera=Game && transform.Object!=0 ? source?.dragCamera?.At(transform.Local) : Orbit;
@@ -300,10 +301,16 @@ internal sealed partial class WorldView : IDisposable
         // DrawFrame still checks visibility and the fixed tick
         // bucket, including explicit 15, 30 and 60 Hz preview limits.
         bool newerTick=running && current.Playing && current.Revision!=frame.Stamp;
-        if (request.Probe!=null)
+        if (request.InspectOnly || request.Probe!=null)
         {
-            // Read-only queries must leave the exact published image
-            // undisturbed, even when temporal lighting advances on the GPU.
+            // A replacement display had to draw for its probe. Its native
+            // history no longer matches the old bitmap or sample counter.
+            if (!request.InspectOnly && PathGoal!=0)
+            {
+                cut=dirty=true;
+                PathSamples=previousBatch=0;
+                ShowPaths();
+            }
             ResolvePick(result);
             if (newerTick || dirty || pick!=null || MorePaths) Schedule();
             return;

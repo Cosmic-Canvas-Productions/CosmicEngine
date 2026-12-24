@@ -44,6 +44,7 @@ struct CosmicViewport final {
     void timings(bool enabled);
     bool quality(uint32_t preset);
     CosmicCanvasStats canvasStats() const;
+    uint64_t pickDisplay(float u, float v);
     CosmicViewPoint point(bool nearest);
     void exclude(std::span<const uint64_t> ids);
     uint32_t box(glm::vec4 rectangle, std::span<uint64_t> output);
