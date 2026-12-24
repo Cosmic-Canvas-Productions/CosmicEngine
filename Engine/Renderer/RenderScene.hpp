@@ -92,6 +92,8 @@ public:
     // Other skinned primitives can remain GPU-only until requested.
     std::span<const Vertex> posedSection(uint32_t primitive) const;
     std::span<const Vertex> directPose(uint32_t primitive) const;
+    // Retains even unused joints. Changing just those advances revision()
+    // without advancing the geometry or lighting revisions.
     std::span<const SkinTransform> jointTransforms() const { return palette; }
     std::span<const MeshChange> meshChanges() const { return meshMotion; }
     // Bounds and vertices include hidden and uninstantiated meshes.

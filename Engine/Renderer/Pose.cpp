@@ -22,7 +22,7 @@ struct PreparedPose {
     std::vector<SkinTransform> saved;
     Bounds local{};
     double travel{};
-    bool changed{};
+    bool changed{}, paletteEdit{};
 
     void clear() noexcept {
         bind={};
@@ -32,7 +32,7 @@ struct PreparedPose {
         nextJoints={};
         saved.clear();
         travel=0;
-        changed=false;
+        changed=paletteEdit=false;
     }
 
     DeformedVertex point(size_t i) const {
@@ -55,7 +55,15 @@ struct PreparedPose {
         const auto measured = skin.measure(current,nextJoints);
         local = measured.bounds;
         travel = measured.travel;
-        if (std::ranges::all_of(nextJoints,[](const auto& m) { return m == SkinTransform{}; }))
+        // Validate every authored transform above, including the ones
+        // without influences. Only supported joints can move a vertex.
+        paletteEdit=true;
+        changed=skin.supports.size()==skin.jointCount || std::ranges::any_of(skin.supports,[&](const auto& support) {
+            return current[support.joint]!=nextJoints[support.joint];
+        });
+        if (changed && std::ranges::all_of(skin.supports,[&](const auto& support) {
+                return nextJoints[support.joint]==SkinTransform{};
+            }))
             local = part.bounds;
         const std::less<const SkinTransform*> less;
         if (less(nextJoints.data(),palette.data()+palette.size()) &&
@@ -63,7 +71,6 @@ struct PreparedPose {
             saved.assign(nextJoints.begin(),nextJoints.end());
             nextJoints = saved;
         }
-        changed = true;
     }
 
     void measureVertices(const DeformationLayout::Section& part, const PoseUpdate& edit,
@@ -180,7 +187,13 @@ void RenderScene::submitPose(std::span<const PoseUpdate> edits, PoseWorkspace::D
     };
     if (workers) workers->run(edits.size(),measure);
     else for (size_t i = 0; i < edits.size(); ++i) measure(i);
-    if (std::ranges::none_of(prepared,&PreparedPose::changed)) return;
+    if (std::ranges::none_of(prepared,&PreparedPose::changed)) {
+        if (std::ranges::any_of(prepared,&PreparedPose::paletteEdit)) {
+            for (const auto& edit : prepared) if (edit.paletteEdit) edit.publish();
+            ++version;
+        }
+        return;
+    }
     for (size_t i = 0; i < edits.size(); ++i)
         if (!prepared[i].changed) affected[edits[i].primitive] = nullptr;
 
@@ -245,11 +258,11 @@ void RenderScene::submitPose(std::span<const PoseUpdate> edits, PoseWorkspace::D
     if (light) ++emissionVersion;
     for (size_t i = 0; i < edits.size(); ++i) {
         const auto& change = prepared[i];
+        if (change.changed || change.paletteEdit) change.publish();
         if (!change.changed) continue;
         const auto id = edits[i].primitive;
         primitiveMotion[id] = deformationVersion;
         primitives[id].bounds = change.local;
-        change.publish();
         if (!change.current.empty() && !pendingSkin[id]) {
             pendingSkin[id] = 1;
             ++pendingSkins;

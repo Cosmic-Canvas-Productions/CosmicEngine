@@ -472,6 +472,12 @@ void poseHistory(unsigned workers, bool persist) {
         Renderer renderer(OffscreenTarget{384,128},geometry,programs,opts);
         View view{{0,0,6},{0,0,0},.6f};
         require(renderer.render(view,world),"Missing bind pose");
+        std::array<SkinTransform,9> unused{};
+        unused[0]=SkinTransform(glm::translate(glm::mat4(1),{0,5,0}));
+        world.setSkin(3,unused);
+        require(renderer.render(view,world),"Missing unused-joint frame");
+        require(!renderer.sceneStats().poseUploadBytes && !renderer.sceneStats().poseVertices &&
+                !renderer.sceneStats().skinnedVertices,"Unweighted joint uploaded geometry");
         std::vector<glm::vec3> result;
         File file;
         file.name+=".exr";

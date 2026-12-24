@@ -143,7 +143,22 @@ void checkSkinning() {
     require(scene.worldRevision()==version && scene.poseRevision(2)==1 && !scene.poseRevision(0) &&
             scene.instance(handle).upper.z>=6 && scene.instance(next).lower.z<=-12,"Incorrect skin edit transaction");
 
-    scene.setDeformation(1,plane);
+    const auto frozenPose=scene.deformationRevision();
+    const auto frozenVisible=scene.visibleDeformationRevision();
+    const auto frozenShadow=scene.shadowRevision();
+    const auto sceneVersion=scene.revision();
+    const SkinTransform unused[]{SkinTransform{},SkinTransform{},t};
+    scene.setSkin(0,unused);
+    require(scene.jointTransforms()[4]==t && scene.revision()==sceneVersion+1 &&
+            scene.worldRevision()==version && scene.poseRevision(0)==0 &&
+            scene.deformationRevision()==frozenPose && scene.visibleDeformationRevision()==frozenVisible &&
+            scene.shadowRevision()==frozenShadow,"An unweighted joint dirtied geometry");
+    scene.setSkin(0,unused);
+    require(scene.revision()==sceneVersion+1,"An identical unused joint advanced the scene");
+    const PoseUpdate resetUnused[]{{0},{1,std::span(plane)}};
+    scene.setPose(resetUnused);
+    require(scene.jointTransforms()[4]==SkinTransform{} && scene.poseRevision(0)==0 &&
+            scene.deformationRevision()==frozenPose+1,"A mixed pose lost an unused joint edit");
     require(scene.directPose(1)[1].position.z==-1 && scene.posedVertices()[1].position.z==0 &&
             scene.posedVertices()[7].position.z==6 && std::abs(scene.posedVertices()[8].position.z-4)<0.00004f,
             "Incorrect mixed skin and direct streams");
