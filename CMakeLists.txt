@@ -217,6 +217,8 @@ add_library(CosmicRenderer STATIC
     Engine/Renderer/Vulkan/Renderer.cpp
     Engine/Renderer/Vulkan/Presentation.cpp
     Engine/Renderer/Vulkan/PresentationClock.cpp
+    Engine/Renderer/Vulkan/RayPartitions.cpp
+    Engine/Renderer/Vulkan/RayPartitions.hpp
     Engine/Renderer/Vulkan/RayScene.cpp
     Engine/Renderer/Vulkan/RayScene.hpp
     Engine/Renderer/Vulkan/SoftwareWorld.cpp

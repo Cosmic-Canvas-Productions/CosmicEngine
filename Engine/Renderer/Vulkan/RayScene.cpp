@@ -104,7 +104,7 @@ void RayFrame::destroy(Device& device) {
 
 void RayScene::init(Device& device, VkBuffer vertexBuffer, VkBuffer indexBuffer, const Geometry& source,
                     uint32_t frames, bool cache, uint32_t filterImages, bool software, bool grouped,
-                    Buffer& sky) {
+                    Buffer& sky, bool partitionedTriangles) {
     if (!sky.handle) {
         if (!source.environment) throw std::invalid_argument("Missing sky distribution source");
         const SkyDistribution distribution(*source.environment);
@@ -118,6 +118,7 @@ void RayScene::init(Device& device, VkBuffer vertexBuffer, VkBuffer indexBuffer,
         vertices = device.address(vertexBuffer);
         indices = device.address(indexBuffer);
         maxVertex = uint32_t(source.vertices.size()) - 1;
+        if (partitionedTriangles && !device.allocationLimit) partition = RayPartitions::plan(source);
     }
     const auto type = software ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
     constexpr auto both = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
@@ -280,9 +281,11 @@ void RayScene::prepare(Device& device, RayFrame& frame, const RenderScene& scene
     if (draws.size() > 0x1000000u || draws.size() > device.rays.limits.maxInstanceCount)
         throw std::length_error("Too many ray scene instances");
 
-    if (!snapshot.capacity || snapshot.capacity < draws.size()) {
+    const auto selection = partition.select(draws,device.rays.limits.maxInstanceCount);
+    const auto required = uint32_t(draws.size())+selection.extra;
+    if (!snapshot.capacity || snapshot.capacity < required) {
         const auto capacity = uint32_t(std::min<uint64_t>(device.rays.limits.maxInstanceCount,
-            std::bit_ceil(std::max(1u, uint32_t(draws.size())))));
+            std::bit_ceil(std::max(1u,required))));
         Buffer instances;
         Acceleration replacement{};
         device.buffer(instances, capacity * sizeof(VkAccelerationStructureInstanceKHR), instanceData);
@@ -306,26 +309,6 @@ void RayScene::prepare(Device& device, RayFrame& frame, const RenderScene& scene
     for (uint32_t i = 0; i < draws.size(); ++i) {
         const auto& d = draws[i];
         if (!d.rayMask()) continue;
-        const uint64_t key = (uint64_t(d.mesh.firstIndex) << 32) | d.mesh.indexCount;
-        auto& mesh = meshes[key];
-        if (!mesh.bottom.handle) {
-            if (d.mesh.indexCount / 3 > device.rays.limits.maxPrimitiveCount)
-                throw std::length_error("Mesh exceeds acceleration structure primitive count");
-            mesh.range = d.mesh;
-            mesh.primitive = d.primitiveIndex;
-            mesh.dynamic = scene.deformation() && scene.deformation()->section(d.primitiveIndex);
-            allocate(device, mesh.bottom, bottom, triangles(d.mesh), d.mesh.indexCount / 3, mesh.dynamic);
-            totalBytes += mesh.bottom.bytes;
-        }
-        const bool changed = mesh.dynamic && (mesh.sceneId != scene.id() ||
-                                              mesh.revision != scene.poseRevision(mesh.primitive));
-        if ((!mesh.submitted || changed) && mesh.enqueue(frame.pending)) {
-            work.add(mesh.scratch());
-            if (mesh.dynamic) reuse.add(mesh.bottom.updateScratch);
-        }
-
-        // One BLAS per primitive lets an instance override just
-        // one of its material slots, including the shadow mask.
         VkAccelerationStructureInstanceKHR record{};
         const auto& world = scene.records()[d.instanceSlot].world;
         for (int r = 0; r < 3; ++r)
@@ -333,14 +316,37 @@ void RayScene::prepare(Device& device, RayFrame& frame, const RenderScene& scene
                 record.transform.matrix[r][c] = world[c][r];
         record.instanceCustomIndex = i & 0x00ffffffu;
         record.mask = d.rayMask();
-        // Bit 5 selects deformable transport blockers alone. Keep the
-        // usual camera, shadow, pane and decal masks unchanged (Trace.slang).
-        if (mesh.dynamic && (record.mask & (1u | 8u))) record.mask |= 32u;
-        record.instanceShaderBindingTableRecordOffset = d.pane ? 1 : 0;
         record.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
         if (d.masked) record.flags |= VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR;
-        record.accelerationStructureReference = mesh.bottom.address;
-        out[frame.count++] = record;
+
+        for (const auto& part : partition.parts(d,selection)) {
+            const uint64_t key = (uint64_t(part.firstIndex) << 32) | part.indexCount;
+            auto& mesh = meshes[key];
+            if (!mesh.bottom.handle) {
+                if (part.indexCount / 3 > device.rays.limits.maxPrimitiveCount)
+                    throw std::length_error("Mesh exceeds acceleration structure primitive count");
+                mesh.range = part;
+                mesh.primitive = d.primitiveIndex;
+                mesh.dynamic = scene.deformation() && scene.deformation()->section(d.primitiveIndex);
+                allocate(device, mesh.bottom, bottom, triangles(part), part.indexCount / 3, mesh.dynamic);
+                totalBytes += mesh.bottom.bytes;
+            }
+            const bool changed = mesh.dynamic && (mesh.sceneId != scene.id() ||
+                                                   mesh.revision != scene.poseRevision(mesh.primitive));
+            if ((!mesh.submitted || changed) && mesh.enqueue(frame.pending)) {
+                work.add(mesh.scratch());
+                if (mesh.dynamic) reuse.add(mesh.bottom.updateScratch);
+            }
+
+            // Bit 5 selects deformable transport blockers alone.
+            if (mesh.dynamic && (record.mask & (1u | 8u))) record.mask |= 32u;
+            // Keep the draw ID and pane bit. Trace.slang also needs the
+            // triangle base for both coverage tests and committed hits.
+            const uint32_t base = (part.firstIndex-d.mesh.firstIndex)/3;
+            record.instanceShaderBindingTableRecordOffset = ((base<<1u) | uint32_t(d.pane)) & 0x00ffffffu;
+            record.accelerationStructureReference = mesh.bottom.address;
+            out[frame.count++] = record;
+        }
     }
     check(vmaFlushAllocation(device.allocator, snapshot.instances.allocation, 0, VK_WHOLE_SIZE), "Flush ray instances");
     const auto alignment = device.rays.limits.minAccelerationStructureScratchOffsetAlignment;

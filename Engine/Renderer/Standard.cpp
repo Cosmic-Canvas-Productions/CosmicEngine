@@ -110,7 +110,7 @@ ShaderPair shaders(const Geometry& geometry) {
             .tracedSun = true, .voxelLighting = rayVoxelLightingPS, .voxelOverlay = rayVoxelOverlayPS,
             .groupedBroad = groupedBroadCS, .groupedSheet = groupedSheetCS,
             .groupedSharpSheet = groupedSharpSheetCS, .selectMotion = selectMotionCS,
-            .groupedSharp = groupedSharpCS, .fixedEmitterReplay = true,
+            .groupedSharp = groupedSharpCS, .fixedEmitterReplay = true, .partitionedTriangles = true,
         },
         .software = {
             .lighting = swrayLightingPS, .overlay = swrayOverlayPS, .reference = swreferencePS,

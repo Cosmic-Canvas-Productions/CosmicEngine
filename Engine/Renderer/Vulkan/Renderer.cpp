@@ -711,7 +711,8 @@ void Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
             if (trace) {
                 trace::Span stage(trace::Kind::RenderStage,0,"rayScene");
                 tracing.init(device, vertices.handle, indices.handle, geometry, count, useCache,
-                             filterLight ? vk::LightingFilter::bindingCount : 0, software, grouped,materials.lighting->distribution);
+                             filterLight ? vk::LightingFilter::bindingCount : 0, software, grouped,
+                             materials.lighting->distribution,shaders.rays.partitionedTriangles);
                 sets[3] = tracing.layout;
                 layout.setLayoutCount = 4;
             }

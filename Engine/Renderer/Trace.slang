@@ -38,6 +38,9 @@ const uint opaqueQueries = 0;
 #else
 [[vk::binding(0, 3)]] RaytracingAccelerationStructure rayWorld;
 
+// The low instance contribution bit marks panes. The upper bits
+// restore draw-local triangle IDs across rigid BLAS partitions.
+
 RayContact traceSurface(float3 start, float3 direction, float tMin, float tMax, uint mask) {
     RayDesc ray;
     ray.Origin = start;
@@ -49,15 +52,17 @@ RayContact traceSurface(float3 start, float3 direction, float tMin, float tMax, 
     while (query.Proceed()) {
         // Only instances with a coverage map are marked non-opaque.
         if (opaqueQueries == 0 && query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
-            coveredHit(query.CandidateInstanceID(),query.CandidatePrimitiveIndex(),query.CandidateTriangleBarycentrics()))
+            coveredHit(query.CandidateInstanceID(),query.CandidatePrimitiveIndex() +
+                       (query.CandidateInstanceContributionToHitGroupIndex() >> 1),query.CandidateTriangleBarycentrics()))
             query.CommitNonOpaqueTriangleHit();
     }
     RayContact hit = { tMax, 0xffffffffu, 0, float2(0), false };
     if (query.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
         hit.t = query.CommittedRayT();
-        hit.pane = query.CommittedInstanceContributionToHitGroupIndex() == 1;
+        uint meta = query.CommittedInstanceContributionToHitGroupIndex();
+        hit.pane = (meta & 1u) != 0;
         hit.packet = query.CommittedInstanceID();
-        hit.triangle = query.CommittedPrimitiveIndex();
+        hit.triangle = query.CommittedPrimitiveIndex() + (meta >> 1);
         hit.barycentric = query.CommittedTriangleBarycentrics();
     }
     return hit;
@@ -75,12 +80,13 @@ uint blockerTag(float3 start, float3 direction, float tMax, out uint packet) {
     while (query.Proceed()) {
         // Only instances with a coverage map are marked non-opaque.
         if (opaqueQueries == 0 && query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
-            coveredHit(query.CandidateInstanceID(),query.CandidatePrimitiveIndex(),query.CandidateTriangleBarycentrics()))
+            coveredHit(query.CandidateInstanceID(),query.CandidatePrimitiveIndex() +
+                       (query.CandidateInstanceContributionToHitGroupIndex() >> 1),query.CandidateTriangleBarycentrics()))
             query.CommitNonOpaqueTriangleHit();
     }
     if (query.CommittedStatus() == COMMITTED_NOTHING) return 0;
     packet = query.CommittedInstanceID();
-    return query.CommittedInstanceContributionToHitGroupIndex() == 1 ? 2 : 1;
+    return (query.CommittedInstanceContributionToHitGroupIndex() & 1u) != 0 ? 2 : 1;
 }
 
 #endif

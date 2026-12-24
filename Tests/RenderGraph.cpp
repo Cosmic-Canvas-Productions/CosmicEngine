@@ -74,6 +74,88 @@ void workerLifetime() {
     }
 }
 
+void rayPartitions() {
+    using namespace cosmic;
+    constexpr Bounds bounds{{-10,-1,0},{10,1,0}};
+    std::array<Vertex,6> vertices{{
+        {{-10,-1,0},{0,0,1}},{{-9,-1,0},{0,0,1}},{{-10,1,0},{0,0,1}},
+        {{9,-1,0},{0,0,1}},{{10,-1,0},{0,0,1}},{{10,1,0},{0,0,1}}}};
+    std::vector<uint32_t> indices{0,1,2};
+    for (const auto count : {1u,1502u}) {
+        indices.resize(3);
+        for (auto i : {0u,3u})
+            for (unsigned j=0;j<count;++j) indices.insert(indices.end(),{i,i+1,i+2});
+        const MeshRange range{3,6*count};
+        std::array primitives{MeshPrimitive{range,bounds}};
+        Geometry source{vertices,indices};
+        auto draw=Draw{range};
+        require(!vk::RayPartitions::plan(source).select(std::span(&draw,1),2).extra,"Missing primitive hints");
+        source.rayPrimitives=primitives;
+        const auto plan=vk::RayPartitions::plan(source);
+        const auto choice=plan.select(std::span(&draw,1),UINT32_MAX);
+        const auto pieces=plan.parts(draw,choice);
+        require(pieces.size()>=2 && pieces[0].firstIndex==3,"Missed a disjoint primitive");
+        uint32_t first=3;
+        for (const auto& piece : pieces) {
+            require(piece.firstIndex==first && piece.indexCount && piece.indexCount%3==0,
+                    "Partition lost triangle order");
+            first+=piece.indexCount;
+        }
+        require(first==indices.size(),"Partition lost the final triangle");
+        auto masked=draw;
+        masked.masked=masked.hidden=true;
+        const std::array draws{draw,masked};
+        const auto countBoth=2*pieces.size();
+        require(plan.select(draws,countBoth).extra==countBoth-2 && !plan.select(draws,countBoth-1).extra,
+                "Instance limit ignored a hidden packet or truncated a split");
+        auto mismatch=draw;
+        mismatch.mesh.firstIndex=0;
+        require(plan.parts(mismatch,choice).size()==1,"Reused a different index range");
+        mismatch=draw;
+        mismatch.primitiveIndex=UINT32_MAX;
+        require(plan.parts(mismatch,choice).size()==1,"Unknown primitive acquired partitions");
+        require(!plan.select(std::vector<Draw>(8192,draw),UINT32_MAX).extra,"Unbounded crowd expansion");
+        if (count==1) {
+            source.deformation=std::make_shared<DeformationLayout>(vertices,indices,primitives,std::array{0u});
+            require(vk::RayPartitions::plan(source).parts(draw,choice).size()==1,"Split a deformable primitive");
+            source.deformation.reset();
+        }
+        primitives[0].range.indexCount+=3;
+        require(vk::RayPartitions::plan(source).parts(draw,choice).size()==1,"Invalid hint overran the index stream");
+    }
+    // Uniform packets take one rejection per step. A later disconnected
+    // wall should still get a search after several dense foreground pieces.
+    std::vector<MeshPrimitive> many;
+    indices.clear();
+    for (unsigned i=0;i<8;++i) {
+        many.push_back({{uint32_t(indices.size()),2048*3},bounds});
+        for (unsigned j=0;j<2048;++j)
+            indices.insert(indices.end(),{0,4,5});
+    }
+    const auto wall=uint32_t(many.size());
+    for (unsigned i=0;i<2;++i) {
+        many.push_back({{uint32_t(indices.size()),2048*3},bounds});
+        for (auto k : {0u,3u})
+            for (unsigned j=0;j<1024;++j) indices.insert(indices.end(),{k,k+1,k+2});
+    }
+    many.push_back({{0,3},{{-1e4f,-1e4f,0},{1e4f,1e4f,0}}});
+    Geometry source{vertices,indices};
+    source.rayPrimitives=many;
+    const auto plan=vk::RayPartitions::plan(source);
+    Draw prop{many[wall+1].range};
+    prop.primitiveIndex=wall+1;
+    std::vector<Draw> copies(4096,prop);
+    copies.front().primitiveIndex=wall;
+    copies.front().mesh=many[wall].range;
+    require(plan.select(copies,UINT32_MAX).extra==4096,"Search allowance charged for skipped work");
+    copies.push_back(prop);
+    copies.back().hidden=true;
+    const auto selected=plan.select(copies,UINT32_MAX);
+    require(selected.extra==1 && plan.parts(copies.front(),selected).size()==2 &&
+            plan.parts(copies[1],selected).size()==1 && plan.parts(copies.back(),selected).size()==1,
+            "Crowd changed the BLAS layout of unrelated scenery");
+}
+
 void rayBuildList() {
     using namespace cosmic::vk;
     std::vector<RayMesh> meshes(16384);
@@ -1452,6 +1534,7 @@ int main() {
     try {
         workerLifetime();
         rayBuildList();
+        rayPartitions();
         passTimestamps();
         pipelineBuilds();
         checkSunClock();

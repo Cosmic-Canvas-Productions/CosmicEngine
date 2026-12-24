@@ -95,6 +95,9 @@ struct Geometry {
     // smaller source is supplied later.
     static constexpr uint32_t angularTriangleLimit = 12;
     bool angularEmitters = true;
+    // Optional immutable primitive order and local bounds. Borrowed
+    // during creation for hardware ray planning, independent of GI.
+    std::span<const MeshPrimitive> rayPrimitives{};
 };
 
 struct DeferredShaders {
@@ -149,6 +152,9 @@ struct RayShaders {
     // Capture and selectMotion share an optional per-receiver word of
     // fixed mesh light sample states. Requires hardware ray queries.
     bool fixedEmitterReplay{};
+    // Hardware stages decode the low pane bit and the 23-bit triangle
+    // base in the instance SBT offset, including on candidate hits.
+    bool partitionedTriangles{};
 };
 
 // A textured pipeline may check its material ABI once per immutable

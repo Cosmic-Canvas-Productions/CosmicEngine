@@ -34,9 +34,9 @@ struct Sponza {
     static std::vector<cosmic::PointLight> lamps(cosmic::RenderScene& scene);
 
 private:
-    size_t baseVertices{}, baseIndices{};
+    size_t baseVertices{}, baseIndices{}, basePrimitives{};
     bool textiles{}, thinSheets{}, angularEmitters{};
-    std::vector<cosmic::MeshPrimitive> additions;
+    std::vector<cosmic::MeshPrimitive> primitives;
 };
 
 struct FlyCamera {

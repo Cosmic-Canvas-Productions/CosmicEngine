@@ -938,6 +938,110 @@ void constrainedShadows() {
     }
 }
 
+// A single material slot owns two disconnected panels. Their coverage
+// coordinates differ so a missing base on candidate hits hides both.
+void partitionedHits() {
+    const std::array<Vertex,8> vertices{{
+        {{-2,-1,0},{0,0,1},{.2f,.2f}},{{-1,-1,0},{0,0,1},{.3f,.2f}},
+        {{-1, 1,0},{0,0,1},{.3f,.8f}},{{-2, 1,0},{0,0,1},{.2f,.8f}},
+        {{ 1,-1,0},{0,0,1},{.7f,.2f}},{{ 2,-1,0},{0,0,1},{.8f,.2f}},
+        {{ 2, 1,0},{0,0,1},{.8f,.8f}},{{ 1, 1,0},{0,0,1},{.7f,.8f}}}};
+    const std::array<uint32_t,12> indices{0,1,2,0,2,3,4,5,6,4,6,7};
+    const std::array sources{MeshSource{vertices,indices}};
+    const std::array<uint8_t,16> color{40,90,120,0,40,90,120,255,40,90,120,0,40,90,120,255};
+    const std::array<uint8_t,4> surface{128,128,165,0};
+    const std::array layers{TextureLayer{{2,color},{1,surface}}};
+    const std::array materials{opaque(0),opaque(0,{.cutoff=.5f}),glass(0)};
+    const Model model(sources,layers,materials,0);
+    const auto geometry=model.geometry();
+    RendererOptions opts;
+    opts.validate=true;
+    opts.optics=false;
+    opts.ambient=AmbientMode::Off;
+    opts.antialiasing=AntiAliasing::Off;
+    opts.path=RenderPath::Visibility;
+    opts.debug=DebugView::RayIdentity;
+    opts.gi=GlobalIllumination::Environment;
+    opts.pipelineCacheDirectory="SunMapPipelines";
+    constexpr uint32_t width=161,height=89;
+    View view{{0,0,4},{0,0,0},glm::radians(49.f),0};
+    File file;
+    file.name+=".exr";
+    std::vector<glm::vec3> expected;
+    for (bool split : {false,true}) {
+        auto programs=shaders(geometry);
+        programs.rays.partitionedTriangles=split;
+        Renderer renderer(OffscreenTarget{width,height},geometry,programs,opts);
+        if (renderer.info().rays!=RayMode::Hardware) return;
+        auto scene=model.createScene();
+        const auto panel=scene->add(0,glm::mat4(1),std::array{0u});
+        const auto mirror=scene->duplicate(panel,glm::scale(glm::mat4(1),{-1,1,1}));
+        scene->setVisible(mirror,false);
+        size_t cursor=0;
+        auto verify=[&](InstanceHandle visible, unsigned triangles, unsigned builds=0) {
+            // Material changes can move a packet past the hidden copy.
+            const auto packets=scene->draws();
+            const auto draw=std::ranges::find(packets,visible.slot,&Draw::instanceSlot);
+            require(draw!=packets.end(),"Missing test packet");
+            const auto packet=1+(draw-packets.begin());
+            require(renderer.render(view,*scene,file.name.c_str()),"Missing partition hit frame");
+            require(renderer.sceneStats().geometryBuilds==builds,"Rigid partitions rebuilt or missing");
+            const LinearCapture ids(file.name,width,height);
+            unsigned seen=0;
+            for (auto hit:ids.rgb) {
+                if (split) require(expected.at(cursor++)==hit,"Partition changed ray identity");
+                else expected.push_back(hit);
+                if (hit.r==0) continue;
+                require(std::abs(hit.r)==float(packet) && hit.g>=0 && hit.g<4 && hit.b==0,
+                        "Wrong packet or triangle hit");
+                seen|=1u<<unsigned(hit.g);
+            }
+            require(seen==triangles,"Coverage or visibility selected the wrong triangles");
+        };
+        verify(panel,15,split ? 2 : 1);
+        scene->setMaterial(panel,0,1);
+        verify(panel,12);
+        scene->setVisible(panel,false);
+        scene->setMaterial(mirror,0,1);
+        scene->setVisible(mirror,true);
+        verify(mirror,12);
+        scene->setTransform(mirror,glm::translate(glm::mat4(1),{.2f,.1f,0}));
+        verify(mirror,12);
+        scene->setMaterial(mirror,0,2);
+        verify(mirror,0);
+        scene->setMaterial(mirror,0,0);
+        verify(mirror,15);
+    }
+    // The pane probe traverses both halves including the second base.
+    // The sun probe uses a masked blocker behind the eye, exercising the
+    // separate first-hit query. Both receivers stay in the camera frustum.
+    view.lighting.daylight.direction={0,0,1};
+    for (auto debug : {DebugView::PaneHit,DebugView::SunVisibility}) {
+        opts.debug=debug;
+        const bool pane=debug==DebugView::PaneHit;
+        auto scene=model.createScene();
+        scene->add(0,glm::mat4(1),std::array{0u});
+        scene->add(0,glm::translate(glm::mat4(1),{0,0,pane ? .2f : 5.f}),std::array{pane ? 2u : 1u});
+        for (bool split : {false,true}) {
+            auto programs=shaders(geometry);
+            programs.rays.partitionedTriangles=split;
+            Renderer renderer(OffscreenTarget{width,height},geometry,programs,opts);
+            require(renderer.render(view,*scene,file.name.c_str()),"Missing partition shadow frame");
+            const LinearCapture frame(file.name,width,height);
+            const auto center=(height/2)*width+width/2;
+            const auto left=frame.rgb[center-37], right=frame.rgb[center+37];
+            if (pane)
+                require(left.g>.5f && right.g>.5f && std::abs(left.g-left.b)<.002f &&
+                        std::abs(right.g-right.b)<.002f,"Partition lost a transmissive pane");
+            else require(std::max(left.r,right.r)>.99f && std::min(left.r,right.r)<.01f,
+                         "Partitioned cutout occluded the wrong receivers");
+            if (split) require(frame.rgb==expected,"Partitions changed pane or shadow visibility");
+            else expected=frame.rgb;
+        }
+    }
+    std::cout << "Partitioned ray identity, coverage, mirror and pane edits passed\n";
+}
+
 // The camera lies between a receiver and an alpha-cutout blocker. Its
 // direct card sees only the sun. An unrelated posed mesh exercises
 // cached blocker links when the texture edit coincides with motion.
@@ -1269,6 +1373,7 @@ void checkSunMap() {
     volumeBounce();
     volumePose();
     editedCoverage();
+    partitionedHits();
     constrainedShadows();
     const auto model = panels(false);
     const auto geometry = model.geometry();

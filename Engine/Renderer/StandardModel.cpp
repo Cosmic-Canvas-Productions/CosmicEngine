@@ -161,6 +161,7 @@ Geometry Model::geometry(const Environment* sky) const & {
     result.opaqueQueries = opaqueOnly;
     result.thinSheets = thinSheets;
     result.angularEmitters = angularEmitters;
+    result.rayPrimitives = primitives;
     return result;
 }
 

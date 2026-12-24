@@ -265,7 +265,6 @@ Sponza::Sponza(sponza::Fabric fabric, float transmission, bool meshLamps, cosmic
 
     std::vector<Surface> surfaces;
     std::vector<cosmic::MeshAsset> meshes;
-    std::vector<cosmic::MeshPrimitive> primitives;
     std::vector<Instance> nodes;
     std::vector<uint32_t> bindings;
     read(file, surfaces, header.materials);
@@ -310,21 +309,21 @@ Sponza::Sponza(sponza::Fabric fabric, float transmission, bool meshLamps, cosmic
     }
     baseVertices = vertices.size();
     baseIndices = indices.size();
+    basePrimitives = primitives.size();
     sponza::PlantBindings animation;
     if (thinSheets) {
         sponza::DecorationScene decoration{vertices,indices,color,surface,meshes,primitives,table,nodes,bindings,
                                             budgetMiB ? header.materials : 0u,metal};
         sponza::addTextiles(decoration,fabric,transmission,wind ? &panels : nullptr);
         sponza::plantGarden(decoration,garden,wind ? &animation : nullptr);
-        additions.assign(primitives.begin()+header.primitives,primitives.end());
         std::vector<cosmic::SurfaceAtlas::Request> charts;
-        for (const auto& primitive : additions) charts.push_back({primitive.range,32.f});
+        for (const auto& primitive : std::span(primitives).subspan(basePrimitives))
+            charts.push_back({primitive.range,32.f});
         atlas.append(vertices,indices,charts);
     }
     // Glass sheets belong to ray traversal and sorted raster overlays.
     // They never allocate diffuse atlas pages.
     glazing(vertices,indices,meshes,primitives,table,nodes,bindings,layers,pane.thickness+0.012f);
-    if (layers > 1) additions.assign(primitives.begin()+header.primitives,primitives.end());
     // Validate node spans before transferring ownership of mesh metadata.
     std::vector<uint32_t> counts;
     for (const auto& mesh : meshes) counts.push_back(mesh.primitiveCount);
@@ -354,7 +353,7 @@ Sponza::Sponza(sponza::Fabric fabric, float transmission, bool meshLamps, cosmic
     }
     if (budgetMiB)
         textures = textureSource(path,header,std::move(tail),table,budgetMiB,uploadKiB,bc7,halfMiB,color,surface);
-    scene = std::make_unique<cosmic::RenderScene>(std::move(meshes),std::move(primitives),std::move(table),deformation);
+    scene = std::make_unique<cosmic::RenderScene>(std::move(meshes),primitives,std::move(table),deformation);
     for (const auto& node : nodes) {
         const auto slots = std::span(bindings).subspan(node.firstBinding, counts[node.mesh]);
         const auto handle = scene->add(node.mesh, node.world, slots);
@@ -385,10 +384,12 @@ cosmic::Geometry Sponza::geometry() const {
             {textures ? TextureTail::mapSide : surfaceSize, surface}, &sky, &atlas, [this] {
         auto tree = cosmic::TriangleHierarchy::load(findCache().parent_path() / "Sponza.cbvh",
             std::span(vertices).first(baseVertices),std::span(indices).first(baseIndices));
+        const auto additions = std::span(primitives).subspan(basePrimitives);
         if (!additions.empty()) tree.append(vertices,indices,additions);
         return tree;
     }, !textiles, thinSheets, cosmic::LocalLights::Mixed, deformation, {}, textures};
     result.angularEmitters = angularEmitters;
+    result.rayPrimitives = primitives;
     return result;
 }
 

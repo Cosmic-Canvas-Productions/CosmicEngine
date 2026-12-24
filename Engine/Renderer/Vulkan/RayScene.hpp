@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Device.hpp"
+#include "RayPartitions.hpp"
 #include "SoftwareWorld.hpp"
 #include <Renderer/RenderScene.hpp>
 #include <algorithm>
@@ -83,7 +84,8 @@ struct RayFrame {
 class RayScene {
 public:
     void init(Device& device, VkBuffer vertices, VkBuffer indices, const Geometry& geometry, uint32_t frames,
-              bool cache, uint32_t filterImages, bool software, bool grouped, Buffer& distribution);
+              bool cache, uint32_t filterImages, bool software, bool grouped, Buffer& distribution,
+              bool partitionedTriangles);
     void initFrame(Device& device, RayFrame& frame);
     void bindPrevious(Device& device, RayFrame& frame, VkImageView previous, VkImageView current);
     void prepare(Device& device, RayFrame& frame, const RenderScene& scene, std::span<const Draw> draws);
@@ -104,6 +106,7 @@ private:
     uint32_t maxVertex{};
     std::unordered_map<uint64_t, RayMesh> meshes;
     VkBuffer skyDistribution{}; // Owned by this binding's lighting maps.
+    RayPartitions partition;
     SoftwareWorld cpu;
     VkDeviceSize totalBytes{};
     uint64_t activeScene{};
