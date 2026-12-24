@@ -15,15 +15,18 @@ Mode select(DrawMode request, const Capabilities& caps) {
     return caps.drawCount && request == DrawMode::Automatic ? Mode::Count : Mode::Fixed;
 }
 
-std::vector<Batch> batches(std::span<const Draw> draws, uint32_t maxDrawCount) {
+std::vector<Batch> batches(std::span<const Draw> draws, uint32_t maxDrawCount, bool packetIds) {
     if (!maxDrawCount || draws.size() > UINT32_MAX)
         throw std::invalid_argument("Invalid indirect draw limit or packet count");
     const auto limit = std::min(maxDrawCount, groupSize);
     std::vector<Batch> result;
     for (uint32_t i = 0; i < draws.size(); ++i) {
         const auto& d = draws[i];
-        if (result.empty() || result.back().count == limit || result.back().material != d.materialIndex ||
-            result.back().blended != uint32_t(d.alphaBlend))
+        // Keep packet order intact. The visibility pass selects a
+        // pipeline by coverage, then indexes the material in the shader.
+        const bool compatible = i && d.alphaBlend == draws[i-1].alphaBlend && d.pane == draws[i-1].pane &&
+            (packetIds && !d.alphaBlend ? d.masked == draws[i-1].masked : d.materialIndex == draws[i-1].materialIndex);
+        if (!compatible || result.back().count == limit)
             result.push_back({i, 0, d.materialIndex, uint32_t(d.alphaBlend)});
         ++result.back().count;
     }

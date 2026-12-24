@@ -856,6 +856,29 @@ void indirectBatches() {
     }
     require(cursor == packets.size() && batches({}, 64).empty(), "Candidate coverage");
     rejects([&] { (void)batches(packets, 0); });
+    const auto ids = batches(packets, 1024, true);
+    require(ids.size()==4 && ids[1].first==64 && ids[1].count==2 && ids[2].first==66 &&
+            ids[2].blended && ids[3].material==0, "Packet IDs merged a blended material or split an opaque run");
+
+    std::vector<Draw> unique(10000);
+    for (uint32_t i=0;i<unique.size();++i) unique[i].materialIndex=i;
+    const auto compact = batches(unique,1024,true);
+    require(compact.size()==157 && compact.back().count==16 && batches(unique,1024).size()==unique.size(),
+            "Visibility material diversity defeated multi-draw or escaped into forward shading");
+    unique[1].masked=unique[2].masked=true;
+    unique[5].alphaBlend=unique[6].alphaBlend=unique[7].alphaBlend=true;
+    unique[6].pane=true;
+    unique[5].materialIndex=unique[6].materialIndex=unique[7].materialIndex;
+    const auto mixed = batches(unique,3,true);
+    require(mixed.size()>=7 && mixed[0].count==1 && mixed[1].count==2 && mixed[2].count==2 &&
+            mixed[3].first==5 && mixed[4].first==6 && mixed[5].first==7 && mixed[6].first==8,
+            "Visibility mixed opaque, masked or sorted pane pipelines");
+    cursor=0;
+    for (auto group : mixed) {
+        require(group.first==cursor && group.count && group.count<=3,"Packet order or device limit changed");
+        cursor+=group.count;
+    }
+    require(cursor==unique.size(),"Visibility lost a packet");
 }
 } // namespace
 

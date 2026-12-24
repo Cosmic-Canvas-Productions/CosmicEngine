@@ -355,7 +355,7 @@ The [camera helper](../Engine/Renderer/Visibility.cpp) supplies the same view-pr
 
 Each frame slot owns the [indirect buffers](../Engine/Renderer/Vulkan/Indirect.cpp). Changes to scene membership or material assignment rebuild the candidate and batch tables for that slot. Camera movement only changes the planes. Object motion uses the existing instance table. The shader checks the slot generation and live flag before emitting a command.
 
-The CPU groups contiguous draws by material and blend state. A group has at most 64 candidates, capped by the device's indirect draw limit. Each compute workgroup has its own output range large enough for every candidate. A parallel prefix sum preserves the order of surviving draws, including decals. The graph synchronizes compute writes with indirect command reads. The sun pass retains every caster regardless of camera visibility.
+For visibility draws the shader looks up the material by packet ID. The CPU can therefore group adjacent opaque draws across materials, with separate groups for solid and alpha-tested coverage. Blended draws, forward shading and the G-buffer still group by material. Pane boundaries remain separate. A group has at most 64 candidates, capped by the device's indirect draw limit. Each compute workgroup has its own output range large enough for every candidate. A parallel prefix sum preserves the order of surviving draws, including decals. The graph synchronizes compute writes with indirect command reads. The sun pass retains every caster regardless of camera visibility.
 
 | Camera path | Selection | Submission |
 | --- | --- | --- |

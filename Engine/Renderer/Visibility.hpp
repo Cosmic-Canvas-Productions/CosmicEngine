@@ -21,7 +21,9 @@ struct Capabilities {
 };
 
 Mode select(DrawMode request, const Capabilities& caps);
-std::vector<Batch> batches(std::span<const Draw> draws, uint32_t maxDrawCount);
+// An opaque visibility packet fetches its own material. All other
+// paths still bind one material per contiguous run.
+std::vector<Batch> batches(std::span<const Draw> draws, uint32_t maxDrawCount, bool packetIds = false);
 glm::mat4 camera(const View& view, float aspect, bool reverseZ = false);
 Frustum extract(const glm::mat4& viewProjection);
 // Conservative support for mobile analytical sources in a direct-only view.

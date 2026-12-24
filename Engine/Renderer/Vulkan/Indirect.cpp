@@ -125,7 +125,7 @@ void IndirectFrame::prepare(Device& device, const IndirectPipeline& pipeline, co
     if (scene.id() != sceneId || scene.topologyRevision() != revision) {
         reserve(device, pipeline, draws.size());
         sceneId = 0;
-        groups = visibility::batches(draws, device.indirect.maxDrawCount);
+        groups = visibility::batches(draws, device.indirect.maxDrawCount, pipeline.packetIds);
         candidates.clear();
         deformable.clear();
         candidates.reserve(draws.size());
@@ -140,7 +140,7 @@ void IndirectFrame::prepare(Device& device, const IndirectPipeline& pipeline, co
         check(vmaCopyMemoryToAllocation(device.allocator, candidates.data(), input.allocation, 0,
                                        candidates.size() * sizeof(Candidate)), "Upload visibility inputs");
         check(vmaCopyMemoryToAllocation(device.allocator, groups.data(), ranges.allocation, 0,
-                                       groups.size() * sizeof(visibility::Batch)), "Upload material batches");
+                                       groups.size() * sizeof(visibility::Batch)), "Upload visibility batches");
         bind(device, instances);
         copyBytes = offset(pipeline.validate ? draws.size() : 0);
         sceneId = scene.id();
