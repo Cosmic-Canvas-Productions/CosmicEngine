@@ -173,7 +173,10 @@ void addEmitters(inout float3 irradiance, float3 p, RayMaterial m, uint count,
                     if (point.pdf <= 0 || nl <= 0 || dot(m.face,point.direction) <= 0) continue;
                     bool potential, binary;
                     bool visible = emitterVisible(origin,point,potential,binary);
-                    if (!stored || potential) states |= binary ? (visible ? 1u : 2u) : 3u;
+                    // A fixed opaque hit contributes zero through every pose.
+                    // It need not agree with the live samples, even if this
+                    // lamp has no room for an individual sample mask.
+                    if (potential) states |= binary ? (visible ? 1u : 2u) : 3u;
                     if (visible)
                         irradiance += point.light*(nl*pathBeam(p,point.direction,point.reach)/paths);
                     if (potential) liveRays |= 1u<<j;
