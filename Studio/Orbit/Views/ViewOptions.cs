@@ -256,7 +256,8 @@ internal sealed partial class WorldView
         statBox.IsVisible=Settings.Statistics;
         Toolbar();
         overlay.InvalidateVisual();
-        if (draw) SetCamera(Orbit);
+        if (PreviewId!=0 && options.Parallel) SetCamera(Orbit);
+        else if (draw) InvalidateView();
         else SettingsChanged?.Invoke();
     }
     internal void Projection(bool orthographic,int axis=0)

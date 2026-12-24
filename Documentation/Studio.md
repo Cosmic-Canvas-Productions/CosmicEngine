@@ -72,7 +72,7 @@ Activity groups each background job by actor and stage. Select an entry to inspe
 
 **Inspect an object.** Select it and press F to frame it. Hold Alt and left-drag to orbit the new pivot. Middle-drag or Ctrl+Alt+left-drag to pan. Scroll to move closer or farther away, or Alt+right-drag up or right to zoom in. In Orthographic, right-drag also orbits.
 
-Choose **Window → New Scene view** to work on a second camera. Store one viewpoint per Scene with Ctrl+Alt+B and return with Alt+B. Use O to switch projection, or choose an axis under **Perspective → Align orthographic view**. Parallel projection uses a surface inspection shader. Lit, depth and direct-light views return to perspective. Select a camera and press Shift+C to inspect its field of view. Home leaves the preview.
+Choose **Window → New Scene view** to work on a second camera. Store one viewpoint per Scene with Ctrl+Alt+B and return with Alt+B. Use O to switch projection, or choose an axis under **Perspective → Align orthographic view**. Parallel projection uses a surface inspection shader. Lit, depth and direct-light views return to perspective. Select a camera and press Shift+C to inspect its field of view. The preview follows edits and undo, including after changing render quality, output size, statistics or object visibility. Home leaves the preview.
 
 For exact framing choose **Perspective → Set Scene view…**. Enter the eye, target and up direction. Vertical FOV takes degrees or a value such as `0.91 rad`. A valid entry updates just this viewpoint. Use **Create → Camera from Scene view** to add it to the game.
 

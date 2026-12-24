@@ -324,7 +324,30 @@ internal static partial class Checks
             Require(custom.PreviewId==18 && Vector3.Distance(custom.Shown.Camera.Eye,first.Eye)<.0001f &&
                 MathF.Abs(custom.Shown.Camera.Fov-first.Fov)<.0001f,"Mismatched camera preview");
             Capture("Camera",host.Shell);
+            custom.Configure(custom.Settings with {Statistics=!custom.Settings.Statistics,Size=ViewSize.Half});
+            await Frame(custom);
+            Require(custom.PreviewId==18,"Changing the render settings detached the camera preview.");
+            custom.Isolate();
+            await Frame(custom);
+            custom.Isolate();
+            await Frame(custom);
+            Require(custom.PreviewId==18,"Isolation detached the camera preview.");
+            var camera=s.Project.Find(18);
+            var moved=camera.Local;
+            moved.Translation+=new Vector3(.35f,0,0);
+            s.Edit((tools,r)=>tools.TransformBatch(r,[new("18",camera.Parent.ToString(),EditService.Matrix(moved))]));
+            await Frame(custom);
+            var movedEye=s.Project.Find(18).World.Translation;
+            Require(custom.PreviewId==18 && Vector3.Distance(custom.Shown.Camera.Eye,movedEye)<.0001f &&
+                Vector3.Distance(movedEye,first.Eye)>.01f,"Camera edits left a frozen preview.");
+            host.Invoke("undo");
+            await Frame(custom);
+            Require(custom.PreviewId==18 && Vector3.Distance(custom.Shown.Camera.Eye,first.Eye)<.0001f,
+                "Undo left a frozen preview.");
             Write("Navigation",new{parallelStats,hashes,offset=offset.ToString(),custom.PreviewId,custom.Presentations});
+            custom.SetCamera(null);
+            await Frame(custom);
+            Require(custom.PreviewId==0 && custom.Orbit==null,"Home left a camera preview attached.");
             dock.Close(custom.Id);
             s.Select(13);
             await Frame(scene);

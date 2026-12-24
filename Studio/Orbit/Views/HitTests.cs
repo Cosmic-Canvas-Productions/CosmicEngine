@@ -89,13 +89,13 @@ internal sealed partial class WorldView
         isolated=isolated!=null ? null : session.Selection.ToArray();
         isolatedGeneration=session.State.Revision.Generation;
         RebuildFilter();
-        SetCamera(Orbit);
+        InvalidateView();
         Toolbar();
     }
     private void OnVisibility()
     {
         RebuildFilter();
-        SetCamera(Orbit);
+        InvalidateView();
     }
     private void RebuildFilter()
     {

@@ -389,7 +389,6 @@ internal sealed partial class WorldView : IDisposable
     internal void SetCamera(Pose? pose,bool reset=true)
     {
         if (Game && pose!=null) throw new InvalidOperationException("Choose a Scene view.");
-        if (reset && Navigating) EndNavigation();
         if (pose==null && Settings.Parallel)
         {
             Settings=Settings with {Parallel=false,Shading=Shading.Lit};
@@ -402,6 +401,14 @@ internal sealed partial class WorldView : IDisposable
             else modeBox.IsVisible=false;
         }
         Orbit=pose;
+        InvalidateView(reset);
+    }
+
+    // Render options and visibility can invalidate the displayed pixels
+    // and pending picks without changing which camera the view follows.
+    private void InvalidateView(bool reset=true)
+    {
+        if (reset && Navigating) EndNavigation();
         SettingsChanged?.Invoke();
         ++CameraVersion;
         if (reset) epoch=CameraVersion;
