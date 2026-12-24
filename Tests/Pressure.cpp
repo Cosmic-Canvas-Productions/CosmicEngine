@@ -818,6 +818,71 @@ void offsetShadows() {
 
 // A small moving receiver between fixed world-space bounds. Only
 // continuous motion can carry light across a submission boundary.
+// A bind chart outlives its triangles. The lighting after reopening
+// must be independent of where the zero-area pose spent a frame.
+void collapsedReceivers() {
+    const auto model = panels(true);
+    auto geometry = model.geometry();
+    const std::vector<MeshPrimitive> parts{model.primitive(0),model.primitive(1)};
+    const std::array weights{SkinWeights::rigid(0),SkinWeights::rigid(0),
+                             SkinWeights::rigid(1),SkinWeights::rigid(1)};
+    geometry.deformation = std::make_shared<DeformationLayout>(
+        geometry.vertices,geometry.indices,parts,std::array{0u,1u},std::array{SkinBinding{1,2,weights}});
+    const std::array lamps{
+        PointLight{{-.3f,0,1},2,{2800,0,0},.005f},
+        PointLight{{ .3f,0,1},2,{0,1500,0},.005f},
+        PointLight{{0,.3f,1},2,{0,0,8000},.005f}};
+    RendererOptions opts;
+    opts.validate=true;
+    opts.optics=false;
+    opts.ambient=AmbientMode::Off;
+    opts.path=RenderPath::Visibility;
+    opts.gi=GlobalIllumination::SurfaceCache;
+    opts.debug=DebugView::CacheDirect;
+    opts.pipelineCacheDirectory="SunMapPipelines";
+    File image;
+    image.name+=".exr";
+    for (bool compute : {false,true}) {
+        opts.rays=compute ? RayMode::Automatic : RayMode::Software;
+        opts.gpuSkinning=compute;
+        Renderer renderer(OffscreenTarget{128,64},geometry,shaders(geometry),opts);
+        const auto run=[&](float offset) {
+            RenderScene world({model.mesh(0),model.mesh(1)},parts,{opaque(0)},geometry.deformation,geometry.library);
+            for (unsigned i=0;i<2;++i)
+                world.add(i,glm::scale(glm::translate(glm::mat4(1),{i ? .016f : -.016f,0,0}),
+                                       glm::vec3(.014f)),std::array{0u});
+            View view{{0,0,.1f},{0,0,0},.32f};
+            view.lighting.points=lamps;
+            view.lighting.skyLux=view.lighting.sunLux=0;
+            view.lighting.ev100=6;
+            view.cut=view.resetTransport=true;
+            require(renderer.render(view,world),"Missing open receiver");
+            view.cut=view.resetTransport=false;
+            std::array<DeformedVertex,4> direct{};
+            for (size_t i=0;i<direct.size();++i) {
+                auto p=geometry.vertices[i].position;
+                p.x+=offset;
+                p.y*=0x1p-26f;
+                direct[i]={p,{0,0,1}};
+            }
+            world.setDeformation(0,direct);
+            auto move=[&](float y) { return SkinTransform(glm::translate(glm::mat4(1),{offset,y,0})); };
+            world.setSkin(1,std::array{move(1),move(-1)});
+            require(renderer.render(view,world,image.name.c_str()),"Missing folded receiver");
+            require(renderer.sceneStats().skinnedVertices==(compute ? 4u : 0u),"Wrong folded pose backend");
+            const LinearCapture folded(image.name,128,64);
+            world.resetDeformation(0);
+            world.resetDeformation(1);
+            require(renderer.render(view,world,image.name.c_str()) && renderer.sceneStats().lampRays,
+                    "Missing animated lamp history");
+            const LinearCapture open(image.name,128,64);
+            require(open.rgb!=folded.rgb,"Reopening the receiver had no effect");
+            return open.rgb;
+        };
+        require(run(0)==run(48),"Collapsed triangles retained lamp energy");
+    }
+}
+
 // A changing transform warms both slots' pose and ray uploads without
 // a deformation-only replay. Freeze the transform, then animate with
 // no room for any new shadow, projection or motion table.
@@ -1444,6 +1509,7 @@ void checkSunMap() {
     volumePose();
     editedCoverage();
     partitionedHits();
+    collapsedReceivers();
     constrainedShadows();
     const auto model = panels(false);
     const auto geometry = model.geometry();

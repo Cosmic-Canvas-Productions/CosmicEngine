@@ -55,6 +55,13 @@ bool refineCoverage(inout RayContact hit, uint axis, float density, bool posed) 
 
 #ifdef COSMIC_CAPTURE_CARDS
 
+void clearReceiver(uint address, uint linkAddress) {
+    SurfaceSample empty = (SurfaceSample)0;
+    empty.diffuse = uncoveredTexel;
+    writeSurface(address,empty);
+    if (update.links != 0) captureBuffer.Store(linkAddress,0);
+}
+
 // Keep the direct solar term independent of the captured lamp irradiance.
 // Full capture and in-place updates must use the SAME stored receiver and
 // stratification, including on the two opposite faces of a thin material.
@@ -213,15 +220,16 @@ void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     bool posed = (map.y & movingCard) != 0;
     SurfaceSample texel;
     if (paired && !refineCoverage(hit,axis,density,posed)) {
-        texel = (SurfaceSample)0;
-        texel.diffuse = uncoveredTexel;
-        writeSurface(address,texel);
-        if (update.links != 0) captureBuffer.Store(linkAddress,0);
+        clearReceiver(address,linkAddress);
         return;
     }
     float alpha;
     RayMaterial m = resolveRayMaterial(hit,0,rcp(density),texel.position,alpha,
                                        paired && (offset & 1u) != 0,axis,posed);
+    if (posed && !any(m.face != 0)) {
+        clearReceiver(address,linkAddress);
+        return;
+    }
     const bool sheet = sheetKind(m.kind) && paired;
     float wet = sheet ? 0 : m.layer;
     if (wet > 0) m.n = normalize(lerp(m.n,m.face,wet*(1-grid[0].film.w)));

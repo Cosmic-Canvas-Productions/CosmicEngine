@@ -38,6 +38,17 @@ RayMaterial resolveRayMaterial(RayContact hit, float3 direction, float diameter,
     float3 e1 = mul(instance.world, float4(b.position - a.position, 0)).xyz;
     float3 e2 = mul(instance.world, float4(c.position - a.position, 0)).xyz;
     float3 plane = cross(e1, e2);
+    // A skinned triangle can close to a line or a point while its bind
+    // chart is still populated. Do not normalize its plane or sample the
+    // resulting gradients. A zero face signals an empty chart texel.
+    if (posed) {
+        float edge2 = max(dot(e1,e1),dot(e2,e2));
+        float area2 = dot(plane,plane);
+        if (!isfinite(area2) || !(area2 > (1e-14 * edge2) * edge2)) {
+            position = 0;
+            return (RayMaterial)0;
+        }
+    }
     float3 face = normalize(plane);
     position = mul(instance.world, float4(a.position * w.x + b.position * w.y + c.position * w.z, 1)).xyz;
     // Emission is one-sided and follows the original triangle winding.
