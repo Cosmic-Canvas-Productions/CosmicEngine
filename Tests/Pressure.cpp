@@ -6,8 +6,10 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <glm/ext/matrix_transform.hpp>
+#include <glm/gtc/constants.hpp>
 
 #include <chrono>
+#include <cmath>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -569,6 +571,68 @@ void checkPressure(unsigned workers, bool persist) {
 }
 
 namespace {
+// A square entirely inside the old single-sample ring and then its
+// complement. The center of the image sees the same area ratio at two
+// distances. Rotating a ray without changing its radius cannot measure it.
+void solarArea() {
+    constexpr unsigned side = 64;
+    constexpr float angle = .12f, halfSide = .43f;
+    const auto model = panels(true);
+    const auto geometry = model.geometry();
+    const auto programs = shaders(geometry);
+    File file;
+    file.name += ".exr";
+    RendererOptions opts;
+    opts.validate = true;
+    opts.optics = false;
+    opts.ambient = AmbientMode::Off;
+    opts.antialiasing = AntiAliasing::Off;
+    opts.path = RenderPath::Visibility;
+    opts.gi = GlobalIllumination::SurfaceCache;
+    opts.quality = RayQuality::Balanced;
+    opts.pipelineCacheDirectory = "SunMapPipelines";
+    for (auto mode : {RayMode::Automatic, RayMode::Software}) {
+        opts.rays = mode;
+        for (auto debug : {DebugView::SunReference, DebugView::FilteredSun}) {
+            opts.debug = debug;
+            Renderer renderer(OffscreenTarget{side,side},geometry,programs,opts);
+            for (float distance : {4.f,7.f}) for (bool opening : {false,true}) {
+                auto scene = model.createScene();
+                scene->add(0,glm::mat4(1),std::array{0u});
+                const float radius = distance*std::sin(angle);
+                const auto block = [&](float x, float y, float w, float h) {
+                    const auto m = glm::translate(glm::mat4(1),glm::vec3(x*radius,y*radius,distance));
+                    scene->add(1,glm::scale(m,glm::vec3(w*radius,h*radius,1)),std::array{0u});
+                };
+                if (opening) {
+                    for (float sign : {-1.f,1.f}) {
+                        block(sign*(halfSide+1),0,1,2);
+                        block(0,sign*(halfSide+1),halfSide,1);
+                    }
+                } else block(0,0,halfSide,halfSide);
+                View view{{0,0,.4f},{0,0,0},.2f,0};
+                view.lighting.daylight.direction = {0,0,1};
+                view.lighting.daylight.angularRadius = angle;
+                const int frames = debug == DebugView::FilteredSun ? 40 : 1;
+                for (int i = 0; i < frames; ++i) {
+                    view.cut = i==0;
+                    require(renderer.render(view,*scene,i+1==frames ? file.name.c_str() : nullptr),
+                            "Missing solar disk image");
+                }
+                const LinearCapture image(file.name,side,side);
+                double visible = 0;
+                for (unsigned y = 24; y < 40; ++y) for (unsigned x = 24; x < 40; ++x)
+                    visible += image.rgb[y*side+x].r/256;
+                const float fraction = 4*halfSide*halfSide/glm::pi<float>();
+                const float expected = opening ? fraction : 1-fraction;
+                std::cout << "Solar disk area " << visible << ", expected " << expected
+                          << ", distance " << distance << ", frames " << frames << '\n';
+                require(std::abs(visible-expected)<.04,"Single sun rays missed the center of the disk");
+            }
+        }
+    }
+}
+
 // A small moving receiver between fixed world-space bounds. Only
 // continuous motion can carry light across a submission boundary.
 // A changing transform warms both slots' pose and ray uploads without
@@ -1014,6 +1078,7 @@ void volumeBounce() {
 // both paths produce the same image, including a change in sun direction
 // and switching to the reference camera on the same renderer.
 void checkSunMap() {
+    solarArea();
     volumeBounce();
     volumePose();
     editedCoverage();

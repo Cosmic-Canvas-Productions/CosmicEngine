@@ -664,7 +664,7 @@ float4 gatherDirectPS(float4 position : SV_Position) : SV_Target {
         bool fixedSun = staticSunReceiver(p,position.xy);
         uint solarSamples = sunBudget(position.xy,rays,fixedSun);
         float radius = sourceSine();
-        if (solarSamples == 1 && rays == 2) {
+        if (solarSamples == 1) {
             // One disk sample at a fixed radius would never visit the
             // center. Stratify area independently of the angular rotation.
             float area = frac(sampleRotation(position.yx + 7) + float(camera.phase & 4095) * 0.754877666);
