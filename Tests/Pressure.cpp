@@ -1455,14 +1455,20 @@ void heldLighting() {
             std::swap(lights[1],lights[2]);
             view.lighting.sunLux=300;
         }
+        bool previousBend=false;
         std::vector<uint32_t> far;
         for (unsigned step=0;step<35;++step) {
             lights[suffix ? 2 : 1].position.x=.375f*std::abs(17.f-step);
-            const bool bend=step==1 || step==2 || step==30;
+            // Move a caster across the beam and back. Different points
+            // on the wall can reuse the fixed lights or need a new shadow
+            // even though the same mobile source reaches them all.
+            const bool crossing=step>=12 && step<=22;
+            const bool bend=step==1 || step==2 || crossing || step==30;
             if (bend) {
+                const float offset=crossing ? 1.6f-.24f*std::abs(17.f-step) : .001f*step;
                 std::array<DeformedVertex,4> pose{};
                 for (uint32_t i=0;i<4;++i)
-                    pose[i]={geometry.vertices[i].position+glm::vec3(.001f*step,0,0),{0,0,1}};
+                    pose[i]={geometry.vertices[i].position+glm::vec3(offset,0,0),{0,0,1}};
                 scene.setDeformation(0,pose);
             }
             const auto result=local.renderMappedDisplay(view,scene);
@@ -1475,7 +1481,8 @@ void heldLighting() {
                 require(stats.receiverLightCulling && stats.relitLights==1 && !stats.lampRays,
                         "Held poses lost local light culling");
             if (bend) require(stats.lampRays,"Moving character did not resume lamp sampling");
-            const bool settled=step>3 && step!=30 && step!=31;
+            const bool settled=step && !bend && !previousBend;
+            previousBend=bend;
             require(stats.reusedLightCount==(settled && order==Lamps::Suffix ? 2u : 0u),
                     "Unexpected stationary prefix across a pose, light order or memory limit");
         }
