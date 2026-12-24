@@ -31,6 +31,7 @@ private:
     std::shared_ptr<const DeformationLayout> layout;
     VkDeviceSize first{}, rest{}, bytes{};
     uint64_t sceneId{}, revision{}, historyRevision{};
+    uint64_t visibleRevision{}, visibilityRevision{}, topologyRevision{};
     VkDeviceSize directCapacity{}, directBytes{};
     bool gpu{}, packed{}, historyInitialized{}, foreignHistory{};
     VkPipeline skin{};

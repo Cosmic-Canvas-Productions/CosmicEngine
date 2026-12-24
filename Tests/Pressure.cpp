@@ -563,12 +563,14 @@ void poseHistory(unsigned workers, bool persist) {
                 points[i]={geometry.vertices[8+i].position+glm::vec3(dx,0,0),{0,0,1}};
             actors.setDeformation(2,points);
         };
+        float reversal{};
         const auto verify = [&](bool first) {
             require(renderer.render(view,actors,file.name.c_str()),"Missing shared pose field");
             const auto frame=LinearCapture(file.name,384,128);
             for (int i=0;i<4;++i) {
                 const auto pixel=frame.rgb[64*384+66+84*i];
                 const float speed=std::abs(pixel.r-.5f);
+                if (!first && i==0 && !reversal) reversal=speed;
                 std::cout << "Sibling " << i << " speed " << speed << " first " << first << '\n';
                 require((first && i%2) ? speed<.001f : speed>.03f,"Shared pose leaked motion to a new instance");
             }
@@ -588,6 +590,39 @@ void poseHistory(unsigned workers, bool persist) {
         verify(true);
         pose(0);
         verify(false);
+        // Park every copy of the skinned mesh while the direct mesh
+        // stays visible. Defer multiple palettes, then reveal without
+        // sending another pose. Only the new transform should move.
+        actors.setVisible(actor,false);
+        actors.setVisible(parked,false);
+        require(renderer.render(view,actors),"Missing parked actors");
+        for (auto dx : {.11f,.25f}) {
+            animate(actors,0,dx);
+            require(renderer.render(view,actors),"Missing hidden update");
+            const auto stats=renderer.sceneStats();
+            require(!stats.poseUploadBytes && !stats.poseVertices && !stats.skinnedVertices,
+                    "Parked skin reached the GPU");
+        }
+        actors.setVisible(actor,true);
+        require(renderer.render(view,actors,file.name.c_str()),"Missing pose catch-up");
+        require(renderer.sceneStats().poseUploadBytes>0,"Reveal did not upload the latest skin");
+        const auto revealed=LinearCapture(file.name,384,128);
+        require(std::abs(revealed.rgb[64*384+66].r-.5f)<.001f,"Parked animation produced velocity");
+        actors.setTransform(actor,place(-3.45f));
+        require(renderer.render(view,actors,file.name.c_str()),"Missing rigid step after reveal");
+        const auto shifted=LinearCapture(file.name,384,128);
+        require(std::abs(shifted.rgb[64*384+66].r-.5f)>.03f,"Reveal suppressed rigid motion");
+        result.insert(result.end(),revealed.rgb.begin(),revealed.rgb.end());
+        result.insert(result.end(),shifted.rgb.begin(),shifted.rgb.end());
+        // Returning from +.25 to bind must have the same velocity as
+        // the earlier reversal between +.125 and -.125. This detects a
+        // stream that copied the first parked pose or stale bind data.
+        animate(actors,0,0);
+        require(renderer.render(view,actors,file.name.c_str()),"Missing post-reveal pose");
+        const auto reset=LinearCapture(file.name,384,128);
+        require(std::abs(std::abs(reset.rgb[64*384+66].r-.5f)-reversal)<.001f,
+                "Reveal missed the last parked pose");
+        result.insert(result.end(),reset.rgb.begin(),reset.rgb.end());
 
         return result;
     };
@@ -817,6 +852,8 @@ void constrainedShadows() {
     const auto held = park(.33f);
     require(!held.capturedSurfaces && !held.raySceneBuilt && !held.shadowRendered,
             "Hidden-only pose restarted visible transport");
+    require(!held.poseUploadBytes && !held.poseVertices && !held.skinnedVertices,
+            "Parked vertex stream reached the GPU");
     if (renderer.canPathTrace()) {
         renderer.setPathTracing(true);
         const auto first = park(.33f), second = park(.11f);
@@ -827,7 +864,8 @@ void constrainedShadows() {
     world.setVisible(actor,true);
     const auto pixels = renderer.renderMappedDisplay(view,world);
     const std::vector<uint32_t> revealed(pixels.begin(),pixels.end());
-    require(renderer.sceneStats().capturedSurfaces,"Visible pose did not publish its new surface");
+    require(renderer.sceneStats().poseUploadBytes && renderer.sceneStats().capturedSurfaces,
+            "Visible pose did not publish its new surface");
     view.resetTransport=true;
     const auto cold = renderer.renderMappedDisplay(view,world);
     require(std::ranges::equal(revealed,cold),"A hidden pose was stale on reveal");

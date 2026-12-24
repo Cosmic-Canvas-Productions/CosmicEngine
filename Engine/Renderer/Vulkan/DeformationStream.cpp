@@ -270,6 +270,13 @@ void DeformationStream::prepare(Device& device, PoseFrame& frame, const RenderSc
     if (layout.get() != scene.deformation())
         throw std::invalid_argument("Scene and renderer must share the same deformation layout");
     frame.changed = layout && (revision != scene.deformationRevision() || (sceneId && sceneId != scene.id()));
+    // Animation can keep advancing on parked objects. Defer those
+    // writes until a visible change, reveal or new instance needs them.
+    // The uploaded revision stays behind, so the next update includes
+    // every deferred section even if it did not move again.
+    if (frame.changed && sceneId==scene.id() && visibleRevision==scene.visibleDeformationRevision() &&
+        visibilityRevision==scene.visibilityRevision() && topologyRevision==scene.topologyRevision())
+        frame.changed=false;
     if (!frame.changed) return;
     const auto total = directCapacity + sizeof(HierarchyNode) * cpu.refit.size();
     if (total && !frame.upload.handle) device.buffer(frame.upload,total,VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
@@ -345,12 +352,15 @@ void DeformationStream::submitted(const PoseFrame& frame, const RenderScene& sce
         historyInitialized = true;
         foreignHistory = sceneId && sceneId != scene.id();
         historyRevision = revision;
+        revision = scene.deformationRevision();
         stats.skinnedVertices = skinned;
         stats.poseVertices = uint32_t(directBytes/sizeof(Vertex))+skinned;
         stats.poseUploadBytes = directBytes+jointBytes;
     }
     sceneId = scene.id();
-    revision = scene.deformationRevision();
+    visibleRevision = scene.visibleDeformationRevision();
+    visibilityRevision = scene.visibilityRevision();
+    topologyRevision = scene.topologyRevision();
 }
 
 } // namespace cosmic::vk
