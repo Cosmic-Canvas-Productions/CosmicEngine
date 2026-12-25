@@ -77,11 +77,50 @@ The sample asks the exported player to save after an accepted change. `TryReques
 | --- | --- |
 | `item.Levels.Current` | ID of the current level. The project’s Start scene is 0. Check `Enabled` and `Contains(id)` before using a destination. |
 | `TryPrepare(id)` | Queue a background read after this batch of callbacks succeeds. One destination can be pending. Repeating the request for the same ID shares the work. |
+| `TryReplacePrefetch(id)` | Redirect an outstanding read to another permitted destination. The old work is cancelled and drains before the replacement begins. |
+| `CanEnter(id)` | Check whether the current scene can travel directly to this ID. `Contains(id)` checks registration only. |
 | `TryCancel()` | Withdraw an outstanding preparation before requesting entry. |
 | `TryEnter(id)` | From a fixed update or after physics, request entry after the current tick commits. The first accepted entry wins. Check `Result` and `LastTarget` in subsequent callbacks. |
+| `TryEnter(id, priority)` | Redirect a prefetch or supersede an entry of strictly lower priority this step. Ordinary entries have priority zero. The first request wins ties. `EntryPriority` exposes the provisional winner until commit. |
 | `item.Time.Tick` | Local simulation tick. Each new level starts at zero. |
 | `item.GameTick` | Total committed game ticks including earlier levels and restored time. A loading wait consumes no simulation ticks. |
-| `item.IsRestoring` | True at startup of the directly restored world. Use it when arrival should have a different effect from loading a save. |
+| `item.IsRestoring` | True at startup of a directly restored world or for a returned `ILevelState` component. New persistent participants initialize separately. |
+
+### Run adjacent districts together
+
+`Project.ComposeLevel` combines authored scenes into a single scene. All participating objects then share the simulation clock, lighting, solver, script assembly and asset provider. A game can bake a hub with two visible districts into a registered scene before export. A custom host can also call `PrepareLayeredLevel` and `ActivateLevel` during unregistered play to exchange the whole composition at a level boundary.
+
+```csharp
+LevelLayer[] layers = [
+    new(File.ReadAllBytes("Hub.scene.json")),
+    new(File.ReadAllBytes("East.scene.json"), 100000, Matrix4x4.CreateTranslation(80, 0, 0)),
+    new(File.ReadAllBytes("West.scene.json"), 200000, Matrix4x4.CreateTranslation(-80, 0, 0))
+];
+byte[] combined = Project.ComposeLevel(layers);
+ulong eastGate = layers[1].ObjectId(21);
+```
+
+Keep offsets stable across releases. Each source reserves the range from 1 through its highest assigned ID, including deleted objects, plus the offset. The composer rejects overlapping or overflowing ranges. It translates parent links and exposed object references within a district. Script, mesh and material IDs keep their project-wide meanings. Use the same ID mapping in any gameplay data that stores object IDs. Placement supports translation and rotation. It moves root transforms and rotates body velocities.
+
+The first layer owns the world settings and cameras. Opt in to another layer's cameras with `LevelLayerOptions.IncludeCameras`. Conflicting physics or environment settings require `UseHostSettings` on that layer. Source bytes and the resulting scene each share a 64 MiB limit across the composition. Validate the result against the project's assets and scripts as for any other scene. Exchanging a complete composition follows the usual level handoff rules. Existing solver and script instances retire.
+
+### Restrict direct travel
+
+The version 1 level list allows every pair of registered levels. To restrict travel, use a version 2 `Assets/Game.levels.json` with a directed route list for every origin. Zero represents Start. Include a self-edge to allow a reload, or an empty array for an ending with no departures. Reopen the project after editing this file.
+
+```json
+{
+  "cosmicLevels": 2,
+  "levels": [{"id": 11, "name": "West"}, {"id": 27, "name": "East"}],
+  "routes": [
+    {"from": 0, "to": [11, 27]},
+    {"from": 11, "to": [0]},
+    {"from": 27, "to": [0]}
+  ]
+}
+```
+
+In this example both districts must return to Start before entering the other district. The engine enforces the list for preparation and entry, including competing priorities. A host can inspect `project.CanTravel(from, to)`. Returning directly to a registered level from its checkpoint is still possible. An obsolete prefetch can be cancelled by the [compatible restore policy](Checkpoints.md). Studio preserves existing routes on rename and adds a disconnected row when registering a new destination.
 
 The old world keeps running while a prefetch finishes. Resizing the window or offscreen target during that time preserves the incoming texture uploads and pipelines. The renderer replaces only the incoming images sized to the old output, even if the current level draws at the new size first. A surface reconnect, format change or new allocation limit can still invalidate the prepared level. If entry comes first, interactive play can present the previous view while the new scene finishes loading. A failed read or startup leaves the previous world playable. A cleanup error after a successful switch belongs to the old scene. Check `LevelResult.CleanupFailed` before deciding whether to repeat anything that grants progress.
 
@@ -102,7 +141,9 @@ Agents can pass `recent` from 0 to 32 to `play_levels`. `last` contains the most
 
 ## Stream model assets by level
 
-For an imported model project with at least one registered destination, open **Build → Windows build profiles** and choose **Stream indexed levels**. The project still uses one shared model library. The export adds `Assets/Game.cindex` beside the regular `Game.cpack`. The index lists the model pages each saved scene can use, including hidden objects, material overrides and reusable objects. Leave the option off to use the original loader. The editor keeps its editable library in either mode.
+For an imported model or character project, open **Build → Windows build profiles** and choose **Stream indexed levels**. The project still uses one shared model library. The export adds `Assets/Game.cindex` beside the regular `Game.cpack`. The index lists the model pages each saved scene can use, including hidden objects, material overrides and reusable objects. Leave the option off to use the original loader.
+
+Character games keep the checked `Game.crig` motion data available throughout play. The index selects animated parts, rigid scenery and textures by scene. A camera-only menu needs no model pages in on-demand mode. A scene using a skin reserves a deformation range per pose slot. Automatic sizing scans every registered scene and counts independent controllers, any shared rest slot and the reserved copies of each pooled branch. Review reports a lower bound while controller information is unavailable. Export verifies the peak demand using compiled script metadata. The player enforces both the character and streaming upload and GPU ceilings, using the lower value in each case. Rig and pose solver limits are separate.
 
 You can also export the saved version of your game from the kit. Replace the paths with your project and a fresh destination.
 
@@ -114,24 +155,24 @@ You can also export the saved version of your game from the kit. Replace the pat
 
 | Control | Default | What it limits |
 | --- | ---: | --- |
-| CPU assets | 512 MiB | Live vertex, index, section, chart and pixel arrays. Shared pages count once. Allow enough for the union of any two scenes so a failed load can keep the current scene. |
+| CPU assets | 512 MiB | Live vertex, index, section, chart and pixel arrays. Shared pages count once. Allow enough for each individual scene and the union of each permitted pair. |
 | Upload | 512 MiB | Contiguous model data used to install a new graphics binding. This can coexist with CPU assets. |
 | GPU allocations | 2,048 MiB | Allocations tracked by the renderer. Replacing graphics can require both the old and new resources. Validate at your target resolution with the graphics modes you intend to use. |
 | Preload | 128 MiB | If the combined assets of all registered scenes fit here and within the CPU and upload limits, the player tries to install them together at startup. Zero requests per-level loading. |
 
 Use whole MiB. The first three limits range from 1 to 65,536. Preload ranges from 0 to 65,536. These controls exclude file metadata, script and solver memory, allocator overhead and memory allocated internally by the graphics driver. They do not cap total process memory or total VRAM.
 
-The player prints bytes for `largest`, `maxUpload`, `overlap` and `together` during `--verify-build`. These are the largest individual CPU payload, largest individual staging allocation, largest two-scene union and total reachable payload. For example, an overlap of 81,547,116 bytes needs at least 78 MiB. A total of 84,682,192 needs 81 MiB to preload. Verification checks the files and model bindings without a graphics device. It cannot prove a GPU budget will fit.
+The player prints bytes for `largest`, `maxUpload`, `overlap` and `together` during `--verify-build`. These are the largest individual CPU payload, largest individual staging allocation, largest permitted two-scene union and total reachable payload. For example, an overlap of 81,547,116 bytes needs at least 78 MiB. A total of 84,682,192 needs 81 MiB to preload. Verification checks the files and model bindings without a graphics device. It cannot prove a GPU budget will fit.
 
 Before committing an all-level preload, the Player tries to allocate the render targets, scene data, lighting, ray structures and requested capture buffer for the initial view. If that exceeds the GPU limit, it retries with only the required level before starting gameplay. Look for `Initial GPU budget requires per-level loading` in the diagnostic log. A direct checkpoint restore selects the saved level on retry.
 
 This check uses the initial scene before scripts run. A minimized window can defer allocation. Different effects in a saved scene, a resize, script-created objects, UI or later level changes can still need more memory. Test the actual transitions and the largest target resolution you plan to ship.
 
-During play, `--diagnostics` reports actual page reads, reused bytes, the active CPU selection, the payload high-water mark, upload bytes, tracked graphics allocations and graphics installation time at each successful crossing. `selected` is the logical size of the selected assets. `resident` counts CPU array bytes still needed by the installed binding. A full preload drops the source pixels and lighting charts after startup. If any installed material is emissive, the binding keeps the vertex, index and section data for all installed meshes so a later material assignment can make a different section emit. These arrays count against the CPU payload budget through level changes. A full preload without emissive materials retains zero array bytes. On demand, pages shared with the last installed selection can be reused. A destination that needs different bindings can still pause the game while the renderer installs them, especially with ray tracing. Use `TryPrepare` to get disk reads and CPU work out of the way early. Provide a visible model in Start for on-demand play.
+During play, `--diagnostics` reports actual page reads, reused bytes, the active CPU selection, the payload high-water mark, upload bytes, tracked graphics allocations and graphics installation time at each successful crossing. `selected` is the logical size of the selected assets. `resident` counts CPU array bytes still needed by the installed binding. A full preload drops the source pixels and lighting charts after startup. If any installed material is emissive, the binding keeps the vertex, index and section data for all installed meshes so a later material assignment can make a different section emit. These arrays count against the CPU payload budget through level changes. A full preload without emissive materials retains zero array bytes. On demand, pages shared with the last installed selection can be reused. A destination that needs different bindings can still pause the game while the renderer installs them, especially with ray tracing. Use `TryPrepare` to get disk reads and CPU work out of the way early.
 
-Save the streaming profile and choose **Review build**. Check any CPU, upload, GPU or preload limit reported by the review before choosing **Export**. Include the start scene and at least one other level in a model library project.
+Save the streaming profile and choose **Review build**. Check any CPU, upload, GPU or preload limit reported by the review before choosing **Export**. A game can consist of Start alone. A camera-only menu costs zero model bytes. On demand, unused pages retire when that screen takes over. The renderer still needs graphics memory for presentation.
 
-A client with `-AllowProjectExport` can copy `streamingDefaults` from `studio_export_info` into the optional `streaming` object of `studio_export_game`. Send all four integer fields `assetMiB`, `uploadMiB`, `gpuMiB` and `preloadMiB` along with the exact `revision` and `sources`. Omit `streaming` for a regular build. Both paths create a new folder. The player reads the chosen limits from its verified manifest and refuses command-line overrides. Pass `measureStreaming=true` to `studio_export_info` for `streamingCosts`. The response lists the exact bytes, the IDs that determine each minimum and the four rounded limits `minimumAssetMiB`, `minimumUploadMiB`, `preloadAssetMiB` and `preloadUploadMiB`. Measurement runs without compiling the project or writing a player. GPU capacity still requires a play test.
+A client with `-AllowProjectExport` can copy `streamingDefaults` from `studio_export_info` into the optional `streaming` object of `studio_export_game`. Send all four integer fields `assetMiB`, `uploadMiB`, `gpuMiB` and `preloadMiB` along with the exact `revision` and `sources`. Omit `streaming` for a regular build. Both paths create a new folder. The player reads the chosen limits from its verified manifest and refuses command-line overrides. Pass `measureStreaming=true` to `studio_export_info` for `streamingCosts`. The response lists bytes, the IDs that determine each minimum and four rounded limits `minimumAssetMiB`, `minimumUploadMiB`, `preloadAssetMiB` and `preloadUploadMiB`. Check `uploadIsLowerBound` when using automatic pose capacity. Measurement runs without compiling the project or writing a player. GPU capacity still requires a play test.
 
 ## Decide where a value belongs
 
@@ -139,11 +180,14 @@ A client with `-AllowProjectExport` can copy `streamingDefaults` from `studio_ex
 | --- | --- |
 | One script component | A field on the behaviour. Implement `ISaveState` on the behaviour for checkpoint data. |
 | One active scene | `item.Shared<T>()` for script coordination scoped to that world. |
+| Return to the same level | Implement `ILevelState` for doors, switches or other persistent changes that belong to an individual scene. |
 | Across the levels of one game | A public unmanaged struct marked `[GameState(id)]`, implementing `ISaveState`. Access by reference with `item.GameState<T>()`. |
 
 A shared value is copied for the incoming level after the requesting tick commits. If the new level fails to start, its provisional changes are discarded. Keep IDs stable, nonzero and unique within game values. They are separate from script IDs. Use explicit serialization, a version and a reader for each supported older layout. Adding or removing a required record can make existing saves incompatible. Test migrations on copies of real saves.
 
-This build accepts up to 256 game values, 16 KiB per value and 256 KiB combined. The limits apply to the in-memory values. Save storage has separate limits. Use fixed-size value fields without managed references, pointers or native handles. A value may expose up to 64 public instance fields with `[Observe(id)]`. The supported types are `bool`, `int`, `uint`, `long`, `ulong`, `float`, `double` and `Vector3`. Keep numbers finite. Only marked fields are sent to the progress view.
+The default budget allows 256 game values, 16 KiB per value and 256 KiB combined. Use an assembly declaration such as `[assembly: GameStateLimits(512, 32768, 1048576)]` to change it. Upper bounds are 4,096 types, 65,535 bytes per type and 64 MiB total. A host can further restrict the incoming copy with `LevelBudget.GameStateBytes`. The limits apply to the in-memory values. Save storage has separate limits. Use fixed-size value fields without managed references, pointers or native handles. A value may expose up to 64 public instance fields with `[Observe(id)]`. The supported types are `bool`, `int`, `uint`, `long`, `ulong`, `float`, `double` and `Vector3`. Keep numbers finite. Only marked fields are sent to the progress view.
+
+The [courier travel check](../Tests/Managed/StudioChecks/CompanionTravel.cs) carries a flying companion and inventory between districts. Store a [spawn continuation](Checkpoints.md#continue-moving-actors) in a game value, then resume it from `OnReady` in the destination. A template ID belongs to one scene. If the destination uses a different ID, bind its corresponding template through an exposed reference and explicitly map the saved ID to that reference. Reject the arrival if a required template or pool slot is unavailable. The live world keeps its original companion and inventory if the candidate fails.
 
 The progress window shows one page at a time. Turn **Live updates** off to keep a reading and choose **Refresh** to sample again. Pin a page before travel to compare it afterwards, including after a checkpoint restore. Changing pages or rebuilding scripts clears the pin.
 

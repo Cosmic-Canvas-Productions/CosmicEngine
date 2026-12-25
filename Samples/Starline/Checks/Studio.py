@@ -40,8 +40,8 @@ class Agent:
             if save: command.append('--allow-level-writes')
             if export: command.append('--allow-project-export')
         else:
-            command+=['--scene',str(assets/'Game.scene.json'),'--library',str(assets/'Game.cpack'),
-                      '--motion',str(assets/'Game.crig'),'--pose-slots','1','--audio',str(assets/'Audio/Game.caudio'),
+            command+=['--scene',str(assets/'Game.scene.json'),'--library',str(assets/'Game.library.json'),
+                      '--character-source','--pose-slots','1','--audio',str(assets/'Audio/Game.caudio'),
                       '--scripts',str(project.parent/'bin/Release/net10.0/Game.dll'),'--stdio']
         self.process = subprocess.Popen(command,
             stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=self.log,

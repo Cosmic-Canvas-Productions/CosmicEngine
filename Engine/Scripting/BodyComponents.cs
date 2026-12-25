@@ -6,7 +6,7 @@ namespace Cosmic;
 public readonly record struct BodyEdit(ulong ObjectId, BodyDefinition? Body);
 
 // Keep one nullable reference on each inspected or newly created object.
-// Ordinary transforms do not need space for eighty bytes of physics data.
+// Ordinary transforms do not need storage for physics data.
 internal sealed record StoredBody(BodyDefinition Value);
 
 internal static unsafe partial class Native
@@ -23,23 +23,20 @@ internal static unsafe partial class Native
         public Vector3 Size, Linear, Angular;
         public float Mass, Friction, Restitution, LinearDamping, AngularDamping, GravityFactor;
 
-        internal static RigidBody Pack(in BodyDefinition value) => new()
+        public nint Geometry;
+
+        internal static RigidBody Pack(in BodyDefinition value,BodyPins pins) => new()
         {
             Motion=value.Motion, Shape=value.Shape.Kind, Flags=value.Flags, Layer=value.Layer, Mask=value.Mask,
             Size=value.Shape.Size, Linear=value.LinearVelocity, Angular=value.AngularVelocity,
             Mass=value.Mass, Friction=value.Friction, Restitution=value.Restitution,
-            LinearDamping=value.LinearDamping, AngularDamping=value.AngularDamping, GravityFactor=value.GravityFactor
+            LinearDamping=value.LinearDamping, AngularDamping=value.AngularDamping, GravityFactor=value.GravityFactor,
+            Geometry=pins.Pack(value)
         };
 
         internal readonly BodyDefinition Read()
         {
-            var shape = (ColliderKind)Shape switch
-            {
-                ColliderKind.Box => Collider.Box(Size),
-                ColliderKind.Sphere => Collider.Sphere(Size.X),
-                ColliderKind.Capsule => Collider.Capsule(Size.X,Size.Y),
-                _ => throw new InvalidOperationException("Unknown collider type")
-            };
+            var shape=Native.Geometry.Shape(Geometry,(ColliderKind)Shape,Size);
             var body = Motion switch
             {
                 BodyMotion.Static => BodyDefinition.Static(shape),
@@ -47,7 +44,7 @@ internal static unsafe partial class Native
                 BodyMotion.Dynamic => BodyDefinition.Dynamic(shape,Mass),
                 _ => throw new InvalidOperationException("Unknown body motion")
             };
-            return body with
+            return Native.Geometry.Attach(Geometry,body) with
             {
                 Flags=Flags, Layer=Layer, Mask=Mask, LinearVelocity=Linear, AngularVelocity=Angular,
                 Friction=Friction, Restitution=Restitution, LinearDamping=LinearDamping,
@@ -69,8 +66,8 @@ internal static unsafe partial class Native
         public ulong Object;
         public uint Present, Reserved;
         public RigidBody Settings;
-        internal static BodyChange Pack(ulong id, BodyDefinition? value) => value is BodyDefinition body ?
-            new() { Object=id, Present=1, Settings=RigidBody.Pack(in body) } : new() { Object=id };
+        internal static BodyChange Pack(ulong id, BodyDefinition? value,BodyPins pins) => value is BodyDefinition body ?
+            new() { Object=id, Present=1, Settings=RigidBody.Pack(in body,pins) } : new() { Object=id };
     }
 
     [LibraryImport(Library)]
@@ -82,7 +79,8 @@ public sealed unsafe partial class Project
     // Null removes the authored body. The solver is only needed on Play.
     public void SetBody(Revision expected, ulong id, BodyDefinition? body)
     {
-        var item = Native.BodyChange.Pack(id,body);
+        using var pins=new Native.BodyPins();
+        var item = Native.BodyChange.Pack(id,body,pins);
         lock (gate) Native.Check(Native.cosmic_set_bodies(owner,expected,&item,1));
     }
 
@@ -91,10 +89,11 @@ public sealed unsafe partial class Project
     {
         if (changes.Length is < 1 or > 1024) throw new ArgumentOutOfRangeException(nameof(changes));
         if (changes.Length==1) { SetBody(expected,changes[0].ObjectId,changes[0].Body); return; }
+        using var pins=new Native.BodyPins();
         using var buffer = new CommandBuffer<Native.BodyChange>(changes.Length);
         var items=buffer.Data;
         for (int i=0; i<items.Length; ++i)
-            items[i]=Native.BodyChange.Pack(changes[i].ObjectId,changes[i].Body);
+            items[i]=Native.BodyChange.Pack(changes[i].ObjectId,changes[i].Body,pins);
         lock (gate)
         {
             fixed (Native.BodyChange* rows=items)
@@ -117,16 +116,33 @@ public sealed unsafe partial class Project
         lock (ScriptGate) return LivePhysics(expected)?.Stats;
     }
 
+    /// <summary>Inspect the last published pose, including dormant pool members.
+    /// This read does not expose a handle to the registration or its next activation.</summary>
     public bool TryReadBody(Revision expected, ulong id, out BodyPose pose)
     {
         lock (ScriptGate)
         {
-            if (LivePhysics(expected) is { } world && world.Find(id,out var body))
+            if (LivePhysics(expected) is { } world && world.Find(id,out var body,registration:true))
             {
                 pose=world.Pose(body);
                 return true;
             }
             pose=default;
+            return false;
+        }
+    }
+
+    /// <summary>Inspect the immutable registration, including script-created and suspended bodies.</summary>
+    public bool TryReadBodyDefinition(Revision expected,ulong id,out BodyDefinition definition)
+    {
+        lock (ScriptGate)
+        {
+            if (LivePhysics(expected) is { } world && world.Find(id,out var body,registration:true))
+            {
+                definition=world.Definition(body);
+                return true;
+            }
+            definition=default;
             return false;
         }
     }

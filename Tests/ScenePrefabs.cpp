@@ -1,6 +1,7 @@
 #include "AllocationProbe.hpp"
 #include "SceneFixture.hpp"
 #include <Scene/Session.hpp>
+#include <Scene/Placement.h>
 
 #include <algorithm>
 #include <array>
@@ -62,6 +63,18 @@ Document destination() {
 }
 
 void roundTrip() {
+    {
+        auto source=branch();
+        auto& camera=source.objects.back().camera.value();
+        camera.projection={.0125f,450,0,1.6f};
+        camera.output=CameraOutput::Primary;
+        camera.priority=7;
+        Session editor(source);
+        const auto shot=editor.capturePrefab(editor.revision(),editor.world().find(900),identity());
+        const auto data=shot.encode();
+        check(data.contains(R"("cosmicPrefab": 3)") &&
+              Prefab::decode(data).objects().back().camera==camera,"Prefab camera projection did not round-trip");
+    }
     const auto encoded=capture().encode();
     check(encoded.find("physics")==std::string::npos && encoded.find("18446744073709551615")==std::string::npos,
           "Prefab retained scene-scoped state");
@@ -206,7 +219,7 @@ void malformed() {
         } while (all && at!=std::string::npos);
         reject([&]{(void)Prefab::decode(bad);});
     };
-    invalid("\"cosmicPrefab\": 1","\"cosmicPrefab\": 3");
+    invalid("\"cosmicPrefab\": 1","\"cosmicPrefab\": 9");
     invalid("\"cosmicPrefab\": 1","\"cosmicPrefab\": 1,\"cosmicPrefab\": 1");
     invalid("\"cosmicPrefab\": 1","\"cosmicPrefab\": 1,\"unknown\": false");
     invalid("\"project\": \"01","\"project\": \"00");
@@ -335,6 +348,43 @@ void rejection() {
     check(exhausted.world().size()==3 && !exhausted.canUndo(),"Partial ID assignment");
 }
 
+void modelLighting() {
+    const auto model=Prefab::fromModel(identity(),Document{},7);
+    check(model.objects().size()==1 && !model.objects()[0].mesh && !model.objects()[0].light,
+          "An image-only source needs a group, without a proxy or local light");
+    reject([&]{(void)Prefab::fromModel(identity(),Document{});});
+    reject([]{(void)EnvironmentSettings::imageBased(0);});
+    const std::array copies{PrefabPlacement{}};
+    Document initial{1};
+    initial.objects.push_back({{1,0,pose(0)},"Camera",{},Camera{}});
+    Session s(initial);
+    const auto revision=s.revision();
+    const auto added=s.instantiate(revision,model,copies,{},7);
+    const auto expected=EnvironmentSettings::imageBased(7);
+    check(added.first==2 && s.document().environment==expected && expected.sunLux==0 &&
+          expected.skyLux==1 && expected.skyTint==glm::vec3(1) && expected.metering==MeterMode::Automatic &&
+          Document::decode(s.document().encode()).environment==expected,"Model lost source lighting");
+    reject([&]{(void)s.instantiate(revision,model,copies,{},8);});
+    check(s.document().environment==expected && s.document().objects.size()==2,"Stale placement edited a sky");
+    s.undo(s.revision());
+    check(!s.document().environment && s.document().objects.size()==1 && !s.canUndo(),
+          "Undo left a source environment behind");
+    s.redo(s.revision());
+    check(s.document().environment==expected && s.document().objects.size()==2,
+          "Redo did not restore the model and its light together");
+    s.instantiate(s.revision(),model,copies,{},8);
+    check(s.document().environment==expected,"Another model silently replaced the environment");
+    initial.environment.emplace().sunLux=14500;
+    Session lit(initial);
+    lit.instantiate(lit.revision(),model,copies,{},7);
+    check(lit.document().environment==initial.environment,"Changed explicit lighting on an empty scene");
+    initial.environment.reset();
+    initial.objects[0].light.emplace();
+    Session local(initial);
+    local.instantiate(local.revision(),model,copies,{},7);
+    check(!local.document().environment,"Model changed an illuminated scene");
+}
+
 void modelAssembly() {
     Document doc{5};
     doc.objects.push_back({{2,5,pose(0,8)},"A",Mesh{8,{32,33}}});
@@ -384,8 +434,22 @@ void modelAssembly() {
     bad([](auto& d){d.objects[0].transform.parent=UINT64_MAX;});
     bad([](auto& d){d.objects[4].transform.parent=2;});
     bad([](auto& d){d.objects[1].transform.parent=4;});
-    bad([](auto& d){for (auto& object:d.objects) object.mesh.reset();});
-    bad([](auto& d){d.objects[0].light->radius=0;});
+    // A forest without any payload is invalid. Authored lights or
+    // disabled cameras are independently useful model components.
+    bad([](auto& d){for (auto& object:d.objects) {object.mesh.reset();object.light.reset();}});
+    auto rig=doc;
+    for (auto& object:rig.objects) object.mesh.reset();
+    const auto lamps=Prefab::decode(Prefab::fromModel(identity(),rig).encode());
+    check(lamps.objects().size()==6 && lamps.objects()[4].light==doc.objects[0].light &&
+          lamps.objects()[3].light==doc.objects[3].light &&
+          std::ranges::none_of(lamps.objects(),[](const auto& row){return bool(row.mesh);}),
+          "Lost a light-only prefab or synthesized a mesh");
+    for (auto& object:rig.objects) object.light.reset();
+    rig.objects[0].camera.emplace().output=CameraOutput::Disabled;
+    const auto camera=Prefab::decode(Prefab::fromModel(identity(),rig).encode());
+    check(camera.objects()[4].camera==rig.objects[0].camera && camera.objects()[4].transform.parent==3,
+          "Camera-only prefab lost its inactive camera or parent");
+    bad([](auto& d){d.objects[0].light->radius=-.1f;});
     bad([](auto& d){d.objects[0].camera=Camera{};});
     bad([](auto& d){d.objects[0].scripts={1};});
     bad([](auto& d){d.objects[0].scriptFields=ScriptFields({{1,1,1.f}});});
@@ -401,9 +465,169 @@ void modelAssembly() {
     chain.objects.reserve(depth);
     for (uint32_t i=depth; i; --i) chain.objects.push_back({{i,i-1,pose(1)},"Joint"});
     chain.objects.front().mesh=Mesh{8,{32,33}};
+    chain.objects.front().nodeFlags=Object::unhoverable;
     auto deep=Prefab::fromModel(identity(),std::move(chain));
     check(deep.objects().size()==depth+1 && deep.objects().back().mesh.has_value() &&
           deep.objects().back().transform.parent==depth,"Deep model changed links");
+    check(Prefab::decode(deep.encode()).objects().back().nodeFlags==Object::unhoverable,
+          "Large model lost the last node's authored flags");
+}
+
+void modelNodeState() {
+    Document source{2};
+    source.objects.push_back({{2,1},"Mesh",Mesh{8,{32,33}}});
+    source.objects.push_back({{1,0},"Pivot"});
+    source.objects[0].nodeFlags=Object::unselectable;
+    source.objects[1].nodeFlags=Object::hidden|Object::unhoverable;
+    const auto serialized=Prefab::fromModel(identity(),source).encode();
+    const auto before=Prefab::decode(serialized);
+    check(serialized.contains(R"("cosmicPrefab": 8)") && before.encode()==serialized &&
+          !before.objects()[0].nodeFlags && before.objects()[1].nodeFlags==source.objects[1].nodeFlags &&
+          before.objects()[2].nodeFlags==source.objects[0].nodeFlags,"Model flags moved to the wrong node");
+    auto legacy=serialized;
+    constexpr std::string_view version=R"("cosmicPrefab": 8)";
+    legacy[legacy.find(version)+version.size()-1]='7';
+    reject([&]{(void)Prefab::decode(legacy);});
+    Session partial(Document{});
+    const auto added=partial.instantiate(partial.revision(),before,std::array{PrefabPlacement{},PrefabPlacement{}});
+    check(added.first==1 && added.stride==3 &&
+          partial.capturePrefab(partial.revision(),partial.world().find(4),identity()).encode()==serialized,
+          "Prefab placement or capture lost authored node flags");
+    auto local=partial.document();
+    // Independently customize selection on the pivot and visibility on
+    // its child before updating the source model in both placements.
+    local.objects[1].nodeFlags|=Object::unselectable;
+    local.objects[2].nodeFlags|=Object::hidden;
+    Session placed(local);
+    source.objects[0].nodeFlags=0;
+    source.objects[1].nodeFlags=Object::unhoverable;
+    const auto after=Prefab::fromModel(identity(),source);
+    const auto replace=[&](PrefabPolicy policy) {
+        return placed.updatePrefabs(placed.revision(),before,after,std::array<ObjectId,2>{1,4},{},policy,{},{});
+    };
+    const auto preview=replace(PrefabPolicy::Preview);
+    check(!preview.applied && !preview.conflicts && preview.objects==4 && placed.document().encode()==local.encode(),
+          "Preview skipped an authored flag change or edited the document");
+    const auto changed=replace(PrefabPolicy::Abort);
+    const auto& rows=placed.document().objects;
+    check(changed.applied && !changed.conflicts && changed.objects==4 &&
+          rows[1].nodeFlags==(Object::unselectable|Object::unhoverable) && rows[2].nodeFlags==Object::hidden &&
+          rows[4].nodeFlags==Object::unhoverable && !rows[5].nodeFlags,
+          "Model update discarded a local flag override or leaked it across placements");
+    const auto updated=placed.document().encode();
+    const auto stamp=placed.revision();
+    check(!replace(PrefabPolicy::Abort).objects && placed.revision()==stamp,"Repeated flag update added history");
+    placed.undo(placed.revision());
+    check(placed.document().encode()==local.encode(),"Flag-only model update lost its undo state");
+    placed.redo(placed.revision());
+    check(placed.document().encode()==updated,"Flag-only model update lost its redo state");
+}
+
+void restoreNodeData() {
+    Document source{4};
+    source.objects.push_back({{1,0},"Assembly"});
+    source.objects.push_back({{2,1},"Rig"});
+    source.objects.push_back({{3,2},"Lens",{},Camera{}});
+    source.objects.push_back({{4,1},"Flag",Mesh{8,{32,33}}});
+    source.objects[1].mount=ActorMount({9,0,pose(0),ActorNode::Kind::Controller});
+    source.objects[2].mount=ActorMount({9,1,pose(2),ActorNode::Kind::Track});
+    source.objects[2].nodeFlags=Object::unselectable;
+    source.objects[3].nodeFlags=Object::hidden|Object::unhoverable;
+    // The creation ABI has single-precision angles and no projector, doors,
+    // tint or ramps. Restore the exact lamp even on a mixed mesh/light row.
+    auto& lamp=source.objects[3].light.emplace();
+    lamp.innerRadians=.08726646259971647;
+    lamp.outerRadians=.3141592653589793;
+    lamp.projectionMaterial=23;
+    lamp.emission.controls.barnDoors=true;
+    lamp.emission.controls.shadowColor={.25f,.5f,.75f};
+    lamp.emission.controls.fogIntensity=.13f;
+    lamp.emission.falloff.farEnabled=true;
+    lamp.emission.falloff.farStart=4;
+    lamp.emission.falloff.farEnd=7;
+    auto& mesh=*source.objects[3].mesh;
+    mesh.motion=MotionComponent(MeshMotion{});
+    mesh.attributes=InstanceAttributes({{"_TAG",cosmic::attributes::ChannelScalar::UInt8,1,1,false,{183}}},
+                                       InstancePose{pose(7),true});
+    Session original(source);
+    const auto prefab=original.capturePrefab(original.revision(),original.world().find(1),identity());
+    check(cosmic::scene::detail::placementData(capture()).empty(),"Ordinary placement allocated extra data");
+    const auto data=cosmic::scene::detail::placementData(prefab);
+    std::vector<Creation> rows;
+    std::vector<ObjectId> ids;
+    for (const auto& member:prefab.objects()) {
+        auto row=member;
+        ids.push_back(row.transform.id);
+        row.transform.id=0;
+        row.mount={};
+        row.nodeFlags=0;
+        if (row.light) {
+            row.light->innerRadians=float(row.light->innerRadians);
+            row.light->outerRadians=float(row.light->outerRadians);
+            row.light->emission.controls={};
+            row.light->emission.falloff={};
+            row.light->projectionMaterial=0;
+        }
+        if (row.mesh) {
+            row.mesh->attributes={};
+            row.mesh->motion={};
+        }
+        rows.push_back({std::move(row)});
+    }
+    Session recovered(Document{4});
+    auto restore=[&](std::string_view input) {
+        auto prepared=rows;
+        cosmic::scene::detail::restorePlacementData(prepared,input);
+        recovered.restoreObjects(recovered.revision(),std::move(prepared),ids);
+    };
+    auto failure=[&](std::string invalid) {
+        const auto initial=recovered.revision();
+        reject([&]{restore(invalid);});
+        check(initial==recovered.revision() && !recovered.canUndo() && !recovered.world().size(),
+              "Damaged placement published a partial restore");
+    };
+    failure(data.substr(0,data.size()/2));
+    failure("[]");
+    failure(R"([null,null,null,{"visible":0}])");
+    failure(R"([null,null,null,{"scripts":["12"]}])");
+    failure(R"([{"mesh":{"asset":"8"}},null,null,null])");
+    auto mismatched=data;
+    mismatched.replace(mismatched.find(R"("8")"),3,R"("7")");
+    failure(mismatched);
+    failure(R"([{"light":{}},null,null,null])");
+    auto altered=data;
+    constexpr std::string_view key=R"("innerRadians":)";
+    const auto field=altered.find(key);
+    check(field!=std::string::npos,"Missing native spotlight angles");
+    const auto angle=field+key.size();
+    altered.replace(angle,altered.find(',',angle)-angle,"0.0625");
+    failure(altered);
+    {
+        const auto mixed=std::ranges::find_if(rows,[](const auto& row){return row.object.mesh && row.object.light;});
+        check(mixed!=rows.end(),"Missing combined lamp and mesh row");
+        const auto slot=static_cast<size_t>(mixed-rows.begin());
+        auto parts=rows;
+        parts[slot].object.mesh.reset();
+        cosmic::scene::detail::restorePlacementData(parts,data,cosmic::scene::detail::PlacementPart::Light);
+        check(parts[slot].object.light==lamp && !parts[slot].object.mesh && !parts[slot].object.nodeFlags,
+              "Light restore lost precision or changed another component");
+        parts=rows;
+        parts[slot].object.light.reset();
+        cosmic::scene::detail::restorePlacementData(parts,data,cosmic::scene::detail::PlacementPart::Mesh);
+        check(!parts[slot].object.light && parts[slot].object.mesh->motion,
+              "Mesh restore required or changed an unrelated lamp");
+    }
+    restore(data);
+    auto checkResult=[&] {
+        auto result=recovered.capturePrefab(recovered.revision(),recovered.world().find(1),identity());
+        check(result.encode()==prefab.encode() && cosmic::scene::detail::placementData(result)==data,
+              "Member restore changed flags, actor links or instance data");
+    };
+    checkResult();
+    recovered.undo(recovered.revision());
+    check(!recovered.world().size(),"Restoration required more than one undo");
+    recovered.redo(recovered.revision());
+    checkResult();
 }
 
 void bodies() {
@@ -621,6 +845,9 @@ int main() {
         malformed();
         rejection();
         modelAssembly();
+        modelLighting();
+        modelNodeState();
+        restoreNodeData();
         bodies();
         auto faults=allocationFaults(false)+allocationFaults(true);
         scale();

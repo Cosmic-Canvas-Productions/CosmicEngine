@@ -35,9 +35,67 @@ void publishNew(const std::filesystem::path& staged, const std::filesystem::path
 #endif
 }
 
+void publishNewPair(const std::filesystem::path& staged,const std::filesystem::path& destination,
+                    const std::filesystem::path& companion,const std::filesystem::path& companionTarget) {
+#if defined(_WIN32)
+    // Keep an open handle to our companion through both renames. This
+    // also works on volumes without hard links. Rollback by handle cannot
+    // delete an unrelated file that later acquires the companion name.
+    const auto path=fileIoPath(companion);
+    const auto file=CreateFileW(path.c_str(),DELETE,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+                                nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if (file==INVALID_HANDLE_VALUE) {
+        const std::error_code error(int(GetLastError()),std::system_category());
+        throw std::filesystem::filesystem_error("Cannot protect staged companion",companion,error);
+    }
+    struct Close {
+        HANDLE handle;
+        ~Close(){CloseHandle(handle);}
+    } close{file};
+    publishNew(companion,companionTarget);
+    try {
+        publishNew(staged,destination);
+    } catch (...) {
+        FILE_DISPOSITION_INFO removal{TRUE};
+        if (!SetFileInformationByHandle(file,FileDispositionInfo,&removal,sizeof(removal))) {
+            const std::error_code error(int(GetLastError()),std::system_category());
+            throw std::filesystem::filesystem_error("Publication failed and companion rollback failed",companionTarget,error);
+        }
+        throw;
+    }
+#else
+    std::filesystem::create_hard_link(companion,companionTarget);
+    try {
+        publishNew(staged,destination);
+    } catch (...) {
+        std::error_code ec;
+        if (std::filesystem::equivalent(companion,companionTarget,ec))
+            std::filesystem::remove(companionTarget,ec);
+        throw;
+    }
+    std::error_code ignored;
+    std::filesystem::remove(companion,ignored);
+#endif
+}
+
 void publishNewDirectory(const std::filesystem::path& staged, const std::filesystem::path& destination) {
 #if defined(_WIN32)
-    publishNew(staged,destination);
+    // A brief read of a staged child can return ACCESS_DENIED on the
+    // directory rename. A reader of the directory itself can return a
+    // sharing violation. Allow eight waits totaling 255 ms. Every attempt
+    // uses the same atomic no-replace move, including after a collision.
+    const auto source=fileIoPath(staged);
+    const auto target=fileIoPath(destination);
+    for (unsigned attempt=0;;++attempt) {
+        if (MoveFileExW(source.c_str(),target.c_str(),MOVEFILE_WRITE_THROUGH)) return;
+        const DWORD code=GetLastError();
+        const bool busy=code==ERROR_ACCESS_DENIED || code==ERROR_SHARING_VIOLATION || code==ERROR_LOCK_VIOLATION;
+        if (!busy || attempt==8 || GetFileAttributesW(target.c_str())!=INVALID_FILE_ATTRIBUTES ||
+            GetLastError()!=ERROR_FILE_NOT_FOUND)
+            throw std::filesystem::filesystem_error("Cannot publish project",staged,destination,
+                                                    std::error_code(int(code),std::system_category()));
+        Sleep(1u<<attempt);
+    }
 #elif defined(__linux__) && defined(SYS_renameat2)
     if (syscall(SYS_renameat2,AT_FDCWD,staged.c_str(),AT_FDCWD,destination.c_str(),RENAME_NOREPLACE) != 0)
         throw std::filesystem::filesystem_error("Cannot publish project",staged,destination,

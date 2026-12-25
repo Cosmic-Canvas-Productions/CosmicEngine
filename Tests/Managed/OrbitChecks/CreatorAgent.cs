@@ -51,8 +51,24 @@ internal static partial class Checks
             file.Save("Empty",JsonDocument.Parse(await info).RootElement);
             file.CheckPin();
             string Input(string path)=>Path.Combine(file.Root,"Incoming",Path.GetFileName(path));
-            File.Copy(file.Art,Input(file.Art));
-            foreach (var clip in file.Sounds) File.Copy(clip.File,Input(clip.File));
+            string[] Listing()=>Directory.EnumerateFiles(Path.Combine(file.Root,"Incoming"),"*",SearchOption.AllDirectories)
+                .Select(p=>Path.GetRelativePath(Path.Combine(file.Root,"Incoming"),p)).Order(StringComparer.Ordinal).ToArray();
+            var initial=Listing();
+            Require(initial.All(name=>name==".gitkeep"),"Expected an empty Incoming folder.");
+            var files=file.Sounds.Select(clip=>clip.File).Append(file.Art).ToArray();
+            foreach (var sourcePath in files) File.Copy(sourcePath,Input(sourcePath));
+            // The verification harness, outside the Studio protocol, created
+            // this empty project and supplied these authoring inputs.
+            var incoming=Listing().Except(initial).ToArray();
+            Require(incoming.SequenceEqual(files.Select(Path.GetFileName).Order(StringComparer.Ordinal)) &&
+                files.All(path=>File.ReadAllBytes(path).AsSpan().SequenceEqual(File.ReadAllBytes(Input(path)))),
+                "Unexpected staged inputs.");
+            file.Save("BeforeMcp",new
+            {
+                project="Cosmic.Tools --create-studio-project",initial,incoming,inputs="Inputs.json",
+                authoredExamples=new[]{"Skipper.cs","Voyage.cui"},fixture="Layout, lane route, camera and placement data",
+                sourceConflict="One external comment edit after studio_create_script"
+            });
             await using var a=await ConnectCreator(file,true,cancel);
             Require((await a.State()).GetProperty("objectCount").GetInt32()==0,"Expected an empty project.");
             file.Pass("Empty installed project and scoped grants",await a.Call("studio_project"));

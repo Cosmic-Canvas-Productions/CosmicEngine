@@ -1,0 +1,497 @@
+; FBX 7.4.0 project file
+FBXHeaderExtension: {
+    FBXHeaderVersion: 1003
+    FBXVersion: 7400
+}
+GlobalSettings: {
+    Properties70: {
+        P: "UnitScaleFactor", "double", "Number", "",100
+    }
+}
+Objects: {
+    Geometry: 1, "Geometry::Card", "Mesh" {
+        Vertices: *9 { a: 0,0,0,1,0,0,0,1,0 }
+        PolygonVertexIndex: *3 { a: 0,1,-3 }
+        LayerElementUV: 0 {
+            Version: 101
+            Name: "UVSet"
+            MappingInformationType: "ByPolygonVertex"
+            ReferenceInformationType: "IndexToDirect"
+            UV: *6 { a: 0,0,1,0,0,1 }
+            UVIndex: *3 { a: 0,1,2 }
+        }
+        LayerElementMaterial: 0 {
+            Version: 101
+            Name: ""
+            MappingInformationType: "AllSame"
+            ReferenceInformationType: "IndexToDirect"
+            Materials: *1 { a: 0 }
+        }
+        Layer: 0 {
+            Version: 100
+            LayerElement: {
+                Type: "LayerElementUV"
+                TypedIndex: 0
+            }
+            LayerElement: {
+                Type: "LayerElementMaterial"
+                TypedIndex: 0
+            }
+        }
+    }
+    Model: 2,"Model::Banner","Mesh" {
+        Version: 232
+    }
+    Material: 3,"Material::Shift","" {
+        Version: 102
+        ShadingModel: "phong"
+        MultiLayer: 0
+        Properties70: {
+            P: "DiffuseColor", "Color", "", "A",0.3,0.6,0.2
+            P: "DiffuseFactor", "Number", "", "A",0.8
+            P: "EmissiveColor", "Color", "", "A",0.625,0.125,0.5
+            P: "EmissiveFactor", "Number", "", "A",0
+            P: "TransparencyFactor", "Number", "", "A",0
+            P: "SpecularColor", "Color", "", "A",0.4,0.5,0.1
+            P: "SpecularFactor", "Number", "", "A",0.75
+            P: "Shininess", "Number", "", "A",25
+
+        }
+    }
+    AnimationStack: 100, "AnimStack::Pigment", "" {
+        Properties70: {
+            P: "LocalStart", "KTime", "Time", "",-23093079000
+            P: "LocalStop", "KTime", "Time", "",46186158000
+        }
+    }
+    AnimationLayer: 101,"AnimLayer::Pass","" {
+        Properties70: {
+            P: "Weight", "Number", "", "A",100
+            P: "BlendMode", "enum", "", "",0
+        }
+    }
+    Video: 5, "Video::Band","Clip" {
+        Type: "Clip"
+        FileName: "Band.png"
+        RelativeFilename: "Band.png"
+        Content: , "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAEklEQVR4nGP4z8DQgIwZSBcAADo5F/HBJPkJAAAAAElFTkSuQmCC"
+    }
+    Texture: 4, "Texture::Band","" {
+        Type: "TextureVideoClip"
+        FileName: "Band.png"
+        RelativeFilename: "Band.png"
+        Properties70: {
+            P: "Translation","Vector3D","Vector","A",0,0,0
+            P: "Scaling","Vector3D","Vector","A",-1.6,2.4,1
+            P: "Rotation","Vector3D","Vector","A",-11,6,37
+            P: "TextureRotationPivot","Vector3D","Vector","A",0.5,-0.35,0
+            P: "TextureScalingPivot","Vector3D","Vector","A",0.1,0.2,0
+            P: "UVSet","KString","","","UVSet"
+        }
+    }
+    AnimationCurveNode: 200,"AnimCurveNode::DiffuseColor","" {
+        Properties70: {
+            P: "d|X", "Number", "", "A",0.3
+            P: "d|Y", "Number", "", "A",0.6
+            P: "d|Z", "Number", "", "A",0.2
+        }
+    }
+    AnimationCurve: 201, "AnimCurve::", "" {
+        Default: 0.3
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,-11546539500,34539618500,46186158000 }
+        KeyValueFloat: *4 { a: 0.3,0.8,0.2,0.6 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurve: 202, "AnimCurve::", "" {
+        Default: 0.6
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 0.6,0.2,0.9,0.35 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurve: 203, "AnimCurve::", "" {
+        Default: 0.2
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 0.2,0.9,0.5,0.75 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurveNode: 204,"AnimCurveNode::DiffuseFactor","" {
+        Properties70: {
+            P: "d|DiffuseFactor", "Number", "", "A",0.8
+        }
+    }
+    AnimationCurve: 205, "AnimCurve::", "" {
+        Default: 0.8
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 0.8,0.5,0.4,0.65 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurveNode: 206,"AnimCurveNode::EmissiveColor","" {
+        Properties70: {
+            P: "d|X", "Number", "", "A",0.625
+            P: "d|Y", "Number", "", "A",0.125
+            P: "d|Z", "Number", "", "A",0.5
+        }
+    }
+    AnimationCurve: 207, "AnimCurve::", "" {
+        Default: 0.625
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 0.625,3.5,0.25,0.5 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurve: 208, "AnimCurve::", "" {
+        Default: 0.125
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 0.125,0.3,0.75,0.1 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurve: 209, "AnimCurve::", "" {
+        Default: 0.5
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 0.5,0.9,0.25,0.3 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurveNode: 210,"AnimCurveNode::EmissiveFactor","" {
+        Properties70: {
+            P: "d|EmissiveFactor", "Number", "", "A",0.5
+        }
+    }
+    AnimationCurve: 211, "AnimCurve::", "" {
+        Default: 0.5
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 0.5,2,0.75,3 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurveNode: 212,"AnimCurveNode::TransparencyFactor","" {
+        Properties70: {
+            P: "d|TransparencyFactor", "Number", "", "A",0
+        }
+    }
+    AnimationCurve: 213, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 0,0.5,0.25,0.75 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurveNode: 214,"AnimCurveNode::SpecularColor","" {
+        Properties70: {
+            P: "d|X", "Number", "", "A",0.4
+            P: "d|Y", "Number", "", "A",0.5
+            P: "d|Z", "Number", "", "A",0.1
+        }
+    }
+    AnimationCurve: 215, "AnimCurve::", "" {
+        Default: 0.4
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 0.4,0.8,0.1,0.2 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurve: 216, "AnimCurve::", "" {
+        Default: 0.5
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 0.5,0.6,0.4,0.1 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurve: 217, "AnimCurve::", "" {
+        Default: 0.1
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 0.1,0.2,0.3,0.4 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurveNode: 218,"AnimCurveNode::SpecularFactor","" {
+        Properties70: {
+            P: "d|SpecularFactor", "Number", "", "A",0.75
+        }
+    }
+    AnimationCurve: 219, "AnimCurve::", "" {
+        Default: 0.75
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 0.75,0.65,0.3,0.7 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurveNode: 220,"AnimCurveNode::Shininess","" {
+        Properties70: {
+            P: "d|Shininess", "Number", "", "A",25
+        }
+    }
+    AnimationCurve: 221, "AnimCurve::", "" {
+        Default: 25
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 25,5,55,120 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurveNode: 222,"AnimCurveNode::Translation","" {
+        Properties70: {
+            P: "d|X", "Number", "", "A",0
+            P: "d|Y", "Number", "", "A",0
+            P: "d|Z", "Number", "", "A",0
+        }
+    }
+    AnimationCurve: 223, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 0,0.1,0.3,0.7 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurve: 224, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 0,0.2,0.4,0.15 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurve: 225, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 0,0,0,0 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurveNode: 226,"AnimCurveNode::Rotation","" {
+        Properties70: {
+            P: "d|X", "Number", "", "A",0
+            P: "d|Y", "Number", "", "A",0
+            P: "d|Z", "Number", "", "A",-45
+        }
+    }
+    AnimationCurve: 227, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 0,10,3,-12 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurve: 228, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 0,9,15,0 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurve: 229, "AnimCurve::", "" {
+        Default: -45
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: -45,42,123,340 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurveNode: 230,"AnimCurveNode::Scaling","" {
+        Properties70: {
+            P: "d|X", "Number", "", "A",-1.2
+            P: "d|Y", "Number", "", "A",0.8
+            P: "d|Z", "Number", "", "A",1
+        }
+    }
+    AnimationCurve: 231, "AnimCurve::", "" {
+        Default: -1.2
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: -1.2,-2.3,-1.7,-0.8 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurve: 232, "AnimCurve::", "" {
+        Default: 0.8
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 0.8,1.3,1.8,1 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurve: 233, "AnimCurve::", "" {
+        Default: 1
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 1,1,1,1 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurveNode: 234,"AnimCurveNode::TextureRotationPivot","" {
+        Properties70: {
+            P: "d|X", "Number", "", "A",0.5
+            P: "d|Y", "Number", "", "A",-0.35
+            P: "d|Z", "Number", "", "A",0
+        }
+    }
+    AnimationCurve: 235, "AnimCurve::", "" {
+        Default: 0.5
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 0.5,0.4,0.7,-0.5 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurve: 236, "AnimCurve::", "" {
+        Default: -0.35
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: -0.35,0.2,0.1,0.4 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurve: 237, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 0,0.2,-0.8,0 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurveNode: 238,"AnimCurveNode::TextureScalingPivot","" {
+        Properties70: {
+            P: "d|X", "Number", "", "A",0.1
+            P: "d|Y", "Number", "", "A",0.2
+            P: "d|Z", "Number", "", "A",0
+        }
+    }
+    AnimationCurve: 239, "AnimCurve::", "" {
+        Default: 0.1
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 0.1,-0.5,0.6,0.35 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurve: 240, "AnimCurve::", "" {
+        Default: 0.2
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 0.2,0.3,0.1,0.4 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurve: 241, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 0,0,0,0 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+}
+Connections: {
+    C: "OO",2,0
+    C: "OO",1,2
+    C: "OO",3,2
+    C: "OO",101,100
+    C: "OO",5,4
+    C: "OP",4,3,"DiffuseColor"
+    C: "OO",200,101
+    C: "OP",200,3,"DiffuseColor"
+    C: "OP",201,200,"d|X"
+    C: "OP",202,200,"d|Y"
+    C: "OP",203,200,"d|Z"
+    C: "OO",204,101
+    C: "OP",204,3,"DiffuseFactor"
+    C: "OP",205,204,"d|DiffuseFactor"
+    C: "OO",206,101
+    C: "OP",206,3,"EmissiveColor"
+    C: "OP",207,206,"d|X"
+    C: "OP",208,206,"d|Y"
+    C: "OP",209,206,"d|Z"
+    C: "OO",210,101
+    C: "OP",210,3,"EmissiveFactor"
+    C: "OP",211,210,"d|EmissiveFactor"
+    C: "OO",212,101
+    C: "OP",212,3,"TransparencyFactor"
+    C: "OP",213,212,"d|TransparencyFactor"
+    C: "OO",214,101
+    C: "OP",214,3,"SpecularColor"
+    C: "OP",215,214,"d|X"
+    C: "OP",216,214,"d|Y"
+    C: "OP",217,214,"d|Z"
+    C: "OO",218,101
+    C: "OP",218,3,"SpecularFactor"
+    C: "OP",219,218,"d|SpecularFactor"
+    C: "OO",220,101
+    C: "OP",220,3,"Shininess"
+    C: "OP",221,220,"d|Shininess"
+    C: "OO",222,101
+    C: "OP",222,4,"Translation"
+    C: "OP",223,222,"d|X"
+    C: "OP",224,222,"d|Y"
+    C: "OP",225,222,"d|Z"
+    C: "OO",226,101
+    C: "OP",226,4,"Rotation"
+    C: "OP",227,226,"d|X"
+    C: "OP",228,226,"d|Y"
+    C: "OP",229,226,"d|Z"
+    C: "OO",230,101
+    C: "OP",230,4,"Scaling"
+    C: "OP",231,230,"d|X"
+    C: "OP",232,230,"d|Y"
+    C: "OP",233,230,"d|Z"
+    C: "OO",234,101
+    C: "OP",234,4,"TextureRotationPivot"
+    C: "OP",235,234,"d|X"
+    C: "OP",236,234,"d|Y"
+    C: "OP",237,234,"d|Z"
+    C: "OO",238,101
+    C: "OP",238,4,"TextureScalingPivot"
+    C: "OP",239,238,"d|X"
+    C: "OP",240,238,"d|Y"
+    C: "OP",241,238,"d|Z"
+}

@@ -1,0 +1,90 @@
+; FBX 7.4.0 project file
+; Camera and spotlight under a separately animated transform, with no meshes.
+FBXHeaderExtension: {
+    FBXHeaderVersion: 1003
+    FBXVersion: 7400
+}
+GlobalSettings: {
+    Properties70: {
+        P: "UnitScaleFactor", "double", "Number", "",100
+    }
+}
+Objects: {
+    Model: 1, "Model::Sweep", "Null" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",0,0,0
+        }
+    }
+    Model: 2, "Model::Camera", "Camera" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",1,2,3
+        }
+    }
+    NodeAttribute: 12, "NodeAttribute::Camera", "Camera" {
+        TypeFlags: "Camera"
+        Properties70: {
+            P: "CameraProjectionType", "enum", "", "",0
+            P: "NearPlane", "double", "Number", "",0.1
+            P: "FarPlane", "double", "Number", "",1000
+            P: "FieldOfView", "FieldOfView", "", "A",54
+        }
+    }
+    Model: 3, "Model::Beam", "Light" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",-1,3,-2
+        }
+    }
+    NodeAttribute: 13, "NodeAttribute::Beam", "Light" {
+        TypeFlags: "Light"
+        Properties70: {
+            P: "Color", "ColorRGB", "Color", "",1,0.75,0.5
+            P: "LightType", "enum", "", "",2
+            P: "Intensity", "Number", "", "A",500
+            P: "InnerAngle", "Number", "", "A",10
+            P: "OuterAngle", "Number", "", "A",36
+            P: "CastLight", "bool", "", "",1
+        }
+    }
+    AnimationStack: 100, "AnimStack::Fold", "" {
+        Properties70: {
+            P: "LocalStart", "KTime", "Time", "",-23093079000
+            P: "LocalStop", "KTime", "Time", "",23093079000
+        }
+    }
+    AnimationLayer: 101, "AnimLayer::Pass 101", "" {
+        Properties70: {
+            P: "Weight", "Number", "", "A",100
+            P: "BlendMode", "enum", "", "",0
+        }
+    }
+    AnimationCurveNode: 401, "AnimCurveNode::Lcl Translation", "" {
+        Properties70: {
+            P: "d|X", "Number", "", "A",0
+            P: "d|Y", "Number", "", "A",0
+            P: "d|Z", "Number", "", "A",0
+        }
+    }
+    AnimationCurve: 301, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *3 { a: -23093079000,0,23093079000 }
+        KeyValueFloat: *3 { a: 0,1.5,0.25 }
+        KeyAttrFlags: *3 { a: 50334728,4,4 }
+        KeyAttrDataFloat: *12 { a: 1073741824,-1082130432,327681000,0,0,0,0,0,0,0,0,0 }
+        KeyAttrRefCount: *3 { a: 1,1,1 }
+    }
+}
+Connections: {
+    C: "OO",1,0
+    C: "OO",2,1
+    C: "OO",12,2
+    C: "OO",3,1
+    C: "OO",13,3
+    C: "OO",101,100
+    C: "OO",401,101
+    C: "OP",401,1,"Lcl Translation"
+    C: "OP",301,401,"d|X"
+}

@@ -149,7 +149,7 @@ RayPartitions RayPartitions::plan(const Geometry& source) {
     if (primitives.empty() || primitives.size() > 65536) return {};
     const auto weight = [&](uint32_t i) {
         const auto mesh = primitives[i].range;
-        if (mesh.indexCount < 6 || mesh.indexCount > 3*maxTriangles || mesh.indexCount%3 ||
+        if (primitives[i].topology!=MeshTopology::Triangles || mesh.indexCount < 6 || mesh.indexCount > 3*maxTriangles || mesh.indexCount%3 ||
             mesh.firstIndex > source.indices.size() || mesh.indexCount > source.indices.size()-mesh.firstIndex ||
             (source.deformation && source.deformation->section(i))) return 0.f;
         const auto a = area(primitives[i].bounds);

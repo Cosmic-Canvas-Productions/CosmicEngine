@@ -17,28 +17,34 @@ namespace cosmic::failure {
 namespace {
 using trace::Kind;
 using Clock=std::chrono::steady_clock;
-constexpr size_t history=256, pins=24;
+using Tag=char[8];
+using Label=char[24];
+using ProcessId=LONG;
+using Counter=LONG64;
+#define COSMIC_JOURNAL_LAYOUT(id,size,entries,categories,extension) \
+    constexpr char magic[]=#id, counterMagic[]=#extension; \
+    constexpr size_t mappingBytes=size, history=entries, pins=categories;
+#define COSMIC_JOURNAL_BEGIN(name) struct name {
+#define COSMIC_JOURNAL_FIELD(type,name) type name;
+#define COSMIC_JOURNAL_END() };
+#include "FailureLayout.inc"
+#undef COSMIC_JOURNAL_END
+#undef COSMIC_JOURNAL_FIELD
+#undef COSMIC_JOURNAL_BEGIN
+#undef COSMIC_JOURNAL_LAYOUT
 
-// Shared layout v1. Keep in sync with Tools/Performance/Monitor.py.
 // Only the published process may write. The reader waits for its exit.
-struct Data {
-    uint64_t sequence, time, session, frame, tick, world, submission, value, duration;
-    Phase phase;
-    uint32_t thread;
-    char name[24];
-};
-struct Slot { Data data; LONG64 commit; };
 struct Page {
-    char signature[8];
-    LONG process;
-    uint32_t capacity;
-    LONG64 published, skipped;
+    Header header;
     Slot events[history];
     // Double-buffer important observations so a torn last record cannot
     // erase the prior one, even when it left the recent-event window.
     Slot last[pins*2][2];
+    Counters counters;
 };
-static_assert(sizeof(Data)==104 && sizeof(Slot)==112 && offsetof(Page,events)==32 && sizeof(Page)<=65536);
+static_assert(sizeof(Data)==104 && sizeof(Slot)==112 && offsetof(Page,events)==32);
+static_assert(sizeof(Counters)==24 && sizeof(Page)==sizeof(Header)+(history+4*pins)*sizeof(Slot)+sizeof(Counters));
+static_assert(sizeof(Page)<=mappingBytes && sizeof(magic)==sizeof(Tag)+1 && sizeof(counterMagic)==sizeof(Tag)+1);
 
 struct Connection {
     Page* page{};
@@ -59,12 +65,13 @@ struct Connection {
         auto* candidate=static_cast<Page*>(MapViewOfFile(mapping,FILE_MAP_WRITE,0,0,sizeof(Page)));
         CloseHandle(mapping);
         if (!candidate) return;
-        if (std::memcmp(candidate->signature,"CEFAIL01",8)!=0 || candidate->capacity!=history ||
-            InterlockedCompareExchange(&candidate->process,LONG(GetCurrentProcessId()),0)!=0) {
+        if (std::memcmp(candidate->header.signature,magic,sizeof(Tag))!=0 || candidate->header.capacity!=history ||
+            InterlockedCompareExchange(&candidate->header.process,LONG(GetCurrentProcessId()),0)!=0) {
             UnmapViewOfFile(candidate);
             return;
         }
         page=candidate;
+        std::memcpy(page->counters.signature,counterMagic,sizeof(Tag));
         start=Clock::now();
         connected.store(true,std::memory_order_release);
     }
@@ -125,12 +132,17 @@ void publish(Slot& slot,const Data& data) noexcept {
 void connect() noexcept { (void)connection(); }
 
 void record(Phase phase,Kind kind,trace::Ids ids,uint64_t value,uint64_t duration) noexcept {
-    if (!enabled() || kind==Kind::GpuPass) return;
+    if (!enabled()) return;
     auto& sink=connection();
     auto& page=*sink.page;
+    if (kind==Kind::GpuPass) {
+        InterlockedIncrement64(&page.counters.skippedGpuPass);
+        return;
+    }
+    if (phase==Phase::ManagedEntry) InterlockedExchange64(&page.counters.managedEntry,1);
     // A worker must never wait for the journal. Make any contention visible.
     if (sink.writing.test_and_set(std::memory_order_acquire)) {
-        InterlockedIncrement64(&page.skipped);
+        InterlockedIncrement64(&page.header.skipped);
         return;
     }
     const auto now=std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-sink.start).count();
@@ -149,7 +161,7 @@ void record(Phase phase,Kind kind,trace::Ids ids,uint64_t value,uint64_t duratio
         if (sink.rendering && sink.rendering==data.session)
             publish(page.last[pins+pin][sink.versions[pins+pin]++%2],data);
     }
-    InterlockedExchange64(&page.published,LONG64(data.sequence));
+    InterlockedExchange64(&page.header.published,LONG64(data.sequence));
     sink.writing.clear(std::memory_order_release);
 }
 

@@ -113,6 +113,54 @@ internal static partial class Checks
             Click(pane,"Undo change");
             Require(s.Project.Find(13).Local.M41==.25f && s.Project.Find(14).Local==baseline && !s.Dirty,"Review undo was incomplete.");
             Send("Reviewed");
+            await Wait("Mixed");
+            ticket=activity.Entries().Single(x=>x.State==ActivityState.Proposed);
+            var old=s.Project.Find(13);
+            var oldSpot=s.Project.Find(19).LightProfile;
+            string Stamp()=>s.Tools.Status().Revision;
+            var oldLight=s.Tools.Lighting(Stamp());
+            var drift=link.Propose(Stamp(),Enumerable.Range(1,22).Select(i=>new AgentPosition(i.ToString(),0,i,0)).ToArray());
+            host.Agents.Refresh();
+            SelectTicket();
+            Require(link.Preview(ticket.Id) is {} lines && lines.Contains("material [0]") &&
+                lines.Contains("light") && lines.Contains("rotation") && lines.Contains("SunLux"),"Incomplete local preview.");
+            Click(pane,"Apply proposal");
+            var applied=activity.Entries().Single(x=>x.Id==ticket.Id);
+            var edited=s.Project.Find(13);
+            Require(applied.Receipt is {Undoable:true} && applied.Receipt.After==Stamp() && edited.Local!=old.Local &&
+                edited.Local.Translation==old.Local.Translation && edited.Mesh!.Materials[0]==9 &&
+                s.Project.Find(19).LightProfile==new LightSettings(.2f,.4f,true) &&
+                s.Tools.Lighting(Stamp()).Settings.SunLux==321,"Mixed scene proposal failed.");
+            void ExpectConflict(long id)
+            {
+                var before=Stamp();
+                try { link.Decide(id,true); throw new Exception("Stale proposal was accepted."); }
+                catch (Exception e) when (e is ModelContextProtocol.McpException or InvalidOperationException) {}
+                Require(before==Stamp() && !link.Pending(id),"Expired proposal changed the scene.");
+            }
+            ExpectConflict(drift.Id);
+            await Flush();
+            SelectTicket();
+            Click(pane,"Undo change");
+            void Original()
+            {
+                var obj=s.Project.Find(13);
+                Require(obj.Local==old.Local && obj.Mesh!.Materials.SequenceEqual(old.Mesh!.Materials) &&
+                    s.Project.Find(19).LightProfile==oldSpot && s.Tools.Lighting(Stamp())==oldLight && !s.Dirty,
+                    "One undo did not restore all approved properties.");
+            }
+            Original();
+            s.Tools.Redo(Stamp());
+            Require(s.Project.Find(19).LightProfile==new LightSettings(.2f,.4f,true) &&
+                s.Tools.Lighting(Stamp()).Settings.SunLux==321 && s.Project.Find(13).Local==edited.Local,
+                "Mixed proposal redo failed.");
+            s.Tools.Undo(Stamp());
+            s.Refresh();
+            Original();
+            Send("MixedReviewed");
+            await Wait("LevelChanged");
+            ExpectConflict(activity.Entries().Single(x=>x.State==ActivityState.Proposed).Id);
+            Send("LevelProposalExpired");
             await Wait("Cancel");
             async Task<ActivityItem> Stage()
             {
@@ -143,6 +191,9 @@ internal static partial class Checks
             StudioWindow.Capture((Control)dialog.Content!,At("Controls.png"));
             Send("RevokeReady");
             var revoke=await Stage();
+            var withdrawn=link.ProposeScene(Stamp(),null,new(SunLux:9),false);
+            link.Revoke(AgentAccess.Propose);
+            ExpectConflict(withdrawn.Id);
             link.Revoke(AgentAccess.Export);
             link.Revoke(AgentAccess.EditorSource);
             link.Revoke(AgentAccess.Scene);

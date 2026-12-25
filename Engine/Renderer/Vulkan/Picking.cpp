@@ -1,5 +1,6 @@
 #include "Picking.hpp"
 #include "pickVS.h"
+#include "pulledPickVS.h"
 #include "pickPS.h"
 
 #include <algorithm>
@@ -58,21 +59,31 @@ bool Picking::supported(VkPhysicalDevice gpu) {
     return (props.optimalTilingFeatures & needed) == needed;
 }
 
-void Picking::init(Device& device, VkPipelineLayout layout) {
-    if (!pipeline) pipeline = device.pipeline(layout,idFormat,{pickVS,pickPS},Raster::Pick);
+void Picking::init(Device& device, VkPipelineLayout layout,std::span<const Draw> draws) {
+    using Shader=std::span<const uint32_t>;
+    pull=device.pullRasterUVs;
+    const auto vertex=pull ? Shader(pulledPickVS) : Shader(pickVS);
+    for (const auto& draw:draws) {
+        const auto width=elementWidth(draw.topology);
+        auto& pipeline=pipelines.at(width-1);
+        if (!pipeline)
+            pipeline=device.pipeline(layout,idFormat,{vertex,pickPS},Raster::Pick,{},listTopology(width));
+    }
 }
 
 void Picking::destroy(Device& device) {
-    vkDestroyPipeline(device.handle,pipeline,nullptr);
-    pipeline = {};
+    for (auto handle:pipelines) vkDestroyPipeline(device.handle,handle,nullptr);
+    pipelines = {};
 }
 
 void Picking::Frame::prepare(Device& device, VkExtent2D extent, const View& view, const RenderScene& world,
                              std::span<const Draw> draws, uint64_t geometryRevision, SceneStats& stats) {
     const auto& request = *view.pick;
-    const auto size = glm::vec2(float(extent.width),float(extent.height));
+    const auto output = glm::vec2(float(extent.width),float(extent.height));
+    const auto origin = glm::vec2(view.viewport);
+    const auto size = glm::round((origin+glm::vec2(view.viewport.z,view.viewport.w))*output) - glm::round(origin*output);
     const auto center = glm::floor(request.uv*size)+.5f;
-    camera.emplace(view.camera(),size.x/size.y,view.orthographicHeight);
+    camera.emplace(view.camera(),view.cameraAspect(output.x/output.y));
     // Recenter the projection on this output pixel. The viewport and its
     // attachments are 1x1 even at high DPI. This projection has neither
     // temporal jitter nor a stochastic lens or shutter displacement.
@@ -87,7 +98,7 @@ void Picking::Frame::prepare(Device& device, VkExtent2D extent, const View& view
     visible.clear();
     for (size_t i = 0; i < draws.size(); ++i) {
         const auto& draw = draws[i];
-        if (draw.hidden || (draw.alphaBlend && !(request.includePanes && draw.pane))) continue;
+        if (draw.hidden || (draw.alphaBlend && !(request.includePanes && (draw.pane || draw.transmission)))) continue;
         if (intersects(planes,world.records()[draw.instanceSlot])) visible.push_back(uint32_t(i));
     }
     stats.pickDraws = uint32_t(visible.size());
@@ -127,7 +138,7 @@ void Picking::record(VkCommandBuffer cmd, const Frame& frame, VkPipelineLayout l
     const VkViewport viewport{0,0,1,1,0,1};
     vkCmdSetViewport(cmd,0,1,&viewport);
     vkCmdSetScissor(cmd,0,1,&rendering.renderArea);
-    vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
+    VkPipeline current{};
     const VkDescriptorSet sets[]{textures,scene};
     vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,2,sets,0,nullptr);
     constexpr VkDeviceSize offset = 0;
@@ -136,10 +147,16 @@ void Picking::record(VkCommandBuffer cmd, const Frame& frame, VkPipelineLayout l
     vkCmdPushConstants(cmd,layout,stages,0,sizeof(frame.projection),&frame.projection);
     for (auto i : frame.visible) {
         const auto& draw = draws[i];
-        const uint32_t flags = (draw.masked ? 1u : 0u) | (frame.camera->orthographic() ? 2u : 0u);
+        const auto pipeline=pipelines.at(elementWidth(draw.topology)-1);
+        if (pipeline!=current) {
+            vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
+            current=pipeline;
+        }
+        const uint32_t flags = (draw.surface()?0u:4u) | (draw.masked ? 1u : 0u) | (frame.camera->orthographic() ? 2u : 0u);
         const uint32_t packet[]{draw.primitiveIndex,draw.materialIndex,flags};
         vkCmdPushConstants(cmd,layout,stages,sizeof(frame.projection),sizeof(packet),packet);
-        vkCmdDrawIndexed(cmd,draw.mesh.indexCount,1,draw.mesh.firstIndex,0,draw.instanceSlot);
+        if (pull) vkCmdDraw(cmd,draw.mesh.indexCount,1,draw.mesh.firstIndex,draw.instanceSlot);
+        else vkCmdDrawIndexed(cmd,draw.mesh.indexCount,1,draw.mesh.firstIndex,0,draw.instanceSlot);
     }
     vkCmdEndRendering(cmd);
 }
@@ -165,7 +182,7 @@ void Picking::Frame::read(Device& device, PickResult& result) const {
     if (pixel.x != UINT32_MAX) {
         const auto sample = std::bit_cast<float>(pixel.w);
         const auto z = camera->orthographic() ?
-            glm::mix(CameraFrame::farPlane,CameraFrame::nearPlane,glm::clamp(sample,0.f,1.f)) : sample;
+            glm::mix(camera->farClip(),camera->nearClip(),glm::clamp(sample,0.f,1.f)) : sample;
         result.hit = PickHit{{result.scene,pixel.x,pixel.y},pixel.z,camera->unproject({result.uv,z}),z};
     }
 }

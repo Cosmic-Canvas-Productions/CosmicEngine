@@ -13,8 +13,9 @@ float2 depthPyramidPS(float4 position : SV_Position) : SV_Target {
     uint2 p = uint2(position.xy);
     if (reduce.first != 0) {
         float depth = sourceImage.Load(int3(p, 0)).x;
-        float z = depth > 0 ? rcp(depth * reduce.inverseDepth.x + reduce.inverseDepth.y) : 0;
-        return float2(depth, z);
+        float z = reduce.first == 2 ? lerp(reduce.inverseDepth.y,reduce.inverseDepth.x,depth) :
+                                     rcp(depth * reduce.inverseDepth.x + reduce.inverseDepth.y);
+        return float2(depth, depth > 0 ? z : 0);
     }
 
     // Include every texel whose footprint overlaps the destination. An odd

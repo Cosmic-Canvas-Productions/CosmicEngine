@@ -327,51 +327,6 @@ def fixtures(a):
                 assert side!=x
                 a.place(f'Signal {index+1:02}',block,(lane*side,0,z))
 
-def ground_curves(path):
-    # A contact curve per foot. Grounded clips rotate only about the local
-    # X axis on the leg chain. Linear angle interpolation is the short slerp.
-    def key(pose):
-        def angle(which):
-            x,y,z,w=pose[which,'rotation']
-            if abs(y)+abs(z)>1e-7: raise ValueError('Grounded leg must be planar')
-            return 2*atan2(x,w)
-        return (pose['Pelvis','translation'][1],*(angle(part+side)
-            for side in ('R','L') for part in ('Thigh','Knee','Ankle')))
-    def blend(a,b,w):
-        if any(abs(x-y)>pi for x,y in zip(a,b)): raise ValueError('Unexpected rotation arc')
-        return [x+(y-x)*w for x,y in zip(a,b)]
-    def idle(tick):
-        # The imported idle was authored at 60 fps, once per two fixed ticks.
-        t=tick//2
-        a,b=[key(Mica.animate('Idle',(i%180)/180)) for i in (t,t+1)]
-        return blend(a,b,.5*(tick%2))
-    def sprint(tick):
-        return key(run((tick%60)/60))
-    def record(data):
-        hip=data[0]
-        row=[]
-        for i in (1,4):
-            thigh,knee,ankle=data[i:i+3]
-            shin=thigh+knee
-            pitch=shin+ankle
-            sole=hip-.414*(cos(thigh)+cos(shin))-.092*cos(pitch)-.047*sin(pitch)
-            row.extend([round(sole*50000),round(abs(sin(pitch))*30000)])
-        if any(abs(x)>32767 for x in row): raise ValueError('Boot contact table overflow')
-        return ','.join(str(x) for x in row)+','
-    rows=[record(sprint(t)) for t in range(60)]
-    rows.extend(record(blend(idle(240+t),sprint(t),Mica.smooth(t/12))) for t in range(12))
-    # Every arrival lies on a whole beat. If a vault was already landing
-    # we may reach the ground up to twelve sprint ticks into the next beat.
-    for offset in range(13):
-        rows.extend(record(blend(sprint(offset+t),idle(t),Mica.smooth(t/26))) for t in range(26))
-    with path.open('x',encoding='utf-8') as f:
-        f.write('// Sole center height and pitch from the same leg keys as the GLB.\n')
-        f.write('namespace Starline;\n\ninternal static partial class Footing\n{\n')
-        f.write('    private static System.ReadOnlySpan<short> Curve => [\n')
-        for i in range(0,len(rows),5):
-            f.write('        '+' '.join(rows[i:i+5])+'\n')
-        f.write('    ];\n}\n')
-    print(f'{len(rows)} boot samples, {len(rows)*8} contact bytes')
 
 if __name__=='__main__':
     verify_gait()
@@ -385,5 +340,4 @@ if __name__=='__main__':
     fixtures(a)
     city(a)
     a.write(Path(sys.argv[2]))
-    ground_curves(Path(sys.argv[2]).with_name('Boots.cs'))
     print(len(a.document['meshes']),'meshes,',len(a.document['nodes']),'nodes')

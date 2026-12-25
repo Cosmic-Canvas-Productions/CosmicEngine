@@ -7,15 +7,6 @@
 
 [[vk::binding(0,1)]] StructuredBuffer<InstanceData> instances;
 [[vk::binding(2,0)]] Sampler2D<float> sunDepth;
-[[vk::binding(8,0)]] Sampler2DArray<float4> residentColor;
-// This pass needs only the fixed prefix of LightGrid.
-struct SunGrid {
-    float4 photometry, clusters, solar, solarColor, skyColor, skyFrame;
-    float4x4 shadow;
-    float4 diffuse[9];
-    PointSource points[64];
-};
-[[vk::binding(2,1)]] StructuredBuffer<SunGrid> scene;
 
 struct BuildRegion {
     float4 origin, scale;
@@ -46,7 +37,7 @@ float3 positionInGrid(uint i) {
     float3 world = mul(instances[build.instanceSlot].world,float4(vertexPosition(i),1)).xyz;
     return (world-build.origin.xyz)*build.scale.xyz;
 }
-float2 vertexUV(uint i) { return asfloat(vertexStream.Load2(40*i+24)); }
+float4 vertexUV(uint i) { return asfloat(vertexStream.Load4(40*i+24)); }
 
 // Store a small plane in each voxel. The high five bits prefer a
 // sample near the cell center when several triangles cover it. Resolve
@@ -55,7 +46,9 @@ uint packSurface(float3 n, float3 albedo, float3 cell) {
     float2 oct = n.xy / max(dot(abs(n),float3(1)),1e-6);
     if (n.z < 0) oct = (1-abs(oct.yx))*select(oct<0,-1.0,1.0);
     uint2 encoded = uint2(round(saturate(0.5*oct+0.5)*31));
-    uint3 rgb = uint3(round(sqrt(saturate(albedo))*15));
+    // This field stores the fraction returned to the next GI bounce,
+    // not the direct surface's radiance. Never feed unbounded gain back.
+    uint3 rgb = uint3(round(sqrt(transportFraction(albedo))*15));
     float3 offset = frac(cell)-0.5;
     float3 plane = n/build.scale.xyz;
     float t = dot(offset,plane)/dot(abs(plane),float3(1));
@@ -85,9 +78,9 @@ float3 reflection(uint bits, float3 direction, float3 coord, bool secondary, boo
         reflected = albedo*incoming.bounce(n);
         lamps += albedo*incoming.lamps(n);
     }
-    float nl = dot(n,scene[0].solar.xyz);
+    float nl = dot(n,grid[0].solar.xyz);
     if (nl <= 0) return reflected;
-    float3 shadow = mul(scene[0].shadow,float4(world+n*0.014,1)).xyz;
+    float3 shadow = mul(grid[0].shadow,float4(world+n*0.014,1)).xyz;
     float depth = sunDepth.SampleLevel(shadow.xy*0.5+0.5,0);
     float gain = depth > shadow.z-0.00026 ? nl : 0;
     return reflected+albedo*gain;
@@ -107,10 +100,14 @@ void voxelizeCS(uint3 id : SV_DispatchThreadID) {
     float2 x = flatten(u,axis), y = flatten(v,axis), corner = flatten(a,axis);
     float det = turn(x,y);
     if (abs(det) < 1e-7) return;
-    int2 lo = max(0,int2(floor(corner+min(0,min(x,y)))));
-    int2 hi = min(int(voxelSide-1),int2(floor(corner+max(0,max(x,y)))));
+    // Clip in floating point before conversion. A far caster can lie
+    // billions of cells outside a tightly focused camera volume.
+    float2 lower=corner+min(0,min(x,y)), upper=corner+max(0,max(x,y));
+    if (any(upper<0) || any(lower>=voxelSide)) return;
+    int2 lo=int2(max(0,floor(lower)));
+    int2 hi=int2(min(float(voxelSide-1),floor(upper)));
     float3 face = normalize(plane*build.scale.xyz);
-    float2 uv = vertexUV(i0), tu = vertexUV(i1)-uv, tv = vertexUV(i2)-uv;
+    float4 uv = vertexUV(i0), tu = vertexUV(i1)-uv, tv = vertexUV(i2)-uv;
     float4 material = materials[build.materialIndex];
     // Sample at the footprint of a voxel. A conservative edge margin
     // closes cracks between adjacent triangles without thickening
@@ -126,12 +123,29 @@ void voxelizeCS(uint3 id : SV_DispatchThreadID) {
             b = bary.yz/(bary.x+bary.y+bary.z);
             float3 cell = a+u*b.x+v*b.y;
             if (any(cell < 0) || any(cell >= voxelSide)) continue;
-            float2 st = uv+tu*b.x+tv*b.y;
-            if (!covered(material,st)) continue;
+            float4 st = uv+tu*b.x+tv*b.y;
+            float4 tint = vertexTint(i0,i1,i2,float3(1-b.x-b.y,b));
+            SurfaceInputs inputs=triangleInputs(uint3(i0,i1,i2),float3(1-b.x-b.y,b),
+                float2(y.y,-x.y)/det,float2(-y.x,x.x)/det,build.materialIndex);
+            if (!covered(material,st,build.materialIndex,tint.a,inputs)) continue;
             // Coverage uses the pinned full-resolution opacity. Sample
             // color from the permanent mip chain, independent of residency.
-            float3 albedo = residentColor.SampleLevel(float3(st,build.layer),build.mip).rgb;
-            uint value = packSurface(face,albedo,cell);
+            MaterialExtras extra=materialExtras(build.materialIndex);
+            extra.inputs=inputs;
+            uint bits = extra.sampling.x;
+            float3 coord = float3(textureUV(st,extra,bits),build.layer);
+            float3 albedo;
+            if ((materialFeatures&4u)!=0 && nativeColorActive(extra)) {
+                float4 dx=(tu*y.y-tv*x.y)/det, dy=(tv*x.x-tu*y.x)/det;
+                albedo=nativeBaseColor(st,dx,dy,extra).rgb;
+            } else if (bits == 0) albedo = coarsePaint.SampleLevel(coord,build.mip).rgb;
+            else {
+                uint width, height, layers, levels;
+                coarsePaint.GetDimensions(0,width,height,layers,levels);
+                float2 footprint = exp2(build.mip) / float2(width,height);
+                albedo = sampleConfigured(coarsePaint,coord,float2(footprint.x,0),float2(0,footprint.y),bits).rgb;
+            }
+            uint value = packSurface(face,albedo*tint.rgb,cell);
             InterlockedMax(field[build.target+voxelIndex(uint3(cell))],value);
         }
     }
@@ -164,20 +178,22 @@ void integrateVoxelsCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         if (lane == 0) {
             writeBand(first,float4(0,0,0,-1),0);
             if ((build.restore&16u) != 0) {
-                uint index = visibilityIndex(group);
-                field[index] = field[index+1] = 0;
+                [loop] for (uint page = 0; page < sourcePages(); ++page) {
+                    uint index = visibilityIndex(group,page);
+                    field[index] = field[index+1] = 0;
+                }
             }
         }
         return;
     }
     // Once a light field is established, refresh its local-lamp
     // coefficients on a staggered lattice. Never carry invalid probes.
-    bool masks = (build.restore&16u) != 0 && scene[0].skyFrame.z > 0;
+    bool masks = (build.restore&16u) != 0 && sourceCount() > 0;
     uint phase = (build.restore>>1)&7u;
     uint prior = probeIndex(group)+firstBounce-build.target;
     bool refresh = phase == 0 || ((group.x+2*group.y+3*group.z+phase)&3u) == 0;
     if (!refresh && skyBand(probeBand(prior)).w < 0) refresh = true;
-    bool local = scene[0].skyFrame.z > 0 && refresh;
+    bool local = sourceCount() > 0 && refresh;
     float y = 1-(2.0*lane+1)/64;
     float r = sqrt(saturate(1-y*y));
     float3 ray = float3(r*cos(lane*2.39996323),y,r*sin(lane*2.39996323));
@@ -195,30 +211,35 @@ void integrateVoxelsCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         }
     }
     if (masks) {
-        uint bits = 0;
-        if (lane < uint(scene[0].skyFrame.z)) {
-            PointSource lamp = scene[0].points[lane];
-            float3 p = position/build.scale.xyz + build.origin.xyz;
-            float radius = lamp.positionRange.w+length(4/build.scale.xyz);
-            float3 offset = p-lamp.positionRange.xyz;
-            // A mesh source occupies cells of its own. Stop one major-axis
-            // step outside its enclosing sphere to avoid self occlusion.
-            float margin = lamp.triangles != 0 ? 1 : 0;
-            if (dot(offset,offset) < radius*radius && visibleLamp(position,lamp,margin))
-                bits = 1u << (lane&31u);
+        [loop] for (uint page = 0; page < sourcePages(); ++page) {
+            uint bits = 0;
+            uint i = page*64+lane;
+            if (i < sourceCount()) {
+                PointSource lamp = sourceAt(i);
+                float3 p = position/build.scale.xyz + build.origin.xyz;
+                float radius = lamp.positionRange.w+length(4/build.scale.xyz);
+                float3 offset = p-lamp.positionRange.xyz;
+                // A mesh source occupies cells of its own. Stop one major-axis
+                // step outside its enclosing sphere to avoid self occlusion.
+                float margin = lamp.triangles != 0 ? 1 : 0;
+                if ((lamp.directional != 0 || lamp.positionRange.w == 0 || dot(offset,offset) < radius*radius) && visibleLamp(position,lamp,margin))
+                    bits = 1u << (lane&31u);
+            }
+            lampBits[lane] = bits;
+            GroupMemoryBarrierWithGroupSync();
+            if (lane < 2) {
+                uint mask = 0;
+                [unroll] for (uint j = 0; j < 32; ++j) mask |= lampBits[32*lane+j];
+                field[visibilityIndex(group,page)+lane] = mask;
+            }
+            GroupMemoryBarrierWithGroupSync();
         }
-        lampBits[lane] = bits;
     }
     incident[lane] = value;
     incidentSky[lane] = sky;
     incidentLocal[lane] = lamps;
     lobe[lane] = float4(2*ray,1)/64;
     GroupMemoryBarrierWithGroupSync();
-    if (masks && lane < 2) {
-        uint mask = 0;
-        [unroll] for (uint j = 0; j < 32; ++j) mask |= lampBits[32*lane+j];
-        field[visibilityIndex(group)+lane] = mask;
-    }
     if (lane < 3) {
         float4 sunSum = 0, skySum = 0, lampSum = 0;
         [loop] for (uint i = 0; i < 64; ++i) {
@@ -227,7 +248,7 @@ void integrateVoxelsCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
             lampSum += incidentLocal[i][lane]*lobe[i];
         }
         writeBand(first+4*lane,skySum,sunSum);
-        if (scene[0].skyFrame.z > 0) {
+        if (sourceCount() > 0) {
             uint index = lampIndex(first)+2*lane;
             if (refresh) {
                 uint4 bits = (asuint(lampSum)+0x7fffu)>>16;

@@ -22,7 +22,7 @@ Compare-GameFile $compiler $final
 Compare-GameFile "$project/API/Cosmic.dll" "$player/Cosmic.dll"
 Compare-GameFile "$project/Assets/Audio/Game.caudio" "$player/Assets/Game.caudio"
 foreach($file in 'Game.crig','Game.cpack'){
-    Compare-GameFile "$project/Assets/$file" "$player/Assets/$file"
+    Compare-GameFile "$RepeatPlayer/Assets/$file" "$player/Assets/$file"
 }
 function Get-AssemblyMethods([string]$path){
     $file=[IO.File]::OpenRead($path)

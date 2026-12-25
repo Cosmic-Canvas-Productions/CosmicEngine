@@ -4,11 +4,14 @@
 param(
     [Parameter(Position=0)][ValidateSet('Doctor','Status','Plan','Configure','Build','Run','Studio','Test','Verify','Package','Storage','Clean')]
     [string] $Command='Status',
-    [ValidateSet('Core','Scene','Headless','Runtime','Renderer','Physics','Scripting','Player','CLI','MCP','Studio','StudioKit','SDK','Lightwell','Sponza','Orbit','Relay','Meridian','Switchyard','Starline','Windows')]
+    [ValidateSet('Core','Scene','Headless','Runtime','Renderer','Physics','Scripting','Player','CLI','MCP','Studio','StudioKit','SDK','Lightwell','Sponza','Orbit','Relay','Meridian','Switchyard','Starline','Highline','Moonwake','MarbleRack','Windows')]
     [string] $Target='Runtime',
     [ValidateSet('Debug','Development','Release')][string] $Configuration='Development',
-    [ValidateSet('Lightwell','Sponza','Starline','Orbit','Relay','Meridian','Switchyard')][string] $Sample='Lightwell',
-    [ValidateSet('Core','Headless','Physics','Renderer','Recorder','Studio','MCP','Managed','Lightwell','Player','Starline','BuildPolicy','Shader','Performance')][string] $Suite='Core',
+    [ValidateSet('Lightwell','Sponza','Starline','Orbit','Relay','Meridian','Switchyard','Highline','Moonwake','MarbleRack')][string] $Sample,
+    [ValidateSet('Core','Headless','Physics','Renderer','Recorder','Studio','MCP','Managed','Lightwell','Player','Starline','BuildPolicy','Shader','Performance',
+        'Installation','SDK','Highline','Moonwake','Orbit','Relay','Meridian','Switchyard','MarbleRack')][string[]] $Suite=@('Core'),
+    [switch] $IncludeExamples,
+    [string] $Game,[string] $Scene,[string] $Catalog,[string] $Library,[string] $Scripts,
     [switch] $Affected,[switch] $Offline,[switch] $Explain,[switch] $Json,
     [switch] $Sponza,[switch] $Full,[switch] $Preview,[switch] $AllowLarge,
     [string] $ReferenceDirectory,[string] $TrustedProject,
@@ -61,7 +64,18 @@ if ($Command -eq 'Status') {
     })
     return
 }
-if ($TrustedProject -and $Command -ne 'Studio') { throw 'Use -TrustedProject only with Studio.' }
+if ($TrustedProject -and $Command -notin 'Studio','Run') { throw 'Use -TrustedProject with Studio or Run.' }
+if (($Game -or $Sample -or $Scene -or $Catalog -or $Library -or $Scripts) -and $Command -ne 'Run') {
+    throw 'Select games or samples with Run.'
+}
+if (@($Game,$Scene,$TrustedProject,$Sample | Where-Object {$_}).Count -gt 1) {
+    throw 'Choose one of -Game, -Scene, -TrustedProject or -Sample.'
+}
+if (($Catalog -or $Library -or $Scripts) -and !$Scene -or ($Catalog -and $Library)) {
+    throw 'Use -Scene with one provider (-Catalog or -Library) and optional -Scripts.'
+}
+if ($Scene -and !$Catalog -and !$Library) {throw 'Provide the -Catalog or -Library belonging to this scene.'}
+if ($IncludeExamples -and $Command -ne 'Package') {throw 'Use -IncludeExamples with Package.'}
 if ($ReferenceDirectory -and $Command -ne 'Verify') { throw 'Use -ReferenceDirectory only with Verify.' }
 $comparison=$null
 if ($ReferenceDirectory) {
@@ -83,20 +97,27 @@ if (($Affected -or $PSBoundParameters.ContainsKey('Suite')) -and $Command -notin
 if ($Affected -and $PSBoundParameters.ContainsKey('Suite')) { throw 'Choose either affected or explicit tests.' }
 $testing=$Command -eq 'Test' -or $Affected -or $PSBoundParameters.ContainsKey('Suite')
 $selections = @(switch ($Command) {
-    'Run' { $Sample }
+    'Run' {
+        if ($Game) { 'BuiltGame' }
+        elseif ($TrustedProject) { 'ProjectPlayer' }
+        elseif ($Scene) { 'LoosePlayer' }
+        elseif ($Sample) { $Sample }
+        else { 'StudioKit' }
+    }
     'Studio' { 'StudioKit' }
     'Verify' { 'Windows' }
     'Package' { if ($Target -eq 'SDK') {'SDK'} else {'StudioKit'} }
     { $testing } {
         if ($Affected) { foreach ($choice in (Get-CosmicAffected $repo)) { Get-CosmicSuite $choice } }
-        else { Get-CosmicSuite $Suite }
+        else { foreach ($choice in ($Suite | Select-Object -Unique)) { Get-CosmicSuite $choice } }
     }
     default { $Target }
 })
 if (!$selections.Count) { Write-CosmicResult ([pscustomobject]@{Status='No affected tests';Targets=@()}); return }
-if ($Command -in 'Verify','Package' -or $selections -contains 'Starline') {
+if ($Command -in 'Verify','Package' -or $selections -contains 'Starline' -or
+    $selections -contains 'InstallationTests' -or $selections -contains 'SDKTests') {
     if ($PSBoundParameters.ContainsKey('Configuration') -and $Configuration -ne 'Release') {
-        throw 'Verification, packaging and the Starline preparation workflow currently require Release.'
+        throw 'Verification, packaging, distribution tests and Starline require Release.'
     }
     $Configuration='Release'
 }

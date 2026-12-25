@@ -12,7 +12,8 @@ using Cosmic.Tools.Packages;
 
 namespace Cosmic.Studio;
 
-internal sealed record SourceUnit(string Id,string Root,bool Advanced,string? Approved=null,string? ForkNamespace=null);
+internal sealed record SourceUnit(string Id,string Root,bool Advanced,string? Approved=null,string? ForkNamespace=null,
+    string? Authority=null,string[]? References=null);
 internal sealed record EditorSnapshot(SourceUnit Unit,string Digest,SortedDictionary<string,byte[]> Sources);
 internal sealed record EditorBinary(EditorSnapshot Input,byte[]? Image,string Output,double Milliseconds);
 
@@ -52,11 +53,12 @@ internal static class EditorCompiler
         return Snapshot(unit,sources);
     }
 
-    internal static SourceUnit Package(PackageStore store,Locked release,PackageTree content)
+    internal static SourceUnit Package(PackageStore store,PackageSet set,Locked release,PackageTree content)
     {
         string directory=release.Origin.Kind==SourceKind.Embedded ? store.Embedded(release.Id) : store.Address(release.Hash);
         var source=new SourceUnit(store.Scope+"/"+release.Id,Path.Combine(directory,"Editor"),content.Spec.Avalonia!=null,
-            ForkNamespace:release.Base!=null && release.Id!=release.Base.Id ? release.Id : null);
+            ForkNamespace:release.Base!=null && release.Id!=release.Base.Id ? release.Id : null,
+            Authority:PackageStore.Authority(set,release));
         var sources=new SortedDictionary<string,byte[]>(StringComparer.Ordinal);
         foreach (var path in content.Paths.Where(x=>x.StartsWith("Editor/",StringComparison.Ordinal) && x.EndsWith(".cs",StringComparison.OrdinalIgnoreCase)))
             sources.Add(path[7..],content.FileBytes(path));
@@ -90,6 +92,9 @@ internal static class EditorCompiler
         }
         Add(Encoding.UTF8.GetBytes(unit.Id));
         Add([unit.Advanced ? (byte)1 : (byte)0]);
+        // A helper's bytes, granted version or origin can change without
+        // changing any of the consuming editor's own source files.
+        if (unit.Authority!=null) Add(Encoding.UTF8.GetBytes(unit.Authority));
         foreach (var (name,bytes) in sources) {Add(Encoding.UTF8.GetBytes(name));Add(bytes);}
         var digest=Convert.ToHexString(hash.GetHashAndReset());
         if (unit.Approved!=null && unit.Approved!=digest)
@@ -105,9 +110,10 @@ internal static class EditorCompiler
         return entry.Dir ?? throw new FileNotFoundException("Install the .NET 10 SDK to compile Studio tools.");
     }
 
-    // Invoke the trusted SDK compiler directly with a fixed set of references.
+    // Invoke the trusted SDK compiler directly. Only the SDK, host API and
+    // host-compiled images of approved direct dependencies can be referenced.
     // No extension project, MSBuild targets, response files or analyzers run.
-    internal static async Task<EditorBinary> Compile(EditorSnapshot input,CancellationToken cancel)
+    internal static async Task<EditorBinary> Compile(EditorSnapshot input,IReadOnlyDictionary<string,byte[]> images,CancellationToken cancel)
     {
         var start=Stopwatch.GetTimestamp();
         if (input.Sources.Count==0) return new(input,null,"",0);
@@ -137,6 +143,14 @@ internal static class EditorCompiler
                 args.Add("/reference:"+typeof(IAvaloniaPanel).Assembly.Location);
                 foreach (var lib in new[]{typeof(Control).Assembly,typeof(AvaloniaObject).Assembly,typeof(Avalonia.Media.Brush).Assembly}.Distinct())
                     args.Add("/reference:"+lib.Location);
+            }
+            int dependency=0;
+            foreach (var id in input.Unit.References ?? [])
+            {
+                if (!images.TryGetValue(id,out var bytes)) throw new InvalidDataException("Missing approved editor reference "+id+".");
+                string path=$"Reference{dependency++:D4}.dll";
+                await File.WriteAllBytesAsync(Path.Combine(root,path),bytes,cancel).ConfigureAwait(false);
+                args.Add("/reference:"+path);
             }
             int i=0;
             Dictionary<string,string> files=[];
@@ -171,17 +185,27 @@ internal sealed class ToolModule : AssemblyLoadContext,IDisposable
 {
     internal readonly List<Registration> Tools=[];
     internal readonly string Digest;
+    internal readonly byte[]? Image;
+    private readonly Dictionary<string,Assembly> references=new(StringComparer.OrdinalIgnoreCase);
+    private Assembly? library;
     private readonly CancellationTokenSource lifetime=new();
     internal CancellationToken Lifetime=>lifetime.Token;
     private bool disposed;
 
-    internal ToolModule(EditorBinary binary) : base(binary.Input.Unit.Id,isCollectible:true)
+    internal ToolModule(EditorBinary binary,IReadOnlyDictionary<string,ToolModule> dependencies) : base(binary.Input.Unit.Id,isCollectible:true)
     {
         Digest=binary.Input.Digest;
+        Image=binary.Image;
         try
         {
-            if (binary.Image==null) return;
-            var library=LoadFromStream(new MemoryStream(binary.Image,false));
+            if (Image==null) return;
+            foreach (var id in binary.Input.Unit.References ?? [])
+            {
+                if (!dependencies.TryGetValue(id,out var module) || module.library is not { } shared)
+                    throw new InvalidDataException("Editor dependency is inactive · "+id);
+                references.Add(shared.GetName().Name!,shared);
+            }
+            library=LoadFromStream(new MemoryStream(Image,false));
             foreach (var type in library.ExportedTypes.OrderBy(t=>t.FullName,StringComparer.Ordinal))
             {
                 if (type.GetCustomAttribute<ToolAttribute>() is not { } tag) continue;
@@ -214,6 +238,9 @@ internal sealed class ToolModule : AssemblyLoadContext,IDisposable
     }
     protected override Assembly? Load(AssemblyName requested)
     {
+        if (requested.Name is { } name && references.TryGetValue(name,out var helper)) return helper;
+        if (requested.Name?.StartsWith("Tool_",StringComparison.OrdinalIgnoreCase)==true)
+            throw new FileNotFoundException("Undeclared editor assembly "+requested.Name+".");
         var shared=Default.Assemblies.FirstOrDefault(a=>AssemblyName.ReferenceMatchesDefinition(requested,a.GetName()));
         if (shared!=null && requested.Name?.StartsWith("Avalonia",StringComparison.Ordinal)==true &&
             requested.Version!=shared.GetName().Version) throw new InvalidDataException("Incompatible Avalonia version.");
@@ -227,6 +254,8 @@ internal sealed class ToolModule : AssemblyLoadContext,IDisposable
         foreach (var entry in Tools)
             try {(entry.Provider as IDisposable)?.Dispose();} catch (Exception e){Console.Error.WriteLine(e.Message);}
         Tools.Clear();
+        references.Clear();
+        library=null;
         lifetime.Dispose();
         Unload();
     }

@@ -35,7 +35,7 @@ internal sealed partial class WorldView
     internal bool PickingFocus=>PickingSurface && aimingLamp==0;
     internal bool PickingLight=>PickingSurface && aimingLamp!=0;
     private bool CanAim=>!disposed && !Failed && Loaded && session.Ready && !session.State.Playing &&
-        Settings.Shading==Shading.Lit && session.LightPreview==null && Area.IsAttachedToVisualTree() &&
+        Settings.Shading==Shading.Lit && session.LightPreview==null && session.EmitterPreview==null && Area.IsAttachedToVisualTree() &&
         Area.IsEffectivelyVisible && Displayed==CameraVersion && Shown.Stamp==session.Project.State.Revision;
 
     internal void AimFocus()=>BeginAim(0);

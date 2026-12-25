@@ -38,14 +38,18 @@ internal static partial class Checks
         {
             w.Write(checked((byte)b.Id));w.Write(checked((byte)b.Name.Length));w.Write(Encoding.ASCII.GetBytes(b.Name));
         }
+        var route=new List<TickInput>();
         foreach (var sample in samples)
         {
+            Require(sample.Extra==null,"The simple crossing has extended input that its legacy tape cannot represent.");
             ulong held=Mask(sample.Held),tap=Mask(sample.Taps);
             for (int i=0;i<sample.Ticks;i++)
             {
+                route.Add(new(new(sample.Horizontal,sample.Vertical),new(held,i==0 ? tap : 0UL)));
                 w.Write(sample.Horizontal);w.Write(sample.Vertical);w.Write(held);w.Write(i==0 ? tap : 0UL);
             }
         }
+        file.Route(route,Convert.ToUInt64(pages[0].ExpectedWorld,16));
         w.Write(SHA256.HashData(buffer.ToArray()));
         w.Flush();
         string path=file.At("Crossing.creplay");

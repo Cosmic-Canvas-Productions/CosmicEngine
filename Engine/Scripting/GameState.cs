@@ -14,6 +14,24 @@ public sealed class GameStateAttribute(uint id) : Attribute
     public uint Id { get; }=id;
 }
 
+/// <summary>
+/// Set the declared game-state storage budget for a script assembly. Each level entry
+/// creates a provisional copy, and a host can further bound that copy with LevelBudget.
+/// </summary>
+[AttributeUsage(AttributeTargets.Assembly)]
+public sealed class GameStateLimitsAttribute(int maxTypes=256,int maxValueBytes=16384,int maxTotalBytes=256*1024) : Attribute
+{
+    internal const int TotalCeiling=64*1024*1024;
+    public int MaxTypes { get; }=maxTypes;
+    public int MaxValueBytes { get; }=maxValueBytes;
+    public int MaxTotalBytes { get; }=maxTotalBytes;
+    internal void Validate()
+    {
+        if (MaxTypes is <1 or >4096 || MaxValueBytes is <1 or >65535 || MaxTotalBytes is <1 or >TotalCeiling)
+            throw new ArgumentException("Game state limits allow 1–4096 types, 1–65535 bytes per type and up to 64 MiB total");
+    }
+}
+
 /// <summary>One game-wide state declaration and its in-memory value size.</summary>
 public sealed record GameStateType(uint Id,string Name,int Bytes);
 
@@ -44,7 +62,6 @@ internal sealed partial class GameLayout
 {
     // Bounded value copies keep entry predictable. Large collections
     // belong in explicit game storage, outside a callback's stack frame.
-    internal const int MaximumTypes=256, MaximumValueBytes=16384, MaximumBytes=256*1024;
     private const BindingFlags Fields=BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic;
     internal abstract class Format(uint id,Type type,int bytes)
     {
@@ -52,7 +69,7 @@ internal sealed partial class GameLayout
         internal readonly Type Type=type;
         // Owner 0 cannot refer to a scene object. (1,0) belongs to the
         // level header. The remaining keys sort alongside script records.
-        internal readonly SaveKey Key=new((ulong)id+1,0);
+        internal readonly SaveKey Key=GameSaveKeys.Value(id);
         internal abstract ISaveState Create(ISaveState? source);
         internal abstract object Copy(ISaveState source);
     }
@@ -66,7 +83,7 @@ internal sealed partial class GameLayout
     // Only the owner constructs a new value. Entry into another level
     // copies the last committed version, including changes in the tick
     // requesting entry. A failed startup discards only this copy.
-    internal sealed class Cell<T>(Cell<T>? prior) : ISaveState where T:unmanaged,ISaveState
+    internal sealed class Cell<T>(Cell<T>? prior) : ISaveState,INewSaveState,ISaveVersionReader where T:unmanaged,ISaveState
     {
         internal T Value=prior==null ? new T() : prior.Value;
         public uint StateVersion
@@ -84,6 +101,14 @@ internal sealed partial class GameLayout
         }
         public void ReadState(ref StateReader reader,uint version,ulong savedTick)=>
             Value.ReadState(ref reader,version,savedTick);
+        public bool SupportsStateVersion(uint version)=>Value is ISaveVersionReader reader
+            ? reader.SupportsStateVersion(version) : version<=StateVersion;
+        public void InitializeState(ulong savedTick)
+        {
+            if (Value is not INewSaveState fresh) return;
+            fresh.InitializeState(savedTick);
+            Value=(T)fresh;
+        }
     }
 
     internal readonly Format[] Formats;
@@ -91,7 +116,7 @@ internal sealed partial class GameLayout
     internal readonly int Bytes;
     internal readonly Dictionary<Type,int> Slots;
 
-    internal GameLayout(List<Format> formats)
+    internal GameLayout(List<Format> formats,GameStateLimitsAttribute limits)
     {
         formats.Sort(static (a,b)=>a.Description.Id.CompareTo(b.Description.Id));
         Formats=formats.ToArray();
@@ -101,12 +126,12 @@ internal sealed partial class GameLayout
             var item=Formats[i];
             if (i>0 && item.Description.Id==Formats[i-1].Description.Id)
                 throw new ArgumentException($"Duplicate game state ID {item.Description.Id}");
-            if (item.Description.Bytes>MaximumValueBytes)
-                throw new ArgumentException($"Game state {item.Description.Name} exceeds {MaximumValueBytes} bytes");
+            if (item.Description.Bytes>limits.MaxValueBytes)
+                throw new ArgumentException($"Game state {item.Description.Name} exceeds {limits.MaxValueBytes} bytes");
             Bytes=checked(Bytes+item.Description.Bytes);
             Slots.Add(item.Type,i);
         }
-        if (Bytes>MaximumBytes) throw new ArgumentException($"Game data exceeds {MaximumBytes} bytes");
+        if (Bytes>limits.MaxTotalBytes) throw new ArgumentException($"Game data exceeds {limits.MaxTotalBytes} bytes");
         Types=Array.AsReadOnly(Formats.Select(f=>f.Description).ToArray());
         Readings=DescribeFields(Formats);
     }
@@ -121,13 +146,13 @@ internal sealed partial class GameLayout
         return true;
     }
 
-    internal static void Register(ref List<Format>? formats,Type type,uint id)
+    internal static void Register(ref List<Format>? formats,Type type,uint id,GameStateLimitsAttribute limits)
     {
         if (id==0 || !typeof(ISaveState).IsAssignableFrom(type) || !IsPortableValue(type,[]))
             throw new ArgumentException($"Invalid game state {type.FullName}. Use a nonzero ID and an unmanaged " +
                 "value type implementing ISaveState without pointers or native handles.");
         formats??=[];
-        if (formats.Count>=MaximumTypes) throw new ArgumentException($"More than {MaximumTypes} game states");
+        if (formats.Count>=limits.MaxTypes) throw new ArgumentException($"More than {limits.MaxTypes} game states");
         var factory=typeof(Format<>).MakeGenericType(type);
         formats.Add((Format)Activator.CreateInstance(factory,new object[]{id})!);
     }

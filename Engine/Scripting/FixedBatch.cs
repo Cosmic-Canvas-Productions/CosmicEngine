@@ -98,7 +98,7 @@ public readonly unsafe ref struct FixedBatch
         uint row=Row(index);
         return new ScriptContext(ref call->Rows[row],call->Visibility,row,call->Generation,Time,call->Move,
                                  scope,new Span<Native.Row>(call->Rows,checked((int)call->RowCount)),
-                                 call->Buttons,in call->Journal,(uint)(first+index),LogPhase.FixedUpdate,writes);
+                                 call->Bindings[first+index].Script,in call->Journal,(uint)(first+index),LogPhase.FixedUpdate,writes);
     }
 }
 

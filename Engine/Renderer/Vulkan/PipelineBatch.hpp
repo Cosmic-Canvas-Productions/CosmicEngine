@@ -3,6 +3,7 @@
 #include "Device.hpp"
 
 #include <functional>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -28,9 +29,11 @@ class PipelineBatch {
 public:
     explicit PipelineBatch(Device& owner) : device(owner) {}
     void graphics(VkPipeline& out, VkPipelineLayout layout, VkFormat format, ShaderPair shaders,
-                  Raster pass, std::span<const VkFormat> targets = {}, std::string_view label = {});
+                  Raster pass, std::span<const VkFormat> targets = {}, std::string_view label = {},
+                  VkPrimitiveTopology topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
     void compute(VkPipeline& out, VkPipelineLayout layout, std::span<const uint32_t> shader,
-                 std::string_view label, VkPipelineCreateFlags flags = 0);
+                 std::string_view label, VkPipelineCreateFlags flags = 0,
+                 std::optional<RenderProfile> profile = {});
     void finish(unsigned workers, bool profile);
 
 private:

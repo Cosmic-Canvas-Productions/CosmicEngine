@@ -1,4 +1,5 @@
 #include "SceneFixture.hpp"
+#include <Scene/SceneFile.hpp>
 #include <Scene/Session.hpp>
 
 #include <algorithm>
@@ -155,6 +156,91 @@ void failures() {
     reject<std::overflow_error>([&]{full.group(full.revision(),std::array{full.world().find(1)},"No IDs");});
 }
 
+void historyLimits() {
+    Session scene(example());
+    const auto initial=scene.historyStatus();
+    check(initial.actionLimit==128 && initial.byteLimit==64*1024*1024,"Unexpected history defaults");
+    const auto initialContent=scene.documentState();
+    scene.configureHistory(scene.revision(),256,initial.byteLimit);
+    check(scene.documentState()==initialContent,"History settings changed the file identity");
+    for (int i=0;i<300;++i)
+        scene.rename(scene.revision(),scene.world().find(1),"Root "+std::to_string(i));
+    check(scene.historyStatus().undo==256,"Action limit ignored");
+    for (int i=0;i<90;++i) scene.undo(scene.revision());
+    const auto stamp=scene.revision();
+    const auto stats=scene.historyStatus();
+    const auto plan=scene.previewHistory(stamp,7,initial.byteLimit);
+    check(stats.undo==166 && stats.redo==90 && plan.undo==4 && plan.redo==3,"Incorrect retention plan");
+    reject<std::length_error>([&]{scene.configureHistory(stamp,7,initial.byteLimit);});
+    reject([&]{scene.configureHistory(stamp,0,initial.byteLimit,true);});
+    reject([&]{scene.configureHistory(stamp,3,0,true);});
+    check(scene.historyStatus()==stats && scene.revision()==stamp,"Preview discarded an action");
+    check(scene.configureHistory(stamp,7,initial.byteLimit,true)==plan,"History plan changed");
+    reject([&]{scene.configureHistory(stamp,128,initial.byteLimit);});
+    for (int i=0;i<4;++i) scene.undo(scene.revision());
+    check(!scene.canUndo() && scene.document().objects[2].name=="Root 205","Pruned undo window was not contiguous");
+    for (int i=0;i<7;++i) scene.redo(scene.revision());
+    check(!scene.canRedo() && scene.document().objects[2].name=="Root 212","Pruned redo window was not contiguous");
+    const auto bytes=scene.historyBytes();
+    const auto cap=scene.configureHistory(scene.revision(),7,bytes-1,true);
+    check(cap.undo==6 && cap.redo==0 && cap.bytes<bytes,"Byte limit failed to trim history");
+    const auto selected=scene.world().find(1);
+    scene.select(scene.revision(),selected);
+    SceneLoad copy(scene,scene.revision());
+    copy.prepare(example().encode(),std::nullopt);
+    copy.commit(scene);
+    check(scene.historyStatus()==Session::History{0,bytes-1,0,0,7} && !scene.selection() &&
+        !scene.world().contains(selected),"Scene replacement leaked selection, entries or limits");
+    reject([&]{scene.select(scene.revision(),selected);});
+    scene.enterPlay(scene.revision());
+    reject([&]{scene.configureHistory(scene.revision(),9,initial.byteLimit);});
+    scene.leavePlay(scene.revision());
+}
+
+void fullDocumentGroup() {
+    Document source{Document::maxObjects-1};
+    source.objects.reserve(source.lastId);
+    for (uint32_t i=0;i<source.lastId;++i)
+        source.objects.push_back({{i+1,0,pose(0)}});
+    Session scene(std::move(source));
+    const auto roots=[&] {
+        std::vector<Entity> ids;
+        ids.reserve(Document::maxObjects-1);
+        for (uint32_t i=0;i<Document::maxObjects-1;++i) ids.push_back(scene.world().at(i));
+        return ids;
+    };
+    const auto first=scene.group(scene.revision(),roots(),"Root");
+    const auto bytes=scene.historyBytes();
+    check(scene.world().size()==Document::maxObjects && scene.historyStatus().undo==1,
+          "Full document group was not atomic");
+    reject<std::length_error>([&]{scene.group(scene.revision(),std::array{scene.world().find(first)},"Overflow");});
+    scene.undo(scene.revision());
+    scene.configureHistory(scene.revision(),32,bytes-1,true);
+    const auto stamp=scene.revision();
+    reject<std::length_error>([&]{scene.group(stamp,roots(),"Root");});
+    check(scene.revision()==stamp && scene.authoredLastId()==first && !scene.historyBytes(),
+          "Oversized group consumed an ID or changed the scene");
+    scene.configureHistory(scene.revision(),32,bytes);
+    auto id=scene.group(scene.revision(),roots(),"Root");
+    check(scene.historyBytes()==bytes && id==first+1,"An exact-fit action did not fit");
+    std::vector<Transform> poses;
+    poses.reserve(Document::maxObjects);
+    for (const auto& object : scene.document().objects) {
+        auto pose=object.transform;
+        pose.local[3].x=2;
+        poses.push_back(pose);
+    }
+    const auto both=bytes+2*poses.size()*sizeof(Transform);
+    scene.configureHistory(scene.revision(),32,both);
+    scene.transform(scene.revision(),poses);
+    check(scene.historyStatus().undo==2 && scene.world().world(scene.world().find(1))==pose(4),
+        "Full scene transform lost the group or a pose");
+    scene.undo(scene.revision());
+    scene.undo(scene.revision());
+    check(scene.world().size()==Document::maxObjects-1 && scene.world().world(scene.world().find(1))==pose(0),
+        "A large edit failed to restore membership and pose");
+}
+
 void deepAndWide() {
     Document source{65536};
     source.objects.reserve(source.lastId);
@@ -169,14 +255,12 @@ void deepAndWide() {
     scene.undo(scene.revision());
     std::vector<Entity> roots;
     for (uint32_t i=0; i<1025; ++i) roots.push_back(find(64001+i));
-    reject([&]{scene.group(scene.revision(),roots,"Too wide");});
-    roots.pop_back();
     std::mt19937 random(98762);
     std::shuffle(roots.begin(),roots.end(),random);
     auto outline=scene.outlineRevision();
     id=scene.group(scene.revision(),roots,"Wide group");
     std::array<Session::OutlineRange,Session::maxOutlinePatches> ranges{};
-    check(!scene.outlinePatch(outline,ranges) && scene.world().subtree(find(id)).size()==1025,
+    check(!scene.outlinePatch(outline,ranges) && scene.world().subtree(find(id)).size()==1026,
           "Oversized group advertised a partial tree update");
     validate(scene);
     scene.undo(scene.revision());
@@ -190,6 +274,8 @@ int main() {
     try {
         roundTrip();
         failures();
+        historyLimits();
+        fullDocumentGroup();
         deepAndWide();
         std::cout << "Group and restore, 64,000 levels, 1,024 branches, body pivot, outline and references passed\n";
         return 0;

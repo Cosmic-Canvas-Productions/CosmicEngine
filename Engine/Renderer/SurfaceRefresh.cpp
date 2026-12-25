@@ -1,4 +1,5 @@
 #include "SurfaceRefresh.hpp"
+#include "InstanceTransform.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -10,12 +11,21 @@
 #include <stdexcept>
 
 namespace cosmic::cards {
-uint32_t surfaceCount(std::span<const SurfaceAtlas::Range> ranges, const Draw& draw) {
+uint32_t surfaceCount(std::span<const SurfaceAtlas::Range> ranges, const Draw& draw,
+                      std::span<const SceneMaterial> materials) {
     if (draw.alphaBlend || draw.emissive || !draw.castShadow || draw.primitiveIndex >= ranges.size()) return 0;
     const auto& r = ranges[draw.primitiveIndex];
     if (r.mesh.firstIndex != draw.mesh.firstIndex || r.mesh.indexCount != draw.mesh.indexCount) return 0;
     if (r.count > SurfaceAtlas::maxTexels) throw std::invalid_argument("Surface chart exceeds layer addressing");
-    return r.count * (draw.masked || draw.thinSheet ? 2 : 1);
+    // A solid surface can be visible from either side without a coverage
+    // test. Give those sides independent lighting, as well as cutouts and
+    // transmitting sheets. Winding rejection alone needs only the front.
+    bool paired = draw.masked || draw.thinSheet;
+    if (!draw.thinSheet && draw.materialIndex < materials.size()) {
+        const auto& m = materials[draw.materialIndex];
+        paired = !m.frontOnly || m.alphaCutoff > 0 || m.animatedCutoff;
+    }
+    return r.count * (paired ? 2 : 1);
 }
 
 bool replayLights(const Lighting& lights) {
@@ -32,9 +42,10 @@ uint32_t Reservation::replayOffset(uint64_t budget, uint32_t maxRange) const {
 }
 
 Reservation reserve(std::span<const SurfaceAtlas::Range> ranges, std::span<const Draw> draws,
-                    uint32_t current, uint64_t budget, uint32_t maxRange, bool links, bool stationary) {
+                    uint32_t current, uint64_t budget, uint32_t maxRange, bool links, bool stationary,
+                    std::span<const SceneMaterial> materials) {
     uint64_t demand = 0;
-    for (const auto& d : draws) demand += surfaceCount(ranges,d);
+    for (const auto& d : draws) demand += surfaceCount(ranges,d,materials);
     auto limit = [&](uint32_t stride) {
         return std::min<uint64_t>(maxRange/stride,budget/(stride+2*lightingBytes));
     };
@@ -130,16 +141,17 @@ void groupBlockers(std::span<Bounds> boxes, std::span<Bounds> groups) {
 } // namespace
 
 LightVolume::LightVolume(const PointLight& source)
-    : origin(source.position), range(source.range), radius(source.sourceRadius) {
+    : origin(source.position), range(source.range), radius(source.extent()), directional(source.directional) {
     if (source.spot.outer > 0) {
         axis = glm::normalize(source.spot.direction);
-        sine = std::sin(source.spot.outer);
-        cosine = std::max(0.f,std::cos(source.spot.outer));
+        sine = std::max(0.f,float(std::sin(source.spot.outer)));
+        cosine = float(std::cos(source.spot.outer));
     }
 }
 
 bool LightVolume::affects(Bounds receiver) const {
-    if (outside(receiver,origin,range)) return false;
+    if (directional) return true;
+    if (range!=0 && outside(receiver,origin,range)) return false;
     if (sine == 0) return true;
     const auto offset = .5f*(receiver.lower+receiver.upper)-origin;
     // Signed distance to the cone tangent in the meridional plane.
@@ -147,15 +159,20 @@ bool LightVolume::affects(Bounds receiver) const {
     // directions. Also exclude boxes fully behind the apex.
     const float extent = .5f*glm::length(receiver.upper-receiver.lower)+radius+.0001f*(1+range);
     const float axial = glm::dot(offset,axis);
-    if (axial < -extent) return false;
+    if (cosine >= 0 && axial < -extent) return false;
     const float bound = extent+axial*sine;
     const auto radial = glm::cross(axis,offset);
-    return glm::dot(radial,radial)*cosine*cosine <= bound*bound;
+    const auto projected = glm::dot(radial,radial)*cosine*cosine;
+    // The signed test is |radial| cos(theta) <= bound. Above 90 degrees
+    // the unlit region is a cone pointing backward. Only reject a box
+    // wholly inside it, including the finite radius of the source.
+    if (cosine < 0) return bound >= 0 || projected >= bound*bound;
+    return projected <= bound*bound;
 }
 
 // In one dimension a ray starts at some point in a receiver interval.
 // Intersection with a blocker plane requires a + t*b >= 0. For the sun,
-// b is the signed 150 m offset. For a finite source, substitute u=t/(1-t)
+// b is the signed solar ray offset. For a finite source, substitute u=t/(1-t)
 // in (1-t)*a + t*b >= 0. Then b depends only on source and blocker, so
 // neither version needs divisions during traversal. A positive coefficient
 // gives a lower bound, a negative coefficient an upper bound.
@@ -181,7 +198,7 @@ std::array<glm::uvec4,4> Beam::planes() const {
 }
 
 bool Beam::affects(Bounds r) const {
-    if (!directional && outside(r,center,range)) return false;
+    if (!directional && range!=0 && outside(r,center,range)) return false;
     const float limit = directional ? 1.f : 1e30f;
 #if defined(__SSE2__) || defined(_M_X64)
     // Clip all axes together. The fourth lane contributes [0,limit].
@@ -223,8 +240,8 @@ std::vector<Beam> influences(std::span<const Bounds> occluders, const Lighting& 
     // The chord bounds the deviation of any endpoint from the central ray.
     if (lighting.sunLux > 0 || lighting.daylight.atmosphere.enabled) {
         const auto axis = glm::normalize(lighting.daylight.direction);
-        const auto offset = axis*150.f;
-        const float radius = 300.f*std::sin(lighting.daylight.angularRadius*0.5f)+0.002f;
+        const auto offset = axis*lighting.daylight.rayDistance;
+        const float radius = 2*lighting.daylight.rayDistance*std::sin(lighting.daylight.angularRadius*0.5f)+0.002f;
         const auto end = expand({offset,offset},radius);
         for (auto box : occluders)
             result.push_back({expand(box,0.002f+0.00001f*magnitude(box)),end,{},0,true,31});
@@ -232,12 +249,19 @@ std::vector<Beam> influences(std::span<const Bounds> occluders, const Lighting& 
     for (size_t i = 0; i < lighting.points.size(); ++i) {
         const auto& source = lighting.points[i];
         if (!glm::any(glm::greaterThan(source.intensity,vec3(0)))) continue;
+        if (source.directional) {
+            const auto offset=-glm::normalize(source.spot.direction)*lighting.daylight.rayDistance;
+            const auto end=expand({offset,offset},.002f+.00001f*lighting.daylight.rayDistance);
+            for (auto box:occluders)
+                result.push_back({expand(box,.002f+.00001f*magnitude(box)),end,{},0,true,uint32_t(i%31)});
+            continue;
+        }
         // The spherical shadow ray stops before its closest approach to
         // the light. That closest point is inside the source sphere. For
         // a mesh the endpoints lie on emitting triangles. Its enclosing
         // sphere can extend well past the lamp on a thin axis.
         const auto c = source.position;
-        auto end = expand({c,c},source.sourceRadius);
+        auto end = expand({c,c},source.extent());
         if (source.mesh.count) {
             if (source.mesh.first > lighting.triangles.size() ||
                 source.mesh.count > lighting.triangles.size()-source.mesh.first)
@@ -255,8 +279,8 @@ std::vector<Beam> influences(std::span<const Bounds> occluders, const Lighting& 
         const auto reach = std::max(source.range,glm::length(extent))+margin;
         for (auto box : occluders) {
             box = expand(box,margin+0.00001f*magnitude(box));
-            if (!outside(box,c,reach))
-                result.push_back({box,expand(end,margin),c,source.range+margin,false,uint32_t(i%31)});
+            if (source.range==0 || !outside(box,c,reach))
+                result.push_back({box,expand(end,margin),c,source.range==0 ? 0.f : source.range+margin,false,uint32_t(i%31)});
         }
     }
     return result;
@@ -293,21 +317,37 @@ Changes compare(std::span<const Pose> previous, std::span<const InstanceData> cu
         // poses. The largest displacement in an affine box occurs at a
         // corner. Bound the spatial trail to a fraction of a meter.
         const auto& box = previous[i].box;
-        const auto delta = now.world * glm::inverse(previous[i].world);
         float travel = 0;
-        for (unsigned j = 0; j < 8; ++j) {
-            vec3 p{j&1 ? box.upper.x : box.lower.x,j&2 ? box.upper.y : box.lower.y,
-                   j&4 ? box.upper.z : box.lower.z};
-            travel = std::max(travel,glm::length(vec3(delta*vec4(p,1))-p));
+        if (rigid) {
+            const glm::mat3 linear(previous[i].world);
+            if (instance::needsProjection(linear,glm::determinant(linear))) {
+                // A flattened or tiny pose has no reliable float inverse.
+                // Opposing world corners still bound every point's travel.
+                travel=glm::length(glm::max(glm::abs(vec3(now.upper)-box.lower),
+                                            glm::abs(box.upper-vec3(now.lower))));
+            } else {
+                const auto delta = now.world * glm::inverse(previous[i].world);
+                for (unsigned j = 0; j < 8; ++j) {
+                    vec3 p{j&1 ? box.upper.x : box.lower.x,j&2 ? box.upper.y : box.lower.y,
+                           j&4 ? box.upper.z : box.lower.z};
+                    travel = std::max(travel,glm::length(vec3(delta*vec4(p,1))-p));
+                }
+            }
         }
         if (deformed) {
             // Sum object-space travel across all edits since submission.
             // The Frobenius norm also bounds a shear or nonuniform scale.
-            float square = 0;
-            for (int j = 0; j < 3; ++j) square += glm::dot(vec3(now.world[j]),vec3(now.world[j]));
-            travel += float(std::max(0.0,shape.travel-previous[i].shape.travel))*std::sqrt(square);
+            double square = 0;
+            for (int j = 0; j < 3; ++j) {
+                const glm::dvec3 axis(now.world[j]);
+                square += glm::dot(axis,axis);
+            }
+            travel += float(std::max(0.0,shape.travel-previous[i].shape.travel)*std::sqrt(square));
         }
-        changes.moved[i] = uint8_t(std::clamp(0.35f/std::max(travel,0.001f),1.f,12.f));
+        // A material-space change can sample a completely different
+        // texel even when every vertex stays in place.
+        changes.moved[i] = previous[i].shape.appearanceRevision!=shape.appearanceRevision ?
+                           1 : uint8_t(std::clamp(0.35f/std::max(travel,0.001f),1.f,12.f));
         // A short sweep can test both poses with one slightly wider
         // blocker. Keep disjoint poses separate to avoid recapturing a
         // whole room when a caster teleports across it.
@@ -387,7 +427,7 @@ SunCells sunCells(std::span<const Bounds> deformation, const Daylight& sun) {
     // sample, including the origin offset and projection round-off.
     const float margin = .01f + .00005f*magnitude(total);
     const float slope = std::tan(sun.angularRadius);
-    const float pad = 150.f*slope + margin;
+    const float pad = sun.rayDistance*slope + margin;
     auto row = [&](vec3 normal) {
         const auto center = (total.lower+total.upper)*.5f;
         const float radius = glm::dot(glm::abs(normal),(total.upper-total.lower)*.5f) + pad + .01f;
@@ -406,7 +446,7 @@ SunCells sunCells(std::span<const Bounds> deformation, const Daylight& sun) {
         const float ex = glm::dot(glm::abs(u),half) + margin;
         const float ey = glm::dot(glm::abs(v),half) + margin;
         const float front = glm::dot(axis,center) + glm::dot(glm::abs(axis),half) + margin;
-        const float rx = (ex+150.f*slope)/dx, ry = (ey+150.f*slope)/dy;
+        const float rx = (ex+sun.rayDistance*slope)/dx, ry = (ey+sun.rayDistance*slope)/dy;
         // A ray can only span the transverse gap to the box if its
         // travel along the light axis is at least gap / tan(radius).
         // Include all positions in each cell and err toward more work.

@@ -21,7 +21,18 @@ public sealed record LibraryInfo(string Digest, ulong BytesRead, uint Files, uin
     public bool Approximate { get; init; }
     public LibraryCache Cache { get; init; }
 }
-public sealed record SourceFile(uint Index, string Path, string Digest, ulong Size);
+public sealed record SourceFile(uint Index, string Path, string Digest, ulong Size)
+{
+    /// <summary>Compare the accepted bytes without loading or publishing a replacement library.</summary>
+    public unsafe bool Matches(string file)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(file);
+        Span<byte> digest=stackalloc byte[32];
+        fixed (byte* result=digest)
+            Native.Check(Native.cosmic_source_digest(System.IO.Path.GetFullPath(file),Size,result));
+        return string.Equals(Digest,Convert.ToHexStringLower(digest),StringComparison.Ordinal);
+    }
+}
 public sealed record MeshMetrics(uint Vertices, uint Triangles, uint ChartTexels, Vector3 Lower, Vector3 Upper);
 public sealed record MaterialMetrics(string Mode, float Cutoff);
 public sealed record AssetOrigin(string Inputs, uint[] Files, ulong[] Materials, uint NextFile, uint NextMaterial,
@@ -82,6 +93,11 @@ internal static unsafe partial class Native
                                                            uint workerLimit, out nint result);
     [LibraryImport(Library)] internal static partial int cosmic_library_info(RuntimeHandle owner, out LibraryStats result);
     [LibraryImport(Library)] internal static partial int cosmic_source_file(RuntimeHandle owner, uint index, out Source result);
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int cosmic_source_digest(string path,ulong bytes,byte* result32);
+    [LibraryImport(Library)]
+    internal static partial int cosmic_inspect_bindings(byte* json,uint bytes,byte* meshes,uint meshBytes,
+                                                        byte* materials,uint materialBytes);
     [LibraryImport(Library)] internal static partial int cosmic_library_warning(RuntimeHandle owner, uint index, out nint text);
     [LibraryImport(Library)] internal static partial int cosmic_source_users(RuntimeHandle owner, uint index,
                                                                            out uint* entries, out uint count);
@@ -243,8 +259,14 @@ public sealed partial class Project
         private readonly LoadHandle load;
         private int disposed;
 
-        internal Reload(Project project, Revision stamp, LoadHandle load) =>
-            (this.project,this.stamp,this.load)=(project,stamp,load);
+        // Studio supplies the proposed recipe to its specialized compiler.
+        // The normal reload transaction still owns the job and publication.
+        internal LoadHandle NativeRequest=>load;
+
+        internal bool Preview { get; }
+
+        internal Reload(Project project, Revision stamp, LoadHandle load,bool preview) =>
+            (this.project,this.stamp,this.load,Preview)=(project,stamp,load,preview);
 
         public void Prepare(CancellationToken cancel)
         {
@@ -260,7 +282,9 @@ public sealed partial class Project
             lock (project.gate)
             {
                 cancel.ThrowIfCancellationRequested();
-                Native.Check(Native.cosmic_load_commit(project.owner, stamp, load));
+                var current=Preview ? project.State.Revision : stamp;
+                Native.Check(Native.cosmic_load_commit(project.owner, current, load));
+                if (!Preview) project.RefreshCharacter();
             }
         }
 
@@ -280,7 +304,7 @@ public sealed partial class Project
             Native.Check(Native.cosmic_load_begin(owner, expected, out var load));
             try
             {
-                var result = new Reload(this, expected, load);
+                var result = new Reload(this, expected, load,State.Playing);
                 loading = true;
                 return result;
             }

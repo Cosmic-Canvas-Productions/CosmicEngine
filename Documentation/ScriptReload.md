@@ -37,6 +37,14 @@ The second command prints JSON for your [local MCP client](Managed.md#local-mcp-
 
 Use `--stdio --scripts PATH --reload-scripts` when starting [Cosmic.Tools](../Tools/CommandLine) directly. Add `--diagnostics` to read `play_logs`. Neither flag permits arbitrary client paths. A host without replacement enabled keeps its original assembly until exit. A standalone player requires a restart to pick up a code change.
 
+## Review a scene before Play or reload
+
+Stop Play and choose **Tools → Review script bindings**. The first page lists missing component IDs, unknown fields, incompatible values, lossy conversions and two saved keys targeting the same field. Use **Next** to see more, or select the first affected object on a page. An unloaded assembly makes its attachments appear unresolved. Restore the trusted build or repair the stored bindings before launching. The review runs without constructing a behaviour. Asset checks and game-specific validation still run at launch.
+
+Current issues block Play. Historical issues can block replacement even when Play works. For example, deleting an object can leave its old field in undo history. Use a compatible former-field rule and review the candidate before publishing. A successful migration updates retained undo and redo entries along with the live scene.
+
+Use `Project.ReviewScripts(revision, candidate)` to check a prepared assembly without consuming it. Omit `candidate` to check the active one. `Current` and `Historical` count issues and `FormerValues` counts migration inputs. A page with `capacity: 0` returns counts. MCP provides `scene_review_scripts` with `revision`, `includeHistory`, `offset` and a `limit` of 0–256. Keep a single stopped-scene revision across pages. Action zero identifies the current scene. Other actions count from the oldest retained edit, starting at one.
+
 ## Compatibility rules
 
 - Keep the entry assembly name and [script IDs](ScriptComponents.md) stable. For a simple rename keep the same field ID. Use [FormerField](ScriptComponents.md#change-a-saved-field) for an explicit ID change or a lossless conversion between integers and floats. The native session checks field kinds and numeric ranges against current attachments and the data needed by retained undo and redo commands. Deleting a component may leave its previous data in history.

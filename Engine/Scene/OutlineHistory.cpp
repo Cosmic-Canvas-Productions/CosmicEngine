@@ -41,11 +41,17 @@ void Session::recordOutline(uint32_t slot, OutlineRange range, const Entry& edit
         for (const auto& change : edit.bodyChanges) record({change.slot,1,1});
         return;
     }
-    if (edit.kind==Kind::Transform) {
+    if (edit.kind==Kind::Visual || edit.kind==Kind::Replace) {
+        for (size_t i=0;i<edit.records.size();i+=2) {
+            if (++saved>maxOutlinePatches) { unavailableThrough=outline; return; }
+            record({edit.records[i].slot,1,1});
+        }
         for (size_t i=0;i<edit.after.size();++i) {
             if (edit.before[i].parent==edit.after[i].parent) continue;
+            auto changed=editing->find(edit.after[i].id).slot;
+            if (std::ranges::binary_search(edit.records,changed,{},&Saved::slot)) continue;
             if (++saved>maxOutlinePatches) { unavailableThrough=outline; return; }
-            record({editing->find(edit.after[i].id).slot,1,1});
+            record({changed,1,1});
         }
         return;
     }

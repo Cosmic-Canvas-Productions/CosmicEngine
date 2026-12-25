@@ -25,6 +25,7 @@ internal sealed partial class InspectorPane : IDisposable
         internal readonly Dictionary<Property,Slider> Sliders=[];
         internal readonly List<Slot> Slots=[];
         internal readonly List<Action> Rebind=[];
+        internal readonly Dictionary<Property,Action> RebindField=[];
         internal readonly List<(string Key,string Title,Control Card)> Cards=[];
         internal Form()
         {
@@ -82,10 +83,16 @@ internal sealed partial class InspectorPane : IDisposable
         s.Tick+=LiveTick;
         s.SceneReplaced+=ReleaseLock;
         s.Edits.DraftChanged+=ShowDrafts;
+        s.Edits.Discarded+=Discarded;
         Refresh();
     }
     internal void Lock()
     {
+        if (!Locked && ids.Length>1024)
+        {
+            s.Report("Select up to 1,024 objects to pin their Inspector.");
+            return;
+        }
         if (s.State.Playing)
         {
             if (liveLock==null && ids.Length==0) return;
@@ -128,7 +135,12 @@ internal sealed partial class InspectorPane : IDisposable
     {
         var pending=s.Edits.Drafts.Where(d=>d.Key.Panel==Id).ToArray();
         message.IsVisible=pending.Length!=0;
-        if (pending.Length!=0) message.Text=$"{pending.Length} pending on #{pending[0].Key.Objects} · Enter to commit, Esc to revert";
+        if (pending.Length!=0) message.Text=$"{pending.Length} pending on #{pending[0].Key.Objects} · Edit → Review pending input";
+    }
+    private void Discarded(DraftKey key)
+    {
+        if (!s.State.Playing && key.Panel==Id && key.Objects==string.Join(',',ids) &&
+            current.RebindField.TryGetValue(key.Property,out var rebind)) rebind();
     }
     internal void Refresh(bool force=false)
     {
@@ -159,11 +171,11 @@ internal sealed partial class InspectorPane : IDisposable
         }
         ShowDrafts();
         liveUpdate=null;
-        if (ids.Length>1024)
+        if (!s.State.Playing && ids.Length>1024)
         {
             BindForm("summary",true);
             name.Child=Surface(Column(Label($"{ids.Length:N0} objects selected",14,Fore,true),
-                Label("Select up to 1,024 to edit together.",13,Muted)),PanelBg,10);
+                Label("Use Scene handles for the whole selection. Inspect up to 1,024 at once.",13,Muted)),PanelBg,10);
             return;
         }
         if (ids.Length==0 || ids.Any(id=>!s.Tree.Objects.TryGetValue(id,out _)))
@@ -193,8 +205,12 @@ internal sealed partial class InspectorPane : IDisposable
                 var signature=string.Join('|',fields.Select(f=>$"{f.Script}.{f.Registered}."+
                     string.Join(',',f.Schema.Select(x=>$"{x.Field}.{x.Type}.{x.Name}.{x.Minimum}.{x.Maximum}"))));
                 bool basis=items.All(x=>Matrix4x4.Decompose(x.Local,out _,out _,out _));
+                bool emitter=items.Length==1 && item.Particles!=null;
+                variantGroups=ReadVariantGroups();
                 string key=$"{ids.Length}|{status.Playing}|{basis}|{items.Any(x=>x.Body!=null)}|{item.Mesh?.Materials.Length}|"+
-                    $"{item.Camera!=null}|{item.Light!=null}|{lightProfile.IsSpot}|{signature}";
+                    $"{item.Camera!=null}|{item.Light!=null}|{lightProfile.IsSpot}|{lightProfile.IsDirectional}|{lightProfile.Shape}|{emitter}|{signature}";
+                if (variantGroups.Length!=0)
+                    key+=$"|variants {s.Versions.Assets} "+string.Join(',',variantGroups.Select(g=>g.Id));
                 if (BindForm(key,newTarget))
                 {
                     foreach (var update in current.Rebind) update();
@@ -210,9 +226,10 @@ internal sealed partial class InspectorPane : IDisposable
                 if (items.Length==1)
                 {
                     if (item.Mesh!=null) Mesh(item.Mesh);
-                    if (item.Camera!=null) Section("Camera","camera",body=>
-                        Line(body,"Vertical FOV",Field(new(PropertyKind.CameraFov),"Field of view, degrees")), "Camera");
+                    VariantSection();
+                    if (item.Camera!=null) CameraSection();
                     if (item.Light!=null) LightSection();
+                    if (emitter) ParticleSection();
                     if (item.Body!=null) Physics(item);
                 }
                 for (int i=0;i<scripts.Length;i++) Script(scripts[i],fields[i]);
@@ -236,6 +253,49 @@ internal sealed partial class InspectorPane : IDisposable
             s.Error(e);
         }
     }
+    private void CameraSection()
+    {
+        Section("Camera","camera",body=>
+        {
+            var output=new ComboBox {ItemsSource=Enum.GetValues<CameraOutput>(),FontSize=13,MinHeight=27,Padding=new(6,2),
+                HorizontalAlignment=HorizontalAlignment.Stretch};
+            output.Hint("The highest priority Primary renders first. Overlays draw from low to high priority. Automatic is the fallback.");
+            AutomationProperties.SetName(output,"Camera output");
+            bool changing=false;
+            void BindOutput()
+            {
+                changing=true;
+                try {output.SelectedItem=items[0].Camera!.Settings.Output;}
+                finally {changing=false;}
+            }
+            BindOutput();
+            current.Rebind.Add(BindOutput);
+            output.SelectionChanged+=(_,_)=>
+            {
+                if (changing || output.SelectedItem is not CameraOutput next || next==items[0].Camera!.Settings.Output) return;
+                s.Try(()=>s.Edit((tools,_)=>
+                {
+                    var id=Target.ToString();
+                    var parts=tools.Get(id).Objects[0].Components;
+                    var camera=parts.Camera!;
+                    return tools.SetComponents(stamp,id,parts with {Camera=camera with {Settings=camera.Settings with {Output=next}}});
+                }));
+                BindOutput();
+            };
+            Line(body,"Output",output);
+            Line(body,"Priority",Field(new(PropertyKind.CameraPriority),"Camera priority"));
+            Line(body,"Vertical FOV",Field(new(PropertyKind.CameraFov),"Field of view, degrees"));
+            Line(body,"Ortho height",Field(new(PropertyKind.CameraOrthographicHeight),"World height for orthographic, 0 for perspective"));
+            Line(body,"Near clip",Field(new(PropertyKind.CameraNearClip),"Near plane in world units"));
+            Line(body,"Far clip",Field(new(PropertyKind.CameraFarClip),"Far plane in world units"));
+            Line(body,"Aspect",Field(new(PropertyKind.CameraAspectRatio),"Authored width divided by height, 0 to match output"));
+            Line(body,"View width",Field(new(PropertyKind.CameraWidth),"Fraction of display width"));
+            Line(body,"View height",Field(new(PropertyKind.CameraHeight),"Fraction of display height"));
+            Line(body,"View left",Field(new(PropertyKind.CameraX),"Horizontal offset from the left as a fraction of display width"));
+            Line(body,"View top",Field(new(PropertyKind.CameraY),"Vertical offset from the top as a fraction of display height"));
+        },"Camera");
+    }
+
     private bool BindForm(string key,bool resetScroll)
     {
         bool reused=forms.TryGetValue(key,out var form);
@@ -375,7 +435,7 @@ internal sealed partial class InspectorPane : IDisposable
         {
             box.BorderBrush=s.Edits.PendingField(edit) ? Warn : box.IsFocused ? Fore : Rule;
         }
-        current.Rebind.Add(()=>
+        void Rebind()
         {
             var next=s.Edits.Bind(Id,items,p);
             changing=true;
@@ -391,7 +451,9 @@ internal sealed partial class InspectorPane : IDisposable
                 Flag();
             }
             finally {changing=false;}
-        });
+        }
+        current.Rebind.Add(Rebind);
+        current.RebindField[p]=Rebind;
         Flag();
         box.LostFocus+=(_,_)=>Flag();
         box.GotFocus+=(_,_)=>box.SelectAll();
@@ -427,6 +489,7 @@ internal sealed partial class InspectorPane : IDisposable
     private void Mesh(MeshComponent mesh)
     {
         Section("Mesh Filter","cube",body=>Line(body,"Mesh",RefField(new(Target,stamp,RefKind.Mesh),mesh.Asset)),"Mesh");
+        MotionSection();
         Section("Mesh Renderer","grid",body=>
         {
             const string key="Mesh.Materials";
@@ -456,13 +519,14 @@ internal sealed partial class InspectorPane : IDisposable
 
     private Control RefField(Slot slot,ulong assigned)
     {
-        if (slot.Kind==RefKind.Object && ids.Length>1) slot=slot with {Group=ids.ToArray()};
+        if (slot.Kind is RefKind.Object or RefKind.Sound && ids.Length>1) slot=slot with {Group=ids.ToArray()};
         int index=Slots.Count;
         Slots.Add(slot);
         var kind=slot.Kind;
-        string icon=kind==RefKind.Material ? "material" : "cube";
+        string icon=ReferenceIcon(kind);
         string Resolve(ulong assigned)=>assigned==0 ? "None" : kind==RefKind.Object ?
             (s.Tree.Objects.TryGetValue(assigned,out var node) ? node.Label : $"Missing #{assigned}") :
+            kind==RefKind.Sound ? (s.Project.Sounds?.TryFind(assigned,out var clip)==true ? clip.Name : $"Missing #{assigned}") :
             (s.Assets.FirstOrDefault(x=>x.Id==assigned && x.Kind==(kind==RefKind.Mesh ? AssetKind.Mesh : AssetKind.Material))?.Name
                 ?? $"Missing #{assigned}");
         string text=Resolve(assigned);
@@ -493,6 +557,7 @@ internal sealed partial class InspectorPane : IDisposable
             {
                 RefKind.Mesh=>items[0].Mesh!.Asset,
                 RefKind.Material=>items[0].Mesh!.Materials[slot.Index],
+                RefKind.Sound=>SoundId(s.Project.GetScriptFields(Target,slot.Script).FirstOrDefault(v=>v.Id==slot.Field).Text),
                 _=>s.Project.GetScriptFields(Target,slot.Script).FirstOrDefault(v=>v.Id==slot.Field).Target
             };
             if (id==assigned && catalog==s.Assets && kind!=RefKind.Object && text==Resolve(id)) return;
@@ -502,14 +567,14 @@ internal sealed partial class InspectorPane : IDisposable
             label.Text=$"{text} ({kind})";
             field.Hint($"{text} ({kind}) · #{assigned}");
         });
-        if (kind==RefKind.Object && items.Length>1)
+        if (kind is RefKind.Object or RefKind.Sound && items.Length>1)
         {
             void ShowGroup()
             {
                 var previous=s.Edits.Bind(Id,items,new(PropertyKind.Script,Script:slot.Script,Field:slot.Field)).Originals;
                 if (previous.Any(v=>v!=previous[0]))
                 {
-                    label.Text="Mixed (Object)";
+                    label.Text=$"Mixed ({kind})";
                     field.Hint("Assign a reference across this selection");
                 }
             }
@@ -519,11 +584,17 @@ internal sealed partial class InspectorPane : IDisposable
         return field;
     }
 
+    private static string ReferenceIcon(RefKind kind)=>kind switch
+    {
+        RefKind.Material=>"material", RefKind.Sound=>"audio", _=>"cube"
+    };
+    private static ulong SoundId(string? value)=>ulong.TryParse(value,out var id) ? id : 0;
+
     internal Picker<Reference> ReferencePicker(Slot slot)
     {
         var picker=new Picker<Reference>("Choose "+slot.Kind,()=>
             s.Edits.Compatible(slot).Select(x=>new Choice<Reference>(x.Label,$"{x.Kind}  #{x.Id}",x,
-                x.Kind==RefKind.Material ? "material" : "cube")),r=>s.Try(()=>s.Edits.Assign(slot,r)),
+                ReferenceIcon(x.Kind))),r=>s.Try(()=>s.Edits.Assign(slot,r)),
             slot.Kind==RefKind.Object ? Objects : null);
         void Check()
         {
@@ -584,7 +655,9 @@ internal sealed partial class InspectorPane : IDisposable
                 var property=new Property(PropertyKind.Script,Script:script,Field:field.Field);
                 var display=ScriptChoice(script)=="builtin" ? null : s.Extensions?.Drawer(script,field,schema.Schema);
                 Control editor;
-                if (field.Type=="target")
+                if (field.Asset==nameof(AssetKind.Sound))
+                    editor=RefField(new(Target,stamp,RefKind.Sound,Script:script,Field:field.Field),SoundId(value?.Text));
+                else if (field.Type=="target")
                     editor=RefField(new(Target,stamp,RefKind.Object,Script:script,Field:field.Field),ulong.Parse(value?.Target ?? "0"));
                 else if (field.Type=="vector") editor=ScriptVector(property,field);
                 else if (field.Type=="boolean")
@@ -651,9 +724,11 @@ internal sealed partial class InspectorPane : IDisposable
     {
         var target=items[0];
         var expected=stamp;
+        bool emitter=target.Particles!=null;
         IEnumerable<Choice<string>> Choices()
         {
             if (target.Camera==null) yield return new("Camera","Built-in","Camera","camera");
+            if (!emitter) yield return new("GPU particles","Built-in","Particles","move");
             if (target.Light==null)
             {
                 yield return new("Point light","Built-in","Light","light");
@@ -674,5 +749,6 @@ internal sealed partial class InspectorPane : IDisposable
         s.Tick-=LiveTick;
         s.SceneReplaced-=ReleaseLock;
         s.Edits.DraftChanged-=ShowDrafts;
+        s.Edits.Discarded-=Discarded;
     }
 }

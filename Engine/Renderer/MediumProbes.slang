@@ -47,7 +47,7 @@ void mediumUpdateCS(uint3 id : SV_DispatchThreadID) {
     float3 p = grid[0].fogCenter.xyz + pos * grid[0].medium.w;
     float3 l = capDirection(solarAxis(), sourceCap(), nextPair(rng));
     float sun = 0;
-    if (grid[0].photometry.x > 0) sun = beamVisibility(p,l,150)*pathBeam(p,l,150);
+    if (grid[0].photometry.x > 0) sun = beamVisibility(p,l,rayReach())*pathBeam(p,l,rayReach());
 
     float3 wi = samplePhase(float3(0,1,0), 0, nextPair(rng));
     RadiancePath path = followPanes(p,wi,rng);

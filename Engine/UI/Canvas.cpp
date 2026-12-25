@@ -46,9 +46,14 @@ void checkUnicode(std::u16string_view value) {
 }
 TextStyle style(const Command& c,Rect box,float factor) {
     float w=std::round(box.width),h=std::round(box.height),size=c.value*factor;
-    if (w>8192 || h>8192 || w*h>float(maxTexture) || size>1024)
-        limit("Canvas text exceeds the rasterization limit");
     return {uint32_t(w),uint32_t(h),std::max(1.f,std::round(size*64)/64),c.flags,c.align};
+}
+TextClip visible(TextStyle metrics,Rect box,Rect clip) {
+    const float x=std::round(box.x),y=std::round(box.y);
+    auto coordinate=[](float v,uint32_t end){return uint32_t(std::clamp(v,0.f,float(end)));};
+    return {coordinate(std::floor(clip.x-x),metrics.width),coordinate(std::floor(clip.y-y),metrics.height),
+            coordinate(std::ceil(clip.x+clip.width-x),metrics.width),
+            coordinate(std::ceil(clip.y+clip.height-y),metrics.height)};
 }
 
 void validate(const Layout& layout,std::span<const Command> commands,std::u16string_view text,Limits limits) {
@@ -111,6 +116,7 @@ uint64_t token() {
 struct Key {
     std::u16string_view text;
     TextStyle style;
+    TextClip clip{};
     bool operator==(const Key&) const = default;
 };
 struct Hash {
@@ -122,18 +128,29 @@ struct Hash {
         mix(std::bit_cast<uint32_t>(k.style.size));
         mix(k.style.flags);
         mix(uint32_t(k.style.align));
+        mix(k.clip.left);
+        mix(k.clip.top);
+        mix(k.clip.right);
+        mix(k.clip.bottom);
         return h;
     }
 };
 struct Entry {
     std::u16string text;
     TextStyle style;
+    TextClip clip;
     std::shared_ptr<const Coverage> image;
     uint64_t id{},used{};
     uint32_t offset{},bytes{};
-    Key key() const noexcept { return {text,style}; }
+    Key key() const noexcept { return {text,style,clip}; }
 };
 } // namespace
+
+Coverage TextEngine::paintVisible(std::u16string_view text,TextStyle style,TextClip,uint32_t) {
+    if (style.width>8192 || style.height>8192 || uint64_t(style.width)*style.height>maxTexture || style.size>1024)
+        limit("This canvas text provider cannot rasterize large layouts");
+    return paint(text,style);
+}
 
 Layout::Layout(uint32_t width,uint32_t height,Design design) {
     if (!width || !height || width>32768 || height>32768 ||
@@ -212,12 +229,13 @@ struct Canvas::Impl {
         }
         if (!engine) invalid("No text provider for canvas labels");
         ++usage.misses;
-        auto raw=key.style.flags==counterAtlas ? atlas(key.style) : engine->paint(key.text,key.style);
+        auto raw=key.style.flags==counterAtlas ? atlas(key.style) :
+            engine->paintVisible(key.text,key.style,key.clip,std::min(limits.cacheBytes,limits.frameBytes));
         validateInk(raw,key.style);
         size_t size=raw.alpha.size()+key.text.size()*sizeof(char16_t);
         if (size>limits.cacheBytes) limit("A canvas label exceeds the text cache budget");
         auto image=std::make_shared<const Coverage>(std::move(raw));
-        lru.push_front({std::u16string(key.text),key.style,std::move(image),token(),0,0,uint32_t(size)});
+        lru.push_front({std::u16string(key.text),key.style,key.clip,std::move(image),token(),0,0,uint32_t(size)});
         auto& current=lru.front();
         try { table.emplace(current.key(),lru.begin()); }
         catch (...) { lru.pop_front(); throw; }
@@ -253,11 +271,29 @@ struct Canvas::Impl {
         float dx=std::round(box.x+(box.width-float(w*c.count))*(.5f*float(c.align)));
         float dy=std::round(box.y+(box.height-float(h))*.5f);
         clip=intersect(box,clip);
+        const auto stripBytes=uint64_t((w+3u)&~3u)*h*symbolCount;
+        const bool fit=stripBytes<=maxTexture && stripBytes+counterSymbols.size()*2<=limits.cacheBytes &&
+                       stripBytes<=limits.frameBytes;
         Entry* strip=nullptr;
         for (auto ch:run) {
             Rect cell{dx,dy,float(w),float(h)};
             dx+=float(w);
             if (ch==u' ' || empty(intersect(cell,clip))) continue;
+            if (!fit) {
+                // Large counters pay only for visible glyphs. Do not allocate
+                // a full alphabet atlas when its unused cells exceed the budget.
+                TextStyle glyph{w,h,metrics.size,uint32_t(Face::Mono),Align::Center};
+                auto& entry=get({{&ch,1},glyph,visible(glyph,cell,clip)});
+                const auto& ink=*entry.image;
+                if (!ink.width) continue;
+                include(dst,entry);
+                Quad q{{cell.x+float(ink.x),cell.y+float(ink.y),float(ink.width),float(ink.height)},
+                       clip,c.top,c.bottom,0,Kind::Label};
+                q.stride=ink.stride();
+                q.offset=entry.offset;
+                dst.items.push_back(q);
+                continue;
+            }
             if (!strip) {
                 strip=&get({counterSymbols,{w,h*symbolCount,metrics.size,counterAtlas,Align::Center}});
                 include(dst,*strip);
@@ -287,7 +323,10 @@ struct Canvas::Impl {
             if (c.kind==Kind::Label) {
                 auto metrics=style(c,box,layout.scale());
                 if (!metrics.width || !metrics.height || !c.count) continue;
-                auto& entry=get({text.substr(c.first,c.count),metrics});
+                auto mask=engine && engine->clipsInk() ? visible(metrics,box,clip) :
+                    TextClip{0,0,metrics.width,metrics.height};
+                if (mask.left>=mask.right || mask.top>=mask.bottom) continue;
+                auto& entry=get({text.substr(c.first,c.count),metrics,mask});
                 const auto& ink=*entry.image;
                 if (!ink.width) continue;
                 q.bounds={std::round(box.x)+float(ink.x),std::round(box.y)+float(ink.y),

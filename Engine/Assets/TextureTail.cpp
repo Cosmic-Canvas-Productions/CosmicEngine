@@ -21,7 +21,10 @@ uint64_t recordHash(const std::vector<TextureTail::Record>& entries) {
 }
 
 void checkScene(const Header& h, const std::filesystem::path& path) {
-    if (h.magic != signature || !h.materials || h.materials > 256 || fileSize(h) != std::filesystem::file_size(path))
+    // Keep the resident mip allocation bounded for the same 8 GiB
+    // cache input accepted by the converter, including 64-bit offsets.
+    if (h.magic != signature || !h.materials || h.materials > maxMaterialSources ||
+        fileSize(h) > (8ull<<30) || fileSize(h) != std::filesystem::file_size(path))
         throw std::invalid_argument("Invalid scene for material streaming");
 }
 
@@ -82,7 +85,7 @@ TextureTail TextureTail::load(const std::filesystem::path& scene, const Header& 
         header.color != baseSide || header.maps != mapSide || header.count != h.materials ||
         header.sourceBytes != fileSize(h) ||
         std::filesystem::file_size(path) != sizeof(header)+h.materials*(baseBytes+mapBytes+sizeof(Record)))
-        throw std::invalid_argument("Missing or stale texture tail. Rebuild SponzaAssets.");
+        throw std::invalid_argument("Missing or stale texture tail. Rebuild the scene archive and its .ctail file.");
     file.exceptions(std::ios::badbit | std::ios::failbit);
     TextureTail data;
     data.records.resize(h.materials);
@@ -93,7 +96,7 @@ TextureTail TextureTail::load(const std::filesystem::path& scene, const Header& 
     file.read(reinterpret_cast<char*>(data.maps.data()),data.maps.size());
     if (recordHash(data.records) != header.recordHash || mips::fingerprint(data.paint) != header.paintHash ||
         mips::fingerprint(data.maps) != header.mapHash)
-        throw std::invalid_argument("Damaged texture tail. Rebuild SponzaAssets.");
+        throw std::invalid_argument("Damaged texture tail. Rebuild the scene archive and its .ctail file.");
     return data;
 }
 

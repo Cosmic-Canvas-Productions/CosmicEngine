@@ -36,6 +36,18 @@ int main(int argc,char** argv) {
     VERIFY(cosmic_save_layout(UINT32_MAX,0,&first,&total)==COSMIC_SAVE_LIMIT && !first && !total);
     VERIFY(cosmic_save_layout(3,21,&first,&total)==0 && first==160 && total==213);
     memcpy(bytes+first,payload,sizeof(payload));
+    CosmicSaveRecord detached[3];
+    VERIFY(cosmic_save_pack(&target,37,entries,3,bytes,total)==0);
+    VERIFY(cosmic_save_unpack(&target,bytes,total,detached,3,&metadata)==0 && metadata.records==3 &&
+        metadata.payload==21 && metadata.tick==37 && !metadata.revision.latest);
+    VERIFY(!memcmp(detached,entries,sizeof(detached)) && !memcmp(payload,bytes+first,21));
+    VERIFY(cosmic_save_unpack(&target,bytes,total,detached,2,&metadata)==COSMIC_SAVE_LIMIT);
+    bytes[total-1]^=1;
+    VERIFY(cosmic_save_unpack(&target,bytes,total,detached,3,&metadata)==COSMIC_SAVE_CORRUPT);
+    bytes[total-1]^=1;
+    target.game[0]^=1;
+    VERIFY(cosmic_save_unpack(&target,bytes,total,detached,3,&metadata)==COSMIC_SAVE_INCOMPATIBLE);
+    target.game[0]^=1;
     VERIFY(cosmic_save_commit(root,&target,job,&empty,0,entries,3,bytes,total,&receipt)==COSMIC_SAVE_CANCELLED);
     cosmic_save_end(job);
     VERIFY(cosmic_save_job(&job)==0);

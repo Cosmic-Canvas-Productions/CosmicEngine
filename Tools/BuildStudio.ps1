@@ -44,25 +44,31 @@ if ($LASTEXITCODE) { throw 'Avalonia Studio build failed.' }
 # The editor hosts the scene and renderer in one native module. Do not mix
 # project handles with the headless runtime or ship the test harness.
 $playerApi = (Get-FileHash -LiteralPath "$bin\Cosmic.Player\release\Cosmic.dll").Hash
-foreach ($name in 'Cosmic.Studio','Cosmic.StudioChecks') {
+foreach ($name in 'Cosmic.Studio','Cosmic.StudioChecks','Cosmic.OrbitChecks') {
     $target = Join-Path $bin "$name\release"
     if ((Get-FileHash -LiteralPath "$target\Cosmic.dll").Hash -ne $playerApi) {
         throw 'Studio and the player use different Cosmic.dll builds. Run BuildManaged.ps1 -Player -Physics at the same revision before testing exports.'
     }
     Copy-Item -LiteralPath $native -Destination "$target\CosmicNative.dll"
+    Copy-Item -LiteralPath "$GraphicsBuild\Release\CosmicImport.exe" -Destination $target
     Copy-Item -LiteralPath $physics,$license -Destination $target
+    & "$PSScriptRoot/Build/ValidateHosts.ps1" -HostName $name -Directory $target -ExpectedNative $native -Report "$out/$name.json"
     if ((Get-FileHash "$target\Assets\Display.clut").Hash -ne (Get-FileHash "$root\Engine\Renderer\Display.clut").Hash) {
         throw 'Studio display lookup table is missing or stale.'
     }
 }
 $checks = "$bin\Cosmic.StudioChecks\release\Cosmic.StudioChecks.exe"
 foreach ($hostFolder in 'Cosmic.StudioChecks','Cosmic.OrbitChecks') {
-    foreach ($file in 'Cosmic.Studio.dll','Cosmic.dll','CosmicNative.dll','CosmicPhysics.dll','Cosmic.Authoring.dll','Cosmic.Transport.dll') {
+    foreach ($file in 'Cosmic.Studio.dll','Cosmic.dll','CosmicNative.dll','CosmicPhysics.dll','Cosmic.Authoring.dll','Cosmic.Transport.dll','CosmicImport.exe') {
         if ((Get-FileHash -LiteralPath "$bin\$hostFolder\release\$file").Hash -ne
             (Get-FileHash -LiteralPath "$bin\Cosmic.Studio\release\$file").Hash) { throw "$hostFolder differs from Studio in $file" }
     }
 }
 # Run the shipping Avalonia shell and its real controls on disposable projects.
+& "$bin\Cosmic.OrbitChecks\release\Cosmic.OrbitChecks.exe" --library "$out\Library"
+if ($LASTEXITCODE) { throw 'Studio asset library checks failed.' }
+& "$bin\Cosmic.OrbitChecks\release\Cosmic.OrbitChecks.exe" --graph-scale "$out\Graph" 128
+if ($LASTEXITCODE) { throw 'Material graph checks failed.' }
 # Imported DCC assets and checkout fixtures have a separate extended suite.
 $groups='Edit','UI','Packages','Extensions','Recovery','Shell','Views','Hierarchy','World','Play',
     'Physics','Designer','Agent','Projects','Source','Build','Profiler','Timing'
@@ -71,6 +77,24 @@ function Invoke-StudioCheck {
     & $checks @args
     if ($LASTEXITCODE) { throw "Studio check failed ($args)." }
 }
+& "$bin\Cosmic.OrbitChecks\release\Cosmic.OrbitChecks.exe" --animated-drop "$out\AnimatedDrop"
+if ($LASTEXITCODE) { throw 'AnimatedDrop failed.' }
+& "$bin\Cosmic.OrbitChecks\release\Cosmic.OrbitChecks.exe" --pose-extension "$out\PoseExtension"
+if ($LASTEXITCODE) { throw 'PoseExtension failed.' }
+& "$bin\Cosmic.OrbitChecks\release\Cosmic.OrbitChecks.exe" --pose-lifetime "$out\PoseLifetime"
+if ($LASTEXITCODE) { throw 'PoseLifetime failed.' }
+& "$bin\Cosmic.OrbitChecks\release\Cosmic.OrbitChecks.exe" --timeline-sources "$out\TimelineSources"
+if ($LASTEXITCODE) { throw 'TimelineSources failed.' }
+& "$bin\Cosmic.OrbitChecks\release\Cosmic.OrbitChecks.exe" --timeline-editor-sources "$out\TimelineEditorSources"
+if ($LASTEXITCODE) { throw 'TimelineEditorSources failed.' }
+& "$bin\Cosmic.OrbitChecks\release\Cosmic.OrbitChecks.exe" --timeline-save-checks "$out\TimelineSaves"
+if ($LASTEXITCODE) { throw 'Timeline checkpoints failed.' }
+& "$bin\Cosmic.OrbitChecks\release\Cosmic.OrbitChecks.exe" --pooled-timeline "$out\PooledTimeline"
+if ($LASTEXITCODE) { throw 'Pooled timeline checks failed.' }
+& "$bin\Cosmic.OrbitChecks\release\Cosmic.OrbitChecks.exe" --physics-assembly "$out\PhysicsAssembly"
+if ($LASTEXITCODE) { throw 'Studio physics and standalone assembly checks failed.' }
+& "$bin\Cosmic.OrbitChecks\release\Cosmic.OrbitChecks.exe" --particles "$out\Particles"
+if ($LASTEXITCODE) { throw 'Studio GPU particle and Player export checks failed.' }
 Invoke-StudioCheck --handles
 Invoke-StudioCheck --launch-feedback "$out\LaunchFeedback"
 Invoke-StudioCheck --png
@@ -86,10 +110,29 @@ Invoke-StudioCheck --export-agent "$bin\Cosmic.Studio\release\Cosmic.Studio.dll"
 Invoke-StudioCheck --balance "$bin\Cosmic.Studio\release\Cosmic.Studio.dll" "$out\Balance" "$out\StudioCache"
 Invoke-StudioCheck --highline "$bin\Cosmic.Studio\release\Cosmic.Studio.dll" "$out\Highline" "$out\StudioCache"
 Invoke-StudioCheck --moonwake "$bin\Cosmic.Studio\release\Cosmic.Studio.dll" "$out\Moonwake" "$out\StudioCache"
+& "$PSScriptRoot/TestGamePortability.ps1" -StudioChecks $checks -Output "$out/GamePortability" -Render
+& "$PSScriptRoot/TestObj.ps1" -Tools "$bin/Cosmic.Tools/release/Cosmic.Tools.exe" `
+    -Importer "$bin/Cosmic.OrbitChecks/release/CosmicImport.exe" -Output "$out/ObjImport" -Render
+& "$PSScriptRoot/TestAssetCopy.ps1" -Tools "$bin/Cosmic.Tools/release/Cosmic.Tools.exe" `
+    -Checks "$bin/Cosmic.OrbitChecks/release/Cosmic.OrbitChecks.dll" -Output "$out/AssetCopy" -FullSize
+& "$root/Tests/Content/TestEmbeddedUris.ps1" -Tools "$bin/Cosmic.Tools/release/Cosmic.Tools.exe" `
+    -Output "$out/Embedded" -FullSize
+& "$root/Tests/Content/TestDropInputs.ps1" -Output "$out/ObjImport" `
+    -Importer "$bin/Cosmic.OrbitChecks/release/CosmicImport.exe" -FullSize
+& "$bin/Cosmic.OrbitChecks/release/Cosmic.OrbitChecks.exe" --native-detail-interlaced "$out/Interlaced"
+if ($LASTEXITCODE) { throw 'Interlaced texture verification failed.' }
+& "$bin/Cosmic.OrbitChecks/release/Cosmic.OrbitChecks.exe" --source-graph-cpu "$out/SourceGraph"
+if ($LASTEXITCODE) { throw 'Material graph source verification failed.' }
+& "$bin/Cosmic.OrbitChecks/release/Cosmic.OrbitChecks.exe" --native-detail-raster "$out/NativeDetail"
+if ($LASTEXITCODE) { throw 'Native texture verification failed.' }
 Invoke-StudioCheck --storage "$out\Storage"
 Invoke-StudioCheck --recovery $bin "$out\Recovery"
 Invoke-StudioCheck --clock $root $bin
 Invoke-StudioCheck --workspace-levels "$out\LevelWorkspace"
+Invoke-StudioCheck --companion-travel "$out\CompanionTravel"
+Invoke-StudioCheck --indexed-title "$out\IndexedTitle"
+Invoke-StudioCheck --indexed-character "$out\IndexedCharacter"
+Invoke-StudioCheck --starline-bindings $root "$out\StarlineBindings"
 Invoke-StudioCheck --level-project-agent "$bin\Cosmic.Studio\release\Cosmic.Studio.dll" "$out\LevelProject" "$out\StudioCache"
 Invoke-StudioCheck --route-agent "$bin\Cosmic.Studio\release\Cosmic.Studio.dll" "$out\Route" "$out\StudioCache"
 Invoke-StudioCheck --streaming-agent "$bin\Cosmic.Studio\release\Cosmic.Studio.dll" "$out\StreamAgent" "$out\StudioCache"

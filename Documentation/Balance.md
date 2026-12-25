@@ -30,14 +30,14 @@ Changing the tilt, required hold time or station coordinates starts a new course
 
 ## Create a copy from PowerShell
 
-Extract the [Studio kit](../build/Cosmic-206/Cosmic-Studio-Windows-x64.zip) to a writable directory. Run these commands there. The first creates a new project called Counterweight. The second opens the trusted project in a new Studio window.
+Extract a [Studio kit with physics](Studio.md#start-in-an-extracted-studio-kit) to a writable directory. Run these commands there. The first creates a new project called Counterweight. The second opens the trusted project in a new Studio window.
 
 ```powershell
 .\NewGame.ps1 -Template Balance -Destination .\Counterweight -Name Counterweight
 .\Project.ps1 -Studio -TrustedProject .\Counterweight
 ```
 
-The project owns its scene, scripts and asset catalog. Editing this copy leaves the template and all other games alone. The opening scene lives at `Assets\Game.scene.json`. Use **Ctrl+S** to save changes. Use [Export game](Export.md) to create a separate Windows player.
+Current builds create a Balance project with its own scene, scripts and editable model library. The opening scene lives at `Assets\Game.scene.json`. The library recipe is `Assets\Game.library.json`. Projects from [earlier kits](../build/Cosmic-206/Cosmic-Studio-Windows-x64.zip) can still use their original catalog. Editing your copy leaves the template and other games alone. Use **Ctrl+S** to save changes and [Export game](Export.md) to create a separate Windows player.
 
 ## Make the game your own
 

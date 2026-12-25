@@ -88,6 +88,18 @@ internal static partial class BodyChecks
               trace.GetProperty("state").GetProperty("revision").GetString()==ready &&
               JsonElement.DeepEquals(samples[0].GetProperty("result"),choices[1]) &&
               samples[^1].GetProperty("result").GetProperty("surface").GetString()=="1","Invalid capsule trace");
+        var sideways=new { position=new[]{4.8f,-.5f,0},velocity=new[]{3f,0,0},walk.radius,walk.halfCylinderLength,
+            up=new[]{1f,0,0},includeDynamic=true,maxHits=512 };
+        var sideTrace=await client.Call("play_trace_capsule",new() { ["revision"]=ready,["move"]=sideways,
+            ["steps"]=60,["gravity"]=new[]{-18f,0,0},["stride"]=1 });
+        Check(sideTrace.GetProperty("peakStep").GetInt32() is >=19 and <=21 &&
+              sideTrace.GetProperty("landingStep").GetInt32() is >=38 and <=44 &&
+              sideTrace.GetProperty("samples")[59].GetProperty("result").GetProperty("normal")[0].GetSingle()>.99f,
+              "Agent sideways trajectory");
+        await client.ExpectFailure("play_trace_capsule",new(){ ["revision"]=ready,["move"]=sideways,
+            ["gravityY"]=-2,["gravity"]=new[]{-18f,0,0} });
+        await BadMoves([new { walk.position,walk.velocity,walk.radius,walk.halfCylinderLength,up=new[]{0,0,0} }]);
+        await BadMoves([new { walk.position,walk.velocity,walk.radius,walk.halfCylinderLength,maxHits=4097 }]);
         await BadTrace(0);
         await BadTrace(241);
         await BadTrace(61,1);
@@ -147,7 +159,7 @@ internal static partial class BodyChecks
         await BadShapes([new { collider,origin=new[]{0,0} }]);
         await BadShapes([new { origin,collider,rotation=new[]{0,0,0} }]);
         await BadShapes([new { origin,collider,rotation=new[]{0,0,0,0} }]);
-        await BadShapes([new { origin,collider,mask=256 }]);
+        await BadShapes([new { origin,collider,mask=-1 }]);
         await BadShapes([new { origin,collider,ignore="01" }]);
         await BadShapes([new { origin,collider=new { type="box",radius=1 } }]);
         await BadShapes([new { origin,collider,unexpected=true }]);

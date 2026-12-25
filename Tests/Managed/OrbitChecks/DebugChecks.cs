@@ -65,7 +65,7 @@ internal static partial class Checks
         store.Apply(plan,plan.Token);
         store.Authorize(store.ReviewExecution("com.cosmic.tuning"),Permission.Runtime);
         return Program.Launch(["--project",project.Root,"--trust-project","--raster","--cache",
-            Path.Combine(repo,"out","Phase3","Cache"),"--check",folder,"--profile",profile,"--validation"],async host=>
+            Path.Combine(output,"Cache"),"--check",folder,"--profile",profile,"--validation"],async host=>
         {
             var s=host.Session;
             var p=s.Project;
@@ -185,6 +185,29 @@ internal static partial class Checks
                 new{first,trace.Ticks,trace.ExpectedWorld,debug.ReplayResult,control,streaming,clock=s.Tools.TimingSummary()});
             host.Invoke("play");
 
+            // Exercise the same Play, Step, Save and Open commands across the
+            // original nine-minute limit without sleeping through a long game.
+            const int longTicks=65536+41;
+            debug.Begin(false,false);
+            for (int i=0;i<longTicks;i+=1200)
+                s.Tools.Step(Stamp(),Math.Min(1200,longTicks-i),i==64800 ? -.25f : .25f,0,
+                             taps:i==64800 ? ["Jump"] : null);
+            var longTrace=debug.Finish();
+            Require(longTrace.Ticks==longTicks && longTrace[65536].Move.X==-.25f &&
+                longTrace[64800].Buttons.Pulses!=0 && longTrace[64801].Buttons.Pulses==0,"Truncated Studio recording.");
+            var longFile=Path.Combine(folder,"Long flight Ω.creplay");
+            await debug.Save(longFile);
+            host.Invoke("play");
+            await debug.Load(longFile);
+            debug.Begin(true,false);
+            for (int i=0;i<longTicks;i+=937)
+                s.Tools.Replay(Stamp(),Math.Min(937,longTicks-i));
+            Require(p.State.RunTick==longTicks && p.WorldDigest(p.State.Revision)==longTrace.ExpectedWorld,
+                "Paged Studio replay lost ticks.");
+            host.Invoke("play");
+            await debug.Load(file);
+            Pass("Long .creplay and legacy .replay Studio commands",new{longTicks,longTrace.ExpectedWorld});
+
             s.Tools.Play(Stamp());
             s.Refresh();
             s.Select(swift);
@@ -202,6 +225,9 @@ internal static partial class Checks
             await pane.Write(Stamp());
             var info=pane.Checkpoint!;
             Require(info.Tick=="13" && info.Records==2,"Saved wrong tick.");
+            string archive=Path.Combine(output,"Runway.save");
+            await pane.Backup(archive);
+            Require(SaveSnapshot.ReadArchive(project.Id,archive).Tick==13,"Exported a different checkpoint.");
             s.Step();
             using var observer=new DebuggerPane(host);
             observer.Slot.Text="6";
@@ -242,6 +268,20 @@ internal static partial class Checks
                 "Did not adopt both poses.");
             host.Invoke("undo");
             Require(!s.Dirty && p.Find(swift).Local==original,"Undo both poses.");
+            pane.Profile.Text="guest";
+            await Flush();
+            await pane.Inspect();
+            Require(pane.Checkpoint?.Version=="empty","Switched profiles retained progress.");
+            await pane.Restore(Stamp(),archive);
+            Require(p.State.GameTick==13 && pane.Checkpoint?.Version=="empty" && !s.Player.Stream.Running,
+                "Opening a backup changed the slot before review.");
+            await pane.Write(Stamp());
+            Require(pane.Checkpoint?.Tick=="13","Failed to commit a reviewed backup.");
+            s.PlayStop();
+            pane.Profile.Text="";
+            await Flush();
+            await pane.Inspect();
+            Require(pane.Checkpoint?.Version==newer?.Version,"Guest progress replaced the original.");
             s.Tools.Play(Stamp());s.Refresh();s.Step();
             batch=debug.Collect(Stamp(),[swift],CopyKind.Transform);
             s.PlayStop();
@@ -250,6 +290,15 @@ internal static partial class Checks
             host.Invoke("undo");
             Pass("Runtime inspection, tuning, slot race and restore, explicit grouped adoption and undo",
                 new{prior,bad,info,newer,stale,staleCapture});
+            s.Edit((t,r)=>t.PatchScriptFields(r,[new(swift.ToString(),"9465",[new(1,Number:3)])]));
+            debug.Begin(true);
+            await Until(()=>debug.ReplayResult!=null,"Diverged replay stalled.");
+            Require(debug.ReplayResult!.StartsWith("Diverged") && p.State.Playing && !s.Player.Stream.Running,
+                "A divergent replay must leave the differing frame inspectable.");
+            await Refuse(()=>pane.Write(Stamp()),"frozen");
+            Pass("Visible replay mismatch on the original assembly",new{s.ActiveCode,debug.ReplayResult});
+            s.PlayStop();
+            host.Invoke("undo");
             debug.Begin(false,false,true);
             s.Step();
             Require(debug.Frozen && debug.Fields(p.Find(swift)).Length==0,"Reference tuning allowed.");
@@ -298,15 +347,12 @@ internal static partial class Checks
             s.Tools.Play(Stamp());s.Refresh();s.Step();
             Require(Field(6).Integer==4,"Wrong code after in-flight Stop.");
             s.PlayStop();
-            s.Edit((t,r)=>t.PatchScriptFields(r,[new(swift.ToString(),"9465",[new(1,Number:3)])]));
-            debug.Begin(true);
-            await Until(()=>debug.ReplayResult!=null,"Diverged replay stalled.");
-            Require(debug.ReplayResult!.StartsWith("Diverged") && p.State.Playing && !s.Player.Stream.Running,
-                "A divergent replay must leave the final frame inspectable.");
-            await Refuse(()=>pane.Write(Stamp()),"frozen");
-            Pass("Stop during compilation and visible replay mismatch",new{s.ActiveCode,debug.ReplayResult});
-            s.PlayStop();
-            host.Invoke("undo");
+            var retained=debug.Trace;
+            var refused=await Refuse(()=>{debug.Begin(true);return Task.CompletedTask;},"recorded game assembly");
+            Require(!p.State.Playing && !debug.Frozen && retained!=null && debug.Trace==retained &&
+                debug.ReplayResult?.Contains("still available")==true,"Rejected replay changed the session or lost the recording.");
+            await debug.Save(Path.Combine(folder,"Retained.replay"));
+            Pass("Stop during compilation and incompatible assembly refusal with recording retained",new{s.ActiveCode,refused});
             var tests=s.Tools.Logs(limit:32);
             Require(tests.Records.Any(x=>x.Message=="Back in flight"),"Missing checkpoint diagnostics.");
             s.Tools.SetProfiling(s.Tools.TimingSummary().Capture.Version,"off");

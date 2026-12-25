@@ -36,7 +36,7 @@ $start=$drive.AvailableFreeSpace
 $timer=[Diagnostics.Stopwatch]::StartNew()
 $null=New-Item -ItemType Directory -Path "$dest/Logs"
 $files=@($driver,"$bin/Cosmic.Player/release/Cosmic.Player.dll")
-foreach ($leaf in 'Cosmic.Studio.dll','CosmicNative.dll','Cosmic.Authoring.dll','Cosmic.dll','Cosmic.UI.dll',
+foreach ($leaf in 'Cosmic.Studio.dll','CosmicNative.dll','CosmicImport.exe','Cosmic.Authoring.dll','Cosmic.dll','Cosmic.UI.dll',
     'Cosmic.Editor.UI.dll','Cosmic.Editor.Avalonia.dll','CosmicPhysics.dll','Cosmic.Transport.dll') {
     $runtime="$orbit/$leaf"
     $underTest="$bin/Cosmic.OrbitChecks/release/$leaf"
@@ -117,8 +117,10 @@ try {
         Invoke-OrbitCase Packages @('--packages',$root,"$dest/Packages")
         Invoke-OrbitCase PackageStudio @('--package-studio',$root,"$dest/PackageStudio")
         Invoke-OrbitCase Isolation @('--isolation',"$dest/Isolation",'20')
+        Invoke-OrbitCase DecoderBrowser @('--model-decoder',$root,"$dest/DecoderBrowser")
     }
     Invoke-OrbitGroup Extensions {
+        Invoke-OrbitCase EditorAuthoring @('--editor-authoring',$root,"$dest/EditorAuthoring")
         foreach ($mode in 'unknown','safe','limited','standard','full') {
             Invoke-OrbitCase "Extension-$mode" @('--extensions',$root,"$dest/Ext-$mode",$mode)
         }
@@ -193,22 +195,44 @@ try {
         Invoke-OrbitCase SceneNavigation (@('--scene-navigation')+$common+@('--validation','--check',"$dest/SceneNavigation"))
         Invoke-OrbitCase ViewportPaint (@('--viewport-paint')+$common+@('--validation','--check',"$dest/ViewportPaint"))
         Invoke-OrbitCase Views (@('--views')+$common+@('--validation','--check',"$dest/Views"))
+        Invoke-OrbitCase SelectionEdits @('--selection-edit',$root,"$dest/SelectionEdits")
         Invoke-OrbitCase Cadence (@('--cadence')+$common+@('--check',"$dest/Cadence"))
+        Invoke-OrbitCase ViewTiming @('--view-timing',"$dest/ViewTiming")
     }
     Invoke-OrbitGroup Hierarchy {Invoke-OrbitCase Inspector @('--inspector',$root,"$dest/Inspector",$Objects)}
     Invoke-OrbitGroup Assets {
+        Invoke-OrbitCase DropInputs @('-NoProfile','-File',"$root/Tools/TestObj.ps1",
+            '-Importer',"$orbit/CosmicImport.exe",'-Output',"$dest/DropInputs") 0 'pwsh'
+        Invoke-OrbitCase DropFbx @('-NoProfile','-File',"$root/Tests/Content/TestDropInputs.ps1",
+            '-Importer',"$orbit/CosmicImport.exe",'-Output',"$dest/DropInputs") 0 'pwsh'
+        Invoke-OrbitCase ModelDrop @('--model-drop',$root,"$dest/ModelDrop","$dest/DropInputs/Part Ω.obj",
+            "$dest/DropInputs/Panel.fbx")
+        Invoke-OrbitCase ModelReimport @('--model-reimport',$root,"$dest/ModelReimport","$dest/DropInputs/Part Ω.obj",
+            "$dest/DropInputs/Panel.fbx")
         Invoke-OrbitCase Content @('--content',$root,"$dest/Content")
         Invoke-OrbitCase Capacity @('--preview-cache',"$dest/Capacity")
     }
     Invoke-OrbitGroup World {
         foreach ($step in 'create','reopen','damaged') {Invoke-OrbitCase "World-$step" @('--world',$root,"$dest/World",$step)}
     }
-    Invoke-OrbitGroup Play {Invoke-OrbitCase Debug @('--debug',$root,"$dest/Debug")}
+    Invoke-OrbitGroup Play {
+        Invoke-OrbitCase Debug @('--debug',$root,"$dest/Debug")
+        Invoke-OrbitCase TypedTuning @('--typed-tuning',"$dest/TypedTuning")
+        Invoke-OrbitCase EffectiveControls @('--effective-controls',"$dest/EffectiveControls")
+    }
     Invoke-OrbitGroup Materials {
+        Invoke-OrbitCase AssetPreviews @('--asset-previews',"$dest/AssetPreviews")
         Invoke-OrbitCase Shader @('--shader',"$fixture/DCC01/First/Image_0.png","$dest/Shader")
         foreach ($step in 'create','ui','reopen') {Invoke-OrbitCase "Material-$step" @('--materials',$root,"$dest/Materials",$step)}
     }
     Invoke-OrbitGroup Animation {
+        Invoke-OrbitCase AnimatedDrop @('--animated-drop',"$dest/AnimatedDrop")
+        Invoke-OrbitCase ControllerModels @('--controller-models',"$dest/ControllerModels")
+        Invoke-OrbitCase ControllerDrop @('--controller-drop',"$dest/ControllerDrop")
+        Invoke-OrbitCase PoseExtension @('--pose-extension',"$dest/PoseExtension")
+        Invoke-OrbitCase PoseLifetime @('--pose-lifetime',"$dest/PoseLifetime")
+        Invoke-OrbitCase TimelineSources @('--timeline-sources',"$dest/TimelineSources")
+        Invoke-OrbitCase TimelineEditorSources @('--timeline-editor-sources',"$dest/TimelineEditorSources")
         foreach ($step in 'create','reopen') {Invoke-OrbitCase "Timeline-$step" @('--timeline',$root,"$dest/Timeline",$step)}
     }
     Invoke-OrbitGroup Physics {
@@ -240,7 +264,10 @@ try {
         $opens | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath "$folder/Launch.json" -Encoding utf8
         if (@($opens.active | Sort-Object -Unique).Count -ne 1) {throw 'The open project changed across sessions.'}
     }
-    Invoke-OrbitGroup Checkout {Invoke-OrbitCase Checkout @('--portability',$root,"$dest/Checkout")}
+    Invoke-OrbitGroup Checkout {
+        Invoke-OrbitCase Checkout @('--portability',$root,"$dest/Checkout")
+        Invoke-OrbitCase Unborn @('--git-unborn',"$dest/Unborn")
+    }
     Invoke-OrbitGroup Features {
         foreach ($step in 'folder','package') {Invoke-OrbitCase "Feature-$step" @('--feature',$root,"$dest/Feature",$step)}
         $checkout="$dest/Feature/package/Checkout"

@@ -52,6 +52,9 @@ public:
 
     uint64_t generation() const noexcept { return token; }
     uint64_t revision() const noexcept { return version; }
+    // Local transforms usually change every frame. Controller ownership
+    // changes only when a parent changes within this generation.
+    uint64_t hierarchyRevision() const noexcept { return lastReparent; }
     uint32_t size() const noexcept { return uint32_t(ids.size()); }
     bool allRoots() const noexcept { return roots==size(); }
     bool contains(Entity entity) const noexcept;

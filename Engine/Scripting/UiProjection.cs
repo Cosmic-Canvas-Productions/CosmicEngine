@@ -11,6 +11,30 @@ namespace Cosmic;
 internal readonly record struct UiBox(float X,float Y,float Width,float Height)
 {
     internal UiRect Rect()=>new(X,Y,Width,Height);
+    internal UiBox Intersect(UiBox clip)
+    {
+        float left=Math.Max(X,clip.X),top=Math.Max(Y,clip.Y);
+        return new(left,top,Math.Max(0,Math.Min(X+Width,clip.X+clip.Width)-left),
+            Math.Max(0,Math.Min(Y+Height,clip.Y+clip.Height)-top));
+    }
+}
+
+/// <summary>Logical safe margins measured from each edge of the game display.</summary>
+public readonly record struct UiInsets(float Left,float Top,float Right,float Bottom)
+{
+    public UiInsets(float uniform):this(uniform,uniform,uniform,uniform) { }
+}
+
+internal readonly record struct UiView(UiInsets Safe,float Extent,float Offset)
+{
+    internal UiBox Visible(float width,float height)=>
+        new(Safe.Left,Safe.Top,width-Safe.Left-Safe.Right,height-Safe.Top-Safe.Bottom);
+    internal UiBox Contents(UiBox visible)=>visible with {
+        Y=visible.Y-Math.Min(Offset,Math.Max(0,Extent-visible.Height)),
+        Height=Math.Max(visible.Height,Extent)};
+    internal bool Valid=>Safe.Left>=0 && Safe.Top>=0 && Safe.Right>=0 && Safe.Bottom>=0 &&
+        Safe.Left+Safe.Right<GameUI.Width && Safe.Top+Safe.Bottom<GameUI.Height &&
+        Extent>=0 && Extent<=32768 && Offset>=0 && Offset<=Extent;
 }
 [StructLayout(LayoutKind.Sequential)]
 internal readonly record struct UiPlacement(UiBox Bounds,UiBox Clip);
@@ -56,10 +80,10 @@ internal sealed partial class UiFrame
 
     // Begin a preorder layout range once. Each emitted element owns one
     // clipped sequence, possibly interleaved with ordinary IGameUI draws.
-    internal void Layout(UiPlan plan,float safe)
+    internal void Layout(UiPlan plan,UiView view)
     {
         reflow??=new();
-        reflow.Begin(plan,safe);
+        reflow.Begin(plan,view);
     }
     internal (int Command,int Target) Cursor=>(count,regions);
     internal void Place(int index,(int Command,int Target) from,float progress=-1)
@@ -83,41 +107,50 @@ internal sealed partial class UiFrame
         private sealed class Block
         {
             internal UiPlan? Plan;
-            internal float Safe;
+            internal UiView View;
             internal int First,End;
             // Small per-surface cache. Unchanged geometry stays valid across
             // paint updates, hit tests and alternating desktop monitors.
             private sealed class Cache
             {
                 internal UiPlacement[] Positions=[];
-                internal UiBox Box;
+                internal UiBox Box,Viewport;
                 internal UiPlan? Key;
             }
             private readonly Cache[] slots=[new(),new()];
             private int replace;
             internal UiPlacement[] Resolve(float width,float height)
             {
-                var box=new UiBox(Safe,Safe,width-2*Safe,height-2*Safe);
-                foreach (var slot in slots) if (slot.Key==Plan && slot.Box==box) return slot.Positions;
+                var viewport=View.Visible(width,height);
+                var box=View.Contents(viewport);
+                foreach (var slot in slots)
+                    if (slot.Key==Plan && slot.Box==box && slot.Viewport==viewport) return slot.Positions;
                 var entry=slots[replace];
                 replace=1-replace;
                 entry.Key=null;
                 if (entry.Positions.Length<Plan!.Count) entry.Positions=new UiPlacement[Plan.Count];
                 Plan.Place(box,entry.Positions);
+                if (box!=viewport)
+                    for (int i=0;i<Plan.Count;++i)
+                    {
+                        ref var p=ref entry.Positions[i];
+                        p=p with {Clip=p.Clip.Intersect(viewport)};
+                    }
                 entry.Box=box;
+                entry.Viewport=viewport;
                 entry.Key=Plan;
                 return entry.Positions;
             }
         }
 
-        internal void Begin(UiPlan plan,float safe)
+        internal void Begin(UiPlan plan,UiView view)
         {
-            if (!(safe>=0 && safe<GameUI.Height*.5f) || nodes+plan.Count>2048 || blocks>=32)
+            if (!view.Valid || nodes+plan.Count>2048 || blocks>=32)
                 throw new InvalidOperationException("Frame layout capacity or safe area exceeded.");
             if (blocks==layers.Count) layers.Add(new());
             var layer=layers[blocks++];
             layer.Plan=plan;
-            layer.Safe=safe;
+            layer.View=view;
             layer.First=layer.End=used;
             nodes+=plan.Count;
         }

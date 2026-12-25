@@ -25,7 +25,8 @@ internal sealed record Snapshot(string Revision, string Selection, uint ObjectCo
     public string? EnteringLevel { get; init; }
 }
 internal sealed record Model(string Asset, string[] Materials);
-internal sealed record Lamp(float[] Intensity, float Range, float Radius);
+internal sealed record Lamp(float[] Intensity, float Range, float Radius,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] LightSettings? Profile=null);
 internal sealed record Components(
     [property: JsonRequired, JsonIgnore(Condition = JsonIgnoreCondition.Never)] Model? Mesh,
     [property: JsonRequired, JsonIgnore(Condition = JsonIgnoreCondition.Never)] CameraComponent? Camera,
@@ -38,17 +39,24 @@ internal sealed record Saved(Snapshot State, string File);
 internal sealed record Asset(string Kind, string Id, string Name, string Source, uint MaterialSlots);
 internal sealed record AssetsPage(Snapshot State, Asset[] Assets);
 internal sealed record UsersPage(Snapshot State, string[] Objects, uint Next);
-internal sealed record ScriptInfo(string Id, string Name, int PoolSize,bool Animated);
+internal sealed record ScriptInfo(string Id,string Name,int PoolSize,bool Animated,uint PoolSizeField,bool SavesWithSpawn);
 internal sealed record Catalogue(ScriptInfo[] Scripts);
-internal sealed record InputActions(IReadOnlyList<ActionDefinition> Buttons, IReadOnlyList<ActionDefinition> Movement);
-internal sealed record InputStep(int Ticks, float Horizontal, float Vertical, string[] Held, string[] Taps);
+internal sealed record InputActions(IReadOnlyList<ActionDefinition> Buttons,IReadOnlyList<ActionDefinition> Movement,
+    AnalogOptions Analog,IReadOnlyList<int> GamepadOrder,IReadOnlyDictionary<string,string> Sources,
+    string DeadZoneSource,string LeftStickSource,string OrderSource);
+internal sealed record InputStep(int Ticks,float Horizontal,float Vertical,string[] Held,string[] Taps,InputDetails? Extra=null);
 internal sealed record InputsPage(int Hertz, int Ticks, int Offset, int Next, string ExpectedWorld, InputStep[] Steps);
 internal sealed record ReplayProgress(Snapshot State, int Remaining, string ExpectedWorld, string? World, bool? Matched);
 internal sealed record Placement(string Id, string Parent, float[] Local);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed record Draft(string Name, string? Parent = null, int? ParentIndex = null,
                              float[]? Local = null, Components? Components = null, string[]? Scripts = null,
-                             string? ImportedMesh = null, Setting[]? Fields = null, BodySpec? Body = null);
+                             string? ImportedMesh = null, Setting[]? Fields = null, BodySpec? Body = null)
+{
+    // Document-bound prefab recovery supplies the original emitter as
+    // part of the same transaction, outside the tool's JSON contract.
+    internal StoredParticles? Particles { get; init; }
+}
 internal sealed record Created(Snapshot State, string[] Ids);
 
 internal sealed partial class SceneTools(Project project, string? output, ScenePreview? preview, GameActions actions,
@@ -59,7 +67,7 @@ internal sealed partial class SceneTools(Project project, string? output, SceneP
     private string session = Guid.NewGuid().ToString("N");
 
     private static string Number(ulong id) => id.ToString(CultureInfo.InvariantCulture);
-    private static ulong Id(string value)
+    internal static ulong Id(string value)
     {
         if (!ulong.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var id) || Number(id) != value)
             throw new McpException("Expected a decimal object or asset ID string");
@@ -70,7 +78,7 @@ internal sealed partial class SceneTools(Project project, string? output, SceneP
         [m.M11, m.M12, m.M13, m.M14, m.M21, m.M22, m.M23, m.M24,
          m.M31, m.M32, m.M33, m.M34, m.M41, m.M42, m.M43, m.M44];
 
-    private static Matrix4x4 ReadMatrix(float[]? m)
+    internal static Matrix4x4 ReadMatrix(float[]? m)
     {
         if (m is not { Length: 16 }) throw new McpException("Supply 16 local matrix values per transform");
         return new(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7],
@@ -86,7 +94,8 @@ internal sealed partial class SceneTools(Project project, string? output, SceneP
     internal static Item Describe(SceneObject obj)
     {
         var mesh = obj.Mesh is { } m ? new Model(Number(m.Asset), m.Materials.Select(Number).ToArray()) : null;
-        var light = obj.Light is { } l ? new Lamp([l.Intensity.X, l.Intensity.Y, l.Intensity.Z], l.Range, l.Radius) : null;
+        var light = obj.Light is { } l ? new Lamp([l.Intensity.X, l.Intensity.Y, l.Intensity.Z], l.Range, l.Radius,
+                                                  obj.LightProfile) : null;
         return new(Number(obj.Id), Number(obj.Parent), obj.Name, Matrix(obj.Local), Matrix(obj.World),
                    new(mesh, obj.Camera, light), obj.Scripts.Select(Number).ToArray(), obj.CanHostBody,
                    obj.Visible, obj.VisibleInHierarchy, obj.Body is { } body ? Describe(body) : null);
@@ -98,7 +107,7 @@ internal sealed partial class SceneTools(Project project, string? output, SceneP
         string token = $"{session}.{stamp.Generation:x}.{stamp.Edit:x}.{stamp.Tick:x}";
         var origin = state.RestoredTick;
         return new(token, Number(state.Selection), state.Count, state.Playing, Number(stamp.Tick),
-                   state.CanUndo, state.CanRedo, state.HasCatalog, state.AssetCount,
+                   state.CanUndo, state.CanRedo, state.HasCatalog, state.AssetCount+(uint)(project.Sounds?.Clips.Count ?? 0),
                    origin.HasValue ? Number(origin.Value) : null,
                    origin.HasValue || state.LevelId.HasValue ? Number(state.GameTick) : null)
         {
@@ -190,19 +199,30 @@ internal sealed partial class SceneTools(Project project, string? output, SceneP
     public Page Get(string id) => Access(() => new Page(Describe(project.State), [Describe(project.Find(Id(id)))]));
 
     [McpServerTool(Name = "scene_assets", ReadOnly = true, OpenWorld = false, UseStructuredContent = true)]
-    [Description("List up to 128 project meshes and materials by kind and persistent ID. Each mesh specifies its required number of material slots. The source is a provider key. For behaviours use scene_script_types.")]
+    [Description("List up to 128 project meshes, materials and installed sounds by kind and persistent ID. Sound entries follow graphics assets. Use play_audio for clip duration and memory, and scene_script_types for behaviours.")]
     public AssetsPage Assets(int offset = 0, int limit = 32) => Access(() =>
     {
         var current = project.State;
-        if (offset < 0 || offset > current.AssetCount || limit is < 1 or > 128)
+        var state=Describe(current);
+        if (offset < 0 || offset > state.AssetCount || limit is < 1 or > 128)
             throw new McpException("Invalid offset or limit");
-        var assets = new Asset[Math.Min((int)current.AssetCount - offset, limit)];
-        for (int i = 0; i < assets.Length; ++i) assets[i] = Describe(project.AssetAt((uint)(offset + i)));
-        return new AssetsPage(Describe(current), assets);
+        var assets = new Asset[Math.Min((int)state.AssetCount - offset, limit)];
+        var sounds=project.Sounds;
+        for (int i=0;i<assets.Length;++i)
+        {
+            uint index=(uint)(offset+i);
+            if (index<current.AssetCount) assets[i]=Describe(project.AssetAt(index));
+            else
+            {
+                var clip=sounds!.Clips[(int)(index-current.AssetCount)];
+                assets[i]=new("sound",Number(clip.Id),clip.Name,"audio",0);
+            }
+        }
+        return new AssetsPage(state,assets);
     });
 
     [McpServerTool(Name = "scene_asset_users", ReadOnly = true, OpenWorld = false, UseStructuredContent = true)]
-    [Description("List persistent IDs of objects using a mesh, material or script in this scene. Set kind to mesh, material or script. Start at offset 0. Pass next as offset while it is nonzero and the returned revision is unchanged.")]
+    [Description("List persistent IDs of objects using a mesh, material, script or sound in this scene. Sound uses cover declared script requirements and typed overrides. Start at offset 0. Pass next as offset while it is nonzero and the returned revision is unchanged.")]
     public UsersPage AssetUsers(string kind, string id, int offset = 0, int limit = 32) => Access(() =>
     {
         var type = kind switch
@@ -210,7 +230,8 @@ internal sealed partial class SceneTools(Project project, string? output, SceneP
             "mesh" => AssetKind.Mesh,
             "material" => AssetKind.Material,
             "script" => AssetKind.Script,
-            _ => throw new McpException("Use mesh, material or script")
+            "sound" => AssetKind.Sound,
+            _ => throw new McpException("Use mesh, material, script or sound")
         };
         if (offset < 0 || limit is < 1 or > 128) throw new McpException("Invalid offset or limit");
         Span<ulong> ids = stackalloc ulong[limit];
@@ -221,7 +242,7 @@ internal sealed partial class SceneTools(Project project, string? output, SceneP
     });
 
     [McpServerTool(Name = "scene_reload_assets", Destructive = false, OpenWorld = false, UseStructuredContent = true)]
-    [Description("Reload the catalog or imported library selected by the host. Edit mode only. A concurrent edit, invalid input or missing asset required by undo or redo rejects the candidate. Inspect scene_asset_sources for import statistics.")]
+    [Description("Reimport the selected catalog or library in Edit. During Play, preview changed library artwork for this run with matching IDs, slots, rig and clips. Stop to discard the preview. Concurrent edits, a different level or incompatible inputs reject the candidate.")]
     public async Task<Snapshot> ReloadAssets(string revision, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -230,6 +251,11 @@ internal sealed partial class SceneTools(Project project, string? output, SceneP
         try
         {
             await Task.Run(() => request.Prepare(cancellationToken), cancellationToken);
+            if (request.Preview) return Mutate(() =>
+            {
+                request.Commit(cancellationToken);
+                return Describe(project.State);
+            });
             return Change(revision, _ => request.Commit(cancellationToken));
         }
         catch (InvalidOperationException error) { throw new McpException(error.Message, error); }
@@ -237,7 +263,8 @@ internal sealed partial class SceneTools(Project project, string? output, SceneP
 
     [McpServerTool(Name = "scene_script_types", ReadOnly = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("List IDs, component names and per-root pool sizes in the trusted game assembly. Zero means an ordinary component.")]
-    public Catalogue ScriptTypes() => new(project.ScriptTypes.Select(s => new ScriptInfo(Number(s.Id),s.Name,s.PoolSize,s.Animated)).ToArray());
+    public Catalogue ScriptTypes() => new(project.ScriptTypes.Select(s=>new ScriptInfo(Number(s.Id),s.Name,
+        s.PoolSize,s.Animated,s.PoolSizeField,s.SavesWithSpawn)).ToArray());
 
     [McpServerTool(Name = "scene_create", Destructive = false, OpenWorld = false, UseStructuredContent = true)]
     [Description("Create and select a transform object in memory. The selection field contains its new ID.")]
@@ -257,35 +284,42 @@ internal sealed partial class SceneTools(Project project, string? output, SceneP
         var state = Change(revision, stamp =>
         {
             if (objects is not { Length: >= 1 and <= 1024 }) throw new McpException("Supply 1 to 1024 objects");
-            var edits = new NewObject[objects.Length];
-            for (int i = 0; i < edits.Length; ++i)
-            {
-                var draft = objects[i];
-                if (draft?.Name == null) throw new McpException("Each object needs a name");
-                if (draft.Parent != null && draft.ParentIndex != null)
-                    throw new McpException("Supply parent or parentIndex, not both");
-                var parts = draft.Components;
-                var (mesh, light) = parts == null ? (null, null) : ReadComponents(parts);
-                edits[i] = new(draft.Name, draft.Parent == null ? 0 : Id(draft.Parent), draft.ParentIndex,
-                    draft.Local == null ? null : ReadMatrix(draft.Local), mesh, parts?.Camera, light,
-                    draft.Scripts == null ? null : ReadScripts(draft.Scripts),
-                    draft.ImportedMesh == null ? null : Id(draft.ImportedMesh),
-                    draft.Fields == null ? null : ReadFields(draft.Fields)) { Body=ReadBody(draft.Body) };
-            }
-            first = project.CreateBatch(stamp, edits);
+            first = project.CreateBatch(stamp, Array.ConvertAll(objects,ReadDraft));
         });
         var ids = new string[objects.Length];
         for (int i = 0; i < ids.Length; ++i) ids[i] = Number(first + (ulong)i);
         return new(state, ids);
     }
 
+    private static NewObject ReadDraft(Draft draft)
+    {
+        if (draft?.Name == null) throw new McpException("Each object needs a name");
+        if (draft.Parent != null && draft.ParentIndex != null)
+            throw new McpException("Supply parent or parentIndex, not both");
+        var parts = draft.Components;
+        var (mesh, light) = parts == null ? (null, null) : ReadComponents(parts);
+        return new(draft.Name, draft.Parent == null ? 0 : Id(draft.Parent), draft.ParentIndex,
+            draft.Local == null ? null : ReadMatrix(draft.Local), mesh, parts?.Camera, light,
+            draft.Scripts == null ? null : ReadScripts(draft.Scripts),
+            draft.ImportedMesh == null ? null : Id(draft.ImportedMesh),
+            draft.Fields == null ? null : ReadFields(draft.Fields))
+            { Body=ReadBody(draft.Body), LightProfile=parts?.Light?.Profile, Particles=draft.Particles?.State };
+    }
+
+    internal Snapshot RestoreMembers(string revision, ulong[] ids, Draft[] objects,byte[]? placementData=null) =>
+        Change(revision, stamp=>project.RestoreObjects(stamp,ids,Array.ConvertAll(objects,ReadDraft),placementData));
+
+    internal Snapshot RestoreAttachments(string revision, ulong id, ulong[] scripts, Setting[] values) =>
+        Change(revision, stamp=>project.ReplaceScripts(stamp, id, scripts, ReadFields(values)));
+
     [McpServerTool(Name = "scene_group", Destructive = true, OpenWorld = false, UseStructuredContent = true)]
-    [Description("Move 1 to 1024 disjoint branches under a new selected root in one undo action. Supply a name and a list of member ID strings. Their IDs and world poses are preserved. They stop following their previous parents. The optional pivot is a 16-number world matrix as in scene_get. It defaults to world axes at the first member's position. Supply a body as in scene_set_bodies to put physics on the new root when the visual is scaled or parented. Existing body roots and overlapping branches are rejected. Returns the new root ID in selection.")]
+    [Description("Move disjoint branches under a new selected root in one undo action. Leave room for the root in the scene. Supply a name and a list of member ID strings. Their IDs and world poses are preserved. They stop following their previous parents. The optional pivot is a 16-number world matrix as in scene_get. It defaults to world axes at the first member's position. Supply a body as in scene_set_bodies to put physics on the new root when the visual is scaled or parented. Existing body roots and overlapping branches are rejected. Returns the new root ID in selection.")]
     public Snapshot Group(string revision, string name, string[] members, float[]? pivot=null, BodySpec? body=null) =>
         Change(revision, stamp =>
         {
-            if (members is not { Length: >=1 and <=1024 }) throw new McpException("Supply 1 to 1024 group members");
-            Span<ulong> ids=stackalloc ulong[members.Length];
+            if (members is not { Length: >=1 and < Project.MaximumSceneObjects })
+                throw new McpException("Supply disjoint branches and leave room for a new root");
+            Span<ulong> ids=members.Length<=256 ? stackalloc ulong[members.Length] : new ulong[members.Length];
             for (int i=0;i<ids.Length;++i) ids[i]=Id(members[i]);
             project.Group(stamp,ids,name,pivot==null ? null : ReadMatrix(pivot),ReadBody(body));
         });
@@ -295,12 +329,22 @@ internal sealed partial class SceneTools(Project project, string? output, SceneP
     public Snapshot Duplicate(string revision, string id) => Change(revision, stamp => project.Duplicate(stamp, Id(id)));
 
     [McpServerTool(Name = "scene_components", Destructive = true, OpenWorld = false, UseStructuredContent = true)]
-    [Description("Replace the mesh, camera and light on an object together. Supply all three fields from scene_get.components, using null to remove a component. Mesh material IDs follow primitive order. Light intensity is linear RGB in candela, range and radius in metres. Bodies, scripts and transforms are unaffected.")]
+    [Description("Replace the mesh, camera and light on an object together. Supply all three fields from scene_get.components, using null to remove a component. Mesh material IDs follow primitive order. Light intensity is linear RGB in candela for local lamps or lux for directional lights. Range and radius are in metres for local lamps. Use range zero for unbounded falloff and radius zero for an ideal source. Profile accepts innerRadians, outerRadians (half angles), moving and directional. Use two zero angles for a point or directional lamp. Omitting profile keeps the prior shape and mobility. Bodies, scripts and transforms are unaffected.")]
     public Snapshot SetComponents(string revision, string id, Components components) => Change(revision, stamp =>
     {
         var (mesh, light) = ReadComponents(components);
-        project.SetComponents(stamp, Id(id), mesh, components.Camera, light);
+        project.SetComponents(stamp, Id(id), mesh, components.Camera, light, components.Light?.Profile);
     });
+
+    internal Snapshot RestoreMesh(string revision,ulong id,Model model,byte[] placementData) =>
+        Change(revision,stamp=>project.RestoreMesh(stamp,id,new(Id(model.Asset),model.Materials.Select(Id).ToArray()),placementData));
+
+    internal bool MatchesLightDetails(string revision,ulong id,byte[] placementData) =>
+        Access(()=>project.MatchesLightDetails(Expected(revision).Revision,id,placementData));
+
+    internal Snapshot RestoreLight(string revision,ulong id,Lamp lamp,byte[] placementData) =>
+        Change(revision,stamp=>project.RestoreLight(stamp,id,ReadComponents(new(null,null,lamp)).Light!,
+            lamp.Profile ?? throw new InvalidOperationException("Missing original light profile"),placementData));
 
     private static (MeshComponent? Mesh, LightComponent? Light) ReadComponents(Components components)
     {
@@ -343,10 +387,10 @@ internal sealed partial class SceneTools(Project project, string? output, SceneP
     });
 
     [McpServerTool(Name = "scene_transform_batch", Destructive = false, OpenWorld = false, UseStructuredContent = true)]
-    [Description("Set 1 to 1024 transforms as one undoable edit. Each entry supplies id, parent and a 16-number local matrix as in scene_get. IDs must be unique. Only the final parent hierarchy must be acyclic. Invalid edits leave the whole scene unchanged.")]
+    [Description("Set transforms for any non-empty subset of the scene as one undoable edit. Each entry supplies id, parent and a 16-number local matrix as in scene_get. IDs must be unique. Only the final parent hierarchy must be acyclic. Invalid edits leave the whole scene unchanged.")]
     public Snapshot TransformBatch(string revision, Placement[] changes) => Change(revision, stamp =>
     {
-        if (changes is not { Length: >= 1 and <= 1024 }) throw new McpException("Supply 1 to 1024 transforms");
+        if (changes is not { Length: >= 1 and <= Project.MaximumSceneObjects }) throw new McpException("Supply one transform per affected object");
         var edits = new TransformChange[changes.Length];
         for (int i = 0; i < changes.Length; ++i)
         {
@@ -377,7 +421,9 @@ internal sealed partial class SceneTools(Project project, string? output, SceneP
     [Description("Create an isolated play world and start the attached scripts from the trusted game assembly.")]
     public Snapshot Play(string revision) => Change(revision, stamp =>
     {
+        project.ReviewScripts(stamp,includeHistory:false,capacity:4).RequireCurrent();
         BeforePlay?.Invoke();
+        if (BeforePlay==null && replay!=null) project.PrepareReplay(replay);
         project.Play(stamp);
         StartClock();
     });
@@ -396,17 +442,27 @@ internal sealed partial class SceneTools(Project project, string? output, SceneP
     // whole batch directly. When tracing, observe each committed tick so
     // a momentary contact isn't lost between UI presentations.
     internal Action<Revision>? InspectTick { get; set; }
+    internal Action<ReplayMismatchException>? ReplayMismatch { get; set; }
     internal void Follow(Revision revision,InputReplay recording,int count)
     {
-        if (InspectTick is not {} sample) {project.AdvanceRecorded(revision,recording,count);return;}
-        for (int i=0;i<count;i++)
+        try
         {
-            project.AdvanceRecorded(revision,recording,1);
-            revision=project.State.Revision;
-            sample(revision);
+            if (InspectTick is not {} sample) {project.AdvanceRecorded(revision,recording,count);return;}
+            for (int i=0;i<count;i++)
+            {
+                project.AdvanceRecorded(revision,recording,1);
+                revision=project.State.Revision;
+                sample(revision);
+            }
+        }
+        catch (ReplayMismatchException error)
+        {
+            ReplayMismatch?.Invoke(error);
+            throw;
         }
     }
     internal bool FollowingRecording { get; set; }
+    internal Func<int>? RecordingRoom {get;set;}
     internal void UseRecording(InputReplay? recording)
     {
         lock (gate) replay=recording;
@@ -421,7 +477,13 @@ internal sealed partial class SceneTools(Project project, string? output, SceneP
 
     [McpServerTool(Name = "play_actions", ReadOnly = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Inspect named game buttons and their physical bindings. Use exact button names in play_step held and taps. For movement, send horizontal and vertical axes directly.")]
-    public InputActions Actions() => Access(() => new InputActions(actions.Buttons, actions.Movement));
+    public InputActions Actions() => Access(() =>
+    {
+        var active=LiveControls?.Invoke() ?? actions;
+        return new InputActions(active.Buttons,active.Movement,active.Analog,active.GamepadOrder,
+            active.Buttons.Concat(active.Movement).ToDictionary(a=>a.Name,a=>active.Origin(a.Name).ToString()),
+            active.DeadZoneSource.ToString(),active.LeftStickSource.ToString(),active.OrderSource.ToString());
+    });
 
     [McpServerTool(Name = "play_inputs", ReadOnly = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Inspect the recording supplied by the operator. Offset counts elapsed ticks, starting at zero. Each step can be sent to play_step with a fresh revision. Use next as the new offset until it equals ticks. The simulation does not advance.")]
@@ -430,15 +492,13 @@ internal sealed partial class SceneTools(Project project, string? output, SceneP
         var (recording,mappings)=Access(()=>(replay,actions));
         if (recording == null || offset < 0 || offset > recording.Ticks || limit is < 1 or > 16)
             throw new McpException("Expected a recording offset and 1 to 16 steps");
-        string[] Names(ulong mask) => mask == 0 ? [] : mappings.Buttons.Where(a => (mask & (1UL << (a.Id-1))) != 0)
-            .Select(a => a.Name).ToArray();
         int next = offset;
         var steps = new List<InputStep>(limit);
         while (next < recording.Ticks && steps.Count < limit)
         {
             int count = recording.RunLength(next, 1200);
-            var sample = recording.Samples[next];
-            steps.Add(new(count, sample.Move.X, sample.Move.Y, Names(sample.Buttons.Held), Names(sample.Buttons.Pulses)));
+            var sample = recording[next];
+            steps.Add(DescribeInput(mappings,sample,count));
             next += count;
         }
         return new(InputReplay.Hertz, recording.Ticks, offset, next,
@@ -466,26 +526,35 @@ internal sealed partial class SceneTools(Project project, string? output, SceneP
     });
 
     [McpServerTool(Name = "play_step", OpenWorld = false, UseStructuredContent = true)]
-    [Description("Run 1 to 1200 ticks at 120 Hz. Both axes range from -1 to 1. Supply all held button names for this step, omitting a previous hold releases it. Each tap reports a press and release on the first tick. Use play_actions to inspect a trusted game's controls.")]
+    [Description("Run 1 to 1200 ticks at 120 Hz. Both axes range from -1 to 1. Supply all held button names and first-tick taps. Use play_actions for names. Pass click from play_ui to activate that exact control. Extra accepts play_inputs data including player slots, pointer, committed text, menu commands and addressed controls.")]
     public Snapshot Step(string revision, int ticks = 1, float horizontal = 0, float vertical = 0,
-                         string[]? held = null, string[]? taps = null) => Change(revision, stamp =>
+                         string[]? held=null,string[]? taps=null,InputDetails? extra=null,UiPoint? click=null) => Change(revision, stamp =>
     {
         if (ticks is < 1 or > 1200) throw new McpException("Supply 1 to 1200 ticks");
+        if (RecordingRoom!=null && ticks>RecordingRoom()) throw new McpException("Finish recording before requesting more ticks.");
         if (FollowingRecording) throw new McpException("Replay owns the input stream. Use recorded input or stop Play.");
         var input=new TickInput(new(horizontal,vertical), actions.Sample(held,taps));
+        if (extra!=null) input=extra.Apply(actions,input);
+        if (click!=null)
+        {
+            var control=project.HitTestControl(stamp,click.Width,click.Height,click.X,click.Y)
+                ?? throw new McpException("The pointer does not hit an interactive control");
+            input=control.Tap(input with {Pointer=input.Pointer with {
+                Position=new(click.X/click.Width,click.Y/click.Height),Present=true}});
+        }
         var before=Stepped==null ? default : project.State;
         if (InspectTick is {} sample)
         {
-            var buttons=input.Buttons;
+            var current=input;
             for (int i=0;i<ticks;i++)
             {
-                project.Advance(stamp,1,input.Move,buttons);
+                project.AdvanceInput(stamp,1,current);
                 stamp=project.State.Revision;
                 sample(stamp);
-                buttons=buttons with {Pulses=0};
+                current=current.Continue();
             }
         }
-        else project.Advance(stamp, (uint)ticks, input.Move, input.Buttons);
+        else project.AdvanceInput(stamp,(uint)ticks,input);
         Stepped?.Invoke(before,(uint)ticks,input);
     });
 
@@ -530,6 +599,9 @@ internal sealed partial class SceneTools(Project project, string? output, SceneP
         });
     }
 
+    // Editors can capture optional provenance with this exact revision. The
+    // writer runs on the worker after the scene has been published.
+    internal Func<Action<DiskScene,CancellationToken>>? CaptureCopyMetadata {get;set;}
     [McpServerTool(Name = "scene_save_copy", Destructive = false, OpenWorld = false, UseStructuredContent = true)]
     [Description("Save the specified edit revision as a new uniquely named scene in the output directory approved at startup. The source is never overwritten. The returned state identifies the captured version.")]
     public async Task<Saved> SaveCopy(string revision,CancellationToken cancellationToken)
@@ -540,13 +612,15 @@ internal sealed partial class SceneTools(Project project, string? output, SceneP
         {
             var current=Expected(revision);
             if (current.Playing) throw new McpException("Exit play before saving the authored scene");
-            return (State:Describe(current),Copy:project.BeginDocument(current.Revision));
+            return (State:Describe(current),Metadata:CaptureCopyMetadata?.Invoke(),Copy:project.BeginDocument(current.Revision));
         });
         using var copy=capture.Copy;
         try
         {
             var entry=await Task.Run(()=>SceneStorage.Create(Path.Combine(output,file),
                 stream=>project.WriteDocument(copy,stream,cancellationToken),cancellationToken),cancellationToken);
+            if (capture.Metadata!=null)
+                await Task.Run(()=>capture.Metadata(entry,cancellationToken));
             lock (gate)
             {
                 if (copies.Count==32) copies.Dequeue();

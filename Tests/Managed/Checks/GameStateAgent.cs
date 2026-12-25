@@ -128,8 +128,8 @@ internal static partial class LevelChecks
             var file=(await writer.Call("checkpoint_save",new(){["revision"]=writer.Revision,["version"]="empty"})).GetProperty("checkpoint");
             version=file.GetProperty("version").GetString()!;
             Check(file.GetProperty("levelId").GetString()=="1" && file.GetProperty("gameStates").GetInt32()==2 &&
-                file.GetProperty("records").GetInt32()==5 && file.GetProperty("tick").GetString()=="8",
-                "The saved level, two shared values and two scripts were not counted correctly");
+                file.GetProperty("records").GetInt32()==6 && file.GetProperty("tick").GetString()=="8",
+                "The level, its memory, two shared values and two scripts were not counted correctly");
             await writer.Change("play_end");
             await Denied(writer,Args(writer.Revision));
             calls+=writer.Calls;

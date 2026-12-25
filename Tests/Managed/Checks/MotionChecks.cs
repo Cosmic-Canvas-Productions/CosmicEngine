@@ -62,14 +62,60 @@ public sealed class TestWalker : Behaviour, IPlayReady, IAfterPhysics
         Check(item.Visible!=item.VisibleInHierarchy,"Physics consumed a display edit before publication");
         item.Visible=item.Time.Tick%2==0;
         var at=item.Physics.Pose(owner).Position;
-        if (Fault==3) item.Physics.TestMove(new(at,Vector3.Zero,.3f,.5f,mask:256));
+        if (Fault==3) item.Physics.TestMove(new(at,Vector3.Zero,.3f,.5f,maxHits:4097));
         Check(Vector3.Distance(at,desired.Position)<.0001f,"Kinematic root missed its target");
         if (item.Time.Tick%480==15) Check(at.Y>.87f && !desired.Grounded,"Character did not jump");
     }
 }
 
+[Script(2838)]
+public sealed class SidewaysWalker : Behaviour
+{
+    public override void FixedUpdate(ScriptContext item)
+    {
+        if (item.Time.Tick!=1) return;
+        var physics=item.Physics;
+        var request=new CapsuleMove(new(.8f,0,0),new(-.08f,24,0),.3f,.5f,
+            stepUp:0,up:Vector3.UnitX,includeDynamic:true);
+        var hit=physics.TestMove(request);
+        Check(hit is { Grounded:true,SurfaceId:1,DynamicBodyId:2,DynamicSupport:false,ClosingSpeed:>23.9f } &&
+              hit.DynamicNormal.Y<-.99f && hit.Position.Y<.12f,"Missing lateral crate contact");
+        Check(physics.TryGetBody(hit.DynamicBodyId,out var crate),"Cannot resolve dynamic blocker");
+        var pose=physics.Pose(crate);
+        Check(pose.LinearVelocity==Vector3.Zero && Math.Abs(pose.Position.Y-.65f)<.001f,
+              "A speculative query transferred momentum");
+        var point=hit.DynamicPoint+.2f*Vector3.UnitZ;
+        physics.AddImpulseAt(crate,-2*hit.DynamicNormal,point);
+        physics.AddForceAt(crate,-hit.DynamicNormal,point);
+    }
+}
+
 internal static partial class BodyChecks
 {
+    private static void DirectionalWalk(string empty)
+    {
+        using var game=new Project(empty,typeof(SidewaysWalker).Assembly,true);
+        Revision Now()=>game.State.Revision;
+        game.CreateBatch(Now(),[
+            new("Side surface",Local:At(-.25f,0)){Body=BodyDefinition.Static(Collider.Box(new(.25f,16,16)))},
+            new("Crate",Local:At(.8f,.65f)){Body=BodyDefinition.Dynamic(Collider.Box(new(.6f,.25f,.5f)))},
+            new("Walker",Scripts:[2838])]);
+        game.SetScenePhysics(Now(),new PhysicsSettings { Gravity=new(-18,0,0) });
+        game.Play(Now());
+        var first=new CapsuleMove(new(.8f,-5,0),new(3,0,0),.3f,.5f,up:Vector3.UnitX,includeDynamic:true,maxHits:512);
+        var path=new CapsuleResult[60];
+        var trace=game.TraceCapsule(Now(),first,new Vector3(-18,0,1),path);
+        Check(trace is {PeakStep:>=19 and <=21,LandingStep:>=38 and <=44} &&
+              path[^1].Grounded && path[^1].Normal.X>.99f && path[^1].Position.Z>.10f,
+              "Directional preview lost vertical support or tangential gravity");
+        Reject(()=>game.TraceCapsule(Now(),first,new Vector3(float.NaN,0,1),path),"Gravity");
+        Reject(()=>game.TestMove(Now(),new(Vector3.Zero,Vector3.Zero,.3f,.5f,up:Vector3.Zero)),"up");
+        game.Advance(Now(),1);
+        Check(game.TryReadBody(Now(),2,out var crate) && crate.LinearVelocity.Y>1.99f &&
+              crate.AngularVelocity.X<-.01f && game.ScriptAllocatedBytes==0,"Explicit off-centre response failed");
+        game.Stop(Now());
+    }
+
     private static void FrozenPath(Project game,CapsuleMove first)
     {
         var stamp=game.State.Revision;
@@ -98,7 +144,8 @@ internal static partial class BodyChecks
 
     private static void CapsuleMoves(string empty)
     {
-        Check(Marshal.SizeOf<CapsuleMove>()==56 && Marshal.SizeOf<CapsuleResult>()==72,"Character query ABI");
+        DirectionalWalk(empty);
+        Check(Marshal.SizeOf<CapsuleMove>()==80 && Marshal.SizeOf<CapsuleResult>()==112,"Character query ABI");
         using var game=new Project(empty,typeof(TestWalker).Assembly,true);
         Revision Now()=>game.State.Revision;
         var position=new Vector3(-1,.8f,0);
@@ -126,7 +173,7 @@ internal static partial class BodyChecks
                 Now()==start && game.WorldDigest(start)==authored,"Host prediction");
             Reject(()=>game.TestMove(start,new(position,new(float.NaN),.2f,.3f)),"velocity");
             Reject(()=>game.TestMove(start,new(position,Vector3.Zero,.2f,.3f,stepUp:-1)),"height");
-            Reject(()=>game.TestMove(start,new(position,Vector3.Zero,.2f,.3f,mask:256)),"mask");
+            Reject(()=>game.TestMove(start,new(position,Vector3.Zero,.2f,.3f,maxHits:4097)),"4096");
             for (int part=0;part<hashes.Length;part++)
             {
                 game.Advance(Now(),240);
@@ -153,7 +200,7 @@ internal static partial class BodyChecks
         ulong cursor=0;
         var logs=new DiagnosticEntry[3];
         foreach (var (fault,reason,phase) in new[] {
-            (1,"capsule",LogPhase.Ready),(2,"slope",LogPhase.FixedUpdate),(3,"mask",LogPhase.AfterPhysics) })
+            (1,"capsule",LogPhase.Ready),(2,"slope",LogPhase.FixedUpdate),(3,"4096",LogPhase.AfterPhysics) })
         {
             game.SetScriptFields(Now(),5,2837,[new(2837,1,fault)]);
             if (fault==1) Reject(()=>game.Play(Now()),reason);

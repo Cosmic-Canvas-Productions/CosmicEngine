@@ -32,6 +32,7 @@ internal sealed partial class GameWorkspace
         var existing=Volatile.Read(ref featureIndex);
         if (existing?.Stamp==snapshot.Stamp) return existing.Files;
         var index=new Dictionary<string,FeatureFile>(StringComparer.OrdinalIgnoreCase);
+        int waves=0;
         foreach (var item in snapshot.Resolved.Packages)
         {
             if (item.Origin.Kind!=SourceKind.Embedded) continue;
@@ -43,8 +44,15 @@ internal sealed partial class GameWorkspace
                     ScreenName(Path.GetFileNameWithoutExtension(file));
                 else if (path.Split('/') is ["Prefabs",var label] && label.EndsWith(PrefabSuffix,StringComparison.Ordinal))
                     CheckPrefabName(label[..^PrefabSuffix.Length]);
+                else if (path.Split('/') is ["Assets","Audio",..] && path.EndsWith(".wav",StringComparison.OrdinalIgnoreCase))
+                {
+                    var feature=new FeatureFile(item.Id,path,tree.FileHash(path));
+                    if (++waves>SoundCatalog.MaxClips || !index.TryAdd(feature.Relative,feature))
+                        throw new InvalidDataException("Too many embedded WAVE sources or duplicate package path. "+path);
+                    continue;
+                }
                 else continue;
-                if (index.Count>=MaximumPrefabs+3*1024 || !index.TryAdd(path,new(item.Id,path,tree.FileHash(path))))
+                if (index.Count-waves>=MaximumPrefabs+3*1024 || !index.TryAdd(path,new(item.Id,path,tree.FileHash(path))))
                     throw new InvalidDataException("Too many embedded documents or duplicate content path. "+path);
             }
         }
@@ -62,6 +70,22 @@ internal sealed partial class GameWorkspace
     }
 
     internal void IndexFeatureContent(CancellationToken cancel)=>_=Features(cancel);
+    private string[] PackagedWaves(CancellationToken cancel)=>Features(cancel).Values
+        .Where(x=>x.Path.StartsWith("Assets/Audio/",StringComparison.Ordinal))
+        .Select(x=>x.Relative).Order(StringComparer.Ordinal).ToArray();
+
+    private AudioInput PackagedWave(WaveSource wave,string leaf,CancellationToken cancel)
+    {
+        if (!Features(cancel).TryGetValue(wave.File,out var file) || file.Relative!=wave.File ||
+            !file.Path.StartsWith("Assets/Audio/",StringComparison.Ordinal))
+            throw new FileNotFoundException("Missing verified embedded audio source. "+wave.File);
+        string resolved=file.Resolve(Root);
+        var hash=AudioDigest(resolved,cancel,wave:true);
+        if (!string.Equals(file.Digest,hash,StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Embedded audio source changed. Verify its package. "+file.Relative);
+        return new(wave with { File=resolved },leaf,hash,file.Relative);
+    }
+
     internal string PrefabSource(string name,CancellationToken cancel)
     {
         CheckPrefabName(name);

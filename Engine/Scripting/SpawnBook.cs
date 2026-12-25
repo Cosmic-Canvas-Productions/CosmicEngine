@@ -12,18 +12,32 @@ internal sealed unsafe partial class SpawnBook
     {
         public ulong Id;
         public int First, Size, Head, Tail, Queued, Active, Retiring;
-        public readonly SpawnStats Stats => new(Id,Size,Queued,Active,Retiring);
+        public int Cursor;
+        public bool Planning;
+        private ulong exhaustions,lastExhaustion;
+        public void RecordExhaustion(ulong tick)
+        {
+            if (exhaustions<ulong.MaxValue) ++exhaustions;
+            lastExhaustion=tick;
+        }
+        public readonly SpawnStats Stats => new(Id,Size,Queued,Active,Retiring)
+        {
+            Exhaustions=exhaustions,LastExhaustionTick=lastExhaustion
+        };
     }
 
     private struct Slot
     {
         public int Pool, Row, Next;
         public int First, Count, Marker, Body, ChildFirst, ChildCount;
-        public ulong Id, Serial, Born;
+        public ulong Id, Serial, Born, AgeAtSpawn;
+        public readonly ulong Age(ulong tick)=>checked(tick-Born+AgeAtSpawn);
         public Vector3 Position;
         public Quaternion Rotation;
         public uint Tag;
         public SpawnStatus State;
+        public bool Planning;
+        public bool Restored;
         public readonly bool Live => State is SpawnStatus.Active or SpawnStatus.Retiring;
     }
 
@@ -37,6 +51,7 @@ internal sealed unsafe partial class SpawnBook
     private int count;
     private int[] bindings=[];
     private Child[] children=[];
+    internal int ScriptedRows=>slots.Length+children.Length;
     private readonly ulong[] active;
     internal bool Committing { get; private set; }
 
@@ -98,6 +113,14 @@ internal sealed unsafe partial class SpawnBook
         }
     }
 
+    internal static void RequireTransient(bool persistent,ulong root=0,ulong member=0,ulong script=0)
+    {
+        if (!persistent) return;
+        var context=root==0 ? "" : $"Pool root {root}, object {member}, script {script}. ";
+        throw new InvalidOperationException(context+
+            "Pooled scripts cannot implement ISaveState alone. Use ISpawnState with a persistent owner or ITransientWhenPooled");
+    }
+
     internal void Bind(int binding,uint row,int size,bool persistent)
     {
         int index=membership[row];
@@ -107,8 +130,7 @@ internal sealed unsafe partial class SpawnBook
             active[binding>>6]|=1UL<<(binding&63);
             return;
         }
-        if (persistent)
-            throw new InvalidOperationException("Pooled scripts cannot implement ISaveState. Save game state from a persistent owner");
+        RequireTransient(persistent);
         ref var slot=ref slots[index];
         ++slot.Count;
         if (size==0) return;
@@ -164,13 +186,29 @@ internal sealed unsafe partial class SpawnBook
         if (next!=children.Length) throw new InvalidOperationException("Unordered spawn bindings");
     }
 
-    internal bool SetBody(uint row,int body,BodyFlags flags)
+    // Only templates with nonzero motion need this storage.
+    private Dictionary<int,(Vector3 Linear,Vector3 Angular)>? initialMotion;
+
+    internal bool SetBody(uint row,int body,in BodyDefinition definition)
     {
         int index=membership[row];
         if (index<0) return false;
         ref var slot=ref slots[index];
-        if (slot.Row!=row || slot.Body!=-1 || (flags&BodyFlags.StartSuspended)==0)
-            throw new InvalidOperationException("A pooled physics body must be a suspended root");
+        if (slot.Row!=row || slot.Body!=-1)
+            throw new InvalidOperationException("A pooled physics body must be the instance root");
+        var linear=definition.LinearVelocity;
+        var angular=definition.AngularVelocity;
+        if (linear!=default || angular!=default)
+        {
+            // The solver receives the dormant form, so check the original
+            // launch velocities here against the live command limits.
+            if ((definition.Flags&BodyFlags.StartSuspended)!=0)
+                throw new InvalidOperationException("A suspended root must start at rest");
+            if (definition.Motion!=BodyMotion.Dynamic || !PhysicsWorld.WithinSpeed(linear,1000) ||
+                !PhysicsWorld.WithinSpeed(angular,200) || angular!=default && (definition.Flags&BodyFlags.LockRotation)!=0)
+                throw new InvalidOperationException("Invalid initial velocity on a pooled physics body");
+            (initialMotion??=[]).Add(index,(linear,angular));
+        }
         slot.Body=body;
         return true;
     }
@@ -214,6 +252,8 @@ internal sealed unsafe partial class SpawnBook
             throw new InvalidOperationException("Pool tracking range changed during play");
         activeRows.AsSpan().CopyTo(new Span<ulong>(updates->Words,activeRows!.Length));
     }
+
+    internal bool Contains(uint row)=>membership[row]>=0;
 
     internal bool IsRoot(int row)
     {
@@ -261,7 +301,7 @@ internal sealed unsafe partial class SpawnBook
     internal ulong Age(int row,ulong tick)
     {
         int index=LiveSlot(row);
-        return index>=0 ? tick-slots[index].Born : 0;
+        return index>=0 ? slots[index].Age(tick) : 0;
     }
 
     internal uint Tag(int row)
@@ -317,17 +357,20 @@ internal sealed unsafe partial class SpawnBook
     }
 
     internal bool TrySpawn(ObjectReference template,Vector3 position,Quaternion rotation,uint tag,
-                           out SpawnHandle handle)
+                           out SpawnHandle handle,ulong tick=0)
     {
         handle=default;
         int group=Find(template);
         if (group<0) return false;
-        if (!(MathF.Abs(position.X)<=100000 && MathF.Abs(position.Y)<=100000 && MathF.Abs(position.Z)<=100000) ||
-            rotation.LengthSquared() is not (>=0.999f and <=1.001f))
+        if (!ValidPose(position,rotation))
             throw new ArgumentException("Supply a finite spawn position within 100 km and a unit rotation");
         ref var pool=ref pools[group];
         int index=pool.Head;
-        if (index<0) return false;
+        if (index<0)
+        {
+            pool.RecordExhaustion(tick);
+            return false;
+        }
         ref var slot=ref slots[index];
         slot.Serial=checked(slot.Serial+1);
         pool.Head=slot.Next;
@@ -336,6 +379,8 @@ internal sealed unsafe partial class SpawnBook
         slot.State=SpawnStatus.Queued;
         slot.Next=-1;
         slot.Tag=tag;
+        slot.AgeAtSpawn=0;
+        slot.Restored=false;
         slot.Position=position;
         slot.Rotation=Quaternion.Normalize(rotation);
         pending[count++]=index;
@@ -370,6 +415,12 @@ internal sealed unsafe partial class SpawnBook
     {
         ref var slot=ref slots[index];
         bool spawn=slot.State==SpawnStatus.Queued;
+        SpawnContinuation prior=default;
+        bool continuing=spawn && slot.AgeAtSpawn!=0;
+        if (continuing && (resumptions==null || !resumptions.Remove(index,out prior)))
+            throw new InvalidOperationException("Missing saved actor pose");
+        var position=continuing ? prior.Position : slot.Position;
+        var rotation=continuing ? prior.Rotation : slot.Rotation;
         if (slot.Body>=0)
         {
             // The solver is the only writer of physical root transforms.
@@ -377,7 +428,15 @@ internal sealed unsafe partial class SpawnBook
             var body=new BodyHandle(identity,slot.Body,slot.Id);
             var physics=scope.Physics!;
             if (spawn)
-                physics.Queue((uint)slot.Marker,body,PhysicsOp.Resume,slot.Position,slot.Rotation,true);
+            {
+                physics.Queue((uint)slot.Marker,body,PhysicsOp.Resume,position,rotation,true);
+                var (linear,angular)=continuing ? (prior.LinearVelocity,prior.AngularVelocity)
+                    : initialMotion?.GetValueOrDefault(index) ?? default;
+                if (continuing && prior.Driven)
+                    physics.Queue((uint)slot.Marker,body,PhysicsOp.RestoreDrive,linear,new Quaternion(angular,0),true);
+                else if (linear!=default || angular!=default)
+                    physics.Queue((uint)slot.Marker,body,PhysicsOp.RestoreMotion,linear,new Quaternion(angular,0),true);
+            }
             else
             {
                 var old=physics.Pose(body);
@@ -394,8 +453,8 @@ internal sealed unsafe partial class SpawnBook
             if (slot.Body<0)
             {
                 ref var local=ref call->Rows[slot.Row].Local;
-                local=Matrix4x4.CreateFromQuaternion(slot.Rotation);
-                local.Translation=slot.Position;
+                local=Matrix4x4.CreateFromQuaternion(rotation);
+                local.Translation=position;
             }
             foreach (ref readonly var child in children.AsSpan(slot.ChildFirst,slot.ChildCount))
             {
@@ -422,6 +481,25 @@ internal sealed unsafe partial class SpawnBook
         }
     }
 
+    private void ResetAnimation(int index,Behaviour[] scripts,PlayScope scope,bool activate)
+    {
+        ref readonly var slot=ref slots[index];
+        foreach (int i in bindings.AsSpan(slot.First,slot.Count))
+            if (scripts[i] is AnimatedBehaviour actor)
+            {
+                actor.Track=default;
+                actor.Layers.Reset();
+                // Discard any final mesh written by OnDespawn. Rebind the
+                // next lifetime after OnSpawn has chosen its appearance.
+                if (scope.Targets?.Find((uint)i,1) is {} listener)
+                {
+                    listener.PendingTarget=null;
+                    listener.InitialTarget=activate;
+                    scope.Targets.Dirty|=activate;
+                }
+            }
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     internal void Commit(Native.Call* call,PlayScope scope,Behaviour[] scripts,FixedTime time)
     {
@@ -437,6 +515,10 @@ internal sealed unsafe partial class SpawnBook
                 int index=pending[i];
                 binding=slots[index].Marker;
                 Apply(index,call,scope);
+                if (scope.ActorRows!=null && slots[index].State==SpawnStatus.Active)
+                    ResetAnimation(index,scripts,scope,true);
+                if (savedActors!=null && slots[index].State==SpawnStatus.Active)
+                    RestoreComponents(index,scope,call->Tick,ref binding);
             }
             for (int i=0;i<count;++i)
             {
@@ -449,7 +531,7 @@ internal sealed unsafe partial class SpawnBook
                     if (scripts[binding] is not ISpawnListener listener) continue;
                     ref readonly var link=ref call->Bindings[binding];
                     var item=new ScriptContext(ref call->Rows[link.Row],call->Visibility,link.Row,
-                        call->Generation,time,call->Move,scope,rows,call->Buttons,in call->Journal,
+                        call->Generation,time,call->Move,scope,rows,link.Script,in call->Journal,
                         (uint)binding,LogPhase.FixedUpdate);
                     bool profile=call->ProfileMode==ProfileMode.Scripts;
                     var timer=profile ? new ScriptTimer() : default;
@@ -463,7 +545,18 @@ internal sealed unsafe partial class SpawnBook
                         if (profile) timer.Record(ref *call->Metrics,item.ObjectId,link.Script,LogPhase.FixedUpdate);
                     }
                 }
-                if (!spawn) Release(index);
+                if (!spawn)
+                {
+                    if (scope.Sounds is { } sound)
+                    {
+                        sound.Retire(slot.Id);
+                        foreach (ref readonly var child in children.AsSpan(slot.ChildFirst,slot.ChildCount))
+                            sound.Retire(call->Rows[child.Row].Id);
+                    }
+                    if (scope.ResetPooledScene) Native.Check(Native.Gameplay.cosmic_gameplay_restore(call->Generation,(uint)index));
+                    if (scope.ActorRows!=null) ResetAnimation(index,scripts,scope,false);
+                    Release(index);
+                }
             }
             count=0;
         }

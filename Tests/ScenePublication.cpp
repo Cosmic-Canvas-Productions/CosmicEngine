@@ -4,6 +4,7 @@
 #include <Core/Paths.hpp>
 #include <Renderer/StandardModel.hpp>
 #include <Scene/Publication.hpp>
+#include <Scene/InstanceCapture.hpp>
 #include <SDL3/SDL_main.h>
 
 #include <algorithm>
@@ -32,6 +33,95 @@ Model fixture(float density=0) {
     const std::array layers{TextureLayer{{1,paint},{1,surface}}};
     const std::array table{opaque(0),opaque(0,{0,.5f})};
     return Model(sources,layers,table,density);
+}
+
+// An FBX visibility reset only clears inherited visibility. Selection,
+// hover and temporary gameplay parking remain independent controls.
+void inheritedSwitches() {
+    auto model=fixture();
+    auto target=model.createScene();
+    Document doc{7};
+    doc.objects.push_back({{1,0,pose(0)},"Masked"});
+    doc.objects.back().nodeFlags=Object::hidden|Object::unselectable;
+    doc.objects.push_back({{2,0,pose(0)},"Hover"});
+    doc.objects.back().nodeFlags=Object::unhoverable;
+    doc.objects.push_back({{4,3,pose(2)},"Independent",Mesh{UINT64_MAX,{301}}});
+    doc.objects.push_back({{5,1,pose(3)},"Inherited",Mesh{UINT64_MAX,{301}}});
+    doc.objects.push_back({{6,3,pose(0)},"Independent lamp",{},{},PointLight{{1,2,3},4,.1f}});
+    doc.objects.push_back({{7,1,pose(0)},"Inherited lamp",{},{},PointLight{{3,2,1},4,.1f}});
+    doc.objects.push_back({{3,1,pose(0)},"Reset"});
+    doc.objects.back().nodeFlags=Object::independentVisibility;
+    Session session(Document::decode(doc.encode()));
+    Publication bridge(meshes,materials);
+    auto inspect=[&](uint8_t interaction,bool live=true) {
+        bridge.publish(session,*target);
+        check(bridge.nodeFlags(4)==interaction &&
+              bridge.nodeFlags(5)==(Object::hidden|Object::unselectable),
+              "A visibility reset changed independent interaction restrictions");
+        check(target->instance(target->find(first).value()).visible()==live &&
+              !target->instance(target->find(second).value()).visible() &&
+              bridge.lights().size()==size_t(live) &&
+              (!live || bridge.lights()[0].intensity==glm::vec3(1,2,3)),
+              "A reset branch inherited the wrong visibility");
+    };
+    inspect(Object::unselectable);
+    session.transform(session.revision(),std::array{Transform{3,2,pose(0)}});
+    inspect(Object::unhoverable);
+    session.undo(session.revision());
+    inspect(Object::unselectable);
+    session.enterPlay(session.revision());
+    const auto& graph=session.world();
+    session.simulate({},nullptr,std::array{VisibilityEdit{graph.find(1),false}});
+    inspect(Object::unselectable,false);
+    session.simulate(std::array{TransformEdit{graph.find(3),{},graph.find(2)}});
+    inspect(Object::unhoverable);
+    session.simulate(std::array{TransformEdit{graph.find(3),{},graph.find(1)}});
+    inspect(Object::unselectable,false);
+    session.simulate({},nullptr,std::array{VisibilityEdit{graph.find(1),true}});
+    inspect(Object::unselectable);
+    session.leavePlay(session.revision());
+    inspect(Object::unselectable);
+}
+
+void attachmentHierarchy() {
+    auto model=fixture();
+    auto target=model.createScene();
+    constexpr uint32_t depth=4096,copies=1024,leaf=depth+2;
+    Document doc{leaf+copies};
+    doc.objects.reserve(leaf+copies);
+    doc.objects.push_back({{1,0,pose(3)},"One",Mesh{UINT64_MAX,{301}}});
+    doc.objects.push_back({{2,0,pose(9)},"Two",Mesh{UINT64_MAX,{301}}});
+    for (uint32_t i=leaf;i>=3;--i)
+        doc.objects.push_back({{i,i==3 ? 1u : i-1,pose(0)},"Pivot"});
+    for (uint32_t i=1;i<=copies;++i) {
+        doc.objects.push_back({{leaf+i,leaf,pose(2)},"Lens",{},Camera{1.04f,{},CameraOutput::Disabled}});
+        doc.objects.back().mount=ActorMount({UINT64_MAX,0,pose(4)});
+    }
+    Session session(std::move(doc));
+    Publication active(meshes,materials);
+    const auto verify=[&](ObjectId owner,float x) {
+        active.publish(session,*target);
+        const auto lenses=active.mounts();
+        check(lenses.size()==copies && std::ranges::all_of(lenses,[&](const auto& lens) {
+            return lens.owner==owner && lens.camera && lens.world()[3].x==x;
+        }),"An intermediate pivot changed an attachment's owner or pose");
+    };
+    verify(1,9);
+    session.enterPlay(session.revision());
+    verify(1,9);
+    const auto& graph=session.world();
+    const auto reparent=[&](Entity parent) {
+        session.simulate(std::array{TransformEdit{graph.find(3),{},parent}});
+    };
+    reparent(graph.find(2));
+    verify(2,15);
+    reparent({});
+    verify(0,6);
+    reparent(graph.find(1));
+    verify(1,9);
+    session.leavePlay(session.revision());
+    verify(1,9);
+    std::cout << "Deep mount ownership and live reparenting passed\n";
 }
 
 void catalogReload() {
@@ -73,6 +163,37 @@ void catalogReload() {
     reject([&] { reload(session.revision(),manifest); });
     session.leavePlay(session.revision());
     check(active->publish(session,*target).unchanged == 2,"Play damaged the model bindings");
+    // A projector references a material even when no object uses a mesh.
+    Document rig{1};
+    auto& lamp=rig.objects.emplace_back();
+    lamp.transform.id=1;
+    lamp.transform.local=pose(0);
+    lamp.light.emplace();
+    lamp.light->projectionMaterial=301;
+    lamp.light->outerRadians=.5;
+    lamp.light->emission.controls.groundProjection=false;
+    const auto decoded=Document::decode(rig.encode());
+    std::array<ObjectId,1> users{};
+    check(decoded.objects.front().light==lamp.light &&
+          assetUsers(decoded,AssetKind::Material,301,0,users).count==1 && users[0]==1,
+          "Projection did not survive scene storage or material usage queries");
+    Session stage(decoded);
+    const auto projection=Publication::bind(stage,stage.revision(),AssetCatalog::decode(manifest),provider,finishes);
+    const auto screen=model.createScene();
+    projection->publish(stage,*screen);
+    check(projection->lights().size()==1 && projection->lights()[0].projectionMaterial==1,
+          "Projected material index did not follow the provider order");
+    reject([&] { (void)Publication::bind(stage,stage.revision(),AssetCatalog::decode(missing),provider,finishes); });
+    PrefabInfo info{};
+    info.project[0]=std::byte{1};
+    info.id[0]=std::byte{2};
+    info.name="Projector";
+    auto prefab=Prefab::decode(Prefab::fromModel(info,rig).encode());
+    reject([&] { (void)stage.remapPrefab(stage.revision(),prefab,info.project,info.id,{},{},{}); });
+    const std::array maps{PrefabAssetMap{AssetKind::Material,301,302}};
+    auto moved=stage.remapPrefab(stage.revision(),prefab,info.project,info.id,maps,{},{});
+    check(moved.objects().back().light && moved.objects().back().light->projectionMaterial==302,
+          "Prefab transfer did not remap a projected image");
     std::cout << "Asset catalog replacement, invalidation and recovery passed\n";
 }
 
@@ -149,7 +270,41 @@ void sparsePublication() {
           other.publish(session,*delayed).transformed==batch.size(),"Dense intervening change was dropped");
 }
 
+void capture() {
+    auto model=fixture();
+    auto source=model.createScene();
+    const auto visible=source->add(0,pose(37),std::array{1u});
+    const auto hidden=source->add(0,pose(0),std::array{0u});
+    const auto skipped=source->add(0,pose(4),std::array{0u});
+    source->setVisible(hidden,false);
+    const AssetBindings assets{{812},{963,417}};
+    Document anchors;
+    anchors.lastId=40;
+    anchors.objects.push_back({{12,0,pose(9)},"Foundation"});
+    unsigned calls{};
+    const auto scene=captureInstances(*source,assets,anchors,[&](auto handle,auto key,const auto&) -> std::optional<InstancePlacement> {
+        ++calls;
+        check(!key,"Unkeyed object acquired a key");
+        if (handle==skipped) return {};
+        check(handle==visible,"Captured a hidden object");
+        return InstancePlacement{12,"Facade"};
+    });
+    check(calls==2 && scene.objects.size()==2 && scene.lastId==41 && anchors.objects.size()==1,
+          "Capture changed anchors or retained a filtered record");
+    const auto& facade=scene.objects.back();
+    auto graph=scene.compile();
+    check(facade.transform.parent==12 && facade.name=="Facade" && facade.mesh->asset==812 &&
+          facade.mesh->materials.front()==417 && graph->world(graph->find(41))==pose(37),"Capture lost mapping or pose");
+    const auto copy=Document::decode(scene.encode());
+    check(copy.objects.back().mesh==facade.mesh,"Captured mesh did not survive a document round trip");
+    reject([&] { (void)captureInstances(*source,{}); });
+    reject([&] {
+        (void)captureInstances(*source,assets,anchors,[](auto,auto,const auto&) {return InstancePlacement{17,"Missing"};});
+    });
+}
+
 void publication() {
+    capture();
     sparsePublication();
     catalogReload();
     auto model = fixture();
@@ -186,6 +341,14 @@ void publication() {
     check(spot.spot.inner==.1f && spot.spot.outer==.42f && spot.moving &&
           glm::distance(spot.spot.direction,-glm::normalize(glm::vec3(parent[2])))<1e-6f &&
           spot.range==12 && spot.sourceRadius==.1f,"World pose or inherited scale changed spotlight shape");
+    const PointLight distant{{12,15,23},12,.1f,0,0,false,true};
+    session.setComponents(session.revision(),light,{},{},distant);
+    bridge.publish(session,*target);
+    const auto& beam=bridge.lights().front();
+    check(beam.directional && beam.position==glm::vec3(0) && beam.intensity==distant.intensity &&
+          glm::distance(beam.spot.direction,-glm::normalize(glm::vec3(parent[2])))<1e-6f,
+          "Directional illuminance changed with parent translation or scale");
+    session.undo(session.revision());
     session.undo(session.revision());
     session.undo(session.revision());
     bridge.publish(session,*target);
@@ -575,7 +738,7 @@ void delayedPicks() {
 
 int main(int argc, char** argv) {
     try {
-        if (argc == 1) { publication(); displayBindings(); }
+        if (argc == 1) { publication(); displayBindings(); attachmentHierarchy(); inheritedSwitches(); }
         else if (argc == 3 && std::string_view(argv[1]) == "--visibility") visibleGpu(argv[2]);
         else if (argc == 3 && std::string_view(argv[1]) == "--sponza") importedColumn(cosmic::pathFromUtf8(argv[2]));
         else if (argc == 2 && std::string_view(argv[1]) == "--gpu") {

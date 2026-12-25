@@ -21,6 +21,7 @@ struct Feedback {
     std::vector<glm::vec2> estimate;
     uint32_t observations{};
     uint64_t visibility{};
+    glm::vec4 viewport{0,0,1,1};
     void integrate(const CameraPose& pose, bool reset);
     bool applies(const RenderScene& world, const View& view) const;
 };
@@ -30,7 +31,8 @@ struct Feedback {
 // slot still used by a sibling view in the same submission group.
 class TextureQueue {
 public:
-    TextureQueue(const TextureSource& source, uint32_t layers, uint32_t baseSide, uint32_t mapSide);
+    TextureQueue(const TextureSource& source, uint32_t layers, uint32_t baseSide, uint32_t mapSide,
+                 std::span<const uint32_t> working={},uint32_t arrayLimit=UINT32_MAX);
     TextureQueue(const TextureQueue&) = delete;
     TextureQueue& operator=(const TextureQueue&) = delete;
 
@@ -70,6 +72,7 @@ public:
     uint64_t imageBytes(uint32_t side) const;
     bool compressed() const { return input.encoding == TextureEncoding::BC7; }
 
+    uint32_t nativeCount() const { return info.layers-uint32_t(rank.size()); }
     const TextureSource& source() const { return input; }
     const TextureStats& stats() const { return info; }
     TextureDetail detail(uint32_t layer) const;

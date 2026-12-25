@@ -47,6 +47,7 @@ foreach ($name in 'Tools','MCP','Checks') {
     if ($LASTEXITCODE) { throw "Build failed for $name." }
     Copy-Item -LiteralPath (Join-Path $NativeBuild 'Release\CosmicNative.dll') -Destination "$bin\Cosmic.$name\release"
     if ($Physics) { Copy-Item -LiteralPath $module,$license -Destination "$bin\Cosmic.$name\release" }
+    & "$PSScriptRoot/Build/ValidateHosts.ps1" -HostName "Cosmic.$name" -Directory "$bin/Cosmic.$name/release" -ExpectedNative "$NativeBuild/Release/CosmicNative.dll"
 }
 $hostDll = Join-Path $bin 'Cosmic.Tools\release\Cosmic.Tools.dll'
 $importer = Join-Path $NativeBuild 'Release\CosmicImport.exe'
@@ -80,7 +81,9 @@ dotnet "$bin\Cosmic.Checks\release\Cosmic.Checks.dll" --sound-checks $output
 if ($LASTEXITCODE) { throw 'Sound bank, mixer, checkpoint and level checks failed.' }
 dotnet "$bin\Cosmic.Checks\release\Cosmic.Checks.dll" --ui-checks $output
 if ($LASTEXITCODE) { throw 'In-game canvas, interaction and continuation checks failed.' }
-dotnet "$bin\Cosmic.Checks\release\Cosmic.Checks.dll" --character-checks $output $hostDll
+# Editable copy checks must publish outside the managed installation.
+$characterOutput = Join-Path (Split-Path -Parent $output) 'CharacterChecks'
+dotnet "$bin\Cosmic.Checks\release\Cosmic.Checks.dll" --character-checks $characterOutput $hostDll
 if ($LASTEXITCODE) { throw 'Character project checks failed.' }
 dotnet "$bin\Cosmic.Checks\release\Cosmic.Checks.dll" --prefab-checks $output
 if ($LASTEXITCODE) { throw 'Prefab authoring or continuation checks failed.' }
@@ -131,6 +134,7 @@ if ($Player) {
     if ($LASTEXITCODE) { throw 'Copying the game runtime notices failed.' }
     if ($Physics) { Copy-Item -LiteralPath $license -Destination "$output\licenses" }
     $executable = Join-Path $target 'Cosmic.Player.exe'
+    & "$PSScriptRoot/Build/ValidateHosts.ps1" -HostName Cosmic.Player -Directory $target -ExpectedNative "$GraphicsBuild/Release/CosmicOrbitHost.dll"
     & (Join-Path $PSScriptRoot 'CheckManagedPlayer.ps1') -Executable $executable
     dotnet "$bin\Cosmic.Checks\release\Cosmic.Checks.dll" --imported-player "$meridian\Assets" $scripts $hostDll "$meridian\Unlock.input.json" $output
     if ($LASTEXITCODE) { throw 'Imported player, live asset edits or MCP gameplay checks failed.' }

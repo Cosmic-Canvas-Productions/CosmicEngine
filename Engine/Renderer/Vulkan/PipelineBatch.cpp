@@ -58,9 +58,10 @@ unsigned pipeline_jobs::execute(std::span<Job> jobs, unsigned workers) {
 }
 
 void PipelineBatch::graphics(VkPipeline& out, VkPipelineLayout layout, VkFormat format, ShaderPair shaders,
-                             Raster pass, std::span<const VkFormat> targets, std::string_view label) {
+                             Raster pass, std::span<const VkFormat> targets, std::string_view label,
+                             VkPrimitiveTopology topology) {
     const auto size = shaders.vertex.size_bytes()+shaders.fragment.size_bytes()+shaders.shadowVertex.size_bytes();
-    jobs.push_back({size,[this,&out,layout,format,shaders,pass,size,label,id=jobs.size(),
+    jobs.push_back({size,[this,&out,layout,format,shaders,pass,size,label,topology,id=jobs.size(),
                           outputs = std::vector<VkFormat>(targets.begin(),targets.end())] {
         static constexpr std::array names{"forward","blended","shadow","cutoutShadow","visibility","cutoutVisibility",
             "gBuffer","resolve","lighting","overlay","display","scatter","pick","decalHistory","canvas"};
@@ -71,15 +72,19 @@ void PipelineBatch::graphics(VkPipeline& out, VkPipelineLayout layout, VkFormat 
         const bool depthOnly=pass==Raster::Shadow;
         out=build(observer,id,name,false,depthOnly ? shaders.shadowVertex : shaders.vertex,
                   depthOnly ? std::span<const uint32_t>{} : shaders.fragment,
-                  [&] { return device.pipeline(layout,format,shaders,pass,outputs); });
+                  [&] { return device.pipeline(layout,format,shaders,pass,outputs,topology); });
     }});
 }
 
 void PipelineBatch::compute(VkPipeline& out, VkPipelineLayout layout, std::span<const uint32_t> shader,
-                            std::string_view label, VkPipelineCreateFlags flags) {
-    jobs.push_back({shader.size_bytes(),[this,&out,layout,shader,label,flags,id=jobs.size()] {
+                            std::string_view label, VkPipelineCreateFlags flags, std::optional<RenderProfile> profile) {
+    // Keep an override private to this job. Other pipelines compile
+    // concurrently using the complete library profile.
+    jobs.push_back({shader.size_bytes(),[this,&out,layout,shader,label,flags,profile,id=jobs.size()] {
         trace::Span job(trace::Kind::PipelineJob,shader.size_bytes(),label);
-        out=build(observer,id,label,true,shader,{},[&] { return device.computePipeline(layout,shader,flags); });
+        out=build(observer,id,label,true,shader,{},[&] {
+            return device.computePipeline(layout,shader,flags,profile ? &*profile : nullptr);
+        });
     }});
 }
 

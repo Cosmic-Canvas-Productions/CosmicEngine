@@ -29,9 +29,10 @@ internal sealed partial class WorldView
         {
             float da=Camera.Depth(a),db=Camera.Depth(b);
             start=end=default;
-            if (Math.Max(da,db)<.05f || Math.Min(da,db)>150) return false;
-            start=Camera.Project(da is <.05f or >150 ? Vector3.Lerp(a,b,(Math.Clamp(da,.05f,150)-da)/(db-da)) : a);
-            end=Camera.Project(db is <.05f or >150 ? Vector3.Lerp(a,b,(Math.Clamp(db,.05f,150)-da)/(da-db)) : b);
+            float near=Camera.NearClip,far=Camera.FarClip;
+            if (Math.Max(da,db)<near || Math.Min(da,db)>far) return false;
+            start=Camera.Project(da<near || da>far ? Vector3.Lerp(a,b,(Math.Clamp(da,near,far)-da)/(db-da)) : a);
+            end=Camera.Project(db<near || db>far ? Vector3.Lerp(a,b,(Math.Clamp(db,near,far)-da)/(db-da)) : b);
             return float.IsFinite(start.X+start.Y+end.X+end.Y);
         }
         private void Line(DrawingContext dc,Pen color,Vector3 a,Vector3 b)
@@ -42,7 +43,7 @@ internal sealed partial class WorldView
         {
             var pivot=view.Shown.Camera.Target;
             int horizontal=0,vertical=2;
-            if (view.Settings.Parallel && Math.Abs(Camera.Forward.Y)<.65f)
+            if (Camera.Parallel && Math.Abs(Camera.Forward.Y)<.65f)
             {
                 vertical=1;
                 if (Math.Abs(Camera.Forward.X)>.7f) horizontal=2;
@@ -69,29 +70,75 @@ internal sealed partial class WorldView
             {
                 var camera=FromObject(item with {World=world});
                 var basis=new CameraPlane(camera,Vector2.Zero,1);
-                var middle=camera.Eye+basis.Forward*1.35f;
-                var half=basis.Up*(1.35f*MathF.Tan(camera.Fov*.5f));
-                var side=basis.Right*(half.Length()*view.renderWidth/view.renderHeight);
+                float aspect=(float)view.renderWidth/view.renderHeight;
+                float depth=Math.Clamp(1.35f,camera.NearClip,camera.FarClip);
+                var extent=basis.Forward*depth;
+                var middle=camera.Eye+extent;
+                var half=basis.Up*(.5f*camera.ImageHeight(aspect,depth));
+                var side=basis.Right*(half.Length()*aspect);
                 Span<Vector3> corners=[middle-half-side,middle+half-side,middle+half+side,middle-half+side];
                 for (int i=0;i<4;i++)
                 {
                     Line(dc,CameraPen,corners[i],corners[(i+1)%4]);
-                    Line(dc,CameraPen,camera.Eye,corners[i]);
+                    Line(dc,CameraPen,basis.Parallel ? corners[i]-extent : camera.Eye,corners[i]);
+                    if (basis.Parallel) Line(dc,CameraPen,corners[i]-extent,corners[(i+1)%4]-extent);
                 }
                 Line(dc,CameraPen,middle+half-side*.22f,middle+half*1.25f);
                 Line(dc,CameraPen,middle+half+side*.22f,middle+half*1.25f);
             }
             if (item.Light!=null)
             {
-                if (profile.IsSpot)
+                if (profile.IsDirectional)
                 {
                     var forward=Vector3.Normalize(-new Vector3(world.M31,world.M32,world.M33));
-                    Beam(dc,world.Translation,forward,item.Light.Range,profile);
+                    var cross=Vector3.Normalize(Vector3.Cross(forward,MathF.Abs(forward.Y)<.95f ? Vector3.UnitY : Vector3.UnitX));
+                    var up=Vector3.Cross(cross,forward);
+                    for (int i=-1;i<=1;i++)
+                    {
+                        var start=world.Translation+i*.18f*cross;
+                        var end=start+.9f*forward;
+                        Line(dc,LightPen,start,end);
+                        Line(dc,LightPen,end,end-.13f*forward+.055f*up);
+                        Line(dc,LightPen,end,end-.13f*forward-.055f*up);
+                    }
                 }
-                for (int axis=0;axis<3;axis++)
+                else if (profile.IsSpot)
                 {
-                    if (!profile.IsSpot) Ring(dc,world.Translation,Manipulator.Axis(axis),item.Light.Range,LightPen);
-                    if (item.Light.Radius>0) Ring(dc,world.Translation,Manipulator.Axis(axis),item.Light.Radius,LightPen);
+                    var forward=Vector3.Normalize(-new Vector3(world.M31,world.M32,world.M33));
+                    Beam(dc,world.Translation,forward,item.Light.Range>0 ? item.Light.Range : 1,profile);
+                }
+                for (int axis=0;axis<3 && !profile.IsDirectional;axis++)
+                {
+                    if (!profile.IsSpot && item.Light.Range>0) Ring(dc,world.Translation,Manipulator.Axis(axis),item.Light.Range,LightPen);
+                    if (item.Light.Radius<=0) continue;
+                    if (profile.Shape==LightShape.Punctual)
+                        Ring(dc,world.Translation,Manipulator.Axis(axis),item.Light.Radius,LightPen);
+                    else
+                    {
+                        var center=world.Translation;
+                        var a=Vector3.TransformNormal(Manipulator.Axis(axis)*item.Light.Radius,world);
+                        var b=Vector3.TransformNormal(Manipulator.Axis((axis+1)%3)*item.Light.Radius,world);
+                        if (profile.Shape==LightShape.Rectangle)
+                        {
+                            if (axis!=0) continue;
+                            Line(dc,LightPen,center-a-b,center+a-b);
+                            Line(dc,LightPen,center+a-b,center+a+b);
+                            Line(dc,LightPen,center+a+b,center-a+b);
+                            Line(dc,LightPen,center-a+b,center-a-b);
+                            Line(dc,LightPen,center,center-Vector3.TransformNormal(Vector3.UnitZ*item.Light.Radius,world));
+                        }
+                        else
+                        {
+                            var previous=center+a;
+                            for (int step=1;step<=48;step++)
+                            {
+                                float angle=MathF.Tau*step/48;
+                                var point=center+MathF.Cos(angle)*a+MathF.Sin(angle)*b;
+                                Line(dc,LightPen,previous,point);
+                                previous=point;
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -142,10 +142,8 @@ const char* FaultTracker::reports() const {
     return dispatch.info ? "VK_EXT_device_fault" : "off";
 }
 
-void FaultTracker::begin(uint64_t serial, uint64_t viewport, bool tracing) {
-    recording = serial;
-    camera = viewport;
-    reference = tracing;
+void FaultTracker::begin(uint64_t serial, uint64_t viewport, bool reference, RayMode backend) {
+    recording = {serial,viewport,reference,backend};
 }
 
 void FaultTracker::mark(VkCommandBuffer cmd, std::string_view pass) {
@@ -156,8 +154,8 @@ void FaultTracker::mark(VkCommandBuffer cmd, std::string_view pass) {
     if (!tag) tag = static_cast<uintptr_t>(++issued);
     auto& entry = markers[tag % markers.size()];
     entry.tag = tag;
-    entry.submission = recording;
-    entry.camera = camera;
+    entry.submission = recording.serial;
+    entry.camera = recording.camera;
     const auto n = std::min(pass.size(),entry.name.size()-1);
     std::copy_n(pass.begin(),n,entry.name.begin());
     entry.name[n] = '\0';
@@ -172,7 +170,7 @@ VkResult FaultTracker::observe(VkResult result, const char* operation) {
     if (result != VK_ERROR_DEVICE_LOST) return result;
     requireActive();
     failed = true;
-    failure::signal(failure::Phase::DeviceLost,recording,lastSubmitted);
+    failure::signal(failure::Phase::DeviceLost,recording.serial,lastSubmitted.serial);
     throw DeviceLost(report(operation));
 }
 
@@ -182,10 +180,23 @@ void FaultTracker::check(VkResult result, const char* operation) {
 
 std::string FaultTracker::report(const char* operation) const {
     std::ostringstream out;
+    // A raster camera can use hardware or software rays for lighting.
+    // At a fence wait the recording camera may differ from the last
+    // submission. Keep both paths without inferring which one failed.
+    auto describe = [&](const Frame& frame) {
+        out << "camera " << frame.camera << (frame.reference ? ", reference" : ", raster");
+        if (frame.backend == RayMode::Hardware) out << ", Vulkan ray queries";
+        else if (frame.backend == RayMode::Software) out << ", software rays";
+        else if (frame.backend == RayMode::Off) out << ", rays off";
+    };
     out << operation << " failed: VK_ERROR_DEVICE_LOST\n  " << adapter << " [" << std::hex
         << vendorId << '/' << deviceId << std::dec << "] " << driver << " (" << driverVersion << ')'
-        << "\n  Last submitted " << lastSubmitted << ", current " << recording << ", camera "
-        << camera << (reference ? ", reference" : ", raster");
+        << "\n  Last submitted " << lastSubmitted.serial << ", current " << recording.serial << ", ";
+    describe(recording);
+    if (lastSubmitted.serial) {
+        out << "\n  Last submitted ";
+        describe(lastSubmitted);
+    }
     if (!markers.empty()) {
         std::array<VkCheckpointDataNV,32> data{};
         for (auto& point : data) point.sType = VK_STRUCTURE_TYPE_CHECKPOINT_DATA_NV;

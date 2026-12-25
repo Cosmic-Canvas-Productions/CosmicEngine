@@ -133,6 +133,18 @@ inline bool narrow(const ProjectionRange& projection,Bounds& box) noexcept {
 
 // A walker chooses which mesh instances to evaluate. In all cases the
 // answer comes from the same resolver, projection and outward rounding.
+// A mesh placement is separate from the editable object. Evaluate
+// the same matrix for the initial survey, the block index and refits.
+template<class Lookup>
+glm::mat4 visualWorld(const glm::mat4& world,const Mesh& mesh,Lookup& lookup) {
+    const auto* placement=mesh.attributes.pose();
+    if (!placement) return world;
+    if (!placement->followNode) return world*placement->local;
+    if constexpr (requires { lookup.nodeTransform(mesh.asset); })
+        return world*placement->transform(lookup.nodeTransform(mesh.asset));
+    throw std::invalid_argument("Animated instance bounds need a pose resolver");
+}
+
 template<class Lookup, class Walker>
 VisualBounds readVisuals(const Session& scene, Entity entity, const glm::mat4& frame,
                          Lookup& lookup, Walker&& walk, ProjectionRange* precise=nullptr) {
@@ -175,7 +187,8 @@ VisualBounds readVisuals(const Session& scene, Entity entity, const glm::mat4& f
             const auto& mesh = objects[slot].mesh;
             if (!mesh || (!visibility.empty() && visibility[slot])) return nullptr;
             const auto& box = resolve(mesh->asset);
-            projection.include(poses[slot],box);
+            if (mesh->attributes.pose()) projection.include(visualWorld(poses[slot],*mesh,lookup),box);
+            else projection.include(poses[slot],box);
             ++result.meshes;
             return &box;
         };

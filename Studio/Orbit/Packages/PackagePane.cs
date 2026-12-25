@@ -152,7 +152,7 @@ internal sealed class PackagePane
     private void Select(PackageInfo p)
     {
         CancelPreview();
-        convert.IsVisible=p.Access.HasFlag(Permission.Worker) && !host.Extensions.Safe;
+        convert.IsVisible=p.Worker?.Protocol=="cosmic.thumbnail.v1" && p.Access.HasFlag(Permission.Worker) && !host.Extensions.Safe;
         preview.IsVisible=false;
         (preview.Source as IDisposable)?.Dispose();
         preview.Source=null;
@@ -163,6 +163,9 @@ internal sealed class PackagePane
         details.Text=$"{p.Title}   {p.Version}   ·   {p.License}\n{p.Description}\n"+
             $"Access   {p.Access}\nSHA-256   {p.Hash}\n"+(p.Commit!=null ? $"Commit   {p.Commit}\n" : "")+
             "Dependencies   "+(p.Dependencies.Length==0 ? "None" : string.Join(", ",p.Dependencies))+"\n"+
+            (p.Worker?.Decoder is { } decoder ?
+                $"Project → Import model · {string.Join(", ",decoder.Extensions)} → GLB\n"+
+                $"Limits · {decoder.InputBytes:N0} B input, {decoder.OutputBytes:N0} B output, {decoder.TimeoutMilliseconds:N0} ms\n" : "")+
             string.Join("\n",p.Contents.Take(24))+"\n"+p.Warning;
     }
     private void Filter()
@@ -276,7 +279,7 @@ internal sealed class PackagePane
         var permissions=review.Capabilities;
         var prompt=$"{review.Id} {review.Version}\n{review.Origin}\n{review.Hash}\nRequested   {permissions}\n"+
             string.Join("\n",review.Actions.Concat(review.Dependencies).Concat(review.Warnings))+
-            (permissions==Permission.Worker ? "\nOnly if Windows isolation passes. The worker receives the single chosen image." :
+            (permissions==Permission.Worker ? "\nRequires Windows isolation. The worker receives only one selected input and its options." :
                 "\nIn-process code has full access to your computer. New content or dependencies need new approval.");
         if (await Ask(Owner,"Trust this exact release?",prompt,"Cancel","Trust release")!=2) return;
         await manager.Decide(scope,review,permissions,cancel);

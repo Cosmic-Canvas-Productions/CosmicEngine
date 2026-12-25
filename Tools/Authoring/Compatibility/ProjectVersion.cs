@@ -3,10 +3,10 @@ using static Cosmic.Tools.Metadata;
 
 namespace Cosmic.Tools;
 
-internal sealed record EnginePin(string Version,string ContentId)
+internal sealed record EnginePin(string Version,string ContentId,string? EngineId=null)
 {
-    internal static EnginePin From(EngineInstallation kit)=>new(kit.Engine!.Version,kit.ContentId);
-    internal bool Valid=>IsVersion(Version) && IsDigest(ContentId);
+    internal static EnginePin From(EngineInstallation kit)=>new(kit.Engine!.Version,kit.ContentId,kit.EngineId);
+    internal bool Valid=>IsVersion(Version) && IsDigest(ContentId) && (EngineId==null || IsDigest(EngineId));
 }
 
 internal sealed record ProjectRequirements(int ProjectFormat,int SceneFormat,string Content,
@@ -39,7 +39,8 @@ internal sealed record ProjectVersion(int CosmicVersion,Guid ProjectId,EnginePin
         catch (JsonException ex) { throw new InvalidDataException("Malformed "+FileName+". "+ex.Message,ex); }
         Require(pin.CosmicVersion==1,"Review unsupported "+FileName+" version");
         Require(pin.ProjectId==game.Id,"Project ID differs from "+FileName);
-        Require(pin.Policy is "pinned" or "compatible-patches" or "development","Unknown engine selection policy");
+        Require(pin.Policy is "pinned" or "compatible-patches" or "development" ||
+            pin.Policy=="same-engine" && pin.PreferredEngine.EngineId!=null,"Unknown or incomplete engine selection policy");
         Require(pin.PreferredEngine.Valid && pin.CreatedWith is null or {Valid:true},"Invalid engine pin");
         var req=pin.Requirements;
         Require(req.ProjectFormat==1 && req.SceneFormat>0 && req.Content==ProjectInspection.Kind(game) &&
@@ -55,7 +56,8 @@ internal sealed record ProjectVersion(int CosmicVersion,Guid ProjectId,EnginePin
     {
         Require(kit.Engine!=null && kit.Supports("project-version"),"This installation cannot pin projects");
         var pin=EnginePin.From(kit);
-        return new(1,project.Id,created ? pin : project.Version?.CreatedWith,pin,"pinned",
+        var policy=project.Version?.Policy=="pinned" ? "pinned" : "same-engine";
+        return new(1,project.Id,created ? pin : project.Version?.CreatedWith,pin,policy,
             new(1,Math.Max(project.SceneFormat,project.Version?.Requirements.SceneFormat ?? 1),project.Content,
                 kit.ApiHash,project.Required,project.Version?.Requirements.Optional.Except(project.Required).ToArray() ?? []));
     }
@@ -64,7 +66,7 @@ internal sealed record ProjectVersion(int CosmicVersion,Guid ProjectId,EnginePin
     {
         // A loose source build has no portable installation identity.
         if (Installed.Value is not {} kit) return;
-        var project=ProjectInspection.Inspect(game.Manifest,importedByCurrentHost:true);
+        var project=ProjectInspection.Inspect(game.Manifest);
         WriteNew(Path.Combine(game.Root,FileName),Pin(project,kit,created:true));
     }
 
@@ -78,16 +80,23 @@ internal sealed record ProjectVersion(int CosmicVersion,Guid ProjectId,EnginePin
         }
         else
         {
-            Require(Matches(kit) || AllowsPatch(kit),"Open the pinned installation or review an upgrade copy");
-            Require(Requirements.Required.All(kit.Supports) && kit.SceneFormats.Contains(Requirements.SceneFormat),
+            Require(Matches(kit) || AllowsBuild(kit) || AllowsPatch(kit),"Open the pinned installation or review an upgrade copy");
+            Require(Requirements.Required.All(kit.Supports) && kit.SceneFormats.Contains(Requirements.SceneFormat) &&
+                (game.Animation==null || kit.Supports("character")),
                 "This installation lacks required project capabilities");
             Require(kit.ApiHash==Requirements.ApiHash,"The selected API requires a reviewed upgrade");
+            var ui=Path.Combine(game.Root,"API","Cosmic.UI.dll");
+            Require(!Exists(ui) || kit.UiHash==HashFile(ui),"The selected UI API requires a reviewed upgrade");
         }
         Require(HashFile(game.Api)==Requirements.ApiHash,"Project API changed. Review a new copy before building");
     }
 
     internal bool Matches(EngineInstallation kit)=>kit.ContentId==PreferredEngine.ContentId &&
-        kit.Engine?.Version==PreferredEngine.Version;
+        kit.Engine?.Version==PreferredEngine.Version &&
+        (PreferredEngine.EngineId==null || PreferredEngine.EngineId==kit.EngineId);
+
+    internal bool AllowsBuild(EngineInstallation kit)=>Policy=="same-engine" &&
+        kit.EngineId!=null && PreferredEngine.EngineId==kit.EngineId && PreferredEngine.Version==kit.Engine?.Version;
 
     internal bool AllowsPatch(EngineInstallation kit)
     {

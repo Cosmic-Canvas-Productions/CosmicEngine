@@ -58,11 +58,7 @@ $results=@(foreach ($id in 'DeskFan','Balance','Highline','Moonwake','Empty') {
     $folder="$out/$id$unicode"
     $project=& "$root/NewGame.ps1" -Template $id -Destination $folder -Name $id
     $saved="$folder/Assets/Game.scene.json"
-    $provider=if ($id -in 'Highline','Moonwake') {
-        @('--library',"$folder/Assets/Game.library.json")
-    } else {
-        @('--catalog',"$folder/Assets/Game.assets.json")
-    }
+    $provider=@('--library',"$folder/Assets/Game.library.json")
     if ([IO.Path]::GetFullPath($project.file) -ne [IO.Path]::GetFullPath("$folder/Game.cosmicproject")) {
         throw "Missing $id project"
     }

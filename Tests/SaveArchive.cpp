@@ -17,6 +17,14 @@ constexpr auto info=SaveInfo{{B{0x12},B{0x34},B{0x56},B{0x78},B{0x9a},B{0xbc},B{
                              0x1122334455667788ull,UINT64_MAX,0x76543210};
 static_assert(!Scalar<bool> && !Scalar<SaveInfo> && !Scalar<int*>);
 static_assert(!std::is_constructible_v<SaveView,std::vector<B>&&>);
+static_assert(GameSaveKeys::level==SaveKey{1,0} && GameSaveKeys::sound==SaveKey{4294967297ull,0});
+static_assert(GameSaveKeys::levelMemory==SaveKey{4294967298ull,0} && !GameSaveKeys::isValue(GameSaveKeys::levelMemory));
+static_assert(GameSaveKeys::levelMemoryVersion==2);
+static_assert(!GameSaveKeys::value(0) && GameSaveKeys::value(1)==SaveKey{2,0});
+static_assert(GameSaveKeys::value(UINT32_MAX)==SaveKey{4294967296ull,0});
+static_assert(GameSaveKeys::isValue(*GameSaveKeys::value(UINT32_MAX)) &&
+              !GameSaveKeys::isValue(GameSaveKeys::level) && !GameSaveKeys::isValue(GameSaveKeys::sound) &&
+              GameSaveKeys::isComponent({GameSaveKeys::sound.type,12}));
 
 void check(bool good,const char* why) {
     if (!good) throw std::runtime_error(why);
@@ -84,6 +92,8 @@ void scalars() {
 std::vector<B> sample() {
     std::vector<B> file(saveBytes(3,10),B{0xa5});
     SaveWriter writer(file,info,3);
+    // This native-only schema deliberately uses a different global record.
+    // A managed game would require GameSaveKeys::levelVersion and levelBytes.
     writer.record({1,0},2,6,[](BinaryOutput& body) {
         body.put(uint16_t{0x5678});
         body.put(1.f);

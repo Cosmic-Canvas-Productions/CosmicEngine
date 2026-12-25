@@ -11,10 +11,9 @@ internal sealed partial class StudioPlay : IDisposable
     private readonly SceneTools tools;
     private readonly PlayStream stream;
     private readonly ScriptSource? source;
-    private TickInput[]? buffer;
-    private int captured;
+    private InputReplay.Recorder? buffer;
+    private int captured=>buffer?.Count ?? 0;
     private bool armed,following;
-    private string? bound;
     private string? failure;
     internal InputReplay? Trace {get;private set;}
     internal string? ReplayResult {get;private set;}
@@ -22,6 +21,7 @@ internal sealed partial class StudioPlay : IDisposable
     internal bool Recording=>buffer!=null;
     internal bool Replaying=>stream.Playback!=null;
     internal int RecordedTicks=>captured;
+    internal long StoredInputBytes=>buffer?.SealedBytes ?? 0;
     internal bool Frozen=>Recording || Replaying || Reference || armed || following;
     internal bool Reference {get;private set;}
 
@@ -35,6 +35,7 @@ internal sealed partial class StudioPlay : IDisposable
         tools.Started=Started;
         tools.Stopping=Stopping;
         tools.Stopped=Stopped;
+        tools.ReplayMismatch=Mismatch;
         tools.CheckpointFrozen=()=>Frozen;
         s.SceneReplaced+=ClearDocument;
     }
@@ -53,12 +54,16 @@ internal sealed partial class StudioPlay : IDisposable
         if (s.Project.State.Playing) throw new InvalidOperationException("Stop the current session first.");
         if (!s.Ready || !s.Activation.IsCompleted || s.Compiling || s.PendingCode?.Succeeded==true)
             throw new InvalidOperationException("Waiting for gameplay activation.");
-        if (s.Game!=null && source?.Current is {} image && image.Digest!=bound)
+        PrepareTuning();
+        if (following)
         {
-            source.BindTuning(Sample);
-            bound=image.Digest;
+            try {s.Project.PrepareReplay(Trace!);}
+            catch (InvalidOperationException error)
+            {
+                ReplayResult=error.Message+" The recording is still available. Restore the original build and starting state to replay.";
+                throw new InvalidOperationException(ReplayResult,error);
+            }
         }
-        tunes.Clear();
     }
     private void Started()
     {
@@ -67,8 +72,9 @@ internal sealed partial class StudioPlay : IDisposable
         ReplayResult=failure=null;
         if (armed)
         {
-            buffer=new TickInput[InputReplay.MaximumTicks];
-            captured=0;
+            buffer=new(tools.Controls);
+            buffer.Observe(s.Project);
+            tools.RecordingRoom=()=>InputReplay.MaximumTicks-captured;
             stream.Advanced=tools.Stepped=Record;
         }
         if (following)
@@ -81,6 +87,7 @@ internal sealed partial class StudioPlay : IDisposable
     {
         stream.Playback=null;
         tools.FollowingRecording=false;
+        tools.RecordingRoom=null;
         stream.Advanced=tools.Stepped=null;
         buffer=null;
         Reference=false;
@@ -103,6 +110,7 @@ internal sealed partial class StudioPlay : IDisposable
     {
         ResetStream();
         tunes.Clear();
+        tuningSchemas.Clear();
         if (Capture!=null) Capture=Capture with { Edit=tools.Status().Revision };
     }
     internal void Sync(SceneState state)
@@ -125,29 +133,44 @@ internal sealed partial class StudioPlay : IDisposable
         ReplayResult=digest==Trace!.ExpectedWorld ? $"Matched  ·  {digest:x16}" :
             $"Diverged  ·  expected {Trace.ExpectedWorld:x16}, got {digest:x16}";
     }
+    private void Mismatch(ReplayMismatchException error)
+    {
+        // Verification can stop at an intermediate tick during manual steps
+        // as well as continuous playback. Keep that world and trace intact.
+        ReplayResult=$"Diverged at tick {error.Actual.Tick:N0}  ·  "+
+            $"World {error.Expected.World:x16} → {error.Actual.World:x16}  ·  "+
+            $"Gameplay {error.Expected.Gameplay:x16} → {error.Actual.Gameplay:x16}  ·  "+
+            $"Contributors {error.Expected.Contributors} → {error.Actual.Contributors}";
+        s.Invalidate();
+    }
     private void Record(SceneState before,uint ticks,TickInput input)
     {
         if (buffer==null || ticks==0) return;
-        if (before.RunTick!=(ulong)captured || captured+ticks>InputReplay.MaximumTicks)
+        if (before.RunTick!=(ulong)captured)
+            throw new InvalidOperationException("Input discontinuity. Stop to inspect the recorded prefix.");
+        buffer.Add(input);
+        if (ticks>1)
         {
-            failure=before.RunTick!=(ulong)captured ? "Input discontinuity. Record from a fresh run." :
-                "Recording exceeded 65,536 ticks. Finish a shorter recording.";
-            buffer=null;
-            stream.Advanced=tools.Stepped=null;
-            tools.ClockStopped();
-            return;
+            var held=input.Continue();
+            for (int i=1;i<ticks;i++) buffer.Add(held);
         }
-        buffer[captured++]=input;
-        if (ticks<=1) return;
-        int extra=(int)ticks-1;
-        buffer.AsSpan(captured,extra).Fill(input with {Buttons=input.Buttons with {Pulses=0}});
-        captured+=extra;
+        if (!s.Project.State.EnteringLevel.HasValue)
+        {
+            buffer.Observe(s.Project);
+            if (captured==InputReplay.MaximumTicks)
+            {
+                Finish(s.Project.State);
+                s.Player.Pause();
+                tools.ClockStopped();
+            }
+        }
     }
     private InputReplay Finish(SceneState state)
     {
         if (state.EnteringLevel.HasValue || captured<1 || state.RunTick!=(ulong)captured || buffer==null)
             throw new InvalidOperationException("Wait for a complete recorded tick and any level transition.");
-        var item=InputReplay.Capture(tools.Controls,buffer.AsSpan(0,captured),s.Project.WorldDigest(state.Revision));
+        var item=buffer.Finish(s.Project);
+        tools.RecordingRoom=null;
         tools.UseRecording(Trace=item);
         stream.Advanced=tools.Stepped=null;
         buffer=null;
@@ -229,6 +252,7 @@ internal sealed partial class StudioPlay : IDisposable
         {
             tools.BeforePlay=tools.Started=tools.Stopped=null;
             tools.Stopping=null;
+            tools.ReplayMismatch=null;
             tools.CheckpointFrozen=null;
             ResetStream();
             tunes.Clear();

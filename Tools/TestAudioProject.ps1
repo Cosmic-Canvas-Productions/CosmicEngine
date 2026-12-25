@@ -3,6 +3,7 @@
 param(
     [Parameter(Mandatory)] [string] $Runtime,
     [Parameter(Mandatory)] [string] $OutputDirectory,
+    [string] $FixtureDirectory,
     [switch] $Packaged,
     [switch] $ManagedOnly
 )
@@ -10,8 +11,11 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 if ($ManagedOnly -and !$Packaged) { throw 'Use -ManagedOnly with the extracted starter kit.' }
 $root=(Get-Item -LiteralPath "$PSScriptRoot\..").FullName
-$checks=(& "$PSScriptRoot\Build\Path.ps1" Managed "bin\Cosmic.Checks\release\Cosmic.Checks.dll")
-$studioChecks=(& "$PSScriptRoot\Build\Path.ps1" Managed "bin\Cosmic.StudioChecks\release\Cosmic.StudioChecks.exe")
+$checksRoot=if (!$Packaged -and (Test-Path -LiteralPath "$Runtime\bin\Cosmic.Checks\release\Cosmic.Checks.dll")) {
+    $Runtime
+} else { & "$PSScriptRoot\Build\Path.ps1" Managed }
+$checks=Join-Path $checksRoot 'bin\Cosmic.Checks\release\Cosmic.Checks.dll'
+$studioChecks=Join-Path $checksRoot 'bin\Cosmic.StudioChecks\release\Cosmic.StudioChecks.exe'
 $tools="$Runtime\bin\Cosmic.Tools\release\Cosmic.Tools.dll"
 $project=Join-Path $OutputDirectory 'Music desk'
 $sources=Join-Path $OutputDirectory 'Music sources'
@@ -25,8 +29,15 @@ function Read-AudioExample([string] $Language) {
 }
 $recipe=Read-AudioExample json
 $code=Read-AudioExample csharp
-dotnet $checks --sound-fixture $sources
-if ($LASTEXITCODE) { throw 'Could not create the WAVE examples.' }
+if ($FixtureDirectory) {
+    $null=New-Item -ItemType Directory -Path $sources
+    foreach ($clip in 'Lead.wav','Chimes.wav') {
+        Copy-Item -LiteralPath (Join-Path $FixtureDirectory $clip) -Destination $sources
+    }
+} else {
+    dotnet $checks --sound-fixture $sources
+    if ($LASTEXITCODE) { throw 'Could not create the WAVE examples.' }
+}
 $source=Join-Path $sources 'Bank.json'
 [IO.File]::WriteAllText($source,$recipe)
 if ($Packaged) {
@@ -44,6 +55,7 @@ if ($Packaged) {
     $receipt=$raw | ConvertFrom-Json
 }
 if ($receipt.clips -ne 2 -or $receipt.Voices -ne 8 -or $receipt.DecodedBytes -ne 38400 -or
+    $receipt.ResidentBytes -ne 38400 -or $receipt.MappedBytes -ne 0 -or
     $receipt.FileHash -ne (Get-FileHash -LiteralPath "$project\Assets\Audio\Game.caudio").Hash) {
     throw 'The documented sound recipe has changed.'
 }
@@ -83,6 +95,8 @@ if ($ManagedOnly) {
     $result
     return
 }
+& $studioChecks --audio-bank-checks "$OutputDirectory\AudioBanks"
+if ($LASTEXITCODE) { throw 'Sound bank revision, rollback or reference checks failed.' }
 & $studioChecks --audio-editor $project "$OutputDirectory\AudioEditor"
 if ($LASTEXITCODE) { throw 'Studio audio monitor checks failed.' }
 $previousDriver=$env:SDL_AUDIO_DRIVER

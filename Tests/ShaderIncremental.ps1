@@ -24,15 +24,15 @@ cosmic_shader_inputs(Probe)
 #include "otherCS.h"
 uint32_t read_shader(int i) { return firstCS[i] + otherCS[i]; }
 '@ | Set-Content -LiteralPath "$root/Probe.cpp"
-'#define FACTOR 13' | Set-Content -LiteralPath "$root/Shared.slang"
+'#define FACTOR 13' | Set-Content -LiteralPath "$root/Artist's Shared.slang"
 @'
-#include "Shared.slang"
+#include "Artist's Shared.slang"
 [[vk::binding(0,0)]] RWStructuredBuffer<uint> values;
 [shader("compute")]
 [numthreads(1,1,1)]
 void mainCS(uint3 id : SV_DispatchThreadID) { values[id.x] = id.x * FACTOR; }
 '@ | Set-Content -LiteralPath "$root/Probe.slang"
-(Get-Content -LiteralPath "$root/Probe.slang" -Raw).Replace('#include "Shared.slang"', '#define FACTOR 2') |
+(Get-Content -LiteralPath "$root/Probe.slang" -Raw).Replace('#include "Artist''s Shared.slang"', '#define FACTOR 2') |
     Set-Content -LiteralPath "$root/Other.slang"
 cmake -S $root -B $build -A x64
 if ($LASTEXITCODE) { throw 'Shader test configuration failed' }
@@ -50,11 +50,18 @@ function Invoke-Probe([string] $Label, [int] $Expected, [bool] $Compile) {
 }
 Invoke-Probe Initial 2 $true
 Invoke-Probe Unchanged 0 $false
-'// Comment only' | Add-Content -LiteralPath "$root/Shared.slang"
+'// Comment only' | Add-Content -LiteralPath "$root/Artist's Shared.slang"
 Invoke-Probe Equivalent 1 $false
 Invoke-Probe Repeated 0 $false
-'#define FACTOR 14' | Set-Content -LiteralPath "$root/Shared.slang"
+'#define FACTOR 14' | Set-Content -LiteralPath "$root/Artist's Shared.slang"
 Invoke-Probe Semantic 1 $true
+# A restored file can have different bytes but an identical size and timestamp.
+$shared="$root/Artist's Shared.slang"
+$originalTime=[IO.File]::GetLastWriteTimeUtc($shared)
+'#define FACTOR 15' | Set-Content -LiteralPath $shared
+[IO.File]::SetLastWriteTimeUtc($shared,$originalTime)
+Invoke-Probe RestoredInclude 1 $true
+Invoke-Probe StableInclude 0 $false
 $header="$build/shaders/firstCS.h"
 $digest=(Get-FileHash -LiteralPath $header).Hash
 [IO.File]::Move($header,"$root/Preserved.h")

@@ -13,6 +13,16 @@ public sealed record NewObject(string Name, ulong Parent = 0, int? ParentIndex =
                                CameraComponent? Camera = null, LightComponent? Light = null,
                                ulong[]? Scripts = null, ulong? ImportedMesh = null, ScriptField[]? Fields = null)
 {
+    /// <summary>Optional spotlight and mobility data for Light. New lights default to stationary points.</summary>
+    public LightSettings? LightProfile { get; init; }
+    private readonly StoredParticles? particles;
+    internal bool HasParticles => particles!=null;
+    /// <summary>Optional local GPU emitter saved in the same creation transaction.</summary>
+    public ParticleState? Particles
+    {
+        get => particles?.State;
+        init => particles = value is { } state ? new(state) : null;
+    }
     private readonly StoredBody? body;
     internal bool HasBody => body!=null;
     public BodyDefinition? Body
@@ -55,7 +65,7 @@ public sealed unsafe partial class Project
         return length;
     }
 
-    private static Native.Components PackComponents(MeshComponent? mesh, ulong* ids, CameraComponent? camera,
+    internal static Native.Components PackComponents(MeshComponent? mesh, ulong* ids, CameraComponent? camera,
                                                      LightComponent? light) => new()
     {
         Mesh = mesh?.Asset ?? 0, Materials = ids, MaterialCount = (uint)(mesh?.Materials?.Length ?? 0),
@@ -73,13 +83,72 @@ public sealed unsafe partial class Project
         lock (gate) return CreateBatchLocked(expected,objects);
     }
 
-    private ulong CreateBatchLocked(Revision expected, ReadOnlySpan<NewObject> objects)
+    internal void RestoreMesh(Revision expected,ulong id,MeshComponent mesh,ReadOnlySpan<byte> placementData)
     {
-        if (objects.Length is < 1 or > 1024) throw new ArgumentOutOfRangeException(nameof(objects));
-        int nameBytes = 0, references = 0, fieldCount = 0, bodyCount = 0;
+        if (placementData.IsEmpty || placementData.Length>Prefab.MaxBytes)
+            throw new ArgumentException("Expected original mesh placement data");
+        lock (gate)
+        fixed (ulong* ids=mesh.Materials)
+        fixed (byte* extras=placementData)
+        {
+            var parts=PackComponents(mesh,ids,null,null);
+            Native.Check(Native.cosmic_restore_mesh(owner,expected,id,in parts,extras,(uint)placementData.Length));
+        }
+    }
+
+    internal bool MatchesLightDetails(Revision expected,ulong id,ReadOnlySpan<byte> placementData)
+    {
+        lock (gate)
+        fixed (byte* extras=placementData)
+        {
+            Native.Check(Native.cosmic_matches_light_details(owner,expected,id,extras,(uint)placementData.Length,out var matches));
+            return matches!=0;
+        }
+    }
+
+    internal void RestoreLight(Revision expected,ulong id,LightComponent light,LightSettings settings,
+                               ReadOnlySpan<byte> placementData)
+    {
+        if (placementData.Length>Prefab.MaxBytes) throw new ArgumentException("Oversized light placement data");
+        lock (gate)
+        fixed (byte* extras=placementData)
+        {
+            var parts=PackComponents(null,null,null,light);
+            var profile=Native.LampProfile.Pack(settings);
+            Native.Check(Native.cosmic_restore_light(owner,expected,id,in parts,in profile,extras,(uint)placementData.Length));
+        }
+    }
+
+    // Only the editor's document-bound recovery path can supply historical
+    // identities. Normal creation always allocates new IDs.
+    internal void RestoreObjects(Revision expected, ReadOnlySpan<ulong> ids, ReadOnlySpan<NewObject> objects,
+                                 ReadOnlySpan<byte> placementData=default)
+    {
+        if (ids.IsEmpty || ids.Length != objects.Length) throw new ArgumentException("Expected one ID per object");
+        if (placementData.Length>Prefab.MaxBytes) throw new ArgumentException("Oversized placement data");
+        lock (gate) CreateBatchLocked(expected,objects,ids,placementData);
+    }
+
+    private ulong CreateBatchLocked(Revision expected, ReadOnlySpan<NewObject> objects,
+                                    ReadOnlySpan<ulong> restored=default, ReadOnlySpan<byte> placementData=default)
+    {
+        if (objects.IsEmpty || objects.Length > (restored.IsEmpty ? 1024 : 262144))
+            throw new ArgumentOutOfRangeException(nameof(objects));
+        int nameBytes = 0, references = 0, fieldCount = 0, bodyCount = 0, particleCount = 0;
+        bool profiled=false, cameras=false;
         foreach (var item in objects)
         {
             ArgumentNullException.ThrowIfNull(item);
+            if (item.Camera is {} camera)
+            {
+                Native.Cameras.Require(camera.Settings);
+                cameras|=Native.Cameras.Available && camera.Settings!=new CameraSettings();
+            }
+            if (item.LightProfile.HasValue)
+            {
+                if (item.Light==null) throw new ArgumentException("A light profile requires a lamp",nameof(objects));
+                profiled=true;
+            }
             if (item.ParentIndex is int index && (item.Parent != 0 || (uint)index >= (uint)objects.Length))
                 throw new ArgumentException("Invalid batch parent", nameof(objects));
             if (item.Mesh != null && item.Mesh.Materials is not { Length: >= 1 and <= 65536 })
@@ -89,25 +158,33 @@ public sealed unsafe partial class Project
             if (item.Scripts is { Length: > 64 }) throw new ArgumentException("Too many scripts", nameof(objects));
             nameBytes += NameBytes(item.Name);
             if (item.HasBody) ++bodyCount;
+            if (item.HasParticles && ++particleCount>ParticleEmitter.MaxEmitters)
+                throw new ArgumentException("Too many particle emitters",nameof(objects));
             if (item.Fields is { Length: > 0 } values)
             {
                 if (values.Length > 256) throw new ArgumentException("Too many object fields", nameof(objects));
                 fieldCount += values.Length;
-                nameBytes += FieldBytes(values, true);
+                nameBytes += FieldBytes(values, restored.IsEmpty);
             }
             references += (item.Mesh?.Materials.Length ?? 0) + (item.Scripts?.Length ?? 0);
             if ((long)references * sizeof(ulong) + nameBytes + fieldCount * sizeof(Native.Field) +
-                    bodyCount * sizeof(Native.RigidBody) > 64 * 1024 * 1024)
+                    bodyCount * sizeof(Native.RigidBody) + particleCount * sizeof(Native.ParticlePacket) > 64 * 1024 * 1024)
                 throw new ArgumentException("Creation exceeds undo memory budget", nameof(objects));
         }
 
-        // Rent optional storage only when a row supplies fields or bodies.
+        if (particleCount!=0) Native.Particles.Require();
+        // Sparse particle storage stays bounded even on a large prefab restore.
         // Bound all writes and pin once for the synchronous native call.
         using var rows = new CommandBuffer<Native.Creation>(objects.Length);
         using var names = new CommandBuffer<byte>(nameBytes);
         using var ids = new CommandBuffer<ulong>(references);
         using var settings = new CommandBuffer<Native.Field>(fieldCount);
         using var bodies = new CommandBuffer<Native.RigidBody>(bodyCount);
+        using var particleRows = new CommandBuffer<uint>(particleCount);
+        using var particles = new CommandBuffer<Native.ParticlePacket>(particleCount);
+        using var bodyPins = new Native.BodyPins();
+        using var profiles = new CommandBuffer<Native.LampProfile>(profiled ? objects.Length : 0);
+        using var projections = new CommandBuffer<CameraSettings>(cameras ? objects.Length : 0);
         var definitions = bodies.Data;
         var records = settings.Data;
         var data = rows.Data;
@@ -118,8 +195,12 @@ public sealed unsafe partial class Project
         fixed (ulong* refBase = assets)
         fixed (Native.Field* fieldBase = records)
         fixed (Native.RigidBody* bodyBase = definitions)
+        fixed (Native.LampProfile* profileBase = profiles.Data)
+        fixed (CameraSettings* lenses = projections.Data)
+        fixed (uint* particleIndex = particleRows.Data)
+        fixed (Native.ParticlePacket* particleBase = particles.Data)
         {
-            int offset = 0, cursor = 0, fieldOffset = 0, bodyOffset = 0;
+            int offset = 0, cursor = 0, fieldOffset = 0, bodyOffset = 0, particleOffset = 0;
             for (int i = 0; i < objects.Length; ++i)
             {
                 var item = objects[i];
@@ -132,6 +213,8 @@ public sealed unsafe partial class Project
                 cursor += materials.Length;
                 scripts.CopyTo(assets[cursor..]);
                 var parts = PackComponents(item.Mesh, refBase + start, item.Camera, item.Light);
+                if (profiled) profileBase[i]=Native.LampProfile.Pack(item.LightProfile.GetValueOrDefault());
+                if (cameras) lenses[i]=item.Camera?.Settings ?? default;
                 if (item.ImportedMesh is ulong asset)
                 {
                     parts.Mesh = asset;
@@ -146,9 +229,15 @@ public sealed unsafe partial class Project
                     Scripts = refBase + cursor, ScriptCount = (uint)scripts.Length,
                     Fields = fieldBase + fieldOffset, FieldCount = (uint)fields.Length
                 };
+                if (item.HasParticles && item.Particles is { } state)
+                {
+                    if (particleOffset>=particleCount) throw new ArgumentException("Changed particle batch",nameof(objects));
+                    particleRows.Data[particleOffset]=(uint)i;
+                    particles.Data[particleOffset++]=new(state);
+                }
                 if (item.HasBody && item.Body is { } definition)
                 {
-                    definitions[bodyOffset] = Native.RigidBody.Pack(in definition);
+                    definitions[bodyOffset] = Native.RigidBody.Pack(in definition,bodyPins);
                     data[i].Body = bodyBase + bodyOffset++;
                 }
                 cursor += scripts.Length;
@@ -159,7 +248,40 @@ public sealed unsafe partial class Project
                     fieldOffset += fields.Length;
                 }
             }
-            Native.Check(Native.cosmic_create_batch(owner, expected, first, (uint)data.Length, out ulong firstId));
+            if (particleOffset!=particleCount) throw new ArgumentException("Changed particle batch",nameof(objects));
+            if (!placementData.IsEmpty)
+            {
+                fixed (ulong* historical=restored)
+                fixed (byte* extras=placementData)
+                    Native.Check(Native.cosmic_write_objects_v3(owner,expected,first,(uint)data.Length,
+                        profileBase,lenses,particleIndex,particleBase,(uint)particleCount,(uint)sizeof(Native.ParticlePacket),
+                        null,historical,extras,(uint)placementData.Length));
+                return restored[0];
+            }
+            if (particleCount!=0)
+            {
+                ulong created=0;
+                fixed (ulong* historical = restored)
+                    Native.Check(Native.Particles.cosmic_write_objects_v2(owner,expected,first,(uint)data.Length,
+                        profileBase,lenses,particleIndex,particleBase,(uint)particleCount,(uint)sizeof(Native.ParticlePacket),
+                        restored.IsEmpty ? &created : null,historical));
+                return restored.IsEmpty ? created : restored[0];
+            }
+            if (cameras)
+            {
+                ulong created=0;
+                fixed (ulong* historical = restored)
+                    Native.Check(Native.Cameras.cosmic_write_objects(owner,expected,first,(uint)data.Length,
+                        profileBase,lenses,restored.IsEmpty ? &created : null,historical));
+                return restored.IsEmpty ? created : restored[0];
+            }
+            if (!restored.IsEmpty)
+            {
+                fixed (ulong* historical = restored)
+                    Native.Check(Native.cosmic_restore_objects(owner, expected, first, (uint)data.Length, profileBase, historical));
+                return restored[0];
+            }
+            Native.Check(Native.cosmic_create_batch_profiled(owner, expected, first, (uint)data.Length, profileBase, out ulong firstId));
             return firstId;
         }
     }

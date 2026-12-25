@@ -47,7 +47,7 @@ bool Volumetrics::supported(const Device& device) {
 
 void Volumetrics::validate(const Fog& fog) {
     if (!(fog.extinction >= 0 && fog.extinction <= 10 && std::abs(fog.baseHeight) <= 1e4f &&
-          fog.falloff >= 0 && fog.falloff <= 10 && fog.radius >= 0.1f && fog.radius <= 150.f &&
+          fog.falloff >= 0 && fog.falloff <= 10 && fog.radius >= 0.1f && fog.radius <= 1e6f &&
           glm::all(glm::lessThanEqual(glm::abs(fog.center), glm::vec3(1e5f))) &&
           std::abs(fog.anisotropy) <= 0.95f && glm::all(glm::greaterThanEqual(fog.albedo, glm::vec3(0))) &&
           glm::all(glm::lessThanEqual(fog.albedo, glm::vec3(1)))))

@@ -66,6 +66,12 @@ COSMIC_API void cosmic_save_close(CosmicSaveImage* image);
 // start at zero relative to the payload. On commit the header, directory
 // and checksum are filled in place. The payload is never modified.
 COSMIC_API int32_t cosmic_save_layout(uint32_t count,uint32_t payload,uint32_t* start,uint32_t* total);
+// Portable archives use the same validated format. Packing produces a detached
+// image with serial 1. Unpacking never grants the source revision write access.
+COSMIC_API int32_t cosmic_save_pack(const CosmicSaveTarget* target,uint64_t tick,
+    const CosmicSaveRecord* rows,uint32_t count,uint8_t* buffer,uint32_t total);
+COSMIC_API int32_t cosmic_save_unpack(const CosmicSaveTarget* target,const uint8_t* data,uint32_t total,
+    CosmicSaveRecord* rows,uint32_t capacity,CosmicSaveSummary* summary);
 COSMIC_API int32_t cosmic_save_commit(const char* root,const CosmicSaveTarget* target,
     const CosmicSaveJob* job,const CosmicSaveRevision* expected,uint64_t tick,
     const CosmicSaveRecord* rows,uint32_t count,uint8_t* buffer,uint32_t total,CosmicSaveReceipt* receipt);

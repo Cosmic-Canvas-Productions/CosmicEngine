@@ -5,25 +5,32 @@ namespace Cosmic.Tools;
 
 internal sealed partial class GameWorkspace
 {
-    // An editable source library and an empty document. A catalog game
-    // remains a catalog game, including the original Empty template.
+    // Both Studio and the camera-only starter use the same editable source
+    // library. An existing project keeps its original provider when opened.
     internal static GameWorkspace NewStudioProject(string destination,string name,bool allowApproximation=false,
-        int textureSize=512,float chartDensity=16,CancellationToken cancel=default)
+        int textureSize=512,float chartDensity=16,CancellationToken cancel=default,bool camera=false)
     {
-        if (textureSize is <4 or >4096 || !float.IsFinite(chartDensity) ||
+        if (textureSize is <4 or >ModelImport.MaximumTextureSize || !float.IsFinite(chartDensity) ||
             chartDensity!=0 && chartDensity is <.125f or >256)
-            throw new ArgumentOutOfRangeException(nameof(textureSize),"Choose 4–4096 pixels and 0 or 0.125–256 chart texels per metre.");
+            throw new ArgumentOutOfRangeException(nameof(textureSize),$"Choose 4–{ModelImport.MaximumTextureSize} working pixels and 0 or 0.125–256 chart texels per metre.");
         cancel.ThrowIfCancellationRequested();
         using var pending=new Creation(destination,name,true);
         var game=pending.Game;
         var folder=Path.Combine(game.AssetRoot,"Primitives");
         Directory.CreateDirectory(folder);
-        File.WriteAllBytes(game.Scene,"""{"cosmicScene":1,"lastId":"0","objects":[]}"""u8);
+        if (camera) Install("Empty.json",game.Scene);
+        else File.WriteAllBytes(game.Scene,"""{"cosmicScene":1,"lastId":"0","objects":[]}"""u8);
         var shapes=new PrimitiveSource();
         shapes.Box();
         shapes.Plane();
         shapes.Sphere();
         shapes.Write(folder,game.Assets,textureSize,chartDensity,allowApproximation);
+        InitializeWorkspace(game);
+        return pending.Publish(cancel);
+    }
+
+    private static void InitializeWorkspace(GameWorkspace game)
+    {
         // Package locks and authored dependencies pin exact bytes. Preserve
         // their contents across checkouts regardless of core.autocrlf.
         File.WriteAllText(Path.Combine(game.Root,".gitattributes"),"* -text\n");
@@ -33,7 +40,6 @@ internal sealed partial class GameWorkspace
             File.WriteAllBytes(Path.Combine(game.Root,path,".gitkeep"),[]);
         }
         File.WriteAllBytes(Path.Combine(game.Root,WindowsFile),JsonSerializer.SerializeToUtf8Bytes(WindowsSettings.Starter,SettingsFormat));
-        return pending.Publish(cancel);
     }
 
     // Standard glTF, with named resources and editable PBR materials.

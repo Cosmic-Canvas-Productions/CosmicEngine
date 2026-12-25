@@ -26,9 +26,9 @@ public readonly record struct AnimationTime
         return this with { Tick=Tick+Math.Min(delta,ulong.MaxValue-Tick) };
     }
 
-    internal void Write(StateWriter writer)
+    internal void Write(StateWriter writer,ClipDirectory? clips)
     {
-        writer.Write(slot);
+        writer.Write(clips==null || IsRest ? slot : clips.Occurrence(Clip));
         writer.Write(Loop);
         writer.Write(Tick);
     }
@@ -48,6 +48,8 @@ public readonly record struct AnimationSample(AnimationTime From, AnimationTime 
                                               uint FadeTicks, bool Paused)
 {
     public bool Fading => FadeTicks!=0;
+    /// <summary>A retargeted transition starts from a captured pose. From has no clip in this case.</summary>
+    public bool FrozenFrom { get; internal init; }
     public bool Stopped => !Fading && To.IsRest;
     /// <summary>Weight of To at the committed simulation tick.</summary>
     public float Weight
@@ -66,7 +68,7 @@ public readonly record struct AnimationSample(AnimationTime From, AnimationTime 
         var next=To.Advance(delta);
         if (!Fading || delta>=FadeTicks-ElapsedTicks)
             return new(default,next,0,0,false);
-        return new(From.Advance(delta),next,ElapsedTicks+(uint)delta,FadeTicks,false);
+        return new AnimationSample(From.Advance(delta),next,ElapsedTicks+(uint)delta,FadeTicks,false) { FrozenFrom=FrozenFrom };
     }
 }
 
@@ -76,41 +78,83 @@ internal readonly record struct AnimationTrack(ulong Origin,AnimationSample AtOr
 {
     internal AnimationSample At(ulong tick) => AtOrigin.Advance(checked(tick-Origin));
 
-    internal void Write(StateWriter writer)
+    // The clock stays anchored during gameplay. Persist a finished fade
+    // from its exact end tick so an old clip or frozen pose can no longer
+    // block a checkpoint after the source model changes. Keep live fades
+    // and paused clocks untouched.
+    internal AnimationTrack ForSave(ulong? tick)
     {
-        writer.Write((byte)1);
+        if (!AtOrigin.Fading || AtOrigin.Paused || tick is not ulong now || now<Origin) return this;
+        uint remaining=AtOrigin.FadeTicks-AtOrigin.ElapsedTicks;
+        return now-Origin<remaining ? this : new(Origin+remaining,AtOrigin.Advance(remaining));
+    }
+
+    internal void Write(StateWriter writer,ClipDirectory? clips,in AnimationLayers layers)
+    {
+        bool layered=AtOrigin.FrozenFrom || layers.Count!=0;
+        // Version 4 scopes both clocks and layers to their authored models.
+        // Keep the layout of older single-model saves without morphs and of unbound saves.
+        byte format=clips==null ? (byte)1 : clips.Scoped ? (byte)4 : layered ? (byte)3 : (byte)2;
+        writer.Write(format);
         writer.Write(Origin);
-        AtOrigin.From.Write(writer);
-        AtOrigin.To.Write(writer);
+        AtOrigin.From.Write(writer,clips);
+        AtOrigin.To.Write(writer,clips);
         writer.Write(AtOrigin.ElapsedTicks);
         writer.Write(AtOrigin.FadeTicks);
         writer.Write(AtOrigin.Paused);
+        clips?.Write(AtOrigin.From.Clip,writer);
+        clips?.Write(AtOrigin.To.Clip,writer);
+        if (format>=3)
+        {
+            writer.Write(AtOrigin.FrozenFrom);
+            if (format==4) layers.WriteSources(writer,clips!,AtOrigin.FrozenFrom);
+            else layers.Write(writer,clips!,AtOrigin.FrozenFrom);
+        }
     }
 
-    internal static AnimationTrack Read(ref StateReader reader,ulong tick)
+    internal static AnimationTrack Read(ref StateReader reader,ulong tick,ClipDirectory? clips,bool trustLegacyOrder,
+                                        out AnimationLayers layers)
     {
-        if (reader.ReadByte()!=1) throw new InvalidDataException("Unknown animation save format");
+        byte format=reader.ReadByte();
+        if (format!=1 && !(format is 2 or 3 or 4 && clips!=null)) throw new InvalidDataException("Unknown animation save format for this rig");
         ulong origin=reader.ReadUInt64();
         var from=AnimationTime.Read(ref reader);
         var to=AnimationTime.Read(ref reader);
         uint elapsed=reader.ReadUInt32(), duration=reader.ReadUInt32();
         bool paused=reader.ReadBoolean();
-        if (origin>tick || (duration==0 ? elapsed!=0 || !from.IsRest || (to.IsRest && paused)
-                                         : elapsed>=duration || (from.IsRest && to.IsRest)))
+        if (format>=2)
+        {
+            from=clips!.Resolve(from,ref reader,format);
+            to=clips.Resolve(to,ref reader,format);
+        }
+        else if (clips!=null && !trustLegacyOrder && (!from.IsRest || !to.IsRest))
+            throw new InvalidDataException("This legacy animation uses clip indices. Confirm the original clip order before restoring.");
+        bool frozen=format>=3 && reader.ReadBoolean();
+        if (origin>tick || (frozen && (!from.IsRest || duration==0)) ||
+            (duration==0 ? elapsed!=0 || !from.IsRest || (to.IsRest && paused)
+                         : elapsed>=duration || (!frozen && from.IsRest && to.IsRest)))
             throw new InvalidDataException("Invalid saved animation timeline");
-        return new(origin,new(from,to,elapsed,duration,paused));
+        var sample=new AnimationSample(from,to,elapsed,duration,paused) { FrozenFrom=frozen };
+        layers=format switch
+        {
+            4=>AnimationLayers.ReadSources(ref reader,clips!,sample),
+            3=>AnimationLayers.Read(ref reader,clips!,sample),
+            _=>default
+        };
+        return new(origin,sample);
     }
 }
 
 /// <summary>Owned by this component. Valid only for the current callback.</summary>
-public readonly ref struct AnimationControl
+public readonly ref partial struct AnimationControl
 {
-    private readonly ref AnimationTrack track;
+    private readonly AnimatedBehaviour controller;
+    private ref AnimationTrack track=>ref controller.Track;
     private readonly ulong now;
     public CharacterInfo? Character { get; }
-    internal AnimationControl(ref AnimationTrack track,ulong now,CharacterInfo? character)
+    internal AnimationControl(AnimatedBehaviour controller,ulong now,CharacterInfo? character)
     {
-        this.track=ref track;
+        this.controller=controller;
         this.now=now;
         Character=character;
     }
@@ -167,12 +211,25 @@ public readonly ref struct AnimationControl
 }
 
 /// <summary>
+/// Optional for AnimatedBehaviour. Receives the final playback target
+/// after startup, pool activation and any SetMesh or ClearMesh change.
+/// A cleared mesh reports zero. The callback runs before publication.
+/// </summary>
+public interface IAnimationTargetListener
+{
+    void OnAnimationTargetChanged(AnimationControl animation,ulong target);
+}
+
+/// <summary>
 /// One animation controller per object. Cosmic persists its clock and fade
 /// in the same record as the component's optional additional state.
 /// </summary>
 public abstract class AnimatedBehaviour : Behaviour,ISaveState
 {
     internal AnimationTrack Track;
+    internal AnimationLayers Layers;
+    internal ClipDirectory? BoundClips;
+    internal bool TrustLegacyOrder;
     protected virtual uint StateVersion => 1;
     protected virtual void WriteState(StateWriter writer) { }
     protected virtual void ReadState(ref StateReader reader,uint version,ulong savedTick) { }
@@ -180,13 +237,14 @@ public abstract class AnimatedBehaviour : Behaviour,ISaveState
     uint ISaveState.StateVersion => StateVersion;
     void ISaveState.WriteState(StateWriter writer)
     {
-        Track.Write(writer);
+        Track.ForSave(writer.GameTick).Write(writer,BoundClips,in Layers);
         WriteState(writer);
     }
     void ISaveState.ReadState(ref StateReader reader,uint version,ulong savedTick)
     {
-        var restored=AnimationTrack.Read(ref reader,savedTick);
+        var restored=AnimationTrack.Read(ref reader,savedTick,BoundClips,TrustLegacyOrder,out var layers);
         ReadState(ref reader,version,savedTick);
         Track=restored;
+        Layers=layers;
     }
 }

@@ -34,7 +34,7 @@ Material readMaterial(const ufbx_material& src, const fs::path& textures) {
     Material mat;
     const std::string_view name = src.name.data;
     if (name == "glass") mat.type = Surface::glass;
-    if (name == "lamp_glass_01" || name == "light_bulb") mat.type = Surface::lamp;
+    if (name == "lamp_glass_01" || name == "light_bulb") mat.type = Surface::unlit;
     if (name == "dirt_decal") mat.type = Surface::decal;
     for (const auto& map : src.textures) {
         const std::string_view property = map.material_prop.data;

@@ -91,7 +91,9 @@ internal sealed partial class PackageStore
         var offers=new Dictionary<(string Id,Source Source),Locked>();
         var reasons=new List<string>();
         var options=new SortedSet<string>(StringComparer.Ordinal);
+        const int maxSearches=20000,maxPending=2048;
         int searches=0;
+        string? budgetFailure=null;
         void Issue(string line)
         {
             if (reasons.Count<12 && !reasons.Contains(line)) reasons.Add(line);
@@ -147,14 +149,21 @@ internal sealed partial class PackageStore
         async Task<bool> Search(List<Need> pending)
         {
             cancel.ThrowIfCancellationRequested();
-            if (++searches>20000 || selected.Count>256 || pending.Count>2048)
-                throw new InvalidDataException("Dependency search limit reached. Narrow the version ranges.");
+            if (++searches>maxSearches)
+                throw new InvalidDataException($"Dependency search exhausted {maxSearches} steps. No conclusion about compatibility. Pin ambiguous ranges to reduce backtracking.");
+            if (pending.Count>maxPending)
+            {
+                budgetFailure??=$"Dependency queue exceeds {maxPending} pending requirements at {pending[^1].Id}.";
+                return false;
+            }
             // Bound synchronous continuations even for a dense acyclic graph.
             if ((searches & 31)==0) await Task.Yield();
             if (pending.Count==0) return true;
             var need=pending[^1];
             pending.RemoveAt(pending.Count-1);
-            if (need.Path.Length>64 || need.Path.Any(x=>x.StartsWith(need.Id+" ",StringComparison.Ordinal)))
+            // A path is bounded by the lock capacity. The per-package fan-out
+            // limit is independent of depth, and only a repeated ID is a cycle.
+            if (need.Path.Any(x=>x.StartsWith(need.Id+" ",StringComparison.Ordinal)))
             {Issue("Cycle · "+need.Reason);return false;}
             var source=Origin(direct,need.Id,need.Parent);
             if (selected.TryGetValue(need.Id,out var prior))
@@ -166,6 +175,11 @@ internal sealed partial class PackageStore
                     return false;
                 }
                 return await Search(pending).ConfigureAwait(false);
+            }
+            if (selected.Count==MaxLocked)
+            {
+                budgetFailure??=$"Dependency graph exceeds {MaxLocked} distinct packages at {need.Id} (path length {need.Path.Length+1}).";
+                return false;
             }
             bool any=false;
             await foreach (var release in Candidates(need,source,cancel).ConfigureAwait(false))
@@ -179,13 +193,22 @@ internal sealed partial class PackageStore
                 if (await Search(branch).ConfigureAwait(false)) return true;
                 selected.Remove(need.Id);
             }
-            if (!any) Issue("No compatible release · "+need.Reason+" from "+source.Location);
+            if (!any)
+            {
+                if (source.Kind==SourceKind.Registry && !catalogs[source.Location].Releases.Any(r=>r.Package.Id==need.Id))
+                    Issue("Package unavailable · "+need.Reason+" is absent from "+source.Location);
+                else Issue("No compatible release · "+need.Reason+" from "+source.Location);
+            }
             return false;
         }
         var pending=direct.Requirements.OrderByDescending(x=>x.Id,StringComparer.Ordinal)
             .Select(r=>new Need(r.Id,r.Range,null,[])).ToList();
         if (!await Search(pending).ConfigureAwait(false))
-            throw new InvalidDataException(string.Join("\n",reasons)+"\nAvailable versions · "+string.Join(", ",options.Take(20)));
+        {
+            if (budgetFailure!=null) reasons.Insert(0,budgetFailure);
+            if (options.Count!=0 && budgetFailure==null) reasons.Add("Available versions · "+string.Join(", ",options.Take(20)));
+            throw new InvalidDataException(string.Join("\n",reasons));
+        }
         var file=new Lockfile(1,Data.Fingerprint(direct),selected.OrderBy(x=>x.Key,StringComparer.Ordinal)
             .Select(p=>p.Value.Release).ToArray());
         Check(direct,file);

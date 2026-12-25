@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Projection.hpp>
 #include <glm/glm.hpp>
 
 #include <optional>
@@ -12,6 +13,7 @@ struct CameraPose {
     float verticalFovRadians{};
     // May carry roll. For a vertical sight line choose a horizontal up axis.
     glm::vec3 up{0,1,0};
+    CameraProjection projection{};
     bool valid() const;
 };
 
@@ -25,7 +27,10 @@ struct ScreenPoint {
 // renderer. Subpixel jitter remains private to temporal reconstruction.
 class CameraFrame {
 public:
-    static constexpr float nearPlane = .05f, farPlane = 150.f;
+    // Legacy defaults. Use nearClip()/farClip() for a particular view.
+    static constexpr float nearPlane = CameraProjection{}.nearClip, farPlane = CameraProjection{}.farClip;
+    float nearClip() const { return range.nearClip; }
+    float farClip() const { return range.farClip; }
     CameraFrame(const CameraPose& pose, float aspect, float orthographicHeight = 0);
     bool orthographic() const { return halfHeight != 0; }
     const glm::mat4& worldToView() const { return view; }
@@ -40,6 +45,7 @@ private:
     glm::vec3 imageVector(glm::vec2 uv) const;
     glm::mat4 view;
     glm::vec3 eye, right, down, forward;
+    CameraProjection range;
     float fov, aspect, tangent, halfHeight;
 };
 

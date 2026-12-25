@@ -89,7 +89,8 @@ internal static partial class LevelChecks
             var image=game.CaptureState(Now());
             baseline[tick]=image;
             var expected=links[game.State.LevelId!.Value].Select(x=>new SaveKey(x,1))
-                .Concat([new SaveKey(1,0),new SaveKey(2,0),new SaveKey((ulong)uint.MaxValue+1,0)]).Order().ToArray();
+                .Concat([new SaveKey(1,0),new SaveKey(2,0),new SaveKey((ulong)uint.MaxValue+1,0),
+                    GameSaveKeys.LevelMemory]).Order().ToArray();
             Check(image.Count==expected.Length && image.GameStateCount==2 && Enumerable.Range(0,image.Count).All(i=>image[i].Key==expected[i]),
                 "Unstable game and component record order");
             Inspect(tick);
@@ -125,6 +126,7 @@ internal static partial class LevelChecks
             Check(Journey.Constructions==births+1 && slot.Read().Revision==revision,"Restoration replaced game data");
         }
         Check(compared==435 && Travel.Restored==25,"RestoredTick was confused with entering a subsequent level");
+        CheckRetainedLevelMigration(game,baseline[8]);
 
         // A provisional OnStart can mutate both values and then fail.
         // Neither the failed changes nor a stale prefetch may escape.
@@ -211,6 +213,7 @@ internal static partial class LevelChecks
         }
         Refuse(Rewrite(2,missing:true));
         Refuse(Rewrite(3));
+        Refuse(Rewrite(40973));
         Refuse(Rewrite(2,wrong:true));
         Check(Journey.Reads==originalReads,"The full directory was not validated before ReadState");
         Refuse(Rewrite(2,trailing:true));
@@ -220,7 +223,10 @@ internal static partial class LevelChecks
         game.Play(Now(),Rewrite(1));
         CompareBoundary(baseline[8],game.CaptureState(Now()));
         game.Stop(Now());
-        Check(Journey.Reads==originalReads+3,"Incorrect number of data migrations");
+        game.Play(Now(),Rewrite(40972));
+        CompareBoundary(baseline[8],game.CaptureState(Now()));
+        game.Stop(Now());
+        Check(Journey.Reads==originalReads+4,"Incorrect number of data migrations");
 
         var automatic=new GameSaveSlot(root,gameId,9);
         Travel.InPlaySave=true;
@@ -256,6 +262,8 @@ internal static partial class LevelChecks
         using (var solo=new Project(gameId,single,scripts,true))
         {
             Revision Here()=>solo.State.Revision;
+            Check(solo.InspectCheckpointCapacity(Here()) is { Records:5,FitsDirectory:true },
+                "Game values were missing during save preflight");
             solo.Play(Here());
             solo.Advance(Here(),64);
             var partial=solo.CaptureState(Here());
@@ -271,6 +279,18 @@ internal static partial class LevelChecks
             solo.Play(Here());
             Check(solo.ReadGameState<Journey>(Here()).Points==9,"A fresh play inherited progress");
             solo.Stop(Here());
+            var original=baseline[0];
+            var key=GameSaveKeys.Value(1);
+            var moved=GameSaveKeys.Value(7);
+            var shifted=original.ChangeRecords(gameId,[new(key,2,moved)]).Snapshot;
+            CompareBoundary(original,shifted.ChangeRecords(gameId,[new(moved,2,key)]).Snapshot);
+            var additive=original.ChangeRecords(gameId,[new(key,2,null)]).Snapshot;
+            Reject<InvalidOperationException>(()=>game.Play(Now(),additive));
+            game.Play(Now(),additive.ForRestore(RestoreOptions.InitializeNewValues));
+            Check(game.Restoration is { NewValues:1 } && Data().Points==9 && Bag().Entries==1,
+                "An additive game value missed its constructor or altered the saved inventory");
+            CompareBoundary(original,game.CaptureState(Now()));
+            game.Stop(Now());
         }
 
         Travel.Quiet=true;
@@ -293,5 +313,69 @@ internal static partial class LevelChecks
         Console.WriteLine($"Game-wide state passed {compared} continuations, failed arrival, cleanup, budgets, " +
             "migration, current-tick writes, isolated projects, a single scene and 2 typed values.");
         Console.WriteLine($"65536 steady ticks took {elapsed:F3} ms with {bytes} managed owner and {allocated} callback bytes.");
+    }
+
+    private static void CheckRetainedLevelMigration(Project game,SaveSnapshot original)
+    {
+        Revision Now()=>game.State.Revision;
+        // The game left the starting room at tick 5. Replace the retained
+        // component with an obsolete script ID in a version-one checkpoint.
+        SaveSnapshot Historic(ulong type,uint schema=1,uint level=0)
+        {
+            var builder=new SaveBuilder(original.GameId,original.Tick,original.Count);
+            for (int i=0;i<original.Count;++i)
+            {
+                var record=original[i];
+                byte[] bytes=record.Payload.ToArray();
+                if (record.Key!=GameSaveKeys.LevelMemory)
+                    builder.Add(record.Key,record.Version,w=>w.WriteBytes(bytes));
+                else builder.Add(record.Key,schema,w=>
+                {
+                    w.Write(1); w.Write(level); w.Write(5UL);
+                    w.Write(type==0 ? 0 : 1); w.Write(type==0 ? 0 : 4);
+                    if (type==0) return;
+                    w.Write(type); w.Write(1UL); w.Write(1u); w.Write(4);
+                    w.Write(0x71u);
+                });
+            }
+            return builder.Finish();
+        }
+
+        foreach (var invalid in new[]{ Historic(0),Historic(731,3),Historic(732,1,7),Historic(0,2,uint.MaxValue) })
+            Reject<InvalidOperationException>(()=>game.Play(Now(),invalid.ForRestore(RestoreOptions.Compatible)));
+        var removed=Historic(731,1,7);
+        Reject<InvalidOperationException>(()=>game.Play(Now(),removed));
+        game.Play(Now(),removed.ForRestore(RestoreOptions.ApplyDeclaredChanges));
+        Check(game.Restoration?.ChangedRecords==1 && game.CaptureState(Now()).TryGet(GameSaveKeys.LevelMemory,out var pruned)
+            && pruned.Open().ReadInt32()==0,"An explicitly retired level retained its directory");
+        game.Stop(Now());
+        var retired=Historic(731);
+        game.Play(Now(),retired.ForRestore(RestoreOptions.Compatible));
+        var migrated=game.CaptureState(Now());
+        Check(game.Restoration?.ChangedRecords==1 && migrated.TryGet(GameSaveKeys.LevelMemory,out var empty)
+            && empty.Version==2 && empty.Payload.Length==24,"An empty visit needs one header and one departure");
+        game.Stop(Now());
+        foreach (var snapshot in new[]{ retired,migrated })
+        {
+            Sentinel.Arrival=default;
+            game.Play(Now(),snapshot.ForRestore(RestoreOptions.Compatible));
+            game.Advance(Now(),13);
+            Check(game.State.LevelId==0 && Sentinel.Arrival==(5UL,null,false),
+                "Retiring the last dormant record lost the departure tick or marked the new component restored");
+            game.Stop(Now());
+            game.Play(Now(),snapshot.ForRestore(RestoreOptions.ApplyDeclaredChanges));
+            game.Advance(Now(),13);
+            Check(game.State.LevelId==2 && game.LastLevelVisit?.Result==LevelResult.StartupFailed,
+                "A dormant retirement silently initialized a replacement without permission");
+            game.Stop(Now());
+        }
+        game.Play(Now(),Historic(732).ForRestore(RestoreOptions.ApplyDeclaredChanges));
+        game.Advance(Now(),13);
+        Check(game.State.LevelId==0 && Sentinel.Arrival==(null,5UL,true),"Moving a dormant record changed its owner or tick");
+        Check(game.CaptureState(Now()).TryGet(GameSaveKeys.LevelMemory,out var visits) && visits.Payload.Length==44 &&
+            visits.Open().ReadInt32()==2 && game.InspectCheckpointCapacity(Now()).MandatoryPayloadBytes==GameSaveKeys.LevelBytes+44,
+            "The two empty departures are missing from the capture or capacity estimate");
+        game.Stop(Now());
+        Console.WriteLine("Retained checkpoints covered version-one moves, retirements, replacement and re-save before return.");
     }
 }

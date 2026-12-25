@@ -15,6 +15,25 @@ public enum UiShape : uint { Panel,Arc,Label,Clip,EndClip,Counter }
 public enum UiAlign : uint { Left,Center,Right }
 public enum UiFont : uint { Regular,Medium,Bold,Mono }
 
+/// <summary>Scoped controls deliver addressed UI input. Shared controls also drive
+/// the player's game action. The frontmost Modal surface captures gameplay input.</summary>
+public enum UiInputMode { Shared,Scoped,Modal }
+
+/// <summary>Stable identity of a control on one script attachment in a committed frame.</summary>
+public readonly record struct UiControl(ulong Owner,ulong Script,string Element,int Action,UiInputMode Mode)
+{
+    public bool OwnsKeyboard {get;init;}
+    public UiInteraction Interact(bool down=false,bool pressed=true,bool released=true)
+        =>new(Owner,Script,Element,Action,down,pressed,released);
+
+    /// <summary>A single press and release for simulation, tools and replay.</summary>
+    public TickInput Tap(TickInput sample=default)
+    {
+        if (Mode==UiInputMode.Shared) sample=sample with {Buttons=sample.Buttons.WithPulse(Action)};
+        return sample.WithInteractions([..sample.Interactions,Interact()]);
+    }
+}
+
 /// <summary>Offset from the chosen anchor. The same point on the child and
 /// display coincides at zero offset. TopRight takes negative X to move left.</summary>
 public readonly record struct UiRect(float X,float Y,float Width,float Height,UiAnchor Anchor=UiAnchor.TopLeft);
@@ -93,6 +112,16 @@ public readonly ref struct GameUI
         frame.Button(area,action,caption,size,ink,fill,radius,font,stroke,edge);
     }
 
+    /// <summary>Address one button by a stable element name. Read its press, hold and
+    /// release in item.Input.Interactions, including when several buttons share an ID.</summary>
+    public void Button(string element,UiRect area,int action,scoped ReadOnlySpan<char> caption,float size,
+                       UiColor ink,UiColor fill,float radius=8,UiFont font=UiFont.Medium,
+                       float stroke=0,UiColor edge=default,UiInputMode mode=UiInputMode.Scoped)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(element);
+        frame.Button(area,action,caption,size,ink,fill,radius,font,stroke,edge,element,mode);
+    }
+
     public void PushClip(UiRect area)=>frame.Push(area);
     public void PopClip()=>frame.Pop();
 }
@@ -102,4 +131,9 @@ public readonly record struct UiSummary(ulong Tick,ulong Hash,int Commands,int T
 /// <summary>One command from a committed frame. Each button label carries its game action.</summary>
 public readonly record struct UiElement(ulong ObjectId,ulong ScriptId,int Action,
     UiShape Shape,UiRect Area,UiColor Top,UiColor Bottom,UiColor Edge,float Radius,float Stroke,
-    float Value,UiFont Font,UiAlign Align,bool Wrap,bool RightToLeft,string Text);
+    float Value,UiFont Font,UiAlign Align,bool Wrap,bool RightToLeft,string Text)
+{
+    public string Element {get;init;}="";
+    public UiInputMode Mode {get;init;}
+    public bool OwnsKeyboard {get;init;}
+}

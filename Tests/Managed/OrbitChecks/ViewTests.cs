@@ -85,6 +85,8 @@ internal static partial class Checks
     private static unsafe void RotatingImage()
     {
         var image=new FrameImage();
+        int superseded=0;
+        image.Recorded+=timestamp=>{if (timestamp==0) ++superseded;};
         var still=new FrameImage();
         var peer=new FrameImage();
         var storage=new DisplayPixels.Storage();
@@ -109,6 +111,8 @@ internal static partial class Checks
         {
             var first=Present(47,0xff900000,true);
             var second=Present(47,0xff008000,true);
+            Require(superseded==1 && image.Replaced==1 && image.Paints==0,
+                "A replaced bitmap was reported as a UI draw.");
             Require(!first.AsSpan().SequenceEqual(second) &&
                 first.AsSpan().SequenceEqual(Present(47,0xff900000,true)),"Rotating image saved a stale frame.");
             image.MoveFrameTo(still);
@@ -134,7 +138,8 @@ internal static partial class Checks
                     if (closeFirst) a.Release();
                     b.Present(new(47,31),current,true,batch);
                 }
-                Require(a.Copies+b.Copies==before+1 && b.Transfer==default,"Repeated a shared display read.");
+                Require(a.Copies+b.Copies==before+1 && b.Transfer==default && !a.Reused && b.Reused,
+                    "Repeated a shared display read or misreported the copy owner.");
                 if (!closeFirst) Require(Read(a).AsSpan().SequenceEqual(Read(b)),"Shared pixels disagree.");
             }
             Share(image,peer,0xff900000);
@@ -341,7 +346,7 @@ internal static partial class Checks
             foreach (var shade in new[]{Shading.Albedo,Shading.Normals,Shading.Surface,Shading.Triangles,
                 Shading.Wireframe,Shading.Depth,Shading.DirectLight})
             {
-                custom.Configure(custom.Settings with {Shading=shade,Parallel=!ViewOptions.NeedsPerspective(shade)});
+                custom.Configure(custom.Settings with {Shading=shade,Parallel=true});
                 await Frame(custom);
                 hashes[shade]=Hash(custom);
                 Capture(shade.ToString(),custom.Root);
@@ -475,7 +480,16 @@ internal static partial class Checks
         }
         long bytes=GC.GetAllocatedBytesForCurrentThread()-allocated;
         double ms=Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-        File.WriteAllText(Path.Combine(folder,"Controller.json"),JsonSerializer.Serialize(new{steps,bytes,ms,tap,expected},
+        // Project borrowed spans only after the allocation measurement.
+        static object Sample(TickInput input)=>new
+        {
+            input.Move,input.Buttons,input.Gamepad,input.Pointer,input.Text,input.Menu,input.Binding,input.PlayerCount,
+            players=Enumerable.Range(0,input.PlayerCount).Select(input.Player).ToArray(),
+            interactions=input.Interactions.ToArray()
+        };
+        var report=new{steps,bytes,ms,tap=Sample(tap),expected=new
+            {expected.Dropped,expected.Count,expected.WaitNanoseconds,sample=Sample(expected.Sample)}};
+        File.WriteAllText(Path.Combine(folder,"Controller.json"),JsonSerializer.Serialize(report,
             new JsonSerializerOptions(Json){IncludeFields=true}));
         Require(bytes==0,"Managed allocations in controller and clock path");
     }

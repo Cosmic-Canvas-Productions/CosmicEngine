@@ -196,9 +196,9 @@ internal sealed partial class AgentLink
 
     private static AgentAccess Required(string name)=>name switch
     {
-        "scene_status" or "scene_get" or "scene_list" or "scene_assets" or "scene_asset_details" or "scene_asset_sources"
+        "scene_status" or "scene_get" or "scene_list" or "scene_environment" or "scene_assets" or "scene_asset_details" or "scene_asset_sources"
         or "scene_asset_users" or "scene_source_users" or "scene_bounds" or "scene_import_warnings" or "scene_physics_settings"
-        or "scene_script_fields" or "scene_script_status" or "scene_script_types" or "scene_preview" or "model_incoming" or "model_list"
+        or "scene_review_scripts" or "scene_script_fields" or "scene_script_status" or "scene_script_types" or "scene_preview" or "model_incoming" or "model_list"
         or "play_actions" or "play_audio" or "play_game_state" or "play_inputs" or "play_levels" or "play_logs" or "play_observe"
         or "play_observe_batch" or "play_physics" or "play_pools" or "play_query_shapes" or "play_raycast" or "play_test_moves"
         or "play_timing_summary" or "play_timings" or "play_trace" or "play_trace_capsule" or "play_ui" or "checkpoint_status"
@@ -207,20 +207,22 @@ internal sealed partial class AgentLink
         or "studio_pick" or "studio_screens" or "studio_project" or "studio_tuning" or "studio_animations"
         or "studio_material_template" or "studio_timeline_template" or "studio_timelines" or "studio_review_timeline"
         or "studio_profile_summary" or "studio_profile_frames"=>AgentAccess.Inspect,
-        "scene_position" or "scene_components" or "scene_create" or "scene_create_batch" or "scene_delete" or "scene_duplicate"
+        "scene_position" or "scene_components" or "scene_set_environment" or "scene_set_light_profile"
+        or "scene_create" or "scene_create_batch" or "scene_delete" or "scene_duplicate"
         or "scene_group" or "scene_patch_script_fields" or "scene_redo" or "scene_rename" or "scene_reparent"
         or "scene_scripts" or "scene_select" or "scene_set_bodies" or "scene_set_physics_settings" or "scene_set_script_fields"
         or "scene_set_script_fields_batch" or "scene_transform_batch" or "scene_undo" or "prefab_instantiate" or "model_instantiate"
         or "studio_camera" or "studio_branches" or "studio_assign" or "studio_attach_screen" or "studio_attach_timeline"=>AgentAccess.Scene,
         "play_begin" or "play_end" or "play_step" or "play_replay" or "play_set_profiling" or "play_set_trace"
-        or "checkpoint_restore" or "studio_pause" or "studio_resume" or "studio_replay" or "studio_tune"=>AgentAccess.Play,
+        or "checkpoint_restore" or "studio_pause" or "studio_resume" or "studio_replay" or "studio_tune"
+        or "studio_tune_value"=>AgentAccess.Play,
         "play_load_level" or "scene_save_copy" or "studio_open_copy"=>AgentAccess.Copies,
-        "studio_propose"=>AgentAccess.Propose,
+        "studio_propose" or "studio_propose_scene"=>AgentAccess.Propose,
         "studio_save"=>AgentAccess.Save,
         "studio_create_level" or "studio_rename_level" or "studio_open_level" or "studio_save_level"=>AgentAccess.Levels,
         "prefab_capture"=>AgentAccess.Prefabs,
         "model_import" or "model_review" or "model_review_warnings"=>AgentAccess.Models,
-        "studio_review_audio" or "studio_import_audio"=>AgentAccess.Audio,
+        "studio_audio_sources" or "studio_review_audio" or "studio_import_audio"=>AgentAccess.Audio,
         "studio_publish_material"=>AgentAccess.Materials,
         "scene_reload_assets"=>AgentAccess.Scene,
         "scene_reload_scripts"=>AgentAccess.Build,

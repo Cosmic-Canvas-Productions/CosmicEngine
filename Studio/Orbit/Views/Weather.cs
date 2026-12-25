@@ -8,7 +8,7 @@ internal sealed partial class LightingPane
     // the artist's framing, focus, motion settings and emissive materials.
     private static SceneLighting ClearSky(SceneLighting x)=>x with
     {
-        SkyModel=SkyModel.Atmosphere,SunDirection=new(.52f,.47f,.81f),SunColor=new(1,.986f,.96f),
+        SkyModel=SkyModel.Atmosphere,Panorama=ExternalSky(x),SunDirection=new(.52f,.47f,.81f),SunColor=new(1,.986f,.96f),
         SunRadius=.00465f,SkyTint=new(1,1,1),SourceLux=130000,Aerosol=1,Ozone=300,
         CloudCoverage=0,CloudBase=1400,CloudDepth=1700,CloudDensity=.024f,WindX=0,WindZ=0,
         FogDensity=0,FogBase=0,FogFalloff=.1f,FogAnisotropy=.48f,FogColor=new(.95f,.965f,.98f),
@@ -38,7 +38,7 @@ internal sealed partial class LightingPane
         page.Children.Add(looks);
         var enable=ActionButton("Use atmosphere",()=>Set(saved with
         {
-            SkyModel=SkyModel.Atmosphere,Metering=MeterMode.Automatic,CloudCoverage=.5f
+            SkyModel=SkyModel.Atmosphere,Panorama=ExternalSky(saved),Metering=MeterMode.Automatic,CloudCoverage=.5f
         }),"Use a physical sky with half cloud cover and automatic exposure");
         enable.HorizontalAlignment=HorizontalAlignment.Stretch;
         Section(page,"Clouds",
@@ -61,7 +61,7 @@ internal sealed partial class LightingPane
             Number("Scattering",-.95f,.95f,.01f,x=>x.FogAnisotropy,(x,v)=>x with {FogAnisotropy=v})
                 .Hint("Negative values favor backscatter. Positive values favor forward scattering."),
             ColorField("Fog color",x=>x.FogColor,(x,v)=>x with {FogColor=v},tint:false),
-            Number("Radius m",.1f,150,.1f,x=>x.FogRadius,(x,v)=>x with {FogRadius=v}),
+            Number("Radius m",.1f,1e6f,.1f,x=>x.FogRadius,(x,v)=>x with {FogRadius=v},log:true),
             Position("Center m",x=>x.FogCenter,(x,v)=>x with {FogCenter=v}));
         Section(page,"Surface water",
             Number("Wetness",0,1,.01f,x=>x.Wetness,(x,v)=>x with {Wetness=v}),

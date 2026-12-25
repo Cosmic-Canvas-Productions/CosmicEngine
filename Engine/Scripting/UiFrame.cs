@@ -27,9 +27,9 @@ internal struct UiCommand
 
 // A compact snapshot of interactive regions. The editor displays a frame
 // asynchronously, so a pointer always uses its matching regions.
-internal readonly record struct UiTarget(UiRect Area,int Action)
+internal readonly record struct UiTarget(UiRect Area,int Action,UiControl Control=default)
 {
-    internal const int Push=-1,Pop=0;
+    internal const int Push=-1,Pop=-2;
 
     private bool Contains(float x,float y,float width,float height,float scale)
     {
@@ -39,15 +39,33 @@ internal readonly record struct UiTarget(UiRect Area,int Action)
         return x>=left && x<left+w && y>=top && y<top+h;
     }
 
+    internal static UiControl Focus(ReadOnlySpan<UiTarget> targets)
+    {
+        UiControl top=default;
+        for (int i=targets.Length-1;i>=0;--i)
+        {
+            var control=targets[i].Control;
+            if (control.Mode==UiInputMode.Modal) return control;
+            if (targets[i].Action<0) continue;
+            if (top.Owner==0 || !top.OwnsKeyboard && control.OwnsKeyboard) top=control;
+        }
+        return top;
+    }
+
     internal static int Hit(ReadOnlySpan<UiTarget> targets,int width,int height,float x,float y)
+        =>Find(targets,width,height,x,y)?.Action ?? 0;
+
+    internal static UiControl? Find(ReadOnlySpan<UiTarget> targets,int width,int height,float x,float y)
     {
         if (width is <1 or >32768 || height is <1 or >32768 || !float.IsFinite(x) || !float.IsFinite(y))
             throw new ArgumentException("Invalid UI viewport or pointer");
-        if (targets.IsEmpty || x<0 || y<0 || x>=width || y>=height) return 0;
+        if (targets.IsEmpty || x<0 || y<0 || x>=width || y>=height) return null;
         float scale=Math.Min(width/GameUI.Width,height/GameUI.Height);
         // Rectangular touch targets. Only buttons capture. Painter order
         // wins and a point outside a clip skips its entire subtree.
-        int skip=0,hit=0;
+        int skip=0;
+        var top=Focus(targets);
+        UiControl? hit=null;
         foreach (ref readonly var item in targets)
         {
             if (item.Action==Push)
@@ -58,13 +76,16 @@ internal readonly record struct UiTarget(UiRect Area,int Action)
             {
                 if (skip!=0) --skip;
             }
-            else if (skip==0 && item.Contains(x,y,width,height,scale)) hit=item.Action;
+            else if (skip==0 && (top.Mode!=UiInputMode.Modal ||
+                top.Owner==item.Control.Owner && top.Script==item.Control.Script) &&
+                item.Contains(x,y,width,height,scale)) hit=item.Control with {Action=item.Action};
         }
         return hit;
     }
 }
 
-internal readonly record struct UiSource(ulong Owner,ulong Script,int Action);
+internal readonly record struct UiSource(ulong Owner,ulong Script,int Action,string Element="",UiInputMode Mode=default,
+    bool OwnsKeyboard=false);
 
 // One of two frames reserved at startup. No references to script code,
 // borrowed characters, or caller-owned command data survive a callback.
@@ -75,7 +96,8 @@ internal sealed partial class UiFrame(GameActions actions)
     private readonly char[] text=new char[GameUI.TextLimit];
     private readonly UiTarget[] targets=new UiTarget[GameUI.CommandLimit];
     private int cost,count,units,buttons,depth,regions;
-    internal ReadOnlySpan<UiTarget> Targets=>targets.AsSpan(0,buttons==0 ? 0 : regions);
+    private bool modal;
+    internal ReadOnlySpan<UiTarget> Targets=>targets.AsSpan(0,buttons==0 && !modal ? 0 : regions);
     private ulong owner,script;
     private UiSummary? summary;
     internal ulong Tick { get; private set; }
@@ -87,6 +109,7 @@ internal sealed partial class UiFrame(GameActions actions)
         reflow?.Reset();
         Tick=tick;
         cost=count=units=buttons=depth=regions=0;
+        modal=false;
         summary=null;
     }
 
@@ -110,11 +133,19 @@ internal sealed partial class UiFrame(GameActions actions)
         sources[count++]=new(owner,script,action);
     }
 
-    internal void Push(UiRect area)
+    internal void Push(UiRect area,bool capture=false)
     {
         if (depth==GameUI.ClipLimit) throw new InvalidOperationException("UI clip nesting limit exceeded");
         Append(new UiCommand(area,UiShape.Clip));
-        targets[regions++]=new(area,UiTarget.Push);
+        // A message or a loading screen may be modal without a button.
+        // Keep ownership on its existing clip, without adding a fake hit.
+        if (capture)
+        {
+            modal=true;
+            sources[count-1]=new(owner,script,0,"",UiInputMode.Modal);
+            targets[regions++]=new(area,UiTarget.Push,new(owner,script,"",0,UiInputMode.Modal));
+        }
+        else targets[regions++]=new(area,UiTarget.Push);
         ++depth;
     }
 
@@ -185,18 +216,24 @@ internal sealed partial class UiFrame(GameActions actions)
     }
 
     internal void Button(UiRect area,int action,ReadOnlySpan<char> caption,float size,UiColor ink,
-                         UiColor fill,float radius,UiFont font,float stroke,UiColor edge)
+                         UiColor fill,float radius,UiFont font,float stroke,UiColor edge,
+                         string element="",UiInputMode mode=UiInputMode.Shared,bool field=false,bool rtl=false,
+                         bool ownsKeyboard=false)
     {
-        if (area.Width<=0 || area.Height<=0 || (ink.Rgba&255)==0 || caption.IsWhiteSpace())
+        if (area.Width<=0 || area.Height<=0 || (ink.Rgba&255)==0 || !field && caption.IsWhiteSpace())
             throw new ArgumentException("A button requires nonzero area and a visible caption");
-        actions.Validate(new(0,ButtonState.Mask(action)));
+        if (!field) actions.Validate(action);
+        if (!Enum.IsDefined(mode) || !GameActions.ValidText(element,1024))
+            throw new ArgumentException("Invalid control identity or input mode");
         // Validate both commands before either becomes visible, even if a
         // script catches an exception and continues composing the same frame.
         if (commands.Length-cost<2) throw new InvalidOperationException("UI button exceeds command capacity");
-        var label=MakeLabel(area,caption,size,ink,font,UiAlign.Center,false,false);
+        var align=field ? (rtl ? UiAlign.Right : UiAlign.Left) : UiAlign.Center;
+        var label=MakeLabel(area,caption,size,ink,font,align,false,rtl);
         Shape(area,UiShape.Panel,fill,fill,edge,radius,stroke,0);
         Write(label,caption,action);
-        targets[regions++]=new(area,action);
+        sources[count-1]=new(owner,script,action,element,mode,ownsKeyboard);
+        targets[regions++]=new(area,action,new UiControl(owner,script,element,action,mode){OwnsKeyboard=ownsKeyboard});
         ++buttons;
     }
 
@@ -214,6 +251,12 @@ internal sealed partial class UiFrame(GameActions actions)
             hash=Mix(hash,source.Owner);
             hash=Mix(hash,source.Script);
             hash=Mix(hash,(uint)source.Action);
+            if (source.Element.Length!=0 || source.Mode!=UiInputMode.Shared)
+            {
+                hash=Mix(hash,(uint)source.Mode|(source.OwnsKeyboard ? 0x100u : 0));
+                hash=Mix(hash,(uint)source.Element.Length);
+                foreach (char c in source.Element) hash=Mix(hash,c);
+            }
         }
         foreach (var c in Text) hash=Mix(hash,c);
         var result=new UiSummary(Tick,hash,count,units,buttons);
@@ -233,7 +276,8 @@ internal sealed partial class UiFrame(GameActions actions)
             destination[i]=new(source.Owner,source.Script,source.Action,cmd.Kind,
                 new(cmd.X,cmd.Y,cmd.Width,cmd.Height,cmd.Anchor),new(cmd.Top),new(cmd.Bottom),
                 new(cmd.Edge),cmd.Radius,cmd.Stroke,cmd.Value,(UiFont)(cmd.Flags&3),cmd.Align,
-                (cmd.Flags&4)!=0,(cmd.Flags&8)!=0,new string(text,(int)cmd.First,(int)cmd.Count));
+                (cmd.Flags&4)!=0,(cmd.Flags&8)!=0,new string(text,(int)cmd.First,(int)cmd.Count))
+                {Element=source.Element,Mode=source.Mode,OwnsKeyboard=source.OwnsKeyboard};
         }
         return length;
     }

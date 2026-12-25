@@ -150,6 +150,8 @@ internal sealed partial class WorldView
 
     private void ResetRate()
     {
+        lastDelivered=null;
+        InputBaseline=session.Player.Stream.LatestInput;
         rateStart=statsTime=0;
         rateFrames=0;
         Rate=0;
@@ -187,7 +189,10 @@ internal sealed partial class WorldView
             string shading=p.LightingMode==LightingPath.PathTracing ? $"{PathSamples} spp" :
                 Settings.Shading==Shading.Lit ? $"Lit · {Settings.Quality}" : Settings.Shading.ToString();
             var cost=p.GpuMs<0 ? "" : $"GI passes     {p.Passes.IndirectMs:0.00} ms     Shading     {p.Passes.ShadingMs:0.00} ms\n";
+            var cadence=Delivery.Cadence;
             stats.Text=$"{shading}     {p.Resolution(renderWidth,renderHeight)}     {pace}\n{p.Lighting}\n"+
+                $"Output     {Display.Description}     Target     {FrameLimit} fps     Play     {SampleLimit} states/s\n"+
+                (running ? $"Limited ticks     {cadence.LimitedTicks}     Missed samples     {cadence.MissedSamples}     Clock drops     {cadence.DroppedTicks}\n" : "")+
                 $"GPU     {p.GpuTime}      VRAM allocated     {p.Allocated/1048576d:0} MiB\n"+cost+
                 $"Worker     {LastDrawMs:0.00} ms     Bitmap     {LastTransferMs:0.00} ms\n"+
                 $"Prepare     {p.PreparationMs:0.00} ms     Fence     {p.FenceMs:0.00} ms\n"+

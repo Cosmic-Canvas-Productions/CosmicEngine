@@ -1,0 +1,352 @@
+; FBX 7.4.0 project file
+FBXHeaderExtension: {
+    FBXHeaderVersion: 1003
+    FBXVersion: 7400
+}
+GlobalSettings: {
+    Properties70: {
+        P: "UnitScaleFactor", "double", "Number", "",100
+    }
+}
+Objects: {
+    Geometry: 1, "Geometry::Card", "Mesh" {
+        Vertices: *9 { a: 0,0,0,1,0,0,0,1,0 }
+        PolygonVertexIndex: *3 { a: 0,1,-3 }
+        LayerElementUV: 0 {
+            Version: 101
+            Name: "UVSet"
+            MappingInformationType: "ByPolygonVertex"
+            ReferenceInformationType: "IndexToDirect"
+            UV: *6 { a: 0,0,1,0,0,1 }
+            UVIndex: *3 { a: 0,1,2 }
+        }
+        LayerElementMaterial: 0 {
+            Version: 101
+            Name: ""
+            MappingInformationType: "AllSame"
+            ReferenceInformationType: "IndexToDirect"
+            Materials: *1 { a: 0 }
+        }
+        Layer: 0 {
+            Version: 100
+            LayerElement: {
+                Type: "LayerElementUV"
+                TypedIndex: 0
+            }
+            LayerElement: {
+                Type: "LayerElementMaterial"
+                TypedIndex: 0
+            }
+        }
+    }
+    Model: 2,"Model::Banner","Mesh" {
+        Version: 232
+    }
+    Material: 3, "Material::Physical", "" {
+        Version: 102
+        ShadingModel: "Unknown"
+        Properties70: {
+            P: "3dsMax|ClassIDa","int","","A",-246079949
+            P: "3dsMax|ClassIDb","int","","A",939201335
+            P: "3dsMax|Parameters|base_color","Color","","A",0.3,0.6,0.2
+            P: "3dsMax|Parameters|base_weight","Number","","A",0.7
+            P: "3dsMax|Parameters|specular_roughness","Number","","A",0.25
+            P: "3dsMax|Parameters|base_metalness","Number","","A",0.1
+            P: "3dsMax|Parameters|specular_color","Color","","A",0.4,0.5,0.9
+            P: "3dsMax|Parameters|specular_weight","Number","","A",0.6
+            P: "3dsMax|Parameters|specular_ior","Number","","A",1.6
+            P: "3dsMax|Parameters|transmission_weight","Number","","A",0
+            P: "3dsMax|Parameters|coat_weight","Number","","A",0
+            P: "3dsMax|Parameters|coat_roughness","Number","","A",0.3
+            P: "3dsMax|Parameters|fuzz_color","Color","","A",0.1,0.2,0.3
+            P: "3dsMax|Parameters|fuzz_weight","Number","","A",0.5
+            P: "3dsMax|Parameters|fuzz_roughness","Number","","A",0.35
+            P: "3dsMax|Parameters|emission_color","Color","","A",0.13,0.37,0.45
+            P: "3dsMax|Parameters|emission_weight","Number","","A",0.33
+            P: "3dsMax|Parameters|emission_luminance","Number","","A",2.75
+            P: "3dsMax|Parameters|thin_film_weight","Number","","A",0.35
+            P: "3dsMax|Parameters|thin_film_thickness","Number","","A",0.125
+            P: "3dsMax|Parameters|thin_film_ior","Number","","A",1.55
+            P: "3dsMax|Parameters|specular_roughness_anisotropy","Number","","A",-0.35
+            P: "3dsMax|Parameters|geometry_opacity","Number","","A",1
+        }
+    }
+    AnimationStack: 100, "AnimStack::Pigment", "" {
+        Properties70: {
+            P: "LocalStart", "KTime", "Time", "",-23093079000
+            P: "LocalStop", "KTime", "Time", "",46186158000
+        }
+    }
+    AnimationLayer: 101,"AnimLayer::Pass","" {
+        Properties70: {
+            P: "Weight", "Number", "", "A",100
+            P: "BlendMode", "enum", "", "",0
+        }
+    }
+    Video: 5, "Video::Band","Clip" {
+        Type: "Clip"
+        FileName: "Band.png"
+        RelativeFilename: "Band.png"
+        Content: , "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAEklEQVR4nGP4z8DQgIwZSBcAADo5F/HBJPkJAAAAAElFTkSuQmCC"
+    }
+    Texture: 4, "Texture::Band","" {
+        Type: "TextureVideoClip"
+        FileName: "Band.png"
+        RelativeFilename: "Band.png"
+        Properties70: {
+            P: "Translation","Vector3D","Vector","A",0,0,0
+            P: "Scaling","Vector3D","Vector","A",-1.6,2.4,1
+            P: "Rotation","Vector3D","Vector","A",-11,6,37
+            P: "TextureRotationPivot","Vector3D","Vector","A",0.5,-0.35,0
+            P: "TextureScalingPivot","Vector3D","Vector","A",0.1,0.2,0
+            P: "UVSwap","bool","","A",1
+            P: "UVSet","KString","","","UVSet"
+        }
+    }
+    AnimationCurveNode: 201, "AnimCurveNode::base_color","" {
+        Properties70: {
+            P: "d|X","Number","","A",0.3
+            P: "d|Y","Number","","A",0.6
+            P: "d|Z","Number","","A",0.2
+        }
+    }
+    AnimationCurveNode: 205, "AnimCurveNode::base_weight","" {
+        Properties70: {
+            P: "d|base_weight","Number","","A",0.7
+        }
+    }
+    AnimationCurveNode: 206, "AnimCurveNode::specular_roughness","" {
+        Properties70: {
+            P: "d|specular_roughness","Number","","A",0.25
+        }
+    }
+    AnimationCurveNode: 207, "AnimCurveNode::base_metalness","" {
+        Properties70: {
+            P: "d|base_metalness","Number","","A",0.1
+        }
+    }
+    AnimationCurveNode: 208, "AnimCurveNode::specular_color","" {
+        Properties70: {
+            P: "d|X","Number","","A",0.4
+            P: "d|Y","Number","","A",0.5
+            P: "d|Z","Number","","A",0.9
+        }
+    }
+    AnimationCurveNode: 209, "AnimCurveNode::specular_weight","" {
+        Properties70: {
+            P: "d|specular_weight","Number","","A",0.6
+        }
+    }
+    AnimationCurveNode: 210, "AnimCurveNode::specular_ior","" {
+        Properties70: {
+            P: "d|specular_ior","Number","","A",1.6
+        }
+    }
+    AnimationCurveNode: 212, "AnimCurveNode::transmission_weight","" {
+        Properties70: {
+            P: "d|transmission_weight","Number","","A",0
+        }
+    }
+    AnimationCurveNode: 213, "AnimCurveNode::coat_weight","" {
+        Properties70: {
+            P: "d|coat_weight","Number","","A",0
+        }
+    }
+    AnimationCurveNode: 214, "AnimCurveNode::coat_roughness","" {
+        Properties70: {
+            P: "d|coat_roughness","Number","","A",0.3
+        }
+    }
+    AnimationCurveNode: 215, "AnimCurveNode::fuzz_color","" {
+        Properties70: {
+            P: "d|X","Number","","A",0.1
+            P: "d|Y","Number","","A",0.2
+            P: "d|Z","Number","","A",0.3
+        }
+    }
+    AnimationCurveNode: 216, "AnimCurveNode::fuzz_weight","" {
+        Properties70: {
+            P: "d|fuzz_weight","Number","","A",0.5
+        }
+    }
+    AnimationCurveNode: 217, "AnimCurveNode::fuzz_roughness","" {
+        Properties70: {
+            P: "d|fuzz_roughness","Number","","A",0.35
+        }
+    }
+    AnimationCurveNode: 218, "AnimCurveNode::emission_color","" {
+        Properties70: {
+            P: "d|X","Number","","A",0.13
+            P: "d|Y","Number","","A",0.37
+            P: "d|Z","Number","","A",0.45
+        }
+    }
+    AnimationCurveNode: 219, "AnimCurveNode::emission_weight","" {
+        Properties70: {
+            P: "d|emission_weight","Number","","A",0.33
+        }
+    }
+    AnimationCurveNode: 220, "AnimCurveNode::emission_luminance","" {
+        Properties70: {
+            P: "d|emission_luminance","Number","","A",2.75
+        }
+    }
+    AnimationCurveNode: 222, "AnimCurveNode::thin_film_weight","" {
+        Properties70: {
+            P: "d|thin_film_weight","Number","","A",0.35
+        }
+    }
+    AnimationCurveNode: 223, "AnimCurveNode::thin_film_thickness","" {
+        Properties70: {
+            P: "d|thin_film_thickness","Number","","A",0.125
+        }
+    }
+    AnimationCurveNode: 224, "AnimCurveNode::thin_film_ior","" {
+        Properties70: {
+            P: "d|thin_film_ior","Number","","A",1.55
+        }
+    }
+    AnimationCurveNode: 225, "AnimCurveNode::specular_roughness_anisotropy","" {
+        Properties70: {
+            P: "d|specular_roughness_anisotropy","Number","","A",-0.35
+        }
+    }
+    AnimationCurveNode: 227, "AnimCurveNode::geometry_opacity","" {
+        Properties70: {
+            P: "d|geometry_opacity","Number","","A",1
+        }
+    }
+    AnimationCurve: 202, "AnimCurve::", "" {
+        Default: 0.375
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 0.375,0.875,0.125,0.25 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurve: 203, "AnimCurve::", "" {
+        Default: 0.5
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 0.5,0.75,0.35,0.625 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurve: 204, "AnimCurve::", "" {
+        Default: 0.125
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 0.125,0.5,0.8,0.2 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurve: 211, "AnimCurve::", "" {
+        Default: 1.45
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 1.45,1.65,1.5,2.35 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurve: 221, "AnimCurve::", "" {
+        Default: 1.85
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 1.85,5.75,1.5,2.25 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurve: 226, "AnimCurve::", "" {
+        Default: -0.4
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: -0.4,0.65,-0.3,0.55 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+}
+Connections: {
+    C: "OO",2,0
+    C: "OO",1,2
+    C: "OO",3,2
+    C: "OO",101,100
+    C: "OO",5,4
+    C: "OP",4,3,"3dsMax|Parameters|base_color"
+    C: "OO",201,101
+    C: "OP",201,3,"3dsMax|Parameters|base_color"
+    C: "OP",202,201,"d|X"
+    C: "OP",203,201,"d|Y"
+    C: "OP",204,201,"d|Z"
+    C: "OO",205,101
+    C: "OP",205,3,"3dsMax|Parameters|base_weight"
+    C: "OP",202,205,"d|base_weight"
+    C: "OO",206,101
+    C: "OP",206,3,"3dsMax|Parameters|specular_roughness"
+    C: "OP",203,206,"d|specular_roughness"
+    C: "OO",207,101
+    C: "OP",207,3,"3dsMax|Parameters|base_metalness"
+    C: "OP",204,207,"d|base_metalness"
+    C: "OO",208,101
+    C: "OP",208,3,"3dsMax|Parameters|specular_color"
+    C: "OP",204,208,"d|X"
+    C: "OP",202,208,"d|Y"
+    C: "OP",203,208,"d|Z"
+    C: "OO",209,101
+    C: "OP",209,3,"3dsMax|Parameters|specular_weight"
+    C: "OP",203,209,"d|specular_weight"
+    C: "OO",210,101
+    C: "OP",210,3,"3dsMax|Parameters|specular_ior"
+    C: "OP",211,210,"d|specular_ior"
+    C: "OO",212,101
+    C: "OP",212,3,"3dsMax|Parameters|transmission_weight"
+    C: "OP",204,212,"d|transmission_weight"
+    C: "OO",213,101
+    C: "OP",213,3,"3dsMax|Parameters|coat_weight"
+    C: "OP",202,213,"d|coat_weight"
+    C: "OO",214,101
+    C: "OP",214,3,"3dsMax|Parameters|coat_roughness"
+    C: "OP",203,214,"d|coat_roughness"
+    C: "OO",215,101
+    C: "OP",215,3,"3dsMax|Parameters|fuzz_color"
+    C: "OP",203,215,"d|X"
+    C: "OP",204,215,"d|Y"
+    C: "OP",202,215,"d|Z"
+    C: "OO",216,101
+    C: "OP",216,3,"3dsMax|Parameters|fuzz_weight"
+    C: "OP",204,216,"d|fuzz_weight"
+    C: "OO",217,101
+    C: "OP",217,3,"3dsMax|Parameters|fuzz_roughness"
+    C: "OP",202,217,"d|fuzz_roughness"
+    C: "OO",218,101
+    C: "OP",218,3,"3dsMax|Parameters|emission_color"
+    C: "OP",202,218,"d|X"
+    C: "OP",203,218,"d|Y"
+    C: "OP",204,218,"d|Z"
+    C: "OO",219,101
+    C: "OP",219,3,"3dsMax|Parameters|emission_weight"
+    C: "OP",202,219,"d|emission_weight"
+    C: "OO",220,101
+    C: "OP",220,3,"3dsMax|Parameters|emission_luminance"
+    C: "OP",221,220,"d|emission_luminance"
+    C: "OO",222,101
+    C: "OP",222,3,"3dsMax|Parameters|thin_film_weight"
+    C: "OP",203,222,"d|thin_film_weight"
+    C: "OO",223,101
+    C: "OP",223,3,"3dsMax|Parameters|thin_film_thickness"
+    C: "OP",204,223,"d|thin_film_thickness"
+    C: "OO",224,101
+    C: "OP",224,3,"3dsMax|Parameters|thin_film_ior"
+    C: "OP",211,224,"d|thin_film_ior"
+    C: "OO",225,101
+    C: "OP",225,3,"3dsMax|Parameters|specular_roughness_anisotropy"
+    C: "OP",226,225,"d|specular_roughness_anisotropy"
+    C: "OO",227,101
+    C: "OP",227,3,"3dsMax|Parameters|geometry_opacity"
+    C: "OP",202,227,"d|geometry_opacity"
+}

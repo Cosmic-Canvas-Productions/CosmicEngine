@@ -24,8 +24,10 @@ struct Push {
     float vertexRadius, invApothem, rotation, sectors, side;
     uint32_t block;
     glm::vec4 interval;
+    float farClip;
+    uint32_t orthographic;
 };
-static_assert(sizeof(Push) == 80 && offsetof(Push,side) == 56);
+static_assert(sizeof(Push) == 88 && offsetof(Push,side) == 56);
 } // namespace
 
 void DefocusTargets::allocate(TargetBatch& device, VkExtent2D size, RayQuality quality) {
@@ -116,9 +118,9 @@ void Defocus::record(VkCommandBuffer cmd, VkDescriptorSet set, uint32_t operatio
     const float radius = iris.circumradius();
     const float limit = quality == RayQuality::Balanced ? 24.f : quality == RayQuality::High ? 48.f : 64.f;
     Push push{{size.width,size.height},{1.f/extent.width,1.f/extent.height},float(targets.scale),
-        photography::pupilScale(view.apertureRadius,view.verticalFovRadians,float(size.height)),1/view.focusDistance,
+        view.apertureRadius*.5f*size.height/view.imageHalfHeight(float(size.width)/size.height),1/view.focusDistance,
         limit,{stretch,1/stretch},radius,iris.blades ? 1/(radius*std::cos(pi/iris.blades)) : 1,
-        iris.rotation,iris.blades/(2*pi),operation == 1 ? -1.f : 1.f,targets.scale,{}};
+        iris.rotation,iris.blades/(2*pi),operation == 1 ? -1.f : 1.f,targets.scale,{},view.farClip,uint32_t(view.orthographicHeight>0)};
     vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,0,nullptr);
     if (operation == 0) {
         vkCmdPushConstants(cmd,layout,stages,0,sizeof(push),&push);

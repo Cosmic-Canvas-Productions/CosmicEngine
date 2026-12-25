@@ -35,6 +35,22 @@ void hierarchyTests() {
     tree.validate(vertices,indices);
     require(tree.roots.size() == 2 && tree.depth <= TriangleHierarchy::stackDepth &&
             tree.triangles.size() == indices.size()/3, "Improper triangle hierarchy");
+    // Re-encoding every coordinate in different units preserves
+    // partition costs, even when individual areas cannot fit in a float.
+    for (float unit:{0x1p-100f,0x1p-70f,0x1p70f,0x1p100f}) {
+        auto scaled=vertices;
+        for (auto& vertex:scaled) vertex.position*=unit;
+        const auto other=TriangleHierarchy::build(scaled,indices,meshes);
+        other.validate(scaled,indices);
+        require(other.depth==tree.depth && other.nodes.size()==tree.nodes.size() &&
+                other.triangles==tree.triangles,"Local units changed triangle partitions");
+    }
+    for (float unsafe:{std::numeric_limits<float>::max(),std::numeric_limits<float>::infinity(),
+                       std::numeric_limits<float>::quiet_NaN()}) {
+        auto broken=vertices;
+        broken.front().position.z=unsafe;
+        reject([&] { TriangleHierarchy::build(broken,indices,meshes); });
+    }
     auto invalid = [&](auto damage) {
         auto copy = tree;
         damage(copy);

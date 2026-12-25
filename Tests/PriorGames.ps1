@@ -1,31 +1,34 @@
 # Run only with trusted engine, gameplay and historical check sources.
 # Prepare a new private fixture or verify a previously prepared, unused one.
 #requires -Version 7.4
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName='Run')]
 param(
     [Parameter(Mandatory)] [string] $TrustedHistory,
-    [Parameter(Mandatory)] [string] $OutputDirectory,
-    [string] $TrustedKit,
-    [switch] $UsePreparedInputs,
-    [switch] $InputsOnly
+    [Parameter(Mandatory,ParameterSetName='Run')] [string] $OutputDirectory,
+    [Parameter(ParameterSetName='Run')] [string] $TrustedKit,
+    [Parameter(ParameterSetName='Run')] [switch] $UsePreparedInputs,
+    [Parameter(ParameterSetName='Run')] [switch] $InputsOnly,
+    [Parameter(Mandatory,ParameterSetName='Inspect')] [switch] $CheckOnly
 )
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 $history=(Get-Item -LiteralPath $TrustedHistory).FullName
 $baseline=(Get-Item -LiteralPath "$history/Phase1B/Legacy").FullName
-$out=[IO.Path]::TrimEndingDirectorySeparator($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory))
-if (!$InputsOnly -and !$TrustedKit) { throw 'Supply a trusted Studio installation.' }
-$kit=if ($TrustedKit) { (Get-Item -LiteralPath $TrustedKit).FullName }
-foreach ($inputRoot in @($history,$kit)) {
-    if (!$inputRoot) { continue }
-    $prefix=[IO.Path]::TrimEndingDirectorySeparator($inputRoot)+[IO.Path]::DirectorySeparatorChar
-    if ($out -eq $inputRoot -or $out.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)) {
-        throw 'Choose a private destination outside the history and installation.'
+if (!$CheckOnly) {
+    $out=[IO.Path]::TrimEndingDirectorySeparator($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory))
+    if (!$InputsOnly -and !$TrustedKit) { throw 'Supply a trusted Studio installation.' }
+    $kit=if ($TrustedKit) { (Get-Item -LiteralPath $TrustedKit).FullName }
+    foreach ($inputRoot in @($history,$kit)) {
+        if (!$inputRoot) { continue }
+        $prefix=[IO.Path]::TrimEndingDirectorySeparator($inputRoot)+[IO.Path]::DirectorySeparatorChar
+        if ($out -eq $inputRoot -or $out.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Choose a private destination outside the history and installation.'
+        }
     }
-}
-for ($parent=[IO.DirectoryInfo]::new($out); $parent; $parent=$parent.Parent) {
-    if ($parent.Exists -and $parent.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-        throw 'Use an ordinary output path.'
+    for ($parent=[IO.DirectoryInfo]::new($out); $parent; $parent=$parent.Parent) {
+        if ($parent.Exists -and $parent.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw 'Use an ordinary output path.'
+        }
     }
 }
 $games='Moonwake','Sunspire'
@@ -57,7 +60,52 @@ foreach ($name in 'Moonwake','Sunspire','Starline') {
         Add-LegacyInput ([IO.Path]::GetRelativePath($baseline,$item.FullName))
     }
 }
-if ($files.Count -ne 113) { throw 'Unexpected historical payload count.' }
+if ($files.Count -lt 113) {throw [IO.FileNotFoundException]::new('Incomplete historical payload. Expected 113 files.')}
+if ($files.Count -gt 113) {throw 'Unexpected historical payload count.'}
+if ($CheckOnly) {
+    # Never execute a historic program or copy its files during an inventory.
+    # Hashes on unpinned references identify the inputs, without claiming that
+    # their original publication or compatibility has been independently proven.
+    $references=[ordered]@{}
+    function Add-LegacyReference([string]$Relative,[string]$Expected) {
+        $path=Join-Path $history $Relative
+        $info=Get-Item -LiteralPath $path -Force
+        if ($info.PSIsContainer -or $info.Attributes -band [IO.FileAttributes]::ReparsePoint -or !$info.Length) {
+            throw "Expected a nonempty regular file $Relative"
+        }
+        $digest=(Get-FileHash -LiteralPath $path).Hash
+        if ($Expected -and $digest -cne $Expected) { throw "Historical capture changed $Relative" }
+        $references.Add($Relative,$digest)
+    }
+    foreach ($route in 'west','east','recovery') {
+        $expected='Trace.csv','Input.json'
+        if ($route -ne 'recovery') { $expected+='Sunspire.creplay','Restored.csv' }
+        foreach ($name in $expected) { Add-LegacyReference "core270/Run4/${route}1/$name" }
+    }
+    $frames=@((Get-Content -LiteralPath "$PSScriptRoot/SunspireFrames.json" -Raw | ConvertFrom-Json).frames)
+    if ($frames.Count -ne 14 -or @($frames.file | Sort-Object -Unique).Count -ne 14) {
+        throw 'Expected fourteen distinct Sunspire reference captures.'
+    }
+    foreach ($frame in $frames) {
+        Add-LegacyReference "core270/Run4/Review1/$($frame.file)" $frame.historic
+    }
+    foreach ($name in 'Recorded.creplay','Replay.png') { Add-LegacyReference "core270/Run4/Render1/$name" }
+    foreach ($name in 'Player.creplay','Playback.png') { Add-LegacyReference "Windows-284/StudioKit/Moonwake/$name" }
+    foreach ($name in 'Continuous','Daybreak','InFlight','Jump','Tide') {
+        Add-LegacyReference "core270/Run4/PlaySaves1/$name.png"
+    }
+    foreach ($slot in 'Visits','Whole') {
+        $saved=@(Get-ChildItem -LiteralPath "$history/core270/Run4/PlaySaves1/$slot" -Recurse -File -Filter '*.csave')
+        if (!$saved.Count) { throw [IO.FileNotFoundException]::new("Missing historical $slot saves") }
+        foreach ($save in $saved) {
+            Add-LegacyReference ([IO.Path]::GetRelativePath($history,$save.FullName).Replace('\','/'))
+        }
+    }
+    return [pscustomobject]@{
+        source=$history;status='Available';projectFiles=$rows.Count;referenceImages=$frames.Count
+        manifest=$files['ProjectInputs.csv'];payload=$files;references=$references
+    }
+}
 if (!$UsePreparedInputs) {
     if (Test-Path -LiteralPath $out) { throw 'Choose a fresh workspace for legacy tests.' }
     $null=New-Item -ItemType Directory -Path $out

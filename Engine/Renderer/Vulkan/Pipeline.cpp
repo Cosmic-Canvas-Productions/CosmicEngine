@@ -13,8 +13,11 @@ namespace {
 // Standard material ABI. A pipeline can fold out candidate checks
 // (2701) and thin-sheet scattering (2702) independently and select
 // full-range camera targets (2703), local light shapes (2704) and raster
-// mesh-light quadrature (2705), material streaming (2706) and angular
-// sampling of compact emitters (2707).
+// mesh-light quadrature (2705), material streaming (2706), angular
+// sampling of compact emitters (2707), material/vertex features (2708)
+// the RGB transmission pass (2709), thin transmission queries (2710)
+// perspective interpolation of large UV sets (2711), and additional
+// physical layer masks (2712).
 // Some drivers include the entire specialization payload in the cache
 // key. Keep it independent of options that the shader does not read.
 struct ShaderOptions {
@@ -22,10 +25,15 @@ struct ShaderOptions {
     uint32_t values[features::count]{};
     VkSpecializationInfo info{0,entries,0,values};
 
-    ShaderOptions(const Device& device, std::span<const uint32_t> code) {
+    ShaderOptions(const RenderProfile& device, std::span<const uint32_t> code,bool transmissionPass=false) {
         const uint32_t options[] = {uint32_t(device.opaqueQueries),uint32_t(!device.thinSheets),
                                    uint32_t(device.cameraFormat == referenceFormat),uint32_t(device.localLights),
-                                   device.rasterLightSamples,device.streamTextures,uint32_t(device.angularEmitters)};
+                                   device.rasterLightSamples,device.streamTextures,uint32_t(device.angularEmitters),
+                                   uint32_t(device.extendedMaterials) | (uint32_t(device.vertexTints)<<1) |
+                                   (uint32_t(device.nativeTextures)<<2) | (uint32_t(device.clearcoatMaterials)<<3) |
+                                   device.attributeFlags | (device.nativeMaps<<8),
+                                   uint32_t(transmissionPass),uint32_t(device.transmissiveMaterials),
+                                   uint32_t(device.pullRasterUVs),device.additionalMaterialFeatures};
         static_assert(std::size(options) == features::count);
         const auto used = features::declared(code);
         for (uint32_t i = 0; i < features::count; ++i) {
@@ -57,14 +65,15 @@ struct Module {
 };
 }
 
-VkPipeline Device::computePipeline(VkPipelineLayout layout, std::span<const uint32_t> code, VkPipelineCreateFlags flags) {
+VkPipeline Device::computePipeline(VkPipelineLayout layout, std::span<const uint32_t> code, VkPipelineCreateFlags flags,
+                                   const RenderProfile* profile) {
     const Module module(handle, code);
     VkComputePipelineCreateInfo info{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     info.flags = flags;
     info.layout = layout;
     info.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0,
                   VK_SHADER_STAGE_COMPUTE_BIT, module.handle, "main"};
-    const ShaderOptions options(*this,code);
+    const ShaderOptions options(profile ? *profile : static_cast<const RenderProfile&>(*this),code);
     info.stage.pSpecializationInfo = options.data();
     VkPipeline pipeline{};
     VkPipelineCreationFeedback feedback{};
@@ -119,7 +128,7 @@ void validateDisplayShader(std::span<const uint32_t> code) {
 }
 
 VkPipeline Device::pipeline(VkPipelineLayout layout, VkFormat format, ShaderPair shaders, Raster pass,
-                            std::span<const VkFormat> targets) {
+                            std::span<const VkFormat> targets, VkPrimitiveTopology topology) {
     if (!targets.empty() && (pass != Raster::Display || targets.size() > gbufferFormats.size()))
         throw std::invalid_argument("Invalid fullscreen color targets");
     const bool shadow = pass == Raster::Shadow || pass == Raster::CutoutShadow;
@@ -129,10 +138,14 @@ VkPipeline Device::pipeline(VkPipelineLayout layout, VkFormat format, ShaderPair
     const bool scatter = pass == Raster::Scatter;
     const bool canvas = pass == Raster::Canvas;
     const bool scene = !scatter && !canvas && pass != Raster::Display && pass != Raster::Resolve && pass != Raster::Lighting;
-    const bool alphaBlend = pass == Raster::Blended || pass == Raster::Overlay;
+    const bool rgbOverlay = pass>=Raster::OverlayTransmissionR && pass<=Raster::OverlayTransmissionB;
+    const bool rgb = rgbOverlay || (pass>=Raster::TransmissionR && pass<=Raster::TransmissionB);
+    const uint32_t channel = rgb ? uint32_t(pass) -
+        uint32_t(rgbOverlay ? Raster::OverlayTransmissionR : Raster::TransmissionR) : 0;
+    const bool alphaBlend = pass == Raster::Blended || pass == Raster::Overlay || rgb;
     const bool mrt = pass == Raster::GBuffer || pass == Raster::Resolve;
     const bool reverseZ = age || pick || pass == Raster::GBuffer || pass == Raster::Visibility ||
-                          pass == Raster::CutoutVisibility || pass == Raster::Overlay;
+                          pass == Raster::CutoutVisibility || pass == Raster::Overlay || rgbOverlay;
     const Module vert(handle, pass == Raster::Shadow ? shaders.shadowVertex : shaders.vertex);
     std::optional<Module> frag;
     if (pass != Raster::Shadow) frag.emplace(handle, shaders.fragment);
@@ -142,31 +155,37 @@ VkPipeline Device::pipeline(VkPipelineLayout layout, VkFormat format, ShaderPair
          frag ? frag->handle : VK_NULL_HANDLE, "main"}
     };
 
-    const ShaderOptions options(*this,shaders.fragment);
+    const ShaderOptions vertexOptions(*this,pass == Raster::Shadow ? shaders.shadowVertex : shaders.vertex);
+    stages[0].pSpecializationInfo = vertexOptions.data();
+    const ShaderOptions options(*this,shaders.fragment,rgb);
     if (frag) stages[1].pSpecializationInfo = options.data();
     VkVertexInputBindingDescription binding{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
+    static_assert(offsetof(Vertex,uv1)==offsetof(Vertex,uv)+sizeof(glm::vec2));
     VkVertexInputAttributeDescription attributes[]{
         {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, position)},
         {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, normal)},
-        {2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Vertex, uv)}
+        {2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Vertex, uv)}
     };
     VkPipelineVertexInputStateCreateInfo inputs{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
-    if (scene) {
+    const bool pull=pullRasterUVs && (pass==Raster::Forward || pass==Raster::GBuffer ||
+                                       pass==Raster::Visibility || cutout || alphaBlend);
+    if (scene && !pull) {
         inputs.vertexBindingDescriptionCount = 1;
         inputs.pVertexBindingDescriptions = &binding;
         inputs.vertexAttributeDescriptionCount = age || shadow || pass == Raster::Visibility ? 1 :
                                                  (pass == Raster::Forward && shaders.shadowVertex.empty() ? 2 : 3);
         if (cutout) {
-            attributes[1] = {1, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Vertex,uv)};
+            attributes[1] = {1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Vertex,uv)};
             inputs.vertexAttributeDescriptionCount = 2;
         }
         inputs.pVertexAttributeDescriptions = attributes;
     }
     VkPipelineInputAssemblyStateCreateInfo assembly{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
-    assembly.topology = scatter ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-    const VkDynamicState states[]{VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    assembly.topology = scatter ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP : topology;
+    const VkDynamicState states[]{VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR,
+                                  VK_DYNAMIC_STATE_COLOR_WRITE_MASK_EXT};
     VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
-    dynamic.dynamicStateCount = 2;
+    dynamic.dynamicStateCount = rgb && setColorWriteMask ? 3 : 2;
     dynamic.pDynamicStates = states;
     VkPipelineViewportStateCreateInfo viewport{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
     viewport.viewportCount = viewport.scissorCount = 1;
@@ -194,6 +213,14 @@ VkPipeline Device::pipeline(VkPipelineLayout layout, VkFormat format, ShaderPair
         rgba.blendEnable = VK_TRUE;
         rgba.srcColorBlendFactor = rgba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
         rgba.dstColorBlendFactor = rgba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    } else if (rgb) {
+        // Premultiplied reflection + transmitted background. One masked
+        // draw per color preserves per-fragment composition order, even
+        // when a primitive overlaps itself. No dual-source blend feature.
+        rgba.blendEnable = VK_TRUE;
+        rgba.colorWriteMask = VK_COLOR_COMPONENT_R_BIT<<channel;
+        rgba.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+        rgba.dstColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
     } else if (alphaBlend) {
         rgba.blendEnable = VK_TRUE;
         rgba.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
@@ -203,7 +230,7 @@ VkPipeline Device::pipeline(VkPipelineLayout layout, VkFormat format, ShaderPair
     VkPipelineColorBlendStateCreateInfo blend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
     std::array<VkPipelineColorBlendAttachmentState, gbufferFormats.size()> attachments;
     attachments.fill(rgba);
-    if (mrt) targets = gbufferFormats;
+    if (mrt) targets = materialFormats(clearcoatMaterials,opticalLayers);
     if (targets.empty() && !shadow) targets = {&format, 1};
     blend.attachmentCount = uint32_t(targets.size());
     blend.pAttachments = attachments.data();

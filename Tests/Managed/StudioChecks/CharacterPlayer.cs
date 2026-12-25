@@ -23,10 +23,24 @@ internal static partial class Checks
             all.AppendData(SHA256.HashData(File.ReadAllBytes(Path.Combine(assets,"Levels","1.scene.json"))));
             levels=all.GetHashAndReset();
         }
-        all.AppendData("Cosmic.Export.Character.1"u8);
-        all.AppendData(levels);
-        all.AppendData(SHA256.HashData(File.ReadAllBytes(game.Assets)));
-        all.AppendData(SHA256.HashData(File.ReadAllBytes(game.Motion)));
+        using var accepted=Project.OpenCharacter(game.Id,game.Scene,game.Assets,game.Motion);
+        string[] dependencies;
+        if (game.Motion is {} pair)
+        {
+            all.AppendData("Cosmic.Export.Character.1"u8);
+            all.AppendData(levels);
+            all.AppendData(SHA256.HashData(File.ReadAllBytes(game.Assets)));
+            all.AppendData(SHA256.HashData(File.ReadAllBytes(pair)));
+            dependencies=[game.Assets,pair];
+        }
+        else
+        {
+            all.AppendData("Cosmic.Export.Character.Source.1"u8);
+            all.AppendData(levels);
+            all.AppendData(Convert.FromHexString(accepted.Library.Digest));
+            dependencies=Enumerable.Range(0,(int)accepted.Library.Files).Select(i=>
+                Path.Combine(assets,accepted.SourceAt((uint)i).Path)).ToArray();
+        }
         string expected=Convert.ToHexString(all.GetHashAndReset());
         await using var agent=await launch.Start(cancel);
         async Task<JsonElement> Query(string name,Dictionary<string,object?>? values=null,bool reject=false)
@@ -42,11 +56,11 @@ internal static partial class Checks
         var plan=await Query(inspect);
         var motion=plan.GetProperty("animation");
         Require(Read(plan,"sources")==expected && motion.GetProperty("slots").GetInt32()==(scenery ? 1 : 3) &&
-            (!plan.TryGetProperty("streamingDefaults",out var limits) || limits.ValueKind==JsonValueKind.Null),
+            plan.GetProperty("streamingDefaults").GetProperty("assetMiB").GetUInt32()>0,
             "Studio did not pin the character files and slot budget");
         string revision=Read(plan,"revision");
         var request=new Dictionary<string,object?> { ["revision"]=revision,["sources"]=expected };
-        foreach (string path in new[]{game.Motion,game.Assets})
+        foreach (string path in dependencies)
         {
             byte[] original=File.ReadAllBytes(path);
             try
@@ -54,16 +68,20 @@ internal static partial class Checks
                 var other=original.ToArray();
                 other[^1]^=1;
                 File.WriteAllBytes(path,other);
-                var changed=await Query(inspect);
-                Require(Read(changed,"revision")==revision && Read(changed,"sources")!=expected,
-                    "Changing a character file did not invalidate the export token");
+                if (game.EditableLibrary) await Query(inspect,reject:true);
+                else
+                {
+                    var changed=await Query(inspect);
+                    Require(Read(changed,"revision")==revision && Read(changed,"sources")!=expected,
+                        "Changing a character file did not invalidate the export token");
+                }
                 await Query(publish,request,true);
             }
             finally { File.WriteAllBytes(path,original); }
         }
         var invalid=new Dictionary<string,object?>(request)
         {
-            ["streaming"]=new { assetMiB=512,uploadMiB=512,gpuMiB=2048,preloadMiB=128 }
+            ["streaming"]=new { assetMiB=0,uploadMiB=512,gpuMiB=2048,preloadMiB=128 }
         };
         await Query(publish,invalid,true);
         Require(!Directory.Exists(game.ExportFolder) ||
@@ -75,7 +93,16 @@ internal static partial class Checks
             !File.GetAttributes(root).HasFlag(FileAttributes.ReparsePoint) &&
             Read(receipt,"revision")==revision && Read(receipt,"sources")==expected &&
             JsonElement.DeepEquals(motion,receipt.GetProperty("animation")),"Incorrect character receipt");
-        foreach (string path in new[]{game.Assets,game.Motion})
+        if (game.EditableLibrary)
+        {
+            using var shipped=Project.OpenCharacter(game.Id,game.Scene,Path.Combine(root,"Assets","Game.cpack"),
+                Path.Combine(root,"Assets","Game.crig"));
+            Require(shipped.Library.Packed && shipped.Library.Digest==accepted.Library.Digest &&
+                shipped.Character!.Parts.SequenceEqual(accepted.Character!.Parts) &&
+                shipped.Character.Clips.SequenceEqual(accepted.Character.Clips) &&
+                shipped.CharacterBounds()==accepted.CharacterBounds(),"The cooked character differs from its accepted sources");
+        }
+        else foreach (string path in dependencies)
             Require(File.ReadAllBytes(path).AsSpan().SequenceEqual(File.ReadAllBytes(
                 Path.Combine(root,"Assets",Path.GetFileName(path)))),"The exported character changed");
         string manifest=Path.Combine(root,"Game.cosmicbuild");

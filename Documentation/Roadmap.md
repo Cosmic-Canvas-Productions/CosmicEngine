@@ -107,7 +107,7 @@ Preserve the [existing rendering architecture](RenderingArchitecture.md) during 
 
 - Advanced global illumination, virtualized geometry and virtual texturing.
 - Terrain, vegetation, volumetric clouds, atmosphere and water.
-- Hair, skin, character shading, GPU-driven particles and visual effects.
+- Hair, skin, character shading and visual effects beyond the existing [GPU particle emitters](Particles.md).
 - Temporal reconstruction, upscaling, cinematic cameras and post-processing.
 
 **Milestone.** Demonstrate the visual gains in playable scenes, with image comparisons, frame times, memory costs and scalable quality settings across representative GPUs.

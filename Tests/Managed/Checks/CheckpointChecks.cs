@@ -335,6 +335,7 @@ internal static class Checkpoints
         var root = Directory.CreateDirectory(Path.Combine(directory,"Checkpoints " + Guid.NewGuid().ToString("N"))).FullName;
         var empty = Path.Combine(root,"Empty.scene.json");
         File.WriteAllText(empty,"{\"cosmicScene\":1,\"lastId\":\"0\",\"objects\":[]}");
+        SaveMigrationChecks.Run(root,empty);
         var scene = Path.Combine(root,"Delivery.scene.json");
         using (var author = Open(empty))
         {

@@ -1,10 +1,12 @@
 #include "Standard.hpp"
 #include <Assets/Material.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 
 #include "standardVS.h"
+#include "pulledStandardVS.h"
 #include "cacheOverlayVS.h"
 #include "standardPS.h"
 #include "voxelPS.h"
@@ -14,6 +16,7 @@
 #include "integrateVoxelsCS.h"
 #include "shadowVS.h"
 #include "cutoutShadowVS.h"
+#include "pulledCutoutShadowVS.h"
 #include "cutoutShadowPS.h"
 #include "skyPS.h"
 #include "rayLightingPS.h"
@@ -58,10 +61,16 @@
 #include "swcacheOverlayPS.h"
 #include "swrawCacheOverlayPS.h"
 #include "resolvePS.h"
+#include "resolvePSCoated.h"
+#include "resolvePSOptical.h"
 #include "lightingPS.h"
 #include "gbufferVS.h"
 #include "gbufferPoseVS.h"
+#include "pulledGBufferVS.h"
+#include "pulledGBufferPoseVS.h"
 #include "gbufferPS.h"
+#include "gbufferPSCoated.h"
+#include "gbufferPSOptical.h"
 
 namespace cosmic::standard {
 
@@ -74,31 +83,79 @@ void validateTable(std::span<const SceneMaterial> materials, uint32_t layers) {
         };
         if (!(p.x >= 0 && p.x < float(layers) && p.x == std::floor(p.x)))
             invalid("has no matching texture layer");
-        if (!(p.y >= 0 && p.y <= float(MaterialKind::leaf) && p.y == std::floor(p.y)))
+        if (!(p.y >= 0 && p.y <= float(MaterialKind::transmission) && p.y == std::floor(p.y)))
             invalid("has an unknown shading model");
         const auto kind = MaterialKind(uint32_t(p.y));
+        if (m.reflectanceLayer>SceneMaterial::maxReflectanceLayer ||
+            (m.reflectanceLayer && (kind==MaterialKind::unlit ||
+             (kind==MaterialKind::blend && p.z!=float(UnlitTexture::Disabled)))))
+            invalid("has an invalid independent specular layer");
+        if (!m.sampling.valid() || !glm::all(glm::greaterThanEqual(m.emission,glm::vec3(0))) ||
+            !glm::all(glm::lessThanEqual(m.emission,glm::vec3(65504))))
+            invalid("has invalid texture sampling or emission");
         const bool sheet = kind == MaterialKind::textile || kind == MaterialKind::leaf;
         if (sheet != m.thinSheet || (kind == MaterialKind::emitter) != m.emissive ||
             (kind == MaterialKind::glass) != m.pane || (kind == MaterialKind::decal) != m.decal ||
-            (m.pane || m.decal) != m.alphaBlend)
+            (kind == MaterialKind::blend) != m.sourceAlpha || (kind == MaterialKind::transmission) != m.transmission ||
+            (m.pane || m.decal || m.sourceAlpha || m.transmission) != m.alphaBlend)
             invalid("has mismatched visibility and shading flags");
+        if (m.transmission && (m.castShadow || (p.z!=0 && p.z!=1) || (p.z==1 && m.alphaCutoff!=0)))
+            invalid("has conflicting transmission, opacity or shadow flags");
+        const bool unlitMode=kind==MaterialKind::unlit || kind==MaterialKind::blend;
+        if (unlitMode) {
+            if (p.z!=float(UnlitTexture::Disabled) && p.z!=float(UnlitTexture::BaseColor) &&
+                p.z!=float(UnlitTexture::FrontColor))
+                invalid("has an unknown unlit texture mode");
+            if (p.z!=float(UnlitTexture::Disabled) &&
+                (m.castShadow || m.emission!=glm::vec3(0) || m.lightingLayer || (m.sourceAlpha && m.alphaCutoff!=0)))
+                invalid("mixes unlit base color with lighting, shadows or conflicting opacity");
+        }
         if (m.pane) {
             if (!(-p.z >= 1 && -p.z <= 3 && -p.w >= 0 && -p.w <= 10000))
                 invalid("has invalid glass parameters");
-        } else if (!(p.z >= 0 && p.z <= 1 && p.w == m.alphaCutoff && p.w >= 0 && p.w <= 1)) {
+        } else if (!((unlitMode || (p.z >= 0 && p.z <= 1)) && p.w == m.alphaCutoff && validAlphaCutoff(p.w))) {
             invalid("has invalid layer weight or coverage");
         }
     }
 }
 
 ShaderPair shaders(const Geometry& geometry) {
-    const auto gbuffer = geometry.deformation ? std::span<const uint32_t>(gbufferPoseVS)
-                                              : std::span<const uint32_t>(gbufferVS);
+    // Match RasterUV in Standard.slang. Untransformed inputs begin
+    // after UV0/1. Remapped inputs are indexed by material-local slot.
+    constexpr auto direct=12u;
+    const auto wide=std::ranges::any_of(geometry.uvRanges,[](const auto& range){ return range.stride>direct; });
+    // Vertex fetch resolves remapped inputs by local slot, so a palette
+    // using many raw channels can still fit the indexed interpolator.
+    // Samplers without a transform use UV0/1 plus up to six pairs.
+    // Extension textures and independent layer operands can both address
+    // higher untransformed sets, even on a plain diffuse material.
+    bool pull=wide && !geometry.nativeTextures;
+    if (!geometry.additionalUV.empty() && geometry.nativeTextures)
+        for (const auto& layer:geometry.nativeTextures->layers) {
+            if (!layer.active) continue;
+            const auto& inputs=layer.factors.transforms;
+            if (inputs.size()>direct || std::ranges::any_of(layer.expressions.steps,&TextureStep::direct) ||
+                (inputs.empty() && wide && (layer.factors.physical.mask || !layer.expressions.steps.empty()))) {
+                pull=true;
+                break;
+            }
+        }
+    using Shader=std::span<const uint32_t>;
+    const Shader vertex=pull ? Shader(pulledStandardVS) : Shader(standardVS);
+    const Shader gbuffer = geometry.deformation ?
+        (pull ? Shader(pulledGBufferPoseVS) : Shader(gbufferPoseVS)) :
+        (pull ? Shader(pulledGBufferVS) : Shader(gbufferVS));
+    const bool coated=geometry.usesClearcoat();
+    const bool optical=geometry.usesOpticalLayers();
+    const auto resolve=optical ? std::span<const uint32_t>(resolvePSOptical) :
+                       coated ? std::span<const uint32_t>(resolvePSCoated) : std::span<const uint32_t>(resolvePS);
+    const auto material=optical ? std::span<const uint32_t>(gbufferPSOptical) :
+                        coated ? std::span<const uint32_t>(gbufferPSCoated) : std::span<const uint32_t>(gbufferPS);
     return {
-        .vertex = standardVS,
+        .vertex = vertex,
         .fragment = standardPS,
         .shadowVertex = shadowVS,
-        .deferred = {resolvePS, lightingPS, gbuffer, gbufferPS},
+        .deferred = {resolve, lightingPS, gbuffer, material},
         .skyFragment = skyPS,
         .rays = {
             .lighting = rayLightingPS, .overlay = rayOverlayPS, .reference = referencePS,
@@ -113,7 +170,7 @@ ShaderPair shaders(const Geometry& geometry) {
             .groupedSharpSheet = groupedSharpSheetCS, .selectMotion = selectMotionCS,
             .groupedSharp = groupedSharpCS, .fixedEmitterReplay = true, .partitionedTriangles = true,
             .selectInvalidated = true, .groupedCoat = groupedCoatCS, .stationaryWithLinks = true,
-            .pairedSheetGather = true,
+            .pairedSheetGather = true, .surfaceMaterialMask = true,
         },
         .software = {
             .lighting = swrayLightingPS, .overlay = swrayOverlayPS, .reference = swreferencePS,
@@ -125,10 +182,11 @@ ShaderPair shaders(const Geometry& geometry) {
             .cacheInspector = swcacheInspectPS, .selectReceivers = selectReceiversCS,
             .stationaryIrradiance = true, .tracedSun = true, .voxelLighting = swrayVoxelLightingPS,
             .voxelOverlay = swrayVoxelOverlayPS, .stationaryWithLinks = true,
+            .surfaceMaterialMask = true,
         },
-        .cutoutShadowVertex = cutoutShadowVS,
+        .cutoutShadowVertex = pull ? Shader(pulledCutoutShadowVS) : Shader(cutoutShadowVS),
         .cutoutShadowFragment = cutoutShadowPS,
-        .cacheOverlayVertex = cacheOverlayVS,
+        .cacheOverlayVertex = pull ? vertex : Shader(cacheOverlayVS),
         .validateMaterials = validateTable,
         .streamTextures = true,
         .halfTextures = true,
@@ -137,6 +195,7 @@ ShaderPair shaders(const Geometry& geometry) {
         .packedPoseHistory = true,
         .motionVectors = true,
         .planarPoseHistory = true,
+        .pullRasterUVs = pull,
     };
 }
 
@@ -146,6 +205,11 @@ float layerIndex(uint32_t layer) {
     return float(layer);
 }
 
+float alphaThreshold(float value) {
+    if (!validAlphaCutoff(value)) throw std::invalid_argument("Alpha cutoff must be finite and nonnegative");
+    return value;
+}
+
 float unit(float value, const char* message) {
     if (!(value >= 0 && value <= 1)) throw std::invalid_argument(message);
     return value;
@@ -153,14 +217,14 @@ float unit(float value, const char* message) {
 
 SceneMaterial sheet(uint32_t layer, MaterialKind kind, Sheet settings) {
     const auto weight = unit(settings.transmission,"Sheet transmission must be in [0,1]");
-    const auto cutoff = unit(settings.cutoff,"Alpha cutoff must be in [0,1]");
+    const auto cutoff = alphaThreshold(settings.cutoff);
     return {{layerIndex(layer),float(kind),weight,cutoff},true,false,cutoff,true};
 }
 } // namespace
 
 SceneMaterial opaque(uint32_t layer, Surface settings) {
     const auto wettable = unit(settings.wettable,"Wettable fraction must be in [0,1]");
-    const auto cutoff = unit(settings.cutoff,"Alpha cutoff must be in [0,1]");
+    const auto cutoff = alphaThreshold(settings.cutoff);
     return {{layerIndex(layer),float(MaterialKind::opaque),wettable,cutoff},true,false,cutoff};
 }
 
@@ -180,6 +244,41 @@ SceneMaterial glass(uint32_t layer, ThinPane settings) {
 SceneMaterial decal(uint32_t layer, float opacity) {
     const auto weight = unit(opacity,"Decal opacity must be in [0,1]");
     return {{layerIndex(layer),float(MaterialKind::decal),weight,0},false,true,0,false,false,false,true};
+}
+
+SceneMaterial blend(uint32_t layer) {
+    SceneMaterial material{{layerIndex(layer),float(MaterialKind::blend),float(UnlitTexture::Disabled),0},false,true};
+    material.sourceAlpha=true;
+    return material;
+}
+
+SceneMaterial transmission(uint32_t layer,float cutoff,bool blend) {
+    alphaThreshold(cutoff);
+    if (blend && cutoff!=0) throw std::invalid_argument("Choose blending or a cutout for transmission");
+    SceneMaterial material{{layerIndex(layer),float(MaterialKind::transmission),blend ? 1.f : 0.f,cutoff},
+                           false,true,cutoff};
+    material.transmission=true;
+    return material;
+}
+
+SceneMaterial unlit(uint32_t layer,glm::vec3 radiance) {
+    if (!glm::all(glm::greaterThanEqual(radiance,glm::vec3(0))) ||
+        !glm::all(glm::lessThanEqual(radiance,glm::vec3(65504))))
+        throw std::invalid_argument("Invalid unlit surface radiance");
+    SceneMaterial material{{layerIndex(layer),float(MaterialKind::unlit),float(UnlitTexture::Disabled),0},false};
+    material.emission=radiance;
+    return material;
+}
+
+SceneMaterial unlitColor(uint32_t layer,float cutoff,bool transparent,UnlitTexture mode) {
+    alphaThreshold(cutoff);
+    if (transparent && cutoff!=0) throw std::invalid_argument("Choose blending or a cutout for unlit color");
+    if (mode!=UnlitTexture::BaseColor && mode!=UnlitTexture::FrontColor)
+        throw std::invalid_argument("Choose a texture mode for unlit color");
+    auto material=transparent ? blend(layer) : unlit(layer,glm::vec3(0));
+    material.parameters.z=float(mode);
+    material.parameters.w=material.alphaCutoff=cutoff;
+    return material;
 }
 
 SceneMaterial meshEmitter(uint32_t layer) {

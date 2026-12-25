@@ -27,7 +27,7 @@ internal sealed partial class OrbitAgent
         Ui(host.Profiler.Capture.Read,cancellationToken);
 
     [McpServerTool(Name="studio_profile_frames",ReadOnly=true,OpenWorld=false,UseStructuredContent=true)]
-    [Description("Read one primary view (scene or game) in a Studio Profiler capture. Get the ID from studio_profile_summary. Pass next as after, checking missed for overwritten frames. IntervalMs measures continuous Play deliveries and is zero otherwise. GPU values describe the reported submission. This cannot start or alter profiling.")]
+    [Description("Read one primary view (scene or game) in a Studio Profiler capture. Get the ID from studio_profile_summary. Pass next as after, checking missed for overwritten frames. IntervalMs tracks continuous Play deliveries. Delivery.Cadence distinguishes target-limited ticks, missed samples, clock drops and bitmap reuse. Delivery.Ui.Drawn is false if replaced and null while unknown. InputToCompositionMs ends at the Avalonia compositor, before physical scan-out. Read recent frames again after Stop for late UI results. This cannot start or alter profiling.")]
     public Task<FramePage> ProfileFrames(string view,string capture,CancellationToken cancellationToken,long after=0,int limit=16)=>
         Ui(()=>host.Profiler.Capture.Page(view,capture,after,limit),cancellationToken);
 
@@ -159,12 +159,12 @@ internal sealed partial class OrbitAgent
     },cancellationToken);
 
     [McpServerTool(Name="studio_assign",Destructive=true,OpenWorld=false,UseStructuredContent=true)]
-    [Description("Assign an Inspector reference using decimal ID strings. Choose material with zero-based index, mesh with matching slots, or object with script and field. Object zero clears a reference.")]
+    [Description("Assign an Inspector reference using decimal ID strings. Choose material with zero-based index, mesh with matching slots, or object or sound with script and field. Target zero clears an object or sound reference.")]
     public Task<Snapshot> Assign(string revision,string id,string kind,string target,CancellationToken cancellationToken,
         int index=0,string script="0",uint field=0)=>Ui(()=>
     {
         var type=kind switch {"mesh"=>RefKind.Mesh,"material"=>RefKind.Material,"object"=>RefKind.Object,
-            _=>throw new McpException("Choose mesh, material or object.")};
+            "sound"=>RefKind.Sound,_=>throw new McpException("Choose mesh, material, object or sound.")};
         ulong key=Numeric(id);
         if (type==RefKind.Material && (index<0 || Session.Project.Find(key).Mesh is not {} mesh || index>=mesh.Materials.Length))
             throw new McpException("Choose an existing material slot.");

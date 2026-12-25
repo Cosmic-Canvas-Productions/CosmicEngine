@@ -35,14 +35,14 @@ public sealed partial class Transit
         ui.Button(T(385,131,76,36),6,Muted?"Muted":"Sound",14,Muted?Gold:Mist,Slate,18,Medium,1,Fine);
         ui.Label(T(94,172,378,98),held?"Paused":end?(Won?"Daybreak":"Dusk"):"Starline",75,Pearl,Bold);
         ui.Label(T(99,266,369,46),held?"The train will wait for you.":end?
-            (Won?(Stars==36?"Every star made it home.":"You lit the way home."):(Hits==3?"Three impacts stopped the run.":"You need 24 stars to arrive.")):
+            (Won?(Stars==crew.Stars.Count?"Every star made it home.":"You lit the way home."):(Hits==3?"Three impacts stopped the run.":missedGoal)):
             "Carry the stars to First Light.",21,Mist,Medium);
         ui.Panel(T(99,332,359,1),Fine);
         if(held || end)
         {
             ui.Label(T(99,350,158,28),"PILOT STARS",14,accent,Bold);
             ui.Counter(T(97,380,165,48),Stars,36,Pearl,UiAlign.Left);
-            ui.Counter(T(149,385,98,36),"/36",22,Mist,UiAlign.Left);
+            ui.Counter(T(149,385,98,36),totalText,22,Mist,UiAlign.Left);
             ui.Label(T(282,350,174,28),"SCORE",14,Gold,Bold);
             ui.Counter(T(280,380,174,48),Score,36,Pearl,UiAlign.Left);
             ui.Label(T(99,439,155,30),"Best run",17,Mist,Medium);
@@ -56,7 +56,7 @@ public sealed partial class Transit
             {
                 float y=349+42*i;
                 ui.Panel(T(100,y+12,9,9),i==0?Gold:i==1?Aqua:Rose,5);
-                ui.Label(T(123,y,334,32),i==0?"Collect at least 24 of 36 stars.":
+                ui.Label(T(123,y,334,32),i==0?goalHint:
                     i==1?"Use A and D to change lanes.":"Jump red bars with Space.",18,Pearl,Medium);
             }
         }
@@ -78,7 +78,7 @@ public sealed partial class Transit
         ui.Panel(new(0,24,478,77,Top),Glass,19,1,Fine);
         ui.Label(new(-174,36,80,26,Top),"STARS",14,Gold,Bold);
         ui.Counter(new(-128,33,45,33,Top),Stars,22,Stars>=Target?Aqua:Pearl,UiAlign.Right);
-        ui.Counter(new(-85,34,41,31,Top),"/24",17,Mist,UiAlign.Left);
+        ui.Counter(new(-85,34,41,31,Top),goalText,17,Mist,UiAlign.Left);
         ui.Label(new(-26,36,64,26,Top),"CHAIN",14,Aqua,Bold);
         ui.Counter(new(23,33,64,33,Top),Chain,22,Pearl,UiAlign.Center);
         ui.Label(new(92,36,62,26,Top),"HULL",14,Mist,Bold);
@@ -106,13 +106,14 @@ public sealed partial class Transit
         ui.Button(new(26,-29,98,54,BottomLeft),2,"Left",18,Pearl,Glass,15,Medium,1,Fine);
         ui.Button(new(134,-29,98,54,BottomLeft),3,"Right",18,Pearl,Glass,15,Medium,1,Fine);
         ui.Button(new(-26,-29,174,54,BottomRight),1,"Jump",18,Deep,Aqua,15,Bold);
-        if(Crossed>0)
+        int previous=Crossed>0 ? crew.Stars[Crossed-1].Tick : -1;
+        if(Math.Max(previous,lastImpact)>=0)
         {
-            int age=CourseTick-Route.Cues[Crossed-1].Tick;
+            int age=CourseTick-Math.Max(previous,lastImpact);
             if(age<64)
             {
-                bool got=(Collected&(1ul<<(Crossed-1)))!=0;
-                bool hurt=(faults&(1ul<<(Crossed-1)))!=0;
+                bool hurt=lastImpact>=previous;
+                bool got=!hurt && (Collected&crew.Stars[Crossed-1].Bit)!=0;
                 float fly=Ease(age/64f);
                 byte opacity=(byte)Math.Clamp(255*(1.45f-fly*1.45f),0,255);
                 var tone=got?Gold:hurt?Rose:Mist;
@@ -126,20 +127,25 @@ public sealed partial class Transit
                 else ui.Label(R(-29,122-10*fly,156,40),hurt?"Impact":"Star missed",16,tone.WithAlpha(opacity),Bold,UiAlign.Center);
             }
         }
-        if(Crossed>=Route.Cues.Length) return;
-        var cue=Route.Cues[Crossed];
-        int left=cue.Tick-CourseTick;
-        bool leap=cue.Barrier==2 && left<=124;
-        bool steer=cue.Lane!=Lane;
+        bool pickup=Crossed<crew.Stars.Count;
+        bool obstacle=gate<crew.Gates.Count;
+        if(!pickup && !obstacle) return;
+        var cue=pickup ? crew.Stars[Crossed] : crew.Gates[gate];
+        var next=obstacle && crew.Gates[gate].Tick<cue.Tick ? crew.Gates[gate] : cue;
+        int left=next.Tick-CourseTick;
+        bool leap=left<=124 && (next.Star ? next.Raised : next.Leap);
+        int target=next.Star ? next.Lane : next.Leap ? Lane :
+            next.Lane!=Lane ? Lane : Lane==0 ? 1 : 0;
+        bool steer=target!=Lane;
         var tint=leap?Gold:Aqua;
         ui.Panel(B(0,-28,292,61),Glass,17,1,Fine);
         for(int i=-1;i<=1;i++)
         {
             float x=-91+i*23;
-            ui.Panel(B(x,-42,17,33),cue.Lane==i?tint:Fine,5);
-            if(i==Lane) ui.Panel(B(x,-52,7,9),cue.Lane==i?Deep:Pearl,3);
+            ui.Panel(B(x,-42,17,33),target==i?tint:Fine,5);
+            if(i==Lane) ui.Panel(B(x,-52,7,9),target==i?Deep:Pearl,3);
         }
-        string message=steer && (!leap || left>76)?(cue.Lane<Lane?"Move left":"Move right"):
+        string message=steer && (!leap || left>76)?(target<Lane?"Move left":"Move right"):
             !leap?"Stay in lane":air>0?"In flight":left<80?"Jump now":"Get ready";
         ui.Label(B(33,-37,157,43),message,19,leap?tint:Pearl,Bold,UiAlign.Center);
         var dial=B(115,-43,31,31);

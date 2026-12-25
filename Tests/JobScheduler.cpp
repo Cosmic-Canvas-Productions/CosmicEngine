@@ -100,6 +100,90 @@ void dependencies() {
     }
 }
 
+void largeGraphs() {
+    constexpr unsigned width=4096;
+    auto build=[] {
+        std::vector<JobGraph::Node> nodes(width+2);
+        std::vector<uint32_t> leaves(width);
+        const uint32_t root[]{0};
+        for (unsigned i=1;i<=width;++i) {
+            nodes[i].parents=root;
+            leaves[i-1]=i;
+        }
+        nodes.back().parents=leaves;
+        return JobGraph(nodes);
+    };
+    const JobGraph graph=build();
+    require(graph.size()==width+2,"Truncated graph");
+    const uint32_t duplicate[]{0,0},forward[]{2};
+    for (auto list:{std::span<const uint32_t>(duplicate),std::span<const uint32_t>(forward)}) {
+        const JobGraph::Node invalid[]{{},{},{list}};
+        rejects<std::invalid_argument>([&] { (void)JobGraph(invalid); });
+    }
+    for (unsigned n:{1u,2u,8u}) {
+        JobScheduler pool(n,2);
+        const auto compute=[](std::vector<uint64_t>& out,size_t i) {
+            if (i==0) out[0]=37;
+            else if (i<=width) out[i]=out[0]+i;
+            else for (unsigned leaf=1;leaf<=width;++leaf) out.back()+=out[leaf];
+        };
+        std::vector<uint64_t> frame(graph.size()),prefetch(graph.size());
+        std::atomic_bool entered{},release{};
+        JobResult background{};
+        std::jthread reader([&](std::stop_token shutdown) {
+            background=pool.runGraph(graph,[&](size_t i,const JobContext& context) {
+                if (!i) {
+                    entered=true;
+                    while (!release && !context.cancelled()) std::this_thread::yield();
+                }
+                compute(prefetch,i);
+            },JobPriority::Background,shutdown);
+        });
+        until([&] { return entered.load(); });
+        auto work=[&](size_t i,const JobContext&) { compute(frame,i); };
+        require(pool.runGraph(graph,work)==JobResult::Busy,"Second regular group used reserved slot");
+        const auto start=std::chrono::steady_clock::now();
+        require(pool.runGraph(graph,work,JobPriority::Frame)==JobResult::Complete,"Frame blocked by prefetch");
+        const auto elapsed=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-start);
+        release=true;
+        reader.join();
+        require(background==JobResult::Complete && frame==prefetch &&
+            frame.back()==width*37u+width*(width+1)/2 && pool.stats().tasks==2*graph.size(),
+            "Scheduling changed results across clients");
+        std::cout<<n<<" workers, "<<graph.size()<<" jobs with active background client, "<<elapsed.count()<<" us\n";
+        std::stop_source stop;
+        std::atomic_uint visits{};
+        require(pool.runGraph(graph,[&](size_t,const JobContext&) {
+            ++visits;
+            stop.request_stop();
+        },JobPriority::Frame,stop.get_token())==JobResult::Cancelled && visits==1,"Released cancelled successors");
+        bool joined=false;
+        rejects<std::invalid_argument>([&] {
+            (void)pool.runGraph(graph,[&](size_t i,const JobContext&) {
+                if (i==911) throw std::invalid_argument("page unavailable");
+                if (i==width+1) joined=true;
+            });
+        });
+        require(!joined && !pool.stats().active,"Failed graph reached join or leaked admission");
+        failAfter=0;
+        rejects<std::bad_alloc>([&] { (void)pool.runGraph(graph,work); });
+        failAfter=SIZE_MAX;
+        std::fill(frame.begin(),frame.end(),0);
+        require(pool.runGraph(graph,work)==JobResult::Complete && frame==prefetch,"Graph did not recover");
+    }
+    JobScheduler pool(2);
+    std::vector<JobGraph::Node> chain(65537);
+    std::vector<uint32_t> previous(chain.size());
+    for (uint32_t i=1;i<chain.size();++i) {
+        previous[i]=i-1;
+        chain[i].parents={previous.data()+i,1};
+    }
+    size_t cursor{};
+    require(pool.runGraph(JobGraph(chain),[&](size_t i,const JobContext&) {
+        require(i==cursor++,"Chain order");
+    })==JobResult::Complete && cursor==chain.size(),"Long dependency chain truncated");
+}
+
 void admission() {
     JobScheduler pool(4,3);
     std::atomic_uint waiting{};
@@ -252,6 +336,9 @@ void capture() {
         working+=unsigned(e.kind==Kind::Worker);
     }
     require(waiting==4 && working==4,"Lost dispatch trace");
+    const uint32_t first[]{0};
+    const JobGraph::Node pair[]{{},{first}};
+    require(pool.runGraph(JobGraph(pair),check)==JobResult::Complete,"Lost large-graph trace context");
     auto before=allocations.load();
     watching=true;
     for (unsigned i=0;i<2048;++i)
@@ -316,6 +403,7 @@ int main(int argc, char** argv) try {
     if (argc==2 && std::string_view(argv[1])=="--measure") { measure(); return 0; }
     invariants();
     dependencies();
+    largeGraphs();
     admission();
     order();
     clients();

@@ -3,29 +3,57 @@ using System.Text.Json;
 
 namespace Cosmic.Studio;
 
+// Automatic clipping can extend a view temporarily. Keep the requested
+// planes so returning from a distant bookmark restores the designer's lens.
+internal readonly record struct ViewClips(float Near,float Far);
+
 internal sealed record ViewState(float[]? Camera=null,Tool Mode=Tool.Move,bool Snap=false,ViewOptions? Settings=null,
-                                 float[]? Bookmark=null,bool BookmarkFlat=false)
+                                 float[]? Bookmark=null,bool BookmarkFlat=false,
+                                 ViewClips? Original=null,ViewClips? BookmarkOriginal=null)
 {
+    // The live camera, a bookmark and a restored workspace must all satisfy
+    // the same limits, including the native camera's normalized up-axis test.
+    internal const float CoordinateLimit=1e8f;
+    internal static bool CanStore(Pose pose,ViewClips? original=null)
+    {
+        static bool Within(Vector3 value)=>MathF.Abs(value.X)<=CoordinateLimit &&
+            MathF.Abs(value.Y)<=CoordinateLimit && MathF.Abs(value.Z)<=CoordinateLimit;
+        if (!Within(pose.Eye) || !Within(pose.Target) || !Within(pose.Up) || !pose.ValidProjection) return false;
+        if (original is {} planes && (planes.Near<pose.NearClip || planes.Far>pose.FarClip ||
+            !(pose with {NearClip=planes.Near,FarClip=planes.Far}).ValidProjection)) return false;
+        Vector3 direction=pose.Target-pose.Eye;
+        if (!(direction.LengthSquared()>1e-20f && pose.Up.LengthSquared()>1e-20f)) return false;
+        return Vector3.Cross(Vector3.Normalize(direction),Vector3.Normalize(pose.Up)).LengthSquared()>1e-12f;
+    }
     internal static float[]? Pack(Pose? pose)=>pose is { } p ?
-        [p.Eye.X,p.Eye.Y,p.Eye.Z,p.Target.X,p.Target.Y,p.Target.Z,p.Up.X,p.Up.Y,p.Up.Z,p.Fov] : null;
+        [p.Eye.X,p.Eye.Y,p.Eye.Z,p.Target.X,p.Target.Y,p.Target.Z,p.Up.X,p.Up.Y,p.Up.Z,p.Fov,
+         p.NearClip,p.FarClip,p.OrthographicHeight,p.AspectRatio] : null;
     internal Pose? Unpack()
     {
         if (!Enum.IsDefined(Mode)) throw new InvalidDataException("Unknown Scene tool.");
         Settings?.Check();
-        if (Bookmark!=null) _=new ViewState(Bookmark).Unpack();
+        if (Bookmark!=null || BookmarkOriginal!=null) _=new ViewState(Bookmark,Original:BookmarkOriginal).Unpack();
+        if (Original!=null && Camera==null) throw new InvalidDataException("Missing camera for stored clip planes.");
         if (Settings is {Parallel:true} && Camera==null) throw new InvalidDataException("Missing orthographic pose.");
         if (Camera==null) return null;
-        if (Camera.Length!=10 || Camera.Any(x=>!float.IsFinite(x) || Math.Abs(x)>1e8f))
+        if (Camera.Length is not (10 or 14))
             throw new InvalidDataException("Invalid stored viewpoint.");
         var pose=new Pose(new Vector3(Camera.AsSpan(0,3)),new Vector3(Camera.AsSpan(3,3)),
             new Vector3(Camera.AsSpan(6,3)),Camera[9]);
-        if (Vector3.Cross(pose.Target-pose.Eye,pose.Up).LengthSquared()<1e-10f || pose.Fov<.01f || pose.Fov>=MathF.PI)
-            throw new InvalidDataException("Degenerate stored viewpoint.");
+        if (Camera.Length==14) pose=pose with {NearClip=Camera[10],FarClip=Camera[11],
+            OrthographicHeight=Camera[12],AspectRatio=Camera[13]};
+        if (!CanStore(pose,Original)) throw new InvalidDataException("Invalid stored viewpoint.");
         return pose;
     }
 }
 
-internal sealed record PanelState(string? Provider=null,ulong[]? Lock=null,ViewState? View=null);
+internal sealed record PanelState(string? Provider=null,ulong[]? Lock=null,ViewState? View=null,string? LockScope=null)
+{
+    // Older layouts have unscoped IDs. Keep their provider and arrangement
+    // while declining to bind those IDs to the current document.
+    internal ulong[]? Targets(Session session)=>LockScope==session.InspectorScope && Lock!=null &&
+        (session.State.InLevel || Lock.All(session.Tree.Objects.ContainsKey)) ? Lock : null;
+}
 internal sealed record SavedLayout(Layout Dock,Dictionary<string,PanelState> Panels,bool Locked=false)
 {
     internal static SavedLayout Default=>new(new(),new());
@@ -103,6 +131,7 @@ internal sealed record SavedLayout(Layout Dock,Dictionary<string,PanelState> Pan
         foreach (var (id,state) in Panels)
         {
             if (!ids.Contains(id) || state==null || state.Lock is {Length:0 or >4096} || state.Lock?.Contains(0ul)==true ||
+                state.LockScope is {Length:>64} ||
                 state.Provider is { } name && (name.Length>320 || name.Length==0 ||
                     !name.All(c=>char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-' or '/')))
                 throw new InvalidDataException("Unknown panel setting.");
@@ -142,7 +171,9 @@ internal sealed partial class StudioProfile
 internal sealed partial class WorldView
 {
     internal event Action? SettingsChanged;
-    internal ViewState Snapshot()=>new(ViewState.Pack(Orbit),Mode,Snap,Settings,ViewState.Pack(bookmark),bookmarkFlat);
+    private ViewClips? originalClips,bookmarkClips;
+    internal ViewState Snapshot()=>new(ViewState.Pack(Orbit),Mode,Snap,Settings,ViewState.Pack(bookmark),bookmarkFlat,
+        originalClips,bookmarkClips);
     internal void Restore(ViewState state)
     {
         var restored=state.Unpack();
@@ -154,11 +185,13 @@ internal sealed partial class WorldView
         statBox.IsVisible=Settings.Statistics;
         bookmark=new ViewState(state.Bookmark).Unpack();
         bookmarkFlat=state.BookmarkFlat;
-        SetCamera(Game ? null : restored);
+        bookmarkClips=state.BookmarkOriginal;
+        SetCamera(Game ? null : restored,original:Game ? null : state.Original);
         Toolbar();
     }
     internal void ChooseTool(Tool tool)
     {
+        if (gesture!=null && Mode!=tool) CancelGesture();
         Mode=tool;
         Toolbar();
         overlay.InvalidateVisual();

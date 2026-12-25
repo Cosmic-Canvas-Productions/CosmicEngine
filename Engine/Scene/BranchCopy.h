@@ -33,10 +33,12 @@ inline void copyBranch(const TransformGraph& graph, const Document& document,
         const auto slot = slots[i];
         auto copy = document.objects[slot];
         copy.transform.id = first+i;
-        copy.scriptFields = copy.scriptFields.mapReferences([&](ObjectId id) {
-            const auto slotId = remap(graph.find(id).slot);
+        const auto replace=[&](ObjectId id) {
+            const auto slotId=remap(graph.find(id).slot);
             return slotId ? slotId : external(id);
-        });
+        };
+        copy.scriptFields=copy.scriptFields.mapReferences(replace);
+        copy.body=copy.body.mapReferences(replace);
         copy.transform.parent = i ? remap(graph.parent(graph.at(slot)).slot) : parent;
         append(i,std::move(copy));
     }

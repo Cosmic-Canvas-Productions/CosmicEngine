@@ -3,7 +3,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Archive,
-    [Parameter(Mandatory)][string]$Destination
+    [Parameter(Mandatory)][string]$Destination,
+    [string]$ChecksDirectory
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
@@ -13,7 +14,7 @@ $file=(Get-Item -LiteralPath $Archive).FullName
 if ([IO.Path]::Exists($dest) -or !$dest.StartsWith("$root\out\",[StringComparison]::OrdinalIgnoreCase)) {
     throw 'Use an unused directory beneath out.'
 }
-$checks="$root/out/Managed/bin/Cosmic.OrbitChecks/release"
+$checks=if ($ChecksDirectory) {(Get-Item -LiteralPath $ChecksDirectory).FullName} else {"$root/out/Managed/bin/Cosmic.OrbitChecks/release"}
 $driver='Cosmic.OrbitChecks.dll','Cosmic.OrbitChecks.deps.json','Cosmic.OrbitChecks.runtimeconfig.json'
 foreach ($name in $driver) {
     if (![IO.File]::Exists("$checks/$name")) {throw 'Build Release OrbitChecks first.'}

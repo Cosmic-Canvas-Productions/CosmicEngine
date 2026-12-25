@@ -20,7 +20,7 @@ struct SoftwareWorld {
     uint32_t triangleOffset{};
 
     explicit operator bool() const { return geometry.handle != VK_NULL_HANDLE; }
-    void init(Device& device, const Geometry& source);
+    void init(Device& device, const Geometry& source,GeometryUpload* pending=nullptr);
     void bind(Device& device, VkDescriptorSet set) const;
     void prepare(Device& device, RayFrame& frame, const RenderScene& scene, std::span<const Draw> draws) const;
 };

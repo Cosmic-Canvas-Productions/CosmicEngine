@@ -11,17 +11,19 @@ namespace cosmic {
 void validateEmitterRange(const EmitterRange& mesh, size_t triangleCount);
 void validateEmitter(const PointLight& light, std::span<const LightTriangle> triangles);
 
-// One-sided diffuse emitters. All emitting primitives of an instance form
-// one source with a common radiance. The distribution is over the actual
-// triangles after the world transform, including nonuniform scales.
+// One-sided diffuse emitters. Each material on an instance can carry
+// independent radiance and a texture. Manual lights may span an instance.
+// The distribution covers world triangles, including nonuniform scales.
 struct MeshLights {
     std::vector<PointLight> sources;
     std::vector<LightTriangle> triangles;
+    std::vector<EmitterPaint> paint;
     uint64_t sceneId{}, revision{};
 
     void bind(Lighting& lighting) const {
         lighting.points = sources;
         lighting.triangles = triangles;
+        lighting.emitterPaint = paint;
         lighting.emitterScene = sceneId;
         lighting.emitterRevision = revision;
     }
@@ -45,6 +47,7 @@ private:
 struct EmittingSection {
     std::span<const Vertex> vertices;
     std::span<const uint32_t> indices;
+    std::span<const glm::vec4> colors{};
 };
 
 // A model can opt into mesh lights driven by its material table. Read
@@ -53,12 +56,15 @@ struct EmittingSection {
 class MaterialLights {
 public:
     using Geometry = std::function<EmittingSection(uint32_t mesh,uint32_t section)>;
-    MaterialLights(std::vector<glm::vec3> radiance,Geometry source);
+    // The mean radiance estimates flux for culling and distant probes.
+    // Positive texture scales opt into per-hit color on camera and light samples.
+    MaterialLights(std::vector<glm::vec3> radiance,Geometry source,std::vector<float> textureScales={});
     void bind(RenderScene& scene,Lighting& view);
 
 private:
     Geometry geometry;
     std::vector<glm::vec3> colors;
+    std::vector<float> scales;
     MeshLights cached;
     std::vector<PointLight> combined;
 };

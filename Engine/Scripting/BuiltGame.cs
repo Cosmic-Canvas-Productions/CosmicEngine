@@ -26,10 +26,13 @@ internal sealed record GameStreaming(
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed record GameAnimation(
     [property:JsonRequired] uint Slots, [property:JsonRequired] uint MotionMiB,
-    [property:JsonRequired] uint SolverMiB, [property:JsonRequired] uint UploadMiB,
-    [property:JsonRequired] uint GpuMiB)
+    [property:JsonRequired] uint SolverMiB, [property:JsonRequired] uint? UploadMiB,
+    [property:JsonRequired] uint? GpuMiB)
 {
-    internal static readonly GameAnimation Default=new(0,256,256,512,2048);
+    // Null leaves presentation sizing to the measured scene and the current
+    // device, as for a rigid model. An explicit project or stream limit is
+    // always enforced. Numeric zero remains an invalid user-supplied limit.
+    internal static readonly GameAnimation Default=new(0,256,256,null,null);
 
     internal void Validate(bool levels)
     {
@@ -37,7 +40,7 @@ internal sealed record GameAnimation(
             throw new InvalidDataException("Reserve up to 4096 animation slots. A multi-level game needs a positive capacity");
         if (MotionMiB is 0 or >65536 || SolverMiB is 0 or >65536 ||
             UploadMiB is 0 or >65536 || GpuMiB is 0 or >65536)
-            throw new InvalidDataException("Motion, solver, upload and GPU limits must be 1–65536 MiB");
+            throw new InvalidDataException("Numeric motion, solver, upload and GPU limits must be 1–65536 MiB");
     }
 }
 
@@ -48,13 +51,27 @@ internal sealed record BuiltGame(int CosmicBuild,Guid Id,string Name,string Cont
     string Sources,string Scripts,string Native,GameFile[] Files,
     [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] GameStreaming? Streaming=null,
     [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] GameAnimation? Animation=null,
-    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool Audio=false)
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool Audio=false,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] GameResources? Resources=null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool MeshCodecs=false,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] MotionReserve[]? MeshMotion=null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] GameWindow? Window=null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool TextureCodecs=false)
 {
-    internal const int Version=2, IndexedVersion=3, AnimationVersion=4, AudioVersion=5;
-    private static int FormatVersion(GameStreaming? streaming,GameAnimation? animation,bool audio) =>
+    internal const int Version=2, IndexedVersion=3, AnimationVersion=4, AudioVersion=5, ResourcesVersion=6,
+        IndexedAnimationVersion=7, MeshMotionVersion=8, WindowVersion=9, AutomaticPresentationVersion=10;
+    private static int FormatVersion(GameStreaming? streaming,GameAnimation? animation,bool audio,GameResources? resources,
+                                     MotionReserve[]? moving,GameWindow? window) =>
+        animation is { UploadMiB:null } or { GpuMiB:null } ? AutomaticPresentationVersion :
+        window!=null ? WindowVersion :
+        moving!=null ? MeshMotionVersion :
+        streaming!=null && animation!=null ? IndexedAnimationVersion :
+        resources!=null ? ResourcesVersion :
         audio ? AudioVersion : animation!=null ? AnimationVersion : streaming==null ? Version : IndexedVersion;
     internal const string Bank="Assets/Game.caudio";
     internal const string Manifest="Game.cosmicbuild";
+    internal const string LaunchProperty="Cosmic.ExportedGame";
+    internal const string RuntimeConfig="Cosmic.Player.runtimeconfig.json";
     internal const string Scene="Assets/Game.scene.json", Catalog="Assets/Game.assets.json",
         Pack="Assets/Game.cpack", Index="Assets/Game.cindex", Motion="Assets/Game.crig", Entry="Scripts/Game.dll";
     private const int FileLimit=2048, ManifestLimit=1<<20;
@@ -65,12 +82,12 @@ internal sealed record BuiltGame(int CosmicBuild,Guid Id,string Name,string Cont
         RespectRequiredConstructorParameters=true, UnmappedMemberHandling=JsonUnmappedMemberHandling.Disallow
     };
 
-    internal static IEnumerable<string> Runtime(bool physics)
+    internal static IEnumerable<string> Runtime(bool physics,bool meshCodecs=true,bool textureCodecs=true)
     {
         yield return "Play.exe";
         yield return "Cosmic.Player.dll";
         yield return "Cosmic.Player.deps.json";
-        yield return "Cosmic.Player.runtimeconfig.json";
+        yield return RuntimeConfig;
         yield return "Cosmic.dll";
         yield return "CosmicNative.dll";
         yield return "Assets/Display.clut";
@@ -79,6 +96,12 @@ internal sealed record BuiltGame(int CosmicBuild,Guid Id,string Name,string Cont
                  "VulkanMemoryAllocator.txt","yyjson.txt","cgltf.txt","STB.txt","LICENSE_CC0" })
             yield return "licenses/"+name;
         if (physics) yield return "licenses/Jolt.txt";
+        if (textureCodecs) yield return "licenses/TextureCodecs.txt";
+        if (meshCodecs)
+        {
+            yield return "licenses/draco.txt";
+            yield return "licenses/meshoptimizer.txt";
+        }
     }
 
     private static void DirectoryOnly(string folder)
@@ -134,28 +157,29 @@ internal sealed record BuiltGame(int CosmicBuild,Guid Id,string Name,string Cont
     }
 
     private static string[] Paths(string root,bool imported,bool physics,GameStreaming? streaming,
-                                  GameAnimation? animation,bool audio,out LevelLibrary? levels)
+                                  GameAnimation? animation,bool audio,GameResources? resources,out LevelLibrary? levels,
+                                  bool meshCodecs=true,bool textureCodecs=true)
     {
         DirectoryOnly(root);
         DirectoryOnly(Path.Combine(root,"Assets"));
         DirectoryOnly(Path.Combine(root,"licenses"));
         var scripts=Path.Combine(root,"Scripts");
         DirectoryOnly(scripts);
-        var expected=new List<string>(Runtime(physics)) { Scene, imported ? Pack : Catalog };
+        var expected=new List<string>(Runtime(physics,meshCodecs,textureCodecs)) { Scene, imported ? Pack : Catalog };
         levels=CollectLevels(root,expected);
         if (audio) expected.Add(Bank);
         if (streaming!=null)
         {
             streaming.Validate();
-            if (!imported || levels==null)
-                throw new InvalidDataException("Indexed games need a pack and registered levels");
+            if (!imported)
+                throw new InvalidDataException("Indexed games need a model pack");
             expected.Add(Index);
         }
         if (animation!=null)
         {
             animation.Validate(levels!=null);
-            if (!imported || streaming!=null)
-                throw new InvalidDataException("An animated game requires a complete character pack");
+            if (!imported)
+                throw new InvalidDataException("An animated game requires a character pack");
             expected.Add(Motion);
         }
         foreach (var file in Directory.EnumerateFiles(scripts,"*.dll",SearchOption.TopDirectoryOnly))
@@ -164,11 +188,12 @@ internal sealed record BuiltGame(int CosmicBuild,Guid Id,string Name,string Cont
             expected.Add("Scripts/"+Path.GetFileName(file));
         }
         if (!expected.Contains(Entry)) throw new InvalidDataException("Missing "+Entry);
+        resources?.Include(root,expected);
         expected.Sort(StringComparer.Ordinal);
         return expected.ToArray();
     }
 
-    private static FileStream Open(string path)
+    internal static FileStream Open(string path)
     {
         if ((File.GetAttributes(path)&(FileAttributes.Directory|FileAttributes.ReparsePoint))!=0)
             throw new InvalidDataException("A built game requires a regular file. "+path);
@@ -198,18 +223,22 @@ internal sealed record BuiltGame(int CosmicBuild,Guid Id,string Name,string Cont
 
     internal static BuiltGame Write(string root,Guid id,string name,bool imported,bool physics,
         string sources,ScriptImage image,CancellationToken cancel,GameStreaming? streaming=null,GameAnimation? animation=null,
-        bool audio=false)
+        bool audio=false,GameResources? resources=null,GameWindow? window=null)
     {
-        var paths=Paths(root,imported,physics,streaming,animation,audio,out var levels);
+        window?.Validate();
+        var paths=Paths(root,imported,physics,streaming,animation,audio,resources,out var levels);
         var files=new GameFile[paths.Length];
         for (int i=0;i<paths.Length;++i)
         {
             string path=paths[i];
-            using var input=Open(Path.Combine(root,path));
+            using var input=Open(HostPath.File(root,path));
             files[i]=new(path,input.Length,Hash(input,cancel));
         }
-        var game=new BuiltGame(FormatVersion(streaming,animation,audio),id,name,imported ? "pack" : "gallery",
-            physics,sources,image.Digest,image.NativeDigest,files,streaming,animation,audio);
+        var moving=imported ? MotionReserve.Measure(HostPath.File(root,Scene),levels,
+            ()=>image.AnimationBindings(cancel).Pools,cancel) : null;
+        var game=new BuiltGame(FormatVersion(streaming,animation,audio,resources,moving,window),id,name,imported ? "pack" : "gallery",
+            physics,sources,image.Digest,image.NativeDigest,files,streaming,animation,audio,resources,MeshCodecs:true,
+            MeshMotion:moving,Window:window,TextureCodecs:true);
         game.CheckLevels(levels);
         game.Levels=levels;
         using var output=new FileStream(Path.Combine(root,Manifest),FileMode.CreateNew,FileAccess.Write,FileShare.None);
@@ -221,22 +250,23 @@ internal sealed record BuiltGame(int CosmicBuild,Guid Id,string Name,string Cont
 
     private static bool Digest(string? value)=>value?.Length==64 && value.All(char.IsAsciiHexDigit);
 
-    internal static BuiltGame Read(string root,bool verifyFiles)
+    internal static BuiltGame Read(string root,bool verifyFiles,string? appHost=null)
     {
         using var stream=Open(Path.Combine(root,Manifest));
         if (stream.Length>ManifestLimit) throw new InvalidDataException("Game manifest is too large");
         var game=JsonSerializer.Deserialize<BuiltGame>(stream,Format);
-        if (game==null || game.CosmicBuild!=FormatVersion(game.Streaming,game.Animation,game.Audio) ||
+        if (game==null || game.CosmicBuild!=FormatVersion(game.Streaming,game.Animation,game.Audio,game.Resources,game.MeshMotion,game.Window) ||
+            (game.MeshMotion!=null && game.Content!="pack") ||
             game.Id==Guid.Empty || string.IsNullOrWhiteSpace(game.Name) ||
             game.Name.Length>80 || game.Name.Trim()!=game.Name || game.Name.Any(char.IsControl) ||
             game.Content is not ("pack" or "gallery") || !Digest(game.Sources) ||
             !Digest(game.Scripts) || !Digest(game.Native))
             throw new InvalidDataException("Invalid or incompatible Cosmic game manifest");
 
-        // Derive the entire file set locally. No path from the JSON is
-        // ever passed to the filesystem. Check lengths on ordinary startup
-        // and reserve full hashing of large packs for explicit verification.
-        game.Levels=game.Verify(root,verifyFiles,default);
+        // The runtime and script layout are fixed. Only explicitly declared
+        // data paths can vary, under Assets and outside reserved locations.
+        game.Window?.Validate();
+        game.Levels=game.Verify(root,verifyFiles,default,appHost);
         return game;
     }
 
@@ -280,9 +310,12 @@ internal sealed record BuiltGame(int CosmicBuild,Guid Id,string Name,string Cont
         CheckStaging(root,cancel);
     }
 
-    private LevelLibrary? Verify(string root,bool verifyFiles,CancellationToken cancel)
+    private LevelLibrary? Verify(string root,bool verifyFiles,CancellationToken cancel,string? appHost=null)
     {
-        string[] paths=Paths(root,Content=="pack",Physics,Streaming,Animation,Audio,out var levels);
+        string[] paths=Paths(root,Content=="pack",Physics,Streaming,Animation,Audio,Resources,out var levels,
+                             MeshCodecs,TextureCodecs);
+        var data=Resources?.Data.Select(p=>"Assets/"+p).ToHashSet(StringComparer.Ordinal);
+        long remaining=GameResources.MaximumBytes;
         if (Files==null || paths.Length!=Files.Length) throw new InvalidDataException("Game file count changed");
         for (int i=0;i<paths.Length;++i)
         {
@@ -290,8 +323,20 @@ internal sealed record BuiltGame(int CosmicBuild,Guid Id,string Name,string Cont
             string path=paths[i];
             if (file==null || file.Path!=path || !Digest(file.Sha256))
                 throw new InvalidDataException("Invalid game file record for "+path);
-            using var input=Open(Path.Combine(root,path));
-            if (input.Length!=file.Bytes || ((verifyFiles || path is Scene or Catalog or Index or Motion) && Hash(input,cancel)!=file.Sha256))
+            // Play.exe is the canonical manifest name. An artist may rename
+            // that host after export. Check the actual running image against
+            // the original record and keep all other paths fixed.
+            string physical=path;
+            if (path=="Play.exe" && appHost!=null)
+            {
+                if (Path.GetFileName(appHost)!=appHost || !appHost.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Expected a local application name");
+                physical=appHost;
+            }
+            using var input=Open(HostPath.File(root,physical));
+            bool custom=data?.Contains(path)==true;
+            if (custom && (remaining-=input.Length)<0) throw new InvalidDataException("Game data exceeds its size limit");
+            if (input.Length!=file.Bytes || ((verifyFiles || path!=physical || custom || path is Scene or Catalog or Index or Motion) && Hash(input,cancel)!=file.Sha256))
                 throw new InvalidDataException("Game file check failed for "+path);
         }
         CheckLevels(levels);

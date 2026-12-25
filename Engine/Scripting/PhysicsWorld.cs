@@ -9,7 +9,7 @@ namespace Cosmic;
 // Exactly one owner per play. No script receives a native world or body
 // pointer. A slot retains the managed registration order across the native
 // solver's stable-ID sort. The host serializes reads with script dispatch.
-internal sealed unsafe class PhysicsWorld(object identity, PhysicsSettings? saved) : IDisposable
+internal sealed unsafe partial class PhysicsWorld(object identity, PhysicsSettings? saved) : IDisposable
 {
     private readonly record struct Registration(uint Binding, ulong Id, BodyDefinition Definition);
     private struct Slot
@@ -18,7 +18,7 @@ internal sealed unsafe class PhysicsWorld(object identity, PhysicsSettings? save
         public BodyMotion Motion;
         public BodyFlags Flags;
         public int Guard;
-        public bool Pooled;
+        public bool Pooled,Driven;
     }
     private struct Guard
     {
@@ -39,6 +39,7 @@ internal sealed unsafe class PhysicsWorld(object identity, PhysicsSettings? save
     }
 
     private PhysicsHandle world = new();
+    private SpawnBook? population;
     private LevelHandle? reservation;
     internal bool Prepared => reservation!=null;
     internal LevelSolver Activation { get; private set; }
@@ -48,6 +49,7 @@ internal sealed unsafe class PhysicsWorld(object identity, PhysicsSettings? save
     private bool configured;
     private readonly Dictionary<ulong,int> byId = new(ObjectIdComparer.Instance);
     private List<Registration>? pending = [];
+    private List<Registration>? registered;
     private Slot[] slots = [];
     private BodyPose[] poses = [];
     private uint[] updated = [];
@@ -83,16 +85,20 @@ internal sealed unsafe class PhysicsWorld(object identity, PhysicsSettings? save
         if (sceneOwned)
             throw new InvalidOperationException("The scene supplies physics settings. Remove them or skip Configure in OnStart");
         if (configured) throw new InvalidOperationException("Set physics settings only once per play");
-        if (options.MaxCommands is < 1 or > 524288 || options.MaxContactEvents is < 1 or > 1048576)
-            throw new ArgumentOutOfRangeException(nameof(options),"Invalid command or contact capacity");
+        if (options.MaxCommands is < 1 or > PhysicsLimits.Commands)
+            throw new ArgumentOutOfRangeException(nameof(options),"MaxCommands must be between 1 and 524288");
+        if (options.MaxContactEvents is < 1 or > PhysicsLimits.ContactEvents)
+            throw new ArgumentOutOfRangeException(nameof(options),"MaxContactEvents must be between 1 and 1048576");
         configured = true;
         settings = options;
     }
 
     internal BodyHandle Register(uint binding, ulong id, BodyDefinition definition)
     {
-        if (pending==null || pending.Count>=65536)
-            throw new InvalidOperationException("Cannot register more physics bodies");
+        if (pending==null) throw new InvalidOperationException("Physics registration has ended");
+        if (pending.Count>=PhysicsLimits.Bodies)
+            throw new PhysicsCapacityException("Physics body limit reached. The 65536 slots include reserved and suspended bodies.",
+                new(PhysicsBudget.Bodies,0,PhysicsLimits.Bodies,(uint)pending.Count+1),id);
         int slot = pending.Count;
         if (!byId.TryAdd(id,slot)) throw new InvalidOperationException("An object can have only one physics body");
         pending.Add(new(binding,id,definition));
@@ -135,11 +141,19 @@ internal sealed unsafe class PhysicsWorld(object identity, PhysicsSettings? save
         return false;
     }
 
-    internal bool Find(ulong id, out BodyHandle body)
+    internal bool Find(ulong id,out BodyHandle body,bool registration=false)
     {
         if (byId.TryGetValue(id,out int slot))
         {
-            body = new(identity,slot,id);
+            // A component may cache its own registration in OnReady. A
+            // gameplay lookup always expires with the current activation.
+            ulong serial=0;
+            if (!registration && (uint)slot<slots.Length && slots[slot].Pooled)
+            {
+                serial=population!.Current((int)slots[slot].Row).Serial;
+                if (serial==0) { body=default; return false; }
+            }
+            body = new(identity,slot,id,serial);
             return true;
         }
         body = default;
@@ -150,16 +164,20 @@ internal sealed unsafe class PhysicsWorld(object identity, PhysicsSettings? save
     private int Resolve(BodyHandle body)
     {
         if (!ReferenceEquals(identity,body.Identity) || (uint)body.Index >= poses.Length ||
-            poses[body.Index].ObjectId != body.ObjectId)
+            poses[body.Index].ObjectId != body.ObjectId ||
+            body.Activation!=0 && population!.Current((int)slots[body.Index].Row).Serial!=body.Activation)
             throw new InvalidOperationException("Empty or expired physics body handle");
         return body.Index;
     }
 
     internal BodyPose Pose(BodyHandle body) => poses[Resolve(body)];
+    internal bool IsDriven(BodyHandle body) => slots[Resolve(body)].Driven;
+    internal BodyMotion RegisteredMotion(BodyHandle body) => slots[Resolve(body)].Motion;
+    internal BodyDefinition Definition(BodyHandle body) => registered![Resolve(body)].Definition;
 
     // A rigid pose must round-trip through a unit quaternion. Decomposing
     // and dropping scale would silently change the visual or its collider.
-    private static Quaternion Orientation(in Matrix4x4 local)
+    internal static Quaternion Orientation(in Matrix4x4 local)
     {
         var rotation = Quaternion.Normalize(Quaternion.CreateFromRotationMatrix(local));
         var matrix = Matrix4x4.CreateFromQuaternion(rotation);
@@ -193,7 +211,7 @@ internal sealed unsafe class PhysicsWorld(object identity, PhysicsSettings? save
 
     internal bool Matches(Native.Call* call,ref uint binding)
     {
-        if (configured || pending?.Count!=slots.Length) return false;
+        if (configured || restored!=null || pending?.Count!=slots.Length) return false;
         // Body definitions cannot be replaced. Scripts may add bodies
         // or move their own root in OnStart. Read guards only for
         // scripted roots and preserve even signed zero in the input.
@@ -244,12 +262,16 @@ internal sealed unsafe class PhysicsWorld(object identity, PhysicsSettings? save
                 Build(call,spawns,ref binding,default);
                 Activation=replace ? LevelSolver.Rebuilt : LevelSolver.Started;
             }
+            // The immutable registration list also supplies live inspection,
+            // including script-created bodies and currently parked pool slots.
+            registered=pending;
             pending=null;
+            restored=null;
             if (call->Updates!=null) call->Updates->Enabled=Native.TrackBodies;
         }
         catch (Exception error)
         {
-            if (error is Solver.Failure failure && byId.TryGetValue(failure.ObjectId,out int slot) &&
+            if (error is PhysicsException failure && byId.TryGetValue(failure.ObjectId,out int slot) &&
                 (uint)slot<slots.Length) binding=slots[slot].Binding;
             call->Journal.Failure(binding,LogPhase.Physics,error);
             throw;
@@ -280,7 +302,9 @@ internal sealed unsafe class PhysicsWorld(object identity, PhysicsSettings? save
             Delta=(float)call->Delta, Gravity=settings.Gravity
         };
         deltaSeconds=options.Delta;
+        using var pins=new Native.BodyPins(long.MaxValue);
         var definitions = new Solver.Body[pending.Count];
+        population=spawns;
         var original=slots;
         slots = new Slot[definitions.Length];
         poses = new BodyPose[definitions.Length];
@@ -304,21 +328,37 @@ internal sealed unsafe class PhysicsWorld(object identity, PhysicsSettings? save
                 throw new InvalidOperationException("Body owner changed during startup");
             var local = call->Rows[row].Local;
             var definition = item.Definition;
+            const BodyFlags restoreDriven=(BodyFlags)(1u<<24);
+            if ((definition.Flags&restoreDriven)!=0) throw new InvalidOperationException("Reserved physics flag");
+            bool driven=false;
+            var reference=local;
+            if (restored!=null && restored.TryGetValue(item.Id,out var saved))
+            {
+                var prior=saved.State;
+                reference=saved.Reference;
+                driven=prior.Driven;
+                if (local!=prior.Transform) throw new InvalidOperationException("Another script moved a restored physics body");
+                definition=definition with { LinearVelocity=prior.LinearVelocity,AngularVelocity=prior.AngularVelocity,
+                    Flags=prior.Suspended ? definition.Flags|BodyFlags.StartSuspended : definition.Flags&~BodyFlags.StartSuspended };
+            }
+            // OnStart can only append to the prepared prefix. Suspend a pool
+            // in solver storage without mutating its authored definition.
+            bool pooled=i<original.Length ? original[i].Pooled : spawns?.SetBody(row,i,definition) ?? false;
+            if (pooled) definition=definition with { Flags=definition.Flags|BodyFlags.StartSuspended,
+                LinearVelocity=default,AngularVelocity=default };
             slots[i] = new Slot
             {
-                Row=row, Binding=binding, Motion=definition.Motion, Flags=definition.Flags, Guard=-1,
-                // OnStart can only append. The original bindings still
-                // occupy the identical prefix of the same spawn book.
-                Pooled=i<original.Length ? original[i].Pooled : spawns?.SetBody(row,i,definition.Flags) ?? false
+                Row=row, Binding=binding, Motion=definition.Motion, Flags=definition.Flags, Guard=-1, Pooled=pooled, Driven=driven
             };
             definitions[i] = new Solver.Body
             {
-                ObjectId=item.Id, Motion=definition.Motion, Shape=definition.Shape.Kind, Flags=definition.Flags,
+                ObjectId=item.Id, Motion=definition.Motion, Shape=definition.Shape.Kind, Flags=driven ? definition.Flags|restoreDriven : definition.Flags,
                 Layer=definition.Layer, Mask=definition.Mask, Size=definition.Shape.Size, Position=local.Translation,
                 Rotation=Orientation(in local), Linear=definition.LinearVelocity, Angular=definition.AngularVelocity,
                 Mass=definition.Mass, Friction=definition.Friction, Restitution=definition.Restitution,
                 LinearDamping=definition.LinearDamping, AngularDamping=definition.AngularDamping,
-                GravityFactor=definition.GravityFactor
+                GravityFactor=definition.GravityFactor,Geometry=pins.Pack(definition),
+                ReferencePosition=reference.Translation,ReferenceRotation=Orientation(in reference)
             };
         }
         // A script can write only its own Local. Keep one ownership
@@ -427,7 +467,7 @@ internal sealed unsafe class PhysicsWorld(object identity, PhysicsSettings? save
             try
             {
                 var item = new ScriptContext(ref call->Rows[row],call->Visibility,row,call->Generation,time,
-                    call->Move,shared,rows,call->Buttons,in call->Journal,(uint)handler.Index,LogPhase.AfterPhysics);
+                    call->Move,shared,rows,call->Bindings[handler.Index].Script,in call->Journal,(uint)handler.Index,LogPhase.AfterPhysics);
                 if (call->ProfileMode == ProfileMode.Scripts)
                 {
                     var timer = new ScriptTimer();
@@ -454,7 +494,7 @@ internal sealed unsafe class PhysicsWorld(object identity, PhysicsSettings? save
 
     // Mirror body::speed so the offending script gets the error before
     // the command queue is submitted to the solver.
-    private static bool WithinSpeed(Vector3 value, float limit)
+    internal static bool WithinSpeed(Vector3 value, float limit)
     {
         if (Within(value,limit*.5f)) return true;
         if (!Within(value,limit)) return false;
@@ -470,7 +510,11 @@ internal sealed unsafe class PhysicsWorld(object identity, PhysicsSettings? save
     {
         int index = Resolve(body);
         ref readonly var slot = ref slots[index];
-        if (commandCount==commands.Length) throw new InvalidOperationException("Physics command buffer full");
+        if (commandCount==commands.Length)
+            throw new PhysicsCapacityException($"Physics command buffer full at tick {frame.Stamp.Tick+1}. "+
+                $"Increase MaxCommands above {commands.Length} or issue fewer commands.",
+                new(PhysicsBudget.Commands,frame.Stamp.Tick+1,(uint)commands.Length,(uint)commandCount+1),
+                body.ObjectId,(uint)commandCount);
         if (op is PhysicsOp.Suspend or PhysicsOp.Resume)
         {
             if (slot.Pooled!=fromPool)
@@ -478,11 +522,12 @@ internal sealed unsafe class PhysicsWorld(object identity, PhysicsSettings? save
             if (!Within(value,100000) || rotation.LengthSquared() is not (>=0.999f and <=1.001f))
                 throw new InvalidOperationException("Suspend and Resume require a valid position and unit rotation");
         }
-        else if (op==PhysicsOp.KinematicTarget)
+        else if (op is PhysicsOp.KinematicTarget or PhysicsOp.DriveKinematic)
         {
-            if (slot.Motion!=BodyMotion.Kinematic || !Within(value,100000) ||
+            var required=op==PhysicsOp.DriveKinematic ? BodyMotion.Dynamic : BodyMotion.Kinematic;
+            if (slot.Motion!=required || !Within(value,100000) ||
                 rotation.LengthSquared() is not (>=0.999f and <=1.001f))
-                throw new InvalidOperationException("MoveKinematic requires a kinematic body and a valid target pose");
+                throw new InvalidOperationException($"{op} requires a {required} body and a valid target pose");
         }
         else
         {
@@ -491,6 +536,9 @@ internal sealed unsafe class PhysicsWorld(object identity, PhysicsSettings? save
             if ((slot.Flags & BodyFlags.LockRotation)!=0 &&
                 op is PhysicsOp.Torque or PhysicsOp.AngularImpulse or PhysicsOp.AngularVelocity)
                 throw new InvalidOperationException("This body's rotation is locked");
+            if (op is PhysicsOp.ForceAt or PhysicsOp.ImpulseAt &&
+                !Within(new Vector3(rotation.X,rotation.Y,rotation.Z),100000))
+                throw new ArgumentOutOfRangeException("point","Invalid world application point");
             if (op switch
             {
                 PhysicsOp.LinearVelocity => !WithinSpeed(value,1000),
@@ -519,12 +567,12 @@ internal sealed unsafe class PhysicsWorld(object identity, PhysicsSettings? save
         return result;
     }
 
-    internal CapsuleTrace TraceCapsule(in CapsuleMove first,float gravityY,Span<CapsuleResult> path)
+    internal CapsuleTrace TraceCapsule(in CapsuleMove first,Vector3 gravity,Span<CapsuleResult> path)
     {
         if (path.Length is <1 or >CapsuleTrace.Limit)
             throw new ArgumentOutOfRangeException(nameof(path),"Supply space for 1 to 240 steps");
-        if (!float.IsFinite(gravityY) || Math.Abs(gravityY)>1000)
-            throw new ArgumentOutOfRangeException(nameof(gravityY),"Gravity must be within 1000 m/s²");
+        if (!WithinSpeed(gravity,1000))
+            throw new ArgumentOutOfRangeException(nameof(gravity),"Gravity must be within 1000 m/s²");
         // Even a later step can fail, e.g. on reaching a dense group of
         // obstacles or the edge of the world. Publish only a complete path.
         Span<CapsuleResult> results=stackalloc CapsuleResult[path.Length];
@@ -532,22 +580,24 @@ internal sealed unsafe class PhysicsWorld(object identity, PhysicsSettings? save
         bool airborne=false;
         var velocity=first.Velocity;
         var at=first.Position;
-        float highest=at.Y;
+        var up=Vector3.Normalize(first.Up);
+        float highest=0;
         for (int i=0;i<results.Length;++i)
         {
-            var move=new CapsuleMove(at,velocity,first.Radius,first.HalfCylinderLength,first.Ignore,
-                                     first.Mask,first.SlopeDegrees,first.StepUp,first.SnapDown);
+            var move=first.WithMotion(at,velocity);
             ref var result=ref results[i];
             result=TestMove(in move);
             at=result.Position;
             // A resting contact can push a capsule up by a fraction of a
             // micrometre. Keep the start as the peak for that correction.
-            if (at.Y>highest && at.Y-first.Position.Y>1e-6f) { peak=i+1; highest=at.Y; }
-            bool supported=result.Grounded && velocity.Y<=0;
+            float height=Vector3.Dot(at-first.Position,up);
+            float vertical=Vector3.Dot(velocity,up);
+            if (height>highest && height>1e-6f) { peak=i+1; highest=height; }
+            bool supported=result.Grounded && vertical<=0;
             if (airborne && supported && landed==0) landed=i+1;
             if (!supported) airborne=true;
-            if (supported || result.Ceiling && velocity.Y>0) velocity.Y=0;
-            velocity.Y+=gravityY*deltaSeconds;
+            if (supported || result.Ceiling && vertical>0) velocity-=vertical*up;
+            velocity+=gravity*deltaSeconds;
         }
         results.CopyTo(path);
         return new(results.Length,peak,landed);
@@ -640,6 +690,12 @@ internal sealed unsafe class PhysicsWorld(object identity, PhysicsSettings? save
             fixed (uint* changed = updated)
                 Solver.Check(Solver.cosmic_physics_step_delta(world,previous,input,(uint)commandCount,
                     output,changed,(uint)poses.Length,out count,out frame));
+            // A rejected native batch cannot advance controller ownership.
+            foreach (ref readonly var command in commands.AsSpan(0,commandCount))
+            {
+                if (command.Op is PhysicsOp.DriveKinematic or PhysicsOp.RestoreDrive) slots[command.Index].Driven=true;
+                else if (command.Op is PhysicsOp.Suspend or PhysicsOp.ReleaseDynamic) slots[command.Index].Driven=false;
+            }
             commandCount = 0;
             if (frame.Stamp.World!=previous.World || frame.Stamp.Tick!=call->Tick ||
                 frame.Bodies!=poses.Length || frame.Events>contacts.Length || count>updated.Length)
@@ -668,7 +724,7 @@ internal sealed unsafe class PhysicsWorld(object identity, PhysicsSettings? save
         catch (Exception error)
         {
             uint binding = uint.MaxValue;
-            if (error is Solver.Failure failure)
+            if (error is PhysicsException failure)
             {
                 if (failure.Command<commandCount) binding = issuers[failure.Command];
                 else if (byId.TryGetValue(failure.ObjectId,out int slot)) binding = slots[slot].Binding;

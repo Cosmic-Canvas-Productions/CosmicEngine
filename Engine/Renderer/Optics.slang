@@ -74,7 +74,7 @@ float4 lensResolvePS(float4 pos : SV_Position) : SV_Target {
     if (lens.controls.z > 0) detail = recoverDetail(uv,detail);
     float3 blurred = secondary.SampleLevel(uv,0).rgb;
     float3 color = lerp(detail, blurred, lens.controls.x);
-    float2 ray = (uv * 2 - 1) * float2(lens.texel.y / lens.texel.x, 1) * lens.tanHalfFov;
+    float2 ray = (uv * 2 - 1) * float2(lens.balanceR.w, 1) * lens.tanHalfFov;
     float cos2 = rcp(1 + dot(ray,ray));
     float falloff = lerp(1, cos2*cos2, lens.controls.y);
     color *= falloff;

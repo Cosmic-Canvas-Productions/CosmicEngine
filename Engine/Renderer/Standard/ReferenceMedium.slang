@@ -32,15 +32,50 @@ bool sampleInteraction(float3 p, float3 direction, float maximum, inout SampleSe
     return true;
 }
 
-float3 directMedium(float3 p, float3 ray, bool continuation, inout SampleSequence rng) {
+// A connection originating inside a material needs the same sequence of
+// exit faces as the continuation ray. Starting an ordinary shadow ray at
+// that point would cull its first exit or treat it as an entry.
+[noinline]
+float3 mediumConnection(float3 p,float3 direction,float reach,RayVolumes media,
+                        bool shadows=true,float3 shadowColor=float3(0)) {
+    if (media.depth==0)
+        return pathBeam(p,direction,reach)*
+            (shadows ? shadowResponse(shadowColor,beamVisibility(p,direction,reach)) : float3(1));
+    float3 weight=1;
+    float previous=0;
+    [loop] for (uint j=0;j<maxPaneEvents;++j) {
+        float minimum=previous==0 ? .0001 : asfloat(asuint(previous)+1u);
+        if (minimum>=reach) return weight;
+        RayContact hit=traceSurface(p,direction,minimum,reach,transportMask,interiorSlot(media));
+        weight*=segmentColor(media,hit.t-previous);
+        if (!hit.valid() || !any(weight>0)) return weight;
+        previous=hit.t;
+        if (transmissionPacket(hit.packet)) {
+            weight*=transmittedBeam(hit,direction,true);
+            if (closedVolume(volumeData(hit.packet))) crossBoundary(media,hit.packet);
+            if (media.depth==0) {
+                float3 start=p+previous*direction;
+                float distance=max(0,reach-previous);
+                return weight*pathBeam(start,direction,distance)*
+                       (shadows ? shadowResponse(shadowColor,beamColor(start,direction,distance)) : float3(1));
+            }
+        } else if (shadows) {
+            if (!hit.pane) return weight*shadowColor;
+            float3 face;
+            weight*=hitPane(hit,direction,face).y;
+        }
+    }
+    return 0;
+}
+
+float3 directMedium(float3 p,float3 ray,float g,RayVolumes media,bool continuation,inout SampleSequence rng) {
     float3 result = 0;
-    float g = grid[0].scatter.w;
     float3 l = capDirection(solarAxis(), sourceCap(), nextPair(rng));
     if (grid[0].photometry.x > 0) {
         float phase = hgPhase(dot(ray,l), g);
         float mis = continuation ? powerWeight(solarDensity(), phase) : 1;
         float lux = grid[0].photometry.x * weatherTransmission(p) * (2 * sourceCap() / (sourceSine() * sourceSine()));
-        result += solarTint() * (phase * lux * mis * beamVisibility(p,l,150) * pathBeam(p,l,150));
+        result += solarTint() * (phase * lux * mis * mediumConnection(p,l,rayReach(),media));
     }
     float pdf;
     float2 choice = nextPair(rng);
@@ -48,38 +83,44 @@ float3 directMedium(float3 p, float3 ray, bool continuation, inout SampleSequenc
     if (grid[0].photometry.y > 0) {
         float phase = hgPhase(dot(ray,l), g);
         float mis = continuation ? powerWeight(pdf, phase) : 1;
-        result += skyValue(l) * (phase * mis * beamVisibility(p,l,150) * pathBeam(p,l,150) / pdf);
+        result += skyValue(l) * (phase * mis * mediumConnection(p,l,rayReach(),media) / pdf);
     }
     NearEmitters nearby = (NearEmitters)0;
     for (uint i = 0; i < camera.pointCount; ++i) {
-        PointSource source = grid[0].points[i];
-        if (!continuation && nearEmitter(source,p)) {
+        PointSource source = sourceAt(i);
+        // FBX fog changes atmospheric scattering only. Interior volume
+        // lighting and ordinary surfaces still see the full source.
+        if (media.depth==0) source.intensityRadius.rgb*=fogGain(source,ray);
+        if (!continuation && media.depth==0 && nearEmitter(source,p)) {
             nearby.includeLight(i,source);
             continue;
         }
-        float3 delta = source.positionRange.xyz - p;
-        float d2 = dot(delta,delta), range = source.positionRange.w;
-        if (d2 >= range*range || d2 < 1e-10 || !any(source.intensityRadius.rgb > 0)) continue;
-        if (meshSource(source)) {
-            MeshSample m = sampleEmitter(source,p,nextPair(rng));
-            if (m.pdf <= 0 || !emitterVisible(p,m)) continue;
-            float phase = hgPhase(dot(ray,m.direction),g);
-            float weight = continuation ? powerWeight(m.pdf,phase) : 1;
-            result += m.light*(weight*phase*pathBeam(p,m.direction,m.reach));
+        if (source.directional != 0) {
+            l = source.positionRange.xyz;
+            float limit = source.positionRange.w;
+            result += source.intensityRadius.rgb * directionalWeight(source,p) * (hgPhase(dot(ray,l),g) *
+                                                    mediumConnection(p,l,limit,media,castsShadows(source),source.shadowFog.rgb));
             continue;
         }
-        float r = source.intensityRadius.w, d = sqrt(d2);
-        float sin2 = min(1.0, r*r / d2);
-        float cap = sin2 / (1 + sqrt(1 - sin2));
-        l = capDirection(delta / d, cap, nextPair(rng));
-        float3 radial = cross(delta, l);
-        float reach = max(0, dot(delta, l) - sqrt(max(0, r*r - dot(radial,radial))));
-        float visibility = beamVisibility(p,l,reach);
-        if (visibility <= 0) continue;
-        float fade = 1 - smoothstep(range * 0.8, range, d);
-        float gain = 2 * fade * visibility / ((2 - cap) * max(r*r, d2));
-        gain *= angularPower(source,l);
-        result += source.intensityRadius.rgb * (gain * hgPhase(dot(ray,l), g) * pathBeam(p,l,reach));
+        float3 delta = source.positionRange.xyz - p;
+        float d2 = dot(delta,delta);
+        if (outsideSource(source,d2) || lacksDirection(source,d2) || !any(source.intensityRadius.rgb > 0)) continue;
+        if (meshSource(source)) {
+            MeshSample m = sampleEmitter(source,p,nextPair(rng));
+            if (m.pdf <= 0) continue;
+            float3 link;
+            float reach=emitterSegment(p,m,link);
+            m.light*=mediumConnection(p,link,reach,media);
+            float phase = hgPhase(dot(ray,m.direction),g);
+            float weight = continuation ? powerWeight(m.pdf,phase) : 1;
+            result += m.light*(weight*phase);
+            continue;
+        }
+        SphereSample s = sampleSphere(source,delta,d2,nextPair(rng));
+        if (s.gain <= 0) continue;
+        float3 visibility=mediumConnection(p,s.direction,s.reach,media,castsShadows(source),source.shadowFog.rgb);
+        result += projectedIntensity(source,s.direction,true) *
+            (s.gain*visibility*hgPhase(dot(ray,s.direction),g));
     }
     if (nearby.reach > 0)
         result += incidentMesh(p,0,samplePhase(ray,g,nextPair(rng)),nearby);

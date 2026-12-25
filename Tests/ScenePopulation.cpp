@@ -31,7 +31,10 @@ auto requests(const Session& session) {
 }
 
 void reservations() {
-    Session game(source());
+    auto authored=source();
+    authored.objects[0].nodeFlags=Object::unselectable;
+    authored.objects[3].nodeFlags=Object::unhoverable;
+    Session game(std::move(authored));
     const auto& edit=game.world();
     const auto original=game.document().encode();
     game.rename(game.revision(),edit.find(5),"Target");
@@ -71,6 +74,8 @@ void reservations() {
         check(reference(first,0)==first+1 && reference(first,1)==5 && reference(first,2)==first &&
               reference(first,3)==12 && reference(first+1,0)==first && reference(first+1,1)==first+2 &&
               reference(first+1,2)==5,"Internal or external object link");
+        check(objects[lamp.slot].nodeFlags==Object::unselectable && objects[neck.slot].nodeFlags==Object::unhoverable &&
+              !objects[stand.slot].nodeFlags,"Pool copy flattened the authored node state");
         check(objects[lamp.slot].mesh->materials.data()==objects[0].mesh->materials.data() &&
               objects[neck.slot].scripts.data()==objects[3].scripts.data(),"Duplicated static bindings");
     }
@@ -91,6 +96,8 @@ void reservations() {
           graph.world(leaf)==pose(17) && snapshot.lastId==1007 && snapshot.objects[leaf.slot].mesh &&
           !snapshot.objects[0].mesh && snapshot.objects[2].camera && snapshot.objects[10].light &&
           !snapshot.objects[3].light,"Visible reserve snapshot");
+    check(snapshot.objects[leaf.slot].nodeFlags==Object::unselectable &&
+          snapshot.objects[3].nodeFlags==Object::unhoverable,"Activation changed authored flags");
     (void)snapshot.compile();
     const auto playing=game.outlineRevision();
     game.leavePlay(game.revision());
@@ -123,18 +130,26 @@ void rejectPlans() {
     const auto valid=PlayReserve{graph.find(41),1};
     const auto version=game.outlineRevision();
     for (auto bad : {PlayReserve{{},1},PlayReserve{other.world().find(41),2},PlayReserve{graph.find(16),1},
-                     PlayReserve{graph.find(5),1},PlayReserve{valid.root,0},PlayReserve{valid.root,UINT32_MAX}})
+                     PlayReserve{valid.root,0},PlayReserve{valid.root,UINT32_MAX}})
         reject([&]{game.enterPlay(stamp,std::array{bad});});
     reject([&]{game.enterPlay(stamp,std::array{valid,valid});});
     reject<std::length_error>([&]{game.enterPlay(stamp,std::array{PlayReserve{graph.find(12),65537}});});
     reject<std::length_error>([&]{game.enterPlay(stamp,std::array{PlayReserve{valid.root,100000}});});
-    Session badBody(source(false));
-    reject([&]{badBody.enterPlay(badBody.revision(),requests(badBody));});
+    Session actors(source(false));
+    auto active=actors.document().encode();
+    actors.enterPlay(actors.revision(),std::array{PlayReserve{actors.world().find(5),2},
+                                                 PlayReserve{actors.world().find(12),2}});
+    check(actors.playInstances().size()==4 && !actors.visible(actors.world().find(5)) &&
+          !actors.visible(actors.world().find(12)) && actors.document().objects[5].camera &&
+          actors.document().objects[6].body && (*actors.document().objects[6].body).flags==0,
+          "Camera or authored body did not survive dormant reservation");
+    actors.leavePlay(actors.revision());
+    check(active==actors.document().encode(),"Reserving bodies changed the authored document");
     auto full=source();
     full.lastId=UINT64_MAX-6;
     Session exhausted(std::move(full));
     reject<std::overflow_error>([&]{exhausted.enterPlay(exhausted.revision(),requests(exhausted));});
-    check(!game.playing() && stamp==game.revision() && !exhausted.playing() && !badBody.playing(),"Bad play leaked");
+    check(!game.playing() && stamp==game.revision() && !exhausted.playing() && !actors.playing(),"Bad play leaked");
     game.enterPlay(stamp,std::array{valid});
     check(game.world().size()==5 && !game.visible(game.world().find(90)) && game.outlineRevision()==version,
           "Singleton changed membership");

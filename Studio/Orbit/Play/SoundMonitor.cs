@@ -48,7 +48,9 @@ internal sealed class SoundMonitor : Window
     private readonly Project project;
     private readonly PlayStream play;
     private readonly SceneTools tools;
-    private readonly SoundCatalog catalog;
+    private SoundCatalog catalog;
+    private readonly TextBlock title=Label("",15,Fore,true);
+    private readonly TextBlock summary=Label("",12,Muted);
     private readonly float[] samples=new float[SoundCatalog.SamplesPerTick];
     private SoundReport? meter;
     private SoundDelivery? delivery;
@@ -83,8 +85,7 @@ internal sealed class SoundMonitor : Window
         Foreground=Fore;
         ShowInTaskbar=false;
         WindowStartupLocation=WindowStartupLocation.CenterOwner;
-        var title=Label($"Sound bank   ·   {catalog.Clips.Count:N0} clips",15,Fore,true).Hint("SHA-256   "+catalog.FileHash);
-        var summary=Label($"48 kHz stereo    ·    {catalog.DecodedBytes/1048576d:N2} MiB decoded    ·    {catalog.Voices:N0} voices",12,Muted);
+        ShowBank();
         Clips.ItemTemplate=new FuncDataTemplate<SoundClip>((clip,_)=>Across("*,110,165",
             Label(clip.Name,13,Fore,true),Label($"{clip.Seconds:F2} s   /   {clip.Channels} ch",12,Muted),
             Label("#"+clip.Id,12,Muted)));
@@ -112,9 +113,24 @@ internal sealed class SoundMonitor : Window
         RefreshMeter();
     }
 
+    private void ShowBank()
+    {
+        title.Text=$"Sound bank   ·   {catalog.Clips.Count:N0} clips";
+        title.Hint("SHA-256   "+catalog.FileHash);
+        summary.Text=$"{catalog.ResidentBytes/1048576d:N2} MiB resident  ·  {catalog.MappedBytes/1048576d:N2} MiB mapped  ·  {catalog.Voices:N0} voices";
+    }
+
     internal void RefreshMeter()
     {
         lock (tools.Commands) Collect();
+        if (project.Sounds is { } updated && !ReferenceEquals(catalog,updated))
+        {
+            ulong prior=Clips.SelectedItem is SoundClip clip ? clip.Id : 0;
+            catalog=updated;
+            ShowBank();
+            Clips.ItemsSource=updated.Clips;
+            Clips.SelectedItem=updated.TryFind(prior,out var selected) ? selected : updated.Clips[0];
+        }
         Display();
     }
 

@@ -100,6 +100,30 @@ CosmicSaveRevision exportStamp(const SlotRevision& stamp) noexcept {
     return result;
 }
 
+void describeRows(const SaveView& view,CosmicSaveRecord* rows) {
+    uint32_t offset{};
+    for (uint32_t i=0;i<view.size();++i) {
+        const auto row=view.at(i);
+        const auto length=uint32_t(row.payload.size());
+        rows[i]={row.key.type,row.key.owner,row.version,offset,length,0};
+        offset+=length;
+    }
+}
+
+void pack(const Target& destination,uint64_t serial,uint64_t tick,const CosmicSaveRecord* rows,
+          uint32_t count,Buffer bytes) {
+    SaveWriter writer(bytes,{destination.id,serial,tick,destination.index},count,destination.limits);
+    const auto payload=bytes.subspan(payloadStart(count),bytes.size()-saveBytes(count,0));
+    size_t cursor{};
+    for (uint32_t i=0;i<count;++i) {
+        const auto& record=rows[i];
+        require(!record.reserved && record.offset==cursor && record.length<=payload.size()-cursor);
+        writer.append({{record.type,record.owner},record.version,payload.subspan(cursor,record.length)});
+        cursor+=record.length;
+    }
+    writer.finish();
+}
+
 } // namespace
 
 uint32_t cosmic_save_api() { return COSMIC_SAVE_API; }
@@ -141,13 +165,7 @@ int32_t cosmic_save_copy(const CosmicSaveImage* image,CosmicSaveRecord* rows,uin
         const auto& loaded=image->image;
         const auto& view=loaded.view();
         require(view.size()==count && loaded.bytes().size()==saveBytes(count,payload));
-        uint32_t offset{};
-        for (uint32_t i=0;i<count;++i) {
-            const auto row=view.at(i);
-            const auto length=uint32_t(row.payload.size());
-            rows[i]={row.key.type,row.key.owner,row.version,offset,length,0};
-            offset+=length;
-        }
+        describeRows(view,rows);
         if (payload) std::memcpy(data,loaded.bytes().data()+payloadStart(count),payload);
     });
 }
@@ -165,6 +183,33 @@ int32_t cosmic_save_layout(uint32_t count,uint32_t payload,uint32_t* start,uint3
     });
 }
 
+int32_t cosmic_save_pack(const CosmicSaveTarget* target,uint64_t tick,const CosmicSaveRecord* rows,
+                         uint32_t count,uint8_t* buffer,uint32_t total) {
+    return run([&]{
+        require(buffer && (!count || rows));
+        pack(Target(target),1,tick,rows,count,{reinterpret_cast<std::byte*>(buffer),total});
+    });
+}
+
+int32_t cosmic_save_unpack(const CosmicSaveTarget* target,const uint8_t* data,uint32_t total,
+                           CosmicSaveRecord* rows,uint32_t capacity,CosmicSaveSummary* summary) {
+    if (summary) *summary={};
+    return run([&]{
+        require(data && summary && (!capacity || rows));
+        const Target destination(target);
+        try {
+            const SaveView view(Bytes(reinterpret_cast<const std::byte*>(data),total),destination.limits);
+            if (view.info().game!=destination.id)
+                throw SlotError(SlotFailure::incompatible,"Archive belongs to another game");
+            if (view.size()>capacity) throw std::length_error("Archive directory exceeds the supplied capacity");
+            describeRows(view,rows);
+            *summary={{},view.info().tick,view.size(),uint32_t(total-saveBytes(view.size(),0))};
+        } catch (const std::invalid_argument& error) {
+            throw SlotError(SlotFailure::corrupt,error.what());
+        }
+    });
+}
+
 int32_t cosmic_save_commit(const char* root,const CosmicSaveTarget* target,const CosmicSaveJob* job,
                            const CosmicSaveRevision* expected,uint64_t tick,const CosmicSaveRecord* rows,
                            uint32_t count,uint8_t* buffer,uint32_t total,CosmicSaveReceipt* receipt) {
@@ -177,17 +222,7 @@ int32_t cosmic_save_commit(const char* root,const CosmicSaveTarget* target,const
         SlotRevision stamp{expected->latest,expected->selected,{}};
         std::memcpy(stamp.digest.data(),expected->digest,stamp.digest.size());
         Buffer bytes(reinterpret_cast<std::byte*>(buffer),total);
-        SaveWriter writer(bytes,{destination.id,stamp.next(),tick,destination.index},count,destination.limits);
-        const auto start=payloadStart(count);
-        const auto payload=bytes.subspan(start,total-saveBytes(count,0));
-        size_t cursor{};
-        for (uint32_t i=0;i<count;++i) {
-            const auto& record=rows[i];
-            require(!record.reserved && record.offset==cursor && record.length<=payload.size()-cursor);
-            writer.append({{record.type,record.owner},record.version,payload.subspan(cursor,record.length)});
-            cursor+=record.length;
-        }
-        writer.finish();
+        pack(destination,stamp.next(),tick,rows,count,bytes);
         const auto result=slot.commit(stamp,bytes,stop);
         *receipt={exportStamp(result.revision),result.syncPending,result.cleanupPending};
     });

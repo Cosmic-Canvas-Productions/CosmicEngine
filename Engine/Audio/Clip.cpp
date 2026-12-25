@@ -5,6 +5,7 @@
 #include <bit>
 #include <cmath>
 #include <numbers>
+#include <optional>
 #include <numeric>
 #include <stdexcept>
 #include <utility>
@@ -135,17 +136,18 @@ public:
         }
     }
 
-    void convert(const Source& input,std::span<float> out,const std::stop_token& token) const {
+    void convert(const Source& input,uint32_t first,std::span<float> out,const std::stop_token& token) const {
         const auto& info=input.info;
         // The circular window holds decoded source frames twice to keep
         // reads contiguous. No full-size intermediate copy is necessary.
         std::array<float,512> left{},right{};
         const auto step=info.bits/8;
-        int64_t cursor=1-int64_t(half);
+        int64_t cursor=int64_t(uint64_t(first)*info.sourceRate/rate)+1-int64_t(half);
         uint32_t write=0;
-        for (uint32_t n=0;n<info.frames;++n) {
+        const auto frames=out.size()/info.channels;
+        for (uint32_t n=0;n<frames;++n) {
             if (!(n&4095)) checkStop(token);
-            const uint64_t source=uint64_t(n)*info.sourceRate;
+            const uint64_t source=(uint64_t(first)+n)*info.sourceRate;
             const auto center=int64_t(source/rate);
             const auto clock=uint32_t(source%rate)*phases;
             const auto phase=clock/rate;
@@ -178,7 +180,49 @@ private:
 
 } // namespace
 
-Clip::Clip(uint32_t channels,std::vector<float>&& pcm):width(channels),data(std::move(pcm)) {}
+struct WaveDecoder::State {
+    Source input;
+    std::optional<Filter> filter;
+    State(Bytes bytes,ClipLimits limits):input(parse(bytes,limits)) {
+        if (input.info.sourceRate!=rate) filter.emplace(input.info.sourceRate);
+    }
+};
+
+WaveDecoder::WaveDecoder(Bytes bytes,ClipLimits limits):state(std::make_unique<State>(bytes,limits)) {}
+WaveDecoder::~WaveDecoder()=default;
+WaveInfo WaveDecoder::info() const noexcept { return state->input.info; }
+
+void WaveDecoder::read(uint32_t first,std::span<float> output,std::stop_token cancel) const {
+    checkStop(cancel);
+    const auto& input=state->input;
+    const auto& format=input.info;
+    require(first<=format.frames && output.size()%format.channels==0 &&
+            output.size()/format.channels<=format.frames-first,"WAVE read exceeds the decoded clip");
+    if (state->filter) state->filter->convert(input,first,output,cancel);
+    else {
+        const auto stride=format.bits/8;
+        const auto origin=size_t(first)*format.channels;
+        for (size_t i=0;i<output.size();++i) {
+            if (!(i&65535)) checkStop(cancel);
+            output[i]=sample(input.pcm.data()+(origin+i)*stride,format);
+        }
+    }
+    checkStop(cancel);
+}
+
+Clip::Clip(uint32_t channels,std::vector<float>&& pcm):width(channels),data(std::move(pcm)),count(data.size()) {}
+
+Clip Clip::mapped(uint32_t channels,std::shared_ptr<const SampleStorage> storage,size_t firstSample,size_t sampleCount) {
+    require(storage && (channels==1 || channels==2) && sampleCount && sampleCount%channels==0 &&
+            sampleCount/channels<=UINT32_MAX && firstSample<=storage->view().size() &&
+            sampleCount<=storage->view().size()-firstSample,"Expected complete mapped mono or stereo frames");
+    Clip clip(channels,{});
+    clip.storage=std::move(storage);
+    clip.start=firstSample;
+    clip.count=sampleCount;
+    require(std::ranges::all_of(clip.samples(),valid),"Non-finite or excessive mapped source sample");
+    return clip;
+}
 
 Clip Clip::samples(uint32_t channels,std::vector<float> pcm) {
     require((channels==1 || channels==2) && !pcm.empty() && pcm.size()%channels==0 &&
@@ -193,17 +237,10 @@ WaveInfo Clip::inspect(Bytes bytes,ClipLimits limits) {
 
 Clip Clip::wave(Bytes bytes,ClipLimits limits,std::stop_token cancel) {
     checkStop(cancel);
-    const auto input=parse(bytes,limits);
-    const auto& info=input.info;
+    WaveDecoder decoder(bytes,limits);
+    const auto info=decoder.info();
     std::vector<float> pcm(size_t(info.frames)*info.channels);
-    if (info.sourceRate==rate) {
-        const auto stride=info.bits/8;
-        for (size_t i=0;i<pcm.size();++i) {
-            if (!(i&65535)) checkStop(cancel);
-            pcm[i]=sample(input.pcm.data()+i*stride,info);
-        }
-    } else Filter(info.sourceRate).convert(input,pcm,cancel);
-    checkStop(cancel);
+    decoder.read(0,pcm,cancel);
     return Clip(info.channels,std::move(pcm));
 }
 

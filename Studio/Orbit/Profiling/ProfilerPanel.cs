@@ -14,6 +14,7 @@ internal sealed class ProfilerPanel : IDisposable
     private readonly PassChart passes=new();
     private readonly TextBlock duration=Label("Ready",12,Muted),frame=Label("",12,Muted),ticks=Label("",12,Muted),
         memory=Label("",12,Muted),script=Label("",12,Muted),range=Label("",12,Muted);
+    private readonly TextBlock guide=Label("",11,Dim);
     private readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromMilliseconds(250)};
     private readonly List<TextBlock[]> rows=[];
     private bool closed;
@@ -30,16 +31,20 @@ internal sealed class ProfilerPanel : IDisposable
         foreach (Control c in new Control[]{Record,Mode,View,save,duration}) { c.Margin=new(0,0,6,4);toolbar.Children.Add(c); }
 
         var table=Column(Across("*,64,64,64",Label("ms",12,Dim),Cell("Median"),Cell("p99"),Cell("Worst")));
-        foreach (string name in new[]{"Delivery","Worker","Transfer","GPU","UI prepare","UI GPU","Fixed tick"})
+        foreach (string name in new[]{"Delivery","Worker","Transfer","GPU","UI prepare","UI GPU","Fixed tick",
+            "Input → draw","Input → render"})
         {
             var cells=new[]{Cell("—"),Cell("—"),Cell("—")};
             rows.Add(cells);
             var brush=rows.Count switch {1=>FrameGraph.Pace,2=>FrameGraph.Work,4=>FrameGraph.Gpu,_=>Fore};
-            table.Children.Add(Across("*,64,64,64",Label(name,12,brush),cells[0],cells[1],cells[2]));
+            var title=Label(name,12,brush);
+            if (rows.Count==8) title.Hint("Studio input received through the first recorded UI draw containing that tick.");
+            if (rows.Count==9) title.Hint("Studio input through compositor batch completion. Physical scan-out can occur later.");
+            table.Children.Add(Across("*,64,64,64",title,cells[0],cells[1],cells[2]));
         }
         chart.MinHeight=118;
         chart.Describe=Describe;
-        var timeline=Down("Auto,*,Auto",Across("*,Auto",range,Label("16.67 ms guide",11,Dim)),chart,frame);
+        var timeline=Down("Auto,*,Auto",Across("*,Auto",range,guide),chart,frame);
         var metrics=Surface(table,Strip,8,4);
         var body=new Grid();
         body.Children.Add(timeline);
@@ -109,10 +114,19 @@ internal sealed class ProfilerPanel : IDisposable
         if (sample is not {} f) { frame.Text="No frames yet. Make this view visible to capture its output.";return; }
         var p=f.Renderer;
         var d=f.Delivery;
+        var c=d.Cadence;
+        string output=c.DisplayHz is {} rate ? $"{rate} Hz" : c.Automatic ? "60 Hz fallback" : "mode unavailable";
+        string bitmap=c.ReusedBitmap ? "Reused bitmap" : $"Bitmap copy {f.TransferMs:F2} ms";
+        string drawn=d.Ui.Drawn switch {true=>$"UI draw {d.Ui.BitmapToDrawMs:F2} ms",false=>"Replaced before draw",_=>"Draw unconfirmed"};
+        string ui=f.UI.Instances==0 ? "" : $"   UI {f.UI.Instances} quads   UI cache {f.UI.CachedBytes/1024.0:N0} KiB";
         frame.Text=$"#{f.Sequence}   {p.Resolution(f.Width,f.Height)}   {p.Lighting}   Tick {f.Tick}   Worker {f.DrawMs:F2} ms   GPU {p.GpuTime}   " +
-            $"Fence {p.FenceMs:F2} ms   UI {f.UI.Instances} quads   UI cache {f.UI.CachedBytes/1024.0:N0} KiB\n" +
+            $"Fence {p.FenceMs:F2} ms{ui}\n" +
             $"Queue {d.QueueMs:F2} ms   Publish {d.PublishMs:F2} ms   UI dispatch {d.DispatchMs:F2} ms   " +
-            $"Bitmap {f.TransferMs:F2} ms   Latest tick {d.ArrivalTick}   Limit {d.Limit} Hz";
+            $"{bitmap}   {drawn}\nOutput {output}   Target {d.Limit} fps   Play {c.SamplesPerSecond} states/s   " +
+            $"Latest tick {d.ArrivalTick}   Clock drops {c.DroppedTicks}";
+        if (d.Ui.InputTick is {} tick)
+            frame.Text+=$"\nInput tick {tick}   Wait {d.Ui.InputWaitMs:F2} ms   Draw {d.Ui.InputToDrawMs:F2} ms   " +
+                (d.Ui.InputToCompositionMs is {} elapsed ? $"Compositor {elapsed:F2} ms" : "Compositor unconfirmed");
     }
     private void Fill(int row,Distribution d)
     {
@@ -121,7 +135,7 @@ internal sealed class ProfilerPanel : IDisposable
         {
             double ms=i switch {0=>d.MedianMs,1=>d.P99Ms,_=>d.WorstMs};
             values[i].Text=d.Count==0 ? "—" : ms.ToString(ms<1 ? "F3" : "F2");
-            values[i].Foreground=ms>(row==6 ? 1000d/120 : 1000d/60) ? Warn : Muted;
+            values[i].Foreground=row<7 && ms>(row==6 ? 1000d/DisplayCadence.TickRate : chart.Budget) ? Warn : Muted;
         }
     }
     private void Update()
@@ -131,15 +145,20 @@ internal sealed class ProfilerPanel : IDisposable
         bool game=View.SelectedIndex!=1;
         var data=game ? summary.Game : summary.Scene;
         var fixedTicks=summary.FixedTicks;
+        var points=Capture.Recent(game,360);
+        chart.Set(points);
+        guide.Text=$"{chart.Budget:F2} ms guide";
         Fill(0,data.Interval);Fill(1,data.Worker);Fill(2,data.Transfer);Fill(3,data.Gpu);
         Fill(4,data.UiCpu);Fill(5,data.UiGpu);
         Fill(6,new(fixedTicks.Count,fixedTicks.MedianNs/1e6,fixedTicks.P99Ns/1e6,(fixedTicks.Worst?.TotalNs ?? 0)/1e6));
+        Fill(7,data.InputToDraw);
+        Fill(8,data.InputToComposition);
         duration.Text=$"{summary.DurationMs/1000:F1} s    {data.Samples:N0} frames    {fixedTicks.Count:N0} ticks";
-        var points=Capture.Recent(game,360);
-        chart.Set(points);
         range.Text=$"Last {points.Length} frames    0–{chart.Scale:F0} ms";
         ticks.Text=$"120 Hz    {fixedTicks.OverBudget} over budget    {fixedTicks.Failed} failed    {fixedTicks.ManagedBytes/1024d:N1} KiB dispatch    " +
-            $"{summary.TicksMissed} ticks and {data.Dropped} frames evicted";
+            $"{summary.TicksMissed} ticks and {data.Dropped} frames evicted\n" +
+            $"View    {data.LimitedTicks} ticks omitted by target    {data.MissedSamples} missed samples    " +
+            $"{data.Replaced} replaced before draw    {data.InputToComposition.Count} input batches rendered";
         if (summary.Recording && fixedTicks.Capture.Mode!=summary.Mode) ticks.Text+="    Profiling changed by another client";
         script.IsVisible=fixedTicks.Worst?.Managed?.Slowest!=null;
         if (fixedTicks.Worst is {Managed.Slowest:{} hot} worst)
@@ -211,10 +230,10 @@ internal sealed class ProfilerPanel : IDisposable
         internal static readonly IBrush Pace=Brush("#93c5fc"),Work=Brush("#ffcd84"),Gpu=Brush("#73e2be");
         private static readonly Pen worker=new(Work,1.3),delivery=new(Pace,1.2),gpu=new(Gpu,1.3),
             guide=new(Rule),cross=new(Muted);
-        private const double Budget=1000d/60;
+        internal double Budget {get;private set;}=1000d/60;
         private RenderSample[] values=[];
         private int current=-1;
-        internal double Scale {get;private set;}=2*Budget;
+        internal double Scale {get;private set;}=2000d/60;
         internal Action<RenderSample?>? Describe;
         internal FrameGraph()
         {
@@ -241,6 +260,8 @@ internal sealed class ProfilerPanel : IDisposable
         internal void Set(RenderSample[] samples)
         {
             values=samples;
+            Budget=1000d/(samples.Length!=0 && samples[^1].Delivery.Cadence.SamplesPerSecond>0 ?
+                samples[^1].Delivery.Cadence.SamplesPerSecond : 60);
             double max=2*Budget;
             foreach (var f in samples) max=Math.Max(max,Math.Max(f.IntervalMs,Math.Max(f.DrawMs,f.Renderer.GpuMs)));
             Scale=Budget*Math.Ceiling(max/Budget);

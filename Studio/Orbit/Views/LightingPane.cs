@@ -85,8 +85,11 @@ internal sealed partial class LightingPane : IDisposable
                 .Hint("Angular radius of the sun. Larger values broaden glossy reflections and soften traced shadows."),
             ColorField("Sun color",x=>x.SunColor,(x,v)=>x with {SunColor=v}));
         Section(sky,"Sky & indirect light",
-            Choice("Sky model",x=>x.SkyModel,(x,v)=>x with {SkyModel=v}),
-            When(x=>!Physical(x),Number("Sky lux",0,1e6f,1,x=>x.SkyLux,(x,v)=>x with {SkyLux=v},log:true)),
+            SkyField(),
+            When(x=>!Physical(x),PanoramaField()),
+            When(x=>x.SkyModel==SkyModel.ImageBased,Number("Strength",0,1e6f,.01f,x=>x.SkyLux,(x,v)=>x with {SkyLux=v},log:true)
+                .Hint("Multiply the source environment intensity. One uses its authored radiance.")),
+            When(x=>x.SkyModel==SkyModel.Panorama,Number("Sky lux",0,1e6f,1,x=>x.SkyLux,(x,v)=>x with {SkyLux=v},log:true)),
             When(x=>!Physical(x),Number("Rotation °",-180,180,.1f,x=>float.RadiansToDegrees(MathF.IEEERemainder(x.SkyRotation,MathF.Tau)),
                 (x,v)=>x with {SkyRotation=float.DegreesToRadians(v)})),
             When(Physical,Number("Haze",0,12,.01f,x=>x.Aerosol,(x,v)=>x with {Aerosol=v})
@@ -95,13 +98,30 @@ internal sealed partial class LightingPane : IDisposable
                 .Hint("Atmospheric ozone in Dobson units")),
             ColorField("Sky tint",x=>x.SkyTint,(x,v)=>x with {SkyTint=v}),
             Number("Emission",0,1000,.01f,x=>x.EmissionScale,(x,v)=>x with {EmissionScale=v},log:true));
+        Section(sky,"Lighting distances",
+            Number("Sun shadows m",0,1e7f,.1f,x=>x.ShadowDistance,(x,v)=>x with {ShadowDistance=v},log:true)
+                .Hint("Camera-local radius for the raster sun map. Zero fits all casters."),
+            Number("Voxel light m",0,1e7f,.1f,x=>x.IndirectDistance,(x,v)=>x with {IndirectDistance=v},log:true)
+                .Hint("Camera-local radius of the voxel lighting field. Zero fits all casters."),
+            Number("Cloud shadows m",0,1e7f,.1f,x=>x.CloudShadowDistance,(x,v)=>x with {CloudShadowDistance=v},log:true)
+                .Hint("Camera-local cloud shadow radius. Zero keeps the fixed 512 m map at the world origin."),
+            Number("Secondary rays m",0,1e7f,.1f,x=>x.RayDistance,(x,v)=>x with {RayDistance=v},log:true)
+                .Hint("Maximum traced reflection and solar ray length. Zero follows camera far clip with a 150 m minimum."));
+        Section(sky,"Texture streaming",
+            Number("Detail MiB",0,65536,1,x=>x.TextureMiB,(x,v)=>x with {TextureMiB=(uint)MathF.Round(v)},log:true)
+                .Hint("GPU memory for streamed color and surface maps. Zero adapts to the exact cutout and emission data."),
+            Number("Upload KiB",0,1048576,1,x=>x.TextureUploadKiB,(x,v)=>x with {TextureUploadKiB=(uint)MathF.Round(v)},log:true)
+                .Hint("Maximum texture bytes promoted per interactive frame. Zero uses 2048 KiB."),
+            Number("Resident side",0,GraphMap.MaximumSide,1,x=>x.ResidentTextureSide,(x,v)=>x with {ResidentTextureSide=(uint)MathF.Round(v)},log:true)
+                .Hint("Maximum always-resident mip width in pixels. Zero uses 128. Budget settings apply when the edit is committed."));
         Weather(weather);
         Camera(camera);
+        Section(camera,"Frame pass",FramePassField());
     }
 
     private static SceneLighting Manual(SceneLighting x)=>x with
     {
-        SkyModel=SkyModel.Panorama,Metering=MeterMode.Manual,Compensation=0,LocalExposure=0,
+        SkyModel=SkyModel.Panorama,Panorama=ExternalSky(x),Metering=MeterMode.Manual,Compensation=0,LocalExposure=0,
         FogDensity=0,Wetness=0,CloudCoverage=0,SkyRotation=0
     };
 
@@ -211,6 +231,7 @@ internal sealed partial class LightingPane : IDisposable
             {
                 var next=s.Tools.Status().Revision;
                 (saved,Authored)=s.Tools.Lighting(next);
+                RefreshSkies();
                 stamp=s.Project.State.Revision;
                 revision=next;
             }

@@ -10,10 +10,15 @@ using System.Text;
 namespace Cosmic;
 
 // The caller chooses a trusted game. Only read the
-// entry DLL and its statically referenced sibling DLLs. Snapshot all
+// entry DLL, statically referenced and declared sibling DLLs. Snapshot all
 // managed bytes before loading code, including lazily used dependencies.
-internal sealed class ScriptImage
+internal sealed partial class ScriptImage
 {
+    // One fixed game per host process. Both authoring frontends use the
+    // player's exact trust boundary even if reload was not requested.
+    internal static Assembly LoadTrusted(string path)=>
+        new Context(new ScriptImage(Path.GetFullPath(path),default,false),collectible:false).LoadGame();
+
     internal string Digest { get; }
     internal string NativeDigest { get; }
     internal string Name { get; }
@@ -23,6 +28,7 @@ internal sealed class ScriptImage
         (managed ?? throw new InvalidOperationException("The build has already loaded")).Keys.Select(name=>name+".dll");
     private Dictionary<string,byte[]>? managed;
     private readonly Dictionary<string,(string Path,byte[] Hash)> native = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> declared=new(StringComparer.OrdinalIgnoreCase);
 
     internal ScriptImage(string path, CancellationToken token, bool inspect)
     {
@@ -34,6 +40,7 @@ internal sealed class ScriptImage
         var loaded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var hashes = new SortedDictionary<string,byte[]>(StringComparer.Ordinal);
         var nativeHashes = new SortedDictionary<string,byte[]>(StringComparer.Ordinal);
+        var modules = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         string? root = null;
         pending.Enqueue(path);
         while (pending.TryDequeue(out var file))
@@ -79,20 +86,48 @@ internal sealed class ScriptImage
                 string sibling = Sibling(folder,dependency+".dll");
                 if (File.Exists(sibling)) pending.Enqueue(sibling);
             }
-            for (int i=1; i<=metadata.GetTableRowCount(TableIndex.ModuleRef); ++i)
+            void IncludeNative(string module,bool required)
             {
-                string module = metadata.GetString(metadata.GetModuleReference(MetadataTokens.ModuleReferenceHandle(i)).Name);
-                if (native.ContainsKey(module)) continue;
+                if (modules.Contains(module)) return;
                 string fileName = module.EndsWith(".dll",StringComparison.OrdinalIgnoreCase) ? module : module+".dll";
+                // Different import spellings can bind one file. Preserve the
+                // module names in the build digest and ship each DLL once.
+                if (native.TryGetValue(fileName,out var existing))
+                {
+                    modules.Add(module);
+                    nativeHashes.Add(module,existing.Hash);
+                    return;
+                }
                 string sidecar = Sibling(folder,fileName);
-                if (!File.Exists(sidecar)) continue;
+                if (!File.Exists(sidecar))
+                {
+                    if (required) throw new FileNotFoundException("Missing native game dependency "+fileName,sidecar);
+                    return;
+                }
+                if ((File.GetAttributes(sidecar)&FileAttributes.ReparsePoint)!=0)
+                    throw new InvalidDataException("A native dependency cannot be a link. "+fileName);
                 using var input = File.OpenRead(sidecar);
                 var fingerprint = SHA256.HashData(input);
+                modules.Add(module);
                 nativeHashes.Add(module,fingerprint);
-                native.Add(module,(sidecar,fingerprint));
+                native.Add(fileName,(sidecar,fingerprint));
             }
+            foreach (var (leaf,isNative) in DeclaredLibraries.Read(metadata))
+            {
+                if (isNative) { IncludeNative(leaf,true); continue; }
+                string dependency=Sibling(folder,leaf);
+                if (!File.Exists(dependency)) throw new FileNotFoundException("Missing managed game dependency "+leaf,dependency);
+                if ((File.GetAttributes(dependency)&FileAttributes.ReparsePoint)!=0)
+                    throw new InvalidDataException("A managed dependency cannot be a link. "+leaf);
+                if (declared.Add(Path.GetFileNameWithoutExtension(leaf))) pending.Enqueue(dependency);
+            }
+            for (int i=1; i<=metadata.GetTableRowCount(TableIndex.ModuleRef); ++i)
+                IncludeNative(metadata.GetString(metadata.GetModuleReference(MetadataTokens.ModuleReferenceHandle(i)).Name),false);
         }
         token.ThrowIfCancellationRequested();
+        foreach (var name in names)
+            if (native.ContainsKey(name+".dll"))
+                throw new InvalidDataException($"Game dependency '{name}.dll' cannot be both managed and native.");
         Name = root!;
         Assemblies = hashes.Count;
         Digest = Combine(hashes);
@@ -117,7 +152,7 @@ internal sealed class ScriptImage
         {
             cancel.ThrowIfCancellationRequested();
             string path=Sibling(directory,Path.GetFileName(entry.Path));
-            if (!files.Add(path)) continue;
+            if (!files.Add(path)) throw new InvalidDataException("Duplicate game library "+Path.GetFileName(path));
             using var input=File.OpenRead(entry.Path);
             if (!SHA256.HashData(input).AsSpan().SequenceEqual(entry.Hash))
                 throw new IOException("Native game library changed during the build");
@@ -156,6 +191,11 @@ internal sealed class ScriptImage
     // assemblies fall back to the default load context.
     internal sealed class Context(ScriptImage image,bool collectible=true) : AssemblyLoadContext(image.Name,isCollectible:collectible)
     {
+        // Keep only verified names after loading. Retaining Assembly instances
+        // on the load context can prevent collection after a script reload.
+        private readonly HashSet<string> components=new(StringComparer.OrdinalIgnoreCase);
+        internal IEnumerable<Assembly> ComponentAssemblies=>Assemblies.Where(a=>components.Contains(a.GetName().Name!));
+
         internal Assembly LoadGame()
         {
             var root = Read(image.managed![image.Name]);
@@ -164,6 +204,8 @@ internal sealed class ScriptImage
             var pending = new Queue<Assembly>();
             var visited = new HashSet<Assembly>();
             pending.Enqueue(root);
+            foreach (var name in image.declared)
+                pending.Enqueue(LoadFromAssemblyName(new AssemblyName { Name=name }));
             while (pending.TryDequeue(out var target))
             {
                 if (!visited.Add(target)) continue;
@@ -176,6 +218,10 @@ internal sealed class ScriptImage
             // Static references are now in the context's own assembly
             // cache. Drop the source bytes even if a script keeps the
             // retired load context alive long after replacement.
+            foreach (var member in visited)
+                if (GetLoadContext(member)==this && image.managed!.ContainsKey(member.GetName().Name!) &&
+                    member.GetReferencedAssemblies().Any(id=>AssemblyName.ReferenceMatchesDefinition(id,typeof(Behaviour).Assembly.GetName())))
+                    components.Add(member.GetName().Name!);
             Volatile.Write(ref image.managed,null);
             return root;
         }
@@ -194,14 +240,15 @@ internal sealed class ScriptImage
         }
         protected override nint LoadUnmanagedDll(string name)
         {
-            if (!image.native.TryGetValue(name,out var entry)) return 0;
+            if (!image.native.TryGetValue(name,out var entry) &&
+                !image.native.TryGetValue(name+".dll",out entry)) return 0;
             // Native imports can be resolved on first play. On Windows,
             // hold a read-only share through loading to prevent a rebuild
             // swapping the library after this final fingerprint check.
             using var library = File.OpenRead(entry.Path);
             if (!SHA256.HashData(library).AsSpan().SequenceEqual(entry.Hash))
                 throw new DllNotFoundException("Native game library changed. Restart the host");
-            return LoadUnmanagedDllFromPath(entry.Path);
+            return LoadUnmanagedDllFromPath(HostPath.Native(entry.Path));
         }
     }
 }

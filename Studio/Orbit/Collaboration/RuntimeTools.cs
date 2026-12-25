@@ -4,8 +4,9 @@ using ModelContextProtocol.Server;
 using System.ComponentModel;
 
 namespace Cosmic.Studio;
-internal sealed record AgentTune(string Script,uint Field,string Name,double? Minimum,double? Maximum,float Original,float? Override);
-internal sealed record AgentTuning(string Revision,string Id,AgentTune[] Values,bool Frozen);
+internal sealed record AgentTune(string Script,uint Field,string Name,double? Minimum,double? Maximum,
+    float? Original,float? Override,Member Schema,Setting Source,Setting? Replacement);
+internal sealed record AgentTuning(string Revision,string Id,AgentTune[] Values,bool Frozen,bool OriginalDocument);
 internal sealed partial class OrbitAgent
 {
     private AgentTuning TuningValues(string revision,string id)
@@ -15,7 +16,11 @@ internal sealed partial class OrbitAgent
         var debug=Session.Debugger;
         var fields=debug.Fields(Session.Project.Find(Numeric(id)));
         return new(revision,id,fields.Select(f=>new AgentTune(f.Key.Script.ToString(),f.Key.Field,
-            f.Schema.Name,f.Schema.Minimum,f.Schema.Maximum,f.Original,f.Override)).ToArray(),debug.Frozen);
+            f.Schema.Name,f.Schema.Minimum,f.Schema.Maximum,
+            f.Schema.Kind==ScriptFieldKind.Float ? f.Original.Number : null,
+            f.Schema.Kind==ScriptFieldKind.Float ? f.Override?.Number : null,SceneTools.DescribeMember(f.Schema),
+            SceneTools.DescribeField(f.Original),f.Override is {} value ? SceneTools.DescribeField(value) : null)).ToArray(),
+            debug.Frozen,debug.OriginalDocument(Session.Project.State));
     }
 
     [McpServerTool(Name="studio_tuning",ReadOnly=true,OpenWorld=false,UseStructuredContent=true)]
@@ -30,9 +35,24 @@ internal sealed partial class OrbitAgent
     {
         var debug=Session.Debugger;
         var found=debug.Fields(Session.Project.Find(Numeric(id))).SingleOrDefault(f=>f.Key.Script.ToString()==script && f.Key.Field==field);
-        if (found==null || found.Original!=original || found.Override!=prior)
+        if (found==null || found.Schema.Kind!=ScriptFieldKind.Float || found.Original.Number!=original || found.Override?.Number!=prior)
             throw new McpException("Tuning changed or unavailable. Inspect studio_tuning again.");
         debug.Tune(revision,found,value);
+        return TuningValues(revision,id);
+    },cancellationToken);
+
+    [McpServerTool(Name="studio_tune_value",Destructive=false,OpenWorld=false,UseStructuredContent=true)]
+    [Description("Temporarily override a sampled field in paused Play. Copy source and any replacement from studio_tuning as original and prior. Supply value with the same field and one matching boolean, integer, number, vector or text. Omit value to clear it. No edit-mode writes.")]
+    public Task<AgentTuning> TuneValue(string revision,string id,string script,Setting original,
+        CancellationToken cancellationToken,Setting? prior=null,Setting? value=null)=>Ui(()=>
+    {
+        var debug=Session.Debugger;
+        var key=Numeric(script);
+        var source=SceneTools.ReadField(original,key);
+        var found=debug.Fields(Session.Project.Find(Numeric(id))).SingleOrDefault(f=>f.Key.Script==key && f.Key.Field==source.Id);
+        if (found==null || found.Original!=source || found.Override!=(prior==null ? (ScriptField?)null : SceneTools.ReadField(prior,key)))
+            throw new McpException("Tuning changed or unavailable. Inspect studio_tuning again.");
+        debug.TuneValue(revision,found,value==null ? null : SceneTools.ReadField(value,key));
         return TuningValues(revision,id);
     },cancellationToken);
 

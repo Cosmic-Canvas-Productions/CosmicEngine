@@ -88,6 +88,9 @@ internal static partial class Checks
         Require(trace.Ticks==1200 && Read(11).Boolean && Read(10).Integer==6 && Read(13).Integer is >1060 and <1200,
             "Incomplete crossing.");
         await debug.Save(tape);
+        // Keep the Studio recording intact for identity and replay checks.
+        // Compare its logical inputs with those published by the stdio client.
+        file.Route(trace.Samples.ToArray(),trace.ExpectedWorld);
         var sound=s.Tools.AudioStatus(Stamp());
         var victory=World();
         var ui=p.ReadUI(p.State.Revision)!.Value;

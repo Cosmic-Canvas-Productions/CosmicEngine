@@ -33,12 +33,14 @@ if ($expected.Ticks % 4 -or (Get-FileHash -LiteralPath "$player\Game.cosmicbuild
 $record = Join-Path $proof 'Player.creplay'
 $timeline = Join-Path $proof 'Player.csv'
 $base = @('--verify','--validation','--diagnostics','--size','1280x720','--pipeline-cache',"$out\StudioCache")
-foreach ($pass in 'Standalone','Playback') {
+foreach ($pass in 'Standalone','Playback','Recorded') {
     $log = Join-Path $proof "$pass.log"
     $options = if ($pass -eq 'Standalone') {
         @('--input',"$proof\Input.json",'--frames',($expected.Ticks/4),'--record',$record)
-    } else {
+    } elseif ($pass -eq 'Playback') {
         @('--replay',"$proof\Run.creplay",'--profile','scripts','--profile-csv',$timeline)
+    } else {
+        @('--replay',$record)
     }
     & "$player\Play.exe" @base @options --capture "$proof\$pass.png" 2>&1 | Out-File -LiteralPath $log -Encoding utf8
     if ($LASTEXITCODE -or (Select-String -LiteralPath $log -SimpleMatch 'VUID-' -Quiet)) {
@@ -51,7 +53,11 @@ foreach ($pass in 'Standalone','Playback') {
         }
     }
 }
-foreach ($pair in @(@('Run.creplay','Player.creplay'),@('Standalone.png','Playback.png'))) {
+# The Player recording includes build provenance and intermediate state checks.
+# The pilot covers the same inputs without those export-specific fields.
+& $studio --compare-sample-input $player "$proof\Run.creplay" $record
+if ($LASTEXITCODE) {throw "$Template replay inputs or expected worlds differ."}
+foreach ($pair in @(@('Standalone.png','Recorded.png'),@('Standalone.png','Playback.png'))) {
     $a = (Get-FileHash -LiteralPath (Join-Path $proof $pair[0])).Hash
     $b = (Get-FileHash -LiteralPath (Join-Path $proof $pair[1])).Hash
     if ($a -ne $b) { throw "$Template files differ. Check $($pair[0]) and $($pair[1])." }

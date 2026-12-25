@@ -25,7 +25,7 @@ The simulation runs at 120 Hz. The player renders once per group of ticks and wa
 
 Multiply width by height by four bytes by the worker count plus one. For example, two workers at 1920 × 1080 require 24,883,200 bytes of raw pixel storage. Leave additional space for the renderer, game, encoder scratch memory, audio, input, manifest and filesystem overhead. No disk space is reserved in advance. Use a short test to estimate image sizes before a long recording.
 
-One take is limited to 65,536 ticks. Use --frames with optional --input JSON, or --replay with an existing .creplay. A replay can end between regular output frames. Read the final duration from the manifest. Use an external --pipeline-cache directory if desired. Save profiles, live replay, window testing, authored stills, reload, --capture, --benchmark-csv, --audio-out and separate --record output are incompatible with recording.
+A take supports up to 24 hours at 120 Hz, subject to 512 MiB of stored input, 16 MiB for replay checks and the image and pixel budgets. A stereo float WAV has a separate RIFF size limit of 1,342,177 ticks, about 3 hours 6 minutes. Use `--frames` with optional `--input` JSON or `--replay` with an existing `.creplay` or `.replay` file. A replay can end between regular output frames. Read the final duration from the manifest. Use an external --pipeline-cache directory if desired. Save profiles, live replay, window testing, authored stills, reload, --capture, --benchmark-csv, --audio-out and separate --record output are incompatible with recording.
 
 ## Read the result
 

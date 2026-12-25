@@ -5,6 +5,7 @@
 #include "SoftwareWorld.hpp"
 #include <Renderer/RenderScene.hpp>
 #include <algorithm>
+#include <deque>
 #include <memory>
 #include <unordered_map>
 #include <vector>
@@ -22,7 +23,9 @@ struct Acceleration {
 struct RayMesh {
     MeshRange range;
     Acceleration bottom;
-    uint32_t primitive{};
+    uint32_t primitive{}, projection=UINT32_MAX;
+    bool projected() const { return projection!=UINT32_MAX; }
+    VkDeviceSize projectedBytes() const { return projected() ? VkDeviceSize(range.indexCount)*3*sizeof(float) : 0; }
     bool submitted{}, dynamic{};
     uint64_t sceneId{}, revision{};
     // A mesh can occur in many draw packets. Validate the remembered
@@ -71,13 +74,18 @@ struct RaySnapshot {
     // stable after a successful reservation or submission. Failed builds
     // drop all references before returning their new allocations.
     std::vector<RayMesh*> deforming;
+    // A flat instance cannot share an object-space BLAS with other
+    // placements. Own its projected geometry until this snapshot's
+    // fence signals. A deque preserves pointers during a growing batch.
+    struct Projection { RayMesh mesh{}; glm::mat4 world{1}; };
+    std::deque<Projection> projected;
 };
 
 struct RayFrame {
     VkDescriptorSet set{};
     std::shared_ptr<RaySnapshot> snapshot;
     Buffer scratch;
-    VkDeviceSize scratchBytes{}, reusableBytes{};
+    VkDeviceSize scratchBytes{}, reusableBytes{}, projectionBytes{};
     uint64_t scratchScene{}, scratchTopology{};
     uint32_t count{};
     bool dirty{}, wroteInstances{};
@@ -90,7 +98,9 @@ class RayScene {
 public:
     void init(Device& device, VkBuffer vertices, VkBuffer indices, const Geometry& geometry, uint32_t frames,
               bool cache, uint32_t filterImages, bool software, bool grouped, Buffer& distribution,
-              bool partitionedTriangles);
+              bool partitionedTriangles,GeometryUpload* pending=nullptr);
+    static void uploadSky(Device& device,const Environment& source,Buffer& destination,GeometryUpload* pending=nullptr);
+    void bindSky(Device& device,RayFrame& frame,VkBuffer distribution) noexcept;
     void initFrame(Device& device, RayFrame& frame);
     void bindPrevious(Device& device, RayFrame& frame, VkImageView previous, VkImageView current);
     // Hold newly allocated bottom levels until the entire frame has
@@ -107,6 +117,7 @@ public:
     void submitted(RayFrame& frame, const RenderScene& scene, SceneStats& stats);
     void destroy(Device& device);
     const SoftwareWorld& softwareWorld() const { return cpu; }
+    const RaySnapshot* spareSnapshot() const { return spare.get(); }
     VkDescriptorSetLayout layout{};
 
 private:
@@ -116,7 +127,13 @@ private:
                         RayScratch& work);
     std::weak_ptr<RaySnapshot> submittedWorld;
     std::shared_ptr<RaySnapshot> spare;
-    VkAccelerationStructureGeometryKHR triangles(MeshRange range) const;
+    VkAccelerationStructureGeometryKHR triangles(MeshRange range,bool projected=false,
+                                                  VkDeviceAddress positions=0) const;
+    void prepareProjection(Device& device);
+    void project(Device& device,VkCommandBuffer cmd,const RaySnapshot::Projection& item,
+                 VkDeviceAddress positions) const;
+    VkPipeline projectionPipeline{};
+    VkPipelineLayout projectionLayout{};
     VkDescriptorPool pool{};
     VkDeviceAddress vertices{}, indices{};
     uint32_t maxVertex{};

@@ -126,18 +126,35 @@ internal static partial class BodyChecks
         await Invalid(new {id="4",body=new { trigger.motion,trigger.collider,friciton=.2 }});
         await Invalid(new {id="1",body=new { motion="dynamic",collider=new { type="sphere",radius=.5,halfCylinderLength=.2 } }});
         await Invalid(new {id="1",body=new { motion="dynamic",cube.collider,linearVelocity=new[]{1,2} }});
-        await Invalid(new {id="1",body=new { motion="dynamic",cube.collider,mask=256 }});
+        await Invalid(new {id="1",body=new { motion="dynamic",cube.collider,mask=-1 }});
         await Invalid(new {id="1",body=new { motion="dynamic",cube.collider,startSuspended=true,linearVelocity=new[]{1,0,0} }});
-        await Invalid(new {id="1",body=new { motion="dynamic",cube.collider,layer=8 }});
+        await Invalid(new {id="1",body=new { motion="dynamic",cube.collider,layer=32 }});
         await Invalid(noBody,new {id="4",body=new { motion="static",cube.collider,linearVelocity=new[]{0f,1e-26f,0f} }});
         await Invalid(new {id="4",body=new { motion="dynamic",cube.collider,lockRotation=true,angularVelocity=new[]{-1e-26f,0f,0f} }});
         await Invalid(new {id="4",body=new { motion="dynamic",cube.collider,linearVelocity=new[]{800f,.01f,600f} }});
-        await Invalid(new {id="1",body=new { motion="dynamic",cube.collider,continuous=true,sensor=true }});
+        await Invalid(new {id="1",body=new { motion="static",cube.collider,continuous=true,sensor=false }});
         await agent.ExpectFailure("scene_reparent",new(){["revision"]=before,["id"]="1",["parent"]="2"});
         await agent.ExpectFailure("play_physics",new(){["revision"]=before});
         Check((await agent.Refresh()).GetProperty("revision").GetString()==before &&
               (await Item("1")).GetProperty("body").GetRawText()==saved.GetRawText(),"Invalid MCP body edit was not atomic");
 
+        var swept=new {motion="static",cube.collider,sensor=true,continuous=true,layer=31,mask=uint.MaxValue};
+        await agent.Change("scene_set_bodies",new(){["changes"]=new[]{new { id="1",body=swept }}});
+        var sensor=(await Item("1")).GetProperty("body");
+        Check(sensor.GetProperty("layer").GetInt32()==31 && sensor.GetProperty("mask").GetUInt32()==uint.MaxValue &&
+              sensor.GetProperty("continuous").GetBoolean() && sensor.GetProperty("sensor").GetBoolean(),
+              "MCP lost extended layer filters or continuous sensing");
+        await agent.Change("scene_undo");
+        var advanced=new { motion="dynamic",collider=new { type="compound",parts=new object[] {
+            new { type="box",halfExtents=new[]{1f,.2f,.5f},position=new[]{0f,1f,0f} },
+            new { type="convexHull",vertices=new[]{new[]{0,0,0},new[]{1,0,0},new[]{0,1,0},new[]{0,0,1}} }
+        }},joints=new[]{new {type="hinge",pivot=new[]{-1,0,0},axis=new[]{0,1,0},minimum=-1,maximum=1,other="2"}} };
+        await agent.Change("scene_set_bodies",new(){["changes"]=new[]{new { id="1",body=advanced }}});
+        var assembly=(await Item("1")).GetProperty("body");
+        Check(assembly.GetProperty("collider").GetProperty("parts")[1].GetProperty("vertices").GetArrayLength()==4 &&
+              assembly.GetProperty("joints")[0].GetProperty("other").GetString()=="2","MCP lost joint or compound data");
+        await agent.Change("scene_undo");
+        Check((await Item("1")).GetProperty("body").GetRawText()==saved.GetRawText(),"MCP undo lost prior collider");
         await agent.Change("scene_set_bodies",new(){["changes"]=new object[]{noBody,new {id="4",body=trigger}}});
         Check(!(await Item("1")).TryGetProperty("body",out _) &&
               (await Item("4")).GetProperty("body").GetProperty("collider").GetProperty("halfCylinderLength").GetSingle()==.7f,

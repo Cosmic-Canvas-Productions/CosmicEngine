@@ -187,7 +187,9 @@ internal static partial class Checks
     private static async Task<BalanceResult> Pilot(GameWorkspace game,string output)
     {
         using var source=new ScriptSource(game.AssemblyPath,deferred:true);
-        using var project=new Project(game.Id,game.Scene,measureAllocations:true,catalogFile:game.Assets);
+        using var project=game.EditableLibrary ?
+            Project.OpenEditable(game.Id,game.Scene,game.Assets,game.Cache,measureAllocations:true) :
+            new Project(game.Id,game.Scene,measureAllocations:true,catalogFile:game.Assets);
         var tools=new SceneTools(project,game.Saves,null,project.Actions,null,source);
         var build=await game.Start(tools);
         if (!build.Succeeded) throw new InvalidOperationException(build.Issue+Environment.NewLine+build.Output);

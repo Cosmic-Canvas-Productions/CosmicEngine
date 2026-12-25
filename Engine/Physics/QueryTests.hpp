@@ -42,7 +42,6 @@ inline void validation() {
     rejects([](auto& v) { v.displacement.x=-200001; });
     rejects([](auto& v) { v.displacement.z=1.0e-8f; });
     rejects([](auto& v) { v.displacement.y=std::numeric_limits<float>::quiet_NaN(); });
-    rejects([](auto& v) { v.mask=256; });
     rejects([](auto& v) { v.includeSensors=2; });
     auto* overlap = reinterpret_cast<CosmicShapeHit*>(&q);
     check(cosmic_physics_query_shapes(w,s,nullptr,1,hits,1)==bad &&

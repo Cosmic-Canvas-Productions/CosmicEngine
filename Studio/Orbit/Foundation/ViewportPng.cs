@@ -27,7 +27,7 @@ internal static class ViewportPng
         return table;
     }
 
-    private static void Chunk(Span<byte> output,ReadOnlySpan<byte> type,int count)
+    internal static void Chunk(Span<byte> output,ReadOnlySpan<byte> type,int count)
     {
         BinaryPrimitives.WriteInt32BigEndian(output,count);
         type.CopyTo(output[4..]);

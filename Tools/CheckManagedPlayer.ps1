@@ -48,7 +48,7 @@ $checks = @{}
 foreach ($test in 'Automatic','Window','Raster','Repeat','Authored','Remapped') {
     $log = Join-Path $output "$test.log"
     $image = Join-Path $output "$test.png"
-    $options = @('--frames','15','--size','640x360','--verify','--validation','--diagnostics',
+    $options = @('--sample','Orbit','--frames','15','--size','640x360','--verify','--validation','--diagnostics',
                  '--pipeline-cache',(Join-Path $output 'Cache'),'--capture',$image)
     $ticks = 60
     if ($test -eq 'Window') { $options += '--window-check'; $ticks = 53 }

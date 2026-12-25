@@ -1,4 +1,6 @@
 #include "Device.hpp"
+#include "Deferred.hpp"
+#include "Selection.hpp"
 #include "HeapStats.hpp"
 
 #include <SDL3/SDL.h>
@@ -81,7 +83,9 @@ VkDeviceAddress Device::address(VkBuffer buffer) const {
     return result;
 }
 
-void Device::init(SDL_Window* window, bool validate, bool multisample, bool allowRays, bool diagnostics, bool presentTiming) {
+void Device::init(SDL_Window* window, bool allowRays, const Geometry& geometry, const ShaderPair& shaders,
+                  const RendererOptions& options) {
+    const bool validate = options.validate, diagnostics = options.diagnostics, presentTiming = options.presentTiming;
     std::vector<const char*> extensions;
     if (window) {
         uint32_t count{};
@@ -96,7 +100,12 @@ void Device::init(SDL_Window* window, bool validate, bool multisample, bool allo
         extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
 
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
-    app.pApplicationName = "Cosmic Sandbox";
+    applicationName = options.applicationName;
+    if (applicationName.empty() && window)
+        if (const char* title = SDL_GetWindowTitle(window)) applicationName = title;
+    if (applicationName.empty()) applicationName = "Cosmic Engine";
+    if (applicationName.find('\0') != std::string::npos) throw std::invalid_argument("Application name contains NUL");
+    app.pApplicationName = applicationName.c_str();
     app.pEngineName = "Cosmic Engine";
     app.apiVersion = VK_API_VERSION_1_3;
     VkInstanceCreateInfo info{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
@@ -126,7 +135,7 @@ void Device::init(SDL_Window* window, bool validate, bool multisample, bool allo
     }
     if (window && !SDL_Vulkan_CreateSurface(window, instance, nullptr, &surface))
         throw std::runtime_error(SDL_GetError());
-    selectGpu(multisample);
+    selectGpu(allowRays,geometry,shaders,options);
 
     const float priority = 1;
     VkDeviceQueueCreateInfo queueInfo{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
@@ -159,6 +168,24 @@ void Device::init(SDL_Window* window, bool validate, bool multisample, bool allo
         v12.pNext = &acceleration;
         v12.bufferDeviceAddress = query.rayQuery = acceleration.accelerationStructure = VK_TRUE;
     }
+    // Thin transmission uses a different write mask for each RGB draw.
+    // A dynamic mask allows all three to share a single Vulkan pipeline.
+    VkPhysicalDeviceExtendedDynamicState3FeaturesEXT masks{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_3_FEATURES_EXT};
+    if (std::ranges::any_of(supported,[](const auto& ext) {
+            return !std::strcmp(ext.extensionName,VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME);
+        })) {
+        VkPhysicalDeviceExtendedDynamicState3FeaturesEXT availableMasks{
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_3_FEATURES_EXT};
+        VkPhysicalDeviceFeatures2 availableFeatures{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,&availableMasks};
+        vkGetPhysicalDeviceFeatures2(gpu,&availableFeatures);
+        if (availableMasks.extendedDynamicState3ColorWriteMask) {
+            masks.extendedDynamicState3ColorWriteMask=VK_TRUE;
+            masks.pNext=v12.pNext;
+            v12.pNext=&masks;
+            deviceExtensions.push_back(VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME);
+        }
+    }
     const bool feedback = surfaceQueries && timing.enable(gpu,supported,deviceExtensions,v12.pNext);
     DiagnosticFeatures extensionsForDiagnostics;
     if (diagnostics) extensionsForDiagnostics.enable(gpu,supported,deviceExtensions,v12.pNext);
@@ -184,6 +211,9 @@ void Device::init(SDL_Window* window, bool validate, bool multisample, bool allo
     anisotropy = enabled.samplerAnisotropy != 0;
     deviceInfo.pEnabledFeatures = &enabled;
     check(vkCreateDevice(gpu, &deviceInfo, nullptr, &handle), "Create logical device");
+    if (masks.extendedDynamicState3ColorWriteMask)
+        setColorWriteMask=reinterpret_cast<PFN_vkCmdSetColorWriteMaskEXT>(
+            vkGetDeviceProcAddr(handle,"vkCmdSetColorWriteMaskEXT"));
     vkGetDeviceQueue(handle, family, 0, &queue);
     faults.load(handle,queue,extensionsForDiagnostics);
     if (feedback) presentCommands.load(instance,handle);
@@ -223,11 +253,13 @@ static VkSampleCountFlags imageSamples(VkPhysicalDevice gpu, VkFormat format, Vk
     return result == VK_SUCCESS ? props.sampleCounts : 0;
 }
 
-void Device::selectGpu(bool multisample) {
+void Device::selectGpu(bool allowRays, const Geometry& geometry, const ShaderPair& shaders,
+                       const RendererOptions& options) {
     const auto devices = enumerate<VkPhysicalDevice>([&](uint32_t* n, VkPhysicalDevice* out) {
         return vkEnumeratePhysicalDevices(instance, n, out);
     });
     int bestScore = -1;
+    std::string incompatible;
     for (auto candidate : devices) {
         VkPhysicalDeviceProperties props{};
         vkGetPhysicalDeviceProperties(candidate, &props);
@@ -260,6 +292,25 @@ void Device::selectGpu(bool multisample) {
         }
         if (depth == VK_FORMAT_UNDEFINED)
             continue;
+        // Use the same path and storage checks that bind the geometry. A
+        // ray-query extension on a forward-only device is insufficient.
+        RenderPath path;
+        try {
+            path = choosePath(candidate,depth,features.features.geometryShader != 0,geometry,shaders,options);
+        } catch (const std::runtime_error& error) {
+            incompatible = error.what();
+            continue;
+        } catch (const std::invalid_argument& error) {
+            incompatible = error.what();
+            continue;
+        }
+        const bool deferred = path != RenderPath::Forward;
+        RayDevice query;
+        const bool hardware = allowRays && deferred && traceStorage(props.limits,geometry,false) &&
+                              supportsRayQuery(candidate,query,extensions);
+        const bool software = deferred && (geometry.backgroundOnly || bool(geometry.softwareGeometry)) &&
+                              !shaders.software.lighting.empty() && !shaders.software.overlay.empty() &&
+                              traceStorage(props.limits,geometry,true);
         uint32_t n{};
         vkGetPhysicalDeviceQueueFamilyProperties(candidate, &n, nullptr);
         std::vector<VkQueueFamilyProperties> families(n);
@@ -274,7 +325,13 @@ void Device::selectGpu(bool multisample) {
             const bool compute = (families[i].queueFlags & VK_QUEUE_COMPUTE_BIT) != 0;
             const int priority = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 2 :
                                  props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 1 : 0;
-            const int score = 2 * priority + int(compute);
+            const int score = adapterScore(options.rays,priority,compute,deferred,hardware && compute,software && compute);
+            if (score < 0) {
+                incompatible = options.rays == RayMode::Hardware ?
+                    "Hardware tracing requires a deferred scene with Vulkan ray queries" :
+                    "Software tracing requires a deferred scene, triangle trees, compute and storage buffers";
+                continue;
+            }
             if (score > bestScore) {
                 bestScore = score;
                 gpu = candidate;
@@ -291,6 +348,7 @@ void Device::selectGpu(bool multisample) {
             if (compute) break;
         }
     }
+    if (!gpu && !incompatible.empty()) throw std::runtime_error(incompatible);
     if (!gpu)
         throw std::runtime_error(surface ?
             "Need a Vulkan 1.3 graphics/present queue, dynamic rendering, sync2, HDR and depth support" :
@@ -298,7 +356,7 @@ void Device::selectGpu(bool multisample) {
 
     const auto supported = imageSamples(gpu, hdrFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) &
                            imageSamples(gpu, depthFormat, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
-    if (multisample && (supported & VK_SAMPLE_COUNT_4_BIT))
+    if (options.multisample && (supported & VK_SAMPLE_COUNT_4_BIT))
         samples = VK_SAMPLE_COUNT_4_BIT;
     faults.identify(gpu);
     std::cout << "Vulkan: " << faults.adapter << '\n';

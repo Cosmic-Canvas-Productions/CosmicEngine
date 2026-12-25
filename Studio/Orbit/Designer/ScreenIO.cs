@@ -143,7 +143,7 @@ internal sealed partial class DesignerPane
             var output=await Task.Run(()=>library.Review(files,s.Token),s.Token);
             if (!reviewed && await Ask(Owner,"Publish gameplay UI",files.Layout.Relative+" → "+files.Script+
                 "\n\n"+output.Bytes+" cooked bytes. Installs the matched Cosmic.UI API as needed and builds game scripts. "+
-                "Keep custom behavior in a separate partial class. Attach is a separate undoable operation.",
+                "Keep custom behavior in a separate partial class. Attach is a separate undoable operation.\n\n"+output.Input,
                 "Cancel","Publish and build")!=2) return;
             var saved=await s.Activity.Run("Publish "+files.Name,job=>Task.Run(()=>
                 library.Publish(files,output,revision,job.Token,()=>job.Committing("Publishing UI data"))),

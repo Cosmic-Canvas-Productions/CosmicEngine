@@ -69,7 +69,7 @@ internal sealed partial class PrefabPane : IDisposable
             if (change==null) return null;
             var before=Label("Placed    "+change.Initial,12,Muted).Hint(change.Initial);
             var after=Label("Now        "+change.Current,12).Hint(change.Current);
-            var revert=ActionButton("Revert",()=>s.Try(()=>
+            var revert=ActionButton(change.ActionLabel,()=>s.Try(()=>
             {
                 change.Restore?.Invoke();
                 Compare();

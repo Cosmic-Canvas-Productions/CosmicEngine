@@ -22,7 +22,7 @@ internal sealed partial class ProjectPane
         documents=list.Select(f=>new BrowserItem("Document/"+f.Path,Shelf.Files,
             Path.GetFileName(f.Path),f.Path,Path.GetExtension(f.Path).ToLowerInvariant() switch
             {
-                ".cs"=>"script",".cui"=>"grid",".cosmicprefab"=>"layers",".glb" or ".gltf"=>"cube",_=>"file"
+                ".cs"=>"script",".cui"=>"grid",".cosmicprefab"=>"layers",".glb" or ".gltf" or ".fbx" or ".obj"=>"cube",_=>"file"
             })).ToArray();
         ReloadIndex();
     }

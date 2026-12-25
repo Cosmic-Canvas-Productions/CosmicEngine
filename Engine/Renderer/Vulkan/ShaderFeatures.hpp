@@ -10,7 +10,7 @@ namespace cosmic::vk::features {
 // Standard material specialization constants. Other IDs belong to the
 // application and must keep their shader defaults.
 constexpr uint32_t first = 2701;
-constexpr uint32_t count = 7;
+constexpr uint32_t count = 12;
 
 inline uint32_t declared(std::span<const uint32_t> code) noexcept {
     // All SpecId decorations precede the first function. Avoid reflecting

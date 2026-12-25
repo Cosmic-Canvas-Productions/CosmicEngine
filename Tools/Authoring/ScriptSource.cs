@@ -70,15 +70,30 @@ internal sealed class ScriptSource : IDisposable
     // Optional API supplied by the approved runtime source package. The
     // host never stores a delegate to the game or its collectible types.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    internal void BindTuning(Func<ulong,ulong,ulong,uint,float,float> sample)
+    internal bool BindTuning(Func<ulong,ulong,ScriptField,AssetKind,ScriptField> sample)
     {
-        if (active?.Assembly is not {} game || !game.GetCustomAttributes<AssemblyMetadataAttribute>()
-            .Any(x=>x.Key=="Cosmic.PlayTuning" && x.Value=="1")) return;
+        if (active?.Assembly is not {} game) return false;
+        var metadata=game.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .SingleOrDefault(x=>x.Key=="Cosmic.PlayTuning");
+        if (metadata==null) return false;
         var type=game.GetType("Cosmic.PlayTuning",true)!;
-        var bind=type.GetMethod("BindStudioV1",BindingFlags.Static|BindingFlags.NonPublic,
-            [typeof(Func<ulong,ulong,ulong,uint,float,float>)])
-            ?? throw new InvalidOperationException("The Play tuning contract changed. Review com.cosmic.tuning.");
-        bind.CreateDelegate<Action<Func<ulong,ulong,ulong,uint,float,float>>>()(sample);
+        const string error="The Play tuning contract changed. Review com.cosmic.tuning.";
+        void Bind<T>(string name,T callback) where T:Delegate
+        {
+            var bind=type.GetMethod(name,BindingFlags.Static|BindingFlags.NonPublic,[typeof(T)])
+                ?? throw new InvalidOperationException(error);
+            bind.CreateDelegate<Action<T>>()(callback);
+        }
+        switch (metadata.Value)
+        {
+            case "2": Bind("BindStudioV2",sample);break;
+            case "1":
+                Bind<Func<ulong,ulong,ulong,uint,float,float>>("BindStudioV1",
+                    (generation,id,script,field,value)=>sample(generation,id,new(script,field,value),0).Number);
+                break;
+            default: throw new InvalidOperationException(error);
+        }
+        return true;
     }
     internal int RetirementErrors => Volatile.Read(ref retirementErrors);
     internal int Pending
@@ -98,10 +113,14 @@ internal sealed class ScriptSource : IDisposable
 
     // Keep the entry Assembly out of the server's long-lived async frame.
     [MethodImpl(MethodImplOptions.NoInlining)]
+    internal GameActions ReadActions()=>new(active?.Assembly);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
     internal Project Open(string scene, string? catalog, string? library, Guid game = default,
-                          string? contentCache = null,string? motion=null,uint motionMiB=256,uint poseSlots=0)
+                          string? contentCache = null,string? motion=null,uint motionMiB=256,uint poseSlots=0,
+                          bool characterSource=false)
     {
-        if (motion!=null) return Project.OpenCharacter(game,scene,library ??
+        if (motion!=null || characterSource) return Project.OpenCharacter(game,scene,library ??
             throw new InvalidDataException("A character requires its model library"),motion,active?.Assembly,
             motionLimitBytes:(ulong)motionMiB<<20,poseSlots:poseSlots);
         if (contentCache == null) return new(game,scene,active?.Assembly,catalogFile:catalog,libraryFile:library);

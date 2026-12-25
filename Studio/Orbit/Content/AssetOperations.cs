@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Cosmic.Tools;
@@ -16,25 +15,53 @@ internal sealed class AssetOperations(Session s)
     private GameWorkspace RequireGame()=>Editable ? s.Game! :
         throw new InvalidOperationException("Open a trusted editable library and stop Play first.");
 
-    internal async Task<ModelPublished?> Import(ModelSelection source,string name,Func<ModelReview,Task<bool>> approve,
-        CancellationToken cancel)
+    internal Task<DecodedImport> Decode(ModelWorker worker,string path,IReadOnlyDictionary<string,string> settings,
+        CancellationToken cancel,DecoderRecipe? retained=null)
     {
         var game=RequireGame();
+        return s.Activity.Run("Decode "+(retained?.Name ?? Path.GetFileName(path)),job=>Task.Run(async ()=>
+        {
+            job.Update("Isolated model importer · "+worker.Label);
+            using var storage=s.Activity.Budget.Reserve(game.Assets,checked(new FileInfo(path).Length+worker.Decoder.OutputBytes+(1L<<20)));
+            return await DecodedImport.Prepare(game,worker,path,settings,job.Token,retained).ConfigureAwait(false);
+        },job.Token),cancel,target:game.Assets,exclusive:true,summary:x=>x.Summary);
+    }
+
+    internal async Task<ModelPublished?> Import(ModelSelection source,string name,Func<ModelReview,Task<bool>>? approve,
+        CancellationToken cancel,DecodedImport? decoded=null)
+    {
+        var game=RequireGame();
+        if (decoded!=null && decoded.Model!=source.Source) throw new InvalidOperationException("The selected conversion changed.");
         string revision=s.Tools.Status().Revision;
-        long estimate=await Task.Run(()=>ListInputs(source.Source,cancel).Sum(f=>f.Bytes)+(16L<<20),cancel);
         var outcome=await s.Activity.Run<ModelPublished?>("Import "+name,async job=>
         {
             job.Update("Staging geometry, materials and dependencies");
+            // Only the native importer knows which files this new selection
+            // consumes. Its private staging folder owns those bytes until
+            // acceptance, and the final move stays on the project volume.
+            using var storage=s.Activity.Budget.Reserve(game.Assets,checked(new FileInfo(source.Source).Length+(16L<<20)));
             using var draft=await game.PrepareModel(s.Tools,revision,name,source,job.Token);
-            job.Update("Waiting for import review");
-            if (!await approve(draft.Review)) {job.Cancel();job.Token.ThrowIfCancellationRequested();}
+            if (approve!=null)
+            {
+                job.Update("Waiting for import review");
+                if (!await approve(draft.Review)) {job.Cancel();job.Token.ThrowIfCancellationRequested();}
+            }
             job.Token.ThrowIfCancellationRequested();
             job.Update("Verifying input fingerprints");
-            return await draft.Accept(draft.Review.Digest,job.Token,()=>job.Committing("Publishing the source and library"));
-        },cancel,target:game.Assets,estimate:estimate,exclusive:true,revision:revision,
+            return await draft.Accept(draft.Review.Digest,job.Token,()=>
+            {
+                decoded?.Publish(job.Token);
+                job.Committing("Publishing the source and library");
+            });
+        },cancel,target:game.Assets,exclusive:true,revision:revision,
             summary:x=>$"Accepted {x!.Model.Meshes} meshes · {x.Model.Materials} material{(x.Model.Materials==1 ? "" : "s")} · "+
                 $"{x.Model.Warnings.Count} warning{(x.Model.Warnings.Count==1 ? "" : "s")}");
         s.Refresh();
+        if (outcome!=null && decoded==null)
+        {
+            var model=s.Project.ModelAt(outcome.Model.Index);
+            ModelSourceLink.Record(s,model.Id,s.Project.SourceAt(model.File).Path,source.Source);
+        }
         if (outcome?.Warning is { } warning) s.Report(warning,true);
         return outcome;
     }
@@ -42,25 +69,28 @@ internal sealed class AssetOperations(Session s)
     internal async Task Reload(CancellationToken cancel)
     {
         var revision=s.Tools.Status().Revision;
-        await s.Activity.Run("Reimport assets",async job=>
+        bool preview=s.State.Playing;
+        await s.Activity.Run(preview ? "Preview artwork" : "Reimport assets",async job=>
         {
             job.Update("Reading and validating sources");
             return await s.Tools.ReloadAssets(revision,job.Token);
         },cancel,target:s.Game?.Assets ?? s.Options.Library ?? s.Options.Catalog,exclusive:true,revision:revision);
         s.Refresh();
-        if (s.Project.HasLibrary)
+        if (preview)
+            s.Report("Previewing the new artwork until Stop. Reimport in Edit to use it in the project.");
+        else if (s.Project.HasLibrary)
         {
             var info=s.Project.Library;
             s.Report($"Reimported · reused {info.ReusedMeshes} meshes and {info.ReusedMaterials} materials · {info.Warnings} warnings");
         }
     }
 
-    internal Task<SourceIssue[]> Check(CancellationToken cancel)
+    internal Task<SourceIssue[]> Check(CancellationToken cancel,bool verify=false)
     {
         var game=s.Game;
         if (game?.EditableLibrary!=true || !s.Project.HasLibrary) return Task.FromResult(Array.Empty<SourceIssue>());
         var project=s.Project;
-        return s.Activity.Run("Check source dependencies",job=>Task.Run(()=>
+        return s.Activity.Run(verify ? "Verify source content" : "Check source dependencies",job=>Task.Run(()=>
         {
             var result=new List<SourceIssue>();
             var current=project.Library;
@@ -68,14 +98,24 @@ internal sealed class AssetOperations(Session s)
             {
                 job.Token.ThrowIfCancellationRequested();
                 var input=project.SourceAt(i);
-                if (i%32==0) job.Update("Checking source files",(int)i,(int)current.Files);
+                if (verify || i%32==0) job.Update(verify ? "Verifying "+input.Path : "Checking source files",(int)i,(int)current.Files);
                 try
                 {
                     var path=Child(Path.GetDirectoryName(game.Assets)!,input.Path);
                     Plain(path,false);
                     if ((ulong)new FileInfo(path).Length!=input.Size) result.Add(new(i,input.Path,"Size changed · reimport"));
+                    else if (verify && !input.Matches(path)) result.Add(new(i,input.Path,"Content changed · reimport"));
+                    else if (verify && OriginalModel.Key(input.Path)!=null)
+                    {
+                        try
+                        {
+                            ModelSourceLink.Archive(s,ModelSourceLink.Identity(s,i),input.Path)?.Verify(job.Token);
+                        }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
+                        {result.Add(new(i,input.Path,"Original model needs attention · "+ex.Message));}
+                    }
                 }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
                 {
                     result.Add(new(i,input.Path,File.Exists(Path.Combine(Path.GetDirectoryName(game.Assets)!,input.Path))
                         ? "Inaccessible or linked" : "Missing"));
@@ -84,7 +124,8 @@ internal sealed class AssetOperations(Session s)
             if (project.Library.Digest!=current.Digest) throw new IOException("Assets changed. Check the dependencies again.");
             return result.ToArray();
         },job.Token),cancel,target:game.Assets,summary:issues=>issues.Length==0 ?
-            "All expected files are present at their accepted sizes" : $"{issues.Length} sources need attention");
+            verify ? "All source digests match" : "All expected files are present at their accepted sizes" :
+            $"{issues.Length} sources need attention");
     }
 
     private static void Plain(string path,bool directory)
@@ -105,7 +146,7 @@ internal sealed class AssetOperations(Session s)
     internal static string Child(string root,string relative)
     {
         string[] parts=relative.Replace('\\','/').Split('/');
-        if (parts.Length is 0 or >32 || parts.Any(x=>!ValidPart(x)))
+        if (parts.Any(x=>!Metadata.LocalName(x)))
             throw new IOException("Choose a project-relative path without links or parent segments.");
         root=Path.GetFullPath(root);
         Plain(root,true);
@@ -115,69 +156,55 @@ internal sealed class AssetOperations(Session s)
             path=Path.Combine(path,part);
             if (Path.Exists(path)) Plain(path,Directory.Exists(path));
         }
-        if (Path.GetRelativePath(root,path).StartsWith("..",StringComparison.Ordinal))
+        var local=Path.GetRelativePath(root,path);
+        if (local==".." || local.StartsWith(".."+Path.DirectorySeparatorChar,StringComparison.Ordinal) || Path.IsPathRooted(local))
             throw new IOException("The path is outside the selected folder.");
         return path;
     }
     private sealed record SourcePart(string Relative,string Path,long Bytes);
-    // Inspect only the bounded JSON and named sidecars. Do not copy any
-    // unrelated sibling files. The engine is the authoritative glTF parser.
-    private static SourcePart[] ListInputs(string file,CancellationToken cancel)
+    private static SourcePart[] ListInputs(string file,string recipe,SourceFile accepted,string original,
+        CancellationToken cancel,out ModelInputs.BindingUpgrade upgrade)
     {
         file=Path.GetFullPath(file);
-        string parent=Path.GetDirectoryName(file)!;
-        bool binary=Path.GetExtension(file).Equals(".glb",StringComparison.OrdinalIgnoreCase);
-        if (!binary && !Path.GetExtension(file).Equals(".gltf",StringComparison.OrdinalIgnoreCase))
-            throw new IOException("Choose a .glb or .gltf model.");
-        var inputs=new Dictionary<string,SourcePart>(StringComparer.OrdinalIgnoreCase);
+        string parent=Metadata.DirectoryPath(Path.GetDirectoryName(file)!);
+        string extension=Path.GetExtension(file).ToLowerInvariant();
+        if (extension is not (".glb" or ".gltf")) throw new IOException("Choose a .glb or .gltf model.");
+        using var doc=JsonDocument.Parse(Metadata.Bytes(recipe,Project.MaximumRecipeBytes),new(){MaxDepth=20,AllowDuplicateProperties=false});
+        var selection=doc.RootElement.GetProperty("sources").EnumerateArray()
+            .SingleOrDefault(item=>item.GetProperty("file").GetString()==accepted.Path);
+        if (selection.ValueKind!=JsonValueKind.Object)
+            throw new IOException("Only a top-level glTF or GLB can be relocated.");
+        // Only migrate selectors using the accepted bytes. Relinking
+        // still works when the original file is genuinely unavailable.
+        upgrade=new();
+        if (ModelInputs.NeedsUpgrade(selection,out _) && File.Exists(original) && accepted.Matches(original))
+        {
+            upgrade=ModelInputs.Upgrade(original,selection,cancel);
+            if (!accepted.Matches(original)) throw new IOException("The accepted model changed during reimport.");
+            if (upgrade.Materials.Count!=0)
+            {
+                var current=JsonSerializer.SerializeToNode(selection)!;
+                upgrade.Apply(current);
+                selection=JsonSerializer.SerializeToElement(current);
+            }
+        }
+        var inputs=new List<SourcePart>();
+        var paths=new HashSet<string>(Metadata.Paths);
+        long total=0;
         void Add(string name)
         {
             cancel.ThrowIfCancellationRequested();
-            if (inputs.ContainsKey(name)) return;
-            if (inputs.Count>32768) throw new IOException("Too many model dependencies.");
-            string path=Child(parent,name);
-            Plain(path,false);
-            var length=new FileInfo(path).Length;
-            if (length==0 || length>2L<<30) throw new IOException("Empty or oversized model input.");
-            inputs.Add(name,new(name,path,length));
+            string path=ProjectInspection.Source(parent,name);
+            if (!paths.Add(path)) return;
+            long length=new FileInfo(path).Length;
+            if (length==0 || length>ModelInputs.MaximumSource) throw new IOException("Empty or oversized model input. "+name);
+            if (paths.Count>=ModelInputs.MaximumFiles || (total+=length)>ModelInputs.MaximumTotal)
+                throw new IOException("The selected source set exceeds the library budget.");
+            inputs.Add(new(name,path,length));
         }
         Add(Path.GetFileName(file));
-        using var source=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read);
-        long bytes=source.Length;
-        if (binary)
-        {
-            Span<byte> header=stackalloc byte[20];
-            source.ReadExactly(header);
-            if (!header[..4].SequenceEqual("glTF"u8) || !header[16..].SequenceEqual("JSON"u8) ||
-                BinaryPrimitives.ReadUInt32LittleEndian(header[4..])!=2 ||
-                BinaryPrimitives.ReadUInt32LittleEndian(header[8..])!=source.Length) throw new InvalidDataException("Invalid glTF 2.0 binary.");
-            bytes=BinaryPrimitives.ReadUInt32LittleEndian(header[12..]);
-        }
-        if (bytes is 0 or >128L<<20 || bytes>source.Length-source.Position) throw new InvalidDataException("Invalid model metadata size.");
-        var json=GC.AllocateUninitializedArray<byte>((int)bytes);
-        source.ReadExactly(json);
-        using var doc=JsonDocument.Parse(json,new(){AllowDuplicateProperties=false,MaxDepth=128});
-        foreach (var group in new[]{"buffers","images"})
-        {
-            if (!doc.RootElement.TryGetProperty(group,out var records)) continue;
-            foreach (var resource in records.EnumerateArray())
-            {
-                if (!resource.TryGetProperty("uri",out var field)) continue;
-                string uri=field.GetString()!;
-                if (string.IsNullOrWhiteSpace(uri)) throw new InvalidDataException("Missing glTF resource URI.");
-                if (uri.StartsWith("data:",StringComparison.Ordinal)) continue;
-                if (uri.IndexOfAny(['\\','?','#',':'])>=0 || uri.Contains("%2f",StringComparison.OrdinalIgnoreCase) ||
-                    uri.Contains("%5c",StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Expected a local glTF resource URI.");
-                string name=Uri.UnescapeDataString(uri);
-                while (name.StartsWith("./",StringComparison.Ordinal)) name=name[2..];
-                var extension=Path.GetExtension(name).ToLowerInvariant();
-                if (group=="buffers" ? extension!=".bin" : extension is not (".png" or ".jpg" or ".jpeg"))
-                    throw new InvalidDataException("Choose local .bin buffers and .png, .jpg or .jpeg textures.");
-                Add(name);
-            }
-        }
-        if (inputs.Values.Sum(x=>x.Bytes)>8L<<30) throw new IOException("The selected source set exceeds 8 GiB.");
-        return inputs.Values.ToArray();
+        foreach (var name in ModelInputs.Dependencies(file,selection,cancel)) Add(name);
+        return inputs.ToArray();
     }
 
     // Transfer journals are advisory. A game can have been copied after a
@@ -191,13 +218,12 @@ internal sealed class AssetOperations(Session s)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         return await Task.Run(()=>
         {
-            int count=0,visited=0;
+            int count=0;
             using var lease=game.ContentLease();
             var history=Child(game.Root,"SourceHistory");
             foreach (var dir in Directory.EnumerateDirectories(history))
             {
                 s.Token.ThrowIfCancellationRequested();
-                if (++visited>4096) throw new IOException("Over 4096 transfers. Inspect SourceHistory for additional records.");
                 if (!Guid.TryParseExact(Path.GetFileName(dir),"N",out _)) continue;
                 string path=Path.Combine(dir,"Transfer.json");
                 if (known.Contains(path)) continue;
@@ -208,7 +234,7 @@ internal sealed class AssetOperations(Session s)
                     Plain(path,false);
                     var item=StudioProfile.Read<JournalHeader>(path);
                     if (item==null || item.Project!=game.Id) continue;
-                    if (item.State=="Complete") continue;
+                    if (item.State is "Complete" or "Cancelled" or "Rejected") continue;
                     message=$"{item.State} · {item.Destination} · Check the active recipe and retained files before retrying.";
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
@@ -224,71 +250,144 @@ internal sealed class AssetOperations(Session s)
     // switched, archive only unshared originals which match that exact copy.
     // Failed and interrupted transfers keep their journal for inspection.
     internal async Task<SourceTransfer> Transfer(uint index,string destination,string? replacement,CancellationToken cancel,
-        Action? reviewed=null)
+        Action? reviewed=null,DecodedImport? decoded=null)
     {
         var game=RequireGame();
+        if (decoded!=null && decoded.Model!=replacement) throw new InvalidOperationException("The replacement conversion changed.");
         var revision=s.Tools.Status().Revision;
         var source=s.Project.SourceAt(index);
+        var identity=ModelSourceLink.Identity(s,index);
+        if (GraphLibrary.PublishedSource(source.Path))
+            throw new InvalidOperationException("This source belongs to a material graph. Reopen or fork the graph in Materials.");
         var folder=Path.GetDirectoryName(game.Assets)!;
         string original=Child(folder,source.Path);
-        var inputs=await Task.Run(()=>ListInputs(replacement ?? original,cancel),cancel);
+        bool fromProject=replacement==null || Metadata.Paths.Equals(Path.GetFullPath(replacement),original);
         destination=destination.Replace('\\','/').Trim();
+        if (destination.Split('/').Any(part=>!ValidPart(part)))
+            throw new IOException("Choose a project-relative folder without links or parent segments.");
+        if (GraphLibrary.PublishedSource(destination+"/"+Path.GetFileName(replacement ?? original)))
+            throw new IOException("Choose a destination outside published material graph revisions.");
         if (destination.Split('/')[0].ToUpperInvariant() is "UI" or "LEVELS" or "SOUNDS" or "PREFABS")
             throw new IOException("Choose a new model folder under Assets.");
         var target=Child(folder,destination);
         if (Path.Exists(target)) throw new IOException("Choose a new destination folder.");
-        var estimate=checked(inputs.Sum(x=>x.Bytes)+(16L<<20));
-        var result=await s.Activity.Run(replacement==null ? "Move source" : "Relink model",job=>Task.Run(()=>
+        var result=await s.Activity.Run(replacement==null ? "Move source" : "Relink model",job=>Task.Run(async ()=>
         {
             using var lease=game.ContentLease();
             s.Tools.CheckReview(game,revision);
             var token=job.Token;
-            var oldFiles=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            job.Update("Resolving selected buffers and textures");
+            var librarySettings=s.Project.Library;
+            using var normalized=await ModelSource.Prepare(replacement ?? original,
+                checked((int)librarySettings.TextureSize),false,token).ConfigureAwait(false);
+            var inputs=ListInputs(normalized.Path,game.Assets,source,original,token,out var upgrade);
+            if (normalized.Warnings.Length>0)
+                s.Activity.Record("Studio","Source conversion",string.Join('\n',normalized.Warnings),target:source.Path);
+            using var space=s.Activity.Budget.Reserve(target,checked(inputs.Sum(x=>x.Bytes)+(16L<<20)));
+            var oldFiles=new Dictionary<string,SourceFile>(Metadata.Paths);
             uint count=s.Project.Library.Files;
-            for (uint i=1;i<count;i++) oldFiles.Add(Child(folder,s.Project.SourceAt(i).Path));
-            if (replacement==null && inputs.Any(file=>!oldFiles.Contains(file.Path)))
-                throw new IOException("The model names files outside the accepted input set. Review and reimport it first.");
+            for (uint i=1;i<count;i++)
+            {
+                var accepted=s.Project.SourceAt(i);
+                oldFiles[Child(folder,accepted.Path)]=accepted;
+            }
+            if (fromProject)
+                foreach (var input in inputs)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (!oldFiles.TryGetValue(input.Path,out var accepted))
+                        throw new IOException("The model names files outside the accepted input set. Review and reimport it first.");
+                    if (!accepted.Matches(input.Path))
+                        throw new IOException("A saved model input changed. Review it before reimporting. "+input.Relative);
+                }
             var journal=Child(game.Root,"SourceHistory/"+Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(journal);
             var staging=Child(journal,"Staged");
             Directory.CreateDirectory(staging);
             var record=Path.Combine(journal,"Transfer.json");
             var next=destination+"/"+inputs[0].Relative;
-            var hashes=new Dictionary<string,string>();
+            var hashes=new Dictionary<string,string>(Metadata.Paths);
             void Journal(string state)=>StudioProfile.Store(record,new{project=game.Id,source=source.Path,destination=next,
                 revision,state,files=hashes});
             Journal("Copying");
-            var buffer=new byte[128*1024];
-            foreach (var input in inputs)
+            LibraryPublication publication;
+            bool mounted=false,publishing=false;
+            try
             {
-                token.ThrowIfCancellationRequested();
-                job.Update("Copying "+input.Relative,hashes.Count,inputs.Length);
-                var output=Child(staging,input.Relative);
-                Directory.CreateDirectory(Path.GetDirectoryName(output)!);
-                using var from=new FileStream(input.Path,FileMode.Open,FileAccess.Read,FileShare.Read);
-                if (from.Length!=input.Bytes) throw new IOException("A model input changed. Review it again.");
-                using var to=new FileStream(output,FileMode.CreateNew,FileAccess.Write,FileShare.None);
-                using var digest=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-                int n;
-                while ((n=from.Read(buffer))>0)
+                normalized.Originals?.Stage(journal,token);
+                foreach (var input in inputs)
                 {
                     token.ThrowIfCancellationRequested();
-                    to.Write(buffer,0,n);
-                    digest.AppendData(buffer,0,n);
+                    job.Update("Copying "+input.Relative,hashes.Count,inputs.Length);
+                    var output=Child(staging,input.Relative);
+                    Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+                    using var from=new FileStream(input.Path,FileMode.Open,FileAccess.Read,FileShare.Read);
+                    if (from.Length!=input.Bytes) throw new IOException("A model input changed. Review it again.");
+                    using var to=new FileStream(output,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+                    hashes.Add(input.Relative,BuiltGame.Hash(from,token,to));
+                    to.Flush(true);
                 }
-                to.Flush(true);
-                hashes.Add(input.Relative,Convert.ToHexString(digest.GetHashAndReset()));
+                Journal("Validating");
+                token.ThrowIfCancellationRequested();
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                ModelPublication.Move(staging,Child(folder,destination),token,retry=>
+                {
+                    if (retry && !UnchangedDraft(staging,hashes,token))
+                        throw new IOException("Staged model files changed during publication.");
+                });
+                mounted=true;
+                publication=new RecipeWriter(s).Apply(game,revision,doc=>
+                {
+                    var item=doc["sources"]!.AsArray().SingleOrDefault(x=>x!["file"]!.GetValue<string>()==source.Path);
+                    if (item==null) throw new IOException("Only a top-level glTF or GLB can be relocated.");
+                    upgrade.Apply(item);
+                    item["file"]=next;
+                    item["dependencies"]=JsonSerializer.SerializeToNode(inputs.Skip(1).Select(input=>input.Relative).ToArray());
+                    item["dependencySourceSha256"]=hashes[inputs[0].Relative];
+                },job,()=>
+                {
+                    reviewed?.Invoke();
+                    // The native review covers the candidate under Assets. Check
+                    // the artist's independent inputs too, including a DCC saving
+                    // only one texture while the replacement was compiling.
+                    if (normalized.Originals is { } originals) originals.Verify(token);
+                    else
+                        foreach (var input in inputs)
+                        {
+                            token.ThrowIfCancellationRequested();
+                            Metadata.DirectoryPath(Path.GetDirectoryName(input.Path)!);
+                            using var file=Metadata.Read(input.Path,ModelInputs.MaximumSource);
+                            if (file.Length!=input.Bytes || BuiltGame.Hash(file,token)!=hashes[input.Relative])
+                                throw new IOException("A model input changed during review. Try again. "+input.Relative);
+                        }
+                },()=>
+                {
+                    normalized.Originals?.Publish(journal,game.Root,token);
+                    decoded?.Publish(token);
+                    publishing=true;
+                });
             }
-            Journal("Validating");
-            token.ThrowIfCancellationRequested();
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            Directory.Move(staging,Child(folder,destination));
-            var publication=new RecipeWriter(s).Apply(game,revision,doc=>
+            catch (Exception problem) when (!publishing && problem is not OutOfMemoryException)
             {
-                var item=doc["sources"]!.AsArray().SingleOrDefault(x=>x!["file"]!.GetValue<string>()==source.Path);
-                if (item==null) throw new IOException("Only a top-level glTF or GLB can be relocated.");
-                item["file"]=next;
-            },job,reviewed);
+                // Never displace a modified candidate or one which may already
+                // be referenced by a published recipe. Retain the journal.
+                try
+                {
+                    if (!mounted || UnchangedDraft(Child(folder,destination),hashes,default))
+                    {
+                        if (mounted)
+                            ModelPublication.Move(target,Child(journal,"Staged"),default,retry=>
+                            {
+                                if (retry && !UnchangedDraft(target,hashes,default))
+                                    throw new IOException("Another editor modified the unpublished source.");
+                            });
+                        Journal(problem is OperationCanceledException ? "Cancelled" : "Rejected");
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+                {s.Report("Source transfer files retained. Review "+journal+" · "+ex.Message,true);}
+                throw;
+            }
             var archived=new List<string>();
             var kept=new List<string>();
             try
@@ -302,13 +401,13 @@ internal sealed class AssetOperations(Session s)
                     for (uint i=0;i<library.Files;i++) used.Add(Child(folder,s.Project.SourceAt(i).Path));
                     foreach (var input in inputs)
                     {
-                        if (used.Contains(input.Path) || !oldFiles.Contains(input.Path))
+                        if (used.Contains(input.Path) || !oldFiles.ContainsKey(input.Path))
                         {kept.Add(input.Relative);continue;}
                         var relative=Path.GetRelativePath(folder,input.Path);
                         if (!string.Equals(Child(folder,relative),input.Path,StringComparison.OrdinalIgnoreCase))
                             throw new IOException("Original path changed.");
                         using var previous=new FileStream(input.Path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete);
-                        if (previous.Length!=input.Bytes || Convert.ToHexString(SHA256.HashData(previous))!=hashes[input.Relative])
+                        if (previous.Length!=input.Bytes || Convert.ToHexStringLower(SHA256.HashData(previous))!=hashes[input.Relative])
                         {kept.Add(input.Relative);continue;}
                         var saved=Child(journal,"Original/"+relative);
                         Directory.CreateDirectory(Path.GetDirectoryName(saved)!);
@@ -323,9 +422,40 @@ internal sealed class AssetOperations(Session s)
                 s.Report("The new library is active. Review retained source files in "+journal+" · "+e.Message,true);
             }
             return new SourceTransfer(source.Path,next,record,publication,archived.ToArray(),kept.ToArray());
-        },job.Token),cancel,target:target,estimate:estimate,exclusive:true,revision:revision,summary:r=>
+        },job.Token),cancel,target:target,exclusive:true,revision:revision,summary:r=>
             $"{r.Source} → {r.Destination} · {r.Archived.Length} originals archived");
         s.Refresh();
+        if (decoded==null)
+            ModelSourceLink.Record(s,identity,result.Destination,fromProject ? null : replacement,source.Path);
         return result;
+    }
+
+    private static bool UnchangedDraft(string root,Dictionary<string,string> expected,CancellationToken cancel)
+    {
+        var directories=new HashSet<string>(Metadata.Paths);
+        foreach (var path in expected.Keys)
+            for (int i=path.IndexOf('/');i>0;i=path.IndexOf('/',i+1)) directories.Add(path[..i]);
+        var pending=new Stack<string>();
+        pending.Push(root);
+        int seen=0;
+        while (pending.TryPop(out var folder))
+        {
+            Plain(folder,true);
+            foreach (var path in Directory.EnumerateFileSystemEntries(folder))
+            {
+                cancel.ThrowIfCancellationRequested();
+                string relative=Path.GetRelativePath(root,path).Replace('\\','/');
+                if (directories.Contains(relative)) pending.Push(path);
+                else
+                {
+                    if (!expected.TryGetValue(relative,out var hash)) return false;
+                    Plain(path,false);
+                    using var file=Metadata.Read(path,ModelInputs.MaximumSource);
+                    if (BuiltGame.Hash(file,cancel)!=hash) return false;
+                    ++seen;
+                }
+            }
+        }
+        return seen==expected.Count;
     }
 }

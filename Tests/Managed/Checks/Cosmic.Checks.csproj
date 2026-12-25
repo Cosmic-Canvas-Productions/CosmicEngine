@@ -4,7 +4,10 @@
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../TestAssets/SilentWave.cs" Link="TestAssets/SilentWave.cs" />
     <Compile Include="../TestAssets/CharacterFixture.cs" Link="TestAssets/CharacterFixture.cs" />
+    <Compile Include="../TestAssets/SampleRecording.cs" Link="TestAssets/SampleRecording.cs" />
+    <EmbeddedResource Include="../../../Engine/Version.json" LogicalName="Cosmic.Tests.EngineVersion.json" />
     <ProjectReference Include="../../../Engine/Scripting/Cosmic.csproj" />
     <ProjectReference Include="../../../Samples/Games/Orbit/Orbit.csproj" />
     <ProjectReference Include="../StateChecks/Cosmic.StateChecks.csproj" />

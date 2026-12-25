@@ -2,7 +2,8 @@ using Cosmic.Editor.UI;
 using Cosmic.Tools;
 
 namespace Cosmic.Studio;
-internal sealed record RepositoryReview(string Provider,string Reference,int Tracked,RepositoryFile[] Changes,string[] Recent,HealthIssue[] Findings);
+internal sealed record RepositoryReview(string Provider,string Reference,int Tracked,RepositoryFile[] Changes,
+    string[] Recent,HealthIssue[] Findings,RepositoryFile[]? WorkingTree,string? ComparisonNote);
 
 internal sealed partial class ExtensionService
 {
@@ -32,7 +33,8 @@ internal sealed partial class ExtensionService
     private static RepositoryReview CompareIndex(string key,HealthReport report,RepositorySnapshot value,CancellationToken token)
     {
         if (value==null || value.Files is not {Length:<=100000} || value.Reference is not {Length:>0 and <=1024} ||
-            value.Recent is not {Length:<=100} || value.Recent.Any(r=>r==null || r.Length>4096))
+            value.Recent is not {Length:<=100} || value.Recent.Any(r=>r==null || r.Length>4096) ||
+            value.WorkingTree is {Length:>100000} || value.ComparisonNote is {Length:>512})
             throw new InvalidDataException("Invalid repository snapshot.");
         Dictionary<string,RepositoryFile> tracked=new(StringComparer.OrdinalIgnoreCase);
         var changes=new List<RepositoryFile>();
@@ -42,16 +44,27 @@ internal sealed partial class ExtensionService
             if (results.Count<4096) results.Add(new(kind,name,key,reason));
             else if (results.Count==4096) results.Add(new("Review","Index",key,"More findings omitted after 4,096 entries."));
         }
+        static void Validate(RepositoryFile[] items,CancellationToken cancel)
+        {
+            var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in items)
+            {
+                cancel.ThrowIfCancellationRequested();
+                if (item==null || item.Path is not {Length:>0 and <=1024} || item.Path.Contains('\\') ||
+                    item.Path.Split('/').Any(part=>!Metadata.LocalName(part)) || item.Status is not {Length:>0 and <=128} ||
+                    item.Revision is not {Length:<=1024} || !seen.Add(item.Path))
+                    throw new InvalidDataException("Invalid or ambiguous repository path.");
+            }
+        }
+        Validate(value.Files,token);
+        if (value.WorkingTree!=null) Validate(value.WorkingTree,token);
         foreach (var item in value.Files)
         {
             token.ThrowIfCancellationRequested();
-            if (item==null || item.Path is not {Length:>0 and <=1024} || item.Path.Contains('\\') ||
-                item.Path.Split('/').Any(part=>!Metadata.LocalName(part)) || item.Status is not {Length:>0 and <=128} ||
-                item.Revision is not {Length:<=1024} || !tracked.TryAdd(item.Path,item))
-                throw new InvalidDataException("Invalid or ambiguous tracked path.");
             var role=ProjectHealth.Classify(item.Path);
             if (item.Status!="Tracked") changes.Add(item);
-            if (item.Status=="Staged removal") {tracked.Remove(item.Path);continue;}
+            if (item.Status=="Staged removal") continue;
+            tracked.Add(item.Path,item);
             if (item.Status=="Unmerged") Add(item.Path,"Unresolved repository conflict.","Error");
             if (role==FileRole.Generated) Add(item.Path,"Rebuildable output is tracked. Review its ownership.");
             if (role==FileRole.Private) Add(item.Path,"Private data is tracked. Review before sharing.","Error");
@@ -68,7 +81,7 @@ internal sealed partial class ExtensionService
         foreach (var file in tracked.Keys)
             if (ProjectHealth.Classify(file)==FileRole.Shared && !actual.Contains(file))
                 Add(file,"Tracked input missing from this working copy.","Error");
-        return new(key,value.Reference,tracked.Count,changes.ToArray(),value.Recent,results.ToArray());
+        return new(key,value.Reference,tracked.Count,changes.ToArray(),value.Recent,results.ToArray(),value.WorkingTree,value.ComparisonNote);
     }
 }
 
@@ -139,11 +152,21 @@ internal sealed class HealthPane
             var rows=new List<string>();
             rows.AddRange(result.Findings.Select(f=>$"{f.Severity}   {f.Subject}   ·   {f.Detail}"));
             if (result.Findings.Length==0) rows.Add("All recognized shared inputs are tracked.");
+            rows.Add("HEAD → Index    ·    "+result.Changes.Length+" staged or conflicted");
             rows.AddRange(result.Changes.Select(f=>f.Status+"   "+f.Path));
+            if (result.WorkingTree is {} work)
+            {
+                rows.Add("Index → Working tree    ·    "+work.Length+" unstaged, untracked or conflicted");
+                rows.AddRange(work.Select(f=>f.Status+"   "+f.Path));
+            }
+            else rows.Add("Working tree not inspected by this provider.");
             rows.AddRange(result.Recent.Select(r=>"History    "+r));
-            detail.Content=Down("Auto,*",ProjectStart.Paragraph("Index compared with shared paths. File contents and unstaged modifications are outside this check."),
+            detail.Content=Down("Auto,*",ProjectStart.Paragraph("Ownership findings compare shared project paths with the index. "+
+                (result.ComparisonNote ?? "")),
                 new ListBox { ItemsSource=rows,Background=Inset });
-            message.Text=$"{result.Tracked} tracked    ·    {result.Changes.Length} staged    ·    {result.Findings.Length} findings    ·    {result.Reference}";
+            message.Text=$"{result.Tracked} tracked    ·    {result.Changes.Length} index changes    ·    "+
+                (result.WorkingTree==null ? "" : $"{result.WorkingTree.Length} working-tree changes    ·    ")+
+                $"{result.Findings.Length} findings    ·    {result.Reference}";
         }
         catch(Exception e) {message.Text=e.Message;throw;}
         finally {Busy=false;Providers();}

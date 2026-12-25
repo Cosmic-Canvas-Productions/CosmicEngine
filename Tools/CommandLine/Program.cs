@@ -68,6 +68,7 @@ try
             var audio=args[0]=="--import-audio" ? game.ImportSounds(args[3],cancel.Token) :
                 game.RecookSounds(args[3],cancel.Token);
             Console.WriteLine(JsonSerializer.Serialize(new { audio.FileHash,audio.Voices,audio.DecodedBytes,
+                audio.ResidentBytes,audio.MappedBytes,
                 clips=audio.Clips.Count, file=game.AudioFile }));
             return 0;
         }
@@ -109,7 +110,7 @@ try
     if (args is ["--create-project", ..])
     {
         if (args is not ["--create-project",var destination,"--name",var name,"--template",var selection])
-            throw new ArgumentException("Use --create-project NEW_FOLDER --name TITLE with --template ID, --character MODEL [--scenery] [--node INDEX] [--pose-slots N] [--density NUMBER] or --source MODEL [--mesh NAME ...] [--scene INDEX] [--size PIXELS] [--density NUMBER] [--approximate]. Use --list-templates for template IDs");
+            throw new ArgumentException("Use --create-project NEW_FOLDER --name TITLE with --template ID, --character MODEL [--scenery] [--node INDEX] [--mesh-id N] [--pose-slots N] [--density NUMBER] or --source MODEL [--mesh NAME ...] [--scene INDEX] [--size PIXELS] [--density NUMBER] [--approximate]. Use --list-templates for template IDs");
         var template=GameStarter.Find(selection);
         using var cancel=new CancellationTokenSource();
         void Interrupt(object? sender,ConsoleCancelEventArgs e) { e.Cancel=true; cancel.Cancel(); }

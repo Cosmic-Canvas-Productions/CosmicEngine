@@ -103,7 +103,8 @@ internal static partial class BodyChecks
         Reject(()=>game.QueryShapes(at,[q],[]),"one hit");
         Reject(()=>game.QueryShapes(at,[q,default],hits),"shape");
         Reject(()=>game.QueryShape(at,new(Collider.Sphere(.5f),Vector3.Zero,rotation:default(Quaternion))),"rotation");
-        Reject(()=>game.QueryShape(at,new(Collider.Box(new(1)),Vector3.Zero,mask:256)),"filter");
+        Check(!game.QueryShape(at,new(Collider.Box(new(1)),Vector3.Zero,mask:256)).Hit,
+              "An unassigned high collision layer matched low layers");
         Reject(()=>game.QueryShape(at,new(Collider.Capsule(1,.5f),new(float.NaN))),"position");
         Check(hits[0].ObjectId==3 && hits[1].ObjectId==2 && hits[2].ObjectId==1 && Now()==at,
               "Rejected query damaged results or revision");

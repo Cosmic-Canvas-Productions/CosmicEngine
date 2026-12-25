@@ -114,6 +114,38 @@ internal static class FieldSchemaChecks
         loss.SetScriptFields(loss.State.Revision,1,9,Legacy(16_777_217));
         loss.Undo(loss.State.Revision);
         var before=loss.State;
+        // A deleted object can be the sole remaining carrier of an old
+        // script field. Review and migrate that undo record, even when it
+        // is beyond the original 128-action frontier.
+        using var removed=new Project(path,old);
+        Revision At()=>removed.State.Revision;
+        removed.ConfigureHistory(At(),512,Project.DefaultHistoryBytes);
+        for (int i=0;i<180;++i) removed.Rename(At(),2,"Target "+i);
+        removed.Erase(At(),1);
+        using var missing=removed.PrepareScripts(At(),typeof(FollowProbe).Assembly);
+        var history=removed.ReviewScripts(At(),missing);
+        Check(history is {Current:0,Historical:1} && history.Issues is
+            [{Object:1,Script:9,Action:181,Reason:ScriptIssueReason.MissingScript}],
+            "Deleted script was not identified in retained history");
+        Check(removed.ReviewScripts(At(),missing,includeHistory:false).Total==0,
+            "A deleted object blocked the live scene");
+        using var pending=removed.PrepareScripts(At(),next);
+        Check(removed.ReviewScripts(At(),pending).Total==0 && removed.LastScriptMigration==default,
+            "Review changed code or rejected compatible migration");
+        removed.PublishScripts(At(),pending);
+        Check(removed.LastScriptMigration is {Objects:0,Fields:0,HistoryValues:4,States:181},
+            "Deleted component migration lost reachable states");
+        removed.Undo(At());
+        CheckFields(removed,12);
+        removed.Redo(At());
+        Check(removed.State.Count==1 && removed.ReviewScripts(At()).Total==0,"Redo lost migrated history");
+        removed.Undo(At());
+        CheckFields(removed,12);
+        using var trial=loss.PrepareScripts(before.Revision,next);
+        var lossCheck=loss.ReviewScripts(before.Revision,trial);
+        Check(lossCheck.Current==0 && lossCheck.Issues is
+            [{Object:1,Script:9,Field:1,Action:1,Reason:ScriptIssueReason.LossyMigration}] && loss.State==before,
+            "Lossy redo did not identify its exact source");
         bool refused=false;
         try { loss.ReloadScripts(before.Revision,next); }
         catch (InvalidOperationException failure) { refused=failure.Message.Contains("Edit history"); }

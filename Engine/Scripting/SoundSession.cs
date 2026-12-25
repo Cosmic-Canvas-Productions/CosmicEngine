@@ -5,16 +5,18 @@ namespace Cosmic;
 internal sealed unsafe class SoundSession : ISaveState, IDisposable
 {
     // Game state values use their uint ID plus one, including uint.MaxValue.
-    internal static readonly SaveKey Key=new(2UL+uint.MaxValue,0);
+    internal static readonly SaveKey Key=GameSaveKeys.Sound;
     private readonly SoundMixHandle mix=new();
     private readonly SoundEngine engine;
     private readonly SoundCommand[] commands=new SoundCommand[1024];
-    private int count;
+    private readonly ulong[] retired;
+    private int count,retiredCount;
     private SoundReport report=new(0,14695981039346656037UL,0,0,0,default);
     internal SoundReport Report=>report;
     internal SoundCatalog Catalog=>engine.Bank.Catalog;
-    internal SoundSession(SoundEngine engine,SoundSession? previous)
+    internal SoundSession(SoundEngine engine,SoundSession? previous,int pooledRows)
     {
+        retired=pooledRows==0 ? [] : new ulong[pooledRows];
         this.engine=engine;
         Check(cosmic_sound_open(engine.Bank.Handle,Catalog.Voices,out nint value));
         mix.Adopt(value);
@@ -37,13 +39,26 @@ internal sealed unsafe class SoundSession : ISaveState, IDisposable
         commands[count++]=command;
     }
 
-    internal void Start(bool restoring)
+    // SpawnBook retires each root or child row at most once per commit,
+    // independently of the number of attached scripts on that owner.
+    internal void Retire(ulong owner)=>retired[retiredCount++]=owner;
+
+    internal bool TryPosition(ulong owner,ulong script,ulong channel,out SoundPosition position)
+    {
+        Check(cosmic_sound_position(mix,owner,script,channel,out position));
+        return position.Sound!=0;
+    }
+
+    private bool restored;
+    internal void InitializeAt(ulong tick)=>report=report with { Ticks=tick };
+
+    internal void Start()
     {
         // A restored mix already includes its original startup. Scripts may
         // run their ordinary OnStart and OnReady calls without retriggering it.
         fixed (SoundCommand* first=commands)
         {
-            Check(cosmic_sound_step(mix,first,restoring ? 0u : (uint)count,0,0,out var meter));
+            Check(cosmic_sound_step_v2(mix,first,restored ? 0u : (uint)count,0,0,out var meter,null,0));
             var prior=report.Last;
             report=report with {
                 Ignored=report.Ignored+meter.Ignored,
@@ -62,8 +77,10 @@ internal sealed unsafe class SoundSession : ISaveState, IDisposable
         // The project serializes device changes and simulation. The device
         // remains rooted for the full native call, including an offline tick.
         fixed (SoundCommand* first=commands)
-            Check(cosmic_sound_step(mix,first,(uint)count,SoundCatalog.FramesPerTick,
-                  output?.DangerousGetHandle() ?? 0,out meter));
+        fixed (ulong* owners=retired)
+            Check(cosmic_sound_step_v2(mix,first,(uint)count,SoundCatalog.FramesPerTick,
+                  output?.DangerousGetHandle() ?? 0,out meter,owners,(uint)retiredCount));
+        retiredCount=0;
         GC.KeepAlive(output);
         count=0;
         report=new(gameTick,unchecked((report.Hash^meter.BlockHash)*1099511628211UL),
@@ -78,7 +95,11 @@ internal sealed unsafe class SoundSession : ISaveState, IDisposable
         fixed (float* first=samples) Check(cosmic_sound_read(mix,first,SoundCatalog.FramesPerTick));
     }
 
-    public uint StateVersion=>1;
+    public uint StateVersion=>GameSaveKeys.SoundVersion;
+    private const int HeaderBytes=4*sizeof(ulong)+sizeof(float);
+    // Even an empty native CMIXER record has a fixed header and checksum.
+    internal const int MinimumBytes=HeaderBytes+144;
+    internal int SnapshotBytes=>checked(HeaderBytes+(int)cosmic_sound_size(mix));
     public void WriteState(StateWriter writer)
     {
         writer.Write(report.Ticks);
@@ -95,10 +116,11 @@ internal sealed unsafe class SoundSession : ISaveState, IDisposable
     {
         ulong ticks=reader.ReadUInt64(), hash=reader.ReadUInt64(), ignored=reader.ReadUInt64(), clipped=reader.ReadUInt64();
         float peak=reader.ReadSingle();
-        if (version!=1 || ticks!=savedTick || !float.IsFinite(peak) || peak<0)
+        if (version!=GameSaveKeys.SoundVersion || ticks!=savedTick || !float.IsFinite(peak) || peak<0)
             throw new InvalidDataException("Invalid audio checkpoint clock or meter");
         var bytes=reader.ReadBytes(reader.Remaining);
-        fixed (byte* source=bytes) Check(cosmic_sound_restore(mix,source,(uint)bytes.Length));
+        fixed (byte* source=bytes) Check(cosmic_sound_restore_v2(mix,source,(uint)bytes.Length));
         report=new(ticks,hash,ignored,clipped,peak,default);
+        restored=true;
     }
 }

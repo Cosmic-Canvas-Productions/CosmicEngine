@@ -15,20 +15,30 @@ using M=System.Numerics.Matrix4x4;
 
 namespace Starline;
 
-internal sealed class Crew
-{
-    internal Transit? Driver;
-    internal ulong Stars;
-    internal int Camera,Departures;
-}
-
 [Script(47001)]
 public sealed partial class Transit : AnimatedBehaviour, IPlayReady, IGameUI
 {
     internal const int Welcome=0, Boarding=1, Run=2, Held=3, End=4;
     internal const int Length=5760, Countdown=240, Vault=96;
-    private const float LaneWidth=1.65f;
-    private const int Target=24;
+    internal const float LaneWidth=1.65f;
+    [Expose(101)] public string IdleClip="Idle";
+    [Expose(102)] public string SprintClip="Sprint";
+    [Expose(103)] public string WaveClip="Wave";
+    [Expose(104)] public string VaultClip="Vault";
+    [Expose(105,Minimum=0,Maximum=Crew.Slots)] public int RequiredStars=24;
+    [Expose(113,Minimum=0)] public int StationTrack=1;
+    [Expose(114,Minimum=0)] public int RunTrack=2;
+    [Expose(115,Minimum=0)] public int JumpSound=3;
+    [Expose(116,Minimum=0)] public int StepSound=4;
+    [Expose(117,Minimum=0)] public int ImpactSound=5;
+    [Expose(118,Minimum=0)] public int BellSound=6;
+    [Expose(119,Minimum=0)] public int WinSound=7;
+    [Expose(120,Minimum=0)] public int LossSound=8;
+    private int idle,sprint,wave,vault,gate;
+    private int Target=>Math.Min(RequiredStars,crew.Stars.Count);
+    private string totalText="",goalText="",goalHint="",missedGoal="";
+    private int lastImpact=-1;
+    private int sprintPeriod;
     [Observe(1)] public int Phase;
     [Observe(2)] public int CourseTick;
     [Observe(3)] public int Stars;
@@ -70,25 +80,51 @@ public sealed partial class Transit : AnimatedBehaviour, IPlayReady, IGameUI
 
     public override void OnStart(ScriptContext item)
     {
-        if(item.Animation.Character is not {Clips.Count:5} || !item.Sound.Available ||
-           item.Sound.Catalog?.Clips.Count!=16 || item.IsRestoring!=loaded)
-            throw new InvalidDataException("Open Starline with its character, course and sound bank");
+        if(item.IsRestoring!=loaded) throw new InvalidDataException("Missing runner save data");
+        var rig=item.Animation.Character??throw new InvalidDataException("Transit requires an animated character");
+        idle=rig.Clip(IdleClip);
+        sprint=SprintClip.Length==0 ? idle : rig.Clip(SprintClip);
+        wave=WaveClip.Length==0 ? idle : rig.Clip(WaveClip);
+        vault=VaultClip.Length==0 ? sprint : rig.Clip(VaultClip);
+        sprintPeriod=(int)Math.Clamp(Math.Round(rig.Clips[sprint].DurationSeconds*120),1,int.MaxValue);
+        BindFeet(rig);
         crew=item.Shared<Crew>();
-        if(crew.Driver!=null || item.ObjectId!=1 || Route.Cues.Length!=36)
-            throw new InvalidDataException("Expected Mica first and exactly 36 stars");
+        if(crew.Driver!=null) throw new InvalidDataException("This single-runner game already has a Transit controller");
         crew.Driver=this;
         if(!loaded)
         {
-            item.Animation.Play(0);
-            item.Sound.Play(1,true,.63f,bus:SoundBus.Music,priority:252,fadeFrames:4800);
+            item.Animation.Play(idle);
+            Track(item.Sound,StationTrack,true,.63f,4800);
         }
+    }
+
+    private static void Track(SoundControl sound,int id,bool loop,float gain,uint fade=0,byte priority=252)
+    {
+        if(sound.Catalog?.TryFind((ulong)id,out _)==true)
+            sound.Play((ulong)id,loop,gain,bus:SoundBus.Music,priority:priority,fadeFrames:fade);
+        else if(sound.Available) sound.Stop(fade);
+    }
+
+    private static void Effect(SoundControl sound,int id,float gain,float pan=0,byte priority=128)
+    {
+        if(sound.Catalog?.TryFind((ulong)id,out _)==true)
+            sound.OneShot((ulong)id,gain,Math.Clamp(pan,-1,1),priority:priority);
     }
 
     public void OnReady(ScriptContext item)
     {
-        if(crew.Stars!=(1ul<<36)-1 || crew.Camera!=1 || crew.Departures!=1)
-            throw new InvalidDataException("Incomplete route, opening clock or camera");
+        crew.Prepare();
         Publish(item);
+    }
+
+    internal void BindCourse()
+    {
+        totalText=$"/{crew.Stars.Count}";
+        goalText=$"/{Target}";
+        goalHint=Target==0 ? "Reach the end of the line." : $"Collect at least {Target} of {crew.Stars.Count} stars.";
+        missedGoal=$"You need {Target} stars to arrive.";
+        if(loaded) RestoreRoute();
+        Locate();
     }
 
     private void Reset(ScriptContext item,bool launch)
@@ -98,16 +134,18 @@ public sealed partial class Transit : AnimatedBehaviour, IPlayReady, IGameUI
         Score=Chain=Hits=Stars=Crossed=Lane=Jumps=0;
         air=shift=inputBuffer=stick=0;
         Collected=faults=0;
+        gate=0;
+        lastImpact=-1;
         from=0;
         Won=false;
-        item.Animation.Play(0);
+        item.Animation.Play(idle);
         if(launch)
         {
             // The first bell takes over the music voice even on a retry
             // from the results screen, where the song has already ended.
-            item.Sound.Play(6,false,.5f,bus:SoundBus.Music,priority:252,fadeFrames:96);
+            Track(item.Sound,BellSound,false,.5f,96);
         }
-        else item.Sound.Play(1,true,.63f,bus:SoundBus.Music,priority:252,fadeFrames:2400);
+        else Track(item.Sound,StationTrack,true,.63f,2400);
     }
 
     public override void FixedUpdate(ScriptContext item)
@@ -117,7 +155,7 @@ public sealed partial class Transit : AnimatedBehaviour, IPlayReady, IGameUI
         if(buttons.Pressed(6))
         {
             Muted=!Muted;
-            item.Sound.Master(Muted?0:1,960);
+            if(item.Sound.Available) item.Sound.Master(Muted?0:1,960);
         }
         if(buttons.Pressed(7) && Phase!=Welcome) Reset(item,false);
         else if(buttons.Pressed(5) || (start && Phase is Welcome or End)) Reset(item,true);
@@ -127,14 +165,14 @@ public sealed partial class Transit : AnimatedBehaviour, IPlayReady, IGameUI
             {
                 Phase=Run;
                 item.Animation.Resume();
-                item.Sound.Resume();
+                if(item.Sound.Available) item.Sound.Resume();
             }
         }
         else if(Phase==Run && buttons.Pressed(4))
         {
             Phase=Held;
             item.Animation.Pause();
-            item.Sound.Pause();
+            if(item.Sound.Available) item.Sound.Pause();
         }
         else
         {
@@ -142,17 +180,17 @@ public sealed partial class Transit : AnimatedBehaviour, IPlayReady, IGameUI
             switch(Phase)
             {
                 case Welcome:
-                    if(Age%720==90) item.Animation.TryCrossFade(2,22,false);
-                    if(Age%720==314) item.Animation.TryCrossFade(0,25);
+                    if(Age%720==90) item.Animation.TryCrossFade(wave,22,false);
+                    if(Age%720==314) item.Animation.TryCrossFade(idle,25);
                     break;
                 case Boarding:
                     ++Count;
-                    if(Count<Countdown && Count%60==0) item.Sound.OneShot(6,.49f);
+                    if(Count<Countdown && Count%60==0) Effect(item.Sound,BellSound,.49f);
                     if(Count==Countdown)
                     {
                         Phase=Run;
-                        item.Animation.TryCrossFade(3,12);
-                        item.Sound.Play(2,true,.69f,bus:SoundBus.Music,priority:252);
+                        item.Animation.TryCrossFade(sprint,12);
+                        Track(item.Sound,RunTrack,true,.69f);
                     }
                     break;
                 case Run: Advance(item); break;
@@ -162,17 +200,17 @@ public sealed partial class Transit : AnimatedBehaviour, IPlayReady, IGameUI
                     if(air>0)
                     {
                         --air;
-                        if(air==12) item.Animation.TryCrossFade(3,12,true,48);
+                        if(air==12) item.Animation.TryCrossFade(sprint,12,true,(ulong)Math.Max(sprintPeriod-12,0));
                         if(air==0)
                         {
-                            item.Animation.TryCrossFade(0,26);
-                            item.Sound.OneShot(4,.25f,X*.23f);
+                            item.Animation.TryCrossFade(idle,26);
+                            Effect(item.Sound,StepSound,.25f,X*.23f);
                         }
                     }
                     else if(Finish<600) ++Finish;
                     if(LastHit>0) --LastHit;
-                    if(Finish==117 && Won) item.Animation.TryCrossFade(2,21,false);
-                    if(Finish==342) item.Animation.TryCrossFade(0,29);
+                    if(Finish==117 && Won) item.Animation.TryCrossFade(wave,21,false);
+                    if(Finish==342) item.Animation.TryCrossFade(idle,29);
                     break;
             }
         }
@@ -199,47 +237,48 @@ public sealed partial class Transit : AnimatedBehaviour, IPlayReady, IGameUI
         if(air>0)
         {
             --air;
-            if(air==12) item.Animation.TryCrossFade(3,12,true,(ulong)(CourseTick%60));
-            if(air==0) item.Sound.OneShot(4,.29f,X*.23f);
+            if(air==12) item.Animation.TryCrossFade(sprint,12,true,(ulong)(CourseTick%sprintPeriod));
+            if(air==0) Effect(item.Sound,StepSound,.29f,X*.23f);
         }
         if(item.Buttons.Pressed(1)) inputBuffer=12;
         else if(inputBuffer>0) --inputBuffer;
         if(air==0 && inputBuffer>0)
         {
-            if(item.Animation.TryCrossFade(4,8,false))
+            if(item.Animation.TryCrossFade(vault,8,false))
             {
                 inputBuffer=0;
                 air=Vault;
                 ++Jumps;
-                item.Sound.OneShot(3,.38f,X*.23f);
+                Effect(item.Sound,JumpSound,.38f,X*.23f);
             }
         }
-        if(air==0 && CourseTick%30==0) item.Sound.OneShot(4,.118f,CourseTick%60==0?-.2f:.2f);
+        if(air==0 && CourseTick%30==0) Effect(item.Sound,StepSound,.118f,CourseTick%60==0?-.2f:.2f);
 
-        if(Crossed<Route.Cues.Length && Route.Cues[Crossed].Tick==CourseTick)
+        while(gate<crew.Gates.Count && crew.Gates[gate].Tick==CourseTick)
         {
-            var cue=Route.Cues[Crossed];
-            ulong bit=1ul<<Crossed;
-            bool high=Height>.735f;
-            bool struck=cue.Barrier==2?!high:cue.Barrier!=3 && Abs(X-cue.Barrier*LaneWidth)<.964f;
-            if(struck)
+            var obstacle=crew.Gates[gate++];
+            if(Hits<3 && (obstacle.Leap ? Height<obstacle.Position.Y+.735f :
+                Abs(X-obstacle.Position.X)<.964f && Height<obstacle.Position.Y+1.6f))
             {
-                faults|=bit;
+                faults|=obstacle.Bit;
                 ++Hits;
                 LastHit=62;
+                lastImpact=CourseTick;
                 Chain=0;
-                item.Sound.OneShot(5,.56f,priority:215);
+                Effect(item.Sound,ImpactSound,.56f,priority:215);
             }
-            else if(Abs(X-cue.Lane*LaneWidth)<=.672f && (cue.Barrier==2 || Height<1.097f))
+        }
+        while(Crossed<crew.Stars.Count && crew.Stars[Crossed].Tick==CourseTick)
+        {
+            var star=crew.Stars[Crossed++];
+            if(lastImpact!=CourseTick && Abs(X-star.Position.X)<=.672f &&
+               star.Position.Y>=Height-.067f && star.Position.Y<=Height+1.398f)
             {
-                Collected|=bit;
-                ++Stars;
-                Score+=100+Math.Min(Chain,10)*20;
-                ++Chain;
-                item.Sound.OneShot((ulong)(10+cue.Note),.61f,cue.Lane*.27f,priority:212);
+                Collected|=star.Bit;
+                Award();
+                Effect(item.Sound,star.Sound,.61f,star.Position.X/LaneWidth*.27f,priority:212);
             }
             else Chain=0;
-            ++Crossed;
         }
         if(Hits==3 || CourseTick==Length)
         {
@@ -247,25 +286,30 @@ public sealed partial class Transit : AnimatedBehaviour, IPlayReady, IGameUI
             Won=Hits<3 && Stars>=Target;
             if(Won) Score+=500*(3-Hits);
             Record=Math.Max(Record,Score);
-            item.Sound.Play(Won?7ul:8ul,false,.76f,bus:SoundBus.Music,priority:253,fadeFrames:192);
-            if(air==0 && !item.Animation.TryCrossFade(0,26)) item.Animation.Play(0);
+            Track(item.Sound,Won ? WinSound : LossSound,false,.76f,192,253);
+            if(air==0 && !item.Animation.TryCrossFade(idle,26)) item.Animation.Play(idle);
             inputBuffer=0;
             item.TryRequestCheckpoint();
         }
         else if(CourseTick is 1920 or 3840) item.TryRequestCheckpoint();
     }
 
+    private void Locate()
+    {
+        float coast=Phase==End ? 1-Travel : 0;
+        Position=new(X*(1-coast),Height,-CourseTick/30f+(Hits==3?1.52f*coast:0));
+    }
+
     private void Publish(ScriptContext item)
     {
+        Locate();
         float forward=Travel;
-        float coast=Phase==End?1-forward:0;
         float tilt=Sin(PI*PhaseX)*Sign(Lane*LaneWidth-from)*forward;
         float bump=LastHit/62f;
-        Position=new(X*(1-coast),Height,-CourseTick/30f+(Hits==3?1.52f*coast:0));
         float heading=PI*forward-.24f*tilt+.14f*(1-forward);
         var bank=M.CreateRotationZ(.116f*tilt+.114f*bump*Sin(LastHit*.42f));
         var visual=Position;
-        if(air is 0 or Vault) visual.Y+=Footing.Offset(item.Animation.Current,bank.M12,bank.M22);
+        if(air is 0 or Vault) visual.Y+=FootOffset(item.Animation,bank.M12,bank.M22);
         item.Local=bank*M.CreateRotationY(heading)*M.CreateTranslation(visual);
     }
 
@@ -288,34 +332,54 @@ public sealed partial class Transit : AnimatedBehaviour, IPlayReady, IGameUI
            Age is <0 or >=14400 || Count is <0 or >Countdown || Finish is <0 or >600 ||
            (Phase==Welcome && Count!=0) || (Phase<Run && (CourseTick!=0 || Count==Countdown)) ||
            (Phase>=Run && Count!=Countdown) || (Phase!=End && Finish!=0) ||
-           Record is <0 or >11200 || Lane is <-1 or >1 || !(Abs(from)<=LaneWidth) ||
+           Record is <0 or >19600 || Lane is <-1 or >1 || !(Abs(from)<=LaneWidth) ||
            shift<0 || shift>TickToLane || stick is <-1 or >1 || air is <0 or >Vault ||
            inputBuffer is <0 or >12 || Jumps<0 || Jumps>(CourseTick+Vault-1)/Vault ||
-           LastHit is <0 or >62 || (Collected&faults)!=0)
+           LastHit is <0 or >62)
             throw new InvalidDataException("Damaged railway save");
-        foreach(var cue in Route.Cues)
+        loaded=true;
+    }
+
+    private void Award()
+    {
+        ++Stars;
+        Score+=100+Math.Min(Chain,10)*20;
+        ++Chain;
+    }
+
+    private void RestoreRoute()
+    {
+        // Replay just the stable decisions against the sorted authored
+        // arrivals. A gate and its original star may now be far apart.
+        ulong seenStars=0,seenGates=0;
+        while(true)
         {
-            if(cue.Tick>CourseTick) break;
-            ulong bit=1ul<<Crossed++;
-            if((faults&bit)!=0)
+            int obstacle=gate<crew.Gates.Count ? crew.Gates[gate].Tick : int.MaxValue;
+            int star=Crossed<crew.Stars.Count ? crew.Stars[Crossed].Tick : int.MaxValue;
+            if(Math.Min(star,obstacle)>CourseTick) break;
+            if(obstacle<=star)
             {
-                if(cue.Barrier==3 || ++Hits>3 || (Hits==3 && cue.Tick!=CourseTick))
+                var item=crew.Gates[gate++];
+                seenGates|=item.Bit;
+                if((faults&item.Bit)==0) continue;
+                if(++Hits>3 || (Hits==3 && obstacle!=CourseTick))
                     throw new InvalidDataException("Invalid collision");
+                lastImpact=obstacle;
                 Chain=0;
             }
-            else if((Collected&bit)!=0)
+            else
             {
-                ++Stars;
-                Score+=100+Math.Min(Chain,10)*20;
-                ++Chain;
+                var item=crew.Stars[Crossed++];
+                seenStars|=item.Bit;
+                if((Collected&item.Bit)==0) Chain=0;
+                else if(item.Tick==lastImpact) throw new InvalidDataException("Collected during a collision");
+                else Award();
             }
-            else Chain=0;
         }
         Won=Phase==End && Stars>=Target && Hits<3;
         if(Won) Score+=500*(3-Hits);
-        if(((Collected|faults)>>Crossed)!=0 || (Phase==End)!=(Hits==3 || CourseTick==Length)
+        if((Collected&~seenStars)!=0 || (faults&~seenGates)!=0 || (Phase==End)!=(Hits==3 || CourseTick==Length)
               || (Phase==End && (Score>Record || (air!=0 && Finish!=0))))
             throw new InvalidDataException("Inconsistent Starline result");
-        loaded=true;
     }
 }

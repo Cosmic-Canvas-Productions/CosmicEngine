@@ -78,7 +78,7 @@ A trusted diagnostics client can read `play_timing_summary`, supply `capture.ver
 
 Use the [offline recording guide](OfflineRecording.md) to render an exported game to a timed PNG sequence with its input replay and synchronized audio.
 
-The player reads WASD, the arrow keys, the first available gamepad's D-pad and its left stick. **F7** or **Pause** pauses and resumes. **Space** also pauses unless you bind it to a game action. **F6** advances a single simulation tick when paused. Press **Esc** to exit. You can connect and disconnect a gamepad while playing.
+The samples use WASD, arrows, the first available gamepad's D-pad and its left stick. Games can assign up to eight local players. Developer shortcuts only take unclaimed keys. F7 or Pause toggles pause, Space also works when unbound, and F6 advances one paused tick. Escape exits unless the game consumes it. Use `--no-developer-keys --game-escape` on Play.exe to give your game those controls. A script can call `item.RequestExit()` from a Quit action. Gamepads can connect and disconnect during play.
 
 Meridian's **Reset** action is bound to R, the middle mouse button and the north gamepad button. The alternative below uses IJKL or arrows to turn, and Space, right mouse or the right trigger to reset. Omit `-Bindings` to use the defaults.
 
@@ -92,9 +92,9 @@ Meridian's **Reset** action is bound to R, the middle mouse button and the north
 
 The third command starts the game. Play and exit with Esc. Choose a new recording name each time. The fourth command replays offscreen and checks the final world transforms. The last prints a configuration that allows the server to inspect that recording. Inspect the steps with `play_inputs`. Use `play_begin` and then `play_replay` to follow the recording at up to 1,200 ticks per call. Supply the latest revision, then read `state.revision` and `remaining`. When `remaining` reaches zero, check `matched` and inspect the scene before `play_end`. You can still send individual steps to `play_step`. Only a recording chosen at startup is accessible. The agent cannot name a different file.
 
-A recording holds up to 65,536 ticks, about nine minutes at 120 Hz. The player exits at that limit. The file captures logical movement, held buttons and short taps. It keeps its original controls even with a different keyboard layout. Keep the scene, scripts and game assets with your test. The recording does not contain them. It also excludes pauses, frame presentation, asset reload times, external services and sources of randomness.
+A recording holds up to 24 hours of 120 Hz input in 4,096-tick pages, subject to a 512 MiB input budget and 16 MiB for checks. Both `.creplay` and `.replay` work. Keep the matching game, scripts and art. The Player checks the script module, game, seed, starting checkpoint and export identity when present. New recordings check transforms and script contributions at the start, during play and at the end. Implement `IReplayState.ReplayChecksum` for important private state. Use `item.ReplaySeed` to initialize deterministic game logic. Pauses, presentation timing, external services and other sources of randomness are outside the recording.
 
-Declare game actions once in the game assembly. Use stable IDs from 1 to 64 and unique names. These lines go below `using Cosmic;` and above the namespace or first class.
+Declare game actions once in the game assembly. Use stable IDs from 1 to 256 and unique names. These lines go below `using Cosmic;` and above the namespace or first class.
 
 ```csharp
 [assembly: GameAction(1, "Sprint", "Key.LeftShift", "Mouse.Right", "Pad.South")]
@@ -136,6 +136,8 @@ Choose `-Template Empty` for one camera and no attachments. With the physics mod
 In Balance, hold **A** or **D** to tilt the beam toward the illuminated station. Use **Space** to level the beam and brake. Settle at all three stations to finish. Press **R** to clear the score while retaining the ball’s momentum.
 
 ## Animate a character
+
+[Create GPU particle effects](Particles.md) from C# or attach an emitter to a scene object in Studio. The guide covers playback, time, appearance and GPU budgets.
 
 [Generate Mica, a clockwork courier](CharacterGames.md), or bring your own skinned glTF. The character project includes an editable C# controller. The guide shows how to blend clips, inspect the pose clock through Studio and MCP and export a standalone game.
 
@@ -228,7 +230,9 @@ $scene = Join-Path $game 'Edited.scene.json'
 .\Project.ps1 -GameDirectory $game -Observe -Scene $scene -ObjectId $dial.id -Component 1 -Ticks 43
 ```
 
-The second command starts a private session, advances 43 ticks with no input and reads the fields at that tick. Replace `-Ticks 43` with `-Replay FILE` to read the final values of a matching recording. Use `-Replay FILE -AtTick 43` to follow the first 43 recorded inputs. Tick zero shows the initialized state. Only the last tick checks the recorded final poses.
+The second command starts a private session, advances 43 ticks with no input and reads the fields at that tick. `-Ticks` accepts 1 through 65,536. Replace `-Ticks 43` with `-Replay FILE` to read the final values of a matching recording. With `-Replay FILE -AtTick 65538`, the inspector follows the first 65,538 inputs. The recording must reach the requested tick. Tick zero shows the initialized state. Partial playback checks the verification points it crosses. Reaching the end also checks the final poses.
+
+Use `-GameDirectory` for a project that has a `Game.cosmicproject` file. The launcher passes the project ID to Player, the live inspector and the MCP session for recording or replay. This lets you inspect a Studio recording against the same project and compiled scripts. Older recordings made without a project ID still work. For a direct command, include `--game-id UUID` from the project manifest alongside `--record` in Player or `--replay` in Player or Cosmic.Tools. The ID alone opens no save files. A recording from a published game needs that export, and a recording started from a checkpoint also needs the same starting save.
 
 Over MCP, `scene_script_fields` lists the available observations. After `play_begin` or `play_step`, supply `play_observe` with the exact current `revision`, object `id` and `script`. Reading leaves the revision unchanged. Observations never enter the saved override list.
 

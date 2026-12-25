@@ -48,11 +48,16 @@ inline void fields(yyjson_val* object, std::initializer_list<std::string_view> n
     }
 }
 
-inline float scalar(const yyjson_val* value) {
+inline double number(const yyjson_val* value) {
     require(yyjson_is_num(value),"Expected a scene number");
-    const auto n = yyjson_get_num(value);
-    constexpr float maximum = std::numeric_limits<float>::max();
+    const auto n=yyjson_get_num(value);
     require(std::isfinite(n),"Scene number out of range");
+    return n;
+}
+
+inline float scalar(const yyjson_val* value) {
+    const auto n=number(value);
+    constexpr float maximum=std::numeric_limits<float>::max();
     if (std::abs(n) > maximum) {
         // The shortest decimal for FLT_MAX (3.4028235e38) is slightly
         // larger in double. Accept only the half-ULP that rounds back to

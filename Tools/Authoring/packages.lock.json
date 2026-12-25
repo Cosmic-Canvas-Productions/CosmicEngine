@@ -32,6 +32,12 @@
       },
       "cosmic": {
         "type": "Project"
+      },
+      "cosmic.ui": {
+        "type": "Project",
+        "dependencies": {
+          "Cosmic": "[1.0.0, )"
+        }
       }
     }
   }

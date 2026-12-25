@@ -69,6 +69,8 @@ The Vulkan backend owns handles, descriptor writes, pipeline caches, queue submi
 
 ## 04 — Render graph
 
+**Current implementation.** [C# frame passes](GameRendering.md#write-a-c-frame-pass) compile bounded expressions that sample the linear scene, depth and a per-camera history. Studio imports the program as a scene resource and exports it to Player. The general pipeline and visual-graph features below remain design goals.
+
 **Approved scope.** Developers can supply an entire pipeline or modify the built-in one using native C++, C# scripting or visual graphs.
 
 **Proposed execution model.** All three authoring methods produce the same pass declarations. The pipeline chooses which passes to declare. A single native graph compiler derives dependencies, synchronization and resource lifetimes. A persistent scene and its resources outlive graph compilation. Views may share the same world data while tracking separate visibility, jitter, exposure and history.

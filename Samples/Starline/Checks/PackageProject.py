@@ -26,7 +26,7 @@ def package(kit, project, dest):
         files[name] = path, actual
 
     for name in ('Game.cosmicproject', 'Game.csproj', 'Starline.creplay', 'Scenes/.gitkeep',
-                 'Scripts/Boots.cs', 'Scripts/Display.cs', 'Scripts/Footing.cs',
+                 'Scripts/Display.cs', 'Scripts/Footing.cs',
                  'Scripts/Performance.cs', 'Scripts/Platform.cs', 'Scripts/Route.cs'):
         add(project, name, sha(source/name))
     add(project, 'API/Cosmic.dll', sha(kit/'bin/Cosmic.Studio/release/Cosmic.dll'))
@@ -40,7 +40,7 @@ def package(kit, project, dest):
                 pin['preferredEngine']['contentId'] != descriptor['contentId'] or
                 pin['preferredEngine']['version'] != profile['version'] or
                 pin['requirements']['sceneFormat'] != 2 or pin['requirements']['content'] != 'character' or
-                not {'audio', 'character', 'game-ui'}.issubset(pin['requirements']['required']) or
+                not {'audio', 'character', 'game-ui', 'library'}.issubset(pin['requirements']['required']) or
                 pin['requirements']['apiHash'].lower() != files['API/Cosmic.dll'][1]):
             raise ValueError('Unexpected Starline engine pin')
         add(project, 'Game.cosmicversion')

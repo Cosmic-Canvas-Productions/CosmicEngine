@@ -6,11 +6,13 @@ namespace Cosmic.Studio;
 // Continuous play is an explicit Studio operation. An agent's play_begin
 // stays at tick zero until stepped or resumed. Any external clock change
 // yields control immediately, including stop and play in the same interval.
-internal sealed class PlayStream(Project project, SceneTools tools) : IDisposable
+internal sealed partial class PlayStream(Project project, SceneTools tools) : IDisposable
 {
     private readonly object input = new();
     private PlayClock? clock;
-    private ulong taps,tapGeneration;
+    private GameInputRouter? router;
+    private GameActions? baseline;
+    private ulong generation;
     private Revision expected;
     private string? run;
     private volatile bool running;
@@ -22,6 +24,28 @@ internal sealed class PlayStream(Project project, SceneTools tools) : IDisposabl
     internal bool AllowOutput { get; set; }
     internal bool OutputEnabled { get; private set; }
     internal string? OutputError { get; private set; }
+
+    // Both accessors take the command gate first, like Resume and Advance.
+    // Keep active in-game rebinds visible while paused, but never leak a
+    // previous run's input map into the edit scene or a replay.
+    internal GameActions Controls()
+    {
+        lock (tools.Commands)
+        {
+            var state=project.State;
+            lock (input) return state.Playing && generation==state.Revision.Generation &&
+                Playback==null && baseline==tools.Controls && router!=null ? router.Actions : tools.Controls;
+        }
+    }
+    internal (int Player,uint Connection)[] Connections()
+    {
+        lock (tools.Commands)
+        {
+            var state=project.State;
+            lock (input) return state.Playing && generation==state.Revision.Generation &&
+                Playback==null && router!=null ? router.Connections() : [];
+        }
+    }
 
     internal void EnableOutput(bool enabled)
     {
@@ -60,7 +84,19 @@ internal sealed class PlayStream(Project project, SceneTools tools) : IDisposabl
                 throw new InvalidOperationException("End of recording. Stop to return to the edit scene.");
             expected = project.State.Revision;
             run = Guid.NewGuid().ToString("N");
-            lock (input) clock = new(tools.Controls);
+            lock (input)
+            {
+                var actions=tools.Controls;
+                if (router==null || generation!=expected.Generation || baseline!=actions)
+                {
+                    router=new(actions);
+                    baseline=actions;
+                }
+                generation=expected.Generation;
+                ClearTimings();
+                if (Playback==null) project.ApplyInputRequests(router);
+                clock = new(actions);
+            }
             Dropped = 0;
             running = true;
             if (OutputEnabled)
@@ -81,27 +117,56 @@ internal sealed class PlayStream(Project project, SceneTools tools) : IDisposabl
             run = null;
             lock (input)
             {
-                taps=0;
+                router?.Cancel();
+                ClearTimings();
                 clock?.Dispose();
                 clock = null;
             }
         }
     }
 
-    internal void Key(uint source, bool down) { lock (input) clock?.Key(source,down); }
-    internal void Controller(ControllerState state) { lock (input) clock?.Controller(state); }
+    internal void Key(uint source,bool down) { lock (input) if (clock!=null) {Received();router?.Key(source,down);} }
+    internal void Pointer(ulong origin,int button,bool down,UiControl? hit)
+    {
+        lock (input)
+            if (clock!=null && (!down || origin==generation)) {Received();router?.MouseButton(button,down,hit);}
+    }
+    internal void Motion(System.Numerics.Vector2 position,System.Numerics.Vector2 delta)
+    {
+        lock (input) if (clock!=null) {Received();router?.Motion(position,delta);}
+    }
+    internal void Wheel(System.Numerics.Vector2 delta) { lock (input) if (clock!=null) {Received();router?.Wheel(delta);} }
+    internal void Text(string characters) { lock (input) if (clock!=null) {Received();router?.Text(characters);} }
+    internal void Controllers(ReadOnlySpan<PhysicalEvent> events)
+    {
+        lock (input)
+        {
+            if (clock==null || router==null) return;
+            // Studio only submits gamepad events. A cancellation means its
+            // bounded queue overflowed. Reconcile replacements whose removal
+            // notifications were dropped without forgetting keyboard holds.
+            if (!events.IsEmpty && events[0].Kind==PhysicalKind.Cancel)
+            {
+                router.RefreshGamepads(events[1..]);
+                return;
+            }
+            foreach (ref readonly var item in events)
+            {
+                if (item.Kind is PhysicalKind.PadAxis or PhysicalKind.PadButton) Received();
+                item.Apply(router);
+            }
+        }
+    }
+    internal void DropControllers() { lock (input) router?.DisconnectAll(); }
     internal void Tap(ulong generation,int action)
     {
         lock (input)
         {
-            if (clock==null) return;
-            if (tapGeneration!=generation) taps=0;
-            tapGeneration=generation;
-            taps|=ButtonState.Mask(action);
+            if (clock!=null && this.generation==generation) {Received();router?.Tap(action);}
         }
     }
 
-    internal void Cancel() { lock (input) { taps=0; clock?.Cancel(); } }
+    internal void Cancel() { lock (input) {firstInput=0;router?.Cancel();} }
 
     internal Batch Advance(long nanoseconds)
     {
@@ -127,18 +192,20 @@ internal sealed class PlayStream(Project project, SceneTools tools) : IDisposabl
                     return new(0,0,8_333_334,default);
                 }
                 Batch batch;
+                InputTiming sampleTime=default;
                 lock (input)
                 {
                     batch=clock!.Plan(nanoseconds);
-                    if (batch.Count!=0 && taps!=0)
+                    if (batch.Count!=0 && Playback==null)
                     {
-                        if (state.Revision.Generation==tapGeneration)
+                        if (generation!=state.Revision.Generation)
                         {
-                            var sample=batch.Sample;
-                            var pressed=sample.Buttons with { Pulses=sample.Buttons.Pulses|taps };
-                            batch=batch with { Sample=sample with { Buttons=pressed } };
+                            generation=state.Revision.Generation;
+                            ClearTimings();
+                            router!.ReleasePointer();
                         }
-                        taps=0;
+                        sampleTime=TakeTiming(state.Revision);
+                        batch=batch with {Sample=router!.Advance()};
                     }
                 }
                 if (batch.Count == 0) return batch;
@@ -158,6 +225,17 @@ internal sealed class PlayStream(Project project, SceneTools tools) : IDisposabl
                     }
                     return batch with {Count=(uint)count};
                 }
+                if (tools.RecordingRoom is {} capacity)
+                {
+                    uint available=checked((uint)capacity());
+                    if (available==0)
+                    {
+                        Pause();
+                        tools.ClockStopped();
+                        return default;
+                    }
+                    if (available<batch.Count) batch=batch with {Count=available};
+                }
                 if (tools.InspectTick is {} inspect)
                 {
                     var sample=batch.Sample;
@@ -174,7 +252,7 @@ internal sealed class PlayStream(Project project, SceneTools tools) : IDisposabl
                             batch=batch with {Count=advanced,WaitNanoseconds=8_333_334};
                             break;
                         }
-                        sample=sample with {Buttons=sample.Buttons with {Pulses=0}};
+                        sample=sample.Continue();
                     }
                 }
                 else if (project.GameLevels.Count!=0)
@@ -186,10 +264,15 @@ internal sealed class PlayStream(Project project, SceneTools tools) : IDisposabl
                 }
                 else
                 {
-                    project.Advance(expected,batch.Count,batch.Sample.Move,batch.Sample.Buttons);
+                    project.AdvanceInput(expected,batch.Count,batch.Sample);
                     expected=expected with { Tick=checked(expected.Tick+batch.Count) };
                 }
                 Dropped += batch.Dropped;
+                lock (input)
+                {
+                    if (batch.Count!=0) Applied(sampleTime,expected);
+                    project.ApplyInputRequests(router!);
+                }
                 if (batch.Count!=0) Advanced?.Invoke(state,batch.Count,batch.Sample);
                 return batch;
             }

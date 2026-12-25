@@ -86,7 +86,7 @@ internal sealed partial class StudioWindow : Window, IDisposable
         Prefabs=new(this);
         Debugger=new(this);
         Materials=new(this);
-        Scene=new(s,Queue,"scene",false);
+        Scene=new(s,Queue,"scene",false,ProjectPane);
         Game=new(s,Queue,"game",true);
         Timeline=new(this);
         Physics=new(this);
@@ -177,6 +177,7 @@ internal sealed partial class StudioWindow : Window, IDisposable
         ConnectWindow(this);
         s.Changed+=Refresh;
         s.Edits.DraftChanged+=Refresh;
+        s.Edits.Tools.Changed+=Refresh;
         timer.Tick+=(_,_)=>s.Try(Poll);
         timer.Start();
         Closing+=ClosingWindow;
@@ -208,16 +209,13 @@ internal sealed partial class StudioWindow : Window, IDisposable
         Add("saveAs","File","Save Scene As…",()=>Async(()=>Save(true)),"Ctrl+Shift+S",Editing);
         Add("levels","File","Project levels",()=>Dock.Show("levels","scene"),"Ctrl+L",()=>s.Game!=null);
         Add("prefabs","File","Prefab library",()=>Dock.Show("prefabs","scene"),"Ctrl+P",()=>s.Game!=null);
-        Add("restore","File","Restore interrupted scene",()=>Async(async ()=>
-            {
-                var previous=s.Recovery!.Previous!;
-                await SwitchDocument(previous.FileName,previous);
-                if (s.Document==null && s.Dirty) HideRecovery();
-            }),
+        Add("restore","File","Restore interrupted scene",RestoreInterrupted,
             can:()=>Editing() && s.Recovery?.Previous!=null);
         Add("close","File","Close Studio",Close);
         Add("undo","Edit","Undo",()=>s.Edit((t,r)=>t.Undo(r)),"Ctrl+Z",()=>Editing() && s.State.CanUndo);
         Add("redo","Edit","Redo",()=>s.Edit((t,r)=>t.Redo(r)),"Ctrl+Y",()=>Editing() && s.State.CanRedo);
+        Add("edit.history","Edit","Scene and undo limits…",()=>Async(()=>new HistoryWindow(s).ShowDialog(this)),can:Editing);
+        Add("edit.pending","Edit","Review pending input…",()=>Async(ReviewPending),can:()=>s.Edits.AllPending>0);
         Add("duplicate","Edit","Duplicate",()=>s.Branches(s.Tools.Status().Revision,s.Selection.ToArray(),true),"Ctrl+D",Selected);
         Add("delete","Edit","Delete selection",()=>s.Branches(s.Tools.Status().Revision,s.Selection.ToArray(),false),"Delete",Selected);
         BranchCommands();
@@ -225,9 +223,10 @@ internal sealed partial class StudioWindow : Window, IDisposable
         Add("visibleAll","Edit","Show all in Scene",s.RevealAll,"Shift+H",()=>Editing() && s.HasHidden);
         Add("preferences","Edit","Preferences…",()=>Customize(null,panelContext),"Ctrl+OemComma");
         Add("settings","Edit","Project settings",()=>Dock.Show("settings"),can:()=>s.Game!=null);
-        Add("importModel","Assets","Import glTF or GLB…",()=>Async(ProjectPane.Import),can:()=>ProjectPane.Operations.Editable);
-        Add("importAudio","Assets","Import WAVE sounds…",()=>Async(ProjectPane.ImportAudio),
-            can:()=>Editing() && s.Game!=null && s.Project.Sounds==null && !Extensions.Safe);
+        Add("importModel","Assets","Import model…",()=>Async(ProjectPane.Import),can:()=>ProjectPane.CanImport);
+        Add("importModelOptions","Assets","Import model with options…",()=>Async(ProjectPane.ImportWithOptions),can:()=>ProjectPane.CanImport);
+        Add("importAudio","Assets","Manage game audio…",()=>Async(ProjectPane.ImportAudio),
+            can:()=>Editing() && s.Game!=null && !Extensions.Safe);
         Add("sounds","Assets","Sound bank…",ProjectPane.SoundPicker,can:()=>s.Project.Sounds!=null);
         Add("audio","Tools","Audio monitor",()=>
         {
@@ -240,6 +239,7 @@ internal sealed partial class StudioWindow : Window, IDisposable
         Add("refresh","Assets","Reimport assets",()=>Async(()=>ProjectPane.Operations.Reload(s.Token)),can:Editing);
         Add("dependencies","Assets","Preview and dependencies",ProjectPane.Details,can:()=>ProjectPane.Current!=null);
         Add("checkSources","Assets","Check source files",()=>Async(ProjectPane.Check),can:()=>s.Game?.EditableLibrary==true);
+        Add("verifySources","Assets","Verify source content",()=>Async(ProjectPane.Verify),can:()=>s.Game?.EditableLibrary==true);
         Add("storage","Assets","Manage storage",()=>Dock.Show("storage","scene"));
         Add("materials","Assets","Material graph",()=>Dock.Show("materials"),"Ctrl+Shift+M");
         Add("timeline","Tools","Animation timeline",()=>Dock.Show("timeline","project"),"Ctrl+Shift+T");
@@ -247,6 +247,7 @@ internal sealed partial class StudioWindow : Window, IDisposable
         Add("lighting","Tools","Scene lighting and exposure",()=>Dock.Show("lighting","inspector"));
         Add("designer","Tools","UI Designer",()=>Dock.Show("designer"),"Ctrl+Shift+U");
         Add("scripts","Tools","Edit C# scripts",()=>Dock.Show("scripts"),"Ctrl+Alt+S",()=>s.Game!=null);
+        Add("scripts.review","Tools","Review script bindings…",()=>Async(ReviewBindings),can:Editing);
         Add("empty","Create","Empty object",()=>s.Edit((t,r)=>t.Create(r,"Object")),"Insert",Editing);
         Add("child","Create","Child object",()=>s.Edit((t,r)=>t.Create(r,"Object",s.Selection[^1].ToString())),can:Selected);
         Add("play","Tools","Play or Stop",TogglePlay,"F5",()=>s.Ready && (!Packages.Busy || s.State.Playing));
@@ -344,7 +345,7 @@ internal sealed partial class StudioWindow : Window, IDisposable
         var s=Session;
         if (Extensions.Safe) throw new InvalidOperationException("Reopen in normal mode before exporting.");
         var game=s.Game ?? throw new InvalidOperationException("Open a trusted game.");
-        if (Builds.Dirty || Scripts.Dirty || Scripts.Busy || Designer.Dirty || Materials.Dirty || Timeline.Dirty || Physics.Dirty || s.Edits.Pending>0)
+        if (Builds.Dirty || Scripts.Dirty || Scripts.Busy || Designer.Dirty || Materials.Dirty || Timeline.Dirty || Physics.Dirty || s.Edits.AllPending>0)
             throw new InvalidOperationException("Finish pending edits before exporting.");
         var saved=s.Dirty ? null : s.Document;
         var revision=expected ?? s.Tools.Status().Revision;
@@ -381,6 +382,21 @@ internal sealed partial class StudioWindow : Window, IDisposable
         while (log.Count>500) log.RemoveAt(0);
     }
     private void HideRecovery()=>recoveryStrip.IsVisible=false;
+    private void RestoreInterrupted()
+    {
+        async Task Open(DiskScene previous)
+        {
+            await SwitchDocument(previous.FileName,previous);
+            if (Session.Document==null && Session.Dirty) HideRecovery();
+        }
+        var offers=Session.Recovery!.Offers;
+        if (offers.Length==1) _=Session.TryAsync(()=>Open(offers[0].Scene));
+        else new Picker<DiskScene>("Choose an interrupted scene",()=>offers.Select(offer=>
+        {
+            var time=new DateTime(RecoveryStore.Time(offer.Scene),DateTimeKind.Utc).ToLocalTime();
+            return new Choice<DiskScene>(offer.Name,$"{time:G}    ·    {offer.Scene.Digest[..12]}",offer.Scene,"scene");
+        }),disk=>_=Session.TryAsync(()=>Open(disk))).Show(ActiveWindow());
+    }
     private void Poll()
     {
         var s=Session;
@@ -390,7 +406,10 @@ internal sealed partial class StudioWindow : Window, IDisposable
         if (recoveryShown || !RecoverScene.IsEnabled) return;
         recoveryShown=true;
         var stamp=new DateTime(RecoveryStore.Time(previous),DateTimeKind.Utc).ToLocalTime();
-        recoveryCaption.Text=$"Interrupted session    ·    {stamp:g}    ·    Restore to a new scene and keep the original file.";
+        var offers=s.Recovery.Offers;
+        RecoverScene.Content=offers.Length>1 ? "Choose a copy…" : "Restore as copy";
+        recoveryCaption.Text=offers.Length>1 ? $"{offers.Length} interrupted sessions    ·    Choose a scene to restore as a copy." :
+            $"Interrupted session    ·    {offers[0].Name}    ·    {stamp:g}    ·    Restore a copy and keep the original.";
         recoveryCaption.Hint(previous.FileName);
         recoveryStrip.IsVisible=true;
     }
@@ -405,7 +424,7 @@ internal sealed partial class StudioWindow : Window, IDisposable
         state.Text=s.Game==null ? s.Title : s.Title+"    /    "+s.SceneTitle;
         state.MaxWidth=Math.Max(130,ClientSize.Width*.29);
         ToolTip.SetTip(state,s.Document?.FileName ?? s.Title);
-        file.Text=(s.Edits.Pending>0 || Scripts.Dirty ? "Drafts pending     " : "")+(s.Writing ? "Saving…" : s.Dirty ? "●  Modified" :
+        file.Text=(s.Edits.AllPending>0 || Scripts.Dirty ? "Drafts pending     " : "")+(s.Writing ? "Saving…" : s.Dirty ? "●  Modified" :
             s.Document==null ? "Scene copy" : "✓  Saved");
         Play.Content=Ui.Icon(playing ? "stop" : "play",20);
         Play.IsEnabled=s.Ready;

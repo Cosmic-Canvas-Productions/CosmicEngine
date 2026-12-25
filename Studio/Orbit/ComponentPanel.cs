@@ -41,6 +41,8 @@ internal sealed class ComponentPanel : Panel
                     control=button;
                     break;
                 case Kind.Progress: control=new Border{Child=new Border{HorizontalAlignment=HorizontalAlignment.Left}};break;
+                case Kind.TextInput: control=new TextBox{AcceptsReturn=false,MaxLength=GameUI.LabelLimit,
+                    MinHeight=0,MinWidth=0,Padding=new(4)};break;
                 case Kind.Label: control=new TextBlock{VerticalAlignment=VerticalAlignment.Stretch,TextTrimming=TextTrimming.CharacterEllipsis};break;
                 default: control=new Border();break;
             }
@@ -70,6 +72,15 @@ internal sealed class ComponentPanel : Panel
                 b.Background=ColorBrush(p.Fill);
                 b.Foreground=ColorBrush(p.Ink);
                 b.CornerRadius=new(p.Radius);
+                break;
+            case TextBox field:
+                field.Text=p.Text;
+                field.FontWeight=Weight(p.Font);
+                field.FontFamily=TypefaceFor(p.Font);
+                field.FontSize=p.Size;
+                field.Background=ColorBrush(p.Fill);
+                field.Foreground=ColorBrush(p.Ink);
+                field.FlowDirection=p.RightToLeft ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
                 break;
             case TextBlock t:
                 t.Text=p.Text;

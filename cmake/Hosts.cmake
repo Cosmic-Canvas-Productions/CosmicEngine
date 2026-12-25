@@ -42,13 +42,15 @@ target_sources(CosmicStudioHost PRIVATE Engine/Interop/SaveBridge.h Engine/Inter
 target_sources(CosmicStudioHost PRIVATE Engine/Interop/AudioBridge.h Engine/Interop/AudioBridge.cpp)
 target_sources(CosmicStudioHost PRIVATE Engine/UI/Flow.cpp)
 target_compile_definitions(CosmicStudioHost PRIVATE COSMIC_SOUND_OUTPUT)
-target_link_libraries(CosmicStudioHost PRIVATE Cosmic::Gallery Vulkan::Vulkan
+target_link_libraries(CosmicStudioHost PRIVATE Cosmic::Gallery CosmicPanorama Vulkan::Vulkan
     Cosmic::ContentRenderer Cosmic::Application Cosmic::Storage Cosmic::AudioOutput)
 cosmic_warnings(CosmicStudioHost)
+# Keep the importer current even for direct builds of the Studio host.
+add_dependencies(CosmicStudioHost CosmicImport)
 
 # Keep the editor's restricted workers out of the player and native SDK.
 add_subdirectory(Studio/Restricted EXCLUDE_FROM_ALL)
-add_custom_target(CosmicStudioWorkers DEPENDS CosmicGuard CosmicGuardCheck CosmicBitmap)
+add_custom_target(CosmicStudioWorkers DEPENDS CosmicGuard CosmicGuardCheck CosmicBitmap CosmicStl)
 # Aggregate prerequisites in one MSBuild graph without selecting a sample.
 add_custom_target(CosmicEditorHost DEPENDS CosmicStudioHost CosmicImport CosmicStudioWorkers)
 add_custom_target(CosmicDesktopHosts DEPENDS CosmicEditorHost CosmicOrbitHost)

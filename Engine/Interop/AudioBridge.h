@@ -12,6 +12,7 @@ enum {
 };
 
 typedef struct CosmicSoundBank CosmicSoundBank;
+typedef struct CosmicWaveDecoder CosmicWaveDecoder;
 typedef struct CosmicSoundMix CosmicSoundMix;
 typedef struct CosmicSoundOutput CosmicSoundOutput;
 
@@ -36,6 +37,19 @@ typedef struct CosmicSoundCommand {
     uint32_t fade, first;
 } CosmicSoundCommand;
 
+/* A managed voice is identified by the full object, script and channel
+   tuple. Both IDs are nonzero for local channels, zero for game channels.
+   A zero tuple identifies an anonymous one-shot. */
+typedef struct CosmicVoiceCommand {
+    CosmicSoundCommand action;
+    uint64_t script, channel;
+} CosmicVoiceCommand;
+
+typedef struct CosmicSoundPosition {
+    uint64_t sound; /* zero means absent */
+    uint32_t frame, flags; /* bit 0 paused, bit 1 loop */
+} CosmicSoundPosition;
+
 typedef struct CosmicSoundMeter {
     uint64_t started, restarted, stolen, refused, blockHash;
     uint32_t active, releasing, ignored, clipped;
@@ -56,6 +70,21 @@ COSMIC_API uint32_t cosmic_sound_version(void);
 COSMIC_API const char* cosmic_sound_error(void);
 
 COSMIC_API int32_t cosmic_sound_create(uint64_t limit,CosmicSoundBank** bank);
+/* A WAVE decoder borrows its immutable source through wave_close. Read
+   sequential 48 kHz interleaved frames. For a bank digest start with
+   cosmic_sound_digest(), then pass the same accumulator through every
+   block of each sound in ascending ID order. */
+COSMIC_API uint64_t cosmic_sound_digest(void);
+COSMIC_API int32_t cosmic_sound_wave_open(uint64_t id,const uint8_t* file,uint64_t bytes,
+    CosmicWaveDecoder** decoder,uint32_t* frames,uint32_t* channels);
+COSMIC_API int32_t cosmic_sound_wave_read(CosmicWaveDecoder*,float* samples,uint32_t frames,uint64_t* digest);
+COSMIC_API void cosmic_sound_wave_close(CosmicWaveDecoder*);
+
+/* Attach one read-only OS file handle before appending any sounds.
+   The verification view expires at finish or release. Offsets in mapped
+   rows refer to aligned PCM in this exact file, in ascending order. */
+COSMIC_API int32_t cosmic_sound_map(CosmicSoundBank*,intptr_t file,uint64_t bytes,const uint8_t** verification);
+COSMIC_API int32_t cosmic_sound_mapped(CosmicSoundBank*,uint64_t id,uint64_t offset,uint32_t frames,uint32_t channels);
 /* Append in ascending ID order. PCM consists of complete 48 kHz float frames. */
 COSMIC_API int32_t cosmic_sound_wave(CosmicSoundBank*,uint64_t id,const uint8_t* file,uint32_t bytes);
 COSMIC_API int32_t cosmic_sound_pcm(CosmicSoundBank*,uint64_t id,const float* samples,uint32_t frames,uint32_t channels);
@@ -76,10 +105,19 @@ COSMIC_API int32_t cosmic_sound_enter(CosmicSoundMix* destination,const CosmicSo
    A NULL output still mixes. Inspect submitted and delivery for drops. */
 COSMIC_API int32_t cosmic_sound_step(CosmicSoundMix*,const CosmicSoundCommand*,uint32_t count,
                                     uint32_t frames,CosmicSoundOutput*,CosmicSoundMeter*);
+/* Retire local commands after applying this batch, before the next
+   sample. The caller owns a mutable scratch array of object IDs. */
+COSMIC_API int32_t cosmic_sound_step_v2(CosmicSoundMix*,const CosmicVoiceCommand*,uint32_t count,
+                                        uint32_t frames,CosmicSoundOutput*,CosmicSoundMeter*,
+                                        uint64_t* retired,uint32_t retiredCount);
+COSMIC_API int32_t cosmic_sound_position(const CosmicSoundMix*,uint64_t owner,uint64_t script,
+                                         uint64_t channel,CosmicSoundPosition*);
 COSMIC_API int32_t cosmic_sound_read(const CosmicSoundMix*,float* samples,uint32_t frames);
 COSMIC_API uint32_t cosmic_sound_size(const CosmicSoundMix*);
 COSMIC_API int32_t cosmic_sound_capture(const CosmicSoundMix*,uint8_t* destination,uint32_t bytes);
 COSMIC_API int32_t cosmic_sound_restore(CosmicSoundMix*,const uint8_t* source,uint32_t bytes);
+/* Adopt legacy per-object voices on first use and retire at level exit. */
+COSMIC_API int32_t cosmic_sound_restore_v2(CosmicSoundMix*,const uint8_t* source,uint32_t bytes);
 
 /* The headless tools expose the same functions, but never start a device.
    The application thread must stop the output before releasing SDL. */

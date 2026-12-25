@@ -23,6 +23,7 @@ $files=$shared+@(
     'Notices.txt','licenses/Orbit/ANGLE.txt','licenses/Orbit/Skia-LICENSE.txt','licenses/Orbit/Skia-THIRD-PARTY-NOTICES.txt',
     'licenses/Orbit/HarfBuzz-LICENSE.txt','licenses/Orbit/HarfBuzz-THIRD-PARTY-NOTICES.txt',
     'Packages/Kit/com.cosmic.bitmap/package.json','Packages/Kit/com.cosmic.bitmap/Worker/CosmicBitmap.exe',
+    'Packages/Kit/com.cosmic.stl/package.json','Packages/Kit/com.cosmic.stl/Worker/CosmicStl.exe',
     'Packages/Kit/com.cosmic.git/package.json','Packages/Kit/com.cosmic.git/Editor/GitProvider.cs',
     'Packages/Kit/com.cosmic.selection/package.json','Packages/Kit/com.cosmic.selection/Editor/Selection.cs',
     'Packages/Kit/com.cosmic.tuning/package.json','Packages/Kit/com.cosmic.tuning/Runtime/PlayTuning.cs')

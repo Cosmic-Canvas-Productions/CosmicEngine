@@ -9,7 +9,7 @@ struct IndirectPipeline {
     VkPipelineLayout layout{};
     VkPipeline pipeline{};
     visibility::Mode mode = visibility::Mode::Direct;
-    bool validate{}, profile{}, packetIds{};
+    bool validate{}, profile{}, packetIds{}, pullRasterUVs{};
 
     void init(Device& device, RendererOptions options);
     void destroy(Device& device);
@@ -34,10 +34,12 @@ struct IndirectFrame {
     void prepare(Device& device, const IndirectPipeline& pipeline, const RenderScene& scene,
                  std::span<const Draw> draws, VkBuffer instances, const glm::mat4& camera);
     void dispatch(VkCommandBuffer cmd, const IndirectPipeline& pipeline, uint32_t maxGroups) const;
-    void draw(VkCommandBuffer cmd, size_t group) const;
+    void draw(VkCommandBuffer cmd, size_t group, bool pull) const;
     void copyResults(VkCommandBuffer cmd) const;
     void submitted() { pending = true; }
     void invalidate() { sceneId = 0; }
+    const Buffer& candidatesBuffer() const { return input; }
+    const Buffer& groupsBuffer() const { return ranges; }
     void resolve(Device& device, const IndirectPipeline& pipeline);
     void destroy(Device& device);
 

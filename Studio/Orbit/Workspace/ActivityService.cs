@@ -104,6 +104,11 @@ internal sealed partial class ActivityService : IDisposable
     private readonly string file;
     private readonly object gate=new();
     private readonly List<ActivityItem> history=[];
+    // The command boundary also reports exceptions to the status bar. Track
+    // this exact failure without conflating simultaneous jobs with equal text
+    // or retaining exceptions after their command has finished.
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Exception,object> reported=new();
+    internal bool ConsumeFailure(Exception error)=>reported.Remove(error.GetBaseException());
     private readonly Dictionary<long,ActivityJob> running=[];
     private readonly SemaphoreSlim heavy=new(2,2);
     private readonly SemaphoreSlim artifacts=new(1,1);
@@ -317,6 +322,7 @@ internal sealed partial class ActivityService : IDisposable
         catch (Exception e)
         {
             Progress(id,e.GetBaseException().Message,0,0,ActivityState.Failed);
+            reported.GetOrCreateValue(e.GetBaseException());
             throw;
         }
         finally

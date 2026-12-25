@@ -6,19 +6,53 @@ using Cosmic;
 [assembly: GameAction(4,"RestartClip","Key.R","Pad.East")]
 
 [Script(47001)]
-public sealed class Performance : AnimatedBehaviour
+public sealed class Performance : AnimatedBehaviour, IAnimationTargetListener
 {
     [Expose(1)] public int StartClip;
     [Expose(2)] public int FadeTicks=24;
     [Expose(3)] public bool Loop=true;
-    private int count;
+    private int first,count;
+    private bool restoreStop;
+
+    // A saved stop on an animated actor is intentional. A mesh with no
+    // actions only suspended playback. Older saves have no such marker.
+    protected override uint StateVersion=>2;
+    protected override void WriteState(StateWriter writer)=>writer.Write(count!=0);
+    protected override void ReadState(ref StateReader reader,uint version,ulong savedTick)=>
+        restoreStop=version<2 || reader.ReadBoolean();
 
     public override void OnStart(ScriptContext item)
     {
-        var animation=item.Animation;
-        count=animation.Character?.Clips.Count ?? throw new InvalidOperationException("Open a character project");
         if (FadeTicks<0) throw new InvalidOperationException("FadeTicks must be nonnegative");
-        if (!item.IsRestoring && count>0) animation.Play(StartClip,Loop);
+        if (item.IsRestoring) return;
+        var target=item.Scene.Get(item.ObjectId).AnimationTarget;
+        var source=item.Animation.Character?.SourceFor(target);
+        if (source is { Clips:>0 } && (uint)StartClip>=(uint)source.Clips)
+            throw new InvalidOperationException("StartClip is outside this model's animation range.");
+    }
+
+    public void OnAnimationTargetChanged(AnimationControl animation,ulong target)
+    {
+        // Other scripts may change the model at startup or while playing.
+        // Bind once to the final target, including on checkpoint restore.
+        bool keepStop=restoreStop || count!=0;
+        restoreStop=false;
+        var source=animation.Character?.SourceFor(target);
+        if (source==null || source.Clips==0)
+        {
+            count=0;
+            animation.Stop();
+            return;
+        }
+        first=source.FirstClip;
+        count=source.Clips;
+        // Keep a saved blend or a shared rig's clock only when both
+        // samples belong to the selected model.
+        var saved=animation.Current;
+        if (saved.Stopped ? keepStop : (saved.To.IsRest || source.ContainsClip(saved.To.Clip)) &&
+            (saved.From.IsRest || source.ContainsClip(saved.From.Clip))) return;
+        // The replacement can have fewer actions than the authored rig.
+        animation.Play((uint)StartClip<(uint)count ? first+StartClip : first,Loop);
     }
 
     public override void FixedUpdate(ScriptContext item)
@@ -30,11 +64,12 @@ public sealed class Performance : AnimatedBehaviour
             if (animation.Current.Paused) animation.Resume();
             else animation.Pause();
         }
-        int clip=animation.Current.To.Clip;
+        var current=animation.Current.To;
+        int clip=current.IsRest ? first : current.Clip;
         if (item.Buttons.Pressed(4)) animation.Play(clip,Loop);
         int delta=(item.Buttons.Pressed(1) ? 1 : 0)-(item.Buttons.Pressed(2) ? 1 : 0);
         if (delta==0 || count==1) return;
-        int next=(clip+delta+count)%count;
+        int next=first+(clip-first+delta+count)%count;
         if (FadeTicks==0) animation.Play(next,Loop);
         else animation.TryCrossFade(next,(uint)FadeTicks,Loop);
     }

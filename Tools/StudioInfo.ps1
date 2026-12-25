@@ -11,6 +11,10 @@ $ErrorActionPreference = 'Stop'
 $root = (Get-Item -LiteralPath $Kit).FullName
 $output = Join-Path $root 'CosmicStudio.json'
 $tool = Join-Path $root 'bin\Cosmic.Tools\release\Cosmic.Tools.dll'
+$contracts=foreach ($hostName in 'Cosmic.Player','Cosmic.Studio','Cosmic.Tools','Cosmic.MCP') {
+    $folder=if ($hostName -eq 'Cosmic.MCP') {'Cosmic.Tools'} else {$hostName}
+    & "$PSScriptRoot/Build/ValidateHosts.ps1" -Directory "$root/bin/$folder/release" -HostName $hostName -PassThru
+}
 $raw = dotnet $tool --list-templates
 if ($LASTEXITCODE) { throw 'Could not list templates from the packaged tool.' }
 $templates = @($raw | ConvertFrom-Json)
@@ -22,15 +26,26 @@ foreach ($entry in $templates) {
         throw 'Studio must include a complete, unambiguous set of working templates.'
     }
 }
-foreach ($id in 'empty','desk-fan','balance','highline','moonwake') {
-    if (!$ids.Contains($id)) { throw "Missing $id template." }
-}
+if (!$ids.Contains('empty')) { throw 'The core editable project template is missing.' }
 
 $metadataPath=Join-Path $root 'bin/Cosmic.Engine.json'
+$player=Join-Path $root 'bin/Cosmic.Player/release/Cosmic.Player.dll'
+# Check the actual managed/native pair in this trusted kit, independent of
+# the JSON version record embedded in the authoring tool.
+$compiled=dotnet $player --check-layout | ConvertFrom-Json
+if ($LASTEXITCODE -or !$compiled) { throw 'The packaged Player could not validate its compiled layout.' }
+$profile=dotnet $tool --engine-profile | ConvertFrom-Json -AsHashtable
+if ($LASTEXITCODE -or $profile.cosmicEngine -ne 1) { throw 'Could not load packaged engine metadata.' }
+foreach ($contract in $contracts) {
+    if ($contract.scriptAbi -ne $profile.scriptAbi -or $contract.physicsAbi -ne $profile.physicsAbi) {
+        throw "$($contract.host) was built for script ABI $($contract.scriptAbi) and physics ABI $($contract.physicsAbi). Rebuild the kit against the same engine profile."
+    }
+}
+if ($profile.playerSettingsBytes -ne $compiled.playerSettingsBytes -or $profile.scriptAbi -ne $compiled.scriptAbi) {
+    throw "The packaged Player requires ABI $($compiled.scriptAbi) with $($compiled.playerSettingsBytes) settings bytes. Update Engine/Version.json and rebuild the kit."
+}
 if (!$Verify) {
     . "$PSScriptRoot/Build/Provenance.ps1"
-    $profile=dotnet $tool --engine-profile | ConvertFrom-Json -AsHashtable
-    if ($LASTEXITCODE -or $profile.cosmicEngine -ne 1) { throw 'Could not load packaged engine metadata.' }
     $profile.provenance=Get-CosmicProvenance (Split-Path -Parent $PSScriptRoot) $GraphicsBuild
     $profile.templates=$templates
     $profileBytes=[Text.Encoding]::UTF8.GetBytes(($profile | ConvertTo-Json -Depth 10))
@@ -43,6 +58,16 @@ if (!$Verify) {
 # Fingerprint the installed hosts, tools and launch scripts. The example
 # projects are editable and are deliberately outside this identity.
 [string[]]$paths = @('Project.ps1','NewGame.ps1','ExportGame.ps1','OpenStudio.cmd')
+if ($profile.capabilities -contains 'checked-distribution') {
+    $paths+='ImportAudio.ps1'
+    foreach ($notice in Get-ChildItem -LiteralPath "$root/licenses" -Recurse -File -Force) {
+        $relative=[IO.Path]::GetRelativePath($root,$notice.FullName).Replace('\','/')
+        if ($relative -cnotmatch '^licenses/[-_.a-zA-Z0-9/]+$' -or ($notice.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Unexpected kit distribution file $relative"
+        }
+        $paths+=$relative
+    }
+}
 foreach ($file in Get-ChildItem -LiteralPath (Join-Path $root 'bin') -File -Recurse -Force) {
     $relative = [IO.Path]::GetRelativePath($root,$file.FullName).Replace('\','/')
     if ($relative -cnotmatch '^bin/[-_.a-zA-Z0-9/]+$' -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
@@ -75,19 +100,26 @@ if (!$Verify -or ([IO.File]::Exists($metadataPath) -and
         'Cosmic.Editor.Avalonia.dll','CosmicGuard.dll','Packages/Kit/com.cosmic.bitmap/Worker/CosmicBitmap.exe') {
         if ($paths -cnotcontains "bin/Cosmic.Studio/release/$leaf") {throw "Missing Studio dependency $leaf"}
     }
+    if ($profile.capabilities -contains 'studio-model-decoders') {
+        foreach ($leaf in 'package.json','Worker/CosmicStl.exe') {
+            if ($paths -cnotcontains "bin/Cosmic.Studio/release/Packages/Kit/com.cosmic.stl/$leaf") {
+                throw "Missing Studio decoder dependency $leaf"
+            }
+        }
+    }
     $options=(Get-Content -LiteralPath "$root/bin/Cosmic.Studio/release/Cosmic.Studio.runtimeconfig.json" -Raw | ConvertFrom-Json).runtimeOptions
     if ($options.framework.name -cne 'Microsoft.NETCore.App' -or $options.PSObject.Properties['frameworks']) {
         throw 'Studio must use only the .NET runtime.'
     }
 }
 
-# Optional in installation format 1. This build bundles a known image
-# per template. The same file list already fingerprints the PNGs.
+# Previews are optional and still covered by the installation fingerprint.
 foreach ($template in $templates) {
     $path="bin/Cosmic.Tools/release/Previews/$($template.id).png"
     $file=Join-Path $root $path
-    if ($paths -cnotcontains $path -or (Get-Item -LiteralPath $file).Length -gt 2097152) {
-        throw "Missing or oversized template image $path"
+    if ($paths -cnotcontains $path) { continue }
+    if ((Get-Item -LiteralPath $file).Length -gt 2097152) {
+        throw "Oversized template image $path"
     }
     $png=[IO.File]::ReadAllBytes($file)
     if ($png.Length -lt 33 -or

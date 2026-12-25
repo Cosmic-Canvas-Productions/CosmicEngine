@@ -29,9 +29,7 @@ internal sealed unsafe partial class SpawnBook
             if (pools[mid].Id<id) first=mid+1;
             else last=mid;
         }
-        if (first==pools.Length || pools[first].Id!=id)
-            throw new ArgumentException("Expected a live template ID",nameof(id));
-        return first;
+        return first==pools.Length || pools[first].Id!=id ? -1 : first;
     }
 
     internal SpawnInstance Instance(int index,ulong tick,out SpawnStats stats)
@@ -43,13 +41,15 @@ internal sealed unsafe partial class SpawnBook
         // An expired lifetime has no public serial, tag or placement.
         if (slot.State==SpawnStatus.Invalid)
             return new(pool.Id,slot.Id,index-pool.First,SpawnStatus.Dormant,0,0,0,default,Quaternion.Identity);
-        return new(pool.Id,slot.Id,index-pool.First,slot.State,slot.Serial,slot.Live ? tick-slot.Born : 0,
+        return new(pool.Id,slot.Id,index-pool.First,slot.State,slot.Serial,slot.Live ? slot.Age(tick) : 0,
                    slot.Tag,slot.Position,slot.Rotation);
     }
 
     internal SpawnPage Read(ulong id,int offset,Span<SpawnInstance> result,ulong tick,out SpawnStats stats)
     {
-        ref readonly var pool=ref pools[Lookup(id)];
+        int index=Lookup(id);
+        if (index<0) throw new ArgumentException("Expected a live template ID",nameof(id));
+        ref readonly var pool=ref pools[index];
         if ((uint)offset>pool.Size) throw new ArgumentOutOfRangeException(nameof(offset));
         stats=pool.Stats;
         int size=Math.Min(pool.Size-offset,result.Length);
@@ -61,10 +61,74 @@ internal sealed unsafe partial class SpawnBook
 internal sealed unsafe partial class Dispatcher
 {
     internal SpawnBook? Spawns => scope.Spawns;
+    internal bool RequiresPersistence(ulong id)=>Persistent(id) && !transientWhenPooled.Contains(id);
+    internal bool ControlsTransform(ulong id)=>localControllers.Count!=0 && localControllers.Contains(id);
+    internal bool HasTransformControllers=>localControllers.Count!=0;
+
+    internal static InvalidOperationException CompetingControllers(ulong owner,ulong first,ulong next)=>
+        new($"Object {owner} has competing local transform controllers {first} and {next}. Keep one controller.");
 }
 
 public sealed unsafe partial class Project
 {
+    // Check the authored hierarchy before expansion. Parents need not
+    // precede children and script-free transforms can occur in a branch.
+    // Cache resolved paths so a long chain costs one walk in total.
+    internal void ValidateAttachments(Revision expected)
+    {
+        lock (ScriptGate)
+        {
+            var state=State;
+            if (state.Playing || state.Revision!=expected)
+                throw new InvalidOperationException("Inspect script attachments at the current edit revision");
+            foreach (var use in SoundUses())
+                if (audio==null || !audio.Bank.Catalog.TryFind(use.Sound,out _))
+                    throw new InvalidDataException($"{use.Source} requires sound {use.Sound}");
+            if (dispatcher.HasTransformControllers || dispatcher.PoolRules.Length!=0 && dispatcher.HasPersistentTypes)
+                _=InspectPersistence(state.Count,validate:true);
+        }
+    }
+
+    private int InspectPersistence(uint objects,bool validate)
+    {
+        int count=0;
+        bool pools=dispatcher.PoolRules.Length!=0;
+        var markers=pools ? dispatcher.PoolRules.Select(x=>x.Script).ToHashSet() : null;
+        var parents=pools ? new Dictionary<ulong,ulong>(checked((int)objects)) : null;
+        var roots=pools ? new Dictionary<ulong,ulong> { [0]=0 } : null;
+        var persistent=pools ? new List<(ulong Member,ulong Script)>() : null;
+        for (uint index=0;index<objects;++index)
+        {
+            Native.Check(Native.cosmic_object_profiled(owner,0,index,out var item,out _));
+            parents?.Add(item.Id,item.Parent);
+            ulong writer=0;
+            foreach (var script in new ReadOnlySpan<ulong>(item.Scripts,checked((int)item.ScriptCount)))
+            {
+                if (validate && dispatcher.ControlsTransform(script))
+                {
+                    if (writer!=0) throw Dispatcher.CompetingControllers(item.Id,writer,script);
+                    writer=script;
+                }
+                if (markers?.Contains(script)==true) roots![item.Id]=item.Id;
+                if (!dispatcher.Persistent(script)) continue;
+                if (pools) persistent!.Add((item.Id,script));
+                else ++count;
+            }
+        }
+        GC.KeepAlive(owner);
+        if (!pools) return count;
+        foreach (var (member,script) in persistent!)
+        {
+            var at=member;
+            ulong template;
+            while (!roots!.TryGetValue(at,out template)) at=parents![at];
+            if (template==0) ++count;
+            else if (validate) SpawnBook.RequireTransient(dispatcher.RequiresPersistence(script),template,member,script);
+            for (var id=member;id!=at;id=parents![id]) roots[id]=template;
+        }
+        return count;
+    }
+
     private SpawnBook? PlayingPools(Revision expected)
     {
         var current=State;

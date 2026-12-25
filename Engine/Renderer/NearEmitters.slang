@@ -5,22 +5,31 @@
 // enclosing spheres give a finite ray length by the triangle inequality.
 // Only bound mesh lights have a corresponding surface in the ray scene.
 bool nearEmitter(PointSource source, float3 p) {
-    if (grid[0].moving.z == 0 || !meshSource(source)) return false;
+    // The projected panel shortcut assumes constant radiance. Textured
+    // sources keep sampling the original triangle UVs at every distance.
+    if (grid[0].moving.z == 0 || !meshSource(source) || source.textureScale>0) return false;
     float3 delta = source.positionRange.xyz-p;
     float r = source.intensityRadius.w;
     return dot(delta,delta) < 1.5625*r*r && any(source.intensityRadius.rgb > 0);
 }
 
+// Queries only need to test the first visible hit. Recheck that
+// source against the receiver instead of limiting the set to one mask.
 struct NearEmitters {
-    uint2 mask;
+    uint first, last, count;
     float reach;
 
     [mutating]
     void includeLight(uint i, PointSource source) {
-        mask[i>>5] |= 1u << (i&31u);
+        first = count==0 ? i : min(first,i);
+        last = max(last,i);
+        ++count;
         reach = max(reach,2.25*source.intensityRadius.w);
     }
-    bool contains(uint i) { return (mask[i>>5] & (1u << (i&31u))) != 0; }
+    bool contains(uint i,float3 p) {
+        if (count==0 || i<first || i>last) return false;
+        return nearEmitter(sourceAt(i),p);
+    }
 };
 
 // Trace a straight connection. The first opaque hit must be a selected
@@ -43,24 +52,20 @@ float3 incidentMesh(float3 p, float3 face, float3 l, NearEmitters lights) {
         }
         uint code = frontEmitter(hit,l);
         if (code == 0) return 0;
-        if (!lights.contains(code-1)) return 0;
-        PointSource source = grid[0].points[code-1];
-        return emittedRadiance(source)*(through*rangeFade(source,p)*pathBeam(p,l,hit.t));
+        if (!lights.contains(code-1,p)) return 0;
+        PointSource source = sourceAt(code-1);
+        return hitEmission(source,hit)*(through*rangeFade(source,p)*pathBeam(p,l,hit.t));
     }
     return 0;
 #else
     // Unoccluded reference for the lamps inspection view. Retain the
     // fixture's winding and self-occlusion, ignoring intervening scenery.
     float3 value = 0;
-    [unroll] for (uint word = 0; word < 2; ++word) {
-        uint bits = lights.mask[word];
-        [loop] while (bits != 0) {
-            uint index = firstbitlow(bits) + 32*word;
-            bits &= bits-1;
-            PointSource source = grid[0].points[index];
-            float reach = panelIntersection(source,grid[0].projections[index],origin,l);
-            if (reach > 0) value += emittedRadiance(source)*(rangeFade(source,p)*pathBeam(p,l,reach));
-        }
+    [loop] for (uint i=lights.first;lights.count!=0 && i<=lights.last;++i) {
+        PointSource source=sourceAt(i);
+        if (!nearEmitter(source,p)) continue;
+        float reach=panelIntersection(source,projectionAt(i),origin,l);
+        if (reach>0) value+=emittedRadiance(source)*(rangeFade(source,p)*pathBeam(p,l,reach));
     }
     return value;
 #endif
@@ -84,9 +89,9 @@ float3 gatherNearby(SurfaceBRDF s, float3 p, float3 face, NearEmitters lights,
     uint scatter = samples;
     float angularMass = 0;
 #if defined(COSMIC_RAY_QUERY) && !defined(COSMIC_REFERENCE)
-    if (samples > 1 && countbits(lights.mask.x)+countbits(lights.mask.y) == 1) {
-        uint index = lights.mask.x != 0 ? firstbitlow(lights.mask.x) : 32+firstbitlow(lights.mask.y);
-        PointSource source = grid[0].points[index];
+    if (samples > 1 && lights.count == 1) {
+        uint index = lights.first;
+        PointSource source = sourceAt(index);
         AngularEmitter panel = (AngularEmitter)0;
         panel.prepare(source,p);
         if (panel.omega > 0) {

@@ -8,6 +8,7 @@ param(
     [Parameter(Mandatory)][string]$Destination,
     [string]$SwitchyardArchive,
     [string]$TrustedHistory,
+    [string]$ManagedBin,
     [ValidateSet('Orbit','Relay','Meridian','MarbleRack','Switchyard','Balance','Highline','Moonwake','Sunspire')]
     [string[]]$Game
 )
@@ -19,16 +20,16 @@ $file=(Get-Item -LiteralPath $Archive).FullName
 if ([IO.Path]::Exists($dest) -or !$dest.StartsWith("$root\out\",[StringComparison]::OrdinalIgnoreCase)) {
     throw 'Select an unused verification folder under out.'
 }
-if (!$Game) {
-    $Game=@('Orbit','Relay','Meridian','MarbleRack','Switchyard','Balance','Highline','Moonwake')
-    if ($TrustedHistory) {$Game+='Sunspire'}
-}
-if ($Game -contains 'Sunspire' -and !$TrustedHistory) {throw 'Sunspire requires -TrustedHistory pointing at the preserved Phase 1B fixtures.'}
-$env:DOTNET_CLI_HOME="$root/out/Cache/Home"
-$env:NUGET_PACKAGES="$root/out/Cache/Packages"
+$current=@('Orbit','Relay','Meridian','MarbleRack','Switchyard','Balance','Highline','Moonwake')
+$all=$current+@('Sunspire')
+if (!$Game) { $Game=if ($TrustedHistory) {$all} else {$current} }
+$Game=@($Game|Select-Object -Unique)
+if (@($all|Where-Object {$_ -in $Game}).Count -ne $Game.Count) {throw 'Select distinct game names.'}
+if (!$env:DOTNET_CLI_HOME) { $env:DOTNET_CLI_HOME="$root/out/Cache/Home" }
+if (!$env:NUGET_PACKAGES) { $env:NUGET_PACKAGES="$root/out/Cache/Packages" }
 $env:DOTNET_CLI_TELEMETRY_OPTOUT='1'
 $env:DOTNET_NOLOGO='1'
-$bin="$root/out/Managed/bin"
+$bin=if ($ManagedBin) {(Get-Item -LiteralPath $ManagedBin).FullName} else {"$root/out/Managed/bin"}
 $checks="$bin/Cosmic.StudioChecks/release/Cosmic.StudioChecks.exe"
 $compare="$bin/Cosmic.OrbitChecks/release/Cosmic.OrbitChecks.dll"
 $kit="$dest/Installed"
@@ -50,20 +51,33 @@ function Get-GameKitId {
     return $description.installation.contentId
 }
 $id=Get-GameKitId
-function Invoke-GameCheck([string]$Name,[scriptblock]$Operation) {
+function Invoke-GameCheck([string]$Name,[scriptblock]$Operation,[scriptblock]$Inputs) {
     if ($Name -notin $Game) {return}
     Write-Host ("{0,6:N1}s  {1}" -f $clock.Elapsed.TotalSeconds,$Name)
     $log="$dest/Logs/$Name.log"
     $problem=$null
     $watch=[Diagnostics.Stopwatch]::StartNew()
-    try { & $Operation *> $log }
+    $status='Passed'
+    try {
+        if ($Inputs) {
+            try { & $Inputs *> $log }
+            catch [System.Management.Automation.ItemNotFoundException],[IO.FileNotFoundException],[IO.DirectoryNotFoundException] {
+                $status='Untested'
+                $problem=$_.Exception.Message
+                Write-Host "$Name untested. $problem"
+                Set-Content -LiteralPath $log -Value $problem -Encoding utf8
+            }
+        }
+        if ($status -ne 'Untested') { & $Operation *>> $log }
+    }
     catch {
+        $status='Failed'
         $problem=$_.Exception.Message
         $issues.Add("$Name · $problem")
         if (Test-Path -LiteralPath $log) {Get-Content -LiteralPath $log -Tail 10|Write-Host}
         Write-Host "$Name · $problem"
     }
-    $events.Add([pscustomobject]@{stage=$Name;passed=!$problem;issue=$problem;seconds=$watch.Elapsed.TotalSeconds
+    $events.Add([pscustomobject]@{stage=$Name;status=$status;passed=$status -eq 'Passed';issue=$problem;seconds=$watch.Elapsed.TotalSeconds
         freeBytes=$drive.AvailableFreeSpace;log=$log})
     $events.ToArray() | ConvertTo-Json -AsArray | Set-Content -LiteralPath "$dest/Stages.json" -Encoding utf8
 }
@@ -133,7 +147,7 @@ Invoke-GameCheck Balance {
     $published="$dest/Balance player"
     $receipt=& "$kit/ExportGame.ps1" -TrustedProject $gamePath -Destination $published
     $receipt | ConvertTo-Json | Set-Content -LiteralPath "$dest/Balance/Build.json" -Encoding utf8
-    if ($receipt.Packed -or !$receipt.Physics -or
+    if (!$receipt.Packed -or !$receipt.Physics -or
         (Get-FileHash -LiteralPath "$published/Game.cosmicbuild").Hash -ne $receipt.Manifest) {throw 'Invalid Balance export.'}
     $expected=Get-Content -LiteralPath "$dest/Balance/Run.json" -Raw | ConvertFrom-Json
     $log="$dest/Balance/Player.log"
@@ -174,11 +188,29 @@ Invoke-GameCheck Sunspire {
         if ((Get-FileHash -LiteralPath $inputFile.Path).Hash -ne $inputFile.Hash) {throw "Changed $($inputFile.Path)"}
     }
     if (Test-Path -LiteralPath "$legacy/Sunspire/Game.cosmicversion") {throw 'Sunspire was silently pinned.'}
+} -Inputs {
+    if (!$TrustedHistory) {
+        throw [IO.FileNotFoundException]::new('Sunspire and historical Moonwake require -TrustedHistory with the preserved fixtures.')
+    }
+    $inventory=& "$root/Tests/PriorGames.ps1" -TrustedHistory $TrustedHistory -CheckOnly
+    $inventory | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath "$dest/HistoricalInputs.json" -Encoding utf8
 }
 if ((Get-GameKitId) -cne $id) {$issues.Add('Studio installation changed.')}
 $size=(Get-ChildItem -LiteralPath $dest -Recurse -File | Measure-Object -Property Length -Sum).Sum
-$summary=[pscustomobject]@{status=if ($issues.Count) {'Failed'} else {'Passed'};kit=$id;seconds=$clock.Elapsed.TotalSeconds
-    games=$events.Count;requested=$Game;issues=$issues.ToArray();bytes=$size;freeBefore=$start;freeAfter=$drive.AvailableFreeSpace}
+$skipped=@($all|Where-Object {$_ -notin $Game}|ForEach-Object {
+    [pscustomobject]@{game=$_;status='Untested';reason=if ($_ -eq 'Sunspire' -and !$TrustedHistory) {
+        'Trusted historical fixtures were omitted. Historical Moonwake and Sunspire remain untested.'
+    } else {'Outside selected games.'}}
+})
+$unavailable=@($events | Where-Object status -eq 'Untested')
+$skipped+=@($unavailable | ForEach-Object { [pscustomobject]@{game=$_.stage;status=$_.status;reason=$_.issue} })
+if ($events.Count -ne $Game.Count) { $issues.Add('Missing a requested game check.') }
+$historical=$events|Where-Object stage -eq 'Sunspire'
+$summary=[pscustomobject]@{status=if ($issues.Count) {'Failed'} elseif ($skipped.Count) {'Partial'} else {'Passed'}
+    kit=$id;archiveSha256=(Get-FileHash -LiteralPath $file).Hash;seconds=$clock.Elapsed.TotalSeconds
+    games=$events.Count-$unavailable.Count;passed=@($events|Where-Object passed).Count;requested=$Game;untested=$skipped
+    historical=if (!$historical) {'Untested'} else {$historical.status}
+    issues=$issues.ToArray();bytes=$size;freeBefore=$start;freeAfter=$drive.AvailableFreeSpace}
 $summary | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath "$dest/Summary.json" -Encoding utf8
 $summary
-if ($issues.Count) {throw "Review $dest/Summary.json"}
+if ($issues.Count -or $unavailable.Count) {throw "Review $dest/Summary.json"}

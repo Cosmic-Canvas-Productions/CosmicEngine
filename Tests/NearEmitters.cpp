@@ -164,8 +164,8 @@ void panel(RayMode mode, uint32_t divisions = 1, uint32_t columns = 0) {
         world->setTransform(source,transform);
         auto rig = emitters.build(*world,glm::vec3(.5f*radius*radius*radiance),4);
         require(rig.sources.size() == 1,"Missing test panel");
-        // Exercise both halves of the active-light bit set.
-        if (reverse) rig.sources.insert(rig.sources.begin(),63,PointLight{{0,0,1},2,glm::vec3(0),.05f});
+        // Put the reversed panel in the high word of a second page.
+        if (reverse) rig.sources.insert(rig.sources.begin(),127,PointLight{{0,0,1},2,glm::vec3(0),.05f});
         rig.bind(view.lighting);
         auto render = [&](unsigned frames, bool lit, bool mirror = false) {
             for (unsigned i = 0; i < frames; ++i) {

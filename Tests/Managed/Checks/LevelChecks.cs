@@ -407,6 +407,7 @@ internal static partial class LevelChecks
             await Races(empty,ports);
             await SolverHandoff(empty,root);
             await Construction(empty,root);
+            Composition(empty,root);
             Routes(empty,root);
         }
         finally { Traveller.Clear(); }

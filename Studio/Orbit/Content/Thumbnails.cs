@@ -8,21 +8,37 @@ namespace Cosmic.Studio;
 internal sealed class Thumbnail(Bitmap image,PreviewRead? data):IDisposable
 {
     internal Bitmap Image=>image;
+    internal int RasterSide=>data?.RasterSide ?? image.PixelSize.Width;
+    internal bool Cached=>data?.Cached ?? false;
+    internal bool Reduced=>RasterSide<image.PixelSize.Width;
+    internal string Description=>$"CPU preview · {(Cached ? "Cached · " : "")}{(Reduced ? "Reduced to " : "")}{RasterSide} px · Fixed lighting";
     public void Dispose() {image.Dispose();data?.Dispose();}
 }
 
 internal static unsafe partial class Host
 {
     [LibraryImport(Library)] internal static partial int cosmic_studio_assets(RuntimeHandle owner,out nint source);
-    [LibraryImport(Library)] internal static partial int cosmic_studio_thumbnail(nint source,ulong mesh,ulong material,
-        uint side,float yaw,float pitch,byte* target,uint count);
-    internal static byte[] DrawThumbnail(nint source,ulong mesh,ulong material,int side,float yaw,float pitch)
+    internal static nint AssetSnapshot(Project project)=>project.WithSceneHandle(owner=>
+    {
+        Native.Check(cosmic_studio_assets(owner,out var view));
+        return view;
+    });
+    [LibraryImport(Library,EntryPoint="cosmic_studio_preview")] private static partial int AssetPreview(
+        nint source,nint model,ulong mesh,ulong material,uint side,float yaw,float pitch,byte* target,uint count,out uint actual);
+    [LibraryImport(Library,EntryPoint="cosmic_studio_preview")] private static partial int ModelPreview(
+        nint source,PrefabHandle model,ulong mesh,ulong material,uint side,float yaw,float pitch,byte* target,uint count,out uint actual);
+    internal static (byte[] Bytes,int RasterSide) DrawThumbnail(nint source,ulong mesh,ulong material,int side,float yaw,float pitch,
+        Prefab? assembly=null)
     {
         if (side is <32 or >512) throw new ArgumentOutOfRangeException(nameof(side));
         var pixels=GC.AllocateUninitializedArray<byte>(side*side*4);
+        uint actual;
         fixed (byte* output=pixels)
-            Native.Check(cosmic_studio_thumbnail(source,mesh,material,(uint)side,yaw,pitch,output,(uint)(side*side)));
-        return pixels;
+            Native.Check(assembly==null
+                ? AssetPreview(source,0,mesh,material,(uint)side,yaw,pitch,output,(uint)(side*side),out actual)
+                : ModelPreview(source,assembly.Handle,0,0,(uint)side,yaw,pitch,output,(uint)(side*side),out actual));
+        if (actual<32 || actual>side) throw new InvalidDataException("Invalid CPU preview resolution.");
+        return (pixels,(int)actual);
     }
     internal static Bitmap PreviewBitmap(byte[] bgra,int side)
     {
@@ -62,7 +78,7 @@ internal sealed class Thumbnails : IDisposable
     }
     private void Warn(Exception e)
     {
-        if (Interlocked.Exchange(ref warned,1)==0) s.Report("Using memory-only thumbnails · "+e.Message,true);
+        if (Interlocked.Exchange(ref warned,1)==0) s.Report("Using memory-only thumbnails · "+e.Message);
     }
     internal string Key(AssetInfo asset)
     {
@@ -74,7 +90,7 @@ internal sealed class Thumbnails : IDisposable
     private string Key(AssetKind kind,ulong id,string? source)
     {
         if (keys.TryGetValue((kind,id),out var key)) return key;
-        var seed=$"CPU 2/{s.Profile.Key}/{kind}/{id}/";
+        var seed=$"CPU 3/{s.Profile.Key}/{kind}/{id}/";
         if (s.Project.HasLibrary)
         {
             var origin=s.Project.Origin(kind,id);
@@ -96,8 +112,10 @@ internal sealed class Thumbnails : IDisposable
         known.Clear();
     }
     internal async Task<Thumbnail> Render(ulong mesh,ulong material,int side,float yaw,float pitch,
-        CancellationToken cancel,string? cacheKey=null)
+        CancellationToken cancel,string? cacheKey=null,Prefab? assembly=null)
     {
+        if (assembly!=null && (cacheKey!=null || mesh!=0 || material!=0))
+            throw new ArgumentException("Model previews use the complete assembly and its own material bindings.");
         using var request=CancellationTokenSource.CreateLinkedTokenSource(stop.Token,cancel);
         var token=request.Token;
         ++attempted;
@@ -107,11 +125,7 @@ internal sealed class Thumbnails : IDisposable
         try
         {
             token.ThrowIfCancellationRequested();
-            source=s.Project.WithSceneHandle(owner=>
-            {
-                Native.Check(Host.cosmic_studio_assets(owner,out var view));
-                return view;
-            });
+            source=Host.AssetSnapshot(s.Project);
             pixels=await Task.Run(()=>
             {
                 token.ThrowIfCancellationRequested();
@@ -127,17 +141,17 @@ internal sealed class Thumbnails : IDisposable
                     }
                     catch (Exception e) {Warn(e);}
                 }
-                var bytes=Host.DrawThumbnail(source,mesh,material,side,yaw,pitch);
+                var (bytes,rasterSide)=Host.DrawThumbnail(source,mesh,material,side,yaw,pitch,assembly);
                 token.ThrowIfCancellationRequested();
                 if (Cache!=null && cacheKey!=null && inputs.ContainsKey(cacheKey))
                 {
                     try
                     {
-                        if (Cache.Store(cacheKey,bytes) && Cache.TryRead(cacheKey) is { } stored) return stored;
+                        if (Cache.Store(cacheKey,bytes,rasterSide) && Cache.TryRead(cacheKey,false) is { } stored) return stored;
                     }
                     catch (Exception e) {Warn(e);}
                 }
-                return new PreviewRead(bytes,null);
+                return new PreviewRead(bytes,null,rasterSide);
             },token);
             token.ThrowIfCancellationRequested();
             var value=new Thumbnail(Host.PreviewBitmap(pixels.Bgra,side),pixels);
@@ -158,9 +172,20 @@ internal sealed class Thumbnails : IDisposable
     // The Project browser and each Inspector can display the same asset.
     // Share a single load, bitmap and disk lease while any of them is live.
     // All subscriptions and publications run on the dispatcher.
+    private sealed class AssetTile(Action<Thumbnail?,string?>? changed) : Image
+    {
+        internal void Show(Thumbnail? tile,string? error)
+        {
+            Source=tile?.Image;
+            if (changed!=null) changed(tile,error);
+            else this.Hint(error!=null ? "CPU preview unavailable · "+error :
+                tile?.Description ?? "Loading CPU preview…");
+        }
+    }
+
     private sealed class Preview
     {
-        internal readonly HashSet<Image> Tiles=[];
+        internal readonly HashSet<AssetTile> Tiles=[];
         internal CancellationTokenSource? Reading=new();
         internal Thumbnail? Value;
         internal string? Error;
@@ -182,21 +207,21 @@ internal sealed class Thumbnails : IDisposable
                 return;
             }
             preview.Value=result;
-            foreach (var target in preview.Tiles) target.Source=result.Image;
+            foreach (var target in preview.Tiles) target.Show(result,null);
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested || stop.IsCancellationRequested) {}
         catch (Exception e)
         {
             preview.Error=e.Message;
-            foreach (var target in preview.Tiles) target.Hint(e.Message);
-            if (failures<4) s.Report("Preview unavailable · "+e.Message,true);
+            foreach (var target in preview.Tiles) target.Show(null,e.Message);
+            if (failures<4) s.Report("CPU preview unavailable · "+e.Message+" · Asset import is unchanged.");
         }
         finally {--PendingTiles;preview.Reading=null;}
     }
 
-    internal Image Tile(AssetInfo asset,double size)
+    internal Image Tile(AssetInfo asset,double size,Action<Thumbnail?,string?>? changed=null)
     {
-        var image=new Image{Height=size,Width=size,Stretch=Stretch.Uniform,Tag=asset};
+        var image=new AssetTile(changed){Height=size,Width=size,Stretch=Stretch.Uniform,Tag=asset};
         string? active=null;
         image.AttachedToVisualTree+=(_,_)=>
         {
@@ -209,16 +234,16 @@ internal sealed class Thumbnails : IDisposable
                 {
                     visible.Add(key,preview=new());
                     preview.Tiles.Add(image);
+                    image.Show(null,null);
                     _=Load(preview,asset,key);
                 }
                 else
                 {
                     preview.Tiles.Add(image);
-                    if (preview.Value is { } result) image.Source=result.Image;
-                    else if (preview.Error is { } issue) image.Hint(issue);
+                    image.Show(preview.Value,preview.Error);
                 }
             }
-            catch (Exception e) {Warn(e);}
+            catch (Exception e) {image.Show(null,e.Message);}
         };
         image.DetachedFromVisualTree+=(_,_)=>
         {

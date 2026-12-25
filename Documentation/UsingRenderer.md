@@ -132,7 +132,9 @@ Use `recreateSurface()` to explicitly request the same recovery path. Multiple r
 
 ## Measuring presentation timing
 
-In the game Player, combine `--window-check --diagnostics --benchmark-csv <new.csv> --frames 480` to request presentation feedback. This test exercises the swapchain with a hidden window and scripted input. Its `IntervalMs` measures spacing between CPU submissions. Inspect `QueueEndMs`, `DequeuedMs` and the pixel columns separately. A driver or hidden window may leave those observations blank. Offscreen runs do not request presentation feedback.
+In the game Player, use `--visible --frames 480 --trace Launch.json --benchmark-csv Pacing.csv --diagnostics` for interactive pacing. This mode consumes live input and elapsed time. The frame limit bounds the run. Closing the window or calling `RequestExit()` from game code can finish earlier. The CSV retains up to 65,536 frames. A trace can also run without a CSV. For live verification add `--record Input.creplay --verify`.
+
+Use `--window-check --frames 480` instead for a hidden swapchain with a scripted pause and resume. Offscreen runs do not request presentation feedback. In either window mode `IntervalMs` measures CPU submissions. Inspect `QueueEndMs`, `DequeuedMs` and the pixel columns separately. A driver or occluded window may leave those observations blank. Compare elapsed intervals within a single reported clock domain and swapchain.
 
 Use `--present-timing` on either sample to request driver feedback during a benchmark. These are elapsed times between presentation stages on the same swapchain. They complement the CPU frame interval and GPU pass timings. They cannot establish input latency or the time at which the whole image reaches a player.
 

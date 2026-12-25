@@ -35,17 +35,27 @@ float beamTransmittance(float3 p, float3 direction, float maximum, float3 center
 // Both vectors point away from the camera side of the light path. Positive
 // g scatters forward, putting the peak around the observed light source.
 float hgPhase(float cosine, float g) {
-    float d = max(1e-5, 1 + g*g - 2*g*clamp(cosine, -1.0, 1.0));
-    return (1 - g*g) * 0.07957747154595 * rsqrt(d) / d;
+    // This form retains the narrow forward or backward peak for
+    // |g| near one without subtracting nearly equal numbers.
+    float a=min(abs(g),asfloat(0x3f7fffffu));
+    float d=(1-a)*(1-a)+2*a*(1-clamp(g<0 ? -cosine : cosine,-1.0,1.0));
+    return (1-a)*(1+a)*0.07957747154595*rsqrt(d)/d;
 }
 
 #ifdef COSMIC_RAY_QUERY
 float3 samplePhase(float3 viewRay, float g, float2 uv) {
-    float x = 1 - 2*uv.x;
-    float scale = (1 - g*g) / (1 + g*x);
-    float cosine = abs(g) < 0.001 ? x : (1 + g*g - scale*scale) / (2*g);
-    cosine = clamp(cosine, -1, 1);
-    float sine = sqrt(max(0, 1 - cosine*cosine));
+    // Invert the phase CDF in terms of u and its complement. Writing
+    // 1+g*(1-2u) as a sum of nonnegative terms retains both poles near
+    // |g|=1 and gives the exact isotropic limit without dividing by g.
+    g=clamp(g,-asfloat(0x3f7fffffu),asfloat(0x3f7fffffu));
+    float u=uv.x,v=1-u;
+    float left=(1-g)*u,right=(1+g)*v;
+    float inv=rcp(left+right);
+    float lo=(1-g)*inv, hi=(1+g)*inv;
+    float oneMinus=2*lo*lo*u*(u+right);
+    float onePlus=2*hi*hi*v*(v+left);
+    float cosine=oneMinus<onePlus ? 1-oneMinus : onePlus-1;
+    float sine=sqrt(max(0,oneMinus*onePlus));
     float3 tangent = tangentAxis(viewRay);
     float a = 6.283185307 * uv.y;
     return cosine * viewRay + sine * (cos(a) * tangent + sin(a) * cross(viewRay, tangent));

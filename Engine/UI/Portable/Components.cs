@@ -6,7 +6,7 @@ namespace Cosmic.UI;
 /// <summary>Portable v1. A panel decides how children flow. Overlay children
 /// use the same anchored coordinates in any container. Values are logical units.</summary>
 public enum Flow { Anchor, Row, Column, Grid }
-public enum Kind { Panel, Label, Button, Progress, AssetPicker }
+public enum Kind { Panel, Label, Button, Progress, AssetPicker, TextInput }
 
 [Flags]
 public enum Placement { Default=0, Overlay=1, Clip=2, Focus=4 }
@@ -43,18 +43,28 @@ public readonly record struct Appearance(string Text="",uint Fill=0,uint Ink=0xf
     public UiAlign Align {get;init;}
     public bool Wrap {get;init;}
     public bool RightToLeft {get;init;}
+    /// <summary>Optional action name to match, in addition to the numeric button ID.</summary>
+    public string Shortcut {get;init;}="";
     public Appearance() : this("") { }
     internal void Check(Kind kind)
     {
         if (Text==null || Text.Length>GameUI.LabelLimit || Text.Contains('\0') || Binding==null ||
             Binding.Length>256 || !(Size>=1 && Size<=256 && Radius>=0 && Radius<=32768 && Value>=0 && Value<=1) ||
             !Enum.IsDefined(Font) || !Enum.IsDefined(Align) ||
-            Action is <0 or >64 || (kind==Kind.Button && (Action==0 || string.IsNullOrWhiteSpace(Text) || (Ink&255)==0)))
+            Action is <0 or >GameActions.MaximumId || (kind==Kind.Button && (Action==0 || string.IsNullOrWhiteSpace(Text) || (Ink&255)==0)))
             throw new InvalidDataException("Invalid text, paint, binding or button action.");
-        if (kind!=Kind.Button && Action!=0 || kind!=Kind.Label && (Wrap || RightToLeft || Align!=UiAlign.Left))
-            throw new InvalidDataException("Use actions on buttons. Alignment, wrap and RTL are label properties.");
+        if (kind!=Kind.Button && Action!=0 || kind!=Kind.Label && (Wrap || Align!=UiAlign.Left) ||
+            kind is not (Kind.Label or Kind.TextInput) && RightToLeft)
+            throw new InvalidDataException("Use actions on buttons, alignment and wrap on labels, and RTL on labels or fields.");
+        if (Shortcut==null || Shortcut.Length>0 && (kind!=Kind.Button || Shortcut.Length>48 ||
+            !char.IsAsciiLetter(Shortcut[0]) || !Shortcut.All(c=>char.IsAsciiLetterOrDigit(c) || c=='_')))
+            throw new InvalidDataException("Use a declared action name as a button shortcut.");
+        if (kind==Kind.TextInput && ((Ink&255)==0 || Text.Any(char.IsControl)))
+            throw new InvalidDataException("Text fields require visible ink and single-line text.");
         for (int i=0;i<Text.Length;i++)
         {
+            if (char.IsControl(Text[i]) && Text[i] is not ('\t' or '\r' or '\n'))
+                throw new InvalidDataException("Invalid control character in UI text.");
             if (!char.IsSurrogate(Text[i])) continue;
             if (!char.IsSurrogatePair(Text,i)) throw new InvalidDataException("Invalid Unicode text.");
             ++i;
@@ -96,6 +106,7 @@ public sealed partial class Component
     public int Count=>Rules.Length;
     public string Id(int index)=>names[index];
     public int Index(string id)=>ids[id];
+    public bool TryIndex(string id,out int index)=>ids.TryGetValue(id,out index);
     public Kind Control(int index)=>kinds[index];
     public Layout Rule(int index)=>Rules[index];
     public int After(int index)=>Rules[index].End;
@@ -125,7 +136,7 @@ public sealed partial class Component
             rules.Add(item);
             foreach (var child in element.Children) Visit(child,level+1);
             item.End=controls.Count;
-            if (element.Kind is Kind.Button or Kind.AssetPicker) item.Flags|=Placement.Focus;
+            if (element.Kind is Kind.Button or Kind.AssetPicker or Kind.TextInput) item.Flags|=Placement.Focus;
             rules[index]=item;
         }
         Visit(root,1);
@@ -145,7 +156,7 @@ public sealed partial class Component
         {
             while (path.Count>0 && Rules[path[^1]].End<=i) path.RemoveAt(path.Count-1);
             path.Add(i);
-            commands+=2+(kinds[i] is Kind.Progress or Kind.Button ? 2 : 1);
+            commands+=2+(kinds[i] is Kind.Progress or Kind.Button or Kind.TextInput ? 2 : 1);
             letters+=Longest[i];
             if (kinds[i]==Kind.AssetPicker || commands>GameUI.CommandLimit || letters>GameUI.TextLimit)
                 throw new InvalidDataException(source+" · "+string.Join(" → ",path.Select(Id))+" · "+
@@ -155,7 +166,7 @@ public sealed partial class Component
 
     // Cooked data has no references to authoring files, templates or editor
     // assemblies. Versioned, fixed-width layout records, bounded UTF-8 strings.
-    private const int Version=0x02495543;
+    private const int Version=0x03495543;
     public byte[] Cook(string source)
     {
         ValidateGame(source);
@@ -174,6 +185,7 @@ public sealed partial class Component
             writer.Write(p.Action); writer.Write(p.Binding);
             writer.Write((byte)p.Font); writer.Write((byte)p.Align);
             writer.Write(p.Wrap); writer.Write(p.RightToLeft);
+            writer.Write(p.Shortcut);
         }
         WriteEffects(writer);
         if (buffer.Length>4*1024*1024) throw new InvalidDataException(source+" · Cooked UI exceeds 4 MiB.");
@@ -185,7 +197,7 @@ public sealed partial class Component
         using var stream=new MemoryStream(cooked,false);
         using var input=new BinaryReader(stream,new UTF8Encoding(false,true));
         int version=input.ReadInt32();
-        if (version is not (Version or 0x01495543)) throw new InvalidDataException("Unknown component version.");
+        if (version is not (Version or 0x02495543 or 0x01495543)) throw new InvalidDataException("Unknown component version.");
         int count=input.ReadInt32();
         if (count is <1 or >2048) throw new InvalidDataException("Invalid control count.");
         int index=0;
@@ -198,17 +210,18 @@ public sealed partial class Component
             if (level>32 || rule.End<=index || rule.End>limit) throw new InvalidDataException("Invalid tree.");
             var style=new Appearance(input.ReadString(),input.ReadUInt32(),input.ReadUInt32(),
                 input.ReadSingle(),input.ReadSingle(),input.ReadSingle(),input.ReadInt32(),input.ReadString());
-            if (version==Version)
+            if (version>=0x02495543)
                 style=style with {Font=(UiFont)input.ReadByte(),Align=(UiAlign)input.ReadByte(),
                     Wrap=input.ReadBoolean(),RightToLeft=input.ReadBoolean()};
             else if (kind==Kind.Button) style=style with {Font=UiFont.Medium};
+            if (version==Version) style=style with {Shortcut=input.ReadString()};
             ++index;
             List<Element> children=[];
             while (index<rule.End) children.Add(Read(level+1,rule.End));
             return new(id,kind,rule,style,children.ToArray());
         }
         var root=Read(1,count);
-        var component=version==Version ? ReadEffects(root,input) : new Component(root);
+        var component=version>=0x02495543 ? ReadEffects(root,input) : new Component(root);
         if (index!=count || stream.Position!=stream.Length) throw new InvalidDataException("Unexpected trailing data.");
         component.ValidateGame("Cooked UI");
         return component;

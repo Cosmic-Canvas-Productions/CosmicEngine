@@ -10,8 +10,9 @@ internal enum SurfaceOp { Color,Number,Checker,Multiply,Add,Blend,Invert,Texture
 internal sealed record SurfaceNode(int Id,SurfaceOp Op,string Label,int X,int Y,int[] Inputs,
     float Value=1,string Tint="#ffffff",string? Map=null,bool Linear=false)
 {
-    internal static string[] Ports(SurfaceOp op,SurfaceModel model=SurfaceModel.Solid)=>op switch
+    internal static string[] Ports(SurfaceOp op,SurfaceModel model=SurfaceModel.Solid,bool specularGlossiness=false)=>op switch
     {
+        SurfaceOp.Output when specularGlossiness=>["Diffuse","Glossiness","Specular RGB","Normal"],
         SurfaceOp.Output when model==SurfaceModel.Foliage=>["Base color","Roughness","Thickness","Normal"],
         SurfaceOp.Output when model==SurfaceModel.Textile=>["Base color","Roughness","Metal thread","Normal"],
         SurfaceOp.Output=>["Base color","Roughness","Metallic","Normal"],
@@ -40,11 +41,14 @@ internal sealed record SurfaceNode(int Id,SurfaceOp Op,string Label,int X,int Y,
         return this with {Inputs=inputs};
     }
 }
-internal sealed record SurfaceOverride(int Node,float Value,string Tint);
+internal sealed record SurfaceOverride(int Node,float Value,string Tint,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Map=null);
 internal sealed record SurfaceInstance(string Name,string Material,SurfaceOverride[] Overrides,
     [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] SurfaceProfile? Surface=null);
-internal sealed record SurfaceGraph(int Version,Guid Id,SurfaceNode[] Nodes,SurfaceInstance[] Instances,float Cutoff=0)
+internal sealed record SurfaceGraph(int Version,Guid Id,SurfaceNode[] Nodes,SurfaceInstance[] Instances,float Cutoff=0,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] GraphChannels? Channels=null)
 {
+    internal const int MaximumNodes=256, MaximumTextures=64, MaximumInstances=(1<<(24-9))-1; // One-based source above the sampler bits.
     internal static readonly JsonSerializerOptions Format=new(JsonSerializerDefaults.Web)
     {
         WriteIndented=true,AllowDuplicateProperties=false,MaxDepth=12,UnmappedMemberHandling=JsonUnmappedMemberHandling.Disallow,
@@ -65,6 +69,42 @@ internal sealed record SurfaceGraph(int Version,Guid Id,SurfaceNode[] Nodes,Surf
         return value;
     }
     internal SurfaceProfile Profile(int instance)=>Instances[instance].Surface ?? Instances[0].Surface ?? SurfaceProfile.Default;
+    internal bool SpecularGlossiness=>Channels?.SpecularGlossiness==true;
+    internal SourceMaterial? Native=>Channels?.Native;
+    // A nonzero thickness turns a solid into a volume boundary. Keep
+    // the authored sheet preference available if thickness returns to zero.
+    internal bool SolidVolume=>Native?.Optics is {Surface.Z:>0};
+    internal bool SheetDoubleSided(int instance)=>Profile(instance).Model switch
+    {
+        SurfaceModel.UnlitFront=>false,
+        SurfaceModel.Solid=>Channels?.FrontOnly!=true,
+        _=>true
+    };
+    internal bool DoubleSided(int instance)=>SheetDoubleSided(instance) &&
+        !(SolidVolume && Profile(instance).Model==SurfaceModel.Solid);
+    internal SurfaceGraph WithFrontOnly(bool frontOnly)=>this with
+    {
+        Version=Math.Max(2,Version),
+        Channels=(Channels ?? new GraphChannels(default,null)) with {FrontOnly=frontOnly}
+    };
+    internal SurfaceGraph WithOpticalMap(int index,SourceTexture? binding)
+    {
+        if (Native?.Optics is not {} optics || (uint)index>=OpticalMaps.Count || !optics.Has(SourceOptics.Input(index,optics.Mask).Layer))
+            throw new InvalidOperationException("Choose a texture on an authored physical layer.");
+        var updated=optics with {Maps=optics.Maps.Replace(index,binding)};
+        var adjustments=binding==null ? Native.Adjustments?.Without(14+index) : Native.Adjustments;
+        var expressions=binding==null ? Native.Expressions?.Without(14+index) : Native.Expressions;
+        return this with {Version=expressions==null ? 5 : 6,Channels=Channels! with
+            {Native=Native with {Optics=updated,Adjustments=adjustments,Expressions=expressions}}};
+    }
+    internal string[] Ports(SurfaceOp op,int instance)=>SurfaceNode.Ports(op,Profile(instance).Model,SpecularGlossiness);
+    internal void CheckWorkflow(SurfaceGraph previous)
+    {
+        if (previous.SpecularGlossiness!=SpecularGlossiness || previous.Channels!=null && Channels==null ||
+            previous.Native!=null && Native==null ||
+            previous.Native?.Optics is {} before && ((Native?.Optics?.Mask ?? 0)&before.Mask)!=before.Mask)
+            throw new InvalidDataException("Keep the original material workflow and channel settings when editing this graph.");
+    }
     internal SurfaceGraph WithProfile(int instance,SurfaceProfile? value)
     {
         if (instance==0 && value==SurfaceProfile.Default) value=null;
@@ -82,21 +122,23 @@ internal sealed record SurfaceGraph(int Version,Guid Id,SurfaceNode[] Nodes,Surf
     {
         var node=Nodes.Single(x=>x.Id==id);
         var other=Instances[instance].Overrides.FirstOrDefault(x=>x.Node==id);
-        return other==null ? node : node with {Value=other.Value,Tint=other.Tint};
+        return other==null ? node : node.Op==SurfaceOp.Texture ? node with {Map=other.Map} :
+            node with {Value=other.Value,Tint=other.Tint};
     }
     internal SurfaceGraph Set(int instance,SurfaceNode item,bool reset=false)
     {
         if (instance==0) return Change(item);
-        if (item.Op is not (SurfaceOp.Color or SurfaceOp.Number))
+        if (item.Op is not (SurfaceOp.Color or SurfaceOp.Number or SurfaceOp.Texture))
             throw new InvalidOperationException("Choose the base material to edit the graph.");
         var selected=Instances[instance];
         var values=selected.Overrides.Where(x=>x.Node!=item.Id).ToList();
-        if (!reset) values.Add(new(item.Id,item.Value,item.Tint));
-        return Replace(instance,selected with {Overrides=values.ToArray()});
+        if (!reset) values.Add(new(item.Id,item.Value,item.Tint,item.Map));
+        var updated=Replace(instance,selected with {Overrides=values.ToArray()});
+        return item.Op==SurfaceOp.Texture ? updated with {Version=Math.Max(2,Version)} : updated;
     }
     internal SurfaceGraph AddInstance(string name)
     {
-        if (Instances.Length>=16) throw new InvalidOperationException("A graph supports up to 16 materials.");
+        if (Instances.Length>=MaximumInstances) throw new InvalidOperationException($"A library supports up to {MaximumInstances} materials.");
         if (Instances.Any(i=>i.Name.Equals(name,StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException("This material name is already in use.");
         return this with {Instances=[..Instances,new(Name(name),"0",[])]};
@@ -119,8 +161,12 @@ internal sealed record SurfaceGraph(int Version,Guid Id,SurfaceNode[] Nodes,Surf
     }
     internal SurfaceNode[] Order(bool editing=false)
     {
-        if (Version!=1 || Id==Guid.Empty || Nodes is not {Length:>=1 and <=64} ||
-            Instances is not {Length:>=1 and <=16} || !float.IsFinite(Cutoff) || Cutoff is <0 or >1)
+        if (Version is <1 or >6 || Version==1 && Channels!=null || (Version>=4)!=(Native!=null) ||
+            (Version==6)!=(Native?.Expressions!=null) || Version<6 && (Version==5)!=(Native?.Optics!=null) ||
+            Version<4 && (Version==3)!=SpecularGlossiness ||
+            Id==Guid.Empty ||
+            Nodes is not {Length:>=1 and <=MaximumNodes} ||
+            Instances is not {Length:>=1 and <=MaximumInstances} || !float.IsFinite(Cutoff) || Cutoff < 0)
             throw new InvalidDataException("Invalid graph version, identity, node count, materials or alpha cutoff.");
         var index=new Dictionary<int,SurfaceNode>();
         foreach (var node in Nodes)
@@ -142,22 +188,30 @@ internal sealed record SurfaceGraph(int Version,Guid Id,SurfaceNode[] Nodes,Surf
                 throw new InvalidDataException($"#{node.Id} has a value outside its range.");
             _=node.Constant();
         }
-        if (Nodes.Count(n=>n.Op==SurfaceOp.Output)!=1 || Nodes.Count(n=>n.Op==SurfaceOp.Texture)>16)
-            throw new InvalidDataException("Use one surface output and at most 16 textures.");
+        if (Nodes.Count(n=>n.Op==SurfaceOp.Output)!=1 || Nodes.Count(n=>n.Op==SurfaceOp.Texture)>MaximumTextures)
+            throw new InvalidDataException($"Use one surface output and at most {MaximumTextures} texture reads.");
         var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var assigned=new HashSet<ulong>();
         foreach (var item in Instances)
         {
-            if (item==null || !names.Add(Name(item.Name)) || item.Overrides is not {Length:<=64} ||
+            if (item==null || !names.Add(Name(item.Name)) || item.Overrides is not {Length:<=MaximumNodes} ||
                 !ulong.TryParse(item.Material,NumberStyles.None,CultureInfo.InvariantCulture,out var id) ||
                 id.ToString()!=item.Material || id!=0 && !assigned.Add(id))
                 throw new InvalidDataException("Each material needs a unique name and asset ID.");
             item.Surface?.Validate(Cutoff);
+            var profile=item.Surface ?? Instances[0].Surface ?? SurfaceProfile.Default;
+            Channels?.Source.Validate(Cutoff,profile,Channels.Lighting,Native);
+            Native?.Validate(profile,SpecularGlossiness,Channels!.Source);
+            if (SpecularGlossiness && profile.IsUnlit)
+                throw new InvalidDataException("A specular-glossiness graph requires a lit surface.");
             var keys=new HashSet<int>();
             foreach (var value in item.Overrides)
             {
                 if (item==Instances[0] || value==null || !keys.Add(value.Node) ||
-                    !index.TryGetValue(value.Node,out var node) || node.Op is not (SurfaceOp.Color or SurfaceOp.Number) ||
+                    !index.TryGetValue(value.Node,out var node) ||
+                    (node.Op==SurfaceOp.Texture ?
+                        Version<2 || value.Map is not {Length:64} || !value.Map.All(char.IsAsciiHexDigitUpper) :
+                        node.Op is not (SurfaceOp.Color or SurfaceOp.Number) || value.Map!=null) ||
                     value.Tint==null || value.Tint.Length>9)
                     throw new InvalidDataException("Invalid override. Only instances may override exposed values.");
                 CheckParameter(node with {Value=value.Value,Tint=value.Tint});
@@ -176,7 +230,7 @@ internal sealed record SurfaceGraph(int Version,Guid Id,SurfaceNode[] Nodes,Surf
                 if (source==0)
                 {
                     if (used && !editing && !(node.Op==SurfaceOp.Output && port==3))
-                        throw new InvalidDataException($"Connect {node.Label} · {SurfaceNode.Ports(node.Op)[port]}.");
+                        throw new InvalidDataException($"Connect {node.Label} · {Ports(node.Op,0)[port]}.");
                     continue;
                 }
                 if (!index.TryGetValue(source,out var previous) || previous.Op==SurfaceOp.Output)
@@ -185,7 +239,7 @@ internal sealed record SurfaceGraph(int Version,Guid Id,SurfaceNode[] Nodes,Surf
             }
             if (node.Op==SurfaceOp.Texture && (!editing || node.Map!=null) &&
                 (node.Map is not {Length:64} || !node.Map.All(char.IsAsciiHexDigitUpper)))
-                throw new InvalidDataException($"Choose a PNG or JPEG for {node.Label}.");
+                throw new InvalidDataException($"Choose a PNG, JPEG, WebP, Basis KTX2 or DDS image for {node.Label}.");
             if (used) order.Add(node);
             done.Add(node.Id);
             visiting.Remove(node.Id);

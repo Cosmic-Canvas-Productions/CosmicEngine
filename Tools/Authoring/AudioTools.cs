@@ -4,11 +4,17 @@ using System.ComponentModel;
 
 namespace Cosmic.Tools;
 
-internal sealed record SourceSound(string Id,string Name,uint Channels,uint Frames,double Seconds);
+internal sealed record SourceSound(string Id,string Name,uint Channels,uint Frames,double Seconds)
+{
+    public string Storage { get; init; }="resident";
+    internal static SourceSound Describe(SoundClip clip)=>
+        new(clip.Id.ToString(System.Globalization.CultureInfo.InvariantCulture),clip.Name,clip.Channels,clip.Frames,clip.Seconds)
+            { Storage=clip.Storage==SoundStorage.Mapped ? "mapped" : "resident" };
+}
 internal sealed record SoundReading(string Ticks,string Hash,float Peak,string Clipped,string Ignored,
     uint Active,uint Releasing,string Started,string Restarted,string Stolen,string Refused);
 internal sealed record AudioPage(string Revision,string FileHash,int Rate,uint Voices,string DecodedBytes,
-    int Total,int Offset,SourceSound[] Clips,SoundReading? Mix);
+    int Total,int Offset,SourceSound[] Clips,SoundReading? Mix,string ResidentBytes,string MappedBytes);
 
 internal sealed partial class SceneTools
 {
@@ -24,7 +30,7 @@ internal sealed partial class SceneTools
         for (int i=0;i<clips.Length;++i)
         {
             var entry=bank.Clips[offset+i];
-            clips[i]=new(Number(entry.Id),entry.Name,entry.Channels,entry.Frames,entry.Seconds);
+            clips[i]=SourceSound.Describe(entry);
         }
         SoundReading? mix=null;
         if (current.Playing)
@@ -35,6 +41,6 @@ internal sealed partial class SceneTools
                 last.Active,last.Releasing,Number(last.Started),Number(last.Restarted),Number(last.Stolen),Number(last.Refused));
         }
         return new AudioPage(revision,bank.FileHash,SoundCatalog.Rate,bank.Voices,Number(bank.DecodedBytes),
-            bank.Clips.Count,offset,clips,mix);
+            bank.Clips.Count,offset,clips,mix,Number(bank.ResidentBytes),Number(bank.MappedBytes));
     });
 }

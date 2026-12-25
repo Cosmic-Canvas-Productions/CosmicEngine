@@ -70,7 +70,7 @@ internal sealed partial class OrbitAgent(StudioWindow host)
                 : visible && v.Loaded && v.Displayed==v.CameraVersion && v.Shown.Stamp==s.Project.State.Revision);
         return new(state,ViewKey(v),v.Game,run!=null,displayed,
             run,s.Player.Stream.DroppedFor(s.Project.State.Revision).ToString(),s.Dirty,s.Writing,
-            host.Inspector.Target==0 ? null : host.Inspector.Target.ToString(),s.Edits.Pending,PublicPanels().Select(x=>x.Id).ToArray(),
+            host.Inspector.Target==0 ? null : host.Inspector.Target.ToString(),s.Edits.AllPending,PublicPanels().Select(x=>x.Id).ToArray(),
             v.Settings.Pixels.Width,v.Settings.Pixels.Height,v.Loaded ? AgentCamera.From(v.Shown.Camera) : null,
             v.Failed,visible,Link.Runtime(),host.Dock.Find("physics")!=null,host.Physics.Dirty,
             host.Dock.Find("debugger")!=null,host.Dock.Find("prefabs")!=null,host.Prefabs.Busy,
@@ -84,9 +84,9 @@ internal sealed partial class OrbitAgent(StudioWindow host)
     [McpServerTool(Name="studio_animations",ReadOnly=true,OpenWorld=false,UseStructuredContent=true)]
     [Description(AnimationQuery.Description)]
     public Task<AnimationPage> Animations(string revision,CancellationToken cancellationToken,
-        string? id=null,int offset=0,int limit=16)
+        string? id=null,int offset=0,int limit=16,int partOffset=0)
         =>Ui(()=>AnimationQuery.Read(Session.Project,Session.Tree.Objects.ContainsKey,Session.Tools.Status().Revision,
-            revision,id,offset,limit),cancellationToken);
+            revision,id,offset,limit,partOffset),cancellationToken);
 
     [McpServerTool(Name="studio_debug",ReadOnly=true,OpenWorld=false,UseStructuredContent=true)]
     [Description("Inspect active gameplay, pending source and assembly digests, compilation errors, activation policy, clock and recording state. A queued assembly is checked after an explicit Stop. Source changes never restart Play.")]

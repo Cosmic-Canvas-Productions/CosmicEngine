@@ -245,7 +245,7 @@ ExtractionStats RenderScene::extract(std::span<const InstanceInput> snapshot, Wo
             const auto i = edit.slot;
             if (edit.transform) {
                 const auto& r = edit.record;
-                moveInstance(i,r.world,{glm::mat3(r.normal),{glm::vec3(r.lower),glm::vec3(r.upper)}});
+                moveInstance(i,r.world,{r.normal,{glm::vec3(r.lower),glm::vec3(r.upper)}});
             }
             showInstance(i,snapshot[edit.input].visible);
             const InstanceHandle handle{sceneId,i,data[i].identity.y};

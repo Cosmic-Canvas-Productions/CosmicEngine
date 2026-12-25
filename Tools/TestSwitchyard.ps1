@@ -97,7 +97,8 @@ function Confirm-DispatchFiles([string] $First, [string] $Second) {
 # The JSON input and the independent C# timetable must produce identical
 # samples and final matrices. Reopen using just the pack and recording.
 Invoke-DispatchPlayer Source $library 2160 @('--frames','540','--input',$InputFile,'--record',"$out\Player.creplay",'--benchmark-csv',"$out\Source.csv")
-Confirm-DispatchFiles $trace "$out\Player.creplay"
+dotnet $checks --compare-loose-input $scene $Scripts --library $pack $trace "$out\Player.creplay"
+if ($LASTEXITCODE) { throw 'Switchyard player recording does not match the independent timetable.' }
 Invoke-DispatchPlayer Packed $pack 2160 @('--replay',$trace,'--benchmark-csv',"$out\Packed.csv")
 Confirm-DispatchFiles "$out\Source.png" "$out\Packed.png"
 Invoke-DispatchPlayer Keyboard $pack 53 @('--window-check','--frames','15','--raster','--record',"$out\Keys.creplay")

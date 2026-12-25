@@ -183,6 +183,31 @@ internal static partial class SoundChecks
         Equal(saves[^1],copy.CaptureState(copy.State.Revision));
         copy.Stop(copy.State.Revision);
         var good=saves[5];
+        using (var extended=Open(scene,Path.Combine(dir,"Extended.caudio")))
+        {
+            Check(extended.InspectCheckpointCapacity(extended.State.Revision).Records==2,"Mixer missing from save preflight");
+            Reject(()=>extended.Play(extended.State.Revision,good.ForRestore(RestoreOptions.Compatible)));
+            extended.Play(extended.State.Revision,good.ForRestore(RestoreOptions.ResetSound));
+            Check(extended.Restoration is { SavedSoundDiscarded:true,SoundInitialized:true,RecordsRead:1 } &&
+                extended.ReadSound(extended.State.Revision).Ticks==5,"Mixer reset discarded gameplay or lost the clock");
+            extended.Advance(extended.State.Revision,1);
+            var resumed=extended.CaptureState(extended.State.Revision);
+            Check(resumed[1].Open().ReadUInt64()==6 && extended.ReadSound(extended.State.Revision).Last.Active>0,
+                "The replacement mixer missed startup commands or stopped the simulation");
+            extended.Stop(extended.State.Revision);
+            extended.Play(extended.State.Revision,resumed);
+            Equal(resumed,extended.CaptureState(extended.State.Revision));
+            extended.Stop(extended.State.Revision);
+        }
+        var noBank=new SaveBuilder(Game,good.Tick,1);
+        noBank.Add(good[1].Key,good[1].Version,w=>w.WriteBytes(good[1].Payload));
+        var silent=noBank.Finish();
+        Reject(()=>copy.Play(copy.State.Revision,silent));
+        copy.Play(copy.State.Revision,silent.ForRestore(RestoreOptions.Compatible));
+        Check(copy.Restoration is { SoundInitialized:true,SavedSoundDiscarded:false } &&
+            copy.ReadSound(copy.State.Revision).Ticks==good.Tick,"Adding a bank changed the clock");
+        copy.Advance(copy.State.Revision,1);
+        copy.Stop(copy.State.Revision);
         foreach (int offset in new[]{0,32,36,40,52,good[0].Payload.Length-1})
         {
             var damaged=good[0].Payload.ToArray();
@@ -208,7 +233,24 @@ internal static partial class SoundChecks
         bare.Advance(bare.State.Revision,15);
         Check(bare.ReadSound(bare.State.Revision).Ticks==15 && bare.CaptureState(bare.State.Revision).Count==1,
               "A silent game lost the audio clock");
+        var full=bare.CaptureState(bare.State.Revision);
         bare.Stop(bare.State.Revision);
+        using (var smaller=Open(empty,Path.Combine(dir,"Smaller.caudio")))
+        {
+            Reject(()=>smaller.Play(smaller.State.Revision,full.ForRestore(RestoreOptions.Compatible)));
+            smaller.Play(smaller.State.Revision,full.ForRestore(RestoreOptions.ResetSound));
+            smaller.Advance(smaller.State.Revision,1);
+            Check(smaller.ReadSound(smaller.State.Revision).Ticks==16,"Voice pool reset desynchronized the mixer");
+            smaller.Stop(smaller.State.Revision);
+        }
+        using (var removed=Open(empty))
+        {
+            removed.CreateBatch(removed.State.Revision,[new("Marker"),new("Witness",Scripts:[4294967297])]);
+            Reject(()=>removed.Play(removed.State.Revision,good.ForRestore(RestoreOptions.Compatible)));
+            removed.Play(removed.State.Revision,good.ForRestore(RestoreOptions.ResetSound));
+            Equal(silent,removed.CaptureState(removed.State.Revision));
+            removed.Stop(removed.State.Revision);
+        }
         Failures(copy);
         Timed(main);
     }

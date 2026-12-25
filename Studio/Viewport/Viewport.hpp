@@ -3,14 +3,19 @@
 #include "Viewport.h"
 #include "DragPreview.hpp"
 #include <Content/ModelUpload.hpp>
+#include <Content/GraphicsAssets.hpp>
 #include <Content/CharacterScene.hpp>
+#include <Scene/Prefab.hpp>
+#include <Scene/CameraRig.hpp>
 #include <Interop/GameOverlay.hpp>
 #include <Core/Telemetry.hpp>
+#include <Core/LightBudget.hpp>
 
 void cosmicStudioMaterialCheck(std::span<const uint32_t> code,uint32_t side,std::span<const float> inputs,
                                std::span<float> output,bool validate);
 
 struct CosmicViewSource {
+    cosmic::scene::MotionPlan movement;
     std::shared_ptr<const cosmic::scene::AssetCatalog> catalog;
     cosmic::content::LibraryPtr library;
     cosmic::content::CharacterPtr character;
@@ -18,24 +23,31 @@ struct CosmicViewSource {
     uint32_t slots{};
     cosmic::content::CharacterBudget budget{};
     uint64_t gpuBytes{};
-    void thumbnail(uint64_t mesh, uint64_t material, uint32_t side, float yaw, float pitch,
+    uint32_t modelThumbnail(const cosmic::scene::Prefab& model,uint32_t side,float yaw,float pitch,
+                        std::span<uint32_t> bgra) const;
+    uint32_t thumbnail(uint64_t mesh, uint64_t material, uint32_t side, float yaw, float pitch,
                    std::span<uint32_t> bgra, std::span<const uint8_t> base={},
                    std::span<const uint8_t> surface={},uint32_t textureSide=0,float cutoff=0,
-                   cosmic::content::SurfaceProfile profile={}) const;
+                   cosmic::content::SurfaceProfile profile={},std::span<const uint8_t> reflectance={},
+                   cosmic::MaterialSampling sampling={},bool frontOnly=false,bool blend=true,
+                   const CosmicOpacityPreview* opacity=nullptr) const;
 };
 
 struct CosmicViewport final {
-    CosmicViewport(uint32_t flags, const std::filesystem::path& cache, const std::filesystem::path& application);
+    CosmicViewport(uint32_t flags, const std::filesystem::path& cache, const std::filesystem::path& application,
+                   const std::filesystem::path& assets={});
 
     std::unique_ptr<CosmicViewSource> sync(const cosmic::scene::Session& scene,
                                           cosmic::content::LibraryPtr library, CosmicStamp stamp,
                                           const CosmicViewDrag& gesture,
                                           cosmic::content::CharacterPtr character={},
                                           const CosmicViewMotion* animation=nullptr, uint64_t gameOrigin=0,
-                                          bool timeline=false);
+                                          bool timeline=false,std::span<const CosmicViewDrag> roots={});
     void build(const CosmicViewSource& input, cosmic::OffscreenTarget output);
+    const cosmic::scene::EnvironmentSettings& lightingSettings() const { return environment; }
     void previewLighting(CosmicStamp expected, const cosmic::scene::EnvironmentSettings& settings);
-    CosmicViewFrame draw(const CosmicViewRequest& request, std::span<uint32_t> pixels,
+    void previewParticles(CosmicStamp expected,uint64_t id,const cosmic::scene::ParticleState& settings);
+    CosmicViewFrameV2 draw(const CosmicViewRequestV2& request, std::span<uint32_t> pixels,
                          std::span<const uint32_t>* mapped = nullptr);
     bool retainDisplay() { return renderer && renderer->retainMappedDisplay(); }
     CosmicViewStats statistics() const;
@@ -76,28 +88,47 @@ private:
     cosmic::OffscreenTarget size{};
     std::shared_ptr<const cosmic::scene::AssetCatalog> catalog;
     cosmic::content::PublishedModel model;
+    std::vector<glm::vec3> galleryPositions;
+    std::vector<uint32_t> galleryIndices;
+    cosmic::content::CharacterPtr displayedCharacter;
+    cosmic::scene::MotionPlan movement;
+    uint64_t motionGeneration{},motionComponents{},castHierarchy{};
     std::unique_ptr<cosmic::content::CharacterScene> cast;
     std::vector<cosmic::content::CharacterFrame> frames;
+    std::vector<cosmic::animation::Local> frozen;
+    std::vector<float> frozenWeights;
+    std::vector<cosmic::content::FrozenMorphPose> frozenPoses;
+    std::vector<cosmic::animation::LocalEdit> edits;
     std::unique_ptr<cosmic::WorkBatch> workers;
     cosmic::RenderScene& targetScene() { return cast ? cast->target() : *model.target; }
     const cosmic::scene::Publication& bindings() const { return cast ? cast->bindings() : *model.publication; }
     std::unique_ptr<cosmic::Renderer> renderer;
+    cosmic::scene::CameraRig cameras;
     std::optional<cosmic::CameraPose> camera;
     cosmic::scene::EnvironmentSettings environment;
+    cosmic::content::TexturePolicy texturePolicy;
+    cosmic::content::GraphicsAssets graphicsAssets;
     std::optional<cosmic::scene::EnvironmentSettings> displayedLighting;
     std::vector<cosmic::PointLight> displayedLights;
+    std::optional<cosmic::ParticleSource> emitterPreview;
+    std::vector<size_t> hiddenParticles;
+    std::vector<cosmic::ParticleSource> filteredParticles;
     bool previewedLamps{};
     uint32_t displayedGroup{};
     std::optional<cosmic::PickHit> picked;
     std::optional<cosmic::CameraFrame> latest;
     std::vector<cosmic::InstanceHandle> hidden;
-    std::array<uint64_t,64> lightIds{};
-    std::array<bool,64> hiddenLights{};
+    std::vector<uint64_t> lightIds;
+    std::vector<uint8_t> hiddenLights;
+    std::vector<cosmic::PointLight> activeLights;
+    uint64_t lightScene{}, requiredLights{}, lightCapacity=cosmic::LightBudget::capacity;
+    bool excessLights() const { return requiredLights>lightCapacity; }
     CosmicStamp stamp{};
     double seconds{};
     cosmic::studio::DragPreview preview;
     uint64_t previewObject{};
-    glm::mat4 previewLocal{1};
+    std::vector<cosmic::scene::ObjectId> previewObjects;
+    std::vector<glm::mat4> previewLocals;
     uint64_t token{}, cameraRevision{}, cameraGeneration{}, cameraId{}, lastDrawTick{};
     bool cut = true, restartLighting = true, available{};
 };

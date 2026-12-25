@@ -31,7 +31,7 @@ void LevelLoad::prepare(std::string_view bytes,std::span<const ScriptRule> rules
         size_t ordinal{};
         for (const auto& object : doc.objects) {
             if (!(ordinal++&255)) check(cancel);
-            if (object.mesh) catalog->validate(*object.mesh);
+            catalog->validateBindings(object);
         }
     }
     check(cancel);

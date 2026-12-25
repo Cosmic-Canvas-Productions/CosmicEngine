@@ -1,4 +1,5 @@
 #include "SoftwareWorld.hpp"
+#include "GeometryUpload.hpp"
 #include "RayScene.hpp"
 
 #include <glm/gtc/matrix_inverse.hpp>
@@ -45,7 +46,7 @@ void writeStorage(Device& device, VkDescriptorSet set, uint32_t binding, VkBuffe
 }
 } // namespace
 
-void SoftwareWorld::init(Device& device, const Geometry& source) {
+void SoftwareWorld::init(Device& device, const Geometry& source,GeometryUpload* pending) {
     const auto start = std::chrono::steady_clock::now();
     if (!source.softwareGeometry) throw std::invalid_argument("No software triangle hierarchy supplied");
     const auto data = source.softwareGeometry();
@@ -54,14 +55,18 @@ void SoftwareWorld::init(Device& device, const Geometry& source) {
     const auto nodes = std::as_bytes(std::span(data.nodes));
     const auto triangles = std::as_bytes(std::span(data.triangles));
     const size_t total = nodes.size() + triangles.size();
-    if (!total || total > device.maxStorageRange || total > UINT32_MAX)
+    if (total > device.maxStorageRange || total > UINT32_MAX)
         throw std::length_error("Software geometry exceeds device storage buffer range");
     triangleOffset = uint32_t(nodes.size());
-    std::vector<std::byte> bytes(total);
-    std::memcpy(bytes.data(),nodes.data(),nodes.size());
-    std::memcpy(bytes.data()+nodes.size(),triangles.data(),triangles.size());
+    // A point or line scene still binds the shader storage descriptor,
+    // with an empty instance tree and no accessible triangle records.
+    std::vector<std::byte> bytes(std::max(total,sizeof(glm::uvec4)));
+    if (!nodes.empty()) std::memcpy(bytes.data(),nodes.data(),nodes.size());
+    if (!triangles.empty()) std::memcpy(bytes.data()+nodes.size(),triangles.data(),triangles.size());
     const Device::StaticUpload upload[] = {{geometry,bytes,0}};
-    device.uploadStatic(upload);
+    if (pending)
+        pending->buffer(upload[0],[payload=std::move(bytes)](const Geometry&) -> GeometryUpload::Bytes { return payload; });
+    else device.uploadStatic(upload);
     for (const auto& range : data.roots)
         primitives.emplace(key(range.mesh), Primitive{range.node,data.nodes.at(range.node).box()});
     const auto elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now()-start);
@@ -89,10 +94,15 @@ void SoftwareWorld::prepare(Device& device, RayFrame& frame, const RenderScene& 
         const auto it = primitives.find(key(draw.mesh));
         if (it == primitives.end()) throw std::invalid_argument("Draw missing a software triangle tree");
         const auto& primitive = it->second;
-        const auto& world = scene.records()[draw.instanceSlot].world;
-        const auto rows = glm::transpose(glm::affineInverse(world));
+        const auto& instance = scene.records()[draw.instanceSlot];
+        if (!instance.hasArea()) continue;
+        const auto& world = instance.world;
+        // Projected instances leave the ray in world space. Traversal
+        // transforms the local tree bounds and triangles instead.
+        const auto rows = glm::transpose(instance.projected() ? world : glm::affineInverse(world));
+        const auto projected = instance.projected() ? 0x80000000u : 0u;
         records.push_back({{rows[0],rows[1],rows[2]},
-                           {i,primitive.root,draw.rayMask() | (draw.masked ? 4u : 0u),
+                           {i,primitive.root,draw.rayMask() | (draw.masked ? 4u : 0u) | projected,
                             draw.mesh.firstIndex}});
         const bool deformed = scene.deformation() && scene.deformation()->section(draw.primitiveIndex);
         boxes.push_back(transformed(deformed ? scene.primitive(draw.primitiveIndex).bounds : primitive.box,world));

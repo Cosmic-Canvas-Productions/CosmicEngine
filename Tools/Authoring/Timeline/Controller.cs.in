@@ -1,0 +1,106 @@
+// Keep custom OnMarker implementations in a separate partial class.
+[Script(__Script__UL,ControlsTransform=__ControlsTransform__)]
+public sealed partial class __Name__ : __Base__,ISaveVersionReader,ITransientWhenPooled
+{
+    private static readonly RootKey[] roots=[__Roots__];
+    __ClipTable__
+    private static readonly CueKey[] events=[__Events__];
+    __PoseTracks__
+    private static readonly bool loop=__Loop__;
+    private const int duration=__Duration__;
+    private ulong origin;
+    private Matrix4x4 rest;
+
+    [Observe(1)] public int Frame;
+    [Observe(2)] public int LastMarker;
+
+    public override void OnStart(ScriptContext item)
+    {
+        __ReservePose__
+        __PrepareBody__
+        if (item.IsPooled) return;
+        __CheckSource__
+        if (!item.IsRestoring) origin=item.GameTick;
+        if (roots.Length!=0) rest=item.Local;
+        Apply(item,item.IsRestoring);
+    }
+    public void OnSpawn(ScriptContext item)
+    {
+        __CheckSource__
+        origin=item.GameTick;
+        Frame=LastMarker=0;
+        __StartLifetime__
+        Apply(item,false);
+    }
+
+    public void OnDespawn(ScriptContext item)
+    {
+        Frame=LastMarker=0;
+        rest=default;
+        origin=0;
+    }
+
+    public override void FixedUpdate(ScriptContext item)
+    {
+        // Activation and the first update share a fixed tick.
+        __CheckRelease__
+        if (item.GameTick!=origin) Apply(item,false);
+    }
+
+    private void Apply(ScriptContext item,bool restoring)
+    {
+        ulong time=item.GameTick-origin;
+        if (!loop && time>duration && !restoring) return;
+        Frame=(int)(loop ? time%duration : Math.Min(time,duration));
+        __DriveRoot__
+        __ApplyPose__
+        if (restoring) return;
+        if (states.Length!=0)
+        {
+            MotionCurve.Transition(states,Frame,item.Animation);
+            if (!loop && Frame==duration) item.Animation.Pause();
+        }
+        int last=MotionCurve.At(events,Frame);
+        if (last<0 || events[last].Tick!=Frame) return;
+        int first=last;
+        while (first>0 && events[first-1].Tick==Frame) --first;
+        for (int index=first;index<=last;++index)
+        {
+            LastMarker=index+1;
+            string marker=events[index].Name;
+            item.Log(marker);
+            OnMarker(item,marker);
+        }
+    }
+
+    partial void OnMarker(ScriptContext item,string marker);
+
+    // Only the payload layout owns this version. The schedule separately
+    // identifies which clip transitions and event history can be resumed.
+    private static readonly byte[] schedule=Convert.FromHexString("__Schedule__");
+    private const uint legacyVersion=__LegacyVersion__u;
+    __Save__ uint StateVersion=>__PayloadVersion__u;
+    public bool SupportsStateVersion(uint version)=>version==StateVersion || version!=0 && version==legacyVersion;
+    __Save__ void WriteState(StateWriter writer)
+    {
+        writer.Write(origin);
+        writer.Write(LastMarker);
+        writer.WriteBytes(schedule);
+        __WriteBody__
+    }
+    __Save__ void ReadState(ref StateReader reader,uint version,ulong savedTick)
+    {
+        origin=reader.ReadUInt64();
+        LastMarker=reader.ReadInt32();
+        if (!SupportsStateVersion(version) || origin>savedTick ||
+            (version==StateVersion && !reader.ReadBytes(schedule.Length).SequenceEqual(schedule)))
+            throw new System.IO.InvalidDataException("This save needs a compatible timeline schedule.");
+        ulong elapsed=savedTick-origin;
+        __ReadBody__
+        int frame=(int)(loop ? elapsed%duration : Math.Min(elapsed,duration));
+        int expected=MotionCurve.At(events,frame)+1;
+        if (loop && elapsed>=duration && expected==0) expected=events.Length;
+        if (LastMarker!=expected)
+            throw new System.IO.InvalidDataException("Saved marker history disagrees with the timeline cursor.");
+    }
+}

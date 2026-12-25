@@ -135,7 +135,7 @@ internal sealed class LevelsPane : IDisposable
             {
                 var current=s.Tools.EditLevels(game.Id,changed.State.Revision,changed.Version);
                 var disk=await Task.Run(()=>game.ReadLevel(current,changed.Id).Scene);
-                await s.Placements.Remember(disk,capture);
+                await s.Placements.Remember(disk,capture,changed.Id);
             }
             if (Name.Text?.Trim()==name) Name.Text="";
             return changed;

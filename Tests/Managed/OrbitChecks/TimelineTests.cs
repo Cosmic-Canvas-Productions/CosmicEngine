@@ -26,7 +26,7 @@ internal static partial class Checks
         }
         string folder=Path.Combine(output,pass);
         return Program.Launch(["--project",game,"--trust-project","--raster","--cache",
-            Path.Combine(repo,"out","Phase3","Cache"),"--check",folder,"--validation"],async host=>
+            Path.Combine(output,"Cache"),"--profile",Path.Combine(output,"Profile"),"--check",folder,"--validation"],async host=>
         {
             var s=host.Session;
             var p=s.Project;
@@ -97,11 +97,12 @@ internal static partial class Checks
                 await Flush();
                 var dialog=pane.Editor!;
                 var input=dialog.GetVisualDescendants().OfType<TextBox>().Last();
-                input.Text="Hello";
+                input.Text="Hello\nWave";
                 dialog.GetVisualDescendants().OfType<Button>().Single(x=>x.Content as string=="Apply")
                     .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await Until(()=>pane.Editor==null,"The key dialog stayed open.");
-                Require(pane.Value.Events.Length==2,"The event was not committed.");
+                Require(pane.Value.Events.Length==3 && pane.Value.Events[1].Tick==pane.Value.Events[2].Tick,
+                    "The simultaneous events were not committed.");
                 pane.Seek(198);
                 await Frame("Fade");
                 var mid=host.Scene.DisplayedPose!;
@@ -109,6 +110,22 @@ internal static partial class Checks
                     Vector3.Distance(start.Points[11],mid.Points[11])>.02f &&
                     p.State.Revision==revision && p.Find(1).Local==rest && !p.State.Playing,
                     "Scrubbing mutated the edit scene or failed to sample a blend.");
+                var scene=host.Scene;
+                var area=scene.Region();
+                var plane=new CameraPlane(scene.Shown.Camera,new((float)area.Center.X,(float)area.Center.Y),
+                    (float)area.Height,scene.Settings.Parallel,(float)area.Width);
+                SurfaceHit skin=default;
+                foreach (var joint in mid.Points.Where(plane.InRange))
+                {
+                    var target=plane.Project(joint);
+                    var uv=scene.UV(new(target.X,target.Y));
+                    if (!(uv.X>=0 && uv.Y>=0 && uv.X<1 && uv.Y<1)) continue;
+                    skin=await scene.Probe(uv,true);
+                    if (skin.Object==1) break;
+                }
+                Require(skin.Object==1 && skin.Point.HasVertex!=0 &&
+                    Vector3.Distance(skin.Point.Vertex,skin.Point.World)<.5f,"Missing or unposed nearest character vertex.");
+                Pass("Deformed character nearest vertex",skin);
                 int displays=host.Queue.Allocations;
                 s.Select(0);
                 await Frame("Deselected");
@@ -129,6 +146,44 @@ internal static partial class Checks
                 Require(!File.ReadAllBytes(Path.Combine(folder,"Fade.screen.png")).SequenceEqual(
                     File.ReadAllBytes(Path.Combine(folder,"Wave.screen.png"))),"GPU frames were identical.");
                 using var sampler=new SkeletonSampler(p);
+                var character=p.Character!;
+                int selected=Enumerable.Range(0,sampler.Names.Length).First(i=>
+                    sampler.Parents[i]>=0 && !character.Bones[sampler.Node(i)].MatrixOnly);
+                int node=sampler.Node(selected);
+                var before=host.Scene.DisplayedPose!.Points[selected];
+                pane.SelectJoint(selected);
+                pane.Edit();
+                await Until(()=>pane.Editor!=null,"Missing joint dialog.");
+                await Flush();
+                var editor=pane.Editor!;
+                var x=editor.GetVisualDescendants().OfType<TextBox>().ElementAt(1);
+                var locale=System.Globalization.CultureInfo.InvariantCulture;
+                x.Text=(float.Parse(x.Text!,locale)+.05f).ToString("R",locale);
+                editor.GetVisualDescendants().OfType<Button>().Single(b=>b.Content as string=="Apply")
+                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Until(()=>pane.Editor==null,"The joint key was rejected.");
+                await Frame("Joint");
+                Require(pane.JointKeys is [{Tick:0},{Tick:236}] && pane.Value.Pose?.Channels.Length==1 &&
+                    Vector3.Distance(before,host.Scene.DisplayedPose!.Points[selected])>.0001f,"The joint key missed the rendered skeleton.");
+                var keyed=pane.Value;
+                pane.Move(236,248);
+                Require(pane.JointKeys[1].Tick==248,"Cannot retime joint.");
+                pane.Undo(false);
+                Require(pane.Value==keyed,"Joint retime did not undo.");
+                try
+                {
+                    pane.Change(keyed with { Pose=keyed.Pose! with {Skeleton=new string('x',64)} });
+                    throw new Exception("Retargeted keyed joints by array position alone.");
+                }
+                catch (InvalidDataException) {}
+                foreach (var pitch in new[]{-1.5707963f,-.5f,.5f,1.5707963f})
+                {
+                    var q=Quaternion.CreateFromYawPitchRoll(.65f,pitch,-.2f);
+                    var angles=TimelinePane.Angles(q)*(MathF.PI/180);
+                    Require(MathF.Abs(Quaternion.Dot(q,Quaternion.CreateFromYawPitchRoll(angles.Y,angles.X,angles.Z)))>.99999f,
+                        "Joint editor rotation changed at a pole.");
+                }
+                Pass("Joint keys matched scrubbing, retiming, undo and skeleton identity",new{selected,node});
                 var timings=new double[500];
                 for(int i=0;i<timings.Length;i++)
                 {
@@ -156,7 +211,8 @@ internal static partial class Checks
             else
             {
                 await pane.Open(book.List(s.Token).Single().Value);
-                Require(pane.Value.Events.Length==2 && p.Find(1).Scripts.SequenceEqual([pane.Value.Script]),
+                Require(pane.Value.Events.Length==3 && pane.Value.Pose?.Channels.Length==1 &&
+                    p.Find(1).Scripts.SequenceEqual([pane.Value.Script]),
                     "Lost timeline revision on reopen.");
                 pane.Seek(198);
                 await Frame("Reload");
@@ -175,12 +231,12 @@ internal static partial class Checks
                     $"Tick {i} expected {take.Cursor(Math.Min(i,420))}, received {playing.Animation}.");
                 Require(p.Find(1).Local==take.Root(Math.Min(i,420),basis),"Root motion mismatch at "+i);
                 var observed=p.Observe(state.Revision,1,take.Script);
-                Require(observed[0].Integer==Math.Min(i,420) && observed[1].Integer==(i<108 ? 0 : i<223 ? 1 : 2),
+                Require(observed[0].Integer==Math.Min(i,420) && observed[1].Integer==(i<108 ? 0 : i<223 ? 1 : 3),
                     "Timeline observation mismatch at "+i);
                 if (i==198) {s.Refresh();await Frame("Play",false);}
             }
-            var events=s.Tools.Logs(limit:32).Records.Select(log=>log.Message).Where(x=>x is "Heel" or "Hello").ToArray();
-            Require(events.SequenceEqual(["Heel","Hello"]),"Marker dispatch mismatch.");
+            var events=s.Tools.Logs(limit:32).Records.Select(log=>log.Message).Where(x=>x is "Heel" or "Hello" or "Wave").ToArray();
+            Require(events.SequenceEqual(["Heel","Hello","Wave"]),"Marker dispatch mismatch.");
             s.PlayStop();
             Require(p.Find(1).Local==basis,"Animated root leaked past Stop.");
             Pass("All 441 Play samples matched scrubbed clips, fades, root and observed state",new{events});

@@ -14,6 +14,7 @@
 #include <iostream>
 #include <numeric>
 #include <stdexcept>
+#include <string_view>
 
 namespace {
 using namespace cosmic;
@@ -24,7 +25,7 @@ void require(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
 }
 
-Model panels(bool cache, uint32_t count=2) {
+Model panels(bool cache, uint32_t count=2, std::span<const SceneMaterial> materials={}) {
     const std::array<Vertex,4> vertices{{
         {{-1,-1,0},{0,0,1},{0,0}},{{1,-1,0},{0,0,1},{1,0}},
         {{1,1,0},{0,0,1},{1,1}},{{-1,1,0},{0,0,1},{0,1}}}};
@@ -33,7 +34,8 @@ Model panels(bool cache, uint32_t count=2) {
     const std::array<uint8_t,4> paint{58,185,238,255}, surface{128,128,165,0};
     const std::array layers{TextureLayer{{1,paint},{1,surface}}};
     const std::array table{opaque(0)};
-    return {sources,layers,table,cache ? 4.f : 0.f};
+    if (materials.empty()) materials=table;
+    return {sources,layers,materials,cache ? 4.f : 0.f};
 }
 
 struct File {
@@ -939,7 +941,7 @@ namespace {
 // A flat Lambertian panel sees a finite portion of the source even
 // when its center is below the horizon. Normalize to a fully lit angle
 // to remove albedo, exposure and the surface cache's fixed response.
-void grazingSun() {
+void grazingSun(RayMode mode) {
     constexpr uint32_t side = 64;
     const std::array<Vertex,4> vertices{{
         {{-1,-1,0},{0,0,1},{}},{{1,-1,0},{0,0,1},{}},
@@ -966,7 +968,6 @@ void grazingSun() {
     opts.path=RenderPath::Visibility;
     opts.gi=GlobalIllumination::SurfaceCache;
     opts.pipelineCacheDirectory="SunMapPipelines";
-    for (auto mode : {RayMode::Automatic,RayMode::Software})
     for (auto debug : {DebugView::CacheDirect,DebugView::Lit,DebugView::FilteredSun}) {
         opts.rays=mode;
         opts.debug=debug;
@@ -1859,14 +1860,15 @@ void decorativeMotion() {
 // direct card sees only the sun. An unrelated posed mesh exercises
 // cached blocker links when the texture edit coincides with motion.
 void editedCoverage() {
-    const auto model = panels(true,3);
+    const std::array finishes{opaque(0),opaque(0,{.cutoff=.5f})};
+    const auto model = panels(true,3,finishes);
     auto geometry = model.geometry();
-    geometry.opaqueQueries = false;
+    require(geometry.alphaTests && !geometry.opaqueQueries,"Renderer omitted masked surface support");
     const std::vector<MeshPrimitive> parts{model.primitive(0),model.primitive(1),model.primitive(2)};
     geometry.deformation = std::make_shared<DeformationLayout>(
         geometry.vertices,geometry.indices,parts,std::array{0u});
     RenderScene world({model.mesh(0),model.mesh(1),model.mesh(2)},parts,
-                      {opaque(0),opaque(0,{.cutoff=.5f})},geometry.deformation,geometry.library);
+                      {finishes.begin(),finishes.end()},geometry.deformation,geometry.library);
     world.add(0,glm::translate(glm::mat4(1),{5,0,0}),std::array{0u});
     world.add(1,glm::mat4(1),std::array{0u});
     world.add(2,glm::translate(glm::mat4(1),{0,0,1}),std::array{1u});
@@ -1995,6 +1997,19 @@ void volumePose() {
     sample(false,false,false);
     world.setVisible(actor,true);
     sample(true,true,false);
+    // The visibility tail must not overwrite the static backup used by
+    // animated receivers. Repeated poses must converge to a cold frame.
+    std::vector<PointLight> rig(129,PointLight{});
+    rig.back()={{0,0,1.3f},3.f,{200,320,500},.04f};
+    view.lighting.points=rig;
+    const auto bright=sample(true,true,false);
+    pose(.06f);
+    sample(true,true,true);
+    const auto warm=sample(false,true,false);
+    view.resetTransport=true;
+    const auto cold=sample(false,true,false);
+    require(bright.b>0 && cold.b>0 && glm::length(cold-warm)<.00001f,
+            "Multi-page shadows corrupted a posed volume");
 }
 
 // The large panel is behind the camera. It must still shadow skylight
@@ -2136,6 +2151,29 @@ void volumeBounce() {
             for (auto& lamp : lamps) lamp.intensity = {};
             require(glm::length(sample(true)) < .0001f,"Volume direct lighting retained an empty cluster");
         }
+        // Shift a visible source through both mask words and into a
+        // fifth page. Compare the shadow against a single-source frame.
+        {
+            const PointLight light{{0,0,3.2f},5.f,{320,160,40},.001f};
+            view.lighting.points={&light,1};
+            const auto openLamp=sample(true);
+            require(openLamp.r>.001f,"Missing direct lighting baseline");
+            std::vector<PointLight> rig;
+            for (size_t count : {65u,130u,259u,64u,33u,1u}) {
+                rig.assign(count,PointLight{});
+                rig.back()=light;
+                view.lighting.points=rig;
+                require(glm::length(sample(true)-openLamp)<.005f*glm::length(openLamp),
+                        "A paged light changed its contribution");
+                world->setVisible(bounce,true);
+                require(glm::length(sample(true))<.005f*glm::length(openLamp),
+                        "A light on an extra page missed a voxel shadow");
+                world->setVisible(bounce,false);
+                require(glm::length(sample(true)-openLamp)<.005f*glm::length(openLamp),
+                        "Voxel shadow survived a removed blocker");
+            }
+            view.lighting.points={};
+        }
         // An off-camera screen halfway to a tiny lamp casts its vertical
         // edge at twice the screen's x coordinate. Resolve a moving edge
         // against the unobstructed image, independent of the surface BRDF.
@@ -2180,19 +2218,7 @@ void volumeBounce() {
 // The same lighting shaders can run conservatively with a sun map. Prove
 // both paths produce the same image, including a change in sun direction
 // and switching to the reference camera on the same renderer.
-void checkSunMap() {
-    roofline();
-    decorativeMotion();
-    grazingSun();
-    offsetShadows();
-    solarArea();
-    volumeBounce();
-    volumePose();
-    editedCoverage();
-    partitionedHits();
-    collapsedReceivers();
-    constrainedShadows();
-    heldLighting();
+static void sunStorage() {
     const auto model = panels(false);
     const auto geometry = model.geometry();
     const auto traced = shaders(geometry);
@@ -2278,5 +2304,29 @@ void checkSunMap() {
         std::cout << (mode == RayMode::Software ? "Software" : "Hardware")
                   << " sun map released " << (extra-resident)/1048576.0 << " MiB, matched both images\n";
     }
-    if (Renderer::validationErrors()) throw std::runtime_error("Sun map validation errors");
+}
+
+void checkSunMap(std::string_view group) {
+    bool ran=false;
+    const auto run=[&](std::string_view name,void (*check)()) {
+        if (group!="all" && group!=name) return;
+        check();
+        if (Renderer::validationErrors()) throw std::runtime_error("Sun map validation errors");
+        ran=true;
+    };
+    run("geometry",roofline);
+    run("motion",decorativeMotion);
+    run("limb.auto",[] { grazingSun(RayMode::Automatic); });
+    run("limb.software",[] { grazingSun(RayMode::Software); });
+    run("offset",offsetShadows);
+    run("solar",solarArea);
+    run("volume.bounce",volumeBounce);
+    run("volume.pose",volumePose);
+    run("coverage",editedCoverage);
+    run("partition",partitionedHits);
+    run("collapsed",collapsedReceivers);
+    run("limits",constrainedShadows);
+    run("history",heldLighting);
+    run("storage",sunStorage);
+    if (!ran) throw std::invalid_argument("Unknown sun map test");
 }

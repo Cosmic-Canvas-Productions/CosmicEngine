@@ -64,6 +64,18 @@ inline std::string image(const auto& pixels) {
     return {reinterpret_cast<const char*>(pixels.data()),pixels.size()};
 }
 
+// A one-mebibyte PNG tEXt chunk with a valid CRC. Keep test images tiny
+// after decoding while exercising the actual large encoded input paths.
+inline std::string annotatedImage(const auto& pixels,unsigned chunks) {
+    auto png=image(pixels);
+    std::string text("\0\x10\0\0tEXtNote\0",13);
+    text.append(1'048'571,' ');
+    text.append("\x95\xab\x51\xec",4);
+    png.reserve(png.size()+chunks*text.size());
+    while (chunks--) png.insert(png.size()-12,text);
+    return png;
+}
+
 inline std::string shape(float left = -1.f) {
     std::string bin;
     auto vertex = [&](float x, float y, uint16_t u, uint16_t v) {

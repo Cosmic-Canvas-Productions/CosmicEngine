@@ -25,7 +25,7 @@ std::vector<Batch> batches(std::span<const Draw> draws, uint32_t maxDrawCount, b
         const auto& d = draws[i];
         // Keep packet order intact. The visibility pass selects a
         // pipeline by coverage, then indexes the material in the shader.
-        const bool compatible = i && d.alphaBlend == draws[i-1].alphaBlend && d.pane == draws[i-1].pane &&
+        const bool compatible = i && d.topology==draws[i-1].topology && d.alphaBlend == draws[i-1].alphaBlend && d.ordered() == draws[i-1].ordered() &&
             (packetIds && !d.alphaBlend ? d.masked == draws[i-1].masked : d.materialIndex == draws[i-1].materialIndex);
         if (!compatible || result.back().count == limit)
             result.push_back({i, 0, d.materialIndex, uint32_t(d.alphaBlend)});
@@ -35,7 +35,7 @@ std::vector<Batch> batches(std::span<const Draw> draws, uint32_t maxDrawCount, b
 }
 
 glm::mat4 camera(const View& view, float aspect, bool reverseZ) {
-    return CameraFrame(view.camera(),aspect,view.orthographicHeight).viewProjection(reverseZ);
+    return CameraFrame(view.camera(),view.cameraAspect(aspect)).viewProjection(reverseZ);
 }
 
 Frustum extract(const glm::mat4& viewProjection) {
@@ -67,6 +67,7 @@ bool lightingChange(glm::mat4 projection, glm::vec2 texel, uint64_t changed,
     }
     const auto planes = extract(projection);
     const auto touches = [&](const PointLight& light) {
+        if (light.directional || light.range==0) return true;
         const glm::vec4 center(light.position,1);
         for (const auto& plane : planes)
             if (glm::dot(center,plane) < -light.range) return false;
@@ -87,7 +88,11 @@ uint32_t overlayRegion(const glm::mat4& current, const glm::mat4& previous,
                        std::span<const Bounds> changes, glm::vec2 texel) {
     constexpr uint32_t full = 0xffff0000u;
     glm::vec2 lower(1), upper(0);
-    for (const auto& box : changes) for (const auto* camera : {&current,&previous}) {
+    // Draw scheduling only asks for the current projection. Resolve
+    // invalidation supplies both endpoints of a camera move.
+    const std::array views{&current,&previous};
+    const auto cameras=std::span(views).first(&current == &previous ? 1u : 2u);
+    for (const auto& box : changes) for (const auto* camera : cameras) {
         glm::vec2 lo(std::numeric_limits<float>::max()), hi(-lo);
         unsigned behind = 0;
         for (unsigned i=0; i<8; ++i) {
@@ -139,19 +144,30 @@ void orderPanes(std::vector<uint32_t>& order, std::span<const Draw> draws,
     const auto frustum = extract(camera);
     for (uint32_t i = 0; i < draws.size(); ++i) {
         const auto& d = draws[i];
-        if (!d.pane || d.hidden) continue;
+        if (!d.ordered() || d.hidden) continue;
         if (visible(frustum,world.records()[d.instanceSlot].world,world.primitive(d.primitiveIndex).bounds))
             order.push_back(i);
     }
-    const auto forward = glm::transpose(camera)[3];
+    const auto rows=glm::transpose(camera);
+    auto forward=glm::dvec4(rows[3]);
+    if (glm::dvec3(forward)==glm::dvec3(0)) {
+        // Parallel projection has constant clip W. The cross product of
+        // the Vulkan image axes points into the scene for either depth order.
+        const auto axis=glm::cross(glm::dvec3(rows[0]),glm::dvec3(rows[1]));
+        forward=glm::dvec4(glm::normalize(axis),0);
+    }
     auto distance = [&](uint32_t i) {
         const auto& d = draws[i];
         const auto& bounds = world.primitive(d.primitiveIndex).bounds;
-        auto center = glm::vec4((bounds.lower+bounds.upper)*0.5f,1);
-        return glm::dot(forward, world.records()[d.instanceSlot].world*center);
+        // A part can be far from its model origin in authored units.
+        // Compute through the unit conversion before narrowing so that
+        // adding finite corners cannot produce NaNs in the sort key.
+        const auto center = (glm::dvec3(bounds.lower)+glm::dvec3(bounds.upper))*.5;
+        const auto transform = glm::dmat4(world.records()[d.instanceSlot].world);
+        return glm::dot(forward, transform*glm::dvec4(center,1));
     };
     std::ranges::sort(order,[&](uint32_t a, uint32_t b) {
-        float x = distance(a), y = distance(b);
+        const auto x = distance(a), y = distance(b);
         return x == y ? a < b : x > y;
     });
 }

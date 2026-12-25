@@ -53,4 +53,14 @@ public sealed unsafe partial class Project
     {
         lock (ScriptGate) return CurrentUI(expected)?.Hit(width,height,x,y) ?? 0;
     }
+
+    /// <summary>Find one addressed control in the same committed layout used for drawing.</summary>
+    public UiControl? HitTestControl(Revision expected,int width,int height,float x,float y)
+    {
+        lock (ScriptGate)
+        {
+            var frame=CurrentUI(expected);
+            return frame==null ? null : UiTarget.Find(frame.Present(width,height).Targets,width,height,x,y);
+        }
+    }
 }

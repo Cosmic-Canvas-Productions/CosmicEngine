@@ -23,6 +23,7 @@ struct DeferredCamera {
     // First dynamic vertex, envelope count, bind base, history layout
     // (0 unchanged, 1 separate, 2 interleaved, 3/4 planar at rest/in motion).
     uint4 pose;
+    uint4 cameraPrimitives; // offset and length in drawPackets, used by primary paths
 };
 #include "GeometryStreams.slang"
 [[vk::binding(3, 2)]] ConstantBuffer<DeferredCamera> camera;
@@ -33,6 +34,36 @@ struct DeferredCamera {
 [[vk::binding(8, 2)]] Texture2D<float4> surfaceImage;
 [[vk::binding(9, 2)]] Texture2D<float4> velocityImage;
 [[vk::binding(10, 2)]] Texture2D<float4> ambientImage;
+[[vk::binding(15, 2)]] Texture2D<float4> emissionImage;
+#ifdef COSMIC_STANDARD_LAYERS
+// Volumetrics binds its own grid in a separate set layout.
+[[vk::binding(16, 2)]] Texture2D<uint4> reflectanceImage;
+[[vk::binding(17, 2)]] Texture2D<uint4> clearcoatImage;
+[[vk::binding(18, 2)]] Texture2D<uint4> opticalImage;
+
+// Pack pairs through the standard 32-bit instruction set. Scalar
+// f32tof16/f16tof32 can introduce optional 16-bit arithmetic features.
+uint2 opticalPair(float4 value) {
+    return uint2(packHalf2x16(value.xy),packHalf2x16(value.zw));
+}
+float4 opticalValue(uint2 bits) {
+    return float4(unpackHalf2x16ToFloat(bits.x),unpackHalf2x16ToFloat(bits.y));
+}
+// Film IOR and thickness are unbounded positive floats. Retain their
+// full exponent range and 15 fraction bits each, using the two low
+// bytes for a single half-precision weight. Metal is filled in later.
+uint2 packInterference(float4 film) {
+    uint weight=packHalf2x16(float2(film.z,0));
+    return (asuint(film.xy)&0xffffff00u)|uint2(weight&255u,weight>>8);
+}
+float4 unpackInterference(uint2 bits) {
+    uint weight=(bits.x&255u)|((bits.y&255u)<<8);
+    return float4(asfloat(bits&0xffffff00u),unpackHalf2x16ToFloat(weight).x,0);
+}
+float4 loadReflectance(int3 coord) {
+    return opticalValue(reflectanceImage.Load(coord).xy);
+}
+#endif
 
 static const uint sunReferenceView = 48u;
 
@@ -48,6 +79,17 @@ struct GBuffer {
     float4 normal : SV_Target1; // octahedral shading and geometric normals
     float4 surface : SV_Target2;
     float4 velocity : SV_Target3; // UV displacement, previous distance, world travel in meters (negative for a stationary material age)
+    float4 emission : SV_Target4; // linear radiance and material ambient visibility
+#ifdef COSMIC_OUTPUT_OPTICAL
+    uint4 reflectance : SV_Target5; // reflectance, iridescence
+    uint4 clearcoat : SV_Target6; // coating, sheen
+    uint4 physical : SV_Target7; // diffuse transmission, tangent, anisotropy and retroreflection
+#else
+    uint2 reflectance : SV_Target5;
+#ifdef COSMIC_OUTPUT_CLEARCOAT
+    uint2 clearcoat : SV_Target6;
+#endif
+#endif
 };
 
 float2 foldOct(float2 p) {
@@ -64,6 +106,42 @@ float3 decodeNormal(float2 p) {
     if (n.z < 0) n.xy = foldOct(n.xy);
     return normalize(n);
 }
+#ifdef COSMIC_STANDARD_LAYERS
+
+// A unit tangent needs two coordinates. A 16-bit octahedral pair
+// leaves two half scalars for the independent lobe weights without
+// changing the eight render targets or reducing their sample count.
+uint2 packLobes(SurfaceLayer layer) {
+    uint2 direction=uint2(round(saturate(0.5+0.5*encodeNormal(layer.anisotropy.xyz))*65535.0));
+    return uint2(direction.x|(direction.y<<16),
+                 packHalf2x16(float2(layer.anisotropy.w,layer.retroreflection)));
+}
+
+// The coating and substrate may have independently textured normals
+// and reflectance, even when a separate metallic map is also present.
+SurfaceLayer loadInterface(int3 coord) {
+    SurfaceLayer layer=(SurfaceLayer)0;
+    if ((materialFeatures&8u)!=0) {
+        float4 value=opticalValue(clearcoatImage.Load(coord).xy);
+        layer.amount=value.z;
+        if (layer.amount>0) {
+            layer.normal=decodeNormal(value.xy);
+            layer.rough=max(0.08,value.w);
+        }
+    }
+    if ((materialFeatures & (60u<<23))!=0 || (additionalMaterialFeatures&512u)!=0) {
+        layer.iridescence=unpackInterference(reflectanceImage.Load(coord).zw);
+        layer.sheen=opticalValue(clearcoatImage.Load(coord).zw);
+        uint4 sampled=opticalImage.Load(coord);
+        layer.diffuseTransmission=opticalValue(sampled.xy);
+        float2 weights=unpackHalf2x16ToFloat(sampled.w);
+        float2 t=float2(sampled.z&65535u,sampled.z>>16)*(2.0/65535.0)-1;
+        if (weights.x>0) layer.anisotropy=float4(decodeNormal(t),weights.x);
+        layer.retroreflection=weights.y;
+    }
+    return layer;
+}
+#endif
 
 float2 motionVector(float4 current, float4 previous) {
     if (camera.history == 0 || previous.w <= 1.0e-5 || current.w <= 1.0e-5) return 0;
@@ -73,7 +151,7 @@ float2 motionVector(float4 current, float4 previous) {
 struct MeshVertex {
     float3 position;
     float3 normal;
-    float2 uv;
+    float4 uv;
 };
 
 MeshVertex loadVertex(uint index) {
@@ -81,7 +159,7 @@ MeshVertex loadVertex(uint index) {
     MeshVertex v;
     v.position = asfloat(vertexStream.Load3(offset));
     v.normal = asfloat(vertexStream.Load3(offset + 12));
-    v.uv = asfloat(vertexStream.Load2(offset + 24));
+    v.uv = asfloat(vertexStream.Load4(offset + 24));
     return v;
 }
 
@@ -127,7 +205,7 @@ float3 triangleWeights(float4 a, float4 b, float4 c, float2 ndc, float3 fallback
 
 struct Gradients {
     float3 dx, dy;
-    float2 tx, ty;
+    float4 tx, ty;
     float3 nx, ny;
 };
 
@@ -153,37 +231,80 @@ TriangleSample triangleSample(float4 a, float4 b, float4 c, float2 pixel) {
 
 struct ResolvedVertex {
     float3 world, normal;
-    float2 uv;
+    float4 uv;
     Gradients grad;
     float3 previousWorld;
     float3 winding;
+    float3 weights;
+    float2 baryX,baryY;
 };
+
+// The visibility record holds the list mode in the top three bits and
+// the number of primitives in the remaining bits. Point and line streams
+// never fetch imaginary triangle indices.
+uint primitiveCount(uint4 packet) { return packet.w & 0x1fffffffu; }
+uint primitiveWidth(uint4 packet) {
+    uint mode=packet.w>>29;
+    return mode==0 ? 3u : (mode & 1u)!=0 ? 2u : 1u;
+}
+uint3 primitiveIndices(uint4 packet,uint ordinal) {
+    uint width=primitiveWidth(packet);
+    uint first=packet.x+width*ordinal;
+    return uint3(indexStream[first],indexStream[first+min(1u,width-1)],indexStream[first+width-1]);
+}
+
+// Perspective weights at the orthogonal projection of a sample onto a
+// segment in pixel space. Homogeneous differences keep clipped endpoints
+// well defined, including an endpoint on the eye plane.
+float segmentWeight(float4 a,float4 b,float2 ndc) {
+    float2 u=(a.xy-ndc*a.w)/camera.texel;
+    float2 v=(b.xy-ndc*b.w)/camera.texel;
+    float2 axis=(b.xy*a.w-a.xy*b.w)/camera.texel;
+    float denominator=dot(u-v,axis);
+    return abs(denominator)>1e-20 ? saturate(dot(u,axis)/denominator) : 0;
+}
+TriangleSample strokeSample(float4 a,float4 b,float2 pixel,uint width) {
+    TriangleSample s=(TriangleSample)0;
+    s.weight=float3(1,0,0);
+    if (width==1) return s;
+    float2 ndc=pixel*camera.texel*2-1;
+    float t=segmentWeight(a,b,ndc);
+    s.weight=float3(1-t,t,0);
+    float2 dir=1.0-2.0*float2(uint2(pixel)&1);
+    float2 step=dir*camera.texel*2;
+    s.dx.x=(segmentWeight(a,b,ndc+float2(step.x,0))-t)*dir.x;
+    s.dy.x=(segmentWeight(a,b,ndc+float2(0,step.y))-t)*dir.y;
+    return s;
+}
 
 // The caller selects the instance and the material program. Geometry fetch,
 // interpolation and history use the same layout for every opaque material.
 ResolvedVertex resolveVertex(uint4 packet, uint2 hit, InstanceData instance, float4x4 viewProjection, float2 pixel) {
-    uint first = packet.x + 3 * hit.y;
-    uint ia = indexStream[first], ib = indexStream[first + 1], ic = indexStream[first + 2];
+    uint3 ids=primitiveIndices(packet,hit.y);
+    uint ia=ids.x, ib=ids.y, ic=ids.z;
     MeshVertex a = loadVertex(ia);
     MeshVertex b = loadVertex(ib);
     MeshVertex c = loadVertex(ic);
     float3 pa = mul(instance.world, float4(a.position, 1)).xyz;
     float3 pb = mul(instance.world, float4(b.position, 1)).xyz;
     float3 pc = mul(instance.world, float4(c.position, 1)).xyz;
-    TriangleSample s = triangleSample(mul(viewProjection, float4(pa, 1)),
-                                      mul(viewProjection, float4(pb, 1)),
-                                      mul(viewProjection, float4(pc, 1)), pixel);
+    float4 aClip=mul(viewProjection,float4(pa,1));
+    float4 bClip=mul(viewProjection,float4(pb,1));
+    TriangleSample s;
+    if (primitiveWidth(packet)==3)
+        s=triangleSample(aClip,bClip,mul(viewProjection,float4(pc,1)),pixel);
+    else s=strokeSample(aClip,bClip,pixel,primitiveWidth(packet));
     float3 w = s.weight;
     float3 world = pa * w.x + pb * w.y + pc * w.z;
     // The same barycentric material point at the previous submission.
     float3 local = previousPosition(ia,a.position,instance.upper.w) * w.x +
                    previousPosition(ib,b.position,instance.upper.w) * w.y +
                    previousPosition(ic,c.position,instance.upper.w) * w.z;
-    float3 na = normalize(mul(instance.normal, float4(a.normal, 0)).xyz);
-    float3 nb = normalize(mul(instance.normal, float4(b.normal, 0)).xyz);
-    float3 nc = normalize(mul(instance.normal, float4(c.normal, 0)).xyz);
+    float3 na = instanceNormal(instance,a.normal);
+    float3 nb = instanceNormal(instance,b.normal);
+    float3 nc = instanceNormal(instance,c.normal);
     float3 normal = na*w.x + nb*w.y + nc*w.z;
-    float2 uv = a.uv * w.x + b.uv * w.y + c.uv * w.z;
+    float4 uv = a.uv * w.x + b.uv * w.y + c.uv * w.z;
     Gradients grad;
     grad.dx = (pb - pa) * s.dx.x + (pc - pa) * s.dx.y;
     grad.dy = (pb - pa) * s.dy.x + (pc - pa) * s.dy.y;
@@ -192,7 +313,7 @@ ResolvedVertex resolveVertex(uint4 packet, uint2 hit, InstanceData instance, flo
     grad.nx = (nb - na) * s.dx.x + (nc - na) * s.dx.y;
     grad.ny = (nb - na) * s.dy.x + (nc - na) * s.dy.y;
     float3 previousWorld = mul(instance.previous,float4(local,1)).xyz;
-    ResolvedVertex result = { world, normal, uv, grad, previousWorld, cross(pb-pa,pc-pa) };
+    ResolvedVertex result = { world, normal, uv, grad, previousWorld, cross(pb-pa,pc-pa), w, s.dx, s.dy };
     return result;
 }
 

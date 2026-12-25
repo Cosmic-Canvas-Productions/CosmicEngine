@@ -20,7 +20,8 @@ struct Display {
     uint toneMap;
     uint colorChart;
     float scale;
-    uint reserved;
+    float aspect; // Negative for a parallel gate.
+    float farClip;
 };
 [[vk::push_constant]] ConstantBuffer<Display> display;
 
@@ -30,14 +31,14 @@ float3 sampleHdr(float2 uv) {
 
 float3 viewPoint(float2 uv) {
     float z = hdrImage.SampleLevel(uv, 0).a;
-    float2 xy = (uv * 2 - 1) * float2(display.texel.y / display.texel.x, 1);
-    return z * float3(xy * display.tanHalfFov, 1);
+    float2 xy = (uv * 2 - 1) * float2(abs(display.aspect), 1);
+    return float3(xy * display.tanHalfFov * (display.aspect < 0 ? 1 : z),z);
 }
 
 // Use the nearest depth difference on each axis to avoid crossing silhouettes.
 float contactOcclusion(float2 uv) {
     float3 p = viewPoint(uv);
-    if (p.z > 100.0) return 1;
+    if (p.z >= display.farClip) return 1;
     float2 step = display.texel;
     // A wider central difference suppresses half-float depth quantization on flat stone.
     float2 span = 3.0 * step;
@@ -51,7 +52,9 @@ float contactOcclusion(float2 uv) {
         (abs(up.z) < abs(down.z) ? up : down);
     float3 n = cross(dy, dx);
     n *= rsqrt(max(dot(n, n), 1.0e-18));
-    float radius = min(70.0, 0.38 / (step.y * p.z * display.tanHalfFov));
+    float scale = display.aspect < 0 ? 1 : p.z;
+    float radius = min(70.0, 0.38 / (step.y * scale * display.tanHalfFov));
+    if (radius < 1) return 1;
     float ao = 0;
     float angle = 6.283185 * frac(dot(floor(uv / step), float2(0.25, 0.5)));
     [unroll] for (int i = 0; i < 24; ++i) {

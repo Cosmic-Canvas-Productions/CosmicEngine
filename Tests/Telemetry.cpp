@@ -1,4 +1,4 @@
-#include <Core/Telemetry.hpp>
+#include <Core/TraceOutput.hpp>
 #include <Core/Diagnostics.hpp>
 #include <Core/FailureJournal.hpp>
 #include <Core/FrameScheduler.hpp>
@@ -9,6 +9,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <barrier>
 #include <cstdlib>
 #include <iostream>
 #include <stdexcept>
@@ -78,6 +79,14 @@ void controls() {
     invalid([&] { recorder.configure(0,false,true); });
     invalid([&] { (void)recorder.read(1,{}); });
     invalid([&] { (void)json(recorder,0,Recorder::maxCapacity + 1); });
+    const Measurement metrics[]={{"unreported",UINT64_MAX},{"count",0}};
+    require(json(recorder,0,0,false,metrics).find("\"measurements\":{\"unreported\":null,\"count\":0}")!=std::string::npos,
+            "Missing measurements are distinct from zero");
+    const Measurement duplicates[]={{"foo",1},{"foo",2}},badName[]={{"x\"",3}};
+    invalid([&] { (void)json(recorder,0,0,false,duplicates); });
+    invalid([&] { (void)json(recorder,0,0,true,badName); });
+    const std::array<Measurement,129> tooMany{};
+    invalid([&] { (void)json(recorder,0,0,true,tooMany); });
     const auto start = recorder.start();
     const auto submitted = recorder.ticket({1,2,3,44});
     for (uint32_t i = 1; i <= 5; ++i) recorder.sample({1,i,3,4},Kind::UploadBytes,i);
@@ -290,12 +299,28 @@ void emit() {
     std::cout << json(r,0,8) << '\n';
 }
 
+int journalJobs() {
+    using namespace cosmic;
+    failure::connect();
+    WorkBatch pool(8);
+    std::atomic_uint64_t sum{};
+    const auto lanes=pool.concurrency();
+    std::barrier start(lanes);
+    pool.run(32768,[&](size_t i) {
+        if (i<lanes) start.arrive_and_wait();
+        sum.fetch_add(i+1,std::memory_order_relaxed);
+        failure::record(failure::Phase::Sample,Kind::AssetBytes,{1,123,7,9},i);
+        failure::record(failure::Phase::Sample,Kind::GpuPass,{1,123,7,9},i);
+    });
+    require(sum==uint64_t(32768)*32769/2,"Journal changed parallel results");
+    return 0;
+}
+
 // Only this probe has a deliberate abrupt exit. No shutdown or trace flush
 // is possible. The supervisor must recover solely from committed records.
 int interruption(std::string_view command) {
     using namespace cosmic;
     Recorder recorder;
-    if (!failure::enabled()) return 74;
     Binding bound(recorder,{41,123,7,9});
     failure::signal(failure::Phase::Submitted,0,9);
     sample(Kind::UploadBytes,8388608,"private-asset-name");
@@ -330,6 +355,7 @@ int main(int argc, char** argv) {
     try {
         if (argc==2) {
             std::string_view mode(argv[1]);
+            if (mode=="--journal-jobs") return journalJobs();
             if (mode=="--journal-exit" || mode=="--journal-error" ||
                 mode=="--journal-return" || mode=="--journal-device") return interruption(mode);
         }

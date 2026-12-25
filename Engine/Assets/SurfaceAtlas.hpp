@@ -14,8 +14,16 @@ namespace cosmic {
 // every instance. Project along the triangle's dominant local axis. A texel
 // may carry several distinct surface layers: retain backs, folds and recesses.
 struct SurfaceAtlas {
+    // Share exact projection and degeneracy decisions between the bake
+    // and its work-budget validator. A negative axis denotes zero area.
+    static int projectionAxis(glm::vec3 a,glm::vec3 b,glm::vec3 c,glm::vec3& face);
     static constexpr uint32_t pageSide = 8;
     static constexpr uint32_t maxTexels = 0x00ffffff;
+    // Ordinary pages pack a 24-bit start and an 8-bit layer count per
+    // cell. When a cell needs more space, the page stores 65 consecutive
+    // sample offsets instead. Both forms use the same sample payload.
+    static constexpr uint32_t widePage = 0x80000000u;
+    static constexpr uint32_t pageAddress = widePage-1;
     struct Range {
         MeshRange mesh;
         float density; // local units to texels
@@ -26,6 +34,10 @@ struct SurfaceAtlas {
     struct Request {
         MeshRange mesh;
         float density;
+        // An unlit binding needs a range for primitive lookup, but no
+        // samples. Empty ranges follow the renderer's uncached path.
+        bool capture = true;
+        MeshTopology topology{};
     };
     // Share across concurrent bakes for one import. Scratch is returned as
     // each section finishes. The byte allowance covers all emitted ranges
@@ -48,8 +60,10 @@ struct SurfaceAtlas {
     // Imported meshes are cooked independently in mesh-local index space.
     // Validate untrusted packed addresses, then relocate only the small
     // page directories when combining a model for renderer upload.
-    void validate(std::span<const MeshRange> sections, float density, std::stop_token stop = {}) const;
-    void appendCooked(const SurfaceAtlas& mesh, uint32_t firstIndex, std::stop_token stop = {});
+    void validate(std::span<const MeshRange> sections, float density, std::stop_token stop = {},
+                  std::span<const MeshTopology> modes = {}) const;
+    void appendCooked(const SurfaceAtlas& mesh, uint32_t firstIndex, std::stop_token stop = {},
+                      std::span<const MeshTopology> modes = {});
     void save(const std::filesystem::path& path) const;
     static SurfaceAtlas load(const std::filesystem::path& path, std::span<const MeshPrimitive> primitives);
 };

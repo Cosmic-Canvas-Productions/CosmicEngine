@@ -4,6 +4,7 @@
 #endif
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <d2d1.h>
 #include <dwrite_2.h>
 #include <wrl/client.h>
 #include "Canvas.hpp"
@@ -25,64 +26,165 @@ void check(HRESULT hr,const char* operation) {
                                              " failed ("+std::to_string(hr)+")");
 }
 
+// DirectWrite's grayscale bitmap renderer silently returns empty bounds for
+// em sizes above 1,024. Keep its exact layout, advances and fallback face.
+// Only these large glyphs need outline coverage. A software Direct2D target
+// renders one clipped strip into a private top-down DIB, without a window.
+class OutlinePainter {
+    ComPtr<ID2D1Factory> factory;
+    ComPtr<ID2D1DCRenderTarget> target;
+    ComPtr<ID2D1SolidColorBrush> white;
+    struct Surface {
+        HDC dc=CreateCompatibleDC(nullptr);
+        HBITMAP image{};
+        HGDIOBJ last{};
+        ~Surface() {
+            if (dc && last) SelectObject(dc,last);
+            if (image) DeleteObject(image);
+            if (dc) DeleteDC(dc);
+        }
+    };
+public:
+    ComPtr<ID2D1PathGeometry> outline(const DWRITE_GLYPH_RUN& run) {
+        if (!factory)
+            check(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,factory.GetAddressOf()),"outline factory");
+        ComPtr<ID2D1PathGeometry> path;
+        check(factory->CreatePathGeometry(&path),"outline geometry");
+        ComPtr<ID2D1GeometrySink> sink;
+        check(path->Open(&sink),"outline sink");
+        check(run.fontFace->GetGlyphRunOutline(run.fontEmSize,run.glyphIndices,run.glyphAdvances,
+            run.glyphOffsets,run.glyphCount,run.isSideways,(run.bidiLevel&1u)!=0,sink.Get()),"glyph outlines");
+        check(sink->Close(),"close outlines");
+        return path;
+    }
+    void paint(ID2D1PathGeometry& path,float x,float y,LONG w,LONG h,std::vector<uint8_t>& alpha) {
+        if (!target) {
+            const auto properties=D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+                D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_IGNORE),96.f,96.f);
+            check(factory->CreateDCRenderTarget(&properties,&target),"outline target");
+            check(target->CreateSolidColorBrush(D2D1::ColorF(D2D1::ColorF::White),&white),"outline brush");
+        }
+        Surface surface;
+        BITMAPINFO description{};
+        auto& header=description.bmiHeader;
+        header.biSize=sizeof(BITMAPINFOHEADER);
+        header.biWidth=w;
+        header.biHeight=-h;
+        header.biPlanes=1;
+        header.biBitCount=32;
+        void* bits{};
+        if (!surface.dc || !(surface.image=CreateDIBSection(surface.dc,&description,DIB_RGB_COLORS,&bits,nullptr,0)) ||
+            !(surface.last=SelectObject(surface.dc,surface.image))) throw std::runtime_error("Cannot allocate outline surface");
+        RECT area{0,0,w,h};
+        check(target->BindDC(surface.dc,&area),"bind outline surface");
+        target->BeginDraw();
+        target->Clear(D2D1::ColorF(D2D1::ColorF::Black));
+        target->SetTransform(D2D1::Matrix3x2F::Translation(x,y));
+        target->FillGeometry(&path,white.Get());
+        check(target->EndDraw(),"paint outlines");
+        GdiFlush();
+        const auto* rgba=static_cast<const uint8_t*>(bits);
+        for (size_t i=0;i<alpha.size();++i) alpha[i]=rgba[4*i];
+    }
+};
+
 // DirectWrite shapes each label as a whole, including fallback fonts and
 // bidirectional runs. Grayscale coverage has no subpixel channel ordering.
 class Collector final : public IDWriteTextRenderer {
     std::atomic<ULONG> references{1};
     ComPtr<IDWriteFactory2> factory;
-    std::vector<uint8_t> pixels,scratch;
-    uint32_t width,height;
+    struct Run {
+        ComPtr<IDWriteGlyphRunAnalysis> analysis;
+        RECT area{};
+        ComPtr<ID2D1PathGeometry> path;
+        float x{},y{};
+    };
+    OutlinePainter large;
+    std::vector<Run> runs;
+    RECT clip;
     RECT bounds;
+    uint32_t budget;
     HRESULT error=S_OK;
 
     HRESULT draw(float x,float y,DWRITE_MEASURING_MODE measure,const DWRITE_GLYPH_RUN* run) {
         if (!run || !run->glyphCount) return S_OK;
-        ComPtr<IDWriteGlyphRunAnalysis> analysis;
-        HRESULT hr=factory->CreateGlyphRunAnalysis(run,nullptr,DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,
-            measure,DWRITE_GRID_FIT_MODE_ENABLED,DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE,x,y,&analysis);
-        if (FAILED(hr)) return hr;
-        constexpr auto type=DWRITE_TEXTURE_ALIASED_1x1;
-        RECT rect{};
-        hr=analysis->GetAlphaTextureBounds(type,&rect);
-        if (FAILED(hr)) return hr;
+        Run data;
+        auto& rect=data.area;
+        data.x=x-float(clip.left);
+        data.y=y-float(clip.top);
+        if (run->fontEmSize>1024) {
+            data.path=large.outline(*run);
+            D2D1_RECT_F box{};
+            HRESULT hr=data.path->GetBounds(nullptr,&box);
+            if (FAILED(hr)) return hr;
+            if (!(box.left<box.right && box.top<box.bottom)) return S_OK;
+            auto pixel=[](float v) { return LONG(std::clamp(v,0.f,float(1u<<24))); };
+            rect={pixel(std::floor(box.left+data.x)),pixel(std::floor(box.top+data.y)),
+                  pixel(std::ceil(box.right+data.x)),pixel(std::ceil(box.bottom+data.y))};
+        } else {
+            HRESULT hr=factory->CreateGlyphRunAnalysis(run,nullptr,DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,
+                measure,DWRITE_GRID_FIT_MODE_ENABLED,DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+                data.x,data.y,&data.analysis);
+            if (FAILED(hr)) return hr;
+            hr=data.analysis->GetAlphaTextureBounds(DWRITE_TEXTURE_ALIASED_1x1,&rect);
+            if (FAILED(hr)) return hr;
+        }
         rect.left=std::max(0L,rect.left);
         rect.top=std::max(0L,rect.top);
-        rect.right=std::min(LONG(width),rect.right);
-        rect.bottom=std::min(LONG(height),rect.bottom);
+        rect.right=std::min(clip.right-clip.left,rect.right);
+        rect.bottom=std::min(clip.bottom-clip.top,rect.bottom);
         if (rect.left>=rect.right || rect.top>=rect.bottom) return S_OK;
-        auto w=uint32_t(rect.right-rect.left),h=uint32_t(rect.bottom-rect.top);
-        scratch.resize(size_t(w)*h);
-        hr=analysis->CreateAlphaTexture(type,&rect,scratch.data(),UINT32(scratch.size()));
-        if (FAILED(hr)) return hr;
-        for (uint32_t i=0;i<h;++i) {
-            auto* dst=pixels.data()+size_t(i+uint32_t(rect.top))*width+rect.left;
-            const auto* src=scratch.data()+size_t(i)*w;
-            for (uint32_t j=0;j<w;++j) {
-                unsigned a=src[j];
-                if (!a) continue;
-                dst[j]=uint8_t(a+((255u-a)*dst[j]+127)/255);
-                LONG px=LONG(j)+rect.left,py=LONG(i)+rect.top;
-                bounds.left=std::min(bounds.left,px);
-                bounds.right=std::max(bounds.right,px+1);
-                bounds.top=std::min(bounds.top,py);
-                bounds.bottom=std::max(bounds.bottom,py+1);
-            }
-        }
+        bounds.left=std::min(bounds.left,rect.left);
+        bounds.right=std::max(bounds.right,rect.right);
+        bounds.top=std::min(bounds.top,rect.top);
+        bounds.bottom=std::max(bounds.bottom,rect.bottom);
+        runs.push_back(std::move(data));
         return S_OK;
     }
 public:
-    Collector(IDWriteFactory2* f,uint32_t w,uint32_t h)
-        :factory(f),pixels(size_t(w)*h),width(w),height(h),bounds{LONG(w),LONG(h),0,0} {}
+    Collector(IDWriteFactory2* f,TextClip c,uint32_t bytes)
+        :factory(f),clip{LONG(c.left),LONG(c.top),LONG(c.right),LONG(c.bottom)},
+         bounds{LONG(c.right),LONG(c.bottom),0,0},budget(bytes) {}
 
-    Coverage finish() const {
+    Coverage finish() {
         check(error,"coverage");
         if (bounds.left>=bounds.right || bounds.top>=bounds.bottom) return {};
-        Coverage out{uint32_t(bounds.left),uint32_t(bounds.top),uint32_t(bounds.right-bounds.left),
+        Coverage out{uint32_t(bounds.left+clip.left),uint32_t(bounds.top+clip.top),uint32_t(bounds.right-bounds.left),
                      uint32_t(bounds.bottom-bounds.top),{}};
-        out.alpha.resize(size_t(out.stride())*out.height);
-        for (uint32_t y=0;y<out.height;++y)
-            std::memcpy(out.alpha.data()+size_t(y)*out.stride(),
-                        pixels.data()+size_t(out.y+y)*width+out.x,out.width);
+        const auto size=uint64_t(out.stride())*out.height;
+        if (size>budget) throw std::length_error("Visible label ink exceeds the canvas text budget");
+        out.alpha.resize(size_t(size));
+        // The layout can be much larger than the screen. Allocate only
+        // the union of visible runs, and stream analysis in bounded strips.
+        std::vector<uint8_t> scratch;
+        bool ink=false;
+        for (const auto& run:runs) {
+            const auto w=uint32_t(run.area.right-run.area.left);
+            for (LONG top=run.area.top;top<run.area.bottom;) {
+                RECT rect=run.area;
+                rect.top=top;
+                rect.bottom=std::min(run.area.bottom,top+LONG(std::max(1u,(256u<<10)/w)));
+                const auto h=uint32_t(rect.bottom-rect.top);
+                scratch.resize(size_t(w)*h);
+                if (run.path)
+                    large.paint(*run.path.Get(),run.x-float(rect.left),run.y-float(top),LONG(w),LONG(h),scratch);
+                else check(run.analysis->CreateAlphaTexture(DWRITE_TEXTURE_ALIASED_1x1,&rect,scratch.data(),
+                           UINT32(scratch.size())),"coverage");
+                for (uint32_t i=0;i<h;++i) {
+                    auto* dst=out.alpha.data()+size_t(i+uint32_t(top-bounds.top))*out.stride()+
+                              size_t(rect.left-bounds.left);
+                    const auto* src=scratch.data()+size_t(i)*w;
+                    for (uint32_t j=0;j<w;++j) {
+                        unsigned a=src[j];
+                        if (!a) continue;
+                        dst[j]=uint8_t(a+((255u-a)*dst[j]+127)/255);
+                        ink=true;
+                    }
+                }
+                top=rect.bottom;
+            }
+        }
+        if (!ink) return {};
         return out;
     }
 
@@ -135,12 +237,20 @@ public:
 class WindowsText final : public TextEngine {
     ComPtr<IDWriteFactory2> factory;
 public:
+    bool clipsInk() const noexcept override { return true; }
     Coverage paint(std::u16string_view text,TextStyle style) override {
-        if (!style.width || !style.height || style.width>8192 || style.height>8192 ||
-            style.width*style.height>(4u<<20) || text.size()>4096 || style.flags>15 ||
-            uint32_t(style.align)>2 || !(style.size>=1 && style.size<=1024))
+        return paintVisible(text,style,{0,0,style.width,style.height},8u<<20);
+    }
+
+    Coverage paintVisible(std::u16string_view text,TextStyle style,TextClip clip,uint32_t bytes) override {
+        // A 32,768-unit canvas can scale by at most 512. These bounds keep
+        // integral coordinates exactly representable in the layout.
+        if (!style.width || !style.height || style.width>(1u<<24) || style.height>(1u<<24) ||
+            text.size()>4096 || style.flags>15 || uint32_t(style.align)>2 || !(style.size>=1 && style.size<=262144) ||
+            clip.left>clip.right || clip.right>style.width || clip.top>clip.bottom || clip.bottom>style.height ||
+            !bytes || bytes>(32u<<20))
             throw std::invalid_argument("Invalid DirectWrite label");
-        if (text.empty()) return {};
+        if (text.empty() || clip.left==clip.right || clip.top==clip.bottom) return {};
         if (!factory) {
             ComPtr<IDWriteFactory> base;
             check(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,__uuidof(IDWriteFactory),
@@ -170,7 +280,7 @@ public:
         check(factory->CreateTextLayout(chars.data(),UINT32(chars.size()),format.Get(),
               float(style.width),float(style.height),&line),"layout");
         ComPtr<Collector> output;
-        output.Attach(new Collector(factory.Get(),style.width,style.height));
+        output.Attach(new Collector(factory.Get(),clip,bytes));
         check(line->Draw(nullptr,output.Get(),0,0),"drawing");
         return output->finish();
     }

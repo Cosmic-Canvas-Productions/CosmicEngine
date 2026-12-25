@@ -16,7 +16,13 @@ internal static unsafe partial class Native
     [LibraryImport(Library)]
     internal static partial int cosmic_copy_measure(SceneCopyHandle copy,byte* bytes,uint length);
     [LibraryImport(Library)]
-    internal static partial int cosmic_copy_costs(SceneCopyHandle copy,out StreamCosts output);
+    internal static partial int cosmic_copy_route_costs(SceneCopyHandle copy,byte* routes,uint length,out StreamCosts output);
+    [LibraryImport(Library)]
+    internal static partial int cosmic_copy_character_scripts(SceneCopyHandle copy,ulong* scripts,uint count,
+        PoolRule* pools,uint poolCount,uint known);
+    [LibraryImport(Library)]
+    internal static partial int cosmic_copy_character_estimate(SceneCopyHandle copy,out PoseEstimate estimate,
+        out uint needed,out uint ordinal);
 }
 
 // One frozen provider, one live scene and one saved scene at a time.
@@ -26,12 +32,32 @@ internal sealed unsafe class StreamMeasure : IDisposable
     private readonly SceneCopyHandle copy;
     private readonly CancellationToken cancel;
     private readonly CancellationTokenRegistration registration;
+    internal bool Character { get; }
+    internal bool KnownScripts { get; }
 
-    internal StreamMeasure(SceneCopyHandle snapshot,CancellationToken cancel)
+    internal StreamMeasure(SceneCopyHandle snapshot,CancellationToken cancel,bool character,AnimationLayout? layout)
     {
         this.cancel=cancel;
         copy=snapshot;
+        Character=character;
+        KnownScripts=layout!=null;
+        if (character || layout is { Pools.Length:>0 })
+        {
+            var controllers=layout?.Controllers ?? [];
+            var definitions=layout?.Pools ?? [];
+            fixed (ulong* scripts=controllers)
+            fixed (Native.PoolRule* pools=definitions)
+                Check(Native.cosmic_copy_character_scripts(copy,scripts,(uint)controllers.Length,pools,
+                    (uint)definitions.Length,KnownScripts ? 1u : 0u));
+        }
         registration=cancel.UnsafeRegister(static value=>Native.cosmic_copy_cancel((SceneCopyHandle)value!),copy);
+    }
+
+    internal CharacterCapacity Capacity(out uint ordinal)
+    {
+        Check(Native.cosmic_copy_character_estimate(copy,out var estimate,out uint minimum,out ordinal));
+        return new(minimum,estimate.Slots,estimate.Controllers,estimate.Upload,estimate.Solver,
+                   estimate.Vertices,estimate.Indices,estimate.Sections,estimate.RemappedJoints);
     }
 
     internal void Edited()
@@ -63,11 +89,14 @@ internal sealed unsafe class StreamMeasure : IDisposable
         finally { ArrayPool<byte>.Shared.Return(buffer); }
     }
 
-    internal Native.StreamCosts Read()
+    internal Native.StreamCosts Read(ReadOnlySpan<byte> routes=default)
     {
         cancel.ThrowIfCancellationRequested();
-        Check(Native.cosmic_copy_costs(copy,out var result));
-        return result;
+        fixed (byte* matrix=routes)
+        {
+            Check(Native.cosmic_copy_route_costs(copy,matrix,(uint)routes.Length,out var result));
+            return result;
+        }
     }
 
     private void Check(int code)
@@ -94,14 +123,19 @@ public sealed unsafe partial class Project
         }
     }
 
-    internal StreamMeasure MeasureModels(Revision expected,CancellationToken cancel)
+    internal StreamMeasure MeasureModels(Revision expected,CancellationToken cancel,AnimationLayout? compiled=null)
     {
         cancel.ThrowIfCancellationRequested();
         var copy=BeginBuildCopy(expected);
         try
         {
             CompleteDocument(copy,cancel);
-            return new(copy,cancel);
+            lock (gate)
+            {
+                if (compiled==null && dispatcher.HasAssembly)
+                    compiled=new(dispatcher.AnimationTypes,dispatcher.PoolRules);
+                return new(copy,cancel,Character!=null,compiled);
+            }
         }
         catch { copy.Dispose(); throw; }
     }

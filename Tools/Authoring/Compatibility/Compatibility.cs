@@ -63,18 +63,24 @@ internal sealed record Compatibility(string Status,string Operation,string Reaso
             if (pin.Policy=="development" && !pin.Matches(selected))
                 return Result("review-required","A development association requires an explicit local selection",
                     "Check the associated checkout or plan an upgrade copy",upgrade:true);
-            if (!pin.Matches(selected) && !pin.AllowsPatch(selected))
+            if (!pin.Matches(selected) && !pin.AllowsBuild(selected) && !pin.AllowsPatch(selected))
                 return Result("migration-required","The exact preferred installation is different",
                     "Locate the pinned engine or plan an upgrade copy",upgrade:true);
         }
         if (project.ApiHash!=selected.ApiHash)
             return Result("rebuild-required","The script API fingerprint differs",
                 "Compile and validate a separate upgrade copy",upgrade:true);
+        if (project.UiHash!=null && project.UiHash!=selected.UiHash && selected.Engine!=null)
+            return Result("rebuild-required","The project UI assembly differs from this kit",
+                "Review a copy replacing both project APIs",upgrade:true);
         if (pin==null)
             return Result("compatible","Legacy project, matching API and supported metadata",
                 "Confirm trust before loading code. A reviewed copy can pin this kit",open:true,upgrade:true);
         if (pin.Matches(selected))
             return Result("exact","The pin, API and declared requirements match","Confirm trust before opening",open:true);
+        if (pin.AllowsBuild(selected))
+            return Result("compatible","The engine matches. The installation differs in template art or packaging metadata",
+                "Confirm trust before opening",open:true,upgrade:true);
         return Result("compatible","Explicitly allowed validated patch","Review a copy before changing the association",
             open:true,upgrade:true);
     }

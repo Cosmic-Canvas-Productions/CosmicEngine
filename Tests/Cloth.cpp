@@ -20,6 +20,40 @@ void rejects(auto call) {
     throw std::runtime_error("Invalid cloth input accepted");
 }
 
+void membrane() {
+    // A nonrectangular strip with unequal triangles and a folded tip.
+    const std::array<vec3,5> bind{{{0,0,0},{.4f,0,0},{0,-.4f,0},{.38f,-.5f,.03f},{.08f,-.7f,.13f}}};
+    const std::array<uint32_t,9> faces{0,1,2,2,3,1,2,3,4};
+    const std::array<uint8_t,5> pinned{1,1,0,0,0};
+    ClothPatch sheet(bind,faces,pinned);
+    const vec3 calm{}, wind{0,0,2};
+    for (unsigned i=0;i<60;++i) sheet.advance({&calm,1},calm);
+    for (size_t i=0;i<bind.size();++i)
+        check(glm::distance(sheet.positions()[i],bind[i])<1e-5f,"Rest folds changed without an applied force");
+    const ClothSphere ball{bind[4],.08f};
+    const ClothPlane wall{{0,0,1},-.04f};
+    auto play=[&] {
+        sheet.reset();
+        auto targets=bind;
+        for (unsigned i=0;i<480;++i) {
+            targets[0].y=targets[1].y=std::sin(float(i)*.01f)*.08f;
+            sheet.advance({&wind,1},{0,-9.81f,0},{&wall,1},{&ball,1},targets);
+            const auto ps=sheet.positions();
+            check(ps[0]==targets[0] && ps[1]==targets[1],"Moving cloth anchors drifted");
+            for (auto v:ps.subspan(2))
+                check(glm::distance(v,ball.center)>=ball.radius-1e-6f && glm::length(v)<2,"Cloth sphere contact or stability failure");
+        }
+        check(sheet.positions()[4].z>bind[4].z,"No response to transverse air");
+        return std::vector<vec3>(sheet.positions().begin(),sheet.positions().end());
+    };
+    check(play()==play(),"Triangulated cloth replay changed");
+    rejects([&] { ClothPatch invalid(bind,faces,std::span(pinned).first(3)); });
+    rejects([&] { auto bad=faces;bad[7]=19;ClothPatch invalid(bind,bad,pinned); });
+    rejects([&] { auto bad=faces;bad[6]=1;bad[7]=3;bad[8]=2;ClothPatch invalid(bind,bad,pinned); });
+    rejects([&] { const ClothSphere invalid{bind[0],0};sheet.advance({&calm,1},calm,{},{&invalid,1}); });
+    rejects([&] { sheet.advance({&calm,1},calm,{},{},std::span(bind).first(1)); });
+}
+
 void pressure() {
     // At rest on a flat sheet, each free vertex has a lumped mass
     // proportional to its projected triangle area. Test normal pressure
@@ -97,6 +131,7 @@ void lattice() {
 int main() {
     try {
         pressure();
+        membrane();
         lattice();
     } catch (const std::exception& e) {
         std::cerr << "Cloth test failed: " << e.what() << '\n';

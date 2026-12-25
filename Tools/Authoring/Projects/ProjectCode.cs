@@ -9,11 +9,27 @@ internal sealed record CodeIndex(string Digest,IReadOnlyList<ScriptFile> Files,b
 internal sealed record ScriptText(string Path,string Digest,string Text);
 internal sealed record ScriptDraft(string Path,string Digest,string Id,string Type);
 internal sealed record ScriptSave(string Path,string Digest,string? Warning);
+internal enum GeneratedSource { None, Screen, Timeline }
 
 // Commands accept the exact relative file names listed by Capture. No caller
 // can use a relative path to select another directory, manifest or assembly.
 internal sealed partial class GameWorkspace
 {
+    internal const string TimelineMarker="// Cosmic timeline 1";
+    internal static GeneratedSource Generator(string text)
+    {
+        var source=text.AsSpan().TrimStart('\ufeff').TrimStart();
+        if (source.StartsWith(ScreenFiles.Marker,StringComparison.Ordinal)) return GeneratedSource.Screen;
+        if (source.StartsWith(TimelineMarker+" ",StringComparison.Ordinal)) return GeneratedSource.Timeline;
+        return GeneratedSource.None;
+    }
+
+    internal static string GeneratedHint(GeneratedSource source)=>source switch
+    {
+        GeneratedSource.Timeline=>"Generated timeline controller. Open its take in Timeline to publish changes.",
+        GeneratedSource.Screen=>"Generated screen. Publish changes in UI Designer or use a separate partial class.",
+        _=>throw new ArgumentOutOfRangeException(nameof(source))
+    };
     internal const int MaximumScripts=1024, MaximumCodeBytes=1024*1024;
     private const int SourceBudget=32*1024*1024;
     // The local lease serializes updates across Studio windows, including
@@ -172,7 +188,7 @@ internal sealed partial class GameWorkspace
     {
         CheckName(name);
         string relative="Scripts/"+name+".cs";
-        if (expected!=null) return WriteScript(relative,expected,text,cancel,check);
+        if (expected!=null) return WriteSource(relative,expected,text,cancel,check,true);
         if (text.Length>MaximumCodeBytes || text.Contains('\0') || Utf8.GetByteCount(text)>MaximumCodeBytes)
             throw new InvalidDataException("A generated component may use up to 1 MiB of UTF-8 C# source");
         using var lease=Lease();
@@ -187,7 +203,10 @@ internal sealed partial class GameWorkspace
         return new(relative,created.Digest,null);
     }
 
-    internal ScriptSave WriteScript(string relative,string expected,string text,CancellationToken cancel=default,Action? check=null)
+    internal ScriptSave WriteScript(string relative,string expected,string text,CancellationToken cancel=default,Action? check=null)=>
+        WriteSource(relative,expected,text,cancel,check,false);
+
+    private ScriptSave WriteSource(string relative,string expected,string text,CancellationToken cancel,Action? check,bool generated)
     {
         if (text.Length>MaximumCodeBytes || text.Contains('\0') || Utf8.GetByteCount(text)>MaximumCodeBytes)
             throw new InvalidDataException("Expected up to 1 MiB of UTF-8 C# source");
@@ -198,6 +217,15 @@ internal sealed partial class GameWorkspace
         var existing=ReadFile(path,MaximumCodeBytes);
         if (expected!=entry.Digest || entry.Digest!=Convert.ToHexString(SHA256.HashData(existing)))
             throw new IOException("The script changed on disk. Read it again");
+        var prior=Generator(Utf8.GetString(existing));
+        var next=Generator(text);
+        if (generated)
+        {
+            if (prior==GeneratedSource.None || prior!=next)
+                throw new InvalidDataException("The generated component no longer matches its publisher.");
+        }
+        else if (prior!=GeneratedSource.None || next!=GeneratedSource.None)
+            throw new InvalidOperationException(GeneratedHint(prior==GeneratedSource.None ? next : prior));
         // Preserve the original BOM and never normalize line endings here.
         int prefix=existing.AsSpan().StartsWith(Encoding.UTF8.Preamble) ? Encoding.UTF8.Preamble.Length : 0;
         int length=prefix+Utf8.GetByteCount(text);

@@ -25,6 +25,15 @@ internal sealed partial class WorldView : IDisposable
     internal double LastTransferMs {get; private set;}
     internal FrameDelivery Delivery {get; private set;}
     internal event Action<WorldView>? Presented;
+    // The gizmo can change without another GPU frame. Signal only after
+    // drawing the overlay against the selected object's current revision.
+    internal event Action<ulong>? SelectionRecorded;
+    private void RecordedSelection(ulong id)=>SelectionRecorded?.Invoke(id);
+    internal event Action<long> ImageRecorded
+    {
+        add=>image.Recorded+=value;
+        remove=>image.Recorded-=value;
+    }
     internal event Action<Exception>? RenderFailed;
     internal Tool Mode {get; private set;}=Tool.Move;
     internal bool Snap {get; private set;}
@@ -36,6 +45,8 @@ internal sealed partial class WorldView : IDisposable
     private bool extendPick;
     private readonly FrameImage image=new(){Stretch=Stretch.Uniform};
     private readonly TextBlock loading=Label("Preparing Vulkan…",13,Muted);
+    private readonly TextBlock lightNote=Label("",13,Brush("#ffda94"));
+    internal bool LightBudgetExceeded=>lightNote.IsVisible;
     private readonly TextBlock info=Label("",12,Muted);
     private readonly StackPanel tools=Row();
     private readonly StackPanel viewMenus=Row();
@@ -45,18 +56,27 @@ internal sealed partial class WorldView : IDisposable
     private Revision pickStamp;
     private Manipulator? gesture;
     private DragPose preview,shownPreview;
-    private string? gestureRevision;
+    private TransformSelection? gestureTargets;
+    private DragPose[]? previewRoots;
     private UiTarget[] targets=[];
     private int buttons;
     private long statsTime;
 
-    internal WorldView(Session session,RenderQueue queue,string id,bool game)
+    internal WorldView(Session session,RenderQueue queue,string id,bool game,ProjectPane? browser=null)
     {
         (this.session,this.queue,Id,Game)=(session,queue,id,game);
         channel=new(Present,Fail);
         overlay=new(this){IsHitTestVisible=false};
         loading.HorizontalAlignment=HorizontalAlignment.Center;
-        Area=new Grid { Background=Black,ClipToBounds=true,Focusable=true,Children={image,overlay,loading} };
+        lightNote.IsVisible=false;
+        lightNote.IsHitTestVisible=false;
+        lightNote.TextWrapping=TextWrapping.Wrap;
+        lightNote.VerticalAlignment=VerticalAlignment.Top;
+        lightNote.HorizontalAlignment=HorizontalAlignment.Center;
+        lightNote.Background=Brush("#35281c");
+        lightNote.Padding=new(10,6);
+        lightNote.Margin=new(8);
+        Area=new Grid { Background=Black,ClipToBounds=true,Focusable=true,Children={image,overlay,loading,lightNote} };
         var toolstrip=new ScrollViewer
         {
             Content=tools,HorizontalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Hidden,
@@ -67,16 +87,32 @@ internal sealed partial class WorldView : IDisposable
         bar.Margin=new(6,0,10,0);
         Root=Down("40,*",Surface(bar,PanelBg),Area);
         InputSetup();
-        if (!game) AssetTarget();
+        if (!game) AssetTarget(browser);
         Toolbar();
         Area.PointerPressed+=DownPointer;
         Area.PointerMoved+=MovePointer;
         Area.PointerReleased+=UpPointer;
-        Area.PointerCaptureLost+=(_,_)=>CancelGesture();
+        Area.PointerCaptureLost+=(_,_)=>{ReleaseGamePointer(); CancelGesture();};
         Area.LostFocus+=(_,_)=>ReleaseInput();
         Area.KeyDown+=(_,e)=>KeyEvent(e,true);
         Area.KeyUp+=(_,e)=>KeyEvent(e,false);
-        if (!Game)
+        if (Game)
+        {
+            Area.PointerWheelChanged+=(_,e)=>
+            {
+                if (!Capturing) return;
+                GameMotion(e.GetPosition(Area));
+                session.Player.Stream.Wheel(new((float)e.Delta.X,(float)e.Delta.Y));
+                e.Handled=true;
+            };
+            Area.TextInput+=(_,e)=>
+            {
+                if (!Capturing || string.IsNullOrEmpty(e.Text)) return;
+                session.Player.Stream.Text(e.Text);
+                e.Handled=true;
+            };
+        }
+        else
         {
             Area.PointerWheelChanged+=CameraWheel;
             // End camera input before Avalonia turns a right release into
@@ -86,9 +122,10 @@ internal sealed partial class WorldView : IDisposable
         }
         Root.AttachedToVisualTree+=(_,_)=>Dispatch.UIThread.Post(Schedule,DispatcherPriority.Loaded);
         Root.PropertyChanged+=(_,e)=>{ if (e.Property==Visual.IsVisibleProperty) Schedule(); };
-        Area.SizeChanged+=(_,_)=>{ CancelGesture(); overlay.InvalidateVisual(); Schedule(); };
+        Area.SizeChanged+=(_,_)=>{ MonitorRate(); CancelGesture(); overlay.InvalidateVisual(); Schedule(); };
         session.Tick+=Schedule;
         session.LightingChanged+=LightChanged;
+        session.ParticlesChanged+=ParticlesChanged;
         if (game) session.TransformChanged+=GameTransformChanged;
         if (!Game) session.VisibilityChanged+=OnVisibility;
         session.Changed+=OnChanged;
@@ -145,7 +182,7 @@ internal sealed partial class WorldView : IDisposable
             // an idle publication, including both sides of a comparison.
             bool keep=(!Game || PathSamples!=0) && Loaded && !Failed && !dirty && !cut && !MorePaths && Displayed==CameraVersion &&
                 pick==null && gesture==null && shownPreview.Object==0 && Audition==null &&
-                session.LightPreview==null && session.OnlySelectionChanged(Shown.Stamp) &&
+                session.LightPreview==null && session.EmitterPreview==null && session.OnlySelectionChanged(Shown.Stamp) &&
                 channel.AcceptSelection(Shown.Stamp,session.State.Revision,Displayed);
             if (keep) Shown=Shown with {Stamp=session.State.Revision};
             else dirty=true;
@@ -167,6 +204,15 @@ internal sealed partial class WorldView : IDisposable
             Dispatch.UIThread.Post(Schedule,DispatcherPriority.Render);
             return;
         }
+        Schedule();
+    }
+
+    private void ParticlesChanged()
+    {
+        if (Settings.Shading!=Shading.Lit || disposed) return;
+        ++CameraVersion;
+        if (session.EmitterPreview==null) epoch=CameraVersion;
+        dirty=true;
         Schedule();
     }
 
@@ -247,10 +293,12 @@ internal sealed partial class WorldView : IDisposable
         if (state.Playing || transform.Expected!=state.Revision) transform=default;
         var light=!state.Playing && Settings.Shading==Shading.Lit && session.LightPreview?.Stamp==state.Revision
             ? session.LightPreview : null;
+        var particles=!state.Playing && Settings.Shading==Shading.Lit && session.EmitterPreview?.Stamp==state.Revision
+            ? session.EmitterPreview : null;
         // A single, unrelated path sample on each mouse move is noisy and
         // cannot converge. Preview the actual gesture in real time, then
         // resume the requested target once the last edit is published.
-        bool interactive=PathGoal!=0 && (movingCamera || transform.Object!=0 || light!=null);
+        bool interactive=PathGoal!=0 && (movingCamera || transform.Object!=0 || light!=null || particles!=null);
         bool compare=PathGoal!=0 && PrepareComparison(interactive);
         bool trace=PathGoal!=0 && !interactive && !compare;
         // Only a probe served directly from the display leaves history intact.
@@ -259,25 +307,27 @@ internal sealed partial class WorldView : IDisposable
             (channel.Request.Draw.Flags&DisplayRequest.Reference)!=0;
         bool reset=cut || Shown.Stamp.Generation!=state.Revision.Generation || trace && !refine;
         bool snapshot=state.Playing ? !session.Player.Stream.Running : finishLighting || compare;
-        var camera=Game && transform.Object!=0 ? source?.dragCamera?.At(transform.Local) : Orbit;
+        var camera=Orbit;
         uint flags=(snapshot ? DisplayRequest.Snapshot : 0u) | (camera!=null ? DisplayRequest.Free : 0u) |
             (pick!=null && pendingProbe?.Box==null ? DisplayRequest.Pick : 0u) | (reset ? DisplayRequest.Cut : 0u) |
             (Settings.Parallel ? DisplayRequest.Orthographic : 0u);
-        if (!state.Playing && Settings.Shading==Shading.Lit && light==null) flags|=DisplayRequest.SettleLighting;
-        if (trace) flags|=DisplayRequest.Reference;
+        if (!state.Playing && Settings.Shading==Shading.Lit && light==null && particles==null) flags|=DisplayRequest.SettleLighting;
+        bool tracePlay=state.Playing && Settings.TraceInPlay && SupportsReference;
+        if (trace || tracePlay) flags|=DisplayRequest.Reference;
         flags|=(uint)LightingGroup<<(int)DisplayRequest.LightGroupShift;
         // Live cuts get the same single submission as Player. Resolving a
         // frozen tick eight times delays every Play start and level change.
         bool live=state.Playing && !snapshot;
         var request=new DisplayRequest((uint)renderWidth,(uint)renderHeight,flags,
             trace ? (refine ? PathBatch() : 1u) :
-            Settings.Shading!=Shading.Lit || light!=null || interactive || live ? 1u :
+            Settings.Shading!=Shading.Lit || light!=null || particles!=null || interactive || live || tracePlay ? 1u :
             reset || snapshot ? 8u :
             Navigating || transform.Object!=0 ? 1u : 3u,camera.GetValueOrDefault(),pick.GetValueOrDefault());
         var pose=!state.Playing && gesture==null && Audition?.Root.Expected==state.Revision ? Audition : null;
         queue.Submit(channel,new(request,state.Revision,CameraVersion,Game,pose?.Root ?? transform,Settings.Style|(profiling ? 65536u : 0),extendPick,
-            pickSequence,pendingProbe,state.Playing ? null : excluded,pose,Lighting:light,Accumulate:refine,
-            RefreshComparison:compare),reuseHidden:true,retainDisplay:retainDisplay);
+            pickSequence,pendingProbe,state.Playing ? null : excluded,pose,Lighting:light,Particles:particles,Accumulate:refine,
+            RefreshComparison:compare,GestureRoots:pose==null && transform.Object!=0 ? source?.previewRoots : null),
+            reuseHidden:true,retainDisplay:retainDisplay);
         pendingProbe=null;
         cut=dirty=finishLighting=false;
         pick=null;
@@ -352,12 +402,19 @@ internal sealed partial class WorldView : IDisposable
         else CopyFrame(result);
         LastDrawMs=result.DrawMs;
         Shown=frame;
+        var readings=result.Readings;
+        bool excess=readings.RequiredLights>readings.LightCapacity;
+        if (excess)
+            lightNote.Text=$"Local lighting off. This level needs {readings.RequiredLights} of {readings.LightCapacity} slots. "+
+                "Reduce point lights, spotlights or emitting materials.";
+        lightNote.IsVisible=excess;
         shownPreview=request.Gesture;
         DisplayedPose=request.Pose;
         Displayed=request.Camera;
         loading.IsVisible=false;
         Delivery=new(request.World.Tick,current.Revision.Tick,FrameLimit,result.WaitMs,result.PublishMs,
-                     result.DispatchMs,image.Paints,image.Replaced,image.LastPaintMs,result.Retained,image.Transfer);
+                     result.DispatchMs,image.Paints,image.Replaced,image.LastPaintMs,result.Retained,image.Transfer,
+                     CadenceFor(current,frame.Stamp,running));
         if (Presentations==0) FirstPresented=LastPresented;
         ++Presentations;
         CountPaths(result);
@@ -403,9 +460,11 @@ internal sealed partial class WorldView : IDisposable
         return new((size.Width-w*scale)/2,(size.Height-h*scale)/2,w*scale,h*scale);
     }
 
-    internal void SetCamera(Pose? pose,bool reset=true)
+    internal void SetCamera(Pose? pose,bool reset=true,ViewClips? original=null)
     {
         if (Game && pose!=null) throw new InvalidOperationException("Choose a Scene view.");
+        if (pose is {} value && !ViewState.CanStore(value,original))
+            throw new InvalidOperationException("Choose a Scene view with distinct points, a valid lens and coordinates within ±100 million.");
         if (pose==null && Settings.Parallel)
         {
             Settings=Settings with {Parallel=false,Shading=Shading.Lit};
@@ -417,6 +476,7 @@ internal sealed partial class WorldView : IDisposable
             if (Navigating) ShowNavigation();
             else modeBox.IsVisible=false;
         }
+        originalClips=pose==null ? null : original;
         Orbit=pose;
         InvalidateView(reset);
     }
@@ -441,9 +501,11 @@ internal sealed partial class WorldView : IDisposable
         if (!Loaded || Game) return null;
         if (Orbit!=null) return Orbit;
         var pose=Shown.Camera;
+        if (!ViewState.CanStore(pose)) return null;
         var forward=Vector3.Normalize(pose.Target-pose.Eye);
         float depth=Vector3.Dot(-pose.Eye,forward);
-        return pose with {Target=pose.Eye+forward*(depth<.2f ? 5 : depth)};
+        var pivot=pose with {Target=pose.Eye+forward*(depth<.2f ? 5 : depth)};
+        return ViewState.CanStore(pivot) ? pivot : pose;
     }
     internal void FrameSelected()
     {
@@ -462,22 +524,66 @@ internal sealed partial class WorldView : IDisposable
                 max=Vector3.Max(max,bounds.HasGeometry ? bounds.Maximum : point);
             }
         }
-        var center=(min+max)*.5f;
+        var center=min*.5f+max*.5f;
         float size=Vector3.Distance(max,min)*.5f;
-        if (size<.01f) size=1;
-        float angle=Math.Min(pose.Fov*.5f,MathF.Atan(MathF.Tan(pose.Fov*.5f)*renderWidth/renderHeight));
-        float distance=Math.Clamp(1.12f*size/MathF.Sin(angle),.25f,115);
-        SetCamera(pose with {Eye=center+Vector3.Normalize(pose.Eye-pose.Target)*distance,Target=center});
+        if (!(size>0)) size=1;
+        float aspect=(float)renderWidth/renderHeight;
+        float tangent=MathF.Tan(pose.Fov*.5f)*pose.Fit(aspect)*Math.Min(aspect,1);
+        float distance=1.12f*size/MathF.Sin(MathF.Atan(tangent));
+        float height=pose.OrthographicHeight>0 ? 2*distance*MathF.Tan(.5f*pose.Fov) : 0;
+        var framed=pose with {Eye=center+Vector3.Normalize(pose.Eye-pose.Target)*distance,Target=center,
+            OrthographicHeight=height};
+        if (!SetDistance(framed,.5f*(distance-size),1.2f*(distance+size),reset:true))
+            session.Report("Selection is outside the Scene camera range. The previous view is unchanged.");
     }
 
     private static Vector2 Cursor(Point point)=>new((float)point.X,(float)point.Y);
-    internal int ButtonAt(Point point)
+    internal int ButtonAt(Point point)=>ControlAt(point)?.Action ?? 0;
+    internal UiControl? ControlAt(Point point)
     {
         if (!Game || !Loaded || !session.State.Playing || Displayed!=CameraVersion ||
-            Shown.Stamp.Generation!=session.Project.State.Revision.Generation) return 0;
+            Shown.Stamp.Generation!=session.Project.State.Revision.Generation) return null;
         var uv=UV(point);
-        if (!(uv.X>=0 && uv.Y>=0 && uv.X<1 && uv.Y<1)) return 0;
-        return UiTarget.Hit(targets.AsSpan(0,buttons),renderWidth,renderHeight,uv.X*renderWidth,uv.Y*renderHeight);
+        if (!(uv.X>=0 && uv.Y>=0 && uv.X<1 && uv.Y<1)) return null;
+        return UiTarget.Find(targets.AsSpan(0,buttons),renderWidth,renderHeight,uv.X*renderWidth,uv.Y*renderHeight);
+    }
+
+    private int gameButtons;
+    private Vector2? priorPointer;
+    private void GameMotion(Point point)
+    {
+        var current=UV(point);
+        var scale=Math.Min(renderWidth/GameUI.Width,renderHeight/GameUI.Height);
+        if (!(scale>0 && float.IsFinite(current.X) && float.IsFinite(current.Y))) return;
+        var delta=(current-(priorPointer ?? current))*new Vector2(renderWidth/scale,renderHeight/scale);
+        priorPointer=current;
+        session.Player.Stream.Motion(current,delta);
+    }
+    // Avalonia can report a change to the second button of a chord as movement.
+    // Reconcile all five states instead of inferring the release from the first press.
+    internal static int MouseMask(PointerPointProperties p)=>
+        (p.IsLeftButtonPressed ? 1 : 0)|(p.IsMiddleButtonPressed ? 2 : 0)|(p.IsRightButtonPressed ? 4 : 0)|
+        (p.IsXButton1Pressed ? 8 : 0)|(p.IsXButton2Pressed ? 16 : 0);
+
+    private void GameButtons(int next,Point point)
+    {
+        int changed=gameButtons^next;
+        for (int i=0;i<5;i++)
+        {
+            int bit=1<<i;
+            if ((changed&bit)==0) continue;
+            bool down=(next&bit)!=0;
+            session.Player.Stream.Pointer(Shown.Stamp.Generation,i+1,down,
+                i==0 && down ? ControlAt(point) : null);
+        }
+        gameButtons=next;
+    }
+
+    private void ReleaseGamePointer()
+    {
+        if (!Game) return;
+        if (Capturing && gameButtons!=0) GameButtons(0,default);
+        gameButtons=0;
     }
 
     private void DownPointer(object? sender,PointerPressedEventArgs e)
@@ -503,9 +609,8 @@ internal sealed partial class WorldView : IDisposable
             CaptureGame();
             if (!Capturing || !session.Player.Stream.Running || Displayed!=CameraVersion ||
                 Shown.Stamp.Generation!=session.Project.State.Revision.Generation) return;
-            int button=props.IsLeftButtonPressed ? ButtonAt(anchor) : 0;
-            if (button!=0) session.Player.Stream.Tap(Shown.Stamp.Generation,button);
-            else session.Player.Stream.Key(props.IsLeftButtonPressed ? 512u : props.IsMiddleButtonPressed ? 513u : 514u,true);
+            GameMotion(anchor);
+            GameButtons(MouseMask(props),anchor);
         }
         // Resolve camera modifiers before picking, snapping or hit-testing a handle.
         else if (BeginNavigation(e,props,anchor)) {e.Handled=true;return;}
@@ -522,20 +627,19 @@ internal sealed partial class WorldView : IDisposable
                 extendPick=(e.KeyModifiers&(KeyModifiers.Control|KeyModifiers.Shift))!=0;
                 BoxBegin(anchor);
             }
-            else if (Settings.Handles && overlay.Hit(Cursor(anchor)) is int axis && session.Selection.Count==1)
+            else if (Settings.Handles && overlay.Hit(Cursor(anchor)) is int axis)
             {
                 session.Try(()=>
                 {
                     lock (session.Tools.Commands)
                     {
                         if (Shown.Stamp!=session.Project.State.Revision) return;
-                        var item=session.Project.Find(session.Selection[^1]);
-                        if (Mode==Tool.Scale && item.Body!=null) throw new InvalidOperationException("A rigid root needs unit scale.");
-                        var parent=item.Parent==0 ? Matrix4x4.Identity : session.Project.Find(item.Parent).World;
-                        dragCamera=MovingCamera(item,parent);
-                        gesture=new(overlay.Camera,item,parent,Mode,axis,Cursor(anchor),Settings.LocalMove);
-                        gestureRevision=session.Tools.Status().Revision;
+                        var targets=new TransformSelection(session,Mode);
+                        var item=targets.Active;
+                        gesture=new(overlay.Camera,item,targets.Parent,Mode,axis,Cursor(anchor),Settings.LocalMove,targets.Objects.Length>1);
+                        gestureTargets=targets;
                         preview=new(Shown.Stamp,item.Id,item.Local);
+                        previewRoots=targets.Objects.Length>1 ? targets.Transform(Matrix4x4.Identity,Mode) : null;
                     }
                 });
             }
@@ -555,6 +659,12 @@ internal sealed partial class WorldView : IDisposable
     private void MovePointer(object? sender,PointerEventArgs e)
     {
         var current=e.GetPosition(Area);
+        if (Game && Capturing)
+        {
+            GameMotion(current);
+            if (gameButtons!=0) GameButtons(MouseMask(e.GetCurrentPoint(Area).Properties),current);
+            return;
+        }
         if (boxStart!=null)
         {
             boxCursor=current;
@@ -570,6 +680,7 @@ internal sealed partial class WorldView : IDisposable
             if (local!=preview.Local)
             {
                 preview=preview with {Local=local};
+                if (previewRoots!=null) previewRoots=gestureTargets!.Transform(gesture.WorldDelta,Mode);
                 ++CameraVersion;
                 dirty=true;
                 Schedule();
@@ -589,20 +700,25 @@ internal sealed partial class WorldView : IDisposable
         if (boxStart!=null) _=session.TryAsync(()=>BoxEnd(e.GetPosition(Area),extendPick));
         if (gesture!=null)
         {
-            var target=preview;
-            var revision=gestureRevision!;
+            var targets=gestureTargets!;
+            var poses=previewRoots ?? [preview];
             EndTransform();
             session.Try(()=>
             {
-                var item=session.Project.Find(target.Object);
-                if (target.Local!=item.Local)
-                    session.Edit((tools,_)=>tools.TransformBatch(revision,
-                        [new(item.Id.ToString(),item.Parent.ToString(),EditService.Matrix(target.Local))]));
+                var changes=targets.Changes(poses);
+                if (changes.Length!=0)
+                    session.Edit((tools,_)=>tools.TransformBatch(targets.Revision,changes));
             });
             Schedule();
         }
-        if (Capturing) session.Player.Stream.Key(e.InitialPressMouseButton switch
-            {MouseButton.Left=>512u,MouseButton.Middle=>513u,_=>514u},false);
+        if (Capturing)
+        {
+            var point=e.GetPosition(Area);
+            GameMotion(point);
+            GameButtons(MouseMask(e.GetCurrentPoint(Area).Properties),point);
+            e.Handled=true;
+            if (gameButtons!=0) return;
+        }
         actionBox.IsVisible=false;
         e.Pointer.Capture(null);
     }
@@ -621,6 +737,8 @@ internal sealed partial class WorldView : IDisposable
     {
         if (Capturing)
         {
+            gameButtons=0;
+            priorPointer=null;
             session.InputOwner=null;
             session.Controllers?.Release();
             session.Player.Stream.Cancel();
@@ -664,7 +782,7 @@ internal sealed partial class WorldView : IDisposable
         }
         e.Handled=true;
     }
-    private static uint Source(Key key)=>key switch
+    internal static uint Source(Key key)=>key switch
     {
         >=Key.A and <=Key.Z=>4u+(uint)(key-Key.A),
         >=Key.D1 and <=Key.D9=>30u+(uint)(key-Key.D1),
@@ -685,7 +803,7 @@ internal sealed partial class WorldView : IDisposable
         internal CameraPlane Camera {get; private set;}
         internal int? Hit(Vector2 pointer)
         {
-            if (drawnCamera!=view.Displayed || view.session.Selection.Count!=1 || handleObject!=view.session.Selection[0])
+            if (drawnCamera!=view.Displayed || handleObject==0 || handleObject!=view.session.Selection.LastOrDefault())
                 return null;
             if (view.Mode is Tool.Move or Tool.Scale && center is {} p && Vector2.DistanceSquared(p,pointer)<64) return -1;
             float closest=6;
@@ -709,7 +827,7 @@ internal sealed partial class WorldView : IDisposable
             var region=view.Region();
             if (region.Height<=0) return;
             using var clip=dc.PushClip(region);
-            Camera=new(view.Shown.Camera,Cursor(region.Center),(float)region.Height,view.Settings.Parallel);
+            Camera=new(view.Shown.Camera,Cursor(region.Center),(float)region.Height,view.Settings.Parallel,(float)region.Width);
             if (view.Settings.Grid) DrawGrid(dc);
             if (view.Settings.Axes) DrawAxes(dc,region);
             if (view.boxStart is {} start)
@@ -739,12 +857,18 @@ internal sealed partial class WorldView : IDisposable
                 if (view.gesture!=null && view.shownPreview.Object==item.Id)
                     world=view.shownPreview.Local*(item.Parent==0 ? Matrix4x4.Identity : s.Project.Find(item.Parent).World);
             }
+            DrawSelection(dc,item,world,profile);
+            view.RecordedSelection(item.Id);
+        }
+
+        private void DrawSelection(DrawingContext dc,SceneObject item,Matrix4x4 world,Tools.LightProfile profile)
+        {
             if (view.Settings.Guides) DrawGuides(dc,item,world,profile);
             if (view.Settings.Guides && view.Physics==null && item.Body is {} body)
                 DrawCollider(dc,body.Shape,world,(body.Flags&BodyFlags.Sensor)!=0 ? SensorPen : DynamicPen);
             if (!view.Settings.Handles || view.PreviewId!=0) return;
             var pivot=world.Translation;
-            if (Camera.Depth(pivot)<.05f) return;
+            if (!Camera.InRange(pivot)) return;
             var origin=Camera.Project(pivot);
             dc.DrawEllipse(null,new Pen(Brush("#ffcb68"),2),P(origin),8,8);
             if (view.Mode==Tool.Select) return;
@@ -782,6 +906,7 @@ internal sealed partial class WorldView : IDisposable
         ExitFullScreen();
         session.Tick-=Schedule;
         session.LightingChanged-=LightChanged;
+        session.ParticlesChanged-=ParticlesChanged;
         if (Game) session.TransformChanged-=GameTransformChanged;
         session.VisibilityChanged-=OnVisibility;
         session.Changed-=OnChanged;

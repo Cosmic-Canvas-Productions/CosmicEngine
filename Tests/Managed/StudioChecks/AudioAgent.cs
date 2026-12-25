@@ -20,7 +20,8 @@ internal static partial class Checks
             Require(!Path.Exists(output),"Choose a fresh audio agent test directory");
             Directory.CreateDirectory(output);
             var game=GameWorkspace.Open(project!);
-            launch=new(game,[entry!,"--project",game.Manifest,"--trust-project","--cache",cache!,"--stdio"],output);
+            launch=new(game,[entry!,"--project",game.Manifest,"--trust-project","--cache",cache!,"--stdio",
+                "--profile",Path.Combine(output,"Profile"),"--no-user-packages"],output);
         }
         else launch=await StudioGame.Create("",output,null,null,config);
         var source=launch.Workspace;
@@ -75,11 +76,11 @@ internal static partial class Checks
     private static async Task<string> PublishAudio(StudioGame launch,byte[] original,string fingerprint,CancellationToken cancel)
     {
         var game=launch.Workspace;
-        using var all=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        all.AppendData("Cosmic.Export.Audio.1"u8);
-        all.AppendData(Convert.FromHexString(game.Capture().Digest));
-        all.AppendData(SHA256.HashData(original));
-        string expected=Convert.ToHexString(all.GetHashAndReset());
+        // A starter can also include UI data, lighting inputs and build
+        // profiles. Capture the full saved project independently of MCP.
+        var saved=game.CaptureExport(new(null,0,fingerprint),cancel);
+        string expected=saved.Digest;
+        Require(saved.Audio==fingerprint && saved.Digest!=saved.Code,"Audio was omitted from the saved input plan.");
         await using var agent=await launch.Start(cancel);
         async Task<JsonElement> Query(string name,Dictionary<string,object?>? values=null,bool reject=false)
         {
@@ -108,6 +109,9 @@ internal static partial class Checks
               !Directory.EnumerateFileSystemEntries(game.ExportFolder).Any(),"Changed sound data reached an export");
         var receipt=await Query(publish,request);
         string relative=Read(receipt,"directory");
+        var exported=game.SoundInventory(fingerprint,cancel).LastExport;
+        Require(exported!=null && exported.FileHash==fingerprint && exported.Bytes==original.Length &&
+            "Builds/"+exported.Build==relative,"A reopened workspace did not report the last exported sound bank.");
         string root=Path.GetFullPath(relative,game.Root);
         Require(relative=="Builds/"+Path.GetFileName(root) && Path.GetDirectoryName(root)==game.ExportFolder &&
             !File.GetAttributes(root).HasFlag(FileAttributes.ReparsePoint) &&

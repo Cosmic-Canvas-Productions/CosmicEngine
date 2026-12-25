@@ -40,9 +40,38 @@ TreeEntry worldEntry(SoftwareRay ray, uint node) {
     return intersectBox(ray,instanceTree.Load4(address),instanceTree.Load4(address+16));
 }
 
-TreeEntry meshEntry(SoftwareRay ray, uint node) {
+// A regular ray is transformed by the inverse rows once. When no
+// inverse exists the same three rows carry the forward transform.
+struct RaySpace {
+    float4 x,y,z;
+    bool projected;
+
+    float3 point(float3 p) {
+        float4 v=float4(p,1);
+        return float3(dot(x,v),dot(y,v),dot(z,v));
+    }
+    float3 extent(float3 r) {
+        return float3(dot(abs(x.xyz),r),dot(abs(y.xyz),r),dot(abs(z.xyz),r));
+    }
+    float3 vertex(uint index) {
+        float3 p=vertexPosition(index);
+        return projected ? point(p) : p;
+    }
+};
+
+TreeEntry meshEntry(SoftwareRay ray, uint node, RaySpace space) {
     uint address = node*32;
-    return intersectBox(ray,meshTrees.Load4(address),meshTrees.Load4(address+16));
+    uint4 lo=meshTrees.Load4(address), hi=meshTrees.Load4(address+16);
+    if (space.projected) {
+        float3 center=.5*asfloat(lo.xyz)+.5*asfloat(hi.xyz);
+        float3 radius=.5*asfloat(hi.xyz)-.5*asfloat(lo.xyz);
+        float3 p=space.point(center), r=space.extent(radius);
+        // Expand only the search envelope against float rounding.
+        float3 pad=2e-6*(1+space.extent(abs(center))+r+abs(float3(space.x.w,space.y.w,space.z.w)));
+        lo.xyz=asuint(p-r-pad);
+        hi.xyz=asuint(p+r+pad);
+    }
+    return intersectBox(ray,lo,hi);
 }
 
 struct Shear {
@@ -79,10 +108,10 @@ float edgeFunction(float2 a, float2 b) {
 
 // Woop, Benthin and Wald's dominant-axis shear. Both windings are
 // accepted. Barycentrics correspond to the original indexed triangle.
-bool intersectTriangle(SoftwareRay ray, Shear s, uint first, inout RayContact hit) {
-    float3 a = projectTrianglePoint(vertexPosition(indexStream[first]) - ray.o, s);
-    float3 b = projectTrianglePoint(vertexPosition(indexStream[first+1]) - ray.o, s);
-    float3 c = projectTrianglePoint(vertexPosition(indexStream[first+2]) - ray.o, s);
+bool intersectTriangle(SoftwareRay ray, Shear s, uint first, RaySpace space, inout RayContact hit) {
+    float3 a = projectTrianglePoint(space.vertex(indexStream[first]) - ray.o, s);
+    float3 b = projectTrianglePoint(space.vertex(indexStream[first+1]) - ray.o, s);
+    float3 c = projectTrianglePoint(space.vertex(indexStream[first+2]) - ray.o, s);
     float3 edges = float3(edgeFunction(b.xy,c.xy),edgeFunction(c.xy,a.xy),edgeFunction(a.xy,b.xy));
     if (any(edges < 0) && any(edges > 0)) return false;
     float determinant = edges.x + edges.y + edges.z;
@@ -141,15 +170,16 @@ struct RayTrail {
     }
 };
 
-bool traceMesh(SoftwareRay ray, uint4 record, uint triangleBase, bool anyHit, inout RayContact hit) {
+bool traceMesh(SoftwareRay ray, uint4 record, uint triangleBase, RaySpace space, bool anyHit,
+               inout RayContact hit,uint interior) {
     Shear shear = shearFrame(ray.d);
     RayTrail trail = (RayTrail)0;
-    TreeEntry node = meshEntry(ray,record.y);
+    TreeEntry node = meshEntry(ray,record.y,space);
     for (;;) {
         if (node.near <= hit.t) {
             if (node.count == 0) {
                 uint child = node.first;
-                TreeEntry a = meshEntry(ray,child), b = meshEntry(ray,child+1);
+                TreeEntry a = meshEntry(ray,child,space), b = meshEntry(ray,child+1,space);
                 bool left = a.near <= b.near;
                 trail.enter(child,left,max(a.near,b.near) <= hit.t);
                 node = left ? a : b;
@@ -158,8 +188,9 @@ bool traceMesh(SoftwareRay ray, uint4 record, uint triangleBase, bool anyHit, in
             for (uint j = 0; j < node.count; ++j) {
                 uint triangle = meshTrees.Load(triangleBase + 4*(node.first + j));
                 RayContact candidate = hit;
-                if (!intersectTriangle(ray,shear,record.w+3*triangle,candidate)) continue;
-                if (opaqueQueries == 0 && (record.z & 4u) != 0 && !coveredHit(record.x,triangle,candidate.barycentric)) continue;
+                if (!intersectTriangle(ray,shear,record.w+3*triangle,space,candidate)) continue;
+                if (opaqueQueries == 0 && (record.z & 4u) != 0 &&
+                    !coveredRayHit(record.x,triangle,candidate.barycentric,ray.d,interior)) continue;
                 hit = candidate;
                 hit.packet = record.x;
                 hit.pane = (record.z & paneMask) != 0;
@@ -168,13 +199,14 @@ bool traceMesh(SoftwareRay ray, uint4 record, uint triangleBase, bool anyHit, in
             }
         }
         if (trail.pending == 0) break;
-        node = meshEntry(ray,trail.resume(record.y,true));
+        node = meshEntry(ray,trail.resume(record.y,true),space);
     }
     return false;
 }
 
-RayContact traverse(float3 origin, float3 direction, float minimum, float maximum, uint mask, bool anyHit) {
+RayContact traverse(float3 origin, float3 direction, float minimum, float maximum, uint mask, bool anyHit,uint interior=0xffffffffu) {
     RayContact hit = {maximum,0xffffffffu,0,float2(0),false};
+    if (!usableRay(origin,direction,minimum,maximum)) return hit;
     uint4 header = instanceTree.Load4(0);
     if (header.x == 0) return hit;
     SoftwareRay worldRay = makeRay(origin,direction,minimum);
@@ -196,12 +228,15 @@ RayContact traverse(float3 origin, float3 direction, float minimum, float maximu
                 float4 x = asfloat(instanceTree.Load4(address));
                 float4 y = asfloat(instanceTree.Load4(address+16));
                 float4 z = asfloat(instanceTree.Load4(address+32));
-                float4 p = float4(origin,1);
-                float3 local = float3(dot(x,p),dot(y,p),dot(z,p));
-                // No normalization. The ray parameter stays in world
-                // meters even for mirrored and nonuniform instances.
-                float3 d = float3(dot(x.xyz,direction),dot(y.xyz,direction),dot(z.xyz,direction));
-                if (traceMesh(makeRay(local,d,minimum),record,header.z,anyHit,hit)) return hit;
+                RaySpace space = {x,y,z,(record.z & 0x80000000u)!=0};
+                SoftwareRay ray=worldRay;
+                if (!space.projected) {
+                    // No normalization. The ray parameter stays in world
+                    // meters even for mirrored and nonuniform instances.
+                    float3 d=float3(dot(x.xyz,direction),dot(y.xyz,direction),dot(z.xyz,direction));
+                    ray=makeRay(space.point(origin),d,minimum);
+                }
+                if (traceMesh(ray,record,header.z,space,anyHit,hit,interior)) return hit;
             }
         }
         if (trail.pending == 0) break;
@@ -210,6 +245,7 @@ RayContact traverse(float3 origin, float3 direction, float minimum, float maximu
     return hit;
 }
 
-RayContact traceSurface(float3 start, float3 direction, float tMin, float tMax, uint mask) {
-    return traverse(start,direction,tMin,tMax,mask,false);
+[noinline]
+RayContact traceSurface(float3 start, float3 direction, float tMin, float tMax, uint mask,uint interior=0xffffffffu) {
+    return traverse(start,direction,tMin,tMax,mask,false,interior);
 }

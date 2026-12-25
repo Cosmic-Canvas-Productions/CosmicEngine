@@ -14,7 +14,25 @@ internal static unsafe partial class Program
         internal Exception? Failure { get; private set; }
         internal SoundCapture? Capture { get; init; }
         internal SoundDelivery? Delivery { get; private set; }
+        internal InputReplay.Recorder? Recorder {get;init;}
+        internal InputReplay? Playback {get;init;}
+        internal InputReplay? TraceResult {get;private set;}
+        private int nextCheck,played;
+
+        private void Observe()
+        {
+            Recorder?.Observe(game);
+            if (Playback is {} replay && nextCheck<replay.Checks.Length && replay.Checks[nextCheck].Tick==played)
+            {
+                InputReplay.Compare(replay.Checks[nextCheck],game.ReadReplayCheck(played));
+                nextCheck++;
+            }
+        }
+
         private Revision stamp;
+        internal ulong Generation=>stamp.Generation;
+        internal TickInput PendingInput;
+        internal void ApplyInputRequests(GameInputRouter router)=>game.ApplyInputRequests(router);
         private ulong last;
         private readonly bool hasLevels=game.GameLevels.Count!=0;
 
@@ -31,7 +49,7 @@ internal static unsafe partial class Program
         }
 
         [UnmanagedCallersOnly(CallConvs=[typeof(CallConvCdecl)])]
-        internal static int Drive(nint context,RunPhase phase,TickInput* input,ulong* digest)
+        internal static int Drive(nint context,RunPhase phase,CompactTick* input,ulong* digest)
         {
             PlayerDriver? driver=null;
             try
@@ -48,28 +66,49 @@ internal static unsafe partial class Program
             }
         }
 
-        private int Invoke(RunPhase phase,TickInput* input,ulong* digest)
+        private int Invoke(RunPhase phase,CompactTick* input,ulong* digest)
         {
             switch (phase)
             {
                 case RunPhase.Start:
                     var start=game.PlayerBindings.Scripts;
-                    game.PlayWithProgress(game.State.Revision,start.RestoreOnStart,start.RequestsOnStart);
+                    var restore=start.RestoreOnStart;
+                    try { game.PlayWithProgress(game.State.Revision,restore,start.RequestsOnStart); }
+                    catch (Exception problem) when (restore!=null)
+                    {
+                        throw new InvalidOperationException(problem.Message+
+                            " Restore failed. Use --no-checkpoints to play without saving or select a new --checkpoint-profile NAME.",problem);
+                    }
+                    if (game.Restoration is { } report)
+                    {
+                        Console.WriteLine($"Restored {report.RecordsRead} records, migrated {report.ChangedRecords}, "+
+                            $"initialized {report.NewComponents} components and {report.NewValues} game values.");
+                        if (report.SoundInitialized) Console.WriteLine("Started a fresh mixer at the saved game tick.");
+                        if (report.CancelledPrefetch is { } skipped) Console.WriteLine($"Cancelled obsolete prefetch of level {skipped}.");
+                    }
                     stamp=game.State.Revision;
+                    Observe();
                     break;
                 case RunPhase.Step:
                 case RunPhase.Poll:
+                    if (input!=null && (Playback!=null || Recorder!=null))
+                    {
+                        Recorder?.Add(PendingInput);
+                        ++played;
+                    }
                     if (interactive || !hasLevels)
                     {
-                        var batch=game.AdvanceLive(stamp,input==null ? 0u : 1u,input==null ? default : *input);
+                        var batch=game.AdvanceLive(stamp,input==null ? 0u : 1u,input==null ? default : PendingInput);
                         if (input!=null && batch.Ticks!=1) throw new InvalidOperationException("Input consumed during a level hold");
                         stamp=batch.Revision;
                         if (batch.Waiting) return 2;
                     }
-                    else if (input!=null) stamp=game.AdvancePlayer(stamp,*input);
+                    else if (input!=null) stamp=game.AdvancePlayer(stamp,PendingInput);
                     else return 1;
+                    Observe();
                     if (input!=null) Capture?.Append(game,stamp);
                     if (hasLevels) ReportVisit();
+                    if (interactive && Playback==null && game.ExitRequested) return 3;
                     break;
                 case RunPhase.Stop:
                     if (game.State is { Playing:true } state)
@@ -79,10 +118,15 @@ internal static unsafe partial class Program
                             stamp=state.Revision;
                             Delivery=game.SoundOutput;
                             if (state.EnteringLevel.HasValue &&
-                                (recording || game.PlayerBindings.Scripts.NeedsSettledLevel))
+                                (recording || Playback!=null || game.PlayerBindings.Scripts.NeedsSettledLevel))
                             {
                                 stamp=game.FinishRecordedLevel(stamp);
                                 ReportVisit();
+                            }
+                            if (Failure==null)
+                            {
+                                Observe();
+                                if (Recorder!=null) TraceResult=Recorder.Finish(game);
                             }
                             *digest=game.WorldDigest(stamp);
                         }

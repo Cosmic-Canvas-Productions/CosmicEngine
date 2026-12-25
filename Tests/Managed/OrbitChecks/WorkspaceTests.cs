@@ -150,12 +150,13 @@ internal static partial class Checks
                     layouts.UndoLayout();
                     Require(dock.Find("project")==dock.Find("hierarchy") && s.Edits.Pending==1,"Layout undo failed.");
                     layouts.Revert();
-                    inspector.Restore(new(surface,[13]));
-                    host.Inspector.Restore(new("builtin",[8]));
+                    inspector.Restore(new(surface,[13],LockScope:s.InspectorScope));
+                    host.Inspector.Restore(new("builtin",[8],LockScope:s.InspectorScope));
                     var export=Path.Combine(folder,"Workspace.layout.json");
                     layouts.Export(export);
                     var portable=File.ReadAllText(export);
-                    Require(!portable.Contains(output) && !portable.Contains("security",StringComparison.OrdinalIgnoreCase) &&
+                    Require(!portable.Contains(output) && !portable.Contains(s.InspectorScope) &&
+                        !portable.Contains("security",StringComparison.OrdinalIgnoreCase) &&
                         WorkspaceService.Inspect(export).Preset.Dock.Floating.All(x=>x.X==null && x.Y==null && x.Display==null),
                         "Private information escaped.");
                     var times=new List<double>();
@@ -188,7 +189,7 @@ internal static partial class Checks
                     layouts.SaveAs("Second checkout",imported);
                     dock.BringBack();
                     host.Inspector.ChooseProvider("builtin");
-                    host.Inspector.Restore(new("builtin",[6]));
+                    host.Inspector.Restore(new("builtin",[6],LockScope:s.InspectorScope));
                     dock.Close("inspector.2");
                     layouts.Flush();
                     Require(!host.Extensions.Tools.Any() && !store.Exists,"Implicit trust.");

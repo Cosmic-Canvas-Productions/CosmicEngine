@@ -71,9 +71,9 @@ void encode(const fs::path& path,uint32_t w,uint32_t h,uint32_t* pixels,std::ato
 } // namespace
 
 void FilmSettings::validate(uint32_t width,uint32_t height,uint32_t frames) const {
-    if (!width || !height || width>8192 || height>8192 || !frames || frames>65536 ||
+    if (!width || !height || width>8192 || height>8192 || !frames || frames>24*60*60*120u ||
         !folder || !*folder || !workers || workers>mostWorkers || !step || step>5 ||
-        uint64_t(frames-1)*step>=65536 || !imageLimit || imageLimit>(1ull<<40) ||
+        uint64_t(frames)*step>24*60*60*120u || !imageLimit || imageLimit>(1ull<<40) ||
         pixelLimit>(2ull<<30))
         throw std::invalid_argument("Invalid film settings");
     if (uint64_t(width)*height*4*(workers+1)>pixelLimit)

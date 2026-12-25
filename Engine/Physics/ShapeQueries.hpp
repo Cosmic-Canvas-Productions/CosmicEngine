@@ -123,12 +123,12 @@ public:
 
 // The stack shape and filter are borrowed by this synchronous query only.
 // Compute contacts relative to the starting centre to preserve precision.
-inline uint32_t run(const JPH::NarrowPhaseQuery& scene, const CosmicShapeQuery& q,
+inline uint32_t run(const JPH::NarrowPhaseQuery& scene,const Layers& layers,const CosmicShapeQuery& q,
                     const JPH::Shape& shape, std::span<CosmicShapeHit> output, bool closest) {
     const auto at = vector(q.origin);
     const auto start = JPH::RMat44::sRotationTranslation(rotation(q.rotation),at);
     const auto scale = JPH::Vec3::sReplicate(1);
-    const QueryFilter filter(q);
+    const QueryFilter filter(q,layers);
     if (body::stationary(q.displacement)) {
         Hits<JPH::CollideShapeCollector> hits(output,at,closest);
         scene.CollideShape(&shape,scale,start,{},at,hits,{},{},filter);
@@ -145,15 +145,15 @@ inline uint32_t run(const JPH::NarrowPhaseQuery& scene, const CosmicShapeQuery& 
     return hits.finish();
 }
 
-inline uint32_t query(const JPH::NarrowPhaseQuery& scene, const CosmicShapeQuery& q,
+inline uint32_t query(const JPH::NarrowPhaseQuery& scene,const Layers& layers,const CosmicShapeQuery& q,
                       std::span<CosmicShapeHit> output, bool closest) {
     if (!q.mask) return 0;
     const auto size = q.size;
     if (q.shape==COSMIC_SPHERE)
-        return run(scene,q,JPH::SphereShape(size.x),output,closest);
+        return run(scene,layers,q,JPH::SphereShape(size.x),output,closest);
     if (q.shape==COSMIC_BOX)
-        return run(scene,q,JPH::BoxShape(vector(size),boxBevel(size)),output,closest);
-    return run(scene,q,JPH::CapsuleShape(size.y,size.x),output,closest);
+        return run(scene,layers,q,JPH::BoxShape(vector(size),boxBevel(size)),output,closest);
+    return run(scene,layers,q,JPH::CapsuleShape(size.y,size.x),output,closest);
 }
 
 } // namespace queries

@@ -1,7 +1,9 @@
 #include "VoxelLighting.hpp"
 #include "PipelineBatch.hpp"
 
+#include <Core/LightBudget.hpp>
 #include <algorithm>
+#include <bit>
 #include <cmath>
 
 namespace cosmic::vk {
@@ -33,21 +35,26 @@ void publish(VkCommandBuffer cmd, VkBuffer field) {
 }
 } // namespace
 
-VoxelLighting::Plan VoxelLighting::prepare(RenderScene& scene, bool reset, bool continuous) {
+VoxelLighting::Plan VoxelLighting::prepare(RenderScene& scene, bool reset, bool continuous,glm::vec4 focus) {
     Plan plan;
     plan.scene = scene.id();
+    plan.focus = focus;
     plan.pose = scene.visibleDeformationRevision();
     // Visible poses increment both revisions. The difference advances
     // only on other transport edits, including opaque material rebinds.
     plan.placement = scene.worldRevision()-plan.pose;
-    const bool stationary = !reset && previous.scene == plan.scene && previous.placement == plan.placement;
+    const bool stationary = !reset && previous.scene == plan.scene && previous.placement == plan.placement &&
+                            previous.focus==focus;
     if (stationary && previous.pose == plan.pose) {
         plan.region = previous.region;
         plan.unchanged = true;
         return plan;
     }
     glm::vec3 lo(1e30f), hi(-1e30f);
-    for (const auto& draw : scene.draws()) {
+    if (focus.w>0) {
+        lo=glm::vec3(focus)-focus.w;
+        hi=glm::vec3(focus)+focus.w;
+    } else for (const auto& draw : scene.draws()) {
         if (draw.hidden || !draw.castShadow) continue;
         const auto& instance = scene.records()[draw.instanceSlot];
         lo = glm::min(lo,glm::vec3(instance.lower));
@@ -55,10 +62,11 @@ VoxelLighting::Plan VoxelLighting::prepare(RenderScene& scene, bool reset, bool 
     }
     if (lo.x > hi.x) lo = hi = glm::vec3(0);
     // Pad by four cells and limit anisotropy for long, thin meshes.
-    const auto extent = hi-lo;
+    const auto extent = focus.w>0 ? glm::vec3(2*focus.w) : hi-lo;
     const float longest = std::max({extent.x,extent.y,extent.z,0.01f});
     const auto size = glm::max(extent,glm::vec3(longest*0.25f))/float(side-8);
     plan.region = {glm::vec4(0.5f*(hi+lo)-size*float(side/2),0),glm::vec4(1.f/size,0)};
+    plan.region.scale.w=shapes ? float(cells) : 0.f;
     plan.restore = shapes && stationary && previous.region == plan.region;
     // Keep higher bounces in fixed world space during pose-only motion.
     const auto changes = scene.meshChanges();
@@ -95,14 +103,48 @@ VoxelLighting::Plan VoxelLighting::prepare(RenderScene& scene, bool reset, bool 
 }
 
 bool VoxelLighting::lampsChanged(const Lighting& lighting) const {
-    return !std::ranges::equal(lighting.points,std::span(lamps).first(lampCount));
+    return !std::ranges::equal(lighting.points,lamps);
 }
 
 void VoxelLighting::submitted(const Plan& plan, const Lighting& lighting) {
     previous = plan;
     if (!plan.unchanged) lastTravel.swap(nextTravel);
-    lampCount = lighting.points.size();
-    std::ranges::copy(lighting.points,lamps.begin());
+    lamps.assign(lighting.points.begin(),lighting.points.end());
+}
+
+bool VoxelLighting::reserveLights(size_t count,bool shadows,VkDescriptorSet material) {
+    // Allocate before submission so recording the accepted illumination
+    // can't fail after queuing work. The probe masks use two words per
+    // site and page. Extra pages follow the optional static pose copy.
+    const size_t pages=shadows ? LightBudget::pages(count) : 1;
+    const auto fixed=shapes ? posedBytes : bytes;
+    constexpr size_t stride=2*sizeof(uint32_t)*probeSide*probeSide*probeSide;
+    const size_t limit=lightLimit(shadows)/LightBudget::perPage;
+    if (pages>limit) throw std::length_error("Lamp visibility exceeds the device storage buffer range");
+    lamps.reserve(count);
+    if (pages<=visibilityPages) return false;
+    const auto next=std::min(limit,std::bit_ceil(pages));
+    // Both fenced frame slots and all cameras share this descriptor.
+    // Wait only on growth and keep the previous binding on failure.
+    device.faults.check(vkDeviceWaitIdle(device.handle),"Grow the shared voxel visibility field");
+    Buffer expanded{};
+    device.localBuffer(expanded,fixed+(next-1)*stride,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    const VkDescriptorBufferInfo info{expanded.handle,0,VK_WHOLE_SIZE};
+    const VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,material,13,0,1,
+                                     VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,nullptr,&info,nullptr};
+    vkUpdateDescriptorSets(device.handle,1,&write,0,nullptr);
+    device.destroy(field);
+    field=expanded;
+    visibilityPages=next;
+    previous={};
+    return true;
+}
+
+size_t VoxelLighting::lightLimit(bool shadows) const {
+    if (!field.handle || !shadows) return LightBudget::capacity;
+    const auto fixed=shapes ? posedBytes : bytes;
+    constexpr size_t stride=2*sizeof(uint32_t)*probeSide*probeSide*probeSide;
+    return LightBudget::perPage*(1+(device.maxStorageRange-fixed)/stride);
 }
 
 bool VoxelLighting::supported(const Device& d, const Geometry& g, const VoxelShaders& shaders) {

@@ -58,7 +58,12 @@ def contents(folder):
 game=contents(source)
 build=json.loads((source/'Game.cosmicbuild').read_text(encoding='utf-8-sig'))
 assert build['name']=='Starline' and build['id']=='fcaa6573-d445-4a5f-8d02-441d3355e19f'
-assert len(game)==24 and len(build['files'])==23
+# Verify the declared file set and the notices the Player must ship.
+# New runtime dependencies can change the total without changing the game.
+count=len(build['files'])
+assert len(game)==count+1
+assert build['meshCodecs'] is True and build['textureCodecs'] is True
+assert {'licenses/TextureCodecs.txt','licenses/draco.txt','licenses/meshoptimizer.txt'}<=game.keys()
 assert game=={'Game.cosmicbuild':game['Game.cosmicbuild'],**{x['path']:(x['bytes'],x['sha256']) for x in build['files']}}
 assert game['Scripts/Game.dll'][1]==build['scripts']
 assert build['animation']['slots']==1 and build['audio'] is True
@@ -70,7 +75,7 @@ def check(folder,log=None):
             subprocess.run([folder/'Play.exe','--verify-build'],check=True,cwd=ready,timeout=60,stdout=f,
                            stderr=subprocess.STDOUT,creationflags=subprocess.CREATE_NO_WINDOW)
         text=log.read_text(encoding='utf-8-sig')
-        assert 'Verified Starline, 23 game files, 315 objects, world=b31b87d8f1ae7dc3' in text
+        assert f'Verified Starline, {count} game files, 315 objects, world=b31b87d8f1ae7dc3' in text
         assert 'Verified audio clips=16 voices=16 bytes=25641600' in text
         assert contents(folder)==game
     print('Matched',len(game),'files and',sum(n for n,h in game.values()),'bytes in',folder)
@@ -78,7 +83,7 @@ def check(folder,log=None):
 def check_zip(path):
     normal(path)
     with zipfile.ZipFile(path,'r') as z:
-        assert len(z.infolist())==24
+        assert len(z.infolist())==len(game)
         assert set(z.namelist())=={'Starline/'+name for name in game}
         for name,(size,h) in game.items():
             entry=z.getinfo('Starline/'+name)

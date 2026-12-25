@@ -89,8 +89,18 @@ void invalidMatrices() {
         }
     }
     const auto largest = std::numeric_limits<float>::max();
-    invalid(1024,glm::scale(mat4(1),vec3(largest,2,1)));
-    invalid(2048,glm::scale(mat4(1),vec3(1,0,1)));
+    // Volume overflow is legal. Actual coordinate overflow must roll back.
+    const auto wide=glm::scale(mat4(1),vec3(largest,2,1));
+    TransformGraph chain(std::array{Transform{1,0,wide},Transform{2,1,mat4(1)}});
+    const auto child=chain.find(2);
+    const auto revision=chain.revision();
+    reject<std::invalid_argument>([&] {
+        chain.apply(std::array{TransformEdit{child,moveX(2),{}}});
+    });
+    check(chain.revision()==revision && chain.world(child)==wide &&
+          chain.localMatrices()[child.slot]==mat4(1),"Coordinate overflow was published");
+    batch[1024].local=wide;
+    batch[2048].local=glm::scale(moveX(2048),vec3(1,0,1));
     // A mirrored, sheared basis with signed zero is still affine.
     auto legal = glm::scale(moveX(largest),vec3(-1,2,3));
     legal[2].x = .25f;
@@ -98,6 +108,7 @@ void invalidMatrices() {
     batch.back().local = legal;
     graph.apply(batch,0,&workers);
     check(graph.revision() == 1 && graph.matrices().back() == legal &&
+          graph.matrices()[1024]==wide && graph.matrices()[2048]==*batch[2048].local &&
           graph.localMatrices().front() == *batch.front().local && graph.affected().size() == count,
           "Dense retry rejected a valid affine matrix");
 }
@@ -218,7 +229,6 @@ void transactions() {
     invalid(std::array{TransformEdit{a,{},Entity{0,7}}});
     invalid(std::array{TransformEdit{b,{},{}}});
     invalid(std::array{TransformEdit{b,{},b}});
-    invalid(std::array{TransformEdit{b,glm::scale(mat4(1),vec3(0,1,1)),{}}});
     invalid(std::array{TransformEdit{b,moveX(std::numeric_limits<float>::quiet_NaN()),{}}});
     const auto large = moveX(std::numeric_limits<float>::max());
     invalid(std::array{TransformEdit{a,large,{}},TransformEdit{b,large,{}}});
@@ -236,6 +246,14 @@ void transactions() {
     scene.apply(std::array{TransformEdit{a,moveX(9),{}}});
     check(scene.world(b) == moveX(16) && scene.world(d) == moveX(21) && scene.affected().size() == 3,
           "Incorrect child links after rotation");
+    const auto flat=glm::scale(moveX(2),vec3(0,-2,3));
+    scene.apply(std::array{TransformEdit{a,flat,{}}});
+    check(scene.world(b)==moveX(4)*flat*moveX(3) && scene.world(d)==moveX(4)*flat*moveX(8),
+          "Zero parent scale changed local child offsets");
+    scene.apply(std::array{TransformEdit{d,moveX(6),{}}});
+    check(scene.local(d)==moveX(6) && scene.world(d)==scene.world(b),"Hidden local edit was discarded");
+    scene.apply(std::array{TransformEdit{a,moveX(9),{}}});
+    check(scene.world(b)==moveX(16) && scene.world(d)==moveX(19),"Revealed descendants did not recover");
 }
 
 void deepChain() {

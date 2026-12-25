@@ -1,5 +1,9 @@
 using Cosmic;
 
+[assembly: SaveRecordMigration(0,731,1,1)]
+[assembly: SaveRecordMigration(0,732,1,1,ulong.MaxValue,1)]
+[assembly: SaveRecordMigration(7,731,1,1)]
+
 namespace Cosmic.StateChecks;
 
 // These declarations deliberately overlap component IDs in the save
@@ -24,7 +28,7 @@ public struct Inventory : ISaveState
 }
 
 [GameState(1)]
-public struct Journey : ISaveState
+public struct Journey : ISaveState,ISaveVersionReader
 {
     public static int Constructions,Reads,Owner;
     public static bool DenyWrite,DenyRead;
@@ -54,13 +58,15 @@ public struct Journey : ISaveState
         Points=int.MinValue;
         if (DenyWrite) throw new InvalidOperationException("Rejected journey write");
     }
+    // The historical authoring tool wrote a build identifier here.
+    public readonly bool SupportsStateVersion(uint version)=>version is 1 or 2 or 40972;
     public void ReadState(ref StateReader reader,uint version,ulong savedTick)
     {
         ++Reads;
         Steps=reader.ReadUInt64();
         Points=reader.ReadInt32();
         Last=version==1 ? 1u : reader.ReadUInt32();
-        if (DenyRead || version is 0 or >2 || Steps>savedTick || Points<0 || Last>2)
+        if (DenyRead || !SupportsStateVersion(version) || Steps>savedTick || Points<0 || Last>2)
             throw new InvalidDataException("Rejected journey read");
     }
 }
@@ -164,8 +170,13 @@ public sealed class Witness : Behaviour,ISaveState
 }
 
 [Script(ulong.MaxValue)]
-public sealed class Sentinel : Behaviour,ISaveState
+public sealed class Sentinel : Behaviour,ILevelState,INewSaveState
 {
+    public static (ulong? Initialized,ulong? Departed,bool Restored) Arrival;
+    private ulong? initialized;
+    public void InitializeState(ulong savedTick)=>initialized=savedTick;
+    public override void OnStart(ScriptContext item)=>
+        Arrival=(initialized,item.LevelDepartureTick,item.IsRestoring);
     public uint StateVersion=>1;
     public void WriteState(StateWriter writer)=>writer.Write(0x71u);
     public void ReadState(ref StateReader reader,uint version,ulong savedTick)

@@ -14,44 +14,89 @@ internal static unsafe partial class Program
     private sealed class MotionOptions
     {
         internal string? File;
+        internal bool Source;
+        internal bool Enabled=>Source || File!=null;
+        private bool discoverSource;
+        internal bool NeedsProject=>Enabled || discoverSource;
         internal uint? Slots,Motion,Solver;
         private GameAnimation? limits;
+        private bool indexed;
         internal byte[]? PathBytes { get; private set; }
 
         internal void Use(GameAnimation settings)
         {
-            File=Path.Combine(AppContext.BaseDirectory,BuiltGame.Motion);
+            File=HostPath.File(AppContext.BaseDirectory,BuiltGame.Motion);
             limits=settings;
         }
 
-        internal void Resolve(StreamOptions stream,bool imported,string catalog,bool reload,bool snapshot,bool levels)
+        internal void Resolve(StreamOptions stream,bool imported,string catalog,bool snapshot,bool levels,bool loose=false)
         {
-            if (File==null)
+            // A source library can acquire animation on any model import.
+            // Let the project inspect the loaded recipe once. Explicit limits
+            // need the character opener so they apply during that same load.
+            discoverSource=loose && !Enabled && imported && !snapshot && stream.Index==null &&
+                Path.GetExtension(catalog).Equals(".json",StringComparison.OrdinalIgnoreCase);
+            if (discoverSource && (Slots!=null || Motion!=null || Solver!=null || stream.Upload!=null || stream.Device!=null))
+                Source=true;
+            if (!Enabled)
             {
                 if (Slots!=null || Motion!=null || Solver!=null)
-                    throw new ArgumentException("Animation limits require --motion");
+                    throw new ArgumentException("Animation limits require --motion or --character-source");
                 return;
             }
-            if (!imported || !Path.GetExtension(catalog).Equals(".cpack",StringComparison.OrdinalIgnoreCase) ||
-                !Path.GetExtension(File).Equals(".crig",StringComparison.OrdinalIgnoreCase) ||
-                stream.Index!=null || stream.Payload!=null || stream.Preload!=null || reload || snapshot)
-                throw new ArgumentException("Use --motion with a .crig and one fixed --library .cpack");
+            if (!imported || !Path.GetExtension(catalog).Equals(Source ? ".json" : ".cpack",StringComparison.OrdinalIgnoreCase) ||
+                (Source ? stream.Index!=null : !Path.GetExtension(File!).Equals(".crig",StringComparison.OrdinalIgnoreCase)) ||
+                (stream.Index==null && (stream.Payload!=null || stream.Preload!=null)) || snapshot)
+                throw new ArgumentException("Use --character-source with --library Game.library.json or --motion FILE.crig with --library MODEL.cpack");
             var defaults=GameAnimation.Default;
             limits??=new(Slots ?? 0,Motion ?? defaults.MotionMiB,Solver ?? defaults.SolverMiB,
                          stream.Upload ?? defaults.UploadMiB,stream.Device ?? defaults.GpuMiB);
-            limits.Validate(levels);
-            stream.Upload=stream.Device=null;
-            PathBytes=Encoding.UTF8.GetBytes(File+'\0');
+            indexed=stream.Index!=null;
+            limits.Validate(levels && indexed);
+            if (indexed)
+            {
+                stream.MotionFile=File;
+                stream.MotionLimit=limits.MotionMiB;
+                stream.Slots=limits.Slots;
+                if (limits.UploadMiB is {} upload) stream.Upload=Math.Min(upload,stream.Upload ?? upload);
+                if (limits.GpuMiB is {} gpu) stream.Device=Math.Min(gpu,stream.Device ?? gpu);
+            }
+            else stream.Upload=stream.Device=null;
+            PathBytes=Encoding.UTF8.GetBytes((File ?? catalog)+'\0');
         }
 
-        internal Project.PlayerLibraryOpener? Opener => File==null ? null :
+        internal void BindSource(Project? game,string catalog)
+        {
+            if (!discoverSource || Enabled || game?.Character==null) return;
+            Source=true;
+            limits=GameAnimation.Default;
+            PathBytes=Encoding.UTF8.GetBytes(catalog+'\0');
+        }
+
+        internal Project.PlayerLibraryOpener? Opener => !Enabled || indexed ? null :
             Project.CharacterOpener(File,(ulong)limits!.MotionMiB<<20,limits.Slots);
 
-        internal MotionSettings Describe(byte* file,ulong* types,int count,bool inspect)
+        internal MotionSettings Describe(byte* file,ulong* types,int count,bool inspect,Project? game)
         {
             nint read=inspect || file==null ? 0 :
                 (nint)(delegate* unmanaged[Cdecl]<nint,CharacterFrame*,uint,int>)&PlayerDriver.ReadCharacters;
-            return new((nint)file,(nint)types,read,(uint)count,limits?.Slots ?? 0,limits?.MotionMiB ?? 0,
+            uint capacity=file==null ? 0u : game!.CharacterSlots(game.State.Revision);
+            // Direct authoring launches can omit a reservation. Resolve the
+            // peak of the registered levels before allocating player geometry.
+            if (file!=null && !indexed && limits!.Slots==0 && game!.RegisteredLevels is {} levels)
+            {
+                using var measure=game.MeasureModels(game.State.Revision,default);
+                measure.Edited();
+                foreach (var level in levels.Levels)
+                {
+                    using var input=System.IO.File.OpenRead(levels.FileName(level.Id));
+                    var hash=measure.Saved(input);
+                    if (levels.Get(level.Id).Sha256 is {} expected && !hash.Equals(expected,StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException($"Level {level.Id} changed during character capacity checks");
+                }
+                capacity=measure.Capacity(out _).Slots;
+            }
+            return new((nint)file,(nint)types,read,(uint)count,capacity,limits?.MotionMiB ?? 0,
                        limits?.SolverMiB ?? 0,limits?.UploadMiB ?? 0,limits?.GpuMiB ?? 0);
         }
     }

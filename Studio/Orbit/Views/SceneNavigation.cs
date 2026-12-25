@@ -76,7 +76,7 @@ internal sealed partial class WorldView
             delta=initialDelta;
         }
         delta*=NavigationSensitivity;
-        if (delta==default || Camera() is not Pose pose) return;
+        if (delta==default || !double.IsFinite(delta.X) || !double.IsFinite(delta.Y) || Camera() is not Pose pose) return;
         suppressSceneMenu=true;
         switch (cameraGesture)
         {
@@ -84,7 +84,7 @@ internal sealed partial class WorldView
                 var forward=Vector3.Normalize(pose.Target-pose.Eye);
                 var right=Vector3.Normalize(Vector3.Cross(forward,pose.Up));
                 var up=Vector3.Cross(right,forward);
-                float units=2*Vector3.Distance(pose.Eye,pose.Target)*MathF.Tan(pose.Fov*.5f)/
+                float units=pose.ImageHeight((float)renderWidth/renderHeight,Vector3.Distance(pose.Eye,pose.Target))/
                     (float)Math.Max(Region().Height,1);
                 TranslateCamera(pose,(-right*(float)delta.X+up*(float)delta.Y)*units);
                 break;
@@ -103,18 +103,54 @@ internal sealed partial class WorldView
                 var direction=new Vector3((float)(sinY*cosP),(float)sinP,(float)(-cosY*cosP));
                 var vertical=new Vector3((float)(-sinY*sinP),(float)cosP,(float)(cosY*sinP));
                 var offset=direction*focusDistance;
-                SetCamera(Flying ? pose with {Target=pose.Eye+offset,Up=vertical} :
-                    pose with {Eye=pose.Target-offset,Up=vertical},false);
+                Navigate(Flying ? pose with {Target=pose.Eye+offset,Up=vertical} :
+                    pose with {Eye=pose.Target-offset,Up=vertical});
                 break;
         }
     }
 
+    // Finite translation can round the eye and target to the same float.
+    // Leave the last valid frame navigable when a drag reaches that limit.
+    private void Navigate(Pose next)
+    {
+        if (next!=Orbit && ViewState.CanStore(next,originalClips)) SetCamera(next,false,originalClips);
+    }
+
+    private bool SetDistance(Pose pose,float near,float far,bool reset)
+    {
+        var planes=originalClips ?? new ViewClips(pose.NearClip,pose.FarClip);
+        var next=pose with {NearClip=Math.Min(planes.Near,near),FarClip=Math.Max(planes.Far,far)};
+        ViewClips? original=next.NearClip==planes.Near && next.FarClip==planes.Far ? null : planes;
+        if (!ViewState.CanStore(next,original)) return false;
+        SetCamera(next,reset,original);
+        return true;
+    }
+
     private void Zoom(Pose pose,double amount)
     {
+        if (!double.IsFinite(amount)) return;
         var offset=pose.Eye-pose.Target;
         float old=offset.Length();
-        float radius=Math.Clamp(old*(float)Math.Exp(amount),Math.Min(old,.15f),Math.Max(old,115));
-        if (radius!=old) SetCamera(pose with {Eye=pose.Target+offset*(radius/old)},false);
+        var axis=offset/old;
+        // Limit travel along the orbit ray, keeping the selected pivot fixed.
+        const float bound=ViewState.CoordinateLimit;
+        double maximum=double.PositiveInfinity;
+        for (int i=0;i<3;i++)
+        {
+            if (axis[i]==0) continue;
+            double end=axis[i]>0 ? bound : -bound;
+            maximum=Math.Min(maximum,(end-pose.Target[i])/axis[i]);
+        }
+        // Keep sub-unit models usable. The smallest representable movement
+        // depends on the pivot's coordinates and the native direction test.
+        var pivot=Vector3.Abs(pose.Target);
+        float scale=Math.Max(pivot.X,Math.Max(pivot.Y,pivot.Z));
+        float minimum=Math.Max(MathF.BitIncrement(1e-10f),MathF.BitIncrement(scale)-scale);
+        float radius=(float)Math.Clamp(old*Math.Exp(amount),Math.Min(old,minimum),Math.Max(old,maximum));
+        if (radius==old) return;
+        var eye=Vector3.Clamp(pose.Target+axis*radius,new(-bound),new(bound));
+        var next=pose with {Eye=eye,OrthographicHeight=pose.OrthographicHeight*(radius/old)};
+        SetDistance(next,.25f*radius,2*radius,reset:false);
     }
 
     private void CameraWheel(object? sender,PointerWheelEventArgs e)
@@ -230,7 +266,7 @@ internal sealed partial class WorldView
     }
 
     private void TranslateCamera(Pose pose,Vector3 shift)=>
-        SetCamera(pose with {Eye=pose.Eye+shift,Target=pose.Target+shift},false);
+        Navigate(pose with {Eye=pose.Eye+shift,Target=pose.Target+shift});
 
     private void Fly()
     {

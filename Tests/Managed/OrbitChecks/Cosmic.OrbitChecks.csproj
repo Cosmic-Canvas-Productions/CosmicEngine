@@ -6,8 +6,14 @@
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../TestAssets/SilentWave.cs" Link="TestAssets/SilentWave.cs" />
+    <Compile Include="../TestAssets/CharacterFixture.cs" Link="TestAssets/CharacterFixture.cs" />
     <PackageReference Include="Avalonia.BuildServices" Version="[12.0.0]" ExcludeAssets="all" PrivateAssets="all" />
     <Compile Include="../TestAssets/StudioPair.cs" Link="TestAssets/StudioPair.cs" />
+    <EmbeddedResource Include="../TestAssets/Orchard.cs" LogicalName="Orchard.cs" />
+    <EmbeddedResource Include="../../Content/FbxMorphCurves.fbx" LogicalName="Shape.Curves" />
+    <EmbeddedResource Include="../../Content/FbxMorphTransforms.fbx" LogicalName="Shape.Transforms" />
+    <EmbeddedResource Include="../../Content/FbxCameraRig.fbx" LogicalName="Camera.Rig" />
     <Compile Include="../TestAssets/CheckDesktop.cs" Link="TestAssets/CheckDesktop.cs" />
     <ProjectReference Include="../../../Studio/Orbit/Cosmic.Studio.csproj" />
   </ItemGroup>

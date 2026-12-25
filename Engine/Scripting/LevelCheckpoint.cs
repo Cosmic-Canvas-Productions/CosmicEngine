@@ -5,9 +5,9 @@ namespace Cosmic;
 // It contains no paths, handles, live worker state or machine timings.
 internal readonly record struct LevelPosition(uint Id,uint? Preparing,uint? LastTarget,LevelResult Result)
 {
-    internal static SaveKey Key=>new(1,0);
-    private const uint Magic=0x314C564C; // LVL1
-    private const uint Absent=LevelLibrary.External;
+    internal static SaveKey Key=>GameSaveKeys.Level;
+    private const uint Magic=GameSaveKeys.LevelMagic; // LVL1
+    private const uint Absent=GameSaveKeys.AbsentLevel;
 
     internal static bool Present(SaveSnapshot snapshot)=>
         snapshot.Count!=0 && snapshot[0].Key==Key;
@@ -16,7 +16,7 @@ internal readonly record struct LevelPosition(uint Id,uint? Preparing,uint? Last
     {
         if (snapshot==null || !Present(snapshot)) return null;
         var header=snapshot[0];
-        if (header.Version!=1 || header.Payload.Length!=20)
+        if (header.Version!=GameSaveKeys.LevelVersion || header.Payload.Length!=GameSaveKeys.LevelBytes)
             throw new InvalidDataException("Unsupported level checkpoint record");
         var data=header.Open();
         if (data.ReadUInt32()!=Magic) throw new InvalidDataException("Invalid level checkpoint");
@@ -30,12 +30,13 @@ internal readonly record struct LevelPosition(uint Id,uint? Preparing,uint? Last
         return new(id,pending==Absent ? null : pending,prior==Absent ? null : prior,result);
     }
 
-    internal LevelActions Begin(LevelLibrary levels)
+    internal LevelActions Begin(LevelLibrary levels,RestoreOptions options)
     {
         if (!levels.Contains(Id)) throw new InvalidDataException("Saved level is missing from this game");
         var actions=new LevelActions(levels,Id,0) { LastTarget=LastTarget,Result=Result };
-        if (Preparing is { } id && !actions.Queue(id,false))
-            throw new InvalidDataException("The level being prepared is no longer registered");
+        if (Preparing is { } id && !actions.Queue(id,false) &&
+            (options&RestoreOptions.CancelMissingPrefetch)==0)
+            throw new InvalidDataException("The level being prepared is no longer registered or reachable");
         return actions;
     }
 

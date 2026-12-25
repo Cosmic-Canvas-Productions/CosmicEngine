@@ -193,13 +193,18 @@ void Optics::record(VkCommandBuffer cmd, const OpticalSets& sets, const OpticalT
     const auto source = OpticalTargets::sources(index)[0];
     const auto size = source == passes ? targets.extents.back() : targets.extents[source];
     const auto& lens = view.lens;
-    const float tangent = std::tan(view.verticalFovRadians * 0.5f);
-    Push push{{1.f / size.width, 1.f / size.height}, 0, tangent};
+    const auto output=targets.extents.back();
+    const float aspect=float(output.width)/float(output.height);
+    const float halfHeight=view.imageHalfHeight(aspect);
+    // A parallel lens has no oblique rays. Convert its angular bloom to
+    // a world footprint at the selected focus plane.
+    const bool parallel=view.orthographicHeight>0;
+    Push push{{1.f / size.width, 1.f / size.height}, 0, parallel ? 0.f : halfHeight};
     VkPipeline shader = reduce;
     if (index + 1 == passes) {
         shader = resolve;
         const auto color = glm::transpose(balance(lens));
-        push.red = {color[0],0};
+        push.red = {color[0],view.cameraAspect(aspect)};
         push.green = {color[1],0};
         push.blue = {color[2],0};
         push.controls = {lens.bloom, lens.vignette, temporal ? lens.sharpness : 0.f, 1.f};
@@ -210,7 +215,8 @@ void Optics::record(VkCommandBuffer cmd, const OpticalSets& sets, const OpticalT
                           lens.localExposure * (1 - lens.highlightContrast)};
     } else if (index >= levels) {
         shader = expand;
-        const float radius = std::tan(glm::radians(lens.bloomAngle)) * targets.extents.back().height / (2 * tangent);
+        const float distance=parallel ? view.focusDistance : 1.f;
+        const float radius = std::tan(glm::radians(lens.bloomAngle)) * distance * output.height / (2 * halfHeight);
         push.weight = coarseWeight(passes - 2 - index, radius);
     }
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &sets[index], 0, nullptr);

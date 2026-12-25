@@ -65,7 +65,7 @@ float3 emitterChart(float2 uv, bool nearField) {
     uint lane = (xy.x & 15) + 16*(xy.y & 15);
     uint sources = uint(grid[0].skyFrame.z);
     if (sources == 0) return 0;
-    PointSource source = grid[0].points[(cell.y*24+cell.x)%sources];
+    PointSource source = sourceAt((cell.y*24+cell.x)%sources);
     if (!meshSource(source)) return 0;
     float y = (cell.y+0.5)/6 - 1;
     float phi = 2*pi*(cell.x+0.25)/24;

@@ -1,6 +1,8 @@
 #pragma once
 
 #include <Renderer/Renderer.hpp>
+#include <Assets/Material.hpp>
+#include <Assets/MaterialPose.hpp>
 #include <Renderer/Deformation.hpp>
 #include <array>
 #include <compare>
@@ -21,14 +23,49 @@ struct SceneMaterial {
     bool emissive{};     // An opaque source outside the indirect atlas.
     bool pane{};         // Ordered, straight-through dielectric with a separate ray mask.
     bool decal{};        // Blended geometry visible to the reference camera only.
+    // Independent of explicit area-light sampling. Zero lightingLayer
+    // uses constant emission and full ambient visibility.
+    MaterialSampling sampling;
+    glm::vec3 emission{};
+    uint32_t lightingLayer{}; // One-based index into Geometry::lighting.
+    bool sourceAlpha{}; // Ordered transparency with straight opacity.
+    // Both optional color textures use the same sRGB auxiliary array.
+    // Low 9 bits of the surface metadata still select sampler and UV.
+    uint32_t reflectanceLayer{};
+    bool transmission{}; // Ordered RGB transmittance and independent alpha coverage.
+    bool usesBlendPipeline() const noexcept { return alphaBlend && !transmission; }
+    // These are the camera-only overlays in Draw::rayMask. Neither
+    // receives a surface chart. Transmission and panes do affect rays.
+    bool cameraOnlyOverlay() const noexcept {
+        return (sourceAlpha || decal) && alphaBlend && !castShadow && !transmission && !pane && !emissive;
+    }
+    bool frontOnly{};
+    bool diffuseTransmission{}; // Request paired surface charts for the physical material.
+    bool animatedCutoff{}; // Retain the masked draw path even when a key sets the cutoff to zero.
+    bool pairedLighting() const noexcept { return thinSheet || diffuseTransmission; }
+    static constexpr uint32_t maxReflectanceLayer=(1u<<15)-1u;
+    bool needsCoverageTest() const noexcept {
+        return frontOnly || animatedCutoff || alphaCutoff>0 || ((parameters.y==float(MaterialKind::unlit) || parameters.y==float(MaterialKind::blend)) &&
+                                  parameters.z==float(UnlitTexture::FrontColor));
+    }
+    bool extended() const noexcept {
+        return frontOnly || lightingLayer || reflectanceLayer || emission!=glm::vec3(0) || sampling!=MaterialSampling{};
+    }
 };
 
 // Column-major matrices. Keep this storage layout aligned with the vertex shader.
 struct InstanceData {
     glm::mat4 world, previous, normal;
-    glm::vec4 lower, upper; // upper.w selects current local positions for a pose new to this instance
+    // lower.w is negative for a reflected local pose. upper.w selects
+    // current local positions for a pose new to this instance.
+    glm::vec4 lower, upper;
     glm::uvec4 identity; // slot, generation, mesh, state (0 retired, 1 visible, 2 hidden)
     bool visible() const { return identity.w==1; }
+    // A flat object can still contain triangles. The classification never
+    // writes to the independent visibility flag supplied by the scene.
+    bool projected() const { return normal[3].w!=1; }
+    bool hasInverse() const { return normal[3].w>0; }
+    bool hasArea() const { return normal[3].w>=0; }
 };
 static_assert(sizeof(InstanceData) == 240 && offsetof(InstanceData, identity) == 224);
 
@@ -52,13 +89,14 @@ struct ExtractionStats {
     uint32_t transformed{}, rebound{}, visibilityChanged{}; // May overlap for a retained instance
 };
 
-// Mesh topology and the material table are immutable for this scene. Instances
-// hold one material index per primitive and can be edited between submissions.
+// Material bindings and mesh topology have a fixed layout. Instances
+// hold one material index per primitive. Only the reserved tail of the
+// material table accepts per-controller numeric property updates.
 class RenderScene {
 public:
     RenderScene(std::vector<MeshAsset> meshes, std::vector<MeshPrimitive> primitives,
                 std::vector<SceneMaterial> materials, std::shared_ptr<const DeformationLayout> shapes = {},
-                GeometryKey library = {});
+                GeometryKey library = {},std::vector<MaterialPose> initialProperties = {});
     ~RenderScene();
     RenderScene(const RenderScene&) = delete;
     RenderScene& operator=(const RenderScene&) = delete;
@@ -99,9 +137,11 @@ public:
     // Other skinned primitives can remain GPU-only until requested.
     std::span<const Vertex> posedSection(uint32_t primitive) const;
     std::span<const Vertex> directPose(uint32_t primitive) const;
+    MorphAttributes morphAttributes(uint32_t primitive) const;
     // Retains even unused joints. Changing just those advances revision()
     // without advancing the geometry or lighting revisions.
     std::span<const SkinTransform> jointTransforms() const { return palette; }
+    std::span<const glm::dmat3> jointBases() const { return orientation; }
     std::span<const MeshChange> meshChanges() const { return meshMotion; }
     // Bounds and vertices include hidden and uninstantiated meshes.
     // Only batches that affect at least one visible instance advance
@@ -137,6 +177,7 @@ public:
     // Conservative world bounds of the old and new blended coverage.
     // Every camera in the submission projects these independently.
     std::span<const Bounds> overlayMotion() const { return {movedOverlays.data(),overlayCount}; }
+    const MeshAsset& meshAsset(uint32_t index) const { return meshes.at(index); }
     const MeshPrimitive& primitive(uint32_t index) const { return primitives.at(index); }
     // Changes to visible emitter membership, materials, transforms or poses.
     uint64_t emissionRevision() const { return emissionVersion; }
@@ -147,6 +188,10 @@ public:
     uint64_t shadowRevision() const { return shadowVersion; }
     std::span<const InstanceData> records() const { return data; }
     std::span<const SceneMaterial> materials() const { return table; }
+    std::span<const MaterialPose> materialPoses() const { return properties; }
+    uint32_t materialPoseStride() const { return propertyRows; }
+    uint64_t materialRevision() const { return materialVersion; }
+    bool sampleMaterials(std::span<const MaterialPose> samples);
     std::span<const Draw> draws();
     uint64_t recordRevision(size_t slot) const { return slots.at(slot).revision; }
     // Advance history only once the queue has accepted the current snapshot.
@@ -166,7 +211,7 @@ private:
     void retire(uint32_t slot);
     // A worker writes compact derived data for changed transforms only.
     // The full matrices stay in the immutable input until publication.
-    struct Placement { glm::mat3 normal; Bounds bounds; };
+    struct Placement { glm::mat4 normal; Bounds bounds; };
     struct MotionEdit { uint32_t ordinal; std::optional<Placement> placement; };
     struct MotionBatch {
         std::vector<MotionEdit> changes;
@@ -199,11 +244,17 @@ private:
     std::vector<MeshAsset> meshes;
     std::vector<MeshPrimitive> primitives;
     std::vector<SceneMaterial> table;
+    std::vector<MaterialPose> properties;
+    uint64_t materialVersion{};
+    uint32_t propertyRows{};
     std::shared_ptr<const DeformationLayout> shapes;
     mutable std::vector<Vertex> posed;
-    mutable std::vector<uint8_t> pendingSkin;
+    DeformationLayout::Attributes attributes;
+    struct SectionState { mutable bool pendingSkin{}; bool reflected{}; };
+    std::vector<SectionState> sectionState;
     mutable uint32_t pendingSkins{};
     std::vector<SkinTransform> palette;
+    std::vector<glm::dmat3> orientation;
     std::vector<MeshChange> meshMotion;
     std::vector<uint64_t> primitiveMotion;
     uint64_t deformationVersion{}, visibleDeformationVersion{};

@@ -133,7 +133,7 @@ public sealed unsafe partial class Project
         cancel.ThrowIfCancellationRequested();
         using (var copy=BeginBuildCopy(expected))
         {
-            string path=Path.Combine(folder,BuiltGame.Scene);
+            string path=HostPath.File(folder,BuiltGame.Scene);
             using (var scene=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None))
             {
                 WriteDocument(copy,scene,cancel);
@@ -141,13 +141,10 @@ public sealed unsafe partial class Project
             }
             cancel.ThrowIfCancellationRequested();
             using var registration=cancel.UnsafeRegister(static value=>Native.cosmic_copy_cancel((SceneCopyHandle)value!),copy);
-            string assets=Path.Combine(folder,imported ? BuiltGame.Pack : BuiltGame.Catalog);
+            string assets=HostPath.File(folder,imported ? BuiltGame.Pack : BuiltGame.Catalog);
             int code;
-            if (Character!=null)
-            {
-                if (stageLevels!=null) throw new InvalidOperationException("Character games need a complete character pack");
-                code=Native.cosmic_copy_character(copy,assets,Path.Combine(folder,BuiltGame.Motion));
-            }
+            if (Character!=null && stageLevels==null)
+                code=Native.cosmic_copy_character(copy,assets,HostPath.File(folder,BuiltGame.Motion));
             else if (stageLevels==null) code=Native.cosmic_copy_assets(copy,assets);
             else
             {

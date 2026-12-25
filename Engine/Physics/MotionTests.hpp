@@ -10,7 +10,7 @@
 namespace trial::motion {
 
 inline CosmicCapsuleMove move(CosmicVector3 position={0,.8f,0},CosmicVector3 velocity={0,-.08f,0}) {
-    return {0,position,255,velocity,.30f,.50f,46,.30f,.26f};
+    return {0,position,255,velocity,.30f,.50f,46,.30f,.26f,{0,1,0},0,0,0};
 }
 
 inline CosmicCapsuleResult test(World& world,const CosmicCapsuleMove& q) {
@@ -47,13 +47,17 @@ inline void validation() {
     rejects([](auto& v){v.position.x=100001;});
     rejects([](auto& v){v.velocity.y=inf;});
     rejects([](auto& v){v.velocity={0,800,800};});
-    rejects([](auto& v){v.mask=256;});
     rejects([](auto& v){v.radius=.01f;});
     rejects([](auto& v){v.halfCylinderLength=nan;});
     rejects([](auto& v){v.stepUp=-.5f;});
     rejects([](auto& v){v.snapDown=11;});
     rejects([](auto& v){v.slopeDegrees=0;});
     rejects([](auto& v){v.slopeDegrees=90;});
+    rejects([](auto& v){v.up={};});
+    rejects([](auto& v){v.up={0,1,1};});
+    rejects([](auto& v){v.includeDynamic=2;});
+    rejects([](auto& v){v.maxHits=4097;});
+    rejects([](auto& v){v.reserved=1;});
     check(cosmic_physics_test_move(w,id,nullptr,&result)==COSMIC_PHYSICS_ARGUMENT,"Null movement accepted");
     check(cosmic_physics_test_move(w,id,&q,nullptr)==COSMIC_PHYSICS_ARGUMENT,"Null movement result accepted");
     check(cosmic_physics_test_move(w,id,reinterpret_cast<CosmicCapsuleMove*>(&result),&result)==
@@ -207,6 +211,12 @@ inline void platform() {
     auto result=test(w,move());
     check(result.surface==59 && result.support==COSMIC_FLOOR,"Moving support missing");
     close(result.surfaceVelocity.x,3,"Platform velocity");
+    close(result.position.x,0,"Platform carry must be explicit");
+    auto carried=move();
+    carried.velocity.x+=result.surfaceVelocity.x;
+    const auto at=test(w,carried);
+    close(at.position.x,.025f,"Platform carry");
+    check(at.support==COSMIC_FLOOR && at.surface==59,"Lost support while riding the platform");
     w.advance();
     close(test(w,move()).surfaceVelocity.x,0,"Platform stop");
     w.command(0,COSMIC_SUSPEND,{0,-.25f,0},{0,0,0,1});
@@ -215,15 +225,74 @@ inline void platform() {
     check(test(w,move()).surface==59,"Resumed platform missing");
 }
 
+inline void orientation() {
+    auto wall=box(101,{-.25f,0,0},{.25f,8,8});
+    auto roof=box(102,{2.1f,0,0},{.1f,8,8});
+    World room({wall,roof});
+    auto q=move({.8f,0,0},{-.08f,2,0});
+    q.up={1,0,0};
+    const auto at=test(room,q);
+    check(at.support==COSMIC_FLOOR && at.surface==101 && !at.ceiling,"Sideways support");
+    close(at.normal.x,1,"Sideways normal");
+    close(at.position.x,.8f,"Sideways height");
+    q.position={1.19f,0,0};
+    q.velocity={8,0,0};
+    const auto jump=test(room,q);
+    close(jump.position.x,1.2f,"Sideways ceiling height",.003f);
+    check(jump.ceiling && jump.support!=COSMIC_FLOOR,"Sideways overhead contact");
+    World inverted({ground()});
+    q=move({0,-1.3f,0},{0,.08f,0});
+    q.up={0,-1,0};
+    check(test(inverted,q).support==COSMIC_FLOOR,"Inverted support");
+}
+
+inline void dynamic() {
+    auto crate=box(5,{.65f,.8f,0},{.25f,.6f,.5f},COSMIC_DYNAMIC);
+    auto cfg=settings();
+    cfg.gravity={};
+    World world({ground(),crate},cfg);
+    auto q=move({0,.8f,0},{24,-.08f,0});
+    q.stepUp=0;
+    check(test(world,q).position.x>.18f,"Static-only mode saw a dynamic crate");
+    q.includeDynamic=1;
+    const auto at=test(world,q);
+    check(at.position.x<.12f && at.dynamicBody==5 && at.dynamicNormal.x<-.99f &&
+          !at.dynamicSupport && at.closingSpeed>23.9f,"Blocking crate contact");
+    close(at.dynamicPoint.x,.4f,"Crate application point",.003f);
+    for (unsigned i=0;i<128;++i) test(world,q);
+    world.advance();
+    close(world.poses[1].linear.x,0,"Queries accelerated a crate");
+    close(world.poses[1].position.x,.65f,"Queries moved a crate");
+    check(!world.frame.scratchFallbacks && !world.frame.bufferFallbacks,"Prediction heap fallback");
+    world.command(1,COSMIC_IMPULSE_AT,{1,0,0},{at.dynamicPoint.x,at.dynamicPoint.y,.2f,0});
+    close(world.poses[1].linear.x,1,"Explicit crate response",.005f);
+    check(world.poses[1].angular.y>.01f,"Lost impulse lever arm");
+    auto platform=box(45,{0,-.25f,0},{4,.25f,4},COSMIC_DYNAMIC);
+    platform.linear={0,0,1.25f};
+    World riding({platform},cfg);
+    q=move();
+    q.includeDynamic=1;
+    auto supported=test(riding,q);
+    check(supported.surface==45 && supported.dynamicSupport && supported.support==COSMIC_FLOOR,
+          "Dynamic platform missing");
+    close(supported.surfaceVelocity.z,1.25f,"Dynamic platform velocity");
+}
+
 inline void capacity() {
     std::vector<CosmicBody> pads;
     for (uint32_t n=1;n<=65;++n) { auto body=ground(); body.object=n; pads.push_back(body); }
     World world(pads);
     auto q=move();
+    check(test(world,q).support==COSMIC_FLOOR,"Default query truncated a dense contact set");
+    q.maxHits=64;
     CosmicCapsuleResult out{};
     out.surface=72;
     check(cosmic_physics_test_move(world.get(),world.frame.stamp,&q,&out)==COSMIC_PHYSICS_CAPACITY &&
           out.surface==72,"Truncated character query accepted");
+    CosmicPhysicsBudgetInfo failure{};
+    cosmic_physics_error_budget(&failure);
+    check(failure.exhausted==COSMIC_BUDGET_CHARACTER_HITS && failure.capacity==64 && failure.required==65 &&
+          !failure.tick && !failure.terminal,"Character exhaustion was indistinguishable from a failed world");
     q.ignore=3;
     check(test(world,q).support==COSMIC_FLOOR,"Character capacity bound");
     q.mask=0;
@@ -231,19 +300,27 @@ inline void capacity() {
 
     // Leaving an edge triggers a separate downward sweep. These boxes
     // intersect its AABB at a corner but the capsule misses all of them.
-    // Even an unsuccessful snap must report an overfull candidate set.
     std::vector<CosmicBody> scatter{box(1,{-1,-.25f,0},{1,.25f,1})};
-    for (uint32_t n=2;n<=65;++n)
+    for (uint32_t n=2;n<=260;++n)
         scatter.push_back(box(n,{.77f,-2,.27f},{.03f,.03f,.03f}));
     World edge(scatter);
     auto drop=move({-.1f,.8f,0},{72,-.08f,0});
-    drop.snapDown=0;
-    check(test(edge,drop).support==COSMIC_NO_SUPPORT,"Unexpected starting contact after edge");
     drop.snapDown=3;
-    check(cosmic_physics_test_move(edge.get(),edge.frame.stamp,&drop,&out)==COSMIC_PHYSICS_CAPACITY &&
-          out.surface==72,"Failed floor snap lost obstacle overflow");
-    drop.ignore=2;
-    check(test(edge,drop).support==COSMIC_NO_SUPPORT,"Occupied diagonal of a snap sweep");
+    drop.maxHits=4;
+    check(test(edge,drop).support==COSMIC_NO_SUPPORT,"Broad-phase candidates saturated the snap");
+
+    // Tiles cover each step in 4 cm squares. Hundreds of possible blockers
+    // fit inside the character's AABB at once.
+    std::vector<CosmicBody> tiles{ground()};
+    for (int i=0;i<70;++i)
+        for (int j=-12;j<12;++j)
+            tiles.push_back(box(uint64_t(100+i*24+j),{.52f+.04f*i,i<35?.1f:.3f,.04f*j+.02f},{.02f,.1f,.02f}));
+    World stairs(tiles);
+    auto climb=move({-.5f,.8f,0},{3,-.08f,0});
+    climb.maxHits=512;
+    for (int n=0;n<124;++n) climb.position=test(stairs,climb).position;
+    check(climb.position.x>2.25f,"Stuck on a tiled stair");
+    close(climb.position.y,1.2f,"Tiled stair height",.013f);
 }
 
 inline void run() {
@@ -253,6 +330,8 @@ inline void run() {
     stairs();
     edges();
     platform();
+    orientation();
+    dynamic();
     capacity();
 }
 } // namespace trial::motion

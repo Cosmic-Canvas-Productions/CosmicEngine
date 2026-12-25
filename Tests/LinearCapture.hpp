@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <stdexcept>
 #include <string>
@@ -18,9 +19,9 @@ struct LinearCapture {
     uint32_t subframes{};
     std::vector<glm::vec3> rgb;
 
-    LinearCapture(const std::string& path, uint32_t w, uint32_t h) : width(w), height(h) {
+    LinearCapture(const std::filesystem::path& path, uint32_t w, uint32_t h) : width(w), height(h) {
         auto check = [&](bool ok) {
-            if (!ok) throw std::runtime_error("Invalid linear capture " + path);
+            if (!ok) throw std::runtime_error("Invalid linear capture " + path.filename().string());
         };
         std::ifstream in(path, std::ios::binary);
         in.exceptions(std::ios::badbit | std::ios::failbit);

@@ -34,8 +34,9 @@ Session::Session(Document scene, size_t historyBudget, std::shared_ptr<std::pmr:
                            : authored.compile(std::pmr::get_default_resource(),editCapacity(authored.objects.size()))),
       rowIndex((editing->capacity+63)/64), budget(historyBudget) {
     authored.objects.reserve(editing->capacity);
+    for (const auto& object:authored.objects) authoredParticles.reserve(object.particles.capacity());
     rebuildIndices();
-    if (!graphStorage) history.reserve(maxActions);
+    if (!graphStorage) history.reserve(defaultHistoryActions);
 }
 
 Session Session::load(const std::filesystem::path& path, size_t historyBudget) {
@@ -53,8 +54,17 @@ Document Session::snapshot() const {
         const auto parent = graph.parent(entity);
         const auto& source = input.objects[slot];
         const Transform pose{graph.id(entity),parent ? graph.id(parent) : 0,graph.local(entity)};
-        if (visible(entity)) result.objects.push_back({pose,source.name,source.mesh,source.camera,source.light,{}});
+        if (visible(entity)) {
+            auto& target=result.objects.emplace_back(pose,source.name,source.mesh,source.camera,source.light);
+            if (source.particles) {
+                auto frozen=source.particles->at(fixedTick(),activationTick(slot));
+                frozen.origin=0;
+                target.particles=ParticleComponent(frozen);
+            }
+        }
         else result.objects.push_back({pose,source.name,{},source.camera,{},{}});
+        result.objects.back().mount=source.mount;
+        result.objects.back().nodeFlags=source.nodeFlags;
     }
     return result;
 }
@@ -90,10 +100,10 @@ void Session::installCatalog(Revision expected, const CatalogChange& change,
         // Deletions and both sides of component edits are reachable via
         // undo and redo. None may lose a previously available binding.
         for (const auto& object : authored.objects)
-            if (object.mesh) next->validate(*object.mesh);
+            next->validateBindings(object);
         for (const auto& entry : history)
             for (const auto& saved : entry.records)
-                if (saved.object.mesh) next->validate(*saved.object.mesh);
+                next->validateBindings(saved.object);
     }
     if (publish) {
         publishingCatalog = true;
@@ -125,10 +135,46 @@ void Session::rename(Revision expected, Entity entity, std::string_view name) {
 }
 
 void Session::transform(Revision expected, std::span<const Transform> replacements) {
+    editVisuals(expected,replacements,{},nullptr);
+}
+
+void Session::editVisuals(Revision expected, std::span<const Transform> replacements,
+                          std::vector<VisualEdit> parts, const std::optional<EnvironmentSettings>* environment) {
     require(expected);
-    if (replacements.empty()) return;
-    if (replacements.size() > editing->size()) throw std::invalid_argument("Too many scene edits");
-    Entry entry{Kind::Transform,selected,selected};
+    if (replacements.size()>editing->size() || parts.size()>editing->size())
+        throw std::invalid_argument("Too many scene edits");
+    Entry entry{Kind::Visual,selected,selected};
+    if (environment && *environment!=authored.environment) {
+        if (*environment) (*environment)->validate();
+        entry.environment=std::make_unique<SettingsChange<EnvironmentSettings>>(authored.environment,*environment);
+    }
+    // Keep only affected component values. Names, bodies, script values
+    // and their independent migrations do not participate in this swap.
+    std::ranges::sort(parts,{},[](const VisualEdit& value) {return value.entity.slot;});
+    uint32_t previous=UINT32_MAX;
+    entry.records.reserve(2*parts.size());
+    for (auto& value : parts) {
+        const auto slot=value.entity.slot;
+        if (!editing->contains(value.entity) || slot==previous)
+            throw std::invalid_argument("Bad or repeated component target");
+        previous=slot;
+        const auto& original=authored.objects[slot];
+        if (value.mesh && original.mesh && value.mesh->asset==original.mesh->asset) {
+            if (!value.mesh->motion) value.mesh->motion=original.mesh->motion;
+            if (value.mesh->attributes.empty()) value.mesh->attributes=original.mesh->attributes;
+        }
+        const auto& particles=value.particles ? *value.particles : original.particles;
+        if (original.mesh==value.mesh && original.camera==value.camera && original.light==value.light &&
+            particles==original.particles) continue;
+        Object next{original.transform,{},std::move(value.mesh),value.camera,value.light};
+        next.particles=particles;
+        next.validateComponents();
+        if (library) library->validateBindings(next);
+        entry.records.push_back({slot,{original.transform,{},original.mesh,original.camera,original.light}});
+        entry.records.back().object.particles=original.particles;
+        entry.records.push_back({slot,std::move(next)});
+    }
+    if (replacements.empty() && entry.records.empty() && !entry.environment) return;
     entry.before.reserve(replacements.size());
     entry.after.assign(replacements.begin(),replacements.end());
     for (const auto& value : replacements) {
@@ -156,6 +202,35 @@ void Session::setEnvironment(Revision expected, std::optional<EnvironmentSetting
     commit(std::move(entry));
 }
 
+// Resolve both endpoints against the *final* body set. Joint removal and
+// target deletion are legal together regardless of order, including undo.
+void Session::validateBodyChanges(std::span<const BodyChange> edits,bool forward) const {
+    if (edits.empty()) return;
+    const auto find=[&](uint32_t slot) -> const BodyChange* {
+        const auto it=std::ranges::lower_bound(edits,slot,{},&BodyChange::slot);
+        return it!=edits.end() && it->slot==slot ? &*it : nullptr;
+    };
+    const auto target=[&](ObjectId id) {
+        const auto peer=editing->find(id);
+        if (!peer) return false;
+        if (const auto* change=find(peer.slot)) return bool(forward ? change->after : change->before);
+        return bool(authored.objects[peer.slot].body);
+    };
+    bool removing=false;
+    for (const auto& change:edits) {
+        const auto& next=forward ? change.after : change.before;
+        next.validateReferences(change.object,target);
+        removing|=!next;
+    }
+    if (!removing) return;
+    for (uint32_t i=0;i<rowIndex.size();++i)
+        for (auto bits=rowIndex[i].references;bits;bits&=bits-1) {
+            const auto slot=i*64+uint32_t(std::countr_zero(bits));
+            const auto& object=authored.objects[slot];
+            if (object.body && !find(slot)) object.body.validateReferences(object.transform.id,target);
+        }
+}
+
 void Session::setBodies(Revision expected, std::span<const BodyEdit> changes) {
     require(expected);
     if (changes.empty() || changes.size()>1024) throw std::invalid_argument("Expected 1 to 1024 physics body edits");
@@ -174,20 +249,26 @@ void Session::setBodies(Revision expected, std::span<const BodyEdit> changes) {
     if (!edits.empty()) commit(std::move(entry));
 }
 
-void Session::setScripts(Revision expected, Entity entity, std::span<const AssetId> scripts) {
+void Session::setScripts(Revision expected, Entity entity, std::span<const AssetId> scripts, const ScriptFields* fields) {
     require(expected);
     validateScripts(scripts);
     Entry entry{Kind::Scripts,selected,selected};
     entry.scriptTarget = editing->id(entity);
     const auto& current = authored.objects[entity.slot];
-    if (std::ranges::equal(current.scripts,scripts)) return;
+    if (std::ranges::equal(current.scripts,scripts) && (!fields || *fields==current.scriptFields)) return;
     entry.oldScripts = current.scripts;
     entry.newScripts.assign(scripts.begin(),scripts.end());
     entry.oldFields = current.scriptFields;
-    std::vector<ScriptField> retainedValues;
-    for (const auto& field : current.scriptFields.all())
-        if (std::ranges::contains(scripts,field.script)) retainedValues.push_back(field);
-    entry.newFields = ScriptFields(std::move(retainedValues));
+    if (fields) {
+        fields->validateAttachments(scripts);
+        fields->validateReferences(*editing);
+        entry.newFields=*fields;
+    } else {
+        std::vector<ScriptField> retainedValues;
+        for (const auto& field : current.scriptFields.all())
+            if (std::ranges::contains(scripts,field.script)) retainedValues.push_back(field);
+        entry.newFields = ScriptFields(std::move(retainedValues));
+    }
     commit(std::move(entry));
 }
 
@@ -242,7 +323,8 @@ template<class Edit>
 void Session::changeScriptFields(Revision expected, std::span<const Edit> edits) {
     constexpr bool patch = std::is_same_v<Edit,ScriptFieldPatch>;
     require(expected);
-    if (edits.empty() || edits.size() > 1024) throw std::invalid_argument("Expected 1 to 1024 component edits");
+    if (edits.empty() || edits.size()>Document::maxObjects)
+        throw std::invalid_argument("Expected a nonempty component batch within the document limit");
     const auto key = [](const Edit& edit) { return std::pair{edit.entity.slot,edit.script}; };
     std::vector<Edit> sorted;
     if (edits.size() > 1) {
@@ -297,15 +379,25 @@ void Session::changeScriptFields(Revision expected, std::span<const Edit> edits)
     if (!entry.fieldChanges.empty()) commit(std::move(entry));
 }
 
+void Session::setParticles(Revision expected, Entity entity, ParticleComponent component) {
+    require(expected);
+    if (!editing->contains(entity)) throw std::invalid_argument("Stale particle target");
+    const auto& original=authored.objects[entity.slot];
+    editVisuals(expected,{},{{entity,original.mesh,original.camera,original.light,std::move(component)}},nullptr);
+}
+
 void Session::setComponents(Revision expected, Entity entity, std::optional<Mesh> mesh,
                             std::optional<Camera> camera, std::optional<PointLight> light) {
     require(expected);
     if (!editing->contains(entity)) throw std::invalid_argument("Stale component target");
     const auto& original = authored.objects[entity.slot];
     if (original.mesh == mesh && original.camera == camera && original.light == light) return;
-    Object next{original.transform,original.name,std::move(mesh),camera,light,original.scripts,original.scriptFields,original.body};
+    auto next=original;
+    next.mesh=std::move(mesh);
+    next.camera=camera;
+    next.light=light;
     next.validateComponents();
-    if (library && next.mesh) library->validate(*next.mesh);
+    if (library) library->validateBindings(next);
     Entry entry{Kind::Components,selected,selected};
     entry.records.reserve(2);
     entry.records.push_back({entity.slot,original});
@@ -320,6 +412,26 @@ ObjectId Session::create(Revision expected, Object object) {
 
 ObjectId Session::createBatch(Revision expected, std::vector<Creation> objects) {
     return insert(expected,objects);
+}
+
+void Session::restoreObjects(Revision expected, std::vector<Creation> objects, std::span<const ObjectId> ids) {
+    require(expected);
+    if (objects.empty() || objects.size()!=ids.size()) throw std::invalid_argument("Invalid restoration batch");
+    if (objects.size()>Document::maxObjects-editing->size()) throw std::length_error("Scene is full");
+    Entry entry{Kind::Insert,selected,selected};
+    entry.records.reserve(objects.size());
+    for (uint32_t i=0;i<objects.size();++i) {
+        auto& [object,parentIndex,references]=objects[i];
+        if (!ids[i] || ids[i]>authored.lastId || editing->find(ids[i]) || object.transform.id ||
+            parentIndex || !references.empty())
+            throw std::invalid_argument("Expected a missing object ID and persistent references");
+        if (library) library->validateBindings(object);
+        object.transform.id=ids[i];
+        entry.records.push_back({editing->size()+i,std::move(object)});
+    }
+    // changeRows validates uniqueness, parent links, component constraints
+    // and references against the complete prospective scene before publishing.
+    commit(std::move(entry));
 }
 
 ObjectId Session::insert(Revision expected, std::span<Creation> objects) {
@@ -344,6 +456,10 @@ ObjectId Session::insert(Revision expected, std::span<Creation> objects) {
             throw std::invalid_argument("Missing creation parent");
         }
         object.scriptFields.validateReferences(*editing);
+        object.body.validateReferences(first+i,[&](ObjectId id) {
+            const auto peer=editing->find(id);
+            return peer && authored.objects[peer.slot].body;
+        });
         if (!references.empty()) {
             const auto prior = object.scriptFields.all();
             if (references.size() > ScriptFields::maxPerObject-prior.size())
@@ -355,7 +471,7 @@ ObjectId Session::insert(Revision expected, std::span<Creation> objects) {
             }
             object.scriptFields = ScriptFields(std::move(values));
         }
-        if (library && object.mesh) library->validate(*object.mesh);
+        if (library) library->validateBindings(object);
         pose.id = first+i;
         entry.records.push_back({editing->size()+i,std::move(object)});
     }
@@ -366,7 +482,7 @@ ObjectId Session::insert(Revision expected, std::span<Creation> objects) {
 ObjectId Session::group(Revision expected, std::span<const Entity> members, std::string_view name,
                         std::optional<glm::mat4> pivot, BodyComponent body) {
     require(expected);
-    if (members.empty() || members.size()>1024) throw std::invalid_argument("Expected 1 to 1024 scene group members");
+    if (members.empty() || members.size()>editing->size()) throw std::invalid_argument("Invalid scene group size");
     if (editing->size()>=Document::maxObjects) throw std::length_error("Scene is full");
     if (authored.lastId==UINT64_MAX) throw std::overflow_error("Scene ID space exhausted");
     Object::validateName(name);
@@ -377,6 +493,10 @@ ObjectId Session::group(Revision expected, std::span<const Entity> members, std:
     if (pivot) matrix=*pivot;
     else matrix[3]=editing->world(members.front())[3];
     root.validateComponents();
+    root.body.validateReferences(id,[&](ObjectId target) {
+        const auto peer=editing->find(target);
+        return peer && authored.objects[peer.slot].body;
+    });
     // Check invertibility before taking the inverse. The graph also
     // verifies the final float matrices, including every descendant.
     const auto basis=glm::dmat4(matrix);
@@ -423,7 +543,8 @@ void Session::indexReferences(uint32_t slot) noexcept {
     });
     const auto mask = uint64_t{1} << (slot%64);
     auto& word = rowIndex[slot/64].references;
-    if (found) word |= mask;
+    if (found || std::ranges::any_of(authored.objects[slot].body.joints(),
+            [](const CosmicJoint& joint){return joint.other!=0;})) word |= mask;
     else word &= ~mask;
 }
 
@@ -539,7 +660,7 @@ void Session::erase(Revision expected, Entity subtree) {
 
 std::vector<ObjectId> Session::editBranches(Revision expected, std::span<const Entity> roots, bool copy) {
     require(expected);
-    if (roots.empty() || roots.size()>1024) throw std::invalid_argument("Expected 1 to 1024 branches");
+    if (roots.empty() || roots.size()>editing->size()) throw std::invalid_argument("Invalid branch count");
     if (roots.size()==1) {
         if (copy) return {duplicate(expected,roots.front())};
         erase(expected,roots.front());
@@ -576,6 +697,7 @@ std::vector<ObjectId> Session::editBranches(Revision expected, std::span<const E
         item.transform.id=first+i;
         item.transform.parent=replace(item.transform.parent);
         item.scriptFields=item.scriptFields.mapReferences(replace);
+        item.body=item.body.mapReferences(replace);
         entry.records.push_back({editing->size()+i,std::move(item)});
     }
     std::vector<ObjectId> result;
@@ -599,6 +721,9 @@ void Session::eraseSlots(std::vector<uint32_t> slots) {
             const auto slot = i*64+uint32_t(std::countr_zero(bits));
             if (std::ranges::binary_search(slots,slot)) continue;
             const auto& object = authored.objects[slot];
+            object.body.validateReferences(object.transform.id,[&](ObjectId id) {
+                return !std::ranges::binary_search(slots,editing->find(id).slot);
+            });
             auto next = object.scriptFields.mapReferences([&](ObjectId id) {
                 return std::ranges::binary_search(slots,editing->find(id).slot) ? ObjectId{} : id;
             });
@@ -607,6 +732,42 @@ void Session::eraseSlots(std::vector<uint32_t> slots) {
         }
     }
     commit(std::move(entry));
+}
+
+Session::History Session::previewHistory(Revision expected, uint32_t actions, size_t bytes) const {
+    require(expected);
+    if (!actions || !bytes) throw std::invalid_argument("History needs positive byte and action limits");
+    if (history.size()<=actions && retained<=bytes)
+        return {retained,bytes,uint32_t(cursor),uint32_t(history.size()-cursor),actions};
+
+    // Keep nearest entries first, preferring undo on a tie. Neither
+    // direction may jump over an entry that no longer fits.
+    size_t first=cursor,last=cursor,used=0;
+    while (last-first<actions) {
+        const auto count=last-first;
+        if (first && history[first-1].bytes<=bytes-used) used+=history[--first].bytes;
+        if (last-first<actions && last<history.size() && history[last].bytes<=bytes-used)
+            used+=history[last++].bytes;
+        if (last-first==count) break;
+    }
+    return {used,bytes,uint32_t(cursor-first),uint32_t(last-cursor),actions};
+}
+
+Session::History Session::configureHistory(Revision expected, uint32_t actions, size_t bytes, bool allowDiscard) {
+    const auto next=previewHistory(expected,actions,bytes);
+    if (actions==actionLimit && bytes==budget) return next;
+    if (history.size()!=size_t(next.undo)+next.redo) {
+        if (!allowDiscard) throw std::length_error("History change would discard retained edits");
+        static_assert(std::is_nothrow_move_assignable_v<Entry>);
+        history.erase(history.begin()+cursor+next.redo,history.end());
+        history.erase(history.begin(),history.begin()+(cursor-next.undo));
+        retained=next.bytes;
+        cursor=next.undo;
+    }
+    actionLimit=actions;
+    budget=bytes;
+    ++sequence;
+    return next;
 }
 
 void Session::commit(Entry action) {
@@ -626,10 +787,19 @@ void Session::commit(Entry action) {
         action.bytes += record.object.name.capacity()+1;
         action.bytes += record.object.scripts.capacity()*sizeof(AssetId);
         action.bytes += record.object.scriptFields.storageBytes()+record.object.body.storageBytes();
+        action.bytes += record.object.particles.storageBytes();
+        if (record.object.mount) action.bytes+=sizeof(ActorNode);
         action.bodyRecords+=uint32_t(bool(record.object.body));
-        if (record.object.mesh) action.bytes += record.object.mesh->materials.capacity()*sizeof(AssetId);
+        if (record.object.mesh) action.bytes += record.object.mesh->materials.capacity()*sizeof(AssetId)+
+                                                record.object.mesh->motion.storageBytes()+record.object.mesh->attributes.storageBytes();
     }
-    if (action.bytes > budget) throw std::length_error("Edit exceeds undo memory budget");
+    if (action.bytes > budget)
+        throw std::length_error("Edit needs "+std::to_string(action.bytes)+
+            " history bytes. Current undo budget is "+std::to_string(budget)+" bytes.");
+    // Grow on demand, before publishing any scene state. A large limit
+    // is a ceiling, not a request to allocate the entire session upfront.
+    if (cursor==history.capacity() && cursor<actionLimit)
+        history.reserve(std::min<size_t>(actionLimit,cursor+cursor/2+1));
     action.previousContent = content;
     if (contentSerial==UINT64_MAX) throw std::overflow_error("Document identities exhausted");
     action.nextContent = contentSerial+1;
@@ -643,18 +813,33 @@ void Session::commit(Entry action) {
         retained -= history.back().bytes;
         history.pop_back();
     }
-    while (history.size() >= maxActions || retained > budget-action.bytes) {
-        retained -= history.front().bytes;
-        history.erase(history.begin());
-    }
+    size_t drop=0;
+    while (history.size()-drop>=actionLimit || retained>budget-action.bytes)
+        retained-=history[drop++].bytes;
+    if (drop) history.erase(history.begin(),history.begin()+drop);
     retained += action.bytes;
     history.push_back(std::move(action));
     cursor = history.size();
 }
 
 void Session::execute(const Entry& action, bool forward) {
+    // Preflight the final set, removing all old costs before adding any.
+    // Undo, redo, bulk paste, prefab updates and edits take this same path.
+    auto particles=authoredParticles;
+    if (action.kind==Kind::Insert || action.kind==Kind::Erase) {
+        const auto adding=forward==(action.kind==Kind::Insert);
+        for (const auto& saved:action.records) {
+            if (adding) particles.reserve(saved.object.particles.capacity());
+            else particles.release(saved.object.particles.capacity());
+        }
+    } else if (action.kind==Kind::Replace || action.kind==Kind::Visual || action.kind==Kind::Components) {
+        for (size_t i=forward ? 0u : 1u;i<action.records.size();i+=2)
+            particles.release(action.records[i].object.particles.capacity());
+        for (size_t i=forward ? 1u : 0u;i<action.records.size();i+=2)
+            particles.reserve(action.records[i].object.particles.capacity());
+    }
     OutlineRange range{};
-    bool refreshOutline = action.kind != Kind::Fields && action.kind != Kind::Transform;
+    bool refreshOutline = action.kind != Kind::Fields && action.kind != Kind::Visual;
     uint32_t changedSlot = UINT32_MAX;
     if (action.kind == Kind::Physics) {
         authored.physics = forward ? action.physics->after : action.physics->before;
@@ -691,9 +876,11 @@ void Session::execute(const Entry& action, bool forward) {
             count-=uint32_t(bool(object.body));
         }
         if (count>body::maxCount) throw std::length_error("Physics body limit exceeded");
+        validateBodyChanges(action.bodyChanges,forward);
         static_assert(std::is_nothrow_copy_assignable_v<BodyComponent>);
         for (const auto& change : action.bodyChanges) {
             authored.objects[change.slot].body = forward ? change.after : change.before;
+            indexReferences(change.slot);
             indexActor(change.slot);
         }
         bodies=count;
@@ -717,7 +904,18 @@ void Session::execute(const Entry& action, bool forward) {
         indexReferences(entity.slot);
         indexActor(entity.slot);
         changedSlot = entity.slot;
-    } else if (action.kind == Kind::Transform) {
+    } else if (action.kind == Kind::Visual) {
+        // Stage every allocation first. The graph validates the complete
+        // hierarchy and can still fail. Only nonthrowing swaps follow it.
+        std::vector<VisualEdit> prepared;
+        prepared.reserve(action.records.size()/2);
+        for (size_t i=forward ? 1u : 0u;i<action.records.size();i+=2) {
+            const auto& record=action.records[i];
+            const auto& next=record.object;
+            const auto entity=editing->find(next.transform.id);
+            if (!entity || entity.slot!=record.slot) throw std::logic_error("Missing visual component target");
+            prepared.push_back({entity,next.mesh,next.camera,next.light,next.particles});
+        }
         const auto& poses = forward ? action.after : action.before;
         std::vector<TransformEdit> batch;
         batch.reserve(poses.size());
@@ -728,17 +926,37 @@ void Session::execute(const Entry& action, bool forward) {
             TransformEdit update{entity,pose.local,{}};
             if (authored.objects[entity.slot].transform.parent != pose.parent) {
                 refreshOutline = true;
-                if (poses.size()==1) range = {entity.slot,1,1};
+                if (poses.size()==1 && prepared.empty()) range = {entity.slot,1,1};
                 const auto parent = editing->find(pose.parent);
                 if (pose.parent && !parent) throw std::invalid_argument("Missing transform parent");
                 update.parent = parent;
             }
             batch.push_back(update);
         }
-        editing->apply(batch);
+        if (!batch.empty()) editing->apply(batch);
         for (size_t i = 0; i < poses.size(); ++i) authored.objects[batch[i].entity.slot].transform = poses[i];
-    } else if (action.kind==Kind::Group) changeGroup(action,forward);
-    else range = changeMembership(action,forward == (action.kind == Kind::Insert));
+        static_assert(std::is_nothrow_move_assignable_v<Object>);
+        static_assert(std::is_nothrow_copy_assignable_v<std::optional<EnvironmentSettings>>);
+        for (auto& next : prepared) {
+            auto& current=authored.objects[next.entity.slot];
+            current.mesh=std::move(next.mesh);
+            current.camera=next.camera;
+            current.light=next.light;
+            current.particles=std::move(*next.particles);
+        }
+        if (!prepared.empty()) {
+            if (!refreshOutline && prepared.size()==1) changedSlot=prepared.front().entity.slot;
+            refreshOutline=true;
+            ++components;
+        }
+        if (action.environment) authored.environment=forward ? action.environment->after : action.environment->before;
+    } else if (action.kind==Kind::Replace) replaceRows(action,forward);
+    else if (action.kind==Kind::Group) changeGroup(action,forward);
+    else {
+        range = changeMembership(action,forward == (action.kind == Kind::Insert));
+        if (action.environment) authored.environment=forward ? action.environment->after : action.environment->before;
+    }
+    authoredParticles=particles;
     selected = forward ? action.next : action.previous;
     content = forward ? action.nextContent : action.previousContent;
     if (refreshOutline) recordOutline(changedSlot,range,action,forward);
@@ -884,6 +1102,24 @@ Session::OutlineRange Session::changeMembership(const Entry& action, bool insert
     if (count > Document::maxObjects) throw std::length_error("Scene is full");
 
     if (inserting && action.bodyRecords>body::maxCount-bodies) throw std::length_error("Physics body limit exceeded");
+    if (inserting && action.bodyRecords) {
+        // Appends and replay of erased rows can both supply joint peers.
+        // Build a sorted incoming index only if a link needs it.
+        std::vector<ObjectId> incoming;
+        const auto target=[&](ObjectId id) {
+            const auto peer=editing->find(id);
+            if (peer) return bool(objects[peer.slot].body);
+            if (incoming.empty()) {
+                incoming.reserve(action.bodyRecords);
+                for (const auto& record:records)
+                    if (record.object.body) incoming.push_back(record.object.transform.id);
+                std::ranges::sort(incoming);
+            }
+            return std::ranges::binary_search(incoming,id);
+        };
+        for (const auto& record:records)
+            record.object.body.validateReferences(record.object.transform.id,target);
+    }
     const SlotSet rows(records,uint32_t(inserting ? count : objects.size()));
     OutlineRange range{};
     if (rows.adjacent()) range={rows.first,inserting ? 0u : rows.count,inserting ? rows.count : 0u};
@@ -971,6 +1207,7 @@ void Session::enterLevel(Revision expected, std::span<const PlayReserve> request
     // Transfer the display by pointer. Moving even an empty vector can
     // allocate an iterator proxy in checked standard library builds.
     auto initial=std::make_unique<PlayDisplay>();
+    initial->particles=authoredParticles;
     // A level has no editor history to restore. Before touching its
     // prepared graph, allocate the empty world that remains on retirement.
     // The empty graph also supplies a distinct play generation.
@@ -994,11 +1231,17 @@ void Session::enterLevel(Revision expected, std::span<const PlayReserve> request
     ++sequence;
 }
 
+void Session::finishTick(uint64_t tick) {
+    if (!playing() || tick<=display->tick) throw std::logic_error("Invalid play clock progression");
+    display->tick=tick;
+}
+
 void Session::leavePlay(Revision expected,RetiredWorld* retired) {
     require(expected,true);
     if (retired && !retired->empty()) throw std::logic_error("Retirement still holds a world");
-    if (expanded()) touchOutline();
-    else if (!graphStorage) editing->exchangeScratch(*simulation);
+    if (!expanded() && !graphStorage) editing->exchangeScratch(*simulation);
+    if (display->visualsChanged) ++components;
+    if (expanded() || display->visualsChanged || display->hierarchyChanged) touchOutline();
     if (graphStorage) {
         // This is a private one-shot level. Transfer the payload before
         // releasing the display. An old Session reference may inspect the
@@ -1039,8 +1282,84 @@ namespace {
 constexpr uint8_t marked=4;
 }
 
-void Session::simulate(std::span<const TransformEdit> batch, WorkBatch* workers,
-                       std::span<const VisibilityEdit> visibility) {
+const Object& Session::playSource(Entity entity) const {
+    if (!playing() || !world().contains(entity)) throw std::invalid_argument("Invalid play source");
+    const auto count=authored.objects.size();
+    return authored.objects[entity.slot<count ? entity.slot : display->pool->copySources[entity.slot-count]];
+}
+
+uint64_t Session::activationTick(uint32_t slot) const noexcept {
+    if (!hasPool() || slot>=display->pool->members.size()) return 0;
+    const auto instance=display->pool->members[slot];
+    return instance==ordinarySlot ? 0 : display->pool->activated[instance];
+}
+
+uint64_t Session::particleCost(Entity entity,const ParticleComponent& component) const {
+    const auto members=playMembership();
+    if (members.empty() || entity.slot>=members.size() || members[entity.slot]==ordinarySlot)
+        return component.capacity();
+    return std::max(component.capacity(),playSource(entity).particles.capacity());
+}
+
+void Session::simulate(std::span<const TransformEdit> batch,WorkBatch* workers,
+                       std::span<const VisibilityEdit> visibility,std::span<VisualEdit> visuals,
+                       std::optional<uint64_t> tick) {
+    if (!playing()) throw std::logic_error("No play session");
+    const auto now=tick.value_or(fixedTick());
+    if (visuals.empty()) return simulateRows(batch,workers,visibility,now);
+    auto particles=display->particles;
+
+    // Validate every component and finish any allocation before touching
+    // the graph. The three groups then publish together or none do.
+    std::ranges::sort(visuals,{},[](const VisualEdit& value) { return value.entity.slot; });
+    uint32_t previous=UINT32_MAX;
+    bool changed=false,kinds=false;
+    for (auto& value:visuals) {
+        const auto slot=value.entity.slot;
+        if (!simulation->contains(value.entity) || slot==previous)
+            throw std::invalid_argument("Bad or repeated play component target");
+        previous=slot;
+        const auto& original=document().objects[slot];
+        if (value.mesh && original.mesh && value.mesh->asset==original.mesh->asset) {
+            if (!value.mesh->motion) value.mesh->motion=original.mesh->motion;
+            if (value.mesh->attributes.empty()) value.mesh->attributes=original.mesh->attributes;
+        }
+        if (value.particles) particles.release(particleCost(value.entity,original.particles));
+        if (original.mesh==value.mesh && original.camera==value.camera && original.light==value.light &&
+            (!value.particles || original.particles==*value.particles)) continue;
+        Object next{original.transform,{},value.mesh,value.camera,value.light};
+        next.validateComponents();
+        if (library) library->validateBindings(next);
+        changed=true;
+        kinds|=bool(original.mesh)!=bool(value.mesh) || bool(original.camera)!=bool(value.camera) ||
+               bool(original.light)!=bool(value.light) ||
+               (value.particles && bool(original.particles)!=bool(*value.particles));
+    }
+    if (!changed) return simulateRows(batch,workers,visibility,now);
+    for (const auto& value:visuals)
+        if (value.particles) particles.reserve(particleCost(value.entity,*value.particles));
+    if (components>=UINT64_MAX-1) throw std::overflow_error("Play component revision exhausted");
+    std::unique_ptr<Document> detached;
+    if (!expanded() && !display->components) detached=std::make_unique<Document>(authored);
+    simulateRows(batch,workers,visibility,now);
+    display->particles=particles;
+    if (detached) display->components=std::move(detached);
+    auto& objects=expanded() ? display->pool->scene.objects : display->components->objects;
+    static_assert(std::is_nothrow_move_assignable_v<std::optional<Mesh>>);
+    for (auto& value:visuals) {
+        auto& current=objects[value.entity.slot];
+        current.mesh=std::move(value.mesh);
+        current.camera=value.camera;
+        current.light=value.light;
+        if (value.particles) current.particles=std::move(*value.particles);
+    }
+    ++components;
+    display->visualsChanged=true;
+    if (kinds) touchOutline();
+}
+
+void Session::simulateRows(std::span<const TransformEdit> batch,WorkBatch* workers,
+                           std::span<const VisibilityEdit> visibility,uint64_t tick) {
     if (!playing()) throw std::logic_error("No play session");
     // Preserve the registered branches for their whole play generation.
     // Ordinary objects outside the reserves can still be reparented.
@@ -1053,8 +1372,16 @@ void Session::simulate(std::span<const TransformEdit> batch, WorkBatch* workers,
                 (!simulation->contains(edit.entity) || simulation->parent(edit.entity)!=*edit.parent))
                 throw std::invalid_argument("Cannot reparent a reserved branch");
     }
+    const auto priorRevision=simulation->revision();
+    const auto reparented=[&] {
+        if (priorRevision==simulation->revision() || simulation->lastReparent!=simulation->revision()) return false;
+        display->hierarchyChanged=true;
+        touchOutline();
+        return true;
+    };
     if (visibility.empty() && display->hidden==0) {
         simulation->apply(batch,{},workers);
+        reparented();
         return;
     }
     if (display->version==UINT64_MAX) throw std::overflow_error("Play visibility revision exhausted");
@@ -1076,12 +1403,12 @@ void Session::simulate(std::span<const TransformEdit> batch, WorkBatch* workers,
         throw;
     }
     for (const auto& edit : visibility) flags[edit.entity.slot]&=uint8_t(~marked);
-    const bool reparented=!batch.empty() && simulation->lastReparent==simulation->revision();
-    if (changed || (reparented && display->hidden)) inheritVisibility(batch,visibility,reparented);
+    const bool hierarchy=reparented();
+    if (changed || (hierarchy && display->hidden)) inheritVisibility(batch,visibility,hierarchy,tick);
 }
 
 void Session::inheritVisibility(std::span<const TransformEdit> poses,
-                                std::span<const VisibilityEdit> visibility, bool reparented) noexcept {
+                                std::span<const VisibilityEdit> visibility, bool reparented,uint64_t tick) noexcept {
     const auto& graph=*simulation;
     const auto& links=graph.links;
     auto& flags=display->flags;
@@ -1096,8 +1423,14 @@ void Session::inheritVisibility(std::span<const TransformEdit> poses,
         auto slot=edit.entity.slot;
         if (((flags[slot]&hiddenSelf)==0)==edit.visible) continue;
         flags[slot]^=hiddenSelf;
-        if (edit.visible) --display->hidden;
-        else ++display->hidden;
+        if (edit.visible) {
+            --display->hidden;
+            if (hasPool()) {
+                auto& pool=*display->pool;
+                const auto index=pool.members[slot];
+                if (index!=ordinarySlot && pool.instances[index].rootSlot==slot) pool.activated[index]=tick;
+            }
+        } else ++display->hidden;
         include(slot);
     }
     if (reparented)

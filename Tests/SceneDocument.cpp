@@ -1,6 +1,7 @@
 #include "SceneFixture.hpp"
 #include <Core/WorkBatch.hpp>
 #include <Scene/SceneFile.hpp>
+#include <Scene/CameraSelection.hpp>
 #include <Scene/Session.hpp>
 
 #include <algorithm>
@@ -74,6 +75,73 @@ void roundTrip() {
               "Serialized a runtime handle or changed a pose");
     }
     check(Document::decode(Document{}.encode()).objects.empty(),"Empty document did not survive");
+
+    auto& shot=doc.objects.front().camera.emplace();
+    shot.projection={0,1800,26,1.5f};
+    shot.output=CameraOutput::Overlay;
+    shot.priority=UINT32_MAX;
+    shot.viewport={.1f,.2f,.34f,.5f};
+    const auto advanced=doc.encode();
+    check(advanced.contains(R"("cosmicScene": 6)") &&
+          Document::decode(advanced).objects.front().camera==shot,"Lost a camera projection or output");
+    auto legacy=advanced;
+    legacy.replace(legacy.find(R"("cosmicScene": 6)"),16,R"("cosmicScene": 5)");
+    reject([&] { (void)Document::decode(legacy); });
+    shot.viewport.w=.81f;
+    reject([&] { (void)doc.encode(); });
+    shot.viewport.w=.8f;
+    shot.projection.orthographicHeight=0;
+    reject([&] { (void)doc.encode(); });
+    shot.projection.nearClip=1900;
+    reject([&] { (void)doc.encode(); });
+}
+
+void cameraOutputs() {
+    Document source{};
+    auto shot=[&](ObjectId id,CameraOutput output,uint32_t priority=0) {
+        auto& object=source.objects.emplace_back();
+        object.name="View "+std::to_string(id);
+        object.transform={id,0,pose(0)};
+        source.lastId=std::max(source.lastId,id);
+        auto& camera=object.camera.emplace();
+        camera.output=output;
+        camera.priority=priority;
+    };
+    shot(97,CameraOutput::Automatic);
+    shot(1,CameraOutput::Automatic);
+    shot(22,CameraOutput::Disabled);
+    CameraSelection routing;
+    routing.select(source);
+    check(routing.requirePrimary()==97,"Legacy camera order changed");
+    const std::array members{0u,Session::ordinarySlot,Session::ordinarySlot};
+    routing.select(source,members);
+    check(routing.requirePrimary()==1,"A pooled fallback camera stole the display");
+    shot(98,CameraOutput::Primary,3);
+    shot(14,CameraOutput::Primary,3);
+    shot(8,CameraOutput::Overlay,20);
+    shot(16,CameraOutput::Overlay,2);
+    shot(3,CameraOutput::Overlay,20);
+    const std::vector<ObjectId> stack{16,3,8};
+    for (int pass=0;pass<2;++pass) {
+        Session loaded(Document::decode(source.encode()));
+        routing.select(loaded);
+        check(routing.requirePrimary()==14 && routing.overlays==stack,
+              "Primary tie break or overlay order depended on document ordering");
+        std::ranges::reverse(source.objects);
+    }
+    source.objects[3].camera->priority=4;
+    routing.select(source);
+    check(routing.requirePrimary()==98,"Selected a lower priority primary camera");
+    std::array<uint8_t,8> hidden{};
+    hidden[3]=Session::hiddenAncestor;
+    hidden[6]=Session::hiddenSelf;
+    routing.select(source,{},hidden);
+    check(routing.requirePrimary()==14 && routing.overlays==std::vector<ObjectId>{3,8},
+          "Hidden primary or overlay contributed to the game");
+    hidden.fill(Session::hiddenSelf);
+    routing.select(source,{},hidden);
+    reject([&] { (void)routing.requirePrimary(); });
+    reject([&] { routing.select(source,members); });
 }
 
 void floatPrecision() {
@@ -129,6 +197,7 @@ void largeArrays() {
     for (uint64_t id = 2; id <= source.lastId; ++id)
         source.objects.push_back({{id,1,pose(.287f,-.2f,.17f)},"Name\n\"}], [島",Mesh{201,{302}}});
     source.objects.back().scripts = {1,UINT64_MAX};
+    for (size_t i=0;i<source.objects.size();++i) source.objects[i].nodeFlags=uint8_t(i%16);
     const auto json = source.encode();
     check(size_t(std::ranges::count(json,'\n')) == source.objects.size(),"Large scene lost record boundaries");
     const auto restored = Document::decode(json);
@@ -138,17 +207,61 @@ void largeArrays() {
         const auto& a = source.objects[i];
         const auto& b = restored.objects[i];
         check(a.transform.id == b.transform.id && a.transform.parent == b.transform.parent &&
-              a.transform.local == b.transform.local && a.name == b.name && a.mesh == b.mesh && a.scripts == b.scripts,
+              a.transform.local == b.transform.local && a.name == b.name && a.mesh == b.mesh &&
+              a.scripts == b.scripts && a.nodeFlags==b.nodeFlags,
               "Large array or escaped name changed at a batch boundary");
     }
     source.objects.front().mesh = Mesh{202,std::vector<AssetId>(65'537,UINT64_MAX)};
     reject([&] { (void)source.encode(); });
 }
 
+void authoredNodeState() {
+    auto source=example();
+    const auto legacy=source.encode();
+    check(!legacy.contains("visible") && !legacy.contains("selectable") && !legacy.contains("hoverable"),
+          "Default authored flags changed a legacy file");
+    source.objects.front().mount=ActorMount({9,2,pose(0)});
+    const auto mounted=source.encode();
+    check(mounted.contains(R"("cosmicScene": 10)"),"Unexpected default scene version");
+    auto& local=source.objects.back().nodeFlags;
+    local=Object::hidden|Object::unselectable|Object::unhoverable;
+    const auto bytes=source.encode();
+    check(bytes.contains(R"("cosmicScene": 11)") && bytes.contains(R"("visible": false)") &&
+          bytes.contains(R"("selectable": false)") && bytes.contains(R"("hoverable": false)") &&
+          Document::decode(bytes).encode()==bytes,"Named authored node flags did not round-trip");
+    auto replace=[&](std::string_view from,std::string_view to) {
+        auto edited=bytes;
+        edited.replace(edited.find(from),from.size(),to);
+        return Document::decode(edited);
+    };
+    reject([&]{replace(R"("cosmicScene": 11)",R"("cosmicScene": 10)");});
+    reject([&]{replace(R"("visible": false)",R"("visible": 0)");});
+    reject([&]{replace(R"("selectable": false)",R"("selectable": "false")");});
+    reject([&]{replace(R"("hoverable": false)",R"("hoverable": null)");});
+    reject([&]{replace(R"("visible": false)",R"("visible": false,"visible": false)");});
+    const auto explicitDefault=replace(R"("visible": false)",R"("visible": true)");
+    check(explicitDefault.objects.back().nodeFlags==(Object::unselectable|Object::unhoverable) &&
+          !explicitDefault.encode().contains("visible"),"An explicit true was encoded as hidden");
+    local=Object::independentVisibility;
+    const auto independent=source.encode();
+    check(independent.contains(R"("inheritVisibility": false)") &&
+          Document::decode(independent).objects.back().nodeFlags==Object::independentVisibility,
+          "Lost the authored parent visibility rule");
+    reject([&]{replace(R"("visible": false)",R"("inheritVisibility": 1)");});
+    reject([&]{replace(R"("visible": false)",R"("inheritVisibility": true,"inheritVisibility": false)");});
+    // Reject each unused bit, including a mixture with a defined bit.
+    for (auto mask:{16,32,64,128,255}) {
+        local=uint8_t(mask);
+        reject([&]{(void)source.encode();});
+    }
+    local=0;
+    check(source.encode()==mounted,"Removing authored flags changed unrelated components");
+}
+
 void malformed() {
     for (const auto* json : {
         "", "{}", "[]", "false", "{",
-        R"({"cosmicScene":6,"lastId":"0","objects":[]})",
+        R"({"cosmicScene":12,"lastId":"0","objects":[]})",
         R"({"cosmicScene":1,"lastId":"0","objects":[],"extra":42})",
         R"({"cosmicScene":1,"cosmicScene":1,"lastId":"0","objects":[]})",
         R"({"cosmicScene":1,"lastId":"0","objects":null})",
@@ -267,8 +380,10 @@ int main() {
     try {
         sharedLists();
         roundTrip();
+        cameraOutputs();
         floatPrecision();
         largeArrays();
+        authoredNodeState();
         malformed();
         files();
         std::cout << "Scene round trip, float bits, large arrays, strict validation and concurrent saves passed\n";

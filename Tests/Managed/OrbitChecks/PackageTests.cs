@@ -118,6 +118,49 @@ internal static partial class Checks
         Require(resolved.Resolved.Packages.Single(x=>x.Id==quests).Version=="1.0.0","No compatible alternative.");
         Mark("Incompatible upgrade, cycle, engine check and compatible backtracking",new{conflict,resolved.Stamp});
 
+        string Step(int i)=>"org.team.node"+i;
+        var chainRoot=At("ChainRegistry");
+        var chain=PackageCatalog.Generate(chainRoot,Enumerable.Range(0,66)
+            .Select(i=>Package(Step(i),"1.0.0",i==65 ? null : Step(i+1),"*")).ToArray(),default);
+        var chainSource=new Source(SourceKind.Registry,chainRoot);
+        var deep=new PackageStore(At("Deep"),At("DeepProfile"));
+        var deepLock=await Install(deep,Step(0),"*",chainSource);
+        Require(deepLock.Resolved.Packages.Length==66,"Valid deep chain was truncated.");
+        using (File.Open(Path.Combine(chainRoot,PackageCatalog.Index),FileMode.Open,FileAccess.Read,FileShare.None))
+        {
+            Require((await deep.Restore()).Stamp==deepLock.Stamp &&
+                (await deep.Resolve(deepLock.Direct)).Changes.Length==0,"A complete lock contacted its unavailable source.");
+        }
+        var probeStore=new PackageStore(At("Probe"),At("DeepProfile"));
+        await Reject(()=>probeStore.Add(new("org.team.missing","*",chainSource)),"absent");
+        // Graph rejection happens on index metadata before downloading archives.
+        // Put the cycle beyond the old cut-off and exercise independent budgets.
+        var probeRoot=Directory.CreateDirectory(At("ProbeRegistry")).FullName;
+        var probeSource=new Source(SourceKind.Registry,probeRoot);
+        async Task<string> Probe(int count,bool wide,string expected)
+        {
+            var sample=chain.Releases[0];
+            var releases=Enumerable.Range(0,count).Select(i=>
+            {
+                var deps=new Dictionary<string,string>{{Step((i+1)%count),"*"}};
+                if (wide) for (int j=0;j<63;j++) deps.Add("org.team.tail"+j,"*");
+                return sample with {Package=sample.Package with {Id=Step(i),Dependencies=deps}};
+            }).ToArray();
+            File.WriteAllBytes(Path.Combine(probeRoot,PackageCatalog.Index),Data.Encode(new Catalog(1,releases)));
+            return await Reject(()=>probeStore.Add(new(Step(0),"*",probeSource)),expected);
+        }
+        var cycle=await Probe(66,false,"Cycle");
+        var limit=await Probe(257,false,"256 distinct");
+        var queue=await Probe(34,true,"2048 pending");
+        var choices=Enumerable.Range(0,14).SelectMany(i=>new[]{"1.0.0","2.0.0"}.Select(version=>
+            chain.Releases[0] with {Package=chain.Releases[0].Package with
+                {Id=Step(i),Version=version,Dependencies=new(){{Step(i+1),"*"}}}})).ToArray();
+        File.WriteAllBytes(Path.Combine(probeRoot,PackageCatalog.Index),Data.Encode(new Catalog(1,choices)));
+        var search=await Reject(()=>probeStore.Add(new(Step(0),"*",probeSource)),"exhausted 20000");
+        Require(cycle.Contains(Step(65)) && !limit.Contains("Cycle") && !queue.Contains("Cycle") &&
+            !probeStore.Exists && deep.Read().Stamp==deepLock.Stamp,"Budget diagnostics or package isolation.");
+        Mark("66-package chain, locked offline, missing source, deep cycle, distinct, pending and search limits",new{limit,queue,search,deepLock.Stamp});
+
         var gitPath=At("Git");
         Directory.CreateDirectory(gitPath);
         var git=Path.Combine(gitPath,"Assets","Tool");

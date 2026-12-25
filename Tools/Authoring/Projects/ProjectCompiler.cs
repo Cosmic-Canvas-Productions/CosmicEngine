@@ -25,11 +25,23 @@ internal static partial class ProjectCompiler
         throw new FileNotFoundException("Open Studio with a .NET 10 SDK installation to compile C#");
     }
 
-    private static ProcessStartInfo Options(GameWorkspace game,string output,bool kit)
+    // MSBuild treats commas and semicolons as property separators. Escape
+    // individual metacharacters without changing UTF-16 paths into UTF-8 bytes.
+    private static string Property(string value)
+    {
+        var encoded=new StringBuilder(value.Length);
+        foreach (char c in value)
+            if (c is '%' or '$' or '@' or ';' or ',' or '\'' or '(' or ')' or '*' or '?')
+                encoded.Append('%').Append(((int)c).ToString("X2",System.Globalization.CultureInfo.InvariantCulture));
+            else encoded.Append(c);
+        return encoded.ToString();
+    }
+
+    private static ProcessStartInfo Options(string output,bool kit,ProjectDirectory directory)
     {
         var options=new ProcessStartInfo(DotNet())
         {
-            UseShellExecute=false, CreateNoWindow=true, WorkingDirectory=game.Root,
+            UseShellExecute=false, CreateNoWindow=true, WorkingDirectory=directory.Root,
             RedirectStandardInput=true, RedirectStandardOutput=true, RedirectStandardError=true,
             StandardOutputEncoding=Encoding.UTF8, StandardErrorEncoding=Encoding.UTF8
         };
@@ -39,10 +51,19 @@ internal static partial class ProjectCompiler
         // Keep a launcher rebuild out of both the IDE's obj tree and
         // Studio's clean manifest, which can refer to an earlier output.
         string intermediate=kit ? output.Replace('\\','/')+"/.obj/" : "Library/ScriptCompiler/obj/";
+        // Map the specific scratch paths before the project root. C# embeds
+        // source and symbol paths in deterministic builds. Every host must
+        // compute the same module ID from the same game and runtime sources.
+        string Folder(string relative)=>Path.TrimEndingDirectorySeparator(Path.GetFullPath(relative,directory.Root))
+            .Replace(",",",,").Replace("=","==")+Path.DirectorySeparatorChar;
+        string map=Folder(intermediate)+"=/_/gamebuild/,"+
+                   Folder(Path.Combine(output,".runtime"))+"=/_/packages/,"+Folder(".")+"=/_/game/";
         foreach (var argument in new[]
         {
             "build","Game.csproj","--configuration","Release","--no-incremental",
-            "--output",output,"-p:BaseIntermediateOutputPath="+intermediate,
+            "-p:OutDir="+Property(Path.GetFullPath(output,directory.Root)+Path.DirectorySeparatorChar),
+            "-p:BaseIntermediateOutputPath="+intermediate,
+            "-p:DebugType=portable","-p:DebugSymbols=true","-p:Deterministic=true","-p:PathMap="+Property(map),
             "--disable-build-servers","-m:1","-p:UseSharedCompilation=false",
             "-p:ImportDirectoryBuildProps=false","-p:ImportDirectoryBuildTargets=false",
             "--nologo","--verbosity","minimal"
@@ -77,10 +98,12 @@ internal static partial class ProjectCompiler
         return output.ToString().TrimEnd();
     }
 
-    internal static Task<CompilerReport> Run(GameWorkspace game,string outputPath,CancellationToken cancel,
-        bool exporting=false,bool kit=false)
+    internal static async Task<CompilerReport> Run(GameWorkspace game,string outputPath,CancellationToken cancel,
+        bool kit=false)
     {
-        var info=Options(game,outputPath,kit);
+        cancel.ThrowIfCancellationRequested();
+        using var directory=new ProjectDirectory(game.Root);
+        var info=Options(outputPath,kit,directory);
         if (kit)
         {
             // Project.ps1 builds offline using the game folder as its only feed.
@@ -88,28 +111,27 @@ internal static partial class ProjectCompiler
             info.ArgumentList.Add(".");
         }
         if (game.PrepareRuntimeInputs(outputPath,cancel) is { } runtimeInputs)
-            info.ArgumentList.Add("-p:CustomAfterMicrosoftCommonTargets="+runtimeInputs);
-        if (exporting)
         {
-            // Keep the game assembly free of machine-specific PDB paths.
-            // Studio continues to build normally for local debugging.
-            info.ArgumentList.Add("-p:DebugType=none");
-            info.ArgumentList.Add("-p:DebugSymbols=false");
-            info.ArgumentList.Add("-p:Deterministic=true");
+            var target=Path.GetFullPath(Path.GetRelativePath(game.Root,runtimeInputs),directory.Root);
+            info.ArgumentList.Add("-p:CustomAfterMicrosoftCommonTargets="+Property(target));
         }
-        return Execute(info,"C# build",TimeSpan.FromMinutes(3),cancel);
+        var report=await Execute(info,"C# build",TimeSpan.FromMinutes(3),cancel).ConfigureAwait(false);
+        return report with { Output=directory.Diagnostic(report.Output) };
     }
 
-    internal static Task<CompilerReport> CheckGame(string folder,CancellationToken cancel)
+    internal static Task<CompilerReport> CheckGame(string folder,CancellationToken cancel,bool startup=false)
     {
-        var info=new ProcessStartInfo(Path.Combine(folder,"Play.exe"))
+        var executable=Path.Combine(folder,"Play.exe");
+        bool managed=OperatingSystem.IsWindows() && (executable.Length>=260 || folder.Length>=248);
+        var info=new ProcessStartInfo(managed ? DotNet() : executable)
         {
-            WorkingDirectory=folder, UseShellExecute=false, CreateNoWindow=true,
+            WorkingDirectory=managed ? "" : folder, UseShellExecute=false, CreateNoWindow=true,
             RedirectStandardInput=true, RedirectStandardOutput=true, RedirectStandardError=true,
             StandardOutputEncoding=Encoding.UTF8, StandardErrorEncoding=Encoding.UTF8
         };
-        info.ArgumentList.Add("--verify-build");
-        return Execute(info,"game verification",TimeSpan.FromMinutes(5),cancel);
+        if (managed) info.ArgumentList.Add(Path.Combine(folder,"Cosmic.Player.dll"));
+        info.ArgumentList.Add(startup ? "--verify-startup" : "--verify-build");
+        return Execute(info,startup ? "game startup" : "game verification",TimeSpan.FromMinutes(5),cancel);
     }
 
     internal static async Task<CompilerReport> Execute(ProcessStartInfo options,string name,TimeSpan timeout,

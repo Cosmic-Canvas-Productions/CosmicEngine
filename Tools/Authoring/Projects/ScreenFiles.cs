@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using Cosmic.UI;
 
 namespace Cosmic.Tools;
 
@@ -18,6 +19,28 @@ internal sealed record ScreenFiles(string Name,ScreenFile Layout,ScreenFile Styl
     internal string Type=>"Screen_"+Name;
     internal string Script=>"Scripts/"+Type+".cs";
     internal const string Marker="// Cosmic screen 1 ";
+    // The v1 generator stores a single portable component in the sealed
+    // source. Read its data without running the script's static initializer.
+    // This also covers screens published before build-time action checks.
+    internal static int[] RequiredActions(string path,string source)
+    {
+        const string prefix="Component.Load(System.Convert.FromBase64String(\"";
+        const string suffix="\"))";
+        int start=source.IndexOf(prefix,StringComparison.Ordinal);
+        int end=start<0 ? -1 : source.IndexOf(suffix,start+prefix.Length,StringComparison.Ordinal);
+        if (end<0 || source.LastIndexOf(prefix,StringComparison.Ordinal)!=start)
+            throw new InvalidDataException(path+" · Missing or ambiguous cooked screen. Publish the layout again.");
+        try
+        {
+            var component=Component.Load(Convert.FromBase64String(source[(start+prefix.Length)..end]));
+            return Enumerable.Range(0,component.Count).Where(i=>component.Control(i)==Kind.Button)
+                .Select(i=>component.Style(i).Action).Distinct().Order().ToArray();
+        }
+        catch (Exception error) when (error is FormatException or IOException or InvalidDataException or ArgumentException)
+        {
+            throw new InvalidDataException(path+" · Invalid cooked screen. "+error.Message,error);
+        }
+    }
     internal string Seal(string body)=>Marker+Name+" "+Fingerprint+" "+Digest(body)+"\n"+body;
     internal static (string Name,string Hash) Check(string path,string source)
     {
@@ -151,9 +174,10 @@ internal sealed partial class GameWorkspace
         if (!api.AsSpan().SequenceEqual(ReadFile(destination,16*1024*1024)))
             throw new IOException("API/Cosmic.UI.dll is from a different build. Use a matched kit or upgrade a copy.");
     }
-    internal void VerifyScreens(CancellationToken cancel)
+    internal ScreenActions[] VerifyScreens(CancellationToken cancel)
     {
         Regular(Scripts,true);
+        var screens=new List<ScreenActions>();
         foreach (var path in Directory.EnumerateFiles(Scripts,"Screen_*.cs"))
         {
             cancel.ThrowIfCancellationRequested();
@@ -163,6 +187,9 @@ internal sealed partial class GameWorkspace
             var files=ReadScreen(name);
             if (files.Layout.Text==null || files.Fingerprint!=digest)
                 throw new InvalidDataException(files.Layout.Relative+" · Screen or style changed since cooking. Publish again before export.");
+            var actions=ScreenFiles.RequiredActions(files.Script,code);
+            if (actions.Length!=0) screens.Add(new(name,actions));
         }
+        return screens.OrderBy(screen=>screen.Screen,StringComparer.Ordinal).ToArray();
     }
 }

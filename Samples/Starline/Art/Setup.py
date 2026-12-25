@@ -9,7 +9,7 @@ source=Path(__file__).parent
 scene=project/'Assets'/'Game.scene.json'
 doc=json.loads(scene.read_text(encoding="utf-8-sig"))
 resources=json.loads((project/'Game.cosmicproject').read_text(encoding="utf-8-sig"))
-if resources['name']!='Starline' or resources['content']!='character' or doc['cosmicScene']!=1:
+if resources['name']!='Starline' or resources['content']!='characterLibrary' or doc['cosmicScene']!=1:
     raise ValueError('Only a fresh Starline character project is accepted')
 items=doc['objects']
 byname={obj['name']:obj for obj in items}
@@ -18,7 +18,7 @@ mica=byname["Performer"]
 assert mica['scripts']==['47001']
 camera=byname["Camera"]
 clock=byname["Departures"]
-# The actor publishes movement before the scenery reads it each tick.
+# Preserve shipped replay identities. Runtime scheduling is independent of IDs.
 items.remove(mica)
 items.insert(0,mica)
 ids={obj['id']:str(i+1) for i,obj in enumerate(items)}
@@ -73,17 +73,13 @@ for i in range(6):
          'light':{'intensity':[1104,643,164],'radius':.204,'range':2.13}}
     attach(obj,6,i)
     items.append(obj)
-# Both the physical track and the simulation use the same event chart.
-code=['// Generated from Art/Route.json. Every position is a fixed-step arrival.',
-      'namespace Starline;','','internal readonly record struct Cue(int Tick,int Lane,int Barrier,int Note);',
-      'internal static class Route','{','    internal static readonly Cue[] Cues = [']
+# Assign stable save slots. Runtime arrivals use each scene transform.
 route=json.loads((source/'Route.json').read_text())
 assert len(route['sectors'])==3
 previous=0
 melody=[2,4,5,4,7,5,3,1,4,6,3,1, 0,1,4,3,2,4,5,3,1,2,4,6, 5,3,2,4,5,7,6,5,4,3,1,0]
 for section,sector in enumerate(route['sectors']):
     assert len(sector['lines'])==12
-    code.append("        // "+sector["name"])
     for j,line in enumerate(sector['lines']):
         beat,x,*event=line
         index=section*12+j
@@ -100,12 +96,10 @@ for section,sector in enumerate(route['sectors']):
             obj=byname[prefix+f'{index+1:02}']
             assert obj['local'][14]==star['local'][14]
             if barrier!=2: assert abs(obj['local'][12]-barrier*1.65)<1e-5
+            attach(obj,8 if barrier==2 else 7,index)
         attach(star,4,index)
-        code.append(f'        new({t},{x},{barrier},{melody[index]}),')
-code+=['    ];','}']
+        star['scriptFields'].append({'script':'47002','id':3,'type':'int','value':10+melody[index]})
 doc['cosmicScene']=2
 doc['lastId']=str(len(items))
-with (project/'Scripts'/'Route.cs').open('x',encoding='utf-8') as f:
-    f.write('\n'.join(code)+'\n')
 scene.write_text(json.dumps(doc,ensure_ascii=False,separators=(',',':'),allow_nan=False),encoding='utf-8')
 print(f"{len(items)} objects, 36 timed stars, 11 lamps, 1 camera, {len([o for o in items if 'scripts' in o])} scripts")

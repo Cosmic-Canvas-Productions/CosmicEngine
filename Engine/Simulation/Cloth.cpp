@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <numbers>
+#include <tuple>
 
 namespace cosmic::simulation {
 namespace {
@@ -120,6 +122,105 @@ ClothPatch::ClothPatch(uint32_t columns, uint32_t rows, std::span<const vec3> so
         }
 }
 
+namespace {
+float dihedral(vec3 edge,vec3 left,vec3 right) {
+    return std::atan2(glm::dot(edge,glm::cross(left,right))/glm::length(edge),glm::dot(left,right));
+}
+} // namespace
+
+ClothPatch::ClothPatch(std::span<const vec3> source, std::span<const uint32_t> faces,
+                       std::span<const uint8_t> pinned, SurfaceMaterial m) {
+    if (source.size()<3 || source.size()>UINT32_MAX || faces.empty() || faces.size()%3 ||
+        faces.size()>UINT32_MAX || pinned.size()!=source.size() ||
+        !std::ranges::all_of(source,[](vec3 p) { return finite(p); }) ||
+        std::ranges::any_of(pinned,[](uint8_t p) { return p>1; }))
+        throw std::invalid_argument("Cloth needs finite vertices, triangle indices and one pin flag per vertex");
+    for (float v0 : {m.massPerArea,m.stretch,m.bending,m.damping,m.pressure,m.skinFriction})
+        if (!std::isfinite(v0) || v0<0.f) throw std::invalid_argument("Invalid cloth material");
+    if (m.massPerArea<=0 || m.stretch<=0) throw std::invalid_argument("Cloth needs mass and tensile stiffness");
+    decay=std::exp(-m.damping*step);
+    pressure=.5f*1.225f*m.pressure;
+    friction=.5f*1.225f*m.skinFriction;
+    rest.assign(source.begin(),source.end());
+    inverseMass.resize(rest.size());
+    force.resize(rest.size());
+    triangles.assign(faces.begin(),faces.end());
+    reset();
+
+    // Sort once to pair opposite vertices. Neither unordered iteration nor
+    // the direction a face was wound affects constraint projection order.
+    struct Side { uint32_t a,b,c; float area; };
+    std::vector<Side> sides;
+    sides.reserve(faces.size());
+    for (size_t i=0;i<faces.size();i+=3) {
+        const auto a=faces[i], b=faces[i+1], c=faces[i+2];
+        if (std::max({a,b,c})>=rest.size()) throw std::invalid_argument("Invalid cloth vertex index");
+        const auto area=.5f*glm::length(glm::cross(rest[b]-rest[a],rest[c]-rest[a]));
+        if (!(area>1e-10f) || !std::isfinite(area)) throw std::invalid_argument("Degenerate cloth triangle");
+        auto side=[&](uint32_t x0,uint32_t y,uint32_t z) {
+            sides.push_back({std::min(x0,y),std::max(x0,y),z,area});
+            inverseMass[x0]+=m.massPerArea*area/3.f;
+        };
+        side(a,b,c); side(b,c,a); side(c,a,b);
+        mass+=area*m.massPerArea;
+    }
+    if (!std::isfinite(mass)) throw std::invalid_argument("Invalid cloth mass");
+    for (size_t i=0;i<rest.size();++i) {
+        if (!inverseMass[i] || !std::isfinite(1.f/inverseMass[i]))
+            throw std::invalid_argument("Unused or massless cloth vertex");
+        inverseMass[i]=pinned[i] ? 0.f : 1.f/inverseMass[i];
+    }
+    std::ranges::sort(sides,[](const Side& a,const Side& b) {
+        return std::tie(a.a,a.b,a.c)<std::tie(b.a,b.b,b.c);
+    });
+    // Surface-area weighting keeps the membrane and hinge response stable
+    // as triangle dimensions change. Use the actual rest fold, even at seams.
+    for (size_t i=0;i<sides.size();) {
+        const auto [a,b,c,area]=sides[i];
+        size_t end=i+1;
+        while (end<sides.size() && sides[end].a==a && sides[end].b==b) ++end;
+        if (end-i>2 || (end-i==2 && sides[i+1].c==c))
+            throw std::invalid_argument("Split non-manifold or repeated cloth triangles before simulation");
+        const auto edge=rest[b]-rest[a];
+        const float square=glm::dot(edge,edge);
+        const float total=area+(end-i==2 ? sides[i+1].area : 0.f);
+        if (!std::isfinite(square) || square<=0) throw std::invalid_argument("Invalid cloth edge");
+        const float wa=inverseMass[a],wb=inverseMass[b];
+        if (wa+wb>0) {
+            const float denom=wa+wb+square/(m.stretch*total*step*step);
+            stretch.push_back({a,b,std::sqrt(square),wa/denom,wb/denom});
+        }
+        if (end-i==2 && m.bending>0) {
+            const auto d=sides[i+1].c;
+            const auto left=glm::cross(edge,rest[c]-rest[a]),right=glm::cross(rest[d]-rest[a],edge);
+            if (wa+wb+inverseMass[c]+inverseMass[d]>0)
+                hinges.push_back({a,b,c,d,dihedral(edge,left,right),total/(3*m.bending*square*step*step)});
+        }
+        i=end;
+    }
+}
+
+void ClothPatch::projectHinge(const Hinge& hinge) {
+    const auto [a,b,c,d,angle,alpha]=hinge;
+    const auto edge=x[b]-x[a],u=x[c]-x[a],w=x[d]-x[a];
+    const auto left=glm::cross(edge,u),right=glm::cross(w,edge);
+    const float l2=glm::dot(left,left), r2=glm::dot(right,right), e2=glm::dot(edge,edge);
+    if (std::min({l2,r2,e2})<=1e-20f) return;
+    const float length=std::sqrt(e2);
+    const auto gc=left*(-length/l2), gd=right*(-length/r2);
+    const auto gb=-(gc*glm::dot(u,edge)+gd*glm::dot(w,edge))/e2;
+    const auto ga=-gb-gc-gd;
+    const float sum=inverseMass[a]*glm::dot(ga,ga)+inverseMass[b]*glm::dot(gb,gb)+
+                    inverseMass[c]*glm::dot(gc,gc)+inverseMass[d]*glm::dot(gd,gd);
+    if (!(sum>0)) return;
+    const float error=std::remainder(dihedral(edge,left,right)-angle,2.f*std::numbers::pi_v<float>);
+    const float lambda=-error/(sum+alpha);
+    x[a]+=ga*(lambda*inverseMass[a]);
+    x[b]+=gb*(lambda*inverseMass[b]);
+    x[c]+=gc*(lambda*inverseMass[c]);
+    x[d]+=gd*(lambda*inverseMass[d]);
+}
+
 void ClothPatch::reset() {
     x = prior = rest;
     v.assign(rest.size(),vec3(0));
@@ -145,7 +246,10 @@ void ClothPatch::predict(std::span<const vec3> air, vec3 gravity) {
         force[b] += share;
         force[c] += share;
     };
-    if (pressure+friction > 0) {
+    if (pressure+friction > 0 && !triangles.empty()) {
+        for (size_t i=0;i<triangles.size();i+=3)
+            triangle(triangles[i],triangles[i+1],triangles[i+2]);
+    } else if (pressure+friction > 0) {
         for (uint32_t j = 1; j < height; ++j)
             for (uint32_t i = 1; i < width; ++i) {
                 uint32_t c = j*width+i, a = c-width-1;
@@ -186,6 +290,7 @@ void ClothPatch::project() {
         else std::for_each(range.begin(),range.end(),solve);
     };
     sweep(curves,bend);
+    sweep(hinges,[&](const Hinge& hinge) { projectHinge(hinge); });
     sweep(shear,distance);
     sweep(stretch,distance);
     for (const auto& t : tethers) {
@@ -196,28 +301,48 @@ void ClothPatch::project() {
     reverse = !reverse;
 }
 
-void ClothPatch::advance(std::span<const vec3> air, vec3 gravity, std::span<const ClothPlane> contacts) {
-    if ((air.size() != 1 && air.size() != x.size()) || !finite(gravity) ||
+void ClothPatch::advance(std::span<const vec3> air, vec3 gravity, std::span<const ClothPlane> contacts,
+                         std::span<const ClothSphere> spheres, std::span<const vec3> targets) {
+    if ((air.size()!=1 && air.size()!=x.size()) || !finite(gravity) ||
         !std::ranges::all_of(air,[](vec3 p) { return finite(p); }))
         throw std::invalid_argument("Cloth needs finite gravity and one air velocity or one per particle");
-    for (const auto& c : contacts)
-        if (!finite(c.normal) || std::abs(glm::dot(c.normal,c.normal)-1.f) > 1e-4f ||
-            !std::isfinite(c.offset) || !std::isfinite(c.friction) || c.friction < 0)
+    if (!targets.empty() && (targets.size()!=x.size() ||
+        !std::ranges::all_of(targets,[](vec3 p) { return finite(p); })))
+        throw std::invalid_argument("Cloth attachment targets must be empty or match all particles");
+    for (const auto& c:contacts)
+        if (!finite(c.normal) || std::abs(glm::dot(c.normal,c.normal)-1.f)>1e-4f ||
+            !std::isfinite(c.offset) || !std::isfinite(c.friction) || c.friction<0)
             throw std::invalid_argument("Invalid cloth collision plane");
+    for (const auto& c:spheres)
+        if (!finite(c.center) || !std::isfinite(c.radius) || !(c.radius>0) ||
+            !std::isfinite(c.friction) || c.friction<0)
+            throw std::invalid_argument("Invalid cloth collision sphere");
 
     predict(air,gravity);
+    if (!targets.empty()) for (size_t i=0;i<x.size();++i)
+        if (!inverseMass[i]) x[i]=targets[i];
     project();
-    for (const auto& c : contacts) {
-        for (size_t i = 0; i < x.size(); ++i) {
-            const float depth = c.offset-glm::dot(c.normal,x[i]);
-            if (depth <= 0 || !inverseMass[i]) continue;
-            x[i] += depth*c.normal;
-            const auto d = x[i]-prior[i];
-            const auto slip = d-glm::dot(c.normal,d)*c.normal;
-            x[i] -= slip*std::min(1.f,c.friction*depth/std::max(1e-9f,glm::length(slip)));
+    auto resolve=[&](size_t i,vec3 normal,float depth,float mu) {
+        if (depth<=0 || !inverseMass[i]) return;
+        x[i]+=depth*normal;
+        const auto d=x[i]-prior[i];
+        const auto slip=d-glm::dot(normal,d)*normal;
+        x[i]-=slip*std::min(1.f,mu*depth/std::max(1e-9f,glm::length(slip)));
+    };
+    for (const auto& c:contacts)
+        for (size_t i=0;i<x.size();++i)
+            resolve(i,c.normal,c.offset-glm::dot(c.normal,x[i]),c.friction);
+    for (const auto& c:spheres)
+        for (size_t i=0;i<x.size();++i) {
+            const auto delta=x[i]-c.center;
+            const float distance=glm::length(delta);
+            if (distance<c.radius)
+                resolve(i,unit(delta,unit(prior[i]-c.center,{0,1,0})),c.radius-distance,c.friction);
         }
+    for (size_t i=0;i<x.size();++i) {
+        v[i]=(x[i]-prior[i])*float(frequency);
+        if (!finite(v[i])) throw std::overflow_error("Cloth simulation diverged");
     }
-    for (size_t i = 0; i < x.size(); ++i) v[i] = (x[i]-prior[i])*float(frequency);
 }
 
 } // namespace cosmic::simulation

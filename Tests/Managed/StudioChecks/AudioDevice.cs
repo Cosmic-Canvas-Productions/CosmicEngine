@@ -18,7 +18,8 @@ internal static partial class Checks
         PrepareAudioUI();
         var game=GameWorkspace.Open(root);
         var assembly=AssemblyLoadContext.Default.LoadFromAssemblyPath(game.AssemblyPath);
-        using var project=new Project(game.Id,game.Scene,assembly,true,catalogFile:game.Assets);
+        using var project=new Project(game.Id,game.Scene,assembly,true,
+            catalogFile:game.Imported ? null : game.Assets,libraryFile:game.Imported ? game.Assets : null);
         game.LoadSounds(project);
         var tools=new SceneTools(project,game.Saves,null,project.Actions,null);
         using var stream=new PlayStream(project,tools) { AllowOutput=true };

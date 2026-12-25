@@ -15,8 +15,9 @@ private:
     std::vector<Mapping> cameras;
 };
 
-// Capture on the render thread between calls. No device access, SDK objects,
-// pixel histories, picks, shader spans or asset buffers survive in the plan.
+// Capture on the render thread between calls. Retain the immutable frame
+// expression. No device resources, pixel histories, picks, shader spans or
+// source images survive in the plan.
 // The application owns the game state, window, shader and geometry sources.
 class RendererRestartPlan {
 public:
@@ -37,6 +38,7 @@ private:
     RestoredRenderer restore(std::unique_ptr<Renderer> next) const;
     RendererOptions options;
     GeometryKey library;
+    std::shared_ptr<const FrameProgram> program;
     OffscreenTarget output;
     float primaryScale{};
     bool primaryReference{};

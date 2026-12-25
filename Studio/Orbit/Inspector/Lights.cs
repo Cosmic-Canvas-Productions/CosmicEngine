@@ -35,28 +35,38 @@ internal sealed partial class InspectorPane
         current.Rebind.Add(Bind);
         var row=Across("Auto,*",picker,field);
         row.ColumnSpacing=5;
-        row.Hint("Enter #RRGGBB or a temperature such as 3200 K. Peak candela stays fixed. Set Peak cd above zero to choose a color.");
+        row.Hint("Enter #RRGGBB or a temperature such as 3200 K. Peak intensity stays fixed. Set a positive intensity to choose a color.");
         return row;
     }
 
     private void LightSection()
     {
-        Section(lightProfile.IsSpot ? "Spotlight" : "Point Light","light",body=>
+        Section(lightProfile.IsDirectional ? "Directional Light" : lightProfile.IsSpot ? "Spotlight" :
+            lightProfile.Shape==LightShape.Punctual ? "Point Light" : $"{lightProfile.Shape} Light","light",body=>
         {
-            var shape=new ComboBox {ItemsSource=new[] {"Point","Spot"},FontSize=13,MinHeight=27,Padding=new(6,2),
+            var shape=new ComboBox {ItemsSource=new[] {"Point","Spot","Directional","Rectangle","Sphere","Volume"},FontSize=13,MinHeight=27,Padding=new(6,2),
                 HorizontalAlignment=HorizontalAlignment.Stretch};
-            shape.Hint("The spotlight aims along local −Z. Intensity is peak candela inside the inner cone.");
+            shape.Hint("Spot, directional and rectangle lights aim along local −Z. Object scale controls the dimensions of extended lights.");
             AutomationProperties.SetName(shape,"Light shape");
             var track=new CheckBox {Content="Track motion",FontSize=13,Padding=new(0),MinHeight=25};
             track.Hint("Keep indirect lighting history for a moving lamp. Leave off for a static light.");
             AutomationProperties.SetName(track,"Track motion");
+            var decay=new ComboBox {ItemsSource=new[] {"Inverse square","Constant","Inverse linear","Inverse cubic"},
+                FontSize=13,MinHeight=27,Padding=new(6,2),HorizontalAlignment=HorizontalAlignment.Stretch};
+            AutomationProperties.SetName(decay,"Light falloff");
+            var shadows=new CheckBox {Content="Cast shadows",FontSize=13,Padding=new(0),MinHeight=25};
+            var enabled=new CheckBox {Content="Enabled",FontSize=13,Padding=new(0),MinHeight=25};
             bool changing=false;
             void BindProfile()
             {
                 changing=true;
                 try
                 {
-                    shape.SelectedIndex=lightProfile.IsSpot ? 1 : 0;
+                    shape.SelectedIndex=lightProfile.IsDirectional ? 2 : lightProfile.IsSpot ? 1 :
+                        lightProfile.Shape==LightShape.Punctual ? 0 : (int)lightProfile.Shape+2;
+                    decay.SelectedIndex=lightProfile.Decay;
+                    shadows.IsChecked=lightProfile.Shadows;
+                    enabled.IsChecked=lightProfile.Enabled;
                     track.IsChecked=lightProfile.Moving!=0;
                 }
                 finally {changing=false;}
@@ -69,15 +79,26 @@ internal sealed partial class InspectorPane
                 s.Try(()=>s.Edit((tools,_)=>tools.SetLampProfile(stamp,Target,profile)));
                 BindProfile();
             }
-            shape.SelectionChanged+=(_,_)=>Update((shape.SelectedIndex==1 ? LightProfile.Spot : default)
-                with {Moving=lightProfile.Moving});
+            shape.SelectionChanged+=(_,_)=>{ if (shape.SelectedIndex>=0) Update(lightProfile.SelectShape(shape.SelectedIndex)); };
+            decay.SelectionChanged+=(_,_)=>{ if (decay.SelectedIndex>=0) Update(lightProfile with {Decay=decay.SelectedIndex}); };
+            shadows.Click+=(_,_)=>Update(lightProfile with {Shadows=shadows.IsChecked==true});
+            enabled.Click+=(_,_)=>Update(lightProfile with {Enabled=enabled.IsChecked==true});
             track.Click+=(_,_)=>Update(lightProfile with {Moving=track.IsChecked==true ? 1u : 0u});
+            Line(body,"Light",enabled);
             Line(body,"Shape",shape);
+            Line(body,"Visibility",shadows);
             Line(body,"Color",LampColor());
-            Line(body,"Peak cd",Field(new(PropertyKind.Candela),"Peak luminous intensity in candela"));
+            Line(body,lightProfile.IsDirectional ? "Peak lux" : "Peak cd",Field(new(PropertyKind.Candela),
+                lightProfile.IsDirectional ? "Peak illuminance in lux" : "Peak luminous intensity in candela"));
             VectorLine(body,"Linear RGB",PropertyKind.Intensity);
-            Line(body,"Range",Field(new(PropertyKind.Range),"Range"));
-            Line(body,"Radius",Field(new(PropertyKind.Radius),"Radius"));
+            if (!lightProfile.IsDirectional)
+            {
+                Line(body,"Falloff",decay);
+                Line(body,"Range",Field(new(PropertyKind.Range),"Cutoff in metres. Zero leaves the light unbounded."));
+                Line(body,"Radius",Field(new(PropertyKind.Radius),lightProfile.Shape==LightShape.Punctual ?
+                    "Radius in metres. Zero gives an ideal point source." :
+                    "Local radius or rectangle half-size. Scale the object to change individual axes."));
+            }
             if (lightProfile.IsSpot)
             {
                 Line(body,"Inner (°)",Field(new(PropertyKind.SpotInner),"Inner half angle, degrees"));

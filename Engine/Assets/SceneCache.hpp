@@ -9,7 +9,7 @@
 namespace cosmic::cache {
 
 // Local build product. Increment the version when changing layout or packing.
-constexpr std::array<char, 8> signature{'C','O','S','M','I','C',3,0};
+constexpr std::array<char, 8> signature{'C','O','S','M','I','C',4,0};
 constexpr uint32_t colorSize = 2048;
 constexpr uint32_t surfaceSize = 1024;
 constexpr size_t colorBytes = size_t(colorSize) * colorSize * 4;
@@ -37,7 +37,7 @@ inline uint64_t fileSize(const Header& h) {
 }
 
 static_assert(sizeof(Vertex) == 40 && std::is_trivially_copyable_v<Vertex>);
-static_assert(sizeof(MeshAsset) == 40 && sizeof(MeshPrimitive) == 36 && sizeof(Header) == 36);
+static_assert(sizeof(MeshAsset) == 40 && sizeof(MeshPrimitive) == 40 && sizeof(Header) == 36);
 static_assert(sizeof(Instance) == 172 && std::is_trivially_copyable_v<Instance>);
 
 } // namespace cosmic::cache

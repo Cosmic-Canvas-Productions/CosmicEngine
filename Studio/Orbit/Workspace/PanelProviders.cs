@@ -73,13 +73,14 @@ internal sealed partial class InspectorPane
     internal string Actual=>s.Extensions?.ResolveInspector(Requested)?.Key ?? "builtin";
     internal string Reason=>Requested!=null && Requested!=Actual ? "Unavailable · using built-in controls" :
         Provider!=null ? "Panel choice" : Requested!=null ? "Default" : "Built in";
-    internal PanelState Snapshot()=>new(Provider,locked?.ToArray());
+    internal PanelState Snapshot()=>new(Provider,locked?.ToArray(),LockScope:locked==null ? null : s.InspectorScope);
 
     internal void Restore(PanelState state)
     {
-        if (Provider==state.Provider && (locked ?? []).SequenceEqual(state.Lock ?? [])) return;
+        var targets=state.Targets(s);
+        if (Provider==state.Provider && (locked ?? []).SequenceEqual(targets ?? [])) return;
         Provider=state.Provider;
-        locked=state.Lock?.ToArray();
+        locked=targets?.ToArray();
         pin.Content=Icon(locked==null ? "unlock" : "lock");
         pin.Background=locked==null ? Brushes.Transparent : Active;
         Refresh(true);

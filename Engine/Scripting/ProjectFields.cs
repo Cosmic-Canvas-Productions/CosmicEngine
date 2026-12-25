@@ -29,12 +29,26 @@ public sealed unsafe partial class Project
     internal static int TextBytes(string text) =>
         text.Length <= 1024 && !text.Contains('\0') ? StrictUtf8.GetByteCount(text) : -1;
 
+    // Validate a prospective runtime override against the same schema and
+    // asset catalog as a saved edit, without mutating the live component.
+    internal void ValidateTuning(ScriptField value)
+    {
+        lock (gate)
+        {
+            if (value.Kind is ScriptFieldKind.Object or ScriptFieldKind.Draft)
+                throw new ArgumentException("Object bindings are resolved during startup.");
+            if (!float.IsFinite(value.Vector.X) || !float.IsFinite(value.Vector.Y) || !float.IsFinite(value.Vector.Z))
+                throw new ArgumentException("Enter finite field values.");
+            _=FieldBytes([value],false);
+        }
+    }
+
     private int FieldBytes(ReadOnlySpan<ScriptField> fields, bool draft)
     {
         int bytes = 0;
         foreach (ref readonly var field in fields)
         {
-            dispatcher.ValidateEdit(field, draft);
+            ValidateSettingAsset(dispatcher.ValidateEdit(field,draft));
             if (field.Text is not { } text) continue;
             int count = TextBytes(text);
             if (count is < 0 or > 1024) throw new ArgumentException("Expected field text up to 1024 UTF-8 bytes without NUL");
@@ -68,6 +82,27 @@ public sealed unsafe partial class Project
                 default: throw new ArgumentException("Invalid script value");
             }
             destination[i] = record;
+        }
+    }
+
+    // Attachments and authored overrides must be restored together. A
+    // failure leaves both the previous script list and its values intact.
+    internal void ReplaceScripts(Revision expected, ulong id, ReadOnlySpan<ulong> scripts, ReadOnlySpan<ScriptField> fields)
+    {
+        if (scripts.Length > 64 || fields.Length > 256) throw new ArgumentException("Invalid attachment or field count");
+        lock (gate)
+        {
+            using var buffer = new CommandBuffer<byte>(FieldBytes(fields, false));
+            using var values = new CommandBuffer<Native.Field>(fields.Length);
+            fixed (byte* address = buffer.Data)
+            fixed (Native.Field* data = values.Data)
+            fixed (ulong* attachments = scripts)
+            {
+                int offset = 0;
+                PackFields(fields, values.Data, buffer.Data, address, ref offset);
+                Native.Check(Native.cosmic_replace_scripts(owner, expected, id, attachments, (uint)scripts.Length,
+                                                         data, (uint)fields.Length));
+            }
         }
     }
 
@@ -139,13 +174,13 @@ public sealed unsafe partial class Project
     {
         lock (gate)
         {
-            if (patches.Length is < 1 or > 1024) throw new ArgumentOutOfRangeException(nameof(patches));
+            if (patches.Length is < 1 or > MaximumSceneObjects) throw new ArgumentOutOfRangeException(nameof(patches));
             int count = 0, resets = 0, bytes = 0;
             foreach (ref readonly var patch in patches)
             {
                 var values = patch.Values.AsSpan();
                 var reset = patch.Reset.AsSpan();
-                bytes += PatchBytes(patch.Script, values, reset);
+                bytes = checked(bytes + PatchBytes(patch.Script, values, reset));
                 count += values.Length;
                 resets += reset.Length;
             }
@@ -184,7 +219,7 @@ public sealed unsafe partial class Project
         }
     }
 
-    // Replace up to 1024 (object, script) lists as one undoable command.
+    // Replace up to MaximumSceneObjects (object, script) lists in one undoable command.
     // Like creation batches, inputs must be stable until the call returns.
     public void SetScriptFieldsBatch(Revision expected, ReadOnlySpan<ScriptFieldEdit> edits)
     {
@@ -193,14 +228,14 @@ public sealed unsafe partial class Project
 
     private void SetFieldsBatchLocked(Revision expected, ReadOnlySpan<ScriptFieldEdit> edits)
     {
-        if (edits.Length is < 1 or > 1024) throw new ArgumentOutOfRangeException(nameof(edits));
+        if (edits.Length is < 1 or > MaximumSceneObjects) throw new ArgumentOutOfRangeException(nameof(edits));
         int count = 0, bytes = 0;
         foreach (ref readonly var edit in edits)
         {
             if (!dispatcher.Registered(edit.Script)) throw new ArgumentException("No trusted script with this ID");
             if (edit.Fields == null || edit.Fields.Length > 64) throw new ArgumentException("Invalid field list");
             count += edit.Fields.Length;
-            bytes += FieldBytes(edit.Fields, false);
+            bytes = checked(bytes + FieldBytes(edit.Fields, false));
         }
         using var rows = new CommandBuffer<Native.FieldEdit>(edits.Length);
         using var settings = new CommandBuffer<Native.Field>(count);

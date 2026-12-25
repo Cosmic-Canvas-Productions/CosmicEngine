@@ -119,14 +119,14 @@ float toShell(float3 p, float3 direction, float shell) {
 }
 
 // Integrated transmittance in a plane perpendicular to the solar axis.
-// The projection is fixed to the local world, independent of the camera.
+// The origin and projection width arrive in km in the unused color grade.
 [shader("compute")]
 [numthreads(8,8,1)]
 void cloudShadowCS(uint3 id : SV_DispatchThreadID) {
     float mu = air.source.w;
     float3 sun = float3(sqrt(max(0,1-mu*mu)),mu,0);
-    float2 uv = ((float2(id.xy)+0.5)/256-0.5)*0.512;
-    float3 start = float3(-sun.y*uv.y,sun.x*uv.y,uv.x);
+    float2 uv = ((float2(id.xy)+0.5)/256-0.5)*air.grade.w;
+    float3 start = air.grade.xyz + float3(-sun.y*uv.y,sun.x*uv.y,uv.x);
     float near = toShell(start,sun,air.layer.y);
     float far = toShell(start,sun,air.layer.y+air.layer.z);
     const uint count = 128;

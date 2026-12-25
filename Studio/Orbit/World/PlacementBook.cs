@@ -1,7 +1,4 @@
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Cosmic.Tools;
 
 namespace Cosmic.Studio;
@@ -9,19 +6,12 @@ namespace Cosmic.Studio;
 // The runtime keeps independent editable objects. This optional, digest-bound
 // editor metadata records the actual values after input remapping at placement.
 // It cannot instantiate an object, run a script or modify a scene on open.
-internal sealed class PlacementBook(Session s)
+internal sealed partial class PlacementBook(Session s) : PlacementData
 {
-    internal sealed record Baseline(ulong Id,ulong Parent,string Name,float[] Local,Components Components,
-        BodySpec? Body,Dictionary<ulong,Setting[]> Scripts);
-    internal sealed record Record(Guid Prefab,string Asset,string Digest,ulong Root,Baseline[] Members);
-    private sealed record Manifest(int Version,Guid Game,string Scene,Record[] Records);
-    internal sealed record Difference(ulong Object,string Kind,string Initial,string Current,Action? Restore);
+    internal sealed record Difference(ulong Object,string Kind,string Initial,string Current,Action? Restore,
+        string ActionLabel="Revert");
     private readonly Dictionary<ulong,Record> roots=[];
     private readonly Dictionary<ulong,Record> members=[];
-    private static readonly JsonSerializerOptions Options=new(JsonSerializerDefaults.Web)
-    {
-        AllowDuplicateProperties=false,MaxDepth=20,DefaultIgnoreCondition=JsonIgnoreCondition.WhenWritingNull
-    };
     internal Record? Origin(ulong id)
     {
         lock (s.Tools.Commands) return s.State.Playing ? null : members.GetValueOrDefault(id);
@@ -42,7 +32,8 @@ internal sealed class PlacementBook(Session s)
         var row=s.Project.Find(id);
         var data=SceneTools.Describe(row);
         return new(id,row.Parent,row.Name,data.Local,data.Components,data.Body,
-            row.Scripts.ToDictionary(script=>script,script=>s.Project.GetScriptFields(id,script).Select(SceneTools.DescribeField).ToArray()));
+            row.Scripts.ToDictionary(script=>script,script=>s.Project.GetScriptFields(id,script).Select(SceneTools.DescribeField).ToArray()),
+            row.Particles is { } state ? new(state) : null);
     }
     // Called inside SceneTools' placement gate for human and MCP commands.
     // Once the engine has committed, optional metadata must not mask success.
@@ -50,12 +41,13 @@ internal sealed class PlacementBook(Session s)
     {
         try
         {
+            var nodes=Nodes(prefab);
             for (uint i=0;i<added.Count;++i)
             {
                 ulong root=added.RootAt(i);
                 var rows=new Baseline[added.Stride];
-                for (uint j=0;j<rows.Length;++j) rows[j]=ReadObject(root+j);
-                Index(new(prefab.Id,prefab.Name,digest,root,rows));
+                for (uint j=0;j<rows.Length;++j) rows[j]=ReadObject(root+j) with {NodeData=nodes?[j]};
+                Index(new(prefab.Id,prefab.Name,digest,root,rows,ExactLights:LightCapture(rows)));
             }
         }
         catch (Exception ex) {s.Report("Placed. Comparison unavailable · "+ex.Message,true);}
@@ -63,70 +55,15 @@ internal sealed class PlacementBook(Session s)
     internal Record[] Snapshot()
     {
         if (roots.Count==0) return [];
+        // A remote copy can follow a placement before the UI processes its
+        // queued refresh. Match the native revision while holding the gate.
+        var current=Outline.Read(s.Project);
+        var tree=s.Tree.Version.Outline==current.Outline && s.Project.State.Revision.Generation==s.State.Revision.Generation
+            ? s.Tree : Outline.Load(s.Project);
         var snapshot=new List<Record>();
         foreach (var entry in roots.Values)
-            if (s.Tree.Objects.ContainsKey(entry.Root)) snapshot.Add(entry);
+            if (entry.Members.Any(row=>tree.Objects.ContainsKey(row.Id))) snapshot.Add(entry);
         return snapshot.ToArray();
-    }
-    private string? FileFor(DiskScene disk)
-    {
-        if (s.Game is not { } game) return null;
-        var path=Path.GetRelativePath(game.Root,disk.FileName).Replace('\\','/');
-        if (Path.IsPathRooted(path) || path.StartsWith("../",StringComparison.Ordinal)) return null;
-        // A copy in another checkout uses the same portable relative path.
-        var key=SHA256.HashData(Encoding.UTF8.GetBytes(path.ToUpperInvariant()+"\n"+disk.Digest));
-        return AssetOperations.Child(game.Root,"Settings/Placement/"+Convert.ToHexStringLower(key)+".json");
-    }
-    internal Record[] Read(DiskScene? disk)
-    {
-        try
-        {
-            if (disk==null || FileFor(disk) is not { } file || !File.Exists(file)) return [];
-            using var stream=File.OpenRead(file);
-            if (stream.Length>64<<20) throw new InvalidDataException("Placement index exceeds 64 MiB.");
-            var doc=JsonSerializer.Deserialize<Manifest>(stream,Options);
-            if (doc is not {Version:1,Records.Length:<=262144} || doc.Game!=s.Game!.Id || doc.Scene!=disk.Digest)
-                throw new InvalidDataException("Placement index belongs to a different scene.");
-            var known=new HashSet<ulong>();
-            foreach (var record in doc.Records)
-            {
-                if (record==null || record.Root==0 || record.Prefab==Guid.Empty || record.Digest is not {Length:64} ||
-                    record.Members is not {Length:>0 and <=262144}) throw new InvalidDataException("Invalid placement.");
-                GameWorkspace.CheckPrefabName(record.Asset);
-                int n=0;
-                foreach (var row in record.Members)
-                    if (row==null || row.Id!=checked(record.Root+(ulong)n++) || !known.Add(row.Id) || known.Count>262144 ||
-                        row.Name==null || row.Local is not {Length:16} || row.Components==null || row.Scripts is not {Count:<=64} ||
-                        row.Scripts.Any(x=>x.Key==0 || x.Value is not {Length:<=64} ||
-                            x.Value.Any(f=>f==null || f.Field==0 || f.Script!=null || f.TargetIndex!=null)))
-                        throw new InvalidDataException("Invalid placement member.");
-            }
-            return doc.Records;
-        }
-        catch (Exception e) {s.Report("Ignored placement metadata · "+e.Message,true);return [];}
-    }
-    internal async Task Remember(DiskScene disk,Record[] records)
-    {
-        if (records.Length==0) return;
-        try
-        {
-            await Task.Run(()=>
-            {
-                if (FileFor(disk) is not { } file) return;
-                var bytes=JsonSerializer.SerializeToUtf8Bytes(new Manifest(1,s.Game!.Id,disk.Digest,records),Options);
-                if (bytes.Length>64<<20) throw new IOException("Placement index exceeds 64 MiB.");
-                if (File.Exists(file))
-                {
-                    if (new FileInfo(file).Length!=bytes.Length || !File.ReadAllBytes(file).AsSpan().SequenceEqual(bytes))
-                        throw new IOException("A different placement index exists. Review "+file);
-                    return;
-                }
-                Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-                if (FileFor(disk)!=file) throw new IOException("Project path changed.");
-                SceneStorage.Create(file,stream=>stream.Write(bytes),s.Token);
-            });
-        }
-        catch (Exception e) {s.Report("Scene saved. Placement metadata unavailable · "+e.Message,true);}
     }
 
     private string AssetName(AssetKind kind,string value)=>
@@ -146,7 +83,17 @@ internal sealed class PlacementBook(Session s)
                 (f.Number.HasValue ? EditService.Number(f.Number.Value) : "Unset"),
             Model mesh=>AssetName(AssetKind.Mesh,mesh.Asset)+"    /    "+
                 string.Join(", ",mesh.Materials.Select(m=>AssetName(AssetKind.Material,m))),
-            Lamp light=>$"RGB {XYZ(light.Intensity)}    ·    Range {light.Range:G5} m    ·    Radius {light.Radius:G5} m",
+            Lamp light when light.Profile is {Directional:true}=>$"RGB {XYZ(light.Intensity)} lux    ·    "+DisplayValue(light.Profile),
+            Lamp light=>$"RGB {XYZ(light.Intensity)}    ·    Range {light.Range:G5} m    ·    Radius {light.Radius:G5} m    ·    "+
+                DisplayValue(light.Profile),
+            LightSettings beam=>(beam.Directional ? "Directional" : beam.Shape!=LightShape.Punctual ?
+                beam.Shape.ToString() : beam.OuterRadians==0 && !beam.ExplicitCone ? "Point" :
+                $"Spot {beam.InnerRadians*180/MathF.PI:G5}° / {beam.OuterRadians*180/MathF.PI:G5}°")+
+                (beam.Moving ? "    ·    Moving" : "    ·    Stationary")+
+                (beam.Directional ? "" : $"    ·    {beam.Decay}")+
+                (beam.Unshadowed ? "    ·    No shadows" : "")+(beam.Disabled ? "    ·    Disabled" : ""),
+            StoredParticles p=>$"{p.State.Playback}    ·    {p.State.Emitter.Rate}/s    ·    "+
+                $"Burst {p.State.Emitter.Burst}    ·    {p.State.Emitter.Capacity:N0} peak",
             CameraComponent camera=>$"Field of view {camera.VerticalFovRadians*180/MathF.PI:0.##}°",
             Placement pose=>$"Parent #{pose.Parent}    ·    Position {XYZ(pose.Local[12..15])}    ·    "+
                 $"Basis  {XYZ(pose.Local[0..3])}  /  {XYZ(pose.Local[4..7])}  /  {XYZ(pose.Local[8..11])}",
@@ -154,6 +101,14 @@ internal sealed class PlacementBook(Session s)
             _=>JsonSerializer.Serialize(value,Options)
         };
     }
+
+    private static Setting[] Fields(Dictionary<ulong,Setting[]> baseline,Dictionary<ulong,Setting[]>? keep=null) =>
+        baseline.SelectMany(pair=>(keep?.GetValueOrDefault(pair.Key) ?? pair.Value)
+            .Select(field=>field with { Script=pair.Key.ToString() })).ToArray();
+
+    private static Draft Restored(Baseline row) =>
+        new(row.Name,row.Parent.ToString(),Local:row.Local,Components:row.Components,
+            Scripts:row.Scripts.Keys.Select(id=>id.ToString()).ToArray(),Fields:Fields(row.Scripts),Body:row.Body) { Particles=row.Particles };
 
     internal Difference[] Compare(Record record)
     {
@@ -164,13 +119,41 @@ internal sealed class PlacementBook(Session s)
             string revision=s.Tools.Status().Revision;
             var changes=new List<Difference>();
             static string Value<T>(T value)=>value==null ? "None" : JsonSerializer.Serialize(value,Options);
+            // Members can refer to each other in either direction. A single
+            // transaction also handles cycles in script references.
+            var missing=record.Members.Where(row=>!s.Tree.Objects.ContainsKey(row.Id)).ToArray();
+            // Legacy records contain no local node flags, attachment links
+            // or instance data. Only the exact source can fill those gaps.
+            string? unavailable=record.PendingNodes==true ? "original node data unavailable" :
+                missing.Any(row=>row.Components.Light is {} lamp && (lamp.Profile==null || record.ExactLights!=true))
+                    ? "original light profile unavailable" : null;
+            void RestoreMissing()
+            {
+                var nodeData=missing.Any(row=>row.NodeData!=null)
+                    ? JsonSerializer.SerializeToUtf8Bytes(Array.ConvertAll(missing,row=>row.NodeData),Options) : null;
+                s.Edit((tools,_)=>tools.RestoreMembers(revision,Array.ConvertAll(missing,row=>row.Id),
+                    Array.ConvertAll(missing,Restored),nodeData));
+            }
+            // Compare each incoming edge crossing the placement boundary.
+            // Detach the entire extra branch in world space without deleting
+            // user-created objects or any descendants moved below it.
+            for (int i=0;i<s.Tree.Objects.Count;++i)
+            {
+                var row=s.Tree.At(i);
+                if (row.Parent==0 || members.GetValueOrDefault(row.Parent)!=record ||
+                    members.GetValueOrDefault(row.Id)==record) continue;
+                var pose=new Placement(row.Id.ToString(),"0",SceneTools.Describe(s.Project.Find(row.Id)).World);
+                changes.Add(new(row.Id,"Added branch","Outside placement",row.Label+" under #"+row.Parent,
+                    ()=>s.Edit((tools,_)=>tools.TransformBatch(revision,[pose])),"Detach"));
+            }
             foreach (var previous in record.Members)
             {
                 ulong id=previous.Id;
                 string key=id.ToString();
                 if (!s.Tree.Objects.ContainsKey(id))
                 {
-                    changes.Add(new(id,"Object",previous.Name,"Deleted",null));
+                    changes.Add(new(id,"Object",previous.Name,unavailable==null ? "Deleted" : $"Deleted · {unavailable}",
+                        unavailable!=null ? null : RestoreMissing,missing.Length==1 ? "Restore" : $"Restore all {missing.Length}"));
                     continue;
                 }
                 var current=ReadObject(id);
@@ -188,11 +171,55 @@ internal sealed class PlacementBook(Session s)
                     t=>t.TransformBatch(revision,[pose]));
                 var old=previous.Components;
                 var now=current.Components;
-                Add("Mesh and materials",old.Mesh,now.Mesh,t=>t.SetComponents(revision,key,now with {Mesh=old.Mesh}));
+                // A material-only revert preserves any live motion edits.
+                // Reattaching the original mesh also needs its instance data.
+                bool needsMesh=old.Mesh!=null && old.Mesh.Asset!=now.Mesh?.Asset;
+                if (needsMesh && record.PendingNodes==true)
+                    changes.Add(new(id,"Mesh and materials",DisplayValue(old.Mesh),
+                        DisplayValue(now.Mesh)+" · original node data unavailable",null));
+                else
+                    Add("Mesh and materials",old.Mesh,now.Mesh,t=>needsMesh && old.Mesh is {} mesh &&
+                        previous.NodeData is {} data && data.TryGetProperty("mesh",out _)
+                        ? t.RestoreMesh(revision,id,mesh,JsonSerializer.SerializeToUtf8Bytes(new[]{data},Options))
+                        : t.SetComponents(revision,key,now with {Mesh=old.Mesh}));
                 Add("Camera",old.Camera,now.Camera,t=>t.SetComponents(revision,key,now with {Camera=old.Camera}));
-                Add("Light",old.Light,now.Light,t=>t.SetComponents(revision,key,now with {Light=old.Light}));
+                if (old.Light is { Profile:null } legacy)
+                {
+                    // Early manifests recorded only colour, radius and range.
+                    // Keep the live profile on edits. Recreating a removed lamp
+                    // would silently guess a beam and mobility.
+                    changes.Add(new(id,"Light profile","Not recorded by this Studio version",
+                        DisplayValue(now.Light?.Profile),null));
+                    Add("Light",legacy,now.Light is { } live ? live with {Profile=null} : null,
+                        now.Light==null ? null : t=>t.SetComponents(revision,key,now with {Light=legacy}));
+                }
+                else if (old.Light!=null && (record.PendingNodes==true || record.ExactLights!=true))
+                {
+                    // Equality of the float profiles cannot establish equality
+                    // of an unavailable native beam or its emission settings.
+                    changes.Add(new(id,"Light",DisplayValue(old.Light),
+                        DisplayValue(now.Light)+" · original light data unavailable",null));
+                }
+                else if (old.Light is {} lamp)
+                {
+                    var bytes=previous.NodeData is {} extra && extra.TryGetProperty("light",out var light)
+                        ? JsonSerializer.SerializeToUtf8Bytes(new[]{new {light}},Options) : Array.Empty<byte>();
+                    Snapshot RevertLamp(SceneTools tools)=>tools.RestoreLight(revision,id,lamp,bytes);
+                    if (Value(lamp)!=Value(now.Light)) Add("Light",lamp,now.Light,RevertLamp);
+                    else if (!s.Tools.MatchesLightDetails(revision,id,bytes))
+                        changes.Add(new(id,"Light","Original beam and emission","Changed beam or emission",
+                            ()=>s.Edit((tools,_)=>RevertLamp(tools))));
+                }
+                else Add("Light",old.Light,now.Light,t=>t.SetComponents(revision,key,now with {Light=null}));
                 Add("Body",previous.Body,current.Body,t=>t.SetBodies(revision,[new(key,previous.Body)]));
-                Add("Attached scripts",previous.Scripts.Keys.ToArray(),current.Scripts.Keys.ToArray(),null);
+                Add("GPU particles",previous.Particles,current.Particles,t=>t.Change(revision,stamp=>
+                {
+                    if (previous.Particles is { State:var saved })
+                        s.Project.SetParticles(stamp,id,saved.Emitter,saved.Playback,saved.Age);
+                    else s.Project.SetParticles(stamp,id,null);
+                }));
+                Add("Attached scripts",previous.Scripts.Keys.ToArray(),current.Scripts.Keys.ToArray(),
+                    t=>t.RestoreAttachments(revision,id,previous.Scripts.Keys.ToArray(),Fields(previous.Scripts,current.Scripts)));
                 foreach (var (script,values) in previous.Scripts)
                 {
                     if (!current.Scripts.TryGetValue(script,out var saved)) continue;

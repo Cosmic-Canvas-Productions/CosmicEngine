@@ -15,18 +15,36 @@ internal sealed record ShaderProof(int Side,int InstancedNodes,int SampledMaps,i
 internal sealed class SurfaceProgram
 {
     private readonly record struct Op(SurfaceOp Type,int A,int B,int C,int D,Vector4 Parameter,
-        GraphMap? Map,bool Linear,int Plane);
+        GraphMap? Map,bool Linear,int Plane,uint Sampler,bool Coverage,bool Normal=false);
     private readonly Op[] program;
+    private readonly SurfaceOutputs[] uses;
+    private readonly SurfaceOutputs highPrecision;
+    private readonly bool needsWorkingImages;
+    private readonly SurfaceChannels channels;
+    private readonly SourceMaterial? source;
+    private readonly SurfaceGraph graph;
+    private readonly int instance;
+    private readonly IReadOnlyDictionary<string,GraphMap> maps;
+    private readonly bool specularGlossiness;
+    private readonly bool frontOnly;
     private readonly float cutoff;
     private readonly SurfaceProfile profile;
     internal int Operations=>program.Length;
     internal int Textures {get;}
+    internal SurfaceOutputs HighPrecision=>highPrecision;
     internal SurfaceProgram(SurfaceGraph graph,int instance,IReadOnlyDictionary<string,GraphMap> maps)
     {
         var order=graph.Order();
         if ((uint)instance>=graph.Instances.Length) throw new ArgumentOutOfRangeException(nameof(instance));
+        this.graph=graph;
+        this.instance=instance;
+        this.maps=maps;
         cutoff=graph.Cutoff;
+        channels=graph.Channels?.Source ?? default;
+        source=graph.Native;
+        specularGlossiness=graph.SpecularGlossiness;
         profile=graph.Profile(instance);
+        frontOnly=profile.Model==SurfaceModel.Solid && !graph.DoubleSided(instance);
         program=new Op[order.Length];
         var index=new Dictionary<int,int>();
         int textures=0;
@@ -43,72 +61,176 @@ internal sealed class SurfaceProgram
             GraphMap? map=null;
             if (node.Op==SurfaceOp.Texture && (!maps.TryGetValue(node.Map!,out map) || map.Digest!=node.Map))
                 throw new InvalidDataException("Missing image for "+node.Label+".");
-            program[i]=new(node.Op,At(0),At(1),At(2),At(3),constant,map,node.Linear,map!=null ? textures++ : -1);
+            program[i]=new(node.Op,At(0),At(1),At(2),At(3),constant,map,node.Linear,map!=null ? textures++ : -1,
+                0,false);
             index.Add(node.Id,i);
         }
         Textures=textures;
-    }
-    private void Evaluate(int side,CancellationToken cancel,BakedSurface? texture,Vector4[]? planes=null,Vector4[]? inputs=null)
-    {
-        var options=new ParallelOptions{MaxDegreeOfParallelism=Math.Clamp(Environment.ProcessorCount/3,1,6),CancellationToken=cancel};
-        Parallel.For(0,side,options,y=>
+        // A Channel or arithmetic edit still samples its source in the
+        // original domain. Propagate each output through the whole DAG.
+        uses=new SurfaceOutputs[program.Length];
+        uses[^1]=SurfaceOutputs.All;
+        void Mark(int index,SurfaceOutputs mask)
         {
-            Span<Vector4> values=stackalloc Vector4[program.Length];
-            float v=(y+.5f)/side;
-            for (int x=0;x<side;x++)
+            if (index>=0) uses[index]|=mask;
+        }
+        var output=program[^1];
+        Mark(output.A,SurfaceOutputs.Color);
+        Mark(output.B,SurfaceOutputs.Finish);
+        Mark(output.C,SurfaceOutputs.Finish);
+        Mark(output.D,SurfaceOutputs.Normal);
+        for (int i=program.Length-2;i>=0;i--)
+        {
+            var op=program[i];
+            var mask=uses[i];
+            Mark(op.A,mask);
+            Mark(op.B,mask);
+            Mark(op.C,mask);
+            if (op.Map==null) continue;
+            if (op.Map.HighPrecision) highPrecision|=mask;
+            needsWorkingImages|=source!=null || op.Map.Deferred;
+            bool color=(mask&SurfaceOutputs.Color)!=0;
+            uint sampler=color ? channels.ColorSampler :
+                (mask&SurfaceOutputs.Finish)!=0 ? channels.SurfaceSampler : channels.NormalSampler;
+            bool layered=source?.Expressions?.Steps is [{Target:0},..];
+            bool associated=(cutoff>0 || channels.Blend!=0) && source?.Expressions?.BaseColorRGBOnly!=true;
+            program[i]=op with {Sampler=sampler,Coverage=color && (associated || layered),
+                Normal=mask==SurfaceOutputs.Normal && op.Map.RedGreen};
+        }
+    }
+    private void Evaluate(int side,CancellationToken cancel,BakedSurface? texture,Vector4[]? planes=null,
+        Vector4[]? inputs=null,SurfaceImages? published=null)
+    {
+        var preview=texture!=null && source?.Expressions?.Steps is [{Target:<3},..] ?
+            new ExpressionPreview(graph,instance,maps,side) : null;
+        var ops=program;
+        var requested=published?.Requested ?? SurfaceOutputs.All;
+        if (needsWorkingImages || requested!=SurfaceOutputs.All)
+        {
+            ops=program.ToArray();
+            long workingBytes=ops.Select(op=>op.Map).OfType<GraphMap>().Distinct().Sum(map=>map.ResidentBytes);
+            static (string Id,uint Sampler,bool Linear,bool Coverage,bool Normal) Key(Op op,GraphMap image)=>
+                image.OriginalPixels ? (image.Digest,0,false,false,false) :
+                    (image.Digest,op.Sampler,op.Linear,op.Coverage,op.Normal);
+            var filtered=new Dictionary<(string Id,uint Sampler,bool Linear,bool Coverage,bool Normal),GraphMap>();
+            // Preflight the complete working set before decoding the first
+            // plane. A file-backed original can represent hundreds of MiB.
+            for (int i=0;i<ops.Length;i++)
             {
-                float u=(x+.5f)/side;
-                int pixel=y*side+x;
-                for (int i=0;i<program.Length;i++)
+                if ((uses[i]&requested)==0)
                 {
-                    ref readonly var op=ref program[i];
-                    switch (op.Type)
+                    // This input is not used by any edited output.
+                    ops[i]=default(Op) with {Type=SurfaceOp.Color};
+                    continue;
+                }
+                var op=ops[i];
+                if (op.Map is not {} image || source==null && !image.Deferred) continue;
+                cancel.ThrowIfCancellationRequested();
+                if (filtered.TryAdd(Key(op,image),image))
+                    workingBytes+=image.WorkingBytes(side,preview!=null);
+                if (workingBytes>GraphLibrary.MapLimit)
+                    throw new InvalidDataException("This bake needs more working image memory. Reduce the number of texture reads.");
+            }
+            foreach (var (key,image) in filtered)
+            {
+                cancel.ThrowIfCancellationRequested();
+                filtered[key]=image.Working(side,key.Sampler,key.Linear,key.Coverage,preview!=null,normal:key.Normal);
+            }
+            for (int i=0;i<ops.Length;i++)
+                if (ops[i].Map is {} image && filtered.TryGetValue(Key(ops[i],image),out var map))
+                    ops[i]=ops[i] with {Map=map};
+        }
+        var options=new ParallelOptions{MaxDegreeOfParallelism=Math.Clamp(Environment.ProcessorCount/3,1,6),CancellationToken=cancel};
+        int rows=preview?.Rows ?? side;
+        for (int first=0;first<side;first+=rows)
+        {
+            Parallel.For(first,Math.Min(side,first+rows),options,y=>
+            {
+                Span<Vector4> values=stackalloc Vector4[ops.Length];
+                float v=(y+.5f)/side;
+                for (int x=0;x<side;x++)
+                {
+                    if ((x&255)==0) cancel.ThrowIfCancellationRequested();
+                    float u=(x+.5f)/side;
+                    int pixel=y*side+x;
+                    for (int i=0;i<ops.Length;i++)
                     {
-                        case SurfaceOp.Color:
-                        case SurfaceOp.Number:values[i]=op.Parameter;break;
-                        case SurfaceOp.Texture:
-                            values[i]=op.Map!.Sample(u*op.Parameter.X,v*op.Parameter.X,op.Linear);
-                            if (inputs!=null) inputs[pixel+op.Plane*side*side]=values[i];
-                            break;
-                        case SurfaceOp.Checker:
-                            int parity=(int)(u*op.Parameter.X)+(int)(v*op.Parameter.X);
-                            values[i]=values[(parity&1)==0 ? op.A : op.B];
-                            break;
-                        case SurfaceOp.Add:values[i]=Vector4.Min(values[op.A]+values[op.B],Vector4.One);break;
-                        case SurfaceOp.Multiply:values[i]=values[op.A]*values[op.B];break;
-                        case SurfaceOp.Invert:values[i]=Vector4.One-values[op.A];break;
-                        case SurfaceOp.Blend:values[i]=Vector4.Lerp(values[op.A],values[op.B],values[op.C].X);break;
-                        case SurfaceOp.Channel:values[i]=new(values[op.A][(int)op.Parameter.X]);break;
-                        case SurfaceOp.Gradient:
-                            values[i]=new(Math.Clamp(.5f+(u-.5f)*op.Parameter.X+(v-.5f)*op.Parameter.Y,0,1));
-                            break;
-                        case SurfaceOp.Output:
-                            var color=values[op.A];
-                            Vector4 layer=new(values[op.B].X,values[op.C].X,0,1);
-                            var normal=op.D<0 ? new Vector4(.5f,.5f,1,1) : values[op.D];
-                            texture?.Write(pixel,color,layer,normal);
-                            if (planes!=null)
-                            {
-                                planes[pixel]=color;
-                                planes[pixel+side*side]=layer;
-                                planes[pixel+side*side*2]=normal;
-                            }
-                            break;
+                        ref readonly var op=ref ops[i];
+                        switch (op.Type)
+                        {
+                            case SurfaceOp.Color:
+                            case SurfaceOp.Number:values[i]=op.Parameter;break;
+                            case SurfaceOp.Texture:
+                                // A fork already has one texel per output pixel. Avoid
+                                // fractional UV round-off, especially on non-power-of-two maps.
+                                var map=op.Map!;
+                                values[i]=map.Width==1 && map.Height==1 ? map.Pixel(0,0,op.Linear) :
+                                    op.Parameter.X==1 && map.Width==side && map.Height==side ? map.Pixel(x,y,op.Linear) :
+                                    map.Sample(u*op.Parameter.X,v*op.Parameter.X,op.Linear,op.Sampler,op.Parameter.X>1);
+                                if (inputs!=null) inputs[pixel+op.Plane*side*side]=values[i];
+                                break;
+                            case SurfaceOp.Checker:
+                                int parity=(int)(u*op.Parameter.X)+(int)(v*op.Parameter.X);
+                                values[i]=values[(parity&1)==0 ? op.A : op.B];
+                                break;
+                            case SurfaceOp.Add:values[i]=Vector4.Min(values[op.A]+values[op.B],Vector4.One);break;
+                            case SurfaceOp.Multiply:values[i]=values[op.A]*values[op.B];break;
+                            case SurfaceOp.Invert:values[i]=Vector4.One-values[op.A];break;
+                            case SurfaceOp.Blend:values[i]=Vector4.Lerp(values[op.A],values[op.B],values[op.C].X);break;
+                            case SurfaceOp.Channel:values[i]=new(values[op.A][(int)op.Parameter.X]);break;
+                            case SurfaceOp.Gradient:
+                                values[i]=new(Math.Clamp(.5f+(u-.5f)*op.Parameter.X+(v-.5f)*op.Parameter.Y,0,1));
+                                break;
+                            case SurfaceOp.Output:
+                                var color=values[op.A];
+                                var material=values[op.C];
+                                Vector4 layer=specularGlossiness ?
+                                    new(material.X,material.Y,material.Z,values[op.B].X) :
+                                    new(values[op.B].X,material.X,0,1);
+                                var normal=op.D<0 ? new Vector4(.5f,.5f,1,1) : values[op.D];
+                                if (preview!=null) preview.Record(pixel,color,layer,normal);
+                                else texture?.Write(pixel,color,layer,normal);
+                                published?.Write(pixel,color,layer,normal,specularGlossiness);
+                                if (planes!=null)
+                                {
+                                    planes[pixel]=color;
+                                    planes[pixel+side*side]=layer;
+                                    planes[pixel+side*side*2]=normal;
+                                }
+                                break;
+                        }
                     }
                 }
-            }
-        });
+            });
+            preview?.Display(texture!,first,cancel);
+        }
     }
+    internal SurfaceImages BakeOutputs(int side,CancellationToken cancel,(int Color,int Finish,int Normal) direct)
+    {
+        var requested=(direct.Color==0 ? SurfaceOutputs.Color : 0) |
+            (direct.Finish==0 ? SurfaceOutputs.Finish : 0) | (direct.Normal==0 ? SurfaceOutputs.Normal : 0);
+        var images=new SurfaceImages(side,requested,highPrecision);
+        Evaluate(side,cancel,null,published:images);
+        return images;
+    }
+
     internal BakedSurface Bake(int side,CancellationToken cancel)
     {
-        if (side is <4 or >2048) throw new ArgumentOutOfRangeException(nameof(side));
-        var result=new BakedSurface(side,cutoff){Profile=profile};
+        if (side is <4 or >GraphMap.MaximumSide) throw new ArgumentOutOfRangeException(nameof(side));
+        var result=new BakedSurface(side,cutoff)
+        {
+            Profile=profile,Channels=channels,Reflectance=specularGlossiness ? new byte[4*side*side] : null,
+            Source=source,FrontOnly=frontOnly,
+            Opacity=channels.Blend!=0 || cutoff>0 ? OpacityPreview.Create(source,maps,side,cancel) : null
+        };
         Evaluate(side,cancel,result);
+        if (source is {} original)
+            BakedSurface.PreviewOverrides(result.Packed,original.Scalars.RoughnessFactor,original.Scalars.MetallicFactor);
         return result;
     }
     internal string Slang(int side)
     {
-        if (side is <4 or >2048) throw new ArgumentOutOfRangeException(nameof(side));
+        if (side is <4 or >GraphMap.MaximumSide) throw new ArgumentOutOfRangeException(nameof(side));
         var text=new StringBuilder();
         text.AppendLine("// Cosmic surface bake. Textures use prefiltered linear RGBA input planes.")
             .AppendLine("[[vk::binding(0,0)]] StructuredBuffer<float4> maps;")
@@ -128,8 +250,9 @@ internal sealed class SurfaceProgram
             if (item.Type==SurfaceOp.Output)
             {
                 var normal=item.D<0 ? "float4(0.5, 0.5, 1, 1)" : $"n{item.D}";
+                var layer=specularGlossiness ? $"float4({c}.rgb, {b}.x)" : $"float4({b}.x, {c}.x, 0, 1)";
                 text.AppendLine($"    planes[i] = {a};")
-                    .AppendLine($"    planes[i + {side*side}] = float4({b}.x, {c}.x, 0, 1);")
+                    .AppendLine($"    planes[i + {side*side}] = {layer};")
                     .AppendLine($"    planes[i + {side*side*2}] = {normal};");
                 continue;
             }

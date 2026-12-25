@@ -11,7 +11,8 @@ constexpr size_t maxBufferedEvents = 4096;
 }
 
 Application::Platform::Platform(const ApplicationConfig& config, std::pmr::memory_resource* memory)
-    : mode(config.mode), limit(config.frameLimit), timeout(config.stallTimeout), input(0,memory) {
+    : mode(config.mode), limit(config.frameLimit), timeout(config.stallTimeout), input(0,memory),
+      text(memory), allGamepads(config.allGamepads), textInput(config.textInput) {
     if (mode != WindowMode::Offscreen && mode != WindowMode::Hidden && mode != WindowMode::Interactive)
         throw std::invalid_argument("Unknown application window mode");
     if (timeout.count() <= 0 || (mode != WindowMode::Offscreen &&
@@ -29,9 +30,10 @@ Application::Platform::Platform(const ApplicationConfig& config, std::pmr::memor
         window = SDL_CreateWindow(config.title,config.width,config.height,flags);
         if (!window) throw std::runtime_error(SDL_GetError());
         input.reserve(64);
-        if (config.gamepad) {
+        if (textInput && !SDL_StartTextInput(window)) throw std::runtime_error(SDL_GetError());
+        if (config.gamepad || allGamepads) {
             gamepads = SDL_InitSubSystem(SDL_INIT_GAMEPAD);
-            if (gamepads) chooseController();
+            if (gamepads && !allGamepads) chooseController();
         }
     } catch (...) {
         release();
@@ -77,6 +79,7 @@ void Application::Platform::show() {
 
 void Application::Platform::discardInput() noexcept {
     input.clear();
+    text.clear();
     clearKeys = true;
     if (SDL_GetWindowRelativeMouseMode(window)) SDL_SetWindowRelativeMouseMode(window,false);
 }
@@ -94,6 +97,15 @@ Application::Platform::Events Application::Platform::poll() {
             events.dropped += input.size();
             discardInput();
         }
+        if (event.type==SDL_EVENT_TEXT_INPUT) {
+            if (!event.text.text) return;
+            const auto length=SDL_strnlen(event.text.text,16385);
+            if (!length || length>16384) return;
+            auto copy=std::make_unique<char[]>(length+1);
+            SDL_memcpy(copy.get(),event.text.text,length+1);
+            event.text.text=copy.get();
+            text.push_back(std::move(copy));
+        }
         input.push_back(event);
     };
     while (SDL_PollEvent(&event)) {
@@ -101,9 +113,14 @@ Application::Platform::Events Application::Platform::poll() {
             events.close = true;
             continue;
         }
-        // Controller events have no window ID. Bind the first available
-        // device, keep it until removal, and ignore other gamepads.
+        // Controller events have no window ID. Clients can opt into device
+        // ownership. The original single-controller adapter stays available.
         if (gamepads) {
+            if (allGamepads && event.type>=SDL_EVENT_GAMEPAD_AXIS_MOTION &&
+                event.type<=SDL_EVENT_GAMEPAD_REMAPPED) {
+                if (focused) queue();
+                continue;
+            }
             switch (event.type) {
             case SDL_EVENT_GAMEPAD_ADDED:
                 chooseController();
@@ -144,6 +161,8 @@ Application::Platform::Events Application::Platform::poll() {
             events.resized = true;
             events.suspended = true;
             break;
+        case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
+        case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
         case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
             events.resized = true;
             break;
@@ -154,10 +173,17 @@ Application::Platform::Events Application::Platform::poll() {
         case SDL_EVENT_WINDOW_FOCUS_GAINED:
             focused = true;
             break;
+        case SDL_EVENT_TEXT_INPUT:
+            if (textInput && focused) queue();
+            break;
         case SDL_EVENT_KEY_DOWN:
         case SDL_EVENT_KEY_UP:
             if (event.key.repeat) break;
             [[fallthrough]];
+        case SDL_EVENT_FINGER_DOWN:
+        case SDL_EVENT_FINGER_UP:
+        case SDL_EVENT_FINGER_CANCELED:
+        case SDL_EVENT_FINGER_MOTION:
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
         case SDL_EVENT_MOUSE_BUTTON_UP:
         case SDL_EVENT_MOUSE_MOTION:

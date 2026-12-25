@@ -18,7 +18,7 @@ void SceneLoad::prepare(std::string_view bytes, std::optional<std::span<const Sc
     auto next = std::make_unique<Session>(Document::parseBytes(bytes),budget);
     if (catalog) {
         for (const auto& object : next->authored.objects)
-            if (object.mesh) catalog->validate(*object.mesh);
+            catalog->validateBindings(object);
     }
     if (rules) next->refreshScripts(next->revision(),*rules);
     candidate = std::move(next);

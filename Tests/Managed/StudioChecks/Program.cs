@@ -33,6 +33,16 @@ internal static partial class Checks
     {
         try
         {
+            if (args is ["--inspect-recording",..var replayLaunch])
+            {
+                InspectRecording(replayLaunch).GetAwaiter().GetResult();
+                return 0;
+            }
+            if (args is ["--record-inspection",var inspectionRoot,var inspectionOutput])
+            {
+                RecordInspection(Path.GetFullPath(inspectionRoot),Path.GetFullPath(inspectionOutput));
+                return 0;
+            }
             if (args is ["--foundation-clocks",var clockRoot,var clockBin,var clockOutput,var clockCycles])
             {
                 FoundationClocks(Path.GetFullPath(clockRoot),Path.GetFullPath(clockBin),Path.GetFullPath(clockOutput),
@@ -77,9 +87,34 @@ internal static partial class Checks
                     Path.GetFullPath(agentLevelsCache)).GetAwaiter().GetResult();
                 return 0;
             }
+            if (args is ["--studio-editing",var editorFolder])
+            {
+                StudioEditing(Path.GetFullPath(editorFolder)).GetAwaiter().GetResult();
+                return 0;
+            }
             if (args is ["--workspace-levels",var workspaceLevels])
             {
                 TestLevelWorkspace(Path.GetFullPath(workspaceLevels)).GetAwaiter().GetResult();
+                return 0;
+            }
+            if (args is ["--indexed-title",var indexedTitle])
+            {
+                IndexedTitle(Path.GetFullPath(indexedTitle)).GetAwaiter().GetResult();
+                return 0;
+            }
+            if (args is ["--companion-travel",var travel])
+            {
+                CompanionTravel(Path.GetFullPath(travel));
+                return 0;
+            }
+            if (args is ["--starline-bindings",var starlineRepo,var starlineOutput])
+            {
+                StarlineBindings(Path.GetFullPath(starlineRepo),Path.GetFullPath(starlineOutput)).GetAwaiter().GetResult();
+                return 0;
+            }
+            if (args is ["--indexed-character",var indexedActor])
+            {
+                IndexedCharacter(Path.GetFullPath(indexedActor)).GetAwaiter().GetResult();
                 return 0;
             }
             if (args is ["--route-agent",var routeEntry,var routeOutput,var routeCache])
@@ -96,6 +131,16 @@ internal static partial class Checks
             }
             if (args is ["--handles"]) { HandlesTest(); return 0; }
             if (args is ["--launch-feedback",var feedbackFolder]) { LaunchFeedback(Path.GetFullPath(feedbackFolder)); return 0; }
+            if (args is ["--compare-sample-input",var packedFolder,var recordedInput,var playerInput])
+            {
+                TestAssets.SampleRecording.Exported(Path.GetFullPath(packedFolder),recordedInput,playerInput);
+                return 0;
+            }
+            if (args is ["--game-portability",var gameRoot,var gameName,var gameOutput])
+            {
+                GamePortability(Path.GetFullPath(gameRoot),gameName,Path.GetFullPath(gameOutput)).GetAwaiter().GetResult();
+                return 0;
+            }
             if (args is ["--highline",var highlineTool,var highlineFolder,var highlineCache])
             {
                 HighlineAgent(Path.GetFullPath(highlineFolder),Path.GetFullPath(highlineTool),
@@ -141,6 +186,18 @@ internal static partial class Checks
                     Path.GetFullPath(readConfig)).GetAwaiter().GetResult();
                 return 0;
             }
+            if (args is ["--upgrade-screen",var kitUi,var copyUi,var evidenceUi])
+            {
+                TestUpgradeScreen(Path.GetFullPath(kitUi),Path.GetFullPath(copyUi),Path.GetFullPath(evidenceUi))
+                    .GetAwaiter().GetResult();
+                return 0;
+            }
+            if (args is ["--fbx-agent",var fbxFixture,var fbxEntry,var fbxOutput])
+            {
+                TestFbxAgent(Path.GetFullPath(fbxFixture),Path.GetFullPath(fbxEntry),Path.GetFullPath(fbxOutput))
+                    .GetAwaiter().GetResult();
+                return 0;
+            }
             if (args is ["--model-agent",var modelFixture,var modelEntry,var modelOutput,var modelCache])
             {
                 ModelAgent(Path.GetFullPath(modelFixture),Path.GetFullPath(modelOutput),Path.GetFullPath(modelEntry),
@@ -180,6 +237,11 @@ internal static partial class Checks
             if (args is ["--ui-kit",var readPanel,var publishPanel,var panelKit])
             {
                 UiAgent(Path.GetFullPath(panelKit),config:readPanel,exportConfig:publishPanel).GetAwaiter().GetResult();
+                return 0;
+            }
+            if (args is ["--audio-bank-checks",var audioBankOutput])
+            {
+                AudioBankChecks(Path.GetFullPath(audioBankOutput));
                 return 0;
             }
             if (args is ["--audio-agent",var soundEntry,var soundProject,var audioRoot,var audioCache])
@@ -259,6 +321,11 @@ internal static partial class Checks
             if (args is ["--export-kit",var exportConfig,var exportRoot])
             {
                 ExportAgent(Path.GetFullPath(exportRoot),null,null,Path.GetFullPath(exportConfig)).GetAwaiter().GetResult();
+                return 0;
+            }
+            if (args is ["--gameplay-export",var gameplayOutput])
+            {
+                GameplayExport(Path.GetFullPath(gameplayOutput)).GetAwaiter().GetResult();
                 return 0;
             }
             if (args is ["--export-tests",var exports])

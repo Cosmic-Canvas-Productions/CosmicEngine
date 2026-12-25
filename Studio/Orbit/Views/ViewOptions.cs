@@ -9,12 +9,14 @@ internal enum Shading { Lit=0, Albedo=1, Normals=2, Surface=3, Depth=5, Triangle
 internal enum ViewSize { HD, Half, FullHD, Classic, Wide, Portrait, Square, QHD, UltraHD }
 // Bits 2 and 3 of the native view flags match gallery::RenderQuality.
 internal enum RenderQuality { High, Balanced, Ultra, Performance }
+internal enum RayBackend { Automatic, Hardware, Software }
 // The high 15 bits of the viewport style store fractions of 30000.
 internal enum InputScale { Preset=0, Native=30000, FiveSixths=25000, ThreeQuarters=22500, TwoThirds=20000, Half=15000 }
 internal sealed record ViewOptions(Shading Shading=Shading.Lit,ViewSize Size=ViewSize.HD,
     bool Parallel=false,bool Grid=false,bool Guides=true,bool Axes=true,bool Handles=true,bool LocalMove=false,
     bool Statistics=false,float Metres=.25f,float Degrees=15,float Scale=.1f,float Speed=4,int Limit=0,
-    RenderQuality Quality=RenderQuality.High,bool Raster=false,bool PreferVolume=false,InputScale Resolution=InputScale.Preset)
+    RenderQuality Quality=RenderQuality.High,bool Raster=false,bool PreferVolume=false,InputScale Resolution=InputScale.Preset,
+    RayBackend Rays=RayBackend.Automatic,bool TraceInPlay=false)
 {
     internal (int Width,int Height) Pixels=>Size switch
     {
@@ -25,7 +27,7 @@ internal sealed record ViewOptions(Shading Shading=Shading.Lit,ViewSize Size=Vie
     };
     internal uint Style=>((uint)Shading<<8) | (Statistics ? 65536u : 0u) |
                           (Shading==Shading.Lit ? ((uint)Quality<<2) | ((uint)Resolution<<17) |
-                            (Raster ? 2u : PreferVolume ? 16u : 0u) : 0u);
+                            (Raster ? 2u : ((uint)Rays<<5) | (TraceInPlay ? 128u : PreferVolume ? 16u : 0u)) : 0u);
     internal string ScaleLabel(InputScale value)
     {
         var input=value==InputScale.Preset ?
@@ -38,13 +40,12 @@ internal sealed record ViewOptions(Shading Shading=Shading.Lit,ViewSize Size=Vie
     }
     internal void Check(bool? game=null)
     {
-        if (!Enum.IsDefined(Resolution) || !Enum.IsDefined(Quality) || !Enum.IsDefined(Size) || !Enum.IsDefined(Shading) || Limit is not (0 or 15 or 30 or 60 or 120) ||
+        if (!Enum.IsDefined(Rays) || !Enum.IsDefined(Resolution) || !Enum.IsDefined(Quality) || !Enum.IsDefined(Size) || !Enum.IsDefined(Shading) || Limit<0 ||
             !(Metres is >=.001f and <=100 && Degrees is >=.1f and <=180 && Scale is >=.001f and <=10 &&
-              Speed is >=.01f and <=500) || Parallel && NeedsPerspective(Shading) ||
+              Speed is >=.01f and <=500) ||
               game==true && (Shading!=Shading.Lit || Parallel))
             throw new InvalidDataException("Invalid display, projection or snap setting.");
     }
-    internal static bool NeedsPerspective(Shading shade)=>shade is Shading.Lit or Shading.Depth or Shading.DirectLight;
 }
 
 internal sealed partial class WorldView
@@ -125,10 +126,19 @@ internal sealed partial class WorldView
                                     InputScale.ThreeQuarters,InputScale.TwoThirds,InputScale.Half})
             Option(input,Settings.ScaleLabel(scale),()=>Configure(Settings with {Resolution=scale}),Settings.Resolution==scale);
         var volume=Option(menu,"Prefer voxel lighting",()=>Configure(Settings with {PreferVolume=!Settings.PreferVolume}),
-            Settings.PreferVolume,!session.Options.Raster && !Settings.Raster && Settings.Shading==Shading.Lit);
+            Settings.PreferVolume,!session.Options.Raster && !Settings.Raster && !Settings.TraceInPlay && Settings.Shading==Shading.Lit);
         ToolTip.SetTip(volume,"Use a faster, coarser grid for indirect light and keep ray-traced direct shadows where available.");
-        Option(menu,"Use raster lighting",()=>Configure(Settings with {Raster=!Settings.Raster}),
-            Settings.Raster || session.Options.Raster,!session.Options.Raster && Settings.Shading==Shading.Lit);
+        bool lit=Settings.Shading==Shading.Lit && !session.Options.Raster;
+        var backend=Option(menu,"Ray tracing",enabled:lit);
+        Option(backend,"Off · raster lighting",()=>Configure(Settings with {Raster=true,TraceInPlay=false}),
+            Settings.Raster || session.Options.Raster);
+        foreach (var value in Enum.GetValues<RayBackend>())
+            Option(backend,value.ToString(),()=>Configure(Settings with {Raster=false,Rays=value}),
+                !Settings.Raster && !session.Options.Raster && Settings.Rays==value);
+        var live=Option(menu,"Path trace during Play",()=>Configure(Settings with {
+            TraceInPlay=!Settings.TraceInPlay,PreferVolume=false
+        }),Settings.TraceInPlay && !session.Options.Raster,lit && !Settings.Raster);
+        ToolTip.SetTip(live,"One full-resolution sample per frame. Moving geometry, lighting or a camera restarts accumulation.");
         LightGroupMenu(menu);
         PathMenu(menu);
         var sizes=Option(menu,"Render size");
@@ -141,9 +151,23 @@ internal sealed partial class WorldView
             Option(sizes,$"{width} × {height}     {size}",()=>Configure(spec),Settings.Size==size);
         }
         var limit=Option(menu,"Preview frame limit");
-        foreach (int fps in new[]{0,15,30,60,120})
-            Option(limit,fps==0 ? $"Follow display · {automaticRate} fps" : fps+" fps",
+        string available=Display.Automatic>DisplayCadence.TickRate ? $" · {DisplayCadence.TickRate} states/s" : "";
+        Option(limit,$"Follow display · {Display.Description}{available}",
+            ()=>Configure(Settings with {Limit=0}),Settings.Limit==0);
+        int[] common=[15,24,30,50,60,90,120];
+        foreach (int fps in common)
+            Option(limit,fps+" fps",
                 ()=>Configure(Settings with {Limit=fps}),Settings.Limit==fps);
+        bool custom=Settings.Limit!=0 && !common.Contains(Settings.Limit);
+        Option(limit,custom ? $"Custom · {Settings.Limit} fps…" : "Custom…",()=>_=session.TryAsync(async ()=>
+        {
+            if (TopLevel.GetTopLevel(Area) is not Window parent ||
+                await Prompt(parent,"Preview frame limit",$"Target fps · Play produces {DisplayCadence.TickRate} states/s",
+                    FrameLimit.ToString(),"Apply") is not {} value) return;
+            if (!int.TryParse(value,out int fps) || fps<1)
+                throw new InvalidDataException("Enter a positive whole number of frames per second.");
+            Configure(Settings with {Limit=fps});
+        }),custom);
         Option(menu,"Rendering statistics",()=>Configure(Settings with {Statistics=!Settings.Statistics}),Settings.Statistics);
         Option(menu,"Scene lighting and exposure…",()=>session.ShowLighting?.Invoke());
         Option(menu,"Pick focus distance…",AimFocus,PickingFocus,CanAim);
@@ -233,7 +257,7 @@ internal sealed partial class WorldView
         {
             foreach (var mode in Enum.GetValues<Shading>())
                 Option(menu,mode==Shading.Albedo ? "Unlit · Base color" : mode.ToString(),()=>
-                    Configure(Settings with {Shading=mode,Parallel=Settings.Parallel && !ViewOptions.NeedsPerspective(mode)}),
+                    Configure(Settings with {Shading=mode}),
                     Settings.Shading==mode);
             menu.Items.Add(new Separator());
             LightGroupMenu(menu);
@@ -251,15 +275,25 @@ internal sealed partial class WorldView
         // Match a fresh Player capture when only the output size changes.
         // A camera cut alone preserves indirect light from the previous view.
         if (Settings.Size!=options.Size) finishLighting=true;
+        if (Settings.Parallel && !options.Parallel && Orbit is {} lens)
+        {
+            var next=Perspective(lens);
+            if (!ViewState.CanStore(next)) throw new InvalidOperationException("Cannot display this lens in perspective.");
+            if (!ViewState.CanStore(next,originalClips)) originalClips=null;
+            Orbit=next;
+        }
         Settings=options;
         UpdateCadence();
         statBox.IsVisible=Settings.Statistics;
         Toolbar();
         overlay.InvalidateVisual();
-        if (PreviewId!=0 && options.Parallel) SetCamera(Orbit);
+        if (PreviewId!=0 && Orbit is {} current && options.Parallel!=(current.OrthographicHeight>0)) SetCamera(Orbit);
         else if (draw) InvalidateView();
         else SettingsChanged?.Invoke();
     }
+    private static Pose Perspective(Pose pose)=>pose with {OrthographicHeight=0,
+        NearClip=pose.NearClip>0 ? pose.NearClip : Math.Min(.05f,pose.FarClip*.001f)};
+
     internal void Projection(bool orthographic,int axis=0)
     {
         if (Camera() is not Pose pose) throw new InvalidOperationException("Wait for a Scene frame.");
@@ -270,14 +304,16 @@ internal sealed partial class WorldView
             pose=pose with {Eye=pose.Target+Manipulator.Axis(Math.Abs(axis)-1)*Math.Sign(axis)*radius,
                 Up=Math.Abs(axis)==2 ? -Vector3.UnitZ*Math.Sign(axis) : Vector3.UnitY};
         }
-        Settings=Settings with {Parallel=orthographic,
-            Shading=orthographic && ViewOptions.NeedsPerspective(Settings.Shading) ? Shading.Albedo : Settings.Shading};
-        SetCamera(pose);
+        var next=orthographic ? pose : Perspective(pose);
+        if (!ViewState.CanStore(next)) throw new InvalidOperationException("This orientation exceeds the Scene camera range.");
+        Settings=Settings with {Parallel=orthographic};
+        SetCamera(next,original:ViewState.CanStore(next,originalClips) ? originalClips : null);
         Toolbar();
     }
     internal void Bookmark()
     {
         bookmark=Camera() ?? throw new InvalidOperationException("Wait for a Scene frame.");
+        bookmarkClips=originalClips;
         bookmarkFlat=Settings.Parallel;
         SettingsChanged?.Invoke();
         session.Report("Camera stored for "+Id);
@@ -285,26 +321,27 @@ internal sealed partial class WorldView
     internal void Recall()
     {
         if (bookmark==null) throw new InvalidOperationException("Save a bookmark in this view first.");
-        Settings=Settings with {Parallel=bookmarkFlat,
-            Shading=bookmarkFlat && ViewOptions.NeedsPerspective(Settings.Shading) ? Shading.Albedo : Settings.Shading};
-        SetCamera(bookmark);
+        Settings=Settings with {Parallel=bookmarkFlat};
+        SetCamera(bookmark,original:bookmarkClips);
         Toolbar();
     }
     internal static Pose FromObject(SceneObject item)
     {
         if (item.Camera==null) throw new InvalidOperationException("Select an object with a camera.");
-        return CameraPose(item.World,item.Camera.VerticalFovRadians);
+        var pose=item.World;
+        var lens=item.Camera.Settings;
+        return new(pose.Translation,pose.Translation-Vector3.Normalize(new(pose.M31,pose.M32,pose.M33)),
+            Vector3.Normalize(new(pose.M21,pose.M22,pose.M23)),item.Camera.VerticalFovRadians,
+            lens.NearClip,lens.FarClip,lens.OrthographicHeight,lens.AspectRatio);
     }
-    private static Pose CameraPose(Matrix4x4 pose,float fov)=>
-        new(pose.Translation,pose.Translation-Vector3.Normalize(new(pose.M31,pose.M32,pose.M33)),
-            Vector3.Normalize(new(pose.M21,pose.M22,pose.M23)),fov);
     internal void PreviewCamera()
     {
         if (Game || session.Selection.Count!=1 || session.State.Playing)
             throw new InvalidOperationException("Select one camera in Edit mode.");
         var item=session.Project.Find(session.Selection[0]);
         var pose=FromObject(item);
-        Settings=Settings with {Parallel=false,Shading=Shading.Lit};
+        if (!ViewState.CanStore(pose)) throw new InvalidOperationException("The selected camera is outside the Scene view range.");
+        Settings=Settings with {Parallel=pose.OrthographicHeight>0,Shading=Shading.Lit};
         SetCamera(pose);
         PreviewId=item.Id;
         modeText.Text="Preview · "+item.Name+"     Home to return";
@@ -332,6 +369,12 @@ internal sealed partial class WorldView
     }
     private void PreviewCameraPose(SceneObject item,Pose pose)
     {
+        if (!ViewState.CanStore(pose)) throw new InvalidOperationException("The preview camera is outside the Scene view range.");
+        if (Settings.Parallel!=(pose.OrthographicHeight>0))
+        {
+            Settings=Settings with {Parallel=pose.OrthographicHeight>0};
+            Toolbar();
+        }
         SetCamera(pose,false);
         PreviewId=item.Id;
         modeText.Text="Preview · "+item.Name+"     Home to return";

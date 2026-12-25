@@ -13,7 +13,7 @@ float3 movingEmitterLight(float3 p, float3 n, float3 face, uint count, uint2 pix
     float total = 0;
     NearEmitters nearby = (NearEmitters)0;
     for (uint i = 0; i < count; ++i) {
-        PointSource source = grid[0].points[i];
+        PointSource source = sourceAt(i);
         if (nearEmitter(source,p)) nearby.includeLight(i,source);
         else total += importance(b,p,face,source,true);
     }
@@ -54,8 +54,8 @@ float3 movingEmitterLight(float3 p, float3 n, float3 face, uint count, uint2 pix
     EmitterStrata second = {min((shift+4)*step,last),0,0};
     float prefix = 0;
     for (uint i = 0; i < count; ++i) {
-        if (nearby.contains(i)) continue;
-        float end = prefix + importance(b,p,face,grid[0].points[i],true);
+        if (nearby.contains(i,p)) continue;
+        float end = prefix + importance(b,p,face,sourceAt(i),true);
         first.visit(i,prefix,end);
         if (paths > 4) second.visit(i,prefix,end);
         prefix = end;

@@ -20,7 +20,7 @@ internal static partial class Checks
         File.Copy(Path.Combine(repo,"Templates","Inventory.cui"),source);
         var xml=File.ReadAllText(source);
         var document=new UiDocument(xml,source);
-        MarkupTests(xml);
+        ControlInput(repo,Path.Combine(output,"Controls"));
         byte[] binary=document.Component.Cook(source);
         File.WriteAllBytes(Path.Combine(output,"Inventory.bin"),binary);
         var cooked=Component.Load(binary);
@@ -143,12 +143,14 @@ internal static partial class Checks
                 var rect=native[cooked.Index(id)].Visible;
                 var (command,index)=targets[j++];
                 var area=native[cooked.Index(id)].Area;
-                Require(command.Area==new UiRect(area.X,area.Y,area.Width,area.Height),
+                Require(command.Element==id && command.Area==new UiRect(area.X,area.Y,area.Width,area.Height),
                     $"Misplaced {id} at {w0} · {command.Area}, expected {area} · visible {rect}");
                 float x=(rect.X+6)*scale,y=(rect.Y+6)*scale;
-                Require(s.Project.HitTestUI(revision,w0,h0,x,y)==1,"Runtime hit area differs.");
+                Require(s.Project.HitTestControl(revision,w0,h0,x,y) is {Action:1} control && control.Element==id,
+                    "Runtime hit area differs or template identity was lost.");
                 var page=s.Tools.GameInterface(s.Tools.Status().Revision,index,1,w0,h0,x,y);
-                Require(page.Commands[0].X==rect.X && page.Hit!=null,"MCP geometry mismatch.");
+                Require(page.Commands[0].X==rect.X && page.Hit!=null && page.Control?.Element==id &&
+                        page.Commands[0].Element==id,"MCP geometry or element mismatch.");
                 samples.Add(new{w0,h0,id,rect,page.Hit});
             }
             Require(s.Project.HitTestUI(revision,w0,h0,0,0)==0,"False positive outside the safe area.");

@@ -4,7 +4,7 @@ using Cosmic.Studio.Motion;
 
 namespace Cosmic.Studio;
 
-internal enum Track { Clips, Root, Events }
+internal enum Track { Clips, Root, Events, Joint }
 
 // Keep pointer movement provisional. A release performs one validated edit
 // and lost capture restores the original key without touching the document.
@@ -12,7 +12,7 @@ internal sealed class TakeCanvas : Control
 {
     private const int Left=93,Pitch=28,Top=22;
     private static readonly Typeface Face=new("Segoe UI");
-    private static readonly IBrush[] Accent=[Brush("#80bdef"),Brush("#f1bf79"),Brush("#79d3b5")];
+    private static readonly IBrush[] Accent=[Brush("#80bdef"),Brush("#f1bf79"),Brush("#79d3b5"),Brush("#dab2ff")];
     private static readonly IBrush[] Faint=[Brush("#294259"),Brush("#524437"),Brush("#244137")];
     private static readonly Pen Minor=new(Brush("#36363a"));
     private readonly TimelinePane pane;
@@ -23,16 +23,18 @@ internal sealed class TakeCanvas : Control
     private double WidthSeconds=>Math.Max(1,Bounds.Width-Left-12);
     private double Unit=>WidthSeconds/(pane.Value.Duration*span);
     internal double X(int tick)=>Left+(tick-pane.Value.Duration*start)*Unit;
-    internal Point Position(Track track,int tick)=>new(X(tick),Top+(int)track*Pitch+Pitch*.5);
+    internal Point Position(Track track,int tick)=>new(X(tick),Top+((int)track-FirstTrack)*Pitch+Pitch*.5);
     private int Tick(double x)=>Math.Clamp((int)Math.Round((x-Left)/Unit+start*pane.Value.Duration),0,pane.Value.Duration);
-    private int RowOf(double y)=>Math.Clamp((int)((y-Top)/Pitch),0,2);
+    private int FirstTrack=>pane.Value.Skinned ? (int)Track.Clips : (int)Track.Root;
+    private int TrackCount=>pane.Value.Skinned ? 4 : 2;
+    private int RowOf(double y)=>FirstTrack+Math.Clamp((int)((y-Top)/Pitch),0,TrackCount-1);
 
     internal TakeCanvas(TimelinePane pane)
     {
         this.pane=pane;
         Focusable=ClipToBounds=true;
         MinWidth=300;
-        Height=Top+Pitch*3+2;
+        Height=Top+Pitch*TrackCount+2;
         AutomationProperties.SetName(this,"Animation tracks. Left and right change tick, up and down choose track. Enter edits a key.");
         PointerPressed+=Begin;
         PointerMoved+=Move;
@@ -61,13 +63,16 @@ internal sealed class TakeCanvas : Control
                 pane.Seek(pane.Cursor+amount);
             }
             else if (e.Key is Key.Up or Key.Down)
-                pane.Select((Track)(((int)pane.Track+(e.Key==Key.Up ? 2 : 1))%3));
+            {
+                int row=(int)pane.Track-FirstTrack;
+                pane.Select((Track)(FirstTrack+(row+(e.Key==Key.Up ? TrackCount-1 : 1))%TrackCount));
+            }
             else return;
             e.Handled=true;
         };
     }
 
-    internal void Fit() {start=0;span=1;InvalidateVisual();}
+    internal void Fit() {Height=Top+Pitch*TrackCount+2;start=0;span=1;InvalidateVisual();}
     internal void Reveal(int time)
     {
         double f=time/(double)pane.Value.Duration;
@@ -132,11 +137,11 @@ internal sealed class TakeCanvas : Control
     {
         var take=pane.Value;
         dc.FillRectangle(Inset,new Rect(Bounds.Size));
-        for (int i=0;i<3;i++)
+        for (int i=FirstTrack;i<FirstTrack+TrackCount;i++)
         {
-            double y=Top+i*Pitch;
+            double y=Top+(i-FirstTrack)*Pitch;
             dc.FillRectangle((int)pane.Track==i ? Active : Group,new Rect(0,y,Left-8,Pitch-1));
-            Caption(dc,((Track)i).ToString(),10,y+7,Accent[i]);
+            Caption(dc,i==(int)Track.Joint ? pane.JointLabel : ((Track)i).ToString(),10,y+7,Accent[i],Left-19);
             dc.DrawLine(Minor,new(Left-8,y),new(Bounds.Width,y));
         }
         using var limit=dc.PushClip(new Rect(Left-8,0,WidthSeconds+20,Bounds.Height));
@@ -151,7 +156,7 @@ internal sealed class TakeCanvas : Control
         void Mark(Track track,int tick,string label,int end,int fade=0)
         {
             int row=(int)track;
-            double x=X(tick),mid=Top+row*Pitch+Pitch/2;
+            double x=X(tick),mid=Top+(row-FirstTrack)*Pitch+Pitch/2;
             if (x>Bounds.Width+12 || X(end)<Left-12) return;
             double w=X(end)-x;
             if (track==Track.Clips && w>1)
@@ -187,7 +192,16 @@ internal sealed class TakeCanvas : Control
             Mark(Track.Root,key.Tick,key.Ease.ToString(),Next(take.Roots,i));
         }
         for (int i=0;i<take.Events.Length;i++)
-            Mark(Track.Events,take.Events[i].Tick,take.Events[i].Name,Next(take.Events,i));
+        {
+            var first=take.Events[i];
+            int start=i;
+            while (i+1<take.Events.Length && take.Events[i+1].Tick==first.Tick) ++i;
+            string label=i==start ? first.Name : $"{first.Name} +{i-start}";
+            Mark(Track.Events,first.Tick,label,Next(take.Events,i));
+        }
+        var joints=pane.JointKeys;
+        for (int i=0;i<joints.Length;++i)
+            Mark(Track.Joint,joints[i].Tick,joints[i].Ease.ToString(),Next(joints,i));
         double current=X(pane.Cursor);
         dc.DrawLine(new Pen(Warn,1.3),new(current,0),new(current,Bounds.Height));
         dc.DrawRectangle(Warn,null,new Rect(current-4,0,8,7),2,2);

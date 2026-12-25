@@ -13,6 +13,7 @@ internal sealed class SaveBuffer
     private byte[]? storage;
     internal byte[] Data => storage ??= GC.AllocateUninitializedArray<byte>(start + trailer);
     internal int Position;
+    internal ulong? GameTick;
     internal readonly int Limit;
     private readonly int trailer;
 
@@ -63,6 +64,7 @@ public readonly ref struct StateWriter
     internal static readonly UTF8Encoding Utf8 = new(false,true);
     private readonly SaveBuffer output;
     internal StateWriter(SaveBuffer target) => output = target;
+    internal ulong? GameTick => output.GameTick;
     public int Remaining => output.Limit - output.Position;
     internal Span<byte> Reserve(int length) => output.Reserve(length);
 

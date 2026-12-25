@@ -19,6 +19,12 @@ public sealed unsafe partial class Project
         get { lock (gate) return dispatcher.SaveParticipants; }
     }
 
+    /// <summary>Decisions made while restoring the current game. Null after Stop or on a fresh game.</summary>
+    public RestoreReport? Restoration
+    {
+        get { lock (gate) return dispatcher.Restoration; }
+    }
+
     // Restore into a new generation only. The existing native startup
     // transaction tears down all provisional instances on any failure.
     public void Play(Revision expected, SaveSnapshot restore)
@@ -50,12 +56,13 @@ internal sealed unsafe partial class Dispatcher
     private int capacityHint;
     internal SaveSnapshot? RestoreOnStart { get; set; }
     internal Guid? CaptureOnStop { get; set; }
+    internal SaveLimits? FinalCaptureLimits { get; set; }
     internal SaveSnapshot? ExitSnapshot { get; private set; }
 
     private void CaptureFinal(ulong tick)
     {
         if (CaptureOnStop is not { } game || failure != null || SaveRecordCount == 0 || started != instances.Length) return;
-        try { ExitSnapshot = Capture(game,tick); }
+        try { ExitSnapshot = Capture(game,tick,FinalCaptureLimits); }
         catch (Exception error) { failure = error; }
     }
     internal int SaveParticipants => saved.Length;
@@ -64,14 +71,40 @@ internal sealed unsafe partial class Dispatcher
     internal void ContinueGame(Dispatcher previous)
     {
         scope.RestoredTick=previous.RestoredTick;
+        scope.Restoration=previous.Restoration;
         scope.Character=previous.scope.Character;
         outgoingSound=previous.ActiveSound;
+        if (previous.scope.Dormant is { } levels && scope.Levels!=null)
+            scope.Dormant=levels.Cross(previous,scope.Levels);
         if (gameLayout!=null) scope.Progress=new GameValues(gameLayout,previous.scope.Progress ??
             throw new InvalidOperationException("Missing current game values"));
     }
     internal ulong? RestoredTick => scope.RestoredTick;
+    internal RestoreReport? Restoration => scope.Restoration;
 
     private readonly record struct StateBinding(SaveKey Key, uint Binding, ISaveState Instance);
+
+    internal static void RequireVersion(ISaveState script,SaveKey key,uint version,uint current)
+    {
+        if (script is ISaveVersionReader versions)
+        {
+            if (!versions.SupportsStateVersion(version))
+                throw new InvalidDataException($"Unsupported schema {version} for saved record ({key.Type}, {key.Owner})");
+        }
+        else if (version>current)
+            throw new InvalidDataException("A saved script uses a newer schema");
+    }
+
+    private void BindGlobal(int count,SaveKey key,ISaveState instance)
+    {
+        int i=count;
+        while (i!=0 && saved[i-1].Key.CompareTo(key)>0)
+        {
+            saved[i]=saved[i-1];
+            --i;
+        }
+        saved[i]=new StateBinding(key,uint.MaxValue,instance);
+    }
 
     private void BindState(Native.Call* call, ref uint binding)
     {
@@ -85,25 +118,28 @@ internal sealed unsafe partial class Dispatcher
         {
             for (int i = 0; i < instances.Length; ++i)
             {
-                if (instances[i] is not ISaveState) continue;
+                if (instances[i] is not ISaveState || scope.Spawns?.Contains(call->Bindings[i].Row)==true) continue;
                 ++next[saveGroups[call->Bindings[i].Script]];
                 ++count;
             }
         }
         int componentCount=count;
         if (scope.Sounds!=null) ++count;
+        if (HasLevelState && scope.Levels is { Current: not LevelLibrary.External } levels)
+        {
+            scope.Dormant??=new LevelMemory(levels,RestoreOnStart?.Options ?? RestoreOptions.Exact,migrations);
+            ++count;
+        }
         count+=scope.Progress?.Cells.Length ?? 0;
-        var restore=RestoreOnStart;
+        var migration=RestoreOnStart?.ApplyDeclaredChanges(migrations);
+        var restore=migration?.Snapshot;
         int offsetInSave=restore!=null && LevelPosition.Present(restore) ? 1 : 0;
         if (restore!=null && restore.Tick==ulong.MaxValue)
             throw new InvalidDataException("The saved game clock is exhausted");
-        if (restore!=null && (count+offsetInSave==0 || count+offsetInSave!=restore.Count))
+        var options=restore?.Options ?? RestoreOptions.Exact;
+        if (restore!=null && (count+offsetInSave==0 ||
+            (options==RestoreOptions.Exact && count+offsetInSave!=restore.Count)))
             throw new InvalidDataException("Save and scene have different sets of persistent scripts");
-        if (count==0)
-        {
-            if (restore!=null) scope.RestoredTick=restore.Tick;
-            return;
-        }
         int offset = 0;
         for (int group = 0; group < next.Length; ++group)
         {
@@ -114,17 +150,33 @@ internal sealed unsafe partial class Dispatcher
         saved = new StateBinding[count];
         for (uint i = 0; i < instances.Length; ++i)
         {
-            if (instances[i] is not ISaveState script) continue;
+            if (instances[i] is not ISaveState script || scope.Spawns?.Contains(call->Bindings[i].Row)==true) continue;
             binding = i;
             ref readonly var target = ref call->Bindings[i];
             if (target.Row >= call->RowCount) throw new InvalidOperationException("Invalid save binding");
             var key = new SaveKey(target.Script,call->Rows[target.Row].Id);
             saved[next[saveGroups[target.Script]]++] = new StateBinding(key,i,script);
         }
-        if (scope.Sounds is { } sound) BindSound(componentCount++,sound);
+        if (scope.Sounds is { } sound) BindGlobal(componentCount++,GameSaveKeys.Sound,sound);
+        if (scope.Dormant is { } dormant) BindGlobal(componentCount++,GameSaveKeys.LevelMemory,dormant);
         if (scope.Progress is { } progress) MergeGameState(componentCount,progress);
-        // Verify the whole directory and all declared versions before
-        // asking the first script to deserialize a value.
+        // Merge sorted directories in one pass. Every saved gameplay key must
+        // match, even in compatible mode. Resolve intentional moves beforehand.
+        // No script may deserialize until all keys and versions are checked.
+        int[]? sources=options==RestoreOptions.Exact ? null : new int[count];
+        bool reset=(options&RestoreOptions.ResetSound)!=0;
+        bool retireMemory=RetireLevelMemory(restore);
+        int cursor=offsetInSave, freshComponents=0, freshValues=0, recordsRead=0;
+        bool soundInitialized=false,soundDiscarded=false,levelMemoryInitialized=false;
+        void SkipRetiredGlobals(SaveSnapshot source)
+        {
+            if (reset && cursor<source.Count && source[cursor].Key==GameSaveKeys.Sound)
+            {
+                ++cursor;
+                soundDiscarded=true;
+            }
+            if (retireMemory && cursor<source.Count && source[cursor].Key==GameSaveKeys.LevelMemory) ++cursor;
+        }
         for (int i = 0; i < count; ++i)
         {
             ref readonly var participant = ref saved[i];
@@ -134,19 +186,47 @@ internal sealed unsafe partial class Dispatcher
             uint version = participant.Instance.StateVersion;
             if (version == 0) throw new InvalidOperationException("StateVersion must be positive");
             if (restore == null) continue;
-            var record = restore[i+offsetInSave];
-            if (record.Key != participant.Key)
-                throw new InvalidDataException("A saved script or owner no longer matches the scene");
-            if (record.Version > version)
-                throw new InvalidDataException("A saved script uses a newer schema");
+            SkipRetiredGlobals(restore);
+            int order=cursor<restore.Count ? restore[cursor].Key.CompareTo(participant.Key) : 1;
+            if (order<0) throw Unmatched(restore[cursor].Key);
+            if (order>0)
+            {
+                if (participant.Key==GameSaveKeys.Sound && (reset || (options&RestoreOptions.InitializeNewSound)!=0))
+                    soundInitialized=true;
+                else if (GameSaveKeys.IsValue(participant.Key) && (options&RestoreOptions.InitializeNewValues)!=0)
+                    ++freshValues;
+                else if (participant.Key==GameSaveKeys.LevelMemory && (options&RestoreOptions.InitializeLevelMemory)!=0)
+                    levelMemoryInitialized=true;
+                else if (GameSaveKeys.IsComponent(participant.Key) && (options&RestoreOptions.InitializeNewComponents)!=0)
+                {
+                    (scope.NewComponents??=new bool[instances.Length])[binding]=true;
+                    ++freshComponents;
+                }
+                else throw new InvalidDataException($"Missing save record ({participant.Key.Type}, {participant.Key.Owner})");
+                sources![i]=-1;
+                continue;
+            }
+            if (sources!=null) sources[i]=cursor;
+            var record = restore[cursor++];
+            RequireVersion(participant.Instance,record.Key,record.Version,version);
+            ++recordsRead;
         }
         if (restore != null)
         {
+            SkipRetiredGlobals(restore);
+            if (cursor<restore.Count) throw Unmatched(restore[cursor].Key);
+            if (soundInitialized) scope.Sounds!.InitializeAt(restore.Tick);
             for (int i = 0; i < count; ++i)
             {
+                int source=sources==null ? i+offsetInSave : sources[i];
                 ref readonly var participant = ref saved[i];
                 binding = participant.Binding;
-                var record = restore[i+offsetInSave];
+                if (source<0)
+                {
+                    if (participant.Instance is INewSaveState fresh) fresh.InitializeState(restore.Tick);
+                    continue;
+                }
+                var record = restore[source];
                 var reader = record.Open();
                 participant.Instance.ReadState(ref reader,record.Version,restore.Tick);
                 reader.RequireEnd();
@@ -155,8 +235,16 @@ internal sealed unsafe partial class Dispatcher
             // session. A schema upgrade can still grow or shrink a record.
             capacityHint = restore.PayloadBytes;
             scope.RestoredTick = restore.Tick;
+            uint? pending=LevelPosition.Read(restore)?.Preparing;
+            int changed=migration!.Value.ChangedRecords+(retireMemory || scope.Dormant?.Changed==true ? 1 : 0);
+            scope.Restoration=new(recordsRead,changed,freshComponents,freshValues,soundInitialized,soundDiscarded,
+                pending!=scope.Levels?.Pending ? pending : null) { LevelMemoryInitialized=levelMemoryInitialized };
         }
+        else scope.Dormant?.Resume(this,ref binding);
         binding = uint.MaxValue;
+
+        static InvalidDataException Unmatched(SaveKey key)=>new(
+            $"Saved record ({key.Type}, {key.Owner}) has no matching participant. Remap or retire it explicitly.");
     }
 
     internal SaveSnapshot Capture(Guid game, ulong tick, SaveLimits? limits = null)

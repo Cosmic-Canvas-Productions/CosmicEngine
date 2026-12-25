@@ -138,6 +138,8 @@ void agree(cc::CharacterView& actor,const cc::Character& asset,cosmic::WorkBatch
                 glm::mat4 m(0);
                 for (int k=0;k<4;++k)
                     if (w.weights[k]>0) m+=reference.palette()[w.joints[k]]*w.weights[k];
+                for (auto [joint,influence]:asset.influenceTable().additional(j))
+                    m+=reference.palette()[joint]*influence;
                 const auto point=glm::vec3(m*glm::vec4(bind[j].position,1));
                 const auto normal=glm::normalize(glm::transpose(glm::inverse(glm::mat3(m)))*bind[j].normal);
                 const auto dp=glm::length(point-v.position), dn=glm::length(normal-v.normal);

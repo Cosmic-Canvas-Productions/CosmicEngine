@@ -1,4 +1,3 @@
-using System.Runtime.Loader;
 using System.Security.Cryptography;
 using Avalonia.Threading;
 using Cosmic.Tools;
@@ -44,10 +43,23 @@ internal sealed partial class Session : IDisposable
     internal SceneState State { get; private set; }
     internal Versions Versions { get; private set; }
     internal IReadOnlyList<AssetInfo> Assets { get; private set; } = [];
+    internal IReadOnlyDictionary<ulong,MaterialVariantSet> MaterialVariants {get;private set;} =
+        new Dictionary<ulong,MaterialVariantSet>();
     internal string Title => Game?.Name ?? Path.GetFileNameWithoutExtension(Options.Scripts) ?? Path.GetFileName(Options.Scene);
     internal bool Dirty => saved != Versions.SavedState;
     internal event Action? Changed;
     internal event Action? SceneReplaced;
+    internal event Action<string,string>? InspectorScopeSaved;
+    internal string InspectorScope {get;private set;}="";
+    private string ScopeFor(DiskScene? disk)
+    {
+        // Unsaved documents never share an identity. A path alone is also
+        // insufficient when a checkout replaces a scene between sessions.
+        if (disk==null) return Guid.NewGuid().ToString("N");
+        var path=Path.GetFullPath(disk.FileName).ToUpperInvariant();
+        return Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+            $"{Game?.Id:N}\n{path}\n{disk.Digest}")));
+    }
     internal event Action? Tick;
     internal event Action<string,bool>? Feedback;
     private readonly IDisposable? prefabs;
@@ -75,20 +87,25 @@ internal sealed partial class Session : IDisposable
         try
         {
             source = options.Reload ? new ScriptSource(options.Scripts!, deferred:Game!=null) : null;
-            using var main = Game==null ? null : File.OpenRead(options.Scene);
-            if (main!=null) Document = new(options.Scene,Convert.ToHexString(SHA256.HashData(main)));
+            using var main = File.OpenRead(options.Scene);
+            var original=new DiskScene(options.Scene,Convert.ToHexString(SHA256.HashData(main)));
+            if (Game!=null) Document=original;
+            InspectorScope=ScopeFor(original);
             Project = source?.Open(options.Scene,options.Catalog,options.Library,Game?.Id ?? default,
                 Game is {EditableLibrary:true} ? Game.Cache : null, Game?.Animation!=null ? Game.Motion : null,
-                Game?.Animation?.MotionMiB ?? 256, Game?.Animation?.Slots ?? 0)
+                Game?.Animation?.MotionMiB ?? 256, Game?.Animation?.Slots ?? 0,
+                characterSource:Game is { Animation:not null,EditableLibrary:true })
                 ?? new Project(options.Scene, options.Scripts==null ? null :
-                    AssemblyLoadContext.Default.LoadFromAssemblyPath(options.Scripts),
+                    ScriptImage.LoadTrusted(options.Scripts),
                     catalogFile:options.Catalog,libraryFile:options.Library);
             main?.Dispose();
+            RestoreHistory();
             Game?.LoadSounds(Project);
-            var map = options.Bindings==null ? null : GameActions.ReadBindings(options.Bindings);
-            var actions = Game!=null ? Project.Actions : map?.Invoke(Project.Actions) ?? Project.Actions;
+            LaunchControls=ControlOverrides.Open(options.Bindings);
+            InputControls=LaunchControls;
+            var actions = Game!=null ? Project.Actions : InputControls.Resolve(Project.Actions);
             Tools = new SceneTools(Project,Game!=null && !options.AllowProjectCopies ? null : options.Saves,
-                null,actions,null,source,map)
+                null,actions,null,source,InputControls.Resolve)
             {
                 ExternalScriptTools=Game==null,LevelEditing=Game!=null,LateAudio=Game!=null && options.AllowAudio,
                 LateReplay=true,
@@ -97,7 +114,8 @@ internal sealed partial class Session : IDisposable
             Edits=new(this);
             Placements=new(this);
             Tools.PlacedPrefab+=Placements.Added;
-            Placements.Replace(Placements.Read(Document));
+            Tools.CaptureCopyMetadata=Placements.CaptureCopy;
+            Placements.Replace(Placements.Read(Document).Records);
             Tree=Outline.Load(Project);
             Versions=Tree.Version;
             saved=Versions.SavedState;
@@ -107,13 +125,14 @@ internal sealed partial class Session : IDisposable
             refresh=()=>{if (Volatile.Read(ref refreshPending)!=0) Refresh();};
             repaint=OnFrame;
             Player=new(Project,Tools,e=>UIThread.UIThread.Post(()=>Error(e)),RequestFrame);
+            Tools.LiveControls=Player.Stream.Controls;
             Debugger=new(this,source);
             Tools.PlayingContinuously=()=>Player.Stream.Running;
             ConfigureSoundOutput();
             Tools.Invalidated+=Invalidate;
             if (Options.Saves!=null && options.Check==null)
             {
-                Recovery=new(Project,Options,Token,Report);
+                Recovery=new(Project,Options,Token,Report,Placements);
                 Recovery.Start();
             }
             Ready=Game==null;
@@ -162,19 +181,20 @@ internal sealed partial class Session : IDisposable
         }
     }
 
-    internal void Report(string message,bool failed=false)
+    internal void Report(string message,bool failed=false)=>Report(message,failed,true);
+    private void Report(string message,bool failed,bool record)
     {
         if (failed) Console.Error.WriteLine(message);
         void Publish()
         {
             if (Closed) return;
-            if (failed) Activity.Record("Studio","Attention",message,ActivityState.Failed,combine:true);
+            if (failed && record) Activity.Record("Studio","Attention",message,ActivityState.Failed,combine:true);
             Feedback?.Invoke(message,failed);
         }
         if (UIThread.UIThread.CheckAccess()) Publish();
         else UIThread.UIThread.Post(Publish);
     }
-    internal void Error(Exception error) => Report(error.GetBaseException().Message,true);
+    internal void Error(Exception error) => Report(error.GetBaseException().Message,true,!Activity.ConsumeFailure(error));
     internal void Try(Action action)
     {
         try { action(); } catch (Exception ex) { Error(ex); }
@@ -206,7 +226,15 @@ internal sealed partial class Session : IDisposable
     private void ReadAssets(bool keepMatching=false)
     {
         var items=new AssetInfo[State.AssetCount];
-        for (uint i=0;i<items.Length;i++) items[i]=Project.AssetAt(i);
+        var groups=new Dictionary<ulong,MaterialVariantSet>();
+        for (uint i=0;i<items.Length;i++)
+        {
+            var asset=items[i]=Project.AssetAt(i);
+            if (asset.Kind!=AssetKind.Mesh) continue;
+            var set=Project.MaterialVariants(asset.Id);
+            if (set.Group!=0) groups.Add(asset.Id,set);
+        }
+        MaterialVariants=groups;
         // A Play generation can switch to a different catalogue. Compare
         // entries before retaining the Project browser and its previews.
         // An import advances the asset revision even when every display
@@ -292,7 +320,6 @@ internal sealed partial class Session : IDisposable
                 if (!extend) Selection.Clear();
                 if (id!=0 && !Selection.Remove(id))
                 {
-                    if (Selection.Count>=4096) throw new InvalidOperationException("Select at most 4,096 objects at once.");
                     Selection.Add(id);
                 }
                 Tick?.Invoke();
@@ -301,7 +328,6 @@ internal sealed partial class Session : IDisposable
             }
             var next=extend ? new List<ulong>(Selection) : [];
             if (id!=0 && !next.Remove(id)) next.Add(id);
-            if (next.Count>4096) throw new InvalidOperationException("Select at most 4,096 objects at once.");
             SelectInEditor(next.LastOrDefault());
             Selection.Clear();
             Selection.AddRange(next);

@@ -1,14 +1,20 @@
 using Cosmic.Tools;
+using Avalonia.Rendering.Composition;
 using System.Diagnostics;
 using System.Text.Json;
 
 namespace Cosmic.Studio;
 internal readonly record struct BitmapTransfer(double LockMs,double CopyMs,double UnlockMs);
+// Drawn = null means the capture ended before the UI outcome was known.
+// Input measurements use the earliest sampled event in the displayed batch.
+internal readonly record struct UiDelivery(bool? Drawn,double? BitmapToDrawMs,ulong? InputTick,double? InputWaitMs,
+    double? InputToDrawMs,double? InputToCompositionMs);
 
 // RequestTick and ArrivalTick bracket the publication tick in RenderSample.
 // Paint counters describe earlier images at the time this one was accepted.
 internal readonly record struct FrameDelivery(ulong RequestTick,ulong ArrivalTick,int Limit,
-    double QueueMs,double PublishMs,double DispatchMs,long Paints,long Replaced,double LastPaintMs,bool Retained,BitmapTransfer Bitmap);
+    double QueueMs,double PublishMs,double DispatchMs,long Paints,long Replaced,double LastPaintMs,bool Retained,BitmapTransfer Bitmap,
+    ViewCadence Cadence=default,UiDelivery Ui=default);
 
 internal readonly record struct RenderSample(long Sequence,string View,int Width,int Height,ulong Tick,ulong Generation,
     bool Running,bool Shared,double AtMs,double IntervalMs,double DrawMs,double TransferMs,double TotalMs,
@@ -24,7 +30,8 @@ internal sealed record Distribution(int Count,double MedianMs,double P99Ms,doubl
     }
 }
 internal sealed record FrameSummary(Distribution Interval,Distribution Worker,Distribution Transfer,Distribution Gpu,
-    Distribution UiCpu,Distribution UiGpu,int Samples,long Dropped);
+    Distribution UiCpu,Distribution UiGpu,int Samples,long Dropped,Distribution InputToDraw,Distribution InputToComposition,
+    ulong LimitedTicks,ulong MissedSamples,int Replaced);
 internal sealed record SessionCapture(string Id,bool Recording,string Mode,double DurationMs,long WorkingSet,long ManagedHeap,
     long GrossAllocation,long TicksMissed,FrameSummary Scene,FrameSummary Game,TimingReport FixedTicks);
 internal sealed record ProfileCapture(int Format,SessionCapture Summary,RenderSample[] Frames,TickCost[] Ticks);
@@ -59,10 +66,17 @@ internal sealed class StudioCapture(StudioWindow host) : IDisposable
     {
         internal readonly RenderSample[] Frames=new RenderSample[Capacity];
         internal long Length,Previous;
-        internal void Reset()=>Previous=Length=0;
+        private int lastPresentation;
+        private long lastInput;
+        internal void Reset()
+        {
+            Previous=Length=lastInput=0;
+            lastPresentation=0;
+        }
         internal void Record(WorldView view,RenderQueue.Presentation frame,bool running,long start)
         {
             long now=view.LastPresented;
+            lastPresentation=view.Presentations;
             double gap=Previous==0 || !running ? 0 : Stopwatch.GetElapsedTime(Previous,now).TotalMilliseconds;
             Previous=running ? now : 0;
             var draw=frame.Request.Draw;
@@ -70,6 +84,30 @@ internal sealed class StudioCapture(StudioWindow host) : IDisposable
                 view.Shown.Stamp.Generation,running,frame.Shared,Stopwatch.GetElapsedTime(start,now).TotalMilliseconds,
                 gap,frame.DrawMs,view.LastTransferMs,view.LastTotalMs,frame.Stats,frame.Canvas,view.Delivery);
             Length++;
+        }
+        internal InputTiming Paint(WorldView view,PlayStream stream,long timestamp)
+        {
+            if (Length==0 || view.Presentations!=lastPresentation) return default;
+            ref var frame=ref Frames[(Length-1)%Capacity];
+            if (frame.Delivery.Ui.Drawn!=null) return default;
+            InputTiming input=timestamp!=0 && frame.Running ?
+                stream.InputFor(view.Shown.Stamp,Math.Max(lastInput,view.InputBaseline)) : default;
+            var ui=new UiDelivery(timestamp!=0,timestamp==0 ? null :
+                Stopwatch.GetElapsedTime(view.LastPresented,timestamp).TotalMilliseconds,null,null,null,null);
+            if (input.Sequence!=0)
+            {
+                lastInput=input.Sequence;
+                ui=ui with {InputTick=input.Tick,InputWaitMs=input.WaitMs,InputToDrawMs=input.Until(timestamp)};
+            }
+            frame=frame with {Delivery=frame.Delivery with {Ui=ui}};
+            return input;
+        }
+        internal void Composed(long sequence,double elapsed)
+        {
+            if (sequence<=Length-Count || sequence>Length) return;
+            ref var frame=ref Frames[(sequence-1)%Capacity];
+            frame=frame with {Delivery=frame.Delivery with
+                {Ui=frame.Delivery.Ui with {InputToCompositionMs=elapsed}}};
         }
         internal int Count=>(int)Math.Min(Capacity,Length);
         internal RenderSample Get(int index)=>Frames[(Length-Count+index)%Capacity];
@@ -87,13 +125,25 @@ internal sealed class StudioCapture(StudioWindow host) : IDisposable
                         0=>value.IntervalMs==0 ? -1 : value.IntervalMs,
                         1=>value.DrawMs,2=>value.TransferMs,3=>value.Renderer.GpuMs,
                         4=>value.UI.Instances==0 ? -1 : value.UI.PrepareMs,
-                        _=>value.UI.Instances==0 ? -1 : value.UI.GpuMs
+                        5=>value.UI.Instances==0 ? -1 : value.UI.GpuMs,
+                        6=>value.Delivery.Ui.InputToDrawMs ?? -1,
+                        _=>value.Delivery.Ui.InputToCompositionMs ?? -1
                     };
                     if (double.IsFinite(ms) && ms>=0) values[n++]=ms;
                 }
                 return Distribution.Measure(values[..n]);
             }
-            return new(Metric(0),Metric(1),Metric(2),Metric(3),Metric(4),Metric(5),Count,Length-Count);
+            ulong limited=0,missed=0;
+            int replaced=0;
+            for (int i=0;i<Count;i++)
+            {
+                var sample=Get(i).Delivery;
+                limited+=sample.Cadence.LimitedTicks;
+                missed+=sample.Cadence.MissedSamples;
+                if (sample.Ui.Drawn==false) ++replaced;
+            }
+            return new(Metric(0),Metric(1),Metric(2),Metric(3),Metric(4),Metric(5),Count,Length-Count,
+                Metric(6),Metric(7),limited,missed,replaced);
         }
         internal RenderSample[] Copy(int last)
         {
@@ -127,6 +177,34 @@ internal sealed class StudioCapture(StudioWindow host) : IDisposable
         if (Recording) (view.Game ? game : scene).Record(view,result,s.Player.Stream.Running,began);
     }
 
+    private void GameDraw(long timestamp)=>Painted(game,host.Game,timestamp);
+    private void SceneDraw(long timestamp)=>Painted(scene,host.Scene,timestamp);
+    private void Painted(Track track,WorldView view,long timestamp)
+    {
+        if (!Recording) return;
+        var sample=track.Paint(view,s.Player.Stream,timestamp);
+        if (sample.Sequence==0 || ElementComposition.GetElementVisual(view.Area) is not {} visual) return;
+        // Stop at the compositor batch containing the recorded draw. The
+        // desktop may still queue, combine or skip that batch before scan-out.
+        try
+        {
+            var rendered=visual.Compositor.RequestCompositionBatchCommitAsync().Rendered;
+            _=Observe(rendered,track,track.Length,sample,Id);
+        }
+        catch (InvalidOperationException) {} // Surface detached while recording.
+    }
+
+    private async Task Observe(Task rendered,Track track,long sequence,InputTiming sample,string capture)
+    {
+        try {await rendered.ConfigureAwait(false);}
+        catch (Exception) when (rendered.IsCanceled || rendered.IsFaulted) {return;}
+        double elapsed=sample.Until(Stopwatch.GetTimestamp());
+        Dispatch.UIThread.Post(()=>
+        {
+            if (Recording && capture==Id) track.Composed(sequence,elapsed);
+        });
+    }
+
     internal void Begin(string choice)
     {
         if (Recording || !s.Ready || choice is not ("phases" or "scripts"))
@@ -143,6 +221,9 @@ internal sealed class StudioCapture(StudioWindow host) : IDisposable
         allocation=GC.GetTotalAllocatedBytes();
         began=Stopwatch.GetTimestamp();
         Recording=true;
+        s.Player.Stream.TimeInput(true);
+        host.Game.ImageRecorded+=GameDraw;
+        host.Scene.ImageRecorded+=SceneDraw;
         host.Game.Sample+=Arrived;
         host.Scene.Sample+=Arrived;
         host.Scene.Profile(true);
@@ -151,6 +232,9 @@ internal sealed class StudioCapture(StudioWindow host) : IDisposable
     private void Detach()
     {
         Recording=false;
+        s.Player.Stream.TimeInput(false);
+        host.Game.ImageRecorded-=GameDraw;
+        host.Scene.ImageRecorded-=SceneDraw;
         host.Game.Sample-=Arrived;
         host.Scene.Sample-=Arrived;
         host.Scene.Profile(false);

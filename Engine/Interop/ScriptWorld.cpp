@@ -1,4 +1,5 @@
 #include "ScriptWorld.hpp"
+#include "PoolRule.hpp"
 #include <Core/Telemetry.hpp>
 #include "FieldBridge.h"
 #include <Core/Utf8.h>
@@ -21,7 +22,7 @@ static_assert(sizeof(CosmicRowVisibility)==2 && offsetof(CosmicCall,visibility)=
 static_assert(scene::Session::hiddenSelf==COSMIC_HIDDEN_SELF && scene::Session::hiddenAncestor==COSMIC_HIDDEN_ANCESTOR);
 static_assert(sizeof(CosmicRowUpdates)==16 && offsetof(CosmicCall,updates)==152);
 static_assert(sizeof(CosmicScenePhysics)==40 && offsetof(CosmicCall,physics)==144);
-static_assert(sizeof(CosmicInitialBody)==88 && offsetof(CosmicCall,bodies)==128);
+static_assert(sizeof(CosmicInitialBody)==96 && offsetof(CosmicCall,bodies)==128);
 static_assert(offsetof(CosmicCall,journal) == 112 && sizeof(CosmicJournal) == 16);
 static_assert(sizeof(CosmicMatrix) == sizeof(glm::mat4) && sizeof(CosmicRow) == 136 && sizeof(CosmicBinding) == 16);
 static_assert(LogRecord::categoryCapacity==COSMIC_LOG_CATEGORY && LogRecord::messageCapacity==COSMIC_LOG_MESSAGE);
@@ -97,22 +98,20 @@ std::vector<scene::PlayReserve> ScriptWorld::plan(const scene::Session& scene,
     if (rules.empty()) return result;
     if (scene.playing() || rules.size()>scene::Document::maxObjects)
         throw std::invalid_argument("Invalid play reserve request");
-    uint64_t previous{};
-    for (const auto& rule : rules) {
-        if (rule.script<=previous || !rule.capacity || rule.capacity>scene::Document::maxObjects || rule.reserved)
-            throw std::invalid_argument("Invalid or unordered pool rule");
-        previous=rule.script;
-    }
+    validatePoolRules(rules);
     const auto& objects=scene.document().objects;
     for (const auto slot : scene.playSlots()) {
-        uint32_t capacity{};
-        for (auto script : objects[slot].scripts) {
-            const auto rule=std::ranges::lower_bound(rules,script,{},&CosmicPoolRule::script);
-            if (rule==rules.end() || rule->script!=script) continue;
-            if (capacity) throw std::invalid_argument("Only one pool script can define a template");
-            capacity=rule->capacity;
-        }
+        const auto capacity=templateCapacity(objects[slot],rules);
         if (capacity) result.push_back({scene.world().at(slot),capacity});
+    }
+    // Export plans the same reserves as a real launch, before creating any
+    // script instances. Account for emitters on unscripted descendants too.
+    auto particles=scene.particleBudget();
+    if (particles.emitters) for (const auto& item:result) {
+        if (scene.world().parent(item.root)) throw std::invalid_argument("A pool needs a unique root template");
+        if (item.capacity>1) scene.world().visitSubtree(item.root,[&](uint32_t slot) {
+            particles.reserve(objects[slot].particles.capacity(),item.capacity-1);
+        });
     }
     return result;
 }
@@ -337,12 +336,13 @@ void ScriptWorld::fixedUpdate(FixedTime time, CosmicInput input, ActionSample bu
     observation.ids.world = generation;
     observation.ids.tick = time.tick;
     trace::Binding binding(observation);
-    trace::Span gameplay(trace::Kind::Gameplay);
+    trace::Span gameplayTrace(trace::Kind::Gameplay);
     // Detailed tracing can reuse an existing tick capture or request just
     // the phase metrics for this tick without enabling per-script timers.
     const auto key = trace::ticket();
     if (!key) {
         invoke(1,input,actions,sample);
+        session.finishTick(time.tick);
         return;
     }
     CosmicTickSample temporary{};
@@ -351,6 +351,7 @@ void ScriptWorld::fixedUpdate(FixedTime time, CosmicInput input, ActionSample bu
         sample = &temporary;
     }
     invoke(1,input,actions,sample);
+    session.finishTick(time.tick);
     if (sample->callbacks.flags & COSMIC_PROFILE_MANAGED)
         observation.recorder->resolve(key,trace::Kind::ManagedAllocation,sample->callbacks.managedBytes);
 }
@@ -538,7 +539,10 @@ void ScriptWorld::invoke(uint32_t phase, CosmicInput input, ActionState buttons,
                           sample ? sample->mode : 0u,0,phase==2 ? nullptr : visibility.data(),
                           !phase && !spawns.empty() ? &table : nullptr,phase==0 ? &startup : nullptr};
     if (sample) timer.mark(COSMIC_STAGE_DISPATCH,sample->dispatchNs);
-    const auto result=dispatch(context,&call);
+    const auto result=[&] {
+        Gameplay::Activation active(gameplay,phase!=2,slots,writable,bindings,rows,visibility,changed,workers,workerLimit,last.tick);
+        return dispatch(context,&call);
+    }();
     const bool notify=phase==1 && result==COSMIC_NOTIFY_COMMIT;
     if (result && !notify) {
         journal.failure(phase==0 ? LogPhase::Start : phase==1 ? LogPhase::FixedUpdate : LogPhase::Stop,
@@ -587,6 +591,12 @@ void ScriptWorld::invoke(uint32_t phase, CosmicInput input, ActionState buttons,
     }
     const bool trustedRows = tracking && (offer || reusable) && graph.revision()==before &&
                              previousDisplay==session.visibilityRevision();
+    // An initially flat script-only scene gains inherited change tracking
+    // on its first live reparent. Build the map before publishing edits.
+    if (trustedRows && tracking==COSMIC_TRACK_SCRIPTS && gameplay.reparents() && rowBySlot.empty()) {
+        rowBySlot.resize(graph.size(),UINT32_MAX);
+        for (uint32_t row=0;row<writable;++row) rowBySlot[slots[row]]=row;
+    }
     // Resolve every write against the host mapping. Never use a callback's
     // copy of the object ID, hidden flags or binding to grant write access.
     edits.clear();
@@ -594,11 +604,13 @@ void ScriptWorld::invoke(uint32_t phase, CosmicInput input, ActionState buttons,
     const auto collect = [&](uint32_t row) {
         const auto slot = slots[row];
         const auto proposed=std::bit_cast<glm::mat4>(rows[row].local);
-        if (!scene::PoseStream::equal(locals[slot],proposed))
+        if (!gameplay.empty() && (gameplay.parent(slot) || gameplay.worldPose(slot)))
+            edits.push_back({{generation,slot},proposed,gameplay.parent(slot)});
+        else if (!scene::PoseStream::equal(locals[slot],proposed))
             edits.push_back({{generation,slot},proposed,{}});
         const auto show=visibility[row].localVisible;
         if (show!=uint8_t(!(hidden[slot]&COSMIC_HIDDEN_SELF))) {
-            if (show>1 || session.document().objects[slot].scripts.empty()) {
+            if (show>1 || (session.document().objects[slot].scripts.empty() && !gameplay.visibilityWrite(slot))) {
                 journal.failure(LogPhase::Commit,"Invalid script visibility",ids[slot]);
                 throw std::invalid_argument("Invalid script visibility");
             }
@@ -609,7 +621,7 @@ void ScriptWorld::invoke(uint32_t phase, CosmicInput input, ActionState buttons,
     // use the row buffer directly. Mixed visibility and pose edits still
     // need the ordinary transaction, including visibility validation.
     const bool useStream=[&] {
-        if (!selective || !trustedRows || tracking!=COSMIC_TRACK_SCRIPTS ||
+        if (!selective || !trustedRows || !gameplay.empty() || tracking!=COSMIC_TRACK_SCRIPTS ||
             rowBySlot.empty() || writable<4096 || graph.revision()==UINT64_MAX ||
             previousDisplay==UINT64_MAX) return false;
         uint32_t touched{};
@@ -626,14 +638,18 @@ void ScriptWorld::invoke(uint32_t phase, CosmicInput input, ActionState buttons,
         if (selective) visit(collect);
         else if (sparseStart) visit.operator()<false>(collect);
         else for (uint32_t row=0; row<writable; ++row) collect(row);
-        poseChanges=uint32_t(edits.size());
     }
     try {
         if (useStream) {
             const scene::PoseStream poses{rowBySlot,changed,std::as_bytes(std::span(rows)),
                 sizeof(CosmicRow),offsetof(CosmicRow,local),writable};
             poseChanges=poses.apply(session,generation,workers.get());
-        } else if (poseChanges || !displayEdits.empty()) session.simulate(edits,workers.get(),displayEdits);
+        } else {
+            if (!gameplay.empty()) gameplay.append(edits,displayEdits);
+            poseChanges=uint32_t(edits.size());
+            if (poseChanges || !displayEdits.empty() || !gameplay.components().empty())
+                session.simulate(edits,workers.get(),displayEdits,gameplay.components(),last.tick);
+        }
     } catch (const std::exception& error) {
         // The rejected graph is unchanged. Recover the exact edit count
         // and a sole offending owner for the same diagnostics as sparse play.
@@ -659,7 +675,7 @@ void ScriptWorld::invoke(uint32_t phase, CosmicInput input, ActionState buttons,
                 if (row<writable) changed[row/64]|=uint64_t{1}<<(row%64);
             }
         };
-        if (graph.revision()!=before && graph.affected().size()>poseChanges)
+        if (graph.revision()!=before && (!gameplay.empty() || graph.affected().size()>poseChanges))
             mark(graph.affected());
         if (session.visibilityRevision()!=previousDisplay)
             mark(session.visibilityChanges());

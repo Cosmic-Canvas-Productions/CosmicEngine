@@ -11,7 +11,7 @@ public sealed class Conductor : Behaviour
     [Observe(2)] public int Clock;
     [Observe(3)] public int Result;
     internal static int Starts,Stops;
-    internal static bool ThrowTick,Quiet,Burst,Cycle;
+    internal static bool ThrowTick,Quiet,Burst,Cycle,Branch;
     internal static int Owner;
     internal static long Total;
 
@@ -22,7 +22,7 @@ public sealed class Conductor : Behaviour
         Check(Environment.CurrentManagedThreadId==Owner && levels.Enabled && levels.Current==Destination &&
             levels.Contains(0) && levels.Contains(4) && !levels.Contains(90) &&
             !levels.TryEnter(0) && item.Time.Tick==0,"Invalid route startup");
-        if (Cycle) return;
+        if (Cycle || Branch) return;
         if (Burst && Destination==1)
         {
             Check(item.GameTick==4097,"The retained request entered early");
@@ -44,6 +44,25 @@ public sealed class Conductor : Behaviour
         Result=(int)levels.Result;
         item.Local.M41=Clock;
         if (Quiet) return;
+        if (Branch)
+        {
+            if (levels.Current==0)
+            {
+                Check(!levels.CanEnter(2) && levels.Contains(2) && !levels.TryEnter(2,100) &&
+                    !levels.TryReplacePrefetch(2),"A forbidden route displaced an allowed request");
+                if (Clock<=64)
+                    Check(levels.TryReplacePrefetch((Clock&1)==0 ? 4u : 1u),"Could not redirect a speculative job");
+                else
+                    Check(levels.Pending==4 && levels.TryEnter(4) && levels.EntryPriority==0 &&
+                        !levels.TryEnter(1,0) && levels.TryEnter(1,10) && levels.Pending==1 &&
+                        levels.EntryPriority==10 && !levels.TryEnter(4,9) && !levels.TryEnter(4,10) &&
+                        !levels.TryReplacePrefetch(4) && !levels.TryCancel(),"Incorrect entry arbitration");
+            }
+            else Check(levels.Current==1 && levels.CanEnter(0) && !levels.CanEnter(4) &&
+                !levels.TryEnter(4,100) && !levels.TryPrepare(4) && levels.EntryPriority==null,
+                "A spoke reached a disconnected district");
+            return;
+        }
         if (Cycle)
         {
             // Alternating the two known-good scenes wraps the telemetry ring.
@@ -159,8 +178,48 @@ internal static partial class LevelChecks
             ++invalidMaps;
             Reject<InvalidDataException>(()=>{ using var bad=new Project(scene,Scripts); });
         }
-        File.WriteAllText(manifest,list);
         Conductor.Owner=Environment.CurrentManagedThreadId;
+        string directed=list.Replace("\"cosmicLevels\":1","""
+            "cosmicLevels":2,"routes":[{"from":0,"to":[1,4]},{"from":1,"to":[0]},
+                {"from":2,"to":[]},{"from":3,"to":[]},{"from":4,"to":[0]}]
+            """);
+        foreach (string invalid in new[]{directed.Replace("[1,4]","[1,1]"),directed.Replace("[1,4]","[1,10]"),
+            directed.Replace("\"from\":4","\"from\":3"),directed.Replace("\"from\":4","\"from\":7"),
+            directed.Replace("\"cosmicLevels\":2","\"cosmicLevels\":1")})
+        {
+            File.WriteAllText(manifest,invalid);
+            ++invalidMaps;
+            Reject<InvalidDataException>(()=>{ using var bad=new Project(scene,Scripts); });
+        }
+        File.WriteAllText(manifest,directed);
+        Guid branchGame=Guid.NewGuid();
+        SaveSnapshot redirected;
+        Conductor.Branch=true;
+        try
+        {
+            using (var directedGame=new Project(branchGame,scene,Scripts,true))
+            {
+                Revision At()=>directedGame.State.Revision;
+                Check(directedGame.CanTravel(0,4) && !directedGame.CanTravel(1,4) &&
+                    !directedGame.CanTravel(4,1) && directedGame.CanTravel(1,0),"Wrong direct reachability");
+                directedGame.Play(At());
+                directedGame.Advance(At(),64);
+                redirected=directedGame.CaptureState(At());
+                directedGame.Advance(At(),2);
+                Check(directedGame.State.LevelId==1 && directedGame.ReadRecentLevelVisits([]).Total==1,
+                    "A superseded job became visible");
+                directedGame.Stop(At());
+            }
+            File.WriteAllText(manifest,directed.Replace("[1,4]","[1]"));
+            using var cut=new Project(branchGame,scene,Scripts,true);
+            Reject<InvalidDataException>(()=>cut.Play(cut.State.Revision,redirected),"reachable");
+            cut.Play(cut.State.Revision,redirected.ForRestore(RestoreOptions.Compatible));
+            Check(cut.Restoration?.CancelledPrefetch==4 && cut.State.LevelId==0,
+                "A removed route left a stale prefetch");
+            cut.Stop(cut.State.Revision);
+        }
+        finally { Conductor.Branch=false; }
+        File.WriteAllText(manifest,list);
         Conductor.Starts=Conductor.Stops=0;
         Conductor.Total=0;
         using var game=new Project(Guid.NewGuid(),scene,Scripts,true);
@@ -356,7 +415,7 @@ internal static partial class LevelChecks
         game.SetLevelBudget(Now(),new());
 
         // The player must still be able to draw the previous world when
-        // a requested level violates the camera or local light contract.
+        // a requested level lacks its camera. A larger light rig remains valid.
         var target=FileAt(4);
         byte[] destination=File.ReadAllBytes(target);
         void InvalidView(string reason)
@@ -380,7 +439,12 @@ internal static partial class LevelChecks
             using var output=File.Create(target);
             edit.WriteAuthored(edit.State.Revision,output);
         }
-        InvalidView("64 local lights");
+        StartRoute();
+        game.Advance(Now(),12);
+        Require(4,0,12);
+        Check(game.LastLevelVisit?.Result==LevelResult.Entered,"Crossing a light page blocked a valid level");
+        VerifyTimes(game.LastLevelVisit!.Value);
+        StopRoute();
         File.WriteAllBytes(target,destination);
         for (int i=0;i<32;++i)
         {

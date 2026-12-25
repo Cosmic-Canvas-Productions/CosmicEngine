@@ -1,6 +1,8 @@
 # Bring models into a game
 
-Start a project from a local glTF or GLB file. Cosmic copies the model and its dependencies, creates a scene with a framing camera and makes the imported hierarchy available for placement. You can add further sources without replacing the scene. The [project tutorial](Projects.md) covers scripts and builds. Read the [content guide](Content.md) for supported geometry and materials.
+Start a project from a local glTF, GLB, FBX or OBJ file. Cosmic copies the model and its dependencies, creates a scene with a framing camera and makes the imported hierarchy available for placement. You can add further sources without replacing the scene. The [project tutorial](Projects.md) covers scripts and builds. Read the [content guide](Content.md) for supported geometry and materials.
+
+For an existing trusted project with an editable library, drag models from your file manager into **Project**. Drop into **Scene** to place each assembly as it imports. **Assets → Import model** accepts the same files. Studio reads the default scene, names each assembly after its source and follows relative dependencies. Use **Import model with options** for the custom selection in the tutorial below.
 
 ## Build a clock in Studio
 
@@ -8,8 +10,8 @@ The [Studio kit](OverallProgress.md#verified-local-builds) includes the Meridian
 
 1. Follow [Start from PowerShell](#start-from-powershell) to generate the Clock project from the included Meridian glTF file. Select only `Walnut instrument case` and `Engraved bezel` for the initial project.
 2. Run `OpenStudio.cmd`, choose **Inspect project…** and select the new folder. Review the project before choosing **Open trusted project**. The first C# build runs in Studio.
-3. The Project panel contains the case and bezel. Use **Assets → Import glTF or GLB** to add the rest of the model.
-4. Select `Meridian\Assets\Source\Meridian.gltf` again and name the assembly `Meridian gear train`. Use scene `0` and enter these seven mesh names separated by commas.
+3. The Project panel contains the case and bezel. Use **Assets → Import model with options** to add the rest of the model.
+4. Select `Meridian\Assets\Source\Meridian.gltf` again and name the assembly `Meridian gear train`. Use scene `0` and enter these seven mesh names one per line.
 
 ```text
 Solar dial
@@ -34,11 +36,21 @@ For placement, material assignment and repair instructions see [Import, place an
 ## Use the imported assets
 
 - Leave the scene index blank to use the glTF default. Scene indices start at zero. Mesh names are exact and case-sensitive. An empty list selects the active scene. A selection can still produce several instances of one mesh.
-- A project uses one texture size, chart density and approximation policy for all sources. Choose 4–4,096 pixels and zero or 0.125–256 chart texels per metre at creation. Zero disables surface charts. A later model inherits these settings. Review approximations for art changes.
+- New models follow the project's texture and lighting settings. Studio checks new imports strictly, including projects with older approximations. Check Activity for details.
 - A **model** recreates the imported hierarchy under an identity group. Complete scene imports include [point lights and spotlights](Content.md#imported-lights). The importer sets up the sun and framing camera only in the initial game scene. A [prefab](Prefabs.md) can include more components, custom local poses, script settings, physics bodies and external references. Capture a prefab to reuse an edited branch.
 - The [Desk fan](Projects.md), [Balance](Balance.md) and Empty templates use the built-in catalog. This model library requires a trusted project created from a source model. Gallery projects can still save and place prefabs. Earlier editable library projects retain their original scene and can add sources. A legacy source without model metadata does not appear automatically. Capture its authored hierarchy as a prefab to reuse it.
-- A model’s name is a display label. Its ID is unique within the project. Changing an original source on another drive has no effect after import. A change to the copied files under `Assets` can affect every mesh user on [asset reload](Content.md). Existing copies retain their own scene transforms.
+- A model’s name is a display label. Its ID is unique within the project. Two models can share a name and still have separate working copies, placements and material assignments.
 - The operation runs in edit mode. Stop play, finish any active gesture and apply or discard drafts first. Selection and scene changes can invalidate a review. Choose **Refresh**, inspect the current scene and review again. A successful import can be followed by a separate placement at the new revision.
+
+## Update an imported model
+
+1. Save your changes in the original glTF, GLB, FBX or OBJ file or in one of its linked textures or material libraries.
+2. In **Project**, right-click the model and choose **Reimport original**. Studio reads the working copy and its dependencies. Compatible changes update the model while preserving existing scene transforms and per-instance material assignments.
+3. Use **Preview and dependencies** to see which copy Studio can read. The working path stays in your local Studio profile. The project keeps the source and its selected dependencies so you can move it to another computer.
+
+If Studio has no working path or the original is offline, **Reimport original** checks and uses the saved project copy. Choose **Relink or replace…** to point the model at another working file. For deliberate edits to files under `Assets`, use [**Reimport library**](Content.md). These changes can affect every mesh that uses those files.
+
+If the replacement is incompatible, a required file is missing or an input changes during review, Studio leaves the accepted library active. **Activity** identifies the failure. If another program modified the proposed destination, Studio preserves those files for inspection.
 
 ## Start from PowerShell
 
@@ -58,6 +70,21 @@ To open it visually, use **Ctrl+Shift+O** and select `Game.cosmicproject`. To co
 .\Project.ps1 -Studio -TrustedProject $clock -McpConfig
 .\Project.ps1 -Studio -TrustedProject $clock -McpConfig -AllowModelImports
 ```
+
+## Open a static scene cache
+
+The kit's `CosmicImport` can recover the layout from a version 3 `.cscene` cache, including the static geometry in the renderer sample. Choose a new directory and use the generated scene and library together.
+
+```powershell
+CosmicImport convert-cache .\Atrium.cscene .\Atrium --size 1024 --workers 2
+Cosmic.Studio --scene .\Atrium\Scene.scene.json --library .\Atrium\Scene.library.json --save-directory .\Atrium
+```
+
+The converter verifies the header, triangle and binding ranges, creates editable glTF source and PNG maps, opens the generated library, validates each instance and adds a framing camera before publishing the directory. Repeated placements share a mesh while retaining individual transforms and material bindings. `Conversion.txt` records settings and compromises. A failed conversion leaves the input and existing destinations untouched.
+
+The cache stores world poses. Recovering a parent tree, gameplay, procedural vegetation, cloth, lamps and sky settings requires the original project data. The working texture size defaults to 1,024 pixels and `--density` defaults to zero. The exported PNG files retain the stored resolution. Glass uses the library pane profile. Unlit and emitting surfaces use an editable emitter with `--emitter-nits` defaulting to 1,000. Decals convert stored transmittance to sorted alpha blending. Use `--decal-opacity` from zero to one to scale opacity.
+
+The source geometry budget is 1 GiB and the cache may contain up to 256 materials. Generated files must also meet the ordinary scene, glTF and content budgets. The source glTF alone lacks the library's material profiles. For new work, use the original model and its authored hierarchy when available.
 
 ## Place and import through MCP
 

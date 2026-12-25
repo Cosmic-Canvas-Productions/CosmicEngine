@@ -70,8 +70,11 @@ void visibilityCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     commands[word] = packet.draw.x;
     commands[word + 1] = keep;
     commands[word + 2] = packet.draw.y;
-    commands[word + 3] = 0;
-    // The visibility pass identifies the source packet, independent of compaction.
-    // Forward draws (including overlays) continue to index instance transforms.
-    commands[word + 4] = view.packetIds != 0 && batches[batchIndex].w == 0 ? batch.x + lane : packet.draw.z;
+    // A wide UV shader reads indices itself. With the same stride the
+    // fourth word supplies VkDrawIndirectCommand.firstInstance, including
+    // the source packet ID of an opaque visibility draw.
+    bool ids=(view.packetIds&1u)!=0 && batches[batchIndex].w==0;
+    uint firstInstance=ids ? batch.x+lane : packet.draw.z;
+    commands[word + 3] = (view.packetIds&2u)!=0 ? firstInstance : 0;
+    commands[word + 4] = firstInstance;
 }

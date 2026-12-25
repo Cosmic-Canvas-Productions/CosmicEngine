@@ -56,6 +56,9 @@ internal sealed class FrameImage : Image
     internal long Replaced {get; private set;}
     internal double LastPaintMs {get; private set;}
     internal BitmapTransfer Transfer {get; private set;}
+    internal bool Reused {get;private set;}
+    // Zero denotes a bitmap replaced before its first draw.
+    internal event Action<long>? Recorded;
 
     // A bitmap can be replaced before Avalonia records a draw. Repaints
     // of an unchanged bitmap are not new frames. This stops at UI drawing,
@@ -77,9 +80,11 @@ internal sealed class FrameImage : Image
     private void Painted()
     {
         if (ready==0 || !HasFrame) return;
-        LastPaintMs=Stopwatch.GetElapsedTime(ready).TotalMilliseconds;
+        long now=Stopwatch.GetTimestamp();
+        LastPaintMs=Stopwatch.GetElapsedTime(ready,now).TotalMilliseconds;
         ++Paints;
         ready=0;
+        Recorded?.Invoke(now);
     }
 
     internal void Present(PixelSize size,DisplayPixels pixels,bool rotate=false,Delivery? delivery=null)
@@ -89,6 +94,7 @@ internal sealed class FrameImage : Image
         var current=image?.Frame;
         bool same=current!=null && current.Bitmap.PixelSize==size;
         Backing next;
+        Reused=delivery?.Published!=null;
         if (delivery?.Published is {} shared)
         {
             if (shared.Bitmap.PixelSize!=size) throw new InvalidOperationException("Shared display size changed.");
@@ -135,7 +141,11 @@ internal sealed class FrameImage : Image
             current?.Release(rotate || delivery!=null ? next : null);
         // The copied image is ready. Reusing the same Source does not
         // invalidate the Image, and an overlay can cover only a few pixels.
-        if (ready!=0) ++Replaced;
+        if (ready!=0)
+        {
+            ++Replaced;
+            Recorded?.Invoke(0);
+        }
         ready=Stopwatch.GetTimestamp();
         InvalidateVisual();
     }

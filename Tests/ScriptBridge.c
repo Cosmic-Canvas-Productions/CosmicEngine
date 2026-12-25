@@ -38,9 +38,9 @@ _Static_assert(sizeof(CosmicCreation) == 176 && offsetof(CosmicCreation,body)==1
 _Static_assert(sizeof(CosmicFieldPatch) == 40 && offsetof(CosmicFieldPatch,reset) == 24, "patch layout");
 _Static_assert(sizeof(CosmicFieldEdit) == 32 && offsetof(CosmicFieldEdit,fields) == 16, "edit layout");
 _Static_assert(sizeof(CosmicObject) == 224 && offsetof(CosmicObject,body)==216, "inspection layout");
-_Static_assert(sizeof(CosmicRigidBody)==80 && offsetof(CosmicRigidBody,mass)==56, "body layout");
-_Static_assert(sizeof(CosmicBodyEdit)==96 && offsetof(CosmicBodyEdit,settings)==16, "body edit layout");
-_Static_assert(sizeof(CosmicInitialBody)==88 && offsetof(CosmicInitialBody,settings)==8, "body startup layout");
+_Static_assert(sizeof(CosmicRigidBody)==88 && offsetof(CosmicRigidBody,mass)==56, "body layout");
+_Static_assert(sizeof(CosmicBodyEdit)==104 && offsetof(CosmicBodyEdit,settings)==16, "body edit layout");
+_Static_assert(sizeof(CosmicInitialBody)==96 && offsetof(CosmicInitialBody,settings)==8, "body startup layout");
 _Static_assert(sizeof(CosmicSnapshotKey) == 40 && offsetof(CosmicSnapshotKey, document) == 8, "preview key layout");
 _Static_assert(sizeof(CosmicModelInfo)==64 && offsetof(CosmicModelInfo,file)==40,"model index layout");
 _Static_assert(sizeof(CosmicModelRequest)==80 && offsetof(CosmicModelRequest,project)==48,"model request layout");
@@ -402,9 +402,9 @@ static int checkPools(const char* path) {
     rules[0].capacity=0;
     VERIFY(cosmic_play_pooled(runtime,state.stamp,poolBatch,&phases,rules,1));
     rules[0].capacity=3;
-    rules[0].reserved=1;
+    rules[0].capacityField=41; /* A reference cannot supply a reservation count. */
     VERIFY(cosmic_play_pooled(runtime,state.stamp,poolBatch,&phases,rules,1));
-    rules[0].reserved=0;
+    rules[0].capacityField=42; /* Missing overrides fall back to the class capacity. */
     VERIFY(!phases && !cosmic_play_pooled(runtime,state.stamp,poolBatch,&phases,rules,1) && phases==1);
     rules[0].capacity=42; /* Rules were borrowed only for the open call. */
     VERIFY(!cosmic_status(runtime,&state) && state.count==10);
@@ -464,8 +464,8 @@ static int checkLevels(const char* path) {
     CosmicSceneCopy *copy=NULL,*original=NULL;
     CosmicSnapshot *snapshot=NULL,*home=NULL;
     CosmicSnapshotKey snapKey={0},homeKey={0},lateKey={0};
-    const size_t pathBytes=strlen(path), suffixBytes=sizeof("Orbit.scene.json")-1;
-    char* catalog=malloc(pathBytes+sizeof("Orbit.assets.json"));
+    const size_t pathBytes=strlen(path), suffixBytes=sizeof(".scene.json")-1;
+    char* catalog=malloc(pathBytes+sizeof(".assets.json"));
     CosmicStatus state={0},edit={0},peer={0};
     CosmicObject item={0};
     CosmicLevelInfo info={0};
@@ -483,9 +483,9 @@ static int checkLevels(const char* path) {
     field.id=41;
     field.kind=COSMIC_REFERENCE;
     field.value.reference.id=4;
-    VERIFY(catalog && pathBytes>=suffixBytes && !strcmp(path+(pathBytes-suffixBytes),"Orbit.scene.json"));
+    VERIFY(catalog && pathBytes>=suffixBytes && !strcmp(path+(pathBytes-suffixBytes),".scene.json"));
     memcpy(catalog,path,pathBytes-suffixBytes);
-    memcpy(catalog+pathBytes-suffixBytes,"Orbit.assets.json",sizeof("Orbit.assets.json"));
+    memcpy(catalog+pathBytes-suffixBytes,".assets.json",sizeof(".assets.json"));
     VERIFY(!cosmic_open(path,catalog,4,&runtime) && !cosmic_status(runtime,&state));
     VERIFY(cosmic_level_begin(runtime,state.stamp,NULL,&load) && !load);
     VERIFY(!cosmic_set_fields(runtime,state.stamp,1,1001,&field,1) && !cosmic_status(runtime,&state));
@@ -853,7 +853,7 @@ static int checkScene(const char* path) {
     VERIFY(cosmic_set_fields(runtime,state.stamp,1,1001,settings,2));
     settings[1].value.reference.id = 5;
     VERIFY(cosmic_set_fields_batch(runtime,state.stamp,NULL,1));
-    VERIFY(cosmic_set_fields_batch(runtime,state.stamp,replacements,1025));
+    VERIFY(cosmic_set_fields_batch(runtime,state.stamp,replacements,262145));
     replacements[1].reserved = 1;
     VERIFY(cosmic_set_fields_batch(runtime,state.stamp,replacements,2));
     replacements[1].reserved = 0;
@@ -869,7 +869,7 @@ static int checkScene(const char* path) {
     VERIFY(!cosmic_status(runtime,&state));
     VERIFY(cosmic_patch_fields_batch(runtime,state.stamp,NULL,1));
     VERIFY(cosmic_patch_fields_batch(runtime,state.stamp,patches,0));
-    VERIFY(cosmic_patch_fields_batch(runtime,state.stamp,patches,1025));
+    VERIFY(cosmic_patch_fields_batch(runtime,state.stamp,patches,262145));
     VERIFY(cosmic_patch_fields_batch(runtime,state.stamp,patches,1));
     patches[0].reset = reset;
     patches[0].resetCount = UINT32_MAX;
@@ -1093,7 +1093,7 @@ static int checkScene(const char* path) {
     VERIFY(!cosmic_body_root_issue(0,&pivot) && cosmic_body_root_issue(1,&pivot) && cosmic_body_root_issue(0,NULL));
     VERIFY(cosmic_group(runtime,state.stamp,"Rig",branches,2,NULL,NULL,&assembly));
     VERIFY(cosmic_group(runtime,state.stamp,"Rig",NULL,1,NULL,NULL,&assembly));
-    VERIFY(cosmic_group(runtime,state.stamp,"Rig",branches,1025,NULL,NULL,&assembly));
+    VERIFY(cosmic_group(runtime,state.stamp,"Rig",branches,UINT32_MAX,NULL,NULL,&assembly));
     VERIFY(cosmic_group(runtime,state.stamp,NULL,branches,1,NULL,NULL,&assembly));
     VERIFY(cosmic_group(runtime,state.stamp,"Rig",branches,1,NULL,NULL,NULL));
     VERIFY(cosmic_group(runtime,state.stamp,"Rig",&created,1,NULL,NULL,&assembly));

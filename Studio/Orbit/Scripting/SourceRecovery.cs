@@ -89,16 +89,53 @@ internal sealed partial class SourcePane
         if (!await Review()) return;
         await Work(async ()=>
         {
-            var (snapshot,disk)=await Task.Run(()=>
+            var snapshot=await Task.Run(()=>ReadDraft(file),s.Token);
+            ScriptText? disk=null;
+            try
             {
-                var source=ReadDraft(file);
-                return (source,Files.Read(source.Path,s.Token));
-            },s.Token);
+                disk=await Task.Run(()=>Files.Read(snapshot.Path,s.Token),s.Token);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException or
+                ArgumentException or JsonException or InvalidDataException or ModelContextProtocol.McpException)
+            {
+                s.Report("Source unavailable. Opened the recovered text independently. "+ex.Message,true);
+            }
+            s.Token.ThrowIfCancellationRequested();
+            if (owned?.FileName==file) {owned=null;backed=-1;}
+            if (disk==null || GameWorkspace.Generator(disk.Text)!=GeneratedSource.None)
+            {
+                // Preserve the original recovery metadata, but never treat it as
+                // permission to create or overwrite code in this project.
+                Show(new(snapshot.Path,snapshot.Base,""));
+                Detached=true;
+                Input.Text=snapshot.Text;
+                Modified();
+                return;
+            }
             Show(disk);
             Input.Text=snapshot.Text;
             if (Dirty && snapshot.Base!=disk.Digest) changed=disk;
             Refresh();
             if (changed==null) Status("Recovered a private draft. Review before saving. The original recovery file is retained.");
+        });
+    }
+
+    internal async Task SaveRecovered(string file)
+    {
+        if (!Detached || opened==null || !Dirty) throw new InvalidOperationException("Open a recovered draft first.");
+        if (!Path.GetExtension(file).Equals(".txt",StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Choose a new .txt file for the recovered text.");
+        await Work(async ()=>
+        {
+            long before=version;
+            string text=Input.Text;
+            var bytes=new UTF8Encoding(false,true).GetBytes(text);
+            if (bytes.Length>GameWorkspace.MaximumCodeBytes) throw new InvalidDataException("Keep the recovered text within 1 MiB.");
+            await Task.Run(()=>SceneStorage.Create(file,stream=>stream.Write(bytes),s.Token),s.Token);
+            if (closed || before!=version) return;
+            opened=opened with {Text=text};
+            Modified();
+            s.Report("Saved recovered text · "+file);
         });
     }
 }

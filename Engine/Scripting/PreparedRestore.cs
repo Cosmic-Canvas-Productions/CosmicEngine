@@ -69,7 +69,7 @@ public sealed partial class Project
             }
             // Validate both the current ID and any saved prefetch before
             // allocating a second world. Legacy saves always address Start.
-            target=position?.Begin(library).Current ?? 0;
+            target=position?.Begin(library,restore.Options).Current ?? 0;
             if (target==editLevel) return Task.FromResult(new PreparedRestore(expected,target,source));
             request=BeginLevelLocked(expected,levelBudget,cancellation,initial:true);
         }

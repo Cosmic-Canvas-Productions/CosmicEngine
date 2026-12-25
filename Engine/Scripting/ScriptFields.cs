@@ -12,6 +12,7 @@ namespace Cosmic;
 public sealed class ExposeAttribute(uint id) : Attribute
 {
     public uint Id { get; } = id;
+    public AssetKind Asset { get; set; }
     public double Minimum { get; set; } = double.NegativeInfinity;
     public double Maximum { get; set; } = double.PositiveInfinity;
 }
@@ -31,7 +32,12 @@ public sealed class FormerFieldAttribute(uint id) : Attribute
 public readonly record struct FormerScriptField(uint Id, ScriptFieldKind Kind, uint Target);
 
 public readonly record struct ScriptFieldInfo(uint Id, string Name, ScriptFieldKind Kind,
-                                               double? Minimum, double? Maximum);
+                                               double? Minimum, double? Maximum)
+{
+    public AssetKind? Asset { get; init; }
+    public IReadOnlyList<ScriptOption>? Options { get; init; }
+    public bool Flags { get; init; }
+}
 
 // Resolved once per play. No pointer or reference into the native world.
 public readonly struct ObjectReference
@@ -76,6 +82,10 @@ public readonly record struct ScriptField
         => new(script, id, ScriptFieldKind.Object, target, 0);
     public static ScriptField Draft(ulong script, uint id, int index)
         => new(script, id, ScriptFieldKind.Draft, 0, index);
+    public static ScriptField Asset(ulong script,uint id,ulong assetId)
+        => new(script,id,assetId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    public static ScriptField Choice<T>(ulong script,uint id,T value) where T:struct,Enum
+        => new(script,id,Convert.ToInt32(value,System.Globalization.CultureInfo.InvariantCulture));
 
     internal static ScriptField Read(in Native.Field field) => field.Kind switch
     {
@@ -95,25 +105,40 @@ internal sealed unsafe partial class Dispatcher
     // One typed assignment per field, built on first use and owned by
     // the dispatcher. Inspecting a schema never emits code. A host without
     // a JIT uses ordinary reflection during binding.
-    private sealed class Exposed(ScriptFieldInfo info, FieldInfo field)
+    private sealed class Exposed(ScriptFieldInfo info,FieldInfo[] path)
     {
         internal ScriptFieldInfo Info => info;
+        internal Type FieldType => path[^1].FieldType;
         private Delegate? setter;
+
+        private void AssignBoxed(object owner,int index,object? value)
+        {
+            if (index==path.Length-1)
+            {
+                path[index].SetValue(owner,FieldType.IsEnum ? Enum.ToObject(FieldType,value!) : value);
+                return;
+            }
+            object child=path[index].GetValue(owner)!;
+            AssignBoxed(child,index+1,value);
+            path[index].SetValue(owner,child);
+        }
 
         internal void Assign<T>(Behaviour instance, T value)
         {
             if (!RuntimeFeature.IsDynamicCodeCompiled)
             {
-                field.SetValue(instance, value);
+                AssignBoxed(instance,0,value);
                 return;
             }
             if (setter == null)
             {
                 var target = Expression.Parameter(typeof(Behaviour));
                 var input = Expression.Parameter(typeof(T));
-                var access = Expression.Field(Expression.Convert(target, field.DeclaringType!), field);
+                Expression access=Expression.Convert(target,path[0].DeclaringType!);
+                foreach (var member in path) access=Expression.Field(access,member);
+                Expression assigned=FieldType.IsEnum ? Expression.Convert(input,FieldType) : input;
                 setter = Expression.Lambda<Action<Behaviour,T>>(
-                    Expression.Assign(access, input), target, input).Compile();
+                    Expression.Assign(access, assigned), target, input).Compile();
             }
             ((Action<Behaviour,T>)setter)(instance, value);
         }
@@ -147,27 +172,27 @@ internal sealed unsafe partial class Dispatcher
         List<Watch>? watches = null;
         for (Type? current = type; current != null && current != typeof(Behaviour); current = current.BaseType)
         {
-            foreach (var member in current.GetFields(BindingFlags.Public | BindingFlags.NonPublic |
-                                                      BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))
+            foreach (var entry in Members(current,[],"",0))
             {
+                var member=entry.Path[^1];
                 var marker = member.GetCustomAttribute<ExposeAttribute>();
                 var observe = member.GetCustomAttribute<ObserveAttribute>();
                 bool migrate=member.IsDefined(typeof(FormerFieldAttribute),false);
                 if (migrate && marker==null)
                     throw new ArgumentException($"FormerField requires Expose on {type.FullName}.{member.Name}");
                 if (marker == null && observe == null) continue;
-                if (!member.IsPublic || member.IsStatic || member.IsLiteral ||
+                if (!member.IsPublic || member.IsStatic || member.IsLiteral || (entry.Path.Length>1 && observe!=null) ||
                     (marker != null && (observe != null || member.IsInitOnly || marker.Id == 0 || fields.Count >= 64)))
                     throw new ArgumentException(marker != null
                         ? $"Invalid exposed field {type.FullName}.{member.Name}"
                         : $"Invalid observed field {type.FullName}.{member.Name}");
                 var t = member.FieldType;
                 var kind = t == typeof(bool) ? ScriptFieldKind.Bool :
-                           t == typeof(int) ? ScriptFieldKind.Int :
+                           t == typeof(int) || marker!=null && t.IsEnum ? ScriptFieldKind.Int :
                            t == typeof(float) ? ScriptFieldKind.Float :
                            t == typeof(Vector3) ? ScriptFieldKind.Vector3 :
                            t == typeof(ObjectReference) ? ScriptFieldKind.Object :
-                           t == typeof(string) ? ScriptFieldKind.Text :
+                           t == typeof(string) || marker!=null && t==typeof(AssetReference) ? ScriptFieldKind.Text :
                            throw new ArgumentException($"Unsupported field type on {type.FullName}.{member.Name}");
                 if (marker == null)
                 {
@@ -182,9 +207,11 @@ internal sealed unsafe partial class Dispatcher
                 double? max = marker.Maximum == double.PositiveInfinity ? null : marker.Maximum;
                 if (!ValidEndpoint(min, kind) || !ValidEndpoint(max, kind) || min > max)
                     throw new ArgumentException($"Invalid range on {type.FullName}.{member.Name}");
-                var info = new ScriptFieldInfo(marker.Id, member.Name, kind, min, max);
-                if (!exposed.TryAdd((script, marker.Id), new(info, member)))
-                    throw new ArgumentException($"Duplicate field ID {marker.Id} on {type.FullName}");
+                uint id=SettingId(marker.Id,entry.Offset,entry.Name);
+                var info=SettingType(new(id,entry.Name,kind,min,max),t,marker.Asset);
+                hasAssetSettings|=info.Asset.HasValue;
+                if (!exposed.TryAdd((script,id),new(info,entry.Path)))
+                    throw new ArgumentException($"Duplicate field ID {id} on {type.FullName}");
                 fields.Add(info);
                 if (!migrate) continue;
                 former ??= [];
@@ -192,11 +219,11 @@ internal sealed unsafe partial class Dispatcher
                 {
                     var previous=old.Kind ?? kind;
                     static bool Numeric(ScriptFieldKind k) => k is ScriptFieldKind.Int or ScriptFieldKind.Float;
-                    if (old.Id==0 || former.Count>=64 ||
+                    if (old.Id==0 || old.Id>uint.MaxValue-entry.Offset || former.Count>=64 ||
                         (previous==kind ? old.Id==marker.Id : !Numeric(kind) || !Numeric(previous)) ||
-                        former.Any(f=>f.Id==old.Id && f.Kind==previous))
+                        former.Any(f=>f.Id==entry.Offset+old.Id && f.Kind==previous))
                         throw new ArgumentException($"Invalid former field {old.Id} on {type.FullName}.{member.Name}");
-                    former.Add(new(old.Id,previous,marker.Id));
+                    former.Add(new(entry.Offset+old.Id,previous,id));
                 }
             }
         }
@@ -218,14 +245,19 @@ internal sealed unsafe partial class Dispatcher
     internal IReadOnlyList<ScriptFieldInfo> Describe(ulong script)
         => descriptors.TryGetValue(script, out var fields) ? fields : Array.Empty<ScriptFieldInfo>();
 
-    private void Validate(ulong script, uint field, ScriptFieldKind kind, double number)
+    private AssetKind? Validate(ulong script, uint field, ScriptFieldKind kind, double number)
     {
         if (!exposed.TryGetValue((script, field), out var member))
             throw new ArgumentException($"No trusted field {field} on script {script}");
         var info = member.Info;
         if (info.Kind != kind)
             throw new ArgumentException($"Expected {info.Kind} for {script}.{info.Name}");
-        if (kind is not (ScriptFieldKind.Float or ScriptFieldKind.Int)) return;
+        if (kind is not (ScriptFieldKind.Float or ScriptFieldKind.Int)) return info.Asset;
+        if (info.Options!=null && !ValidChoice(info,member.FieldType,(int)number))
+            throw new ArgumentException($"Unknown enum value {number} for {script}.{info.Name}");
+        if (types.TryGetValue(script,out var registration) && registration.PoolSizeField==field &&
+            number is <1 or >262144)
+            throw new ArgumentException($"Expected a pool size between 1 and 262144 for {script}.{info.Name}");
         // Compare in the field's own precision. The decimal endpoint 0.1
         // must accept the nearest representable 0.1f. Keep all int32 bits.
         bool outside = kind == ScriptFieldKind.Float
@@ -233,6 +265,7 @@ internal sealed unsafe partial class Dispatcher
             : number < info.Minimum || number > info.Maximum;
         if (!double.IsFinite(number) || outside)
             throw new ArgumentException($"Value outside the range of {script}.{info.Name}");
+        return null;
     }
 
     internal void ValidateReset(ulong script, uint field)
@@ -241,9 +274,12 @@ internal sealed unsafe partial class Dispatcher
             throw new ArgumentException($"No trusted field {field} on script {script}");
     }
 
-    internal void ValidateEdit(in ScriptField value, bool draft) =>
-        Validate(value.Script, value.Id, draft && value.Kind == ScriptFieldKind.Draft ? ScriptFieldKind.Object : value.Kind,
-                 value.Kind == ScriptFieldKind.Int ? (double)value.Integer : value.Number);
+    internal AssetReference ValidateEdit(in ScriptField value, bool draft)
+    {
+        var kind=Validate(value.Script,value.Id,draft && value.Kind==ScriptFieldKind.Draft ? ScriptFieldKind.Object : value.Kind,
+            value.Kind==ScriptFieldKind.Int ? (double)value.Integer : value.Number);
+        return kind.HasValue ? AssetReference.Parse(kind.Value,value.Text) : default;
+    }
 
     // Check the entire scene before constructing even the first behaviour.
     // A type mismatch on a later object must never execute earlier scripts.
@@ -251,6 +287,8 @@ internal sealed unsafe partial class Dispatcher
     {
         uint cursor = 0;
         bool passiveOnly=true, scalarOnly=true;
+        uint transformRow=uint.MaxValue;
+        ulong controller=0;
         Registration? registration=null;
         ulong previous=0;
         for (uint i = 0; i < call->BindingCount; ++i)
@@ -268,20 +306,29 @@ internal sealed unsafe partial class Dispatcher
             if (call->Rows == null || binding.Row >= call->RowCount || binding.FieldCount > call->FieldCount - cursor ||
                 (binding.FieldCount != 0 && call->Fields == null))
                 throw new InvalidOperationException("Invalid startup binding range");
-            if (scope.Spawns!=null)
-                scope.Spawns.Bind((int)i,binding.Row,registration.PoolSize,saveGroups.ContainsKey(binding.Script));
-            else if (registration.PoolSize!=0)
-                throw new InvalidOperationException("The player did not reserve the requested spawn template");
+            if (localControllers.Count!=0 && localControllers.Contains(binding.Script))
+            {
+                if (transformRow==binding.Row)
+                    throw CompetingControllers(call->Rows[binding.Row].Id,controller,binding.Script);
+                transformRow=binding.Row;
+                controller=binding.Script;
+            }
+            int poolSize=registration.PoolSize;
             registration.Observed?.CountSlot(call->Rows[binding.Row].Id);
             for (uint j = 0; j < binding.FieldCount; ++j)
             {
                 ref readonly var raw = ref call->Fields[cursor++];
                 if (raw.Script != binding.Script) throw new InvalidOperationException("Invalid script field owner");
                 Validate(raw.Script, raw.Id, raw.Kind, raw.Kind == ScriptFieldKind.Int ? (double)raw.Integer : raw.Vector.X);
+                if (raw.Id==registration.PoolSizeField) poolSize=raw.Integer;
                 if (raw.Kind == ScriptFieldKind.Object && raw.Target != 0 &&
                     (raw.LengthOrRow >= call->RowCount || call->Rows[raw.LengthOrRow].Id != raw.Target))
                     throw new InvalidOperationException("Invalid script target row");
             }
+            if (scope.Spawns!=null)
+                scope.Spawns.Bind((int)i,binding.Row,poolSize,RequiresPersistence(binding.Script));
+            else if (poolSize!=0)
+                throw new InvalidOperationException("The player did not reserve the requested spawn template");
         }
         index = uint.MaxValue;
         if (cursor != call->FieldCount) throw new InvalidOperationException("Unclaimed script fields");
@@ -300,7 +347,11 @@ internal sealed unsafe partial class Dispatcher
                 case ScriptFieldKind.Int: member.Assign(instance, raw.Integer); break;
                 case ScriptFieldKind.Float: member.Assign(instance, raw.Vector.X); break;
                 case ScriptFieldKind.Vector3: member.Assign(instance, raw.Vector); break;
-                case ScriptFieldKind.Text: member.Assign(instance, ScriptField.Read(raw).Text!); break;
+                case ScriptFieldKind.Text:
+                    var text=ScriptField.Read(raw).Text!;
+                    if (member.Info.Asset is { } kind) member.Assign(instance,AssetReference.Parse(kind,text));
+                    else member.Assign(instance,text);
+                    break;
                 case ScriptFieldKind.Object:
                     member.Assign(instance, raw.Target == 0 ? default :
                         new ObjectReference(raw.Target, scope.ReferenceIdentity(), raw.LengthOrRow));

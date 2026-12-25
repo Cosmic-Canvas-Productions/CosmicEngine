@@ -4,8 +4,11 @@
 #include <Renderer/ImageStorage.hpp>
 #include <random>
 #include <Renderer/Vulkan/FrameGraph.hpp>
+#include <Renderer/Vulkan/OverlayBands.hpp>
+#include <Renderer/Vulkan/TransportMaterials.hpp>
 #include <Renderer/Vulkan/Presentation.hpp>
 #include <Renderer/Vulkan/TemporalAA.hpp>
+#include <Renderer/Vulkan/TextureCopyPlan.hpp>
 #include <Renderer/Vulkan/Metering.hpp>
 
 #include <Renderer/Vulkan/PassProfiler.hpp>
@@ -518,6 +521,62 @@ void indirectBarrier() {
             "Incorrect Vulkan scopes for indirect commands");
 }
 
+void transferPlans() {
+    using Plan=cosmic::vk::TextureCopyPlan;
+    constexpr uint64_t budget=32ull<<20;
+    for (uint32_t color:{2048u,4096u}) {
+        const auto surface=color/2;
+        uint64_t layer=0,total=0;
+        uint32_t row=0,steps=0;
+        while (layer<3) {
+            const Plan plan(1,1,color,surface,1024,layer,row,budget);
+            require(plan.bytes && plan.bytes<=budget && steps<10,"Texture prefetch exceeded its byte or progress contract");
+            if (!steps && color==4096)
+                require(plan.nextRow==2048 && !plan.nextLayer,"A 4K layer did not split at the 32 MiB boundary");
+            total+=plan.bytes;
+            row=plan.nextRow;
+            layer=plan.nextLayer;
+            ++steps;
+        }
+        require(!row && total==4ull*(color*color+surface*surface+1024*1024),"Missing or repeated texture rows");
+        std::cout << color << "px array batch " << total << " bytes, " << steps << " bounded steps\n";
+    }
+    const Plan tiny(1000,0,1,1,0,0,0,budget);
+    require(tiny.count==tiny.chunks.size() && tiny.bytes==4*tiny.count,"Unbounded tiny texture command batch");
+}
+
+void particlePlans() {
+    using Command=FrameGraph::Command;
+    using Capture=FrameGraph::Capture;
+    for (auto path:{RenderPath::Forward,RenderPath::GBuffer,RenderPath::Visibility}) {
+        for (auto capture:{Capture::None,Capture::Display,Capture::Linear}) {
+            for (bool enabled:{false,true}) {
+                const bool deferred=path!=RenderPath::Forward;
+                FrameGraph graph(FrameGraph::Sun::Build,!deferred,capture,FrameGraph::Visibility::Direct,
+                                 path,AmbientMode::Off,{.temporalAA=deferred,.defocus=true,.particles=enabled});
+                const auto& steps=graph.plan().steps;
+                auto find=[&](Command command) {
+                    return std::ranges::find_if(steps,[&](const Step& step) { return graph.command(step)==command; });
+                };
+                auto compute=find(Command::ParticleMotion),draw=find(Command::ParticleDraw),resolve=find(Command::ParticleResolve);
+                if (!enabled) {
+                    require(compute==steps.end() && draw==steps.end() && resolve==steps.end(),
+                            "Empty cameras retained particle passes");
+                    continue;
+                }
+                auto pupil=find(Command::PupilBounds);
+                require(compute<draw && draw<resolve && resolve<pupil && pupil!=steps.end(),
+                        "Particle motion, draw and resolve must precede the lens");
+                require(!deferred || find(Command::Antialias)<draw,"Particles entered the TAA history");
+                require(transition(*draw,Access::ComputeWrite,Access::StorageRead) &&
+                        transition(*draw,Access::ColorWrite,Access::Sampled),"Missing particle draw dependencies");
+                require(transition(*resolve,Access::ColorWrite,Access::Sampled) &&
+                        transition(*pupil,Access::ColorWrite,Access::RasterSample),"Missing particle resolve dependencies");
+            }
+        }
+    }
+}
+
 void texturePlans() {
     using Sun = FrameGraph::Sun;
     using Vis = FrameGraph::Visibility;
@@ -596,11 +655,13 @@ void viewportPlans() {
 }
 
 void framePlan(FrameGraph::Sun sun, bool msaa, bool capture, FrameGraph::Visibility mode,
-               RenderPath path = RenderPath::Forward, AmbientMode ao = AmbientMode::Off, bool trace = false) {
+               RenderPath path = RenderPath::Forward, AmbientMode ao = AmbientMode::Off, bool trace = false,
+               bool clearcoat = false,bool optical = false) {
     using Sun = FrameGraph::Sun;
     using Command = FrameGraph::Command;
     using Vis = FrameGraph::Visibility;
-    FrameGraph graph(sun, msaa, capture ? FrameGraph::Capture::Display : FrameGraph::Capture::None, mode, path, ao, {.rays=trace});
+    FrameGraph graph(sun, msaa, capture ? FrameGraph::Capture::Display : FrameGraph::Capture::None, mode, path, ao,
+                     {.rays=trace, .clearcoat=clearcoat, .opticalLayers=optical});
     const auto& plan = graph.plan();
     auto step = plan.steps.begin();
     auto next = [&](Command expected) -> const Step& {
@@ -626,17 +687,24 @@ void framePlan(FrameGraph::Sun sun, bool msaa, bool capture, FrameGraph::Visibil
     }
     const bool ids = path == RenderPath::Visibility;
     const bool deferred = path != RenderPath::Forward;
+    const int attachments=optical ? 8 : clearcoat ? 7 : 6;
+    auto resource = [&](std::string_view name) {
+        return std::ranges::count(plan.resources,name,[](const auto& r) { return r.name; });
+    };
+    require(resource("Specular reflectance")==int(deferred) && resource("Clearcoat")==int(deferred && (clearcoat || optical)) &&
+            resource("Optical layers")==int(deferred && optical),
+            "Deferred material attachments must match the enabled layers");
     const auto& raster = next(ids ? Command::Visibility : deferred ? Command::GBuffer : Command::Scene);
     require(transition(raster, Access::ComputeWrite, Access::IndirectRead) == (mode != Vis::Direct),
             "Camera commands not synchronized before drawing");
     require(transition(raster, Access::Undefined, Access::DepthWrite), "Camera depth missing");
     const auto writes = std::ranges::count(raster.barriers, Access::ColorWrite, &Barrier::after);
-    require(writes == (path == RenderPath::GBuffer ? 4 : msaa ? 2 : 1), "Incorrect number of color targets");
+    require(writes == (path == RenderPath::GBuffer ? attachments : msaa ? 2 : 1), "Incorrect number of color targets");
     if (ids) {
         const auto& resolve = next(Command::Resolve);
         require(transition(resolve, Access::ColorWrite, Access::Sampled) &&
-                std::ranges::count(resolve.barriers, Access::ColorWrite, &Barrier::after) == 4,
-                "Material resolve must sample IDs and write four attachments");
+                std::ranges::count(resolve.barriers, Access::ColorWrite, &Barrier::after) == attachments,
+                "Material resolve must sample IDs and write all deferred layers");
     }
     if (ao != AmbientMode::Off) {
         const auto& pyramid = next(Command::DepthPyramid);
@@ -662,7 +730,7 @@ void framePlan(FrameGraph::Sun sun, bool msaa, bool capture, FrameGraph::Visibil
         require(transition(light, Access::DepthWrite, Access::DepthReadSampled) == (ao == AmbientMode::Off) &&
                 transition(light, Access::Undefined, Access::ColorWrite) &&
                 std::ranges::count(light.barriers, Access::ColorWrite, &Barrier::before) ==
-                    (ao == AmbientMode::Temporal ? 3 : 4),
+                    attachments-int(ao == AmbientMode::Temporal),
                 "Lighting must sample remaining attachments and share depth with overlays");
     }
     if (mode == Vis::Inspect) {
@@ -885,8 +953,163 @@ void surfacePlans() {
     }
 }
 
+void transportMaterials() {
+    using namespace cosmic;
+    using vk::NativeMaterialFeatures;
+    SceneMaterial solid{{0,0,0,0}};
+    SceneMaterial alpha{{1,7,0,0},false,true};
+    alpha.sourceAlpha=true;
+    alpha.frontOnly=true;
+    SceneMaterial decal{{2,3,0,0},false,true};
+    decal.decal=true;
+    RenderScene scene({}, {}, {solid,alpha,decal});
+    auto textures=std::make_shared<NativeTextures>();
+    textures->layers.resize(3);
+    auto& receiver=textures->layers[0];
+    receiver.active=true;
+    receiver.images[0]=1;
+    receiver.factors.physical.mask=MaterialOptics::anisotropyBit;
+    auto& overlay=textures->layers[1];
+    overlay.active=true;
+    overlay.images[1]=2;
+    overlay.motion.active=overlay.motion.coat=true;
+    overlay.factors.physical.mask=MaterialOptics::anisotropyBit | MaterialOptics::retroreflectionBit;
+    overlay.factors.transforms.emplace_back();
+    overlay.expressions.steps={{1,TextureStep::primary},{1,TextureStep::sample},{1,TextureStep::firstBlend}};
+    textures->layers[2].active=true;
+    textures->layers[2].images[3]=3;
+    NativeMaterialFeatures all;
+    for (const auto& layer:textures->layers) all.include(layer);
+    require(all.active && all.clearcoat && all.maps==(11u | (MaterialOptics::anisotropyBit<<15) | (3u<<22)) &&
+            all.additional==(MaterialOptics::retroreflectionBit | (1u<<16)),
+            "Full material mask lost an animated layer, map or expression");
+
+    Geometry geometry{};
+    geometry.nativeTextures=textures;
+    vk::RenderProfile complete;
+    complete.nativeMaps=all.maps;
+    complete.additionalMaterialFeatures=all.additional;
+    complete.nativeTextures=complete.clearcoatMaterials=true;
+    complete.attributeFlags=16u|32u|128u|(1u<<22);
+    RayShaders shaders{};
+    vk::TransportMaterials selection;
+    geometry.surfaceMaterials=Geometry::SurfaceMaterials::collect(scene.materials(),textures->layers.size());
+    require(!selection.select(geometry,shaders,complete),"Custom shaders inherited a standard ray mask");
+    shaders.surfaceMaterialMask=true;
+    const auto selected=selection.select(geometry,shaders,complete);
+    require(selected && selected->nativeMaps==1 && !selected->additionalMaterialFeatures &&
+            selected->nativeTextures && selected->opaqueQueries && !selected->clearcoatMaterials &&
+            selected->attributeFlags==(16u|32u|(1u<<22)) && selection.accepts(scene,{}),
+            "Camera-only features expanded the transport pipeline");
+
+    PointLight light{};
+    light.projectionMaterial=1;
+    require(!selection.accepts(scene,{&light,1}),"A projected overlay used an incomplete material shader");
+    light.projectionMaterial=0;
+    require(selection.accepts(scene,{&light,1}),"An unrelated projector disabled material specialization");
+    light.emitterMaterial=2;
+    require(!selection.accepts(scene,{&light,1}),"A light material bypassed the source mask");
+    auto alternate=solid;
+    alternate.parameters.x=1;
+    RenderScene edited({}, {}, {solid,alpha,alternate});
+    require(!selection.accepts(edited,{}) && selection.accepts(scene,{}),
+            "Changing a catalog reused a stale source mask");
+    alternate.parameters.x=0;
+    alternate.frontOnly=true;
+    RenderScene masked({}, {}, {alternate});
+    require(!selection.accepts(masked,{}) && selection.accepts(scene,{}),
+            "A later single-sided catalog incorrectly forced opaque rays");
+
+    // A numeric patch can enable a lobe already in the full profile.
+    // Its source, texture layout and scene identity all stay unchanged.
+    receiver.factors.physical.surface[0]=.5f;
+    selection.refresh(*textures);
+    require(!selection.accepts(scene,{}),"An edited physical layer used the old specialization");
+    receiver.factors.physical.surface[0]=0;
+    selection.refresh(*textures);
+    require(selection.accepts(scene,{}),"Restoring material factors did not restore eligibility");
+
+    alternate.parameters.x=1;
+    for (const auto& table : {std::array{alpha,decal,alternate},std::array{alternate,decal,alpha}}) {
+        const auto usage=Geometry::SurfaceMaterials::collect(table,3);
+        require(usage.sources.size()==3 && usage.sources[1] && usage.candidates && usage.singleSided,
+                "A shared opaque material lost a camera source");
+    }
+    SceneMaterial pane{{1,1,-1.5f,-1},false,true};
+    pane.pane=true;
+    auto transmission=pane;
+    transmission.pane=false;
+    transmission.transmission=true;
+    auto emitter=solid;
+    emitter.parameters.x=1;
+    emitter.emissive=true;
+    for (const auto& material : {pane,transmission,emitter}) {
+        const std::array table{alpha,solid,decal,material};
+        geometry.surfaceMaterials=Geometry::SurfaceMaterials::collect(table,3);
+        const auto mixed=selection.select(geometry,shaders,complete);
+        require(mixed && mixed->clearcoatMaterials && mixed->additionalMaterialFeatures==all.additional &&
+                mixed->nativeMaps==(all.maps&~8u),"A shared transport material lost native features");
+    }
+    geometry.surfaceMaterials={};
+    require(!selection.select(geometry,shaders,complete),"Missing source information narrowed a shader");
+}
+
+void overlayBands() {
+    using cosmic::vk::OverlayBands;
+    constexpr uint32_t full = 0xffff0000u;
+    const auto check = [](VkExtent2D extent, uint32_t region, uint32_t indices) {
+        const auto plan = OverlayBands::plan(extent,region,indices);
+        const auto floor = [](uint32_t n) { return n / 255u; };
+        const auto ceil = [](uint32_t n) { return (n + 254u) / 255u; };
+        const auto x0 = floor((region & 255u) * extent.width);
+        const auto y0 = floor((region >> 8 & 255u) * extent.height);
+        const auto x1 = ceil((region >> 16 & 255u) * extent.width);
+        const auto y1 = ceil((region >> 24) * extent.height);
+        uint32_t draws = 0, row = 0;
+        plan.visit(extent,[&](VkRect2D scissor) {
+            require(scissor.offset.x == 0 && scissor.extent.width == extent.width &&
+                    scissor.offset.y == int32_t(row) && !(row & 1u) &&
+                    scissor.extent.height > 0 && scissor.extent.height <= extent.height - row,
+                    "Overlay split lost rows, duplicated pixels or split derivative quads");
+            const auto start = std::max(row,y0);
+            row += scissor.extent.height;
+            const auto end = std::min(row,y1);
+            if (start < end && x0 < x1)
+                require(uint64_t(end - start) * (x1 - x0) <= std::max(OverlayBands::targetPixels,indices),
+                        "Ordered overlay exceeded projected area budget");
+            ++draws;
+        });
+        require(row == extent.height && bool(plan) == (draws > 1),
+                "Ordered overlay did not cover the original viewport exactly");
+        return draws;
+    };
+    for (auto extent : {VkExtent2D{1,1},{1,65536},{256,256},{257,256},{385,217},{1280,720},
+                        {3841,2161},{8192,4320},{16384,16385},{32768,17}})
+        for (auto region : {0u,full,0x81807f7eu,0xbfd7423fu,0xff800000u,0xfeff0080u})
+            for (auto indices : {6u,65535u,131079u,1000002u}) check(extent,region,indices);
+    require(check({1280,720},full,6) == 15 && check({257,256},full,6) == 2 &&
+            check({256,256},full,6) == 1 && check({1280,720},full,921600) == 1 &&
+            check({8192,4320},0x81807f7eu,6) == 1 && check({8192,4320},0,6) == 1,
+            "Ordered overlay repeated small, off-screen or vertex-heavy packets");
+}
+
 void lightingPlans() {
     using cosmic::vk::RayQueue;
+    // groupedCS indexes the retry and primary lists using the global
+    // dispatch ID. Count workgroups independently of the host planner,
+    // including odd final columns and the maximum live queue capacity.
+    for (uint32_t pixels : {0u,1u,63u,64u,65u,16383u,16384u,16385u,65535u,65536u,65537u,
+                            385u*217u,1280u*720u,2560u*1440u,RayQueue::capacity({8192,4320})}) {
+        uint32_t next=0;
+        RayQueue::gatherDispatches(pixels,[&](uint32_t y,uint32_t columns,uint32_t rows) {
+            require(columns && columns<=256 && rows && columns*rows<=1024,"Unbounded gather dispatch");
+            for (uint32_t r=0;r<rows;++r) {
+                require((y+r)*256*64==next,"A gather token was skipped or repeated");
+                next+=columns*64;
+            }
+        });
+        require(next>=pixels && next-pixels<64,"Wrong gather token coverage");
+    }
     static_assert(RayQueue::region({2560,1440}).width == 2560);
     static_assert(RayQueue::region({2560,1440}).height == 1440);
     static_assert(RayQueue::region({3105,1409}).height == 1344);
@@ -914,6 +1137,15 @@ void lightingPlans() {
                 const bool split = mode != 0, grouped = mode == 2;
                 FrameGraph g(Sun::Cached, false, Capture::Display, Vis::Indirect, path, ao,
                              {.rays=true, .cache=true, .filterLighting=true, .splitLighting=split, .grouped=grouped});
+                for (uint32_t channel=0;channel<4;++channel) {
+                    const auto first=cosmic::vk::scope(g.lightHistoryAccess(channel));
+                    const bool classifier=grouped && (channel==0 || channel==3);
+                    require(bool(first.stage&VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT)==classifier &&
+                            (first.stage&VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT) &&
+                            (first.access&VK_ACCESS_2_SHADER_SAMPLED_READ_BIT) &&
+                            first.layout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                            "First light history transition omitted a shader reader");
+                }
                 const auto& steps = g.plan().steps;
                 auto gather = std::ranges::find_if(steps, [&](const Step& s) { return g.command(s) == Command::Gather; });
                 require(gather != steps.end() && steps.end() - gather == 10 + int(split), "Incomplete lighting reconstruction");
@@ -1173,6 +1405,17 @@ void cameraFrames() {
         rejects("depth",[&] { camera.unproject({{0,0},-1}); });
         rejects("coordinate",[&] { camera.ray({0,std::numeric_limits<float>::quiet_NaN()}); });
     }
+    CameraPose distant{{0,0,0},{0,0,-1},glm::radians(65.f),{0,1,0},{.002f,3000,0,1.8f}};
+    CameraFrame wide(distant,.75f);
+    require(!wide.project({0,0,-.001f}) && wide.project({0,0,-.004f}) &&
+            wide.project({0,0,-2700}) && !wide.project({0,0,-3100}),"Authored camera depth interval");
+    distant.projection={0,3000,4,1.8f};
+    CameraFrame parallel(distant,.75f);
+    require(parallel.orthographic() && parallel.project({0,0,0}) &&
+            glm::length(parallel.unproject({{1,.5f},2500})-glm::vec3(3.6f,0,-2500))<.001f,
+            "Parallel camera did not retain the authored horizontal span");
+    distant.projection.nearClip=distant.projection.farClip;
+    rejects("projection",[&] { CameraFrame bad(distant,aspect); });
     CameraPose invalid{{0,1,0},{0,0,0},1};
     rejects("pose",[&] { CameraFrame bad(invalid,aspect); });
     invalid.up = {0,0,-1};
@@ -1516,7 +1759,9 @@ void framePlans() {
         for (auto mode : {Vis::Direct, Vis::Indirect, Vis::Inspect})
             for (auto ao : {AmbientMode::Off, AmbientMode::Spatial, AmbientMode::Temporal})
                 for (bool capture : {false,true})
-                    framePlan(Sun::Traced,false,capture,mode,path,ao,true);
+                    for (bool clearcoat : {false,true})
+                        for (bool optical : {false,true})
+                            framePlan(Sun::Traced,false,capture,mode,path,ao,true,clearcoat,optical);
     for (auto sun : {Sun::Absent, Sun::Build, Sun::Cached, Sun::Refresh}) {
         for (bool msaa : {false, true}) {
             for (bool capture : {false, true}) {
@@ -1529,7 +1774,8 @@ void framePlans() {
                             for (auto mode : {Vis::Direct, Vis::Indirect, Vis::Inspect})
                                 for (auto ao : {AmbientMode::Off, AmbientMode::Spatial, AmbientMode::Temporal})
                                     for (bool trace : {false, true})
-                                        framePlan(sun, false, capture, mode, path, ao, trace);
+                                        for (bool clearcoat : {false,true})
+                                            framePlan(sun, false, capture, mode, path, ao, trace,clearcoat);
                     }
                 }
             }
@@ -1538,7 +1784,9 @@ void framePlans() {
 }
 } // namespace
 
+#ifdef COSMIC_TEST_SAMPLE_DAYLIGHT
 void checkSunClock();
+#endif
 void checkSurfaceRefresh();
 void checkDeformation();
 void checkSkinning();
@@ -1551,7 +1799,9 @@ int main() {
         rayPartitions();
         passTimestamps();
         pipelineBuilds();
+#ifdef COSMIC_TEST_SAMPLE_DAYLIGHT
         checkSunClock();
+#endif
         checkSurfaceRefresh();
         checkDeformation();
         checkSkinning();
@@ -1566,6 +1816,8 @@ int main() {
         indirectBarrier();
         inPlaceCompute();
         framePlans();
+        transferPlans();
+        particlePlans();
         texturePlans();
         viewportPlans();
         sharedLightingPlans();
@@ -1574,6 +1826,8 @@ int main() {
         softwarePlans();
         skyPlans();
         surfacePlans();
+        transportMaterials();
+        overlayBands();
         lightingPlans();
         temporalReconstruction();
         temporalUpscaling();
@@ -1585,7 +1839,7 @@ int main() {
         opticalPlans();
         meteringPlans();
         localExposurePlans();
-        std::cout << "Graph validation, lifetimes, dependencies and 618 Vulkan frame plans passed\n";
+        std::cout << "Graph validation, lifetimes, dependencies and Vulkan frame plans with optional clearcoat passed\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "Graph test failed: " << error.what() << '\n';

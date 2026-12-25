@@ -47,15 +47,37 @@ if(MSVC)
 endif()
 add_executable(CosmicClothTests Tests/Cloth.cpp)
 target_link_libraries(CosmicClothTests PRIVATE CosmicCloth)
-add_executable(CosmicGraphTests Tests/RenderGraph.cpp Tests/SunClock.cpp Tests/SurfaceRefresh.cpp Tests/Deformation.cpp Tests/Skinning.cpp Tests/FaultTracker.cpp)
+add_executable(CosmicGraphTests Tests/RenderGraph.cpp Tests/SurfaceRefresh.cpp Tests/Deformation.cpp Tests/Skinning.cpp Tests/FaultTracker.cpp)
+if(COSMIC_BUILD_SAMPLES)
+    target_sources(CosmicGraphTests PRIVATE Tests/SunClock.cpp)
+    target_compile_definitions(CosmicGraphTests PRIVATE COSMIC_TEST_SAMPLE_DAYLIGHT)
+endif()
 target_link_libraries(CosmicGraphTests PRIVATE CosmicRenderer Vulkan::Headers GPUOpen::VulkanMemoryAllocator)
 add_executable(CosmicSceneTests Tests/RenderScene.cpp Tests/SceneExtraction.cpp Tests/Film.cpp Tests/Hierarchy.cpp Tests/DeferredImages.cpp Tests/Display.cpp)
 target_link_libraries(CosmicSceneTests PRIVATE CosmicRenderer CosmicCloth SDL3::SDL3)
 add_test(NAME simulation.cloth COMMAND CosmicClothTests)
-add_custom_target(CosmicRendererChecks DEPENDS CosmicGraphTests CosmicSceneTests CosmicRecorderTests CosmicStandardTests)
+# Exercise the exact Slang helpers without sending deliberately invalid
+# inputs to a device. The C++ target uses the same compiler as the shaders.
+set(ray_domain_header "${CMAKE_CURRENT_BINARY_DIR}/RayDomainChecks.hpp")
+add_custom_command(OUTPUT "${ray_domain_header}"
+    COMMAND "${SLANGC}" "${CMAKE_CURRENT_SOURCE_DIR}/Tests/RayDomainChecks.slang"
+        -I "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Renderer" -entry checkCS -target cpp -o "${ray_domain_header}"
+    DEPENDS Tests/RayDomainChecks.slang Engine/Renderer/RayDomain.slang
+        Engine/Renderer/TextureSampling.slang "${SLANGC}" VERBATIM)
+add_executable(CosmicRayDomainTests Tests/RayDomain.cpp "${ray_domain_header}")
+target_compile_features(CosmicRayDomainTests PRIVATE cxx_std_17)
+target_include_directories(CosmicRayDomainTests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+add_test(NAME renderer.ray-domain COMMAND CosmicRayDomainTests)
+set_tests_properties(renderer.ray-domain PROPERTIES LABELS "cpu;headless" TIMEOUT 30)
+add_custom_target(CosmicRendererChecks DEPENDS CosmicGraphTests CosmicSceneTests CosmicRecorderTests
+    CosmicStandardTests CosmicRayDomainTests)
 add_test(NAME renderer.graph COMMAND CosmicGraphTests)
 add_test(NAME renderer.standard COMMAND CosmicStandardTests)
 add_test(NAME renderer.scene COMMAND CosmicSceneTests)
+add_test(NAME renderer.restart.headless COMMAND CosmicStandardTests --check-restart)
+add_test(NAME renderer.headless COMMAND CosmicStandardTests --check-headless)
+set_tests_properties(renderer.restart.headless renderer.headless PROPERTIES TIMEOUT 360 LABELS "gpu;headless"
+    ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;SDL_VIDEO_DRIVER=invalid-driver")
 set_tests_properties(simulation.cloth renderer.graph renderer.standard renderer.scene PROPERTIES LABELS cpu)
 foreach(target CosmicStandardTests CosmicClothTests CosmicGraphTests CosmicSceneTests)
     cosmic_warnings(${target})

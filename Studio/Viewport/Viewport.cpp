@@ -5,6 +5,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <iostream>
 #include <limits>
 #include <mutex>
@@ -19,14 +20,18 @@ void checkSize(OffscreenTarget size) {
         size.width*size.height > 4096*2160) throw std::invalid_argument("Invalid Studio viewport dimensions");
 }
 
-CameraPose decode(const CosmicViewCamera& source) {
+CameraPose decode(const CosmicViewCameraV2& lens) {
+    const auto& source=lens.pose;
     return {{source.x,source.y,source.z},{source.targetX,source.targetY,source.targetZ},source.fov,
-            {source.upX,source.upY,source.upZ}};
+            {source.upX,source.upY,source.upZ},
+            {lens.nearClip,lens.farClip,lens.orthographicHeight,lens.aspectRatio}};
 }
 
-CosmicViewCamera encode(const CameraPose& pose) {
-    return {pose.eye.x,pose.eye.y,pose.eye.z,pose.target.x,pose.target.y,pose.target.z,
-            pose.up.x,pose.up.y,pose.up.z,pose.verticalFovRadians};
+CosmicViewCameraV2 encode(const CameraPose& pose) {
+    const auto& p=pose.projection;
+    return {{pose.eye.x,pose.eye.y,pose.eye.z,pose.target.x,pose.target.y,pose.target.z,
+            pose.up.x,pose.up.y,pose.up.z,pose.verticalFovRadians},
+            p.nearClip,p.farClip,p.orthographicHeight,p.aspectRatio};
 }
 
 // Partition each GPU timestamp exactly once. Keep unknown passes visible in
@@ -51,8 +56,10 @@ double& category(CosmicGpuTimes& t, std::string_view name) {
 } // namespace
 
 CosmicViewport::CosmicViewport(uint32_t flags, const std::filesystem::path& cache,
-                               const std::filesystem::path& application) {
+                               const std::filesystem::path& application,const std::filesystem::path& assets)
+    : graphicsAssets(assets) {
     if (flags & ~(3u | (3u << COSMIC_VIEW_QUALITY_SHIFT) | COSMIC_VIEW_PREFER_VOLUME |
+                  COSMIC_VIEW_HARDWARE | COSMIC_VIEW_SOFTWARE | COSMIC_VIEW_TRACE_PLAY |
                   (0xffu << COSMIC_VIEW_DIAGNOSTIC_SHIFT) | COSMIC_VIEW_TIMINGS | (0x7fffu << COSMIC_VIEW_SCALE_SHIFT)))
         throw std::invalid_argument("Invalid Studio viewport flags");
     options.debug = DebugView((flags >> COSMIC_VIEW_DIAGNOSTIC_SHIFT) & 255);
@@ -71,23 +78,39 @@ CosmicViewport::CosmicViewport(uint32_t flags, const std::filesystem::path& cach
     static std::once_flag redirect;
     std::call_once(redirect,[] { std::cout.rdbuf(std::cerr.rdbuf()); });
     options.validate = (flags & COSMIC_VIEW_VALIDATE) != 0;
-    if (flags & COSMIC_VIEW_RASTER) options.rays = RayMode::Off;
+    // The validation layer cannot identify the last pass submitted to a
+    // lost device. Ask for the driver's optional fault data in this mode.
+    options.diagnostics = options.validate;
+    const auto backend=flags & (COSMIC_VIEW_HARDWARE|COSMIC_VIEW_SOFTWARE|COSMIC_VIEW_RASTER);
+    if (backend && (backend&(backend-1))) throw std::invalid_argument("Choose one Studio ray backend");
+    if (backend==COSMIC_VIEW_RASTER) options.rays=RayMode::Off;
+    if (backend==COSMIC_VIEW_HARDWARE) options.rays=RayMode::Hardware;
+    if (backend==COSMIC_VIEW_SOFTWARE) options.rays=RayMode::Software;
+    // Keep an integrator available for Play on machines without hardware ray queries.
+    options.pathTrace=(flags&COSMIC_VIEW_TRACE_PLAY)!=0;
+    if ((options.pathTrace && (options.rays==RayMode::Off || (flags&COSMIC_VIEW_PREFER_VOLUME))) ||
+        (options.debug!=DebugView::Lit && options.rays!=RayMode::Off))
+        throw std::invalid_argument("Choose a lit view with rays enabled for tracing");
     if (flags & COSMIC_VIEW_PREFER_VOLUME) options.gi = GlobalIllumination::PreferVolume;
     const uint32_t quality=(flags >> COSMIC_VIEW_QUALITY_SHIFT)&3u;
     cosmic::gallery::configure(options,quality | ((flags >> COSMIC_VIEW_SCALE_SHIFT) << 16));
     options.pipelineCacheDirectory = cache;
     options.applicationDirectory = application;
+    options.applicationName = "Cosmic Studio";
+    scene::CameraRig::configure(options);
 }
 
 std::unique_ptr<CosmicViewSource> CosmicViewport::sync(const scene::Session& scene,
                                                        content::LibraryPtr library, CosmicStamp current,
                                                        const CosmicViewDrag& gesture,
                                                        content::CharacterPtr character,const CosmicViewMotion* animation,
-                                                       uint64_t gameOrigin, bool timeline) {
+                                                       uint64_t gameOrigin, bool timeline,std::span<const CosmicViewDrag> roots) {
     available = sampled = false;
     latest.reset();
     picked.reset();
-    hiddenLights.fill(false);
+    hiddenLights.clear();
+    hiddenParticles.clear();
+    emitterPreview.reset();
     for (auto handle : hidden) targetScene().setVisible(handle,true);
     hidden.clear();
     if (!scene.catalog()) throw std::invalid_argument("Studio requires an asset catalog or library");
@@ -96,13 +119,18 @@ std::unique_ptr<CosmicViewSource> CosmicViewport::sync(const scene::Session& sce
     environment=scene.document().environment.value_or(scene::EnvironmentSettings{});
     seconds=cosmic::gallery::gameSeconds(scene.playing() ? gameOrigin : 0,current.tick);
     std::span<const scene::AssetId> scripts;
+    const auto textures=content::TexturePolicy::from(environment);
+    const bool resizeTextures=library && texturePolicy!=textures;
+    const bool checkMotion=motionGeneration!=current.generation || motionComponents!=scene.componentRevision();
+    auto proposed=checkMotion ? scene::planMotion(scene.document()) : scene::MotionPlan{};
+    const bool resizeMotion=checkMotion && proposed!=movement;
     scene::ObjectId audition{};
     if (animation) {
         const auto valid=[](uint32_t value) { return value && value<=65536; };
         if (!character || library!=character->library() || animation->slots>4096 ||
             animation->count>4096 || animation->typeCount>scene::Document::maxObjects ||
             (animation->count && !animation->frames) || (animation->typeCount && !animation->scripts) ||
-            !valid(animation->solverMiB) || !valid(animation->uploadMiB) || !valid(animation->gpuMiB))
+            !valid(animation->solverMiB) || animation->uploadMiB>65536 || animation->gpuMiB>65536)
             throw std::invalid_argument("Invalid Studio animation inputs");
         scripts={animation->scripts,animation->typeCount};
         uint32_t slots=animation->slots;
@@ -113,29 +141,37 @@ std::unique_ptr<CosmicViewSource> CosmicViewport::sync(const scene::Session& sce
                 throw std::invalid_argument("Invalid preview character");
             audition=actor.object;
             if (!cast || cast->slots()<2)
-                slots=std::max(slots,content::CharacterScene::previewSlots(scene.document(),audition));
+                slots=std::max(slots,content::CharacterScene::previewSlots(scene.document(),audition,character->parts(),character->nodeTracks()));
         }
-        if (!slots && (!cast || cameraGeneration!=current.generation || cameraRevision!=scene.componentRevision() ||
-            animation->count>cast->slots()))
-            slots=content::CharacterScene::requiredSlots(scene.document(),scripts);
-        if (!cast || catalog.get()!=scene.catalog() || slots>cast->slots()) {
+        const bool changed=!cast || displayedCharacter!=character || catalog.get()!=scene.catalog() ||
+                           resizeMotion || resizeTextures;
+        if (!slots && (changed || cameraGeneration!=current.generation || cameraRevision!=scene.componentRevision() ||
+            castHierarchy!=scene.world().hierarchyRevision() || animation->count>cast->slots()))
+            slots=content::Character::requiredSlots(scene.document(),scripts,0,nullptr,character->parts(),
+                                                   nullptr,audition,&scene.world(),character->nodeTracks());
+        if (changed || slots>cast->slots()) {
             auto source=std::make_unique<CosmicViewSource>();
+            source->movement=checkMotion ? std::move(proposed) : movement;
             source->catalog=scene.shareCatalog();
             source->library=std::move(library);
             source->character=std::move(character);
             source->slots=slots;
-            source->budget={uint64_t(animation->uploadMiB)<<20,uint64_t(animation->solverMiB)<<20};
+            source->budget=content::CharacterBudget::presentation(animation->uploadMiB,animation->solverMiB,textures);
             source->gpuBytes=uint64_t(animation->gpuMiB)<<20;
             return source;
         }
-    } else if (catalog.get()!=scene.catalog() || cast) {
+    } else if (catalog.get()!=scene.catalog() || model.assets!=library || cast || resizeMotion || resizeTextures) {
         // Immutable ownership pins this exact catalog. No borrowed session
         // pointers or IDs that could alias a later reload cross the lock.
         auto source=std::make_unique<CosmicViewSource>();
+        source->movement=checkMotion ? std::move(proposed) : movement;
         source->catalog=scene.shareCatalog();
         source->library=std::move(library);
+        source->budget.textures=textures;
         return source;
     }
+    motionGeneration=current.generation;
+    motionComponents=scene.componentRevision();
     const auto matches=[&](CosmicStamp expected) {
         return expected.generation==current.generation && expected.revision==current.revision &&
                expected.tick==current.tick;
@@ -145,17 +181,30 @@ std::unique_ptr<CosmicViewSource> CosmicViewport::sync(const scene::Session& sce
     // Validate drags even when reusing an existing preview subtree.
     if (subject && (scene.playing() || (!timeline && scene.selection()!=subject)))
         throw std::invalid_argument("Inspect the selected edit object before dragging");
-    if (!animation && subject && subject==previewObject && matches(stamp)) {
-        previewLocal=std::bit_cast<glm::mat4>(gesture.local);
-        available=true;
-        return {};
+    if (subject) {
+        if (roots.empty()) roots={&gesture,1};
+        const bool same=!animation && subject==previewObject && matches(stamp) &&
+            std::ranges::equal(previewObjects,roots,std::ranges::equal_to{},std::identity{},&CosmicViewDrag::object);
+        previewObject=0;
+        previewLocals.resize(roots.size());
+        previewObjects.resize(roots.size());
+        for (size_t i=0;i<roots.size();++i) {
+            if (!roots[i].object || !matches(roots[i].expected))
+                throw std::invalid_argument("Preview branches belong to different revisions");
+            previewObjects[i]=roots[i].object;
+            previewLocals[i]=std::bit_cast<glm::mat4>(roots[i].local);
+        }
+        if (same) {
+            previewObject=subject;
+            available=true;
+            return {};
+        }
     }
     previewObject=0;
     const auto components = scene.componentRevision();
-    if (cameraGeneration != current.generation || cameraRevision != components) {
-        const auto& objects = scene.document().objects;
-        const auto it = std::ranges::find_if(objects,[](const auto& o) { return o.camera.has_value(); });
-        const auto next = it != objects.end() ? it->transform.id : scene::ObjectId{};
+    cameras.capture(scene);
+    const auto next=cameras.primary();
+    if (cameraGeneration != current.generation || cameraRevision != components || cameraId != next) {
         // A new document or play world must not inherit accumulated
         // lighting from the previous world, even when both use the same
         // mesh IDs and material layers. Keep it across camera-only cuts.
@@ -166,20 +215,67 @@ std::unique_ptr<CosmicViewSource> CosmicViewport::sync(const scene::Session& sce
         cameraRevision = components;
     }
     camera.reset();
-    if (cameraId) camera = scene::cameraPose(scene,scene.world().find(cameraId));
+    if (cameraId) camera = cameras.pose();
     if (animation) {
         cast->publishWithControllers(scene,scripts,workers.get(),audition);
+        castHierarchy=scene.world().hierarchyRevision();
         if (animation->count!=cast->controllers()) throw std::logic_error("Incomplete Studio animation sample");
         frames.resize(animation->count);
         if (!frames.empty()) std::memcpy(frames.data(),animation->frames,frames.size()*sizeof(content::CharacterFrame));
-    } else model.publication->publish(scene,*model.target);
-    if (bindings().lights().size()>64) throw std::length_error("The player supports up to 64 local lights");
-    const auto lightSlots=bindings().lightSlots();
-    for (size_t i=0;i<lightSlots.size();++i)
-        lightIds[i]=scene.document().objects[lightSlots[i]].transform.id;
+        // The script gate protects this copy. Rendering can run after the
+        // next gameplay tick and must never retain pointers into a project.
+        size_t snapshots=0, overrides=0, weights=0, poses=0;
+        for (const auto& item:frames) {
+            const auto pose=item.layers(character->rig());
+            snapshots+=pose.outgoing.size();
+            weights+=pose.outgoingWeights.size();
+            poses+=!pose.outgoingWeights.empty();
+            overrides+=pose.edits.size();
+        }
+        frozen.resize(snapshots);
+        edits.resize(overrides);
+        frozenWeights.resize(weights);
+        frozenPoses.resize(poses);
+        snapshots=overrides=weights=poses=0;
+        for (auto& item:frames) {
+            if (item.frozenCount) {
+                const auto layer=item.layers(character->rig());
+                auto* dst=frozen.data()+snapshots;
+                std::ranges::copy(layer.outgoing,dst);
+                if (layer.outgoingWeights.empty()) item.frozen=dst;
+                else {
+                    auto* values=frozenWeights.data()+weights;
+                    std::ranges::copy(layer.outgoingWeights,values);
+                    auto& pose=frozenPoses[poses++];
+                    pose={dst,values,item.frozenCount,uint32_t(layer.outgoingWeights.size())};
+                    item.frozen=&pose;
+                    weights+=layer.outgoingWeights.size();
+                }
+                snapshots+=item.frozenCount;
+            }
+            if (item.editCount) {
+                std::copy_n(item.edits,item.editCount,edits.data()+overrides);
+                item.edits=edits.data()+overrides;
+                overrides+=item.editCount;
+            }
+        }
+    } else model.publish(scene,workers.get());
+    // Keep an over-budget edit open and pickable. Suppress local lighting
+    // as a group until the author fixes it, never choose an arbitrary subset.
+    auto& published=targetScene();
+    if (checkMotion || lightScene!=published.id()) {
+        requiredLights=scene::measureLightBudget(scene,published).required();
+        lightScene=published.id();
+    }
+    if (!excessLights()) {
+        const auto lightSlots=bindings().lightSlots();
+        hiddenLights.resize(lightSlots.size());
+        lightIds.resize(lightSlots.size());
+        for (size_t i=0;i<lightSlots.size();++i)
+            lightIds.at(i)=scene.document().objects[lightSlots[i]].transform.id;
+    }
     if (subject) {
-        preview.bind(scene,targetScene(),bindings(),subject);
-        previewLocal=std::bit_cast<glm::mat4>(gesture.local);
+        preview.bind(scene,targetScene(),bindings(),previewObjects);
         previewObject=subject;
     }
     stamp = current;
@@ -192,9 +288,10 @@ void CosmicViewport::build(const CosmicViewSource& input, OffscreenTarget output
     // A reimport can publish a new catalog for a texture-only edit.
     // Keep the resident targets, geometry and publication in that case.
     // Validate the entire layout before touching a single shared layer.
-    if (renderer && !cast && !input.character && model.assets && input.library) {
+    if (renderer && !cast && !input.character && model.assets && input.library && movement==input.movement &&
+        texturePolicy==input.budget.textures) {
         std::vector<TexturePatch> patches;
-        const auto change=content::ModelUpload::compare(*model.assets,*input.library,patches);
+        const auto change=content::ModelUpload::compare(*model.assets,*input.library,patches,texturePolicy);
         if (change==content::ModelUpload::Change::Layers) {
             if (!patches.empty()) renderer->replaceTextureLayers(model.target->geometryKey(),patches);
             model.assets=input.library;
@@ -208,13 +305,15 @@ void CosmicViewport::build(const CosmicViewSource& input, OffscreenTarget output
         }
     }
     content::ModelUpload next;
+    auto reserved=input.movement;
     std::unique_ptr<content::CharacterScene> prepared;
     std::unique_ptr<WorkBatch> team;
     if (input.character) {
-        prepared=std::make_unique<content::CharacterScene>(*input.character,input.slots,input.budget);
+        prepared=std::make_unique<content::CharacterScene>(*input.character,input.slots,input.budget,
+                                                          std::stop_token{},reserved);
         if (input.slots>=8) team=std::make_unique<WorkBatch>(4);
         frames.reserve(input.slots);
-    } else if (input.library) next.build(input.library);
+    } else if (input.library) next.build(input.library,{},reserved,input.budget.textures);
     else {
         next.model = std::make_unique<standard::Model>(cosmic::gallery::createModel());
         const auto slots = cosmic::gallery::meshSlots(*next.model);
@@ -222,7 +321,16 @@ void CosmicViewport::build(const CosmicViewSource& input, OffscreenTarget output
         next.bound.publication = std::make_unique<scene::Publication>(ids.meshes,ids.materials);
         next.bound.target = next.model->createScene();
     }
-    const auto geometry=prepared ? prepared->geometry() : next.model->geometry();
+    const auto geometry=prepared ? prepared->geometry() : next.geometry();
+    // Catalog scenes have no content::Library to revisit after upload.
+    // Keep only their positions and indices for explicit vertex probes.
+    std::vector<glm::vec3> positions;
+    std::vector<uint32_t> indices;
+    if (!input.library && !prepared) {
+        positions.reserve(geometry.vertices.size());
+        for (const auto& vertex:geometry.vertices) positions.push_back(vertex.position);
+        indices.assign(geometry.indices.begin(),geometry.indices.end());
+    }
     const auto shaders = standard::shaders(geometry);
     if (renderer) renderer->replaceGeometry(geometry,shaders);
     else {
@@ -238,6 +346,7 @@ void CosmicViewport::build(const CosmicViewSource& input, OffscreenTarget output
         size = output;
     }
     const auto info=renderer->info();
+    lightCapacity=info.maxLightSources;
     timestamps=info.timestamps;
     if (timestamps && options.onTimings) renderer->setTimingCallback(options.onTimings);
     lightingMode=options.debug!=DebugView::Lit ? COSMIC_LIGHT_DIAGNOSTIC :
@@ -249,7 +358,13 @@ void CosmicViewport::build(const CosmicViewSource& input, OffscreenTarget output
     gpuTimes={};
     catalog = input.catalog;
     model = std::move(next.bound);
+    galleryPositions=std::move(positions);
+    galleryIndices=std::move(indices);
+    texturePolicy=input.budget.textures;
+    movement=std::move(reserved);
+    motionGeneration=motionComponents=0;
     if (prepared) prepared->releaseUpload();
+    displayedCharacter=input.character;
     cast=std::move(prepared);
     workers=std::move(team);
     frames.clear();
@@ -259,6 +374,16 @@ void CosmicViewport::build(const CosmicViewSource& input, OffscreenTarget output
     available = false;
 }
 
+void CosmicViewport::previewParticles(CosmicStamp expected,uint64_t id,const scene::ParticleState& settings) {
+    if (!available || expected.generation!=stamp.generation || expected.revision!=stamp.revision ||
+        expected.tick!=stamp.tick) return;
+    auto sources=bindings().particles();
+    const auto found=std::ranges::lower_bound(sources,id,{},&ParticleSource::objectId);
+    if (found==sources.end() || found->objectId!=id) return;
+    emitterPreview=ParticleSource{settings.emitter,found->world,settings.age,
+                                  settings.playback!=scene::ParticlePlayback::Stopped,id};
+}
+
 void CosmicViewport::previewLighting(CosmicStamp expected,const scene::EnvironmentSettings& settings) {
     if (!available || expected.generation!=stamp.generation || expected.revision!=stamp.revision ||
         expected.tick!=stamp.tick) return;
@@ -266,13 +391,13 @@ void CosmicViewport::previewLighting(CosmicStamp expected,const scene::Environme
     environment=settings;
 }
 
-CosmicViewFrame CosmicViewport::draw(const CosmicViewRequest& request, std::span<uint32_t> pixels,
+CosmicViewFrameV2 CosmicViewport::draw(const CosmicViewRequestV2& request, std::span<uint32_t> pixels,
                                      std::span<const uint32_t>* mapped) {
     picked.reset();
     const OffscreenTarget output{request.width,request.height};
     checkSize(output);
     if (!available) throw std::logic_error("Publish a scene before rendering");
-    if ((request.flags & ~(31u | COSMIC_VIEW_REFERENCE | COSMIC_VIEW_LIGHT_MASK | COSMIC_VIEW_ORTHOGRAPHIC)) || request.samples == 0 || request.samples > 32 ||
+    if ((request.flags & ~(31u | COSMIC_VIEW_REFERENCE | COSMIC_VIEW_LIGHT_MASK | COSMIC_VIEW_ORTHOGRAPHIC | COSMIC_VIEW_GAME)) || request.samples == 0 || request.samples > 32 ||
         (mapped ? !pixels.empty() : pixels.size() != size_t(output.width)*output.height))
         throw std::invalid_argument("Invalid Studio display request");
     const auto group=request.flags&COSMIC_VIEW_LIGHT_MASK;
@@ -299,12 +424,14 @@ CosmicViewFrame CosmicViewport::draw(const CosmicViewRequest& request, std::span
     renderer->setPathTracing(reference);
     View view{};
     view.setCamera(pose);
-    if (request.flags & COSMIC_VIEW_ORTHOGRAPHIC) {
-        if (!(request.flags & COSMIC_VIEW_ORBIT) || options.debug == DebugView::Lit)
-            throw std::invalid_argument("Orthographic inspection needs a free surface camera");
+    const bool game=(request.flags&COSMIC_VIEW_GAME) && !(request.flags&COSMIC_VIEW_ORBIT) && camera.has_value();
+    if ((request.flags&COSMIC_VIEW_ORTHOGRAPHIC) && (request.flags&COSMIC_VIEW_ORBIT) && !view.orthographicHeight)
         view.orthographicHeight = 2.f*glm::distance(pose.eye,pose.target)*std::tan(.5f*pose.verticalFovRadians);
-    }
     view.time=float(seconds);
+    const auto& lightingLibrary=displayedCharacter ? displayedCharacter->library() : model.assets;
+    const auto skies=lightingLibrary ? lightingLibrary->imageLights() : std::span<const content::ImageLight>{};
+    if (options.debug==DebugView::Lit && graphicsAssets.apply(*renderer,environment,skies))
+        cut=restartLighting=true;
     if (options.liveEffects && renderer->setEffects(cosmic::gallery::effects(environment)))
         cut=restartLighting=true;
     // Only the small cursor copy needs the project gate. Run the curve
@@ -313,14 +440,18 @@ CosmicViewFrame CosmicViewport::draw(const CosmicViewRequest& request, std::span
     // Additional samples of a frozen publication must leave the world
     // revision untouched, including skinned actors and isolated objects.
     if (!sampled || !reference) {
-        if (cast) cast->sample(frames,120,workers.get());
-        if (previewObject) preview.apply(target,previewLocal);
+        if (cast) {
+            cast->sample(frames,120,workers.get());
+            cameras.sample(cast->bindings());
+            if (cameraId) camera=cameras.pose();
+        }
+        if (previewObject) preview.apply(target,previewLocals,bindings(),&cameras);
         sampled=true;
     }
     const auto lights=previewObject ? preview.lights() : bindings().lights();
-    std::array<PointLight,64> active;
-    size_t count=0;
-    for (size_t i=0;i<lights.size();++i) if (!hiddenLights[i]) active[count++]=lights[i];
+    activeLights.clear();
+    if (!excessLights())
+        for (size_t i=0;i<lights.size();++i) if (!hiddenLights.at(i)) activeLights.push_back(lights[i]);
     // A paused step can jump many ticks, including across frames
     // the UI never submitted. Reconstruct the tick independently of
     // that scheduling. Ordinary camera cuts keep shared lighting.
@@ -329,7 +460,7 @@ CosmicViewFrame CosmicViewport::draw(const CosmicViewRequest& request, std::span
     // their natural adaptation. Compare after sync to also cover undo/redo.
     // A drag may reach its final transform before release. Remember that
     // lighting changed during the preview even if the last pose matches.
-    const std::span<const PointLight> visible(active.data(),count);
+    const std::span<const PointLight> visible(activeLights);
     const bool lampsChanged=!std::ranges::equal(visible,displayedLights);
     const bool settle=(request.flags&COSMIC_VIEW_SETTLE_LIGHTING) && !previewObject &&
                       (displayedLighting!=environment || lampsChanged || previewedLamps);
@@ -342,6 +473,23 @@ CosmicViewFrame CosmicViewport::draw(const CosmicViewRequest& request, std::span
     view.cut = snapshot || cut || (request.flags & COSMIC_VIEW_CUT);
     view.resetTransport = snapshot || restartLighting;
     cosmic::gallery::illuminate(view,visible,environment,seconds,options.debug==DebugView::Lit);
+    if (!group && options.debug==DebugView::Lit) {
+        view.particles=previewObject ? preview.particles() : bindings().particles();
+        if (emitterPreview || !hiddenParticles.empty()) {
+            filteredParticles.assign(view.particles.begin(),view.particles.end());
+            if (emitterPreview) {
+                auto item=std::ranges::lower_bound(filteredParticles,emitterPreview->objectId,{},&ParticleSource::objectId);
+                if (item!=filteredParticles.end() && item->objectId==emitterPreview->objectId) {
+                    item->emitter=emitterPreview->emitter;
+                    item->ticks=emitterPreview->ticks;
+                    item->visible=emitterPreview->visible;
+                }
+            }
+            for (auto index:hiddenParticles) filteredParticles.at(index).visible=false;
+            view.particles=filteredParticles;
+        }
+    }
+    if (excessLights()) view.lighting.emissionScale=0;
     // Isolate sources before transport so their indirect illumination,
     // reflected highlights and fog follow the same selection as direct light.
     // Keep the published scene and every other viewport untouched.
@@ -352,9 +500,13 @@ CosmicViewFrame CosmicViewport::draw(const CosmicViewRequest& request, std::span
         if (group!=COSMIC_VIEW_SKY_ONLY) { light.skyLux=0; air.overrideSky=true; }
         if (group!=COSMIC_VIEW_LOCAL_ONLY) { light.points={}; light.emissionScale=0; }
     }
+    if (game) cameras.apply(view);
     while (renderer->pollPick()) {} // Discard any result from a failed draw.
     for (uint32_t i = 1; i < samples; ++i) {
-        renderer->accumulate(view,target);
+        if (game && cameras.multi()) {
+            if (!cameras.submit(*renderer,target,view,output,reference,options.renderScale))
+                throw std::runtime_error("Unable to submit the game camera group");
+        } else renderer->accumulate(view,target);
         view.cut = false;
         view.resetTransport = false;
     }
@@ -362,9 +514,12 @@ CosmicViewFrame CosmicViewport::draw(const CosmicViewRequest& request, std::span
     canvasTransfer={};
     if (!(request.flags&COSMIC_VIEW_ORBIT)) overlay.attach(view,options.onTimings ? &canvasTransfer : nullptr);
     DisplayExposure reading;
-    if (mapped) *mapped=renderer->renderMappedDisplay(view,target,&reading);
+    if (game) {
+        if (!cameras.submit(*renderer,target,view,output,reference,options.renderScale,nullptr,{pixels,&reading,mapped}))
+            throw std::runtime_error("Unable to submit the game camera group");
+    } else if (mapped) *mapped=renderer->renderMappedDisplay(view,target,&reading);
     else renderer->renderDisplay(view,target,pixels,&reading);
-    latest.emplace(pose,float(output.width)/output.height,view.orthographicHeight);
+    latest.emplace(view.camera(),view.cameraAspect(float(output.width)/output.height));
     restartLighting = false;
     displayedLighting=environment;
     displayedGroup=group;
@@ -372,13 +527,14 @@ CosmicViewFrame CosmicViewport::draw(const CosmicViewRequest& request, std::span
     if (lampsChanged) displayedLights.assign(visible.begin(),visible.end());
     lastDrawTick=stamp.tick;
     cut = false;
-    CosmicViewFrame result{stamp,0,camera ? 1u : 0u,Renderer::validationErrors(),encode(pose)};
-    if (pick) {
+    CosmicViewFrameV2 result{stamp,0,camera ? 1u : 0u,Renderer::validationErrors(),encode(view.camera())};
+    if (pick && (!game || cameras.submittedPick())) {
         // The display readback waited on this frame's fence. Validate
         // geometry and instance generations here. Studio also verifies
         // the scene stamp and original camera before applying selection.
         const auto hit = renderer->pollPick();
-        if (!hit || hit->id != token || hit->scene != target.id() || hit->viewport ||
+        if (!hit || hit->id != token || hit->scene != target.id() ||
+            hit->viewport != (game ? cameras.pickedViewport() : ViewportHandle{}) ||
             hit->geometryRevision != renderer->info().geometryRevision)
             throw std::runtime_error("The viewport changed while picking");
         if (const auto key = target.pickedKey(*hit); key && !key->part) {
@@ -387,7 +543,8 @@ CosmicViewFrame CosmicViewport::draw(const CosmicViewRequest& request, std::span
         }
     }
     displayed=CosmicViewReadings{{reading.ev100,reading.targetEV,reading.compensation,uint32_t(reading.automatic)},
-                                 uint32_t(renderer->canPathTrace()),reference ? renderer->sceneStats().pathSamples : 0u};
+                                 uint32_t(renderer->canPathTrace()),reference ? renderer->sceneStats().pathSamples : 0u,
+                                 requiredLights,lightCapacity};
     return result;
 }
 
@@ -473,9 +630,14 @@ void CosmicViewport::exclude(std::span<const uint64_t> ids) {
     if (!available) throw std::logic_error("Publish before filtering a viewport");
     if (ids.size()>scene::Document::maxObjects || !hidden.empty() || !std::ranges::is_sorted(ids))
         throw std::invalid_argument("Invalid view filter");
-    for (size_t i=0;i<bindings().lights().size();++i)
-        hiddenLights[i]=std::ranges::binary_search(ids,lightIds[i]);
+    if (!excessLights())
+        for (size_t i=0;i<bindings().lights().size();++i)
+            hiddenLights.at(i)=std::ranges::binary_search(ids,lightIds[i]);
     auto& target=targetScene();
+    hiddenParticles.clear();
+    const auto particles=bindings().particles();
+    for (size_t i=0;i<particles.size();++i)
+        if (std::ranges::binary_search(ids,particles[i].objectId)) hiddenParticles.push_back(i);
     hidden.reserve(ids.size());
     for (auto id : ids) {
         const auto handle=target.find({id,0});
@@ -523,19 +685,10 @@ CosmicViewPoint CosmicViewport::point(bool nearest) {
     const auto& instance=target.instance(hit.instance);
     const auto slot=target.primitive(hit.primitiveIndex).materialSlot;
     CosmicViewPoint result{hit.world.x,hit.world.y,hit.world.z,hit.depth,0,0,0,0,slot};
-    // Use the immutable stream of the picked material section. This scans
-    // only on explicit snap and never borrows a mutable project resource.
-    if (!nearest || cast || !model.assets) return result;
-    const auto meshes=model.assets->meshes();
-    const auto shape=std::ranges::find_if(meshes,[&](const auto& m){return m.storage.slot==instance.identity.z;});
-    if (shape==meshes.end()) return result;
-    const auto& geometry=*shape->data;
-    if (!geometry.sections.empty() && slot>=geometry.sections.size()) return result;
-    const auto range=geometry.sections.empty() ? MeshRange{0,uint32_t(geometry.indices.size())} : geometry.sections[slot];
+    if (!nearest) return result;
     float best=std::numeric_limits<float>::max();
-    for (uint32_t i=0;i<range.indexCount;++i) {
-        const auto& vertex=geometry.vertices[geometry.indices[range.firstIndex+i]];
-        const auto world=glm::vec3(instance.world*glm::vec4(vertex.position,1));
+    const auto consider=[&](glm::vec3 position) {
+        const auto world=glm::vec3(instance.world*glm::vec4(position,1));
         float distance=glm::dot(world-hit.world,world-hit.world);
         if (distance<best) {
             best=distance;
@@ -544,6 +697,34 @@ CosmicViewPoint CosmicViewport::point(bool nearest) {
             result.vertexZ=world.z;
             result.hasVertex=1;
         }
+    };
+    // Materialize only the picked deformation section, with the exact
+    // palette and transforms of the displayed frame. Skin and direct mesh
+    // motion must not snap back to the imported rest geometry.
+    if (const auto* layout=target.deformation()) {
+        if (const auto* part=layout->section(hit.primitiveIndex)) {
+            const auto pose=target.posedSection(hit.primitiveIndex);
+            for (auto index:part->indices) consider(pose[index-part->firstVertex].position);
+            return result;
+        }
     }
+    const content::Mesh* shape=nullptr;
+    if (cast) shape=displayedCharacter->library()->mesh(cast->sourceMesh(instance.identity.z));
+    else if (model.assets) {
+        const auto meshes=model.assets->meshes();
+        const auto found=std::ranges::find_if(meshes,[&](const auto& m){return m.storage.slot==instance.identity.z;});
+        if (found!=meshes.end()) shape=&*found;
+    } else {
+        const auto range=target.primitive(hit.primitiveIndex).range;
+        for (auto i:std::span(galleryIndices).subspan(range.firstIndex,range.indexCount))
+            consider(galleryPositions[i]);
+        return result;
+    }
+    if (!shape) return result;
+    const auto& geometry=*shape->data;
+    if (!geometry.sections.empty() && slot>=geometry.sections.size()) return result;
+    const auto range=geometry.sections.empty() ? MeshRange{0,uint32_t(geometry.indices.size())} : geometry.sections[slot];
+    for (auto i:std::span(geometry.indices).subspan(range.firstIndex,range.indexCount))
+        consider(geometry.vertices[i].position);
     return result;
 }

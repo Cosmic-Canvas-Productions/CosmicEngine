@@ -1,6 +1,10 @@
 #pragma once
 
 #include <Assets/Mesh.hpp>
+#include <Assets/Material.hpp>
+#include <Assets/TextureExpression.hpp>
+#include <Core/Particles.hpp>
+#include <Core/LightBudget.hpp>
 #include <Assets/TriangleHierarchy.hpp>
 #include <Renderer/Film.hpp>
 #include <Renderer/Camera.hpp>
@@ -29,6 +33,7 @@ namespace ui { struct Presentation; }
 struct SceneMaterial;
 class DeformationLayout;
 struct Environment;
+class FrameProgram;
 struct SurfaceAtlas;
 
 struct TextureArray {
@@ -36,11 +41,14 @@ struct TextureArray {
     std::span<const uint8_t> rgba;
 };
 
-// One complete RGBA8 layer per nonempty channel. The dimensions match
-// the corresponding resident array. Empty spans preserve existing pixels.
+struct NativeTextureEdit;
+// One complete RGBA8 layer per nonempty resident channel. For imported
+// assets supply the same native update on every layer in the batch.
+// Explicit resident edits without it override only the supplied channels.
 struct TexturePatch {
     uint32_t layer{};
     std::span<const uint8_t> color, surface;
+    std::shared_ptr<const NativeTextureEdit> native{};
 };
 
 // Restrict the compiled light sampling paths only for scenes that can
@@ -63,6 +71,60 @@ struct SurfacePlan {
     uint32_t storageRange{};
     bool coverage{}, layers{};
     bool operator==(const SurfacePlan&) const = default;
+};
+
+struct VertexColorRange {
+    uint32_t firstVertex{}, count{};
+};
+struct VertexUVRange {
+    uint32_t firstVertex{}, count{}, stride{};
+};
+
+// Native-resolution maps accompany the low-detail working layers.
+// Dimensions are independent, including non-square and odd-sized images.
+// Callers supply tightly concatenated RGBA mip levels, largest first,
+// with one byte per channel or little-endian uint16_t for wide images.
+// A geometry upload consumes one image at a time and retains no spans.
+struct NativeTextures {
+    struct Image {
+        uint32_t width{}, height{};
+        bool srgb{};
+        std::function<void(std::span<uint8_t>)> decode;
+        bool wide{};
+        uint64_t mipBytes() const noexcept {
+            uint64_t count{};
+            for (auto w=width,h=height;w||h;w>>=1,h>>=1)
+                count+=uint64_t(w ? w : 1)*(h ? h : 1);
+            return count*(wide ? 8 : 4);
+        }
+    };
+    struct Motion {
+        bool active{},cutoff{},coat{},transmission{},thickness{};
+    };
+    struct Layer {
+        std::array<uint32_t,materialMapCount> images{}; // one-based, zero uses the working layer
+        TextureExpressions expressions;
+        std::vector<uint32_t> expressionImages;
+        MaterialFactors factors;
+        bool active{}, alpha{}, specular{};
+        Motion motion{};
+    };
+    std::vector<Image> images;
+    std::vector<Layer> layers;
+    uint64_t sourceBytes{};
+};
+
+// A stable layout needs only the changed image chains and a directory
+// update. If dimensions or sharing change, build the new pages privately
+// before publishing any part of the batch.
+struct NativeTextureEdit {
+    struct Replacement {
+        uint32_t index{};
+        std::vector<uint8_t> pixels;
+    };
+    std::shared_ptr<const NativeTextures> source;
+    std::vector<Replacement> images;
+    bool rebuild{};
 };
 
 struct Geometry {
@@ -98,6 +160,60 @@ struct Geometry {
     // Optional immutable primitive order and local bounds. Borrowed
     // during creation for hardware ray planning, independent of GI.
     std::span<const MeshPrimitive> rayPrimitives{};
+    // Explicit camera, lighting and UI only. The renderer binds its own
+    // minimum descriptor storage and accepts no indexed draws.
+    bool backgroundOnly{};
+    // Optional resident RGBA8 array. RGB stores sRGB emission tint.
+    // Alpha stores linear ambient visibility. Only used layers are kept.
+    TextureArray lighting{};
+    // Consecutive linear RGBA values for the listed vertex ranges.
+    // Omitted ranges default to opaque white, even on mixed models.
+    std::span<const VertexColorRange> vertexColorRanges{};
+    std::span<const glm::vec4> vertexColors{};
+    // Disable when every bound scene uses default texture samplers,
+    // no authored emission factors and no ambient-occlusion maps.
+    bool extendedMaterials = true;
+    std::shared_ptr<const NativeTextures> nativeTextures{};
+    // Three independently masked color passes are needed only when a
+    // library contains surfaces with full RGB transmittance.
+    bool transmissiveMaterials{};
+    std::span<const VertexColorRange> tangentRanges{};
+    std::span<const glm::vec4> vertexTangents{};
+    std::span<const VertexUVRange> uvRanges{};
+    std::span<const glm::vec2> additionalUV{};
+    // Disable these paths only when every compatible material table
+    // excludes alpha cutoffs or authored front-only lighting respectively.
+    bool alphaTests=true, singleSided=true;
+    // Precompile conventional alpha, pane and decal shading when the
+    // initial library uses it. Later tables can still request the pass.
+    bool prewarmOverlays = true;
+
+    // Optional source usage for surface capture and transport only.
+    // Own the summary so model edits cannot invalidate a staged binding.
+    // An empty summary requests the complete shader. Runtime catalogs
+    // and light projections are checked before using a narrower one.
+    struct SurfaceMaterials {
+        std::vector<uint8_t> sources;
+        bool candidates{}, alphaTests{}, singleSided{};
+        static SurfaceMaterials collect(std::span<const SceneMaterial> materials, size_t layers);
+    } surfaceMaterials{};
+
+    bool usesOpticalLayers() const noexcept {
+        constexpr uint32_t mask=MaterialOptics::sheenBit|MaterialOptics::iridescenceBit|
+                                MaterialOptics::anisotropyBit|MaterialOptics::diffuseBit;
+        if (nativeTextures)
+            for (const auto& layer:nativeTextures->layers)
+                if (layer.active && ((layer.factors.physical.shaderLayers(layer.motion.active)&mask) ||
+                    (layer.factors.physical.mask&MaterialOptics::retroreflectionBit))) return true;
+        return false;
+    }
+
+    bool usesClearcoat() const noexcept {
+        if (nativeTextures)
+            for (const auto& layer:nativeTextures->layers)
+                if (layer.active && (layer.motion.coat || layer.factors.film.coat>0)) return true;
+        return false;
+    }
 };
 
 struct DeferredShaders {
@@ -172,6 +288,9 @@ struct RayShaders {
     // program publishes diffuse light for narrow sheets. The second
     // completes the reflection or sends the whole pixel for one retry.
     bool pairedSheetGather{};
+    // The two surface programs only access shadow/pane ray hits,
+    // surface charts and materials referenced by the lighting table.
+    bool surfaceMaterialMask{};
 };
 
 // A textured pipeline may check its material ABI once per immutable
@@ -206,6 +325,9 @@ struct ShaderPair {
     // With packedPoseHistory, also read the three FP32 position,
     // normal and previous-position arrays in Deferred.slang.
     bool planarPoseHistory{};
+    // Standard scene vertices pull index/vertex streams directly when
+    // a complete UV layout cannot fit the fixed-function varyings.
+    bool pullRasterUVs{};
 };
 
 struct Draw {
@@ -217,17 +339,26 @@ struct Draw {
     bool castShadow = true;
     bool alphaBlend = false;
     uint32_t instanceSlot{}, materialIndex{}, primitiveIndex{};
-    bool masked{}, thinSheet{}, emissive{}, pane{}, decal{};
+    bool masked{}; // Raster and ray coverage test for alpha cutouts or authored front faces.
+    bool thinSheet{}, emissive{}, pane{}, decal{};
     // Keep a hidden packet's ordinal, bindings and surface reservation.
     // Culling, light extraction, shadow and ray work must skip it.
     bool hidden{};
+    bool sourceAlpha{};
+    bool transmission{};
+    MeshTopology topology{};
+    constexpr bool surface() const { return topology==MeshTopology::Triangles; }
+    constexpr bool ordered() const { return pane || sourceAlpha || transmission; }
 
     // Both traversal backends use the same instance masks. Reserve bit 2
     // for the software coverage flag. Decorative layers never block light.
     constexpr uint8_t rayMask() const {
-        if (hidden) return 0;
+        // Points and lines have a one-pixel raster footprint and no world
+        // area. They cannot act as ray occluders or emitting triangles.
+        if (hidden || !surface()) return 0;
         if (pane) return 8;
-        if (decal) return 16;
+        if (transmission) return 3; // A real surface on both camera and lighting paths.
+        if (decal || sourceAlpha) return 16;
         if (alphaBlend) return 0;
         return castShadow ? 3 : 2;
     }
@@ -243,10 +374,23 @@ struct LightTriangle {
     glm::vec3 u;
     uint32_t alternate;
     glm::vec3 v;
-    uint32_t reserved;
+    uint32_t paint{}; // One-based index into Lighting::emitterPaint, zero for uniform sources.
     bool operator==(const LightTriangle&) const = default;
 };
 static_assert(sizeof(LightTriangle) == 48 && offsetof(LightTriangle,u) == 16 && offsetof(LightTriangle,v) == 32);
+
+// Preserve the base UV and linear tint of the original triangle as it
+// moves through area partitioning. The two words pack RG and BA as UNORM16.
+struct EmitterVertex {
+    glm::vec2 uv{};
+    glm::uvec2 tint{};
+    bool operator==(const EmitterVertex&) const = default;
+};
+struct EmitterPaint {
+    EmitterVertex a,b,c;
+    bool operator==(const EmitterPaint&) const = default;
+};
+static_assert(sizeof(EmitterPaint)==sizeof(LightTriangle) && offsetof(EmitterVertex,tint)==8);
 
 // Preintegrated facing weights for four directional triangle groups.
 // End offsets are relative to the source, with any remaining triangles
@@ -270,7 +414,8 @@ struct EmitterRange {
 // Direction points away from the source. Half angles in radians.
 struct SpotCone {
     glm::vec3 direction{0,-1,0};
-    float inner{}, outer{}; // Both zero selects an omnidirectional source.
+    // Retain distinct half angles until the attenuation slope is computed.
+    double inner{}, outer{}; // Both zero selects an omnidirectional source.
     bool operator==(const SpotCone&) const = default;
 };
 
@@ -284,6 +429,15 @@ struct PointLight {
     // For animated analytic lights, preserve list order between frames.
     // Small position and aim changes can reuse indirect light.
     bool moving{};
+    // Manual mesh lights cover the entire instance. Material sources
+    // resolve by both instance and material across packet reordering.
+    uint32_t emitterMaterial=UINT32_MAX;
+    float textureScale{}; // Radiance per unit of sampled linear base color.
+    bool directional{}; // Parallel beam along spot.direction, RGB illuminance in lux.
+    LightEmission emission{};
+    glm::mat3 frame{1}; // Local coordinates to world, before applying sourceRadius.
+    uint32_t projectionMaterial=UINT32_MAX; // Spot filter in the current material catalog.
+    float extent() const; // World bounding radius, including shear.
     bool operator==(const PointLight&) const = default;
 };
 
@@ -295,6 +449,10 @@ struct Daylight {
     glm::vec3 skyTint{1.f};
     Atmosphere atmosphere{};
     bool moving{}; // Continuous atmospheric sun path, with bounded inter-frame steps.
+    // Optional camera-local coverage radii in world meters. Zero preserves
+    // scene-wide fitting or the legacy fixed cloud projection.
+    float shadowDistance{}, indirectDistance{}, cloudShadowDistance{};
+    float rayDistance=150.f; // Maximum length of a secondary or solar ray.
     bool operator==(const Daylight&) const = default;
 };
 
@@ -311,6 +469,7 @@ struct Lighting {
     // Filled by MeshLights::bind. A manually authored rig can leave these
     // zero and manage the correspondence to its own sources.
     uint64_t emitterScene{}, emitterRevision{};
+    std::span<const EmitterPaint> emitterPaint{};
 };
 
 // A height layer with a homogeneous base and an exponential falloff above
@@ -460,15 +619,34 @@ struct View {
     // Optional game UI after all camera layers and before display capture.
     // The presentation and command data are borrowed for this call only.
     const ui::Presentation* canvas{};
-    // Vertical span in meters for unlit inspection views. Zero uses perspective.
+    // Vertical span in meters. Zero uses perspective.
     float orthographicHeight{};
 
-    CameraPose camera() const { return {eye,target,verticalFovRadians,up}; }
+    float nearClip = CameraProjection{}.nearClip, farClip = CameraProjection{}.farClip, aspectRatio{};
+    // Final presentation region (x,y,width,height). Pick coordinates are
+    // local to this region. UI and camera layers use the entire output.
+    glm::vec4 viewport{0,0,1,1};
+    // Borrowed for submission. The current age is a fixed simulation tick,
+    // independent of jitter, shutter samples and the number of cameras.
+    std::span<const ParticleSource> particles{};
+    float cameraAspect(float outputAspect) const { return outputAspect*viewport.z/viewport.w; }
+    float imageHalfHeight(float outputAspect) const {
+        const float h=orthographicHeight>0 ? .5f*orthographicHeight : std::tan(.5f*verticalFovRadians);
+        const float aspect=cameraAspect(outputAspect);
+        return aspectRatio>aspect ? h*(aspectRatio/aspect) : h;
+    }
+    CameraPose camera() const {
+        return {eye,target,verticalFovRadians,up,{nearClip,farClip,orthographicHeight,aspectRatio}};
+    }
     void setCamera(const CameraPose& pose) {
         eye = pose.eye;
         target = pose.target;
         verticalFovRadians = pose.verticalFovRadians;
         up = pose.up;
+        nearClip = pose.projection.nearClip;
+        farClip = pose.projection.farClip;
+        orthographicHeight = pose.projection.orthographicHeight;
+        aspectRatio = pose.projection.aspectRatio;
     }
 };
 
@@ -478,6 +656,14 @@ struct CameraRender {
     ViewportHandle target{};
     View view;
     const char* capture{};
+};
+
+// Optional synchronous readback of the final composite from renderViews.
+// Supply either a full BGRA buffer or a borrowed mapping, as for renderDisplay.
+struct DisplayReadback {
+    std::span<uint32_t> pixels{};
+    DisplayExposure* exposure{};
+    std::span<const uint32_t>* mapped{};
 };
 
 // Automatic prefers a GPU count per batch. Fixed keeps one command per
@@ -548,7 +734,7 @@ struct RendererOptions {
     GlobalIllumination gi = GlobalIllumination::Automatic;
     bool denoise = true;
     AntiAliasing antialiasing = AntiAliasing::Automatic;
-    float renderScale = 1; // 0.5..1. Deferred temporal input relative to the display extent.
+    float renderScale = 1; // 0.5..1. Automatic AA uses native resolution when temporal AA is unavailable.
     RayQuality quality = RayQuality::High;
     bool adaptiveSampling = true; // Balanced and High filtered GI. Ultra always samples independently.
     bool adaptiveCuts = false; // High and warm Balanced filtered GI. Allocate cut rays by surface support.
@@ -587,6 +773,10 @@ struct RendererOptions {
     // slots to save memory. Requires reuseTargets. Histories and outputs
     // remain distinct. Windowed rendering keeps independent slots.
     bool shareFrameScratch = false;
+    std::string applicationName; // UTF-8 Vulkan diagnostics. Defaults to the window title, then the engine name.
+    // Reserve descriptor space but allocate camera slots only on demand.
+    // Useful when the active camera count varies across game levels.
+    bool lazyViewports{};
     RenderEffects effects() const {
         return {atmosphere,clouds,volumetrics,metering,localExposure,depthOfField,motionBlur};
     }
@@ -616,6 +806,15 @@ struct AttachmentMemory {
     uint64_t bytes{}; // Required image storage across all frame slots (may overlap another target).
     uint32_t images{};
     bool history{}, shared{};
+};
+
+// Distinct allocator-owned buffers associated with frame preparation.
+// A shared tracing snapshot is attributed to its first referencing slot.
+// Names index views and slots from zero, where view zero is the primary.
+struct FrameBufferMemory {
+    std::string name;
+    uint64_t bytes{};
+    bool operator==(const FrameBufferMemory&) const = default;
 };
 
 struct MemoryStats {
@@ -685,12 +884,14 @@ struct RendererInfo {
     Submission submission{};
     std::optional<GatherMode> gather; // Present for filtered surface GI.
     uint32_t samples{}, colorBits{}, maxTextureSide{}, maxTextureLayers{};
-    uint64_t maxStorageBytes{};
+    uint64_t maxStorageBytes{}, maxLightSources{};
     uint32_t rasterLightSamples{};
     float renderScale{};
     bool temporalAA{}, surfaceCache{}, pathTracingAvailable{}, pathTracingActive{};
     bool timestamps{}, memoryBudget{}, offscreen{};
     uint32_t viewportCapacity{}, activeViewports{};
+    std::string applicationName; // Reported to the driver when the instance was created.
+    float requestedRenderScale{}; // Before capability fallback. renderScale above is the effective scale.
     std::string driver, faultReports; // Driver name/info and active Vulkan fault extension, or "off".
     uint32_t vendorId{}, deviceId{}, driverVersion{};
     bool diagnosticCheckpoints{};
@@ -813,6 +1014,14 @@ public:
     // unchanged. A switch keeps geometry, cameras and the presentation
     // surface, drains in-flight draws and restarts camera histories.
     bool setEffects(RenderEffects effects);
+    // Replaces ambient lighting, reflections and the ray sampler together.
+    // The override follows geometry without its own sky. Null restores the
+    // uniform dome. No source pixels are retained after this call.
+    void setEnvironment(const Environment* source);
+    // Installs an immutable linear frame pass on each camera, before the
+    // display conversion and UI. Each camera maintains independent history.
+    // Null restores the built-in display path. Copies the supplied program.
+    void setFrameProgram(const FrameProgram* source);
 
     // Independent render-to-texture cameras on this device. These share
     // geometry, materials and pipelines with the window. A standalone
@@ -829,7 +1038,7 @@ public:
 
     // One world update, several cameras. Each view retains its own
     // exposure, jitter, temporal reconstruction and reference samples.
-    bool renderViews(RenderScene& scene, std::span<const CameraRender> cameras);
+    bool renderViews(RenderScene& scene, std::span<const CameraRender> cameras, DisplayReadback display = {});
 
     // Reserve the initial primary view's render targets and scene buffers
     // before submitting any frames. No presentation, capture or history
@@ -869,7 +1078,8 @@ public:
     // Preserves the image, temporal histories and queued pick results.
     PickResult pickDisplay(const PickRequest& request, RenderScene& scene);
     // Save the last published offscreen primary reference before display
-    // optics. This does not submit a new sample or change camera history.
+    // optics and camera-space particles. This does not submit a new sample
+    // or change camera history. Use normal EXR capture to include particles.
     void saveReferenceEXR(const char* filename);
     RendererInfo info() const;
     SceneStats sceneStats() const;
@@ -880,6 +1090,7 @@ public:
     std::optional<PickResult> pollPick();
     // Query between frames on the render thread. Does not wait for GPU completion.
     MemoryStats memoryStats() const;
+    std::vector<FrameBufferMemory> frameBuffers() const;
     TextureStats textureStats() const;
     bool textureResident(uint32_t layer) const; // True only at full resolution.
     TextureDetail textureDetail(uint32_t layer) const;

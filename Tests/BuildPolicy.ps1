@@ -13,6 +13,8 @@ $driver=Join-Path $repo 'Tools/Build'
 . "$driver/Starline.ps1"
 . "$driver/Checkpoints.ps1"
 $Command='Build'
+$IncludeExamples=$false
+$Target='Runtime'
 $TrustedProject=$null
 function Assert-Rule([bool] $Pass,[string] $Label) {
     if (!$Pass) { throw "Failed policy check $Label" }
@@ -70,7 +72,8 @@ foreach ($resource in 'Documentation/Studio.md','Documentation/StudioPackages.md
 }
 Assert-Rule ((Select-CosmicSuites @('Studio/Orbit/Program.cs')) -eq 'Studio') 'editor change'
 $desktopChanges=@(Select-CosmicSuites @('Tests/Phase3/StageReview.ps1','Tests/Managed/TestAssets/CheckDesktop.cs',
-    'Tests/PriorGames.ps1','Tests/SunspireFrames.json',
+    'Tests/PriorGames.ps1','Tests/SunspireFrames.json','Tests/Managed/TestAssets/Orchard.cs',
+    'Tools/TestGamePortability.ps1','Tools/BuildStudio.ps1',
     'OpenStudio.cmd','OpenStudio.ps1','Tools/StudioKit/StageGuides.ps1','Tests/Controls.cpp','Tests/StudioControllers.cpp','Tests/ControllerFixture.hpp'))
 Assert-Rule (($desktopChanges -join ',') -ceq 'Studio') 'desktop integration avoids unrelated targets'
 if ($IsWindows) {
@@ -81,11 +84,57 @@ Assert-Rule (((Select-CosmicSuites @('Tools/ManagedKit/Project.ps1')) -join ',')
 Assert-Rule (((Select-CosmicSuites @('Engine/UI/Flow.hpp')) -join ',') -ceq 'Managed,Player,Studio') 'portable layout'
 Assert-Rule ((Select-CosmicSuites @('Samples/Starline/Scripts/Boots.cs')) -eq 'Starline') 'Starline change'
 Assert-Rule ((Select-CosmicSuites @('Player/Managed/Program.cs')) -eq 'Player') 'player change'
+foreach ($test in 'RuntimeContracts','ExportContracts','ExportPaths') {
+    Assert-Rule ((Select-CosmicSuites @("Tools/Test$test.ps1")) -eq 'Player') 'export tests select the Player suite'
+}
+Assert-Rule (((Select-CosmicSuites @('Tools/Build/ValidateHosts.ps1')) -join ',') -ceq 'BuildPolicy,Installation') 'installed host checks'
+$rendererChecks=(Get-CosmicGraph RendererTests).Native.Desktop
+foreach ($test in 'CosmicFbxLightReference','CosmicFbxMaterialReference','CosmicCharacterViewTests') {
+    Assert-Rule ($rendererChecks -contains $test) "renderer builds $test"
+}
+foreach ($source in 'Tools/Import/FbxAnimation.cpp','Tests/Content/FbxMaterialRig.fbx','Tests/Content/FbxLightReference.cpp') {
+    Assert-Rule (((Select-CosmicSuites @($source)) -join ',') -ceq 'Headless,Renderer,Studio') "model coverage for $source"
+}
+Assert-Rule (((Select-CosmicSuites @('Tests/CompressedMeshes.cpp')) -join ',') -ceq 'Headless,SDK') 'SDK content fixtures'
+Assert-Rule (((Select-CosmicSuites @('Engine/Scripting/GameDependencies.cs')) -join ',') -ceq 'Managed,MCP,Player,Studio') 'scripting dependency coverage'
+Assert-Rule ((Get-CosmicSuite Player) -eq 'PlayerTests') 'Player exercises independently exported authored projects'
+Assert-Rule ((Select-CosmicSuites @('Tests/PlayerWindow.cs')) -eq 'Player') 'interactive Player runs on a private desktop'
+Assert-Rule ((Select-CosmicSuites @('Tools/TestPlayerWindow.ps1')) -eq 'Player') 'independent window event and logical input comparisons'
+Assert-Rule ((Select-CosmicSuites @('Tools/TestCameraOutputs.ps1')) -eq 'Player') 'camera framing and split view exports'
+Assert-Rule ((Select-CosmicSuites @('Tools/TestReplayInspection.ps1')) -eq 'Installation') 'installed long recording and project identity'
+Assert-Rule ((Select-CosmicSuites @('Tools/TestIndependentGame.ps1')) -eq 'Installation') 'independent installation coverage'
+Assert-Rule ((Select-CosmicSuites @('Tools/TestLaunch.ps1')) -eq 'Installation') 'launch choices on an installed kit'
+Assert-Rule ((Select-CosmicSuites @('Tools/TestArtworkReload.ps1')) -eq 'Installation') 'live artwork with mixer and checkpoints'
+Assert-Rule ((Select-CosmicSuites @('Tools/TestLighting.ps1')) -eq 'Installation') 'emitter and light budgets in Studio and Player'
+foreach ($file in 'Cosmic.ps1','Tools/Build/Actions.ps1','Tools/Build/Graph.ps1','Tools/Build/Driver.ps1') {
+    Assert-Rule (((Select-CosmicSuites @($file)) -join ',') -ceq 'BuildPolicy,Installation,Player') "driver and launch changes for $file"
+}
+foreach ($change in 'Engine/Scripting/GameDataFiles.cs','Tools/Authoring/Projects/ProjectDirectory.cs',
+                    'Tools/Authoring/Projects/ProjectCompiler.cs','Tools/Authoring/Projects/ProjectBuild.cs') {
+    Assert-Rule (((Select-CosmicSuites @($change)) -join ',') -ceq 'Installation,Managed,MCP,Player,Studio') "runtime and installation tests for $change"
+}
+Assert-Rule (((Get-CosmicSuite 'Highline') -ne (Get-CosmicSuite 'Moonwake'))) 'specific game selection'
+foreach ($game in 'Orbit','Highline','Moonwake','Meridian','Relay','Switchyard','MarbleRack') {
+    $suite=@(Select-CosmicSuites @("Samples/Games/$game/Edited.cs"))
+    $graph=Get-CosmicGraph (Get-CosmicSuite $game)
+    Assert-Rule ($suite.Count -eq 1 -and $suite[0] -eq $game -and $graph.Player -and
+        ($graph.Managed.Values -like "Samples/Games/$game/*")) "game-specific tests for $game"
+}
+Assert-Rule (((Select-CosmicSuites @('Engine/Version.json')) -join ',') -ceq 'Installation,Managed') 'installer and script compatibility versions'
+Assert-Rule (((Select-CosmicSuites @('Tests/Managed/TestAssets/SampleRecording.cs')) -join ',') -ceq 'Managed,Studio') 'sample recording checks in both hosts'
+foreach ($path in 'Tools/PackageManaged.ps1','Tools/PackageStudio.ps1','Tools/StudioInfo.ps1','Tests/Compatibility.py',
+                  'Tools/Authoring/Compatibility/ProjectInventory.cs') {
+    Assert-Rule ((Select-CosmicSuites @($path)) -eq 'Installation') "installation checks for $path"
+}
+Assert-Rule ((Select-CosmicSuites @('Tools/PackageRenderer.ps1')) -eq 'SDK') 'external SDK consumers'
+Assert-Rule (!(Get-CosmicGraph BuiltGame).Native.Count) 'exported game launches without a source build'
 Assert-Rule ((Select-CosmicSuites @('Player/Recording/Film.cpp')) -eq 'Recorder') 'recorder change'
 Assert-Rule ((Select-CosmicSuites @('Tools/MCP/Program.cs')) -eq 'MCP') 'agent host change'
 $probe=Get-CosmicGraph (Get-CosmicSuite 'Performance')
 Assert-Rule ($probe.Native.Count -eq 1 -and $probe.Native.Core.Count -eq 1 -and
     $probe.Native.Core[0] -eq 'CosmicTelemetryTests' -and !$probe.Managed.Count) 'CPU-only performance target'
+Assert-Rule (((Select-CosmicSuites @('Engine/Core/FailureLayout.inc')) -join ',') -eq 'Core,Performance') 'journal protocol changes'
+Assert-Rule ((Select-CosmicSuites @('Tests/PlayerJournal.py')) -eq 'Player') 'journal in an exported Player'
 $telemetry=@(Select-CosmicSuites @('Engine/Core/Telemetry.cpp','Engine/Core/FailureJournal.hpp','Tests/Telemetry.cpp'))
 Assert-Rule (($telemetry -join ',') -eq 'Core,Performance') 'recorder changes include the comparison controls'
 $performance=@(Select-CosmicSuites @('Tools/Performance/Trace.py','Tests/TravelComparison.py','Tests/StartupComparison.py',

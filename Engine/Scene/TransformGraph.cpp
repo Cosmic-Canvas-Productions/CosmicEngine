@@ -68,7 +68,7 @@ void validate(const glm::mat4& pose) {
     if (_mm_movemask_ps(_mm_cmpeq_ps(row,_mm_set_ps(1,0,0,0))) != 15)
         throw std::invalid_argument("Non-affine scene transform");
     // NaN and infinity are exactly the binary32 values with every
-    // exponent bit set. Inspect all lanes before testing the determinant.
+    // exponent bit set. Inspect every lane of each affine matrix.
     const auto invalid = [](const glm::vec4& v) {
         const auto exponent = _mm_set1_epi32(0x7f800000);
         const auto bits = std::bit_cast<__m128i>(v);
@@ -89,9 +89,10 @@ void validate(const glm::mat4& pose) {
     if (!finite(pose[0]) || !finite(pose[1]) || !finite(pose[2]) || !finite(pose[3]))
         throw std::invalid_argument("Nonfinite scene transform");
 #endif
-    const auto determinant = glm::determinant(glm::mat3(pose));
-    if (!std::isfinite(determinant) || determinant == 0)
-        throw std::invalid_argument("Non-invertible scene transform");
+    // This graph composes forward maps. Validate the composed entries,
+    // not their volume. Even a well-conditioned change of units can have
+    // a determinant outside the float range. Inverse users validate
+    // invertibility separately, and a zero scale is a legal forward map.
 }
 } // namespace
 
@@ -598,8 +599,17 @@ Entity TransformGraph::parent(Entity entity) const {
 
 std::vector<uint32_t> TransformGraph::subtree(Entity entity) const {
     std::vector<uint32_t> result{require(entity)};
-    for (size_t i = 0; i < result.size(); ++i)
+    for (size_t i = 0; i < result.size(); ++i) {
+        const auto first=result.size();
         for (auto child = links[result[i]].first; child != none; child = links[child].next) result.push_back(child);
+        // attach() prepends for constant-time hierarchy edits. Copies and
+        // prefabs must follow the document's sibling order, also after
+        // a reparent places an older slot at the head of the linked list.
+        if (result.size()-first<2) continue;
+        auto siblings=std::span(result).subspan(first);
+        std::ranges::reverse(siblings);
+        if (unorderedPairs && !std::ranges::is_sorted(siblings)) std::ranges::sort(siblings);
+    }
     return result;
 }
 

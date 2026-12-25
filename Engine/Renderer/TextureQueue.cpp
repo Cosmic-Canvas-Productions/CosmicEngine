@@ -4,7 +4,6 @@
 #include <Renderer/Visibility.hpp>
 
 #include <algorithm>
-#include <bit>
 #include <cmath>
 #include <cstring>
 #include <numeric>
@@ -20,7 +19,7 @@ constexpr uint32_t halfAddress = 1u << 23;
 using Detail = TextureDetail;
 
 bool compatible(uint32_t side, uint32_t tail) {
-    return side && side <= 65536 && tail && !(side%tail) && std::has_single_bit(side/tail);
+    return mips::contains(side,tail);
 }
 
 // Size of the visible footprint in output pixels. Clip the projected
@@ -41,13 +40,37 @@ float coverage(const glm::mat4& m, Bounds box, uint32_t width, uint32_t height) 
 }
 } // namespace
 
-TextureQueue::TextureQueue(const TextureSource& source, uint32_t layers, uint32_t baseSide, uint32_t mapSide)
+TextureQueue::TextureQueue(const TextureSource& source, uint32_t layers, uint32_t baseSide, uint32_t mapSide,
+                           std::span<const uint32_t> working,uint32_t arrayLimit)
     : input(source) {
     if (!layers || layers >= (1u<<24) || !input.read || !compatible(input.colorSide,baseSide) ||
         !compatible(input.surfaceSide,mapSide) || input.bytesPerFrame < 4*std::max(input.colorSide,input.surfaceSide))
         throw std::invalid_argument("Invalid streaming texture sizes, source or upload row budget");
     if (input.pinned.size() > layers || (!compressed() && input.encoding != TextureEncoding::RGBA8))
         throw std::invalid_argument("Invalid pinned layer count or material texture encoding");
+    if (!working.empty() && working.size()!=layers)
+        throw std::invalid_argument("Invalid working layer map");
+    // Omit already-resident native mip chains from the detail auction.
+    // Keep logical IDs for hints, priority queries, coverage and feedback.
+    state.resize(layers);
+    rank.reserve(layers);
+    for (uint32_t i=0;i<layers;++i) {
+        if (working.empty() || working[i]!=none) rank.push_back(i);
+        else {
+            state[i].pinned=true;
+            state[i].held=Detail::Full;
+        }
+    }
+    if (!working.empty()) {
+        std::vector<bool> seen(layers);
+        std::erase_if(input.pinned,[&](uint32_t index) {
+            if (index>=layers || seen[index]) throw std::invalid_argument("Invalid or duplicate pinned texture");
+            seen[index]=true;
+            return working[index]==none;
+        });
+    }
+    const auto raw=std::max(1u,uint32_t(rank.size()));
+    if (raw>arrayLimit) throw std::invalid_argument("Too many working texture layers");
     uint64_t pair{};
     info.encoding = input.encoding;
     if (compressed()) {
@@ -73,35 +96,32 @@ TextureQueue::TextureQueue(const TextureSource& source, uint32_t layers, uint32_
                                            : mips::chainBytes(input.colorSide/2)+mips::chainBytes(input.surfaceSide/2);
         // Keep the entire set at full detail when it fits. Half slots
         // never contain a pin or an extra copy of a published full pair.
-        if (available/pair < layers) {
-            const auto eligible = layers-info.pinned;
+        if (available/pair < raw) {
+            const auto eligible = raw-info.pinned;
             info.halfSlots = uint32_t(std::min<uint64_t>(eligible,input.halfBudgetBytes/halfPair));
             if (!info.halfSlots || (info.halfSlots < eligible && info.halfSlots < 2))
                 throw std::invalid_argument("Intermediate texture budget needs a visible slot and a replacement");
             info.halfBytes = info.halfSlots*halfPair;
         }
     }
-    info.slots = uint32_t(std::min<uint64_t>(layers,(available-info.halfBytes)/pair));
-    if (!info.slots || (info.slots < layers && info.slots < 2))
+    info.slots = uint32_t(std::min<uint64_t>(raw,(available-info.halfBytes)/pair));
+    if (!info.slots || (info.slots < raw && info.slots < 2))
         throw std::invalid_argument("Texture detail budget needs one visible slot and a spare for replacements");
-    info.capacity = info.slots-uint32_t(info.slots < layers);
+    info.capacity = info.slots-uint32_t(info.slots < raw);
     if (info.pinned > info.capacity)
         throw std::invalid_argument("Pinned texture set exceeds the streaming pool");
     if (info.halfSlots) {
         const auto halfPair = info.halfBytes/info.halfSlots;
-        info.halfSlots = std::min(info.halfSlots,layers-info.capacity+1);
-        info.halfCapacity = std::min(layers-info.capacity,info.halfSlots-uint32_t(info.halfSlots < layers-info.pinned));
+        info.halfSlots = std::min(info.halfSlots,raw-info.capacity+1);
+        info.halfCapacity = std::min(raw-info.capacity,info.halfSlots-uint32_t(info.halfSlots < raw-info.pinned));
         info.halfBytes = halfPair*info.halfSlots;
         halfOwners.resize(info.halfSlots,none);
     }
     info.resident = info.pinned;
     info.detailBytes = pair*info.slots+info.coverageBytes+info.halfBytes;
-    info.fallbackBytes = (mips::chainBytes(baseSide)+mips::chainBytes(mapSide))*layers;
+    info.fallbackBytes = (mips::chainBytes(baseSide)+mips::chainBytes(mapSide))*raw;
     info.revision = 1;
-    state.resize(layers);
     gpu.resize(layers);
-    rank.resize(layers);
-    std::iota(rank.begin(),rank.end(),0u);
     owners.resize(info.slots,none);
     // Negative indices select the permanent low-resolution array.
     for (unsigned i = 0; i < layers; ++i) gpu[i] = -float(i+1u);
@@ -115,7 +135,7 @@ TextureQueue::TextureQueue(const TextureSource& source, uint32_t layers, uint32_
         gpu[layer] = float(slot);
     }
     info.wanted = info.pinned;
-    if (info.capacity > info.pinned || info.halfCapacity) {
+    if (!rank.empty() && (info.capacity > info.pinned || info.halfCapacity)) {
         pixels.resize(size_t(imageBytes(input.colorSide)+imageBytes(input.surfaceSide)));
         thread = std::jthread([this](std::stop_token stop) { worker(stop); });
     }
@@ -153,7 +173,7 @@ void TextureQueue::validate(std::span<const SceneMaterial> materials, std::span<
         const float x = m.parameters.x;
         if (!(x >= 0 && x < float(state.size()) && x == std::floor(x)))
             throw std::invalid_argument("Invalid logical texture layer");
-        if (m.alphaCutoff > 0 && !state[uint32_t(x)].pinned)
+        if ((m.animatedCutoff || m.alphaCutoff>0) && !state[uint32_t(x)].pinned)
             throw std::invalid_argument("Cutout coverage requires a pinned full-resolution texture");
     }
     for (const auto& h : hints)
@@ -164,6 +184,7 @@ void TextureQueue::validate(std::span<const SceneMaterial> materials, std::span<
 bool Feedback::applies(const RenderScene& world, const View& view) const {
     if (!scene || scene != world.id() || topology != world.topologyRevision() ||
         visibility != world.visibilityRevision() || view.cut ||
+        viewport!=view.viewport || camera.projection!=view.camera().projection ||
         !samples || pixels <= 0 || !camera.valid()) return false;
     const auto a = glm::normalize(view.target-view.eye);
     const auto b = glm::normalize(camera.target-camera.eye);
@@ -174,7 +195,7 @@ bool Feedback::applies(const RenderScene& world, const View& view) const {
 
 void Feedback::integrate(const CameraPose& pose, bool reset) {
     if (finest.size() != weights.size()) throw std::invalid_argument("Inconsistent texture footprint count");
-    const bool start = reset || !camera.valid() || estimate.size() != weights.size();
+    const bool start = reset || !camera.valid() || camera.projection!=pose.projection || estimate.size() != weights.size();
     if (start) {
         estimate.assign(weights.size(),glm::vec2(0));
         observations = 0;

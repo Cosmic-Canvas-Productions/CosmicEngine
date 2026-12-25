@@ -42,11 +42,13 @@ function Get-CosmicNativePlan($Graph,[string] $Area) {
             # Keep the existing graph on an incremental host request. Targets still
             # select only their prerequisites. Configure explicitly to narrow it.
             $keep = $Command -ne 'Configure'
-            $art = $Sponza -or $Graph.Name -eq 'Sponza' -or ($keep -and $old.COSMIC_SPONZA -eq 'ON')
-            if ($Graph.Samples -or $art -or ($keep -and $old.COSMIC_BUILD_SAMPLES -eq 'ON')) {
+            $art = $Sponza -or $Graph.Name -eq 'Sponza' -or
+                ($keep -and $old['COSMIC_SPONZA'] -eq 'ON' -and [IO.File]::Exists("$($old['SPONZA_DIR'])/NewSponza_Main_Yup_003.fbx"))
+            if ($Graph.Samples -or $art -or ($keep -and $old['COSMIC_BUILD_SAMPLES'] -eq 'ON' -and [IO.Directory]::Exists("$repo/Samples"))) {
                 $flags.COSMIC_BUILD_SAMPLES='ON'
             }
             $flags.COSMIC_DESKTOP_HOSTS='ON'
+            $flags.COSMIC_SDK_EXAMPLES=if ($Command -eq 'Package' -and $IncludeExamples) {'ON'} else {'OFF'}
             $flags.COSMIC_SPONZA=if ($art) {'ON'} else {'OFF'}
             if ($SponzaSource) { $flags.SPONZA_DIR=$SponzaSource.Replace('\','/') }
             if ($flags.COSMIC_BUILD_SAMPLES -eq 'ON') { $flags.COSMIC_COOK_BC7=$flags.COSMIC_SPONZA }
@@ -70,12 +72,13 @@ function Invoke-CosmicNative($Plan,[switch] $ConfigureOnly) {
     Invoke-CosmicCommand cmake $options
 }
 
-function Get-CosmicPackages {
+function Get-CosmicPackages([switch]$AuthoringOnly) {
     $source = Join-Path $paths.Cache 'Dependencies/NuGet'
     $inventory = Get-Content -LiteralPath "$repo/Dependencies/Inputs.json" -Raw | ConvertFrom-Json -AsHashtable
     $complete = $true
     foreach ($key in $inventory.Keys) {
         if (!$key.StartsWith('NuGet/')) { continue }
+        if ($AuthoringOnly -and $inventory[$key].consumer -ne 'Authoring') { continue }
         $file = Join-Path $paths.Cache "Dependencies/$key"
         if (!(Test-Path -LiteralPath $file -PathType Leaf)) {
             if ($Offline) { throw "Missing pinned offline package $file" }
@@ -98,7 +101,7 @@ function Copy-CosmicBinary([string] $InputFile,[string] $Destination) {
 
 function Invoke-CosmicManaged($Graph) {
     if (!$Graph.Managed.Count) { return }
-    $packages = if ($Graph.Headless -or $Graph.Studio) { Get-CosmicPackages } else { $repo }
+    $packages = if ($Graph.Headless -or $Graph.Studio) { Get-CosmicPackages -AuthoringOnly:(!$Graph.Studio) } else { $repo }
     foreach ($key in $Graph.Managed.Keys) {
         $file = Join-Path $repo $Graph.Managed[$key]
         $options = @('build',$file,'--configuration',$Configuration,'--source',$packages,'-m:1',
@@ -111,7 +114,7 @@ function Invoke-CosmicManaged($Graph) {
         $dest = "$($paths.Managed)/bin/$key/$managedConfig"
         $hostName = switch ($key) {
             'Cosmic.Player' { 'CosmicOrbitHost' }
-            { $_ -in 'Cosmic.Studio','Cosmic.StudioChecks' } { 'CosmicStudioHost' }
+            { $_ -in 'Cosmic.Studio','Cosmic.StudioChecks','Cosmic.OrbitChecks' } { 'CosmicStudioHost' }
             { $_ -in 'Cosmic.Tools','Cosmic.Checks','Cosmic.MCP' } { 'CosmicNative' }
         }
         if ($hostName) {
@@ -123,7 +126,14 @@ function Invoke-CosmicManaged($Graph) {
             }
             if ($key -ne 'Cosmic.Player' -and $key -ne 'Cosmic.Checks') {
                 Copy-CosmicBinary "$native/$nativeConfig/CosmicImport.exe" "$dest/CosmicImport.exe"
+                if ((Get-FileHash -LiteralPath "$dest/CosmicImport.exe").Hash -ne
+                    (Get-FileHash -LiteralPath "$native/$nativeConfig/CosmicImport.exe").Hash) {
+                    throw "Mismatched importer staged for $key"
+                }
             }
+            Invoke-CosmicCommand pwsh @('-NoProfile','-File',"$repo/Tools/Build/ValidateHosts.ps1",
+                '-HostName',$key,'-Directory',$dest,'-ExpectedNative',"$native/$nativeConfig/$hostName.dll",
+                '-Report',"$($paths.Reports)/$id-$key.json")
         }
         if ($key -eq 'Switchyard.Game') {
             Copy-CosmicBinary "$($paths.Switchyard)/$nativeConfig/Switchyard.dll" "$dest/Switchyard.dll"
@@ -134,7 +144,7 @@ function Invoke-CosmicManaged($Graph) {
         Invoke-CosmicCommand cmake @('--install',$paths.Desktop,'--config',$nativeConfig,'--component','CosmicGameData','--prefix',$paths.Managed)
         if ($Graph.Physics) { Copy-CosmicBinary "$($paths.Physics)/Jolt.txt" "$($paths.Managed)/licenses/Jolt.txt" }
         $identities = @(foreach ($key in $Graph.Managed.Keys) {
-            if ($key -in 'Cosmic.Player','Cosmic.Studio','Cosmic.Tools','Cosmic.MCP') {
+            if ($key -in 'Cosmic.Player','Cosmic.Studio','Cosmic.Tools','Cosmic.MCP','Cosmic.Checks','Cosmic.StudioChecks','Cosmic.OrbitChecks') {
                 (Get-FileHash -LiteralPath "$($paths.Managed)/bin/$key/$managedConfig/Cosmic.dll").Hash
             }
         })

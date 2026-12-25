@@ -1,0 +1,599 @@
+; FBX 7.4.0 project file
+; Centimetre light attributes. Shared placements, mixed modes, shifted times, no geometry.
+FBXHeaderExtension: {
+    FBXHeaderVersion: 1003
+    FBXVersion: 7400
+}
+GlobalSettings: {
+    Properties70: {
+        P: "UnitScaleFactor", "double", "Number", "",1
+        P: "OriginalUnitScaleFactor", "double", "Number", "",100
+    }
+}
+Objects: {
+    NodeAttribute: 10, "NodeAttribute::Framed", "Light" {
+        TypeFlags: "Light"
+        Properties70: {
+            P: "LightType", "enum", "", "A",2
+            P: "Color", "Color", "", "A",2,0.6,0.25
+            P: "ShadowColor", "Color", "", "A",0.125,0.5,0.625
+            P: "Fog", "double", "", "A",45
+            P: "DrawVolumetricLight", "bool", "", "A",0
+            P: "EnableBarnDoor", "bool", "", "A",1
+            P: "LeftBarnDoor", "float", "", "A",-5
+            P: "RightBarnDoor", "float", "", "A",24
+            P: "TopBarnDoor", "float", "", "A",31
+            P: "BottomBarnDoor", "float", "", "A",42
+            P: "Intensity", "double", "", "A",0
+            P: "CastLight", "bool", "", "A",1
+            P: "CastShadows", "bool", "", "A",0
+            P: "DecayType", "enum", "", "A",2
+            P: "DecayStart", "double", "", "A",25
+            P: "EnableNearAttenuation", "bool", "", "A",1
+            P: "EnableFarAttenuation", "bool", "", "A",0
+            P: "NearAttenuationStart", "double", "", "A",50
+            P: "NearAttenuationEnd", "double", "", "A",100
+            P: "FarAttenuationStart", "double", "", "A",400
+            P: "FarAttenuationEnd", "double", "", "A",800
+            P: "InnerAngle", "double", "", "A",30
+            P: "OuterAngle", "double", "", "A",60
+        }
+    }
+    Model: 11, "Model::Framed", "Light" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",11,0,25
+        }
+    }
+    Model: 12, "Model::Twin", "Light" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",12,0,25
+        }
+    }
+    NodeAttribute: 20, "NodeAttribute::Panel", "Light" {
+        TypeFlags: "Light"
+        Properties70: {
+            P: "LightType", "enum", "", "A",3
+            P: "AreaLightShape", "enum", "", "A",0
+            P: "InnerAngle", "double", "", "A",30
+            P: "OuterAngle", "double", "", "A",170
+            P: "DrawGroundProjection", "bool", "", "A",1
+            P: "DrawFrontFacingVolumetricLight", "bool", "", "A",0
+            P: "ShadowColor", "Color", "", "A",0.125,0.5,0.625
+            P: "Fog", "double", "", "A",45
+            P: "DrawVolumetricLight", "bool", "", "A",0
+            P: "EnableBarnDoor", "bool", "", "A",1
+            P: "LeftBarnDoor", "float", "", "A",-5
+            P: "RightBarnDoor", "float", "", "A",24
+            P: "TopBarnDoor", "float", "", "A",31
+            P: "BottomBarnDoor", "float", "", "A",42
+            P: "DecayStart", "double", "", "A",25
+            P: "CastShadows", "bool", "", "A",1
+        }
+    }
+    Model: 21, "Model::Panel", "Light" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",21,0,25
+            P: "Lcl Rotation", "Lcl Rotation", "", "A",4,12,37
+        }
+    }
+    NodeAttribute: 80, "NodeAttribute::Switch", "Light" {
+        TypeFlags: "Light"
+        Properties70: {
+            P: "LightType", "enum", "", "A",0
+            P: "AreaLightShape", "enum", "", "A",1
+            P: "InnerAngle", "double", "", "A",140
+            P: "OuterAngle", "double", "", "A",280
+        }
+    }
+    Model: 81, "Model::Switch", "Light" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",27,3,25
+            P: "Lcl Scaling", "Lcl Scaling", "", "A",2,3,4
+        }
+    }
+    NodeAttribute: 30, "NodeAttribute::Legacy", "Light" {
+        TypeFlags: "Light"
+        Properties70: {
+            P: "LightType", "enum", "", "A",2
+            P: "HotSpot", "double", "", "A",190
+            P: "ConeAngle", "double", "", "A",240
+        }
+    }
+    Model: 31, "Model::Legacy", "Light" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",31,0,25
+        }
+    }
+    NodeAttribute: 40, "NodeAttribute::Closed", "Light" {
+        TypeFlags: "Light"
+        Properties70: {
+            P: "LightType", "enum", "", "A",2
+            P: "InnerAngle", "double", "", "A",0
+            P: "OuterAngle", "double", "", "A",0
+        }
+    }
+    Model: 41, "Model::Closed", "Light" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",41,0,25
+        }
+    }
+    NodeAttribute: 50, "NodeAttribute::Default", "Light" {
+        TypeFlags: "Light"
+        Properties70: {
+            P: "LightType", "enum", "", "A",2
+        }
+    }
+    Model: 51, "Model::Default", "Light" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",51,0,25
+        }
+    }
+    NodeAttribute: 60, "NodeAttribute::Hard", "Light" {
+        TypeFlags: "Light"
+        Properties70: {
+            P: "LightType", "enum", "", "A",2
+            P: "InnerAngle", "double", "", "A",32
+            P: "OuterAngle", "double", "", "A",32
+        }
+    }
+    Model: 61, "Model::SharedHead", "Light" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",61,0,25
+        }
+    }
+    NodeAttribute: 70, "NodeAttribute::Distant", "Light" {
+        TypeFlags: "Light"
+        Properties70: {
+            P: "LightType", "enum", "", "A",1
+            P: "CastShadows", "bool", "", "A",0
+        }
+    }
+    AnimationStack: 100, "AnimStack::Lighting", "" {
+        Properties70: {
+            P: "LocalStart", "KTime", "Time", "",-23093079000
+            P: "LocalStop", "KTime", "Time", "",46186158000
+        }
+    }
+    AnimationLayer: 101, "AnimLayer::Pass", "" {
+        Properties70: {
+            P: "Weight", "Number", "", "A",100
+            P: "BlendMode", "enum", "", "",0
+        }
+    }
+    AnimationCurveNode: 201, "AnimCurveNode::Color", "" {
+        Properties70: {
+            P: "d|X", "Number", "", "A",0.1
+            P: "d|Y", "Number", "", "A",0.6
+            P: "d|Z", "Number", "", "A",0.25
+        }
+    }
+    AnimationCurve: 202, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 0,3.75,0,1 }
+        KeyAttrFlags: *4 { a: 50334728,2,4,4 }
+        KeyAttrDataFloat: *16 { a: 1073741824,-1082130432,327681000,0,0,0,0,0,0,0,0,0,0,0,0,0 }
+        KeyAttrRefCount: *4 { a: 1,1,1,1 }
+    }
+    AnimationCurve: 203, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 1,0.5,0.75,0.25 }
+        KeyAttrFlags: *1 { a: 2 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurveNode: 204, "AnimCurveNode::Intensity", "" {
+        Properties70: {
+            P: "d|Intensity", "Number", "", "A",0
+        }
+    }
+    AnimationCurve: 205, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 0,300,450,0 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurveNode: 206, "AnimCurveNode::InnerAngle", "" {
+        Properties70: {
+            P: "d|InnerAngle", "Number", "", "A",0
+        }
+    }
+    AnimationCurve: 207, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 0,45,120,240 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurveNode: 208, "AnimCurveNode::OuterAngle", "" {
+        Properties70: {
+            P: "d|OuterAngle", "Number", "", "A",0
+        }
+    }
+    AnimationCurve: 209, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 0,45,180,270 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurveNode: 210, "AnimCurveNode::DecayType", "" {
+        Properties70: {
+            P: "d|DecayType", "Number", "", "A",0
+        }
+    }
+    AnimationCurve: 211, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 0,1,2,3 }
+        KeyAttrFlags: *1 { a: 2 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurveNode: 212, "AnimCurveNode::CastShadows", "" {
+        Properties70: {
+            P: "d|CastShadows", "Number", "", "A",0
+        }
+    }
+    AnimationCurve: 213, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 1,0,1,0 }
+        KeyAttrFlags: *1 { a: 2 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurveNode: 214, "AnimCurveNode::CastLight", "" {
+        Properties70: {
+            P: "d|CastLight", "Number", "", "A",0
+        }
+    }
+    AnimationCurve: 215, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 1,1,0,1 }
+        KeyAttrFlags: *1 { a: 2 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurveNode: 216, "AnimCurveNode::EnableNearAttenuation", "" {
+        Properties70: {
+            P: "d|EnableNearAttenuation", "Number", "", "A",0
+        }
+    }
+    AnimationCurve: 217, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 0,1,0,1 }
+        KeyAttrFlags: *1 { a: 2 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurveNode: 218, "AnimCurveNode::EnableFarAttenuation", "" {
+        Properties70: {
+            P: "d|EnableFarAttenuation", "Number", "", "A",0
+        }
+    }
+    AnimationCurve: 219, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 1,0,0,1 }
+        KeyAttrFlags: *1 { a: 2 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurveNode: 220, "AnimCurveNode::DecayStart", "" {
+        Properties70: {
+            P: "d|DecayStart", "Number", "", "A",0
+        }
+    }
+    AnimationCurve: 221, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 10,20,25,30 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurveNode: 222, "AnimCurveNode::NearAttenuationStart", "" {
+        Properties70: {
+            P: "d|NearAttenuationStart", "Number", "", "A",0
+        }
+    }
+    AnimationCurve: 223, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 10,16,24,30 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurveNode: 224, "AnimCurveNode::NearAttenuationEnd", "" {
+        Properties70: {
+            P: "d|NearAttenuationEnd", "Number", "", "A",0
+        }
+    }
+    AnimationCurve: 225, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 50,60,70,80 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurveNode: 226, "AnimCurveNode::FarAttenuationStart", "" {
+        Properties70: {
+            P: "d|FarAttenuationStart", "Number", "", "A",0
+        }
+    }
+    AnimationCurve: 227, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 250,360,470,580 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurveNode: 228, "AnimCurveNode::FarAttenuationEnd", "" {
+        Properties70: {
+            P: "d|FarAttenuationEnd", "Number", "", "A",0
+        }
+    }
+    AnimationCurve: 229, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 900,940,990,1000 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurveNode: 230, "AnimCurveNode::AreaLightShape", "" {
+        Properties70: {
+            P: "d|AreaLightShape", "Number", "", "A",0
+        }
+    }
+    AnimationCurve: 231, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 0,1,0,1 }
+        KeyAttrFlags: *1 { a: 2 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+    AnimationCurveNode: 240, "AnimCurveNode::LightType", "" {
+        Properties70: {
+            P: "d|LightType", "Number", "", "A",3
+        }
+    }
+    AnimationCurveNode: 242, "AnimCurveNode::InnerAngle", "" {
+        Properties70: {
+            P: "d|InnerAngle", "Number", "", "A",30
+        }
+    }
+    AnimationCurveNode: 244, "AnimCurveNode::OuterAngle", "" {
+        Properties70: {
+            P: "d|OuterAngle", "Number", "", "A",170
+        }
+    }
+    AnimationCurveNode: 246, "AnimCurveNode::DecayStart", "" {
+        Properties70: {
+            P: "d|DecayStart", "Number", "", "A",25
+        }
+    }
+    AnimationCurveNode: 250, "AnimCurveNode::LightType", "" {
+        Properties70: {
+            P: "d|LightType", "Number", "", "A",0
+        }
+    }
+    AnimationCurve: 241, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *7 { a: -23093079000,-11546539500,0,11546539500,23093079000,34639618500,46186158000 }
+        KeyValueFloat: *7 { a: 0,1,2,3,3,4,0 }
+        KeyAttrFlags: *1 { a: 2 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 7 }
+    }
+    AnimationCurveNode: 260, "AnimCurveNode::ShadowColor", "" {
+        Properties70: {
+            P: "d|X", "Number", "", "A",0.125
+            P: "d|Y", "Number", "", "A",0.5
+            P: "d|Z", "Number", "", "A",0.625
+        }
+    }
+    AnimationCurveNode: 261, "AnimCurveNode::Fog", "" {
+        Properties70: {
+            P: "d|Fog", "Number", "", "A",45
+        }
+    }
+    AnimationCurveNode: 262, "AnimCurveNode::DrawVolumetricLight", "" {
+        Properties70: {
+            P: "d|DrawVolumetricLight", "Number", "", "A",0
+        }
+    }
+    AnimationCurveNode: 263, "AnimCurveNode::EnableBarnDoor", "" {
+        Properties70: {
+            P: "d|EnableBarnDoor", "Number", "", "A",1
+        }
+    }
+    AnimationCurveNode: 264, "AnimCurveNode::LeftBarnDoor", "" {
+        Properties70: {
+            P: "d|LeftBarnDoor", "Number", "", "A",-5
+        }
+    }
+    AnimationCurveNode: 265, "AnimCurveNode::RightBarnDoor", "" {
+        Properties70: {
+            P: "d|RightBarnDoor", "Number", "", "A",24
+        }
+    }
+    AnimationCurveNode: 266, "AnimCurveNode::TopBarnDoor", "" {
+        Properties70: {
+            P: "d|TopBarnDoor", "Number", "", "A",31
+        }
+    }
+    AnimationCurveNode: 267, "AnimCurveNode::BottomBarnDoor", "" {
+        Properties70: {
+            P: "d|BottomBarnDoor", "Number", "", "A",42
+        }
+    }
+    AnimationCurveNode: 271, "AnimCurveNode::DrawGroundProjection", "" {
+        Properties70: {
+            P: "d|DrawGroundProjection", "Number", "", "A",1
+        }
+    }
+    AnimationCurveNode: 272, "AnimCurveNode::DrawFrontFacingVolumetricLight", "" {
+        Properties70: {
+            P: "d|DrawFrontFacingVolumetricLight", "Number", "", "A",0
+        }
+    }
+    AnimationCurve: 269, "AnimCurve::", "" {
+        Default: -5
+        KeyVer: 4008
+        KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: -8,12,25,40 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 4 }
+    }
+}
+Connections: {
+    C: "OO",80,81
+    C: "OO",81,0
+    C: "OO",10,11
+    C: "OO",11,0
+    C: "OO",10,12
+    C: "OO",12,0
+    C: "OO",20,21
+    C: "OO",21,0
+    C: "OO",30,31
+    C: "OO",31,0
+    C: "OO",40,41
+    C: "OO",41,0
+    C: "OO",50,51
+    C: "OO",51,0
+    C: "OO",60,61
+    C: "OO",61,0
+    C: "OO",70,61
+    C: "OO",101,100
+    C: "OO",201,101
+    C: "OP",201,10,"Color"
+    C: "OP",202,201,"d|X"
+    C: "OP",203,201,"d|Y"
+    C: "OO",204,101
+    C: "OP",204,10,"Intensity"
+    C: "OP",205,204,"d|Intensity"
+    C: "OO",206,101
+    C: "OP",206,10,"InnerAngle"
+    C: "OP",207,206,"d|InnerAngle"
+    C: "OO",208,101
+    C: "OP",208,10,"OuterAngle"
+    C: "OP",209,208,"d|OuterAngle"
+    C: "OO",210,101
+    C: "OP",210,10,"DecayType"
+    C: "OP",211,210,"d|DecayType"
+    C: "OO",212,101
+    C: "OP",212,10,"CastShadows"
+    C: "OP",213,212,"d|CastShadows"
+    C: "OO",214,101
+    C: "OP",214,10,"CastLight"
+    C: "OP",215,214,"d|CastLight"
+    C: "OO",216,101
+    C: "OP",216,10,"EnableNearAttenuation"
+    C: "OP",217,216,"d|EnableNearAttenuation"
+    C: "OO",218,101
+    C: "OP",218,10,"EnableFarAttenuation"
+    C: "OP",219,218,"d|EnableFarAttenuation"
+    C: "OO",220,101
+    C: "OP",220,10,"DecayStart"
+    C: "OP",221,220,"d|DecayStart"
+    C: "OO",222,101
+    C: "OP",222,10,"NearAttenuationStart"
+    C: "OP",223,222,"d|NearAttenuationStart"
+    C: "OO",224,101
+    C: "OP",224,10,"NearAttenuationEnd"
+    C: "OP",225,224,"d|NearAttenuationEnd"
+    C: "OO",226,101
+    C: "OP",226,10,"FarAttenuationStart"
+    C: "OP",227,226,"d|FarAttenuationStart"
+    C: "OO",228,101
+    C: "OP",228,10,"FarAttenuationEnd"
+    C: "OP",229,228,"d|FarAttenuationEnd"
+    C: "OO",230,101
+    C: "OP",230,20,"AreaLightShape"
+    C: "OP",231,230,"d|AreaLightShape"
+    C: "OO",240,101
+    C: "OP",240,20,"LightType"
+    C: "OP",241,240,"d|LightType"
+    C: "OO",242,101
+    C: "OP",242,20,"InnerAngle"
+    C: "OP",207,242,"d|InnerAngle"
+    C: "OO",244,101
+    C: "OP",244,20,"OuterAngle"
+    C: "OP",209,244,"d|OuterAngle"
+    C: "OO",246,101
+    C: "OP",246,20,"DecayStart"
+    C: "OP",221,246,"d|DecayStart"
+    C: "OO",250,101
+    C: "OP",250,80,"LightType"
+    C: "OP",241,250,"d|LightType"
+    C: "OO",260,101
+    C: "OP",260,20,"ShadowColor"
+    C: "OP",203,260,"d|X"
+    C: "OP",231,260,"d|Y"
+    C: "OO",261,101
+    C: "OP",261,20,"Fog"
+    C: "OP",221,261,"d|Fog"
+    C: "OO",262,101
+    C: "OP",262,20,"DrawVolumetricLight"
+    C: "OP",215,262,"d|DrawVolumetricLight"
+    C: "OO",263,101
+    C: "OP",263,20,"EnableBarnDoor"
+    C: "OP",217,263,"d|EnableBarnDoor"
+    C: "OO",264,101
+    C: "OP",264,20,"LeftBarnDoor"
+    C: "OP",269,264,"d|LeftBarnDoor"
+    C: "OO",265,101
+    C: "OP",265,20,"RightBarnDoor"
+    C: "OP",221,265,"d|RightBarnDoor"
+    C: "OO",266,101
+    C: "OP",266,20,"TopBarnDoor"
+    C: "OP",223,266,"d|TopBarnDoor"
+    C: "OO",267,101
+    C: "OP",267,20,"BottomBarnDoor"
+    C: "OP",225,267,"d|BottomBarnDoor"
+    C: "OO",271,101
+    C: "OP",271,20,"DrawGroundProjection"
+    C: "OP",217,271,"d|DrawGroundProjection"
+    C: "OO",272,101
+    C: "OP",272,20,"DrawFrontFacingVolumetricLight"
+    C: "OP",215,272,"d|DrawFrontFacingVolumetricLight"
+}

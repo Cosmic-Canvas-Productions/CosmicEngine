@@ -5,16 +5,18 @@ using System.Text.Json.Serialization;
 namespace Cosmic.Tools;
 
 internal sealed record WindowsProfile(string Name,bool RequireSaved,bool RequireAudio,uint MinimumLevels,uint MaximumMiB,
-    GameStreaming? Streaming)
+    GameStreaming? Streaming,bool VerifyStartup=false,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] GameWindow? Window=null)
 {
     internal void Validate()
     {
         if (string.IsNullOrWhiteSpace(Name) || Name.Length>64 || Name!=Name.Trim() ||
             Name.Any(c=>char.IsControl(c) || "<>:\"|?*/\\".Contains(c)) || Name is "." or "..")
             throw new InvalidDataException("Choose a profile name of 1–64 characters without path separators or reserved symbols.");
-        if (MinimumLevels>4096 || MaximumMiB>1_048_576)
-            throw new InvalidDataException("Use up to 4,096 additional levels and a size ceiling up to 1 TiB.");
+        if (MinimumLevels>LevelLibrary.MaximumLevels || MaximumMiB>1_048_576)
+            throw new InvalidDataException($"Use up to {LevelLibrary.MaximumLevels} additional levels and a size ceiling up to 1 TiB.");
         Streaming?.Validate();
+        Window?.Validate();
     }
 
     internal string? Problem(ExportInputs plan)
@@ -23,7 +25,7 @@ internal sealed record WindowsProfile(string Name,bool RequireSaved,bool Require
         if (MinimumLevels>plan.Levels.Length) return $"Register at least {MinimumLevels} additional levels for {Name}.";
         if (Streaming!=null)
         {
-            if (plan.Estimate==null) return "Indexed export requires an editable model library and at least one additional level.";
+            if (plan.Estimate==null) return "Indexed export requires a model or character library.";
             return plan.Estimate.Problem(Streaming);
         }
         return null;

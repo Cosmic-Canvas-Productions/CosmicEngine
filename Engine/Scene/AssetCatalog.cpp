@@ -3,6 +3,7 @@
 #include "Json.h"
 #include <Platform/PublishFile.hpp>
 
+#include <map>
 #include <numeric>
 #include <utility>
 
@@ -35,12 +36,62 @@ bool covers(const Bounds& declared, const Bounds& actual) noexcept {
     return true;
 }
 
+uint32_t ordinal(const yyjson_val* value) {
+    require(yyjson_is_uint(value) && yyjson_get_uint(value)<UINT32_MAX,"Invalid material variant index");
+    return uint32_t(yyjson_get_uint(value));
+}
+
+void readVariants(Asset& asset,yyjson_val* sets) {
+    json::fields(sets,{"group","entries"});
+    asset.variantGroup=json::readId(yyjson_obj_get(sets,"group"));
+    auto* entries=yyjson_obj_get(sets,"entries");
+    require(yyjson_is_arr(entries) && yyjson_arr_size(entries) && yyjson_arr_size(entries)<=maxEntries,
+            "Expected named material variants");
+    size_t i{},count{};
+    yyjson_val* row{};
+    yyjson_arr_foreach(entries,i,count,row) {
+        json::fields(row,{"index","name","slots"});
+        auto& variant=asset.variants.emplace_back();
+        variant.index=ordinal(yyjson_obj_get(row,"index"));
+        variant.name=json::text(yyjson_obj_get(row,"name"));
+        auto* slots=yyjson_obj_get(row,"slots");
+        require(yyjson_is_arr(slots) && yyjson_arr_size(slots) && yyjson_arr_size(slots)<=asset.slots,
+                "Invalid variant slot count");
+        size_t j{},length{};
+        yyjson_val* slot{};
+        yyjson_arr_foreach(slots,j,length,slot) {
+            json::fields(slot,{"slot","original","material"});
+            variant.choices.push_back({ordinal(yyjson_obj_get(slot,"slot")),
+                json::readId(yyjson_obj_get(slot,"original")),json::readId(yyjson_obj_get(slot,"material"))});
+        }
+    }
+}
+
+void writeVariants(yyjson_mut_doc* doc,yyjson_mut_val* item,const Asset& asset) {
+    using json::allocated;
+    auto* sets=allocated(yyjson_mut_obj_add_obj(doc,item,"variants"));
+    json::addId(doc,sets,"group",asset.variantGroup);
+    auto* entries=allocated(yyjson_mut_obj_add_arr(doc,sets,"entries"));
+    for (const auto& variant:asset.variants) {
+        auto* row=allocated(yyjson_mut_arr_add_obj(doc,entries));
+        allocated(yyjson_mut_obj_add_uint(doc,row,"index",variant.index));
+        allocated(yyjson_mut_obj_add_strncpy(doc,row,"name",variant.name.data(),variant.name.size()));
+        auto* slots=allocated(yyjson_mut_obj_add_arr(doc,row,"slots"));
+        for (const auto& choice:variant.choices) {
+            auto* slot=allocated(yyjson_mut_arr_add_obj(doc,slots));
+            allocated(yyjson_mut_obj_add_uint(doc,slot,"slot",choice.slot));
+            json::addId(doc,slot,"original",choice.original);
+            json::addId(doc,slot,"material",choice.material);
+        }
+    }
+}
+
 Asset readAsset(AssetKind kind, yyjson_val* item, std::vector<MeshBounds>* boxes) {
     Asset asset{kind};
     asset.id = json::readId(yyjson_obj_get(item,"id"));
     if (kind == AssetKind::Mesh) {
         if (boxes) {
-            json::fields(item,{"id","name","source","slots","bounds"});
+            json::fields(item,{"id","name","source","slots","bounds","variants"});
             auto* values = yyjson_obj_get(item,"bounds");
             require(yyjson_is_arr(values) && yyjson_arr_size(values) == 6,"Expected six mesh bounds");
             Bounds b;
@@ -49,11 +100,12 @@ Asset readAsset(AssetKind kind, yyjson_val* item, std::vector<MeshBounds>* boxes
                 b.upper[i] = json::scalar(yyjson_arr_get(values,i+3));
             }
             boxes->push_back({asset.id,b});
-        } else json::fields(item,{"id","name","source","slots"});
+        } else json::fields(item,{"id","name","source","slots","variants"});
         const auto* slots = yyjson_obj_get(item,"slots");
         require(yyjson_is_uint(slots) && yyjson_get_uint(slots) && yyjson_get_uint(slots) <= 65'536,
                 "Invalid mesh material slot count");
         asset.slots = uint32_t(yyjson_get_uint(slots));
+        if (auto* sets=yyjson_obj_get(item,"variants")) readVariants(asset,sets);
     } else json::fields(item,{"id","name","source"});
     auto name = json::text(yyjson_obj_get(item,"name"));
     auto key = json::text(yyjson_obj_get(item,"source"));
@@ -78,6 +130,33 @@ AssetCatalog AssetCatalog::fromEntries(std::vector<Asset> records, std::vector<M
             }),"Invalid asset source key");
     }
     AssetCatalog catalog(std::move(records));
+    std::map<std::pair<AssetId,uint32_t>,std::string_view> names;
+    for (const auto& asset:catalog.entries()) {
+        require(asset.variants.empty()==!asset.variantGroup,"Inconsistent variant group");
+        if (asset.variants.empty()) continue;
+        require(asset.kind==AssetKind::Mesh && catalog.find(AssetKind::Mesh,asset.variantGroup) &&
+                asset.variants.size()<=maxEntries,"Invalid material variant owner");
+        std::map<uint32_t,AssetId> defaults;
+        uint32_t previous{};
+        for (const auto& variant:asset.variants) {
+            require(variant.index!=UINT32_MAX && (&variant==asset.variants.data() || previous<variant.index) &&
+                    variant.name.size()<=1024 && validUtf8(variant.name) && !variant.choices.empty() &&
+                    variant.choices.size()<=asset.slots,"Invalid material variant");
+            previous=variant.index;
+            const auto group=std::pair{asset.variantGroup,variant.index};
+            require(names.try_emplace(group,variant.name).first->second==variant.name,
+                    "Inconsistent name for a material variant");
+            uint32_t slot{};
+            for (const auto& choice:variant.choices) {
+                require(choice.slot>=slot && choice.slot<asset.slots &&
+                        catalog.find(AssetKind::Material,choice.original) && catalog.find(AssetKind::Material,choice.material),
+                        "Invalid material variant assignment");
+                require(defaults.try_emplace(choice.slot,choice.original).first->second==choice.original,
+                        "Inconsistent variant defaults");
+                slot=choice.slot+1;
+            }
+        }
+    }
     if (!bounds.empty()) {
         require(bounds.size() == size_t(std::ranges::count(catalog.assets,AssetKind::Mesh,&Asset::kind)),
                 "Expected bounds for every mesh");
@@ -151,6 +230,7 @@ std::string AssetCatalog::encode() const {
         allocated(yyjson_mut_obj_add_strncpy(doc,item,"name",asset.name.data(),asset.name.size()));
         allocated(yyjson_mut_obj_add_strncpy(doc,item,"source",asset.source.data(),asset.source.size()));
         if (mesh) allocated(yyjson_mut_obj_add_uint(doc,item,"slots",asset.slots));
+        if (!asset.variants.empty()) writeVariants(doc,item,asset);
         if (mesh && !boxes.empty()) {
             auto* values = allocated(yyjson_mut_obj_add_arr(doc,item,"bounds"));
             const auto& b = boxes[size_t(&asset-assets.data())].box;
@@ -186,6 +266,13 @@ void AssetCatalog::validate(const Mesh& mesh) const {
     for (auto id : mesh.materials)
         if (!find(AssetKind::Material,id))
             throw std::invalid_argument("Unknown material asset " + std::to_string(id));
+}
+
+void AssetCatalog::validateBindings(const Object& object) const {
+    if (object.mesh) validate(*object.mesh);
+    if (object.light && object.light->projectionMaterial &&
+        !find(AssetKind::Material,object.light->projectionMaterial))
+        throw std::invalid_argument("Unknown light projection material "+std::to_string(object.light->projectionMaterial));
 }
 
 AssetBindings AssetCatalog::bind(std::span<const MeshSlot> meshes,
@@ -226,8 +313,9 @@ ReferencePage assetUsers(const Document& scene, AssetKind kind, AssetId id, uint
     for (auto slot = offset; slot < count; ++slot) {
         const auto& item = scene.objects[slot];
         const bool match = kind == AssetKind::Script ? std::ranges::contains(item.scripts,id) :
-            item.mesh && (kind == AssetKind::Mesh ? item.mesh->asset == id :
-                         std::ranges::contains(item.mesh->materials,id));
+            kind == AssetKind::Mesh ? (item.mesh && item.mesh->asset == id) :
+            (item.mesh && std::ranges::contains(item.mesh->materials,id)) ||
+            (item.light && item.light->projectionMaterial==id);
         if (!match) continue;
         if (written == output.size()) return {written,slot};
         output[written++] = item.transform.id;

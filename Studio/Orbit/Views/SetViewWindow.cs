@@ -83,7 +83,7 @@ internal sealed class SetViewWindow : Window
             if ((eye-aim).LengthSquared()<1e-8f || up.LengthSquared()<1e-8f ||
                 System.Numerics.Vector3.Cross(aim-eye,up).LengthSquared()<1e-10f)
                 throw new FormatException("Choose different eye and target points and an independent up direction.");
-            var pose=new Pose(eye,aim,up,angle);
+            var pose=original with {Eye=eye,Target=aim,Up=up,Fov=angle};
             _=new ViewState(ViewState.Pack(pose)).Unpack();
             Close(pose);
         }

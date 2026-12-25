@@ -58,6 +58,7 @@ void Benchmark::submitted(double ms, double preparation, bool cut, bool capture,
         deviceIdentity = info.driver + " | vendor " + std::to_string(info.vendorId) + " device " +
                          std::to_string(info.deviceId) + " version " + std::to_string(info.driverVersion);
     }
+    requestPresentation(stats.presentationTimed);
     frames.push_back({ms, preparation, interval, cut, capture, stats.host, info.geometryRevision,
                       transport.surfaceIteration,transport.capturedTexels,renderer.textureStats(),
                       stats.submissionId,info.surfaceRevision,stats.presentationTimed});
@@ -75,6 +76,15 @@ void Benchmark::collectPresentation(cosmic::Renderer& renderer, bool finish) {
         const auto n = renderer.readPresentationTimings(samples);
         for (size_t i = 0; i < n; ++i) {
             const auto& sample = samples[i];
+            ++summary.reported;
+            if (!summary.firstReported.submissionId || sample.submissionId<summary.firstReported.submissionId)
+                summary.firstReported=sample;
+            if (sample.firstPixelVisibleNs) {
+                ++summary.visible;
+                if (!summary.firstVisible.submissionId || sample.submissionId<summary.firstVisible.submissionId)
+                    summary.firstVisible=sample;
+            }
+            if (!expected) continue;
             auto frame = std::ranges::lower_bound(frames,sample.submissionId,{},&Frame::submissionId);
             if (frame == frames.end() || frame->submissionId != sample.submissionId ||
                 frame->surfaceRevision != sample.surfaceRevision || !frame->requested || frame->present.submissionId)
@@ -82,7 +92,7 @@ void Benchmark::collectPresentation(cosmic::Renderer& renderer, bool finish) {
             frame->present = sample;
         }
         if (!finish) return;
-        feedback = renderer.info().presentation;
+        summary.final = feedback = renderer.info().presentation;
         if (!feedback.pending) return;
         if (!n) std::this_thread::sleep_for(milliseconds(1));
     } while (steady_clock::now() < end);

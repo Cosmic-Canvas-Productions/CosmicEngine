@@ -63,8 +63,15 @@ struct Image {
     VkDeviceSize sharedBytes{}, offset{};
 };
 
+constexpr VkPrimitiveTopology listTopology(uint32_t width) {
+    return width==1 ? VK_PRIMITIVE_TOPOLOGY_POINT_LIST :
+           width==2 ? VK_PRIMITIVE_TOPOLOGY_LINE_LIST : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+}
+
 enum class Raster { Forward, Blended, Shadow, CutoutShadow, Visibility, CutoutVisibility,
-                    GBuffer, Resolve, Lighting, Overlay, Display, Scatter, Pick, DecalHistory, Canvas };
+                    GBuffer, Resolve, Lighting, Overlay, Display, Scatter, Pick, DecalHistory, Canvas,
+                    TransmissionR, TransmissionG, TransmissionB,
+                    OverlayTransmissionR, OverlayTransmissionG, OverlayTransmissionB };
 
 // Optional inline tracing. Only the acceleration structure entry points
 // are extension commands. No ray tracing pipeline or SBT is required.
@@ -87,8 +94,16 @@ class PipelineBatch;
 // A blocking replacement can stage different choices on the same logical
 // device and restore the old profile atomically if creation fails.
 struct RenderProfile {
-    static constexpr uint32_t materialSamplers = 12;
+    static constexpr uint32_t materialSamplers = 13;
+    // Two load-only native texture arrays and the per-frame transmission backdrop.
+    static constexpr uint32_t materialImages = materialSamplers+3;
+    static constexpr uint32_t deferredImages = 14;
+    static constexpr uint32_t visibilityImages = deferredImages+1;
     bool opaqueQueries{}, thinSheets = true, angularEmitters = true;
+    bool extendedMaterials = true, vertexTints{}, nativeTextures{}, pullRasterUVs{};
+    uint32_t nativeMaps{}, attributeFlags{}, additionalMaterialFeatures{};
+    bool transmissiveMaterials{};
+    bool clearcoatMaterials{}, opticalLayers{};
     uint32_t streamTextures{}; // 0 resident, 1 full/coarse, 2 full/half/coarse
     LocalLights localLights = LocalLights::Mixed;
     uint32_t rasterLightSamples{};
@@ -96,13 +111,16 @@ struct RenderProfile {
     VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
 };
 
+class GeometryUpload;
 class Device : public RenderProfile {
 public:
     Device() = default;
     Device(const Device&) = delete;
     Device& operator=(const Device&) = delete;
     ~Device();
-    void init(SDL_Window* window, bool validate, bool multisample, bool allowRays, bool diagnostics, bool presentTiming);
+    void init(SDL_Window* window, bool allowRays, const Geometry& geometry, const ShaderPair& shaders,
+              const RendererOptions& options);
+    std::string applicationName;
     // Requires an idle device and no swapchain bound to the old surface.
     void reconnect(SDL_Window& window);
     void selectCameraFormat();
@@ -149,8 +167,10 @@ public:
     void destroy(Image& image);
     void destroy(Buffer& buffer);
     VkPipeline pipeline(VkPipelineLayout layout, VkFormat format, ShaderPair shaders, Raster pass,
-                        std::span<const VkFormat> targets = {});
-    VkPipeline computePipeline(VkPipelineLayout layout, std::span<const uint32_t> code, VkPipelineCreateFlags flags = 0);
+                        std::span<const VkFormat> targets = {},
+                        VkPrimitiveTopology topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
+    VkPipeline computePipeline(VkPipelineLayout layout, std::span<const uint32_t> code, VkPipelineCreateFlags flags = 0,
+                               const RenderProfile* profile = nullptr);
     VkDeviceAddress address(VkBuffer buffer) const;
     RayDevice rays;
     PipelineCache pipelines;
@@ -173,11 +193,13 @@ public:
     float timestampPeriod{};
     PFN_vkCmdBeginDebugUtilsLabelEXT beginLabel{};
     PFN_vkCmdEndDebugUtilsLabelEXT endLabel{};
+    PFN_vkCmdSetColorWriteMaskEXT setColorWriteMask{};
     VmaAllocator allocator{};
     VkFormat depthFormat{};
 
 private:
-    void selectGpu(bool multisample);
+    void selectGpu(bool allowRays, const Geometry& geometry, const ShaderPair& shaders,
+                   const RendererOptions& options);
     bool memoryBudget{};
 };
 

@@ -3,9 +3,26 @@ using System.Runtime.InteropServices;
 namespace Cosmic.Tools;
 
 [StructLayout(LayoutKind.Sequential)]
-internal readonly record struct LightProfile(float InnerRadians,float OuterRadians,uint Moving)
+internal readonly record struct LightProfile(float InnerRadians,float OuterRadians,uint Flags)
 {
-    internal bool IsSpot=>OuterRadians>0;
+    internal uint Moving { get=>Flags&1u; init=>Flags=(Flags&~1u)|value; }
+    internal bool IsDirectional=>(Flags&2u)!=0;
+    internal LightShape Shape=>(LightShape)((Flags>>2)&3u);
+    internal int Decay { get=>(int)((Flags>>4)&3u); init=>Flags=(Flags&~48u)|((uint)value<<4); }
+    internal bool Shadows { get=>(Flags&64u)==0; init=>Flags=value ? Flags&~64u : Flags|64u; }
+    internal bool Enabled { get=>(Flags&128u)==0; init=>Flags=value ? Flags&~128u : Flags|128u; }
+
+    internal LightProfile SelectShape(int index)
+    {
+        var next=index switch
+        {
+            1=>Spot, 2=>Directional, 3 or 4 or 5=>new LightProfile(0,0,(uint)(index-2)<<2),
+            _=>default
+        };
+        return next with { Flags=next.Flags|(Flags&~(14u|256u)) };
+    }
+    internal static LightProfile Directional=>new(0,0,2);
+    internal bool IsSpot=>OuterRadians>0 || (Flags&256u)!=0;
     internal static LightProfile Spot=>new(18*(MathF.PI/180),30*(MathF.PI/180),0);
 }
 

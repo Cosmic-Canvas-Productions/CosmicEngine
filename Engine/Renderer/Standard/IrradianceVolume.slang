@@ -20,7 +20,6 @@ uint lampIndex(uint probe) {
 uint cellIndex(uint3 cell, uint side) {
     return cell.x + side*(cell.y + side*cell.z);
 }
-uint visibilityIndex(uint3 site) { return voxelHeader+visibilityOffset+2*cellIndex(site,probeSide); }
 uint voxelIndex(uint3 cell) { return voxelHeader+cellIndex(cell,voxelSide); }
 uint probeIndex(uint3 probe) { return voxelHeader+voxelCount+cellIndex(probe,probeSide)*probeWords; }
 
@@ -29,6 +28,13 @@ uint probeIndex(uint3 probe) { return voxelHeader+voxelCount+cellIndex(probe,pro
 #else
 [[vk::binding(13,0)]] StructuredBuffer<uint> field;
 #endif
+// Additional pages follow the optional copy of the static geometry.
+// The fourth scale component stores the length of that copy in words.
+uint visibilityIndex(uint3 site, uint page) {
+    uint start = visibilityOffset;
+    if (page != 0) start = staticOffset+uint(asfloat(field[7]))+(page-1)*2*probeSide*probeSide*probeSide;
+    return voxelHeader+start+2*cellIndex(site,probeSide);
+}
 uint4 probeBand(uint first) {
     return uint4(field[first],field[first+1],field[first+2],field[first+3]);
 }

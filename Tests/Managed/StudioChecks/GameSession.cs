@@ -138,6 +138,17 @@ internal static partial class Checks
         {
             var status=await Call("studio_status");
             string? view=status.GetProperty("view").GetString();
+            // The first presented frame may include cold graphics pipeline startup.
+            var readyAt=System.Diagnostics.Stopwatch.StartNew();
+            while (!status.GetProperty("displayed").GetBoolean() && !status.GetProperty("failed").GetBoolean() &&
+                   readyAt.Elapsed<TimeSpan.FromSeconds(70))
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(250),token);
+                status=await Call("studio_status");
+                Require(status.GetProperty("view").GetString()==view,"Game view changed during paused capture");
+            }
+            Require(status.GetProperty("displayed").GetBoolean() && !status.GetProperty("failed").GetBoolean(),
+                $"Frame {file} did not reach the display for revision {Revision}, view {view}.");
             var response=await Send("studio_frame",new(){["revision"]=Revision,["view"]=view});
             var info=JsonSerializer.Deserialize<JsonElement>(response.Content.OfType<TextContentBlock>().Single().Text);
             Require(info.GetProperty("state").GetProperty("revision").GetString()==Revision &&

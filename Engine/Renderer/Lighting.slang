@@ -1,4 +1,6 @@
 #include "Pane.slang"
+#include "Coverage.slang"
+#include "MaterialScatter.slang"
 #ifdef COSMIC_RAY_QUERY
 #include "Trace.slang"
 #endif
@@ -9,37 +11,36 @@
 
 #include "PointSource.slang"
 
-struct EmitterProjection {
-    float4 x, y, z, tail;
-    float4 linear;
-    float3 diagonal;
-    uint firstNode;
-    float3 mixed;
-    uint endNode;
-};
-
-struct LightGrid {
-    float4 photometry;
-    float4 clusters;
-    float4 solar, solarColor, skyColor, skyFrame;
-    float4x4 shadow;
-    float4 diffuse[9];
-    PointSource points[64];
-    uint2 masks[32 * 18 * 16];
-    float4 medium; // extinction, base height, height falloff, sphere radius
-    float4 scatter; // single-scattering albedo and HG anisotropy
-    float4 fogCenter;
-    float4 film, filmMean, filmRecycle;
-    float4 filmDirections[128];
-    uint4 moving; // xy = changed lamps, z = bound geometry, w = projected film reflectance (float)
-    EmitterProjection projections[64];
-};
-[[vk::binding(2, 1)]] StructuredBuffer<LightGrid> grid;
 [[vk::binding(3, 0)]] SamplerCube<float4> radiance;
 [[vk::binding(4, 0)]] Sampler2D<float4> response;
 [[vk::binding(5, 0)]] StructuredBuffer<float4> physicalSH;
 [[vk::binding(6, 0)]] Sampler2D<float4> cloudBeam;
 [[vk::binding(7, 0)]] Sampler2D<float4> weatherDome;
+
+float rayReach() { return grid[0].cameraClip.w; }
+bool parallelCamera() { return grid[0].cameraClip.z > 0; }
+float3 cameraForward() { return grid[0].cameraAxis.xyz; }
+float cameraDepth(float3 p) { return dot(grid[0].cameraAxis,float4(p,1)); }
+float3 towardCamera(float3 eye, float3 p) {
+    return parallelCamera() ? -cameraForward() : normalize(eye-p);
+}
+// In parallel projection each pixel starts at a distinct point on the
+// eye plane. Perspective pixels share an origin and diverge instead.
+float3 pixelOrigin(float3 eye, float4 point) {
+    if (!parallelCamera()) return eye;
+    float3 p = point.xyz / point.w;
+    return p - cameraForward()*cameraDepth(p);
+}
+float3 pixelDirection(float3 eye, float4 point) {
+    return parallelCamera() ? cameraForward() : normalize(point.xyz-eye*point.w);
+}
+// Axial clip distances measured along a potentially off-axis ray.
+float2 cameraInterval(float3 forward, float3 direction) {
+    return grid[0].cameraClip.xy / max(1e-6,dot(forward,direction));
+}
+float displayedDepth(float z) {
+    return log2(1 + z)/log2(1 + grid[0].cameraClip.y);
+}
 
 float pathBeam(float3 p, float3 direction, float maximum) {
     return beamTransmittance(p, direction, maximum, grid[0].fogCenter.xyz, grid[0].medium);
@@ -88,14 +89,26 @@ float sunCosine(float t, float face = -1) {
     return clamp(segment.x/max(area,1e-5),0,t+r);
 }
 
-float3 rotateSky(float3 v, float sign) {
+float3 turnSky(float3 v, float sign) {
     float2 cs = grid[0].skyFrame.xy * float2(1, sign);
     return float3(v.x*cs.x - v.z*cs.y, v.y, v.z*cs.x + v.x*cs.y);
 }
 
-float3 skyLookup(float3 v, float mip) {
+float3 rotateSky(float3 v, float sign) {
+    // The editable yaw turns the entire environment in world space.
+    // Invert it first on lookup, then invert the source orientation.
+    float3 q = sign * float3(grid[0].diffuse[0].w,grid[0].diffuse[1].w,grid[0].diffuse[2].w);
+    if (sign < 0) v = turnSky(v, sign);
+    v += 2 * cross(q, cross(q,v) + grid[0].diffuse[3].w * v);
+    return sign > 0 ? turnSky(v, sign) : v;
+}
+
+float3 skyLookup(float3 v, float roughness) {
+    float mip = roughness * grid[0].diffuse[4].w;
     return radiance.SampleLevel(rotateSky(v, -1), mip).rgb * grid[0].skyColor.rgb;
 }
+
+
 
 // Moving cloud attenuation and an animated solar orbit both need the
 // solar term separated from stationary emitter irradiance.
@@ -103,10 +116,11 @@ bool variableSun() { return grid[0].skyFrame.w == 2; }
 
 float weatherTransmission(float3 p) {
     if (grid[0].skyColor.w <= 0) return 1;
-    float3 q = rotateSky(p,-1);
+    float3 q = rotateSky(p-grid[0].cloudRegion.xyz,-1);
     float3 sun = solarAxis();
-    float2 uv = float2(q.z,q.y*length(sun.xz)-q.x*sun.y)*(1.0/512.0)+0.5;
-    return cloudBeam.SampleLevel(uv,0).r;
+    float2 offset = float2(q.z,q.y*length(sun.xz)-q.x*sun.y)/grid[0].cloudRegion.w;
+    float edge=saturate((1-max(abs(offset.x),abs(offset.y)))*16);
+    return lerp(1,cloudBeam.SampleLevel(offset*.5+.5,0).r,edge);
 }
 
 // The camera can sample the full sky without double filtering through
@@ -144,7 +158,15 @@ struct SkyPixel {
 
 SkyPixel skyPixel(float2 uv, float2 texel, float4x4 viewProjection) {
     float2 ndc = uv * 2 - 1;
-    float3 forward = viewProjection[3].xyz;
+    float3 forward = cameraForward();
+    if (parallelCamera()) {
+        SkyPixel constantSky;
+        constantSky.background = visibleSky(forward)*grid[0].photometry.y;
+        float3 radial = cross(solarAxis(),forward);
+        constantSky.disk = dot(solarAxis(),forward) > 0 && dot(radial,radial) <= sourceSine()*sourceSine() ? 1 : 0;
+        constantSky.sampledDisk = constantSky.disk;
+        return constantSky;
+    }
     float2 jitter = float2(dot(forward, viewProjection[0].xyz), dot(forward, viewProjection[1].xyz));
     float3 right = viewProjection[0].xyz - jitter.x * forward;
     float3 down = viewProjection[1].xyz - jitter.y * forward;
@@ -177,7 +199,7 @@ SkyPixel skyPixel(float2 uv, float2 texel, float4x4 viewProjection) {
 
 float4 exposeSky(SkyPixel sky, float3 eye) {
     if (sky.disk > 0) sky.background += solarRadiance(eye)*sky.disk;
-    return float4(exposed(sky.background),150);
+    return float4(exposed(sky.background),grid[0].cameraClip.y);
 }
 
 float4 skyRadiance(float2 uv, float2 texel, float4x4 viewProjection, float3 eye) {
@@ -201,12 +223,36 @@ float3 diffuseSky(float3 n) {
         + skyCoefficient(8) * (3*n.z*n.z - 1));
 }
 
+// Authored dielectric layer. The clearcoat normal and roughness are
+// independent of both the substrate and weather-driven water film.
+struct SurfaceLayer {
+    float3 normal;
+    float amount;
+    float rough;
+    float transmission;
+    float ior;
+    float4 throughTint; // independent transmission filter and reflection loss mode
+    float4 sheen, anisotropy, iridescence, diffuseTransmission;
+    float4 absorption;
+    float4 scatter; // linear multi-scatter color, strength
+    float scatterAnisotropy;
+    float retroreflection; // Blend of the base reflection lobes at this shading point
+    bool volume; // Authored thickness factor, independent of the sampled distance
+    uint boundary;
+    float thickness, dispersion;
+};
+
 struct SurfaceBRDF {
     float3 n, v, f0, diffuse;
+    float edgeLoss; // 1 - Fresnel reflectance at grazing incidence
+    float2 dielectric; // max F0 and 1 + authored dielectric strength
     float nv, alphaSquared;
+    float3 filmBase;
+    float4 filmDielectric;
     float3 coat;
     float wet;
     float2 weave; // fiber mixture and transmission control (leaf q when fiber fraction is zero)
+    SurfaceLayer clear;
 };
 
 #include "Microfacet.slang"
@@ -214,11 +260,15 @@ struct SurfaceBRDF {
 #include "Sheen.slang"
 #include "Emitters.slang"
 
+[noinline]
 float3 evaluateDirect(SurfaceBRDF s, float3 l, float cap = 0) {
-    [branch] if (thinSheet(s)) return sharpResponse(s,l,cap) + broadProjected(s,l)/pi;
-    float3 dry = evaluateDry(s,l,cap);
-    [branch] if (s.wet <= 0) return dry;
-    return lerp(dry, evaluateFilm(s,l,cap), s.wet);
+    float3 dry;
+    [branch] if (thinSheet(s)) dry=sharpResponse(s,l,cap) + broadProjected(s,l)/pi;
+    else dry=evaluateDry(s,l,cap);
+    [branch] if (s.wet > 0) dry = lerp(dry,evaluateFilm(s,l,cap),s.wet);
+    [branch] if (s.clear.amount > 0)
+        dry = lerp(dry,evaluateSingle(clearLobe(s),l,cap),clearWeight(s.clear,s.v));
+    return dry;
 }
 
 #include "SurfaceScatter.slang"
@@ -230,23 +280,23 @@ float3 evaluateDirect(SurfaceBRDF s, float3 l, float cap = 0) {
 #include "Standard/LampVisibility.slang"
 #endif
 
-uint2 clusterMask(float3 p, float4x4 viewProjection) {
+uint lightCell(float3 p, float4x4 viewProjection) {
     float4 clip = mul(viewProjection, float4(p,1));
     float2 uv = saturate(clip.xy * (0.5 / clip.w) + 0.5);
     float4 clusterInfo = grid[0].clusters;
     uint2 dims = uint2(clusterInfo.xy);
     uint2 cell = min(uint2(uv * clusterInfo.xy), dims - 1);
-    uint slice = uint(clamp(log2(max(clip.w,clusterInfo.w) / clusterInfo.w) * clusterInfo.z, 0.0, 15.0));
-    return grid[0].masks[(slice * dims.y + cell.y) * dims.x + cell.x];
+    float depth = parallelCamera() ? cameraDepth(p)-clusterInfo.w :
+                                   log2(max(clip.w,clusterInfo.w)/clusterInfo.w);
+    uint slice = uint(clamp(depth*clusterInfo.z,0.0,15.0));
+    return (slice * dims.y + cell.y) * dims.x + cell.x;
 }
 
-float3 localLights(SurfaceBRDF s, float3 p, float4x4 viewProjection,
-                   float3 face = float3(0), float2 rotation = float2(0), bool shadows = false, uint shadowSamples = 4,
-                   bool lampsOnly = false) {
-    uint2 mask = clusterMask(p, viewProjection);
+[noinline]
+float3 localLightPage(SurfaceBRDF s,float3 p,uint page,uint2 mask,float3 face,float2 rotation,
+                      bool shadows,uint shadowSamples,bool lampsOnly) {
 #if defined(COSMIC_VOXEL) && !defined(COSMIC_RAY_QUERY)
-    LampVisibility occlusion = lampVisibility(p,face,shadows && !lampsOnly && any(mask));
-    mask &= occlusion.anyVisible;
+    LampVisibility occlusion = lampVisibility(p,face,shadows && !lampsOnly && any(mask),page);
     uint refined = 0;
 #endif
     NearEmitters nearby = (NearEmitters)0;
@@ -257,24 +307,41 @@ float3 localLights(SurfaceBRDF s, float3 p, float4x4 viewProjection,
     useDirections = lampsOnly && rasterLightSamples == 0;
 #endif
     float3 result = 0;
-    [unroll] for (uint word = 0; word < 2; ++word) {
+    [loop] for (uint word = 0; word < 2; ++word) {
         uint bits = mask[word];
         while (bits != 0) {
-            uint index = 32 * word + firstbitlow(bits);
+            uint index = 64*page + 32*word + firstbitlow(bits);
             bits &= bits - 1;
-            PointSource light = grid[0].points[index];
+            PointSource light = sourceAt(index);
 #if defined(COSMIC_VOXEL) && !defined(COSMIC_RAY_QUERY)
-            float coverage = occlusion.fraction(index);
-            if (meshSource(light)) light.intensityRadius.rgb *= coverage;
+            float coverage = castsShadows(light) ? occlusion.fraction(index&63u) : 1;
+            // Fully occluded sources may still contribute their shadow tint.
+            if (coverage==0 && !any(light.shadowFog.rgb>0)) continue;
+            if (meshSource(light)) { light.intensityRadius.rgb *= coverage; light.textureScale *= coverage; }
 #endif
+            if (light.directional != 0) {
+                float3 toward = light.positionRange.xyz;
+                float3 normal = dot(face,face) > 0 ? face : s.n;
+                if (!sideMatches(s,normal,toward)) continue;
+                float3 incident = light.intensityRadius.rgb * directionalWeight(light,p) * pathBeam(p,toward,light.positionRange.w);
+#ifdef COSMIC_RAY_QUERY
+                if (shadows && castsShadows(light))
+                    incident *= shadowResponse(light.shadowFog.rgb,
+                        beamColor(rayStart(p,incidentFace(normal,toward)),toward,light.positionRange.w));
+#elif defined(COSMIC_VOXEL)
+                incident *= shadowResponse(light.shadowFog.rgb,coverage);
+#endif
+                result += incident * (s.alphaSquared > 0 ? evaluateDirect(s,toward)
+                                                        : s.diffuse*(saturate(dot(s.n,toward))/pi));
+                continue;
+            }
             float3 delta = light.positionRange.xyz - p;
             float d2 = dot(delta, delta);
-            float range = light.positionRange.w;
             if (useDirections && nearEmitter(light,p)) {
                 nearby.includeLight(index,light);
                 continue;
             }
-            if (d2 >= range*range || (d2 < 1e-10 && !meshSource(light))) continue;
+            if (outsideSource(light,d2) || (lacksDirection(light,d2) && !meshSource(light))) continue;
             if (meshSource(light)) {
                 d2 = max(d2,1e-12);
                 if (!any(light.intensityRadius.rgb > 0)) continue;
@@ -284,8 +351,8 @@ float3 localLights(SurfaceBRDF s, float3 p, float4x4 viewProjection,
                 float full = 1;
 #ifndef COSMIC_RAY_QUERY
                 if (rasterLightSamples > 0) count = rasterLightSamples;
-                else if (!lampsOnly) {
-                    EmitterProjection fit = grid[0].projections[index];
+                else if (!lampsOnly && light.textureScale<=0) {
+                    EmitterProjection fit = projectionAt(index);
                     if (fit.tail.w > 0) {
                         full = quadratureBlend(s,face,r,delta,d2);
                         if (full < 1) result += (1-full)*projectedDirect(s,face,light,fit,p,delta);
@@ -319,20 +386,21 @@ float3 localLights(SurfaceBRDF s, float3 p, float4x4 viewProjection,
             bool cone = spotSource(light);
             if (cone && spotImportance(light,delta*rsqrt(d2),min(1.0,radius*rsqrt(d2))) <= 0) continue;
 #if defined(COSMIC_VOXEL) && !defined(COSMIC_RAY_QUERY)
-            if (coverage > .01 && coverage < .99 && refined < 4) {
+            if (d2>0 && coverage > .01 && coverage < .99 && refined < 4) {
                 coverage = refineLampEdge(coverage,p,face,delta,d2,radius);
                 ++refined;
             }
-            light.intensityRadius.rgb *= coverage;
+            light.intensityRadius.rgb *= shadowResponse(light.shadowFog.rgb,coverage);
 #endif
 #ifndef COSMIC_RAY_QUERY
             // A small apparent disk wholly inside a spot's plateau
             // has the same radiance as an omnidirectional lamp. The
             // chord bound encloses every direction across the disk.
-            if (cone && !lampsOnly && radius*radius < .0004*d2) {
+            if (cone && !usesBarnDoors(light) && light.projectionMaterial==0xffffffffu &&
+                !lampsOnly && radius*radius < .0004*d2) {
                 float3 chord = delta*rsqrt(d2)+light.normalX.xyz;
                 float bound = sqrt(.5*dot(chord,chord))+radius*rsqrt(d2);
-                float inner = light.normalX.w-rcp(light.normalY.x);
+                float inner = light.normalX.w-(light.normalY.x>0 ? rcp(light.normalY.x) : 0);
                 cone = bound*bound >= inner;
             }
 #endif
@@ -342,7 +410,7 @@ float3 localLights(SurfaceBRDF s, float3 p, float4x4 viewProjection,
             // keep their analytic glossy lobe and projected flux.
             bool partial = abs(dot(geometric,delta)) < radius || abs(dot(s.n,delta)) < radius ||
                            (s.wet > 0 && abs(dot(s.coat,delta)) < radius);
-            if (cone || partial) {
+            if (cone || partial || emitterShape(light) != 0) {
                 uint count = 12;
 #ifdef COSMIC_RAY_QUERY
                 if (shadows) count = max(1u,shadowSamples);
@@ -353,16 +421,19 @@ float3 localLights(SurfaceBRDF s, float3 p, float4x4 viewProjection,
                 for (uint j = 0; j < count; ++j) {
                     SphereSample m = sampleSphere(light,delta,d2,emitterSequence(j,count,offset));
                     if (m.gain <= 0 || !sideMatches(s,geometric,m.direction)) continue;
+                    float3 visibility=1;
 #ifdef COSMIC_RAY_QUERY
-                    if (shadows) m.gain *= sphereVisibility(p,rayStart(p,incidentFace(geometric,m.direction)),m.direction,m.reach);
+                    if (shadows && castsShadows(light))
+                        visibility=shadowResponse(light.shadowFog.rgb,sphereVisibility(p,
+                            rayStart(p,incidentFace(geometric,m.direction)),m.direction,m.reach));
 #endif
                     float3 f = s.alphaSquared > 0 ? evaluateDirect(s,m.direction)
                                                    : s.diffuse*(saturate(dot(s.n,m.direction))/pi);
-                    result += f*light.intensityRadius.rgb*(m.gain*pathBeam(p,m.direction,m.reach)/count);
+                    result += f*visibility*projectedIntensity(light,m.direction)*(m.gain*pathBeam(p,m.direction,m.reach)/count);
                 }
                 continue;
             }
-            float fade = 1 - smoothstep(0.8 * range, range, sqrt(d2));
+            float fade = distanceWeight(light,sqrt(d2));
             float3 lux = light.intensityRadius.rgb * (fade / max(d2, radius*radius));
             float3 l = delta * rsqrt(d2);
             if (thinSheet(s) && !sideMatches(s,face,l)) continue;
@@ -374,13 +445,13 @@ float3 localLights(SurfaceBRDF s, float3 p, float4x4 viewProjection,
             float3 reflected = lux * (s.alphaSquared > 0 ? evaluateDirect(s,l,cap)
                                                         : s.diffuse * (saturate(dot(s.n,l))/pi));
 #ifdef COSMIC_RAY_QUERY
-            if (shadows && any(reflected > 0)) {
+            if (shadows && castsShadows(light) && any(reflected > 0)) {
                 if (!sideMatches(s,face,l)) continue;
                 float3 origin = rayStart(p,incidentFace(face,l));
                 float2 offset = float2(rotation.y,frac(rotation.x+(index+1)*.75487766));
                 bool potential;
                 result += reflected*sphereTransmission(p,origin,incidentFace(s.n,l),l,sqrt(d2),sin2,
-                                                        max(1u,shadowSamples),offset,potential);
+                                                        max(1u,shadowSamples),offset,light.shadowFog.rgb,potential);
                 continue;
             }
 #endif
@@ -389,5 +460,17 @@ float3 localLights(SurfaceBRDF s, float3 p, float4x4 viewProjection,
     }
     if (useDirections)
         result += gatherNearby(s,p,face,nearby,uint2(asuint(rotation.x),239),0,24,false);
+    return result;
+}
+
+float3 localLights(SurfaceBRDF s, float3 p, float4x4 viewProjection,
+                   float3 face = float3(0), float2 rotation = float2(0), bool shadows = false, uint shadowSamples = 4,
+                   bool lampsOnly = false) {
+    uint cell = lightCell(p,viewProjection);
+    float3 result = 0;
+    [loop] for (uint page=0;page<sourcePages();++page) {
+        uint2 mask = grid[page].masks[cell];
+        if (any(mask)) result += localLightPage(s,p,page,mask,face,rotation,shadows,shadowSamples,lampsOnly);
+    }
     return result;
 }

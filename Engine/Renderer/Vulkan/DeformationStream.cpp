@@ -1,9 +1,14 @@
 #include "DeformationStream.hpp"
+#include "GeometryUpload.hpp"
+#include "Materials.hpp"
 #include "PipelineBatch.hpp"
 #include "skinCS.h"
+#include "skinDualCS.h"
+#include <Animation/DualQuaternion.hpp>
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstring>
 #include <stdexcept>
 #include <utility>
@@ -12,7 +17,7 @@ namespace cosmic::vk {
 namespace {
 struct SkinRange {
     uint32_t bindOffset, previousOffset, firstGroup, groups, historyOnly;
-    uint32_t stride, normalOffset, initialize;
+    uint32_t stride, normalOffset, initialize, firstTangent;
 };
 constexpr uint32_t previousSlot = 24;
 constexpr uint32_t vectorBytes = 3*sizeof(float);
@@ -26,22 +31,65 @@ using WeightWords = std::array<uint32_t,4>;
 static_assert(sizeof(WeightWords) == sizeof(SkinWeights));
 
 void compactWeights(std::vector<WeightWords>& gpuWeights, std::span<const SkinWeights> input,
-                    const SkinSection& skin, uint32_t count) {
-    if (skin.supports.back().joint+1 == skin.supports.size()) return;
+                    const SkinSection& skin, uint32_t count, uint32_t firstDual, auto&& copyDual) {
+    const bool dense=skin.supports.back().joint+1==skin.supports.size();
+    if (dense && skin.elements.empty()) return;
     if (gpuWeights.empty()) {
         gpuWeights.resize(input.size());
         std::memcpy(gpuWeights.data(),input.data(),input.size_bytes());
     }
-    std::vector<uint32_t> remap(skin.jointCount);
-    for (uint32_t slot = 0; slot < skin.supports.size(); ++slot)
-        remap[skin.supports[slot].joint] = slot;
-    for (uint32_t k = 0; k < count; ++k) {
-        const auto i = skin.firstWeight+k;
-        auto& words = gpuWeights[i];
-        const auto& w = input[i];
-        words[0] = words[1] = 0;
-        for (unsigned j = 0; j < 4 && w.weight(j); ++j)
-            words[j/2] |= remap[w.joint(j)] << (16*(j&1));
+    std::vector<uint32_t> remap;
+    if (!dense) {
+        remap.resize(skin.jointCount);
+        for (uint32_t slot=0;slot<skin.supports.size();++slot) remap[skin.supports[slot].joint]=slot;
+    }
+    // Preserve the established descriptor and task layout. Rows with more
+    // than four influences address a tail of (joint, float) pairs after
+    // the compact rows, two pairs per uint4. Offsets count individual pairs.
+    const auto first=uint32_t(gpuWeights.size()*2);
+    gpuWeights.resize(gpuWeights.size()+(skin.elements.size()+1)/2);
+    for (size_t i=0;i<skin.elements.size();++i) {
+        const auto [joint,weight]=skin.elements[i];
+        auto& words=gpuWeights[(first+i)/2];
+        words[(i&1)*2]=dense ? joint : remap[joint];
+        words[(i&1)*2+1]=std::bit_cast<uint32_t>(weight);
+    }
+    // For dual rows the joint word references a signed dual frame in
+    // the palette tail. The mapping is static across all animated poses.
+    struct Anchor { uint32_t group, start; };
+    std::vector<Anchor> anchors;
+    if (!skin.dual.empty()) {
+        anchors.resize(skin.jointCount);
+        for (uint32_t group=0;group<skin.dual.size();++group) {
+            const auto& support=skin.dual[group];
+            anchors[support.anchor]={group,firstDual};
+            for (const auto joint:support.joints) {
+                copyDual(support.anchor,joint,dense ? joint : remap[joint]);
+                ++firstDual;
+            }
+        }
+    }
+    for (uint32_t k=0;k<count;++k) {
+        const auto i=skin.firstWeight+k;
+        auto& words=gpuWeights[i];
+        const auto& w=input[i];
+        if (w.extended()) {
+            words[0]=first+w.firstElement();
+            if (w.dualTagged()) {
+                const auto [group,start]=anchors[skin.elements[w.firstElement()].joint];
+                const auto& joints=skin.dual[group].joints;
+                for (uint32_t j=0;j<w.elementCount();++j) {
+                    const auto joint=skin.elements[w.firstElement()+j].joint;
+                    const auto at=std::ranges::lower_bound(joints,joint);
+                    const auto index=words[0]+j;
+                    gpuWeights[index/2][(index&1)*2]=start+uint32_t(at-joints.begin());
+                }
+            }
+        } else if (!dense) {
+            words[0]=words[1]=0;
+            for (unsigned j=0;j<4 && w.weight(j);++j)
+                words[j/2]|=remap[w.joint(j)]<<(16*(j&1));
+        }
     }
 }
 
@@ -61,6 +109,7 @@ void DeformationStream::init(const Geometry& geometry) {
     layout = geometry.deformation;
     if (!layout) return;
     layout->validate(geometry.vertices,geometry.indices);
+    bindTangents=!geometry.vertexTangents.empty();
     first = VkDeviceSize(layout->firstVertex()) * sizeof(Vertex);
     rest = geometry.vertices.size_bytes();
     bytes = layout->rest().size_bytes();
@@ -71,29 +120,153 @@ void DeformationStream::selectSkin(const Device& device, bool allowGpu, const Sh
     // Choose the physical layout before allocating the shared vertex
     // buffer. Only the GPU kernel writes the compact previous positions.
     jointCount = 0;
-    for (const auto& part : layout->sections()) jointCount += uint32_t(part.skin.supports.size());
+    uint64_t dualCount{};
+    uint64_t weightBytes=layout->skinWeights().size_bytes();
+    if (bindTangents) weightBytes+=layout->skinWeights().size()*sizeof(glm::vec4);
+    for (const auto& part:layout->sections()) {
+        jointCount+=uint32_t(part.skin.supports.size());
+        weightBytes+=((part.skin.elements.size()+1)/2)*sizeof(WeightWords);
+        for (const auto& group:part.skin.dual) dualCount+=group.joints.size();
+    }
     const bool packedHistory = shaders.packedPoseHistory;
     const auto tail = !packedHistory ? 2*bytes :
                       shaders.planarPoseHistory ? 3*vectorBytes*layout->rest().size() : bytes;
     gpu = jointCount && allowGpu && device.indirect.compute &&
           rest+tail <= device.maxStorageRange &&
-          layout->skinWeights().size_bytes() <= device.maxStorageRange &&
-          sizeof(SkinTransform)*jointCount <= device.maxStorageRange;
+          weightBytes <= device.maxStorageRange &&
+          sizeof(SkinTransform)*(jointCount+dualCount) <= device.maxStorageRange;
     packed = gpu && packedHistory;
     planar = packed && shaders.planarPoseHistory;
     if (rest + (gpu ? tail : 2*bytes) > UINT32_MAX)
         throw std::length_error("Deformation history exceeds shader byte addressing");
 }
 
-void DeformationStream::initSkin(Device& device, PipelineBatch& batch, uint32_t frames) {
+void DeformationStream::initMorphs(const Geometry& geometry,const Materials& materials) {
+    const auto parts=layout->sections();
+    if (std::ranges::none_of(parts,[](const auto& part) { return part.morph.has_value(); })) return;
+    morphRows.resize(parts.size());
+    attributes=materials.attributeBuffer();
+    // Resolve sparse directory addresses once. Require the exact authored
+    // bind data, including all UV channels, across the entire section.
+    // Adjacent source ranges can share pages or split a section.
+    const auto bind=[&](auto ranges,auto payload,auto starts,auto input,auto destination) {
+        if (ranges.size()!=starts.size() || (!ranges.empty() && !attributes))
+            throw std::logic_error("Missing morph attribute directory");
+        const auto stride=[](const auto& range) {
+            if constexpr (requires { range.stride; }) return range.stride;
+            else return 1u;
+        };
+        std::vector<size_t> offsetsIn;
+        offsetsIn.reserve(ranges.size());
+        size_t used{};
+        for (const auto& range:ranges) {
+            offsetsIn.push_back(used);
+            used+=size_t(range.count)*stride(range);
+        }
+        for (size_t i=0;i<parts.size();++i) {
+            const auto& part=parts[i];
+            if (!part.morph) continue;
+            const auto restData=part.morph->read(layout->restAttributes(),part.vertexCount).*input;
+            const auto width=uint32_t(restData.size()/part.vertexCount);
+            const auto rows=(width+1)/2;
+            const auto end=part.firstVertex+part.vertexCount;
+            auto next=std::lower_bound(ranges.begin(),ranges.end(),part.firstVertex,[](const auto& r,uint32_t v) {
+                return r.firstVertex+r.count<=v;
+            });
+            if (restData.empty()) {
+                if (next!=ranges.end() && next->firstVertex<end)
+                    throw std::invalid_argument("Incomplete morph bind attributes");
+                continue;
+            }
+            auto& firstRow=morphRows[i].*destination;
+            for (auto vertex=part.firstVertex;vertex<end;++next) {
+                if (next==ranges.end() || next->firstVertex>vertex || stride(*next)!=width)
+                    throw std::invalid_argument("Morph attribute range mismatch");
+                const auto index=size_t(next-ranges.begin());
+                const auto from=vertex-next->firstVertex;
+                const auto to=vertex-part.firstVertex;
+                const auto count=std::min(end-vertex,next->count-from);
+                const auto row=starts[index]+rows*from;
+                if (!to) firstRow=row;
+                if (row!=firstRow+rows*to || !std::ranges::equal(
+                        payload.subspan(offsetsIn[index]+size_t(from)*width,size_t(count)*width),
+                        restData.subspan(size_t(to)*width,size_t(count)*width)))
+                    throw std::invalid_argument("Different morph bind attributes");
+                vertex+=count;
+            }
+            directCapacity+=sizeof(glm::vec4)*rows*part.vertexCount;
+        }
+    };
+    bind(geometry.tangentRanges,geometry.vertexTangents,materials.tangentRows(),
+         &MorphAttributes::tangents,&MorphRows::tangents);
+    bind(geometry.vertexColorRanges,geometry.vertexColors,materials.colorRows(),
+         &MorphAttributes::colors,&MorphRows::colors);
+    bind(geometry.uvRanges,geometry.additionalUV,materials.uvRows(),
+         &MorphAttributes::additionalUV,&MorphRows::uv);
+}
+
+void DeformationStream::initSkin(Device& device,PipelineBatch& batch,uint32_t frames,const Geometry& geometry,
+                                 const Materials& materials,GeometryUpload* pending) {
     if (!layout) return;
     sections.resize(layout->sections().size());
+    initMorphs(geometry,materials);
+    std::vector<WeightWords> gpuWeights;
+    auto initTangents=[&] {
+        const auto starts=materials.tangentRows();
+        if (starts.empty()) return;
+        attributes=materials.attributeBuffer();
+        const auto ranges=geometry.tangentRanges;
+        if (!attributes || ranges.size()!=starts.size()) throw std::logic_error("Missing vertex tangent storage");
+        std::vector<size_t> inputs;
+        size_t used{};
+        for (const auto& range:ranges) {
+            inputs.push_back(used);
+            used+=range.count;
+        }
+        const auto parts=layout->sections();
+        for (size_t i=0;i<parts.size();++i) {
+            const auto& part=parts[i];
+            if (part.morph) continue; // Already includes its exact, posed tangent frame.
+            const auto stop=part.firstVertex+part.vertexCount;
+            auto next=std::lower_bound(ranges.begin(),ranges.end(),part.firstVertex,[](const auto& r,uint32_t v) {
+                return r.firstVertex+r.count<=v;
+            });
+            for (;next!=ranges.end() && next->firstVertex<stop;++next) {
+                const auto index=size_t(next-ranges.begin());
+                const auto low=std::max(part.firstVertex,next->firstVertex);
+                const auto count=std::min(stop,next->firstVertex+next->count)-low;
+                const auto src=low-next->firstVertex,dst=low-part.firstVertex;
+                const auto data=geometry.vertexTangents.subspan(inputs[index]+src,count);
+                if (gpu && part.skin) {
+                    // Reuse the static influence descriptor. Bind tangents
+                    // remain immutable even when the posed frame is mirrored.
+                    if (!firstTangent) {
+                        auto weightsIn=layout->skinWeights();
+                        if (gpuWeights.empty()) {
+                            gpuWeights.resize(weightsIn.size());
+                            std::memcpy(gpuWeights.data(),weightsIn.data(),weightsIn.size_bytes());
+                        }
+                        firstTangent=uint32_t(gpuWeights.size());
+                        gpuWeights.resize(gpuWeights.size()+weightsIn.size());
+                    }
+                    std::memcpy(gpuWeights.data()+firstTangent+part.skin.firstWeight+dst,data.data(),data.size_bytes());
+                } else {
+                    if (tangentParts.empty()) tangentParts.resize(parts.size());
+                    auto& target=tangentParts[i];
+                    if (target.rest.empty()) target.rest.resize(part.vertexCount);
+                    std::ranges::copy(data,target.rest.begin()+dst);
+                    target.ranges.push_back({dst,count,starts[index]+src});
+                    directCapacity+=data.size_bytes();
+                    if (part.vertexCount>tangentScratch.size()) tangentScratch.resize(part.vertexCount);
+                }
+            }
+        }
+    };
     if (!gpu) {
         for (const auto& part : layout->sections()) directCapacity += sizeof(Vertex)*part.vertexCount;
+        initTangents();
         return;
     }
-
-    std::vector<WeightWords> gpuWeights;
     uint32_t nextJoint = 0;
     std::vector<glm::uvec4> tasks;
     std::vector<std::pair<uint32_t,uint32_t>> spans;
@@ -102,7 +275,7 @@ void DeformationStream::initSkin(Device& device, PipelineBatch& batch, uint32_t 
             tasks.emplace_back(i,UINT32_MAX,0u,std::min(64u,end-i));
     };
     for (const auto& part : layout->sections()) {
-        offsets.push_back({uint32_t(tasks.size()),uint32_t(copies.size())});
+        offsets.push_back({uint32_t(tasks.size()),uint32_t(copies.size()),uint32_t(dualCopies.size())});
         if (packed) spans.emplace_back(part.firstVertex,part.firstVertex+part.vertexCount);
         if (part.skin) {
             const auto& binding = part.skin;
@@ -115,7 +288,10 @@ void DeformationStream::initSkin(Device& device, PipelineBatch& batch, uint32_t 
                 if (k && source == copies.back().first+copies.back().count) ++copies.back().count;
                 else copies.push_back({source,begin+k,1});
             }
-            compactWeights(gpuWeights,layout->skinWeights(),binding,part.vertexCount);
+            compactWeights(gpuWeights,layout->skinWeights(),binding,part.vertexCount,
+                           jointCount+uint32_t(dualCopies.size()),[&](uint32_t anchor,uint32_t joint,uint32_t slot) {
+                dualCopies.push_back({binding.firstJoint+anchor,binding.firstJoint+joint,begin+slot});
+            });
             for (uint32_t j = 0; j < part.vertexCount; j += 64)
                 tasks.emplace_back(part.firstVertex+j,binding.firstWeight+j,begin,
                                    std::min(64u,part.vertexCount-j));
@@ -125,7 +301,7 @@ void DeformationStream::initSkin(Device& device, PipelineBatch& batch, uint32_t 
         }
     }
     groups = uint32_t(tasks.size());
-    offsets.push_back({groups,uint32_t(copies.size())});
+    offsets.push_back({groups,uint32_t(copies.size()),uint32_t(dualCopies.size())});
     if (packed) {
         // The shader tests an envelope. Initialize the gaps once, on
         // the first pose submission. Rigid vertices never change after
@@ -139,11 +315,20 @@ void DeformationStream::initSkin(Device& device, PipelineBatch& batch, uint32_t 
         save(cursor,layout->firstVertex()+uint32_t(layout->rest().size()));
     }
     initialGroups = uint32_t(tasks.size());
+    initTangents();
     const Device::StaticUpload streams[] = {
         {weights,gpuWeights.empty() ? std::as_bytes(layout->skinWeights()) : std::as_bytes(std::span(gpuWeights)),0},
         {work,std::as_bytes(std::span(tasks)),0}
     };
-    device.uploadStatic(streams);
+    if (pending) {
+        if (gpuWeights.empty())
+            pending->buffer(streams[0],[this](const Geometry&) { return std::as_bytes(layout->skinWeights()); });
+        else
+            pending->buffer(streams[0],[packedWeights=std::move(gpuWeights)](const Geometry&) {
+                return std::as_bytes(std::span(packedWeights));
+            });
+        pending->buffer(streams[1]);
+    } else device.uploadStatic(streams);
     // Each section can contribute at most one run, plus rigid gaps
     // on the first frame. Smaller layouts never need CPU task data.
     if (sections.size() >= maxRuns) taskList = std::move(tasks);
@@ -151,13 +336,13 @@ void DeformationStream::initSkin(Device& device, PipelineBatch& batch, uint32_t 
     constexpr auto compute = VK_SHADER_STAGE_COMPUTE_BIT;
     const VkDescriptorSetLayoutBinding inputs[] = {
         {0,storage,1,compute,nullptr}, {1,storage,1,compute,nullptr},
-        {2,storage,1,compute,nullptr}, {3,storage,1,compute,nullptr}
+        {2,storage,1,compute,nullptr}, {3,storage,1,compute,nullptr}, {4,storage,1,compute,nullptr}
     };
     VkDescriptorSetLayoutCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     info.bindingCount = uint32_t(std::size(inputs));
     info.pBindings = inputs;
     check(vkCreateDescriptorSetLayout(device.handle,&info,nullptr,&bindings),"Create skin bindings");
-    const VkDescriptorPoolSize descriptors{storage,4*frames};
+    const VkDescriptorPoolSize descriptors{storage,info.bindingCount*frames};
     VkDescriptorPoolCreateInfo create{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     create.poolSizeCount = 1;
     create.pPoolSizes = &descriptors;
@@ -170,20 +355,22 @@ void DeformationStream::initSkin(Device& device, PipelineBatch& batch, uint32_t 
     pipeline.setLayoutCount = 1;
     pipeline.pSetLayouts = &bindings;
     check(vkCreatePipelineLayout(device.handle,&pipeline,nullptr,&skinLayout),"Create skin pipeline layout");
-    batch.compute(skin,skinLayout,skinCS,"skin");
+    if (!dualCopies.empty()) batch.compute(skin,skinLayout,skinDualCS,"skinDual");
+    else batch.compute(skin,skinLayout,skinCS,"skin");
 }
 
 void DeformationStream::initFrame(Device& device, PoseFrame& frame, VkBuffer vertices) const {
     if (!skin) return;
-    device.buffer(frame.joints,sizeof(SkinTransform)*jointCount,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    device.buffer(frame.joints,sizeof(SkinTransform)*(jointCount+dualCopies.size()),VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     alloc.descriptorPool = pool;
     alloc.descriptorSetCount = 1;
     alloc.pSetLayouts = &bindings;
     check(vkAllocateDescriptorSets(device.handle,&alloc,&frame.set),"Allocate skin descriptors");
     const VkDescriptorBufferInfo buffers[] = {{vertices,0,VK_WHOLE_SIZE},{weights.handle,0,VK_WHOLE_SIZE},
-        {frame.joints.handle,0,VK_WHOLE_SIZE},{work.handle,0,VK_WHOLE_SIZE}};
-    VkWriteDescriptorSet writes[4]{};
+        {frame.joints.handle,0,VK_WHOLE_SIZE},{work.handle,0,VK_WHOLE_SIZE},
+        {attributes ? attributes : vertices,0,VK_WHOLE_SIZE}};
+    VkWriteDescriptorSet writes[std::size(buffers)]{};
     for (uint32_t i = 0; i < std::size(writes); ++i) {
         auto& w = writes[i];
         w = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
@@ -281,6 +468,60 @@ void DeformationStream::schedule(Device& device, PoseFrame& frame) {
     frame.taskBinding = binding;
 }
 
+void DeformationStream::prepareTangents(const RenderScene& scene,size_t section,
+                                        std::span<const Vertex> posed,std::byte* out) {
+    if (tangentParts.empty() || tangentParts[section].rest.empty()) return;
+    const auto& stream=tangentParts[section];
+    const auto& part=layout->sections()[section];
+    auto result=std::span(tangentScratch).first(part.vertexCount);
+    if (const auto& binding=part.skin) {
+        const auto transforms=scene.jointTransforms().subspan(binding.firstJoint,binding.jointCount);
+        const auto bases=binding.dual.empty() ? std::span<const glm::dmat3>{} :
+                         scene.jointBases().subspan(binding.firstJoint,binding.jointCount);
+        const auto rows=layout->skinWeights().subspan(binding.firstWeight,part.vertexCount);
+        for (size_t i=0;i<result.size();++i) {
+            const auto m=rows[i].evaluate(transforms,binding.elements,bases);
+            result[i]=m.tangent(stream.rest[i],posed[i].normal);
+        }
+    } else {
+        deformTangents(layout->rest(part.primitive),posed,part.indices,part.firstVertex,stream.rest,result);
+    }
+    for (const auto& range:stream.ranges) {
+        const auto data=result.subspan(range.first,range.count);
+        std::memcpy(out+directBytes,data.data(),data.size_bytes());
+        appendCopy(attributeUpdates,{directBytes,sizeof(glm::vec4)*range.destination,data.size_bytes()});
+        directBytes+=data.size_bytes();
+    }
+}
+
+void DeformationStream::prepareMorph(const RenderScene& scene,size_t section,std::byte* out) {
+    const auto& part=layout->sections()[section];
+    const auto rows=morphRows[section];
+    const auto data=scene.morphAttributes(part.primitive);
+    const auto upload=[&](auto values,uint32_t firstRow) {
+        if (values.empty()) return;
+        std::memcpy(out+directBytes,values.data(),values.size_bytes());
+        appendCopy(attributeUpdates,{directBytes,sizeof(glm::vec4)*firstRow,values.size_bytes()});
+        directBytes+=values.size_bytes();
+    };
+    upload(data.tangents,rows.tangents);
+    upload(data.colors,rows.colors);
+    const auto stride=part.morph->stride;
+    if (!(stride&1)) {
+        upload(data.additionalUV,rows.uv);
+        return;
+    }
+    // A final unpaired float2 has its own padded row for every vertex.
+    const auto start=directBytes;
+    const auto size=sizeof(glm::vec2)*stride;
+    for (size_t i=0;i<part.vertexCount;++i) {
+        std::memcpy(out+directBytes,data.additionalUV.data()+i*stride,size);
+        std::memset(out+directBytes+size,0,sizeof(glm::vec2));
+        directBytes+=size+sizeof(glm::vec2);
+    }
+    appendCopy(attributeUpdates,{start,sizeof(glm::vec4)*rows.uv,directBytes-start});
+}
+
 void DeformationStream::prepareSections(Device& device, PoseFrame& frame, const RenderScene& scene) {
     // All cameras share the live and previous positions. Retire motion
     // from the last changed submission once, even after any idle frames.
@@ -291,7 +532,8 @@ void DeformationStream::prepareSections(Device& device, PoseFrame& frame, const 
     runs.clear();
     remember.clear();
     updates.clear();
-    skinned = 0;
+    attributeUpdates.clear();
+    skinned = streamed = 0;
     taskBytes = jointBytes = directBytes = 0;
     auto append = [&](uint32_t begin, uint32_t end, bool historyOnly) {
         if (begin == end) return;
@@ -323,6 +565,9 @@ void DeformationStream::prepareSections(Device& device, PoseFrame& frame, const 
                 std::memcpy(out+directBytes,vertices.data(),size);
                 appendCopy(updates,{directBytes,offset,size});
                 directBytes += size;
+                streamed+=part.vertexCount;
+                if (part.morph) prepareMorph(scene,i,out);
+                else prepareTangents(scene,i,vertices,out);
             }
         }
     }
@@ -347,7 +592,41 @@ void DeformationStream::prepareSections(Device& device, PoseFrame& frame, const 
             }
         }
     }
-    check(vmaFlushAllocation(device.allocator,frame.joints.allocation,0,sizeof(SkinTransform)*jointCount),
+    if (!dualCopies.empty()) {
+        // Decompose once per oriented joint instead of once per vertex.
+        // Match the CPU's double-precision sign test before narrowing the
+        // quaternion. A single rounded half-turn can flip an entire limb.
+        const auto decompose=[&](uint32_t index) {
+            const auto& m=joints[index];
+            const auto affine=glm::transpose(glm::mat4(m.x,m.y,m.z,glm::vec4(0,0,0,1)));
+            return animation::DualJoint(affine,scene.jointBases()[index]);
+        };
+        struct DualFrame { glm::vec4 real,dual; glm::vec3 scale; uint32_t matrix; };
+        static_assert(sizeof(DualFrame)==sizeof(SkinTransform));
+        auto* out=static_cast<std::byte*>(frame.joints.mapped)+sizeof(SkinTransform)*jointCount;
+        uint32_t previous=UINT32_MAX;
+        glm::dquat anchor{};
+        for (size_t i=0;i<parts.size();++i) {
+            if (!full && !sections[i].write) continue;
+            for (uint32_t j=offsets[i].dual;j<offsets[i+1].dual;++j) {
+                const auto& copy=dualCopies[j];
+                const auto q=decompose(copy.joint);
+                if (previous!=copy.anchor) {
+                    anchor=copy.anchor==copy.joint ? q.real : decompose(copy.anchor).real;
+                    previous=copy.anchor;
+                }
+                const double sign=animation::rotationDot(anchor,q.real)<0 ? -1. : 1.;
+                const auto signedPart=[&](const glm::dquat& x) {
+                    return glm::vec4(glm::dvec4(x.x,x.y,x.z,x.w)*sign);
+                };
+                const DualFrame value{signedPart(q.real),signedPart(q.dual),glm::vec3(q.scale),copy.matrix};
+                std::memcpy(out+sizeof(DualFrame)*j,&value,sizeof(DualFrame));
+                jointBytes+=sizeof(DualFrame);
+            }
+        }
+    }
+    const auto size=sizeof(SkinTransform)*(jointCount+dualCopies.size());
+    check(vmaFlushAllocation(device.allocator,frame.joints.allocation,0,size),
           "Flush joint matrices");
 }
 
@@ -421,20 +700,22 @@ void DeformationStream::record(VkCommandBuffer cmd, const PoseFrame& frame, VkBu
         const auto previous = planar ? 2*normal : packed ? previousSlot : uint32_t(bytes);
         for (const auto& run : runs) {
             const SkinRange push{base,base+previous,run.first,run.count,uint32_t(run.historyOnly),
-                                 stride,normal,uint32_t(planar && !historyInitialized)};
+                                 stride,normal,uint32_t(planar && !historyInitialized),firstTangent};
             vkCmdPushConstants(cmd,skinLayout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(push),&push);
             vkCmdDispatch(cmd,std::min(run.count,1024u),(run.count+1023u)/1024u,1);
         }
         if (!updates.empty()) barrier(compute,access,copy,read | write);
     }
+    if (!regions.empty())
+        vkCmdCopyBuffer(cmd,frame.upload.handle,cpu.geometry.handle,uint32_t(regions.size()),regions.data());
     if (!remember.empty()) {
         vkCmdCopyBuffer(cmd,vertices,vertices,uint32_t(remember.size()),remember.data());
-        if (!regions.empty())
-            vkCmdCopyBuffer(cmd,frame.upload.handle,cpu.geometry.handle,uint32_t(regions.size()),regions.data());
         barrier(copy,read,copy,write);
     }
     if (!updates.empty())
         vkCmdCopyBuffer(cmd,frame.upload.handle,vertices,uint32_t(updates.size()),updates.data());
+    if (!attributeUpdates.empty())
+        vkCmdCopyBuffer(cmd,frame.upload.handle,attributes,uint32_t(attributeUpdates.size()),attributeUpdates.data());
     barrier(stages,write | (skin ? VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT : 0),all,VK_ACCESS_2_MEMORY_READ_BIT);
 }
 
@@ -453,7 +734,7 @@ void DeformationStream::submitted(const PoseFrame& frame, const RenderScene& sce
         }
         revision = scene.deformationRevision();
         stats.skinnedVertices = skinned;
-        stats.poseVertices = uint32_t(directBytes/sizeof(Vertex))+skinned;
+        stats.poseVertices = streamed+skinned;
         stats.poseUploadBytes = directBytes+jointBytes+taskBytes;
     }
     sceneId = scene.id();

@@ -1,12 +1,12 @@
 # Renderer design
 
-For the active lighting paths, benchmark controls, water, fog and camera settings, see [Sponza lighting, cameras and image quality](Transport.md).
+Start with [Rendering a game](GameRendering.md) for camera outputs, Studio settings, imported panoramas, C# frame passes and level budgets. The [Sponza lighting study](Transport.md) covers the sample's benchmark controls, water, fog and camera settings.
 
 For editing levels, start with [Studio lighting](Studio.md#light-a-scene). The [renderer worklog](RendererWorklog.md) records measured performance, image comparisons and validation results.
 
 This page describes the running renderer. The [rendering architecture draft](RenderingArchitecture.md) records approved directions, proposed technical designs and open decisions.
 
-**Status** — Use the Y-up Sponza FBX for new renderer work. The Windows x64 sandbox opens the courtyard by default. Press 1, 2 or 3 for reproducible courtyard, gallery and arcade views. The procedural orrery remains a regression case for animated draws.
+**Sample scenes** — The Windows x64 sandbox opens the Y-up Sponza courtyard by default. Press 1, 2 or 3 for reproducible courtyard, gallery and arcade views. The procedural orrery remains a regression case for animated draws.
 
 ## Design direction
 
@@ -48,7 +48,7 @@ Sponza FBX → RenderScene
 | --- | --- |
 | Host | An SDL window outlives its renderer. The host forwards pixel-size changes and skips rendering while minimized. |
 | Geometry | One device-local vertex buffer and index buffer per renderer. Mesh primitives reference absolute 32-bit indices. A single staging submission copies both buffers at startup. [Optional deformation streams](Deformation.md) add bind and previous positions for the affected range. [GPU skinning](Deformation.md#skeletal-animation) accepts four influences per vertex. |
-| Coordinates | Right-handed, Y up, view down negative Z, zero-to-one depth. The camera uses a vertical field of view in radians, a 0.05 near plane and a 150 far plane. The projection flips Y once. |
+| Coordinates | Right-handed, Y up, view down negative Z, zero-to-one depth. Cameras support perspective and orthographic projection with authored near and far distances. The default clip range is 0.05–150 world units. The projection flips Y once. |
 | Frame data | Edit instances between render calls on the render thread. The renderer owns the GPU copies and consumes CPU draw spans during the call. |
 | GPU | Vulkan 1.3, dynamic rendering, synchronization2, a graphics queue with presentation support, a sampled RGBA16F color attachment and D32 or D16 depth. The backend currently targets an opaque SDR surface. |
 | Quality | Both deferred paths use one sample. Forward supports 4× MSAA when color and depth allow it. All paths share the display interface. |
@@ -76,6 +76,8 @@ $assets = "Samples/Games/Meridian/Assets"
 ```
 
 `--path-trace` uses the full output resolution and accumulates one path per pixel per frame. The default sequence uses six scattering events. It requires the device's reference pipeline. An unavailable pipeline or an interrupted accumulation fails the capture. To compare the real-time renderer, omit that option and select a [lighting preset](Studio.md#navigate-and-preview). Use `--raster` to disable rays in a real-time capture. Use `--gi volume` to select Studio's **Prefer voxel lighting** setting in real time, including in gameplay. It keeps traced direct shadows when available. `--gi auto` restores automatic selection. Player treats volume lighting as a preference so hardware without grid support can fall back. The Sandbox's explicit `--gi volume` still requires a compatible device.
+
+Player accepts `--gi cache` to require surface lighting on a charted scene. Pair it with `--rays software` to exercise the surface cache without hardware ray queries. This requires a compatible compute device and a scene with surface charts. It can take significantly longer than automatic lighting. The option is incompatible with `--raster`, `--rays off` and `--path-trace`. Use `Tools/TestModelRoundTrip.ps1 -Raster -CheckSoftwareCache` with the usual project and model arguments to verify both the raster export and three software-traced frames from that same export.
 
 PNG stores the display result. A filename ending in `.exr` selects linear, untonemapped RGB before the display lens. The [OpenEXR writer](../Engine/Renderer/OpenEXR.cpp) records `cosmicCameraGain` and `cosmicPathSamples`. A count of zero identifies a real-time capture. Reference captures also carry the seed and first sample. The exported game and normal gameplay capture commands retain their existing formats.
 
@@ -120,7 +122,7 @@ The [Vulkan frame graph](../Engine/Renderer/Vulkan/FrameGraph.cpp) maps the plan
 | `cosmic.capture` | PNG requested | Mapped readback buffer |
 | `cosmic.present` | Every frame | Final image transition and optional host visibility barrier |
 
-The current compiler targets one queue, whole buffers and whole single-layer images. The depth pyramid pass manages the transitions between its mip levels internally. The graph transitions the final level for sampling. It supports discard writes and shares transient image storage across disjoint lifetimes. Static geometry and material uploads remain outside the frame graph. The public replacement interface covers the display pass. The built-in frame sequence is assembled in C++ inside the renderer.
+The current compiler targets one queue, whole buffers and whole single-layer images. The depth pyramid pass manages the transitions between its mip levels internally. The graph transitions the final level for sampling. It supports discard writes and shares transient image storage across disjoint lifetimes. Static geometry and material uploads remain outside the frame graph. C# and native tools can add a [per-camera frame pass](GameRendering.md#write-a-c-frame-pass) with depth and private history. Native callers can replace the display pass. The built-in frame sequence is assembled in C++ inside the renderer.
 
 Use `--profile` to print the schedule and lifetimes. On queues with timestamp support each frame slot has a query pool. Readings are differences between successive GPU timestamps, including the synchronization before each pass. The present interval covers the final barriers only. It excludes the presentation engine and display refresh. Timing results become available after the slot fence or an existing idle wait. Validation builds also emit pass labels when run with `--validation`.
 
@@ -149,14 +151,25 @@ The [resolve helpers](../Engine/Renderer/Deferred.slang) read the original verte
 | --- | --- | --- |
 | Visibility | `R32G32_UINT` | Source packet, triangle |
 | Camera depth | `D32_SFLOAT` | Near 1, far 0, clear 0, greater comparison |
-| Base | `R8G8B8A8_SRGB` | Base color and a linear channel set to 1 or a mesh emitter ID |
+| Base | `R8G8B8A8_SRGB` | Base color and a linear channel carrying an unlit texture mode, mesh emitter ID or 1 |
 | Normal | `R16G16B16A16_SNORM` | Octahedral world-space shading and face normals |
 | Surface | `R8G8B8A8_UNORM` | Roughness, metal content, water coverage or sheet transmission, material class byte |
 | Velocity | `R16G16B16A16_SFLOAT` | Previous UV minus current UV, the same material point’s previous view depth, and distance traveled in world space |
+| Emission and occlusion | `R16G16B16A16_SFLOAT` | Linear emissive radiance and material ambient visibility |
+| Specular reflectance | `R8G8B8A8_SRGB` | Independent RGB reflectance at normal incidence and a linear presence flag |
+| Clearcoat, when used | `R16G16B16A16_SFLOAT` | Octahedral coating normal, amount and filtered roughness |
 
-The camera matrix and instance transforms advance together after queue submission. The first frame, a camera cut, a new scene, a swapchain rebuild or a previous position behind the eye suppresses motion. Newly created instances start with their current transform as history. Each frame slot owns the six images above, totaling 36 bytes per pixel before alignment, transient reuse, HDR or swapchain storage. The direct G-buffer path omits the 8-byte ID image.
+The camera matrix and instance transforms advance together after queue submission. The first frame, a camera cut, a new scene, a swapchain rebuild or a previous position behind the eye suppresses motion. Newly created instances start with their current transform as history. The visibility path uses 48 bytes per pixel before alignment, transient reuse, HDR or swapchain storage. The direct G-buffer path omits the 8-byte ID image. A material library with active clearcoat adds 8 bytes per pixel on either path. Both [shader variants](../Engine/Renderer/Standard/StandardDeferred.slang) carry RGB reflectance independently of metallic weight.
 
-[Deferred lighting](../Engine/Renderer/Standard/StandardDeferred.slang) reconstructs world position from hardware depth and the inverse camera matrix. It shares the forward sun, clustered lamps, environment lighting and emissive response. Transparent glass is a separate sorted draw. Shadow bias uses the decoded geometric normal on the deferred path. The sun map keeps its original depth convention. [Dirt decals](Transport.md#weathering-overlays) blend in a forward overlay, leave the G-buffer unchanged and participate in the path-traced camera. The current opaque path handles static mesh topology with rigid instance transforms. Temporal AA consumes the jittered velocity. Masked coverage is supported on all three paths. Per-vertex deformation remains future work.
+[Deferred lighting](../Engine/Renderer/Standard/StandardDeferred.slang) reconstructs world position from hardware depth and the inverse camera matrix. It shares the forward sun, clustered lamps, environment lighting and emissive response. Shadow bias uses the decoded geometric normal on the deferred path. The sun map keeps its original depth convention. [Dirt decals](Transport.md#weathering-overlays) blend in a forward overlay, leave the G-buffer unchanged and participate in the path-traced camera. Temporal AA consumes the jittered velocity. Masked coverage is supported on all three paths.
+
+### Transparent materials
+
+The renderer sorts glass, alpha blends and thin transmission after opaque geometry. Standard geometry that needs only opaque, masked or transmissive materials skips compilation of the ordinary blend pipeline. A later scene with a conventional blend can build it once from the retained shader stages.
+
+[Thin transmission](../Engine/Renderer/Standard/Standard.slang) applies a separate destination multiplier to each RGB channel and preserves alpha for scene depth. This keeps surface coverage independent of the light transmitted by a tinted material. Devices with dynamic color write masks share one pipeline across the three draws. Other devices use one fixed mask per pipeline.
+
+Rough transmission samples a snapshot of the resolved HDR image behind the surface. Its blur grows with distance to the visible receiver. The real-time estimate uses the nearest screen edge for offscreen samples and the center pixel when foreground geometry hides a sample. The [reference camera](../Engine/Renderer/Standard/Reference.slang) traces through the scene instead. The [material checks](../Tests/FilmRenderer.cpp) compare smooth, frosted, cutout and blended samples and check coating normals, roughness, refractive index and RGB reflectance.
 
 ### Image checks
 
@@ -235,7 +248,7 @@ The camera multiplies luminance in cd/m² by `exp2(compensation - EV100) / 1.2`,
 
 The [material response](Transport.md#material-energy) uses height-correlated Smith GGX, Schlick Fresnel, multiple-scattering compensation and a diffuse substrate weighted by transmission at entry and exit. Perceptual roughness ranges from 0.08 to 1. The microfacet slope parameter is its square. Metallic surfaces use base color as normal-incidence reflectance. Dielectrics use 0.04. See [Filament's shading equations](https://github.com/google/filament/blob/main/docs/Filament.md.html). [Window glass](Transport.md#window-glass) combines mirror reflections with transmission through both interfaces of a pane.
 
-[Sponza](../Samples/Renderer/Sponza.cpp) groups 44 lamp primitives by instance. The 22 lamp groups are [mesh emitters](Transport.md#mesh-lights) with the flux of 450 cd spherical sources. Use `--lamps sphere` for the older unshadowed-shell approximation with a 9 cm source radius. A smooth fade over the last 20% reaches zero at 18 m. The [light grid](../Engine/Renderer/Lighting.cpp) conservatively bins view-aligned light bounds on the CPU into 32 × 18 tiles with 16 logarithmic depth slices. Each cell has a 64-bit mask. Exceeding 64 lights per view raises an error. Frame slots retain separate buffers.
+[Sponza](../Samples/Renderer/Sponza.cpp) groups 44 lamp primitives by instance. The 22 lamp groups are [mesh emitters](Transport.md#mesh-lights) with the flux of 450 cd spherical sources. Use `--lamps sphere` for the older unshadowed-shell approximation with a 9 cm source radius. A smooth fade over the last 20% reaches zero at 18 m. The [light grid](../Engine/Renderer/Lighting.cpp) conservatively bins view-aligned light bounds on the CPU into 32 × 18 tiles with 16 logarithmic depth slices. Each cell has a 64-bit mask per page of lights. Each frame slot grows its own buffer as needed. The device storage buffer range sets the limit reported by `RendererInfo::maxLightSources`.
 
 The deferred ray path tests visibility to the solar disk and local lights. The [surface cache](Transport.md#surface-cache) supports distant sky occlusion, indirect bounces and reflections. With `--rays off` or the forward path, a shadow map covers the sun. The voxel field supplies sky occlusion, reflected light and [coarse local shadows](LocalLights.md). Disabling GI leaves the sky and lamps unoccluded. Use `--view 3 --sun-lux 0 --sky-lux 0 --ev100 6` to isolate the lamps. Add `--lamp-scale 0` to check blackout.
 

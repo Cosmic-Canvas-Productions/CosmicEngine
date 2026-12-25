@@ -16,6 +16,7 @@ public:
         VkExtent2D raster{}, tiles{};
         size_t capacity{};
         CameraPose pose{};
+        glm::vec4 viewport{0,0,1,1};
         uint64_t scene{}, topology{}, visibility{};
         float mipGap{};
         bool cut{};

@@ -22,13 +22,11 @@ static_assert(sizeof(ReferencePush) == 128 && offsetof(ReferencePush, iris) == 1
 } // namespace
 
 void PathTracer::init(Device& device, PipelineBatch& batch, VkPipelineLayout layout, std::span<const uint32_t> shader, PathSettings options,
-                      std::span<const VkDescriptorSetLayout> computeSets) {
+                      bool requested, std::span<const VkDescriptorSetLayout> computeSets) {
     if (options.samplesPerFrame < 1 || options.samplesPerFrame > 8 || options.bounces > 16)
         throw std::invalid_argument("Path tracing supports 1 to 8 samples per frame and 0 to 16 indirect bounces");
     settings = options;
-    if (computeSets.empty()) {
-        batch.graphics(pipeline, layout, referenceFormat, {fullscreenVS, shader}, Raster::Display, {}, "pathTrace");
-    } else {
+    if (!computeSets.empty()) {
         const VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(ReferencePush)};
         VkPipelineLayoutCreateInfo info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
         info.setLayoutCount = uint32_t(computeSets.size());
@@ -36,8 +34,32 @@ void PathTracer::init(Device& device, PipelineBatch& batch, VkPipelineLayout lay
         info.pushConstantRangeCount = 1;
         info.pPushConstantRanges = &range;
         check(vkCreatePipelineLayout(device.handle,&info,nullptr,&computeLayout),"Create software reference layout");
-        batch.compute(pipeline, computeLayout,shader,"pathTrace");
     }
+    if (requested) enqueue(batch,pipeline,layout,shader);
+    else program.assign(shader.begin(),shader.end());
+}
+
+void PathTracer::enqueue(PipelineBatch& batch, VkPipeline& target, VkPipelineLayout layout,
+                         std::span<const uint32_t> shader) const {
+    if (computeLayout) batch.compute(target,computeLayout,shader,"pathTrace");
+    else batch.graphics(target,layout,referenceFormat,{fullscreenVS,shader},Raster::Display,{},"pathTrace");
+}
+
+void PathTracer::ensure(Device& device, VkPipelineLayout layout) {
+    device.faults.requireActive();
+    if (pipeline) return;
+    if (program.empty()) throw std::invalid_argument("Path tracing unavailable");
+    PipelineBatch batch(device);
+    VkPipeline staged{};
+    enqueue(batch,staged,layout,program);
+    try {
+        batch.finish(1,false);
+    } catch (...) {
+        vkDestroyPipeline(device.handle,staged,nullptr);
+        throw;
+    }
+    pipeline=staged;
+    std::vector<uint32_t>{}.swap(program);
 }
 
 void PathHistory::validateExposure(const PathSettings& settings, const ExposureSlice& slice, bool history) const {

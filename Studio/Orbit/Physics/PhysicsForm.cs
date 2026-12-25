@@ -4,7 +4,7 @@ using Cosmic.Tools;
 
 namespace Cosmic.Studio;
 
-internal sealed class PhysicsForm
+internal sealed partial class PhysicsForm
 {
     internal readonly StackPanel Root=Column();
     internal readonly Dictionary<string,TextBox> Inputs=[];
@@ -88,19 +88,21 @@ internal sealed class PhysicsForm
         var kind=(ColliderKind)(Choices["Shape"].SelectedIndex+1);
         bool moving=Choices["Motion"].SelectedIndex==2;
         rows["Half size · m"].IsVisible=kind==ColliderKind.Box;
-        rows["Radius · m"].IsVisible=kind!=ColliderKind.Box;
+        rows["Radius · m"].IsVisible=kind is ColliderKind.Sphere or ColliderKind.Capsule;
+        UpdateGeometry(kind,moving);
         rows["Half length · m"].IsVisible=kind==ColliderKind.Capsule;
         foreach (var name in new[]{"Mass · kg","Velocity · m/s","Spin · rad/s","Gravity factor","Linear drag","Spin drag"})
             rows[name].IsVisible=moving;
         foreach (var name in new[]{"Lock rotation","Continuous","Never sleep"}) Options[name].IsEnabled=moving;
-        Options["Continuous"].IsEnabled=moving && !Flag("Sensor");
+        Options["Continuous"].IsEnabled=moving || Flag("Sensor");
         rows["Velocity · m/s"].IsEnabled=!Flag("Start suspended");
         rows["Spin · rad/s"].IsEnabled=!Flag("Start suspended") && !Flag("Lock rotation");
     }
 
     private readonly Matrix4x4 basis;
     internal readonly bool Wrap;
-    internal PhysicsForm(SceneObject item,Action<bool> fit)
+    internal PhysicsForm(SceneObject item,Action<bool> fit,Action<bool,CollisionFitKind> bake,
+        CharacterInfo? character,AnimationTarget[] branch)
     {
         var body=item.Body ?? BodyDefinition.Static(Collider.Box(new Vector3(.5f)));
         Wrap=!item.CanHostBody;
@@ -118,28 +120,42 @@ internal sealed class PhysicsForm
         }
         Heading("Rigid body");
         Select("Motion",["Static","Kinematic","Dynamic"],(int)body.Motion);
-        Select("Shape",["Box","Sphere","Capsule"],(int)body.Shape.Type-1);
-        var size=body.Shape.Size;
+        Select("Shape",["Box","Sphere","Capsule","Compound","Convex hull","Triangle mesh"],(int)body.Shape.Type-1);
+        var size=body.Shape.Type>ColliderKind.Capsule ? new Vector3(.5f) : body.Shape.Size;
         Vector("Half size · m",body.Shape.Type==ColliderKind.Box ? size : new Vector3(size.X));
         Scalar("Radius · m",size.X);
         Scalar("Half length · m",body.Shape.Type==ColliderKind.Capsule ? size.Y : .5f);
+        if (character!=null)
+        {
+            directSource=character.SourceFor(item.Mesh?.Asset ?? 0);
+            fitClips=branch.Select(target=>target.Source).Distinct().OrderBy(source=>source.FirstClip)
+                .SelectMany(source=>character.Clips.Skip(source.FirstClip).Take(source.Clips)).ToArray();
+        }
+        Geometry(body,bake);
         Add("Fit box",Row(ActionButton("Mesh",()=>fit(false)),ActionButton("Branch",()=>fit(true))));
         Scalar("Mass · kg",body.Motion==BodyMotion.Dynamic ? body.Mass : 1);
         Scalar("Friction",body.Friction);
         Scalar("Restitution",body.Restitution);
         Heading("Collision layers");
-        Select("Layer",Enumerable.Range(0,8).Select(i=>"Layer "+i).ToArray(),(int)body.Layer);
-        var mask=new Grid{ColumnDefinitions=new("*,*,*,*"),RowDefinitions=new("Auto,Auto")};
-        for (int i=0;i<8;i++)
+        Select("Layer",Enumerable.Range(0,PhysicsLimits.Layers).Select(i=>"Layer "+i).ToArray(),(int)body.Layer);
+        var mask=new Grid{ColumnDefinitions=new("*,*,*,*"),RowDefinitions=new("Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto")};
+        for (int i=0;i<PhysicsLimits.Layers;i++)
         {
             var box=Toggle(i.ToString(),(body.Mask&(1u<<i))!=0,"Collide with layer "+i+" when both masks allow the pair");
             Grid.SetColumn(box,i%4);Grid.SetRow(box,i/4);mask.Children.Add(box);
         }
         Add("Collide with",mask);
+        void SetMask(uint value)
+        {
+            for (int i=0;i<PhysicsLimits.Layers;i++) Options[i.ToString()].IsChecked=(value&(1u<<i))!=0;
+        }
+        Add("Set mask",Row(ActionButton("All",()=>SetMask(PhysicsLimits.AllLayers)),
+            ActionButton("0–7",()=>SetMask(PhysicsLimits.DefaultMask)),ActionButton("None",()=>SetMask(0))));
         Heading("Constraints and response");
+        JointControls(body);
         bool Has(BodyFlags f)=>(body.Flags&f)!=0;
         Root.Children.Add(Across("*,*",Toggle("Sensor",Has(BodyFlags.Sensor),"Report overlap without pushing"),
-            Toggle("Continuous",Has(BodyFlags.Continuous),"Linear cast for fast dynamic solids")));
+            Toggle("Continuous",Has(BodyFlags.Continuous),"Sweep dynamic solids or detect complete sensor crossings within a tick")));
         Root.Children.Add(Across("*,*",Toggle("Lock rotation",Has(BodyFlags.LockRotation),"Constrain all three rotation axes and clear spin"),
             Toggle("Never sleep",Has(BodyFlags.NeverSleep))));
         Vector("Velocity · m/s",body.LinearVelocity);
@@ -167,27 +183,33 @@ internal sealed class PhysicsForm
         if (Wrap) Vector("Pivot offset",suggestion.Offset);
     }
 
-    internal BodySpec Body()
+    internal BodyDefinition Body()
     {
         bool moving=Choices["Motion"].SelectedIndex==2;
         bool suspended=Flag("Start suspended");
         bool spin=moving && !Flag("Lock rotation") && !suspended;
         uint mask=0;
-        for (int i=0;i<8;i++) if (Flag(i.ToString())) mask|=1u<<i;
-        ShapeSpec shape=Choices["Shape"].SelectedIndex switch
+        for (int i=0;i<PhysicsLimits.Layers;i++) if (Flag(i.ToString())) mask|=1u<<i;
+        var shape=Shape();
+        var body=Choices["Motion"].SelectedIndex switch
         {
-            0=>new("box",Triple("Half size · m")),
-            1=>new("sphere",Radius:Read("Radius · m")),
-            _=>new("capsule",Radius:Read("Radius · m"),HalfCylinderLength:Read("Half length · m"))
+            0=>BodyDefinition.Static(shape),
+            1=>BodyDefinition.Kinematic(shape),
+            _=>BodyDefinition.Dynamic(shape,Read("Mass · kg"))
         };
-        return new(((string)Choices["Motion"].SelectedItem!).ToLowerInvariant(),shape,
-            Layer:(uint)Choices["Layer"].SelectedIndex,Mask:mask,Sensor:Flag("Sensor"),
-            Continuous:moving && !Flag("Sensor") && Flag("Continuous"),NeverSleep:moving && Flag("Never sleep"),
-            LockRotation:moving && Flag("Lock rotation"),StartSuspended:suspended,Mass:moving ? Read("Mass · kg") : null,
-            Friction:Read("Friction"),Restitution:Read("Restitution"),LinearDamping:Read("Linear drag"),
-            AngularDamping:Read("Spin drag"),GravityFactor:Read("Gravity factor"),
-            LinearVelocity:moving && !suspended ? Triple("Velocity · m/s") : null,
-            AngularVelocity:spin ? Triple("Spin · rad/s") : null);
+        var flags=(Flag("Sensor") ? BodyFlags.Sensor : 0) |
+            ((moving || Flag("Sensor")) && Flag("Continuous") ? BodyFlags.Continuous : 0) |
+            (moving && Flag("Lock rotation") ? BodyFlags.LockRotation : 0) |
+            (moving && Flag("Never sleep") ? BodyFlags.NeverSleep : 0) |
+            (suspended ? BodyFlags.StartSuspended : 0);
+        return body.WithJoints(joints!.ReadAll()) with
+        {
+            Layer=(uint)Choices["Layer"].SelectedIndex,Mask=mask,Flags=flags,
+            Friction=Read("Friction"),Restitution=Read("Restitution"),LinearDamping=Read("Linear drag"),
+            AngularDamping=Read("Spin drag"),GravityFactor=Read("Gravity factor"),
+            LinearVelocity=moving && !suspended ? new Vector3(Triple("Velocity · m/s")) : default,
+            AngularVelocity=spin ? new Vector3(Triple("Spin · rad/s")) : default
+        };
     }
 
     internal PhysicsForm(PhysicsValues settings)

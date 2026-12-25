@@ -1,7 +1,9 @@
 """Verify isolated exit reports, commit markers, bounded retention and privacy."""
 import argparse
 from pathlib import Path
+import os
 import struct
+import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools/Performance"))
@@ -10,6 +12,8 @@ from measurements import digest, load, require
 
 
 def read_faults():
+    require(Monitor.HEADER.size == 32 and Monitor.SLOT.size == 112 and Monitor.HISTORY == 256 and
+            Monitor.PINS == 24 and Monitor.MAGIC == b"CEFAIL01", "Incompatible journal prefix")
     data = bytearray(Monitor.SIZE)
     require(not Monitor.parse(data, 7)["available"], "Accepted foreign mapping")
     Monitor.HEADER.pack_into(data, 0, Monitor.MAGIC, 7, Monitor.HISTORY, 3, 5)
@@ -18,6 +22,7 @@ def read_faults():
                                position + 1, 200, 15, 10, 4, 8, 1, 0, 100, 2, 1, name, commit)
     require(not Monitor.parse(data, 8)["available"], "Accepted foreign writer")
     observed = Monitor.parse(data, 7)
+    require(observed["skippedGpuPass"] is None and observed["managedEntry"] is None, "Invented legacy counters")
     require(observed["invalidSlots"] == 2 and observed["skippedBusy"] == "5" and
             [e["kind"] for e in observed["recent"]] == ["frame"], "Accepted torn record or unknown label")
     require(Monitor.outcome(0xC0000005, {}) == Monitor.outcome(-1073741819, {}) == "accessViolation",
@@ -27,8 +32,12 @@ def read_faults():
 
 def exercise(probe, area):
     require(not area.exists(), "Use a fresh report directory")
+    plain = os.environ.copy()
+    plain.pop("COSMIC_REPORT_TOKEN", None)
     for mode, code, outcome in (("return", 0, "completed"), ("error", 1, "processError"),
                                 ("device", 2, "deviceLost"), ("exit", 73, "processError")):
+        plain_result = subprocess.run([probe, f"--journal-{mode}"], env=plain, timeout=30, check=False)
+        require(plain_result.returncode == code, f"Unexpected unmonitored outcome for {mode}")
         path, report = Monitor.monitor(probe, [f"--journal-{mode}"], mode, area=area)
         require(load(path) == report and report["exitCode"] == code and report["outcome"] == outcome,
                 f"Wrong outcome for {mode}")
@@ -58,6 +67,15 @@ def exercise(probe, area):
         require(path.stat().st_size <= 65536 and all(needle not in text for needle in
                 ("private-", "--journal", str(path.parent), probe.name)), "Unbounded or private report")
         print(mode, report["exitStatus"], path.stat().st_size, "bytes")
+    subprocess.run([probe, "--journal-jobs"], env=plain, timeout=30, check=True)
+    _, jobs = Monitor.monitor(probe, ["--journal-jobs"], "jobs", area=area)
+    data = jobs["journal"]
+    require(jobs["outcome"] == "completed" and data["available"] and not data["invalidSlots"] and
+            not data["managedEntry"] and not data["submitted"] and
+            int(data["published"]) + int(data["skippedBusy"]) == 32768 and
+            int(data["skippedGpuPass"]) == 32768, "Incomplete parallel loss accounting")
+    print("Parallel jobs", data["published"], "published,", data["skippedBusy"], "busy,",
+          data["skippedGpuPass"], "per-pass observations intentionally excluded")
     before = digest(path)
     try:
         Monitor.monitor(probe, ["--journal-return"], "exit", area=area)

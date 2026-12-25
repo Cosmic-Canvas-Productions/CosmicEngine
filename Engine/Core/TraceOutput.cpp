@@ -1,4 +1,4 @@
-#include "Telemetry.hpp"
+#include "TraceOutput.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -39,6 +39,11 @@ std::string_view units(Kind kind) {
 } // namespace
 
 std::string json(const Recorder& recorder, uint64_t after, size_t limit, bool totals) {
+    return json(recorder,after,limit,totals,{});
+}
+
+std::string json(const Recorder& recorder,uint64_t after,size_t limit,bool totals,std::span<const Measurement> summary) {
+    if (summary.size()>128) throw std::invalid_argument("Too many telemetry summary values");
     if (limit > Recorder::maxCapacity) throw std::invalid_argument("Invalid telemetry page size");
     const auto available = recorder.read(after,{});
     // Reserve an entire requested live page. A stopped capture cannot grow
@@ -52,6 +57,21 @@ std::string json(const Recorder& recorder, uint64_t after, size_t limit, bool to
         << "\",\"enabled\":" << (page.enabled ? "true" : "false") << ",\"next\":\"" << page.next
         << "\",\"latest\":\"" << page.latest << "\",\"missed\":\"" << page.missed
         << "\",\"retained\":" << page.retained << ",\"capacity\":" << page.capacity;
+    if (!summary.empty()) {
+        out << ",\"measurements\":{";
+        for (size_t i=0;i<summary.size();i++) {
+            const auto& item=summary[i];
+            if (item.name.empty() || item.name.size()>64 ||
+                item.name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")!=std::string_view::npos ||
+                std::ranges::any_of(summary.first(i),[&](const Measurement& prior) { return prior.name==item.name; }))
+                throw std::invalid_argument("Invalid telemetry measurement name");
+            if (i) out << ",";
+            out << "\"" << item.name << "\":";
+            if (item.value==UINT64_MAX) out << "null";
+            else out << item.value;
+        }
+        out << "}";
+    }
     if (totals) {
         out << ",\"counters\":[";
         for (size_t i = 0; i < size_t(Kind::Count); ++i) {

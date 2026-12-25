@@ -8,11 +8,26 @@
 #include <span>
 #include <stop_token>
 #include <stdexcept>
+#include <vector>
 
 namespace cosmic {
 
 enum class JobPriority : uint8_t { Frame, Normal, Background };
 enum class JobResult : uint8_t { Complete, Cancelled, Busy, Closed };
+
+// Compile a graph once and share it across independent submissions. Every
+// dependency names a distinct earlier node. The constructor copies the
+// graph, so neither the nodes nor the parent lists need to stay alive.
+class JobGraph final {
+public:
+    struct Node { std::span<const uint32_t> parents{}; };
+    explicit JobGraph(std::span<const Node> nodes);
+    size_t size() const noexcept { return incoming.size(); }
+private:
+    friend class JobScheduler;
+    std::vector<uint32_t> incoming,children;
+    std::vector<size_t> offsets;
+};
 
 struct JobStats {
     uint64_t accepted{}, rejected{}, completed{}, cancelled{}, failed{};
@@ -41,6 +56,8 @@ private:
 // from its existing loader thread. No deferred callback owns a scene pointer.
 class JobScheduler final {
 public:
+    // maxJobs is the inline dependency mask width. runGraph accepts
+    // larger graphs in one admission slot with the same priority rules.
     static constexpr unsigned maxJobs = 64, maxGroups = 64;
     // Concurrency includes one caller and the shared helpers. Additional
     // submitters supply their own calling threads. Reserve one group slot
@@ -61,7 +78,16 @@ public:
     [[nodiscard]] JobResult run(std::span<const uint64_t> parents, F&& callback,
                                 JobPriority priority = JobPriority::Normal, std::stop_token cancel = {}) {
         auto call = [&](size_t i, const JobContext& context) { callback(i,context); };
-        return schedule(parents,priority,cancel,&call,[](void* data,size_t i,const JobContext& context) {
+        return schedule(parents,nullptr,priority,cancel,&call,[](void* data,size_t i,const JobContext& context) {
+            (*static_cast<decltype(call)*>(data))(i,context);
+        });
+    }
+
+    template<class F>
+    [[nodiscard]] JobResult runGraph(const JobGraph& graph, F&& callback,
+                                     JobPriority priority = JobPriority::Normal, std::stop_token cancel = {}) {
+        auto call = [&](size_t i, const JobContext& context) { callback(i,context); };
+        return schedule({},&graph,priority,cancel,&call,[](void* data,size_t i,const JobContext& context) {
             (*static_cast<decltype(call)*>(data))(i,context);
         });
     }
@@ -94,7 +120,7 @@ private:
     struct State;
     std::unique_ptr<State> state;
     using Call = void(*)(void*, size_t, const JobContext&);
-    JobResult schedule(std::span<const uint64_t>,JobPriority,const std::stop_token&,void*,Call);
+    JobResult schedule(std::span<const uint64_t>,const JobGraph*,JobPriority,const std::stop_token&,void*,Call);
 };
 
 } // namespace cosmic

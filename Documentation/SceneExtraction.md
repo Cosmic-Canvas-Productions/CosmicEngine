@@ -66,6 +66,18 @@ An object that moved still has the same identity. For a placement tool that need
 
 [The sample editor](UsingRenderer.md#edit-a-level) stores snapshots of the board and its selection. A new edit after undo preserves the highest used ID. The [integration test](../Samples/Lightwell/EditChecks.cpp) verifies this on a saved board and checks picks delayed across both reload and undo. The same renderer handles two camera submissions for every simulation tick.
 
+## Make an editable scene from a running layout
+
+Use [captureInstances](../Engine/Scene/InstanceCapture.hpp) between submissions. Supply the render scene, the provider's `AssetBindings` and an optional authored `Document` containing cameras, lights or group anchors. Each visible record becomes an object with a fresh persistent ID, its mesh and material IDs, and a transform that preserves its world pose. A resolver may return a name and an existing parent ID or skip the record. Save the returned document with `Document::saveNew` and open it with the matching catalog or library.
+
+The snapshot references the original meshes. Transient deformation, simulation state, hidden objects and game rules are outside the projection. Keep the source unchanged through the call. The [Lightwell example](../Samples/Lightwell/Player.md#edit-the-layout-in-studio) shows how a game maps persistent board IDs to group anchors and accepts layout edits back. For static `.cscene` data, use the [cache converter](Models.md#open-a-static-scene-cache).
+
+## Which limits belong to the examples?
+
+[Lightwell](../Samples/Lightwell/Board.cpp) accepts 32 targets, 64 posts and 16 cameras in a board. Its editor enforces the play surface and spacing rules when a layout comes back from Studio. Other games can publish arbitrary instance keys and keep their own rules. A [scene](Scenes.md) can contain more camera objects than an individual frame displays. The [game camera selector](../Engine/Scene/CameraSelection.hpp) picks one primary and allows up to 255 visible overlays. Native renderers reserve additional views with `RendererOptions::viewportCapacity`. Output sizes and available GPU memory still matter.
+
+[Orrery](../Samples/Renderer/Orrery.cpp) builds its own geometry. [ColumnDemo](../Samples/Renderer/ColumnDemo.cpp) edits existing instances. The [sandbox](../Samples/Renderer/Main.cpp) configures tours, wind, cloth, garden, streaming and insets for its own content. Its command-line combinations describe the available demonstrations. To check a renderer feature on independent content, run `renderer.headless` and `renderer.streaming` from CTest. The [streaming test](../Tests/TextureStreaming.cpp) changes a panel's assigned material in two camera outputs and checks that both observe the same texture residency. It exercises visibility, G-buffer and forward rendering. The [Orchard game check](GameplayScene.md#run-a-separate-game) exercises two outputs with mesh reassignment, wind, cloth and texture budgets in Studio and the exported Player.
+
 ## Threading and lifetime
 
 Publish on the thread that owns the render scene, between submissions. Keep matrices and material arrays stable until the call returns. Pass an optional [`WorkBatch`](../Engine/Core/WorkBatch.hpp) to prepare independent transforms concurrently. The call joins all jobs, including when a worker rejects a transform. Publication remains serial. The renderer retains no entity pointers, component spans or worker references.

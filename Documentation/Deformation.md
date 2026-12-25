@@ -1,4 +1,35 @@
-# Moving geometry in Sponza
+# Wind and cloth on a placed mesh
+
+Select a mesh in an editable library project. Open **Inspector → Wind and cloth → Configure**. The settings belong to that placement. A different placement of the same model can remain rigid, use a different direction, or simulate a separate sheet. Apply commits one undoable edit. Save the scene and press Play. For older gallery catalogs, create an editable copy first.
+
+## Choosing anchors and forces
+
+- The local axis points from the pinned edge to the free edge. A tree with its roots at the lowest local Y uses (0, 1, 0). A curtain hanging from the highest Y uses (0, −1, 0). A flag fixed along its left edge can use (1, 0, 0). The fixed fraction covers part of that span. Zero selects the minimum. Enter −1 and a list of vertex numbers for explicit pins alone.
+- Pins are zero-based vertex IDs in the **imported mesh**. Replacing the mesh ID removes settings for the old topology. Verify pins after an art change that reorders vertices. Cloth joins coincident positions by default to close UV and material seams. Disable welding when sheets meet but are separate. Split nonmanifold edges and remove duplicate or degenerate triangles before simulation.
+- Wind is a world velocity in meters per second. The scene wind option adds the environment's X and Z velocities. Gust fraction modulates amplitude, frequency sets cycles per second and wavelength sets spacing in meters. Object rotation and nonuniform scale do not rotate the wind. There is no implicit wall or shelter.
+- **Wind** bends vertices along the air velocity. Flexibility sets displacement per unit of wind speed. The exponent controls how much the effect grows toward the tip. Use cloth for a physical membrane.
+- **Cloth** integrates a triangular surface at 240 Hz. It uses mass per area, tensile stiffness, signed rest folds, damping, gravity and two-sided aerodynamic pressure. A contact plane keeps particles on the side where the dot product of position and unit normal is at least the offset. Sphere contacts keep particles outside the radius. Contacts are explicit world geometry. They do not generate rigid-body impulses or self-collision.
+
+## Authoring from C#
+
+```csharp
+var flag = new MeshMotion
+{
+    Kind = MeshMotionKind.Cloth,
+    Axis = Vector3.UnitX,
+    Wind = new Vector3(2, 0, 3),
+    Gust = .2f,
+    SceneWind = true,
+    Contacts = [FabricContact.Plane(Vector3.UnitY, .05f)]
+};
+project.SetMeshMotion(project.State.Revision, objectId, flag);
+```
+
+Use `Project.ReadMeshMotion` to inspect the saved component. Pass `null` to remove it. Attach motion to a rigid mesh, including a separate prop in a character scene. Skin and direct vertex streams cannot own the same primitive. Visual motion follows the local play clock. The authored pose stays at rest and does not change rigid collision or saved transforms. A new play session or a restored level begins with a fresh cloth simulation.
+
+Scenes and prefabs with these settings use at least formats 6 and 3. Export derives private vertex reservations from each scene and its script pool capacities. A game with motion records the maximum concurrent demand per mesh in build format 8. Separate levels reuse slots. Each pose has its own bounds and render history. Section splits keep the original triangle, material and UV ordering. GPU and contiguous upload budgets still apply.
+
+## Courtyard example
 
 The same indexed mesh drives the visible surface, depth, shadow casters, ray intersections, global illumination and motion vectors. Try the close view first. The sun catches the raised folds and passes through the cutouts onto the masonry.
 

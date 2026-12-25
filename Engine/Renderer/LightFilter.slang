@@ -49,6 +49,9 @@ float mirrorHistory(float3 p, float3 face, float3 viewDirection, float distance,
     radiance = 0;
     float3 virtualPoint = p - distance * viewDirection;
     float3 eye = camera.gainAndEye.yzw;
+    float3 axis = normalize(-camera.previousViewProjection[2].xyz);
+    float oldDepth = dot(virtualPoint-eye,axis);
+    if (parallelCamera()) eye = virtualPoint-axis*oldDepth;
     float3 toVirtual = virtualPoint - eye;
     float d = dot(face, toVirtual);
     if (d >= -0.0001) return 0;
@@ -66,7 +69,7 @@ float mirrorHistory(float3 p, float3 face, float3 viewDirection, float distance,
         int3 q = int3(int2(floor(coordinate)) + delta, 0);
         if (!insideFrame(q.xy)) continue;
         float4 old = previousGuide.Load(q);
-        if (old.x <= 0 || abs(old.x - projected.w*t) > tolerance || frac(old.w) <= 0) continue;
+        if (old.x <= 0 || abs(old.x - (parallelCamera() ? oldDepth : projected.w)*t) > tolerance || frac(old.w) <= 0) continue;
         float2 factors = select(delta != 0, fraction, 1 - fraction);
         float agreement = smoothstep(0.94, 0.995, dot(face,decodeNormal(old.yz)));
         float w = factors.x * factors.y * agreement * exp2(-9*abs(frac(old.w)-code));
@@ -136,7 +139,7 @@ LightHistory reprojectLightPS(float4 position : SV_Position) {
     // diagnostic view. Preserve geometry and diffuse moments for the next
     // frame's sample allocation, even on an early history rejection.
     if (camera.debug == 44) result.direct.a = broad.a;
-    result.guide = float4(rcp(h.w), normal.zw, 1 + distanceCode);
+    result.guide = float4(parallelCamera() ? cameraDepth(world) : rcp(h.w), normal.zw, 1 + distanceCode);
     float gain = camera.gainAndEye.x;
     if (camera.history == 0 || camera.cacheIteration == 0 || gain > 16 || gain < 0.0625) return result;
 
@@ -149,7 +152,7 @@ LightHistory reprojectLightPS(float4 position : SV_Position) {
     // Reject invalid bilinear taps individually at silhouettes. Projected
     // footprints widen on grazing surfaces but never bridge a deep edge.
     float3 face = decodeNormal(normal.zw);
-    float3 v = normalize(view.eyeTime.xyz - world);
+    float3 v = towardCamera(view.eyeTime.xyz,world);
     float tangent = rcp(max(0.1, abs(dot(v, face))));
     float tolerance = 0.0015 * expected + expected * camera.texel.y * 1.8 * tangent;
     // Jitter samples the footprint of a fixed pixel. Resampling the
@@ -192,7 +195,8 @@ LightHistory reprojectLightPS(float4 position : SV_Position) {
     float trust = smoothstep(0.04, 0.8, weight);
     float blend = (1 - 1 / age) * trust;
     float rough = roughness(packed);
-    float3 oldView = normalize(camera.gainAndEye.yzw - world);
+    float3 oldView = parallelCamera() ? normalize(camera.previousViewProjection[2].xyz) :
+                                      normalize(camera.gainAndEye.yzw - world);
     float motion = length(v - oldView);
     // The sample distance correlates with the brightness of a reflection.
     // Predict static wet-surface motion from earlier samples. Letting a
@@ -201,7 +205,7 @@ LightHistory reprojectLightPS(float4 position : SV_Position) {
     bool predict = film && trajectory.w == 0 && rough < .45 && movingCamera() && (camera.flags & 1u) != 0;
     float previousCode = distanceHistory / weight;
     float oldDistance = 3*previousCode / max(.001,.875-previousCode);
-    float hit = predict ? min(150,oldDistance) : specular.w;
+    float hit = predict ? min(rayReach(),oldDistance) : specular.w;
     float parallax = predict ? 0 : abs(previousCode - distanceCode);
     float glossyTrust = exp2(-motion * (1 + parallax * 8) / (rough * rough + 0.005));
 
@@ -343,7 +347,7 @@ FilterOutput waveletPS(float4 position : SV_Position) {
     bool compact = radius == 2 && (camera.flags & 3u) == 3u && camera.raySamples <= 2 && camera.phase >= warmup;
     float2 uv = position.xy * camera.texel;
     float4 farPoint = mul(camera.inverseViewProjection, float4(uv * 2 - 1, 0, 1));
-    float3 ray = farPoint.xyz - view.eyeTime.xyz * farPoint.w;
+    float3 ray = parallelCamera() ? cameraForward() : farPoint.xyz - view.eyeTime.xyz * farPoint.w;
     float3 face = decodeNormal(guide.yz);
     float3 n = decodeNormal(normalImage.Load(p).xy);
     float4 material = surfaceImage.Load(p);
@@ -352,7 +356,7 @@ FilterOutput waveletPS(float4 position : SV_Position) {
     // Retire distant taps gradually as the fixed-pixel estimate converges.
     // Recently revealed surfaces retain the full spatial support.
     float spacing = (camera.flags & 4u) != 0 ? lerp(1,1.0/stride,smoothstep(8,24,age)) : 1;
-    float width = guide.x * camera.texel.y * 2 / length(view.viewProjection[1].xyz);
+    float width = (parallelCamera() ? 1 : guide.x) * camera.texel.y * 2 / length(view.viewProjection[1].xyz);
     float ao = camera.ambientEnabled != 0 ? ambientImage.Load(p).x : 1;
     float4 centerD = diffuseAt(p), centerS = glossyAt(p);
     float4 diffuse = centerD, glossy = centerS;
@@ -405,7 +409,7 @@ FilterOutput waveletPS(float4 position : SV_Position) {
         int3 q = int3(clamp(at,0,maxPixel),0);
         float4 other = lightGuide.Load(q);
         float dz = other.x - guide.x;
-        float plane = planeAxis.z*dz + dot(planeAxis.xy,float2(offset))*other.x;
+        float plane = planeAxis.z*dz + dot(planeAxis.xy,float2(offset))*(parallelCamera() ? 1 : other.x);
         float alignment = saturate(dot(face, decodeNormal(other.yz)));
         bool valid = all(q.xy == at) && other.x > 0 && abs(dz) <= 16*stride*width &&
                      alignment >= 0.6 && abs(plane) <= 2.5;

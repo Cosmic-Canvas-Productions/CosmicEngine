@@ -6,8 +6,9 @@ internal static unsafe partial class Program
 {
     private sealed class SaveOptions
     {
-        internal string? DirectoryName, Game, Slot, Expected;
-        internal bool Resume, Info, Profile, Off;
+        internal string? DirectoryName, Game, Slot, Expected, ProfileName, RestoreMode, MaxRecords, MaxBytes;
+        internal string? ImportPath,ExportPath;
+        internal bool Resume, Info, Profile, Off, TrustLegacyClips;
 
         internal static string Once(string? previous,string value) => previous == null && !string.IsNullOrWhiteSpace(value)
             ? value : throw new ArgumentException("Supply a single nonempty checkpoint option");
@@ -23,24 +24,39 @@ internal static unsafe partial class Program
         // attribute. A recording, replay or automated frame run stays
         // independent of local progress unless explicitly configured.
         internal PlayerSave? Open(BuiltGame? built, Assembly? scripts, bool explicitScripts,
-                                  bool interactive, bool inputTrace, bool snapshot, bool allowRequests)
+                                  bool interactive, bool inputTrace, bool snapshot, bool allowRequests,
+                                  out Guid traceGame)
         {
-            bool configured = DirectoryName != null || Game != null || Slot != null || Expected != null ||
-                              Resume || Info || Profile;
+            traceGame=Guid.Empty;
+            bool configured = DirectoryName != null || Slot != null || Expected != null ||
+                              Resume || Info || Profile || ProfileName!=null || RestoreMode!=null ||
+                              MaxRecords!=null || MaxBytes!=null || TrustLegacyClips || ImportPath!=null || ExportPath!=null;
+            // Studio projects can bind a local recording to a game without
+            // enabling a checkpoint store or touching the user's progress.
+            if (Game!=null && !configured && inputTrace && built==null && explicitScripts && !snapshot)
+            {
+                if (!Guid.TryParseExact(Game,"D",out traceGame) || traceGame==Guid.Empty)
+                    throw new ArgumentException("Supply a nonempty --game-id UUID for project recording or replay");
+                return null;
+            }
+            configured|=Game!=null;
             if (Off)
             {
                 if (configured) throw new ArgumentException("Use --no-checkpoints on its own");
                 return null;
             }
             if (!configured && (built == null || !interactive || inputTrace || snapshot)) return null;
-            bool auto = !configured || Profile;
+            bool auto = !configured || Profile || (built!=null && Slot==null && !Resume && Expected==null &&
+                (ProfileName!=null || RestoreMode!=null || MaxRecords!=null || MaxBytes!=null || TrustLegacyClips));
             var option = auto ? scripts?.GetCustomAttribute<SaveOnExitAttribute>() : null;
             var requests = auto ? scripts?.GetCustomAttribute<SaveOnCheckpointAttribute>() : null;
             if (!configured && option == null && requests == null) return null;
             if (option != null && requests != null && option.Slot != requests.Slot)
                 throw new ArgumentException("SaveOnExit and SaveOnCheckpoint must refer to the same slot");
-            if (snapshot || scripts == null || inputTrace)
-                throw new ArgumentException("Checkpoints require scripts and cannot be combined with snapshots or input recordings");
+            if (inputTrace && (!Resume || auto || Info || Expected!=null || ImportPath!=null || ExportPath!=null))
+                throw new ArgumentException("Use an explicit read-only --resume-checkpoint with a recording or replay.");
+            if (snapshot || scripts==null)
+                throw new ArgumentException("Checkpoints require a scripted game.");
             if (built != null && Game != null)
                 throw new ArgumentException("An exported game owns its save identity");
             Guid id = built?.Id ?? Guid.Empty;
@@ -50,28 +66,43 @@ internal static unsafe partial class Program
                 throw new ArgumentException("Supply --checkpoint-directory EXISTING_DIR for automated checkpoint runs");
             if (DirectoryName != null && !Directory.Exists(DirectoryName))
                 throw new DirectoryNotFoundException("Missing checkpoint directory");
-            if (auto && ((option == null && requests == null) || Resume || Expected != null || Slot != null))
-                throw new ArgumentException("Use --use-save-profile with SaveOnExit or SaveOnCheckpoint and no manual slot options");
+            if (ImportPath!=null && (Info || Resume || auto || Expected==null || Slot==null))
+                throw new ArgumentException("Use --checkpoint-import FILE with --checkpoint-slot N and --write-checkpoint VERSION");
+            if (ExportPath!=null && !Info)
+                throw new ArgumentException("Use --checkpoint-export NEW_PATH with --checkpoint-info");
+            if (auto && ((option == null && requests == null) || Resume || Expected != null))
+                throw new ArgumentException("Use --use-save-profile with SaveOnExit or SaveOnCheckpoint and no manual read or write");
             if (!auto && (Slot == null || (Info ? Resume || Expected != null : !Resume && Expected == null)))
                 throw new ArgumentException("Supply --checkpoint-slot N and --checkpoint-info, --resume-checkpoint or --write-checkpoint VERSION");
-            uint index = option?.Slot ?? requests?.Slot ?? CheckpointStore.Parse(Slot!);
+            if ((RestoreMode!=null || TrustLegacyClips) && (Info || (!auto && !Resume && ImportPath==null)))
+                throw new ArgumentException("A restore policy requires automatic play or --resume-checkpoint");
+            var policy=CheckpointStore.Policy(RestoreMode,TrustLegacyClips,auto);
+            uint index = Slot!=null ? CheckpointStore.Parse(Slot) : option?.Slot ?? requests!.Slot;
             bool write = !Info && (option != null || Expected != null);
-            var slot = new GameSaveSlot(DirectoryName ?? LocalSaves(),id,index);
+            var limits=CheckpointStore.ParseLimits(MaxRecords,MaxBytes);
+            string root=DirectoryName ?? LocalSaves();
+            var slot = ProfileName==null ? new GameSaveSlot(root,id,index,limits) :
+                GameSaveSlot.OpenProfile(root,ProfileName,id,index,limits);
             var store = new CheckpointStore(slot,write);
             var initial = slot.Read();
             if (Info)
             {
-                Console.WriteLine(JsonSerializer.Serialize(store.Describe(initial)));
+                Console.WriteLine(store.DescribeLocal(initial,ProfileName,ExportPath));
                 return null;
             }
+            Console.WriteLine($"Checkpoint slot {index} in {slot.DirectoryPath}, restore policy {policy}.");
             if (Expected != null) store.Match(initial,Expected);
             if (Resume && initial.Snapshot == null) throw new InvalidOperationException("Checkpoint is empty");
             if (initial.Revision.Recovered)
                 Console.Error.WriteLine($"Checkpoint {initial.Revision.Latest} is damaged. Using {initial.Revision.Selected}.");
+            var restore=ImportPath!=null ? SaveSnapshot.ReadArchive(id,ImportPath,limits).ForRestore(policy) :
+                auto || Resume ? initial.Snapshot?.ForRestore(policy) : null;
+            if (restore!=null && (policy&RestoreOptions.ResetSound)!=0)
+                Console.Error.WriteLine("Restoring gameplay with a fresh mixer. Previously playing sounds will be discarded.");
             // Explicit replay comparisons can verify a final exit snapshot
             // but must never read or write an in-flight script request.
             var writer = allowRequests && requests != null ? new CheckpointWriter(slot,initial) : null;
-            return new PlayerSave(id,store,initial.Revision,auto || Resume ? initial.Snapshot : null,auto,writer);
+            return new PlayerSave(id,store,initial.Revision,restore,auto,writer);
         }
     }
 
@@ -82,7 +113,11 @@ internal static unsafe partial class Program
         {
             dispatcher.RestoreOnStart = Restore;
             dispatcher.RequestsOnStart = Writer;
-            if (Store.Writable) dispatcher.CaptureOnStop = Game;
+            if (Store.Writable)
+            {
+                dispatcher.CaptureOnStop = Game;
+                dispatcher.FinalCaptureLimits=Store.Limits;
+            }
         }
 
         // Called only after the play world has stopped, the player

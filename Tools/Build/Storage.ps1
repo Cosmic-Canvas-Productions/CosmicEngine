@@ -2,34 +2,10 @@
 function Get-CosmicFootprint([string] $Root,[hashtable] $NativeState) {
     $sizes = [ordered]@{}
     $skipped = [Collections.Generic.List[string]]::new()
-    $stack = [Collections.Generic.Stack[IO.DirectoryInfo]]::new()
-    $total = 0L
-    if ([IO.Directory]::Exists($Root)) { $stack.Push([IO.DirectoryInfo]::new($Root)) }
-    while ($stack.Count) {
-        $current = $stack.Pop()
-        if ($current.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-            $skipped.Add($current.FullName)
-            continue
-        }
-        foreach ($file in $current.EnumerateFileSystemInfos()) {
-            if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-                $skipped.Add($file.FullName)
-            } elseif ($file -is [IO.DirectoryInfo]) {
-                $stack.Push($file)
-            } else {
-                $relative = $file.FullName.Substring($Root.Length + 1)
-                $key = $relative.Split([IO.Path]::DirectorySeparatorChar,2)[0]
-                $sizes[$key] = [long]$sizes[$key] + $file.Length
-                $total += $file.Length
-                if ($null -ne $NativeState -and $key -eq 'Build' -and
-                    $file.Extension -in '.obj','.dll','.exe','.lib') {
-                    # Measure completed native work even when MSBuild omits
-                    # compiler and linker command lines or localizes its output.
-                    $NativeState[$relative] = "$($file.LastWriteTimeUtc.Ticks):$($file.Length)"
-                }
-            }
-        }
+    if (!('Cosmic.Build.Footprint' -as [type])) {
+        Add-Type -LiteralPath (Join-Path $PSScriptRoot 'Footprint.cs')
     }
+    $total = [Cosmic.Build.Footprint]::Measure($Root,$sizes,$skipped,$NativeState)
     [pscustomobject]@{
         Root = $Root
         Bytes = $total

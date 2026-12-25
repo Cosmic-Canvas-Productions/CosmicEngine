@@ -10,6 +10,61 @@
 namespace cosmic {
 namespace {
 
+template<class T>
+bool overlaps(std::span<const T> input,std::span<const T> output) {
+    if (input.empty() || output.empty()) return false;
+    const std::less<const T*> less;
+    return less(input.data(),output.data()+output.size()) && less(output.data(),input.data()+input.size());
+}
+
+// Most poses borrow the controller's preallocated output directly. A
+// caller may also exchange two live sections (including sparse colors,
+// tangents and UVs) in one batch. Snapshot only such aliased inputs.
+struct MorphEdit {
+    PoseUpdate::Morph input;
+    const DeformationLayout::MorphRange* range{};
+    DeformationLayout::Attributes* target{};
+    std::vector<Vertex> savedVertices;
+    DeformationLayout::Attributes saved;
+
+    void clear() noexcept {
+        input={};
+        range=nullptr;
+        target=nullptr;
+    }
+
+    bool prepare(const DeformationLayout::Section& part,const PoseUpdate& edit,
+                 const DeformationLayout& shapes,std::span<const Vertex> posed,
+                 DeformationLayout::Attributes& attributes) {
+        range=&*part.morph;
+        target=&attributes;
+        const auto current=range->read(attributes,part.vertexCount);
+        if (const auto* stream=std::get_if<PoseUpdate::Morph>(&edit.data)) input=*stream;
+        else if (std::holds_alternative<std::monostate>(edit.data))
+            input={shapes.rest(part.primitive),range->read(shapes.restAttributes(),part.vertexCount)};
+        else throw std::invalid_argument("Expected a complete morph pose");
+
+        auto& next=input.attributes;
+        if (input.vertices.size()!=part.vertexCount || next.tangents.size()!=current.tangents.size() ||
+            next.colors.size()!=current.colors.size() || next.additionalUV.size()!=current.additionalUV.size())
+            throw std::invalid_argument("Wrong morph stream lengths");
+        next.validate(part.vertexCount);
+        const auto save=[](auto& values,auto& copy) {
+            copy.assign(values.begin(),values.end());
+            values=copy;
+        };
+        if (overlaps<Vertex>(input.vertices,posed)) save(input.vertices,savedVertices);
+        for (auto stream:{std::span(attributes.tangents),std::span(attributes.colors)}) {
+            if (overlaps<glm::vec4>(next.tangents,stream)) save(next.tangents,saved.tangents);
+            if (overlaps<glm::vec4>(next.colors,stream)) save(next.colors,saved.colors);
+        }
+        if (overlaps<glm::vec2>(next.additionalUV,attributes.additionalUV)) save(next.additionalUV,saved.additionalUV);
+        return !std::ranges::equal(current.tangents,next.tangents) ||
+               !std::ranges::equal(current.colors,next.colors) ||
+               !std::ranges::equal(current.additionalUV,next.additionalUV);
+    }
+};
+
 // Holds borrowed input until the whole batch has passed validation. A
 // palette borrowed from this scene is snapshotted if it will be copied,
 // so two sections may swap their poses in the same submission.
@@ -20,9 +75,13 @@ struct PreparedPose {
     std::span<SkinTransform> current;
     std::span<const SkinTransform> nextJoints;
     std::vector<SkinTransform> saved;
+    std::span<glm::dmat3> currentBases;
+    std::span<const glm::dmat3> nextBases;
+    std::vector<glm::dmat3> savedBases;
+    std::unique_ptr<MorphEdit> morph;
     Bounds local{};
     double travel{};
-    bool changed{}, paletteEdit{};
+    bool changed{}, paletteEdit{}, appearance{}, reflected{};
 
     void clear() noexcept {
         bind={};
@@ -31,8 +90,12 @@ struct PreparedPose {
         current={};
         nextJoints={};
         saved.clear();
+        currentBases={};
+        nextBases={};
+        savedBases.clear();
+        if (morph) morph->clear();
         travel=0;
-        changed=paletteEdit=false;
+        changed=paletteEdit=appearance=false;
     }
 
     DeformedVertex point(size_t i) const {
@@ -41,60 +104,92 @@ struct PreparedPose {
     }
 
     void measureJoints(const DeformationLayout::Section& part, const PoseUpdate& edit,
-                       std::span<SkinTransform> palette) {
+                       std::span<SkinTransform> palette,std::span<glm::dmat3> orientation) {
         const auto& skin = part.skin;
         current = palette.subspan(skin.firstJoint,skin.jointCount);
-        if (auto* joints = std::get_if<PoseUpdate::Joints>(&edit.data)) {
+        if (!skin.dual.empty()) currentBases=orientation.subspan(skin.firstJoint,skin.jointCount);
+        if (auto* oriented=std::get_if<PoseUpdate::OrientedJoints>(&edit.data)) {
+            if (currentBases.empty() || oriented->bases.size()!=skin.jointCount ||
+                oriented->transforms.size()!=skin.jointCount)
+                throw std::invalid_argument("Wrong dual quaternion palette size");
+            nextJoints=oriented->transforms;
+            nextBases=oriented->bases;
+        } else if (auto* joints = std::get_if<PoseUpdate::Joints>(&edit.data)) {
             if (joints->size() != skin.jointCount) throw std::invalid_argument("Wrong skin palette size");
             nextJoints = *joints;
         } else if (std::holds_alternative<std::monostate>(edit.data)) {
             saved.resize(skin.jointCount);
             nextJoints = saved;
         } else throw std::invalid_argument("Expected a joint palette");
-        if (std::ranges::equal(current,nextJoints)) return;
-        const auto measured = skin.measure(current,nextJoints);
+        if (!currentBases.empty() && nextBases.empty()) {
+            savedBases.reserve(nextJoints.size());
+            for (const auto& m:nextJoints)
+                savedBases.push_back(glm::transpose(glm::dmat3(glm::dvec3(m.x),glm::dvec3(m.y),glm::dvec3(m.z))));
+            nextBases=savedBases;
+        }
+        if (std::ranges::equal(current,nextJoints) && std::ranges::equal(currentBases,nextBases)) return;
+        const auto measured = skin.measure(current,nextJoints,currentBases,nextBases);
         local = measured.bounds;
         travel = measured.travel;
         // Validate every authored transform above, including the ones
         // without influences. Only supported joints can move a vertex.
         paletteEdit=true;
         changed=skin.supports.size()==skin.jointCount || std::ranges::any_of(skin.supports,[&](const auto& support) {
-            return current[support.joint]!=nextJoints[support.joint];
+            return current[support.joint]!=nextJoints[support.joint] ||
+                   (!nextBases.empty() && currentBases[support.joint]!=nextBases[support.joint]);
         });
         if (changed && std::ranges::all_of(skin.supports,[&](const auto& support) {
-                return nextJoints[support.joint]==SkinTransform{};
+                return nextJoints[support.joint]==SkinTransform{} &&
+                       (nextBases.empty() || nextBases[support.joint]==glm::dmat3(1));
             }))
             local = part.bounds;
-        const std::less<const SkinTransform*> less;
-        if (less(nextJoints.data(),palette.data()+palette.size()) &&
-            less(palette.data(),nextJoints.data()+nextJoints.size())) {
+        if (overlaps<glm::dmat3>(nextBases,orientation)) {
+            savedBases.assign(nextBases.begin(),nextBases.end());
+            nextBases=savedBases;
+        }
+        if (overlaps<SkinTransform>(nextJoints,palette)) {
             saved.assign(nextJoints.begin(),nextJoints.end());
             nextJoints = saved;
         }
     }
 
     void measureVertices(const DeformationLayout::Section& part, const PoseUpdate& edit,
-                         const DeformationLayout& shapes, std::span<Vertex> posed) {
+                         const DeformationLayout& shapes, std::span<Vertex> posed,
+                         DeformationLayout::Attributes& attributes) {
         const auto start = part.firstVertex-shapes.firstVertex();
         vertices = posed.subspan(start,part.vertexCount);
-        if (auto* stream = std::get_if<PoseUpdate::Vertices>(&edit.data)) {
+        if (part.morph) {
+            if (!morph) morph=std::make_unique<MorphEdit>();
+            appearance=morph->prepare(part,edit,shapes,posed,attributes);
+            bind=morph->input.vertices;
+        } else if (auto* stream = std::get_if<PoseUpdate::Vertices>(&edit.data)) {
             if (stream->size() != part.vertexCount) throw std::invalid_argument("Wrong posed vertex count");
             nextVertices = *stream;
         } else if (std::holds_alternative<std::monostate>(edit.data)) {
             bind = shapes.rest().subspan(start,part.vertexCount);
         } else throw std::invalid_argument("Primitive has no skin");
 
-        float displacement = 0, turning = 0;
+        double displacement = 0;
+        float turning = 0;
         local = {point(0).position,point(0).position};
         for (size_t j = 0; j < vertices.size(); ++j) {
             const auto v = point(j);
+            if (part.morph) {
+                const auto& full=bind[j];
+                if (!std::isfinite(full.uv.x) || !std::isfinite(full.uv.y) ||
+                    !std::isfinite(full.uv1.x) || !std::isfinite(full.uv1.y))
+                    throw std::invalid_argument("Invalid posed texture coordinates");
+                appearance|=vertices[j].uv!=full.uv || vertices[j].uv1!=full.uv1;
+            }
             const auto length = glm::dot(v.normal,v.normal);
             if (!std::isfinite(v.position.x) || !std::isfinite(v.position.y) || !std::isfinite(v.position.z) ||
                 !(length > 1e-12f) || !std::isfinite(length))
                 throw std::invalid_argument("Invalid posed position or normal");
             local.lower = glm::min(local.lower,v.position);
             local.upper = glm::max(local.upper,v.position);
-            const auto dp = vertices[j].position-v.position;
+            // Local displacements are scaled into metres only during
+            // surface refresh. Squaring either extreme can lose a float.
+            const auto dp = glm::dvec3(vertices[j].position)-glm::dvec3(v.position);
             const auto dn = vertices[j].normal-v.normal;
             displacement = std::max(displacement,glm::dot(dp,dp));
             turning = std::max(turning,glm::dot(dn,dn));
@@ -102,14 +197,32 @@ struct PreparedPose {
         }
         if (!std::isfinite(displacement) || !std::isfinite(turning))
             throw std::invalid_argument("Excessive shape displacement");
-        if (!bind.empty()) local = part.bounds;
+        if (std::holds_alternative<std::monostate>(edit.data)) local = part.bounds;
+        else if (part.morph && !part.morph->dense) {
+            // A legal accessor may have unused rows between the referenced
+            // vertices. Match indexed CPU bounds even if those rows move.
+            local={bind.front().position,bind.front().position};
+            for (auto index:part.indices) {
+                const auto p=bind[index-part.firstVertex].position;
+                local.lower=glm::min(local.lower,p);
+                local.upper=glm::max(local.upper,p);
+            }
+        }
+        changed|=appearance;
         // A rotating shading frame also shortens the useful history.
         travel = std::sqrt(displacement)+0.1*std::sqrt(turning);
     }
 
     void publish() const noexcept {
         if (!current.empty()) {
+            if (!paletteEdit) return;
             std::memcpy(current.data(),nextJoints.data(),nextJoints.size_bytes());
+            if (!nextBases.empty()) std::memcpy(currentBases.data(),nextBases.data(),nextBases.size_bytes());
+            return;
+        }
+        if (morph && morph->range) {
+            std::ranges::copy(morph->input.vertices,vertices.begin());
+            morph->range->write(*morph->target,morph->input.attributes);
             return;
         }
         for (size_t i = 0; i < vertices.size(); ++i) {
@@ -122,7 +235,7 @@ struct PreparedPose {
 struct MeshPose {
     Bounds bounds;
     double travel{};
-    bool changed{};
+    bool changed{}, appearance{}, reflected{};
     std::optional<Bounds> deformable;
 };
 struct InstancePose { uint32_t slot; glm::vec4 lower, upper; bool overlay{}; };
@@ -166,8 +279,9 @@ void RenderScene::submitPose(std::span<const PoseUpdate> edits, PoseWorkspace::D
     if (edits.empty()) return;
     if (!shapes || edits.size() > shapes->sections().size())
         throw std::invalid_argument("Invalid pose batch");
-    auto& [prepared,affected,pending,updates]=storage;
-    prepared.resize(edits.size());
+    auto& [scratch,affected,pending,updates]=storage;
+    if (scratch.size()<edits.size()) scratch.resize(edits.size());
+    const auto prepared=std::span(scratch).first(edits.size());
     // Drop borrowed spans on every exit, including a failed worker.
     struct Release {
         std::span<PreparedPose> items;
@@ -182,8 +296,16 @@ void RenderScene::submitPose(std::span<const PoseUpdate> edits, PoseWorkspace::D
     }
     auto measure = [&](size_t i) {
         const auto& part = *shapes->section(edits[i].primitive);
-        if (part.skin) prepared[i].measureJoints(part,edits[i],palette);
-        else prepared[i].measureVertices(part,edits[i],*shapes,posed);
+        if (part.skin) prepared[i].measureJoints(part,edits[i],palette,orientation);
+        else prepared[i].measureVertices(part,edits[i],*shapes,posed,attributes);
+        auto& next=prepared[i];
+        next.reflected=edits[i].reflected;
+        // A reflection perpendicular to a flat sheet can change its front
+        // without moving any vertex. Invalidate visibility and cache history.
+        if (next.reflected!=sectionState[part.primitive].reflected) {
+            if (!next.changed) next.local=primitives[part.primitive].bounds;
+            next.changed=next.appearance=true;
+        }
     };
     if (workers) workers->run(edits.size(),measure);
     else for (size_t i = 0; i < edits.size(); ++i) measure(i);
@@ -208,8 +330,13 @@ void RenderScene::submitPose(std::span<const PoseUpdate> edits, PoseWorkspace::D
         for (uint32_t j = 0; j < mesh.primitiveCount; ++j) {
             const auto id = mesh.firstPrimitive+j;
             const auto* change = affected[id];
+            const bool reflected=change ? change->reflected : sectionState[id].reflected;
+            if (j && reflected!=next.reflected)
+                throw std::invalid_argument("Inconsistent local winding across mesh sections");
+            next.reflected=reflected;
             if (change) {
                 next.changed = true;
+                next.appearance |= change->appearance;
                 next.travel += change->travel;
             }
             const auto& b = change ? change->local : primitives[id].bounds;
@@ -236,6 +363,7 @@ void RenderScene::submitPose(std::span<const PoseUpdate> edits, PoseWorkspace::D
         if (!data[i].identity.w || !pending[mesh].changed) continue;
         const auto next = transformInstance(data[i].world,pending[mesh].bounds);
         updates.push_back({i,next.lower,next.upper});
+        if (pending[mesh].reflected) updates.back().lower.w=-1;
         // Keep parked bounds ready for culling on reveal. No hidden
         // instance can currently cast a shadow or emit into the scene.
         if (!data[i].visible()) continue;
@@ -264,8 +392,9 @@ void RenderScene::submitPose(std::span<const PoseUpdate> edits, PoseWorkspace::D
         const auto id = edits[i].primitive;
         primitiveMotion[id] = deformationVersion;
         primitives[id].bounds = change.local;
-        if (!change.current.empty() && !pendingSkin[id]) {
-            pendingSkin[id] = 1;
+        sectionState[id].reflected=change.reflected;
+        if (!change.current.empty() && !sectionState[id].pendingSkin) {
+            sectionState[id].pendingSkin=true;
             ++pendingSkins;
         }
     }
@@ -273,6 +402,7 @@ void RenderScene::submitPose(std::span<const PoseUpdate> edits, PoseWorkspace::D
         if (!pending[i].changed) continue;
         meshes[i].bounds = pending[i].bounds;
         meshMotion[i].revision = deformationVersion;
+        if (pending[i].appearance) meshMotion[i].appearanceRevision=deformationVersion;
         meshMotion[i].travel += pending[i].travel;
         meshMotion[i].deformable = pending[i].deformable;
     }

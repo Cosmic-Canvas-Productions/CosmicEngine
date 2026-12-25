@@ -15,10 +15,7 @@ internal class ModelSelection
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(source);
         Source=Path.GetFullPath(source);
-        var extension=Path.GetExtension(Source);
-        if (!extension.Equals(".glb",StringComparison.OrdinalIgnoreCase) &&
-            !extension.Equals(".gltf",StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException("Choose a local .gltf or .glb model");
+        if (!ModelSource.Supports(Source)) throw new ArgumentException("Choose a local glTF, GLB, FBX or OBJ model.");
         var names=meshes?.ToArray() ?? [];
         if (names.Length>65_536) throw new ArgumentException("Too many selected meshes");
         var selected=new HashSet<string>(StringComparer.Ordinal);
@@ -31,6 +28,7 @@ internal class ModelSelection
 
 internal sealed class ModelImport : ModelSelection
 {
+    internal const int MaximumTextureSize=8192;
     internal int TextureSize { get; }
     internal float Density { get; }
     internal bool Approximate { get; }
@@ -38,8 +36,8 @@ internal sealed class ModelImport : ModelSelection
     internal ModelImport(string source,int textureSize=512,float density=16,uint? scene=null,
                          bool approximate=false,IEnumerable<string>? meshes=null) : base(source,scene,meshes)
     {
-        if (textureSize is <4 or >4096)
-            throw new ArgumentException("Texture size must be from 4 to 4096 pixels");
+        if (textureSize is <4 or >MaximumTextureSize)
+            throw new ArgumentException($"Working texture size must be from 4 to {MaximumTextureSize} pixels");
         if (!float.IsFinite(density) || (density!=0 && density is <0.125f or >256))
             throw new ArgumentException("Use zero or 0.125 to 256 chart texels per metre");
         (TextureSize,Density,Approximate)=(textureSize,density,approximate);
@@ -90,13 +88,14 @@ internal sealed partial class GameWorkspace
         using var draft=new Creation(destination,name,true);
         var game=draft.Game;
         var identity=Guid.NewGuid();
-        var content=await ProjectCompiler.Import(model,game,identity,cancel).ConfigureAwait(false);
+        using var normalized=await ModelSource.Prepare(model.Source,model.TextureSize,model.Approximate,cancel).ConfigureAwait(false);
+        var content=await ProjectCompiler.Import(model,normalized.Path,game,identity,cancel).ConfigureAwait(false);
         if (content.ExitCode!=0)
             throw new InvalidDataException(content.Output.Length>0 ? content.Output : "The model importer could not read this source");
         cancel.ThrowIfCancellationRequested();
         // Display counts from the published recipe, independent of the
         // human-readable importer report and the current locale.
-        using var recipe=JsonDocument.Parse(ReadFile(game.Assets,8*1024*1024));
+        using var recipe=JsonDocument.Parse(ReadFile(game.Assets,Project.MaximumRecipeBytes));
         int size=recipe.RootElement.GetProperty("textureSize").GetInt32();
         // Creation includes the same reusable assembly as a later
         // import. Refuse an incompatible or stale importer before
@@ -114,11 +113,14 @@ internal sealed partial class GameWorkspace
             meshCount+=source.GetProperty("meshes").GetArrayLength();
             materialCount+=source.GetProperty("materials").GetArrayLength();
         }
+        game.UpdateLibraryMotion(HasMotion(recipe.RootElement));
         if (setup==null) Install("Move.cs",Path.Combine(game.Root,"Move.cs"));
         else setup(game,entries[0]);
+        normalized.Originals?.Stage(game.Root,cancel);
         staged?.Invoke();
         var published=draft.Publish(cancel);
-        return new ModelProject(published,content.Output,content.Milliseconds,meshCount,materialCount,size);
+        return new ModelProject(published,normalized.Summary+content.Output,
+            normalized.Milliseconds+content.Milliseconds,meshCount,materialCount,size);
     },cancel);
 }
 
@@ -139,12 +141,12 @@ internal static partial class ProjectCompiler
         };
     }
 
-    internal static Task<CompilerReport> Import(ModelImport model,GameWorkspace game,Guid id,CancellationToken cancel)
+    internal static Task<CompilerReport> Import(ModelImport model,string file,GameWorkspace game,Guid id,CancellationToken cancel)
     {
         var info=Importer();
         var options=info.ArgumentList;
         options.Add("create");
-        options.Add(model.Source);
+        options.Add(file);
         options.Add(Path.Combine(game.Root,"Assets"));
         options.Add("--cache");
         options.Add(game.Cache);

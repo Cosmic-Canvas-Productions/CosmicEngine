@@ -19,7 +19,7 @@ struct LampVisibility {
     }
 };
 
-LampVisibility lampVisibility(float3 p, float3 face, bool enabled) {
+LampVisibility lampVisibility(float3 p, float3 face, bool enabled, uint page) {
     LampVisibility result = (LampVisibility)0;
     result.anyVisible = result.allVisible = 0xffffffffu;
     if (!enabled) return result;
@@ -33,7 +33,7 @@ LampVisibility lampVisibility(float3 p, float3 face, bool enabled) {
     result.anyVisible = 0;
     [unroll] for (uint i = 0; i < 8; ++i) {
         uint3 site = footprint.site(i);
-        uint index = visibilityIndex(site);
+        uint index = visibilityIndex(site,page);
         uint2 visible = uint2(field[index],field[index+1]);
         float weight = footprint.weight(site);
         if ((field[header.w+probeIndex(site)+3]&32768u) != 0) weight = 0;

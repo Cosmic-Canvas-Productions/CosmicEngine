@@ -16,7 +16,8 @@ internal enum SourceKind { Kit,Folder,Archive,Git,Registry,Embedded }
 // separate. A tag or range is never consulted while restoring a lock.
 internal sealed record Source(SourceKind Kind,string Location="",string? Ref=null,string? Subfolder=null);
 internal sealed record Requirement(string Id,string Range,Source Source);
-internal sealed record Worker(string File,string Protocol,string Architecture);
+internal sealed record Worker(string File,string Protocol,string Architecture,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] ModelDecoder? Decoder=null);
 internal sealed record Descriptor(int Format,string Id,string Version,string Title,string License,
     Dictionary<string,string> Dependencies,string Description="",string Engine="*",string? Avalonia=null,
     string[]? Permissions=null,string[]? Native=null,string[]? BuildHooks=null,Worker? Worker=null);
@@ -94,8 +95,11 @@ internal static partial class Data
         {
             PackageTree.PathName(worker.File);
             if (!worker.File.StartsWith("Worker/",StringComparison.Ordinal) ||
-                !worker.File.EndsWith(".exe",StringComparison.OrdinalIgnoreCase) || worker.Architecture!="win-x64" ||
-                worker.Protocol!="cosmic.thumbnail.v1") throw new InvalidDataException("Unsupported worker contract.");
+                !worker.File.EndsWith(".exe",StringComparison.OrdinalIgnoreCase) || worker.Architecture!="win-x64")
+                throw new InvalidDataException("Unsupported worker executable.");
+            if (worker is {Protocol:ModelDecoder.Protocol,Decoder:{ } decoder}) decoder.Validate();
+            else if (worker is not {Protocol:"cosmic.thumbnail.v1",Decoder:null})
+                throw new InvalidDataException("Unsupported worker contract.");
         }
     }
 }

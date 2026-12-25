@@ -6,6 +6,34 @@ namespace Cosmic.TestAssets;
 // skinning. The actual character is at +16. One vertex has two influences.
 internal static class CharacterFixture
 {
+    internal static string Ensemble(string folder)
+    {
+        string file=Write(folder,scenery:true);
+        static System.Text.Json.Nodes.JsonNode Parse(string value)=>System.Text.Json.Nodes.JsonNode.Parse(value)!;
+        var source=Parse(File.ReadAllText(file));
+        var roots=source["scenes"]![0]!["nodes"]!.AsArray();
+        foreach (int id in new[]{6,7,8}) roots.Add(id);
+        var nodes=source["nodes"]!.AsArray();
+        nodes[0]!["name"]="Hips";
+        nodes[1]!["name"]="Hand";
+        nodes[1]!["children"]=Parse("[10]");
+        nodes[2]!["name"]="Body";
+        nodes.Add(Parse("""{"name":"Jacket","mesh":0,"skin":1}"""));
+        nodes.Add(Parse("""{"name":"Second body","mesh":0,"skin":2}"""));
+        nodes.Add(Parse("""{"name":"Spine","translation":[21,0,0],"children":[9]}"""));
+        nodes.Add(Parse("""{"name":"Claw","translation":[0,1,0]}"""));
+        nodes.Add(Parse("""{"name":"Sword","mesh":1,"translation":[0,0,0.5]}"""));
+        var skins=source["skins"]!.AsArray();
+        skins.Add(Parse("""{"joints":[0,1]}"""));
+        skins.Add(Parse("""{"joints":[8,9],"inverseBindMatrices":4}"""));
+        var clip=source["animations"]![1]!.DeepClone();
+        clip["name"]="Claw wave";
+        clip["channels"]![0]!["target"]!["node"]=9;
+        source["animations"]!.AsArray().Add(clip);
+        File.WriteAllText(file,source.ToJsonString());
+        return file;
+    }
+
     internal static string Write(string folder,bool scenery=false)
     {
         Directory.CreateDirectory(folder);

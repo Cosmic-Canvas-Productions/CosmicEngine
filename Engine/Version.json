@@ -5,18 +5,20 @@
   "build": 1,
   "platform": "win-x64",
   "dotnetMajor": 10,
-  "scriptAbi": 50,
-  "physicsAbi": 4,
-  "playerSettingsBytes": 152,
+  "scriptAbi": 52,
+  "physicsAbi": 5,
+  "playerSettingsBytes": 168,
   "hubProtocol": 1,
   "mcpSchema": 1,
   "projectFormats": [1],
-  "sceneFormats": [1, 2, 3, 4, 5],
-  "exportFormats": [2, 3, 4, 5],
+  "sceneFormats": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+  "exportFormats": [2, 3, 4, 5, 6, 7, 8, 9, 10],
   "capabilities": [
     "catalog", "library", "character", "physics", "audio", "prefabs",
-    "levels", "checkpoints", "game-ui", "import-model", "authored-capture",
-    "play", "export", "record", "mcp", "mcp-stdio", "launch-status", "studio-avalonia", "project-version", "copy-upgrade"
+    "levels", "checkpoints", "game-ui", "import-model", "authored-capture", "gpu-particles",
+    "play", "export", "record", "mcp", "mcp-stdio", "launch-status", "studio-avalonia", "project-version", "copy-upgrade",
+    "checked-distribution", "repair-copy", "import-fbx", "studio-model-decoders", "retired-material-ids",
+    "player-window", "paged-replay"
   ],
   "validatedPatchBases": []
 }

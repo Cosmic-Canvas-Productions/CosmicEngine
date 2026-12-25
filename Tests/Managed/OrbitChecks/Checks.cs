@@ -37,7 +37,7 @@ internal static partial class Checks
 
     [STAThread]
     public static int Main(string[] args)=>Cosmic.TestAssets.CheckDesktop.Run(()=>Check(args),
-        separateByDefault:args is ["--edit-host",..]);
+        separateByDefault:args is ["--edit-host" or "--audio-project-host" or "--particles",..]);
     private static int Check(string[] args)
     {
         try
@@ -50,10 +50,23 @@ internal static partial class Checks
             }
             if (args is ["--health",var scanFolder]) return InspectUntrusted(Path.GetFullPath(scanFolder));
             if (args is ["--start-test",var startFolder]) return NewProjectUI(Path.GetFullPath(startFolder));
+            if (args is ["--scene-job-pause",var jobFolder]) return PausedJobs(Path.GetFullPath(jobFolder));
+            if (args is ["--public-game",var garden,("flat" or "terraces") and var layout])
+                return PublicGame(Path.GetFullPath(garden),layout=="terraces");
+            if (args is ["--scene-workflows",var flowRepo,var flowFolder,var flowPhase])
+                return SceneWorkflows(Path.GetFullPath(flowRepo),Path.GetFullPath(flowFolder),flowPhase);
+            if (args is ["--scene-projection",var sceneInput,var providerFlag,var providerPath,var targetId,var flowOutput])
+                return SceneProjection(Path.GetFullPath(sceneInput),providerFlag,Path.GetFullPath(providerPath),
+                    ulong.Parse(targetId),Path.GetFullPath(flowOutput));
             if (args is ["--launch-project",var launchFolder,var launchIndex])
                 return LaunchProject(Path.GetFullPath(launchFolder),int.Parse(launchIndex));
             if (args is ["--launch-home",var homeFolder])
                 return LaunchHome(Path.GetFullPath(homeFolder));
+            if (args is ["--creator-human" or "--creator-agent",var fixtureRepo,var fixtureOutput,"create",var waves])
+            {
+                var job=new Crossing(Path.GetFullPath(fixtureRepo),Path.GetFullPath(fixtureOutput),true,Path.GetFullPath(waves));
+                return args[0]=="--creator-human" ? CreateViaStudio(job) : CreateViaMcp(job).GetAwaiter().GetResult();
+            }
             if (args is ["--creator-human",var humanRepo,var humanOutput,"create"])
                 return CreateViaStudio(new Crossing(Path.GetFullPath(humanRepo),Path.GetFullPath(humanOutput),true));
             if (args is ["--creator-human",var reopenRepo,var reopenOutput,"reopen"])
@@ -62,6 +75,8 @@ internal static partial class Checks
                 return CreateViaMcp(new Crossing(Path.GetFullPath(agentRepoName),Path.GetFullPath(agentFolderName),true)).GetAwaiter().GetResult();
             if (args is ["--creator-agent",var agentResumeRepo,var agentResumeFolder,"reopen"])
                 return ReopenViaMcp(new Crossing(Path.GetFullPath(agentResumeRepo),Path.GetFullPath(agentResumeFolder),false)).GetAwaiter().GetResult();
+            if (args is ["--creator-inventory",var inventoryFolder,("create" or "reopen") and var inventoryPass])
+                return InstalledInventory(Path.GetFullPath(inventoryFolder),inventoryPass=="create");
             if (args is ["--compare-creators",var aRun,var bRun,var comparison])
                 return MatchCrossings(Path.GetFullPath(aRun),Path.GetFullPath(bRun),Path.GetFullPath(comparison));
             if (args is ["--compare-frames",var expectedFrames,var actualFrames,var deltas])
@@ -72,6 +87,10 @@ internal static partial class Checks
                 return ProfilerTrial(Path.GetFullPath(profilerRepo),Path.GetFullPath(profilerFolder)).GetAwaiter().GetResult();
             if (args is ["--profiler-host",var profilerOut,..var profilerOptions])
                 return Program.Launch(profilerOptions,w=>WithProfiler(w,profilerOut));
+            if (args is ["--audio-project",var audioFolder])
+                return AudioProject(Path.GetFullPath(audioFolder)).GetAwaiter().GetResult();
+            if (args is ["--audio-project-host",var audioEvidence,..var audioOptions])
+                return Program.Launch(audioOptions,w=>WithAudioManager(w,audioEvidence));
             if (args is ["--profiles-test",var profileRepo,var profileFolder])
                 return ProfileTests(Path.GetFullPath(profileRepo),Path.GetFullPath(profileFolder)).GetAwaiter().GetResult();
             if (args is ["--profiles-host",var buildOut,..var buildOptions])
@@ -84,6 +103,8 @@ internal static partial class Checks
                 return OrbitRecovery(Path.GetFullPath(recoverRoot),Path.GetFullPath(recoverOutput),recoverStep);
             if (args is ["--portability",var gitRepo,var gitOut])
                 return CheckoutTests(Path.GetFullPath(gitRepo),Path.GetFullPath(gitOut)).GetAwaiter().GetResult();
+            if (args is ["--git-unborn",var gitEmpty])
+                return UnbornRepository(Path.GetFullPath(gitEmpty));
             if (args is ["--checkout-host",var checkout,..var checkoutArgs])
                 return Program.Launch(checkoutArgs,w=>WithCheckout(w,checkout));
             if (args is ["--feature",var fRepo,var fOut,var fPass])
@@ -109,25 +130,82 @@ internal static partial class Checks
                 return Program.Launch(lifetimeArgs,w=>Lifetime(w,int.Parse(cycles),int.Parse(frames)));
             if (args is ["--views",..var viewArgs]) return Program.Launch(viewArgs,Views);
             if (args is ["--scene-navigation",..var navArgs]) return Program.Launch(navArgs,SceneNavigation);
+            if (args is ["--scene-range",var focusId,..var rangeArgs] && ulong.TryParse(focusId,out ulong selectionId))
+                return Program.Launch(rangeArgs,host=>SceneCameraRange(host,selectionId));
             if (args is ["--viewport-paint",..var paintArgs]) return Program.Launch(paintArgs,ViewportPaint);
             if (args is ["--preview-cache",var cacheDir]) return PreviewCapacity(Path.GetFullPath(cacheDir));
             if (args is ["--reference-gesture",..var pointerArgs]) return Program.Launch(pointerArgs,ReferenceGesture);
             if (args is ["--cadence",..var rateArgs]) return Program.Launch(rateArgs,Cadence);
+            if (args is ["--view-timing",var captureOutput]) return ViewTiming(Path.GetFullPath(captureOutput));
             if (args is ["--guide",..var guideArgs]) return Program.Launch(guideArgs,GuideTrial);
             if (args is ["--inspector",var inspectorRepo,var inspectorOutput,var countText])
                 return InspectorCheck(Path.GetFullPath(inspectorRepo),Path.GetFullPath(inspectorOutput),int.Parse(countText));
             if (args is ["--content",var contentRepo,var contentOutput])
                 return ContentChecks(Path.GetFullPath(contentRepo),Path.GetFullPath(contentOutput));
+            if (args is ["--model-roundtrip" or "--model-roundtrip-raster",var modelTemplate,var testFolder,..var inputsForReview] && inputsForReview.Length>0)
+            {
+                bool rasterReview=args[0]=="--model-roundtrip-raster";
+                if (inputsForReview is ["--source-camera",var cameraName,..var cameraInputs] && cameraInputs.Length>0)
+                    return ModelRoundTrip(Path.GetFullPath(testFolder),modelTemplate,cameraInputs,rasterReview,cameraName);
+                return ModelRoundTrip(Path.GetFullPath(testFolder),modelTemplate,inputsForReview,rasterReview);
+            }
+            if (args is ["--model-reopen" or "--model-reopen-raster",var existingFolder,"--trust-project"])
+                return ModelRoundTrip(Path.GetFullPath(existingFolder),null,[],args[0]=="--model-reopen-raster");
+            if (args is ["--specular-graph",var specularFolder,..var specularInput] && specularInput.Length<=1)
+                return SpecularGraph(Path.GetFullPath(specularFolder),specularInput.Length==0 ? null : Path.GetFullPath(specularInput[0]));
+            if (args is ["--graph-storage" or "--graph-storage-large",var storageFolder])
+                return GraphStorageChecks(Path.GetFullPath(storageFolder),args[0]=="--graph-storage-large");
+            if (args is ["--physical-editor",var editorFolder])
+                return PhysicalEditorChecks(Path.GetFullPath(editorFolder));
+            if (args is ["--large-library-drop",var largeLibraryFolder])
+                return LargeLibraryDrop(Path.GetFullPath(largeLibraryFolder));
+            if (args is ["--variant-drop",var variantsFolder])
+                return VariantDrop(Path.GetFullPath(variantsFolder));
+            if (args is ["--texture-codecs",var codecsFolder])
+                return CompressedImageChecks(Path.GetFullPath(codecsFolder)).GetAwaiter().GetResult();
+            if (args is ["--physical-graph-cpu" or "--physical-graph",var physicalFolder])
+                return PhysicalGraphChecks(Path.GetFullPath(physicalFolder),args[0]=="--physical-graph").GetAwaiter().GetResult();
+            if (args is ["--source-graph-cpu",var graphSourceFolder,..var graphInput] && graphInput.Length<=1)
+                return SourceGraphChecks(Path.GetFullPath(graphSourceFolder),graphInput.Length==0 ? null : Path.GetFullPath(graphInput[0]))
+                    .GetAwaiter().GetResult();
+            if (args is ["--native-detail-cpu" or "--native-detail-raster" or "--native-detail-interlaced",var detailFolder])
+                return NativeDetailChecks(Path.GetFullPath(detailFolder),args[0]!="--native-detail-cpu",
+                    args[0]=="--native-detail-interlaced")
+                    .GetAwaiter().GetResult();
+            if (args is ["--library",var libraryOutput])
+                return LibraryChecks(Path.GetFullPath(libraryOutput));
+            if (args is ["--library",var modelOutput,var fbx])
+                return LibraryChecks(Path.GetFullPath(modelOutput),Path.GetFullPath(fbx));
             if (args is ["--world",var worldRepo,var worldOutput,var step])
                 return WorldChecks(Path.GetFullPath(worldRepo),Path.GetFullPath(worldOutput),step);
             if (args is ["--debug",var debugRepo,var debugOutput])
                 return DebugChecks(Path.GetFullPath(debugRepo),Path.GetFullPath(debugOutput));
+            if (args is ["--typed-tuning",var tuningOutput])
+                return TypedTuning(Path.GetFullPath(tuningOutput));
             if (args is ["--shader",var texture,var shaderOutput])
                 return ShaderTests(Path.GetFullPath(texture),Path.GetFullPath(shaderOutput)).GetAwaiter().GetResult();
+            if (args is ["--graph-scale",var targetFolder,var textureSide])
+                return GraphScaleChecks(Path.GetFullPath(targetFolder),int.Parse(textureSide));
+            if (args is ["--asset-previews",var previews])
+                return AssetPreviews(Path.GetFullPath(previews));
             if (args is ["--materials",var matRepo,var matOutput,var matPass])
                 return MaterialTests(Path.GetFullPath(matRepo),Path.GetFullPath(matOutput),matPass);
             if (args is ["--timeline",var animRepo,var animOutput,var animPass])
                 return TimelineTests(Path.GetFullPath(animRepo),Path.GetFullPath(animOutput),animPass);
+            if (args is ["--timeline-save-checks",var checkpointFolder])
+                return TimelineSaveChecks(Path.GetFullPath(checkpointFolder));
+            if (args is ["--light-check",var lightFolder,var lightOutput,var expectedLights])
+                return LightingCheck(lightFolder,lightOutput,expectedLights);
+            if (args is ["--artwork-check",var projectFolder,var revisionFile,var evidenceFolder])
+                return ArtworkChecks(projectFolder,revisionFile,evidenceFolder);
+            if (args is ["--pooled-timeline",var cueFolder])
+                return PooledTimeline(Path.GetFullPath(cueFolder));
+            if (args is ["--particles",var particleOutput])
+                return ParticleChecks(Path.GetFullPath(particleOutput));
+            if (args is ["--graphics-assembly",var graphicsOutput,var backend])
+                return GraphicsTests(Path.GetFullPath(graphicsOutput),backend);
+            if (args is ["--physics-assembly",var assemblyOutput])
+                return PhysicsAssemblyTests(Path.GetFullPath(assemblyOutput));
             if (args is ["--physics",var physRepo,var physOutput,var physPass])
                 return PhysicsTests(Path.GetFullPath(physRepo),Path.GetFullPath(physOutput),physPass);
             if (args is ["--designer",var uiRoot,var designOutput,var screenPass])
@@ -137,12 +215,48 @@ internal static partial class Checks
             if (args is ["--dock",..var dockArgs]) return Program.Launch(dockArgs,DockTrial);
             if (args is ["--ui",var uiRepo,var uiOutput])
                 return Portable(Path.GetFullPath(uiRepo),Path.GetFullPath(uiOutput));
+            if (args is ["--control-input",var inputRepo,var inputFolder])
+                return ControlInput(Path.GetFullPath(inputRepo),Path.GetFullPath(inputFolder));
+            if (args is ["--effective-controls",var effectiveFolder])
+                return EffectiveControls(Path.GetFullPath(effectiveFolder));
             if (args is ["--workspace",var wsRepo,var wsOutput,var pass])
                 return WorkspaceTest(Path.GetFullPath(wsRepo),Path.GetFullPath(wsOutput),pass);
             if (args is ["--tools",var toolRepo,var toolOutput,var stage])
                 return EditorLifecycle(Path.GetFullPath(toolRepo),Path.GetFullPath(toolOutput),stage);
             if (args is ["--extensions",var extRepo,var extOutput,var mode])
                 return Extensions(Path.GetFullPath(extRepo),Path.GetFullPath(extOutput),mode);
+            if (args is ["--editor-authoring",var editorRepo,var editorOutput])
+                return EditorAuthoring(Path.GetFullPath(editorRepo),Path.GetFullPath(editorOutput));
+            if (args is ["--model-drop",var dropRepo,var dropOutput,var dropObj,..var dropExtra] && dropExtra.Length<=1)
+                return ModelDrop(Path.GetFullPath(dropRepo),Path.GetFullPath(dropOutput),Path.GetFullPath(dropObj),
+                    dropExtra.Length==0 ? null : Path.GetFullPath(dropExtra[0]));
+            if (args is ["--model-reimport",var reimportRepo,var reimportOutput,var reimportObj,var reimportFbx])
+                return ModelReimport(Path.GetFullPath(reimportRepo),Path.GetFullPath(reimportOutput),Path.GetFullPath(reimportObj),
+                    Path.GetFullPath(reimportFbx));
+            if (args is ["--pose-lifetime",var poseLifetime])
+                return PoseLifetime(Path.GetFullPath(poseLifetime));
+            if (args is ["--morph-drop",var shapeFolder])
+                return MorphDrop(Path.GetFullPath(shapeFolder));
+            if (args is ["--morph-pose",var morphFolder])
+                return MorphPose(Path.GetFullPath(morphFolder));
+            if (args is ["--pose-extension",var extendedFolder])
+                return ExtendedPose(Path.GetFullPath(extendedFolder));
+            if (args is ["--timeline-editor-sources",var editorSourceFolder])
+                return TimelineSourceTests.Editor(Path.GetFullPath(editorSourceFolder));
+            if (args is ["--timeline-sources",var timelineSourceFolder])
+                return TimelineSourceTests.Run(Path.GetFullPath(timelineSourceFolder));
+            if (args is ["--controller-models",var controllerFolder])
+                return ControllerTests.Run(Path.GetFullPath(controllerFolder));
+            if (args is ["--image-light-drop",var imageLightFolder])
+                return ImageLightDrop(Path.GetFullPath(imageLightFolder));
+            if (args is ["--controller-drop",var controllerDropFolder])
+                return ControllerTests.Editor(Path.GetFullPath(controllerDropFolder));
+            if (args is ["--animated-drop",var animatedFolder,..var animatedFbx] && animatedFbx.Length<=1)
+                return AnimatedDrop(Path.GetFullPath(animatedFolder),animatedFbx.SingleOrDefault());
+            if (args is ["--model-decoder",var decoderRepo,var decoderOutput])
+                return DecoderBrowser(Path.GetFullPath(decoderRepo),Path.GetFullPath(decoderOutput));
+            if (args is ["--selection-edit",var selectionRepo,var selectionOutput])
+                return SelectionEdits(Path.GetFullPath(selectionRepo),Path.GetFullPath(selectionOutput));
             if (args is ["--packages",var pkgRepo,var pkgOutput])
                 return Packages(Path.GetFullPath(pkgRepo),Path.GetFullPath(pkgOutput)).GetAwaiter().GetResult();
             if (args is ["--isolation",var restricted,var count])

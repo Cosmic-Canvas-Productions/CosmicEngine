@@ -47,7 +47,7 @@ internal sealed class RuntimeHandle : SafeHandleZeroOrMinusOneIsInvalid
 internal static unsafe partial class Native
 {
     private const string Library = "CosmicNative";
-    internal const uint Version = 50;
+    internal const uint Version = 52;
     internal const uint StartWrites=1, StopHeader=2, EveryCommit=4;
     internal const uint TrackBodies = 1, TrackPools = 2, TrackScripts = 3;
     internal const uint HiddenSelf = 1, HiddenAncestor = 2;
@@ -60,6 +60,14 @@ internal static unsafe partial class Native
         public Revision Stamp;
         public ulong Selection;
         public uint Count, Flags, Assets, Reserved;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct MaterialChoice
+    {
+        public ulong Original, Material;
+        public nint Name;
+        public uint Variant, Slot;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -176,7 +184,7 @@ internal static unsafe partial class Native
     internal struct PoolRule
     {
         public ulong Script;
-        public uint Capacity, Reserved;
+        public uint Capacity, CapacityField;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -206,7 +214,7 @@ internal static unsafe partial class Native
         public Vector2 Move;
         public Field* Fields;
         public uint FieldCount, Reserved;
-        public ButtonState Buttons;
+        public CompactButtons Buttons;
         public Journal Journal;
         public InitialBody* Bodies;
         public uint BodyCount, ReservedBodies;
@@ -229,15 +237,19 @@ internal static unsafe partial class Native
             sizeof(VisualBounds) != 32 || sizeof(Status) != 48 || sizeof(Asset) != 32 || sizeof(SnapshotKey) != 40 ||
             sizeof(ModelInfo) != 64 || sizeof(ModelRequest) != 80 || sizeof(ModelPreview) != 56 ||
             sizeof(LibraryStats) != 144 || sizeof(Source) != 24 || sizeof(Origin) != 96 ||
-            sizeof(RigidBody) != 80 || sizeof(InitialBody) != 88 || sizeof(BodyChange) != 96 ||
+            sizeof(RigidBody) != 88 || sizeof(InitialBody) != 96 || sizeof(BodyChange) != 104 ||
+            sizeof(Geometry)!=48 || sizeof(CollisionPart)!=52 || sizeof(Joint)!=56 ||
             sizeof(ScenePhysics) != 40 || sizeof(RowUpdates) != 16 || sizeof(RowVisibility) != 2 || sizeof(Startup) != 16 || sizeof(Call) != 200 ||
             sizeof(PoolRule) != 16 || sizeof(SpawnEntry) != 16 || sizeof(SpawnTable) != 24 ||
             sizeof(CallbackMetrics) != 120 || sizeof(TickSample) != 200 || sizeof(ProfilePage) != 40 ||
             sizeof(Journal) != 16 || sizeof(DiagnosticEntry) != 632 ||
-            sizeof(DiagnosticPage) != 32 || sizeof(ButtonState) != 24 ||
-            sizeof(Binding) != 16 || sizeof(TickInput) != 24 ||
+            sizeof(DiagnosticPage) != 32 || sizeof(CompactButtons) != 24 ||
+            sizeof(Binding) != 16 || sizeof(CompactTick) != 24 ||
             sizeof(PrefabInfo) != 160 || sizeof(PrefabInput) != 40 || sizeof(Placement) != 88 ||
-            sizeof(PrefabInstances) != 48 || sizeof(Row) != 136 || version != Version)
+            sizeof(PrefabAsset)!=24 || sizeof(PrefabAssetField)!=16 ||
+            sizeof(PrefabChanges)!=12 || sizeof(PrefabConflict)!=32 ||
+            sizeof(PrefabInstances) != 48 || sizeof(Row) != 136 || sizeof(GameObject)!=256 ||
+            sizeof(GameEdit)!=152 || version != Version)
             throw new NotSupportedException("Incompatible Cosmic native runtime");
     }
 
@@ -253,13 +265,37 @@ internal static unsafe partial class Native
     [LibraryImport(Library)] internal static partial void cosmic_close(nint owner);
     [LibraryImport(Library)] internal static partial int cosmic_status(RuntimeHandle owner, out Status result);
     [LibraryImport(Library)] internal static partial int cosmic_asset(RuntimeHandle owner, uint index, out Asset result);
+    [LibraryImport(Library)] internal static partial int cosmic_asset_variants(RuntimeHandle owner, ulong mesh,
+        MaterialChoice* output, uint capacity, out uint count, out ulong group);
     [LibraryImport(Library)] internal static partial int cosmic_asset_users(RuntimeHandle owner, AssetKind kind, ulong id,
         uint offset, ulong* items, uint capacity, out uint written, out uint next);
     [LibraryImport(Library)] internal static partial int cosmic_reload_assets(RuntimeHandle owner, Revision stamp);
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int cosmic_snapshot(RuntimeHandle owner, Revision stamp, string scene, string catalog);
     [LibraryImport(Library)] internal static partial int cosmic_spawn_index(RuntimeHandle owner, Revision stamp, ulong id, out uint index);
+    [StructLayout(LayoutKind.Sequential)]
+    internal readonly record struct LampProfile(float InnerRadians, float OuterRadians, uint Flags)
+    {
+        internal static LampProfile Pack(LightSettings value)
+        {
+            if ((uint)value.Shape>3 || (uint)value.Decay>3)
+                throw new ArgumentOutOfRangeException(nameof(value),"Invalid light shape or falloff.");
+            return new(value.InnerRadians,value.OuterRadians,
+                (value.Moving ? 1u : 0u)|(value.Directional ? 2u : 0u)|
+                ((uint)value.Shape<<2)|((uint)value.Decay<<4)|
+                (value.Unshadowed ? 64u : 0u)|(value.Disabled ? 128u : 0u)|(value.ExplicitCone ? 256u : 0u));
+        }
+        internal LightSettings Read() => new(InnerRadians,OuterRadians,(Flags&1u)!=0)
+        {
+            Directional=(Flags&2u)!=0, Shape=(LightShape)((Flags>>2)&3),
+            Decay=(LightDecay)((Flags>>4)&3), Unshadowed=(Flags&64u)!=0, Disabled=(Flags&128u)!=0,
+            ExplicitCone=(Flags&256u)!=0
+        };
+    }
+
     [LibraryImport(Library)] internal static partial int cosmic_object(RuntimeHandle owner, ulong id, uint slot, out Item result);
+    [LibraryImport(Library)] internal static partial int cosmic_object_profiled(RuntimeHandle owner, ulong id, uint slot,
+        out Item result, out LampProfile profile);
     [LibraryImport(Library)] internal static partial int cosmic_get_fields(RuntimeHandle owner, ulong id, ulong script,
         Field* fields, uint capacity, out uint written);
     [LibraryImport(Library)] internal static partial int cosmic_set_fields(RuntimeHandle owner, Revision stamp, ulong id,
@@ -274,19 +310,33 @@ internal static unsafe partial class Native
     internal static partial int cosmic_create(RuntimeHandle owner, Revision stamp, ulong parent, string name);
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int cosmic_rename(RuntimeHandle owner, Revision stamp, ulong id, string name);
-    [LibraryImport(Library)] internal static partial int cosmic_create_batch(RuntimeHandle owner, Revision stamp,
-        Creation* items, uint count, out ulong firstId);
+    [LibraryImport(Library)] internal static partial int cosmic_create_batch_profiled(RuntimeHandle owner, Revision stamp,
+        Creation* items, uint count, LampProfile* profiles, out ulong firstId);
+    [LibraryImport(Library)] internal static partial int cosmic_write_objects_v3(RuntimeHandle owner,Revision stamp,
+        Creation* items,uint count,LampProfile* profiles,CameraSettings* cameras,uint* particleRows,
+        ParticlePacket* particles,uint particleCount,uint stride,ulong* firstId,ulong* restored,
+        byte* placementData,uint placementBytes);
+    [LibraryImport(Library)] internal static partial int cosmic_restore_mesh(RuntimeHandle owner,Revision stamp,
+        ulong id,in Components mesh,byte* placementData,uint placementBytes);
+    [LibraryImport(Library)] internal static partial int cosmic_matches_light_details(RuntimeHandle owner,
+        Revision stamp,ulong id,byte* placementData,uint placementBytes,out uint matches);
+    [LibraryImport(Library)] internal static partial int cosmic_restore_light(RuntimeHandle owner,Revision stamp,
+        ulong id,in Components lamp,in LampProfile profile,byte* placementData,uint placementBytes);
+    [LibraryImport(Library)] internal static partial int cosmic_restore_objects(RuntimeHandle owner, Revision stamp,
+        Creation* items, uint count, LampProfile* profiles, ulong* ids);
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int cosmic_group(RuntimeHandle owner, Revision stamp, string name, ulong* members,
         uint count, Matrix4x4* pivot, RigidBody* body, out ulong root);
     [LibraryImport(Library)] internal static partial nint cosmic_body_root_issue(ulong parent, in Matrix4x4 local);
     [LibraryImport(Library)] internal static partial int cosmic_duplicate(RuntimeHandle owner, Revision stamp, ulong id);
-    [LibraryImport(Library)] internal static partial int cosmic_components(RuntimeHandle owner, Revision stamp,
-        ulong id, in Components components);
+    [LibraryImport(Library)] internal static partial int cosmic_components_profiled(RuntimeHandle owner, Revision stamp,
+        ulong id, in Components components, LampProfile* profile);
     [LibraryImport(Library)] internal static partial int cosmic_transforms(RuntimeHandle owner, Revision stamp,
         TransformChange* items, uint count);
     [LibraryImport(Library)] internal static partial int cosmic_scripts(RuntimeHandle owner, Revision stamp,
         ulong id, ulong* scripts, uint count);
+    [LibraryImport(Library)] internal static partial int cosmic_replace_scripts(RuntimeHandle owner, Revision stamp,
+        ulong id, ulong* scripts, uint count, Field* fields, uint fieldCount);
     [LibraryImport(Library)] internal static partial int cosmic_select(RuntimeHandle owner, Revision stamp, ulong id);
     [LibraryImport(Library)] internal static partial int cosmic_erase(RuntimeHandle owner, Revision stamp, ulong id);
     [LibraryImport(Library)] internal static partial int cosmic_undo(RuntimeHandle owner, Revision stamp);
@@ -298,6 +348,6 @@ internal static unsafe partial class Native
     [LibraryImport(Library)] internal static partial int cosmic_advance_actions(RuntimeHandle owner, Revision stamp,
         uint ticks, Vector2 move, ulong held, ulong pulses);
     [LibraryImport(Library)] internal static partial int cosmic_advance_samples(RuntimeHandle owner, Revision stamp,
-        TickInput* samples, uint ticks);
+        CompactTick* samples, uint ticks);
     [LibraryImport(Library)] internal static partial int cosmic_stop(RuntimeHandle owner, Revision stamp);
 }

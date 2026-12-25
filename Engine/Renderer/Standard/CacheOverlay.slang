@@ -4,45 +4,81 @@
 
 // Shallow decal geometry reuses the filtered incident lighting on its host.
 // Reapply this layer's albedo, normal and roughness before alpha compositing.
+// The overlay pipelines only read depth. Reject hidden fragments before
+// their reflection, lighting and visibility queries.
 [shader("fragment")]
-float4 cacheOverlayPS(Varyings input) : SV_Target {
+[earlydepthstencil]
+float4 cacheOverlayPS(nointerpolation uint id : TEXCOORD11, Varyings input, bool front : SV_IsFrontFace) : SV_Target {
     float4 layer = materials[object.materialIndex];
-    if (layer.y == 1) {
-        float3 n = paneFace(input);
-        float3 incident = normalize(input.world-object.eyeTime.xyz);
-        float2 rt = paneResponse(layer,dot(incident,n));
-        float3 direction = reflect(incident,n);
-        SampleSequence rng = sequenceAt(uint2(input.clip.xy),camera.phase,8213);
-        float3 origin = rayStart(input.world,n);
-        float3 mirror = 0;
-        uint route = 0;
-        [loop] do {
-            float distance;
-            uint next;
-            RadiancePath path = followPanes(origin,direction,rng,true,route,next);
-            mirror += glossyReceiver(path,length(origin-object.eyeTime.xyz),0,rng,distance,true);
-            route = next;
-        } while (route != 0);
-        return paneBlend(rt,exposed(mirror));
+    uint mode=rasterTopology();
+    bool pane=mode<3 && transmissionPass==0 && layer.y==1;
+    float3 face=0,n=0,view=towardCamera(object.eyeTime.xyz,input.world);
+    float4 base=0, lighting=0, reflectance=0, surface=0, maps=0;
+    SurfaceLayer clear=(SurfaceLayer)0;
+    float2 response=0;
+    float alpha=0;
+    if (pane) {
+        face=n=paneFace(input);
+        response=paneResponse(layer,dot(-view,n));
+    } else {
+        MaterialExtras extra = materialExtras(object.materialIndex);
+        extra.inputs=rasterInputs(input.additional,input.tangent,object.materialIndex);
+        if (mode==0 && !visibleFace(object.materialIndex,front,instances[id])) discard;
+        float4 tx = ddx(input.uv), ty = ddy(input.uv);
+        base = materialBase(layer.x,input.uv,tx,ty,extra) * input.tint;
+        base.a*=angularOpacity(extra,input.normal,view);
+        if (mode>=3) {
+            if (!coveredSample(layer,input.uv,input.tint.a,extra,base.a)) discard;
+            float3 rgb=base.rgb;
+            if (!usesUnlitColor(layer)) rgb+=sampledLighting(input.uv,tx,ty,extra).rgb;
+            return float4(cameraColor(rgb),overlayCoverage(layer,base.a));
+        }
+        if (transmissionPass==0 && usesUnlitColor(layer)) {
+            return float4(cameraColor(base.rgb),overlayCoverage(layer,base.a));
+        }
+        maps = materialSurface(layer.x,input.uv,tx,ty,extra,reflectance);
+        lighting = sampledLighting(input.uv,tx,ty,extra);
+        face = faceCamera(input.normal, input.world);
+        float3 geometric = face;
+        float3 normalDx=mode==0 ? ddx(input.world) : 0;
+        float3 normalDy=mode==0 ? ddy(input.world) : 0;
+        n = mappedNormal(face,normalDx,normalDy,
+                         textureDx(tx,extra,extra.sampling.z),textureDy(ty,extra,extra.sampling.z),maps.xy,input.tangent);
+        float3 plane = cross(normalDx,normalDy);
+        if (dot(plane,plane) > 1e-24) face = faceCamera(plane,input.world);
+        n = validShadingNormal(n,face,view);
+        clear = readInterface(input.uv,tx,ty,extra,geometric,normalDx,normalDy,face,view,id);
+        lighting.rgb *= 1-clearWeight(clear,view);
+        if (transmissionPass!=0 && !coveredSample(layer,input.uv,input.tint.a,extra,base.a)) discard;
+        surface=float4(maps.zw,0,(transmissionPass!=0 ? 8 : layer.y)/255);
+        alpha=transmissionPass!=0 ? 1 : overlayCoverage(layer,base.a);
+        // All derivatives are available to adjacent lanes. Zero source
+        // coverage preserves the destination on the ordinary blend path.
+        // A transmission pass instead blends each color independently.
+        if (transmissionPass==0 && alpha==0) return 0;
     }
-    float3 uv = float3(input.uv, layer.x);
-    float4 base = materialColor(uv);
-    float4 maps = materialSurface(uv);
-    float3 face = faceCamera(input.normal, input.world);
-    float3 n = mappedNormal(face, ddx(input.world), ddy(input.world), ddx(input.uv), ddy(input.uv), maps.xy);
-    float3 plane = cross(ddx(input.world),ddy(input.world));
-    if (dot(plane,plane) > 1e-24) face = faceCamera(plane,input.world);
-    n = validShadingNormal(n,face,normalize(object.eyeTime.xyz-input.world));
-#ifndef COSMIC_FILTER
-    // Probe the same incident field as the opaque raw gather. The forward
-    // fallback uses an unobstructed environment, which lights dirt in shade.
-    return cacheLighting(input.clip.xy,input.world,face,n,base,float4(maps.zw,0,layer.y/255),
-                         decalCoverage(layer,base.a));
-#else
-    float rough;
-    SurfaceBRDF s = makeBRDF(input.world, face, n, base.rgb, float4(maps.zw, 0, layer.y/255), rough);
-    int3 coord = int3(int2(input.clip.xy),0);
-    float3 lampScale = clamp((base.rgb + 0.04) / (baseImage.Load(coord).rgb + 0.04), 0.1, 4);
-    return compositeLight(coord, s, rough, layer.y, decalCoverage(layer,base.a), lampScale);
+    float4 lit;
+#ifdef COSMIC_FILTER
+    if (transmissionPass==0 && layer.y==3) {
+        // A projected decal can reuse the host's filtered incident field.
+        float rough;
+        SurfaceBRDF s = makeBRDF(input.world,face,n,base.rgb,surface,rough,reflectance,clear);
+        int3 coord = int3(int2(input.clip.xy),0);
+        float3 lampScale = clamp((base.rgb + 0.04) / (baseImage.Load(coord).rgb + 0.04), 0.1, 4);
+        lit = compositeLight(coord,s,rough,layer.y,alpha,lampScale,lighting.a);
+    } else
 #endif
+    {
+        // Transparent geometry need not have an opaque host behind it.
+        // Query the incident field at the actual surface for both routes.
+        lit = cacheLighting(input.clip.xy,input.world,face,n,base,surface,alpha,lighting.a,reflectance,clear,pane,response);
+        if (pane) return lit;
+    }
+    if (camera.debug==0 || layer.y==7 || transmissionPass!=0)
+        lit.rgb = cameraColor(lit.rgb + exposed(lighting.rgb*grid[0].photometry.w));
+    if (transmissionPass!=0)
+        return transmissionOverlay(layer,base,lit.rgb,
+            transmittedColor(clear,n,view,base.rgb,maps.w,reflectance),transmissionRoughness(maps.z,clear.ior),
+            input.world,n,view,face,input.clip.xy,clear);
+    return lit;
 }

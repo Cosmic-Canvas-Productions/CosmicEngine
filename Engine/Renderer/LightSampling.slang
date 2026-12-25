@@ -20,11 +20,21 @@ void addCandidate(inout LightReservoir selected, uint index, float weight, float
 
 float risSquare(float value) { return value*value; }
 
+float lampHighlight(float3 v, float3 l, float nv, float nl, float a2, float f0, float cosine) {
+    float vh2 = saturate(0.5+0.5*dot(v,l));
+    float nh2 = saturate(risSquare(max(0,nv+nl))/max(4*vh2,1e-8));
+    float d = a2 / max(risSquare(1+nh2*(a2-1)),1e-9);
+    float h = 1-sqrt(vh2);
+    float fresnel = lerp(f0,1,h*risSquare(risSquare(h)));
+    return d*fresnel * 0.25/max(0.02,nv*cosine+a2);
+}
+
 float importance(SurfaceBRDF s, float3 p, float3 face, PointSource light, bool diffuseOnly) {
-    float3 delta = light.positionRange.xyz - p;
-    float d2 = dot(delta, delta), range = light.positionRange.w;
+    float3 delta = toSource(light,p);
+    float d2 = dot(delta, delta);
     float r = light.intensityRadius.w;
-    if (d2 >= range*range || d2 < 1e-10) return 0;
+    if (outsideSource(light,d2) || lacksDirection(light,d2)) return 0;
+    if (d2 == 0) return dot(light.intensityRadius.rgb,float3(.2126,.7152,.0722))*distanceWeight(light,0)/(r*r);
     float geometric = dot(face,delta);
     if (!thinSheet(s) && (topCosine(s,delta) < -r || geometric < -r)) return 0;
     float inv = rsqrt(d2);
@@ -33,7 +43,7 @@ float importance(SurfaceBRDF s, float3 p, float3 face, PointSource light, bool d
     float cosine = saturate(topCosine(s,l)+size*0.25);
     float3 weights = float3(0.2126,0.7152,0.0722);
     float power = dot(weights,light.intensityRadius.rgb)*spotImportance(light,l,size);
-    float falloff = max(1e-6,1-smoothstep(0.8*range,range,d2*inv)) / max(d2,r*r);
+    float falloff = light.directional != 0 ? directionalWeight(light,p) : max(1e-6,distanceWeight(light,d2*inv)) / max(d2,r*r);
     float estimate = cosine;
     if (!diffuseOnly) {
         // Broaden the specular peak by the angular support of the
@@ -41,17 +51,15 @@ float importance(SurfaceBRDF s, float3 p, float3 face, PointSource light, bool d
         float3 n = s.wet > 0.5 ? s.coat : s.n;
         float nv = max(0.001,dot(n,s.v));
         float nl = dot(n,l);
-        float vh2 = saturate(0.5+0.5*dot(s.v,l));
-        float nh2 = saturate(risSquare(max(0,nv+nl))/max(4*vh2,1e-8));
         float a2 = (s.wet > 0.5 ? filmAlphaSquared() : s.alphaSquared) + size*size*0.25;
-        float d = a2 / max(risSquare(1+nh2*(a2-1)),1e-9);
         float f0 = s.wet > 0.5 ? 0.02 : dot(weights,s.f0);
-        float h = 1-sqrt(vh2);
-        float fresnel = lerp(f0,1,h*risSquare(risSquare(h)));
+        float spec = lampHighlight(s.v,l,nv,nl,a2,f0,cosine);
+        float w = s.wet > 0.5 ? 0 : retroWeight(s);
+        [branch] if (w > 0)
+            spec = (1-w)*spec + w*lampHighlight(retroView(s).v,l,nv,nl,a2,f0,cosine);
         float base = dot(weights,s.diffuse);
-        float spec = d*fresnel * 0.25/max(0.02,nv*cosine+a2);
         estimate = cosine*(base+spec);
-        if (thinSheet(s)) estimate += s.weave.y*saturate(-nl+size*0.25)*(base+0.25);
+        if (thinSheet(s)) estimate += backWeight(s)*saturate(-nl+size*0.25)*(base+0.25);
     }
     // A small positive component keeps the proposal supported at
     // terminators, in transmission and on a partially coated substrate.
@@ -60,11 +68,17 @@ float importance(SurfaceBRDF s, float3 p, float3 face, PointSource light, bool d
 
 float3 visibleSource(LightReservoir selected, SurfaceBRDF s, float3 p, float3 face, float2 uv, bool diffuseOnly) {
     if (selected.weight <= 0) return 0;
-    PointSource light = grid[0].points[selected.index];
+    PointSource light = sourceAt(selected.index);
     bool mesh = meshSource(light);
     float3 l, origin, beam, energy, direction;
     float reach, maximum, gain = 1, disk = 0;
-    if (mesh) {
+    if (light.directional != 0) {
+        l = direction = beam = light.positionRange.xyz;
+        if (!sideMatches(s,face,l)) return 0;
+        origin = rayStart(p,incidentFace(face,l));
+        reach = maximum = light.positionRange.w;
+        energy = light.intensityRadius.rgb*directionalWeight(light,p);
+    } else if (mesh) {
         MeshSample m = sampleEmitter(light,p,uv);
         if (m.pdf <= 0 || !sideMatches(s,face,m.direction)) return 0;
         l = m.direction;
@@ -79,14 +93,14 @@ float3 visibleSource(LightReservoir selected, SurfaceBRDF s, float3 p, float3 fa
         float r = light.intensityRadius.w;
         // Integrate the full disk analytically when it lies above both
         // horizons. Visibility and fog still use the sampled segment.
-        if (!spotSource(light) && !thinSheet(s) && dot(face,delta)>r && dot(s.n,delta)>r &&
+        if (emitterShape(light) == 0 && !spotSource(light) && !thinSheet(s) && dot(face,delta)>r && dot(s.n,delta)>r &&
             (s.wet<=0 || dot(s.coat,delta)>r)) {
-            float d = sqrt(d2), range = light.positionRange.w;
+            float d = sqrt(d2);
             float sin2 = min(1.0,r*r/d2);
             disk = sin2/(1+sqrt(1-sin2));
             l = delta/d;
             direction = projectedSphere(s.n,l,d,sin2,uv,reach);
-            gain = (1-smoothstep(.8*range,range,d))/d2;
+            gain = distanceWeight(light,d)/d2;
         } else {
             SphereSample q = sampleSphere(light,delta,d2,uv);
             if (q.gain <= 0 || !sideMatches(s,face,q.direction)) return 0;
@@ -96,20 +110,21 @@ float3 visibleSource(LightReservoir selected, SurfaceBRDF s, float3 p, float3 fa
         }
         origin = rayStart(p,incidentFace(face,direction));
         maximum = sphereSegment(p,origin,direction,reach,beam);
-        energy = light.intensityRadius.rgb;
+        energy = projectedIntensity(light,direction);
     }
 
     // Both proposals use the same straight connection and scattering
     // evaluation. Keep the two endpoint offsets out of the solid angle
     // and medium integral for a triangle sampled in world space.
-    float visibility = beamVisibility(origin,beam,maximum);
-    if (visibility <= 0) return 0;
+    float3 visibility = castsShadows(light) ?
+        shadowResponse(light.shadowFog.rgb,beamColor(origin,beam,maximum)) : float3(1);
+    if (!any(visibility > 0)) return 0;
     float3 brdf = diffuseOnly ? s.diffuse*(saturate(dot(s.n,l))/pi) : evaluateDirect(s,l,disk);
     float medium = pathBeam(p,direction,reach);
     return energy * brdf * (gain*visibility*(selected.total/selected.weight)*medium);
 }
 
-float3 resampleLights(SurfaceBRDF s, float3 p, float3 face, uint2 mask, uint2 pixel, uint sampleIndex, bool split, bool diffuseOnly = false, float mergeBelow = 0) {
+float3 resampleLights(SurfaceBRDF s, float3 p, float3 face, uint cell, uint count, uint2 pixel, uint sampleIndex, bool split, bool diffuseOnly = false, float mergeBelow = 0) {
     LightReservoir first = (LightReservoir)0;
     LightReservoir second = (LightReservoir)0;
     SampleSequence rng = sequenceAt(pixel, sampleIndex, 44021);
@@ -125,8 +140,8 @@ float3 resampleLights(SurfaceBRDF s, float3 p, float3 face, uint2 mask, uint2 pi
         rank = ((pixel.x&1u)<<4) | ((pixel.y&1u)<<3) |
                ((pixel.x&2u)<<1) | (pixel.y&2u) | ((pixel.x>>2u)&1u);
     }
-    [unroll] for (uint word = 0; word < 2; ++word) {
-        uint bits = mask[word];
+    [loop] for (uint word = 0; word < (count+31u)/32u; ++word) {
+        uint bits = sourceWord(cell,word,count);
         while (bits != 0) {
             uint index = 32 * word + firstbitlow(bits);
             bits &= bits - 1;
@@ -135,7 +150,7 @@ float3 resampleLights(SurfaceBRDF s, float3 p, float3 face, uint2 mask, uint2 pi
             uint h = hash32(key + index);
             uint perm = (rank * (h | 1u)) & 31u;
             float replace = float((h >> 8) ^ (perm << 19)) * (1.0 / 16777216.0);
-            PointSource light = grid[0].points[index];
+            PointSource light = sourceAt(index);
             if (nearEmitter(light,p)) {
                 nearby.includeLight(index,light);
                 continue;
@@ -172,10 +187,9 @@ float3 resampleLights(SurfaceBRDF s, float3 p, float3 face, uint2 mask, uint2 pi
     return result;
 }
 
+[noinline]
 float3 offscreenLights(SurfaceBRDF s, float3 p, float3 face, uint count, inout SampleSequence rng, bool diffuseOnly) {
     if (count == 0) return 0;
-    uint2 mask = uint2(count >= 32 ? 0xffffffffu : (1u << count) - 1u,
-                       count <= 32 ? 0u : (0xffffffffu >> (64u - count)));
     rng.stream += 0x9e3779b9u;
-    return resampleLights(s, p, face, mask, uint2(rng.stream, 1031), rng.index, false, diffuseOnly);
+    return resampleLights(s,p,face,0xffffffffu,count,uint2(rng.stream, 1031), rng.index, false, diffuseOnly);
 }

@@ -2,6 +2,8 @@
 #include "QueryTests.hpp"
 #include "MotionTests.hpp"
 #include "BulkTests.hpp"
+#include "GeometryTests.hpp"
+#include "SensorTests.hpp"
 
 #include <barrier>
 #include <cmath>
@@ -57,10 +59,9 @@ void validation() {
     badBody([](auto& b) { b.flags = 32; });
     badBody([](auto& b) { b.flags = COSMIC_START_SUSPENDED; b.linear.y = 1; });
     badBody([](auto& b) { b.flags = COSMIC_START_SUSPENDED; b.angular.x = 2; });
-    badBody([](auto& b) { b.flags = COSMIC_SENSOR|COSMIC_CONTINUOUS; });
+    badBody([](auto& b) { b.motion=COSMIC_STATIC; b.mass=0; b.flags=COSMIC_CONTINUOUS; });
     badBody([](auto& b) { b.flags = COSMIC_LOCK_ROTATION; b.angular.y = 1; });
-    badBody([](auto& b) { b.layer = 8; });
-    badBody([](auto& b) { b.mask = 256; });
+    badBody([](auto& b) { b.layer = 32; });
     auto badConfig = [&](auto edit) {
         auto s = cfg;
         edit(s);
@@ -87,7 +88,11 @@ void validation() {
           std::strstr(cosmic_physics_error(),"Object 10"),"Duplicate accepted");
     check(cosmic_physics_error_object()==10 && cosmic_physics_error_command()==UINT32_MAX,
           "Missing failing body identity");
-    check(cosmic_physics_open(&cfg,duplicate,UINT32_MAX,&result,&frame) == COSMIC_PHYSICS_ARGUMENT,"Body count wrap");
+    check(cosmic_physics_open(&cfg,duplicate,UINT32_MAX,&result,&frame)==COSMIC_PHYSICS_CAPACITY,"Body count wrap");
+    CosmicPhysicsBudgetInfo budget{};
+    cosmic_physics_error_budget(&budget);
+    check(budget.exhausted==COSMIC_BUDGET_BODIES && budget.capacity==65536 && budget.required==UINT32_MAX &&
+          budget.tick==0 && !budget.terminal && !result,"Unknown body reserve limit");
     check(cosmic_physics_open(&cfg,nullptr,1,&result,&frame) == COSMIC_PHYSICS_ARGUMENT,"Missing array accepted");
     check(cosmic_physics_contacts(nullptr,{},nullptr,0) == COSMIC_PHYSICS_ARGUMENT,"Null world accepted");
     World empty({});
@@ -453,7 +458,59 @@ void membership() {
     std::cout << "Suspension, batch rollback, sleeping supports, impulses and 160 sensor cycles passed\n";
 }
 
+void handoff() {
+    const CosmicQuaternion identity{0,0,0,1};
+    auto item=ball(77,{0,0,1});
+    item.flags=COSMIC_CONTINUOUS;
+    World game({item});
+    const CosmicPhysicsCommand release{0,COSMIC_RELEASE_DYNAMIC,{},{}};
+    const CosmicPhysicsCommand first{0,COSMIC_DRIVE_KINEMATIC,{.1f,0,1},identity};
+    const CosmicPhysicsCommand kick{0,COSMIC_IMPULSE,{1,0,0},{}};
+    check(game.attempt({&release,1})==COSMIC_PHYSICS_ARGUMENT,"Released an unowned body");
+    check(game.attempt(std::array{first,kick})==COSMIC_PHYSICS_ARGUMENT &&
+          cosmic_physics_error_command()==1 && !game.frame.stamp.tick,"Conflicting motion accepted");
+    game.advance({&first,1});
+    check(near(game.poses[0].position.x,.1f) && near(game.poses[0].position.z,1.f) &&
+          near(game.poses[0].linear.x,12),"Driven target did not land");
+    game.command(0,COSMIC_DRIVE_KINEMATIC,{.15f,0,1},identity);
+    check(game.attempt({&kick,1})==COSMIC_PHYSICS_ARGUMENT,"Forced a driven body");
+    auto prior=game.poses[0];
+    item.position=prior.position;
+    item.rotation=prior.rotation;
+    item.linear=prior.linear;
+    item.angular=prior.angular;
+    item.flags|=COSMIC_RESTORE_DRIVEN;
+    World restored({item});
+    const std::array commands{release,kick};
+    game.advance(commands);
+    restored.advance(commands);
+    check(!std::memcmp(&game.poses[0],&restored.poses[0],sizeof(CosmicBodyPose)),
+          "Saved drive lost release timing or momentum");
+    check(near(game.poses[0].linear.x,7) && game.poses[0].position.z<1 &&
+          game.poses[0].position.x>.2f,"Driven handoff lost velocity or gravity");
+    game.command(0,COSMIC_DRIVE_KINEMATIC,{.25f,0,1},identity);
+    game.advance();
+    game.command(0,COSMIC_RELEASE_DYNAMIC,{});
+    check(near(game.poses[0].linear.x,0),"Paused hold preserved stale drive velocity");
+    game.command(0,COSMIC_DRIVE_KINEMATIC,{.3f,0,1},identity);
+    game.command(0,COSMIC_SUSPEND,{},identity);
+    const CosmicPhysicsCommand resume{0,COSMIC_RESUME,prior.position,prior.rotation};
+    const CosmicPhysicsCommand restore{0,COSMIC_RESTORE_DRIVE,prior.linear,{}};
+    game.advance(std::array{resume,restore,release,kick});
+    check(near(game.poses[0].linear.x,7) && near(game.poses[0].position.x,restored.poses[0].position.x),
+          "Pooled drive lost release momentum");
+    game.command(0,COSMIC_SUSPEND,{},identity);
+    game.advance(std::array{resume,restore});
+    game.advance();
+    check(near(game.poses[0].position.x,.15f) && near(game.poses[0].position.z,1.f),
+          "Pooled drive failed to hold");
+    game.command(0,COSMIC_SUSPEND,{},identity);
+    game.advance({&resume,1});
+    check(game.poses[0].position.z<1,"Pooled drive leaked to a different lifetime");
+}
+
 void mechanics() {
+    handoff();
     restingAccuracy();
     auto cfg = settings();
     auto b = ball(1,{2,0,30});
@@ -698,7 +755,33 @@ void collisions() {
     std::cout << "Checked sensors, ray batches, sleeping Y and Z up capsules, spheres and continuous contacts.\n";
 }
 
+void extendedLayers() {
+    auto tile=box(101,{0,-.25f,0},{3,.25f,3});
+    tile.layer=31;
+    tile.mask=1u<<16;
+    auto cargo=ball(102,{1,.15f,0},.2f);
+    cargo.layer=16;
+    cargo.mask=1u<<31;
+    World example({cargo,tile});
+    check(example.cast({{0,2,0},{0,-3,0},0,1u<<31,0}).object==101,"Layer 31 ray missed the floor");
+    check(!example.cast({{0,2,0},{0,-3,0},0,255,0}).object,"Implicitly widened an old mask");
+    auto step=motion::move();
+    step.mask=1u<<31;
+    check(motion::test(example,step).surface==101,"Layer 31 character contact");
+    CosmicShapeQuery cast{0,{0,2,0},COSMIC_SPHERE,{.2f,0,0},1u<<31,{0,0,0,1},{0,-3,0},0};
+    CosmicShapeHit hit{};
+    ok(cosmic_physics_query_shapes(example.get(),example.frame.stamp,&cast,1,&hit,1));
+    check(hit.object==101,"Layer 31 shape cast");
+    example.advance();
+    check(example.frame.events==1 && example.contacts()[0].first==101,"High mutual masks did not match");
+    tile.mask=1;
+    World blocked({cargo,tile});
+    blocked.advance();
+    check(!blocked.frame.events,"One-sided high mask admitted a contact");
+}
+
 void limits() {
+    extendedLayers();
     auto cfg = settings();
     cfg.scratchBytes = 1024;
     World small(field(32,false,true),cfg);
@@ -713,9 +796,46 @@ void limits() {
     check(crowded.attempt({}) == COSMIC_PHYSICS_CAPACITY && !crowded.frame.stamp.tick &&
           !std::memcmp(before.data(),crowded.poses.data(),before.size()*sizeof(CosmicBodyPose)),
           "Event overrun published an incomplete frame");
+    CosmicPhysicsBudgetInfo report{};
+    cosmic_physics_error_budget(&report);
+    check(report.exhausted==COSMIC_BUDGET_RAW_EVENTS && report.capacity==1 && report.required==2 &&
+          report.tick==1 && report.terminal && std::strstr(cosmic_physics_error(),"maxEvents"),
+          "Lost event pressure information");
     check(crowded.attempt({}) == COSMIC_PHYSICS_CLOSED &&
           cosmic_physics_poses(crowded.get(),crowded.frame.stamp,before.data(),3) == COSMIC_PHYSICS_CLOSED,
           "Partially updated world could be reused");
+    cosmic_physics_error_budget(&report);
+    check(!report.exhausted && !report.tick,"Stale budget failure leaked into the next call");
+    auto pad=box(1,{0,0,-.25f},{400,1,.25f});
+    std::vector<CosmicBody> field{pad};
+    for (unsigned i=0;i<512;++i) field.push_back(ball(2+i,{float(i)-256,0,.2f},.2f));
+    for (bool pairs:{true,false}) {
+        cfg=settings();
+        cfg.maxPairs=pairs ? 64 : 2048;
+        cfg.maxConstraints=64;
+        // Jolt shares storage for body pairs and manifolds. A large
+        // sphere creates broad-phase candidates in the empty corners of
+        // its AABB, while the flat floor creates true contact constraints.
+        auto scene=field;
+        if (pairs) {
+            scene[0]=box(1,{}, {1000,0,0});
+            scene[0].shape=COSMIC_SPHERE;
+            for (size_t i=1;i<scene.size();++i)
+                scene[i].position={990,990,float(i)-256};
+            for (uint32_t i=0;i<512;++i)
+                scene.push_back(ball(514+i,{-990,990,float(i)-256},.2f));
+        }
+        World spike(scene,cfg);
+        check(spike.attempt({})==COSMIC_PHYSICS_CAPACITY,pairs ?
+              "The body-pair stress scene did not exhaust the pair cache" :
+              "The contact stress scene did not exhaust constraints");
+        cosmic_physics_error_budget(&report);
+        check((report.exhausted & (pairs ? COSMIC_BUDGET_BODY_PAIRS :
+                COSMIC_BUDGET_MANIFOLDS|COSMIC_BUDGET_CONSTRAINTS)) && report.capacity==64 &&
+              report.pairLimit==cfg.maxPairs && report.constraintLimit==cfg.maxConstraints &&
+              report.tick==1 && report.terminal,"Incorrect solver pressure diagnosis");
+    }
+    cfg=settings();
     auto edge = ball(42,{99999,0,0});
     edge.linear.x = 500;
     World bounds({edge},cfg);
@@ -867,6 +987,7 @@ int main(int argc, char** argv) {
         const std::string_view test = argv[1];
         if (test=="validation") validation();
         else if (test=="mechanics") mechanics();
+        else if (test=="geometry") { geometry(); articulated(); }
         else if (test=="membership") membership();
         else if (test=="delta") delta();
         else if (test=="bulk") bulk::run();
@@ -874,6 +995,7 @@ int main(int argc, char** argv) {
         else if (test=="queries") queries::run();
         else if (test=="motion") motion::run();
         else if (test=="collision") collisions();
+        else if (test=="sensors") sensorSweeps();
         else if (test=="sphere") sphereContacts();
         else if (test=="limits") limits();
         else if (test=="sleep") restingContacts();

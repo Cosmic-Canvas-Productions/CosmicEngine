@@ -29,7 +29,9 @@ internal sealed partial class SourcePane : IDisposable
     private string? draft;
     private long version;
     private bool Editor=>opened?.Path.StartsWith("Editor/",StringComparison.Ordinal)==true;
-    private bool Generated=>opened?.Text.StartsWith(ScreenFiles.Marker,StringComparison.Ordinal)==true;
+    private GeneratedSource Generator=>opened==null || Editor || Detached ? GeneratedSource.None : GameWorkspace.Generator(opened.Text);
+    internal bool Generated=>Generator!=GeneratedSource.None;
+    internal bool Detached {get;private set;}
     internal bool Busy {get;private set;}
     internal bool Dirty=>Volatile.Read(ref draft)!=null;
     internal long Version=>version;
@@ -150,20 +152,23 @@ internal sealed partial class SourcePane : IDisposable
         if (closed) return;
         bool usable=s.Game!=null && s.Ready && !host.Extensions.Safe;
         bool trusted=usable && (!Editor || host.Extensions.Trusted);
-        bool edit=trusted && !Busy && !Generated && opened!=null;
+        bool edit=(Detached || trusted) && !Busy && !Generated && opened!=null;
         if (input!=null) input.IsReadOnly=!edit;
-        title.Text=(opened?.Path ?? "C# source")+(Dirty ? "  ●" : "")+(Generated ? "    ·    Generated" : "");
+        title.Text=(opened?.Path ?? "C# source")+(Dirty ? "  ●" : "")+
+            (Detached ? "    ·    Recovered copy" : Generated ? "    ·    Generated" : "");
         title.Hint(title.Text);
         tool.IsEnabled=usable && !s.State.Playing && host.Extensions.Trusted && !Busy;
-        save.IsEnabled=edit && Dirty && changed==null && (!Editor || !s.State.Playing);
-        compile.IsEnabled=edit && changed==null && !s.Compiling && !host.Packages.Busy && (!Editor || !s.State.Playing);
-        resolve.IsVisible=changed!=null;
+        save.Content=Detached ? "Save text copy…" : "Save";
+        save.IsEnabled=edit && Dirty && changed==null && (Detached || !Editor || !s.State.Playing);
+        compile.IsEnabled=!Detached && edit && changed==null && !s.Compiling && !host.Packages.Busy && (!Editor || !s.State.Playing);
+        resolve.IsVisible=changed!=null || Generator==GeneratedSource.Timeline;
         resolve.IsEnabled=!Busy;
-        restore.IsEnabled=usable && !Busy;
-        if (changed!=null) Status("Changed on disk. Compare both copies before saving.",true);
+        restore.IsEnabled=s.Game!=null && !Busy;
+        if (Detached) Status("Recovered independently. Save a text copy or copy the contents. The original source and recovery file stay untouched.");
+        else if (changed!=null) Status("Changed on disk. Compare both copies before saving.",true);
         else if (!usable) Status("Open a trusted game to edit scripts.");
         else if (!trusted) Status("Local editor permission is disabled. Your draft is retained.",true);
-        else if (Generated) Status("Generated file. Edit this screen in UI Designer.");
+        else if (Generated) Status(GameWorkspace.GeneratedHint(Generator));
         else if (opened==null) Status("Ctrl+S saves this source. Ctrl+Shift+B saves and builds it.");
     }
     private void Status(string text,bool issue=false)
@@ -177,7 +182,8 @@ internal sealed partial class SourcePane : IDisposable
         if (Busy) throw new InvalidOperationException("Finish the current code operation.");
         if (!Dirty) return true;
         long before=version;
-        int choice=await Ask(Owner,"Unsaved source","Keep working on "+opened!.Path+" or discard this draft?","Keep editing","Discard","Save");
+        int choice=await Ask(Owner,"Unsaved source","Keep working on "+opened!.Path+" or discard this draft?","Keep editing","Discard",
+            Detached ? "Save text copy…" : "Save");
         if (before!=version || choice<2) return false;
         if (choice==3) {await Save(false);return !Dirty;}
         return true;
@@ -203,6 +209,7 @@ internal sealed partial class SourcePane : IDisposable
             box.Document.UndoStack.ClearAll();
             box.CaretOffset=0;
             box.ScrollToHome();
+            Detached=false;
             opened=current;
             version++;
             changed=null;
@@ -257,15 +264,24 @@ internal sealed partial class SourcePane : IDisposable
                         using Cosmic.Editor.UI;
 
                         [Tool("local.__Id__", "__Name__")]
-                        public sealed class __Name__ : IEditorWindow
+                        public sealed class __Name__ : ISelectionWindow
                         {
+                            private const int PageSize = 64;
+                            private int page;
+
                             public void Draw(IEditorContext context, IView view)
                             {
-                                var selection = context.Capture();
+                                var items = context.Capture().Objects;
+                                var lastPage = System.Math.Max(0, (items.Count - 1) / PageSize);
+                                page = System.Math.Clamp(page, 0, lastPage);
                                 view.Label("__Name__", true);
-                                view.Label($"Selected objects   {selection.Objects.Count}");
-                                foreach (var item in selection.Objects)
-                                    view.Label($"{item.Id}   {item.Name}");
+                                view.Label($"Selected objects   {items.Count}");
+                                if (lastPage > 0) view.Label($"Page {page + 1} of {lastPage + 1}");
+                                if (page > 0) view.Button("Previous page", () => { --page; view.Refresh(); });
+                                if (page < lastPage) view.Button("Next page", () => { ++page; view.Refresh(); });
+                                int end = System.Math.Min(items.Count, (page + 1) * PageSize);
+                                for (int i = page * PageSize; i < end; i++)
+                                    view.Label($"{items[i].Id}   {items[i].Name}");
                             }
                         }
                         """.Replace("__Id__",name.ToLowerInvariant().Replace('_','-')).Replace("__Name__",name);
@@ -280,9 +296,16 @@ internal sealed partial class SourcePane : IDisposable
     }
     internal async Task Save(bool build)
     {
+        if (Detached)
+        {
+            if (build) throw new InvalidOperationException("Recovered copies cannot be compiled directly.");
+            var path=await Pick(Owner,"Save recovered text","*.txt",true,"Recovered.cs.txt");
+            if (path!=null) await SaveRecovered(path);
+            return;
+        }
         var game=Files.Game;
         var source=opened ?? throw new InvalidOperationException("Open a C# source file first.");
-        if (Generated) throw new InvalidOperationException("Use UI Designer to publish generated screens.");
+        if (Generated) throw new InvalidOperationException(GameWorkspace.GeneratedHint(Generator));
         if (changed!=null) throw new IOException("Resolve the disk conflict first.");
         if (s.Compiling || host.Packages.Busy || host.Extensions.Busy && Editor)
             throw new InvalidOperationException("Wait for the current build or package operation.");
@@ -338,7 +361,7 @@ internal sealed partial class SourcePane : IDisposable
         try
         {
             await Checkpoint();
-            if (closed || Busy || source!=opened || !Root.IsEffectivelyVisible || !Root.IsAttachedToVisualTree()) return;
+            if (closed || Busy || Detached || source!=opened || !Root.IsEffectivelyVisible || !Root.IsAttachedToVisualTree()) return;
             var current=await Task.Run(()=>
             {
                 var file=AssetOperations.Child(Files.Game.Root,source.Path);
@@ -369,13 +392,29 @@ internal sealed partial class SourcePane : IDisposable
     private async Task Resolve()
     {
         var disk=changed;
-        if (disk==null || Busy) return;
+        if (Busy) return;
+        bool timeline=disk==null && Generator==GeneratedSource.Timeline;
+        if (disk==null && !timeline) return;
+        if (timeline) disk=opened;
+        if (disk==null) return;
         long before=version;
         var dialog=new Window{Title="Compare "+disk.Path,Width=1030,Height=690,MinWidth=620,MinHeight=400,
             Background=PanelBg,ShowInTaskbar=false,WindowStartupLocation=WindowStartupLocation.CenterOwner};
         Control Compare(string name,string text)=>Down("Auto,*",Label(name,14,Fore,true),
             new TextEditor{IsReadOnly=true,Text=text,ShowLineNumbers=true,Background=Inset,Foreground=Fore,LineNumbersForeground=Muted,
                 SyntaxHighlighting=Input.SyntaxHighlighting,FontSize=13,FontFamily=Input.FontFamily,Margin=new(0,8,4,8)});
+        if (timeline)
+        {
+            var generated=await Task.Run(()=>Files.Game.CompareTimeline(disk.Path,disk.Text,s.Project.Character),s.Token);
+            if (before!=version || disk!=opened || Busy) throw new IOException("The source changed. Compare again.");
+            string message=generated.Matches ? "This controller matches its take." :
+                "The controller differs from the take. Copy any changes you want to keep. Both versions remain untouched.";
+            dialog.Content=Surface(Down("Auto,*,Auto",ProjectStart.Paragraph(message),
+                Across("*,*",Compare("Controller on disk",disk.Text),Compare("From the saved take",generated.Text)),
+                Row(ActionButton("Close",dialog.Close))),PanelBg,12);
+            await dialog.ShowDialog(Owner);
+            return;
+        }
         var options=Row(ActionButton("Cancel",()=>dialog.Close(0)),ActionButton("Use disk",()=>dialog.Close(1)),
             ActionButton("Keep draft for editing",()=>dialog.Close(2)));
         dialog.Content=Surface(Down("Auto,*,Auto",ProjectStart.Paragraph("Compare before deciding. Keeping the draft accepts the new disk version as its base. Save separately to replace the file."),

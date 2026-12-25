@@ -54,14 +54,14 @@ std::unique_ptr<TransformGraph> Session::preparePopulation(PlayDisplay& state,
             if (!(nodes.size()&255) && cancel.stop_requested())
                 throw std::runtime_error("Level preparation cancelled");
             const auto& object=authored.objects[slot];
-            if (object.camera) throw std::invalid_argument("Cameras cannot be reserved for spawning");
             if (object.body) {
-                if (!((*object.body).flags&COSMIC_START_SUSPENDED))
-                    throw std::invalid_argument("A reserved physics body must start suspended");
+                // The solver parks reserved roots at registration. Retain the
+                // authored motion and starting velocity for every activation.
                 if (request.capacity-1>body::maxCount-pool.bodies)
                     throw std::length_error("Physics body limit exceeded by play reserves");
                 pool.bodies+=request.capacity-1;
             }
+            state.particles.reserve(object.particles.capacity(),request.capacity-1);
             if (request.capacity-1>objectLimit-total)
                 throw std::length_error("Scene capacity exceeded by play reserves");
             total+=request.capacity-1;
@@ -76,8 +76,10 @@ std::unique_ptr<TransformGraph> Session::preparePopulation(PlayDisplay& state,
     const size_t extra=total-graph.size();
     if (extra>std::numeric_limits<ObjectId>::max()-authored.lastId)
         throw std::overflow_error("No object IDs left for play reserves");
-    charge(sizeof(PlayInstance),instances);
+    charge(sizeof(PlayInstance)+sizeof(uint64_t),instances);
     charge(sizeof(uint32_t),total);
+    charge(sizeof(uint32_t),extra);
+    pool.copySources.reserve(extra);
     if (extra) {
         // The extra document also needs ordinary object rows and names.
         // Their immutable field, body and asset blocks remain shared.
@@ -90,6 +92,7 @@ std::unique_ptr<TransformGraph> Session::preparePopulation(PlayDisplay& state,
     state.version=1;
     state.hidden=uint32_t(instances);
     pool.instances.reserve(instances);
+    pool.activated.resize(instances);
     pool.members.resize(total,ordinarySlot);
     auto& output=pool.scene;
     if (extra) {
@@ -116,13 +119,16 @@ std::unique_ptr<TransformGraph> Session::preparePopulation(PlayDisplay& state,
                 state.flags[slot]=i ? hiddenAncestor : hiddenSelf;
                 state.affected.push_back(slot);
                 if (!index) continue;
+                pool.copySources.push_back(source);
                 auto copy=authored.objects[source];
                 copy.transform.id=first+i;
                 copy.transform.parent=i ? first+parent : 0;
-                copy.scriptFields=copy.scriptFields.mapReferences([&](ObjectId id) {
+                const auto replace=[&](ObjectId id) {
                     const auto address=offsets[graph.find(id).slot];
                     return address>=start && address<start+width ? first+(address-start) : id;
-                });
+                };
+                copy.scriptFields=copy.scriptFields.mapReferences(replace);
+                copy.body=copy.body.mapReferences(replace);
                 output.objects.push_back(std::move(copy));
             }
             if (index) output.lastId+=width;

@@ -7,7 +7,8 @@ namespace Cosmic;
 internal enum PhysicsOp : uint
 {
     Force=1, Impulse=2, Torque=3, AngularImpulse=4, LinearVelocity=5, AngularVelocity=6, KinematicTarget=7,
-    Suspend=8, Resume=9
+    Suspend=8, Resume=9, DriveKinematic=10, ReleaseDynamic=11, RestoreDrive=12, RestoreMotion=13,
+    ForceAt=14, ImpulseAt=15
 }
 
 internal sealed class PhysicsHandle() : SafeHandleZeroOrMinusOneIsInvalid(true)
@@ -23,7 +24,7 @@ internal sealed class PhysicsHandle() : SafeHandleZeroOrMinusOneIsInvalid(true)
 internal static unsafe partial class PhysicsNative
 {
     private const string Library = "CosmicPhysics";
-    internal const uint Version = 4;
+    internal const uint Version = 5;
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct Settings
@@ -47,6 +48,9 @@ internal static unsafe partial class PhysicsNative
         public Vector3 Linear, Angular;
         public float Mass, Friction, Restitution, LinearDamping, AngularDamping, GravityFactor;
         public uint Reserved;
+        public nint Geometry;
+        public Vector3 ReferencePosition;
+        public Quaternion ReferenceRotation;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -75,27 +79,28 @@ internal static unsafe partial class PhysicsNative
 
     internal static void Prepare()
     {
-        if (IntPtr.Size!=8 || sizeof(Settings)!=48 || sizeof(Body)!=120 || sizeof(Frame)!=56 ||
+        if (IntPtr.Size!=8 || sizeof(Settings)!=48 || sizeof(Body)!=160 || sizeof(Frame)!=56 ||
             sizeof(Command)!=36 || sizeof(Contact)!=48 || sizeof(BodyPose)!=64 ||
             sizeof(PhysicsRay)!=40 || sizeof(PhysicsHit)!=40 || sizeof(ShapeQuery)!=72 || sizeof(ShapeHit)!=48 ||
-            sizeof(CapsuleMove)!=56 || sizeof(CapsuleResult)!=72 || cosmic_physics_version()!=Version)
+            sizeof(CapsuleMove)!=80 || sizeof(CapsuleResult)!=112 || sizeof(PhysicsBudgetInfo)!=40 ||
+            cosmic_physics_version()!=Version)
             throw new NotSupportedException("Incompatible Cosmic physics module");
         NativeBindings.Prepare(typeof(PhysicsNative));
     }
 
-    internal sealed class Failure(string message, ulong objectId, uint command) : InvalidOperationException(message)
-    {
-        internal ulong ObjectId { get; } = objectId;
-        internal uint Command { get; } = command;
-    }
-
     internal static void Check(int code)
     {
-        if (code!=0)
-            throw new Failure(Marshal.PtrToStringUTF8(cosmic_physics_error()) ?? "Physics module failed",
-                              cosmic_physics_error_object(),cosmic_physics_error_command());
+        if (code==0) return;
+        string message=Marshal.PtrToStringUTF8(cosmic_physics_error()) ?? "Physics module failed";
+        ulong owner=cosmic_physics_error_object();
+        uint command=cosmic_physics_error_command();
+        cosmic_physics_error_budget(out var budget);
+        if (budget.Exhausted!=PhysicsBudget.None)
+            throw new PhysicsCapacityException(message,budget,owner,command);
+        throw new PhysicsException(message,owner,command);
     }
 
+    [LibraryImport(Library)] private static partial void cosmic_physics_error_budget(out PhysicsBudgetInfo result);
     [LibraryImport(Library)] private static partial uint cosmic_physics_version();
     [LibraryImport(Library)] private static partial nint cosmic_physics_error();
     [LibraryImport(Library)] private static partial ulong cosmic_physics_error_object();

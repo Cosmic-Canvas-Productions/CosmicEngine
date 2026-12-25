@@ -90,10 +90,35 @@ internal static partial class Checks
                 log.Contains("Headless replay matched all 349 world matrices at tick 1200") && log.Contains("clipped=0 ignored=0"),"Standalone divergence.");
             return new{player,world=Key("world"),ui=Key("hud"),mix=export["mix"],files=files.Length,bytes=files.Sum(x=>new FileInfo(x).Length)};
         }
+        var supplied=Source(Path.Combine(agent,"Create/Inputs.json"));
+        var staged=Source(Path.Combine(agent,"Create/BeforeMcp.json"));
+        var media=supplied["sounds"]!.AsArray().Append(supplied["lantern"]).Select(row=>row!["name"]!.GetValue<string>()).Order(StringComparer.Ordinal);
+        Require(JsonNode.DeepEquals(supplied,Source(Path.Combine(studio,"Create/Inputs.json"))) &&
+            staged["incoming"]!.Deserialize<string[]>()!.SequenceEqual(media),
+            "Creators received different installed examples, design or inputs.");
+        object Session(string phase,string[] required,string[] failures)
+        {
+            string PathTo(string name)=>Path.Combine(agent,phase,name+".json");
+            var launch=Source(PathTo("Launch"));
+            var grants=launch["flags"]!.Deserialize<string[]>()!.Where(f=>f.StartsWith("--allow-",StringComparison.Ordinal)).ToArray();
+            var calls=JsonNode.Parse(File.ReadAllText(PathTo("Protocol")))!.AsArray();
+            var completed=calls.Where(x=>!x!["failed"]!.GetValue<bool>()).GroupBy(x=>x!["tool"]!.GetValue<string>())
+                .ToDictionary(g=>g.Key,g=>g.Count(),StringComparer.Ordinal);
+            var rejected=calls.Where(x=>x!["failed"]!.GetValue<bool>()).Select(x=>x!["tool"]!.GetValue<string>()).Order().ToArray();
+            Require(required.All(completed.ContainsKey) && failures.Order().SequenceEqual(rejected),
+                "Missing public command evidence or unexpected rejected call in "+phase);
+            return new{phase,grants,completed,rejected};
+        }
+        var creation=Session("Create",["studio_import_audio","studio_write_script","studio_build_scripts",
+            "studio_write_screen","studio_publish_screen","studio_attach_screen","scene_create_batch","scene_set_bodies",
+            "model_import","model_instantiate","scene_undo","scene_redo","studio_save"],
+            ["studio_write_script","model_review","model_import"]);
+        var playback=Session("Reopen",["play_ui","play_step","play_inputs","play_audio","studio_replay","play_replay",
+            "studio_write_profiles","studio_export_game"],[]);
         var a=Level(studio);var b=Level(agent);
         string A(string path)=>Path.Combine(studio,"Reopen",path);
         string B(string path)=>Path.Combine(agent,"Reopen",path);
-        var files=new[]{"Crossing.creplay","Player/Crossing.wav","Player/Win.png","../Bellwater/Assets/UI/Voyage.cui",
+        var files=new[]{"Crossing.creplay","LogicalInputs.json","Player/Crossing.wav","Player/Win.png","../Bellwater/Assets/UI/Voyage.cui",
             "../Bellwater/ProjectSettings/Windows.json","../Bellwater/Assets/Audio/Game.caudio"}.Select(path=>new{path,a=Hash(A(path)),b=Hash(B(path))}).ToArray();
         var shots=new List<ImageDelta>();
         foreach (var label in new[]{"StartFrame","RacingFrame","WinFrame","ReplayFrame","Player/Win"})
@@ -101,10 +126,12 @@ internal static partial class Checks
         var local=CrossingImage(A("WinFrame.png"),A("Player/Win.png"));
         var remote=CrossingImage(B("WinFrame.png"),B("Player/Win.png"));
         var data=new{studio=Validate(studio),agent=Validate(agent),screens=new[]{a.Screen,b.Screen},
+            supplied,staged,protocol=new{creation,playback},
             sameAuthoredData=JsonNode.DeepEquals(a.Scene,b.Scene),inputs=files,shots,local,remote};
         File.WriteAllText(dest,JsonSerializer.Serialize(data,Json));
         Require(a.Screen!=b.Screen && data.sameAuthoredData,"Scene mismatch beyond per-project screen identity.");
-        Require(files.Where(f=>f.path!="Player/Win.png").All(f=>f.a==f.b),"Different recording, audio, HUD sources or settings.");
+        Require(files.Where(f=>f.path is not ("Player/Win.png" or "Crossing.creplay")).All(f=>f.a==f.b),
+            "Different logical inputs, world, audio, HUD sources or settings.");
         Require(shots.Last().Mean<=.05 && shots.Last().P99<=1,"Standalone renders disagree.");
         Console.WriteLine("Passed independent authors, native replay, runtime dependency and image comparisons.");
         return 0;

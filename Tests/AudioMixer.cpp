@@ -277,6 +277,51 @@ void state() {
         "changed clips and allocation failures passed\n";
 }
 
+void channels() {
+    const auto source=bank();
+    Mixer original(source,12),next(source,12);
+    constexpr VoiceKey a{UINT64_MAX,UINT64_MAX,0},b{UINT64_MAX,2,0},c{UINT64_MAX,2,UINT64_MAX};
+    constexpr VoiceKey pooled{7,2,0};
+    Position cursor{};
+    check(original.play({1,{0,9,1}})==StartResult::Invalid &&
+          original.play({1,{8,0,9}})==StartResult::Invalid,"Invalid local channel");
+    for (auto key:{a,b,c,pooled})
+        check(original.play({1,key,{1,0},Bus::Music,128,true})==StartResult::Started,"Independent local channels");
+    for (uint64_t bus=0;bus<3;++bus)
+        check(original.play({2,VoiceKey::persistent(bus+1),{1,0},Bus(bus),128,true})==StartResult::Started,
+            "Independent game channels");
+    std::array<Stereo,3> frame{};
+    check(original.pause(b,true),"Pause only one attachment");
+    original.render(frame);
+    check(original.position(a,cursor) && cursor.frame==3 && !cursor.paused &&
+          original.position(b,cursor) && cursor.frame==0 && cursor.paused &&
+          original.position(c,cursor) && cursor.frame==3 && !cursor.paused,"Local address collision");
+    const auto captured=snapshot(original);
+    check(captured.size()==144+7*92,"Addressed record size");
+    next.restore(captured);
+    check(snapshot(next)==captured,"Addressed record round trip");
+    std::array<uint64_t,3> retiring{7,3,7};
+    next.retire(retiring);
+    check(!next.position(pooled,cursor) && next.position(a,cursor),"Pooled channel survived reuse");
+    check(next.enterLevel(original) && !next.position(a,cursor) && !next.position(b,cursor) &&
+          !next.position(c,cursor) && !next.position(pooled,cursor) && original.position(b,cursor),
+          "Travel inherited an object voice or changed the source world");
+    for (uint64_t bus=0;bus<3;++bus) {
+        const auto key=VoiceKey::persistent(bus+1);
+        check(next.position(key,cursor) && cursor.frame==3 && cursor.loop && next.stop(key,0) &&
+              !next.position(key,cursor),"Game channel lost or orphaned across levels");
+    }
+    original.reset();
+    check(original.play({1,UINT64_MAX,{1,0},Bus::Music,128,true})==StartResult::Started,"Legacy setup");
+    const auto old=snapshot(original);
+    check(old.size()==144+76,"Legacy record size");
+    next.restore(old,true);
+    check(next.position(a,cursor) && !next.position(c,cursor) && next.pause(a,true) &&
+          !next.position(b,cursor) && next.position(a,cursor) && cursor.paused,"Legacy owner migration");
+    next.restore(old,true);
+    check(original.enterLevel(next) && !original.position(b,cursor),"Legacy music leaked to another level");
+}
+
 void benchmark() {
     Mixer mixer(bank(),64);
     for (uint32_t i=0;i<mixer.capacity();++i)
@@ -321,6 +366,7 @@ int main() {
         capacity();
         stability();
         state();
+        channels();
         benchmark();
         return 0;
     } catch (const std::exception& e) {

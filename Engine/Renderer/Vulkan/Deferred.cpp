@@ -1,4 +1,5 @@
 #include "Deferred.hpp"
+#include "CameraPrimitives.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -18,9 +19,9 @@ struct Camera {
     uint32_t history, debug;
     uint32_t ambient, iteration, points, phase;
     glm::vec4 gainEye;
-    glm::uvec4 sampling, pose;
+    glm::uvec4 sampling, pose, cameraPrimitives;
 };
-static_assert(sizeof(Camera) == 208 && offsetof(Camera, pose) == 192 && offsetof(Camera, texel) == 128 && offsetof(Camera, ambient) == 144);
+static_assert(sizeof(Camera) == 224 && offsetof(Camera, pose) == 192 && offsetof(Camera, texel) == 128 && offsetof(Camera, ambient) == 144);
 static_assert(sizeof(Vertex) == 40 && offsetof(Vertex, position) == 0 &&
               offsetof(Vertex, normal) == 12 && offsetof(Vertex, uv) == 24);
 static_assert(sizeof(glm::uvec4) == 16);
@@ -43,30 +44,34 @@ bool supports(VkPhysicalDevice gpu, VkFormat format, VkImageUsageFlags attachmen
 }
 } // namespace
 
-RenderPath choosePath(const Device& device, Geometry geometry, ShaderPair shaders, RendererOptions options) {
+RenderPath choosePath(VkPhysicalDevice gpu, VkFormat depthFormat, bool primitiveId, const Geometry& geometry,
+                      const ShaderPair& shaders, const RendererOptions& options) {
     const auto& d = shaders.deferred;
     VkPhysicalDeviceProperties props{};
-    vkGetPhysicalDeviceProperties(device.gpu, &props);
+    vkGetPhysicalDeviceProperties(gpu, &props);
     const auto& limits = props.limits;
     const bool ao = options.ambient == AmbientMode::Off ||
-                    (supports(device.gpu, pyramidFormat) && supports(device.gpu, ambientFormat));
+                    (supports(gpu, pyramidFormat) && supports(gpu, ambientFormat));
     // Material arrays, lighting lookups and coverage. Deferred shading
-    // uses ten additional sampled inputs, plus one for visibility IDs.
-    constexpr auto materials = Device::materialSamplers;
+    // uses additional sampled inputs, plus one for visibility IDs.
+    constexpr auto materials = Device::materialImages;
     const auto images = std::min(limits.maxPerStageDescriptorSampledImages,limits.maxDescriptorSetSampledImages);
     const auto buffers = std::min(limits.maxPerStageDescriptorStorageBuffers,limits.maxDescriptorSetStorageBuffers);
-    if (!shaders.shadowVertex.empty() && (images < materials || buffers < 5 ||
-        limits.maxPerStageDescriptorSamplers < materials || limits.maxDescriptorSetSamplers < materials))
-        throw std::runtime_error("Textured scenes require twelve combined samplers and five storage buffers per stage");
-    const bool deferred = images >= materials+10 && ao && !shaders.shadowVertex.empty() && !d.lighting.empty() &&
-        device.depthFormat == VK_FORMAT_D32_SFLOAT &&
-        supports(device.gpu, device.depthFormat, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) &&
-        std::ranges::all_of(gbufferFormats, [&](auto format) { return supports(device.gpu, format); });
+    if (!shaders.shadowVertex.empty() && (images < materials || buffers < 7 ||
+        limits.maxPerStageDescriptorSamplers < Device::materialSamplers || limits.maxDescriptorSetSamplers < Device::materialSamplers))
+        throw std::runtime_error("Textured scenes require thirteen samplers, sixteen sampled images and seven storage buffers per stage");
+    const auto formats=materialFormats(geometry.usesClearcoat(),geometry.usesOpticalLayers());
+    const bool deferred = images >= materials+Device::deferredImages && ao && !shaders.shadowVertex.empty() && !d.lighting.empty() &&
+        limits.maxColorAttachments >= formats.size() &&
+        limits.maxFragmentOutputAttachments >= formats.size() &&
+        depthFormat == VK_FORMAT_D32_SFLOAT &&
+        supports(gpu, depthFormat, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) &&
+        std::ranges::all_of(formats, [&](auto format) { return supports(gpu, format); });
     const auto vertexBytes = geometry.vertices.size_bytes() + (geometry.deformation ? geometry.deformation->rest().size_bytes()*2 : 0);
     const bool streams =
-        images >= materials+11 && buffers >= 8 &&
-        vertexBytes <= device.maxStorageRange && geometry.indices.size_bytes() <= device.maxStorageRange;
-    const bool ids = deferred && !d.resolve.empty() && device.primitiveId && streams && supports(device.gpu, visibilityFormat);
+        images >= materials+Device::visibilityImages && buffers >= 10 &&
+        vertexBytes <= limits.maxStorageBufferRange && geometry.indices.size_bytes() <= limits.maxStorageBufferRange;
+    const bool ids = deferred && !d.resolve.empty() && primitiveId && streams && supports(gpu, visibilityFormat);
     const bool direct = deferred && (streams || !geometry.deformation) && !d.gbufferVertex.empty() && !d.gbufferFragment.empty();
     auto path = options.path;
     if (path == RenderPath::Automatic)
@@ -93,7 +98,7 @@ VkDescriptorSetLayout createDeferredLayout(Device& device, bool visibility) {
         bindings.push_back({4, sampled, 1, fragment, nullptr}); // visibility IDs
     }
     bindings.push_back({3, uniform, 1, both, nullptr});
-    for (uint32_t i = 5; i < 15; ++i)
+    for (uint32_t i = 5; i < 5+Device::deferredImages; ++i)
         bindings.push_back({i, sampled, 1, fragment, nullptr});
     VkDescriptorSetLayoutCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     info.bindingCount = uint32_t(bindings.size());
@@ -131,8 +136,12 @@ void DeferredFrame::bindTargets(Device& device, const Targets& targets, const Im
     };
     if (targets.ids.view) bind(4, targets.ids.view);
     bind(5, targets.depth.view);
-    for (uint32_t i = 0; i < targets.gbuffer.size(); ++i)
-        bind(6 + i, targets.gbuffer[i].view);
+    constexpr uint32_t slots[]{6, 7, 8, 9, 15, 16, 17, 18};
+    static_assert(std::size(slots) == gbufferFormats.size());
+    // Optional optical inputs need an integer placeholder when this
+    // geometry does not write the corresponding attachments.
+    for (uint32_t i=0;i<targets.gbuffer.size();++i)
+        bind(slots[i],targets.gbuffer[i].view ? targets.gbuffer[i].view : targets.gbuffer[5].view);
     const auto& ao = targets.ao;
     ambient = ao.spatial.view != VK_NULL_HANDLE;
     // The disabled lighting variant still declares binding 10. The uniform
@@ -154,17 +163,24 @@ void DeferredFrame::update(Device& device, const RenderScene& scene, std::span<c
                            (view.stationary ? 4u : 0u) | (view.moving ? 8u : 0u) |
                            (view.textureAges ? 16u : 0u) | (view.adaptiveCuts ? 32u : 0u) |
                            (view.cameraMoved ? 64u : 0u) | (travel << 16);
+    const bool includePrimary=visibility && view.cameraPrimitives;
+    const auto key=includePrimary ? scene.revision() : scene.topologyRevision();
+    const bool changed=visibility && (sceneId!=scene.id() || revision!=key || primary!=includePrimary);
+    const auto limit=device.maxStorageRange/sizeof(glm::uvec4);
+    if (visibility && draws.size()>limit) throw std::length_error("Visibility packet table exceeds storage buffer range");
+    std::vector<glm::uvec4> extra;
+    if (changed && includePrimary)
+        extra=view.cameraPrimitives->build(scene,draws,limit-draws.size());
+    const uint32_t rows=changed ? uint32_t(extra.size()) : cameraRows;
     const Camera data{glm::inverse(view.current), view.previous, {1.f / view.extent.width, 1.f / view.extent.height},
                       uint32_t(view.history), uint32_t(view.debug), uint32_t(ambient), view.iteration, view.points, view.phase,
                       {view.gain, view.previousEye.x, view.previousEye.y, view.previousEye.z},
                       {uint32_t(view.quality), flags, std::bit_cast<uint32_t>(view.shutter), std::bit_cast<uint32_t>(view.renderScale)},
-                      view.pose};
+                      view.pose, {uint32_t(draws.size()),rows,0,0}};
     check(vmaCopyMemoryToAllocation(device.allocator, &data, camera.allocation, 0, sizeof(data)), "Upload deferred view");
-    if (!visibility || (sceneId == scene.id() && revision == scene.topologyRevision())) return;
-    const auto needed = std::max<size_t>(1, draws.size());
+    if (!changed) return;
+    const auto needed = std::max<size_t>(1,draws.size()+extra.size());
     if (needed > capacity) {
-        const auto limit = device.maxStorageRange / sizeof(glm::uvec4);
-        if (needed > limit) throw std::length_error("Visibility packet table exceeds storage buffer range");
         const auto next = std::min(limit, std::bit_ceil(needed));
         Buffer replacement;
         device.buffer(replacement, next * sizeof(glm::uvec4), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
@@ -175,11 +191,19 @@ void DeferredFrame::update(Device& device, const RenderScene& scene, std::span<c
     }
     sceneId = 0;
     auto* out = static_cast<glm::uvec4*>(packets.mapped);
-    for (const auto& draw : draws)
-        *out++ = {draw.mesh.firstIndex, draw.instanceSlot, draw.materialIndex, draw.mesh.indexCount};
+    for (const auto& draw : draws) {
+        const auto width=elementWidth(draw.topology);
+        if (!width || draw.mesh.indexCount/width>0x1fffffffu)
+            throw std::length_error("Primitive count exceeds visibility addressing");
+        const auto typeAndCount=draw.mesh.indexCount/width | (uint32_t(draw.topology)<<29);
+        *out++ = {draw.mesh.firstIndex, draw.instanceSlot, draw.materialIndex, typeAndCount};
+    }
+    std::ranges::copy(extra,out);
     check(vmaFlushAllocation(device.allocator, packets.allocation, 0, VK_WHOLE_SIZE), "Flush visibility packet table");
     sceneId = scene.id();
-    revision = scene.topologyRevision();
+    revision = key;
+    primary=includePrimary;
+    cameraRows=rows;
 }
 
 void DeferredFrame::releasePackets(Device& device) {

@@ -31,7 +31,66 @@ constexpr std::array labels{"frame","normal","background"};
 constexpr uint64_t bit(unsigned index) noexcept { return uint64_t{1} << index; }
 }
 
+JobGraph::JobGraph(std::span<const Node> nodes) {
+    if (nodes.size()>UINT32_MAX || nodes.size()==SIZE_MAX)
+        throw std::length_error("Job graph exceeds its 32-bit node index range");
+    incoming.resize(nodes.size());
+    offsets.resize(nodes.size()+1);
+    std::vector<uint32_t> seen(nodes.size(),UINT32_MAX);
+    size_t edges=0;
+    for (size_t i=0;i<nodes.size();++i) {
+        const auto parents=nodes[i].parents;
+        if (parents.size()>i) throw std::invalid_argument("Too many parents for a job");
+        if (parents.size()>children.max_size()-edges) throw std::length_error("Too many job dependencies");
+        edges+=parents.size();
+        incoming[i]=uint32_t(parents.size());
+        for (auto parent:parents) {
+            if (parent>=i || seen[parent]==i)
+                throw std::invalid_argument("Job dependencies must name distinct earlier jobs");
+            seen[parent]=uint32_t(i);
+            ++offsets[parent];
+        }
+    }
+    // Count ends, then fill backwards to obtain starts and ascending
+    // successor lists with no per-node allocation.
+    children.resize(edges);
+    for (size_t i=1;i<offsets.size();++i) offsets[i]+=offsets[i-1];
+    for (size_t i=nodes.size();i>0;--i)
+        for (auto parent:nodes[i-1].parents) children[--offsets[parent]]=uint32_t(i-1);
+}
+
 struct JobScheduler::State {
+    // All storage is reserved before admission. Each node enters the
+    // ready queue exactly once after its final predecessor completes.
+    struct GraphRun {
+        const JobGraph& graph;
+        std::vector<uint32_t> remaining,ready;
+        std::vector<trace::Recorder::Start> queued;
+        size_t first{},end{};
+
+        GraphRun(const JobGraph& source,bool tracing)
+            : graph(source),remaining(source.incoming),ready(source.size()),queued(tracing ? source.size() : 0) {
+            for (size_t i=0;i<remaining.size();++i)
+                if (!remaining[i]) ready[end++]=uint32_t(i);
+        }
+
+        void stamp(size_t start,trace::Recorder* recorder) noexcept {
+            if (!recorder || start==end) return;
+            const auto time=recorder->start();
+            while (start<end) queued[ready[start++]]=time;
+        }
+
+        unsigned complete(unsigned i,trace::Recorder* recorder) noexcept {
+            const size_t start=end;
+            for (size_t j=graph.offsets[i];j<graph.offsets[i+1];++j) {
+                const auto child=graph.children[j];
+                if (!--remaining[child]) ready[end++]=child;
+            }
+            stamp(start,recorder);
+            return unsigned(end-start);
+        }
+    };
+
     struct Group {
         JobPriority priority;
         void* payload;
@@ -43,11 +102,13 @@ struct JobScheduler::State {
         std::array<trace::Recorder::Start,maxJobs> queued;
         std::array<uint64_t,maxJobs> successors{};
         std::array<uint8_t,maxJobs> remaining{};
+        std::unique_ptr<GraphRun> graph;
         uint64_t ready{};
         unsigned running{}, started{}, finished{}, helpers{};
 
-        Group(std::span<const uint64_t> parents, JobPriority lane, const std::stop_token& token,
+        Group(std::span<const uint64_t> parents, const JobGraph* nodes, JobPriority lane, const std::stop_token& token,
               void* value, Call execute) : priority(lane), payload(value), call(execute), context(stopped,token) {
+            if (nodes) graph=std::make_unique<GraphRun>(*nodes,traceContext.recorder!=nullptr);
             for (unsigned i = 0; i < parents.size(); ++i) {
                 auto mask = parents[i];
                 if (mask >= bit(i)) throw std::invalid_argument("A job can depend only on earlier jobs");
@@ -70,8 +131,28 @@ struct JobScheduler::State {
             }
         }
 
-        void complete(unsigned i) noexcept {
+        bool hasReady() const noexcept { return graph ? graph->first<graph->end : ready!=0; }
+        bool start() noexcept {
+            if (graph) {
+                graph->stamp(0,traceContext.recorder);
+                return graph->end>1;
+            }
+            stamp(ready);
+            return !std::has_single_bit(ready);
+        }
+        unsigned take() noexcept {
+            if (graph) return graph->ready[graph->first++];
+            const auto job=unsigned(std::countr_zero(ready));
+            ready &= ready-1;
+            return job;
+        }
+        void discard() noexcept {
+            if (graph) graph->first=graph->end;
+            else ready=0;
+        }
+        unsigned complete(unsigned i) noexcept {
             ++finished;
+            if (graph) return graph->complete(i,traceContext.recorder);
             uint64_t released{};
             for (auto mask = successors[i]; mask; mask &= mask-1) {
                 const auto child = unsigned(std::countr_zero(mask));
@@ -79,6 +160,7 @@ struct JobScheduler::State {
             }
             stamp(released);
             ready |= released;
+            return unsigned(std::popcount(released));
         }
     };
 
@@ -133,14 +215,13 @@ struct JobScheduler::State {
         const auto lane = unsigned(group.priority);
         const bool background = group.priority == JobPriority::Background;
         if (group.context.cancelled()) {
-            group.ready = 0;
+            group.discard();
             runnable[lane] &= ~bit(slot);
             changed.notify_all();
             return;
         }
-        const unsigned job = unsigned(std::countr_zero(group.ready));
-        group.ready &= group.ready-1;
-        if (!group.ready) runnable[lane] &= ~bit(slot);
+        const unsigned job=group.take();
+        if (!group.hasReady()) runnable[lane] &= ~bit(slot);
         ++group.running;
         ++group.started;
         if (helper) {
@@ -155,7 +236,8 @@ struct JobScheduler::State {
             Execution current(this);
             trace::Binding origin(group.traceContext);
             if (auto* recorder = group.traceContext.recorder)
-                recorder->finish(group.queued[job],group.traceContext.ids,trace::Kind::DispatchDelay,
+                recorder->finish(group.graph ? group.graph->queued[job] : group.queued[job],
+                                 group.traceContext.ids,trace::Kind::DispatchDelay,
                                  job,false,labels[lane]);
             trace::Span task(trace::Kind::Worker,1,labels[lane]);
             try {
@@ -179,15 +261,14 @@ struct JobScheduler::State {
             if (background) --backgroundHelpers;
         }
         --group.running;
-        const auto previous = group.ready;
-        if (!group.context.cancelled()) group.complete(job);
-        else group.ready = 0;
-        if (group.ready) runnable[lane] |= bit(slot);
+        unsigned released{};
+        if (!group.context.cancelled()) released=group.complete(job);
+        else group.discard();
+        if (group.hasReady()) runnable[lane] |= bit(slot);
         else runnable[lane] &= ~bit(slot);
         // No callback can still touch its own task after this point.
-        if (!group.running || group.ready) changed.notify_all();
-        const auto released = group.ready & ~previous;
-        if (std::popcount(released) > 1) work.notify_all();
+        if (!group.running || group.hasReady()) changed.notify_all();
+        if (released>1) work.notify_all();
         else if (released || (helper && background && runnable[lane])) work.notify_one();
     }
 
@@ -231,19 +312,20 @@ JobStats JobScheduler::stats() const {
     return state->totals;
 }
 
-JobResult JobScheduler::schedule(std::span<const uint64_t> parents, JobPriority priority,
+JobResult JobScheduler::schedule(std::span<const uint64_t> parents, const JobGraph* graph, JobPriority priority,
                                  const std::stop_token& cancel, void* data, Call call) {
     auto& pool = *state;
     Execution::check(&pool);
     const auto lane = unsigned(priority);
     if (parents.size() > maxJobs || lane >= labels.size())
         throw std::invalid_argument("Invalid job group size or priority");
-    State::Group group(parents,priority,cancel,data,call);
-    trace::Span batch(trace::Kind::Batch,parents.size(),labels[lane]);
+    State::Group group(parents,graph,priority,cancel,data,call);
+    const size_t count=graph ? graph->size() : parents.size();
+    trace::Span batch(trace::Kind::Batch,count,labels[lane]);
     std::unique_lock lock(pool.gate);
     if (pool.stopped) return JobResult::Closed;
     if (cancel.stop_requested()) return JobResult::Cancelled;
-    if (parents.empty()) return JobResult::Complete;
+    if (!count) return JobResult::Complete;
     auto& stats = pool.totals;
     const unsigned margin = priority != JobPriority::Frame && pool.capacity > 1 ? 1u : 0u;
     if (stats.active >= pool.capacity-margin) {
@@ -256,15 +338,15 @@ JobResult JobScheduler::schedule(std::span<const uint64_t> parents, JobPriority 
     ++stats.accepted;
     ++stats.active;
     stats.peak = std::max(stats.peak,stats.active);
-    group.stamp(group.ready);
+    const bool multiple=group.start();
     pool.runnable[lane] |= bit(slot);
-    if (!std::has_single_bit(group.ready) && pool.limit > 1) pool.work.notify_all();
+    if (multiple && pool.limit > 1) pool.work.notify_all();
     for (;;) {
-        if (group.ready && !group.context.cancelled()) {
+        if (group.hasReady() && !group.context.cancelled()) {
             pool.execute(slot,false,lock);
         } else if (group.running) {
             trace::Span wait(trace::Kind::Join,0,labels[lane]);
-            pool.changed.wait(lock,[&] { return !group.running || (group.ready && !group.context.cancelled()); });
+            pool.changed.wait(lock,[&] { return !group.running || (group.hasReady() && !group.context.cancelled()); });
         } else break;
     }
     pool.runnable[lane] &= ~bit(slot);
@@ -272,7 +354,7 @@ JobResult JobScheduler::schedule(std::span<const uint64_t> parents, JobPriority 
     pool.occupied &= ~bit(slot);
     --stats.active;
     stats.assisted += group.helpers;
-    const bool success = group.finished == parents.size();
+    const bool success = group.finished == count;
     if (group.failure) ++stats.failed;
     else if (!success) ++stats.cancelled;
     else ++stats.completed;

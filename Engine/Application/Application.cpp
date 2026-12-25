@@ -10,13 +10,14 @@ namespace cosmic {
 Application::Application(ApplicationConfig config)
     : diagnostics(256,&storage), scheduler(config.schedule),
       platform(std::make_unique<Platform>(config,&storage)) {
-    if (config.gamepad && config.mode != WindowMode::Offscreen && !platform->gamepads)
+    if ((config.gamepad || config.allGamepads) && config.mode != WindowMode::Offscreen && !platform->gamepads)
         diagnostics.write(Severity::Warning,"input","Gamepad subsystem unavailable. Keyboard and mouse still active");
 }
 
 Application::~Application() = default;
 
 SDL_Window* Application::window() const noexcept { return platform->window; }
+bool Application::focused() const noexcept { return platform->focused && !platform->minimized; }
 
 void Application::resetElapsed() noexcept { last = Clock::now(); }
 
@@ -118,6 +119,7 @@ RunStats Application::drive(const ApplicationCallbacks& callbacks) {
             if (host.clearKeys) {
                 keys.clear();
                 if (mapped) callbacks.controls->cancel();
+                if (callbacks.cancelInput) callbacks.cancelInput();
                 host.clearKeys = false;
             }
             for (const auto& event : host.input) {
@@ -127,6 +129,7 @@ RunStats Application::drive(const ApplicationCallbacks& callbacks) {
                 if (exiting) break;
             }
             host.input.clear();
+            host.text.clear();
             // Sample once per logical frame. A retry or exposure slice
             // must neither replay a tick nor silently erase real time.
             // Explicit resets (e.g. device restart) still move the anchor.
@@ -139,7 +142,10 @@ RunStats Application::drive(const ApplicationCallbacks& callbacks) {
         const auto result = scheduler.advance(elapsed,mapped ? connected : callbacks.frame);
         if (fresh) {
             const auto steps = scheduler.lastSteps();
-            if (mapped && !steps.count && scheduler.simulation().paused()) callbacks.controls->discardPulses();
+            if (!steps.count && scheduler.simulation().paused()) {
+                if (mapped) callbacks.controls->discardPulses();
+                if (callbacks.discardPulses) callbacks.discardPulses();
+            }
             stats.fixedTicks += steps.count;
             if (scheduler.held()) ++stats.heldFrames;
             if (steps.dropped) {
@@ -213,7 +219,11 @@ void writeText(std::ostream& output, std::string_view text) {
 } // namespace
 
 void Application::reportDiagnostics(std::ostream& output) const {
-    const auto snapshot = diagnostics.read();
+    reportDiagnostics(output,diagnostics);
+}
+
+void Application::reportDiagnostics(std::ostream& output,const DiagnosticLog& journal) {
+    const auto snapshot = journal.read();
     if (snapshot.missed) output << "Earlier diagnostics overwritten=" << snapshot.missed << '\n';
     for (const auto& entry : snapshot.records) {
         const char* level = entry.severity == Severity::Error ? "error" :

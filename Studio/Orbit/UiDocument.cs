@@ -26,7 +26,7 @@ internal sealed partial class UiDocument
     {
         "flow","columns","overlay","focus","clip","x","y","width","height","anchorX","anchorY","pivotX","pivotY",
         "minWidth","minHeight","maxWidth","maxHeight","padding","margin","gap","grow","aspect",
-        "text","fill","ink","size","radius","value","action","bind","style","font","align","wrap","rtl"
+        "text","fill","ink","size","radius","value","action","shortcut","bind","style","font","align","wrap","rtl"
     };
     internal static XDocument Read(string text,string file)
     {
@@ -236,6 +236,7 @@ internal sealed partial class UiDocument
             Number("size",18),Number("radius"),Number("value"),Integer("action"),Attr("bind") ?? "")
         {
             Font=EnumValue("font",kind==Kind.Button ? UiFont.Medium : UiFont.Regular),
+            Shortcut=Attr("shortcut") ?? "",
             Align=EnumValue("align",UiAlign.Left),
             Wrap=Flag("wrap",Placement.Focus)!=0,RightToLeft=Flag("rtl",Placement.Focus)!=0
         };

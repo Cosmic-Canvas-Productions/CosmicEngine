@@ -136,13 +136,13 @@ internal static unsafe partial class Program
                 if (audio is { } mix)
                 {
                     using var track=Open(Audio);
-                    if (track.Length!=58+replay.Ticks*SoundCatalog.SamplesPerTick*sizeof(float))
+                    if (track.Length!=58L+(long)replay.Ticks*SoundCatalog.SamplesPerTick*sizeof(float))
                         throw new InvalidDataException("Unexpected recording length");
                     json.WriteStartObject("audio");
                     json.WriteString("file","Mix.wav");
                     json.WriteNumber("rate",SoundCatalog.Rate);
                     json.WriteNumber("channels",2);
-                    json.WriteNumber("frames",replay.Ticks*SoundCatalog.FramesPerTick);
+                    json.WriteNumber("frames",(long)replay.Ticks*SoundCatalog.FramesPerTick);
                     json.WriteString("hash",mix.Hash.ToString("x16"));
                     json.WriteString("sha256",Hash(track));
                     json.WriteEndObject();
@@ -176,10 +176,10 @@ internal static unsafe partial class Program
                 if (Directory.Exists(images))
                 {
                     if (File.GetAttributes(images).HasFlag(FileAttributes.ReparsePoint)) return;
-                    foreach (var file in Directory.EnumerateFiles(images,"Frame-??????.png"))
+                    foreach (var file in Directory.EnumerateFiles(images,"Frame-*.png"))
                     {
                         string name=Path.GetFileName(file);
-                        if (name.Length==16 && name.AsSpan(6,6).IndexOfAnyExceptInRange('0','9')<0)
+                        if (name.Length is >=16 and <=18 && name.AsSpan(6,name.Length-10).IndexOfAnyExceptInRange('0','9')<0)
                             File.Delete(file);
                     }
                     Directory.Delete(images);

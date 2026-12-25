@@ -52,6 +52,35 @@ void exercise(bool rays, bool windowed) {
     options.ambient=cosmic::AmbientMode::Off;
     options.antialiasing=cosmic::AntiAliasing::Off;
     options.optics=false;
+    if (!windowed) {
+        // A title screen and pause menu are allowed to have no models.
+        // Exercise real device startup, arrival and retirement at zero cost.
+        auto title=sc::Session::load(f.scene);
+        const auto menu=cc::StreamPack::open(f.pack,index,full);
+        title.setCatalog(title.revision(),menu.catalog());
+        title.setComponents(title.revision(),title.world().find(title.document().objects[1].transform.id),{},{},{});
+        cc::LevelUpload initial(menu.prepare(title.document()),0);
+        const auto background=initial.geometry();
+        check(background.backgroundOnly && !initial.uploadBytes() && !menu.activeBytes(),
+              "Empty screen retained a payload");
+        initial.checkScene(title);
+        cosmic::Renderer display(cosmic::OffscreenTarget{320,180},background,cosmic::standard::shaders(background),options);
+        cc::LevelView screen(display,title,initial);
+        cosmic::View view{};
+        view.setCamera(sc::cameraPose(title,title.world().find(camera)));
+        check(display.render(view,screen.target()),"Failed to present an empty title");
+        {
+            cc::LevelUpload world(menu.prepare(a.document(),screen.assets()),stage);
+            screen.replace(display,a,world);
+            check(menu.activeBytes() && display.render(view,screen.target()),"Failed to leave an empty title");
+        }
+        {
+            cc::LevelUpload pause(menu.prepare(title.document(),screen.assets()),0);
+            screen.replace(display,title,pause);
+            check(display.render(view,screen.target()),"Failed to return to a menu");
+        }
+        check(!menu.activeBytes(),"A departed world remained resident in the menu");
+    }
     const auto geometry=first->geometry();
     cosmic::trace::Recorder recorder(128);
     cosmic::trace::Binding binding(recorder,{1,2,7,0});
@@ -189,7 +218,10 @@ void exercise(bool rays, bool windowed) {
     {
         cc::LevelUpload home(pool.prepare(a.document(),live.assets()),stage);
         const auto side=home.geometry().baseColor.size;
-        check(live.prepare(renderer,home,uint64_t(side)*side*4,false).stage==cosmic::GeometryStage::Textures,
+        // Activate midway through a layer. The upload must resume at
+        // the next row without discarding or uploading the prefix twice.
+        const auto partial=live.prepare(renderer,home,4ull*side*(side/2),false);
+        check(partial.stage==cosmic::GeometryStage::Textures && partial.bytes==2ull*side*side,
               "Partial return did not begin");
         live.replace(renderer,a,home);
     }
@@ -208,8 +240,8 @@ void exercise(bool rays, bool windowed) {
     (void)resized.prepareSurface(renderer.surfacePlan(),jobs,128ull<<20);
     const auto incoming=resized.geometry();
     const auto layerBytes=uint64_t(incoming.baseColor.size)*incoming.baseColor.size*4;
-    const auto firstLayer=live.prepare(renderer,resized,layerBytes,false);
-    check(firstLayer.stage==cosmic::GeometryStage::Textures && firstLayer.bytes==layerBytes,
+    const auto firstLayer=live.prepare(renderer,resized,layerBytes/2,false);
+    check(firstLayer.stage==cosmic::GeometryStage::Textures && firstLayer.bytes==layerBytes/2,
           "Resize test missed the first texture slice");
     uint64_t uploaded=firstLayer.bytes;
     auto drawCurrent=[&] {
@@ -291,7 +323,7 @@ void exercise(bool rays, bool windowed) {
         };
         {
             // An untraced sky has no sampling distribution. Enabling
-            // tracing must not hide a new sky upload in the mesh slice.
+            // tracing must charge it to the same bounded queue.
             auto basic=cosmic::standard::shaders(uncharted);
             basic.deferred={};
             auto environment=options;
@@ -300,8 +332,17 @@ void exercise(bool rays, bool windowed) {
             cosmic::Renderer forward(cosmic::OffscreenTarget{128,96},uncharted,basic,environment);
             check(forward.info().path==cosmic::RenderPath::Forward && forward.render(start,fallback.target()),
                   "Initial forward level was not rendered");
-            const auto sky=prepareLibrary(forward);
-            check(sky.stage==Step::Direct && !sky.bytes,"Missing sky distribution bypassed upload limit");
+            auto sky=prepareLibrary(forward);
+            check(sky.stage==Step::Library && sky.bytes>=mesh && sky.bytes<=limit,
+                  "Missing sky distribution prevented the bounded mesh upload");
+            uint64_t skyBytes=sky.bytes;
+            for (int i=0;i<32 && sky.stage!=Step::Ready;++i) {
+                sky=fallback.prepare(forward,charted,1ull<<20);
+                check(sky.stage!=Step::Direct && sky.bytes<=1ull<<20 &&
+                      forward.render(start,fallback.target()),"Sky transfer exceeded its next slice");
+                skyBytes+=sky.bytes;
+            }
+            check(sky.stage==Step::Ready && skyBytes>mesh,"No sampling distribution staged for the traced level");
             fallback.cancel(forward);
             check(forward.render(start,fallback.target()),"Forward world lost after cancelled sky upload");
             forward.replaceGeometry(data,cosmic::standard::shaders(data));
@@ -315,9 +356,10 @@ void exercise(bool rays, bool windowed) {
         // submitted. The old level may still have later work in flight.
         const auto& indexed=charted.geometry().preparedSurface->upload();
         const auto bytes=mesh+sizeof(uint32_t)*(indexed.empty() ? data.surfaces->words.size() : indexed.size());
-        check(fallback.prepare(renderer,charted,bytes-1).stage==Step::Direct,"Atlas exceeded slice by a byte");
+        pending=fallback.prepare(renderer,charted,bytes-1);
+        check(pending.stage==Step::Library && pending.bytes==bytes-4,"Atlas ignored the aligned slice boundary");
         pending=fallback.prepare(renderer,charted,bytes);
-        check(pending.stage==Step::Library && pending.bytes==bytes,"Library miscounted incoming surface data");
+        check(pending.stage==Step::Library && pending.bytes==4,"Library repeated the submitted prefix");
         check(renderer.render(start,fallback.target()),"Failed to queue a draw during prefetch");
         fallback.cancel(renderer);
         check(renderer.render(start,fallback.target()),"Cancellation damaged the active world");

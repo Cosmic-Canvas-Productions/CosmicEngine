@@ -99,7 +99,7 @@ public:
         stage->prepare(input,schema,token);
         const auto requests=ScriptWorld::plan(stage->candidate(),pools);
         stage->prime(requests,token);
-        if (requireView) (void)playerCamera(stage->world().document());
+        if (requireView) (void)playerCamera(stage->world());
         auto next=std::make_unique<Play>(std::move(stage),workers,tableLimit,token);
         check();
         const auto& cost=next->level->cost();

@@ -5,8 +5,8 @@ if(PROJECT_IS_TOP_LEVEL)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
 endif()
-option(COSMIC_BUILD_SAMPLES "Build Cosmic sample applications" ${PROJECT_IS_TOP_LEVEL})
-option(COSMIC_BUILD_TESTS "Build regression tests for enabled components" ${COSMIC_BUILD_SAMPLES})
+option(COSMIC_BUILD_SAMPLES "Build Cosmic sample applications" OFF)
+option(COSMIC_BUILD_TESTS "Build regression tests for enabled components" ${PROJECT_IS_TOP_LEVEL})
 option(COSMIC_DESKTOP_HOSTS "Expose the independent Windows Player and Studio host targets" ${PROJECT_IS_TOP_LEVEL})
 option(COSMIC_CORE_ONLY "Build the CPU core and its tests without SDKs, graphics or window dependencies" OFF)
 option(COSMIC_SCENE_ONLY "Build the CPU core and scene libraries with GLM and yyjson, without graphics or SDL" OFF)
@@ -38,7 +38,7 @@ find_package(Vulkan 1.3 REQUIRED)
 find_program(SLANGC slangc HINTS "$ENV{VULKAN_SDK}/Bin" REQUIRED)
 set(SPONZA_DIR "${CMAKE_SOURCE_DIR}/ArtExamples/main_sponza" CACHE PATH "Read-only Sponza source directory")
 set(SPONZA_FBX "${SPONZA_DIR}/NewSponza_Main_Yup_003.fbx")
-option(COSMIC_SPONZA "Import the local Sponza scene and use it as the default" ${COSMIC_BUILD_SAMPLES})
+option(COSMIC_SPONZA "Import the local Sponza scene and use it as the default" OFF)
 if(NOT COSMIC_BUILD_SAMPLES)
     set(COSMIC_SPONZA OFF)
 endif()
@@ -65,15 +65,15 @@ cosmic_warnings(CosmicApplication)
 include(cmake/Shaders.cmake)
 
 function(cosmic_ray_variant target source entry symbol definitions)
+    # Card shaders include the full material and secondary-lighting paths.
+    # Remove dead paths before driver compilation for both traversal backends.
+    if(entry STREQUAL "surfaceCS")
+        list(APPEND definitions -O2)
+    endif()
     cosmic_variant(${target} ${source} ${entry} ${symbol}
         "-DCOSMIC_RAY_QUERY=1;-capability;spvRayQueryKHR;${definitions}" ${ARGN})
     if(entry STREQUAL "referencePS")
         set(entry referenceCS)
-    endif()
-    # Software card kernels inline the entire two-level tree walk at
-    # every visibility site. Remove dead paths before driver compilation.
-    if(entry STREQUAL "surfaceCS")
-        list(APPEND definitions -O2)
     endif()
     cosmic_variant(${target} ${source} ${entry} sw${symbol}
         "-DCOSMIC_RAY_QUERY=1;-DCOSMIC_SOFTWARE=1;${definitions}" ${ARGN}
@@ -109,6 +109,17 @@ add_custom_command(OUTPUT "${RESPONSE_HEADER}"
     DEPENDS BakeResponse
     COMMENT "Integrating GGX and textile response" VERBATIM)
 add_custom_target(CosmicResponse DEPENDS "${RESPONSE_HEADER}")
+
+# Editor HDR baking and the standalone cooker share the same conversion.
+add_library(CosmicPanorama STATIC Engine/Assets/Panorama.cpp Engine/Assets/Panorama.hpp)
+add_dependencies(CosmicPanorama CosmicResponse)
+target_include_directories(CosmicPanorama PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/Engine>" "$<INSTALL_INTERFACE:include>" PRIVATE "${RESPONSE_DIR}")
+target_include_directories(CosmicPanorama SYSTEM PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/import-deps")
+target_compile_features(CosmicPanorama PUBLIC cxx_std_23)
+target_link_libraries(CosmicPanorama PUBLIC "$<BUILD_INTERFACE:glm::glm>")
+add_library(Cosmic::Panorama ALIAS CosmicPanorama)
+add_executable(BakeEnvironment Tools/BakeEnvironment.cpp)
+target_link_libraries(BakeEnvironment PRIVATE CosmicPanorama)
 
 add_library(CosmicRenderer STATIC
     Engine/Assets/Environment.hpp
@@ -166,6 +177,7 @@ add_library(CosmicRenderer STATIC
     Engine/Renderer/Vulkan/TargetBatch.cpp
     Engine/Renderer/Vulkan/Deferred.hpp
     Engine/Renderer/Vulkan/Deferred.cpp
+    Engine/Renderer/Vulkan/CameraPrimitives.cpp Engine/Renderer/Vulkan/CameraPrimitives.hpp
     Engine/Renderer/Vulkan/AmbientOcclusion.hpp
     Engine/Renderer/Vulkan/AmbientOcclusion.cpp
     Engine/Renderer/Vulkan/Fullscreen.hpp
@@ -184,6 +196,9 @@ add_library(CosmicRenderer STATIC
     Engine/Renderer/Vulkan/TemporalAA.cpp
     Engine/Renderer/Vulkan/Metering.hpp
     Engine/Renderer/Vulkan/Metering.cpp
+    Engine/Renderer/FrameProgram.hpp
+    Engine/Renderer/Vulkan/FrameEffect.hpp
+    Engine/Renderer/Vulkan/FrameEffect.cpp
     Engine/Renderer/Vulkan/CameraPasses.cpp
     Engine/Renderer/Vulkan/CameraPasses.hpp
     Engine/Renderer/Vulkan/ExposureGrid.cpp
@@ -196,9 +211,15 @@ add_library(CosmicRenderer STATIC
     Engine/Renderer/Vulkan/Optics.cpp
     Engine/Renderer/Vulkan/Volumetrics.hpp
     Engine/Renderer/Vulkan/Volumetrics.cpp
+    Engine/Core/Particles.hpp
+    Engine/Renderer/Vulkan/ParticlePass.cpp
+    Engine/Renderer/Vulkan/ParticlePass.hpp
     Engine/Renderer/Vulkan/FrameGraph.hpp
     Engine/Renderer/Vulkan/FrameGraph.cpp
     Engine/Renderer/Vulkan/Geometry.cpp
+    Engine/Renderer/Vulkan/GeometryUpload.cpp
+    Engine/Renderer/Vulkan/GeometryUpload.hpp
+    Engine/Renderer/Vulkan/NativeTextures.hpp
     Engine/Renderer/Vulkan/DeformationStream.hpp
     Engine/Renderer/Vulkan/DeformationStream.cpp
     Engine/Renderer/Vulkan/Indirect.hpp
@@ -235,6 +256,10 @@ target_link_libraries(CosmicRenderer PUBLIC CosmicCore CosmicCanvas
     "$<INSTALL_INTERFACE:Cosmic::Vulkan;Cosmic::Window>")
 cosmic_shader(CosmicRenderer Engine/Renderer/Composite.slang fullscreenVS)
 cosmic_shader(CosmicRenderer Engine/Renderer/Viewport.slang viewportPS)
+cosmic_shader(CosmicRenderer Engine/Renderer/FrameProgram.slang frameProgramPS Engine/Renderer/CameraColor.slang)
+foreach(entry particleMotionCS particleVS particlePS particleResolvePS)
+    cosmic_shader(CosmicRenderer Engine/Renderer/Particles.slang ${entry} Engine/Renderer/CameraColor.slang)
+endforeach()
 cosmic_shader(CosmicRenderer Engine/Renderer/Canvas.slang canvasVS)
 cosmic_shader(CosmicRenderer Engine/Renderer/Canvas.slang canvasPS)
 foreach(entry IN ITEMS decalHistoryVS decalHistoryPS)
@@ -251,13 +276,14 @@ foreach(entry IN ITEMS gtaoPS gtaoSpatialPS gtaoTemporalPS)
 endforeach()
 set(CAMERA_COLOR Engine/Renderer/CameraColor.slang)
 set(LIGHTING_LIB Engine/Renderer/Pane.slang Engine/Renderer/PaneTransport.slang Engine/Renderer/Lighting.slang
-    Engine/Renderer/PointSource.slang
+    Engine/Renderer/PointSource.slang Engine/Renderer/EmitterShapes.slang
     Engine/Renderer/Emitters.slang Engine/Renderer/NearEmitters.slang Engine/Renderer/AngularEmitter.slang
-    Engine/Renderer/SurfaceScatter.slang
+    Engine/Renderer/SurfaceScatter.slang Engine/Renderer/MaterialScatter.slang
     Engine/Renderer/SolarDisk.slang ${CAMERA_COLOR})
-set(FOG_LIB Engine/Renderer/Deferred.slang Engine/Renderer/GeometryStreams.slang Engine/Renderer/InstanceData.slang ${LIGHTING_LIB} Engine/Renderer/Sampling.slang Engine/Renderer/Microfacet.slang Engine/Renderer/Sheen.slang Engine/Renderer/Film.slang Engine/Renderer/Coverage.slang
+set(NATIVE_TEXTURE_LIB Engine/Renderer/TextureSampling.slang Engine/Renderer/NativeTextures.slang)
+set(FOG_LIB Engine/Renderer/Deferred.slang Engine/Renderer/GeometryStreams.slang Engine/Renderer/InstanceData.slang ${LIGHTING_LIB} Engine/Renderer/Sampling.slang Engine/Renderer/Microfacet.slang Engine/Renderer/Sheen.slang Engine/Renderer/Film.slang Engine/Renderer/Coverage.slang ${NATIVE_TEXTURE_LIB}
     Engine/Renderer/Medium.slang Engine/Renderer/Scattering.slang Engine/Renderer/MediumProbes.slang
-    Engine/Renderer/Trace.slang Engine/Renderer/SurfaceCache.slang)
+    Engine/Renderer/RayDomain.slang Engine/Renderer/Trace.slang Engine/Renderer/SurfaceCache.slang)
 foreach(entry IN ITEMS fogBoundsCS injectCS integrateCS fogPS)
     cosmic_shader(CosmicRenderer Engine/Renderer/Volumetric.slang ${entry} ${FOG_LIB})
 endforeach()
@@ -269,7 +295,7 @@ cosmic_ray_variant(CosmicRenderer Engine/Renderer/Volumetric.slang injectCS rayI
 cosmic_ray_variant(CosmicRenderer Engine/Renderer/Volumetric.slang injectCS cacheInjectCS
     "-DCOSMIC_FOG_CACHE=1" ${FOG_LIB})
 set(FILTER_LIB Engine/Renderer/Deferred.slang Engine/Renderer/GeometryStreams.slang Engine/Renderer/InstanceData.slang Engine/Renderer/LightTargets.slang
-    ${LIGHTING_LIB} Engine/Renderer/Sampling.slang Engine/Renderer/Microfacet.slang Engine/Renderer/Sheen.slang Engine/Renderer/Film.slang Engine/Renderer/Coverage.slang Engine/Renderer/Medium.slang)
+    ${LIGHTING_LIB} Engine/Renderer/Sampling.slang Engine/Renderer/Microfacet.slang Engine/Renderer/Sheen.slang Engine/Renderer/Film.slang Engine/Renderer/Coverage.slang ${NATIVE_TEXTURE_LIB} Engine/Renderer/Medium.slang)
 cosmic_shader(CosmicRenderer Engine/Renderer/LightFilter.slang reprojectLightPS ${FILTER_LIB})
 foreach(stride 1 2 4 8)
     cosmic_variant(CosmicRenderer Engine/Renderer/LightFilter.slang waveletPS wavelet${stride}PS "-DCOSMIC_STRIDE=${stride}" ${FILTER_LIB})
@@ -303,16 +329,18 @@ foreach(entry IN ITEMS cloudNoiseCS cloudShadowCS cloudDomeCS cloudReprojectCS c
     cosmic_shader(CosmicRenderer Engine/Renderer/Clouds.slang ${entry} Engine/Renderer/SkyModel.slang)
 endforeach()
 cosmic_shader(CosmicRenderer Engine/Renderer/Skinning.slang skinCS)
+cosmic_shader(CosmicRenderer Engine/Renderer/Skinning.slang skinDualCS)
+cosmic_shader(CosmicRenderer Engine/Renderer/RayProjection.slang projectRayCS)
 foreach(entry IN ITEMS resetMeterCS meterCS adaptCS)
     cosmic_shader(CosmicRenderer Engine/Renderer/Metering.slang ${entry})
 endforeach()
-foreach(entry IN ITEMS pickVS pickPS)
+foreach(entry IN ITEMS pickVS pulledPickVS pickPS)
     cosmic_shader(CosmicRenderer Engine/Renderer/Picking.slang ${entry}
-        Engine/Renderer/InstanceData.slang Engine/Renderer/Coverage.slang)
+        Engine/Renderer/InstanceData.slang Engine/Renderer/Coverage.slang ${NATIVE_TEXTURE_LIB})
 endforeach()
-foreach(entry IN ITEMS visibilityVS visibilityPS cutoutVisibilityVS cutoutVisibilityPS)
+foreach(entry IN ITEMS visibilityVS pulledVisibilityVS visibilityPS cutoutVisibilityVS pulledCutoutVisibilityVS cutoutVisibilityPS)
     cosmic_shader(CosmicRenderer Engine/Renderer/VisibilityRaster.slang ${entry}
-        Engine/Renderer/InstanceData.slang Engine/Renderer/Coverage.slang)
+        Engine/Renderer/InstanceData.slang Engine/Renderer/Coverage.slang ${NATIVE_TEXTURE_LIB})
 endforeach()
 cosmic_shader(CosmicRenderer Engine/Renderer/Visibility.slang visibilityCS Engine/Renderer/InstanceData.slang)
 
@@ -330,7 +358,7 @@ include(cmake/Storage.cmake)
 include(cmake/Content.cmake)
 
 # Common clients of the renderer. Neither host needs to compile a demo.
-add_library(CosmicGallery STATIC Engine/Content/ProceduralGallery.cpp)
+add_library(CosmicGallery STATIC Engine/Content/ProceduralGallery.cpp Engine/Content/GallerySource.cpp)
 add_library(Cosmic::Gallery ALIAS CosmicGallery)
 add_library(CosmicDiagnostics STATIC Engine/Diagnostics/Benchmark.cpp)
 add_library(Cosmic::Diagnostics ALIAS CosmicDiagnostics)
@@ -391,17 +419,11 @@ if(COSMIC_SPONZA)
         COMMAND ImportSponza "${SPONZA_FBX}" "${SPONZA_CACHE}"
         DEPENDS ImportSponza "${SPONZA_FBX}" ${SPONZA_TEXTURES}
         COMMENT "Importing Sponza FBX and material maps" VERBATIM)
-    add_executable(BakeEnvironment Tools/BakeEnvironment.cpp)
-    add_dependencies(BakeEnvironment CosmicResponse)
-    target_include_directories(BakeEnvironment PRIVATE Engine "${RESPONSE_DIR}")
-    target_include_directories(BakeEnvironment SYSTEM PRIVATE "${sdl3_SOURCE_DIR}/src/video")
-    target_compile_features(BakeEnvironment PRIVATE cxx_std_23)
-    target_link_libraries(BakeEnvironment PRIVATE glm::glm SDL3::SDL3)
     set(SKY_SOURCE "${SPONZA_DIR}/textures/kloppenheim_05_4k.hdr")
     set(SKY_CACHE "${CMAKE_BINARY_DIR}/Assets/Kloppenheim.cibl")
     add_custom_command(OUTPUT "${SKY_CACHE}"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/Assets"
-        COMMAND BakeEnvironment "${SKY_SOURCE}" "${SKY_CACHE}"
+        COMMAND BakeEnvironment "${SKY_SOURCE}" "${SKY_CACHE}" --separate-sun
         DEPENDS BakeEnvironment "${SKY_SOURCE}"
         COMMENT "Integrating Kloppenheim HDR lighting and GGX response" VERBATIM)
     add_executable(BakeSurfaces Tools/BakeSurfaces.cpp)
@@ -454,6 +476,5 @@ install(TARGETS CosmicSandbox RUNTIME DESTINATION .)
 cosmic_install_runtime()
 if(COSMIC_SPONZA)
     install(FILES "${SPONZA_CACHE}" "${SKY_CACHE}" "${CARD_CACHE}" "${BVH_CACHE}" "${TAIL_CACHE}" "${SPONZA_DIR}/credits_license.txt" DESTINATION Assets)
-    install(FILES "${ufbx_dir}/LICENSE" DESTINATION licenses RENAME ufbx.txt)
 endif()
 install(FILES Samples/Renderer/Controls.txt DESTINATION .)

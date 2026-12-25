@@ -355,14 +355,27 @@ internal static partial class Checks
             s.Refresh();
             await Until(()=>host.Game.Shown.Stamp==p.State.Revision || host.Game.Failed,"Missing game view.");
             Require(!host.Game.Failed && p.ReadUI(p.State.Revision)?.Buttons==2,"No game overlay.");
+            var elements=new UiElement[128];
+            p.ReadUIElements(p.State.Revision,1280,720,0,elements);
+            int solar=Array.FindIndex(elements,e=>e.Text=="Sunfire");
+            int lunar=Array.FindIndex(elements,e=>e.Text=="Moonstone");
+            Require(solar>=0 && lunar>=0,"Missing the two initial card names");
             s.Tools.Step(Stamp(),1,taps:["Equip"]);
             s.Refresh();
             await Until(()=>host.Game.Shown.Stamp==p.State.Revision,"Paused game pending.");
-            var elements=new UiElement[128];
             p.ReadUIElements(p.State.Revision,1280,720,0,elements);
-            Require(elements.Any(value=>value.Text=="Purchased") && p.Observe(p.State.Revision,4,script).Single(v=>v.Id==2).Integer==1,
+            Require(elements[solar].Text=="Purchased" && elements[lunar].Text=="Moonstone" &&
+                    p.Observe(p.State.Revision,4,script).Single(v=>v.Id==2).Integer==1,
                 "The handwritten event did not update live data.");
             using (var stream=File.Create(Path.Combine(folder,"Play.png"))) host.Game.SaveImage(stream);
+            var moon=elements.Single(e=>e.Element=="moon.equip");
+            var tap=s.Tools.GameInterface(Stamp(),x:moon.Area.X+6,y:moon.Area.Y+6);
+            Require(tap.Control?.Element=="moon.equip" && tap.Click!=null,"Lost the second card hit");
+            s.Tools.Step(Stamp(),click:tap.Click);
+            p.ReadUIElements(p.State.Revision,1280,720,0,elements);
+            Require(elements[solar].Text=="Purchased" && elements[lunar].Text=="Purchased" &&
+                    p.Observe(p.State.Revision,4,script).Single(v=>v.Id==2).Integer==2,
+                "The second Equip control updated the wrong card.");
             s.PlayStop();
             Require(!File.ReadAllText(source).Contains("Purchased"),"Bound data leaked into layout.");
             Pass("Scripted game event and transient binding",script);

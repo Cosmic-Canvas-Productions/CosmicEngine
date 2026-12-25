@@ -31,6 +31,7 @@ RestoredRenderer RendererRestartPlan::create(Geometry geometry, ShaderPair shade
 RestoredRenderer RendererRestartPlan::restore(std::unique_ptr<Renderer> next) const {
     next->setRenderScale(primaryScale);
     next->setPathTracing(primaryReference);
+    if (program) next->setFrameProgram(program.get());
     if (!displayName.empty()) next->setDisplayPass({displayName,displayCode});
     RestoredRenderer result;
     result.cameras.reserve(cameras.size());

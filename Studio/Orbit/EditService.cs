@@ -4,18 +4,19 @@ using System.Numerics;
 
 namespace Cosmic.Studio;
 
-internal enum PropertyKind { Name, Position, Rotation, Scale, Script, CameraFov, Intensity, Range, Radius, SpotInner, SpotOuter, LampColor, Candela }
+internal enum PropertyKind { Name, Position, Rotation, Scale, Script, CameraFov, Intensity, Range, Radius, SpotInner, SpotOuter, LampColor, Candela,
+    CameraNearClip, CameraFarClip, CameraOrthographicHeight, CameraAspectRatio, CameraX, CameraY, CameraWidth, CameraHeight, CameraPriority }
 internal readonly record struct Property(PropertyKind Kind,int Axis=0,ulong Script=0,uint Field=0);
 internal sealed record DraftKey(string Panel,string Objects,Property Property);
 internal sealed record FieldEdit(DraftKey Key,ulong[] Objects,string?[] Originals,string Text,ScriptFieldKind? Type=null,
     Vector3? OriginalLight=null);
-internal enum RefKind { Object, Mesh, Material, Model, Script }
+internal enum RefKind { Object, Mesh, Material, Model, Script, Sound }
 internal readonly record struct Reference(RefKind Kind,ulong Id,string Label,Guid Identity=default);
 internal readonly record struct Slot(ulong Object,string Revision,RefKind Kind,int Index=0,ulong Script=0,uint Field=0,ulong[]? Group=null);
 
 // Addresses are persistent IDs, never row numbers. Drafts are owned by the
 // session so virtualized controls, docking and unrelated writes can disappear.
-internal sealed class EditService(Session session)
+internal sealed partial class EditService(Session session)
 {
     private readonly Dictionary<DraftKey,FieldEdit> drafts=[];
     internal int Pending => drafts.Count;
@@ -46,7 +47,7 @@ internal sealed class EditService(Session session)
         ScriptFieldKind.Object=>value.Target.ToString(Culture),
         _=>null
     };
-    private static Setting Parse(Member field,string text) => field.Type switch
+    internal static Setting Parse(Member field,string text) => field.Type switch
     {
         "boolean" => new(field.Field,Boolean:bool.Parse(text)),
         "integer" => new(field.Field,Integer:int.Parse(text,NumberStyles.Integer,Culture)),
@@ -69,6 +70,15 @@ internal sealed class EditService(Session session)
                 if (!Matrix4x4.Decompose(local,out var size,out var q,out _)) return "—";
                 return Number((p.Kind==PropertyKind.Scale ? size : Euler(q))[p.Axis]);
             case PropertyKind.CameraFov: return Number(o.Camera!.VerticalFovRadians*(180/MathF.PI));
+            case PropertyKind.CameraNearClip: return Number(o.Camera!.Settings.NearClip);
+            case PropertyKind.CameraFarClip: return Number(o.Camera!.Settings.FarClip);
+            case PropertyKind.CameraOrthographicHeight: return Number(o.Camera!.Settings.OrthographicHeight);
+            case PropertyKind.CameraAspectRatio: return Number(o.Camera!.Settings.AspectRatio);
+            case PropertyKind.CameraX: return Number(o.Camera!.Settings.X);
+            case PropertyKind.CameraY: return Number(o.Camera!.Settings.Y);
+            case PropertyKind.CameraWidth: return Number(o.Camera!.Settings.Width);
+            case PropertyKind.CameraHeight: return Number(o.Camera!.Settings.Height);
+            case PropertyKind.CameraPriority: return o.Camera!.Settings.Priority.ToString(Culture);
             case PropertyKind.Intensity: return Number(o.Light!.Intensity[p.Axis]);
             case PropertyKind.LampColor: return LightTint.Hex(o.Light!.Intensity);
             case PropertyKind.Candela: return LightTint.Candela(o.Light!.Intensity).ToString("G7",Culture);
@@ -192,8 +202,10 @@ internal sealed class EditService(Session session)
                     var profile=tools.LampProfile(state.Revision,items[0].Id);
                     if (!profile.IsSpot) throw new InvalidOperationException("Select a spotlight to adjust its beam.");
                     float radians=Scalar(text)*(MathF.PI/180);
-                    if (p.Kind==PropertyKind.SpotOuter && radians<=0)
-                        throw new ArgumentException("Enter a positive outer angle or choose Point under Shape.");
+                    if (!(radians>=0 && radians<=MathF.PI))
+                        throw new ArgumentException("Enter a half angle between 0 and 180 degrees.");
+                    if (p.Kind==PropertyKind.SpotOuter && radians==0)
+                        profile=profile with {Flags=profile.Flags|256u};
                     tools.SetLampProfile(state.Revision,items[0].Id,p.Kind==PropertyKind.SpotInner ?
                         profile with {InnerRadians=radians} : profile with {OuterRadians=radians});
                     break;
@@ -206,12 +218,41 @@ internal sealed class EditService(Session session)
                     tools.PatchScriptFields(state.Revision,items.Select(o=>
                         new ComponentPatch(o.Id.ToString(),script,[next])).ToArray());
                     break;
+                case PropertyKind.CameraFov:
+                case PropertyKind.CameraNearClip:
+                case PropertyKind.CameraFarClip:
+                case PropertyKind.CameraOrthographicHeight:
+                case PropertyKind.CameraAspectRatio:
+                case PropertyKind.CameraX:
+                case PropertyKind.CameraY:
+                case PropertyKind.CameraWidth:
+                case PropertyKind.CameraHeight:
+                case PropertyKind.CameraPriority:
+                    var parts=tools.Get(id).Objects[0].Components;
+                    var camera=parts.Camera!;
+                    var settings=camera.Settings;
+                    if (p.Kind==PropertyKind.CameraFov) camera=camera with {VerticalFovRadians=Scalar(text)*(MathF.PI/180)};
+                    else camera=camera with { Settings=p.Kind switch
+                    {
+                        PropertyKind.CameraNearClip=>settings with {NearClip=Scalar(text)},
+                        PropertyKind.CameraFarClip=>settings with {FarClip=Scalar(text)},
+                        PropertyKind.CameraOrthographicHeight=>settings with {OrthographicHeight=Scalar(text)},
+                        PropertyKind.CameraAspectRatio=>settings with {AspectRatio=Scalar(text)},
+                        PropertyKind.CameraX=>settings with {X=Scalar(text)},
+                        PropertyKind.CameraY=>settings with {Y=Scalar(text)},
+                        PropertyKind.CameraWidth=>settings with {Width=Scalar(text)},
+                        PropertyKind.CameraHeight=>settings with {Height=Scalar(text)},
+                        PropertyKind.CameraPriority=>settings with {Priority=uint.TryParse(text,NumberStyles.Integer,Culture,out var priority)
+                            ? priority : throw new ArgumentException("Enter a nonnegative integer priority.")},
+                        _=>throw new InvalidOperationException()
+                    }};
+                    tools.SetComponents(state.Revision,id,parts with {Camera=camera});
+                    break;
                 default:
                     var c=tools.Get(id).Objects[0].Components;
                     float scalar=Scalar(text);
                     c=p.Kind switch
                     {
-                        PropertyKind.CameraFov=>c with {Camera=new(scalar*(MathF.PI/180))},
                         PropertyKind.Range=>c with {Light=c.Light! with {Range=scalar}},
                         PropertyKind.Radius=>c with {Light=c.Light! with {Radius=scalar}},
                         PropertyKind.Intensity=>c with {Light=c.Light! with {Intensity=c.Light.Intensity
@@ -230,6 +271,9 @@ internal sealed class EditService(Session session)
     {
         if (reference.Kind!=slot.Kind || !session.Tree.Objects.TryGetValue(slot.Object,out _)) return false;
         if (slot.Kind==RefKind.Object) return reference.Id==0 || session.Tree.Objects.TryGetValue(reference.Id,out _);
+        if (slot.Kind==RefKind.Sound)
+            return session.Project.DescribeScript(slot.Script).Any(f=>f.Id==slot.Field && f.Asset==AssetKind.Sound) &&
+                (reference.Id==0 || session.Project.Sounds?.TryFind(reference.Id,out _)==true);
         return Compatible(slot).Any(r=>r.Id==reference.Id);
     }
 
@@ -243,6 +287,13 @@ internal sealed class EditService(Session session)
                 var node=session.Tree.At(i);
                 yield return new(RefKind.Object,node.Id,node.Label);
             }
+            yield break;
+        }
+        if (slot.Kind==RefKind.Sound)
+        {
+            yield return new(RefKind.Sound,0,"None");
+            if (session.Project.Sounds is { } bank)
+                foreach (var clip in bank.Clips) yield return new(RefKind.Sound,clip.Id,clip.Name);
             yield break;
         }
         var component=session.Project.Find(slot.Object).Mesh ?? throw new InvalidOperationException("The mesh was removed.");
@@ -265,11 +316,12 @@ internal sealed class EditService(Session session)
                 throw new InvalidOperationException("Incompatible reference. The previous assignment was kept.");
             var id=slot.Object.ToString();
             string target=reference.Id.ToString();
-            if (slot.Kind==RefKind.Object)
+            if (slot.Kind is RefKind.Object or RefKind.Sound)
             {
                 var ids=slot.Group ?? [slot.Object];
+                var setting=slot.Kind==RefKind.Sound ? new Setting(slot.Field,Text:target) : new Setting(slot.Field,Target:target);
                 tools.PatchScriptFields(current.Revision,ids.Select(o=>
-                    new ComponentPatch(o.ToString(),slot.Script.ToString(),[new(slot.Field,Target:target)])).ToArray());
+                    new ComponentPatch(o.ToString(),slot.Script.ToString(),[setting])).ToArray());
             }
             else
             {
@@ -309,6 +361,9 @@ internal sealed class EditService(Session session)
                         model=new(asset.Id.ToString(),Enumerable.Repeat(material.Id.ToString(),(int)asset.Slots).ToArray());
                     }
                     tools.SetComponents(expected,id,c with {Mesh=model});
+                    break;
+                case "Particles":
+                    tools.Change(expected,revision=>session.Project.SetParticles(revision,target,remove ? null : new ParticleEmitter()));
                     break;
                 case "Rigid body":
                     tools.SetBodies(expected,[new(id,remove ? null : new("dynamic",new("box",[.5f,.5f,.5f]),Mass:1))]);

@@ -1,6 +1,7 @@
 using ModelContextProtocol;
 using System.Diagnostics;
 using System.Security.Cryptography;
+using System.Text.Json.Nodes;
 
 namespace Cosmic.Tools;
 
@@ -106,12 +107,13 @@ internal sealed partial class GameWorkspace
     {
         get
         {
-            // A standalone editor/agent build carries the importer and template
-            // inputs locally. Packaged Studio uses the matched CLI in its kit.
+            // Standalone builds carry the importer compiled with their own
+            // native reader. A sibling CLI may be from another build. Kits
+            // which bundle a single copy keep it in the packaged CLI.
             string local = AppContext.BaseDirectory;
             string importer = OperatingSystem.IsWindows() ? "CosmicImport.exe" : "CosmicImport";
             string kit = Path.Combine(RuntimeRoot,"bin","Cosmic.Tools",HostConfiguration);
-            return File.Exists(Path.Combine(kit,importer)) ? kit : local;
+            return File.Exists(Path.Combine(local,importer)) ? local : kit;
         }
     }
 
@@ -123,10 +125,24 @@ internal sealed partial class GameWorkspace
         {
             cancel.ThrowIfCancellationRequested();
             string source=path.StartsWith("licenses/",StringComparison.Ordinal)
-                ? Path.Combine(RuntimeRoot,path)
-                : Path.Combine(player,path=="Play.exe" ? "Cosmic.Player.exe" : path);
+                ? HostPath.File(RuntimeRoot,path)
+                : HostPath.File(player,path=="Play.exe" ? "Cosmic.Player.exe" : path);
             Regular(source);
-            File.Copy(source,Path.Combine(folder,path));
+            string destination=HostPath.File(folder,path);
+            if (path==BuiltGame.RuntimeConfig)
+            {
+                // Select the exported game independently of the executable
+                // name. A loose player never runs code from a nearby manifest.
+                var config=JsonNode.Parse(ReadFile(source,1<<20))?.AsObject() ??
+                    throw new InvalidDataException("Missing player runtime configuration");
+                var runtime=config["runtimeOptions"]?.AsObject() ??
+                    throw new InvalidDataException("Missing player runtime options");
+                runtime["configProperties"]??=new JsonObject();
+                runtime["configProperties"]![BuiltGame.LaunchProperty]="1";
+                using var output=new FileStream(destination,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+                System.Text.Json.JsonSerializer.Serialize(output,config);
+            }
+            else File.Copy(source,destination);
         }
         using var api=File.OpenRead(typeof(Behaviour).Assembly.Location);
         using var installed=File.OpenRead(Path.Combine(folder,"Cosmic.dll"));
@@ -173,17 +189,18 @@ internal sealed partial class GameWorkspace
                 throw new IOException("Save the current scene and check for external edits before using "+selected.Name+".");
         }
         CheckProfile();
-        VerifyScreens(cancel);
+        var screens=VerifyScreens(cancel);
+        VerifyTimelines(tools.TimelineRig,cancel);
         var registry=tools.ExportLevels(revision);
-        if (Animation!=null && streaming!=null)
-            throw new InvalidDataException("Indexed streaming is unavailable for character packs");
         var plan=PlanBuild(tools,revision,registry,streaming!=null,cancel);
         if (selected.Problem(plan) is {} problemText) throw new InvalidDataException(problemText);
         if (streaming!=null)
         {
             streaming.Validate();
             if (plan.Estimate==null)
-                throw new InvalidDataException("Indexed export requires a model library and at least one additional level");
+                throw new InvalidDataException("Indexed export requires a model or character library");
+            if (Animation?.UploadMiB is {} limit && plan.Estimate.MinimumUploadMiB>limit)
+                throw new InvalidDataException($"Set character upload to at least {plan.Estimate.MinimumUploadMiB} MiB for level {plan.Estimate.UploadId}.");
         }
         string inputs=plan.Digest;
         if (sources!=null && sources!=inputs)
@@ -194,6 +211,7 @@ internal sealed partial class GameWorkspace
         {
             CheckProfile();
             VerifyScreens(cancel);
+            VerifyTimelines(tools.TimelineRig,cancel);
             if (final ? CaptureExport(registry,cancel).Digest!=inputs : Capture(cancel).Digest!=plan.Code)
                 throw new McpException("Project sources changed during export. Inspect them again");
             tools.RequireEditing(revision);
@@ -225,6 +243,7 @@ internal sealed partial class GameWorkspace
             tools.WriteBuild(revision,scratch,Imported,cancel,streaming==null ? null : StageLevels);
             if (streaming==null) publishedLevels=CopyLevels(plan,scratch,cancel);
             if (plan.Audio!=null) CopySounds(scratch,plan.Audio,cancel);
+            var resources=CopyResources(plan,screens,scratch,cancel);
             report?.Invoke(ExportStep.Player);
             bool physics=CopyPlayer(scratch,cancel);
             tools.RequireEditing(revision);
@@ -233,7 +252,7 @@ internal sealed partial class GameWorkspace
             Directory.CreateDirectory(compiler);
             try
             {
-                var compilation=await ProjectCompiler.Run(this,Path.GetRelativePath(Root,compiler),cancel,exporting:true)
+                var compilation=await ProjectCompiler.Run(this,Path.GetRelativePath(Root,compiler),cancel)
                     .ConfigureAwait(false);
                 if (compilation.ExitCode!=0)
                     throw new InvalidDataException("Could not compile game scripts."+Environment.NewLine+compilation.Output);
@@ -248,10 +267,39 @@ internal sealed partial class GameWorkspace
             finally { CleanTemporary(compiler); }
 
             report?.Invoke(ExportStep.Verify);
-            var build=BuiltGame.Write(scratch,Id,Name,Imported,physics,inputs,image,cancel,streaming,Animation,plan.Audio!=null);
+            var animation=Animation;
+            var bindings=Imported ? image.AnimationBindings(cancel) : null;
+            if (animation!=null || bindings is { Pools.Length:>0 })
+            {
+                var measured=PlanBuild(tools,revision,registry,streaming!=null,cancel,bindings);
+                if (measured.Digest!=inputs) throw new IOException("Project changed during compilation.");
+                plan=measured;
+            }
+            if (animation!=null)
+            {
+                var estimate=plan.Estimate!;
+                var pose=estimate.Character!.Value;
+                if (streaming!=null && estimate.Problem(streaming) is { } poseProblem)
+                    throw new InvalidDataException(poseProblem);
+                ulong upload=streaming==null ? pose.UploadBytes : estimate.UploadBytes;
+                if (animation.UploadMiB is {} ceiling && upload>((ulong)ceiling<<20))
+                    throw new InvalidDataException($"The character upload needs {(upload+1048575)>>20} MiB at {pose.Slots} poses.");
+                if (pose.SolverBytes>((ulong)animation.SolverMiB<<20))
+                    throw new InvalidDataException($"Level {estimate.PeakPoseLevel} needs {pose.MinimumSlots} poses. "+
+                        $"Set the solver budget to at least {(pose.SolverBytes+1048575)>>20} MiB.");
+                animation=animation with { Slots=pose.Slots };
+            }
+            var build=BuiltGame.Write(scratch,Id,Name,Imported,physics,inputs,image,cancel,streaming,animation,plan.Audio!=null,resources,selected.Window);
+            if (plan.Data!=null)
+            {
+                var publishedData=build.Files.ToDictionary(item=>item.Path,StringComparer.Ordinal);
+                foreach (var copy in plan.Data)
+                    if (publishedData["Assets/"+copy.Target].Sha256!=copy.Sha256)
+                        throw new InvalidDataException("Staged game data differs from the review. "+copy.Target);
+            }
             if (plan.Audio!=null && build.Files.Single(item=>item.Path==BuiltGame.Bank).Sha256!=plan.Audio)
                 throw new InvalidDataException("Staged sound bank differs from the active game");
-            if (Animation!=null && (build.Files.Single(item=>item.Path==BuiltGame.Pack).Sha256!=plan.Pack ||
+            if (Animation!=null && !EditableLibrary && (build.Files.Single(item=>item.Path==BuiltGame.Pack).Sha256!=plan.Pack ||
                 build.Files.Single(item=>item.Path==BuiltGame.Motion).Sha256!=plan.Motion))
                 throw new InvalidDataException("The saved character changed. Reopen the project before exporting");
             if ((build.Levels?.Levels.Count ?? 0)!=publishedLevels.Length || (build.Levels!=null &&
@@ -269,6 +317,14 @@ internal sealed partial class GameWorkspace
             var check=await ProjectCompiler.CheckGame(scratch,cancel).ConfigureAwait(false);
             if (check.ExitCode!=0)
                 throw new InvalidDataException("The exported player rejected this game."+Environment.NewLine+check.Output);
+            if (selected.VerifyStartup)
+            {
+                var startup=await ProjectCompiler.CheckGame(scratch,cancel,startup:true).ConfigureAwait(false);
+                if (startup.ExitCode!=0)
+                    throw new InvalidDataException("The exported game failed its startup check."+Environment.NewLine+startup.Output);
+                check=check with {Output=check.Output+Environment.NewLine+startup.Output,
+                    Milliseconds=check.Milliseconds+startup.Milliseconds};
+            }
             report?.Invoke(ExportStep.Publish);
             void Recheck()
             {
@@ -282,10 +338,13 @@ internal sealed partial class GameWorkspace
                 cancel.ThrowIfCancellationRequested();
                 build.Recheck(scratch,manifest,cancel);
             }
+            var audioRecord=plan.Audio is { } audio ? new PublishedSound(Path.GetFileName(target),audio,
+                build.Files.Single(x=>x.Path==BuiltGame.Bank).Bytes) : null;
             await tools.CommitBuild(revision,scratch,target,Recheck,RecheckStage,cancel).ConfigureAwait(false);
             published=true;
+            if (audioRecord!=null) Volatile.Write(ref publishedSound,audioRecord);
             return new(target,Name,revision,inputs,image.Digest,manifest,build.Files.Length+1,bytes,
-                Imported,physics,Stopwatch.GetElapsedTime(start).TotalMilliseconds,check.Output,streaming,Animation,plan.Audio,
+                Imported,physics,Stopwatch.GetElapsedTime(start).TotalMilliseconds,check.Output,streaming,animation,plan.Audio,
                 selected.Name,settings.Digest);
         }
         finally { if (!published) CleanTemporary(scratch); }

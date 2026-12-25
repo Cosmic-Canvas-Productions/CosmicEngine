@@ -4,7 +4,10 @@ using System.ComponentModel;
 
 namespace Cosmic.Tools;
 
-internal sealed record CheckpointPlay(Snapshot State, CheckpointInfo Checkpoint);
+internal sealed record CheckpointPlay(Snapshot State, CheckpointInfo Checkpoint)
+{
+    public RestoreReport? Restoration { get; init; }
+}
 
 internal sealed partial class SceneTools
 {
@@ -79,23 +82,34 @@ internal sealed partial class SceneTools
 
     [McpServerTool(Name = "checkpoint_restore", OpenWorld = false, UseStructuredContent = true)]
     [Description("Start a fresh play session in the saved level. Supply the edit revision and version from checkpoint_status. Session ticks restart at zero. Participating scripts resume their saved game tick.")]
-    public Task<CheckpointPlay> RestoreCheckpoint(string revision,string version,CancellationToken cancellationToken) =>
-        RestoreFromSlot(Checkpoints,revision,version,cancellationToken);
+    public Task<CheckpointPlay> RestoreCheckpoint(string revision,string version,CancellationToken cancellationToken,
+        [Description("exact, compatible (apply declared moves, initialize additions and cancel obsolete prefetch), or reset-sound (compatible with a fresh mixer)")]
+        string mode="exact",
+        [Description("Allow index-only legacy character saves after confirming the original clip order.")]
+        bool trustLegacyClipOrder=false)
+    {
+        RestoreOptions options;
+        try { options=CheckpointStore.Policy(mode,trustLegacyClipOrder); }
+        catch (ArgumentException error) { throw new McpException("Use exact, compatible or reset-sound",error); }
+        return RestoreFromSlot(Checkpoints,revision,version,cancellationToken,options);
+    }
 
     internal Task<CheckpointPlay> RestoreFromSlot(CheckpointStore? selected,string revision,string version,
-        CancellationToken cancellationToken) =>
+        CancellationToken cancellationToken,RestoreOptions options=RestoreOptions.Exact,string? localArchive=null) =>
         UseSlot(selected,async slot =>
         {
             if (Access(() => Expected(revision)).Playing)
                 throw new McpException("Stop play before restoring a checkpoint");
             var previous = await slot.Read(cancellationToken).ConfigureAwait(false);
             slot.Match(previous,version);
-            var data = previous.Snapshot ?? throw new McpException("This checkpoint is empty");
+            var data = localArchive==null ? previous.Snapshot ?? throw new McpException("This checkpoint is empty") :
+                await Task.Run(()=>SaveSnapshot.ReadArchive(slot.GameId,localArchive,slot.Limits),cancellationToken)
+                    .ConfigureAwait(false);
             var edit=Access(()=>Expected(revision)).Revision;
             PreparedRestore pending;
             try
             {
-                pending=await project.PrepareRestoreAsync(edit,data,cancellationToken).ConfigureAwait(false);
+                pending=await project.PrepareRestoreAsync(edit,data.ForRestore(options),cancellationToken).ConfigureAwait(false);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
             {
@@ -108,7 +122,7 @@ internal sealed partial class SceneTools
                 BeforePlay?.Invoke();
                 project.Restore(Expected(revision).Revision,pending,cancellationToken);
                 StartClock();
-                return new CheckpointPlay(Describe(project.State),slot.Describe(previous));
+                return new CheckpointPlay(Describe(project.State),slot.Describe(previous)) { Restoration=project.Restoration };
             });
         });
 }

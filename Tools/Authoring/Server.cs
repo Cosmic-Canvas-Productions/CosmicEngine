@@ -18,6 +18,18 @@ internal sealed partial class SceneTools
     internal object Commands => gate;
     internal void ClockStopped()=>Invalidated?.Invoke();
     internal GameActions Controls => actions;
+    internal Func<GameActions>? LiveControls {get;set;}
+    internal void SetControlOverrides(GameActions expected,Func<GameActions,GameActions> resolve)
+    {
+        lock (Commands)
+        {
+            if (project.State.Playing || expected!=actions)
+                throw new InvalidOperationException("The controls changed. Review them again while stopped.");
+            var next=resolve(project.Actions);
+            applyBindings=resolve;
+            actions=next;
+        }
+    }
     internal bool ExternalScriptTools { get; init; }=true;
     internal bool LateAudio {get;init;}
     internal bool LateReplay {get;init;}

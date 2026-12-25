@@ -42,6 +42,54 @@ internal sealed class SoundEngine(SoundBank bank) : IDisposable
     }
 }
 
+// Held privately until the editor has checked the exact bank against
+// references and checkpoints. Any failed publication disposes this candidate
+// without interrupting the currently loaded engine or its device.
+internal sealed class PreparedSoundBank : IDisposable
+{
+    private SoundEngine? candidate;
+    internal SoundCatalog Catalog=>Engine.Bank.Catalog;
+    private SoundEngine Engine=>candidate ?? throw new ObjectDisposedException(nameof(PreparedSoundBank));
+
+    internal PreparedSoundBank(string file,ulong limit,CancellationToken cancel)
+    {
+        var bank=SoundBank.Open(file,limit,cancel);
+        try { candidate=new SoundEngine(bank); }
+        catch { bank.Dispose(); throw; }
+    }
+
+    // Exercise the real restore path in an isolated offline session. The
+    // candidate project, scripts, live mix and save slot are never mutated.
+    internal string? CheckMixer(SaveSnapshot snapshot)
+    {
+        if (!snapshot.TryGet(GameSaveKeys.Sound,out var record)) return "No saved mixer in this checkpoint";
+        try
+        {
+            using var mix=new SoundSession(Engine,null,0);
+            var reader=new StateReader(record.Payload);
+            mix.ReadState(ref reader,record.Version,snapshot.Tick);
+            return null;
+        }
+        catch (Exception error) when (error is InvalidDataException or ArgumentException or EndOfStreamException)
+        {
+            return error.Message;
+        }
+    }
+
+    internal SoundEngine Take()
+    {
+        var result=Engine;
+        candidate=null;
+        return result;
+    }
+
+    public void Dispose()
+    {
+        candidate?.Dispose();
+        candidate=null;
+    }
+}
+
 public sealed unsafe partial class Project
 {
     private SoundEngine? audio;
@@ -60,6 +108,41 @@ public sealed unsafe partial class Project
             try { audio=new SoundEngine(bank); }
             catch { bank.Dispose(); throw; }
             dispatcher.UseSounds(audio);
+        }
+    }
+
+    /// <summary>
+    /// Replace the installed bank in Edit only if the expected scene revision
+    /// and file hash still match. Any open output closes on success. A changed
+    /// decoded identity or voice count can invalidate old mixer checkpoints.
+    /// </summary>
+    public SoundCatalog ReplaceSounds(Revision expected,string expectedFileHash,string file,
+        ulong limit=SoundCatalog.MaxDecodedBytes,CancellationToken cancel=default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(expectedFileHash);
+        using var prepared=new PreparedSoundBank(file,limit,cancel);
+        return InstallSounds(expected,expectedFileHash,prepared,cancel);
+    }
+
+    internal SoundCatalog InstallSounds(Revision expected,string? expectedFileHash,PreparedSoundBank prepared,
+        CancellationToken cancel)
+    {
+        lock (ScriptGate)
+        {
+            var state=State;
+            if (state.Playing || state.Revision!=expected ||
+                !string.Equals(expectedFileHash,audio?.Bank.Catalog.FileHash,StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("The scene or sound bank changed. Review it again in Edit.");
+            var next=prepared.Catalog;
+            foreach (var use in SoundUses())
+                if (!next.TryFind(use.Sound,out _))
+                    throw new InvalidDataException($"Missing sound {use.Sound} required by {use.Source}");
+            cancel.ThrowIfCancellationRequested();
+            var previous=audio;
+            audio=prepared.Take();
+            dispatcher.UseSounds(audio);
+            previous?.Dispose();
+            return next;
         }
     }
 

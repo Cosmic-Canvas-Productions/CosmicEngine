@@ -66,10 +66,10 @@ internal sealed class RenderQueue : IDisposable
     internal readonly record struct Submission(DisplayRequest Draw,Revision World,ulong Camera,bool Game,DragPose Gesture,
         uint Style=0,bool Extend=false,ulong Sequence=0,ViewProbe? Probe=null,ulong[]? Excluded=null,
         PosePreview? Pose=null,UiFrame? Design=null,bool PrepareOnly=false,LightingPreview? Lighting=null,bool Accumulate=false,
-        bool RefreshComparison=false,bool InspectOnly=false)
+        bool RefreshComparison=false,bool InspectOnly=false,DragPose[]? GestureRoots=null,ParticlePreview? Particles=null)
     {
         internal ulong[]? StableFilter => !Game && !PrepareOnly && Gesture.Object==0 &&
-            Pose==null && Design==null && Lighting==null && Excluded is {Length:>0} ? Excluded : null;
+            Pose==null && Design==null && Lighting==null && Particles==null && Excluded is {Length:>0} ? Excluded : null;
     }
     internal readonly record struct Presentation(Submission Request,DisplayFrame Frame,DisplayPixels Pixels,
         ReadOnlyMemory<UiTarget> Targets,double DrawMs,double TotalMs,ViewStatistics Stats,bool Shared,SurfacePoint Point,
@@ -125,7 +125,8 @@ internal sealed class RenderQueue : IDisposable
             {
                 var match=other.Request;
                 if (!other.Retired && match.Draw==request.Draw && match.World==request.World && match.Style==request.Style &&
-                    match.Gesture==request.Gesture && match.Design==request.Design && match.Lighting==request.Lighting)
+                    match.Gesture==request.Gesture && match.GestureRoots==request.GestureRoots &&
+                    match.Design==request.Design && match.Lighting==request.Lighting)
                 {
                     other.Sharing.Add(target);
                     return;
@@ -141,6 +142,10 @@ internal sealed class RenderQueue : IDisposable
             for (int i=hidden.Count-1;i>=0;i--)
             {
                 var previous=hidden[i];
+                // A paused Game tab can render on demand while detached.
+                // Submit has already marked the target busy, so treating it
+                // as a donor would queue the draw behind its own completion.
+                if (previous==target) continue;
                 // A tab can be hidden again before its first draw on a
                 // borrowed display completes. Deliver checks ownership
                 // before transferring the display back to the waiting tab.
@@ -286,6 +291,7 @@ internal sealed class RenderQueue : IDisposable
                         continue;
                     }
                     if (request.Lighting is {} preview) display.PreviewLighting(preview);
+                    if (request.Particles is {} particles) display.PreviewParticles(particles);
                     if (!reuse && request.Excluded is {Length:>0} mask && !request.Game) display.Exclude(mask);
                     channel.CompleteDraw(display.DrawMapped(draw,out channel.Pixels),reuse);
                     if (!refine && channel.Frame.Errors==0 && channel.Frame.Stamp==request.World)

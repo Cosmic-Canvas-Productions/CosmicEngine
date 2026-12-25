@@ -42,7 +42,7 @@ public sealed record LevelBudget
     public ulong ScriptBytes { get; init; } = 256ul<<20;
     public ulong SharedAssetBytes { get; init; } = ulong.MaxValue;
     /// <summary>Maximum declared value bytes in the provisional game state copy.</summary>
-    public uint GameStateBytes { get; init; } = GameLayout.MaximumBytes;
+    public uint GameStateBytes { get; init; } = GameStateLimitsAttribute.TotalCeiling;
     public uint Objects { get; init; } = 262144;
     public LevelPhysics Physics { get; init; } = LevelPhysics.Prepare;
     // Explicit limits for a second solver while the original still runs.
@@ -173,18 +173,27 @@ internal sealed unsafe partial class Dispatcher
     private Dispatcher(Dispatcher source)
     {
         measure=source.measure;
+        ReplayModule=source.ReplayModule;
         hasReadyHandlers=source.hasReadyHandlers;
         hasPhysicsHandlers=source.hasPhysicsHandlers;
+        hasLateUpdates=source.hasLateUpdates;
         hasAnimationTypes=source.hasAnimationTypes;
         hasUiTypes=source.hasUiTypes;
         AnimationTypes=source.AnimationTypes;
         scope.Character=source.scope.Character;
+        scope.DataFiles=source.scope.DataFiles;
         soundEngine=source.soundEngine;
+        soundRequirements=source.soundRequirements;
         HasAssembly=source.HasAssembly;
+        migrations=source.migrations;
+        HasLevelState=source.HasLevelState;
         ScriptTypes=source.ScriptTypes;
         Actions=source.Actions;
         PoolRules=source.PoolRules;
+        localControllers=source.localControllers;
+        transientWhenPooled=source.transientWhenPooled;
         exposed=source.exposed;
+        hasAssetSettings=source.hasAssetSettings;
         descriptors=source.descriptors;
         formerFields=source.formerFields;
         formerCount=source.formerCount;
@@ -427,6 +436,8 @@ public sealed partial class Project
             throw new InvalidOperationException("Stale level or scene revision");
         var previous=dispatcher;
         var next=prepared.Claim();
+        next.ReplaySeed=previous.ReplaySeed;
+        next.Window=previous.Window;
         next.UseLevels(controls);
         next.RestoreOnStart=restore;
         if (restore==null && controls is { Current: not LevelLibrary.External })

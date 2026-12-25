@@ -15,7 +15,11 @@ $bad=Join-Path $out 'Unpublished Ω'
 $example=@('--film',$bad,'--frames','4')
 function Assert-FilmRefusal([string]$Tag,[string[]]$Options,[string]$Reason,[string]$Exe=$program) {
     $log=Join-Path $out "$Tag.log"
-    & $Exe @Options *> $log
+    # CLI-only distributions do not embed a sample game.
+    $files=if ($Exe -eq $program -and $Options[0] -ne '--authored') {
+        @('--scene',"$PSScriptRoot/../Templates/Empty.json",'--catalog',"$PSScriptRoot/../Templates/Gallery.json")
+    } else { @() }
+    & $Exe @Options @files *> $log
     $code=$LASTEXITCODE
     $result=Get-Content -LiteralPath $log -Raw
     if (!$code -or !$result.Contains($Reason) -or (Test-Path -LiteralPath $bad) -or
@@ -29,8 +33,8 @@ Assert-FilmRefusal 'Rate' ($example+@('--film-fps','25')) 'Film rates are'
 Assert-FilmRefusal 'Zero' ($example+@('--film-images-mib','0')) 'Expected an integer'
 Assert-FilmRefusal 'TooMany' ($example+@('--film-workers','5')) 'Expected an integer'
 Assert-FilmRefusal 'Twice' ($example+@('--film',$bad)) 'Unknown argument'
-Assert-FilmRefusal 'Clock' @('--film',$bad,'--film-fps','24','--frames','13108') '65536 simulation ticks'
-Assert-FilmRefusal 'LegacyClock' @('--frames','16385') '65536 simulation ticks'
+Assert-FilmRefusal 'Clock' @('--film',$bad,'--film-fps','24','--frames','2073601') '24 hours of simulation'
+Assert-FilmRefusal 'StandardClock' @('--frames','2592001') '24 hours of simulation'
 Assert-FilmRefusal 'CacheCollision' ($example+@('--pipeline-cache',"$bad/Cache")) 'outside the film folder'
 Assert-FilmRefusal 'WorkerMemory' ($example+@('--size','1024x768','--film-pixels-mib','1')) '--film-pixels-mib'
 Assert-FilmRefusal 'NoParent' @('--frames','5','--film',"$bad/Child") 'under an existing folder'
@@ -41,7 +45,7 @@ Assert-FilmRefusal 'Tape' ($example+@('--record',"$out/Trace.creplay")) 'Use --f
 Assert-FilmRefusal 'Timings' ($example+@('--benchmark-csv',"$out/Cost.csv")) 'Use --film with'
 Assert-FilmRefusal 'Window' ($example+@('--window-check')) 'Use --film with'
 Assert-FilmRefusal 'Live' @('--film',$bad,'--replay-live',"$out/Trace.creplay") 'Use --film with'
-Assert-FilmRefusal 'Checkpoint' ($example+@('--use-save-profile','--checkpoint-directory',$out)) 'cannot be combined'
+Assert-FilmRefusal 'Checkpoint' ($example+@('--use-save-profile','--checkpoint-directory',$out)) 'read-only --resume-checkpoint'
 Assert-FilmRefusal 'WrongOrder' @('--authored','--film',$bad) 'Unsupported authored capture option'
 Assert-FilmRefusal 'MissingTape' ($example+@('--input',"$out/Empty.json")) 'Empty.json'
 if (@(Get-ChildItem -LiteralPath $out -File -Force|Where-Object {$_.Extension -ne '.log'}).Count) {
@@ -76,6 +80,8 @@ function Invoke-FilmTest([string]$Tag,[string]$Game,[string[]]$Options,[int]$Rat
     $manifest=Get-Content -LiteralPath "$folder/Film.json" -Raw|ConvertFrom-Json
     $stride=[int](120/$Rate)
     $count=[int][Math]::Ceiling($Ticks/$stride)
+    $lastInterval=$Ticks-($count-1)*$stride
+    if (!$report.Contains("finalIntervalTicks=$lastInterval")) {throw "Exposure duration differs from the final frame in $Tag"}
     if ($manifest.cosmicFilm -ne 1 -or $manifest.fps -ne $Rate -or $manifest.ticks -ne $Ticks -or
         $manifest.hertz -ne 120 -or $manifest.frameCount -ne $count -or $manifest.frames.Count -ne $count -or
         $manifest.world -cne $Expected -or "$($manifest.width)x$($manifest.height)" -cne $Size -or
@@ -106,6 +112,9 @@ function Invoke-FilmTest([string]$Tag,[string]$Game,[string[]]$Options,[int]$Rat
         if ($manifest.audio.rate -ne 48000 -or $manifest.audio.frames -ne 64000 -or $manifest.audio.channels -ne 2 -or
             $manifest.audio.hash -cne 'df6236cabcb6e63b' -or $manifest.audio.sha256 -cne (Get-FilmHash $wave) -or
             (Get-FilmHash $wave) -cne (Get-FilmHash "$root/AudioAgent/Player.wav")) { throw "Unsynchronized sound in $Tag" }
+    } elseif ($Ticks -eq 5) {
+        if ($manifest.audio.frames -ne 2000 -or (Get-Item -LiteralPath $wave).Length -ne (58+2000*8) -or
+            $manifest.audio.sha256 -cne (Get-FilmHash $wave)) {throw "Short clip sound duration differs in $Tag"}
     } elseif ($manifest.ui -cne 'b5f760674e883746' -or (Test-Path -LiteralPath $wave)) {
         throw "Unexpected audio or game UI in $Tag"
     }
@@ -125,6 +134,15 @@ Invoke-FilmTest 'Panel60' $ui @('--replay',$tape) 60 25 '640x360' $tape $panel
 Invoke-FilmTest 'Fast' $ui @('--replay',$tape,'--film-fps','120') 120 25 '320x180' $tape $panel
 Invoke-FilmTest 'Cinema' $audio @('--replay',$music,'--film-fps','24') 24 160 '320x180' $music $body
 Invoke-FilmTest 'Panel40' $ui @('--replay',$tape,'--film-fps','40') 40 25 '320x180' $tape $panel
+# Record exactly five simulation ticks and play them at a different image rate.
+$short=Join-Path $out 'Five'
+& $audio --film $short --film-fps 120 --frames 5 --raster --diagnostics --validation --pipeline-cache $cache --size 320x180 --no-checkpoints *> "$short.log"
+if ($LASTEXITCODE) {throw "Cannot record five simulation ticks. Inspect $short.log"}
+$shortManifest=Get-Content -LiteralPath "$short/Film.json" -Raw|ConvertFrom-Json
+Invoke-FilmTest 'Five60' $audio @('--replay',"$short/Controls.creplay",'--film-fps','60') 60 5 '320x180' "$short/Controls.creplay" $shortManifest.world
+$changed=Get-Content -LiteralPath "$out/Five60/Film.json" -Raw|ConvertFrom-Json
+if (($changed.frames.durationTicks -join ',') -cne '2,2,1' -or
+    $changed.audio.sha256 -cne $shortManifest.audio.sha256) {throw 'Changing the film rate changed the last tick or audio'}
 Assert-FilmRefusal 'Quota' ($example+@('--film-images-mib','1','--size','1280x720','--raster','--pipeline-cache',$cache)) 'PNG byte limit exceeded' $ui
 if ($LASTEXITCODE -eq 0) { throw 'Expected a failed PNG reservation' }
 $global:LASTEXITCODE=0

@@ -1,5 +1,5 @@
 // Check the actual shipped rig, its sole geometry and the two live animation clocks.
-// No graphics device, original glTF file or artist tools are needed here.
+// Check an editable project or a published game without a graphics device.
 #include <Content/Character.hpp>
 #include <Core/Paths.hpp>
 #include <iomanip>
@@ -28,18 +28,24 @@ uint32_t bone(const ca::Rig& rig,std::string_view name) {
         if (nodes[i].name==name) return i;
     throw std::invalid_argument("Missing Mica joint");
 }
+uint32_t clipNamed(const ca::Rig& rig,std::string_view name) {
+    const auto clips=rig.clips();
+    for (uint32_t i=0;i<clips.size();++i)
+        if (clips[i].name==name) return i;
+    throw std::invalid_argument("Missing Starline clip");
+}
 
 void contact(const ca::Rig& rig) {
     const auto clips=rig.clips();
-    check(clips.size()==5 && clips[3].name=="Sprint" && clips[4].name=="Vault" &&
-          rig.duration(3)==.5 && std::abs(rig.duration(4)-.8)<1e-6,"Wrong clips");
+    const auto sprint=clipNamed(rig,"Sprint"), vault=clipNamed(rig,"Vault");
+    check(rig.duration(sprint)==.5 && std::abs(rig.duration(vault)-.8)<1e-6,"Wrong clips");
     const std::array ankles{bone(rig,"AnkleR"),bone(rig,"AnkleL")};
     ca::Pose pose(rig);
     float worst=0, keys=0, floor=0, turn=0;
     unsigned contacts=0;
     constexpr unsigned rate=960, period=rate/2;
     for (unsigned tick=0;tick<rate*4;++tick) {
-        pose.sample(rig.atTick(3,tick,rate,ca::Wrap::Loop));
+        pose.sample(rig.atTick(sprint,tick,rate,ca::Wrap::Loop));
         for (unsigned foot=0;foot<2;++foot) {
             const unsigned p=(tick+foot*(period/2))%period;
             const auto& m=pose.models()[ankles[foot]];
@@ -73,7 +79,7 @@ struct Cursor {
     uint32_t loop;
     uint64_t ticks;
     ca::Time time(const ca::Rig& rig) const {
-        check(clip>=-1 && clip<5 && loop<=1,"Invalid animation trace");
+        check(clip>=-1 && (clip<0 || uint32_t(clip)<rig.clips().size()) && loop<=1,"Invalid animation trace");
         if (clip==-1) return {};
         return rig.atTick(uint32_t(clip),ticks,120,loop?ca::Wrap::Loop:ca::Wrap::Clamp);
     }
@@ -88,18 +94,20 @@ struct Sole {
     cc::Influence weights;
 };
 std::vector<Sole> feet(const cc::Character& actor) {
-    auto shape=actor.library()->mesh(cc::Character::skinMesh);
-    check(shape && shape->data && shape->data->vertices.size()==actor.influences().size(),"Missing bind geometry");
     auto joints=actor.rig().joints();
     const auto r=bone(actor.rig(),"AnkleR"), l=bone(actor.rig(),"AnkleL");
     std::vector<Sole> points;
-    for (size_t i=0;i<actor.influences().size();++i) {
-        const auto& w=actor.influences()[i];
-        const auto node=joints[w.joints.x].node;
-        if (node!=r && node!=l) continue;
-        const auto p=shape->data->vertices[i].position;
-        if (p.y>.057f) continue;
-        points.push_back({glm::vec4(p,1),w});
+    for (const auto& part:actor.parts()) {
+        auto shape=actor.library()->mesh(part.mesh);
+        check(shape && shape->data && shape->data->vertices.size()==part.vertices,"Missing bind geometry");
+        for (size_t i=0;i<part.vertices;++i) {
+            const auto& w=actor.influences()[part.firstVertex+i];
+            const auto node=joints[w.joints.x].node;
+            if (node!=r && node!=l) continue;
+            const auto p=shape->data->vertices[i].position;
+            if (p.y>.057f) continue;
+            points.push_back({glm::vec4(p,1),w});
+        }
     }
     check(points.size()>100,"Missing heel and toe data");
     return points;
@@ -118,6 +126,8 @@ void replay(const cc::Character& actor,const fs::path& path) {
     unsigned tick=0,pierced=0,lowestAt=0,blends=0,leaps=0;
     float worst=0, high=0;
     std::array<float,5> floor{};
+    const auto vault=int32_t(clipNamed(rig,"Vault"));
+    std::vector<glm::vec4> height(pose.palette().size());
     while (f.peek()!=EOF) {
         ++tick;
         uint32_t phase,course;
@@ -131,9 +141,7 @@ void replay(const cc::Character& actor,const fs::path& path) {
             pose.sample(a.time(rig),b.time(rig),weight);
             ++blends;
         }
-        if (b.clip==4) ++leaps;
-        std::array<glm::vec4,19> height;
-        check(height.size()==pose.palette().size(),"Unexpected palette");
+        if (b.clip==vault) ++leaps;
         for (size_t i=0;i<height.size();++i)
             height[i]=glm::transpose(root*pose.palette()[i])[1];
         float low=10000;
@@ -168,7 +176,9 @@ int main(int argc,char** argv) try {
 #endif
     check(argc>1,"Specify the game Assets folder and optional motion traces");
     const fs::path assets(argv[1]);
-    auto actor=cc::Character::openMotion(cc::Library::open(assets/"Game.cpack"),assets/"Game.crig");
+    auto actor=fs::exists(assets/"Game.library.json")
+        ? cc::Character::openEditable(assets/"Game.library.json",256u<<20)
+        : cc::Character::openMotion(cc::Library::open(assets/"Game.cpack"),assets/"Game.crig");
     for (int i=2;i<argc;++i) replay(*actor,fs::path(argv[i]));
     contact(actor->rig());
     return 0;

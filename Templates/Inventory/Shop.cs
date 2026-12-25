@@ -11,8 +11,10 @@ public static class Compass
 }
 public sealed partial class Screen_Inventory
 {
-    partial void Activate(ScriptContext item,GameSurface surface,int action)
+    partial void ActivateControl(ScriptContext item,GameSurface surface,string element,int action)
     {
-        if (action==1) surface.Bind("sun","Purchased");
+        if (action!=1) return;
+        if (element=="sun.equip") surface.Bind("sun","Purchased");
+        if (element=="moon.equip") surface.Bind("moon","Purchased");
     }
 }

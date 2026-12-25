@@ -1,5 +1,6 @@
 #include "Deformation.hpp"
 
+#include <Assets/Material.hpp>
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -15,9 +16,40 @@ bool inside(glm::vec3 p, Bounds box) {
 }
 } // namespace
 
+void MorphAttributes::validate(size_t vertices) const {
+    if (!vertices || (!colors.empty() && colors.size()!=vertices) ||
+        (!tangents.empty() && tangents.size()!=vertices) || additionalUV.size()%vertices ||
+        additionalUV.size()/vertices>maxVertexTextureCoordinates-2)
+        throw std::invalid_argument("Invalid morph attribute lengths");
+    for (auto color:colors)
+        if (!glm::all(glm::greaterThanEqual(color,glm::vec4(0))) ||
+            !glm::all(glm::lessThanEqual(color,glm::vec4(1))))
+            throw std::invalid_argument("Invalid morph color");
+    for (auto tangent:tangents)
+        if (tangent!=glm::vec4(0) && (!std::isfinite(glm::dot(tangent,tangent)) || std::abs(tangent.w)!=1))
+            throw std::invalid_argument("Invalid morph tangent");
+    for (auto uv:additionalUV)
+        if (!std::isfinite(uv.x) || !std::isfinite(uv.y))
+            throw std::invalid_argument("Invalid morph texture coordinates");
+}
+
+MorphAttributes DeformationLayout::MorphRange::read(const Attributes& source,uint32_t count) const {
+    MorphAttributes result;
+    if (firstTangent!=UINT32_MAX) result.tangents=std::span(source.tangents).subspan(firstTangent,count);
+    if (firstColor!=UINT32_MAX) result.colors=std::span(source.colors).subspan(firstColor,count);
+    if (stride) result.additionalUV=std::span(source.additionalUV).subspan(firstUV,size_t(count)*stride);
+    return result;
+}
+
+void DeformationLayout::MorphRange::write(Attributes& target,MorphAttributes data) const noexcept {
+    if (firstTangent!=UINT32_MAX) std::ranges::copy(data.tangents,target.tangents.begin()+firstTangent);
+    if (firstColor!=UINT32_MAX) std::ranges::copy(data.colors,target.colors.begin()+firstColor);
+    if (stride) std::ranges::copy(data.additionalUV,target.additionalUV.begin()+firstUV);
+}
+
 DeformationLayout::DeformationLayout(std::span<const Vertex> source, std::span<const uint32_t> stream,
                                      std::span<const MeshPrimitive> primitives, std::span<const uint32_t> selected,
-                                     std::span<const SkinBinding> skinning)
+                                     std::span<const SkinBinding> skinning, std::span<const MorphBinding> morphs)
     : vertices(source.size()), indices(stream.size()) {
     if (vertices > UINT32_MAX || indices > UINT32_MAX || primitives.size() > UINT32_MAX ||
         selected.empty() || selected.size() > primitives.size())
@@ -26,7 +58,7 @@ DeformationLayout::DeformationLayout(std::span<const Vertex> source, std::span<c
     parts.reserve(selected.size());
     for (const auto& primitive : primitives) {
         const auto r = primitive.range;
-        if (!r.indexCount || r.indexCount%3 || r.firstIndex > indices || r.indexCount > indices-r.firstIndex)
+        if (!validElements(primitive.topology,r.indexCount) || r.firstIndex > indices || r.indexCount > indices-r.firstIndex)
             throw std::invalid_argument("Invalid deformation index range");
         ranges.push_back(r);
     }
@@ -47,7 +79,7 @@ DeformationLayout::DeformationLayout(std::span<const Vertex> source, std::span<c
             if (!inside(v.position,bounds) || !(length > 1e-12f) || !std::isfinite(length))
                 throw std::invalid_argument("Invalid bind pose or primitive bounds");
         }
-        parts.push_back({p,low,high-low+1,r,bounds,{face.begin(),face.end()},{}});
+        parts.push_back({p,low,high-low+1,r,bounds,{face.begin(),face.end()},{},{},primitives[p].topology});
     }
     std::ranges::sort(parts,{},&Section::primitive);
     reference.assign(source.begin()+first,source.begin()+end);
@@ -60,6 +92,33 @@ DeformationLayout::DeformationLayout(std::span<const Vertex> source, std::span<c
         joints += input.jointCount;
         influences.insert(influences.end(),input.weights.begin(),input.weights.end());
     }
+    // The verified private vertex intervals bound the total storage.
+    // Size each vector once, including sparse meshes and duplicated slots.
+    size_t tangents{}, colors{}, uv{};
+    std::vector<uint8_t> referenced;
+    for (const auto& input:morphs) {
+        const auto part=std::ranges::lower_bound(parts,input.primitive,{},&Section::primitive);
+        if (part==parts.end() || part->primitive!=input.primitive || part->skin || part->morph)
+            throw std::invalid_argument("Duplicate or unknown morph section");
+        input.rest.validate(part->vertexCount);
+        auto& range=part->morph.emplace();
+        if (part->indices.size()>=part->vertexCount) {
+            referenced.assign(part->vertexCount,0);
+            for (auto index:part->indices) referenced[index-part->firstVertex]=1;
+            range.dense=std::ranges::find(referenced,0)==referenced.end();
+        }
+        if (!input.rest.tangents.empty()) range.firstTangent=uint32_t(tangents);
+        if (!input.rest.colors.empty()) range.firstColor=uint32_t(colors);
+        range.firstUV=uv;
+        range.stride=uint32_t(input.rest.additionalUV.size()/part->vertexCount);
+        tangents+=input.rest.tangents.size();
+        colors+=input.rest.colors.size();
+        uv+=input.rest.additionalUV.size();
+    }
+    attributes.tangents.resize(tangents);
+    attributes.colors.resize(colors);
+    attributes.additionalUV.resize(uv);
+    for (const auto& input:morphs) section(input.primitive)->morph->write(attributes,input.rest);
 }
 
 void DeformationLayout::validate(std::span<const Vertex> source, std::span<const uint32_t> stream) const {
@@ -100,6 +159,8 @@ void DeformationLayout::validate(std::span<const MeshPrimitive> primitives) cons
     for (size_t i = 0; i < primitives.size(); ++i)
         if (!same(primitives[i].range,ranges[i])) throw std::invalid_argument("Deformation topology mismatch");
     for (const auto& part : parts) {
+        if (primitives[part.primitive].topology!=part.topology)
+            throw std::invalid_argument("Deformation primitive type mismatch");
         const auto& b = primitives[part.primitive].bounds;
         if (part.bounds.lower != b.lower || part.bounds.upper != b.upper)
             throw std::invalid_argument("Deformation bind bounds mismatch");
@@ -128,6 +189,12 @@ void DeformationRefit::build(const DeformationLayout& layout, const TriangleHier
     std::vector<Target> targets;
     for (const auto& section : layout.sections()) {
         const auto first = uint32_t(work.size());
+        if (section.topology!=MeshTopology::Triangles) {
+            // Preserve section numbering while omitting zero-area geometry
+            // from the software triangle acceleration structure.
+            batches.push_back({first,0,section.firstVertex-layout.firstVertex(),section.vertexCount,{}});
+            continue;
+        }
         auto root = std::ranges::find_if(tree.roots,[&](const auto& r) { return same(r.mesh,section.range); });
         if (root == tree.roots.end()) throw std::invalid_argument("No hierarchy for a deformable primitive");
         auto visit = [&](auto& recurse, uint32_t i, uint32_t depth) -> void {

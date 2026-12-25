@@ -1,4 +1,5 @@
 #include "ContentFixture.hpp"
+#include "CharacterFixture.hpp"
 #include <Interop/Runtime.h>
 
 #include <Platform/PublishFile.hpp>
@@ -27,6 +28,53 @@ CosmicStamp stamp(const Owner& owner) {
     CosmicStatus status{};
     accept(cosmic_status(owner.get(),&status));
     return status.stamp;
+}
+
+// An authored child shares its controller's pose until a script detaches
+// it. Automatic player/export budgets must leave one shared rest pose
+// available for that operation, without charging each child a whole pose.
+void playbackCapacity() {
+    Fixture f;
+    const auto source=f.root/"Instances.glb";
+    write(source,character_test::instancedCharacter(true,true));
+    cc::createProject(source,f.directory,f.options);
+    auto scene=cosmic::scene::Document::load(f.scene);
+    check(scene.objects.size()==4 && scene.objects.front().mesh,"Missing grouped animation");
+    const auto controller=uint64_t(170);
+    scene.objects.front().scripts={controller};
+    auto inspect=[&](uint32_t configured,uint32_t minimum,uint32_t expected) {
+        const auto path=f.root/"Placement.scene.json";
+        write(path,scene.encode());
+        CosmicRuntime* runtime{};
+        accept(cosmic_open_character(cosmic::pathToUtf8(path).c_str(),cosmic::pathToUtf8(f.recipe).c_str(),
+                                     nullptr,64ull<<20,1,configured,&runtime));
+        Owner owner(runtime,cosmic_close);
+        const auto revision=stamp(owner);
+        uint32_t slots{};
+        cc::CharacterEstimate current{};
+        accept(cosmic_character_estimate(runtime,revision,&controller,1,nullptr,0,0,&current,&slots));
+        check(slots==minimum && current.slots==minimum,"Authored pose minimum included a future detach");
+        accept(cosmic_character_slots(runtime,revision,&controller,1,nullptr,0,&slots));
+        check(slots==expected,"Player pose budget cannot support gameplay reparenting");
+        CosmicSceneCopy* staged{};
+        accept(cosmic_export_begin(runtime,revision,&staged));
+        std::unique_ptr<CosmicSceneCopy,decltype(&cosmic_copy_close)> snapshot(staged,cosmic_copy_close);
+        uint32_t done{};
+        while (!done) accept(cosmic_copy_page(runtime,staged,&done));
+        accept(cosmic_copy_character_scripts(staged,&controller,1,nullptr,0,1));
+        accept(cosmic_copy_measure(staged,nullptr,0));
+        cc::CharacterEstimate estimate{};
+        uint32_t ordinal{};
+        accept(cosmic_copy_character_estimate(staged,&estimate,&slots,&ordinal));
+        check(!ordinal && estimate.slots==expected && estimate.controllers==current.controllers,
+              "The exported player did not reserve the planned animation poses");
+    };
+    inspect(0,1,2);
+    inspect(1,1,1); // The artist's explicit memory budget remains authoritative.
+    scene.objects[1].transform.parent=0;
+    inspect(0,2,2);
+    for (auto& object:scene.objects) if (object.mesh) object.scripts={controller};
+    inspect(0,3,3);
 }
 
 Pending load(const Owner& owner) {
@@ -134,6 +182,9 @@ void models() {
 
     auto ordinary=load(owner);
     accept(cosmic_load_prepare(ordinary.get()));
+    CosmicModelBudget empty{1};
+    check(cosmic_load_model_budget(ordinary.get(),&empty) && !empty.previousPayloadBytes,
+          "A normal reload exposed a pending model budget");
     check(cosmic_load_commit_model(owner.get(),stamp(owner),ordinary.get(),Publication::apply,&attempt) &&
           !attempt.calls,"Model publisher used by normal reload");
 
@@ -144,6 +195,14 @@ void models() {
         input.stage=place.c_str();
         CosmicPrefab* result{};
         accept(cosmic_load_prepare_model(job.get(),&input,&attempt.info,&result));
+        CosmicModelBudget budget{};
+        accept(cosmic_load_model_budget(job.get(),&budget));
+        check(budget.previousPayloadBytes==assets.payloadBytes && budget.payloadBytes>=assets.payloadBytes &&
+              budget.payloadBytes<=budget.cookedBytes && budget.resourceBytes<=budget.resourceCapacity &&
+              budget.chartBytes<=budget.chartCapacity && budget.chartCapacity==cc::LoadStats::chartCapacity &&
+              budget.resourceCapacity==cc::LoadStats::resourceCapacity && budget.geometryStreams &&
+              budget.pixelStreams && cosmic_load_model_budget(job.get(),nullptr)!=0,
+              "The proposed model did not report the candidate library's admission charges");
         return Assembly(result,cosmic_prefab_close);
     };
     const auto unedited=currentKey(owner);
@@ -319,6 +378,40 @@ void cached() {
           && !next,"Cached a runtime pack");
 }
 
+void playArtwork() {
+    Fixture f;
+    const auto initial=f.create();
+    auto owner=open(f);
+    const auto published=currentKey(owner);
+    auto idle=[](void*,const CosmicCall*) -> int32_t { return 0; };
+    accept(cosmic_play(owner.get(),stamp(owner),idle,nullptr));
+    const auto before=currentKey(owner);
+    const auto at=stamp(owner);
+    write(f.source/f.texture,image(red));
+    auto artwork=load(owner);
+    accept(cosmic_load_prepare(artwork.get()));
+    accept(cosmic_load_commit(owner.get(),at,artwork.get()));
+    const auto preview=currentKey(owner);
+    check(preview.assets!=before.assets && std::ranges::equal(preview.document,before.document) &&
+          currentKey(owner).assets==preview.assets,"Play artwork invalidated the scene or reused a cached frame");
+    CosmicLibraryInfo info{};
+    accept(cosmic_library_info(owner.get(),&info));
+    check(std::equal(initial->digest().bytes.begin(),initial->digest().bytes.end(),info.digest),
+          "Play preview published a source revision");
+    CosmicSnapshot* snapshot{};
+    accept(cosmic_freeze(owner.get(),at,&snapshot));
+    Frozen frozen(snapshot,cosmic_snapshot_close);
+    accept(cosmic_stop(owner.get(),at));
+    const auto restored=currentKey(owner);
+    check(restored.assets!=preview.assets && std::ranges::equal(restored.document,published.document),
+          "Restored project retained the preview key or changed authored data");
+    const auto scene=f.root/"Preview.scene.json";
+    accept(cosmic_write_snapshot(frozen.get(),cosmic::pathToUtf8(scene).c_str(),cosmic::pathToUtf8(f.pack).c_str()));
+    check(std::ranges::equal(preview.document,cc::Digest::compute(read(scene)).bytes) &&
+          cc::Library::open(f.pack)->digest()!=initial->digest(),
+          "Stopping Play changed the frozen preview or its document identity");
+}
+
 void exercise() {
     Fixture f;
     const auto initial = f.create();
@@ -431,7 +524,9 @@ void exercise() {
 
 int main() {
     try {
+        playbackCapacity();
         cached();
+        playArtwork();
         exercise();
         models();
         std::cout << "Model staging, publication, cancellation, placement and reopen passed\n";

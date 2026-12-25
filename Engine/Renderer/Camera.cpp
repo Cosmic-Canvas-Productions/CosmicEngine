@@ -15,11 +15,7 @@ bool finite(glm::vec3 v) {
 } // namespace
 
 bool CameraPose::valid() const {
-    if (!(verticalFovRadians > 0 && verticalFovRadians < std::numbers::pi_v<float>)) return false;
-    // The projected frustum is normalized in float. Even if the focal
-    // length itself fits, its squared length must also be representable.
-    const auto focal = 2.f/verticalFovRadians;
-    if (!std::isfinite(focal*focal)) return false;
+    if (!projection.valid(verticalFovRadians)) return false;
     const auto d = target-eye;
     const auto d2 = glm::dot(d,d), up2 = glm::dot(up,up);
     if (!(d2 > 1e-20f && up2 > 1e-20f && std::isfinite(d2) && std::isfinite(up2))) return false;
@@ -28,12 +24,24 @@ bool CameraPose::valid() const {
 }
 
 CameraFrame::CameraFrame(const CameraPose& pose, float ratio, float orthographicHeight)
-    : eye(pose.eye), fov(pose.verticalFovRadians), aspect(ratio), halfHeight(orthographicHeight*.5f) {
-    if (!pose.valid()) throw std::invalid_argument("Invalid camera pose, field of view or up vector");
+    : eye(pose.eye), range(pose.projection), fov(pose.verticalFovRadians), aspect(ratio) {
+    if (orthographicHeight != 0) {
+        if (!(orthographicHeight>0 && std::isfinite(orthographicHeight)))
+            throw std::invalid_argument("Invalid orthographic height");
+        range.orthographicHeight = orthographicHeight;
+    }
+    if (!pose.valid() || !range.valid(fov))
+        throw std::invalid_argument("Invalid camera pose, projection or up vector");
+    if (!(aspect>0 && std::isfinite(aspect))) throw std::invalid_argument("Invalid camera aspect");
     tangent = std::tan(.5f*fov);
+    // Keep both authored half-extents visible. Extra space is distributed
+    // symmetrically on the unconstrained axis, with no aspect distortion.
+    const float fit = range.aspectRatio > aspect ? range.aspectRatio/aspect : 1.f;
+    halfHeight = range.orthographicHeight*(.5f*fit);
+    tangent *= fit;
     if (!(aspect > 0 && std::isfinite(1.f/tangent) && std::isfinite(aspect*tangent) &&
           std::isfinite(1.f/(aspect*tangent)))) throw std::invalid_argument("Invalid perspective camera aspect or scale");
-    if (orthographicHeight != 0 && !(halfHeight > 0 && std::isfinite(aspect*halfHeight) &&
+    if (range.orthographicHeight != 0 && !(halfHeight > 0 && std::isfinite(aspect*halfHeight) &&
         std::isfinite(1.f/halfHeight) && std::isfinite(1.f/(aspect*halfHeight))))
         throw std::invalid_argument("Invalid orthographic height");
     view = glm::lookAt(eye,pose.target,pose.up);
@@ -46,10 +54,16 @@ CameraFrame::CameraFrame(const CameraPose& pose, float ratio, float orthographic
 }
 
 glm::mat4 CameraFrame::viewProjection(bool reverseZ) const {
-    const auto z0 = reverseZ ? farPlane : nearPlane, z1 = reverseZ ? nearPlane : farPlane;
+    const auto z0 = reverseZ ? farClip() : nearClip(), z1 = reverseZ ? nearClip() : farClip();
     auto projection = orthographic() ?
         glm::ortho(-aspect*halfHeight,aspect*halfHeight,-halfHeight,halfHeight,z0,z1) :
         glm::perspective(fov,aspect,z0,z1);
+    // Use the fitted half-height directly. Converting a very wide
+    // fitted gate to a float angle and back can round to pi.
+    if (!orthographic()) {
+        projection[0][0]=1.f/(aspect*tangent);
+        projection[1][1]=1.f/tangent;
+    }
     projection[1][1] *= -1;
     const auto matrix = projection*view;
     for (int i = 0; i < 4; ++i)
@@ -61,7 +75,7 @@ glm::mat4 CameraFrame::viewProjection(bool reverseZ) const {
 std::optional<ScreenPoint> CameraFrame::project(glm::vec3 world) const {
     auto v = world-eye;
     const float z = glm::dot(forward,v);
-    if (!(z >= nearPlane && z <= farPlane) || !finite(v)) return {};
+    if (!(z >= nearClip() && z <= farClip()) || !finite(v)) return {};
     glm::vec2 xy{glm::dot(right,v)/aspect,glm::dot(down,v)};
     auto uv = xy*(.5f/(orthographic() ? halfHeight : tangent*z))+.5f;
     if (!std::isfinite(uv.x) || !std::isfinite(uv.y)) return {};
@@ -82,7 +96,7 @@ glm::vec3 CameraFrame::ray(glm::vec2 uv) const {
 }
 
 glm::vec3 CameraFrame::unproject(ScreenPoint point) const {
-    if (!(point.depth > 0 && std::isfinite(point.depth))) throw std::invalid_argument("Invalid camera depth");
+    if (!((point.depth > 0 || (point.depth == 0 && orthographic())) && std::isfinite(point.depth))) throw std::invalid_argument("Invalid camera depth");
     const auto v = imageVector(point.uv);
     const auto world = orthographic() ? eye+v+forward*point.depth : eye+v*point.depth;
     if (!finite(world)) throw std::invalid_argument("Unprojected coordinate exceeds camera range");

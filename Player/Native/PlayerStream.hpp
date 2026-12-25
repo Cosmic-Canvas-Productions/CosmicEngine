@@ -24,8 +24,9 @@ class PlayerStream final {
         std::atomic<bool> analysed{};
         bool finished{}; // owner only
         Pending(const content::LevelAssetsPtr& next, const content::LevelAssetsPtr& active,
-                uint64_t limit, std::stop_token stop)
-            : upload(next,limit,stop), source(active), cancel(stop) {}
+                uint64_t limit, std::stop_token stop,const content::IndexedMotion* motion,content::MotionView::Slots moving,
+                content::TexturePolicy textures)
+            : upload(next,limit,stop,motion,moving,textures), source(active), cancel(stop) {}
     };
     struct Readers {
         JobScheduler scheduler;
@@ -46,6 +47,11 @@ public:
         friend class PlayerStream;
         content::StreamPack pack;
         std::shared_ptr<Readers> readers;
+        std::shared_ptr<const content::IndexedMotion> animation;
+        std::shared_ptr<const scene::MotionPlan> moving;
+        content::TexturePolicy textures;
+        uint64_t motionBytes;
+        uint32_t slots;
         content::LevelAssetsPtr source, next;
         uint64_t payloadLimit, uploadLimit;
         SurfacePlan surfaces;
@@ -61,10 +67,21 @@ public:
     };
 
     PlayerStream(scene::Session& scene, content::StreamPack store, uint64_t stagingLimit,
-                 uint64_t deviceLimit, uint64_t preloadLimit, unsigned workers, uint32_t resumeOrdinal);
+                 uint64_t deviceLimit, uint64_t preloadLimit, unsigned workers, uint32_t resumeOrdinal,
+                 std::span<const uint8_t> routes={},std::shared_ptr<const content::CharacterMotion> sourceRig={},
+                 uint32_t reserve=0);
+    uint32_t configureAnimation(const scene::Document& scene,std::span<const scene::AssetId> controllers,
+                                uint32_t capacity,uint64_t solverBytes);
+    void configureMotion(const scene::Session& scene,content::MotionView::Slots plan);
+    bool animated() const noexcept { return bool(rig); }
+    uint32_t slots() const noexcept { return characterSlots; }
     // A fixed binding has no level reads in flight. Material lights
     // can still own the geometry pages after dropping the selection.
     uint64_t payloadBytes() const noexcept { return active ? active->usage().residentBytes : pack.activeBytes(); }
+    std::span<const content::ImageLight> imageLights() const noexcept {
+        if (active) return active->imageLights();
+        return fixedLights;
+    }
     const content::StreamPack& store() const noexcept { return pack; }
     uint64_t deviceLimit() const noexcept { return gpuLimit; }
 
@@ -82,9 +99,16 @@ public:
 
 private:
     content::StreamPack pack;
+    std::vector<uint8_t> routes;
     std::shared_ptr<Readers> readers;
+    std::shared_ptr<const content::CharacterMotion> rig;
+    std::shared_ptr<const content::IndexedMotion> animation;
+    std::shared_ptr<const scene::MotionPlan> moving=std::make_shared<const scene::MotionPlan>();
+    uint32_t characterSlots;
     content::LevelAssetsPtr active;
+    std::vector<content::ImageLight> fixedLights;
     const uint64_t uploadLimit, gpuLimit;
+    const content::TexturePolicy textures; // Entry scene configures the shared pool for every level.
     std::optional<content::LevelView> view;
     std::optional<content::LevelUpload> restoredUpload;
     uint32_t restoring;

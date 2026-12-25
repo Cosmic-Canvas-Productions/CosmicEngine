@@ -1,0 +1,20 @@
+private static readonly ClipKey[] keys=[__States__];
+    private static readonly AnimationClipReference[] actions=[__Actions__];
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<CharacterInfo,ClipKey[]> resolved=new();
+    private ClipKey[] states=[];
+    __JointBase__
+
+    // Only the immutable library determines these slots. Pooled instances
+    // and concurrent actors share the same resolved transition table.
+    private static ClipKey[] ResolveActions(CharacterInfo rig)
+    {
+        var clips=Array.ConvertAll(actions,rig.ResolveClip);
+        return Array.ConvertAll(keys,key=>key.Clip<0 ? key : key with {Clip=clips[key.Clip]});
+    }
+
+    private void BindActions(ScriptContext item)
+    {
+        var rig=item.Animation.Character ?? throw new InvalidOperationException("This timeline needs an animated model.");
+        __ResolveJoints__
+        states=resolved.GetValue(rig,ResolveActions);
+    }

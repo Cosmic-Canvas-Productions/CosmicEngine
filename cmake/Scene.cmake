@@ -8,8 +8,12 @@ add_library(CosmicScene STATIC
     Engine/Scene/Document.hpp Engine/Scene/Document.cpp Engine/Scene/Json.h Engine/Scene/AssetIds.hpp
     Engine/Core/RigidBody.h Engine/Core/BodyRules.hpp
     Engine/Scene/Body.hpp Engine/Scene/Body.cpp
+    Engine/Scene/MeshMotion.hpp Engine/Scene/MeshMotion.cpp Engine/Scene/MotionJson.h
+    Engine/Scene/Particles.hpp Engine/Scene/ParticleJson.h
     Engine/Scene/ScriptFields.cpp
-    Engine/Scene/Prefab.hpp Engine/Scene/Prefab.cpp Engine/Scene/BranchCopy.h
+    Engine/Scene/InstanceAttributes.hpp Engine/Scene/InstanceAttributes.cpp Engine/Scene/InstanceJson.h
+    Engine/Core/AttributeFormat.hpp
+    Engine/Scene/Prefab.hpp Engine/Scene/Prefab.cpp Engine/Scene/BranchCopy.h Engine/Scene/Placement.h
     Engine/Scene/AssetCatalog.hpp Engine/Scene/AssetCatalog.cpp Engine/Scene/VisualBounds.hpp
     Engine/Scene/VisualBoundsIndex.hpp
     Engine/Scene/Session.hpp Engine/Scene/Session.cpp Engine/Scene/ScriptSchema.cpp
@@ -61,6 +65,10 @@ if(COSMIC_BUILD_TESTS)
     add_test(NAME scene.prefabEdits COMMAND CosmicMeasurePrefabs --check)
     set_tests_properties(scene.prefabEdits PROPERTIES LABELS cpu TIMEOUT 120)
     cosmic_scene_test(document SceneDocument)
+    if(WIN32)
+        cosmic_scene_test(publish-directory PublishDirectory)
+        set_tests_properties(scene.publish-directory PROPERTIES TIMEOUT 15)
+    endif()
     cosmic_scene_test(session SceneSession)
     cosmic_scene_test(level SceneLevel)
     cosmic_scene_test(population ScenePopulation)
@@ -77,9 +85,9 @@ if(COSMIC_BUILD_TESTS)
     target_sources(CosmicScriptAllocationsTests PRIVATE Engine/Interop/ScriptWorld.cpp)
     # Pass a real Unicode path through the command line even when the
     # engine checkout is ASCII. The C bridge receives the path as UTF-8.
-    set(orbit_fixture "${CMAKE_CURRENT_BINARY_DIR}/TestData/Orbit Î©")
-    configure_file(Samples/Games/Orbit/Orbit.assets.json "${orbit_fixture}/Orbit.assets.json" COPYONLY)
-    cosmic_scene_test(catalog SceneCatalog "${orbit_fixture}/Orbit.assets.json")
+    set(bridge_fixture "${CMAKE_CURRENT_BINARY_DIR}/TestData/Bridge Ω")
+    configure_file(Templates/Gallery.json "${bridge_fixture}/Bridge.assets.json" COPYONLY)
+    cosmic_scene_test(catalog SceneCatalog "${bridge_fixture}/Bridge.assets.json")
     if(COSMIC_MANAGED)
         add_executable(CosmicGameOverlayTests Tests/GameOverlay.cpp)
         target_link_libraries(CosmicGameOverlayTests PRIVATE Cosmic::Scene Cosmic::Canvas)
@@ -93,8 +101,8 @@ if(COSMIC_BUILD_TESTS)
         target_include_directories(CosmicScriptBridgeTests PRIVATE Engine)
         target_link_libraries(CosmicScriptBridgeTests PRIVATE CosmicNative)
         cosmic_warnings(CosmicScriptBridgeTests)
-        configure_file(Samples/Games/Orbit/Orbit.scene.json "${orbit_fixture}/Orbit.scene.json" COPYONLY)
-        add_test(NAME scene.bridge COMMAND CosmicScriptBridgeTests "${orbit_fixture}/Orbit.scene.json")
+        configure_file(Tests/Fixtures/Bridge.scene.json "${bridge_fixture}/Bridge.scene.json" COPYONLY)
+        add_test(NAME scene.bridge COMMAND CosmicScriptBridgeTests "${bridge_fixture}/Bridge.scene.json")
         set_tests_properties(scene.bridge PROPERTIES TIMEOUT 60 LABELS cpu)
         add_executable(CosmicSaveBridgeTests Tests/SaveBridge.c)
         target_compile_features(CosmicSaveBridgeTests PRIVATE c_std_17)
@@ -117,7 +125,8 @@ endif()
 if(COSMIC_SCENE_ONLY)
     return()
 endif()
-add_library(CosmicSceneRenderer STATIC Engine/Scene/Publication.hpp Engine/Scene/Publication.cpp)
+add_library(CosmicSceneRenderer STATIC Engine/Scene/Publication.hpp Engine/Scene/Publication.cpp
+    Engine/Scene/InstanceCapture.hpp Engine/Scene/InstanceCapture.cpp)
 add_library(Cosmic::SceneRenderer ALIAS CosmicSceneRenderer)
 target_link_libraries(CosmicSceneRenderer PUBLIC CosmicScene CosmicRenderer)
 cosmic_warnings(CosmicSceneRenderer)

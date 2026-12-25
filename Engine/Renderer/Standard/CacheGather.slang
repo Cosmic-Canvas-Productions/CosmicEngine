@@ -4,17 +4,17 @@
 #include "DirectionProposal.slang"
 #endif
 
-float4 inspectCache(float3 direction) {
-    float2 clip = cameraInterval(object.viewProjection[3].xyz,direction);
-    RayContact hit = traceSurface(object.eyeTime.xyz, direction, clip.x, clip.y, surfaceMask);
+float4 inspectCache(float3 origin, float3 direction) {
+    float2 clip = cameraInterval(cameraForward(),direction);
+    RayContact hit = traceSurface(origin,direction,clip.x,clip.y,surfaceMask);
     if (!hit.valid()) return float4(0,0,0,1);
     float kind = materials[drawPackets[hit.packet].z].y;
     if (kind != 0 && !sheetKind(kind)) return float4(0.06,0.16,0.6,1);
-    uint index = findCard(hit, object.eyeTime.xyz + direction * hit.t, direction);
+    uint index = findCard(hit, origin + direction * hit.t, direction);
     if (index == invalidCard) return float4(1,0,1,1);
     SurfaceSample texel = surfaceSamples[index];
     if (camera.debug == 18) return float4(0.08,0.66,0.42,1);
-    if (camera.debug == 19) return float4(unpackDiffuse(texel.diffuse),1);
+    if (camera.debug == 19) return float4(cardDiffuse(texel),1);
     float3 value = directLighting(texel,index) + outgoing[index].rgb;
     if (camera.debug == 20) value = directLighting(texel,index);
     if (camera.debug == 21) value = outgoing[index].rgb;
@@ -24,7 +24,8 @@ float4 inspectCache(float3 direction) {
 
 #include "CacheComposite.slang"
 
-float3 sampleGlossy(float3 origin, float3 direction, float rough, inout SampleSequence rng, out float distance);
+float3 sampleIncident(float3 origin, float3 direction, bool broad, float rough, inout SampleSequence rng,
+                      out float distance, bool cameraRay, uint route, out uint next);
 
 // Broad response times projected cosine, before division by pi. The
 // filtered path demodulates by integratedDiffuse after the ray sum.
@@ -42,69 +43,122 @@ float oppositeChance(float3 total, float3 back) {
 }
 
 float oppositeChance(SurfaceBRDF s, float rough) {
-    if (!thinSheet(s) || s.weave.y <= 0) return 0;
+    if (!thinSheet(s) || backWeight(s) <= 0) return 0;
     SheetAlbedo a = sheetAlbedo(s,rough,false);
     return oppositeChance(a.front+a.back,a.back);
 }
 
+[noinline]
+bool mirrorProposal(SurfaceBRDF s, float3 face, bool coat, inout SampleSequence rng,
+                    out float3 l, out float3 weight) {
+    weight = 0;
+    SurfaceBRDF selected = coat ? coatLobe(s) : s;
+    float2 u = nextPair(rng);
+    selected = reflectionComponent(selected,u);
+    l = sampleGGX(selected,u);
+    float nl = saturate(dot(selected.n,l));
+    if (nl <= 0 || dot(face,l) <= 0) return false;
+    // The projected GGX lobe and VNDF sampling PDF contain the same
+    // distribution term. Only Fresnel and the masking ratio survive.
+    float nv = selected.nv;
+    float gv = projectedWidth(selected,selected.v,nv);
+    float gl = projectedWidth(selected,l,nl);
+    float3 h = (selected.v+l)*rsqrt(max(dot(selected.v+l,selected.v+l),1e-10));
+    float vh = saturate(dot(selected.v,h));
+    float3 f = coat ? float3(dielectricFresnel(vh,grid[0].filmRecycle.w))
+                    : (1-s.weave.x)*surfaceFresnel(selected,vh)*sheenUnderlying(s,nl);
+    weight = f * (nl*(nv+gv)/max(nl*gv+nv*gl,1e-8));
+    return true;
+}
+
+[noinline]
 float3 sampleMirror(float3 origin, SurfaceBRDF s, float3 face, float rough, bool coat,
                     inout SampleSequence rng, out float distance) {
     distance = 0;
-    SurfaceBRDF selected = coat ? coatLobe(s) : s;
-    float3 l = visibleReflection(selected, nextPair(rng));
-    float nl = saturate(dot(selected.n,l));
-    if (nl <= 0 || dot(face,l) <= 0) return 0;
-    // The projected GGX lobe and VNDF sampling PDF contain the same
-    // distribution term. Only Fresnel and the masking ratio survive.
-    float nv = selected.nv, a2 = selected.alphaSquared;
-    float gv = sqrt(nv*nv*(1-a2) + a2);
-    float gl = sqrt(nl*nl*(1-a2) + a2);
-    float3 h = (s.v+l)*rsqrt(max(dot(s.v+l,s.v+l),1e-10));
-    float vh = saturate(dot(s.v,h));
-    float3 f = coat ? float3(dielectricFresnel(vh,grid[0].filmRecycle.w))
-                    : (1-s.weave.x)*(s.f0+(1-s.f0)*pow(1-vh,5.0));
-    float3 weight = f * (nl*(nv+gv)/max(nl*gv+nv*gl,1e-8));
-    return weight * sampleGlossy(origin,l,rough,rng,distance);
+    float3 l, weight;
+    if (!mirrorProposal(s,face,coat,rng,l,weight)) return 0;
+    uint ignored;
+    return weight * sampleIncident(origin,l,false,rough,rng,distance,false,0,ignored);
 }
 
-float4 cacheLighting(float2 pixel, float3 p, float3 face, float3 n, float4 base, float4 surface, float z) {
-    float kind = round(surface.w * 255);
-    float4 direct = shadeSurface(p, face, n, base, surface.x, surface.y, kind, z, 1, true, pixel, false, loadFilm(surface.z));
-    if (kind == 2) return direct;
-    RayMaterial mat = {face, n, base.rgb, clamp(surface.x, 0.08, 1), surface.y, uint(kind), loadFilm(surface.z)};
-    if (kind == 1) {
-        mat.rough = 0.12;
-        mat.albedo = 0;
-        mat.metal = 0;
+[noinline]
+float4 cacheLighting(float2 pixel, float3 p, float3 face, float3 n, float4 base, float4 surface, float z,
+                     float occlusion, float4 reflectance, SurfaceLayer clear = (SurfaceLayer)0,
+                     bool pane=false, float2 response=0) {
+    float3 v = towardCamera(object.eyeTime.xyz,p);
+    float4 direct = 0;
+    SurfaceBRDF s = (SurfaceBRDF)0;
+    float rough = 0, opposite = 0;
+    if (!pane) {
+        float kind = round(surface.w * 255);
+        direct = shadeSurface(p,face,n,base,surface.x,surface.y,kind,z,1,true,pixel,false,
+                              loadFilm(surface.z),1,reflectance,clear);
+        if (kind == 2) return direct;
+        RayMaterial mat = {face, n, base.rgb, clamp(surface.x, 0.08, 1), surface.y, uint(kind), loadFilm(surface.z),
+                           float4(0,0,0,occlusion),reflectance,clear};
+        if (kind == 1) {
+            mat.rough = 0.12;
+            mat.albedo = 0;
+            mat.metal = 0;
+        }
+        if (dot(v, mat.n) <= 0.0001) mat.n = face;
+        s = rayBRDF(mat,v);
+        rough = mat.rough;
+        opposite = oppositeChance(s,rough);
     }
-    float3 v = normalize(object.eyeTime.xyz - p);
-    if (dot(v, mat.n) <= 0.0001) mat.n = face;
-    SurfaceBRDF s = rayBRDF(mat, v);
-    float3 origin = rayStart(p, face);
-    SampleSequence rng = sequenceAt(uint2(pixel), camera.cacheIteration, 783);
+    float3 origin = rayStart(p,face);
+    SampleSequence rng = sequenceAt(uint2(pixel),pane ? camera.phase : camera.cacheIteration,pane ? 8213u : 783u);
+    uint route = 0;
     float3 indirect = 0;
-    float opposite = oppositeChance(s,mat.rough);
-    for (uint j = 0; j < 4; ++j) {
-        bool film = s.wet > 0 && nextPair(rng).x < s.wet;
-        bool reverse = opposite > 0 && nextPair(rng).x < opposite;
-        float3 l = cosineDirection(film ? s.coat : (reverse ? -s.n : s.n),nextPair(rng));
-        if (dot(reverse ? -face : face,l) <= 0) continue;
-        float cosine = lerp(saturate(dot(s.n,l)),saturate(dot(s.coat,l)),s.wet);
-        cosine = reverse ? opposite*saturate(-dot(s.n,l)) : (1-opposite)*cosine;
-        float3 weight = diffuseDirectionWeight(s,l)/max(cosine,1e-8);
-        float3 start = reverse ? rayStart(p,-face) : origin;
-        indirect += weight * incidentRadiance(start,l,camera.pointCount,false,rng);
+    // Camera panes visit every reflected branch. Other overlays draw four
+    // cosine samples followed by substrate, water and clearcoat mirrors.
+    // These estimators share transport but keep their original sequence,
+    // layer weights and camera-specific filtering.
+    [loop] for (uint j=0; j < (pane ? paneRouteCount : 7u); ++j) {
+        bool broad = !pane && j<4;
+        float3 l, weight, start = origin;
+        float width = rough;
+        bool valid = true;
+        if (pane) {
+            l = reflect(-v,face);
+            weight = 1;
+        } else if (broad) {
+            bool film = s.wet > 0 && nextPair(rng).x < s.wet;
+            bool reverse = opposite > 0 && nextPair(rng).x < opposite;
+            l = cosineDirection(film ? s.coat : (reverse ? -s.n : s.n),nextPair(rng));
+            if (dot(reverse ? -face : face,l) <= 0) continue;
+            float cosine = lerp(saturate(dot(s.n,l)),saturate(dot(s.coat,l)),s.wet);
+            cosine = reverse ? opposite*saturate(-dot(s.n,l)) : (1-opposite)*cosine;
+            weight = diffuseDirectionWeight(s,l)/max(cosine,1e-8);
+            start = reverse ? rayStart(p,-face) : origin;
+        } else {
+            if (j==4) indirect *= 0.25;
+            if ((j==4 && s.wet>=1) || (j==5 && s.wet<=0) || (j==6 && s.clear.amount<=0)) continue;
+            width = j==4 ? rough : j==5 ? grid[0].film.z : s.clear.rough;
+            SurfaceBRDF selected = j==6 ? clearLobe(s) : s;
+            valid = mirrorProposal(selected,face,j==5,rng,l,weight);
+        }
+        // An invalid clearcoat direction still attenuates lower layers.
+        float distance;
+        float3 contribution = 0;
+        uint next = 0;
+        if (valid) contribution = weight * sampleIncident(start,l,broad,width,rng,distance,pane,route,next);
+        if (pane) {
+            indirect += contribution;
+            if (next==0) break;
+            route = next;
+        } else if (broad) indirect += contribution;
+        else if (j==6) indirect = lerp(indirect,contribution,clearWeight(s.clear,s.v));
+        else indirect += (j==4 ? 1-s.wet : s.wet)*contribution;
     }
-    indirect *= 0.25;
-    float distance;
-    if (s.wet < 1) indirect += (1-s.wet) * sampleMirror(origin,s,face,mat.rough,false,rng,distance);
-    if (s.wet > 0) indirect += s.wet * sampleMirror(origin,s,face,grid[0].film.z,true,rng,distance);
-    return float4(cameraColor(direct.rgb + exposed(indirect)), z);
+    if (pane) return paneBlend(response,exposed(indirect));
+    return float4(cameraColor(direct.rgb + exposed(indirect*occlusion)), z);
 }
 
 // The camera can resolve individual cache texels in a flat reflection.
 // Interpolate the indirect field only. Keep the actual hit material,
 // direct visibility and the receiver's measured surface normal sharp.
+[noinline]
 float3 filteredIrradiance(RayContact hit, float3 p, float3 face, float3 fallback, bool cameraRay) {
     uint4 map = cardMap[hit.packet];
     if (map.x == invalidCard) return fallback;
@@ -112,31 +166,35 @@ float3 filteredIrradiance(RayContact hit, float3 p, float3 face, float3 fallback
     uint axis = (axisBits >> ((hit.triangle & 15)*2)) & 3;
     uint projection = map.x+axis*5;
     InstanceData instance = instances[drawPackets[hit.packet].y];
+    if (!instanceHasInverse(instance)) return fallback;
     float3x3 inverse = transpose((float3x3)instance.normal);
     bool paired = asfloat(map.w) < 0;
     float density = abs(asfloat(map.w));
     float3 center = mul(instance.world,float4(0,0,0,1)).xyz;
-    float3 local = cardPoint(hit,map.y,mul(inverse,p-center))*density;
+    float3x3 world = (float3x3)instance.world;
+    float3 local = mul(inverse,p-center);
+    if (!cardPoint(hit,map.y,world,inverse,local)) return fallback;
+    local *= density;
     float2 uv = axis == 0 ? local.yz : axis == 1 ? local.zx : local.xy;
     // A mirror seen through a pane resolves individual samples. A glossy
     // footprint also integrates over reflected directions, so gather only
     // the nearest four cells there.
     int2 first = int2(floor(uv-0.5)) - (cameraRay ? 1 : 0);
-    float3 localFace = normalize(mul(face,(float3x3)instance.world));
+    float3 localFace = frameNormal(mul(face,world));
     float3 sum = 0, albedo = 0;
     float total = 0;
     // Depth layers inside a cell are independent. Compare the projected
     // tangent plane and orientation before touching the radiance buffer.
     [loop] for (int j = 0; j < (cameraRay ? 16 : 4); ++j) {
         int2 cell = first + (cameraRay ? int2(j&3,j>>2) : int2(j&1,j>>1));
-        uint list = cardLayers(projection,cell);
+        uint2 list = cardLayers(projection,cell);
         float best = 0;
         uint selected = invalidCard;
-        for (uint k = 0; k < (list >> 24); ++k) {
-            uint offset = (list & 0x00ffffff) + k;
+        for (uint k = 0; k < list.y; ++k) {
+            uint offset = list.x + k;
             uint address = receiverBase(map) + (paired ? offset*2 : offset);
             SurfaceSample texel = surfaceSamples[address];
-            if ((texel.diffuse & uncoveredTexel) != 0) continue;
+            if (texel.diffuse==uncoveredTexel) continue;
             float facing = dot(face,cardNormal(texel.normals));
             if (paired && facing < 0) { ++address; facing = -facing; }
             if (facing < 0.9) continue;
@@ -159,8 +217,9 @@ float3 filteredIrradiance(RayContact hit, float3 p, float3 face, float3 fallback
     return total > 1e-5 ? sum/max(0.025*total,albedo) : fallback;
 }
 
+[noinline]
 float3 glossyReceiver(RadiancePath path, float cameraDistance, float rough,
-                      inout SampleSequence rng, out float distance, bool cameraRay) {
+                      inout SampleSequence rng, out float distance, bool cameraRay, bool broad) {
     RayContact hit = path.hit;
     distance = path.distance + hit.t;
     float3 origin = path.origin;
@@ -169,27 +228,32 @@ float3 glossyReceiver(RadiancePath path, float cameraDistance, float rough,
     float3 p = origin + hit.t * direction;
     uint address = findCard(hit, p, direction);
     float3 value = 0;
-    if (rough >= 0.48) {
+    // A broad incident cone can still see a directional retroreflector.
+    // Test the sampled weight so zero texels retain the ordinary cache.
+    bool detailed = !broad && rough < 0.48;
+    RayMaterial material = (RayMaterial)0;
+    [branch] if (detailed || directionalMaterial(hit)) {
+        float spread = 2 * camera.texel.y / length(object.viewProjection[1].xyz);
+        float footprint = spread*cameraDistance + max(spread,rough*rough*0.08)*distance;
+        material = rayMaterial(hit,direction,clamp(footprint,0.00001,0.25));
+        detailed = detailed || material.clear.retroreflection > 0;
+    }
+    if (!detailed) {
 #ifdef COSMIC_SHORT_GATHER
         distance = -1;
         return 0;
 #else
         if (address != invalidCard)
-            value = directLighting(surfaceSamples[address],address) + outgoing[address].rgb + cacheSolarReflection(surfaceSamples[address], direction);
+            value = cachedRadiance(hit,address,direction,false);
         else value = fallbackLight(hit, p, direction, camera.pointCount, rng) + pathEmission(path);
 #endif
     } else {
-        // Glossy hits see the actual FBX texture and direct visibility.
-        // Retain only the low-frequency indirect illumination of the card.
-        // Carry the incident pixel cone to the reflection and expand it
-        // over the second segment as in the reference integrator.
-        float spread = 2 * camera.texel.y / length(object.viewProjection[1].xyz);
-        float footprint = spread*cameraDistance + max(spread,rough*rough*0.08)*distance;
-        RayMaterial material = rayMaterial(hit,direction,clamp(footprint,0.00001,0.25));
+        // Evaluate the source textures and direct visibility at the hit.
+        // Retain only low-frequency indirect illumination from the card.
         if (material.kind == 5 || material.kind == 2) return pathResult(path,pathEmission(path,cameraRay),rng);
         SurfaceBRDF b = rayBRDF(material, -direction);
         if (sideMatches(b,material.face,solarAxis()) && grid[0].photometry.x > 0)
-            value += beamVisibility(rayStart(p,incidentFace(material.face,solarAxis())),solarAxis(),150) * solarTint() * grid[0].photometry.x * weatherTransmission(p) * evaluateDirect(b, solarAxis(),sourceCap()) * pathBeam(p, solarAxis(), 150);
+            value += beamColor(rayStart(p,incidentFace(material.face,solarAxis())),solarAxis(),rayReach()) * solarTint() * grid[0].photometry.x * weatherTransmission(p) * evaluateDirect(b, solarAxis(),sourceCap()) * pathBeam(p, solarAxis(), rayReach());
         float3 local = offscreenLights(b, p, material.face, camera.pointCount, rng, false);
 #ifdef COSMIC_SHORT_GATHER
         if (local.r < 0) {
@@ -210,6 +274,8 @@ float3 glossyReceiver(RadiancePath path, float cameraDistance, float rough,
             if (sheetCard(texel)) mean += unpackDiffuse(texel.specular);
             irradiance = indirect / max(mean,0.025);
             if (cameraRay || rough < 0.15) irradiance = filteredIrradiance(hit,p,material.face,irradiance,cameraRay);
+        } else if (retroWeight(b) > 0) {
+            value += directionalSky(b,p,material.face,rng)*material.lighting.a;
         } else {
             // A missing chart still gets one sky ray. Split the azimuth
             // interval by reflected and transmitted energy, then remap
@@ -227,28 +293,31 @@ float3 glossyReceiver(RadiancePath path, float cameraDistance, float rough,
             float3 face = sign*material.face;
             float3 l = cosineDirection(sign*b.n,uv);
             if (dot(face,l) > 0)
-                irradiance = beamVisibility(rayStart(p,face),l,150) * skyValue(l) * pathBeam(p,l,150);
+                irradiance = beamColor(rayStart(p,face),l,rayReach()) * skyValue(l) * pathBeam(p,l,rayReach());
         }
-        value += irradiance * weight;
+        value += irradiance * weight * material.lighting.a + material.lighting.rgb;
     }
     return pathResult(path,value,rng);
 }
 
-float3 sampleGlossy(float3 origin, float3 direction, float rough, inout SampleSequence rng, out float distance) {
+[noinline]
+float3 sampleIncident(float3 origin, float3 direction, bool broad, float rough, inout SampleSequence rng,
+                      out float distance, bool cameraRay, uint route, out uint next) {
 #ifdef COSMIC_SHORT_GATHER
+    next = 0;
     RadiancePath path = (RadiancePath)0;
     path.origin = origin;
     path.direction = direction;
     path.transmittance = 1;
-    path.hit = traceSurface(origin,direction,0.0001,150,transportMask);
-    if (path.hit.pane) {
+    path.hit = traceSurface(origin,direction,0.0001,rayReach(),transportMask);
+    if (path.hit.pane || transmissionPacket(path.hit.packet)) {
         distance = -1;
         return 0;
     }
 #else
-    RadiancePath path = followPanes(origin,direction,rng);
+    RadiancePath path = followPanes(origin,direction,rng,cameraRay,route,next);
 #endif
-    return glossyReceiver(path,length(origin-object.eyeTime.xyz),rough,rng,distance,false);
+    return glossyReceiver(path,length(origin-object.eyeTime.xyz),rough,rng,distance,cameraRay,broad);
 }
 
 // Separate direct and indirect passes keep the visibility rays from
@@ -277,7 +346,10 @@ bool gatherMaterial(float4 position, out float3 p, out float3 face, out SurfaceB
     float4 normals = normalImage.Load(coord);
     float3 n = decodeNormal(normals.xy);
     face = decodeNormal(normals.zw);
-    s = makeBRDF(p, face, n, baseImage.Load(coord).rgb, properties, rough);
+    float4 base=baseImage.Load(coord);
+    float4 reflectance=loadReflectance(coord);
+    SurfaceLayer clear=loadInterface(coord);
+    s = makeBRDF(p, face, n, base.rgb, properties, rough,reflectance,clear);
 #ifdef COSMIC_BASE_GATHER
     // Surfaces with either layer were excluded above.
     s.wet = 0;
@@ -326,7 +398,7 @@ int probeBudget(int2 tile, int2 extent, uint step) {
     if (any(prev < 0) || any(prev >= 1)) return 0;
     int3 q = int3(min(int2(prev*extent),extent-1),0);
     float4 guide = previousGuide.Load(q);
-    float expected = clip.w/h.w;
+    float expected = parallelCamera() ? lerp(grid[0].cameraClip.y,grid[0].cameraClip.x,clip.z/clip.w) : clip.w/h.w;
     if (guide.w < 6 || abs(guide.x-expected) > expected*0.05) return 0;
     float4 d = previousDiffuse.Load(q);
     float mean = brightness(d.rgb);
@@ -587,43 +659,57 @@ LightSamples gatherWork(float4 position, bool burst, bool reduced) {
     }
     spec *= (1 - s.wet) / float(rays);
 #endif
+    // Invoke the same transport kernel for substrate, water and clearcoat.
+    // The sample sequence and guide distances stay independent for each.
+    uint specularRays=0;
 #ifndef COSMIC_BROAD_GATHER
-    // Narrow sheets send this part to the paired reflection pass.
-    // Broad variants can exclude the secondary reflection integrator.
-    if ((separate && s.wet < 1) || s.wet > 0) {
-        uint specularRays = camera.history == 0 ? (camera.raySamples == 4 ? 3u : 2u) : (s.wet > 0 ? max(1u,rays / 2) : 1);
-        for (uint j = 0; j < specularRays; ++j) {
-            uint index = (camera.phase == 0 ? 0 : (camera.phase - 1) * specularRays + 3) + j;
-            uint seed = 1483;
+    if ((separate && s.wet<1) || s.wet>0)
+        specularRays=camera.history==0 ? (camera.raySamples==4 ? 3u : 2u) : (s.wet>0 ? max(1u,rays/2) : 1);
+#endif
+    uint passes=specularRays+uint(s.clear.amount>0);
+    [loop] for (uint j=0;j<passes;++j) {
+        bool clearPass=j==specularRays;
+        uint index=(camera.phase==0 ? 0 : (camera.phase-1)*specularRays+3)+j;
+        uint seed=1483;
 #ifndef COSMIC_BASE_GATHER
-            // A wet pixel can alternate between one and two reflection
-            // samples. Tying the index to that varying count would repeat
-            // an earlier burst when the phase doubled. Advance the first
-            // stream every frame and keep an independent second stream.
-            if (adaptive && camera.phase > 6 && s.wet > 0) {
-                index = camera.phase + 2;
-                if (j != 0) seed = 0x5ca49d13u;
-            }
-#endif
-            SampleSequence rng = sequenceAt(uint2(position.xy), index, seed);
-            float hitDistance = 0;
-            if (separate && s.wet < 1)
-                spec += (1-s.wet) * sampleMirror(start,s,face,rough,false,rng,hitDistance) / float(specularRays);
-#if !defined(COSMIC_BASE_GATHER) && (!defined(COSMIC_SHORT_GATHER) || defined(COSMIC_COAT_GATHER))
-            if (s.wet > 0) {
-                dryDistance += hitDistance;
-                spec += s.wet * sampleMirror(start,s,face,grid[0].film.z,true,rng,hitDistance) / float(specularRays);
-            }
-#endif
-#ifdef COSMIC_SHORT_GATHER
-            if (hitDistance < 0) return deferred;
-#endif
-            distance += hitDistance;
+        // Adaptive water alternates between one and two samples. Advance
+        // the first stream every frame and keep an independent second one.
+        if (adaptive && camera.phase>6 && s.wet>0) {
+            index=camera.phase+2;
+            if (j!=0) seed=0x5ca49d13u;
         }
-        distance /= float(specularRays);
-        dryDistance /= float(specularRays);
-    }
 #endif
+        SampleSequence rng=sequenceAt(uint2(position.xy),clearPass ? camera.phase : index,clearPass ? 5187u : seed);
+        float hitDistance=0;
+        uint lobes=1;
+#if !defined(COSMIC_BASE_GATHER) && (!defined(COSMIC_SHORT_GATHER) || defined(COSMIC_COAT_GATHER))
+        if (!clearPass && s.wet>0) lobes=2;
+#endif
+        [loop] for (uint lobe=0;lobe<lobes;++lobe) {
+            bool water=lobe==1;
+            if (!clearPass && !water && !(separate && s.wet<1)) continue;
+            if (water) dryDistance+=hitDistance;
+            SurfaceBRDF selected=clearPass ? clearLobe(s) : s;
+            float width=clearPass ? s.clear.rough : water ? grid[0].film.z : rough;
+            float3 mirror=sampleMirror(start,selected,face,width,water,rng,hitDistance);
+#ifdef COSMIC_SHORT_GATHER
+            if (hitDistance<0) return deferred;
+#endif
+            if (clearPass) {
+                float weight=clearWeight(s.clear,s.v);
+                irradiance*=1-weight;
+                spec=lerp(spec,mirror,weight);
+                distance=lerp(distance,hitDistance,weight);
+            } else spec+=(water ? s.wet : 1-s.wet)*mirror/float(specularRays);
+        }
+        if (!clearPass) {
+            distance+=hitDistance;
+            if (j+1==specularRays) {
+                distance/=float(specularRays);
+                dryDistance/=float(specularRays);
+            }
+        }
+    }
     LightSamples result;
 #ifdef COSMIC_SHEET_MIRROR
     result.diffuse = 0; // The earlier pass already published this pixel's diffuse result.
@@ -684,7 +770,7 @@ bool movingPenumbra(float2 pixel, inout bool reduce) {
 }
 
 // Project along the unchanged sun axis. A clear cell excludes every
-// changed caster at both endpoints, including the full disk at 150 m.
+// changed caster at both endpoints, including the full disk at maximum reach.
 bool staticSunReceiver(float3 p, float2 pixel) {
     uint start = object.materialIndex;
     // A panning view can cross a penumbra even on a static receiver.
@@ -737,13 +823,13 @@ float4 gatherDirectPS(float4 position : SV_Position) : SV_Target {
         bool potential;
         float3 side = dry ? face : incidentFace(face,solarAxis());
         sunVis = sourceVisibility(rayStart(p,side),solarAxis(),radius,
-                                  150,rotation,solarSamples,potential,adaptiveBudget() && solarTravel() < .002,
+                                  rayReach(),rotation,solarSamples,potential,adaptiveBudget() && solarTravel() < .002,
                                   0u,dry ? face : 0);
         // Carry the classification to reprojection in the sign of the
         // raw scalar. Use a distinct zero marker to survive FP16 storage.
         if (fixedSun) sunVis = sunVis > 0 ? -sunVis : -2;
     }
-    uint2 mask = clusterMask(p, object.viewProjection);
+    uint cell = lightCell(p,object.viewProjection);
     uint samples = camera.history == 0 ? 2 : max(camera.raySamples / 2, 1u);
     float mergeBelow = 0;
     if (adaptiveBudget() && camera.phase > 6 && !any(grid[0].moving.xy != 0))
@@ -751,7 +837,7 @@ float4 gatherDirectPS(float4 position : SV_Position) : SV_Target {
     float3 lamps = 0;
     for (uint j = 0; j < samples; ++j) {
         uint index = (camera.phase == 0 ? 0 : 2 + samples * (camera.phase - 1)) + j;
-        lamps += resampleLights(s, p, face, mask, uint2(position.xy), index, rays > 1, false, mergeBelow);
+        lamps += resampleLights(s,p,face,cell,sourceCount(),uint2(position.xy), index, rays > 1, false, mergeBelow);
     }
     lamps /= float(samples);
     return float4(min(exposed(lamps),65504), sunVis);

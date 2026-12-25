@@ -26,9 +26,10 @@ struct Parameters {
     float radius;
     uint32_t phase;
     VkExtent2D extent;
-    uint32_t maxLevel;
+    uint32_t maxLevel, orthographic;
+    glm::vec2 clip;
 };
-static_assert(sizeof(Parameters) == 92 && offsetof(Parameters, extent) == 80);
+static_assert(sizeof(Parameters) == 104 && offsetof(Parameters, extent) == 80);
 
 } // namespace
 
@@ -117,12 +118,15 @@ void AmbientOcclusion::initializeHistory(VkCommandBuffer cmd, const Image& curre
 }
 
 void AmbientOcclusion::build(VkCommandBuffer cmd, VkExtent2D extent, const AmbientTargets& targets,
-                             const glm::mat4& camera) const {
+                             const glm::mat4& camera, CameraProjection projection) const {
     const auto inverse = glm::inverse(camera);
     VkExtent2D source = extent;
     for (uint32_t i = 0; i < targets.levels.size(); ++i) {
         const VkExtent2D dest{std::max(1u, extent.width >> i), std::max(1u, extent.height >> i)};
-        const Reduction constants{{inverse[2][3], inverse[3][3]}, radius, uint32_t(i == 0), source, dest};
+        const auto parallel=projection.orthographicHeight>0;
+        const auto depth=parallel ? glm::vec2(projection.nearClip,projection.farClip) :
+                                    glm::vec2(inverse[2][3],inverse[3][3]);
+        const Reduction constants{depth, radius, i ? 0u : (parallel ? 2u : 1u), source, dest};
         if (i) prepareSample(cmd, targets.pyramid.handle, i - 1, rg::Access::ColorWrite);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pyramidLayout, 0, 1, &targets.inputs[i], 0, nullptr);
         vkCmdPushConstants(cmd, pyramidLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(constants), &constants);
@@ -133,9 +137,11 @@ void AmbientOcclusion::build(VkCommandBuffer cmd, VkExtent2D extent, const Ambie
 
 void AmbientOcclusion::draw(VkCommandBuffer cmd, VkExtent2D extent, VkPipelineLayout scene, VkDescriptorSet set,
                             const View& view, uint32_t phase, VkPipeline pipeline, VkImageView output) const {
-    const float tangent = glm::tan(view.verticalFovRadians * 0.5f);
+    const auto aspect = float(extent.width)/extent.height;
+    const auto span = view.imageHalfHeight(aspect);
     const Parameters parameters{glm::lookAt(view.eye, view.target, view.up),
-        {tangent * float(extent.width) / float(extent.height), -tangent}, radius, phase, extent, levelCount(extent) - 1};
+        {span * view.cameraAspect(aspect),-span}, radius, phase, extent, levelCount(extent)-1,
+        uint32_t(view.orthographicHeight>0),{view.nearClip,view.farClip}};
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, scene, 2, 1, &set, 0, nullptr);
     vkCmdPushConstants(cmd, scene, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
                        0, sizeof(parameters), &parameters);

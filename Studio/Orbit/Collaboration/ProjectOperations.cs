@@ -12,7 +12,7 @@ internal sealed record ExportPlan(string Name,string Revision,string Sources,boo
     string EditLevelId,StreamEstimate? StreamingCosts,GameAnimation? Animation=null,string? AudioHash=null,
     WindowsProfile? Profile=null,string? SettingsDigest=null,string? Problem=null)
 {
-    public GameStreaming? StreamingDefaults=>Packed && Animation==null && Levels>0 ? GameStreaming.Default : null;
+    public GameStreaming? StreamingDefaults=>Packed ? GameStreaming.Default : null;
 }
 internal sealed record ExportReceipt(string Directory,string Name,string Revision,string Sources,string Manifest,
     int Files,long Bytes,bool Packed,bool Physics,double Milliseconds,GameStreaming? Streaming,GameAnimation? Animation=null,string? AudioHash=null,
@@ -81,7 +81,7 @@ internal sealed partial class OrbitAgent
         {
             var edit=Session.Tools.EditLevels(ProjectGame.Id,change.State.Revision,change.Version);
             var disk=await Task.Run(()=>ProjectGame.ReadLevel(edit,change.Id).Scene,cancel);
-            await Session.Placements.Remember(disk,call.provenance);
+            await Session.Placements.Remember(disk,call.provenance,change.Id);
         }
         return new(change.Id.ToString(),change.State.Revision,change.Version,null,change.Warning!=null);
     }

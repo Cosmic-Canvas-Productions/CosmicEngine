@@ -127,6 +127,16 @@ double convert(uint32_t hz,uint32_t tone,bool quiet=false) {
           info.sourceFrames==hz/4 && info.floating,"Sample count drift");
     auto result=Clip::wave(input);
     auto frames=result.samples();
+    WaveDecoder decoder(input);
+    std::vector<float> pieces(frames.size());
+    for (uint32_t start=0;start<info.frames;) {
+        const auto count=std::min(info.frames-start,137u);
+        decoder.read(start,std::span(pieces).subspan(2*start,2*count));
+        start+=count;
+    }
+    check(std::ranges::equal(pieces,frames),"A conversion block boundary changed PCM");
+    reject([&]{decoder.read(info.frames,std::span(pieces).first(2));});
+    reject([&]{decoder.read(0,std::span(pieces).first(3));});
     std::vector<float> errors;
     errors.reserve(info.frames);
     for (uint32_t i=0;i<info.frames;++i) {

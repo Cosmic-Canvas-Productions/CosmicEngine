@@ -4,6 +4,15 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <DisableRuntimeMarshalling>true</DisableRuntimeMarshalling>
   </PropertyGroup>
+  <PropertyGroup>
+    <CosmicBundleOrbit Condition="'$(CosmicBundleOrbit)' == '' and !Exists('../../Samples/Games/Orbit/Orbit.csproj')">false</CosmicBundleOrbit>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(CosmicBundleOrbit)' != 'false'">
+    <AssemblyMetadata Include="Cosmic.Sample" Value="Orbit" />
+    <AssemblyMetadata Include="Cosmic.Sample.Scene" Value="Assets/Observatory.scene.json" />
+    <AssemblyMetadata Include="Cosmic.Sample.Catalog" Value="Assets/Orbit.assets.json" />
+    <AssemblyMetadata Include="Cosmic.Sample.Scripts" Value="Orbit.dll" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../Engine/Scripting/Cosmic.csproj" />
     <!-- Copy the bundled sample for the default player. A built game has

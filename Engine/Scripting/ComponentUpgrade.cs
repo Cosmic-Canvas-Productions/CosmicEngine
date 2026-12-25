@@ -78,7 +78,7 @@ public sealed partial class SaveSnapshot
             else output.AppendUnchanged(record);
         }
         cancellation.ThrowIfCancellationRequested();
-        return new(output.Finish(),changes);
+        return new(output.Finish().ForRestore(Options),changes);
     }
 }
 

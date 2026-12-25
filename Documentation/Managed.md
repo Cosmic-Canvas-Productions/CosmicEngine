@@ -78,9 +78,15 @@ Use a frame between 1 and the number of frames in the run. The player starts pre
 
 Temporal history can make the final images differ when the installation frames differ even if every world matrix matches. Use the same input sequence, camera, rendering options, hardware and driver when comparing captures. Keep the blocking option out of frame-time benchmarks.
 
+### Player worker limits
+
+Add `--workers 1` through `--workers 64` to a Player launch or authored capture. Exported games accept the same option, including `--verify-build --workers 2` and `--verify-startup --workers 2`. The default is four. `--verify` repeats the run with the requested limit. Use `--diagnostics` to see the configured scene and content limits.
+
+The limit includes the calling thread and applies per worker team. Content loading and indexed prefetch use at most eight lanes. Motion and [scene jobs](GameplayScene.md#query-and-compute-in-batches) can use fewer lanes for small workloads or on machines with fewer processors. Rendering, physics, audio and image encoding have separate scheduling policies. `--film-workers` controls image writers independently. Managed hosts set `workerLimit` when opening a project and read `Project.WorkerLimit` to see the configured value.
+
 ### Player controls
 
-The [controls and replay guide](Actions.md) covers `[assembly: GameAction(...)]`, rebinding, keyboard, mouse, gamepad, headless commands and MCP. These are the defaults. The left stick and D-pad also control movement. The player uses the first available gamepad.
+The [controls and replay guide](Actions.md) covers `[assembly: GameAction(...)]`, rebinding, keyboard, mouse, gamepad, headless commands and MCP. These are the Orbit and Meridian defaults. The first assigned gamepad controls movement with the left stick or D-pad. A game can route up to eight local players.
 
 | Key | Action |
 | --- | --- |
@@ -90,9 +96,11 @@ The [controls and replay guide](Actions.md) covers `[assembly: GameAction(...)]`
 | F5 | Reload the imported library in Meridian |
 | F7 or Pause | Pause or resume. Space also works if the game has no binding for it. |
 | F6 | Advance one 120 Hz tick while paused |
-| Esc | Exit |
+| Esc | Exit unless the game consumes Escape |
 
-Use `--bindings FILE` to replace physical controls by name. `--record NEW.creplay` saves the fixed-tick input stream and expected world fingerprint. `--replay FILE` drives the player offscreen to the exact final tick and checks the result. It determines its own duration. Preserve the corresponding scene, assets and scripts separately.
+Use `--bindings FILE` to replace physical controls by name. Export profiles can select the monitor, fullscreen mode, initial size, developer keys, Escape behavior and catch-up limit. See [window policy](Actions.md#select-the-window-policy). Choose `--workers N` between 1 and 64 to set the simulation worker budget.
+
+`--record NEW.creplay` saves logical input and game checks. Use `--seed N` to supply a reproducible seed. `--replay FILE` drives the game to the recorded final tick. Keep the matching game build, art and any starting checkpoint. See [replay checks](Actions.md#check-the-same-game-state) for the read-only resume options and custom gameplay checks.
 
 For a repeatable offscreen run, use a new filename. Fifteen frames advance 60 ticks. The final image above uses these settings.
 
@@ -105,6 +113,8 @@ $player = '.\out\Managed\bin\Cosmic.Player\release\Cosmic.Player.exe'
 `--verify` independently replays the selected trusted scripts and input using a headless project. It checks the tick count and a digest over every element of every world matrix. Script side effects can occur twice. `--window-check` uses a hidden window and injects movement, pause, a single step and resume through SDL. Supply at least six frames. `--raster` disables ray tracing. The [measurement guide](CoreEvidence.md) distinguishes offscreen submission from presentation.
 
 ## Attach a component
+
+For querying the running world, editing components and managing spawned actors, see [gameplay scene access](GameplayScene.md).
 
 To edit per-object settings without recompiling the script, see [script components](ScriptComponents.md). It includes a working C# example, inspector commands and matching MCP edits. Cosmic only persists fields the script author has exposed with a stable numeric ID.
 
@@ -128,9 +138,9 @@ public sealed class Spinner : Behaviour
 }
 ```
 
-Add `"scripts": ["7001"]` to an object in a copy of the scene or supply the ordered IDs with `scene_scripts`. Run the player with `--scene PATH --scripts PATH_TO_TRUSTED_DLL`. The specified assembly replaces the default Orbit assembly, so it must provide all components used by that scene. To experiment in the sample project, add the class to `Samples/Games/Orbit`, rebuild with `-Player` and open your own scene copy. The launcher accepts a scene file dragged onto [PlayOrbit.cmd](../PlayOrbit.cmd).
+Add `"scripts": ["7001"]` to an object in a copy of the scene or supply the ordered IDs with `scene_scripts`. Run the player with `--scene PATH --scripts PATH_TO_TRUSTED_DLL`. The specified assembly replaces the default Orbit assembly, so it and its [trusted component libraries](ScriptComponents.md#reusable-components-and-typed-settings) must provide all components used by that scene. To experiment in the sample project, add the class to `Samples/Games/Orbit`, rebuild with `-Player` and open your own scene copy. The launcher accepts a scene file dragged onto [PlayOrbit.cmd](../PlayOrbit.cmd).
 
-**Only run assemblies you trust.** With the procedural provider the player loads the bundled Orbit assembly by default. Imported scenes only run components from an explicitly supplied assembly. The headless tools load no game code unless `--scripts` is supplied. Assemblies run with the privileges of the launching process. There is no script sandbox, execution time limit, live assembly replacement, package resolver for external script dependencies or isolation from arbitrary script side effects. A scene contains IDs, never a path that tells the host to load an assembly.
+**Only run assemblies you trust.** With the procedural provider the player loads the bundled Orbit assembly by default. Imported scenes run components from an explicitly supplied game build and its verified dependencies. The headless tools load game code when `--scripts` is supplied. Assemblies run with the privileges of the launching process, with no script sandbox or execution time limit. A scene stores IDs. The host chooses which game to load.
 
 ### Execution contract
 
@@ -216,11 +226,12 @@ The base server offers [28 tools](../Tests/Managed/Checks/McpChecks.cs), includi
 
 | Purpose | Tools |
 | --- | --- |
-| Inspect | `scene_status`, `scene_list`, `scene_get`, `scene_script_types`, `scene_script_fields`, `scene_asset_users` |
+| Inspect | `scene_status`, `scene_list`, `scene_get`, `scene_script_types`, `scene_script_fields`, `scene_asset_users`, `scene_environment` |
 | With a catalog | `scene_assets`, `scene_reload_assets` |
 | With a catalog and preview enabled | `scene_preview` |
 | Structure and selection | `scene_create`, `scene_create_batch`, `scene_group`, `scene_duplicate`, `scene_select`, `scene_delete` |
 | Edit | `scene_position`, `scene_reparent`, `scene_transform_batch`, `scene_components`, `scene_scripts`, `scene_rename` |
+| Lighting | `scene_set_environment`, `scene_set_light_profile` |
 | Edit settings with trusted scripts | `scene_set_script_fields`, `scene_set_script_fields_batch` |
 | History | `scene_undo`, `scene_redo` |
 | Simulation | `play_begin`, `play_step`, `play_end` |
@@ -254,11 +265,15 @@ When placing imported meshes, a creation row may use `{"name":"Dial","importedMe
 
 Ask `scene_script_fields` for the `script` ID and an optional object `id`. A loaded script returns the numeric field IDs, types, names and available ranges. If no assembly is loaded, use an attached object's ID to read its saved values. A field without an override will take its initializer during play. For a new field ID or type, see [lossless migration](ScriptComponents.md#change-a-saved-field). Schema inspection does not run constructors.
 
-Use the current revision and the full `values` array for `scene_set_script_fields`. Use `scene_set_script_fields_batch` for 1–1,024 attachments. Both commands replace the selected lists. Omitted values revert to the script's defaults. `scene_create_batch` can set fields and create cross-references in one action using `targetIndex`. See [complete examples](ScriptComponents.md).
+Use the current revision and the full `values` array for `scene_set_script_fields`. Use `scene_set_script_fields_batch` for up to 262,144 attachments within the document and undo budgets. Both commands replace the selected lists. Omitted values revert to the script's defaults. `scene_create_batch` can set fields and create cross-references in one action using `targetIndex`. See [complete examples](ScriptComponents.md).
 
 To inspect a live component, ask for its `observations` in `scene_script_fields`. During play, supply the current revision, object and script to `play_observe`. The response contains the declared readings. It leaves the revision unchanged. For example, the [dispatch controller](Switchyard.md#inspect-a-decision) reports the time to the next switch, remaining decisions and score. Only the script can change these values. See [live component state](ScriptComponents.md#read-live-component-state).
 
 ### Creating objects together
+
+To inspect lighting, pass the current revision to `scene_environment`. Read `settings` for the effective values and `saved` to see whether the scene has authored settings. Pass `revision` and a sparse `values` object to `scene_set_environment`. Colors and directions use three numbers. Pass `reset: true` without `values` to remove authored environment settings.
+
+For lamps, `scene_get` includes `components.light.profile`. Pass `revision`, object `id`, `innerRadians`, `outerRadians` and `moving` to `scene_set_light_profile`. Use half angles from zero through π/2, with inner smaller than outer. Two zeros select a point light. Only set `create` to true to add a lamp. Omitting `profile` in a `scene_components` replacement preserves the existing lamp's beam and mobility.
 
 Use `scene_create_batch` to add 1–1,024 objects as a single undo action. Request `scene_status`, then supply its `revision` and an `objects` array. The [starter example](../Tools/ManagedKit/AddMoon.json) is a ready-to-use array for Observatory. It adds a turquoise moon and a gilt ring, both parented to the scripted pivot in the third row.
 

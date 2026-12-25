@@ -8,7 +8,10 @@ namespace cosmic::failure {
 // report after exit. No handler, file I/O, untrusted text or pointers cross
 // this boundary. The mapping is optional and never opened by the MCP tools.
 enum class Phase : uint32_t {
-    Started=1, Completed, Failed, Sample, Warning, Error, Submitted, DeviceLost, Adapter, Driver, Retry, Subframe
+    None=0,
+#define COSMIC_JOURNAL_PHASE(symbol,label) symbol,
+#include "FailureLayout.inc"
+#undef COSMIC_JOURNAL_PHASE
 };
 inline constinit std::atomic_bool connected{};
 inline bool enabled() noexcept { return connected.load(std::memory_order_relaxed); }

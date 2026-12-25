@@ -196,6 +196,20 @@ internal static partial class Checks
                     File.Exists(checkpoint) && copy.Digest==SceneStorage.Read(destination).Scene.Digest,"Original or recovery data changed.");
                 await pane.Save(false);
                 Require(game.ReadScript(name).Text.Contains("private unsaved draft"),"Reviewed recovery save failed.");
+                var renamed=At("Moved.cs.txt");
+                var source=Path.Combine(game.Root,name);
+                File.Move(source,renamed);
+                try
+                {
+                    await pane.Restore(checkpoint);
+                    Require(pane.Detached && pane.Dirty && pane.Input.Text.Contains("private unsaved draft") &&
+                        !File.Exists(source),"A renamed source prevented independent draft recovery.");
+                    string restored=At("Recovered.cs.txt");
+                    await pane.SaveRecovered(restored);
+                    Require(!pane.Dirty && File.ReadAllText(restored)==pane.Input.Text && File.Exists(checkpoint) &&
+                        !File.Exists(source),"Recovered text overwrote the missing source or lost the private draft.");
+                }
+                finally {File.Move(renamed,source);}
                 File.WriteAllText(At("Restored.json"),JsonSerializer.Serialize(new{initial,copy,checkpoint,digest,
                     after=game.ReadScript(name).Digest,destination},Json));
                 Console.WriteLine("Passed interrupted scene and script recovery, explicit save as a separate document and preservation of original recovery bytes.");

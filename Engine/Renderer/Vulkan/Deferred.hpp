@@ -3,8 +3,20 @@
 #include "FrameGraph.hpp"
 
 namespace cosmic::vk {
+class CameraPrimitives;
 
-RenderPath choosePath(const Device& device, Geometry geometry, ShaderPair shaders, RendererOptions options);
+RenderPath choosePath(VkPhysicalDevice gpu, VkFormat depthFormat, bool primitiveId, const Geometry& geometry,
+                      const ShaderPair& shaders, const RendererOptions& options);
+inline bool traceStorage(const VkPhysicalDeviceLimits& limits, const Geometry& geometry, bool software) {
+    const uint32_t minimumBuffers = software ? 13 : 11;
+    constexpr uint32_t rayImages = Device::materialImages+Device::visibilityImages+1;
+    return limits.maxPerStageDescriptorStorageBuffers >= minimumBuffers &&
+           limits.maxDescriptorSetStorageBuffers >= minimumBuffers &&
+           limits.maxPerStageDescriptorSampledImages >= rayImages &&
+           limits.maxDescriptorSetSampledImages >= rayImages &&
+           geometry.vertices.size_bytes() <= limits.maxStorageBufferRange &&
+           geometry.indices.size_bytes() <= limits.maxStorageBufferRange && geometry.vertices.size() <= UINT32_MAX;
+}
 VkDescriptorSetLayout createDeferredLayout(Device& device, bool visibility);
 
 // Named per-submission camera inputs. Keep the CPU view state independent
@@ -22,6 +34,7 @@ struct DeferredView {
     float solarTravel, shutter, renderScale;
     glm::uvec4 pose;
     bool textureAges;
+    const CameraPrimitives* cameraPrimitives{};
 };
 
 // A slot owns its bindings, transform history snapshot and packet table until
@@ -42,6 +55,8 @@ private:
     bool ambient{};
     size_t capacity{};
     uint64_t sceneId{}, revision{};
+    uint32_t cameraRows{};
+    bool primary{};
 };
 
 } // namespace cosmic::vk

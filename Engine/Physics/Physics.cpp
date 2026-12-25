@@ -1,9 +1,11 @@
 #include "Physics.h"
 #include "Collision.hpp"
+#include "Assembly.hpp"
 #include "SphereBox.hpp"
 #include "ShapeQueries.hpp"
 #include "StepBuffers.hpp"
 #include "CapsuleMotion.hpp"
+#include "SweptSensors.hpp"
 
 #include <Jolt/RegisterTypes.h>
 #include <Jolt/Core/Factory.h>
@@ -22,6 +24,7 @@
 #include <bit>
 #include <cstdarg>
 #include <cstdio>
+#include <cstring>
 #include <exception>
 #include <limits>
 #include <memory>
@@ -34,18 +37,33 @@ namespace cosmic::physics {
 thread_local char error[512]{};
 thread_local uint64_t errorObject{};
 thread_local uint32_t errorCommand{UINT32_MAX};
+thread_local CosmicPhysicsBudgetInfo errorBudget{};
 
 template<class Operation>
 int32_t checked(Operation&& op) noexcept {
     error[0] = 0;
     errorObject = 0;
     errorCommand = UINT32_MAX;
+    errorBudget = {};
     try { op(); return COSMIC_PHYSICS_OK; }
     catch (const Failure& failure) {
         errorObject = failure.object;
         if (failure.object)
             std::snprintf(error,sizeof(error),"Object %llu. %s",static_cast<unsigned long long>(failure.object),failure.text);
         else std::snprintf(error,sizeof(error),"%s",failure.text);
+        errorBudget=failure.budget;
+        if (errorBudget.exhausted) {
+            const size_t size=std::strlen(error);
+            const auto tick=static_cast<unsigned long long>(errorBudget.tick);
+            const auto needed=static_cast<unsigned long long>(errorBudget.required);
+            const auto* state=errorBudget.terminal ? " World stopped." : "";
+            if (needed)
+                std::snprintf(error+size,sizeof(error)-size,". Tick %llu. Capacity %u, needed at least %llu.%s",
+                              tick,errorBudget.capacity,needed,state);
+            else
+                std::snprintf(error+size,sizeof(error)-size,". Tick %llu. Capacity %u.%s",
+                              tick,errorBudget.capacity,state);
+        }
         return failure.code;
     }
     catch (const std::exception& failure) { std::snprintf(error,sizeof(error),"%s",failure.what()); }
@@ -185,9 +203,12 @@ public:
     }
 };
 
-JPH::BodyCreationSettings definition(const CosmicBody& b, PrimitiveCache& shapes) {
+JPH::BodyCreationSettings definition(const CosmicBody& b,PrimitiveCache& shapes,const Layers& layers) {
     constexpr JPH::EMotionType motions[]{JPH::EMotionType::Static,JPH::EMotionType::Kinematic,JPH::EMotionType::Dynamic};
-    JPH::BodyCreationSettings s(shapes.find(b),vector(b.position),rotation(b.rotation),motions[b.motion],Layers::encode(b));
+    JPH::RefConst<JPH::Shape> complex;
+    if (b.shape>COSMIC_CAPSULE) complex=buildGeometry(b,shapes);
+    const auto* geometry=complex ? complex.GetPtr() : shapes.find(b);
+    JPH::BodyCreationSettings s(geometry,vector(b.position),rotation(b.rotation),motions[b.motion],layers.encode(b));
     s.mUserData = b.object;
     s.mFriction = b.friction;
     s.mRestitution = b.restitution;
@@ -204,18 +225,22 @@ JPH::BodyCreationSettings definition(const CosmicBody& b, PrimitiveCache& shapes
         s.mAngularDamping = b.angularDamping;
         s.mGravityFactor = b.gravityFactor;
         s.mAllowSleeping = !(b.flags & COSMIC_NO_SLEEP);
-        if (b.flags & COSMIC_CONTINUOUS) s.mMotionQuality = JPH::EMotionQuality::LinearCast;
+        if ((b.flags & COSMIC_CONTINUOUS) && !s.mIsSensor) s.mMotionQuality = JPH::EMotionQuality::LinearCast;
         if (b.flags & COSMIC_LOCK_ROTATION)
             s.mAllowedDOFs = JPH::EAllowedDOFs::TranslationX | JPH::EAllowedDOFs::TranslationY | JPH::EAllowedDOFs::TranslationZ;
     }
     return s;
 }
 
-enum class Pending : uint8_t { None, Motion, Suspend, Resume };
+enum class Pending : uint8_t { None, Motion, Suspend, Resume, Drive, Restore, RestoreMotion, Release };
 struct Slot {
-    const JPH::Body* body{};
+    JPH::Body* body{};
     uint32_t flags{};
+    bool dynamic{};
     Pending pending{};
+    // Only read while validating this batch. The caller owns the commands.
+    const CosmicPhysicsCommand* placement{};
+    void clear() { pending=Pending::None; placement=nullptr; }
 };
 
 // A shape can overlap many edits in the same tick. Gather each sleeping
@@ -260,6 +285,9 @@ class Simulation {
     std::unique_ptr<JPH::JobSystem> pool;
     JPH::PhysicsSystem solver;
     std::vector<Slot> slots;
+    JointTable joints;
+    SweptSensors sensors;
+    bool refreshJoints{};
     Neighbours nearby;
     std::vector<JPH::BodyID> batch;
     uint32_t presentMovers{}, retired{};
@@ -298,35 +326,72 @@ class Simulation {
             require(suspend == body.IsInBroadPhase(),"Body is already in the requested state",id);
             require(bounded(c.value,100000) && unit(c.rotation),"Invalid body placement",id);
             entry.pending = suspend ? Pending::Suspend : Pending::Resume;
+            entry.placement = &c;
             return;
         }
         require(entry.pending != Pending::Suspend &&
-                (entry.pending == Pending::Resume || body.IsInBroadPhase()),"Body is suspended",id);
-        if (c.op == COSMIC_KINEMATIC_TARGET) {
-            require(entry.pending != Pending::Resume,"Move a resumed kinematic body on the following tick",id);
-            require(body.IsKinematic() && bounded(c.value,100000) && unit(c.rotation),"Invalid kinematic target",id);
-            const auto displacement = vector(c.value)-body.GetPosition();
-            const auto turn = rotation(c.rotation)*body.GetRotation().Conjugated();
-            require(displacement.Length() <= maxLinear*settings.deltaSeconds &&
-                    2*std::atan2(turn.GetXYZ().Length(),std::abs(turn.GetW())) <= maxAngular*settings.deltaSeconds,"Kinematic target exceeds the speed limit",id);
-            entry.pending = Pending::Motion;
+                (entry.placement || body.IsInBroadPhase()),"Body is suspended",id);
+        if (c.op == COSMIC_RESTORE_DRIVE || c.op==COSMIC_RESTORE_MOTION) {
+            require(entry.dynamic && entry.pending==Pending::Resume,
+                    "Restore velocities immediately after resuming a dynamic body",id);
+            const CosmicVector3 angular{c.rotation.x,c.rotation.y,c.rotation.z};
+            require(speed(c.value,maxLinear) && speed(angular,maxAngular) && c.rotation.w==0 &&
+                    (!(entry.flags&COSMIC_LOCK_ROTATION) || cosmic::body::stationary(angular)),"Invalid saved velocity",id);
+            entry.pending=c.op==COSMIC_RESTORE_DRIVE ? Pending::Restore : Pending::RestoreMotion;
             return;
         }
-        require(c.op >= COSMIC_FORCE && c.op <= COSMIC_ANGULAR_VELOCITY && body.IsDynamic(),
-                "Expected a supported command on a dynamic body",id);
+        if (c.op == COSMIC_RELEASE_DYNAMIC) {
+            require(entry.dynamic && ((entry.pending==Pending::None && body.IsKinematic()) ||
+                    entry.pending==Pending::Restore),"Release a driven dynamic slot before applying other commands",id);
+            require(cosmic::body::stationary(c.value) && c.rotation.x==0 && c.rotation.y==0 &&
+                    c.rotation.z==0 && c.rotation.w==0,"A drive release takes no target",id);
+            entry.pending=Pending::Release;
+            return;
+        }
+        if (c.op == COSMIC_KINEMATIC_TARGET || c.op==COSMIC_DRIVE_KINEMATIC) {
+            const bool drive=c.op==COSMIC_DRIVE_KINEMATIC;
+            if (drive) {
+                require(entry.dynamic && (entry.pending==Pending::None || entry.pending==Pending::Resume ||
+                        entry.pending==Pending::Restore || entry.pending==Pending::RestoreMotion),"Drive an uncommanded dynamic slot",id);
+            } else {
+                require(!entry.placement,"Move a resumed kinematic body on the following tick",id);
+                require(!entry.dynamic && body.IsKinematic(),"MoveKinematic requires a kinematic body",id);
+            }
+            require(bounded(c.value,100000) && unit(c.rotation),"Invalid kinematic target",id);
+            const auto prior=entry.placement ? rotation(entry.placement->rotation) : body.GetRotation();
+            const auto origin=entry.placement ? vector(entry.placement->value) : body.GetPosition();
+            const auto offset=body.GetShape()->GetCenterOfMass();
+            const auto target=rotation(c.rotation);
+            const auto displacement=(vector(c.value)-origin)+(target*offset-prior*offset);
+            const auto turn=target*prior.Conjugated();
+            const auto angle=2*std::atan2(turn.GetXYZ().Length(),std::abs(turn.GetW()));
+            require(!(entry.flags&COSMIC_LOCK_ROTATION) || angle<=1e-6f,"Rotation is locked",id);
+            require(displacement.Length() <= maxLinear*settings.deltaSeconds &&
+                    angle <= maxAngular*settings.deltaSeconds,"Kinematic target exceeds the speed limit",id);
+            entry.pending=drive ? Pending::Drive : Pending::Motion;
+            return;
+        }
+        const bool atPoint=c.op==COSMIC_FORCE_AT || c.op==COSMIC_IMPULSE_AT;
+        require(((c.op >= COSMIC_FORCE && c.op <= COSMIC_ANGULAR_VELOCITY) || atPoint) && entry.dynamic &&
+                (entry.pending==Pending::Release ||
+                    (body.IsDynamic() && entry.pending!=Pending::Drive && entry.pending!=Pending::Restore)),
+                "Expected a supported command on a released dynamic body",id);
         require(!(entry.flags & COSMIC_LOCK_ROTATION) ||
                 (c.op != COSMIC_TORQUE && c.op != COSMIC_ANGULAR_IMPULSE && c.op != COSMIC_ANGULAR_VELOCITY),
                 "Rotation is locked",id);
+        if (atPoint)
+            require(bounded({c.rotation.x,c.rotation.y,c.rotation.z},cosmic::body::maxPosition) && c.rotation.w==0,
+                    "Invalid world application point",id);
         if (c.op == COSMIC_LINEAR_VELOCITY) require(speed(c.value,maxLinear),"Invalid linear velocity",id);
         else if (c.op == COSMIC_ANGULAR_VELOCITY) require(speed(c.value,maxAngular),"Invalid angular velocity",id);
         else require(bounded(c.value,1.0e8f),"Invalid force or impulse",id);
-        if (entry.pending == Pending::None) entry.pending = Pending::Motion;
+        if (entry.pending != Pending::Release) entry.pending = Pending::Motion;
     }
 
     // A sleeping stack must wake when its support is removed or when a
     // new solid appears. Wait for all queries to finish before activating.
     void collectNear(const JPH::Body& body) {
-        if ((body.GetObjectLayer() & 255u) == 0) return;
+        if (!layers.mask(body.GetObjectLayer())) return;
         auto bounds = body.GetWorldSpaceBounds();
         bounds.ExpandBy(JPH::Vec3::sReplicate(solver.GetPhysicsSettings().mSpeculativeContactDistance));
         nearby.Reset();
@@ -426,21 +491,59 @@ class Simulation {
         contacts.membershipChanged();
     }
 
+    // Motion properties and mass stay installed. Switching type, as opposed
+    // to teleporting the shape, lets contacts see both target velocities.
+    void drive(uint32_t index,bool enabled) {
+        auto& slot=slots[index];
+        auto& body=*slot.body;
+        if (enabled==body.IsKinematic()) return;
+        refreshJoints=true;
+        auto& bodies=solver.GetBodyInterfaceNoLock();
+        const auto id=body.GetID();
+        if (enabled && (slot.flags&COSMIC_CONTINUOUS) && !body.IsSensor())
+            bodies.SetMotionQuality(id,JPH::EMotionQuality::Discrete);
+        bodies.SetMotionType(id,enabled ? JPH::EMotionType::Kinematic : JPH::EMotionType::Dynamic,
+                             body.IsInBroadPhase() ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
+        body.SetCollideKinematicVsNonDynamic(enabled);
+        if (!enabled && (slot.flags&COSMIC_CONTINUOUS) && !body.IsSensor())
+            bodies.SetMotionQuality(id,JPH::EMotionQuality::LinearCast);
+    }
+
     void apply(const CosmicPhysicsCommand& c) {
-        auto& bodies = solver.GetBodyInterfaceNoLock();
-        // Only a kinematic body given a target needs its velocity
-        // reset at the next boundary. Record the first command once.
-        if (c.op == COSMIC_KINEMATIC_TARGET && slots[c.slot].pending != Pending::None)
+        auto& bodies=solver.GetBodyInterfaceNoLock();
+        auto& entry=slots[c.slot];
+        if ((c.op==COSMIC_KINEMATIC_TARGET && entry.pending!=Pending::None) || c.op==COSMIC_DRIVE_KINEMATIC)
             kinematic.push_back(c.slot);
-        slots[c.slot].pending = Pending::None;
-        const auto id = slots[c.slot].body->GetID();
+        const auto id=entry.body->GetID();
         const auto v = vector(c.value);
         switch (c.op) {
+            case COSMIC_DRIVE_KINEMATIC:
+                drive(c.slot,true);
+                bodies.MoveKinematic(id,v,rotation(c.rotation),settings.deltaSeconds);
+                break;
+            case COSMIC_RELEASE_DYNAMIC:
+                drive(c.slot,false);
+                break;
+            case COSMIC_RESTORE_MOTION:
+                if (entry.pending!=Pending::Drive)
+                    bodies.SetLinearAndAngularVelocity(id,v,{c.rotation.x,c.rotation.y,c.rotation.z});
+                break;
+            case COSMIC_RESTORE_DRIVE:
+                // A resumed slot starts at rest. Its saved velocities only
+                // affect an immediate handoff. A new target supersedes both.
+                if (entry.pending==Pending::Release)
+                    bodies.SetLinearAndAngularVelocity(id,v,{c.rotation.x,c.rotation.y,c.rotation.z});
+                else if (entry.pending==Pending::Restore) drive(c.slot,true);
+                break;
             case COSMIC_SUSPEND:
+                if (entry.dynamic) drive(c.slot,false);
+                [[fallthrough]];
             case COSMIC_RESUME:
                 // Also publish static changes and bodies that were asleep.
                 contacts.mark(c.slot);
                 break;
+            case COSMIC_FORCE_AT: bodies.AddForce(id,v,JPH::RVec3(c.rotation.x,c.rotation.y,c.rotation.z)); break;
+            case COSMIC_IMPULSE_AT: bodies.AddImpulse(id,v,JPH::RVec3(c.rotation.x,c.rotation.y,c.rotation.z)); break;
             case COSMIC_FORCE: bodies.AddForce(id,v); break;
             case COSMIC_IMPULSE: bodies.AddImpulse(id,v); break;
             case COSMIC_TORQUE: bodies.AddTorque(id,v); break;
@@ -449,6 +552,10 @@ class Simulation {
             case COSMIC_ANGULAR_VELOCITY: bodies.SetAngularVelocity(id,v); break;
             case COSMIC_KINEMATIC_TARGET: bodies.MoveKinematic(id,v,rotation(c.rotation),settings.deltaSeconds); break;
         }
+        // Keep the final validated state through membership and restoration.
+        if (c.op!=COSMIC_RESUME && c.op!=COSMIC_RESTORE_DRIVE) entry.clear();
+        else if (entry.pending==Pending::Resume || (c.op==COSMIC_RESTORE_DRIVE && entry.pending==Pending::Restore))
+            entry.clear();
     }
 
 public:
@@ -477,29 +584,35 @@ public:
 
     void install(std::span<const CosmicBody> definitions, std::span<const uint32_t> order) {
         auto& bodies = solver.GetBodyInterface();
+        layers.prepare(definitions);
         auto& installed = nearby.ids;
         // Jolt 5.7 stores the motion properties immediately after a
         // non-static rigid body. Shape creation stays outside this scope.
         const auto stationary = size_t(std::ranges::count(definitions,COSMIC_STATIC,&CosmicBody::motion));
         fixed.prepare(stationary,sizeof(JPH::Body));
         moving.prepare(definitions.size()-stationary,sizeof(JPH::Body)+sizeof(JPH::MotionProperties));
-        kinematic.reserve(size_t(std::ranges::count(definitions,COSMIC_KINEMATIC,&CosmicBody::motion)));
+        kinematic.reserve(definitions.size()-stationary);
         PrimitiveCache shapes;
         for (auto index : order) {
             const auto& desc = definitions[index];
-            const auto create = definition(desc,shapes);
+            const auto create = definition(desc,shapes,layers);
             auto* body = [&] {
                 const StepBuffers::BodyStore::Scope request(desc.motion==COSMIC_STATIC ? fixed : moving);
                 return bodies.CreateBody(create);
             }();
-            if (!body) throw Failure{COSMIC_PHYSICS_CAPACITY,"Physics body creation failed",desc.object};
-            slots[index] = {body,desc.flags};
+            if (!body) throw exhausted(COSMIC_BUDGET_BODIES,"Physics body creation failed",
+                                        uint32_t(slots.size()),0,desc.object);
+            slots[index] = {body,desc.flags,desc.motion==COSMIC_DYNAMIC};
+            if (desc.flags&COSMIC_RESTORE_DRIVEN) {
+                drive(index,true);
+                kinematic.push_back(index);
+            }
             if (!(desc.flags & COSMIC_START_SUSPENDED)) {
                 installed.push_back(body->GetID());
                 if (!body->IsStatic()) ++presentMovers;
             }
             else ++frame.suspended;
-            contacts.install(*body,index);
+            contacts.install(*body,index,desc.shape>COSMIC_CAPSULE,continuousSensor(desc.flags));
         }
 #ifdef COSMIC_PHYSICS_PROBE
         if (!fixed.full() || !moving.full())
@@ -516,6 +629,8 @@ public:
             // rebuilds can take more node pages from the reserved arena.
             solver.OptimizeBroadPhase();
         }
+        joints.install(solver,contacts,slots,definitions,order);
+        sensors.install(solver,slots,settings);
         for (auto index : order) sample(index);
         frame.active = solver.GetNumActiveBodies(JPH::EBodyType::RigidBody);
     }
@@ -523,6 +638,8 @@ public:
     ~Simulation() {
         solver.SetBodyActivationListener(nullptr);
         solver.SetContactListener(nullptr);
+        sensors.remove(solver);
+        joints.remove(solver);
         auto& bodies = solver.GetBodyInterface();
         // Installation may have failed part-way. Always ask each retained
         // body whether it joined the solver, including after a failed tick.
@@ -536,6 +653,7 @@ public:
         if (!ids.empty()) bodies.DestroyBodies(ids.data(),int(ids.size()));
     }
 
+    bool stopped() const { return failed; }
     void expect(CosmicPhysicsStamp stamp) const {
         if (failed) throw Failure{COSMIC_PHYSICS_CLOSED,"Discard the failed physics world"};
         if (frame.stamp.world != stamp.world || frame.stamp.tick != stamp.tick)
@@ -585,7 +703,7 @@ public:
             }
         } catch (const Failure&) {
             errorCommand = uint32_t(command);
-            for (const auto& c : commands.first(command)) slots[c.slot].pending = Pending::None;
+            for (const auto& c : commands.first(command)) slots[c.slot].clear();
             throw;
         }
         failed = true;
@@ -593,7 +711,7 @@ public:
         contacts.begin();
         for (const auto index : kinematic) {
             const auto& body = *slots[index].body;
-            if (body.IsInBroadPhase())
+            if (body.IsInBroadPhase() && slots[index].pending!=Pending::Release)
                 solver.GetBodyInterfaceNoLock().SetLinearAndAngularVelocity(
                     body.GetID(),JPH::Vec3::sZero(),JPH::Vec3::sZero());
         }
@@ -605,14 +723,34 @@ public:
             presentMovers += entering;
         }
         for (const auto& c : commands) apply(c);
+        if (adds || removes || refreshJoints) {
+            joints.synchronize(solver.GetBodyInterfaceNoLock());
+            refreshJoints=false;
+        }
+        sensors.begin();
         auto result = solver.Update(settings.deltaSeconds,int(settings.steps),&scratch,pool.get());
         if (result != JPH::EPhysicsUpdateError::None) {
             using Code = JPH::EPhysicsUpdateError;
-            if ((result & Code::BodyPairCacheFull) != Code::None)
-                throw Failure{COSMIC_PHYSICS_CAPACITY,"Physics pair cache full. Increase maxPairs"};
-            throw Failure{COSMIC_PHYSICS_CAPACITY,"Physics contact capacity exhausted. Increase maxConstraints"};
+            uint32_t flags=0;
+            if ((result & Code::BodyPairCacheFull)!=Code::None) flags|=COSMIC_BUDGET_BODY_PAIRS;
+            if ((result & Code::ManifoldCacheFull)!=Code::None) flags|=COSMIC_BUDGET_MANIFOLDS;
+            if ((result & Code::ContactConstraintsFull)!=Code::None) flags|=COSMIC_BUDGET_CONSTRAINTS;
+            const bool pairs=(flags&COSMIC_BUDGET_BODY_PAIRS)!=0;
+            const bool manifolds=(flags&COSMIC_BUDGET_MANIFOLDS)!=0;
+            const bool constraints=(flags&COSMIC_BUDGET_CONSTRAINTS)!=0;
+            const char* message=pairs && (manifolds || constraints) ?
+                "Physics pair and contact caches full. Increase maxPairs and maxConstraints" :
+                pairs ? "Physics pair cache full. Increase maxPairs" :
+                manifolds && constraints ? "Manifold cache and contact constraints full. Increase maxConstraints" :
+                manifolds ? "Manifold cache full. Increase maxConstraints" :
+                "Physics contact constraints full. Increase maxConstraints";
+            auto failure=exhausted(flags,message,pairs ? settings.maxPairs : settings.maxConstraints);
+            failure.budget.pairLimit=settings.maxPairs;
+            failure.budget.constraintLimit=settings.maxConstraints;
+            throw failure;
         }
         if (!scratch.empty()) throw Failure{COSMIC_PHYSICS_FAILED,"Physics scratch was not released"};
+        sensors.finish(solver,layers,contacts);
         frame.events = contacts.finish(solver.GetPhysicsSettings().mSpeculativeContactDistance);
         changed.clear();
         contacts.sampleChanged([this](uint32_t index) {
@@ -630,11 +768,11 @@ public:
     }
 
     uint32_t query(const CosmicShapeQuery& q, std::span<CosmicShapeHit> output, bool closest) const {
-        return queries::query(solver.GetNarrowPhaseQueryNoLock(),q,output,closest);
+        return queries::query(solver.GetNarrowPhaseQueryNoLock(),layers,q,output,closest);
     }
 
     CosmicCapsuleResult testMove(const CosmicCapsuleMove& move) {
-        const auto result=motion::test(solver,buffers,scratch,settings.deltaSeconds,move);
+        const auto result=motion::test(solver,layers,buffers,scratch,settings.deltaSeconds,move);
         if (!scratch.empty()) throw Failure{COSMIC_PHYSICS_FAILED,"Character scratch was not released"};
         return result;
     }
@@ -642,7 +780,7 @@ public:
     CosmicRayHit cast(const CosmicRay& query) const {
         const JPH::RRayCast ray(vector(query.origin),vector(query.displacement));
         JPH::RayCastResult result;
-        const QueryFilter filter(query);
+        const QueryFilter filter(query,layers);
         if (!solver.GetNarrowPhaseQueryNoLock().CastRay(ray,result,{},{},filter)) return {};
         const auto* body = solver.GetBodyLockInterfaceNoLock().TryGetBody(result.mBodyID);
         if (!body) throw Failure{COSMIC_PHYSICS_FAILED,"Ray hit a missing physics body"};
@@ -669,7 +807,14 @@ int32_t access(CosmicPhysics* world, CosmicPhysicsStamp expected, Operation&& op
         require(world,"Missing physics world");
         std::lock_guard lock(world->gate);
         world->scene.expect(expected);
-        op(world->scene);
+        try { op(world->scene); }
+        catch (Failure& failure) {
+            if (failure.budget.exhausted) {
+                failure.budget.terminal=uint32_t(world->scene.stopped());
+                failure.budget.tick=expected.tick+failure.budget.terminal;
+            }
+            throw;
+        }
     });
 }
 
@@ -681,6 +826,9 @@ uint32_t cosmic_physics_version() { return COSMIC_PHYSICS_VERSION; }
 const char* cosmic_physics_error() { return error; }
 uint64_t cosmic_physics_error_object() { return errorObject; }
 uint32_t cosmic_physics_error_command() { return errorCommand; }
+void cosmic_physics_error_budget(CosmicPhysicsBudgetInfo* result) {
+    if (result) *result=errorBudget;
+}
 
 int32_t cosmic_physics_open(const CosmicPhysicsSettings* settings, const CosmicBody* bodies, uint32_t count,
                             CosmicPhysics** world, CosmicPhysicsFrame* initial) {
@@ -710,7 +858,7 @@ int32_t cosmic_physics_step(CosmicPhysics* world, CosmicPhysicsStamp expected,
                             const CosmicPhysicsCommand* commands, uint32_t count,
                             CosmicBodyPose* poses, uint32_t capacity, CosmicPhysicsFrame* frame) {
     return access(world,expected,[&](Simulation& scene) {
-        require(frame && (!count || commands) && count <= maxCommands,"Invalid physics command batch or missing frame");
+        validateBatch(commands,count,frame);
         scene.checkOutput(poses,capacity);
         scene.step({commands,count});
         scene.copy(poses);
@@ -723,7 +871,7 @@ int32_t cosmic_physics_step_delta(CosmicPhysics* world, CosmicPhysicsStamp expec
                                   CosmicBodyPose* poses, uint32_t* updated, uint32_t capacity,
                                   uint32_t* updateCount, CosmicPhysicsFrame* frame) {
     return access(world,expected,[&](Simulation& scene) {
-        require(frame && (!count || commands) && count <= maxCommands,"Invalid physics command batch or missing frame");
+        validateBatch(commands,count,frame);
         scene.checkOutput(poses,capacity);
         const auto n = scene.frame.bodies;
         require(updateCount && (!n || updated),"Missing pose update destination");

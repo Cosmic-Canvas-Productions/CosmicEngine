@@ -5,6 +5,7 @@
 
 namespace cosmic::content {
 namespace detail { struct StreamDirectory; struct StreamSelection; }
+class CharacterMotion;
 
 struct PayloadLimitExceeded final : std::runtime_error {
     uint64_t active, requested, limit;
@@ -44,7 +45,11 @@ public:
     static constexpr uint32_t maxLevels=129;
     explicit StreamBudget(LibraryPtr source);
     void add(const scene::Document& scene, std::stop_token cancel = {});
-    StreamPlan plan(std::stop_token cancel = {}) const;
+    // Optional directed adjacency matrix in add() order. Empty permits every pair.
+    // Positive characterSlots uses the source library's motion by default.
+    // Packed geometry can supply a separately loaded rig.
+    StreamPlan plan(std::stop_token cancel = {}, std::span<const uint8_t> routes = {},uint32_t characterSlots=0,
+                    const CharacterMotion* motion=nullptr) const;
 private:
     LibraryPtr library;
     std::vector<std::vector<uint64_t>> levels;
@@ -55,12 +60,18 @@ class StreamPack;
 class LevelAssets final {
 public:
     const StreamUsage& usage() const noexcept;
-    // Dense local slots in persistent ID order. Only the bindings present
-    // in the document are included, including hidden and inactive objects.
-    // Authoring metadata and default material assignments stay in Library.
+    // Contiguous staging before texture residency savings or separately
+    // authored mesh motion. An indexed game can plan this before opening
+    // its rig. An explicit rig also validates the selected geometry.
+    uint64_t uploadBytes(uint32_t characterSlots=0,const CharacterMotion* motion=nullptr) const;
+    // Dense local slots in persistent ID order. This includes hidden and
+    // inactive objects and all original and alternate bindings needed
+    // to switch the selected meshes' material variants at runtime.
     std::span<const Mesh> meshes() const noexcept;
     std::span<const Material> materials() const noexcept;
+    std::span<const ImageLight> imageLights() const noexcept;
     const scene::AssetCatalog& catalog() const noexcept;
+    const Digest& packDigest() const noexcept;
     uint32_t textureSize() const noexcept;
     float chartDensity() const noexcept;
     bool sameSelection(const LevelAssets& other) const noexcept;
@@ -86,10 +97,11 @@ public:
                         const std::filesystem::path& index, std::stop_token cancel = {});
     // Record the exact logical references of the entry scene and each
     // registered level. A game with 129 scenes needs at most 1.04 MiB of
-    // additional index data. Never retain the authored documents.
-    static void saveGame(const Library& library, const std::filesystem::path& pack,
+    // level masks, plus up to 512 KiB for animation bindings and costs.
+    // Repacked games may supply motion separately from the geometry.
+    static Digest saveGame(const Library& library, const std::filesystem::path& pack,
                          const std::filesystem::path& index, std::span<const std::filesystem::path> files,
-                         std::stop_token cancel = {});
+                         std::stop_token cancel = {},const CharacterMotion* motion=nullptr);
     static StreamPack open(const std::filesystem::path& pack, const std::filesystem::path& index,
                            uint64_t payloadLimit, std::stop_token cancel = {});
 
@@ -103,11 +115,14 @@ public:
 
     // Partial indexes made with saveNew have no registered levels. The
     // following queries need no payload reads. Compute pairwise costs at
-    // export or inspection time, outside ordinary player startup.
+    // export or inspection time, outside ordinary player startup. Older
+    // indexes omit multi-part bindings and need the accompanying rig.
     uint32_t levelCount() const noexcept;
     void verifyLevel(uint32_t ordinal, const scene::Document& scene, std::stop_token cancel = {}) const;
-    StreamCosts together(std::stop_token cancel = {}) const;
-    StreamPlan plan(std::stop_token cancel = {}) const;
+    StreamCosts together(std::stop_token cancel = {},uint32_t characterSlots=0,
+                    const CharacterMotion* motion=nullptr) const;
+    StreamPlan plan(std::stop_token cancel = {}, std::span<const uint8_t> routes = {},uint32_t characterSlots=0,
+                    const CharacterMotion* motion=nullptr) const;
     LevelAssetsPtr prepareTogether(std::stop_token cancel = {}, WorkBatch* workers = nullptr) const;
     // Load the bindings already recorded for a specific scene. Verify its
     // actual document with verifyLevel before committing the new world.

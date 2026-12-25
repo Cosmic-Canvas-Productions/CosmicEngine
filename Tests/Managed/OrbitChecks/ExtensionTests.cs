@@ -164,6 +164,54 @@ internal static partial class Checks
             Require(w.Play.TranslatePoint(default,w)==controls,"Tool moved Play.");
             StudioWindow.Capture(w.Shell,Path.Combine(folder,"Recovered.png"));
             KeyPress(Draft(),Key.Escape);
+            if (mode=="standard")
+            {
+                // Retire the only provider. The host can still show the raw
+                // text and discard it without drawing the withdrawn tool.
+                File.WriteAllText(path,"// Retired editor tools");
+                await Until(()=>!service.Busy && !service.Tools.Any(),"The editor tool was not retired.");
+                var p=s.Project;
+                var lamp=p.CreateBatch(p.State.Revision,[new("Lamp",Light:new(Vector3.One,10,.1f))]);
+                s.Refresh();
+                s.Select(lamp);
+                var range=(TextBox)inspector.Fields[new(PropertyKind.Range)];
+                range.Text="29";
+                var stale=s.Edits.Review().Single(input=>input.Text=="29");
+                range.Text="31";
+                Require(!stale.Discard(),"An obsolete discard removed a newer draft.");
+                p.SetComponents(p.State.Revision,lamp,null,null,null);
+                s.Refresh();
+                Require(s.Edits.AllPending==2 && !inspector.Fields.ContainsKey(new(PropertyKind.Range)),
+                    "Expected both a missing field and a withdrawn provider.");
+                w.Invoke("edit.pending");
+                await Flush();
+                var dialog=w.OwnedWindows.OfType<PendingInputs>().Single();
+                Require(dialog.Inputs.ItemCount==2 && dialog.Preview.Text=="31","The orphaned inspector input was lost.");
+                PressButton(dialog.Discard);
+                Require(dialog.Inputs.ItemCount==1 && dialog.Preview.Text=="Staged note","The retired tool input was lost.");
+                PressButton(dialog.Discard);
+                Require(s.Edits.AllPending==0 && !dialog.IsVisible,"A retired provider kept the scene blocked.");
+
+                await s.Open(s.Game!.Scene,discardAt:s.Tools.Status().Revision);
+                s.Select(8);
+                inspector.Lock();
+                var locked=inspector.Snapshot();
+                string workspace=w.Workspaces.Active;
+                w.Workspaces.Switch("Programming");
+                var detached=Path.Combine(folder,"Unrelated.scene.json");
+                File.Copy(s.Game.Scene,detached);
+                await s.Open(detached);
+                Require(s.Tree.Objects.ContainsKey(8),"Expected the copied scene to reuse an object ID.");
+                w.Workspaces.Switch(workspace);
+                Require(!inspector.Locked && locked.Targets(s)==null,"A workspace lock selected an unrelated object.");
+                inspector.Restore(locked with {LockScope=null});
+                Require(!inspector.Locked,"Legacy unscoped target IDs leaked across documents.");
+                await s.Open(s.Game.Scene);
+                inspector.Restore(locked);
+                Require(inspector.Locked && inspector.Target==8,"The matching scene could not restore its lock.");
+                inspector.Lock();
+                Console.WriteLine("Passed independent pending input review, provider retirement and document-scoped locks.");
+            }
             object? playback=null;
             if (mode=="full") playback=await Gameplay(w,game);
             File.WriteAllText(Path.Combine(folder,"Extensions.json"),JsonSerializer.Serialize(new{mode,

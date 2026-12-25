@@ -25,7 +25,7 @@ private:
 class Picking {
 public:
     static bool supported(VkPhysicalDevice gpu);
-    void init(Device& device, VkPipelineLayout layout);
+    void init(Device& device, VkPipelineLayout layout,std::span<const Draw> draws);
     void destroy(Device& device);
 
     struct Frame {
@@ -49,7 +49,8 @@ public:
                 std::span<const Draw> draws) const;
 
 private:
-    VkPipeline pipeline{};
+    std::array<VkPipeline,3> pipelines{};
+    bool pull{};
 };
 
 } // namespace cosmic::vk

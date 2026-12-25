@@ -5,13 +5,19 @@ internal sealed class BuildPanel : IDisposable
 {
     private readonly StudioWindow host;
     private readonly Session s;
-    private readonly StackPanel options=Column(),actions=Column();
+    private readonly StackPanel options=Column();
+    internal readonly ControlSettings Controls;
     private readonly Border limits;
     private readonly TextBlock notice=Label("",13,Muted),brief=Label("",12,Muted),identity=Label("",13,Fore,true);
     private readonly Button apply,inspect,export,choose;
     internal readonly TextBox Name=Entry(hint:"Name"),Maximum=Entry(),Minimum=Entry(),Cpu=Entry(),Upload=Entry(),Gpu=Entry(),Preload=Entry();
     internal readonly CheckBox Saved=new(){Content="Require a saved scene"},Audio=new(){Content="Require a sound bank"},
-        Stream=new(){Content="Stream indexed levels"},Active=new(){Content="Default profile"};
+        Stream=new(){Content="Stream indexed levels"},Active=new(){Content="Default profile"},
+        VerifyStartup=new(){Content="Run the game for one frame before publishing"};
+    internal readonly TextBox WindowWidth=Entry(),WindowHeight=Entry(),Monitor=Entry(),CatchUp=Entry();
+    internal readonly CheckBox Fullscreen=new(){Content="Start fullscreen"},
+        DeveloperKeys=new(){Content="Enable unbound pause, step and reload shortcuts"},
+        EscapeExits=new(){Content="Exit on Escape when the game leaves it unbound"};
     internal readonly Control Root;
     internal WindowsSettingsFile? File {get;private set;}
     internal ExportPlan? Plan {get;private set;}
@@ -19,7 +25,6 @@ internal sealed class BuildPanel : IDisposable
     internal bool Busy {get;private set;}
     private bool loading,closed;
     private string? editing;
-    private GameActions? last;
     private Window Owner=>TopLevel.GetTopLevel(Root) as Window ?? host;
     internal BuildPanel(StudioWindow host)
     {
@@ -41,16 +46,25 @@ internal sealed class BuildPanel : IDisposable
             Field("Preload, MiB",Preload),ProjectStart.Paragraph("The start scene and at least one additional level must use a model library. Set preload to zero for per-level loading.")),Inset,10,4);
         options.Children.AddRange([Label("Windows x64",18,Fore,true),brief,head,Field("Profile name",Name),Active,
             Field("Max output, MiB",Maximum),ProjectStart.Paragraph("Zero leaves the output size unrestricted. Studio verifies the staged game before publication."),
-            Field("Additional levels",Minimum),Saved,Audio,Stream,limits,Row(apply,inspect,export)]);
+            Field("Additional levels",Minimum),Saved,Audio,VerifyStartup,
+            ProjectStart.Paragraph("The startup check runs trusted game code with graphics enabled, sound muted and checkpoints disabled."),
+            Stream,limits,
+            Label("Player window",16,Fore,true),
+            Field("Initial width",WindowWidth),Field("Initial height",WindowHeight),Field("Display",Monitor),
+            ProjectStart.Paragraph("Use 0 for automatic placement or the display number starting at 1. Unavailable displays fall back to the primary display."),
+            Fullscreen,DeveloperKeys,EscapeExits,Field("Catch-up ticks",CatchUp),
+            ProjectStart.Paragraph("Allow 1–120 simulation steps per interactive frame. Audio and input stay synchronized at 120 Hz."),
+            Row(apply,inspect,export)]);
         options.Spacing=8;
-        var panel=Column(identity,Surface(options,PanelBg,14,5),Surface(actions,PanelBg,14,5));
+        Controls=new(host,NewAction);
+        var panel=Column(identity,Surface(options,PanelBg,14,5),Controls.Root);
         panel.Spacing=15;
         panel.MaxWidth=760;
         panel.HorizontalAlignment=HorizontalAlignment.Stretch;
         Root=Surface(Down("*,Auto",Scroll(panel),notice),Inset,12);
-        foreach (var box in new[]{Name,Maximum,Minimum,Cpu,Upload,Gpu,Preload})
+        foreach (var box in new[]{Name,Maximum,Minimum,Cpu,Upload,Gpu,Preload,WindowWidth,WindowHeight,Monitor,CatchUp})
             box.PropertyChanged+=(_,e)=>{if (e.Property==TextBox.TextProperty) Changed();};
-        foreach (var box in new[]{Saved,Audio,Stream,Active}) box.IsCheckedChanged+=(_,_)=>Changed();
+        foreach (var box in new[]{Saved,Audio,VerifyStartup,Stream,Active,Fullscreen,DeveloperKeys,EscapeExits}) box.IsCheckedChanged+=(_,_)=>Changed();
         s.Changed+=Refresh;
         Root.AttachedToVisualTree+=(_,_)=>{if (!closed && !Busy && !Dirty && s.Game!=null) _=s.TryAsync(()=>Load(false));};
         Refresh();
@@ -79,22 +93,10 @@ internal sealed class BuildPanel : IDisposable
         }
         export.IsEnabled=Plan is {Problem:null} && edit && !Dirty;
         limits.IsVisible=Stream.IsChecked==true;
+        Controls.Refresh(Busy);
         if (game==null) {identity.Text="Open a game to configure project settings.";return;}
-        if (!ReferenceEquals(last,s.Project.Actions))
-        {
-            last=s.Project.Actions;
-            identity.Text=game.Name+"     ·     Shared project settings";
-            identity.Hint(game.Id.ToString());
-            actions.Children.Clear();
-            actions.Spacing=8;
-            actions.Children.Add(Across("*,Auto",Label("Game input",16,Fore,true),
-                ActionButton("Add action…",()=>_=s.TryAsync(NewAction))));
-            actions.Children.Add(ProjectStart.Paragraph("Button bindings live in gameplay C#. Movement has built-in defaults. A launch override affects only that session."));
-            foreach (var binding in last.Movement.Concat(last.Buttons))
-                actions.Children.Add(Across("36,150,*",Label(binding.Id.ToString(),12,Muted),Label(binding.Name),
-                    Label(string.Join("    ",binding.Controls),13,Muted).Hint(string.Join("\n",binding.Controls))));
-        }
-        actions.IsEnabled=edit && !Busy;
+        identity.Text=game.Name+"     ·     Shared project settings";
+        identity.Hint(game.Id.ToString());
     }
 
     private void Status(string text,bool issue=false)
@@ -136,6 +138,12 @@ internal sealed class BuildPanel : IDisposable
         Active.IsEnabled=Active.IsChecked!=true;
         Saved.IsChecked=visible.RequireSaved;
         Audio.IsChecked=visible.RequireAudio;
+        VerifyStartup.IsChecked=visible.VerifyStartup;
+        var window=visible.Window ?? GameWindow.Default;
+        WindowWidth.Text=window.Width.ToString();WindowHeight.Text=window.Height.ToString();
+        Monitor.Text=window.Display.ToString();CatchUp.Text=window.MaxCatchUp.ToString();
+        Fullscreen.IsChecked=window.Fullscreen;DeveloperKeys.IsChecked=window.DeveloperKeys;
+        EscapeExits.IsChecked=window.EscapeExits;
         Minimum.Text=visible.MinimumLevels.ToString();
         Maximum.Text=visible.MaximumMiB.ToString();
         var stream=visible.Streaming ?? GameStreaming.Default;
@@ -170,9 +178,12 @@ internal sealed class BuildPanel : IDisposable
     internal Task Apply()=>Run(async ()=>
     {
         var snapshot=File ?? throw new InvalidOperationException("Load the profiles first.");
-        uint Number(TextBox field)=>uint.TryParse(field.Text,out uint value) ? value : throw new InvalidDataException("Use nonnegative whole numbers for budgets and level counts.");
+        uint Number(TextBox field)=>uint.TryParse(field.Text,out uint value) ? value : throw new InvalidDataException("Use nonnegative whole numbers for all numeric profile settings.");
+        var window=new GameWindow(Number(WindowWidth),Number(WindowHeight),Number(Monitor),Fullscreen.IsChecked==true,
+                                  DeveloperKeys.IsChecked==true,EscapeExits.IsChecked==true,Number(CatchUp));
         var profile=new WindowsProfile(Name.Text?.Trim() ?? "",Saved.IsChecked==true,Audio.IsChecked==true,
-            Number(Minimum),Number(Maximum),Stream.IsChecked==true ? new(Number(Cpu),Number(Upload),Number(Gpu),Number(Preload)) : null);
+            Number(Minimum),Number(Maximum),Stream.IsChecked==true ? new(Number(Cpu),Number(Upload),Number(Gpu),Number(Preload)) : null,
+            VerifyStartup.IsChecked==true,window==GameWindow.Default ? null : window);
         var data=snapshot.Settings;
         string active=Active.IsChecked==true || data.Default==editing ? profile.Name : data.Default;
         var next=new WindowsSettings(1,active,[..data.Profiles.Where(p=>p.Name!=editing),profile]);
@@ -230,8 +241,16 @@ internal sealed class BuildPanel : IDisposable
         Plan=result;
         if (result.Problem!=null) Status(result.Problem,true);
         else Status($"{result.Name}    ·    {result.Profile!.Name}    ·    Start + {result.Levels} levels    ·    "+
-            (result.AudioHash==null ? "Silent" : "Sound bank")+(result.Profile.Streaming!=null && result.StreamingCosts is {} estimate
-            ? $"    ·    CPU {estimate.MinimumAssetMiB} MiB   Upload {estimate.MinimumUploadMiB} MiB" : "")+
+            (result.AudioHash==null ? "Silent" : "Sound bank")+(result.Profile.VerifyStartup ? "    ·    Test startup" : "")+
+            (result.Profile.Streaming!=null && result.StreamingCosts is {} estimate
+            ? $"    ·    CPU {estimate.MinimumAssetMiB} MiB   Upload {(estimate.UploadIsLowerBound ? "at least " : "")}{estimate.MinimumUploadMiB} MiB" : "")+
+            (result.StreamingCosts is {Character:{} pose} assets
+                ? (assets.ControllersKnown
+                    ? $"    ·    {pose.MinimumSlots} poses at level {assets.PeakPoseLevel}, {pose.Slots} reserved"
+                    : $"    ·    {pose.Slots} poses estimated before compilation")+
+                    $"    ·    Solver {(pose.SolverBytes+1048575)>>20} MiB    ·    {pose.RemappedJoints:N0} section joints"+
+                    (result.Profile.Streaming==null ? $"    ·    Upload {(pose.UploadBytes+1048575)>>20} MiB" : "")
+                : "")+
             (result.Modified ? "    ·    Includes unsaved scene" : "    ·    Saved scene"));
     });
 
@@ -251,8 +270,8 @@ internal sealed class BuildPanel : IDisposable
     {
         if (s.Game==null || s.Compiling || s.State.Playing || host.Extensions.Safe) return;
         var used=s.Project.Actions.Buttons.Select(b=>b.Id).ToHashSet();
-        int id=Enumerable.Range(1,64).FirstOrDefault(n=>!used.Contains(n));
-        if (id==0) throw new InvalidOperationException("All 64 action IDs are assigned.");
+        int id=Enumerable.Range(1,GameActions.MaximumId).FirstOrDefault(n=>!used.Contains(n));
+        if (id==0) throw new InvalidOperationException($"All {GameActions.MaximumId} action IDs are assigned.");
         var revision=s.Tools.Status().Revision;
         var value=await Prompt(Owner,"Add a game action","Action ID, name and control names separated by spaces",
             $"{id} Interact Key.E Pad.South","Review");
@@ -264,7 +283,7 @@ internal sealed class BuildPanel : IDisposable
         if (s.CompileIssue!=null) throw new InvalidOperationException("Open the generated gameplay file and correct the binding.");
         Refresh();
     }
-    public void Dispose() {closed=true;s.Changed-=Refresh;}
+    public void Dispose() {closed=true;s.Changed-=Refresh;Controls.Dispose();}
 }
 
 internal sealed partial class StudioWindow

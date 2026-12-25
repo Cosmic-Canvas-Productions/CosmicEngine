@@ -286,7 +286,9 @@ Sponza::Sponza(sponza::Fabric fabric, float transmission, bool meshLamps, cosmic
         else if (kind == Surface::decal) table.push_back(cosmic::standard::decal(layer,decalOpacity));
         else if (kind == Surface::opaque) table.push_back(cosmic::standard::opaque(layer));
         else if (meshLamps) table.push_back(cosmic::standard::meshEmitter(layer));
-        else table.push_back({{float(i),float(Surface::lamp),0,0},false});
+        // Legacy baked glass used a separate spherical light. Keep the
+        // original visible bulb color and luminance in the sample.
+        else table.push_back(cosmic::standard::unlit(layer,13000.f*glm::vec3(1.63f,.88f,.32f)));
     }
     read(file, vertices, header.vertices);
     read(file, indices, header.indices);
@@ -397,7 +399,7 @@ std::vector<cosmic::PointLight> Sponza::lamps(cosmic::RenderScene& world) {
     // The bulb and its glass share a node. Use the center of their union.
     std::vector<cosmic::Bounds> bounds(world.records().size(), {glm::vec3(1e30f), glm::vec3(-1e30f)});
     for (const auto& draw : world.draws()) {
-        if (world.materials()[draw.materialIndex].parameters.y != float(Surface::lamp)) continue;
+        if (world.materials()[draw.materialIndex].parameters.y != float(Surface::unlit)) continue;
         auto& dst = bounds[draw.instanceSlot];
         const auto& box = world.primitive(draw.primitiveIndex).bounds;
         dst.lower = glm::min(dst.lower, box.lower);

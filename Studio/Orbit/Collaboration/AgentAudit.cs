@@ -21,6 +21,7 @@ internal sealed partial class AgentLink
         internal readonly Dictionary<ulong,string> Before=[];
         internal readonly List<string> Changes=[];
         internal Snapshot? Initial,Final;
+        internal (SceneLighting Settings,bool Saved)? Lighting;
         internal (ulong Content,ulong LastId) Stamp;
         internal int Omitted;
         internal bool Applied,Undoable;
@@ -144,7 +145,7 @@ internal sealed partial class AgentLink
             string summary=FormattableString.Invariant($"parent {item.Parent}  xyz {p.M41:G6}, {p.M42:G6}, {p.M43:G6}");
             if (item.Mesh is {} model) summary+="  mesh "+model.Asset+" ["+string.Join(",",model.Materials.Take(8))+"]";
             if (item.Camera!=null) summary+="  camera";
-            if (item.Light!=null) summary+="  light";
+            if (item.LightProfile is { } light) summary+="  light "+SceneProposal.Beam(light);
             if (item.Body!=null) summary+="  body";
             if (item.Scripts.Length>0) summary+="  scripts "+string.Join(",",item.Scripts.Take(4));
             return TrimValue(summary);
@@ -167,6 +168,7 @@ internal sealed partial class AgentLink
                 r.Stamp=Outline.Read(s.Project).SavedState;
             if (state.Playing || !r.Grant.HasFlag(AgentAccess.Scene)) return;
             r.Stamp=Outline.Read(s.Project).SavedState;
+            if (r.Tool=="scene_set_environment") r.Lighting=s.Tools.Lighting(state.Revision);
             foreach (var (id,script) in r.Objects.Take(16)) r.Before[id]=Values(id,script);
             return;
         }
@@ -222,7 +224,14 @@ internal sealed partial class AgentLink
         }
         foreach (var (id,script) in r.Objects.Take(16))
             r.Changes.Add($"#{id}  {r.Before.GetValueOrDefault(id,"absent")} → {Values(id,script)}");
-        if (r.Objects.Count==0) r.Changes.Add($"Objects {r.Initial.ObjectCount} → {state.ObjectCount}");
+        if (r.Lighting is { } prior)
+        {
+            var next=s.Tools.Lighting(state.Revision);
+            r.Target="Environment";
+            if (prior.Saved!=next.Saved) r.Changes.Add(next.Saved ? "Author environment settings" : "Restore renderer defaults");
+            r.Changes.AddRange(SceneProposal.EnvironmentChanges(prior.Settings,next.Settings));
+        }
+        else if (r.Objects.Count==0) r.Changes.Add($"Objects {r.Initial.ObjectCount} → {state.ObjectCount}");
     }
 
     private static CallToolResult Error(string message)=>new(){IsError=true,Content=[new TextContentBlock{Text=message}]};
@@ -329,7 +338,7 @@ internal sealed partial class AgentLink
             if (outcome is ActivityState.Failed or ActivityState.Cancelled && (r.Applied || r.Published))
                 detail+=" · earlier changes committed";
             if (!read) s.Activity.Finish(r.Record,detail,outcome,r.Target,r.Receipt());
-            else if (tool is not ("studio_session" or "studio_activity" or "studio_propose") || outcome!=ActivityState.Completed)
+            else if (tool is not ("studio_session" or "studio_activity" or "studio_propose" or "studio_propose_scene") || outcome!=ActivityState.Completed)
                 s.Activity.Record(Actor,tool,detail,outcome,target:r.Target,combine:true);
         }
     }

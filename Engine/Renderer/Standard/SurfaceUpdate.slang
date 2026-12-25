@@ -44,8 +44,10 @@ bool refineCoverage(inout RayContact hit, uint axis, float density, bool posed) 
         if (min(bary.x,bary.y) < 0 || bary.x+bary.y > 1) continue;
         float cost = dot(offset-0.5,offset-0.5);
         if (cost >= best) continue;
-        float2 uv = v0.uv + (v1.uv-v0.uv)*bary.x + (v2.uv-v0.uv)*bary.y;
-        if (!covered(material,uv)) continue;
+        float4 uv = v0.uv + (v1.uv-v0.uv)*bary.x + (v2.uv-v0.uv)*bary.y;
+        float alpha = vertexTint(a0,a1,a2,float3(1-bary.x-bary.y,bary)).a;
+        SurfaceInputs additional=triangleInputs(uint3(a0,a1,a2),float3(1-bary.x-bary.y,bary),0,0,packet.z);
+        if (!covered(material,uv,packet.z,alpha,additional)) continue;
         hit.barycentric = bary;
         best = cost;
     }
@@ -66,15 +68,15 @@ void clearReceiver(uint address, uint linkAddress) {
 // Full capture and in-place updates must use the SAME stored receiver and
 // stratification, including on the two opposite faces of a thin material.
 float sampleSolarDisk(SurfaceSample texel, SampleSequence rng) {
-    if (grid[0].photometry.x <= 0 || (texel.diffuse & uncoveredTexel) != 0) return 0;
+    if (grid[0].photometry.x <= 0 || texel.diffuse==uncoveredTexel) return 0;
     float3 face = cardNormal(texel.normals);
     float3 direction = solarAxis();
     float3 n = cardNormal(texel.normals >> 16);
     if (min(dot(face,direction),dot(n,direction)) <= -sourceSine()) return 0;
     float3 origin = rayStart(texel.position,face);
     bool potential;
-    return sourceVisibility(origin,direction,sourceSine(),150,nextPair(rng).x,4,potential,false,0u,face,n) *
-           pathBeam(texel.position,direction,150);
+    return sourceVisibility(origin,direction,sourceSine(),rayReach(),nextPair(rng).x,4,potential,false,0u,face,n) *
+           pathBeam(texel.position,direction,rayReach());
 }
 
 void refreshSun(uint address, SampleSequence rng) {
@@ -209,7 +211,8 @@ void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
             return;
         }
     }
-    bool paired = (opaqueQueries == 0 || skipSheets == 0) && asfloat(map.w) < 0;
+    // A two-sided solid has two addresses even with opaque-only rays.
+    bool paired = asfloat(map.w) < 0;
     uint offset = task.y + lane;
     uint sample = (map.y & ~movingCard) + (paired ? offset/2 : offset) * 2;
     uint bary = cards[sample+1];
@@ -221,18 +224,18 @@ void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     float density = abs(asfloat(map.w));
     bool posed = (map.y & movingCard) != 0;
     SurfaceSample texel;
-    if (paired && !refineCoverage(hit,axis,density,posed)) {
+    if (paired && (materialFeatures & 64u) != 0 && !refineCoverage(hit,axis,density,posed)) {
         clearReceiver(address,linkAddress);
         return;
     }
     float alpha;
     RayMaterial m = resolveRayMaterial(hit,0,rcp(density),texel.position,alpha,
                                        paired && (offset & 1u) != 0,axis,posed);
-    if (posed && !any(m.face != 0)) {
+    if (!any(m.face != 0)) {
         clearReceiver(address,linkAddress);
         return;
     }
-    const bool sheet = sheetKind(m.kind) && paired;
+    const bool sheet = (sheetKind(m.kind) || opticalSheet(m.clear)) && paired;
     float wet = sheet ? 0 : m.layer;
     if (wet > 0) m.n = normalize(lerp(m.n,m.face,wet*(1-grid[0].film.w)));
     texel.normals = packCardNormal(m.face) | (packCardNormal(m.n) << 16);
@@ -244,7 +247,7 @@ void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     float3 solarResponse = sheet ? float3(1) : front;
     float3 lampResponse = solarResponse + single;
     float roughness = projectedRoughness(m,wet,single);
-    texel.diffuse = packDiffuse(front);
+    texel.diffuse = packCardDiffuse(front);
     float solarVisibility;
     uint links;
     // Fixed attachments keep exactly the same sample sequence for a
@@ -320,12 +323,15 @@ void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     // A small displacement and consistent normals permit a longer
     // history even if another joint on this mesh moved quickly.
     if (measure && retention > .74) texel.specular |= stablePose;
+    // Opaque cards store outgoing direct radiance. Self-emission is
+    // independent of sunlight, lamp visibility and surface reflectance.
+    if (!sheet) direct += m.lighting.rgb;
     texel.light = packLighting(direct, roughness, solarVisibility);
     writeSurface(address,texel);
 #else
     SurfaceSample texel = (SurfaceSample)0;
     if (active) texel = surfaceSamples[address];
-    bool occupied = active && (texel.diffuse & uncoveredTexel) == 0;
+    bool occupied = active && texel.diffuse!=uncoveredTexel;
     float3 radiance = 0;
     float3 opposite = 0;
     bool sheet = sheetCard(texel);

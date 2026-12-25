@@ -43,11 +43,12 @@ internal static partial class Checks
             "A\runsafe","7","Class<T>","lowercase",new string('A',65)})
             Decline(()=>game.NewScript(bad,game.Capture().Digest));
         var all=game.Capture();
+        Require(all.Files.Count==0,"Camera-only template installed an unrelated game script");
         foreach (var bad in new[]{"Scripts\\Rotor.cs","scripts/Rotor.cs","Scripts/../Game.csproj","../Game.csproj",
                                   "Game.csproj","Scripts/Rotor.cs:$DATA",Path.Combine(path,"Scripts","Rotor.cs")})
         {
             Decline(()=>game.ReadScript(bad));
-            Decline(()=>game.WriteScript(bad,all.Files[0].Digest,"no"));
+            Decline(()=>game.WriteScript(bad,all.Digest,"no"));
         }
         var generated=game.NewScript("Oscillator",all.Digest);
         Decline(()=>game.NewScript("Oscillator",game.Capture().Digest));
@@ -100,6 +101,41 @@ internal static partial class Checks
                 !bounded.Any(char.IsSurrogate) && buffer.Peek()==-1,"Compiler output was not bounded or drained");
         string path=Path.Combine(folder,"Fan & Ω");
         var game=GameWorkspace.Create(path,"Desk fan",ProjectTemplate.DeskFan);
+        string destination=Path.Combine(folder,"Editable & Ω");
+        var stale=CatalogCopy.Plan(game.Manifest,destination,default);
+        string existing=Directory.CreateDirectory(Path.Combine(game.Root,"Assets","Gallery")).FullName;
+        File.WriteAllText(Path.Combine(existing,"Notes.txt"),"Artist files");
+        try
+        {
+            await CatalogCopy.Publish(game.Root,destination,stale.Id,default);
+            throw new Exception("Stale conversion receipt was accepted");
+        }
+        catch (InvalidDataException) when (!Directory.Exists(destination)) { }
+        Decline(()=>CatalogCopy.Plan(game.Manifest,Path.Combine(path,"Nested"),default));
+        string saved=Path.Combine(game.Saves,"Workshop.scene.json");
+        File.WriteAllText(saved,"""{"cosmicScene":1,"lastId":"0","objects":[null]}""");
+        var broken=CatalogCopy.Plan(game.Manifest,destination,default);
+        try
+        {
+            await CatalogCopy.Publish(game.Root,destination,broken.Id,default);
+            throw new Exception("A catalog copy with an invalid saved scene was published");
+        }
+        catch (IOException error) when (error.Message.Contains("Scenes/Workshop.scene.json") && !Directory.Exists(destination)) { }
+        Require(new ProjectInventory(path,default).Fingerprint==broken.SourceDigest,"Failed conversion changed the project");
+        File.Copy(game.Scene,saved,true);
+        var reviewed=CatalogCopy.Plan(game.Manifest,destination,default);
+        string converted=await CatalogCopy.Publish(game.Root,destination,reviewed.Id,default);
+        var editable=GameWorkspace.OpenForUse(converted);
+        Require(game.Id==editable.Id && editable.EditableLibrary && !GameWorkspace.Open(game.Manifest).Imported &&
+            File.ReadAllText(Path.Combine(editable.Root,"Assets","Gallery","Notes.txt"))=="Artist files" &&
+            File.Exists(Path.Combine(editable.Root,"Assets",reviewed.SourceDirectory,"Source.gltf")) &&
+            File.ReadAllBytes(game.Scene).SequenceEqual(File.ReadAllBytes(editable.Scene)) &&
+            File.ReadAllBytes(saved).SequenceEqual(File.ReadAllBytes(Path.Combine(editable.Saves,"Workshop.scene.json"))) &&
+            File.ReadAllBytes(game.Assets).SequenceEqual(File.ReadAllBytes(Path.Combine(editable.Root,"Assets","Game.assets.json"))) &&
+            new ProjectInventory(path,default).Fingerprint==reviewed.SourceDigest,"Catalog conversion changed the source or lost its identities");
+        Decline(()=>CatalogCopy.Plan(game.Root,destination,default));
+        Decline(()=>CatalogCopy.Plan(editable.Root,Path.Combine(folder,"Again"),default));
+        Console.WriteLine("Editable library creation retained original names, IDs, catalog, authored notes and scene.");
         using var source=new ScriptSource(game.AssemblyPath,deferred:true);
         using var project=source.Open(game.Scene,game.Assets,null);
         var tools=new SceneTools(project,game.Saves,null,project.Actions,null,source);

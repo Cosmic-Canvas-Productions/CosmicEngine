@@ -5,7 +5,7 @@ using System.Text.Json.Serialization;
 namespace Cosmic.Studio;
 
 [JsonConverter(typeof(JsonStringEnumConverter<SurfaceModel>))]
-internal enum SurfaceModel : uint { Solid,Glass,Textile,Foliage,Emitter }
+internal enum SurfaceModel : uint { Solid,Glass,Textile,Foliage,Emitter,Unlit,UnlitFront }
 
 // Exact counterpart of CosmicSurfaceProfile. A null instance profile
 // inherits the graph base. A null base uses the original solid surface.
@@ -13,6 +13,7 @@ internal enum SurfaceModel : uint { Solid,Glass,Textile,Foliage,Emitter }
 internal readonly record struct SurfaceProfile(SurfaceModel Model,float Weight,float Ior,float OpticalDepth)
 {
     internal static readonly SurfaceProfile Default=new(SurfaceModel.Solid,1,1.52f,0);
+    internal bool IsUnlit=>Model is SurfaceModel.Unlit or SurfaceModel.UnlitFront;
     internal static SurfaceProfile New(SurfaceModel model)=>Default with
     {
         Model=model,
@@ -32,11 +33,17 @@ internal readonly record struct SurfaceProfile(SurfaceModel Model,float Weight,f
             if (Weight is not (>=0 and <=100000) || Ior!=Default.Ior || OpticalDepth!=0)
                 throw new InvalidDataException("White luminance must be between 0 and 100,000 cd/m².");
         }
+        else if (IsUnlit)
+        {
+            if (this!=New(Model)) throw new InvalidDataException("Unlit surfaces have no lighting parameters.");
+        }
         else if (!Enum.IsDefined(Model) || Weight is not (>=0 and <=1) || Ior!=Default.Ior || OpticalDepth!=0)
             throw new InvalidDataException("Choose a surface model and a value between zero and one.");
     }
     internal string Summary=>Model switch
     {
+        SurfaceModel.Unlit=>"Unlit   ·   Both sides",
+        SurfaceModel.UnlitFront=>"Unlit   ·   Front faces",
         SurfaceModel.Emitter=>$"Emitter   ·   White {Weight:G6} cd/m²",
         SurfaceModel.Glass=>$"Glass   ·   IOR {Ior:G4}   ·   Optical depth {OpticalDepth:G4}",
         SurfaceModel.Textile=>$"Textile   ·   Transmission {Weight:P0}",
@@ -45,6 +52,8 @@ internal readonly record struct SurfaceProfile(SurfaceModel Model,float Weight,f
     };
     internal JsonObject ToRecipe()=>Model switch
     {
+        SurfaceModel.Unlit=>new(){["model"]="unlit"},
+        SurfaceModel.UnlitFront=>new(){["model"]="unlit",["doubleSided"]=false},
         SurfaceModel.Emitter=>new(){["model"]="emitter",["nits"]=Weight},
         SurfaceModel.Glass=>new(){["model"]="glass",["ior"]=Ior,["opticalDepth"]=OpticalDepth},
         SurfaceModel.Textile=>new(){["model"]="textile",["transmission"]=Weight},
@@ -62,6 +71,7 @@ internal readonly record struct SurfaceProfile(SurfaceModel Model,float Weight,f
         {
             if (fields[pair.Key] is not {} actual) return false;
             if (pair.Key=="model" ? actual.GetValue<string>()!=pair.Value!.GetValue<string>() :
+                pair.Key=="doubleSided" ? actual.GetValue<bool>()!=pair.Value!.GetValue<bool>() :
                 actual.GetValue<float>()!=pair.Value!.GetValue<float>()) return false;
         }
         return true;

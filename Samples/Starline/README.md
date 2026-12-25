@@ -31,7 +31,7 @@ $game = Join-Path $work 'Starline'
 & "$kit\Project.ps1" -Studio -TrustedProject $game
 ```
 
-Preparation rebuilds the GLB and foot-contact curves, imports one animated character with scenery, derives the route, synthesizes the 16 sounds and verifies the 315-object scene and assets against [the reference hashes](Checks/Reference.json). It retains the original scene IDs and uses the selected kit's API. With a development build, pass the managed output as -Runtime and the engine's Tools\CharacterStudy directory as -CharacterTools. For a checkout, -Install also fills the ignored generated inputs here. It refuses to overwrite different files. Keep the editable ZIP paired with its kit. When switching builds, prepare a fresh project and transfer your authored changes separately.
+Preparation rebuilds the GLB, creates a source-backed character library with scenery, assigns stable route slots, synthesizes the 16 sounds and verifies the 315-object scene and assets against [the reference hashes](Checks/Reference.json). It retains the original scene IDs and uses the selected kit's API. With a development build, pass the managed output as -Runtime and the engine's Tools\CharacterStudy directory as -CharacterTools. For a checkout, -Install also fills the ignored generated inputs here. It refuses to overwrite different files. Keep the editable ZIP paired with its kit. When switching builds, prepare a fresh project and transfer your authored changes separately.
 
 ## Export and record
 
@@ -47,6 +47,14 @@ New-Item -ItemType Directory -Force -Path "$PWD\Builds" | Out-Null
 ```
 
 The 53.5-second take contains 3,210 timed PNGs, the replay, 2,568,000 stereo sample frames and Film.json. See OfflineRecording.md in the Studio kit for other rates and budgets.
+
+## Adapt the game
+
+Select the runner's **Transit** component in Studio. Bind **IdleClip**, **SprintClip**, **WaveClip** and **VaultClip** to unique animation names. Blank sprint or wave names use idle and a blank vault uses sprint. Set both ankle names to empty text to disable automatic ground contact. Otherwise the script projects the current ankle poses and the exposed boot dimensions onto the deck. A rig can change its animation timing without a contact table rebuild. Sound IDs are optional. A missing bank or cue stays silent.
+
+Each **Platform** component with **Part** 4 is a collectible. Use 7 for a tall gate and 8 for a low barrier. Move these objects on the track in Studio. The game reads their placements at startup and sorts arrivals independently. Each star needs a distinct **Slot** between 0 and 63. Gates have their own set of 64 slots. Keep slots stable when rearranging objects because saved decisions use them. **PickupSound** selects an optional sound ID on a star. **RequiredStars** sets the win threshold, capped at the available stars.
+
+The sample's rules still define a single runner, three lanes at X = −1.65, 0 and 1.65, a track from Z = 0 to −192 and a speed of four units per second. Keep gameplay objects at scene root in this coordinate system. Objects outside the course do not count toward the goal. The camera, lamps and moving scenery follow the runner after the ordinary fixed updates, independent of object order. Start a fresh run after changing the route. The checked-in replay and contact test target the original course and Mica's boot geometry.
 
 ## Verify the sample
 

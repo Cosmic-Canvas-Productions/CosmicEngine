@@ -92,10 +92,10 @@ internal static partial class Checks
         var verify=await RunCourse(build,output,cancel,"Verify",true,"--verify-build");
         Require(verify.Contains("Verified Harbor,") && verify.Contains("5 objects"),"Wrong game exported");
         string path=Path.Combine(output,"Harbor.creplay");
-        async Task<byte[]> Play(string stage,params string[] args)
+        async Task<byte[]> Play(string stage,string executable,params string[] args)
         {
             string image=Path.Combine(output,stage+".png");
-            var log=await RunCourse(build,output,cancel,stage,true,["--verify","--diagnostics","--validation",
+            var log=await RunStandalonePlayer(executable,output,cancel,stage,true,["--verify","--diagnostics","--validation",
                 "--size","480x270","--pipeline-cache",launch.Arguments[5],"--no-checkpoints","--capture",image,..args]);
             Require(log.Contains("Character ready controllers=1 slots=1 clips=3 joints=2") &&
                     log.Contains("Headless replay matched all 5 world matrices at tick 80") &&
@@ -103,9 +103,21 @@ internal static partial class Checks
                     log.Contains("Validation errors: 0"),"Mixed character replay lost scene state. "+log);
             return File.ReadAllBytes(image);
         }
-        var player=await Play("Player","--frames","20","--input",Path.Combine(output,"Input.json"),"--record",path);
-        var replay=await Play("Replay","--replay",path);
+        string published=Path.Combine(build,"Play.exe"),tape=Path.Combine(output,"Input.json");
+        var player=await Play("Player",published,"--frames","20","--input",tape,"--record",path);
+        var replay=await Play("Replay",published,"--replay",path);
         Require(player.AsSpan().SequenceEqual(replay),"Character and scenery replay changed the rendered pose");
+        if (config==null && source.EditableLibrary)
+        {
+            // No motion flags, recording, replay or level index should be
+            // needed to animate an ordinary fixed-frame source launch.
+            string loose=Path.Combine(GameWorkspace.RuntimeRoot,"bin","Cosmic.Player",
+                GameWorkspace.HostConfiguration,"Cosmic.Player.exe");
+            var preview=await Play("LooseSource",loose,"--scene",source.Scene,"--library",source.Assets,
+                "--scripts",Path.Combine(build,"Scripts","Game.dll"),"--frames","20","--input",tape);
+            Require(player.AsSpan().SequenceEqual(preview),"Loose animation and its export rendered different poses");
+            Require(File.ReadAllBytes(source.Scene).AsSpan().SequenceEqual(before),"Loose animation modified its source");
+        }
         Console.WriteLine("Harbor passed MCP, source verification, 5 objects with a single pose slot and player replay");
     }
 }

@@ -136,6 +136,10 @@ internal static partial class LevelChecks
     private static SaveSnapshot[] Boundaries(CrossFiles files)
     {
         using var game=new Project(files.Id,files.Scene,Scripts,true);
+        Check(game.InspectCheckpointCapacity(game.State.Revision) is { Records:2,FitsDirectory:true,MinimumBytes:180 } &&
+            game.InspectCheckpointCapacity(game.State.Revision,new(2,179)) is { FitsDirectory:true,FitsMinimum:false } &&
+            game.InspectCheckpointCapacity(game.State.Revision,new(2,180)).FitsMinimum,
+            "The registered start omitted its level marker during preflight");
         game.Play(game.State.Revision);
         var snapshots=new SaveSnapshot[29];
         for (int i=0;i<snapshots.Length;++i)
@@ -158,6 +162,7 @@ internal static partial class LevelChecks
         var snapshots=Boundaries(files);
         using var game=new Project(files.Id,files.Scene,Scripts,true);
         Revision Now()=>game.State.Revision;
+        CheckRetiredMemory(game,snapshots[8]);
         game.Rename(Now(),1,"Unsaved origin");
         game.Select(Now(),1);
         ulong world=game.WorldDigest(Now());
@@ -311,6 +316,18 @@ internal static partial class LevelChecks
         game.SetLevelBudget(Now(),new(){Objects=1});
         Refuse(()=>game.Play(Now(),snapshots[8]));
         game.SetLevelBudget(Now(),new());
+        var obsolete=Rewrite(a=>System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(a.AsSpan(8),77))
+            .ForRestore(RestoreOptions.Compatible);
+        Reject<InvalidDataException>(()=>game.PrepareRestoreAsync(Now(),Rewrite(a=>a[4]=99)
+            .ForRestore(RestoreOptions.Compatible)).GetAwaiter().GetResult());
+        using (var pending=game.PrepareRestoreAsync(Now(),obsolete).GetAwaiter().GetResult())
+        {
+            game.Restore(Now(),pending);
+            Check(game.Restoration is { CancelledPrefetch:77 } && game.State.LevelId==1,
+                "A cancelled prefetch changed the active level");
+            CompareBoundary(snapshots[8],game.CaptureState(Now()));
+            game.Stop(Now());
+        }
         game.Play(Now(),snapshots[8]);
         var normal=game.CaptureState(Now());
         CompareBoundary(snapshots[8],normal);
@@ -324,5 +341,36 @@ internal static partial class LevelChecks
             "Incomplete checkpoint matrix or unauthorized save");
         Console.WriteLine($"Level checkpoints verified 29 files, {checkedStates} continuation points and {refused} " +
             "rejected starts across four levels, pending loads, different script sets, empty scene, legacy home, edit history and budgets.");
+    }
+
+    private static void CheckRetiredMemory(Project game,SaveSnapshot current)
+    {
+        // This revision no longer declares any ILevelState scripts. The old
+        // directory may go away only when all its contents were retired.
+        SaveSnapshot Previous(ulong type,uint version)
+        {
+            var builder=new SaveBuilder(current.GameId,current.Tick,current.Count+1);
+            for (int i=0;i<current.Count;++i)
+            {
+                var record=current[i];
+                byte[] bytes=record.Payload.ToArray();
+                builder.Add(record.Key,record.Version,w=>w.WriteBytes(bytes));
+            }
+            builder.Add(GameSaveKeys.LevelMemory,1,w=>
+            {
+                w.Write(1); w.Write(0u); w.Write(5UL); w.Write(1); w.Write(1);
+                w.Write(type); w.Write(77UL); w.Write(version); w.Write(1); w.Write((byte)9);
+            });
+            return builder.Finish();
+        }
+        Revision Now()=>game.State.Revision;
+        var retired=Previous(8299,1);
+        Reject<InvalidOperationException>(()=>game.Play(Now(),retired));
+        Reject<InvalidOperationException>(()=>game.Play(Now(),Previous(8299,2).ForRestore(RestoreOptions.Compatible)));
+        Reject<InvalidOperationException>(()=>game.Play(Now(),Previous(8298,2).ForRestore(RestoreOptions.Compatible)));
+        game.Play(Now(),retired.ForRestore(RestoreOptions.ApplyDeclaredChanges));
+        CompareBoundary(current,game.CaptureState(Now()));
+        Check(game.Restoration?.ChangedRecords==1,"Removing an obsolete directory went unreported");
+        game.Stop(Now());
     }
 }

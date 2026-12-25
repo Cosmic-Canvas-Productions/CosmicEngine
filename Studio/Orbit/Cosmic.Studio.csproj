@@ -14,8 +14,6 @@
     <CosmicWorkerBuild>$(CosmicGraphicsBuild)/Studio/Restricted/$(NativeConfiguration)</CosmicWorkerBuild>
   </PropertyGroup>
   <ItemGroup>
-    <EmbeddedResource Include="Timeline/MotionCurve.cs" LogicalName="Cosmic.Motion" />
-    <EmbeddedResource Include="Timeline/Controller.cs.in" WithCulture="false" LogicalName="Cosmic.Controller" />
     <EmbeddedResource Include="../../Templates/Inventory.cui" LogicalName="Cosmic.Inventory" />
     <EmbeddedResource Include="../../Documentation/Studio.md" LogicalName="Guide.Studio" />
     <EmbeddedResource Include="../../Documentation/StudioPackages.md" LogicalName="Guide.Packages" />
@@ -38,6 +36,7 @@
     <None Include="../Packages/Kit/**/*" Link="Packages/Kit/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(CosmicWorkerBuild)/CosmicGuard.dll;$(CosmicWorkerBuild)/CosmicGuardCheck.exe" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(CosmicWorkerBuild)/CosmicBitmap.exe" Link="Packages/Kit/com.cosmic.bitmap/Worker/CosmicBitmap.exe" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(CosmicWorkerBuild)/CosmicStl.exe" Link="Packages/Kit/com.cosmic.stl/Worker/CosmicStl.exe" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(NuGetPackageRoot)/avalonia.angle.windows.natives/2.1.27548.20260419/LICENSE" Link="licenses/Orbit/ANGLE.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(NuGetPackageRoot)/skiasharp.nativeassets.win32/3.119.4/LICENSE.txt;$(NuGetPackageRoot)/skiasharp.nativeassets.win32/3.119.4/THIRD-PARTY-NOTICES.txt" Link="licenses/Orbit/Skia-%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(NuGetPackageRoot)/harfbuzzsharp.nativeassets.win32/8.3.1.3/LICENSE.txt;$(NuGetPackageRoot)/harfbuzzsharp.nativeassets.win32/8.3.1.3/THIRD-PARTY-NOTICES.txt" Link="licenses/Orbit/HarfBuzz-%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

@@ -4,8 +4,9 @@ using System.Text.Json;
 
 namespace Cosmic.TestAssets;
 
-// Both Windows UI stacks run exactly this sequence on their UI dispatcher.
-// Arrival means an accepted viewport bitmap, not scan-out by the monitor.
+// Measure on the UI dispatcher. Selection completes when the overlay for
+// the chosen object is recorded. Edit and Play require a viewport bitmap.
+// Neither event measures scan-out by the monitor.
 internal sealed class StudioPair(string host,string directory,Action<int> select,Action<float> edit,
     Action layout,Action play,Action stop,Action<uint,bool> key,Action cancel,Func<ulong> dropped)
 {
@@ -103,6 +104,7 @@ internal sealed class StudioPair(string host,string directory,Action<int> select
         var report=new
         {
             host,scale,game="Meridian",viewport="1280x720",raster=true,selectionWarmup=Warm,trials=Trials,
+            selectionArrival="overlay",editArrival="bitmap",
             selection=Summarize(selections),edit=Summarize(edits),idleFrames,idlePercent,
             playFirstMs=Stopwatch.GetElapsedTime(startPlay,first).TotalMilliseconds,
             frames=count-30,dropped=skipped,interval=Percentiles(intervals.Skip(30)),worker=Percentiles(workers.Skip(30)),

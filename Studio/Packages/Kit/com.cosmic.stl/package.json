@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "id": "com.cosmic.stl",
+  "version": "1.0.0",
+  "title": "STL model importer",
+  "license": "MIT",
+  "description": "Converts one binary or ASCII STL file into a flat-shaded triangle mesh. Combines solids and uses geometric normals. STL color extensions are ignored.",
+  "dependencies": {},
+  "worker": {
+    "file": "Worker/CosmicStl.exe",
+    "protocol": "cosmic.model.v1",
+    "architecture": "win-x64",
+    "decoder": {
+      "extensions": [".stl"],
+      "output": "glb",
+      "inputBytes": 67100672,
+      "outputBytes": 67100672,
+      "timeoutMilliseconds": 15000,
+      "options": [
+        {"id":"scale","title":"Meters per unit","type":"number","default":"0.001","min":0.000000001,"max":1000000},
+        {"id":"up","title":"Source up axis","type":"choice","default":"Z","choices":["Y","Z"]},
+        {"id":"flip","title":"Reverse triangle winding","type":"boolean","default":"false"}
+      ]
+    }
+  }
+}

@@ -1,10 +1,14 @@
 #include <Content/Character.hpp>
 #include <Core/Paths.hpp>
+#include <Platform/FilePath.h>
+#include <Platform/PublishFile.hpp>
+#include "Import/SourceDocument.hpp"
 
 #include <charconv>
 #include <chrono>
 #include <iostream>
 #include <random>
+#include <set>
 
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
@@ -17,16 +21,28 @@ namespace {
 using namespace cosmic;
 namespace fs = std::filesystem;
 using Clock = std::chrono::steady_clock;
+
+// A short root may hold a deeply nested source or a long staging name.
+// Keep recipe-relative identifiers separate from host file paths.
+fs::path fileArgument(std::string_view text) {
+    return platform::fileIoPath(pathFromUtf8(text), true);
+}
+
 constexpr auto usage =
+    "CosmicImport gallery NEW_FOLDER\n"
+    "CosmicImport convert-cache SOURCE.cscene NEW_FOLDER [--size PIXELS] [--density NUMBER] [--workers 1..8]\n"
+    "    [--emitter-nits 0..100000] [--decal-opacity 0..1]  Writes Scene.scene.json and Scene.library.json\n"
+    "CosmicImport convert-fbx SOURCE.fbx NEW_FOLDER [--size PIXELS] [--approximate]\n"
+    "CosmicImport convert-obj SOURCE.obj NEW_FOLDER [--size PIXELS]\n"
     "CosmicImport create SOURCE.gltf|SOURCE.glb NEW_FOLDER [--scene INDEX] [--mesh NAME ...] [--size N] [--density N] [--approximate]\n"
     "    [--model PROJECT_ID MODEL_ID NAME] [--cache TRUSTED_FOLDER]  IDs are 32 lowercase hexadecimal digits\n"
     "CosmicImport add Game.library.json PROJECT_RELATIVE_MODEL NEW.library.json [--scene INDEX] [--mesh NAME ...]\n"
     "CosmicImport check-add Game.library.json EXTERNAL_MODEL [--scene INDEX] [--mesh NAME ...]\n"
-    "CosmicImport check Game.library.json [--cache TRUSTED_FOLDER] | Game.cpack\n"
-    "CosmicImport cook Game.library.json NEW_FILE.cpack\n"
-    "CosmicImport character SOURCE.gltf|SOURCE.glb NEW_FOLDER [--scenery] [--node INDEX] [--scene INDEX] [--size N] [--density N] [--approximate] [--motion-mib N]\n"
-    "CosmicImport check-character FOLDER [--motion-mib N]\n"
-    "All modes accept --workers 1..8, --repeat 1..100 and --details";
+    "CosmicImport check Game.library.json [--cache TRUSTED_FOLDER] | Game.cpack [--motion FILE.crig]\n"
+    "CosmicImport cook Game.library.json NEW_FILE.cpack  (also writes NEW_FILE.crig when animated)\n"
+    "CosmicImport character SOURCE.gltf|SOURCE.glb NEW_FOLDER [--editable] [--scenery] [--node INDEX] [--scene INDEX] [--mesh-id ID] [--size N] [--density N] [--approximate] [--motion-mib N]\n"
+    "CosmicImport check-character FOLDER [--editable] [--motion-mib N]\n"
+    "Create, check, add, cook and character modes accept --workers 1..8, --repeat 1..100 and --details";
 
 template<class T> T number(std::string_view text) {
     T value{};
@@ -64,10 +80,16 @@ const char* cacheState(content::CacheState state) {
 void report(const content::Library& library, Clock::time_point start, bool details) {
     const auto ms = std::chrono::duration<double,std::milli>(Clock::now()-start).count();
     const auto& stats = library.stats();
-    uint64_t vertices{}, triangles{};
+    uint64_t vertices{}, triangles{}, lines{}, points{};
     for (const auto& mesh : library.meshes()) {
         vertices += mesh.data->vertices.size();
-        triangles += mesh.data->indices.size()/3;
+        triangles += mesh.data->triangleCount();
+        for (size_t i=0;i<mesh.data->topologies.size();++i) {
+            const auto count=mesh.data->sections[i].indexCount;
+            const auto width=elementWidth(mesh.data->topologies[i]);
+            if (width==2) lines+=count/2;
+            if (width==1) points+=count;
+        }
     }
     std::cout << (stats.packed ? "Pack" : "Sources") << " ms=" << ms << " meshes=" << library.meshes().size()
               << " vertices=" << vertices << " triangles=" << triangles << " materials=" << library.materials().size()
@@ -81,8 +103,11 @@ void report(const content::Library& library, Clock::time_point start, bool detai
               << " cookedBytes=" << stats.cookedBytes
               << " payloadBytes=" << stats.payloadBytes << " geometryStreams=" << stats.geometryStreams
               << " pixelStreams=" << stats.pixelStreams
+              << " resourceBytes=" << stats.resourceBytes << " resourceCapacity=" << stats.resourceCapacity
+              << " chartCapacity=" << stats.chartCapacity
               << " peakWorkingSet=" << peakWorkingSet()
               << " blake3=" << library.digest().hex();
+    if (points || lines) std::cout << " points=" << points << " lines=" << lines;
     const auto& cache = stats.cache;
     if (cache.state != content::CacheState::Disabled)
         std::cout << " cache=" << cacheState(cache.state) << " acceptedBytes=" << cache.acceptedBytes
@@ -98,7 +123,7 @@ void report(const content::Library& library, Clock::time_point start, bool detai
         std::cout << (mesh ? "Mesh " : "Material ") << entry.id << ' ' << entry.name << ' ' << origin.inputs.hex();
         if (mesh) {
             const auto& model = *library.mesh(entry.id);
-            std::cout << " triangles=" << model.data->indices.size()/3 << " bytes=" << model.cookedBytes()
+            std::cout << " triangles=" << model.data->triangleCount() << " bytes=" << model.cookedBytes()
                       << " bounds=" << model.bounds.lower.x << ',' << model.bounds.lower.y << ',' << model.bounds.lower.z
                       << ".." << model.bounds.upper.x << ',' << model.bounds.upper.y << ',' << model.bounds.upper.z;
         } else std::cout << " bytes=" << library.material(entry.id)->data->bytes();
@@ -145,25 +170,85 @@ void checkAddition(content::Loader& loader, const fs::path& input, const fs::pat
     }
 }
 
+void reportMotion(const content::CharacterMotion& actor,bool details) {
+    const auto& rig=actor.rig();
+    std::cout << "Character node=" << actor.node() << " nodes=" << rig.nodes().size() << " parts=" << actor.parts().size()
+              << " joints=" << rig.joints().size() << " clips=" << rig.clips().size()
+              << " vertices=" << actor.influences().size() << " motionBytes=" << actor.motionBytes() << '\n';
+    if (details) {
+        for (uint32_t j=0;j<rig.clips().size();++j)
+            std::cout << "Clip " << j << " channels=" << rig.clips()[j].channels.size()
+                      << " duration=" << rig.duration(j) << " seconds\n";
+    }
+}
+
+// Verify the private copy before making either output available. The
+// geometry file is the last publication step, just as on a static cook.
+void cookLibrary(content::Loader& loader,const content::LibraryPtr& library,const fs::path& output) {
+    if (library->stats().packed || output.extension()!=".cpack")
+        throw std::invalid_argument("Cook an editable library to a new .cpack file");
+    auto target=output;
+    target.replace_extension(".crig");
+    if (fs::exists(output) || fs::exists(target))
+        throw std::invalid_argument("Choose a free file name for the .cpack and matching .crig");
+    const auto folder=output.parent_path()/(".cosmic-cook-"+std::to_string(std::random_device{}()));
+    const auto model=folder/"Model.cpack",motion=folder/"Motion.crig";
+    if (!fs::create_directory(folder)) throw std::runtime_error("Cannot reserve a cook staging folder");
+    struct Cleanup {
+        const fs::path& folder;
+        const fs::path& model;
+        const fs::path& motion;
+        ~Cleanup() {
+            std::error_code ignored;
+            fs::remove(model,ignored);
+            fs::remove(motion,ignored);
+            fs::remove(folder,ignored);
+        }
+    } cleanup{folder,model,motion};
+    const auto actor=content::Character::fromLibrary(library);
+    if (actor) actor->stageNew(model,motion);
+    else library->saveNew(model);
+    const auto start=Clock::now();
+    const auto pack = loader.open(model);
+    if (!pack->sameLayout(*library) || pack->digest() != library->digest() ||
+        pack->stats().chartsBaked || pack->stats().chartBytes != library->stats().chartBytes ||
+        pack->stats().cookedBytes != library->stats().cookedBytes ||
+        pack->stats().payloadBytes != library->stats().payloadBytes ||
+        pack->stats().geometryStreams != library->stats().geometryStreams ||
+        pack->stats().pixelStreams != library->stats().pixelStreams)
+        throw std::runtime_error("Cooked resource verification failed");
+    report(*pack,start,false);
+    if (!actor) {
+        platform::publishNew(model,output);
+        return;
+    }
+    const auto verified=content::Character::openMotion(pack,motion,actor->motionBytes());
+    actor->requirePlaybackLayout(*verified);
+    reportMotion(*verified,false);
+    platform::publishNewPair(model,output,motion,target);
+}
+
 int character(std::span<const std::string> args) {
     const bool create=args[0]=="character";
     const size_t first=create ? 3 : 2;
     if (args.size()<first) throw std::invalid_argument(usage);
-    const auto source=pathFromUtf8(args[1]);
-    const auto folder=create ? pathFromUtf8(args[2]) : source;
+    const auto source=fileArgument(args[1]);
+    const auto folder=create ? fileArgument(args[2]) : source;
     content::CharacterOptions options;
     unsigned repeat=1;
-    bool details{};
+    bool details{},editable{};
     for (size_t i=first;i<args.size();++i) {
         const auto value=[&] {
             if (++i==args.size()) throw std::invalid_argument("Missing character option value");
             return number<uint32_t>(args[i]);
         };
         if (create && args[i]=="--node" && !options.node) options.node=value();
+        else if (create && args[i]=="--mesh-id" && i+1<args.size()) options.firstMesh=number<uint64_t>(args[++i]);
         else if (create && args[i]=="--scene" && !options.scene) options.scene=value();
         else if (create && args[i]=="--size") options.textureSize=value();
         else if (create && args[i]=="--density" && i+1<args.size()) options.chartDensity=number<float>(args[++i]);
         else if (create && args[i]=="--scenery" && !options.withScenery) options.withScenery=true;
+        else if (args[i]=="--editable" && !editable) editable=true;
         else if (create && args[i]=="--approximate") options.approximate=true;
         else if (args[i]=="--workers") options.workers=value();
         else if (args[i]=="--details") details=true;
@@ -177,28 +262,54 @@ int character(std::span<const std::string> args) {
     if (!repeat || repeat>100 || !options.workers || options.workers>8) throw std::invalid_argument(usage);
     if (create) {
         const auto start=Clock::now();
-        auto actor=content::Character::open(source,options);
-        actor->saveNew(folder);
+        auto actor=editable ? content::Character::createProject(source,folder,options) :
+                              content::Character::open(source,options);
+        if (!editable) actor->saveNew(folder);
         report(*actor->library(),start,details);
     }
     for (unsigned i=0;i<repeat;++i) {
         const auto start=Clock::now();
-        auto actor=content::Character::openPacked(folder,options.motionLimitBytes,options.workers);
+        auto actor=editable ? content::Character::openEditable(folder/"Game.library.json",options.motionLimitBytes,options.workers) :
+                              content::Character::openPacked(folder,options.motionLimitBytes,options.workers);
         report(*actor->library(),start,details && !create && i==0);
-        const auto& rig=actor->rig();
-        std::cout << "Character node=" << actor->node() << " nodes=" << rig.nodes().size()
-                  << " joints=" << rig.joints().size() << " clips=" << rig.clips().size()
-                  << " vertices=" << actor->influences().size() << " motionBytes=" << actor->motionBytes() << '\n';
-        if (details && !i) {
-            for (uint32_t j=0;j<rig.clips().size();++j)
-                std::cout << "Clip " << j << " channels=" << rig.clips()[j].channels.size()
-                          << " duration=" << rig.duration(j) << " seconds\n";
-        }
+        reportMotion(*actor,details && !i);
     }
     return 0;
 }
 
 int run(std::span<const std::string> args) {
+    if (args.size()>=3 && args[0]=="convert-cache") {
+        authoring::CacheOptions options;
+        std::set<std::string_view> seen;
+        for (size_t i=3;i<args.size();i+=2) {
+            if (i+1==args.size() || !seen.insert(args[i]).second) throw std::invalid_argument(usage);
+            const auto& value=args[i+1];
+            if (args[i]=="--size") options.textureSize=number<uint32_t>(value);
+            else if (args[i]=="--density") options.chartDensity=number<float>(value);
+            else if (args[i]=="--workers") options.workers=number<uint32_t>(value);
+            else if (args[i]=="--emitter-nits") options.emitterNits=number<float>(value);
+            else if (args[i]=="--decal-opacity") options.decalOpacity=number<float>(value);
+            else throw std::invalid_argument(usage);
+        }
+        authoring::convertCache(fileArgument(args[1]),fileArgument(args[2]),options);
+        return 0;
+    }
+    if (args.size()>=3 && (args[0]=="convert-fbx" || args[0]=="convert-obj")) {
+        uint32_t size=1024;
+        bool approximate=false;
+        for (size_t i=3;i<args.size();++i) {
+            if (args[i]=="--approximate") approximate=true;
+            else if (args[i]=="--size" && ++i<args.size()) size=number<uint32_t>(args[i]);
+            else throw std::invalid_argument(usage);
+        }
+        const auto format=args[0]=="convert-obj" ? authoring::ModelFormat::Obj : authoring::ModelFormat::Fbx;
+        authoring::convertInterchange(format,fileArgument(args[1]),fileArgument(args[2]),size,approximate);
+        return 0;
+    }
+    if (args.size()==2 && args[0]=="gallery") {
+        authoring::gallerySource(fileArgument(args[1]));
+        return 0;
+    }
     if (args.size() == 1 && args[0] == "--help") {
         std::cout << usage << '\n';
         return 0;
@@ -211,10 +322,10 @@ int run(std::span<const std::string> args) {
     if (args.size() < positional || (positional == 2 && args[0] != "check")) throw std::invalid_argument(usage);
     content::ImportOptions options;
     bool details{};
-    std::optional<fs::path> cache;
+    std::optional<fs::path> cache,motion;
     unsigned repeat = 1;
-    auto input = pathFromUtf8(args[1]);
-    const auto output = positional > 2 ? pathFromUtf8(args[positional-1]) : fs::path{};
+    auto input = fileArgument(args[1]);
+    const auto output = positional > 2 ? fileArgument(args[positional-1]) : fs::path{};
     for (size_t i = positional; i < args.size(); ++i) {
         auto value = [&]() -> const std::string& {
             if (++i == args.size()) throw std::invalid_argument("Missing option value");
@@ -223,8 +334,10 @@ int run(std::span<const std::string> args) {
         if (args[i] == "--workers") options.workers = number<unsigned>(value());
         else if (args[i] == "--repeat") repeat = number<unsigned>(value());
         else if (args[i] == "--details") details = true;
+        else if (args[0]=="check" && args[i]=="--motion" && !motion && input.extension()==".cpack")
+            motion=fileArgument(value());
         else if ((create || args[0] == "check") && args[i] == "--cache" && !cache) {
-            cache = pathFromUtf8(value());
+            cache = fileArgument(value());
             if (cache->empty()) throw std::invalid_argument(usage);
         }
         else if ((create || add || trial) && args[i] == "--mesh") options.selection.meshes.push_back(value());
@@ -254,7 +367,7 @@ int run(std::span<const std::string> args) {
         if (create && !i) {
             library = content::createProject(input,output,options);
             input = output/"Game.library.json";
-            if (cache) {
+            if (cache && !library->motion()) {
                 try {
                     const auto bytes = library->saveCacheNew(input,*cache);
                     std::cout << "Cache writtenBytes=" << bytes << '\n';
@@ -272,20 +385,15 @@ int run(std::span<const std::string> args) {
             library = loader.openCached(input,*cache);
         } else library = loader.open(input,library);
         report(*library,start,details && !i);
+        if (library->motion()) reportMotion(*library->motion(),details && !i);
+        else if (library->stats().packed && args[0]=="check") {
+            auto sidecar=input;
+            sidecar.replace_extension(".crig");
+            if (motion || fs::exists(sidecar))
+                reportMotion(*content::Character::openMotion(library,motion.value_or(sidecar)),details && !i);
+        }
     }
-    if (cook) {
-        library->saveNew(output);
-        const auto start = Clock::now();
-        const auto pack = loader.open(output);
-        if (!pack->sameLayout(*library) || pack->digest() != library->digest() ||
-            pack->stats().chartsBaked || pack->stats().chartBytes != library->stats().chartBytes ||
-            pack->stats().cookedBytes != library->stats().cookedBytes ||
-            pack->stats().payloadBytes != library->stats().payloadBytes ||
-            pack->stats().geometryStreams != library->stats().geometryStreams ||
-            pack->stats().pixelStreams != library->stats().pixelStreams)
-            throw std::runtime_error("Cooked resource verification failed");
-        report(*pack,start,false);
-    }
+    if (cook) cookLibrary(loader,library,output);
     return 0;
 }
 } // namespace

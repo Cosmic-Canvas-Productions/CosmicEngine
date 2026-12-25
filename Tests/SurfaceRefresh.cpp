@@ -23,6 +23,41 @@ void verify(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
 }
 
+void animatedCapture() {
+    SceneMaterial solid{{0,0,0,0}};
+    solid.animatedCutoff=true;
+    MeshAsset mesh{};
+    mesh.bounds={{0,0,0},{1,1,1}};
+    mesh.primitiveCount=1;
+    MeshPrimitive primitive{};
+    primitive.bounds=mesh.bounds;
+    primitive.range.indexCount=3;
+    MaterialPose pose{};
+    pose.transforms.emplace_back();
+    RenderScene scene({mesh},{primitive},{solid},{},{},{pose});
+    const auto item=scene.add(0,mat4(1),std::array<uint32_t,1>{0});
+    scene.submitted();
+    cards::CaptureKey key(scene);
+    verify(!scene.sampleMaterials({&pose,1}) && key.canTrackPoses(scene),"An unchanged material discarded the capture");
+    const auto change=[&] {
+        verify(scene.sampleMaterials({&pose,1}) && key.sameBindings(scene) && !key.canTrackPoses(scene),
+               "An animated material reused stale lighting");
+        scene.submitted();
+        key=cards::CaptureKey(scene);
+        verify(key.canTrackPoses(scene),"A new capture failed to accept a material revision");
+    };
+    pose.cutoff=.9f;
+    change();
+    pose.emission.x=1;
+    change();
+    pose.transforms[0].rotation=.5f;
+    change();
+    scene.setTransform(item,glm::translate(mat4(1),vec3(.2f,0,0)));
+    verify(key.canTrackPoses(scene),"Ordinary motion lost local surface updates");
+    pose.factors[0].x=.3f;
+    change();
+}
+
 // More moving bounds than the GPU's per-source projection budget.
 // Teleports should still leave the empty middle of the room alone.
 void crowdShadows() {
@@ -277,6 +312,51 @@ void lampPacking() {
     }
 }
 
+void faceReservations() {
+    // All instances share an immutable chart. Masking for front-face
+    // visibility alone leaves one receiver per point, including mirrors.
+    const Bounds bounds{vec3(-1),vec3(1)};
+    const SurfaceAtlas::Range range{{4,30},32,0,0,5000};
+    const std::array ranges{range};
+    std::vector<SceneMaterial> layers(8,SceneMaterial{{0,0,0,0}});
+    for (unsigned i:{0u,1u,2u,3u,6u}) layers[i].frontOnly=true;
+    layers[1].alphaCutoff=.25f;
+    layers[2].animatedCutoff=true;
+    layers[3].thinSheet=true;
+    layers[4].diffuseTransmission=true;
+    layers[5].alphaCutoff=.75f;
+    layers[6].diffuseTransmission=true;
+    RenderScene scene({{bounds,0,0,1,1}},{{range.mesh,bounds,0}},layers);
+    const auto mirror=glm::scale(mat4(1),vec3(-1,1,1));
+    const auto first=scene.add(0,mirror,std::array<uint32_t,1>{0});
+    for (uint32_t i=1;i<layers.size();++i)
+        scene.add(0,i%2 ? mat4(1) : mirror,std::array<uint32_t,1>{i});
+    constexpr unsigned sides[]{1,2,2,2,2,2,2,2};
+    const auto draws=scene.draws();
+    for (size_t i=0;i<draws.size();++i) {
+        const auto& d=draws[i];
+        verify(d.masked==layers[i].needsCoverageTest() && d.thinSheet==layers[i].pairedLighting() &&
+               cards::surfaceCount(ranges,d,scene.materials())==range.count*sides[i],
+               "Chart allocation changed visibility or lost a cutout or transmissive side");
+    }
+    const auto full=15*range.count;
+    const auto reserve=[&] {
+        return cards::reserve(ranges,scene.draws(),0,full*64,UINT32_MAX,false,false,scene.materials());
+    };
+    const auto fit=reserve();
+    verify(fit.requested==full && fit.capacity==full &&
+           cards::surfaceCount(ranges,draws[0])==2*range.count,
+           "Opaque front faces consumed both chart sides or incomplete material data lost a cutout");
+    scene.setMaterial(first,0,1);
+    const auto cutout=reserve();
+    verify(cutout.requested==full+range.count && cutout.capacity==full,
+           "A cutout edit ignored the hard budget or retained its previous receiver count");
+    scene.setMaterial(first,0,0);
+    verify(reserve().requested==full,"A front-only edit retained unnecessary cutout receivers");
+    scene.setMaterial(first,0,7);
+    verify(reserve().requested==full+range.count,"A two-sided solid lost its reverse lighting");
+}
+
 void reservations() {
     SurfaceAtlas::Range range{{4,30},32,0,0,5000};
     std::array ranges{range};
@@ -351,12 +431,13 @@ void movingLamps() {
         do { p = vec3(random(),random(),random())*2.f-1.f; } while (glm::dot(p,p) < 0.0001f);
         return glm::normalize(p);
     };
-    for (unsigned i = 0; i < 16000; ++i) {
+    for (unsigned i = 0; i < 32000; ++i) {
         const auto axis = direction();
         const auto other = glm::normalize(glm::cross(axis,direction()));
         const auto center = direction()*random()*100.f;
         const auto radius = .001f + .7f*random();
-        const auto outer = i%7 ? .0001f + 1.57f*random() : glm::radians(90.f);
+        const auto half = glm::radians(90.f);
+        const auto outer = (i%7 ? .0001f + 1.57f*random() : half) + (i>=16000 ? half : 0.f);
         const auto angle = i%3 ? outer : outer*random();
         const auto ray = std::cos(angle)*axis+std::sin(angle)*other;
         const auto p = center + direction()*radius + ray*(random()*70.f);
@@ -374,6 +455,10 @@ void movingLamps() {
     verify(!spot.affects({{-1,-1,-5},{1,1,-3}}) && !spot.affects({{4,0,0},{5,1,1}}) &&
            !spot.affects({{0,0,5.01f},{1,1,6}}) && spot.affects({{.19f,0,0},{.19f,0,0}}),
            "Spotlight support, apex or range is incorrect");
+    source.spot.outer=glm::radians(135.f);
+    const cards::LightVolume wide(source);
+    verify(wide.affects({{3,0,-1},{3,0,-1}}) && wide.affects({{2,0,-2.1f},{2,0,-2.1f}}) &&
+           !wide.affects({{1,0,-3},{1,0,-3}}),"Wide spotlight discarded a reachable rear receiver");
 }
 
 bool sunMask(const cards::SunCells& table, vec3 point, vec3 axis = vec3(1,0,0)) {
@@ -798,10 +883,12 @@ void refreshGroups() {
 } // namespace
 
 void checkSurfaceRefresh() {
+    animatedCapture();
     sourceReplay();
     emitterQuadrature();
     sheetQuadrature();
     lampPacking();
+    faceReservations();
     reservations();
     beamEnvelopes();
     crowdShadows();
@@ -820,6 +907,14 @@ void checkSurfaceRefresh() {
     Lighting lights;
     const auto clear = cards::compare(previous,live,lights);
     verify(clear.local && clear.beams.empty(),"Unchanged scene triggered shadow work");
+    {
+        auto flat=previous;
+        flat[0].world[2]=vec4(0);
+        flat[0].box.lower.z=flat[0].box.upper.z=0;
+        const auto restored=cards::compare(flat,live,lights);
+        verify(restored.local && restored.moved[0]==1 && !restored.beams.empty(),
+               "A restored flat instance reused stale surface history");
+    }
     live[0].identity.w=2;
     const auto hide=cards::compare(previous,live,lights);
     verify(hide.local && !hide.shapeOnly && hide.moved[0]==1 && hide.beams.size()==1,
@@ -837,6 +932,25 @@ void checkSurfaceRefresh() {
     live[5].identity.z = 1;
     live[7].identity.z = 1;
     std::array<MeshChange,2> poses{{{},{8,0.12}}};
+    {
+        auto shading=poses;
+        shading[1].travel=0;
+        shading[1].appearanceRevision=8;
+        const auto recolored=cards::compare(previous,live,lights,shading);
+        verify(recolored.local && recolored.moved[5]==1 && recolored.moved[7]==1 && !recolored.moved[0],
+               "Morphing UV or color without moving vertices retained surface history");
+    }
+    // Identical world motion must limit history identically, even when
+    // the local displacement and the placement use reciprocal scales.
+    for (float unit:{0x1p-100f,0x1p-55f,1.f,0x1p40f}) {
+        auto before=previous;
+        auto after=live;
+        auto motion=poses;
+        before[5].world=after[5].world=glm::scale(mat4(1),vec3(unit));
+        motion[1].travel=.05/double(unit);
+        const auto moved=cards::compare(before,after,lights,motion);
+        verify(moved.moved[5]==4,"Placement units changed the world travel history limit");
+    }
     const auto cloth = cards::compare(previous,live,lights,poses);
     verify(cloth.local && cloth.shapeOnly && cloth.beams.empty() && cloth.deformation.size() == 2 &&
            cloth.moved[5] == 1 && cloth.moved[7] == 1 &&

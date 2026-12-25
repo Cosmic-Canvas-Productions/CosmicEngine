@@ -2,9 +2,16 @@
 
 #include "TransformGraph.hpp"
 #include "Body.hpp"
+#include "MeshMotion.hpp"
+#include "Particles.hpp"
 #include "AssetIds.hpp"
+#include "InstanceAttributes.hpp"
 
+#include <Core/Projection.hpp>
+#include <Core/NodeFlags.hpp>
+#include <Core/LightBudget.hpp>
 #include <glm/vec3.hpp>
+#include <glm/vec4.hpp>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -78,11 +85,23 @@ private:
 struct Mesh {
     AssetId asset{};
     AssetIds materials; // Stable IDs in mesh-local primitive order.
+    MotionComponent motion{};
+    InstanceAttributes attributes{};
     bool operator==(const Mesh&) const = default;
 };
 
+// Automatic preserves legacy document-order selection. Explicit primary
+// candidates compete by priority then stable ID. Overlays composite in
+// ascending priority order. Disabled cameras can still be previewed.
+enum class CameraOutput : uint32_t { Automatic, Primary, Overlay, Disabled };
+
 struct Camera {
     float verticalFovRadians = 1.04719755f;
+    CameraProjection projection{};
+    CameraOutput output{};
+    uint32_t priority{};
+    glm::vec4 viewport{0,0,1,1}; // Top-left origin and size, normalized to the final display.
+    void validate() const;
     bool operator==(const Camera&) const = default;
 };
 
@@ -91,9 +110,40 @@ struct PointLight {
     float range = 10;
     float radius = .05f;
     // A nonzero outer half angle aims the light along local -Z.
-    float innerRadians{}, outerRadians{};
+    double innerRadians{}, outerRadians{};
     bool moving{};
+    // Directional RGB illuminance (lux) arrives along local -Z.
+    // Translation, radius and range do not affect a parallel beam.
+    bool directional{};
+    LightEmission emission{};
+    AssetId projectionMaterial{}; // Optional spot image, addressed like other materials.
     bool operator==(const PointLight&) const = default;
+};
+
+// The animation table may move when a model is combined with another
+// source. Address each attachment relative to its mesh or its independent
+// transform controller. A controller itself has no geometry or offset.
+struct ActorNode {
+    enum class Kind : uint8_t { Mesh, Track, Controller };
+    AssetId asset{};
+    int32_t offset{};
+    glm::mat4 rest{1};
+    Kind kind{};
+    bool controller() const noexcept { return kind==Kind::Controller; }
+    bool operator==(const ActorNode&) const = default;
+};
+
+class ActorMount {
+    std::shared_ptr<const ActorNode> node;
+public:
+    ActorMount()=default;
+    explicit ActorMount(const ActorNode& value);
+    explicit operator bool() const noexcept { return bool(node); }
+    const ActorNode* operator->() const noexcept { return node.get(); }
+    const ActorNode& operator*() const { return *node; }
+    bool operator==(const ActorMount& other) const {
+        return node==other.node || (node && other.node && *node==*other.node);
+    }
 };
 
 struct Object {
@@ -105,6 +155,13 @@ struct Object {
     AssetIds scripts; // Component execution order on this object.
     ScriptFields scriptFields;
     BodyComponent body;
+    ParticleComponent particles;
+    ActorMount mount;
+    // Local authored state. Keep inherited values and temporary gameplay
+    // visibility out of the document so reparenting can restore defaults.
+    static constexpr uint8_t hidden=nodeState::hidden, unselectable=nodeState::unselectable, unhoverable=nodeState::unhoverable;
+    static constexpr uint8_t independentVisibility=nodeState::independentVisibility;
+    uint8_t nodeFlags{};
 
     // Logical bytes for an object including its referenced field, asset and body blocks.
     size_t storageBytes() const noexcept;
@@ -117,7 +174,7 @@ void validateScripts(std::span<const AssetId> scripts);
 // Scene-wide daylight and physical camera response. Keep defaults in the
 // document layer so a headless edit and a legacy game use the same light.
 enum class DisplayCurve : uint32_t { ACES, AgX, Filmic, Neutral };
-enum class SkyModel : uint32_t { Panorama, Atmosphere };
+enum class SkyModel : uint32_t { Panorama, Atmosphere, ImageBased };
 enum class MeterMode : uint32_t { Manual, Automatic };
 struct EnvironmentSettings {
     glm::vec3 sunDirection{-.81f,.94f,.32f}; // Toward the sun, Y up.
@@ -140,6 +197,17 @@ struct EnvironmentSettings {
     MeterMode metering=MeterMode::Manual;
     float compensation=0, minEV=1, maxEV=16, speedUp=3, speedDown=1.5f, localExposure=0;
     float focusDistance=5, apertureRadius=0, shutter=0; // Meters, meters and fraction of a frame.
+    // Zero selects the camera-aware default. Asset IDs address immutable
+    // files in the project's Assets directory, zero selects the built-in.
+    float shadowDistance=0;
+    AssetId panorama{},framePass{};
+    float indirectDistance=0,cloudShadowDistance=0,rayDistance=0;
+    uint32_t textureMiB{},textureUploadKiB{},residentTextureSide{};
+    bool extended() const noexcept {
+        return shadowDistance || panorama || framePass || indirectDistance || cloudShadowDistance ||
+            rayDistance || textureMiB || textureUploadKiB || residentTextureSide || fogRadius>150;
+    }
+    static EnvironmentSettings imageBased(AssetId light);
     bool operator==(const EnvironmentSettings&) const = default;
     void validate() const;
 };

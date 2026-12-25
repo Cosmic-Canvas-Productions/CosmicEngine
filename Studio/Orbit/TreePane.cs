@@ -209,7 +209,6 @@ internal sealed class TreePane : IDisposable
         if (modifiers.HasFlag(KeyModifiers.Shift) && start>=0)
         {
             int length=Math.Abs(start-row)+1;
-            if (length>4096) throw new InvalidOperationException("Select at most 4,096 objects at once.");
             int direction=row<start ? -1 : 1;
             var ids=Enumerable.Range(0,length).Select(i=>rows.Items[start+direction*i].Id);
             extending=true;

@@ -37,8 +37,40 @@ internal static class SceneFileChecks
         return buffer.ToArray();
     }
 
+    private static void History(string path)
+    {
+        using var game=new Project(path);
+        Revision Now()=>game.State.Revision;
+        var start=Save(game);
+        Check(game.History==new SceneHistory(0,Project.DefaultHistoryBytes,0,0,Project.DefaultHistoryActions) &&
+              game.MeasureAuthored(Now())==start.Length,"History defaults or scene measurement changed");
+        var first=Now();
+        game.ConfigureHistory(first,300,Project.DefaultHistoryBytes);
+        Reject(()=>game.ConfigureHistory(first,3,2000),"Stale");
+        for (int i=0;i<325;++i) game.Rename(Now(),1,"Label "+i);
+        game.Undo(Now());
+        game.Undo(Now());
+        var before=game.State;
+        var history=game.History;
+        var image=Save(game);
+        var plan=game.PreviewHistory(before.Revision,3,history.ByteLimit);
+        Check(history is {Undo:298,Redo:2} && plan is {Undo:2,Redo:1},"Wrong retained history range");
+        Reject(()=>game.ConfigureHistory(before.Revision,3,history.ByteLimit),"discard");
+        Check(game.State==before && game.History==history,"A rejected change discarded actions");
+        Check(game.ConfigureHistory(before.Revision,3,history.ByteLimit,true)==plan &&
+              image.SequenceEqual(Save(game)),"Changing limits changed scene content");
+        using var prepared=game.PrepareScene(Now(),start);
+        var stale=Now();
+        game.CommitScene(prepared);
+        Reject(()=>game.Select(stale,1),"Stale");
+        Check(game.History is {ActionLimit:3,Undo:0,Redo:0,Bytes:0} && game.State.Selection==0,
+            "Replacing the scene lost limits or retained temporary state");
+    }
+
+
     internal static async Task Run(string path)
     {
+        History(path);
         using var game=new Project(path,typeof(Orbit.Turntable).Assembly);
         using var other=new Project(path);
         byte[] source=Save(game);

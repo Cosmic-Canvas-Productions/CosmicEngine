@@ -25,7 +25,8 @@ struct FogGrid {
 // Exponential cells span exactly the chord visible from each eye ray.
 // Spending no samples outside the sphere also supports external cameras.
 float2 fogSpan(float3 eye, float3 direction) {
-    return volumeInterval(eye, direction, 150, grid[0].fogCenter.xyz, grid[0].medium.w);
+    return volumeInterval(eye,direction,cameraInterval(cameraForward(),direction).y,
+                          grid[0].fogCenter.xyz,grid[0].medium.w);
 }
 float radialDistance(float slice, float2 span) {
     return span.x + 2 * (exp2(log2(1 + 0.5 * (span.y - span.x)) * (slice / fog.dimensions.z)) - 1);
@@ -36,7 +37,11 @@ float radialCoordinate(float distance, float2 span) {
 }
 float3 axialRay(float2 uv) {
     float4 ray = mul(camera.inverseViewProjection, float4(uv * 2 - 1, 0, 1));
-    return ray.xyz - fog.eye.xyz * ray.w;
+    return parallelCamera() ? cameraForward() : ray.xyz - fog.eye.xyz * ray.w;
+}
+float3 fogOrigin(float2 uv) {
+    if (!parallelCamera()) return fog.eye.xyz;
+    return pixelOrigin(fog.eye.xyz,mul(camera.inverseViewProjection,float4(uv*2-1,1,1)));
 }
 
 #ifndef COSMIC_RAY_QUERY
@@ -68,7 +73,7 @@ void fogBoundsCS(uint3 tile : SV_GroupID, uint3 lane : SV_GroupThreadID) {
         for (uint x = lo.x + lane.x; x < hi.x; x += 8) {
             uint2 p = uint2(x,y);
             float3 axis = axialRay((float2(p) + 0.5) * camera.texel);
-            float2 span = fogSpan(fog.eye.xyz, normalize(axis));
+            float2 span = fogSpan(fogOrigin((float2(p)+.5)*camera.texel),normalize(axis));
             float z = sceneColor.Load(int3(p,0)).a;
             furthest = max(furthest, radialCoordinate(z * length(axis), span));
         }
@@ -110,12 +115,13 @@ void injectCS(uint3 id : SV_DispatchThreadID) {
                         + dot(float3(id), float3(0.06711,0.00584,0.3921))) - 0.5;
     float2 uv = center.xy + shift.xy / dims.xy;
     float3 wi = normalize(axialRay(uv));
-    float2 span = fogSpan(fog.eye.xyz, wi);
+    float3 eye = fogOrigin(uv);
+    float2 span = fogSpan(eye,wi);
     if (span.y <= span.x) {
         scatter[id] = 0;
         return;
     }
-    float3 world = fog.eye.xyz + wi * radialDistance(float(id.z) + 0.5 + shift.z, span);
+    float3 world = eye + wi * radialDistance(float(id.z) + 0.5 + shift.z, span);
     float3 accumulated = 0;
     float g = grid[0].scatter.w;
     float3 previous = wi;
@@ -125,12 +131,20 @@ void injectCS(uint3 id : SV_DispatchThreadID) {
     float gain = camera.gainAndEye.x;
     if (camera.history != 0 && gain > 0.0625 && gain < 16) {
         float3 axis = normalize(axialRay(center.xy));
-        float2 column = fogSpan(fog.eye.xyz, axis);
-        float3 anchor = fog.eye.xyz + axis * radialDistance(float(id.z) + 0.5, column);
+        float3 columnOrigin = fogOrigin(center.xy);
+        float2 column = fogSpan(columnOrigin,axis);
+        float3 anchor = columnOrigin + axis * radialDistance(float(id.z) + 0.5, column);
         float4 clip = mul(camera.previousViewProjection, float4(anchor,1));
         float3 previousRay = anchor - camera.gainAndEye.yzw;
         float d = length(previousRay);
-        float2 prior = fogSpan(camera.gainAndEye.yzw, previousRay / max(d,1e-6));
+        float3 oldEye = camera.gainAndEye.yzw;
+        if (parallelCamera()) {
+            float3 priorAxis = -normalize(camera.previousViewProjection[2].xyz);
+            d = dot(previousRay,priorAxis);
+            previousRay = priorAxis*d;
+            oldEye = anchor-previousRay;
+        }
+        float2 prior = fogSpan(oldEye,previousRay / max(d,1e-6));
         float3 uvw = float3(clip.xy * (0.5 / max(clip.w,1e-6)) + 0.5, radialCoordinate(d,prior));
         if (column.y > column.x && clip.w > 0 && d > prior.x && d < prior.y && all(uvw >= 0) && all(uvw <= 1)) {
             float4 last = priorScatter.SampleLevel(uvw, 0);
@@ -194,7 +208,8 @@ void integrateCS(uint3 id : SV_DispatchThreadID) {
     float3 dir = normalize(axialRay(uv));
     float3 radiance = 0;
     float transmittance = 1;
-    float2 span = fogSpan(fog.eye.xyz, dir);
+    float3 eye = fogOrigin(uv);
+    float2 span = fogSpan(eye,dir);
     float d0 = span.x;
     integrated[uint3(id.xy,0)] = 0;
     float opacity = 0;
@@ -203,7 +218,7 @@ void integrateCS(uint3 id : SV_DispatchThreadID) {
     // analytically over each interval, including height-dependent density.
     for (uint z = 0; z < fog.dimensions.z; ++z) {
         float d1 = radialDistance(float(z+1), span);
-        float tau = thickness(fog.eye.y + dir.y * d0, fog.eye.y + dir.y * d1, d1-d0, grid[0].medium);
+        float tau = thickness(eye.y + dir.y * d0, eye.y + dir.y * d1, d1-d0, grid[0].medium);
         float segment = exp(-tau);
         float w = tau < 0.002 ? tau * (1 - 0.5*tau) : 1 - segment;
         float3 source = cells.SampleLevel(float3(uv, (z + 0.5)/fog.dimensions.z), 0).rgb;
@@ -221,13 +236,14 @@ float4 fogPS(float4 position : SV_Position) : SV_Target {
     float4 color = sceneColor.Load(int3(int2(position.xy),0));
     float3 axis = axialRay(uv);
     float3 ray = normalize(axis);
-    float2 span = fogSpan(fog.eye.xyz, ray);
+    float3 eye = fogOrigin(uv);
+    float2 span = fogSpan(eye,ray);
     float distance = clamp(color.a * length(axis), span.x, span.y);
     float z = (radialCoordinate(distance, span) * fog.dimensions.z + 0.5) / (fog.dimensions.z + 1);
     float4 air = volume.SampleLevel(float3(uv, z), 0);
     // Correct the low-resolution footprint at the boundary, grazing rays and
     // disocclusions. Preserve the resolved mean source over the visible chord.
-    float2 y = fog.eye.y + ray.y * float2(span.x, distance);
+    float2 y = eye.y + ray.y * float2(span.x, distance);
     float tau = thickness(y.x, y.y, distance - span.x, grid[0].medium);
     float exact = exp(-tau);
     float opacity = tau < 0.002 ? tau * (1 - 0.5*tau) : 1 - exact;

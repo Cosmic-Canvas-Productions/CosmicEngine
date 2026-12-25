@@ -1,13 +1,17 @@
 using ModelContextProtocol;
 using System.Diagnostics;
+using System.Numerics;
 using System.Text;
 
 namespace Cosmic.Tools;
 
 internal sealed record ModelPage(Snapshot State,LibraryInfo Library,uint Offset,ModelAsset[] Items,uint Next);
 internal sealed record ModelReview(string Revision,Guid Id,string Name,string File,uint? Scene,string Digest,
-    uint Index,uint Objects,uint Instances,uint Meshes,uint Materials,uint Files,ulong FirstMesh,ulong FirstMaterial,
-    uint TextureSize,float Density,bool Approximate,IReadOnlyList<string> Warnings,double Milliseconds);
+    uint Index,uint Objects,uint Instances,uint Lights,uint Meshes,uint Materials,uint Files,ulong FirstMesh,ulong FirstMaterial,
+    uint TextureSize,float Density,bool Approximate,ModelBudget Budget,IReadOnlyList<string> Warnings,double Milliseconds)
+{
+    public ulong ImageLight {get;init;}
+}
 internal sealed record ModelPublished(Snapshot State,ModelReview Model,string Backup,string? Warning);
 
 internal sealed partial class SceneTools
@@ -55,11 +59,13 @@ internal sealed partial class SceneTools
     {
         _=ModelState(game,revision,true);
         request.CommitModel(publish,cancel);
+        game.UpdateLibraryMotion(project.Character!=null);
         return Describe(project.State);
     });
 
     internal async Task<PrefabEdit> PlaceModel(GameWorkspace game,string revision,uint index,Guid id,
-                                               PrefabPlacement[] placements,CancellationToken cancel)
+                                               PrefabPlacement[] placements,CancellationToken cancel,
+                                               Vector3? placeOn=null)
     {
         cancel.ThrowIfCancellationRequested();
         using var asset=await Access(()=>
@@ -71,6 +77,14 @@ internal sealed partial class SceneTools
             return project.ReadModelAsync(state.Revision,index,cancel);
         }).ConfigureAwait(false);
         if (asset.Id!=id || asset.GameId!=game.Id) throw new InvalidDataException("Model identity changed");
+        if (placeOn is {} point)
+        {
+            if (placements.Length!=0) throw new ArgumentException("Supply either a drop point or explicit placements.");
+            var bounds=Access(()=>project.ModelBounds(ModelState(game,revision,true).Revision,asset));
+            // A camera or light assembly has no lower face. Drop its root
+            // at the requested point, preserving all authored offsets.
+            placements=[new(Local:Matrix4x4.CreateTranslation(bounds.HasGeometry ? point-bounds.BaseCenter : point))];
+        }
         return AddInstances(revision,asset,placements,cancel);
     }
 }
@@ -115,7 +129,7 @@ internal sealed partial class GameWorkspace
     }
 
     internal Task<ModelDraft> PrepareModel(SceneTools tools,string revision,string name,ModelSelection source,
-                                         CancellationToken cancel=default,Guid? identity=null)=>Task.Run(()=>
+                                         CancellationToken cancel=default,Guid? identity=null)=>Task.Run(async ()=>
     {
         if (string.IsNullOrWhiteSpace(name) || name.Length>Prefab.MaxNameBytes || name.Trim()!=name ||
             name.Any(char.IsControl) || Utf8.GetByteCount(name)>Prefab.MaxNameBytes ||
@@ -136,15 +150,19 @@ internal sealed partial class GameWorkspace
             var watch=Stopwatch.StartNew();
             parent=ReviewFolder();
             string stage=Path.Combine(parent,mount);
-            using var added=request.PrepareModel(source.Source,stage,name,id,source.Scene,source.Meshes,cancel);
+            using var normalized=await ModelSource.Prepare(source.Source,checked((int)library.TextureSize),
+                false,cancel).ConfigureAwait(false);
+            using var added=request.PrepareModel(normalized.Path,stage,name,id,source.Scene,source.Meshes,cancel);
+            normalized.Originals?.Stage(parent,cancel);
             cancel.ThrowIfCancellationRequested();
             tools.CheckReview(this,revision);
             var model=added.Assembly;
             var summary=new ModelReview(revision,id,name,Path.GetFileName(source.Source),source.Scene,added.Digest,
-                library.Models,model.Objects,model.Meshes,added.Meshes,added.Materials,added.Files,added.FirstMesh,
-                added.FirstMaterial,library.TextureSize,library.ChartDensity,library.Approximate,
-                Array.AsReadOnly(added.Warnings),watch.Elapsed.TotalMilliseconds);
-            return new ModelDraft(this,tools,request,summary,parent,stage,destination,added.Recipe);
+                library.Models,model.Objects,model.Meshes,model.Lights,added.Meshes,added.Materials,added.Files,added.FirstMesh,
+                added.FirstMaterial,library.TextureSize,library.ChartDensity,false,added.Budget,
+                Array.AsReadOnly(normalized.Warnings.Concat(added.Warnings).ToArray()),watch.Elapsed.TotalMilliseconds)
+                {ImageLight=added.ImageLight};
+            return new ModelDraft(this,tools,request,summary,parent,stage,destination,added.Recipe,normalized.Originals);
         }
         catch
         {
@@ -159,7 +177,7 @@ internal sealed partial class GameWorkspace
     // while the creator decides. Only Accept can activate these files.
     internal sealed class ModelDraft(GameWorkspace game,SceneTools tools,Project.Reload request,
                                      ModelReview review,string parent,string stage,string destination,
-                                     byte[] recipe) : IDisposable
+                                     byte[] recipe,OriginalModel? originals) : IDisposable
     {
         internal ModelReview Review { get; }=review;
         private int taken;
@@ -200,6 +218,7 @@ internal sealed partial class GameWorkspace
                 Regular(stage,true);
                 state=tools.PublishModel(game,Review.Revision,request,()=>
                 {
+                    originals?.Publish(parent,game.Root,cancel);
                     Directory.Move(stage,destination);
                     // Never remove a mount after an ambiguous replacement.
                     // Another reader or a displaced recipe may now need it.

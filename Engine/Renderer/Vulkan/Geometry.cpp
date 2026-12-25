@@ -1,4 +1,5 @@
 #include "Device.hpp"
+#include "GeometryUpload.hpp"
 
 #include <cstring>
 #include <stdexcept>
@@ -99,6 +100,11 @@ void Device::uploadStatic(std::span<const StaticUpload> streams, StaticTransfer*
         vkCmdCopyBuffer(cmd, batch.staging.handle, stream.buffer.handle, count, copies);
         offset += stream.bytes.size();
     }
+    publishStatic(*this,cmd);
+    submitTransfer(batch,cmd,!pending);
+}
+
+void publishStatic(const Device& device,VkCommandBuffer cmd) {
     VkMemoryBarrier2 visibility{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
     visibility.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
     visibility.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
@@ -106,8 +112,8 @@ void Device::uploadStatic(std::span<const StaticUpload> streams, StaticTransfer*
                               VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
     visibility.dstAccessMask = VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_INDEX_READ_BIT |
                                VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
-    if (indirect.compute) visibility.dstStageMask |= VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-    if (rays) {
+    if (device.indirect.compute) visibility.dstStageMask |= VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    if (device.rays) {
         visibility.dstStageMask |= VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
         visibility.dstAccessMask |= VK_ACCESS_2_SHADER_READ_BIT;
     }
@@ -115,6 +121,5 @@ void Device::uploadStatic(std::span<const StaticUpload> streams, StaticTransfer*
     dependency.memoryBarrierCount = 1;
     dependency.pMemoryBarriers = &visibility;
     vkCmdPipelineBarrier2(cmd, &dependency);
-    submitTransfer(batch,cmd,!pending);
 }
 } // namespace cosmic::vk

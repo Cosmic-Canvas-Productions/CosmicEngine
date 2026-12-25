@@ -30,13 +30,13 @@ internal sealed partial class OrbitAgent
             doc.Graph.Instances.Select(i=>i.Material).ToArray(),fork,saved?.Library.Digest,saved?.Bytes,saved?.Side,saved?.Library.Warning);
 
     [McpServerTool(Name="studio_material_template",ReadOnly=true,OpenWorld=false,UseStructuredContent=true)]
-    [Description("Create an unsaved material graph JSON template. Optionally fork a cooked surface by material ID to reuse its textures. An instance with material '0' requests a fresh ID on publication.")]
+    [Description("Create an unsaved material graph JSON template. Fork a material by ID to keep its original images, factors, workflow and channels when available. An instance with material '0' requests a fresh ID on publication.")]
     public Task<MaterialData> MaterialTemplate(string name,CancellationToken cancellationToken,string? forkOf=null)=>SourceWork(()=>
     {
         var revision=Session.Tools.Status().Revision;
         Session.Tools.CheckReview(ProjectGame,revision);
         var label=SurfaceGraph.Name(name);
-        var doc=forkOf==null ? new GraphDocument(SurfaceGraph.New(label),[],null)
+        using var doc=forkOf==null ? new GraphDocument(SurfaceGraph.New(label),[],null)
             : new GraphLibrary(Session).Fork(Numeric(forkOf),label,cancellationToken);
         Session.Tools.CheckReview(ProjectGame,revision);
         return GraphData(revision,doc,forkOf);
@@ -47,18 +47,18 @@ internal sealed partial class OrbitAgent
     public Task<MaterialData> Material(string material,CancellationToken cancellationToken)=>SourceWork(()=>
     {
         string revision=Session.Tools.Status().Revision;
-        var doc=new GraphLibrary(Session).Open(Numeric(material),cancellationToken);
+        using var doc=new GraphLibrary(Session).Open(Numeric(material),cancellationToken);
         Session.Tools.CheckReview(ProjectGame,revision);
         return GraphData(revision,doc);
     },cancellationToken);
 
     [McpServerTool(Name="studio_publish_material",Destructive=true,OpenWorld=false,UseStructuredContent=true)]
-    [Description("Validate and bake the complete graph JSON. Pass the inspected digest or 'absent' for a new graph. Only supply forkOf for a new graph made from that material. Keeps published IDs. Re-read the scene revision after publishing.")]
+    [Description("Validate and publish a complete graph. Direct source connections keep original image sizes. Procedural outputs bake at the project texture size. Pass the inspected digest or 'absent' for a new graph. Only supply forkOf for a new graph made from that material. Keeps published IDs. Re-read the scene revision after publishing.")]
     public async Task<MaterialData> PublishMaterial(string revision,string graph,string digest,
         CancellationToken cancellationToken,string? forkOf=null)
     {
         var library=new GraphLibrary(Session);
-        var input=await SourceWork(()=>
+        using var input=await SourceWork(()=>
         {
             Session.Tools.CheckReview(ProjectGame,revision);
             var value=DecodeAsset<SurfaceGraph>(graph,SurfaceGraph.Format);
@@ -66,13 +66,20 @@ internal sealed partial class OrbitAgent
             if (digest=="absent")
             {
                 if (value.Instances.Any(i=>i.Material!="0")) throw new McpException("New graphs require unassigned IDs.");
-                var maps=forkOf==null ? [] : library.Fork(Numeric(forkOf),value.Instances[0].Name,cancellationToken).Maps;
-                return new GraphDocument(value,maps,null);
+                if (forkOf==null) return new GraphDocument(value,[],null);
+                var fork=library.Fork(Numeric(forkOf),value.Instances[0].Name,cancellationToken);
+                try {value.CheckWorkflow(fork.Graph);}
+                catch {fork.Dispose();throw;}
+                return fork with {Graph=value};
             }
             if (!Link.Has(AgentAccess.ReadSource) || forkOf!=null)
                 throw new McpException("Use an inspected saved graph and source access to edit existing materials.");
             var prior=library.Open(Numeric(value.Instances[0].Material),cancellationToken);
-            if (prior.Origin?.Digest!=digest) throw new McpException("Stale graph. Inspect the saved material again.");
+            if (prior.Origin?.Digest!=digest)
+            {
+                prior.Dispose();
+                throw new McpException("Stale graph. Inspect the saved material again.");
+            }
             return prior with {Graph=value};
         },cancellationToken);
         string target="Assets/Materials/"+input.Graph.Id.ToString("N");
@@ -95,12 +102,17 @@ internal sealed partial class OrbitAgent
         value : throw new McpException("Supply a 32-digit timeline identity.");
 
     [McpServerTool(Name="studio_timeline_template",ReadOnly=true,OpenWorld=false,UseStructuredContent=true)]
-    [Description("Return an unsaved timeline JSON template for root animation or the current rig. Time is 120 Hz. Root keys contain Tick, Position, Rotation, Scale (X,Y,Z) and Ease (Linear, Smooth or Hold).")]
-    public Task<TakeData> TimelineTemplate(string name,CancellationToken cancellationToken,bool skinned=false)=>Ui(()=>
+    [Description("Return an unsaved timeline JSON template for root animation or an animated model. For skinned takes, supply a mesh ID from studio_animations as decimal text when multiple models are loaded. Time is 120 Hz. Root keys contain Tick, Position, Rotation, Scale (X,Y,Z) and Ease (Linear, Smooth or Hold).")]
+    public Task<TakeData> TimelineTemplate(string name,CancellationToken cancellationToken,bool skinned=false,string? mesh=null)=>Ui(()=>
     {
         var rig=Session.Project.Character;
         if (skinned && rig==null) throw new McpException("No skinned rig in the current game.");
-        var take=Take.New(name,skinned ? rig : null);
+        if (!skinned && mesh!=null) throw new McpException("Set skinned to true to choose a model.");
+        if (skinned && mesh==null && rig!.Sources.Count>1)
+            throw new McpException("Choose a mesh from studio_animations to identify the animated model.");
+        ulong id=mesh==null ? 0 : Numeric(mesh);
+        if (mesh!=null && rig?.SourceFor(id)==null) throw new McpException("Choose a mesh from an animated model.");
+        var take=Take.New(name,skinned ? rig : null,id);
         take.Validate(rig);
         return DescribeTake(take);
     },cancellationToken);

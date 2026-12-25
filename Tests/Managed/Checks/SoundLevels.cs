@@ -8,11 +8,11 @@ public sealed class TravelMusic : Behaviour
 {
     public override void OnStart(ScriptContext item)
     {
-        if (item.GameTick==0) item.Sound.Play(2,true,.65f,-.2f,SoundBus.Music,240,6157);
+        if (item.GameTick==0) item.Sound.Persistent(1).Play(2,true,.65f,-.2f,SoundBus.Music,240,6157);
         if (item.Levels.Current!=2) return;
         // These commands reach the incoming mixer before publication
         // rejects this pose. Neither may affect the surviving world.
-        item.Sound.Stop(0);
+        item.Sound.Persistent(1).Stop(0);
         item.Sound.Master(0,0);
         item.Local.M41=float.NaN;
     }

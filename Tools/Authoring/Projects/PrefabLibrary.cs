@@ -244,6 +244,23 @@ internal sealed partial class GameWorkspace
         }
     }
 
+    // Legacy placement records omit local flags, actor links and instance
+    // data. Only the exact original asset can supply those values safely.
+    internal System.Text.Json.JsonElement?[]? OriginalPlacementNodes(PlacementData.Record record,CancellationToken cancel)
+    {
+        prefabIo.Wait(cancel);
+        try
+        {
+            return ReadPrefab(record.Asset,record.Digest,cancel,(asset,_,_)=>
+            {
+                if (asset.Id!=record.Prefab || asset.Objects!=record.Members.Length)
+                    throw new InvalidDataException("The original placement does not match the saved prefab.");
+                return PlacementData.Nodes(asset);
+            });
+        }
+        finally { prefabIo.Release(); }
+    }
+
     internal Task<PrefabAsset> InspectPrefab(string label,string? expected=null,CancellationToken cancel=default)=>
         PrefabWork(()=>ReadPrefab(label,expected,cancel,Summary),cancel);
 

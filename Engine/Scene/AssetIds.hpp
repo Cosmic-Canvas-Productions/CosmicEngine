@@ -69,6 +69,12 @@ public:
         else if (storage.use_count()!=1) grow(allocated);
         storage[count++]=value;
     }
+    void replace(size_t index,AssetId value) {
+        if (index>=count) throw std::out_of_range("Invalid asset slot");
+        if (storage[index]==value) return;
+        if (storage.use_count()!=1) grow(allocated);
+        storage[index]=value;
+    }
     template<std::contiguous_iterator I>
     void assign(I first,I last) {
         *this=AssetIds(std::span<const AssetId>(first,last));

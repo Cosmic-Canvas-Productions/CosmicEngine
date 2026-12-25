@@ -148,6 +148,16 @@ internal static partial class Checks
                     FirstMesh:3,Files:>0,TextureSize:128,Density:12,Scene:0,Approximate:false } &&
                 review.Digest.Length==64 && review.Warnings.Count==0 && !Directory.Exists(Mount(review.Id)) &&
                 tools.Status()==status,"Invalid model review");
+        var budget=review.Budget;
+        Require(budget.PreviousPayloadBytes==firstLibrary.PayloadBytes &&
+                budget.PayloadBytes>=budget.PreviousPayloadBytes && budget.CookedBytes>=budget.PayloadBytes &&
+                budget.ResourceBytes>0 && budget.ResourceBytes<=budget.ResourceCapacity &&
+                budget.ChartBytes>0 && budget.ChartBytes<=budget.ChartCapacity &&
+                budget.GeometryStreams>0 && budget.PixelStreams>0,"Invalid import budget");
+        string summary=Cosmic.Studio.ProjectPane.ReviewText(review);
+        Require(summary.Contains("Library payload") && summary.Contains("after sharing") &&
+                summary.Contains("Cooked resources") && summary.Contains("Lighting charts") &&
+                summary.Contains($"{budget.PixelStreams:N0} texture layers"),"Incomplete Studio budget summary");
         // Confirmation uses the exact private copy, even if the original
         // drive drops out. A new review would use the new source bytes.
         var away=Path.Combine(output,"Unplugged");
@@ -157,6 +167,8 @@ internal static partial class Checks
         Require(accepted.State==tools.Status() && accepted.State.Revision!=status.Revision &&
                 accepted.State.Selection==status.Selection && accepted.State.ObjectCount==count &&
                 project.WorldDigest(Now())==world && accepted.Warning==null && project.Library.Digest==review.Digest &&
+                project.Library.PayloadBytes==budget.PayloadBytes && project.Library.CookedBytes==budget.CookedBytes &&
+                project.Library.ChartBytes==budget.ChartBytes &&
                 before.SequenceEqual(File.ReadAllBytes(Path.Combine(folder,accepted.Backup))) &&
                 File.Exists(Path.Combine(Mount(review.Id),review.File)) && scene.SequenceEqual(File.ReadAllBytes(game.Scene)),
                 "Publishing a model changed the scene, lost its backup or disagreed with its preview");
@@ -228,8 +240,97 @@ internal static partial class Checks
         }
         using var retained=await project.ReadModelAsync(Now(),0);
         Require(retained.Encode().SequenceEqual(bytes),"Retained model changed bindings");
+        await TestLitModel(output,game,tools,project);
         NoScratch();
         Console.WriteLine($"Model review passed with {failed} rejected requests, GLB and glTF, " +
             $"two 7-object placements, parent motion, undo, redo, cold reopen, digest {review.Digest}, world {edited:x16}");
+    }
+
+    private static async Task TestLitModel(string output,GameWorkspace game,SceneTools tools,Project project)
+    {
+        string Token()=>tools.Status().Revision;
+        Revision Now()=>project.State.Revision;
+        string source=Path.Combine(output,"Fixture.gltf");
+        ReadOnlySpan<float> vertices=[0,0,0,1,0,0,0,1,0];
+        File.WriteAllBytes(Path.Combine(output,"Triangle.payload"),
+            System.Runtime.InteropServices.MemoryMarshal.AsBytes(vertices).ToArray());
+        File.WriteAllText(source,"""
+            {"asset":{"version":"2.0"},"extensionsUsed":["KHR_lights_punctual"],
+             "extensions":{"KHR_lights_punctual":{"lights":[
+                {"type":"spot","intensity":8,"color":[1,0.5,0.25],"range":12,
+                 "spot":{"innerConeAngle":0.1,"outerConeAngle":0.6}},
+                {"type":"point","intensity":2,"range":18}]}},
+             "buffers":[{"uri":"Triangle.payload","byteLength":36},{"uri":"unused.bin","byteLength":36}],
+             "images":[{"uri":"unused.png"}],
+             "bufferViews":[{"buffer":0,"byteLength":36}],
+             "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3",
+                           "min":[0,0,0],"max":[1,1,0]}],
+             "materials":[{"name":"Ceramic"}],
+             "meshes":[{"name":"Shade, Left","primitives":[{"attributes":{"POSITION":0},"material":0}]}],
+             "nodes":[{"name":"Stand","children":[1,2]},
+                      {"name":"Beam","mesh":0,"extensions":{"KHR_lights_punctual":{"light":0}}},
+                      {"name":"Fill","translation":[1,0,0],"extensions":{"KHR_lights_punctual":{"light":1}}}],
+             "scenes":[{"nodes":[0]}],"scene":0}
+            """);
+        var environment=tools.Lighting(Token());
+        using (var named=await game.PrepareModel(tools,Token(),"Shade",new ModelSelection(source,meshes:["Shade, Left"])))
+            Require(named.Review is { Instances:1, Meshes:1, Lights:0 },"Named mesh extraction lost punctuation or included stage lights");
+        using var draft=await game.PrepareModel(tools,Token(),"Rig",new ModelSelection(source));
+        var review=draft.Review;
+        Require(review is { Objects:4, Lights:2, Instances:1, Meshes:1 },"Incorrect local light review");
+        await draft.Accept(review.Digest);
+        ProjectInspection.Inspect(game.Manifest);
+        var payload=Enumerable.Range(0,(int)project.Library.Files).Select(i=>project.SourceAt((uint)i))
+            .Single(entry=>entry.Path.EndsWith("Triangle.payload",StringComparison.Ordinal));
+        string path=Path.Combine(Path.GetDirectoryName(game.Assets)!,payload.Path);
+        Require(payload.Size==36 && payload.Matches(path),"Accepted source digest disagrees");
+        var original=File.ReadAllBytes(path);
+        try
+        {
+            var replacement=original.ToArray();
+            replacement[0]^=1;
+            File.WriteAllBytes(path,replacement);
+            Require(!payload.Matches(path),"Equal-length edit did not change digest");
+            File.Delete(path);
+            bool missing=false;
+            try {ProjectInspection.Inspect(game.Manifest);}
+            catch (FileNotFoundException) {missing=true;}
+            Require(missing,"Missing selected buffer escaped inspection");
+        }
+        finally {File.WriteAllBytes(path,original);}
+        Require(payload.Matches(path),"Restoring selected source did not restore digest");
+        var count=project.State.Count;
+        var placement=await tools.PlaceModel(game,Token(),review.Index,review.Id,
+            [new(),new(Local:Matrix4x4.CreateTranslation(3,0,0))],default);
+        var roots=placement.Instances;
+        void Check(Project scene)
+        {
+            Require(scene.State.Count==count+8 && roots is { Count:2, Stride:4 },"Incomplete light rig");
+            for (uint copy=0;copy<2;++copy)
+            {
+                var root=roots.RootAt(copy);
+                var items=Enumerable.Range(1,3).Select(i=>scene.Find(root+(ulong)i)).ToArray();
+                var stand=items.Single(x=>x.Name=="Stand");
+                var beam=items.Single(x=>x.Name=="Beam");
+                var fill=items.Single(x=>x.Name=="Fill");
+                Require(stand.Parent==root && beam.Parent==stand.Id && fill.Parent==stand.Id &&
+                        beam.Mesh!=null && beam.Light is { Range:12 } &&
+                        beam.Light.Intensity==new Vector3(8,4,2) &&
+                        beam.LightProfile is { InnerRadians:0.1f, OuterRadians:0.6f } &&
+                        fill.Mesh==null && fill.Light is { Range:18 } && fill.World.M41==1+3*copy &&
+                        fill.LightProfile is { InnerRadians:0, OuterRadians:0 },"Incorrect placed light or hierarchy");
+            }
+        }
+        Check(project);
+        project.Undo(Now());
+        Require(project.State.Count==count,"Light rig undo failed");
+        project.Redo(Now());
+        await project.ReloadAssetsAsync(Now());
+        Check(project);
+        Require(tools.Lighting(Token())==environment,"Model placement changed scene lighting settings");
+        string saved=Path.Combine(game.Saves,"Illuminated.scene.json");
+        project.SaveNew(Now(),saved);
+        using var reopened=new Project(game.Id,saved,libraryFile:game.Assets);
+        Check(reopened);
     }
 }

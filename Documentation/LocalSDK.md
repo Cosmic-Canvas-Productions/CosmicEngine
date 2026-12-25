@@ -12,6 +12,14 @@ The [audio guide](Audio.md) covers importing sound, mixing one tick at a time, s
 
 The [canvas guide](Canvas.md) covers game controls and counters drawn at output resolution. Use the same layout for pointer coordinates and graphics.
 
+## Capture an editable layout
+
+Link `Cosmic::SceneRenderer` and include `<Scene/InstanceCapture.hpp>`. Between submissions, call `cosmic::scene::captureInstances(renderScene, bindings)` with the mesh and material IDs from your provider's `AssetCatalog::bind`. The returned document holds visible instances with their current poses. Save it with `Document::saveNew`. For grouped layouts, supply a document of parent anchors and a resolver that maps each instance to its group. The optional example in `examples/Lightwell/StudioLayout.cpp` uses that route.
+
+With the example built, run `./play/CosmicLightwell.exe --export-layout ./play/Assets/Gallery.level ./Workshop`. Open the resulting scene and catalog in Studio. Move a board group on X and Z and save a scene copy. Run `./play/CosmicLightwell.exe --apply-layout ./Workshop ./Workshop/Edited.scene.json ./Edited.level` using your copy's path. Keep the workshop's original board alongside the scene.
+
+For static version 3 scene caches, see the conversion command in [Content.md](Content.md#convert-a-static-cache).
+
 ## Attach gameplay controls
 
 Link `Cosmic::Application` for SDL3 and the engine loop. Keep the controls alive through the call to `run`. Bind an action once, then read the same input from every system during that tick.
@@ -114,6 +122,8 @@ cosmic_install_runtime()
 The helper sets the executable to `/MT`, links `Cosmic::Application`, `Cosmic::Renderer` and `Cosmic::Window` (SDL3), and stages the display transform. The renderer exports its core and surface libraries, C++23, GLM and the depth convention. Link `Cosmic::Cloth` separately for the cloth solver. Call `cosmic_install_runtime()` once per package, and install your game's assets separately. Keep every other linked C++ target on the same Release CRT and compatible iterator settings. Do not mix in a different build of GLM or SDL. The kit does not promise ABI compatibility between revisions.
 
 For the engine-owned loop, see `examples/Lightwell/Main.cpp`. Construct `cosmic::Application` before the renderer. Its `window()` stays alive while devices are replaced. The application handles resize, minimized windows, shutdown and retry scheduling. Return `cosmic::FrameResult::Retry` on an unavailable surface. Keep game mutations in the fixed and variable updates. Pass `--diagnostics` to see the application's tick counts and tracked CPU allocations.
+
+For a procedural particle effect, pass a span of `cosmic::ParticleSource` to `View::particles` when drawing a scene. See the [native example and GPU budgets](Particles.md#submit-directly-from-c).
 
 ## Use the native scene libraries
 

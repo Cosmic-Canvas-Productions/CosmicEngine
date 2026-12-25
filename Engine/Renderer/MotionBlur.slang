@@ -8,6 +8,8 @@ struct ShutterPush {
     uint useVelocity, pairs;
     uint2 sourceSize;
     float2 sampleOffset;
+    float farClip;
+    uint orthographic;
 };
 [[vk::push_constant]] ConstantBuffer<ShutterPush> shutter;
 [[vk::binding(0,0)]] Texture2D<float4> sensor;
@@ -19,7 +21,8 @@ struct ShutterPush {
 // Displacement from the exposure midpoint to its opening. Opaque samples
 // can include instance motion. Infinite rays rotate but never translate.
 float2 travel(uint2 pixel, float depth) {
-    bool sky = depth >= 149.99 || depth <= 0;
+    bool sky = depth >= shutter.farClip || depth <= 0;
+    if (sky && shutter.orthographic != 0) return 0;
     float2 v;
     if (shutter.useVelocity != 0 && !sky) {
         float2 at = (float2(pixel)+0.5)*float2(shutter.sourceSize)/float2(shutter.size)+shutter.sampleOffset;
@@ -27,7 +30,8 @@ float2 travel(uint2 pixel, float depth) {
         v = velocity.Load(int3(source,0)).xy*float2(shutter.size) + shutter.jitter;
     } else {
         float2 uv = (float2(pixel)+0.5)/float2(shutter.size);
-        float4 old = mul(shutter.previousFromRay,float4(uv*2-1,1,sky ? 0 : rcp(depth)));
+        float2 ray = shutter.orthographic != 0 ? float2(depth,1) : float2(1,sky ? 0 : rcp(depth));
+        float4 old = mul(shutter.previousFromRay,float4(uv*2-1,ray));
         if (old.w < 1e-4) return 0;
         v = (0.5*old.xy/old.w + (0.5-uv))*float2(shutter.size);
     }

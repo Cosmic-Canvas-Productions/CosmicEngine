@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -10,9 +9,9 @@ internal sealed class UnsupportedProject(string message) : Exception(message);
 
 internal sealed record ProjectInspection(string Root,Guid Id,string Name,int ProjectFormat,int SceneFormat,
     string Content,int ContentFormat,int? MotionFormat,int Levels,int Prefabs,string ApiHash,
-    string[] Required,ProjectVersion? Version)
+    string[] Required,ProjectVersion? Version,string? UiHash=null)
 {
-    internal static string Kind(GameWorkspace game)=>game.Animation!=null ? "character" : game.Imported ? "library" : "catalog";
+    internal static string Kind(GameWorkspace game)=>game.CharacterProject ? "character" : game.Imported ? "library" : "catalog";
 
     private static JsonDocument Document(string path,int bound=64<<20) =>
         JsonDocument.Parse(Bytes(path,bound),new JsonDocumentOptions { MaxDepth=48,AllowDuplicateProperties=false });
@@ -26,22 +25,22 @@ internal sealed record ProjectInspection(string Root,Guid Id,string Name,int Pro
         return number;
     }
 
-    private static int Header(string file,ReadOnlySpan<byte> tag,int maximum=0)
+    private static int Header(string file,ReadOnlySpan<byte> tag,int maximum,bool ascii=false)
     {
         Span<byte> bytes=stackalloc byte[8];
         using var stream=Metadata.Read(file,long.MaxValue);
         stream.ReadExactly(bytes);
-        if (tag.Length==8 && bytes.SequenceEqual(tag)) return 1;
-        if (tag.Length!=7 || !bytes.StartsWith(tag) || bytes[^1]<1 || bytes[^1]>maximum)
+        int version=bytes[^1]-(ascii ? '0' : 0);
+        if (tag.Length!=7 || !bytes.StartsWith(tag) || version<1 || version>maximum)
             throw new UnsupportedProject("Unrecognized binary format in "+Path.GetFileName(file));
-        return bytes[^1];
+        return version;
     }
 
     private static int Scene(string path,HashSet<string> required)
     {
         using var doc=Document(path);
         var root=doc.RootElement;
-        int format=Format(root,"cosmicScene",5);
+        int format=Format(root,"cosmicScene",11);
         Require(root.TryGetProperty("objects",out var objects) && objects.ValueKind==JsonValueKind.Array,
             "Missing scene objects");
         if (root.TryGetProperty("physics",out _)) required.Add("physics");
@@ -49,6 +48,7 @@ internal sealed record ProjectInspection(string Root,Guid Id,string Name,int Pro
         {
             Require(item.ValueKind==JsonValueKind.Object,"Invalid scene object");
             if (item.TryGetProperty("body",out _)) required.Add("physics");
+            if (item.TryGetProperty("particles",out _)) required.Add("gpu-particles");
         }
         return format;
     }
@@ -96,30 +96,21 @@ internal sealed record ProjectInspection(string Root,Guid Id,string Name,int Pro
         return new UTF8Encoding(false,true).GetString(data,start,count-start);
     }
 
-    internal static JsonDocument ModelJson(string model)
-    {
-        const int limit=64<<20;
-        if (!Path.GetExtension(model).Equals(".glb",StringComparison.OrdinalIgnoreCase))
-            return Document(model,limit);
-        // Binary glTF can also name external resources. Read only the
-        // bounded JSON chunk and leave mesh data to the trusted importer.
-        using var file=Metadata.Read(model,1L<<30);
-        Span<byte> header=stackalloc byte[20];
-        file.ReadExactly(header);
-        uint size=BinaryPrimitives.ReadUInt32LittleEndian(header[12..]);
-        Require(header[..4].SequenceEqual("glTF"u8) && BinaryPrimitives.ReadUInt32LittleEndian(header[4..])==2 &&
-            BinaryPrimitives.ReadUInt32LittleEndian(header[8..])==file.Length && header[16..].SequenceEqual("JSON"u8) &&
-            size is >0 and <=limit && size%4==0 && size<=file.Length-header.Length,"Invalid binary glTF header");
-        var json=GC.AllocateUninitializedArray<byte>((int)size);
-        file.ReadExactly(json);
-        return JsonDocument.Parse(json,new JsonDocumentOptions { MaxDepth=48,AllowDuplicateProperties=false });
-    }
-
-    private static void Library(string assets,Guid project,JsonElement json)
+    private static void Library(string assets,Guid project,JsonElement json,long recipeBytes)
     {
         if (!json.TryGetProperty("sources",out var sources) || sources.ValueKind!=JsonValueKind.Array ||
             sources.GetArrayLength() is <1 or >=16384) throw new InvalidDataException("Invalid library sources");
         HashSet<string> visited=new(Paths);
+        long total=recipeBytes;
+        void Include(string path,long limit)
+        {
+            long length=new FileInfo(path).Length;
+            Require(length>0 && length<=limit,"Empty or oversized model input "+path);
+            if (!visited.Add(path)) return;
+            total=checked(total+length);
+            Require(visited.Count<ModelInputs.MaximumFiles && total<=ModelInputs.MaximumTotal,
+                "The selected source set exceeds the library budget");
+        }
         foreach (var item in sources.EnumerateArray())
         {
             if (item.ValueKind!=JsonValueKind.Object || !item.TryGetProperty("file",out var file) ||
@@ -129,24 +120,13 @@ internal sealed record ProjectInspection(string Root,Guid Id,string Name,int Pro
                     Guid.TryParseExact(owner.GetString(),"N",out var id) && id==project,
                     "Imported model belongs to a different project");
             string model=Source(assets,file.GetString());
-            if (!visited.Add(model)) continue;
-            using var gltf=ModelJson(model);
-            foreach (var name in new[]{"buffers","images"})
-            {
-                if (!gltf.RootElement.TryGetProperty(name,out var entries)) continue;
-                Require(entries.ValueKind==JsonValueKind.Array,"Invalid glTF "+name);
-                foreach (var entry in entries.EnumerateArray())
-                {
-                    if (!entry.TryGetProperty("uri",out var field)) continue;
-                    string uri=field.GetString() ?? throw new InvalidDataException("Missing glTF dependency");
-                    if (!uri.StartsWith("data:",StringComparison.Ordinal))
-                        Source(Path.GetDirectoryName(model)!,LocalUri(uri));
-                }
-            }
+            Include(model,ModelInputs.MaximumSource);
+            foreach (string name in ModelInputs.Dependencies(model,item))
+                Include(Source(Path.GetDirectoryName(model)!,name),ModelInputs.MaximumSource);
         }
     }
 
-    internal static ProjectInspection Inspect(string input,bool importedByCurrentHost=false)
+    internal static ProjectInspection Inspect(string input)
     {
         string path=Path.GetFullPath(input);
         if (!Directory.Exists(path) && !Path.GetFileName(path).Equals(GameWorkspace.FileName,StringComparison.OrdinalIgnoreCase))
@@ -162,21 +142,25 @@ internal sealed record ProjectInspection(string Root,Guid Id,string Name,int Pro
         string assets=Path.Combine(root,"Assets");
         int data;
         int? motion=null;
-        if (game.Animation!=null)
+        if (game.Motion is {} packedMotion)
         {
-            data=Header(game.Assets,"COSPACK"u8,4);
-            motion=Header(game.Motion,"COSRIG\0"u8,2);
+            data=Header(game.Assets,"COSPACK"u8,21);
+            motion=Header(packedMotion,"COSRIG\0"u8,15);
         }
         else
         {
-            using var metadata=Document(game.Assets,game.Imported ? 8<<20 : 32<<20);
+            using var metadata=Document(game.Assets,game.Imported ? Project.MaximumRecipeBytes : 32<<20);
             var json=metadata.RootElement;
             data=Format(json,game.Imported ? "cosmicLibrary" : "cosmicAssets",2);
             if (game.Imported)
             {
                 // Publication follows successful native import. Do not reparse
                 // potentially large model inputs to create a new project's pin.
-                if (!importedByCurrentHost) Library(assets,game.Id,json);
+                Library(assets,game.Id,json,new FileInfo(game.Assets).Length);
+                bool animated=GameWorkspace.HasMotion(json);
+                Require(animated==(game.Animation!=null),"The character selection and project type disagree");
+                if (animated) required.UnionWith(["library","character"]);
+                if (json.TryGetProperty("lastMaterial",out _)) required.Add("retired-material-ids");
             }
             else Require(json.TryGetProperty("meshes",out var meshes) && meshes.ValueKind==JsonValueKind.Array &&
                 json.TryGetProperty("materials",out var materials) && materials.ValueKind==JsonValueKind.Array,
@@ -204,8 +188,14 @@ internal sealed record ProjectInspection(string Root,Guid Id,string Name,int Pro
                 Require(++prefabs<=GameWorkspace.MaximumPrefabs,"Prefab count exceeds the project limit");
                 Require(prefab.EndsWith(".cosmicprefab",StringComparison.Ordinal),"Use lowercase prefab extensions");
                 using var item=Document(prefab);
-                // Version 2 uses the light components introduced in scene format 5.
-                if (Format(item.RootElement,"cosmicPrefab",2)==2) scene=Math.Max(scene,5);
+                // A stored prefab can be the only asset using a newer
+                // component, even before its first placement in a level.
+                int prefabVersion=Format(item.RootElement,"cosmicPrefab",8);
+                if (prefabVersion>=5 && item.RootElement.TryGetProperty("objects",out var prefabObjects) &&
+                    prefabObjects.ValueKind==JsonValueKind.Array &&
+                    prefabObjects.EnumerateArray().Any(row=>row.ValueKind==JsonValueKind.Object && row.TryGetProperty("particles",out _)))
+                    required.Add("gpu-particles");
+                scene=Math.Max(scene,prefabVersion switch {8=>11,7=>10,6=>9,5=>8,4=>7,3=>6,2=>5,_=>1});
                 Require(item.RootElement.TryGetProperty("project",out var owner) &&
                     owner.ValueKind==JsonValueKind.String && Guid.TryParseExact(owner.GetString(),"N",out var id) &&
                     id==game.Id,
@@ -218,11 +208,16 @@ internal sealed record ProjectInspection(string Root,Guid Id,string Name,int Pro
             Regular(Path.GetDirectoryName(game.AudioFile)!,true);
             if (Exists(game.AudioFile))
             {
-                Header(game.AudioFile,"CAUDIO01"u8);
+                // SoundBank encodes the final format digit as ASCII. Both
+                // resident and aligned banks are readable by the runtime.
+                Header(game.AudioFile,"CAUDIO0"u8,2,ascii:true);
                 required.Add("audio");
             }
         }
+        string ui=Path.Combine(root,"API","Cosmic.UI.dll");
+        string? uiHash=Exists(ui) ? HashFile(ui) : null;
+        if (uiHash!=null) required.Add("game-ui");
         return new(root,game.Id,game.Name,1,scene,content,data,motion,levels,prefabs,HashFile(game.Api),
-            required.Order(StringComparer.Ordinal).ToArray(),version);
+            required.Order(StringComparer.Ordinal).ToArray(),version,uiHash);
     }
 }

@@ -5,7 +5,7 @@ using Cosmic.Tools;
 
 namespace Cosmic.Studio;
 
-internal enum Shelf { All,Materials,Meshes,Models,Scripts,Sources,Favorites,Missing,Files }
+internal enum Shelf { All,Materials,Meshes,Models,Scripts,Sources,Favorites,Missing,Files,Sounds }
 internal sealed record BrowserItem(string Key,Shelf Shelf,string Name,string File,string Icon,
     AssetInfo? Asset=null,ModelAsset? Model=null,SourceFile? Source=null,uint? Index=null,string? Issue=null);
 internal sealed record AssetBand(int Row,int First,int Count,BrowserItem[] Items) : IRow;
@@ -28,6 +28,7 @@ internal sealed partial class ProjectPane : IDisposable
     private Shelf shelf=Shelf.Materials;
     private string? folder;
     private IReadOnlyList<AssetInfo>? assets;
+    private SoundCatalog? sounds;
     private IReadOnlyList<ScriptType>? types;
     private SourceFile[] sources=[];
     private readonly Dictionary<uint,string> issues=[];
@@ -71,7 +72,7 @@ internal sealed partial class ProjectPane : IDisposable
         };
         directory=IconButton("folder","Show or hide folders",()=>{showTree=!showTree;Remember();Header();});
         compact=IconButton("list","Switch between tiles and list",()=>{details=!details;Remember();Header();LayoutItems(true);});
-        import=IconButton("import","Import glTF or GLB…",()=>host.Invoke("importModel"));
+        import=IconButton("import","Import models · glTF, GLB, FBX, OBJ or approved decoder…",()=>host.Invoke("importModel"));
         inspect=IconButton("inspect","Preview and dependencies",()=>s.Try(Details));
         favorite=IconButton("star","Favorite assets",()=>Browse(Shelf.Favorites));
         folders=Scroll(navigation);
@@ -92,6 +93,7 @@ internal sealed partial class ProjectPane : IDisposable
         border.BorderBrush=Group;
         border.BorderThickness=new(0,0,0,1);
         Root=Down("37,*",border,body);
+        ModelDropTarget();
         Root.SizeChanged+=(_,e)=>
         {
             double width=e.NewSize.Width;
@@ -136,9 +138,10 @@ internal sealed partial class ProjectPane : IDisposable
         var button=ActionButton(Row(label,Icon("down",12)),()=>{},folder ?? "Browse assets",true);
         button.Click+=(_,_)=>Menu(button);
         trail.Children.AddRange([ActionButton("Assets",()=>Browse(Shelf.All),flat:true),Label("/",13,Dim),button]);
-        foreach (var group in new[]{Shelf.Materials,Shelf.Meshes,Shelf.Models,Shelf.Scripts})
+        foreach (var group in new[]{Shelf.Materials,Shelf.Meshes,Shelf.Models,Shelf.Scripts,Shelf.Sounds})
         {
-            if (group==shelf && folder==null || group==Shelf.Models && !s.Project.HasLibrary) continue;
+            if (group==shelf && folder==null || group==Shelf.Models && !s.Project.HasLibrary ||
+                group==Shelf.Sounds && sounds==null) continue;
             shortcuts.Children.Add(ActionButton(group.ToString(),()=>Browse(group),flat:true));
         }
     }
@@ -214,11 +217,12 @@ internal sealed partial class ProjectPane : IDisposable
     private void Refresh()
     {
         import.IsEnabled=Operations.Editable;
-        if (assets==s.Assets && ReferenceEquals(types,s.Project.ScriptTypes)) return;
+        if (assets==s.Assets && ReferenceEquals(types,s.Project.ScriptTypes) && ReferenceEquals(sounds,s.Project.Sounds)) return;
         lock (s.Tools.Commands)
         {
             assets=s.Assets;
             types=s.Project.ScriptTypes;
+            sounds=s.Project.Sounds;
             Pictures.Refresh();
             issues.Clear();
             ReloadIndex();
@@ -248,6 +252,13 @@ internal sealed partial class ProjectPane : IDisposable
                     Model:model,Source:source,Index:i,Issue:issues.GetValueOrDefault(model.File)));
             }
         }
+        if (sounds!=null)
+        {
+            const string file="Assets/Audio/Game.caudio";
+            foreach (var clip in sounds.Clips)
+                index.Add(new("Sound/"+clip.Id,Shelf.Sounds,clip.Name,file,"audio",
+                    new AssetInfo(AssetKind.Sound,clip.Id,clip.Name,file,0)));
+        }
         foreach (var type in s.Project.ScriptTypes)
             index.Add(new("Script/"+type.Id,Shelf.Scripts,type.Name.Split('.').Last(),type.Name,"script",
                 new AssetInfo(AssetKind.Script,type.Id,type.Name.Split('.').Last(),type.Name,0)));
@@ -272,7 +283,7 @@ internal sealed partial class ProjectPane : IDisposable
             category=words[0].ToLowerInvariant() switch
             {
                 "t:material"=>Shelf.Materials,"t:mesh"=>Shelf.Meshes,"t:model"=>Shelf.Models,"t:script"=>Shelf.Scripts,
-                "t:file"=>Shelf.Sources,"t:input"=>Shelf.Files,_=>Shelf.All
+                "t:sound"=>Shelf.Sounds,"t:file"=>Shelf.Sources,"t:input"=>Shelf.Files,_=>Shelf.All
             };
             query=words.Length==1 ? "" : words[1];
             direct=query.StartsWith('#');
@@ -312,14 +323,44 @@ internal sealed partial class ProjectPane : IDisposable
         for (int i=band.First;i<band.First+band.Count;i++) row.Children.Add(Tile(band.Items[i]));
         return row;
     }
+    internal void FrameUser(ulong id)
+    {
+        s.Select(id);
+        host.Dock.Show("scene");
+        host.Scene.FrameSelected();
+    }
+
     private Control Tile(BrowserItem item)
     {
         double size=details ? 29 : 91;
-        Control thumb=item.Asset is {Kind:AssetKind.Mesh or AssetKind.Material} asset ? Pictures.Tile(asset,size) :
-            Icon(item.Icon,details ? 19 : 38,Muted);
         var title=Label(item.Name,13.5,item.Issue==null ? Fore : Warn);
         title.TextAlignment=details ? TextAlignment.Left : TextAlignment.Center;
-        var art=new Grid{Children={thumb}};
+        var art=new Grid();
+        var body=details ? Across("40,*,1.4*",art,title,Label(item.File,12,Dim)) : Down("92,24",art,title);
+        var tile=Surface(body,Brushes.Transparent,2,5);
+        string info=item.Name+"   ·   "+item.Shelf+(item.Asset!=null ? " #"+item.Asset.Id : "")+"\n"+item.File+
+            (item.Issue!=null ? "\nSource · "+item.Issue : "");
+        tile.Hint(info);
+        if (item.Asset is {Kind:AssetKind.Mesh or AssetKind.Material} asset)
+        {
+            bool compact=details;
+            var note=Label("",11,Muted);
+            note.Background=Inset;
+            note.HorizontalAlignment=HorizontalAlignment.Center;
+            note.VerticalAlignment=VerticalAlignment.Bottom;
+            note.IsHitTestVisible=false;
+            art.Children.Add(Pictures.Tile(asset,size,(frame,error)=>
+            {
+                note.Foreground=error==null ? Muted : Warn;
+                note.Text=error!=null ? compact ? "—" : "No preview" :
+                    frame?.Reduced==true ? compact ? "↓" : $"CPU {frame.RasterSide} px" : "";
+                note.IsVisible=note.Text.Length!=0;
+                tile.Hint(info+"\n"+(error!=null ? "CPU preview unavailable · "+error+"\nAsset import is unchanged." :
+                    frame?.Description ?? "Loading CPU preview…"));
+            }));
+            art.Children.Add(note);
+        }
+        else art.Children.Add(Icon(item.Icon,details ? 19 : 38,Muted));
         if (stars.Contains(item.Key) || item.Issue!=null)
         {
             var badge=Icon(item.Issue!=null ? "alert" : "star",13,item.Issue!=null ? Warn : Fore);
@@ -327,8 +368,6 @@ internal sealed partial class ProjectPane : IDisposable
             badge.VerticalAlignment=VerticalAlignment.Top;
             art.Children.Add(badge);
         }
-        var body=details ? Across("40,*,1.4*",art,title,Label(item.File,12,Dim)) : Down("92,24",art,title);
-        var tile=Surface(body,Brushes.Transparent,2,5);
         tile.BorderThickness=new(1);
         tile.Margin=new(2);
         tile.Focusable=true;
@@ -346,14 +385,12 @@ internal sealed partial class ProjectPane : IDisposable
         tile.LostFocus+=(_,_)=>Sync();
         tile.PointerEntered+=(_,_)=>Sync();
         tile.PointerExited+=(_,_)=>Sync();
-        tile.Hint(item.Name+"   ·   "+item.Shelf+(item.Asset!=null ? " #"+item.Asset.Id : "")+"\n"+item.File+
-            (item.Issue!=null ? "\n"+item.Issue : ""));
         void Select()=>tile.Focus();
         void Open()=>_=s.TryAsync(()=>Activate(item));
         void Bind(Reference reference)=>References.Source(tile,s,reference,Select,Open);
         if (item.Asset is { } a)
             Bind(new(a.Kind switch {AssetKind.Mesh=>RefKind.Mesh,AssetKind.Script=>RefKind.Script,
-                _=>RefKind.Material},a.Id,item.Name));
+                AssetKind.Sound=>RefKind.Sound,_=>RefKind.Material},a.Id,item.Name));
         else if (item.Model is { } model) Bind(new(RefKind.Model,item.Index!.Value,item.Name,model.Id));
         else
         {
@@ -387,6 +424,11 @@ internal sealed partial class ProjectPane : IDisposable
     }
     internal void Use(AssetInfo asset)
     {
+        if (asset.Kind==AssetKind.Sound)
+        {
+            Details(all.Single(x=>x.Asset is { Kind:AssetKind.Sound } sound && sound.Id==asset.Id));
+            return;
+        }
         if (asset.Kind==AssetKind.Mesh) s.AddMesh(asset,System.Numerics.Matrix4x4.Identity,s.Tools.Status().Revision);
         else
         {

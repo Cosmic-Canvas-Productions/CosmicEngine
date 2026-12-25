@@ -17,11 +17,12 @@ function(cosmic_variant target source entry symbol definitions)
     endif()
     add_custom_command(OUTPUT "${base}.stamp"
         BYPRODUCTS "${base}.h"
+        COMMAND ${CMAKE_COMMAND} -E touch "${base}.started"
         COMMAND "${SLANGC}" "${CMAKE_CURRENT_SOURCE_DIR}/${source}" ${flags}
             -o "${base}.h" -depfile "${base}.d"
         COMMAND ${CMAKE_COMMAND} "-DBASE=${base}" -P "${finish}"
         DEPFILE "${base}.d"
-        DEPENDS "${source}" "${SLANGC}" "${finish}" "${base}.recipe" "${base}.refresh" ${ARGN}
+        DEPENDS "${source}" "${SLANGC}" "${finish}" "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/ShaderDigest.cmake" "${base}.recipe" "${base}.refresh" ${ARGN}
         COMMENT "Compiling shader ${symbol}"
         VERBATIM)
     target_sources(${target} PRIVATE "${base}.stamp")

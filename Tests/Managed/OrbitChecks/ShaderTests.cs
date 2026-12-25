@@ -11,6 +11,15 @@ internal static partial class Checks
         var map=GraphMap.Read(texture);
         var inputs=new Dictionary<string,GraphMap>{{map.Digest,map}};
         var original=SurfaceGraph.New("Signal");
+        var masked=original with {Cutoff=1.125f};
+        masked.Order();
+        if (new SurfaceProgram(masked,0,inputs).Bake(8,default).Cutoff!=masked.Cutoff)
+            throw new Exception("Graph baking clamped the authored mask.");
+        foreach (var value in new[]{-1f,float.PositiveInfinity,float.NaN})
+        {
+            try { (original with {Cutoff=value}).Order(); throw new Exception("Invalid alpha cutoff accepted."); }
+            catch (InvalidDataException) {}
+        }
         try { original.Connect(3,0,3);throw new Exception("Cycle accepted."); }
         catch (InvalidDataException ex) when (ex.Message.Contains("Cycle")) {}
         try { original.Remove(2).Order();throw new Exception("Dangling edge accepted."); }
@@ -32,7 +41,20 @@ internal static partial class Checks
                 throw new Exception("Surface model override changed the wrong material.");
         }
         var glass=SurfaceProfile.New(SurfaceModel.Glass);
+        var unlit=SurfaceProfile.New(SurfaceModel.Unlit);
+        (new SurfaceChannels{Blend=1}).Validate(0,unlit,null);
+        (new SurfaceChannels{Blend=1}).Validate(0,SurfaceProfile.New(SurfaceModel.UnlitFront),null);
+        foreach (var invalid in new[]{new SurfaceChannels{Red=1},new SurfaceChannels{Lighting=1}})
+        {
+            try
+            {
+                invalid.Validate(0,unlit,invalid.Lighting==0 ? null : new string('A',64));
+                throw new Exception("Lighting inputs on an unlit graph were accepted.");
+            }
+            catch (InvalidDataException) {}
+        }
         foreach (var invalid in new[]{glass with {Ior=0},glass with {OpticalDepth=float.NaN},
+            unlit with {Weight=.25f},
             glass with {Weight=.3f},SurfaceProfile.Default with {Weight=float.PositiveInfinity},
             SurfaceProfile.Default with {Model=(SurfaceModel)100}})
         {

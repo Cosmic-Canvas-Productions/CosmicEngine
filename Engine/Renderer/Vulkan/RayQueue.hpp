@@ -32,6 +32,19 @@ struct RayQueue {
         return {width,height};
     }
 
+    // groupedCS indexes the whole queue as y * (256 * 64) + x.
+    // A view can fill several million slots at a cut. Keep that layout,
+    // its sample seeds and its retry counters, but bound each compute
+    // launch. DispatchBase supplies absolute group coordinates.
+    static constexpr uint32_t lanes = 64, rowGroups = 256, batchRows = 4;
+    static constexpr void gatherDispatches(uint32_t pixels, auto issue) {
+        const auto groups = (pixels + lanes - 1) / lanes;
+        const auto rows = groups / rowGroups;
+        for (uint32_t y = 0; y < rows; y += batchRows)
+            issue(y,rowGroups,std::min(rows-y,batchRows));
+        if (const auto tail = groups % rowGroups) issue(rows,tail,1u);
+    }
+
     static bool supported(const Device& device, const RayShaders& shaders, uint32_t sceneBuffers);
     explicit operator bool() const { return layout != VK_NULL_HANDLE; }
     void init(Device& device, PipelineBatch& batch, std::span<const VkDescriptorSetLayout> sets, const RayShaders& shaders);
@@ -41,6 +54,7 @@ struct RayQueue {
 
 private:
     VkPipelineLayout layout{};
+    FaultTracker* checkpoints{};
     bool pairedSheets{};
     VkPipeline classify{}, broad{}, base{}, sheet{}, film{}, sharp{}, sharpSheet{}, coat{};
 };

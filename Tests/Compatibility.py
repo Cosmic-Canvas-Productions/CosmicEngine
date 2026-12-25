@@ -37,9 +37,9 @@ def cli(kit):
     return kit/"bin/Cosmic.Tools/release/Cosmic.Tools.dll"
 
 
-def run(arguments, expected=0, log=None):
+def run(arguments, expected=0, log=None, *, env=None):
     command = [str(arg) for arg in arguments]
-    p = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=300,
+    p = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=300, env=env,
                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if log:
         log.write_bytes(p.stdout + p.stderr)
@@ -80,7 +80,8 @@ def check_pins(tool, kit, work, options):
         before = inventory(game)
         inspection = query(tool, "--inspect-project", game/"Game.cosmicproject", status="versioned")["project"]
         pin = inspection["version"]
-        require(pin["policy"] == "pinned" and pin["projectId"] == read(game/"Game.cosmicproject")["id"]
+        require(pin["policy"] == "same-engine" and pin["projectId"] == read(game/"Game.cosmicproject")["id"]
+                and pin["preferredEngine"]["engineId"] == info["engineId"]
                 and pin["createdWith"] == pin["preferredEngine"]
                 and pin["preferredEngine"]["contentId"] == info["contentId"], "Incorrect creation pin")
         exact = query(tool, "--check-compatibility", game, "--kit", kit, "--operation", "mcp", status="exact")
@@ -144,6 +145,12 @@ def check_previous_pin(tool, kit, work, previous, *, dual=False):
     source = work / "Original pin Ω"
     dest = work / "Migrated pin Ω"
     run(["dotnet", earlier, "--create-project", source, "--name", "Pin check", "--template", "desk-fan"])
+    # Newly created projects may permit packaging-only changes. Exercise
+    # the user's explicit exact-build choice independent of that default.
+    pin_path = source/"Game.cosmicversion"
+    pin = read(pin_path)
+    if pin["policy"] != "pinned":
+        write(pin_path, pin | {"policy": "pinned"})
     before = inventory(source)
     original = read(source / "Game.cosmicversion")
     old = original["preferredEngine"]
@@ -173,6 +180,16 @@ def check_previous_pin(tool, kit, work, previous, *, dual=False):
             migrated["projectId"] == receipt["projectId"] == original["projectId"], "Broken pin lineage")
     query(tool, "--check-compatibility", dest, "--kit", kit, status="exact")
     query(earlier, "--check-compatibility", source, "--kit", previous, status="exact")
+    # An external launcher knows only the public protocol and the two
+    # installations. It must choose by content after a reviewed migration.
+    for project, preferred in ((source, previous), (dest, kit)):
+        for installs in ((kit, previous), (previous, kit)):
+            eligible = []
+            for candidate in installs:
+                decision = query(tool, "--check-compatibility", project, "--kit", candidate, "--operation", "edit")
+                if decision["status"] == "exact" and decision["result"]["canOpen"]:
+                    eligible.append(candidate)
+            require(eligible == [preferred], f"Wrong installed editor for {project}: {eligible}")
     require(inventory(source) == before, "Migrating a separate copy changed the pinned original")
     print("Verified same-label migration", old["version"], old["contentId"], new["contentId"], flush=True)
 
@@ -181,11 +198,18 @@ def check_library(tool, kit, work):
     # Reproduce valid input accepted by the native importer. Stay on private
     # copies while testing metadata-only discovery of malformed dependencies.
     source = work/"Relative source"
-    shutil.copytree(Path(__file__).resolve().parents[1]/"Samples/Games/Meridian/Assets/Source", source)
-    model = source/"Meridian.gltf"
-    gltf = read(model)
-    require(gltf["buffers"][0]["uri"] == "Meridian.bin", "Unexpected Meridian source layout")
-    gltf["buffers"][0]["uri"] = "./Meridian.bin"
+    source.mkdir()
+    model = source/"Wing.gltf"
+    (source/"Wing.bin").write_bytes(struct.pack("<9f", 0, 0, 0, 2, 0, 0, 0, 1, 0))
+    gltf = {
+        "asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}],
+        "nodes": [{"mesh": 0}], "materials": [{"name": "Lacquer"}],
+        "meshes": [{"name": "Wing", "primitives": [{"attributes": {"POSITION": 0}, "material": 0}]}],
+        "buffers": [{"uri": "./Wing.bin", "byteLength": 36}],
+        "bufferViews": [{"buffer": 0, "byteLength": 36}],
+        "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3,
+                       "type": "VEC3", "min": [0, 0, 0], "max": [2, 1, 0]}],
+    }
     write(model, gltf)
     game = work/"Relative model Ω"
     run(["dotnet", tool, "--create-project", game, "--name", "Relative & Ω",
@@ -195,7 +219,7 @@ def check_library(tool, kit, work):
     require(inspection["content"] == "library", "Unrecognized imported project")
     query(tool, "--check-compatibility", game, "--kit", kit, status="exact")
     require(before == inventory(game), "Discovery changed the imported game")
-    model = game/"Assets/Source/Meridian.gltf"
+    model = game/"Assets/Source/Wing.gltf"
 
     def check(uri, status):
         gltf["buffers"][0]["uri"] = uri
@@ -207,24 +231,24 @@ def check_library(tool, kit, work):
             write(model, gltf)
         query(tool, "--inspect-project", game, status=status, error=status != "versioned")
 
-    for uri in ("%2e/Meridian.bin", "././Meridian.bin", "Meridian%2Ebin"):
+    for uri in ("%2e/Wing.bin", "././Wing.bin", "Wing%2Ebin"):
         check(uri, "versioned")
-    for uri in ("../Meridian.bin", "%2e%2e/Meridian.bin", ".%2fMeridian.bin", "%5cMeridian.bin",
+    for uri in ("../Wing.bin", "%2e%2e/Wing.bin", ".%2fWing.bin", "%5cWing.bin",
                 "%xx.bin", "%00", "%FF", "C:/bad", "NUL.bin", "https://example.invalid/a", "x?y", "x#y"):
         check(uri, "review-required")
     check("./absent.bin", "missing-dependency")
-    check("./Meridian.bin", "versioned")
+    check("./Wing.bin", "versioned")
     library = game/"Assets/Game.library.json"
     recipe = read(library)
-    recipe["sources"][0]["file"] = "Source/Meridian.glb"
+    recipe["sources"][0]["file"] = "Source/Wing.glb"
     write(library, recipe)
     model = model.with_suffix(".glb")
-    check("./Meridian.bin", "versioned")
+    check("./Wing.bin", "versioned")
     check("missing.bin", "missing-dependency")
-    check("./Meridian.bin", "versioned")
+    check("./Wing.bin", "versioned")
     model.write_bytes(model.read_bytes()[:-1])
     query(tool, "--inspect-project", game, error=True, status="review-required")
-    check("./Meridian.bin", "versioned")
+    check("./Wing.bin", "versioned")
     recipe["sources"][0]["model"]["project"] = uuid.uuid4().hex
     write(library, recipe)
     query(tool, "--inspect-project", game, error=True, status="review-required")
@@ -377,6 +401,42 @@ def launch(kit, work, dest, broken, info):
     print("Launch correlation, first frame, repair, declined trust and collisions passed", flush=True)
 
 
+def check_recovery(tool, kit, work, game, info):
+    """An external caller must wait for a presented frame before recording success."""
+    studio = kit/"bin/Cosmic.Studio/release/Cosmic.Studio.dll"
+    project = read(game/"Game.cosmicproject")["id"]
+    old_feedback = None
+    for attempt in ("Unavailable graphics", "Retry"):
+        failed = old_feedback is None
+        launch_id = str(uuid.uuid4())
+        path = work/(attempt+".jsonl")
+        args = ["dotnet", studio, "--project", game, "--trust-project", "--raster",
+                "--launch-id", launch_id, "--launch-status", path,
+                "--check", work/attempt, "--cache", work/"Independent launch cache"]
+        # Limit the missing Vulkan device to one child process. The retry
+        # gets the host's unmodified graphics environment.
+        env = None
+        if failed:
+            absent = str(work/"No such graphics driver.json")
+            env = dict(os.environ, VK_DRIVER_FILES=absent, VK_ICD_FILENAMES=absent)
+        run(args, int(failed), work/(attempt+".log"), env=env)
+        rows = [json.loads(row) for row in path.read_text(encoding="utf-8").splitlines()]
+        expected = "failed" if failed else "ready"
+        require([row["state"] for row in rows] == ["starting", "opening", expected] and
+                rows[-1]["projectId"] == project and rows[-1]["contentId"] == info["contentId"] and
+                all(row["launchId"] == launch_id and row["sequence"] == i and row["pid"] == rows[0]["pid"]
+                    for i, row in enumerate(rows, 1)), f"Invalid first-frame evidence {rows}")
+        if failed:
+            require(rows[-1]["code"] == "graphics" and not (work/attempt/"Studio.png").exists(),
+                    f"Did not catch the graphics failure {rows}")
+            old_feedback = path, path.read_bytes()
+        else:
+            require(old_feedback[0].read_bytes() == old_feedback[1] and (work/attempt/"Studio.png").is_file(),
+                    "Retry lost the original diagnostic or did not render a frame")
+            query(tool, "--check-compatibility", game, "--kit", kit, status="exact")
+    print("Recovered on the next launch after a failed first frame", flush=True)
+
+
 def check_patches(tool, metadata, descriptor, work):
     # Reuse the private damage-test copy. This exercises the selection
     # policy as data only. No code ever runs from a simulated release.
@@ -423,6 +483,14 @@ def damaged(tool, kit, work):
     for name in ("Project.ps1", "ExportGame.ps1", "NewGame.ps1", "OpenStudio.cmd", "CosmicStudio.json"):
         shutil.copyfile(kit/name, probe/name)
     shutil.copytree(kit/"bin", probe/"bin")
+    if "checked-distribution" in read(kit/"bin/Cosmic.Engine.json")["capabilities"]:
+        shutil.copyfile(kit/"ImportAudio.ps1", probe/"ImportAudio.ps1")
+        shutil.copytree(kit/"licenses", probe/"licenses")
+        notice = probe/"licenses/ufbx.txt"
+        before = notice.read_bytes()
+        notice.write_bytes(b"edited")
+        query(tool, "--engine-info", "--kit", probe, error=True, status="invalid")
+        notice.write_bytes(before)
     query(tool, "--engine-info", "--kit", probe, status="verified")
     descriptor = probe/"CosmicStudio.json"
     original = descriptor.read_bytes()
@@ -495,6 +563,7 @@ def main():
     check_library(tool, kit, work)
     dest, broken = upgrade(tool, kit, work, source, options)
     launch(kit, work, dest, broken, info)
+    check_recovery(tool, kit, work, dest, info)
     damaged(tool, kit, work)
     write(work/"Passed.json", {"protocol": 1, "contentId": info["contentId"], "project": str(dest)})
     print("Compatibility and Hub protocol checks passed", flush=True)

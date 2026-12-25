@@ -17,7 +17,7 @@ internal static partial class Checks
         var screens=host.Screens.All.Select(screen=>new{screen.DisplayName,hz=Frequency(screen),
             automatic=DisplayCadence.Automatic(screen)}).ToArray();
         foreach (var screen in screens)
-            if (screen.hz is 60 or 120) Require(screen.hz==screen.automatic,"Wrong automatic display rate.");
+            if (screen.hz>1) Require(screen.hz==screen.automatic,"Wrong automatic display rate.");
         host.Invoke("play");
         var generation=s.Project.State.Revision.Generation;
         async Task Sample(int requested,int frames,bool split=false)
@@ -41,26 +41,38 @@ internal static partial class Checks
             finally {game.Presented-=Observe;}
             Require(Math.Abs(expected-displayed)<.0001,
                 $"FPS indicator counted {displayed:F2} instead of {expected:F2} on the first window.");
-            int limit=game.FrameLimit;
-            Require(s.Player.RequestEveryTick==(limit>60),"A hidden view changed frame demand.");
-            int sceneCount=scene.Presentations;
+            int limit=game.SampleLimit;
+            Require(s.Player.RequestEveryTick==DisplayCadence.EveryTick(game.FrameLimit),"A hidden view changed frame demand.");
+            var sceneFrames=new List<(long Timestamp,ulong Camera,int Limit,ulong Requested,ulong Drawn)>();
+            void SceneFrame(WorldView view)
+            {
+                sceneFrames.Add((view.LastPresented,view.CameraVersion,view.FrameLimit,
+                    view.Delivery.RequestTick,view.Shown.Stamp.Tick));
+            }
             var metrics=new Pace();
             ulong start=game.Shown.Stamp.Tick;
             long time=game.LastPresented;
             metrics.Record(game);
             game.Presented+=metrics.Record;
+            scene.Presented+=SceneFrame;
             try {await Until(()=>metrics.Count>=frames,"Incomplete frame window.");}
-            finally {game.Presented-=metrics.Record;}
+            finally {game.Presented-=metrics.Record;scene.Presented-=SceneFrame;}
             double duration=Stopwatch.GetElapsedTime(time,game.LastPresented).TotalSeconds;
-            double gameHz=metrics.Count/duration,sceneHz=(scene.Presentations-sceneCount)/duration;
+            // Use one time window for both views. The dispatcher can deliver
+            // more Scene frames between the final Game draw and this callback.
+            var measured=sceneFrames.Where(row=>row.Timestamp>time && row.Timestamp<=game.LastPresented).Select(row=>
+                new{row.Camera,row.Limit,row.Requested,row.Drawn}).ToArray();
+            double gameHz=metrics.Count/duration,sceneHz=measured.Length/duration;
             double simulation=(game.Shown.Stamp.Tick-start)/duration;
-            results.Add(new{requested,limit,split,gameHz,sceneHz,simulation,expected,displayed,metrics.Data,dropped=s.Player.Stream.Dropped});
+            results.Add(new{requested,target=game.FrameLimit,limit,split,gameHz,sceneHz,simulation,expected,displayed,
+                metrics.Data,sceneFrames=measured,dropped=s.Player.Stream.Dropped});
             File.WriteAllText(report,JsonSerializer.Serialize(new{screens,results},Json));
             Require(s.State.Revision.Generation==generation && s.Player.Stream.Running && !scene.Failed && !game.Failed,
                 "Frame pacing changed the running game.");
             Require(simulation is >110 and <130 && gameHz<limit*1.12 && gameHz>limit*.64,
                 $"Expected {limit} previews per second, measured {gameHz:F2} with a {simulation:F2} Hz clock.");
-            Require(split ? sceneHz is >18 and <34 : sceneHz==0,"Scene and Game cadence leaked.");
+            Require(split ? sceneHz is >18 and <34 : sceneHz==0,
+                $"Scene target {scene.FrameLimit}, received {sceneHz:F2} Hz with Game at {gameHz:F2} Hz. Split={split}.");
         }
         await Sample(0,120);
         s.PauseResume();
@@ -90,11 +102,11 @@ internal static partial class Checks
         host.WindowState=state;
         await Until(()=>s.Player.RequestEveryTick && game.Presentations>=before+30,"Did not resume after restoring the window.");
         Console.WriteLine($"Passed minimized window, {advance} ticks, zero redraws and restoration to 120 fps.");
+        scene.Configure(scene.Settings with {Limit=30});
         host.Dock.Show("scene");
         int fresh=scene.Presentations;
         await Until(()=>scene.Presentations>fresh+6,"Scene did not resume.");
         Require(!s.Player.RequestEveryTick,"Hidden Game still requesting 120 Hz.");
-        scene.Configure(scene.Settings with {Limit=30});
         host.Dock.Float("game");
         await Flush();
         await Sample(120,300,true);

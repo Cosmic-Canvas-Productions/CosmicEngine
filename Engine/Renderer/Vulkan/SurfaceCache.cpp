@@ -1,7 +1,9 @@
 #include "SurfaceCache.hpp"
+#include "GeometryUpload.hpp"
 #include "PipelineBatch.hpp"
 #include "HeapStats.hpp"
 #include <Core/Telemetry.hpp>
+#include <Renderer/InstanceTransform.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -74,7 +76,7 @@ void SurfaceCache::setQuality(RayQuality quality) {
 
 void SurfaceCache::init(Device& device, PipelineBatch& batch, std::span<const VkDescriptorSetLayout> sets, const Geometry& geometry,
                         const RayShaders& shaders, uint32_t volumeTile, const RendererOptions& options,
-                        SurfacePlan preparation, bool softwareTracing, Device::StaticTransfer* transfer) {
+                        SurfacePlan preparation, bool softwareTracing, GeometryUpload* transfer) {
     const auto& atlas = *geometry.surfaces;
     local = preparation.coverage;
     adaptiveBounces = options.adaptiveBounces;
@@ -103,14 +105,24 @@ void SurfaceCache::init(Device& device, PipelineBatch& batch, std::span<const Vk
     check(vkCreatePipelineLayout(device.handle, &info, nullptr, &layout), "Create surface cache layout");
     software = softwareTracing;
     selectInvalidated = shaders.selectInvalidated;
-    const VkPipelineCreateFlags flags = software ? VK_PIPELINE_CREATE_DISPATCH_BASE_BIT : 0;
-    batch.compute(capture, layout, shaders.surfaceCapture, "surfaceCapture", flags);
-    batch.compute(update, layout, shaders.surfaceUpdate, "surfaceTransport", flags);
+    constexpr VkPipelineCreateFlags flags = VK_PIPELINE_CREATE_DISPATCH_BASE_BIT;
+    TransportMaterials mask;
+    const auto profile=mask.select(geometry,shaders,device);
+    if (profile) {
+        // A later catalog or light may require the full shader. Own its
+        // code, since the calling shader spans expire after setup.
+        auto& programs=complete.emplace();
+        programs.eligibility=std::move(mask);
+        programs.captureCode.assign(shaders.surfaceCapture.begin(),shaders.surfaceCapture.end());
+        programs.updateCode.assign(shaders.surfaceUpdate.begin(),shaders.surfaceUpdate.end());
+    }
+    batch.compute(capture, layout, shaders.surfaceCapture, "surfaceCapture", flags, profile);
+    batch.compute(update, layout, shaders.surfaceUpdate, "surfaceTransport", flags, profile);
     if (software && local && !shaders.selectReceivers.empty())
-        batch.compute(selectReceivers, layout, shaders.selectReceivers, "selectReceivers");
+        batch.compute(selectReceivers, layout, shaders.selectReceivers, "selectReceivers", flags);
     else if (!software && local && geometry.deformation && !shaders.selectMotion.empty() &&
              device.limits.maxComputeWorkGroupInvocations >= 256 && device.limits.maxComputeWorkGroupSize[0] >= 256)
-        batch.compute(selectReceivers, layout, shaders.selectMotion, "selectMotion");
+        batch.compute(selectReceivers, layout, shaders.selectMotion, "selectMotion", flags);
     if (volumeTile || (options.liveEffects && !shaders.mediumUpdate.empty())) {
         if (shaders.mediumUpdate.empty()) throw std::invalid_argument("Surface fog needs a medium transport shader");
         batch.compute(probeUpdate, layout, shaders.mediumUpdate, "mediumUpdate");
@@ -130,7 +142,14 @@ void SurfaceCache::init(Device& device, PipelineBatch& batch, std::span<const Vk
     const Device::StaticUpload streams[] = {{atlasData, std::as_bytes(std::span(upload)), 0}};
     {
         trace::Span stage(trace::Kind::RenderStage,streams[0].bytes.size(),"surfaceUpload");
-        device.uploadStatic(streams,transfer);
+        if (transfer) {
+            if (!prepared) throw std::logic_error("A speculative surface upload requires prepared lookup data");
+            transfer->buffer(streams[0],[analysis=geometry.preparedSurface](const Geometry& input) {
+                if (!input.surfaces) throw std::invalid_argument("Surface atlas changed during prefetch");
+                const auto& words=analysis->upload();
+                return std::as_bytes(std::span(words.empty() ? input.surfaces->words : words));
+            });
+        } else device.uploadStatic(streams);
     }
     traceBuffer(device,atlasData,"surfaceAtlas");
     traceBuffer(device,medium,"medium");
@@ -162,9 +181,11 @@ void SurfaceCache::completeThrough(uint64_t submission) {
         std::erase_if(retired,[&](const auto& allocation) { return allocation->lastReader <= completed; });
 }
 
-void SurfaceCache::reserve(Device& device, std::span<const Draw> draws, bool stationary, bool withReplay) {
+void SurfaceCache::reserve(Device& device, std::span<const Draw> draws, std::span<const SceneMaterial> materials,
+                           bool stationary, bool withReplay) {
     if (allowLinks && device.allocationLimit) stationary = false;
-    const auto next = cards::reserve(ranges,draws,capacity,budget,device.maxStorageRange,allowLinks,stationary);
+    const auto next = cards::reserve(ranges,draws,capacity,budget,device.maxStorageRange,
+                                     allowLinks,stationary,materials);
     requested = next.requested;
     if (next.capacity == capacity && next.linkOffset == linkOffset && next.stationaryOffset == stationaryOffset) return;
     // Grow only with the underlying allocation. Toggling lights must
@@ -180,7 +201,7 @@ void SurfaceCache::reserve(Device& device, std::span<const Draw> draws, bool sta
     auto replacement = std::make_unique<SurfaceAllocation>(device);
     auto fallback = [&] {
         replacement.reset();
-        reserve(device,draws,false,false);
+        reserve(device,draws,materials,false,false);
     };
     try {
         device.localBuffer(replacement->surfaces,attributes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
@@ -240,11 +261,13 @@ void SurfaceCache::map(Device& device, SurfaceFrame& frame, const RenderScene& s
         // a shadow ray. Keep the invalid lookup in x, but tell replay
         // whether this packet can move during a pure deformation update.
         table[i].y = posed ? 0x80000000u : 0u;
-        const auto count = cards::surfaceCount(ranges,draw);
+        const auto count = cards::surfaceCount(ranges,draw,scene.materials());
         if (!count || count > capacity-address) continue;
-        // Keep every later receiver at its original address. Hidden
-        // packets have no work groups, chart lookup or history reads.
-        if (draw.hidden) {
+        // Keep later receivers at their original addresses. A collapsed
+        // surface has no chart inverse. A tiny invertible placement can
+        // still use its chart when its ray geometry is world-space.
+        const auto& record=scene.records()[draw.instanceSlot];
+        if (draw.hidden || !record.hasInverse()) {
             address+=count;
             continue;
         }
@@ -258,14 +281,23 @@ void SurfaceCache::map(Device& device, SurfaceFrame& frame, const RenderScene& s
                                                   !posed && sides == 1);
         // Each entry occupies at least 32 bytes in a 32-bit range.
         // Bit 31 identifies receivers with no valid prior lighting.
-        const bool shown=changes.local && poses[draw.instanceSlot].hidden;
+        bool shown=false;
+        if (changes.local) {
+            const auto& previous=poses[draw.instanceSlot];
+            shown=previous.hidden;
+            if (!shown && previous.world!=record.world) {
+                const glm::mat3 linear(previous.world);
+                shown=instance::needsProjection(linear,glm::determinant(linear)) &&
+                      instance::normalTransform(linear)[3].w<=0;
+            }
+        }
         table[i] = {projection,r.samples | (posed ? 0x80000000u : 0u),address | (shown ? 0x80000000u : 0u),
                     std::bit_cast<uint32_t>(sides == 2 ? -r.density : r.density)};
         address += count;
         // A shared camera reads only the packet-to-chart mapping. It
         // never dispatches capture, selection or bounce integration.
         if (lookupOnly) continue;
-        const auto& transform = scene.records()[draw.instanceSlot].world;
+        const auto& transform = record.world;
         float scale = 0;
         for (int c = 0; c < 3; ++c) scale = std::max(scale, glm::length(glm::vec3(transform[c])));
         const size_t first = table.size();
@@ -274,7 +306,7 @@ void SurfaceCache::map(Device& device, SurfaceFrame& frame, const RenderScene& s
         // A rigid attachment may share a slot with an animated section.
         // Its own chart moved only if the instance transform changed.
         const bool moved = changes.local && (posed || shown || poses[draw.instanceSlot].world != transform);
-        const uint32_t cap = changed ? 1u : moved ? changes.moved[draw.instanceSlot] : 0u;
+        const uint32_t cap = (changed || shown) ? 1u : moved ? changes.moved[draw.instanceSlot] : 0u;
         // A moving prop can cast a new shadow on an otherwise stable
         // character. Test both endpoints before blending lamp history
         // or reducing any solar samples on that character.
@@ -448,9 +480,31 @@ void SurfaceCache::map(Device& device, SurfaceFrame& frame, const RenderScene& s
     frame.lookupOnly = lookupOnly;
 }
 
+void SurfaceCache::refreshMaterials(std::span<const TexturePatch> patches) noexcept {
+    if (!complete) return;
+    for (const auto& patch:patches) {
+        if (!patch.native || !patch.native->source) continue;
+        // Materials::replace validates one shared directory per batch.
+        complete->eligibility.refresh(*patch.native->source);
+        return;
+    }
+}
+
 void SurfaceCache::prepare(Device& device, SurfaceFrame& frame, VkDescriptorSet set, const RenderScene& scene,
                            std::span<const Draw> draws, const Lighting& lights, const Fog& layer,
                            const streaming::TextureQueue* textures, const LightState* motionHistory, bool heldView) {
+    frame.fullMaterials=complete && !complete->eligibility.accepts(scene,lights.points);
+    if (frame.fullMaterials) {
+        // Compile at most one complete pair. Keep both pairs alive for
+        // other in-flight cameras, including when a projector changes.
+        const auto ensure=[&](VkPipeline& pipeline,std::vector<uint32_t>& code) {
+            if (pipeline) return;
+            pipeline=device.computePipeline(layout,code,VK_PIPELINE_CREATE_DISPATCH_BASE_BIT);
+            std::vector<uint32_t>().swap(code);
+        };
+        ensure(complete->capture,complete->captureCode);
+        ensure(complete->update,complete->updateCode);
+    }
     // Compare against the last successful cache submission, even when the
     // application has used the path tracer or skipped a frame since then.
     const auto firstMobile = std::ranges::find(lights.points,true,&PointLight::moving);
@@ -465,16 +519,16 @@ void SurfaceCache::prepare(Device& device, SurfaceFrame& frame, VkDescriptorSet 
     // LightState::tracks. Never interpret old words using a new layout.
     const bool fixedEmitters = allowShadowReplay && selectReceivers && cards::replayLights(lights);
     const bool retain = allowStationary && stationaryCount != 0;
-    if (!storage || scene.id()!=sceneId || topology!=scene.topologyRevision() || (retain && !attemptedStationary)) {
+    if (!storage || !captured.sameBindings(scene) || (retain && !attemptedStationary)) {
         // Keep the optional tail across lamp toggles. A new topology
         // can drop it to fit more receivers, or retry a previous refusal.
-        reserve(device,draws,retain || stationaryOffset != 0,fixedEmitters);
+        reserve(device,draws,scene.materials(),retain || stationaryOffset != 0,fixedEmitters);
         attemptedStationary = retain || stationaryOffset != 0;
     }
     selection = {};
     cards::Changes changes;
     uint64_t changedLights = 0;
-    const bool reset = recapture || scene.id() != sceneId || topology != scene.topologyRevision() ||
+    const bool reset = recapture || !captured.canTrackPoses(scene) ||
                        !illumination.tracks(lights,&changedLights) || layer != fog;
     bool sceneChanged = revision != scene.worldRevision();
     if (!reset && sceneChanged)
@@ -568,8 +622,7 @@ void SurfaceCache::prepare(Device& device, SurfaceFrame& frame, VkDescriptorSet 
     if (recapture && !solarOnly) {
         pending.clear();
         pending.reserve(scene.records().size());
-        const bool sameBindings = scene.id() == sceneId && topology == scene.topologyRevision() &&
-                                  poses.size() == scene.records().size();
+        const bool sameBindings = captured.sameBindings(scene) && poses.size() == scene.records().size();
         for (const auto& r : scene.records()) {
             const auto shape = r.identity.w && !scene.meshChanges().empty() ? scene.meshChanges()[r.identity.z] : MeshChange{};
             const bool affects = sameBindings && poses[pending.size()].affectsTransport;
@@ -578,7 +631,7 @@ void SurfaceCache::prepare(Device& device, SurfaceFrame& frame, VkDescriptorSet 
         // Match transportMask even for currently hidden draws. Revealing
         // a pane affects the field although it has no opaque shadow bit.
         if (!sameBindings) for (const auto& draw : draws)
-            if (draw.castShadow || draw.pane) pending[draw.instanceSlot].affectsTransport = true;
+            if (draw.castShadow || draw.pane || draw.transmission) pending[draw.instanceSlot].affectsTransport = true;
     }
     frame.sunCells = 0;
     if (frame.lookupOnly || frame.generation != generation || changes.local || remap || (movingLights && !receiverOnly) ||
@@ -606,7 +659,7 @@ void SurfaceCache::prepare(Device& device, SurfaceFrame& frame, VkDescriptorSet 
 
 void SurfaceCache::reuse(Device& device, SurfaceFrame& frame, VkDescriptorSet set, const RenderScene& scene,
                          std::span<const Draw> draws) {
-    if (!storage || scene.id() != sceneId || revision != scene.worldRevision())
+    if (!storage || !captured.canTrackPoses(scene) || revision != scene.worldRevision())
         throw std::logic_error("Shared transport requires the same world snapshot");
     // This view only reads transport. It never writes a selection list.
     frame.sunCells = 0;
@@ -731,13 +784,25 @@ void SurfaceCache::record(VkCommandBuffer cmd, const SurfaceFrame& frame, std::s
         push.motion |= 512u;
         push.links &= ~2u; // Projection clipping already ran during selection.
     }
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, capturePass ? capture : update);
+    const auto pipeline=frame.fullMaterials ? (capturePass ? complete->capture : complete->update) :
+                                              (capturePass ? capture : update);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, uint32_t(sets.size()), sets.data(), 0, nullptr);
     vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
     const uint32_t rows = (push.groups + dispatchWidth - 1) / dispatchWidth;
+    // Even hardware ray queries can trace millions of paths on a fresh
+    // scene. Bound each dispatch in both backends. The shaders index
+    // disjoint groups by absolute group ID, preserving every receiver,
+    // replay offset and sample seed. The selection barrier below still
+    // applies to the complete set of batches before capture starts.
+    const auto dispatchRows=[cmd](uint32_t count) {
+        constexpr uint32_t rowsPerBatch=2; // 32,768 receivers at 64 lanes.
+        for (uint32_t y=0;y<count;y+=rowsPerBatch)
+            vkCmdDispatchBase(cmd,0,y,0,dispatchWidth,std::min(count-y,rowsPerBatch),1);
+    };
     if (capturePass && (compact || packReplay)) {
         vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,selectReceivers);
-        vkCmdDispatch(cmd,dispatchWidth,packReplay ? (rows+3)/4 : rows,1);
+        dispatchRows(packReplay ? (rows+3)/4 : rows);
         // Selection writes to the mapping tail or the bounce output.
         // Consume each list only after selection finishes and keep
         // recapture from replacing positions before they have been read.
@@ -749,23 +814,13 @@ void SurfaceCache::record(VkCommandBuffer cmd, const SurfaceFrame& frame, std::s
         dependency.memoryBarrierCount = 1;
         dependency.pMemoryBarriers = &memory;
         vkCmdPipelineBarrier2(cmd,&dependency);
-        vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,capture);
+        vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline);
     }
-    if (!software) {
-        vkCmdDispatch(cmd,dispatchWidth,rows,1);
-        return;
-    }
-    // A dense software shadow pass can trace tens of millions of paths.
-    // Bound a dispatch to 32,768 receivers. Disjoint groups touch unique
-    // destinations, so no barrier between slices is needed. The base group
-    // keeps task IDs, replay offsets and sample seeds identical.
-    constexpr uint32_t rowsPerBatch = 2;
-    for (uint32_t y = 0; y < rows; y += rowsPerBatch)
-        vkCmdDispatchBase(cmd,0,y,0,dispatchWidth,std::min(rows-y,rowsPerBatch),1);
+    dispatchRows(rows);
 }
 
 void SurfaceCache::submitted(const RenderScene& scene, const SurfaceFrame& frame, SceneStats& stats) {
-    sceneId = scene.id();
+    captured = cards::CaptureKey(scene);
     revision = scene.worldRevision();
     textureRevision = pendingTextures;
     write = 1 - write;
@@ -786,7 +841,6 @@ void SurfaceCache::submitted(const RenderScene& scene, const SurfaceFrame& frame
     stats.reusedOccluders = replay;
     stats.solarVisibilityOnly = solarOnly;
     stats.capturedTexels = settle ? frame.posed : selection.partial ? selection.texels : recapture ? frame.texels : 0;
-    topology = scene.topologyRevision();
     if (recapture && !solarOnly) poses.swap(pending);
     stats.surfaceIteration = age = iteration() + 1;
     recapture = false;
@@ -801,6 +855,11 @@ void SurfaceCache::destroy(Device& device) {
     vkDestroyPipeline(device.handle, probeUpdate, nullptr);
     vkDestroyPipeline(device.handle, capture, nullptr);
     vkDestroyPipeline(device.handle, update, nullptr);
+    if (complete) {
+        vkDestroyPipeline(device.handle,complete->capture,nullptr);
+        vkDestroyPipeline(device.handle,complete->update,nullptr);
+        complete.reset();
+    }
     vkDestroyPipelineLayout(device.handle, layout, nullptr);
 }
 } // namespace cosmic::vk

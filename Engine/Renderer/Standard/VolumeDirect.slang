@@ -6,8 +6,7 @@
 // Stratify visible area samples over the cluster's discrete distribution.
 // Select once per group of four or eight rays. Nearby mesh sources are
 // integrated over directions outside this distribution.
-float3 volumeLampsAt(SurfaceBRDF s, float3 p, float3 face, uint2 pixel) {
-    uint2 mask = clusterMask(p,object.viewProjection);
+float3 volumeLampPage(SurfaceBRDF s,float3 p,float3 face,uint2 pixel,uint page,uint2 mask) {
     if (!any(mask)) return 0;
     uint2 eligible = 0;
     float total = 0;
@@ -15,9 +14,9 @@ float3 volumeLampsAt(SurfaceBRDF s, float3 p, float3 face, uint2 pixel) {
     [unroll] for (uint word = 0; word < 2; ++word) {
         uint bits = mask[word];
         while (bits != 0) {
-            uint bit = bits & (0u-bits), i = 32*word + firstbitlow(bits);
+            uint bit = bits & (0u-bits), i = 64*page+32*word + firstbitlow(bits);
             bits ^= bit;
-            PointSource light = grid[0].points[i];
+            PointSource light = sourceAt(i);
             if (nearEmitter(light,p)) {
                 nearby.includeLight(i,light);
                 continue;
@@ -48,9 +47,9 @@ float3 volumeLampsAt(SurfaceBRDF s, float3 p, float3 face, uint2 pixel) {
         [unroll] for (uint word = 0; word < 2; ++word) {
             uint bits = eligible[word];
             while (bits != 0) {
-                uint i = 32*word+firstbitlow(bits);
+                uint i = 64*page+32*word+firstbitlow(bits);
                 bits &= bits-1;
-                float end = prefix + importance(s,p,face,grid[0].points[i],false);
+                float end = prefix + importance(s,p,face,sourceAt(i),false);
                 first.visit(i,prefix,end);
                 if (paths > 4) second.visit(i,prefix,end);
                 prefix = end;
@@ -65,5 +64,13 @@ float3 volumeLampsAt(SurfaceBRDF s, float3 p, float3 face, uint2 pixel) {
             result += visibleSource(selected,s,p,face,emitterSequence(j,paths,area),false);
         }
     }
+    return result;
+}
+
+float3 volumeLampsAt(SurfaceBRDF s,float3 p,float3 face,uint2 pixel) {
+    uint cell=lightCell(p,object.viewProjection);
+    float3 result=0;
+    [loop] for (uint page=0;page<sourcePages();++page)
+        result+=volumeLampPage(s,p,face,pixel,page,grid[page].masks[cell]);
     return result;
 }

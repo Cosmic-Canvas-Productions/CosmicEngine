@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 
 namespace Cosmic;
 
@@ -29,12 +30,59 @@ internal sealed class CheckpointStore(GameSaveSlot slot, bool writable)
 {
     internal bool Writable { get; } = writable;
     internal SaveLimits Limits => slot.Limits;
+    internal string DirectoryPath=>slot.DirectoryPath;
+    internal Guid GameId=>slot.GameId;
     private int active;
 
     internal static uint Parse(string value) =>
         uint.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture,out uint id) &&
         id.ToString(CultureInfo.InvariantCulture) == value ? id :
         throw new ArgumentException("Expected a decimal checkpoint slot");
+
+    internal static RestoreOptions Policy(string? mode,bool trustLegacyClips,bool automatic=false)
+    {
+        var result=mode switch
+        {
+            null=>automatic ? RestoreOptions.Compatible : RestoreOptions.Exact,
+            "exact"=>RestoreOptions.Exact,
+            "compatible"=>RestoreOptions.Compatible,
+            "reset-sound"=>RestoreOptions.Compatible | RestoreOptions.ResetSound,
+            _=>throw new ArgumentException("Use --checkpoint-restore exact, compatible or reset-sound")
+        };
+        if (trustLegacyClips) result|=RestoreOptions.TrustLegacyClipOrder;
+        return result;
+    }
+
+    internal static SaveLimits ParseLimits(string? records,string? bytes)
+    {
+        static int Value(string? text,int minimum,int maximum,int fallback,string option)
+        {
+            if (text==null) return fallback;
+            if (!int.TryParse(text,NumberStyles.None,CultureInfo.InvariantCulture,out int n) || n<minimum || n>maximum)
+                throw new ArgumentException($"Supply {option} between {minimum} and {maximum}");
+            return n;
+        }
+        return new(Value(records,1,SaveLimits.Maximum.MaxRecords,SaveLimits.Default.MaxRecords,"--checkpoint-max-records"),
+            Value(bytes,96,SaveLimits.Maximum.MaxBytes,SaveLimits.Default.MaxBytes,"--checkpoint-max-bytes"));
+    }
+
+    // Only the local operator can request paths and detached file operations.
+    // MCP status and the tool schema deliberately expose neither.
+    internal string DescribeLocal(SaveLoad state,string? profile,string? archive)
+    {
+        var info=JsonSerializer.SerializeToNode(Describe(state))!;
+        info["Directory"]=DirectoryPath;
+        info["Profile"]=profile;
+        info["MaxRecords"]=Limits.MaxRecords;
+        info["MaxBytes"]=Limits.MaxBytes;
+        if (archive!=null)
+        {
+            if (state.Snapshot==null) throw new InvalidOperationException("Checkpoint is empty");
+            state.Snapshot.WriteArchive(archive);
+            info["Archive"]=archive;
+        }
+        return info.ToJsonString();
+    }
 
     private static string Number(ulong value) => value.ToString(CultureInfo.InvariantCulture);
     private string Version(SaveRevision stamp) => stamp.Latest == 0 ? "empty" :

@@ -115,6 +115,14 @@ internal static partial class BodyChecks
             return result;
         }
         var scripts=(await agent.Call("scene_script_types")).GetProperty("scripts").EnumerateArray();
+        Check(scripts.Any(s=>s.GetProperty("id").GetString()=="1001") &&
+            scripts.Single(s=>s.GetProperty("id").GetString()=="2913").GetProperty("poolSizeField").GetUInt32()==17,
+            "Private dependency component or reservation metadata missing");
+        var metadata=await agent.Call("scene_script_fields",new() { ["script"]="2915" });
+        var schema=metadata.GetProperty("schema");
+        Check(schema[0].GetProperty("options").GetArrayLength()==3 &&
+            schema[1].GetProperty("asset").GetString()=="Material" &&
+            schema[9].GetProperty("name").GetString()=="Secondary.Grip.Radius","MCP lost structured script metadata");
         Check(scripts.Single(s=>s.GetProperty("id").GetString()=="2851").GetProperty("poolSize").GetInt32()==3,
               "Missing pool size in script metadata");
         await agent.ExpectFailure("play_pools",Args());

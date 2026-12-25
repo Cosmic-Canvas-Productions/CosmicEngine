@@ -19,7 +19,7 @@ $zip = Join-Path $destination 'Cosmic-Windows-x64-Release.zip'
 $player = Join-Path $destination 'Lightwell-Windows-x64.zip'
 $playerDir = Join-Path $destination 'Extracted player'
 
-cmake --build $buildDir --target CosmicApplication CosmicAudioOutput CosmicCanvas CosmicRenderer CosmicSceneRenderer CosmicContentRenderer CosmicImport CosmicCloth --config Release --parallel 1
+cmake --build $buildDir --target CosmicNativeSDK --config Release --parallel 1
 if ($LASTEXITCODE) { throw 'Failed to build the engine libraries' }
 cmake --install $buildDir --config Release --component CosmicSDK --prefix $stage |
     Out-File -LiteralPath (Join-Path $destination 'Install.log') -Encoding utf8
@@ -28,18 +28,21 @@ if ($LASTEXITCODE -or -not (Test-Path -LiteralPath "$stage\lib\cmake\Cosmic\Cosm
 }
 $imports = Get-ChildItem -LiteralPath "$stage\lib\cmake\Cosmic" -File -Filter '*.cmake'
 if ($imports | Select-String -Pattern '[a-zA-Z]:[\\/]') { throw 'SDK still contains absolute paths in its CMake imports.' }
-$importer = Join-Path $stage 'bin\CosmicImport.exe'
-if ((Get-FileHash -LiteralPath $importer).Hash -ne (Get-FileHash -LiteralPath "$buildDir\Release\CosmicImport.exe").Hash) {
-    throw 'Missing or stale import tool.'
+$tools = foreach ($name in 'CosmicImport.exe','BakeEnvironment.exe') {
+    $file = Join-Path $stage "bin\$name"
+    if ((Get-FileHash -LiteralPath $file).Hash -ne (Get-FileHash -LiteralPath "$buildDir\Release\$name").Hash) {
+        throw "Missing or stale SDK tool $name"
+    }
+    $file
 }
 if (Get-ChildItem -LiteralPath $stage -Recurse -File | Where-Object {
     ($_.Extension -in '.fbx','.gltf','.glb','.cpack','.cscene','.ctail','.spv','.slang','.exe','.dll' -and
-     $_.FullName -ne $importer) -or $_.Name -match 'Sponza'
+     $_.FullName -notin $tools) -or $_.Name -match 'Sponza'
 }) { throw 'Unexpected scene, shader source or binary in the development kit' }
 
 Push-Location -LiteralPath $stage
 try {
-    cmake -E tar cf $zip --format=zip README.md Content.md Animation.md Audio.md Canvas.md bin examples include lib share
+    cmake -E tar cf $zip --format=zip README.md Content.md AssetRevisions.md Animation.md Audio.md Canvas.md GameRendering.md Particles.md bin examples include lib share
     if ($LASTEXITCODE) { throw 'Cannot create kit ZIP' }
 } finally { Pop-Location }
 
@@ -55,16 +58,27 @@ if ($revision -notmatch '(?m)^\s*#define\s+SDL_REVISION\s+"[^"]+"' -or
     $revision -match '(?m)^\s*#define\s+SDL_REVISION\s+"[^"]*NOTFOUND') {
     throw 'The packaged SDL revision is missing or unresolved. Check SDL_REVISION in the graphics build.'
 }
-foreach ($notice in 'STB.txt','cgltf.txt','LICENSE_CC0') {
+foreach ($notice in 'STB.txt','cgltf.txt','ufbx.txt','draco.txt','meshoptimizer.txt','TextureCodecs.txt','LICENSE_CC0') {
     if (!(Test-Path -LiteralPath "$extracted\share\Cosmic\licenses\$notice" -PathType Leaf)) {
         throw "Missing importer notice $notice"
     }
 }
-$meridian = Join-Path $PSScriptRoot '..\Samples\Games\Meridian\Assets'
-& "$extracted\bin\CosmicImport.exe" cook "$meridian\Game.library.json" "$destination\Meridian.cpack"
+$demo=Join-Path $destination 'Generated source'
+& "$extracted\bin\CosmicImport.exe" gallery $demo
+if ($LASTEXITCODE) {throw 'Could not generate an independent source.'}
+& "$extracted\bin\CosmicImport.exe" create "$demo/Source.gltf" "$destination/Library" --size 64 --density 0
+if ($LASTEXITCODE) {throw 'Could not import a generated source.'}
+& "$extracted\bin\CosmicImport.exe" cook "$destination/Library/Game.library.json" "$destination/Library.cpack"
 if ($LASTEXITCODE) { throw 'Installed command-line import or verification failed.' }
 # Check the application, scene, content pipeline and renderer adapters
 # using external consumers with only installed headers and libraries.
+$simulation=Join-Path $destination 'Simulation consumer'
+cmake -S (Join-Path $PSScriptRoot '../Tests/SDK/CPU') -B $simulation -A x64 "-DCMAKE_PREFIX_PATH=$extracted" -DCMAKE_CONFIGURATION_TYPES=Release "-DCosmic_VULKAN_LIBRARY:FILEPATH=$simulation/absent.lib"
+if ($LASTEXITCODE) {throw 'Simulation-only SDK configure failed'}
+cmake --build $simulation --config Release --parallel 1
+if ($LASTEXITCODE) {throw 'Simulation-only SDK build failed'}
+ctest --test-dir $simulation -C Release --output-on-failure --no-tests=error
+if ($LASTEXITCODE) {throw 'Simulation-only SDK check failed'}
 $probe = Join-Path $destination 'Playback consumer'
 $checkGpu = if ($SkipGpu) { 'OFF' } else { 'ON' }
 cmake -S (Join-Path $PSScriptRoot '..\Tests\SDK') -B $probe -A x64 "-DCMAKE_PREFIX_PATH=$extracted" -DCMAKE_CONFIGURATION_TYPES=Release "-DCOSMIC_SDK_GPU_CHECKS=$checkGpu"
@@ -73,6 +87,10 @@ cmake --build $probe --config Release --parallel 1
 if ($LASTEXITCODE) { throw 'SDK consumer build failed' }
 ctest --test-dir $probe -C Release -V | Tee-Object -FilePath (Join-Path $destination 'Playback.log')
 if ($LASTEXITCODE) { throw 'SDK consumer checks failed' }
+if (!(Test-Path -LiteralPath "$extracted/examples/Lightwell")) {
+    Write-Host "Verified native SDK without the optional Lightwell example at $zip"
+    return
+}
 Copy-Item -LiteralPath "$extracted\examples\Lightwell","$extracted\examples\Common" -Destination $game -Recurse
 Push-Location -LiteralPath $game
 try {

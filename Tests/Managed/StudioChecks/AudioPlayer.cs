@@ -13,8 +13,12 @@ internal static partial class Checks
         var validation=await Run("Verify",true,"--verify-build");
         Require(validation.Contains("Verified audio clips=2 voices=8 bytes=38400 sha256="+fingerprint),
                 "Unknown audio format in saved player");
+        // Audio can be combined with profiles, UI data and streaming packs.
+        // Validate the active format and the exact declared bank dependency.
         var manifest=JsonSerializer.Deserialize<JsonElement>(File.ReadAllBytes(Path.Combine(build,"Game.cosmicbuild")));
-        Require(manifest.GetProperty("cosmicBuild").GetInt32()==5 && manifest.GetProperty("audio").GetBoolean(),
+        var bank=manifest.GetProperty("files").EnumerateArray().Single(x=>x.GetProperty("path").GetString()=="Assets/Game.caudio");
+        Require(manifest.GetProperty("cosmicBuild").GetInt32()>=5 && manifest.GetProperty("audio").GetBoolean() &&
+                bank.GetProperty("sha256").GetString()==fingerprint,
                 "Game did not require a sound bank");
         var overrideLog=await Run("Override",false,"--frames","1","--audio","Unknown.caudio");
         Require(overrideLog.Contains("contents of an exported game are fixed"),"Player accepted a different sound bank");

@@ -19,6 +19,7 @@ internal readonly record struct Node(ulong Id,ulong Parent,string Name,uint Flag
     internal bool Camera => (Flags&1)!=0;
     internal bool Light => (Flags&2)!=0;
     internal bool Mesh => (Flags&4)!=0;
+    internal bool TransformController => (Flags&32)!=0;
     internal bool Scripts => (Flags&8)!=0;
     internal bool Body => (Flags&16)!=0;
     internal string Label => Name.Length==0 ? $"Object {Id}" : Name;

@@ -223,6 +223,9 @@ internal sealed partial class PackageTree
         if (Spec.Avalonia!=null) requested.Add("Avalonia "+Spec.Avalonia);
         if (HasRuntime) requested.Add("Runtime and export");
         if (Spec.Worker is { } worker) requested.Add("Isolated worker · "+worker.Protocol+" · "+worker.File);
+        if (Spec.Worker?.Decoder is { } decoder)
+            requested.Add($"Read one selected {string.Join(", ",decoder.Extensions)} file up to {decoder.InputBytes:N0} bytes. "+
+                $"Return an embedded GLB up to {decoder.OutputBytes:N0} bytes in {decoder.TimeoutMilliseconds:N0} ms.");
         if (Hooks) warnings.Add("Build hooks blocked. "+string.Join(", ",Paths.Where(p=>Hook().IsMatch(p))));
         if (Native) warnings.Add("Native and prebuilt modules inactive. "+string.Join(", ",Paths.Where(p=>Binary().IsMatch(p))));
         if (Spec.Permissions!=null) requested.AddRange(Spec.Permissions);

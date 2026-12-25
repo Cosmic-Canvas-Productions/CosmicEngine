@@ -232,7 +232,7 @@ void parallelVisibility() {
         for (auto& item:items) item.visible=!item.visible;
         if (!pass) {
             const auto prior=scene.draws()[0].hidden;
-            items.back().world[0].x=0;
+            items.back().world[0].w=1;
             reject(scene,[&]{scene.extract(items,&workers);});
             check(scene.draws()[0].hidden==prior,"Failed parallel snapshot changed the first draw");
             items.back().world=origin;
@@ -286,6 +286,14 @@ void sparseMotion() {
     reject(scene,update);
     inputs[2047].world=inputs.back().world;
     check(scene.extract(inputs).unchanged==inputs.size(),"Patch differed from full extraction");
+    inputs.back().world[2].z=0;
+    scene.updateMotion(inputs,patch,scene.instanceRevision());
+    check(scene.instance(last).projected() && scene.instance(last).hasArea() && !scene.instance(last).visible(),
+          "Sparse projection changed visibility");
+    inputs.back().world[0].x=0;
+    scene.extract(inputs);
+    check(scene.instance(last).projected() && !scene.instance(last).hasArea() && !scene.instance(last).visible(),
+          "Full extraction dropped a hidden scale edit");
 }
 
 void orderedMotion() {

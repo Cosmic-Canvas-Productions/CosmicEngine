@@ -54,6 +54,21 @@ internal static partial class Checks
                 graph=graph.Set(1,graph.Current(1,1) with {Tint="#b52245"});
                 var result=await book.Publish(new(graph,[],null),Stamp(),s.Token);
                 Require(result.Document.Graph.Instances.Select(x=>x.Material).SequenceEqual(["7","8"]),"Unstable graph IDs.");
+                var operations=new AssetOperations(s);
+                var publishedIndex=Enumerable.Range(1,(int)p.Library.Files-1).Select(i=>(uint)i)
+                    .Single(index=>p.SourceAt(index).Path==result.Document.Origin!.Source);
+                foreach (var replacement in new string?[]{null,"never-read.gltf"})
+                {
+                    var revision=Stamp();
+                    try
+                    {
+                        await operations.Transfer(publishedIndex,"Misplaced",replacement,s.Token);
+                        throw new Exception("A generic transfer severed a published material graph.");
+                    }
+                    catch (InvalidOperationException ex) when (ex.Message.Contains("material graph",StringComparison.Ordinal)) {}
+                    Require(Stamp()==revision && !Directory.Exists(Path.Combine(path,"Assets","Misplaced")) &&
+                        book.Open(7,s.Token).Origin==result.Document.Origin,"Blocked graph transfer changed the source.");
+                }
                 var baseSurface=BakedSurface.Read(s,7);
                 var otherSurface=BakedSurface.Read(s,8);
                 var reference=new SurfaceProgram(graph,0,new Dictionary<string,GraphMap>()).Bake(512,s.Token);
@@ -127,9 +142,11 @@ internal static partial class Checks
             var window=SurfaceProfile.New(SurfaceModel.Glass) with {Ior=1.42f,OpticalDepth=.16f};
             var leaf=SurfaceProfile.New(SurfaceModel.Foliage) with {Weight=.57f};
             var light=SurfaceProfile.New(SurfaceModel.Emitter) with {Weight=12500};
+            var unlit=SurfaceProfile.New(SurfaceModel.UnlitFront);
             void VerifySurfaces()
             {
-                var current=book.Open(7,s.Token).Graph;
+                var document=book.Open(7,s.Token);
+                var current=document.Graph;
                 Require(current.Profile(0)==fabric && current.Profile(1)==window &&
                     Host.MaterialPixels(s,7).Profile==fabric && Host.MaterialPixels(s,8).Profile==window,
                     "Graph optical properties diverged from native materials.");
@@ -140,7 +157,18 @@ internal static partial class Checks
                 Require(current.Profile(2)==light && current.Instances[2].Material=="10" &&
                     Host.MaterialPixels(s,10).Profile==light && p.Find(6).Mesh!.Materials[0]==10,
                     "Material area light did not survive publication.");
-                Pass("Verified material models after publication and fork",new{fabric,window,leaf,light,p.Library.Digest});
+                Require(current.Profile(3)==unlit && current.Instances[3].Material=="11" &&
+                    Host.MaterialPixels(s,11).Profile==unlit && p.Find(7).Mesh!.Materials[0]==11 &&
+                    book.Fork(11,"Sign copy",s.Token).Graph.Profile(0)==unlit,
+                    "Unlit color was lost in the published graph, scene or fork.");
+                var file=Path.Combine(Path.GetDirectoryName(s.Game!.Assets)!,document.Origin!.Source);
+                using var source=JsonDocument.Parse(File.ReadAllBytes(file));
+                var gltf=source.RootElement;
+                Require(gltf.GetProperty("extensionsUsed").EnumerateArray().Any(e=>e.GetString()=="KHR_materials_unlit") &&
+                    !gltf.GetProperty("materials")[3].GetProperty("doubleSided").GetBoolean() &&
+                    gltf.GetProperty("materials")[3].GetProperty("extensions").GetProperty("KHR_materials_unlit").ValueKind
+                        ==JsonValueKind.Object,"Published glTF lost the unlit extension.");
+                Pass("Verified material models after publication and fork",new{fabric,window,leaf,light,unlit,p.Library.Digest});
             }
             if (pass.StartsWith("ui",StringComparison.Ordinal))
             {
@@ -234,9 +262,16 @@ internal static partial class Checks
                 await Until(()=>pane.PreviewReady,"Emitter preview missing.");
                 await Flush();
                 StudioWindow.Capture(host.Shell,Path.Combine(folder,"Emitter.png"));
+                pane.AddInstance("Sign");
+                Model(SurfaceModel.UnlitFront);
+                await Until(()=>pane.PreviewReady,"Unlit preview missing.");
+                await Flush();
+                StudioWindow.Capture(host.Shell,Path.Combine(folder,"Unlit.png"));
                 await pane.Publish();
                 s.Tools.CreateBatch(Stamp(),[new("Amber strip",Local:Local(0,1.35f,-.58f,.18f,2.7f,.18f),
-                    Components:new(new("1",["10"]),null,null))]);
+                    Components:new(new("1",["10"]),null,null)),
+                    new("Sign",Local:Local(1.7f,1.3f,-.5f,.28f,.22f,.12f),
+                        Components:new(new("1",["11"]),null,null))]);
                 s.Refresh();
                 VerifySurfaces();
                 var studio=s.Tools.Lighting(Stamp()).Settings with {SunLux=150,SkyLux=210,Ev100=8.5f,Bloom=.04f};

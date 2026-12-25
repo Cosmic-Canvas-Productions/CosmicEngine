@@ -6,7 +6,8 @@ struct AmbientParameters {
     float radius;
     uint phase;
     uint2 extent;
-    uint maxLevel;
+    uint maxLevel, orthographic;
+    float2 clip;
 };
 [[vk::push_constant]] ConstantBuffer<AmbientParameters> ao;
 [[vk::binding(11, 2)]] Texture2D<float2> pyramid;
@@ -32,7 +33,7 @@ float2 samplePhase(uint2 p) {
 }
 
 float3 viewPosition(float2 uv, float z) {
-    return float3((2 * uv - 1) * ao.tanHalfFov, -1) * z;
+    return float3((2*uv-1)*ao.tanHalfFov*(ao.orthographic != 0 ? 1 : z),-z);
 }
 
 float3 worldNormal(int2 p) {
@@ -100,13 +101,14 @@ float2 gtaoPS(float4 position : SV_Position) : SV_Target {
         uint2 q = min(uint2(position.xy * camera.texel * float2(size)), size - 1);
         float depth = pyramid.Load(int3(q, level)).x;
         float farZ = rcp(camera.inverseViewProjection[3][2] * depth + camera.inverseViewProjection[3][3]);
-        return float2(log2(1 + farZ) / log2(151.0), 1);
+        if (ao.orthographic != 0) farZ = lerp(ao.clip.y,ao.clip.x,depth);
+        return float2(log2(1 + farZ) / log2(1 + ao.clip.y), 1);
     }
     if (z <= 0) return float2(1, 0);
     float3 point = viewPosition(position.xy * camera.texel, z);
-    float3 v = normalize(-point);
+    float3 v = ao.orthographic != 0 ? float3(0,0,1) : normalize(-point);
     float3 n = worldNormal(p);
-    float footprint = -2.0 * z * ao.tanHalfFov.y * camera.texel.y;
+    float footprint = -2.0 * (ao.orthographic != 0 ? 1 : z) * ao.tanHalfFov.y * camera.texel.y;
     float edge = confidence(p, z, n, footprint);
     float radiusPx = ao.radius / footprint;
     if (radiusPx <= 1) return float2(1, edge);
@@ -156,11 +158,11 @@ float2 gtaoSpatialPS(float4 position : SV_Position) : SV_Target {
     if (z <= 0) return center;
     float3 normal = worldNormal(p);
     float3 n = viewNormal(normal);
-    float footprint = -2.0 * z * ao.tanHalfFov.y * camera.texel.y;
+    float footprint = -2.0 * (ao.orthographic != 0 ? 1 : z) * ao.tanHalfFov.y * camera.texel.y;
     // A neighbor lies along the center ray plus the angular offset of
     // this tap. Project both onto the plane once. Normal agreement is
     // invariant under the camera rotation, so keep it in world space.
-    float3 ray = viewPosition(position.xy * camera.texel, 1);
+    float3 ray = ao.orthographic != 0 ? float3(0,0,-1) : viewPosition(position.xy * camera.texel, 1);
     float2 step = (2 * ao.tanHalfFov * camera.texel) * n.xy / footprint;
     float slope = dot(ray,n) / footprint;
     float sum = center.x, weight = 1;
@@ -171,7 +173,7 @@ float2 gtaoSpatialPS(float4 position : SV_Position) : SV_Target {
             if ((x == 0 && y == 0) || !insideImage(q)) continue;
             float depth = pyramid.Load(int3(q, 0)).y;
             if (depth <= 0 || abs(depth - z) > 8 * footprint) continue;
-            float plane = (depth - z) * slope + depth * dot(step,float2(x,y));
+            float plane = (depth - z) * slope + (ao.orthographic != 0 ? 1 : depth) * dot(step,float2(x,y));
             float agreement = saturate(dot(normal, worldNormal(q)));
             float2 sampleAO = rawAO.Load(int3(q, 0));
             float w = exp2(-0.45 * float(x*x + y*y) - 3 * plane * plane);
@@ -192,7 +194,7 @@ float4 gtaoTemporalPS(float4 position : SV_Position) : SV_Target {
     float2 uv = position.xy * camera.texel;
     float4 world = mul(camera.inverseViewProjection, float4(uv * 2 - 1, depth, 1));
     float2 oct = normalImage.Load(int3(p, 0)).xy;
-    float4 result = float4(current.x, rcp(world.w), oct);
+    float4 result = float4(current.x, ao.orthographic != 0 ? lerp(ao.clip.y,ao.clip.x,depth) : rcp(world.w), oct);
     bool inspect = camera.debug == 11;
     if (inspect) result.x = 0;
     if (camera.history == 0) return result;

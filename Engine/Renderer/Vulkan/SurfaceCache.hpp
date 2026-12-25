@@ -1,10 +1,12 @@
 #pragma once
 
 #include "Device.hpp"
+#include "TransportMaterials.hpp"
 #include <Assets/SurfaceAtlas.hpp>
 #include <Renderer/RenderScene.hpp>
 #include <Renderer/Lighting.hpp>
 #include <Renderer/PreparedSurface.hpp>
+#include <Renderer/SurfaceRefresh.hpp>
 #include <Renderer/TextureQueue.hpp>
 #include <array>
 #include <memory>
@@ -27,7 +29,7 @@ struct SurfaceFrame {
     uint64_t generation{};
     Buffer mapping;
     size_t entries{};
-    bool lookupOnly{};
+    bool lookupOnly{}, fullMaterials{};
     uint64_t sceneId{}, revision{};
     uint32_t groups{}, packets{}, texels{}, posed{}, motionCells{}, sunCells{}, rigidBeams{};
 };
@@ -38,7 +40,7 @@ class SurfaceCache {
 public:
     void init(Device& device, PipelineBatch& batch, std::span<const VkDescriptorSetLayout> sets, const Geometry& geometry,
               const RayShaders& shaders, uint32_t volumeTile, const RendererOptions& options,
-              SurfacePlan preparation, bool softwareTracing, Device::StaticTransfer* transfer = nullptr);
+              SurfacePlan preparation, bool softwareTracing, GeometryUpload* transfer = nullptr);
     void prepare(Device& device, SurfaceFrame& frame, VkDescriptorSet set, const RenderScene& scene,
                  std::span<const Draw> draws, const Lighting& lighting, const Fog& layer,
                  const streaming::TextureQueue* textures, const LightState* motionHistory, bool heldView);
@@ -52,6 +54,7 @@ public:
     // Every camera using the cache reads its current generation, even
     // when another camera was responsible for the transport update.
     void readBy(uint64_t submission) noexcept { storage->lastReader = submission; }
+    void refreshMaterials(std::span<const TexturePatch> patches) noexcept;
     void completeThrough(uint64_t submission);
     void submitted(const RenderScene& scene, const SurfaceFrame& frame, SceneStats& stats);
     void destroy(Device& device);
@@ -73,13 +76,20 @@ public:
 
 private:
     void bind(Device& device, SurfaceFrame& frame, VkDescriptorSet set, bool shared);
-    void reserve(Device& device, std::span<const Draw> draws, bool stationary, bool withReplay);
+    void reserve(Device& device, std::span<const Draw> draws, std::span<const SceneMaterial> materials,
+                 bool stationary, bool withReplay);
     enum class Mapping { Tasks, Lookup };
     void map(Device& device, SurfaceFrame& frame, const RenderScene& scene, std::span<const Draw> draws,
              const cards::Changes& changes, const streaming::TextureQueue* textures, bool reserveQueue,
              bool heldView, Mapping mode);
     VkPipelineLayout layout{};
     VkPipeline capture{}, update{}, probeUpdate{}, selectReceivers{};
+    struct CompletePrograms {
+        TransportMaterials eligibility;
+        std::vector<uint32_t> captureCode, updateCode;
+        VkPipeline capture{}, update{};
+    };
+    std::optional<CompletePrograms> complete;
     std::vector<SurfaceAtlas::Range> ranges;
     Buffer atlasData, medium;
     uint32_t dimension{};
@@ -104,7 +114,7 @@ private:
     } selection;
     std::shared_ptr<const cards::SurfaceLookup> lookup;
     std::vector<cards::Pose> poses, pending;
-    uint64_t topology{};
+    cards::CaptureKey captured;
     uint64_t movingLights{};
     bool refineLights{}, compact{};
     bool local{}, tracking{}, cameraOnly{}, replay{}, mixedReplay{}, clipSources{};
@@ -119,7 +129,7 @@ private:
     bool recapture = true;
     bool remap{};
     uint64_t textureRevision{}, pendingTextures{};
-    uint64_t sceneId{}, revision{};
+    uint64_t revision{};
     LightState illumination;
     Fog fog{};
 };

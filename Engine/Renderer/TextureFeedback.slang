@@ -21,7 +21,7 @@ float benefit(Gradients grad) {
     // the anisotropy available to the actual material sampler.
     float scale = feedback.tailSide;
     if ((camera.flags & 1u) != 0 && camera.history != 0) scale *= 0.6*camera.renderScale;
-    float2 x = grad.tx * scale, y = grad.ty * scale;
+    float2 x = grad.tx.xy * scale, y = grad.ty.xy * scale;
     float a = dot(x,x), b = dot(x,y), c = dot(y,y);
     float major = sqrt(max(1e-12,0.5*(a+c+sqrt((a-c)*(a-c)+4*b*b))));
     float minor = abs(cross2(x,y))/major;
@@ -48,7 +48,7 @@ void textureFeedbackCS(uint3 thread : SV_DispatchThreadID) {
     uint2 result = uint2(0xffffffffu,0);
     if (hit.x != 0xffffffffu) {
         uint4 packet = drawPackets[hit.x];
-        if (hit.y < packet.w/3u) {
+        if (hit.y < primitiveCount(packet)) {
             ResolvedVertex v = resolveVertex(packet,hit,instances[packet.y],feedback.projection,float2(point)+0.5);
             // Give edge tiles their actual area, including sub-tile views.
             result = uint2(hit.x,asuint(benefit(v.grad)*float(extent.x*extent.y)));

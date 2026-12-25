@@ -6,48 +6,57 @@
 #include "Scattering.slang"
 
 float3 cardFresnel(RayMaterial m, float wet) {
-    float3 f0 = lerp(float3(0.04),m.albedo,m.metal);
+    float3 f0 = rayBRDF(m,m.n).f0;
     if (wet > 0) f0 = lerp(f0,float3(dielectricFresnel(1,grid[0].filmRecycle.w)),wet);
-    return f0;
+    return lerp(f0,float3(1),0.04*m.clear.amount);
 }
 
 // A chart holds one directional lobe. Mix GGX slope parameters in
 // proportion to each lobe's single-scattered energy. A small amount
 // of water over a bright metal must not focus the whole reflection.
+float meanClearReflection(SurfaceLayer clear) {
+    if (clear.amount <= 0) return 0;
+    return clear.amount * (0.04+0.96/21.0) * (1-ggxResponse(1,clear.rough).z);
+}
+
 float projectedRoughness(RayMaterial m, float wet, float3 single) {
-    if (wet <= 0) return m.rough;
+    if (wet <= 0 && m.clear.amount <= 0) return m.rough;
     float coat = grid[0].film.z;
-    if (wet >= 1) return coat;
     float total = dot(single, float3(0.2126,0.7152,0.0722));
-    float share = saturate(wet*asfloat(grid[0].moving.w) / max(total,1e-8));
-    return sqrt(lerp(m.rough*m.rough,coat*coat,share));
+    float top = saturate(meanClearReflection(m.clear)/max(total,1e-8));
+    float share = min(1-top, wet*asfloat(grid[0].moving.w)*(1-m.clear.amount*(0.04+0.96/21.0))/max(total,1e-8));
+    return sqrt((1-top-share)*m.rough*m.rough+share*coat*coat+top*m.clear.rough*m.clear.rough);
 }
 
 float3 averageScattering(RayMaterial m, out float3 transmitted, out float3 single) {
     single = 0;
     transmitted = 0;
-    if (sheetKind(m.kind)) {
+    if ((sheetKind(m.kind) || opticalSheet(m.clear))) {
         SheetAlbedo a = sheetAlbedo(rayBRDF(m,m.n),m.rough,true);
         transmitted = a.back;
         return a.front + a.single;
     }
-    float3 rho = m.albedo * (1 - m.metal);
-    float3 f0 = lerp(float3(0.04),m.albedo,m.metal);
+    SurfaceBRDF b = rayBRDF(m,m.n);
+    float3 rho = b.diffuse;
+    float3 f0 = b.f0;
     float2 mean = ggxResponse(1,m.rough).zw;
-    float3 dry = broadAlbedo(f0,rho,mean.xyxy);
-    single = singleAlbedo(f0,mean)*(1-m.layer);
-    if (m.layer <= 0) return dry;
+    float3 dry = broadAlbedo(b,mean.xyxy);
+    single = singleAlbedo(f0,mean,b.edgeLoss)*(1-m.layer);
     // The film interface still reflects lamp light even when the
     // substrate absorbs everything. Transmission also includes losses.
     single += m.layer*asfloat(grid[0].moving.w);
     // Integrate over both hemispheres. Shiny camera-dependent terms
     // are evaluated at a ray hit and never written into the diffuse field.
     float3 transmission = grid[0].filmMean.rgb;
-    return lerp(dry, filmBase(rho) * transmission * transmission, m.layer);
+    if (m.layer > 0) dry = lerp(dry,filmBase(rho) * transmission * transmission,m.layer);
+    float baseShare = 1-m.clear.amount*(0.04+0.96/21.0);
+    single = single*baseShare+meanClearReflection(m.clear);
+    return dry*baseShare;
 }
 
 // Diffuse transport uses the Lambert integral. The cached direct term contains
 // reflected sunlight and local emitters. Sky arrives on hemisphere misses.
+[noinline]
 float3 cacheSun(float3 p, RayMaterial m, inout SampleSequence rng, uint sunSamples,
                 out float solarVisibility, uint sources, out uint links, uint priorExtreme = 0) {
     // Each bit means at least one evaluated shadow sample of this source
@@ -64,11 +73,11 @@ float3 cacheSun(float3 p, RayMaterial m, inout SampleSequence rng, uint sunSampl
         float visibility = 0;
         if ((sources & 0x80000000u) != 0) {
             bool potential;
-            visibility = sourceVisibility(origin,solarAxis(),sourceSine(),150,rotation,sunSamples,potential,
+            visibility = sourceVisibility(origin,solarAxis(),sourceSine(),rayReach(),rotation,sunSamples,potential,
                                           false,horizon < sourceSine() ? 0u : priorExtreme,m.face,m.n);
             if (potential) links |= 0x80000000u;
         }
-        visibility *= pathBeam(p, solarAxis(), 150);
+        visibility *= pathBeam(p, solarAxis(), rayReach());
         // Fallback hits are shaded immediately. Only the resident cache
         // factors moving weather out of the baked direct term.
         if (sunSamples == 1 || !variableSun()) {
@@ -81,6 +90,7 @@ float3 cacheSun(float3 p, RayMaterial m, inout SampleSequence rng, uint sunSampl
 }
 
 #ifdef COSMIC_CAPTURE_CARDS
+[noinline]
 void addEmitters(inout float3 irradiance, float3 p, RayMaterial m, uint count,
                  inout SampleSequence rng, uint sources, inout uint links,
                  bool replay, uint packed, uint address, bool fixedCard, inout uint proof) {
@@ -109,7 +119,7 @@ void addEmitters(inout float3 irradiance, float3 p, RayMaterial m, uint count,
         uint eligible = 0;
         uint last = min(count,start+31u);
         for (uint i = start; i < last; ++i) {
-            PointSource source = grid[0].points[i];
+            PointSource source = sourceAt(i);
             // A mobile source always owns one slot, even outside its
             // range. Its motion cannot reshuffle samples of later lamps
             // on a receiver excluded by the spatial update.
@@ -117,10 +127,9 @@ void addEmitters(inout float3 irradiance, float3 p, RayMaterial m, uint count,
                 eligible |= 1u << (i-start);
                 continue;
             }
-            float3 delta = source.positionRange.xyz - p;
-            float range = source.positionRange.w;
+            float3 delta = toSource(source,p);
             float d2 = dot(delta, delta);
-            if (d2 >= range*range || (d2 < 1e-8 && !meshSource(source))) continue;
+            if (outsideSource(source,d2) || (lacksDirection(source,d2) && !meshSource(source))) continue;
             // A lamp whose center lies below the horizon may have a visible rim.
             float radius = source.intensityRadius.w;
             if (dot(m.n,delta) < -radius || dot(m.face,delta) < -radius || !any(source.intensityRadius.rgb > 0)) continue;
@@ -143,7 +152,7 @@ void addEmitters(inout float3 irradiance, float3 p, RayMaterial m, uint count,
                 captureBuffer.Store4(base,uint4(asuint(irradiance),stream.stream));
                 if ((sources & bit) == 0) continue;
             }
-            PointSource source = grid[0].points[i];
+            PointSource source = sourceAt(i);
             if (meshSource(source)) {
                 float2 offset = nextPair(stream);
                 // Use unused bits below the sun to remember individual
@@ -212,23 +221,34 @@ void addEmitters(inout float3 irradiance, float3 p, RayMaterial m, uint count,
                 }
                 continue;
             }
+            if (source.directional != 0) {
+                float3 toward = source.positionRange.xyz;
+                float reach = source.positionRange.w;
+                bool potential = false, binary;
+                float3 tint = 1;
+                if (castsShadows(source))
+                    tint = shadowResponse(source.shadowFog.rgb,beamColor(origin,toward,reach,potential,binary));
+                if (potential || any(source.shadowFog.rgb>0)) links |= bit;
+                irradiance += source.intensityRadius.rgb*tint*(directionalWeight(source,p)*saturate(dot(m.n,toward))*pathBeam(p,toward,reach));
+                continue;
+            }
             float3 delta = source.positionRange.xyz - p;
-            float range = source.positionRange.w;
             float d2 = dot(delta,delta);
-            if (d2 >= range*range || d2 < 1e-8) continue;
+            if (outsideSource(source,d2) || lacksDirection(source,d2)) continue;
             float radius = source.intensityRadius.w;
             float2 offset = nextPair(stream);
-            if (!spotSource(source) && dot(m.n,delta) > radius && dot(m.face,delta) > radius) {
+            if (castsShadows(source) && emitterShape(source)==0 && !spotSource(source) && dot(m.n,delta) > radius && dot(m.face,delta) > radius) {
                 float d = sqrt(d2);
                 float3 l = delta/d;
                 bool potential;
-                float tr = sphereTransmission(p,origin,m.n,l,d,min(1.0,radius*radius/d2),samples,offset,potential);
-                if (potential) links |= bit;
-                float flux = (1-smoothstep(.8*range,range,d))/d2;
+                float3 tr = sphereTransmission(p,origin,m.n,l,d,min(1.0,radius*radius/d2),
+                                              samples,offset,source.shadowFog.rgb,potential);
+                if (potential || any(source.shadowFog.rgb>0)) links |= bit;
+                float flux = distanceWeight(source,d)/d2;
                 irradiance += source.intensityRadius.rgb*(dot(m.n,l)*tr*flux);
                 continue;
             }
-            if (spotImportance(source,delta*rsqrt(d2),min(1.0,radius*rsqrt(d2))) <= 0)
+            if (d2>0 && spotImportance(source,delta*rsqrt(d2),min(1.0,radius*rsqrt(d2))) <= 0)
                 continue;
 #ifdef COSMIC_SOFTWARE
             [loop]
@@ -237,10 +257,12 @@ void addEmitters(inout float3 irradiance, float3 p, RayMaterial m, uint count,
                 SphereSample q = sampleSphere(source,delta,d2,emitterSequence(j,samples,offset));
                 float nl = dot(m.n,q.direction);
                 if (nl <= 0 || dot(m.face,q.direction) <= 0 || q.gain <= 0) continue;
-                bool potential;
-                float visibility = sphereVisibility(p,origin,q.direction,q.reach,potential);
-                if (potential) links |= bit;
-                irradiance += source.intensityRadius.rgb*(nl*visibility*q.gain*pathBeam(p,q.direction,q.reach)/samples);
+                bool potential = false;
+                float3 visibility = 1;
+                if (castsShadows(source))
+                    visibility = shadowResponse(source.shadowFog.rgb,sphereVisibility(p,origin,q.direction,q.reach,potential));
+                if (potential || any(source.shadowFog.rgb>0)) links |= bit;
+                irradiance += projectedIntensity(source,q.direction)*(nl*visibility*q.gain*pathBeam(p,q.direction,q.reach)/samples);
             }
         }
         advancePairs(rng,countbits(eligible));
@@ -248,6 +270,7 @@ void addEmitters(inout float3 irradiance, float3 p, RayMaterial m, uint count,
 }
 #endif
 
+[noinline]
 float3 uncoveredHemisphere(RayMaterial m, float3 p, uint points, inout SampleSequence rng,
                            out float3 lamps, out float3 skyLight, out float solarVisibility) {
     uint links;
@@ -260,17 +283,19 @@ float3 uncoveredHemisphere(RayMaterial m, float3 p, uint points, inout SampleSeq
     float3 sky = cosineDirection(m.n,nextPair(rng));
     skyLight = 0;
     if (dot(m.face,sky) > 0)
-        skyLight = skyValue(sky)*pathBeam(p,sky,150)*beamVisibility(rayStart(p,m.face),sky,150);
+        skyLight = skyValue(sky)*pathBeam(p,sky,rayReach())*beamColor(rayStart(p,m.face),sky,rayReach());
+    skyLight *= m.lighting.a;
     return value + skyLight;
 }
 
 // Trace the relevant hemispheres on a miss, including the opposite
 // incident hemisphere for a transmitting sheet.
+[noinline]
 float3 fallbackLight(RayContact hit, float3 p, float3 d, uint points, inout SampleSequence rng) {
     RayMaterial m = rayMaterial(hit,d,clamp(0.02*hit.t,0.005,0.16));
     // Mesh lights are integrated explicitly at the receiving vertex.
-    if (m.kind == 5) return 0;
-    bool sheet = sheetKind(m.kind);
+    if (m.kind == 5 || m.kind == 2) return 0;
+    bool sheet = (sheetKind(m.kind) || opticalSheet(m.clear));
     float wet = sheet ? 0 : m.layer;
     if (wet > 0) m.n = normalize(lerp(m.n,m.face,wet*(1-grid[0].film.w)));
     float3 lamps, sky;
@@ -278,7 +303,7 @@ float3 fallbackLight(RayContact hit, float3 p, float3 d, uint points, inout Samp
     float3 incident = uncoveredHemisphere(m,p,points,rng,lamps,sky,visible);
     float3 back, single;
     float3 front = averageScattering(m,back,single);
-    float3 value = front*incident + single*lamps;
+    float3 value = m.lighting.rgb + front*incident + single*lamps;
     if (!sheet) {
         // Match broadReflectance for sky and preserve the directional
         // solar lobe. The one-sample cacheSun already includes weather.
@@ -298,15 +323,38 @@ float3 fallbackLight(RayContact hit, float3 p, float3 d, uint points, inout Samp
 // Cosine-weighted mean over both hemispheres. The broad term stored
 // at capture already includes microfacet recycling and substrate losses.
 float3 broadReflectance(SurfaceSample texel) {
-    if (sheetCard(texel)) return unpackDiffuse(texel.diffuse);
+    if (sheetCard(texel)) return cardDiffuse(texel);
     float2 mean = ggxResponse(1,cardRoughness(texel)).zw;
     float3 specular = singleAlbedo(unpackDiffuse(texel.specular),mean);
-    return min(0.999,unpackDiffuse(texel.diffuse) + specular);
+    // A repeated bounce must not amplify its own estimate. Preserve
+    // above-white direct lighting and bound only this feedback term.
+    return min(0.999,transportFraction(cardDiffuse(texel) + specular));
 }
 
-float3 cachedRadiance(RayContact hit, uint address, float3 d, bool firstIteration) {
-    SurfaceSample texel = readSurface(address);
-    float3 value = directLighting(texel,address);
+// A hemisphere average loses the direction of lamp and sky highlights.
+// Only the materials using this extension need a fresh response at each
+// secondary hit. The ordinary card format and precision stay unchanged.
+bool directionalMaterial(RayContact hit) {
+    if ((additionalMaterialFeatures & 512u) == 0) return false;
+    MaterialExtras extra = materialExtras(drawPackets[hit.packet].z);
+    if ((opticalMask(extra) & 512u) == 0) return false;
+    return opticalFactor(extra,6).y > 0;
+}
+
+[noinline]
+float3 directionalSky(SurfaceBRDF s, float3 p, float3 face, inout SampleSequence rng) {
+    float2 chance = scatterChances(s);
+    float choice = nextPair(rng).x;
+    float3 l, side;
+    float spread;
+    if (!sampleScatter(s,face,chance,choice,nextPair(rng),l,side,spread)) return 0;
+    float pdf = scatterDensity(s,l,chance);
+    if (pdf <= 0) return 0;
+    return evaluateDirect(s,l) * (skyValue(l)/pdf) * pathBeam(p,l,rayReach()) *
+           beamColor(rayStart(p,side),l,rayReach());
+}
+
+float3 indirectCard(RayContact hit, uint address, bool firstIteration) {
     // The update reads last frame's bounce buffer. A newly
     // shown receiver has no valid data there. Camera gathers
     // already see this frame's completed update.
@@ -314,7 +362,15 @@ float3 cachedRadiance(RayContact hit, uint address, float3 d, bool firstIteratio
     if ((update.motion & 1u) != 0 && (cardMap[hit.packet].z & freshCard) != 0)
         firstIteration = true;
 #endif
-    if (!firstIteration) value += outgoing[address].rgb;
+    if (firstIteration) return 0;
+    return outgoing[address].rgb;
+}
+
+[noinline]
+float3 cachedRadiance(RayContact hit, uint address, float3 d, bool firstIteration) {
+    SurfaceSample texel = readSurface(address);
+    float3 value = directLighting(texel,address);
+    value += indirectCard(hit,address,firstIteration);
     value += cacheSolarReflection(texel, d);
     return value;
 }
@@ -322,14 +378,15 @@ float3 cachedRadiance(RayContact hit, uint address, float3 d, bool firstIteratio
 #if defined(COSMIC_BROAD_GATHER) || defined(COSMIC_SHORT_GATHER)
 // The full estimator handles panes and uncharted hits. Restart those
 // pixels from their original sequence so no random draws are lost.
+[noinline]
 bool broadIncident(float3 origin, float3 d, inout SampleSequence rng, out float3 li) {
     li = 0;
-    RayContact hit = traceSurface(origin,d,0.0001,150,transportMask);
-    if (hit.pane) return false;
+    RayContact hit = traceSurface(origin,d,0.0001,rayReach(),transportMask);
+    if (hit.pane || transmissionPacket(hit.packet)) return false;
     float3 value;
     if (hit.valid()) {
         uint address = findCard(hit,origin+d*hit.t,d);
-        if (address == invalidCard) return false;
+        if (address == invalidCard || directionalMaterial(hit)) return false;
         value = cachedRadiance(hit,address,d,false);
     } else value = skyLookup(d,0) * grid[0].photometry.y;
     li = transportSegment(origin,d,hit.t,value,rng);
@@ -337,6 +394,7 @@ bool broadIncident(float3 origin, float3 d, inout SampleSequence rng, out float3
 }
 #endif
 
+[noinline]
 float3 incidentRadiance(float3 origin, float3 d, uint points, bool firstIteration, inout SampleSequence rng) {
     RadiancePath path = followPanes(origin,d,rng);
     RayContact hit = path.hit;
@@ -346,7 +404,20 @@ float3 incidentRadiance(float3 origin, float3 d, uint points, bool firstIteratio
     if (hit.valid()) {
         float3 p = origin + d * hit.t;
         uint address = findCard(hit, p, d);
-        if (address != invalidCard) value = cachedRadiance(hit,address,d,firstIteration);
+        RayMaterial m = (RayMaterial)0;
+        [branch] if (directionalMaterial(hit))
+            m = rayMaterial(hit,d,clamp(.02*hit.t,.00001,.16));
+        [branch] if (m.clear.retroreflection > 0) {
+            SurfaceBRDF b = rayBRDF(m,-d);
+            value = m.lighting.rgb + offscreenLights(b,p,m.face,points,rng,false);
+            if (grid[0].photometry.x > 0 && sideMatches(b,m.face,solarAxis())) {
+                float3 start = rayStart(p,incidentFace(m.face,solarAxis()));
+                value += beamColor(start,solarAxis(),rayReach()) * solarTint() * grid[0].photometry.x *
+                    weatherTransmission(p) * evaluateDirect(b,solarAxis(),sourceCap()) * pathBeam(p,solarAxis(),rayReach());
+            }
+            if (address != invalidCard) value += indirectCard(hit,address,firstIteration);
+            else value += m.lighting.a*directionalSky(b,p,m.face,rng);
+        } else if (address != invalidCard) value = cachedRadiance(hit,address,d,firstIteration);
         else value = fallbackLight(hit,p,d,points,rng) + pathEmission(path);
     } else value = pathEnvironment(path);
     return pathResult(path,value,rng);

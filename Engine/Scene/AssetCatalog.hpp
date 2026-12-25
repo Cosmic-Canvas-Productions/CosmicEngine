@@ -7,7 +7,25 @@
 
 namespace cosmic::scene {
 
-enum class AssetKind : uint32_t { Mesh = 1, Material = 2, Script = 3 };
+// Meshes and materials are catalog entries. Other kinds identify their
+// owning subsystem when explicitly transferring prefab references.
+enum class AssetKind : uint32_t { Mesh = 1, Material = 2, Script = 3, Sound = 4, TransformTrack = 5 };
+
+// A named finish overrides only the designated slots of a mesh. The
+// original assignments are included so a switch between partial variants
+// can restore missing slots, including in an indexed, source-free build.
+struct MaterialChoice {
+    uint32_t slot{};
+    AssetId original{}, material{};
+    bool operator==(const MaterialChoice&) const = default;
+};
+
+struct MaterialVariant {
+    uint32_t index{}; // Ordinal in the source model, independent of display names.
+    std::string name;
+    std::vector<MaterialChoice> choices;
+    bool operator==(const MaterialVariant&) const = default;
+};
 
 struct Asset {
     AssetKind kind{};
@@ -15,6 +33,12 @@ struct Asset {
     std::string name;
     std::string source; // Opaque provider key. Never interpreted as a file or executable path.
     uint32_t slots{}; // Number of material bindings, for meshes only.
+    AssetId variantGroup{}; // First mesh ID of this source model.
+    std::vector<MaterialVariant> variants;
+    bool sameDeclaration(const Asset& other) const {
+        return kind==other.kind && id==other.id && name==other.name &&
+               source==other.source && slots==other.slots;
+    }
     bool operator==(const Asset&) const = default;
 };
 
@@ -50,6 +74,7 @@ public:
     const Asset* find(AssetKind kind, AssetId id) const noexcept;
     const Bounds* bounds(AssetId mesh) const noexcept;
     void validate(const Mesh& mesh) const;
+    void validateBindings(const Object& object) const;
 
     // Supply source keys in current provider order. Reject missing, extra
     // and duplicate resources and incompatible material layouts before

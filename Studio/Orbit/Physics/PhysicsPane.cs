@@ -150,6 +150,7 @@ internal sealed partial class PhysicsPane : IDisposable
                 {
                     var opts=s.Tools.PhysicsOptions(token);
                     Form=new(opts.Settings);
+                    Form.Root.Children.Add(TraceControls());
                     clear.IsEnabled=opts.Saved;
                     banner.Text=opts.Saved ? "Solver · saved in this scene" : "Solver · engine defaults";
                 }
@@ -161,7 +162,9 @@ internal sealed partial class PhysicsPane : IDisposable
                     remove.IsVisible=items.Any(x=>x.Body.HasValue);
                     if (items.Length>1 && items.Any(x=>!x.CanHostBody))
                         notice.Text="Select each scaled or parented visual separately to create a rigid root.";
-                    else Form=new(items[^1],desc=>s.Try(()=>Fit(desc)));
+                    else Form=new(items[^1],desc=>s.Try(()=>Fit(desc)),
+                        (desc,kind)=>s.Try(()=>Bake(desc,kind)),s.Project.Character,
+                        items.Length==1 && s.Project.Character is {Clips.Count:>0} ? s.AnimatedBranch(items[0].Id) : []);
                 }
                 else banner.Text="Select one object or up to 1,024 rigid roots.";
             }
@@ -189,7 +192,7 @@ internal sealed partial class PhysicsPane : IDisposable
             " · Play and Save use committed settings.";
         else notice.Text="";
         note.Text=Solver ? "1 fixed tick = 1/120 s" : Form.Wrap ? "Orange · proposed root and collider" :
-            "Blue · static     Green · dynamic     Lilac · sensor";
+            "Blue · static   Green · dynamic   Lilac · sensor   Gold · joint";
         Overlay(host.Scene);
     }
 
@@ -197,10 +200,29 @@ internal sealed partial class PhysicsPane : IDisposable
     {
         if (Form==null || Solver || revision==null || items.Length!=1)
             throw new InvalidOperationException("Choose a single visual.");
-        var fit=s.Tools.Bounds(revision,items[0].Id.ToString(),descendants,EditService.Matrix(Form.Frame()),Form.Wrap);
+        var pose=Form.Pose(descendants);
+        var fit=s.Tools.Bounds(revision,items[0].Id.ToString(),descendants,EditService.Matrix(Form.Frame()),Form.Wrap,
+            pose.Sample.Clip,pose.Sample.Seconds,pose.End,pose.Count);
         if (fit.Box==null) throw new InvalidOperationException("No measured mesh fits this collider.");
         Form.Fit(fit.Box);
-        note.Text=$"Fit {fit.Meshes} mesh(es) across {fit.Objects} objects.";
+        note.Text=$"Fit {fit.Meshes} mesh(es) · {pose.Count} pose sample(s).";
+    }
+
+    internal void Bake(bool descendants,CollisionFitKind kind)
+    {
+        if (Form==null || Solver || revision==null || items.Length!=1)
+            throw new InvalidOperationException("Choose a single visual.");
+        var pose=Form.Pose(descendants);
+        if (pose.End!=null) throw new InvalidOperationException("Choose one pose for a baked surface.");
+        CollisionFit fit;
+        lock (s.Tools.Commands)
+        {
+            s.Tools.RequireEditing(revision);
+            fit=s.Project.FitCollider(stamp,items[0].Id,kind,descendants,Form.Pivot(),pose.Sample);
+        }
+        Form.Bake(fit.Shape);
+        note.Text=$"Baked {fit.Bounds.MeshCount} mesh(es)."+
+            (fit.OmittedTriangles==0 ? "" : $" Omitted {fit.OmittedTriangles} zero-area triangles.");
     }
 
     internal async Task Apply(bool reviewed)
@@ -224,9 +246,9 @@ internal sealed partial class PhysicsPane : IDisposable
                 {
                     if (s.Edits.Pending!=0) throw new InvalidOperationException("Finish pending fields before reparenting.");
                     string name=items[0].Name.Length<=240 ? items[0].Name+" body" : "Body "+items[0].Id;
-                    s.Tools.Group(expected,name,[items[0].Id.ToString()],EditService.Matrix(form.Pivot()),body);
+                    s.Tools.WrapBody(expected,items[0].Id,name,form.Pivot(),body);
                 }
-                else s.Tools.SetBodies(expected,items.Select(item=>new BodyAssignment(item.Id.ToString(),body)).ToArray());
+                else s.Tools.SetBodyDefinitions(expected,items.Select(item=>new BodyEdit(item.Id,body)).ToArray());
             }
         }
         Form=null;revision=null;

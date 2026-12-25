@@ -8,10 +8,12 @@ using System.Numerics;
 using System.Text.Json;
 
 namespace Cosmic.Studio;
-internal sealed record AgentCamera(float[] Eye,float[] Target,float[] Up,float VerticalFovRadians)
+internal sealed record AgentCamera(float[] Eye,float[] Target,float[] Up,float VerticalFovRadians,
+    float NearClip=.05f,float FarClip=150,float OrthographicHeight=0,float AspectRatio=0)
 {
     internal static float[] Point(Vector3 value)=>[value.X,value.Y,value.Z];
-    internal static AgentCamera From(Pose value)=>new(Point(value.Eye),Point(value.Target),Point(value.Up),value.Fov);
+    internal static AgentCamera From(Pose value)=>new(Point(value.Eye),Point(value.Target),Point(value.Up),value.Fov,
+        value.NearClip,value.FarClip,value.OrthographicHeight,value.AspectRatio);
     internal Pose Pose()
     {
         static Vector3 Vector(float[] data)
@@ -23,10 +25,11 @@ internal sealed record AgentCamera(float[] Eye,float[] Target,float[] Up,float V
         var eye=Vector(Eye);
         var target=Vector(Target);
         var up=Vector(Up);
-        if (VerticalFovRadians is not (>.025f and <3.12f) || up.Length()<.0001f || Vector3.Distance(eye,target)<.001f ||
-            Vector3.Cross(Vector3.Normalize(target-eye),Vector3.Normalize(up)).Length()<.001f)
-            throw new McpException("Invalid camera direction, up or field of view.");
-        return new(eye,target,Vector3.Normalize(up),VerticalFovRadians);
+        var pose=new Pose(eye,target,Vector3.Normalize(up),VerticalFovRadians,NearClip,FarClip,OrthographicHeight,AspectRatio);
+        if (!pose.ValidProjection || up.Length()<.0001f || Vector3.Distance(eye,target)<=1e-10f ||
+            Vector3.Cross(Vector3.Normalize(target-eye),pose.Up).Length()<.001f)
+            throw new McpException("Invalid camera direction, up or projection.");
+        return pose;
     }
 }
 internal sealed record AgentView(string? Token,string Revision,int Width,int Height,bool Game,bool Parallel,
@@ -74,6 +77,7 @@ internal sealed partial class AgentLink
             game && camera!=null || parallel && camera==null)
             throw new McpException("Choose 64–2048 pixels per side, up to 2,073,600 total. Parallel requires a Scene camera.");
         var pose=camera?.Pose();
+        parallel|=pose is {OrthographicHeight:>0};
         if (!Enum.TryParse<Shading>(shading,true,out var mode) || !Enum.IsDefined(mode))
             throw new McpException("Unknown shading mode.");
         var settings=new ViewOptions(mode,Parallel:parallel);
@@ -183,7 +187,7 @@ internal sealed partial class ExtensionService
 internal sealed partial class OrbitAgent
 {
     [McpServerTool(Name="studio_workspace",Destructive=false,OpenWorld=false,UseStructuredContent=true)]
-    [Description("Begin a private view, or inspect, configure or close it using its token. Configuration replaces the token. Independent Scene camera or game view. Shading Lit, Albedo, Normals, Surface, Depth, Triangles, DirectLight or Wireframe. Parallel requires a camera and compatible raster shading.")]
+    [Description("Begin a private view, or inspect, configure or close it using its token. Configuration replaces the token. Independent Scene camera or game view. Shading Lit, Albedo, Normals, Surface, Depth, Triangles, DirectLight or Wireframe. Parallel requires a Scene camera. A positive camera orthographicHeight sets the vertical span in world units.")]
     public Task<AgentView> Workspace(string action,CancellationToken cancellationToken,string? token=null,
         int width=960,int height=540,bool game=false,bool parallel=false,string shading="Lit",AgentCamera? camera=null)=>
         Ui(()=>Link.ConfigureView(action,token,width,height,game,parallel,shading,camera),cancellationToken);

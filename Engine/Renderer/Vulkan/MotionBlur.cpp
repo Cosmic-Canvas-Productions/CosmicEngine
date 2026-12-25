@@ -25,8 +25,10 @@ struct Push {
     uint32_t useVelocity, pairs;
     glm::uvec2 sourceSize;
     glm::vec2 sampleOffset;
+    float farClip;
+    uint32_t orthographic;
 };
-static_assert(sizeof(Push) == 112 && offsetof(Push,halfTime) == 80);
+static_assert(sizeof(Push) == 120 && offsetof(Push,halfTime) == 80);
 } // namespace
 
 void ExposureMotion::validate(const Shutter& shutter) {
@@ -48,7 +50,9 @@ ExposureMotion ExposureMotion::prepare(const View& view, VkExtent2D extent, bool
     result.fraction = shutter.fraction;
     if (shutter.previous) {
         const auto& p = *shutter.previous;
-        result.previous = CameraFrame(p,float(extent.width)/extent.height).viewProjection(deferred);
+        if ((p.projection.orthographicHeight>0)!=(view.orthographicHeight>0))
+            throw std::invalid_argument("Cannot interpolate between parallel and perspective shutter samples");
+        result.previous = CameraFrame(p,view.cameraAspect(float(extent.width)/extent.height)).viewProjection(deferred);
         result.eye = p.eye;
         return result;
     }
@@ -72,8 +76,9 @@ ExposureMotion ExposureMotion::prepare(const View& view, VkExtent2D extent, bool
 glm::mat4 ExposureMotion::reproject(const View& view, VkExtent2D extent, const glm::mat4& previous) {
     const auto axis = glm::normalize(view.target-view.eye);
     const auto right = glm::normalize(glm::cross(axis,view.up));
-    const float h = std::tan(0.5f*view.verticalFovRadians);
-    const float w = h*float(extent.width)/extent.height;
+    const auto aspect = float(extent.width)/extent.height;
+    const float h = view.imageHalfHeight(aspect);
+    const float w = h*view.cameraAspect(aspect);
     const glm::mat4 world{glm::vec4(right*w,0),glm::vec4(glm::cross(axis,right)*h,0),
                           glm::vec4(axis,0),glm::vec4(view.eye,1)};
     return previous*world;
@@ -158,7 +163,7 @@ void MotionBlur::record(VkCommandBuffer cmd, VkDescriptorSet set, uint32_t opera
     float limit = samples == 8 ? 16.f : samples == 16 ? 32.f : 48.f;
     const Push push{ExposureMotion::reproject(view,size,motion.previous),{size.width,size.height},
                     motion.jitterDelta,0.5f*motion.fraction,limit,uint32_t(motion.fromGeometry),samples,
-                    motion.raster,motion.sampleOffset};
+                    motion.raster,motion.sampleOffset,view.farClip,uint32_t(view.orthographicHeight>0)};
     vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,0,nullptr);
     vkCmdPushConstants(cmd,layout,fragment,0,sizeof(push),&push);
     if (operation == 0) fullscreen(cmd,targets.grid,targets.tiles.view,reduce);

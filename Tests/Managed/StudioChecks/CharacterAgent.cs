@@ -44,17 +44,17 @@ internal static partial class Checks
                 !names.Contains("studio_import_model"),"Character inspection granted unrelated rights");
             var play=new GameSession(agent,output,cancel);
             await play.Begin("play_step","studio_animations","studio_frame");
-            async Task RejectPage(string revision,string id="1",int offset=0,int page=2)
+            async Task RejectPage(string revision,string id="1",int offset=0,int page=2,int partOffset=0)
             {
                 var response=await agent.CallToolAsync("studio_animations",new Dictionary<string,object?>
                 {
-                    ["revision"]=revision,["id"]=id,["offset"]=offset,["limit"]=page
+                    ["revision"]=revision,["id"]=id,["offset"]=offset,["limit"]=page,["partOffset"]=partOffset
                 },cancellationToken:cancel);
                 Require(response.IsError==true,"An invalid animation page was accepted");
             }
-            Task<JsonElement> Inspect(string id="1",int offset=0,int page=2)=>play.Call("studio_animations",new()
+            Task<JsonElement> Inspect(string id="1",int offset=0,int page=2,int partOffset=0)=>play.Call("studio_animations",new()
             {
-                ["revision"]=play.Revision,["id"]=id,["offset"]=offset,["limit"]=page
+                ["revision"]=play.Revision,["id"]=id,["offset"]=offset,["limit"]=page,["partOffset"]=partOffset
             });
             static string Read(JsonElement data,string key)=>data.GetProperty(key).GetString()!;
             var first=await Inspect();
@@ -64,6 +64,12 @@ internal static partial class Checks
                 Read(first.GetProperty("clips")[1],"name")=="Turn" && tail.GetProperty("clips").GetArrayLength()==1 &&
                 Read(tail.GetProperty("clips")[0],"name")=="Reach" &&
                 (await Inspect(offset:3)).GetProperty("clips").GetArrayLength()==0,"Paged animation metadata changed");
+            var part=first.GetProperty("parts")[0];
+            Require(first.GetProperty("totalParts").GetInt32()==1 && Read(part,"mesh")==Read(first,"mesh") &&
+                    Read(part,"parentMesh")=="0" && part.GetProperty("vertices").GetInt32()>0 &&
+                    (await Inspect(partOffset:1)).GetProperty("parts").GetArrayLength()==0,"Paged part bindings changed");
+            await RejectPage(play.Revision,partOffset:-1);
+            await RejectPage(play.Revision,partOffset:2);
             await RejectPage(play.Revision,"01");
             await RejectPage(play.Revision,"3");
             await RejectPage(play.Revision,offset:-1);
@@ -98,6 +104,7 @@ internal static partial class Checks
                 CheckTime("to",to,toTick);
                 Require(Read(current,"objectId")==id && Read(current,"script")==(id=="1" ? "47001" : "47002") &&
                     current.GetProperty("paused").GetBoolean()==paused &&
+                    !current.GetProperty("frozenFrom").GetBoolean() &&
                     current.GetProperty("elapsedTicks").GetInt32()==(fade ? toTick : 0) &&
                     current.GetProperty("fadeTicks").GetInt32()==(fade ? 24 : 0) &&
                     Math.Abs(current.GetProperty("weight").GetDouble()-t*t*(3-2*t))<1e-6,
@@ -163,7 +170,7 @@ internal static partial class Checks
             File.WriteAllBytes(Path.Combine(output,"Cursors.json"),JsonSerializer.SerializeToUtf8Bytes(trace));
             await play.Change("play_end");
             Require((await Inspect()).GetProperty("active").GetInt32()==0,"A controller outlived play");
-            Console.WriteLine($"Character MCP passed {play.Calls} calls, 7 invalid pages, 6 views, worlds {digest} {stages.Duet} {stages.StartAgain}, restored {stages.Held} {stages.Back}");
+            Console.WriteLine($"Character MCP passed {play.Calls} calls, 9 invalid pages, 6 views, worlds {digest} {stages.Duet} {stages.StartAgain}, restored {stages.Held} {stages.Back}");
         }
         var build=await PublishCharacter(writer,cancel);
         Require(File.ReadAllBytes(game.Scene).SequenceEqual(original),"A character test changed the source scene");

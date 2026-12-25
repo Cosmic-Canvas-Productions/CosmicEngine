@@ -1,44 +1,58 @@
 #pragma once
 #include "LightTargets.slang"
 
-SurfaceBRDF makeBRDF(float3 p, float3 face, float3 n, float3 base, float4 properties, out float rough) {
+SurfaceBRDF makeBRDF(float3 p, float3 face, float3 n, float3 base, float4 properties, out float rough,
+                    float4 reflectance, SurfaceLayer clear = (SurfaceLayer)0) {
     bool glass = round(properties.a * 255) == 1;
     rough = glass ? 0.12 : clamp(properties.x, 0.08, 1);
     SurfaceBRDF s = (SurfaceBRDF)0;
-    s.v = normalize(object.eyeTime.xyz - p);
+    s.v = towardCamera(object.eyeTime.xyz,p);
     s.n = dot(s.v, n) > 0.0001 ? n : face;
     s.nv = max(0.0001, saturate(dot(s.n, s.v)));
-    s.f0 = glass ? float3(0.04) : lerp(float3(0.04), base, properties.y);
+    s.f0 = glass ? float3(0.04) : materialF0(base,properties.y,reflectance);
     s.diffuse = glass ? float3(0) : base * (1 - properties.y);
     s.alphaSquared = rough * rough * rough * rough;
     configureLayers(s,face,round(properties.a*255),properties.y,loadFilm(properties.z));
+    applyInterface(s,clear,base,properties.y,reflectance);
     return s;
 }
 
+[noinline]
 float3 integratedSpecular(SurfaceBRDF s, float rough, out float coatEnergy) {
-    float3 dry = max(0.001,(1-s.weave.x)*singleAlbedo(s.f0,ggxResponse(s.nv,rough).xy));
+    float3 dry = max(0.001,(1-s.weave.x)*singleAlbedo(s.f0,ggxResponse(s.nv,rough).xy,s.edgeLoss));
+    if (hasSheen(s.clear)) dry*=lowerWeight(s,sheenEnergy(s,s.nv));
     coatEnergy = 0;
-    if (s.wet <= 0) return dry;
-    float film = filmResponse(dot(s.coat,s.v)).a;
-    coatEnergy = s.wet * film;
-    return lerp(dry, float3(film), s.wet);
+    if (s.wet > 0) {
+        float film = filmResponse(dot(s.coat,s.v)).a;
+        coatEnergy = s.wet * film;
+        dry = lerp(dry,float3(film),s.wet);
+    }
+    if (s.clear.amount > 0) {
+        float top = clearWeight(s.clear,s.v);
+        dry = lerp(dry,float3(clearAlbedo(s)),top);
+        coatEnergy *= 1-top;
+    }
+    return max(0.001,dry);
 }
 
+[noinline]
 float3 integratedSpecular(SurfaceBRDF s, float rough) {
     float unused;
     return integratedSpecular(s,rough,unused);
 }
 
+[noinline]
 float3 integratedFront(SurfaceBRDF s, float rough, out float3 back) {
     back = 0;
     if (thinSheet(s)) {
         SheetAlbedo a = sheetAlbedo(s,rough,false);
-        back = a.back;
-        return a.front;
+        float lower=1-clearWeight(s.clear,s.v);
+        back = a.back*lower;
+        return a.front*lower;
     }
-    float3 dry = broadAlbedo(s.f0,s.diffuse,ggxResponse(s.nv,rough));
-    if (s.wet <= 0) return dry;
-    return lerp(dry, filmDiffuse(s), s.wet);
+    float3 dry = broadAlbedo(s,ggxResponse(s.nv,rough));
+    if (s.wet > 0) dry = lerp(dry,filmDiffuse(s),s.wet);
+    return dry*(1-clearWeight(s.clear,s.v));
 }
 
 float3 integratedDiffuse(SurfaceBRDF s, float rough) {
@@ -60,7 +74,7 @@ float3 filteredSunResponse(SurfaceBRDF s) {
     return evaluateDirect(s,l,sourceCap());
 }
 
-float4 compositeLight(int3 coord, SurfaceBRDF s, float rough, float kind, float alpha, float3 lampScale) {
+float4 compositeLight(int3 coord, SurfaceBRDF s, float rough, float kind, float alpha, float3 lampScale, float occlusion) {
     float4 diffuse = diffuseImage.Load(coord);
     float4 glossy = glossyImage.Load(coord);
     float4 direct = filteredLocal.Load(coord);
@@ -82,7 +96,7 @@ float4 compositeLight(int3 coord, SurfaceBRDF s, float rough, float kind, float 
         float2 uv = (float2(coord.xy) + 0.5) * camera.texel;
         float4 p = mul(camera.inverseViewProjection, float4(uv * 2 - 1, sceneDepth.Load(coord), 1));
         direct.a *= weatherTransmission(p.xyz / p.w);
-        sunlight *= pathBeam(p.xyz / p.w, solarAxis(), 150);
+        sunlight *= pathBeam(p.xyz / p.w, solarAxis(), rayReach());
     }
     float3 energy = integratedSpecular(s, rough);
     float3 diffuseTerm = diffuse.rgb * integratedDiffuse(s, rough);
@@ -97,7 +111,7 @@ float4 compositeLight(int3 coord, SurfaceBRDF s, float rough, float kind, float 
         float3 value = camera.debug == 23 ? diffuseTerm : specularTerm;
         return float4(value / (0.08 + value), 1);
     }
-    if (kind == 2) return float4(exposed(grid[0].photometry.w * 13000 * float3(1.63,0.88,0.32)), alpha);
+    if (kind == 2) return float4(0,0,0,alpha);
     float3 sunTerm = exposed(sunlight * filteredSunResponse(s) * direct.a);
-    return float4(cameraColor(sunTerm + direct.rgb * lampScale + diffuseTerm + specularTerm), alpha);
+    return float4(cameraColor(sunTerm + direct.rgb * lampScale + (diffuseTerm + specularTerm)*occlusion), alpha);
 }

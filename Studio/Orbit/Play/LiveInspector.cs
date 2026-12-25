@@ -1,5 +1,5 @@
-using System.Globalization;
 using System.Numerics;
+using Cosmic.Tools;
 
 namespace Cosmic.Studio;
 internal sealed partial class InspectorPane
@@ -44,6 +44,11 @@ internal sealed partial class InspectorPane
         label.Hint($"#{item.Id}   ·   Local parent #{item.Parent}");
         var summary=Column(Across("28,*,Auto",Icon("cube",19),label,badge),clock);
         if (ids.Length>1) summary.Children.Add(Label($"Inspecting the last of {ids.Length} selected objects.",12,Muted));
+        if (s.Debugger.Frozen) summary.Children.Add(Label("Inspection only · Tuning is frozen for this run",12,Muted));
+        else if (!s.Debugger.OriginalDocument(s.Project.State))
+            summary.Children.Add(Label("Runtime level · Changes here cannot be copied to the edit scene",12,Warn));
+        else if (s.Player.Stream.Running)
+            summary.Children.Add(Label("Pause to tune sampled fields or capture changes",12,Muted));
         name.Child=Surface(summary,PanelBg,8);
         var updates=new List<Action<SceneObject,SceneState>>();
         static string XYZ(Vector3 v)=>FormattableString.Invariant($"{v.X:0.###}     {v.Y:0.###}     {v.Z:0.###}");
@@ -110,28 +115,49 @@ internal sealed partial class InspectorPane
                 foreach (var field in values)
                     Line(body,schema.FirstOrDefault(x=>x.Id==field.Id).Name ?? "#"+field.Id,Label(EditService.Show(field) ?? "—",13,Muted));
                 var current=tune.Where(x=>x.Key.Script==script).ToArray();
-                if (current.Length>0) body.Children.Add(Label("Tune for this Play session",12,Warn,true));
+                if (current.Length>0) body.Children.Add(Label("Temporary tuning · Next fixed update",12,Warn,true));
                 foreach (var entry in current)
                 {
-                    var input=Entry(EditService.Number(entry.Override ?? entry.Original));
+                    var displayed=EditService.Show(entry.Override ?? entry.Original) ?? "";
+                    var input=Entry(displayed);
                     var expected=stamp;
-                    var field=entry.Schema;
-                    input.Hint($"{field.Name}   ·   {field.Minimum} … {field.Maximum}   ·   Enter to apply on the next tick");
-                    void Apply()=>s.Try(()=>
+                    var field=SceneTools.DescribeMember(entry.Schema);
+                    var hint=field.Options is {} options ?
+                        string.Join(", ",options.Select(o=>$"{o.Name} = {o.Value}"))+(field.Flags ? " · combine as a bit mask" : "") :
+                        field.Asset!=null ? field.Asset+" ID, or zero to clear" :
+                        field.Type switch
+                        {
+                            "vector"=>"X, Y, Z", "boolean"=>"true or false", "text"=>"Text up to 1,024 UTF-8 bytes",
+                            _=>field.Type+((field.Minimum ?? field.Maximum)!=null ? $" · {field.Minimum} … {field.Maximum}" : "")
+                        };
+                    input.Hint($"{field.Name}   ·   {hint}\nGame value · {EditService.Show(entry.Original)}");
+                    var targets=ids;
+                    void Assign(ulong[]? targets)=>s.Try(()=>
                     {
-                        if (!float.TryParse(input.Text,NumberStyles.Float,CultureInfo.InvariantCulture,out float value))
-                            throw new ArgumentException("Enter a number.");
-                        s.Debugger.Tune(expected,entry,value);
+                        var value=SceneTools.ReadField(EditService.Parse(field,input.Text ?? ""),entry.Key.Script);
+                        s.Debugger.TuneValue(expected,entry,value,targets);
                     });
+                    void Apply()=>Assign(null);
                     TuningBoxes[entry.Key]=input;
                     input.KeyDown+=(_,e)=>
                     {
                         if (e.Key==Key.Return) {e.Handled=true;Apply();}
-                        if (e.Key==Key.Escape) {e.Handled=true;input.Text=EditService.Number(entry.Override ?? entry.Original);}
+                        if (e.Key==Key.Escape) {e.Handled=true;input.Text=displayed;}
                     };
-                    var revert=IconButton("undo","Restore the game value",()=>s.Try(()=>s.Debugger.Tune(expected,entry,null)));
+                    var revert=IconButton("undo","Restore the game value",()=>s.Try(()=>s.Debugger.TuneValue(expected,entry,null)));
                     revert.IsEnabled=entry.Override.HasValue;
-                    Line(body,field.Name,Across("*,Auto,Auto",input,ActionButton("Set",Apply),revert));
+                    var buttons=Row(ActionButton("Set",Apply));
+                    if (targets.Length>1)
+                    {
+                        var all=ActionButton($"Set all ({targets.Length:N0})",()=>Assign(targets));
+                        all.Hint($"Apply to all {targets.Length:N0} inspected objects. Each must sample this field.");
+                        buttons.Children.Add(all);
+                        buttons.Children.Add(IconButton("undo","Restore this field on all inspected objects",
+                            ()=>s.Try(()=>s.Debugger.TuneValue(expected,entry,null,targets))));
+                    }
+                    var editor=targets.Length==1 ? Across("*,Auto,Auto",input,buttons,revert) :
+                        Down("Auto,Auto",Across("*,Auto",input,revert),buttons);
+                    Line(body,field.Name,editor);
                 }
                 if (fields.Count==0 && values.Length==0 && current.Length==0)
                     body.Children.Add(Label("No observed fields or saved overrides",12,Muted));

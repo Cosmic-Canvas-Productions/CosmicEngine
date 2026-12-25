@@ -20,6 +20,11 @@ float quadratureBlend(SurfaceBRDF s, float3 face, float r, float3 delta, float d
     if (r2 >= .235) return 1;
     float3 halfAngle = s.v + delta * rsqrt(d2);
     float spread = glossScale(s.n,halfAngle,s.alphaSquared);
+    float w = retroWeight(s);
+    [branch] if (w > 0) {
+        float retro = glossScale(s.n,retroView(s).v + delta*rsqrt(d2),s.alphaSquared);
+        spread = w >= 1 ? retro : min(spread,retro);
+    }
     float margin = min(abs(dot(face,delta)),abs(dot(s.n,delta)));
     if (s.wet > 0) {
         spread = min(spread,glossScale(s.coat,halfAngle,filmAlphaSquared()));
@@ -37,6 +42,7 @@ float quadratureBlend(SurfaceBRDF s, float3 face, float r, float3 delta, float d
     return max(gloss,max(smoothstep(.18,.235,r2),horizon));
 }
 
+[noinline]
 float3 projectedDirect(SurfaceBRDF s, float3 face, PointSource light, EmitterProjection fit,
                        float3 p, float3 delta) {
     // For planar patches, plane + dot(N,p-center) is the integrated
@@ -112,29 +118,39 @@ float panelIntersection(PointSource light, EmitterProjection fit, float3 p, floa
 
 // A specular lobe can be narrower than a spherical quadrature cell.
 // Sample that part of the integral in GGX visible-normal space instead.
-float3 panelReflection(SurfaceBRDF s, float3 face, PointSource light, EmitterProjection fit, float3 p, bool coat) {
+float3 panelLobe(SurfaceBRDF s, float3 face, PointSource light, EmitterProjection fit, float3 p, bool coat) {
     const uint samples = 24;
     SurfaceBRDF b = coat ? coatLobe(s) : s;
     float3 sum = 0;
     [loop] for (uint j = 0; j < samples; ++j) {
         float2 uv = emitterSequence(j,samples,float2(0,0.5));
-        float3 l = visibleReflection(b,uv);
+        float3 l = sampleGGX(b,uv);
         float nl = dot(b.n,l);
         if (nl <= 0 || dot(face,l) <= 0) continue;
         float reach = panelIntersection(light,fit,p,l);
         if (reach <= 0) continue;
         // Projected single scattering divided by the visible-normal
         // density. Cancel D analytically to keep the Fresnel*G2/G1 ratio.
-        float nv = b.nv, a2 = b.alphaSquared;
-        float gv = sqrt(nv*nv*(1-a2)+a2);
-        float gl = sqrt(nl*nl*(1-a2)+a2);
+        float nv = b.nv;
+        float gv = projectedWidth(b,b.v,nv);
+        float gl = projectedWidth(b,l,nl);
         float vh = sqrt(saturate(0.5+0.5*dot(b.v,l)));
         float3 f = coat ? float3(dielectricFresnel(vh,grid[0].filmRecycle.w))
-                        : (1-b.weave.x)*lerp(b.f0,1,pow(1-vh,5.0));
+                        : (1-b.weave.x)*surfaceFresnel(b,vh)*sheenUnderlying(b,nl);
         float ratio = nl*(nv+gv)/max(nl*gv+nv*gl,1e-8);
         sum += f*(ratio*pathBeam(p,l,reach));
     }
     return sum/samples;
+}
+
+// Deterministic quadrature integrates each nonzero lobe on its own.
+// Partitioning a fixed 24-point sequence could miss a narrow glint.
+float3 panelReflection(SurfaceBRDF s, float3 face, PointSource light, EmitterProjection fit, float3 p, bool coat) {
+    float w = coat ? 0 : retroWeight(s);
+    [branch] if (w <= 0) return panelLobe(s,face,light,fit,p,coat);
+    float3 retro = panelLobe(retroView(s),face,light,fit,p,false);
+    if (w >= 1) return retro;
+    return (1-w)*panelLobe(s,face,light,fit,p,false) + w*retro;
 }
 
 float3 panelResponse(SurfaceBRDF s, float3 d, float dryWeight, float wetWeight) {
@@ -148,6 +164,7 @@ float3 panelResponse(SurfaceBRDF s, float3 d, float dryWeight, float wetWeight) 
 // Bound the cost of large, finely tessellated luminaires. Each direction
 // tests the full surface through its hierarchy. No area Jacobian appears
 // in the estimate, regardless of how close the nearest triangle lies.
+[noinline]
 float3 densePanel(SurfaceBRDF s, float3 face, PointSource light, EmitterProjection fit, float3 p) {
     float2 chance = scatterChances(s);
     float3 result = 0;
@@ -170,6 +187,7 @@ float3 densePanel(SurfaceBRDF s, float3 face, PointSource light, EmitterProjecti
 // of area sampling becomes ill-conditioned beside a large luminous panel.
 // For a constant emitter the projected area, including its 1/r^2 term,
 // is exactly the solid angle subtended by the subtriangle.
+[noinline]
 float3 panelDirect(SurfaceBRDF s, float3 face, PointSource light, float3 p, EmitterProjection fit, bool chart = false) {
     float dryWeight = chart || s.wet >= 1 ? 0 : 1-smoothstep(.001,.012,s.alphaSquared);
     float wetWeight = chart || s.wet <= 0 ? 0 : 1-smoothstep(.001,.012,filmAlphaSquared());

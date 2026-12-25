@@ -23,6 +23,9 @@ struct CosmicPrefab {
     cosmic::scene::Prefab value;
     std::vector<CosmicPrefabInput> inputs;
     CosmicPrefabInfo info{};
+    // Only the source-model path may request a scene lighting change.
+    // Generic object snapshots do not own an environment.
+    uint64_t modelLight{};
 
     explicit CosmicPrefab(cosmic::scene::Prefab asset) : value(std::move(asset)), inputs(value.inputs().size()) {
         const auto& id=value.info();

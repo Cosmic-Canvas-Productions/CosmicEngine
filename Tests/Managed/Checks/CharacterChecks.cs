@@ -3,18 +3,21 @@ using Cosmic.TestAssets;
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Numerics;
+using System.Text.Json.Nodes;
 using static Checks.Program;
 
 namespace Checks;
 
-[Script(8084)]
+// Replace the generated controller implementation while preserving the
+// authored script identity. Trusted opens validate every attachment.
+[Script(47001)]
 public sealed class Sail : AnimatedBehaviour
 {
     public override void OnStart(ScriptContext item)
     {
         var clock=item.Animation;
         var character=clock.Character ?? throw new InvalidOperationException("The rig did not reach gameplay");
-        Check(character.Clips[0].Name=="Drift Ω" && character.Clips[2].Index==2,"Clip order in script");
+        Check((item.IsRestoring || character.Clips[0].Name=="Drift Ω") && character.Clips[2].Index==2,"Clip order in script");
         var before=clock.Current;
         try { clock.Play(3); throw new Exception("Played an unknown clip"); }
         catch (ArgumentOutOfRangeException) { }
@@ -36,6 +39,62 @@ public sealed class Sail : AnimatedBehaviour
 
 internal static partial class AnimationChecks
 {
+    private static async Task ClipMigration(string root,string tool,string edited,SaveSnapshot prior,Project original)
+    {
+        async Task<Project> LoadRevision(string name,bool modify)
+        {
+            string input=CharacterFixture.Write(Path.Combine(root,name+" Model"));
+            string project=Path.Combine(root,name+" Game");
+            var json=JsonNode.Parse(File.ReadAllText(input))!;
+            var clips=json["animations"]!.AsArray();
+            if (modify) clips[0]!["samplers"]![0]!["output"]=8;
+            else
+            {
+                var last=clips[2];
+                clips.RemoveAt(2);
+                clips.Insert(0,last);
+            }
+            File.WriteAllText(input,json.ToJsonString());
+            using var child=Process.Start(new ProcessStartInfo("dotnet")
+            {
+                UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,
+                ArgumentList={tool,"--create-project",project,"--name",name,"--character",input,"--size","32","--pose-slots","4"}
+            })!;
+            string log=await child.StandardOutput.ReadToEndAsync();
+            await child.WaitForExitAsync();
+            Check(child.ExitCode==0,"Revised character import failed. "+log);
+            return Project.OpenCharacter(Game,edited,Path.Combine(project,"Assets","Game.library.json"),
+                null,typeof(Sail).Assembly,true,poseSlots:3);
+        }
+
+        using var swapped=await LoadRevision("Swapped",false);
+        swapped.Play(swapped.State.Revision,prior);
+        Check(swapped.TryReadAnimation(swapped.State.Revision,1,out var actor) &&
+            actor.Animation is { From.Clip:1,To.Clip:2,Fading:true,Paused:true } &&
+            swapped.TryReadAnimation(swapped.State.Revision,3,out var peer) && peer.Animation.To.Clip==1,
+            "A reordered equal-duration clip changed the running fade");
+        Match(prior,swapped.CaptureState(swapped.State.Revision));
+        swapped.Stop(swapped.State.Revision);
+        using var altered=await LoadRevision("Altered",true);
+        Reject(()=>altered.Play(altered.State.Revision,prior.ForRestore(RestoreOptions.Compatible)),"unknown clip");
+
+        var old=new SaveBuilder(Game,prior.Tick,prior.Count);
+        for (int i=0;i<prior.Count;++i)
+        {
+            var record=prior[i];
+            var legacy=record.Payload[..40].ToArray();
+            legacy[0]=1;
+            if (record.Key.Owner==1) BinaryPrimitives.WriteUInt16LittleEndian(legacy.AsSpan(20),2);
+            old.Add(record.Key,record.Version,w=>w.WriteBytes(legacy));
+        }
+        var indexed=old.Finish();
+        Reject(()=>swapped.Play(swapped.State.Revision,indexed),"original clip order");
+        original.Play(original.State.Revision,indexed.ForRestore(RestoreOptions.TrustLegacyClipOrder));
+        Match(prior,original.CaptureState(original.State.Revision));
+        original.Stop(original.State.Revision);
+        Console.WriteLine("Both sides of a fade survived reorder. Changed motion was rejected and a confirmed legacy order upgraded.");
+    }
+
     private static async Task MixedCharacter(string root,ProcessStartInfo launch)
     {
         string input=CharacterFixture.Write(Path.Combine(root,"Stage model"),scenery:true);
@@ -53,10 +112,10 @@ internal static partial class AnimationChecks
             Check(System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(log)
                 .GetProperty("sceneryObjects").GetUInt32()==3,"Missing scenery count");
         }
-        string model=Path.Combine(project,"Assets","Game.cpack"), motion=Path.Combine(project,"Assets","Game.crig");
+        string model=Path.Combine(project,"Assets","Game.library.json");
         string scene=Path.Combine(project,"Assets","Game.scene.json");
         Check(!File.Exists(Path.Combine(project,"Assets","Scenery.scene.json")),"Unconsumed scenery document");
-        Project Load(string file)=>Project.OpenCharacter(Game,file,model,motion,typeof(Sail).Assembly,true,poseSlots:1);
+        Project Load(string file)=>Project.OpenCharacter(Game,file,model,null,typeof(Sail).Assembly,true,poseSlots:1);
         using var main=Load(scene);
         var rig=main.Character!;
         Check(main.State.Count==5 && main.Find(4).Mesh!.Asset==rig.Mesh && main.Find(4).Name=="Performer" &&
@@ -73,7 +132,6 @@ internal static partial class AnimationChecks
               Vector3.Distance(frame.Maximum,new(17.42f,1.5f,-.35f))<.0001f &&
               Vector3.Distance(player.Minimum,new(15.36f,0,0))<.0001f && main.Bounds(main.State.Revision,group.Id,true)==frame,
               "The rig bounds replaced the rigid scene or vice versa");
-        main.SetScripts(main.State.Revision,4,[8084]);
         main.SetScripts(main.State.Revision,left.Id,[8082]);
         string other=Path.Combine(root,"NotACharacter.json");
         main.SaveNew(main.State.Revision,other);
@@ -117,11 +175,27 @@ internal static partial class AnimationChecks
             File.WriteAllText(Path.Combine(root,"Import.json"),log);
         }
         await MixedCharacter(root,launch);
-        string model=Path.Combine(project,"Assets","Game.cpack"), motion=Path.Combine(project,"Assets","Game.crig");
+        await CharacterAssembly(root,launch);
+        // Verify the self-contained runtime path as well as editable projects.
+        string cooked=Path.Combine(root,"Runtime");
+        string importer=Path.Combine(Path.GetDirectoryName(tool)!,OperatingSystem.IsWindows() ? "CosmicImport.exe" : "CosmicImport");
+        using (var child=Process.Start(new ProcessStartInfo(importer)
+        {
+            UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,
+            ArgumentList={"character",input,cooked,"--size","32"}
+        })!)
+        {
+            string log=await child.StandardOutput.ReadToEndAsync();
+            await child.WaitForExitAsync();
+            Check(child.ExitCode==0,"Runtime character cook failed. "+log);
+        }
+        string model=Path.Combine(cooked,"Model.cpack"), motion=Path.Combine(cooked,"Motion.crig");
+        await EditableCopyChecks(root,tool,project,input,model,motion);
         string scene=Path.Combine(project,"Assets","Game.scene.json"), edited=Path.Combine(root,"Edited.json");
         Project Load(string file,uint workers=1,ulong limit=1ul<<20,string? other=null,uint slots=3)=>
             Project.OpenCharacter(Game,file,model,other ?? motion,typeof(Sail).Assembly,true,workers,limit,slots);
         using var main=Load(scene);
+        using (var posed=Load(scene)) PoseChecks(posed);
         var rig=main.Character ?? throw new InvalidOperationException("Missing character metadata");
         Check(rig.ReservedSlots==3 && rig.Joints==2 && rig.Nodes==3 && rig.Mesh!=0 && rig.MotionBytes>0 && rig.SolverBytes>0 &&
               rig.Clips.Count==3 && rig.Clips[0]==new AnimationClip(0,"Drift Ω",1,1) &&
@@ -141,9 +215,22 @@ internal static partial class AnimationChecks
         Reject(()=>main.CharacterBounds(3));
         var edit=main.State.Revision;
         var world=main.Bounds(edit,1);
+        var reach=new CollisionPose(2,.5);
+        var reachFit=main.FitBox(edit,1,pose:reach);
+        var sampled=main.FitBoxForPoses(edit,1,CollisionPose.Interval(2,0,.5,9),recenter:true);
+        var surface=main.FitCollider(edit,1,CollisionFitKind.TriangleMesh,pose:reach);
+        Check(reachFit.Bounds.Maximum.Y==2.375f && reachFit.Fit!.Value.HalfExtents.Y==2.375f &&
+              sampled.Bounds.Maximum.Y==2.375f && sampled.Fit!.Value.HalfExtents.Y==1.1875f &&
+              surface.Bounds.Maximum.Y==2.375f && surface.Shape.Vertices.Max(p=>p.Y)==2.375f &&
+              surface.Sources.SequenceEqual([1ul]) && main.Bounds(edit,1)==world && main.State.Revision==edit,
+              "Pose sampling lost the reach, changed play state or poisoned the rest bounds cache");
+        Reject(()=>main.FitBox(edit,1,pose:new CollisionPose(99,0)));
+        Reject(()=>main.FitCollider(edit,1,CollisionFitKind.CompoundBoxes,pose:new CollisionPose(-1,.5)));
         Check(Vector3.Distance(world.Minimum,rest.Minimum)<1e-5f && Vector3.Distance(world.Maximum,rest.Maximum)<1e-5f &&
               main.Bounds(edit,1)==world,"Selection bounds disagree with skinned rest pose");
-        Reject(()=>main.ReloadAssets(edit));
+        main.ReloadAssets(edit);
+        edit=main.State.Revision;
+        Check(main.CharacterBounds()==rest && main.Character?.Clips.Count==3,"Reload changed a packed character");
         Reject(()=>Load(scene,limit:rig.MotionBytes-1).Dispose());
         using (var exact=Load(scene,limit:rig.MotionBytes)) Check(exact.CharacterBounds()==rest,"Motion limit boundary");
         byte[] bytes=File.ReadAllBytes(motion);
@@ -151,7 +238,14 @@ internal static partial class AnimationChecks
         string bad=Path.Combine(root,"Bad.crig");
         File.WriteAllBytes(bad,bytes);
         Reject(()=>Load(scene,other:bad).Dispose());
-        main.SetScripts(edit,1,[8084]);
+        var original=File.ReadAllBytes(motion);
+        try
+        {
+            File.WriteAllBytes(motion,bytes);
+            Reject(()=>main.ReloadAssets(edit));
+            Check(main.State.Revision==edit && main.CharacterBounds()==rest,"Bad packed reload replaced the accepted rig");
+        }
+        finally { File.WriteAllBytes(motion,original); }
         main.CreateBatch(main.State.Revision,[
             new NewObject("Peer",Scripts:[8082],ImportedMesh:rig.Mesh),
             new NewObject("Rest",ImportedMesh:rig.Mesh)]);
@@ -192,8 +286,9 @@ internal static partial class AnimationChecks
             Check(copy.ScriptAllocatedBytes==0,"Restored bound script allocated in fixed update");
             copy.Stop(copy.State.Revision);
         }
-        // Both slot values are legal without a rig but exceed this asset's clip count.
+        // Both occurrence values are syntactically valid but absent from this rig.
         var good=saves[5];
+        await ClipMigration(root,tool,edited,good,copy);
         foreach (int offset in new[]{9,20})
         {
             var next=new SaveBuilder(Game,good.Tick,2);
@@ -236,7 +331,7 @@ internal static partial class AnimationChecks
         }
         copy.SetScripts(copy.State.Revision,2,[8082]);
         InvalidDestination("Camera","character mesh");
-        copy.SetScripts(copy.State.Revision,1,[8082,8084]);
+        copy.SetScripts(copy.State.Revision,1,[8082,47001]);
         InvalidDestination("TwoControllers","single animation controller");
         copy.CreateBatch(copy.State.Revision,[new NewObject("Extra",Scripts:[8082],ImportedMesh:rig.Mesh)]);
         InvalidDestination("Full","reserved character slots");

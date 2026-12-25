@@ -40,7 +40,9 @@ public:
     std::string encode() const;
     // Combine a dense transform forest from the model importer under
     // one identity root. Mesh instances and local lights are supported.
-    static Prefab fromModel(PrefabInfo info, Document model);
+    // A selected environment can be the only authored component. Its
+    // scene-level assignment belongs to the source catalog, not the tree.
+    static Prefab fromModel(PrefabInfo info, Document model, AssetId imageLight=0);
     static Prefab decode(std::string_view bytes);
     static Prefab load(const std::filesystem::path& path);
     void saveNew(const std::filesystem::path& path) const;

@@ -25,6 +25,12 @@ Use a shared, bounded CPU team for overlapping indexed page reads and a short-li
 - The caller owns masks, callback, trace recorder and all borrowed data through return. No worker retains that data after return. Shutdown stops admission and drains admitted groups. Join all submitting threads before destroying the scheduler. Shared `WorkBatch` adapters borrow the scheduler and may be used concurrently. A stopped or saturated adapter reports an exception to its synchronous caller.
 - The existing trace records batch, ready-to-dispatch delay, worker execution and join time under the caller's frame, world and request IDs. Labels report the priority class. `stats()` adds rejected groups, assistance, high-water concurrency and task counts. The trace reports lanes for dynamic loops.
 
+### Larger dependency graphs
+
+The current scheduler also accepts a compiled `JobGraph` through `runGraph`. Supply one `JobGraph::Node` per task, each listing distinct earlier parents by zero-based 32-bit index. Construction copies the lists and rejects forward or repeated dependencies. The same graph can serve concurrent submissions with independent callback state. Each submission takes one group slot and allocates its counters, ready queue and optional trace stamps before any callback starts. Keep the graph alive and unchanged through the join.
+
+Use the inline `run` path for graphs that fit its 64 masks. Use `parallelFor` for independent items. The measurements below describe the original mask and parallel-loop paths. The current [scheduler tests](../Tests/JobScheduler.cpp) also exercise 4,098-node jobs alongside a background client, cancellation, failure recovery and a 65,537-node chain.
+
 ## Reproduce
 
 From the repository root in PowerShell, use an unused output name. The size override applies to this workspace under the [agreed limits](Phase2Report.md#scope-and-acceptance).

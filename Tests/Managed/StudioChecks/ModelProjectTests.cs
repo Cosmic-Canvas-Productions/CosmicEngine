@@ -38,6 +38,10 @@ internal static partial class Checks
         if (Directory.Exists(output)) throw new IOException("Use a new check directory");
         string input=Path.Combine(output,"Source art & Ω");
         Directory.CreateDirectory(input);
+        CheckModelDependencies(Path.Combine(output,"Dependencies"));
+        await CheckSharedMeshDependencies(Path.Combine(output,"Shared"));
+        await CheckLightingDependencies(Path.Combine(output,"Lighting"));
+        await CheckMotionDependencies(Path.Combine(output,"Motion"));
         foreach (var f in Directory.EnumerateFiles(fixture))
             File.Copy(f,Path.Combine(input,Path.GetFileName(f)));
         string model=Path.Combine(input,"Meridian.gltf"),glb=Path.Combine(input,"Clock β.glb");
@@ -72,7 +76,8 @@ internal static partial class Checks
 
         Decline(()=>new ModelImport(input));
         Decline(()=>new ModelImport(model,3));
-        Decline(()=>new ModelImport(model,4097));
+        Require(new ModelImport(model,8192).TextureSize==8192,"8K model imports must retain the requested size");
+        Decline(()=>new ModelImport(model,ModelImport.MaximumTextureSize+1));
         Decline(()=>new ModelImport(model,density:.12f));
         Decline(()=>new ModelImport(model,density:float.NaN));
         Decline(()=>new ModelImport(model,density:257));
@@ -129,7 +134,7 @@ internal static partial class Checks
         {
             Require(loaded.Library.Cache is {State:LibraryCacheState.Hit,AcceptedBytes:>0,WrittenBytes:0,WriteFailed:false} &&
                     loaded.Library is {Packed:false,ChartsBaked:0,DecodedImages:0,ReusedMeshes:2},
-                    "The first project open discarded the importer's conversions");
+                    $"The first project open discarded the importer's conversions. {loaded.Library}");
             var first=loaded.ModelAt(0);
             using var grouping=await loaded.ReadModelAsync(loaded.State.Revision,0);
             Require(first.GameId==game.Id && first.Name==title && first.Scene==0 && first.Meshes==2 &&

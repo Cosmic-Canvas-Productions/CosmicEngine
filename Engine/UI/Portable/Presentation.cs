@@ -39,7 +39,20 @@ public sealed partial class Component
 
     public string TranslatedText(int index,string locale)
     {
-        if (variants.TryGetValue(locale,out var labels) && labels.TryGetValue(index,out var text)) return text;
+        ArgumentNullException.ThrowIfNull(locale);
+        // Per-element lookup. A region can override only a handful of labels
+        // and inherit the remaining ones from a language or script tag.
+        var tag=locale.AsSpan();
+        var lookup=variants.GetAlternateLookup<ReadOnlySpan<char>>();
+        while (!tag.IsEmpty)
+        {
+            if (lookup.TryGetValue(tag,out var labels) && labels.TryGetValue(index,out var text)) return text;
+            int cut=tag.LastIndexOf('-');
+            if (cut<0) break;
+            tag=tag[..cut];
+            // A singleton extension marker cannot end a language tag.
+            if (tag.Length>=2 && tag[^2]=='-') tag=tag[..^2];
+        }
         return Paint[index].Text;
     }
     public Appearance Sample(int index,Appearance value,ulong tick)
@@ -75,7 +88,7 @@ public sealed partial class Component
             foreach (var item in group)
             {
                 float max=item.Property==AnimatedValue.Radius ? 32768 : 1;
-                float min=item.Property==AnimatedValue.InkOpacity && kinds[i]==Kind.Button ? 1f/255 : 0;
+                float min=item.Property==AnimatedValue.InkOpacity && kinds[i] is Kind.Button or Kind.TextInput ? 1f/255 : 0;
                 if (!Enum.IsDefined(item.Property) || !unique.Add(item.Property) || item.Ticks is <1 or >864000 ||
                     !(item.From>=min && item.From<=max && item.To>=min && item.To<=max) ||
                     item.Property==AnimatedValue.Value && kinds[i]!=Kind.Progress ||

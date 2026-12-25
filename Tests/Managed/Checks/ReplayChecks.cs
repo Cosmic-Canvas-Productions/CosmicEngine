@@ -20,6 +20,16 @@ public sealed class AxisProbe : Behaviour
     }
 }
 
+[Script(2154)]
+public sealed class ReplayWallet : Behaviour,IReplayState
+{
+    internal static ulong Bonus;
+    private ulong credits;
+    public override void OnStart(ScriptContext item)=>credits=item.ReplaySeed;
+    public override void FixedUpdate(ScriptContext item)=>credits=unchecked(credits+Bonus);
+    public ulong ReplayChecksum=>credits;
+}
+
 internal static class ReplayChecks
 {
     private static void Reject(Action operation)
@@ -32,7 +42,7 @@ internal static class ReplayChecks
 
     private static void Files(GameActions actions, string empty, string root)
     {
-        TickInput[] samples = new TickInput[InputReplay.MaximumTicks];
+        TickInput[] samples = new TickInput[65536]; // Largest version-one recording.
         const ulong high = 1UL << 63;
         for (int i = 0; i < samples.Length; ++i)
         {
@@ -53,7 +63,7 @@ internal static class ReplayChecks
               "Recording overwrite or temporary file");
         var copy = InputReplay.Load(path,actions);
         Check(copy.ExpectedWorld == ulong.MaxValue &&
-              MemoryMarshal.AsBytes(copy.Samples).SequenceEqual(MemoryMarshal.AsBytes(samples.AsSpan())),
+              copy.Samples.SequenceEqual(samples) && BitConverter.SingleToUInt32Bits(copy.Samples[0].Move.X)==0x80000000u,
               "Recording lost input bits");
         samples[0] = default;
         Check(BitConverter.SingleToUInt32Bits(trace.Samples[0].Move.X) == 0x80000000, "Recording retained a mutable array");
@@ -61,7 +71,7 @@ internal static class ReplayChecks
         Reject(() => copy.RunLength(copy.Ticks));
         Reject(() => copy.RunLength(0,0));
         Reject(() => InputReplay.Capture(actions,[],1));
-        Reject(() => InputReplay.Capture(actions,new TickInput[InputReplay.MaximumTicks+1],1));
+        Reject(() => copy.CopyTo(copy.Ticks,new TickInput[1]));
         Reject(() => InputReplay.Capture(actions,[new(new(float.NaN,0),default)],1));
         Reject(() => InputReplay.Capture(actions,[new(default,new(2))],1));
         using var other = new Project(empty);
@@ -245,6 +255,90 @@ internal static class ReplayChecks
         Console.WriteLine($"Headless CLI and MCP reproduced {ticks} recorded ticks {detail}{batches} ranges, world={expectedWorld}, {elapsed:F2} ms after the first tick");
     }
 
+    private static void Paged(string empty,string root)
+    {
+        const int boundary=65536,ticks=boundary+83;
+        const ulong seed=0x9a867ab00345dd01;
+        using var game=new Project(empty,typeof(ReplayWallet).Assembly,true);
+        game.CreateBatch(game.State.Revision,[new("Wallet",Scripts:[2154]),new("Moving",Scripts:[2152])]);
+        game.ReplaySeed=seed;
+        game.Play(game.State.Revision);
+        var recorder=new InputReplay.Recorder(game.Actions);
+        recorder.Observe(game);
+        Reject(()=>game.ReplaySeed=1);
+        TickInput Sample(int i)=>new(new((i%33-16)/16f,i%2==0 ? 1f : -.25f),new(0,i%31==0 ? 1UL : 0));
+        var cursor=game.State.Revision;
+        for (int i=0;i<ticks;i++)
+        {
+            var sample=Sample(i);
+            game.AdvanceInput(cursor,1,sample);
+            recorder.Add(sample);
+            recorder.Observe(game);
+            cursor=cursor with { Tick=cursor.Tick+1 };
+        }
+        var original=recorder.Finish(game);
+        var path=Path.Combine(root,"Long Ω.replay");
+        original.SaveNew(path);
+        var loaded=InputReplay.Load(path,game.Actions);
+        Check(loaded.Ticks==ticks && loaded.Origin?.Seed==seed &&
+              loaded.Checks.Length==ticks/InputReplay.Hertz+2 && loaded.Checks[1].Tick==120 &&
+              loaded.Checks[^1].Tick==ticks && loaded.Checks[^1].Contributors==1 &&
+              loaded.Checks.SequenceEqual(original.Checks),"Replay marks or identity changed");
+        var slice=new TickInput[90];
+        loaded.CopyTo(boundary-8,slice);
+        for (int i=0;i<slice.Length;i++)
+            Check(slice[i].Equals(Sample(boundary-8+i)) && loaded[boundary-8+i].Equals(slice[i]),"Paged replay lost a sample");
+        Reject(()=>_=loaded[-1]);
+        Reject(()=>_=loaded[ticks]);
+        Reject(()=>loaded.CopyTo(ticks-1,slice));
+        game.Stop(cursor);
+        game.ReplaySeed=0;
+        game.PrepareReplay(loaded);
+        Check(game.ReplaySeed==seed,"Recording did not set the seed");
+        game.Play(game.State.Revision);
+        foreach (int count in new[]{1,119,1,3974,2,boundary-4097,83})
+            game.AdvanceRecorded(game.State.Revision,loaded,count);
+        Check(game.State.RunTick==ticks && game.WorldDigest(game.State.Revision)==original.ExpectedWorld,
+              "Arbitrary slices lost input across page and evidence boundaries");
+        game.Stop(game.State.Revision);
+
+        // Change just the wallet after the first frame. World matrices never
+        // change as a result. The first regular mark must stop playback.
+        try
+        {
+            ReplayWallet.Bonus=7;
+            game.Play(game.State.Revision);
+            Reject(()=>game.AdvanceReplay(game.State.Revision,loaded));
+            Check(game.State.RunTick==120 && game.WorldDigest(game.State.Revision)==loaded.Checks[1].World,
+                  "Gameplay-only drift escaped its first comparison");
+            game.Stop(game.State.Revision);
+        }
+        finally { ReplayWallet.Bonus=0; }
+        game.ReplaySeed=seed+1;
+        game.Play(game.State.Revision);
+        Reject(()=>game.AdvanceReplay(game.State.Revision,loaded));
+        Check(game.State.RunTick==0,"A different seed advanced the game");
+        game.Stop(game.State.Revision);
+
+        string bad=Path.Combine(root,"Broken Ω.creplay");
+        byte[] file=File.ReadAllBytes(path);
+        void Refuse(byte[] bytes)
+        {
+            File.WriteAllBytes(bad,bytes);
+            Reject(()=>InputReplay.Load(bad,game.Actions));
+        }
+        Refuse(file[..^1]);
+        Refuse([..file,0]);
+        file[^100]^=1;
+        Refuse(file);
+        file[^100]^=1;
+        file[16]^=1;
+        Refuse(file);
+        Check(InputReplay.SupportsPath("Any.CREPLAY") && InputReplay.SupportsPath("Legacy.replay") &&
+              !InputReplay.SupportsPath("recording.txt"),"Replay path convention");
+        Console.WriteLine($"Paged replay preserved {ticks} ticks, {loaded.Checks.Length} checks and a seeded wallet. Gameplay divergence stopped at tick 120.");
+    }
+
     internal static async Task Run(string empty, string root, string host)
     {
         string scene = Path.Combine(root,"Replay.scene.json");
@@ -252,6 +346,7 @@ internal static class ReplayChecks
         string script = typeof(ButtonProbe).Assembly.Location;
         using var game = new Project(empty,typeof(ButtonProbe).Assembly,true);
         Files(game.Actions,empty,root);
+        Paged(empty,root);
         game.CreateBatch(game.State.Revision,[new("One", Scripts: [2151]),new("Two", Scripts: [2152])]);
         game.SaveNew(game.State.Revision,scene);
         game.Play(game.State.Revision);
@@ -289,7 +384,7 @@ internal static class ReplayChecks
         // An analog controller can produce a new value on every tick.
         // Compare separate calls, the single native range, arbitrary slice
         // boundaries and a real MCP client using the same recording.
-        var analog = new TickInput[InputReplay.MaximumTicks];
+        var analog = new TickInput[65536];
         for (int i = 0; i < analog.Length; ++i)
         {
             float x = ((i*47 % 2048)-1024)/1024f, y = ((i*247 % 2048)-1024)/1024f;

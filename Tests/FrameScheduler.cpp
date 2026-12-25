@@ -132,6 +132,48 @@ void tickLimits() {
     }
 }
 
+void slowFrames() {
+    // All consumers advance exactly once per committed tick. A held or
+    // retried render is never permission to consume the next sample.
+    for (uint32_t limit:{1u,3u,12u,120u}) {
+        FrameScheduler clock({{120,limit,241}});
+        uint64_t processed{},digest{},dropped{};
+        bool waiting=false,retried=false;
+        FrameCallbacks game;
+        game.begin=[&](const FrameTime&) { if (waiting) clock.holdSimulation(); };
+        game.fixedUpdate=[&](const FixedTime& time) {
+            check(time.tick==++processed,"A slow frame double-consumed or skipped input");
+            digest=digest*131+time.tick;
+            if (processed==121) {
+                waiting=true;
+                clock.holdSimulation();
+            }
+        };
+        game.render=[&](const FrameTime& frame) {
+            check(frame.steps.count<=limit,"A stalled frame exceeded its catch-up bound");
+            if (waiting && !retried) {
+                retried=true;
+                return FrameResult::Retry;
+            }
+            return FrameResult::Complete;
+        };
+        while (!clock.atTickLimit()) {
+            auto result=clock.advance(1s,game);
+            dropped+=clock.lastSteps().dropped;
+            if (result==FrameResult::Retry) {
+                check(clock.advance(30s,game)==FrameResult::Complete && processed==121,"Retry consumed time");
+                check(clock.advance(1h,game)==FrameResult::Complete && !clock.lastSteps().count &&
+                      !clock.lastSteps().dropped && processed==121,"Hold consumed time");
+                waiting=false;
+            }
+        }
+        uint64_t expected{};
+        for (uint64_t i=1;i<=241;i++) expected=expected*131+i;
+        check(retried && processed==241 && digest==expected,"Clock and fixed input drifted");
+        check((limit==120)==(dropped==0),"Lost catch-up diagnostics");
+    }
+}
+
 void holds() {
     // At 100 Hz this frame would schedule nine updates. Hold on the
     // second one, with half a tick already in the accumulator.
@@ -220,6 +262,7 @@ int main() {
         controls();
         tickLimits();
         holds();
+        slowFrames();
         errors();
         std::cout << "1,000 repeated frames, 120 held frames, paused steps, phase guards and callback failure passed\n";
         return 0;

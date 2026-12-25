@@ -14,7 +14,7 @@ internal sealed record PreviewEntry(string Key,long Bytes,string Status,string? 
 internal sealed record PreviewReport(Guid Store,long Version,bool Automatic,long Limit,long Reserve,long Free,
     long Occupied,long Pinned,long Active,long Reclaimable,long Other,PreviewEntry[] Entries);
 internal sealed record TrimReceipt(long Requested,long Reclaimed,int Removed,int Skipped,long Shortfall);
-internal sealed record PreviewRead(byte[] Bgra,FileStream? Lease):IDisposable
+internal sealed record PreviewRead(byte[] Bgra,FileStream? Lease,int RasterSide=PreviewStore.Side,bool Cached=false):IDisposable
 {
     public void Dispose()=>Lease?.Dispose();
 }
@@ -168,7 +168,7 @@ internal sealed partial class PreviewStore
         }
         catch {handle.Dispose();throw;}
     }
-    private static void Verify(FileStream input,PreviewPolicy p,string key,Span<byte> pixels=default)
+    private static int Verify(FileStream input,PreviewPolicy p,string key,Span<byte> pixels=default)
     {
         byte[] buffer=ArrayPool<byte>.Shared.Rent(Size);
         try
@@ -177,15 +177,17 @@ internal sealed partial class PreviewStore
             input.ReadExactly(bytes);
             Span<byte> signature=stackalloc byte[Signature];
             HMACSHA256.HashData(Convert.FromHexString(p.Secret),bytes[..^Signature],signature);
+            int rasterSide=BitConverter.ToInt32(bytes.Slice(56,4));
             if (!bytes[..8].SequenceEqual(Magic) || new Guid(bytes.Slice(8,16))!=p.Store ||
-                !bytes.Slice(24,32).SequenceEqual(Convert.FromHexString(key)) || BitConverter.ToInt32(bytes.Slice(56,4))!=Side ||
+                !bytes.Slice(24,32).SequenceEqual(Convert.FromHexString(key)) || rasterSide is <32 or >Side ||
                 !CryptographicOperations.FixedTimeEquals(bytes[^Signature..],signature))
                 throw new InvalidDataException("Unrecognized thumbnail fingerprint.");
             if (!pixels.IsEmpty) bytes[Header..^Signature].CopyTo(pixels);
+            return rasterSide;
         }
         finally {ArrayPool<byte>.Shared.Return(buffer,clearArray:true);}
     }
-    internal PreviewRead? TryRead(string key)
+    internal PreviewRead? TryRead(string key,bool cached=true)
     {
         var p=Read();
         var input=Open(Entry(p,key),false,out _);
@@ -193,8 +195,7 @@ internal sealed partial class PreviewStore
         try
         {
             byte[] pixels=GC.AllocateUninitializedArray<byte>(Size-Header-Signature);
-            Verify(input,p,key,pixels);
-            return new(pixels,input);
+            return new(pixels,input,Verify(input,p,key,pixels),cached);
         }
         catch {input.Dispose();throw;}
     }
@@ -219,9 +220,9 @@ internal sealed partial class PreviewStore
 
     private Guid waitingStore;
     private long waitingVersion,retryAfter;
-    internal bool Store(string key,byte[] pixels)
+    internal bool Store(string key,byte[] pixels,int rasterSide=Side)
     {
-        if (pixels.Length!=Side*Side*4) throw new ArgumentException("Mismatched thumbnail size.");
+        if (pixels.Length!=Side*Side*4 || rasterSide is <32 or >Side) throw new ArgumentException("Mismatched thumbnail size.");
         lock (gate)
         {
             var p=Read();
@@ -235,7 +236,7 @@ internal sealed partial class PreviewStore
                     if (HasRoom(p))
                     {
                         using var reservation=budget.Reserve(path,Size,p.KeepFree);
-                        Publish(p,key,path,pixels);
+                        Publish(p,key,path,pixels,rasterSide);
                         return true;
                     }
                 }
@@ -260,7 +261,7 @@ internal sealed partial class PreviewStore
         }
     }
 
-    private static void Publish(PreviewPolicy p,string key,string path,byte[] pixels)
+    private static void Publish(PreviewPolicy p,string key,string path,byte[] pixels,int rasterSide)
     {
         byte[] buffer=ArrayPool<byte>.Shared.Rent(Size);
         try
@@ -269,7 +270,7 @@ internal sealed partial class PreviewStore
             Magic.CopyTo(data);
             p.Store.TryWriteBytes(data.Slice(8,16));
             Convert.FromHexString(key).CopyTo(data[24..]);
-            BitConverter.TryWriteBytes(data.Slice(56,4),Side);
+            BitConverter.TryWriteBytes(data.Slice(56,4),rasterSide);
             pixels.CopyTo(data[Header..]);
             HMACSHA256.HashData(Convert.FromHexString(p.Secret),data[..^Signature],data[^Signature..]);
             string temp=Path.Combine(Root(p),"."+Guid.NewGuid().ToString("N")+".part");

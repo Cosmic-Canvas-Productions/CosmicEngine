@@ -19,7 +19,10 @@ $OutputDirectory=[IO.Directory]::CreateDirectory($parent).FullName
 $project=Join-Path $OutputDirectory 'Deck controls'
 if (Test-Path -LiteralPath $project) { throw 'Choose a clean UI test directory.' }
 $guide=if ($Packaged) { "$Runtime\GameUI.md" } else { "$root\Documentation\GameUI.md" }
-$matchesFound=[regex]::Matches([IO.File]::ReadAllText($guide),'(?ms)^```csharp\r?\n(.+?)\r?\n```\r?$')
+# Other C# blocks demonstrate individual callbacks. Compile the complete
+# behaviour attached to the starter object's existing script slot.
+$matchesFound=@([regex]::Matches([IO.File]::ReadAllText($guide),'(?ms)^```csharp\r?\n(.+?)\r?\n```\r?$') |
+    Where-Object { $_.Groups[1].Value -match '(?m)^\[Script\(1\)\]\s+public sealed class Rotor\s*:' })
 if ($matchesFound.Count -ne 1) { throw 'Expected one complete game UI example.' }
 if ($Packaged) {
     & "$Runtime\NewGame.ps1" -Template DeskFan -Name 'Deck controls' -Destination $project | Out-Null

@@ -8,6 +8,14 @@ public readonly record struct SaveLimits(int MaxRecords, int MaxBytes)
     public static SaveLimits Default => new(65536, 16 << 20);
     public static SaveLimits Maximum => new(1 << 20, 256 << 20);
 
+    public CheckpointCapacity Measure(int records)
+    {
+        Validate();
+        if ((uint)records>Maximum.MaxRecords) throw new ArgumentOutOfRangeException(nameof(records));
+        SaveNative.Layout(records,0,out _,out int fixedBytes);
+        return new(records,fixedBytes,this);
+    }
+
     internal void Validate()
     {
         if ((uint)MaxRecords > Maximum.MaxRecords || MaxBytes is < 96 or > (256 << 20))
@@ -66,7 +74,7 @@ public sealed partial class SaveSnapshot
         {
             int total=0;
             foreach (ref readonly var row in Rows.AsSpan())
-                if (row.Owner==0 && row.Type>1 && row.Type<=1UL+uint.MaxValue) ++total;
+                if (GameSaveKeys.IsValue(row.Key)) ++total;
             return total;
         }
     }
@@ -145,7 +153,7 @@ public sealed partial class SaveBuilder
         trailer = fixedBytes - start;
         game = gameId;
         this.tick = tick;
-        buffer = new SaveBuffer(start,trailer,bounds.MaxBytes,payloadHint);
+        buffer = new SaveBuffer(start,trailer,bounds.MaxBytes,payloadHint) { GameTick=tick };
         rows = new SaveRow[records];
     }
 
@@ -171,10 +179,10 @@ public sealed partial class SaveBuilder
     internal void AppendLevel(LevelActions level)
     {
         var key=LevelPosition.Key;
-        CheckNext(key,1);
+        CheckNext(key,GameSaveKeys.LevelVersion);
         int mark=buffer.Position;
         LevelPosition.Write(new StateWriter(buffer),level);
-        EndRecord(key,1,mark);
+        EndRecord(key,GameSaveKeys.LevelVersion,mark);
     }
 
     // Only the dispatcher can reach the builder in this path. A script
@@ -206,11 +214,12 @@ public sealed partial class SaveBuilder
 
     // A public snapshot seals the builder for its entire lifetime. Only
     // a private checkpoint can reuse storage, after the worker finishes.
-    internal void BeginPrivate()
+    internal void BeginPrivate(ulong gameTick)
     {
         if (finished || writing) throw new InvalidOperationException("Cannot restart a sealed or active save");
         count=0;
         buffer.Position=start;
+        buffer.GameTick=gameTick;
     }
 
     internal int PayloadBytes=>buffer.Position-start;

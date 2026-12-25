@@ -138,7 +138,7 @@ internal static partial class BodyChecks
         Reject(()=>game.SetBodies(before,[new(4,ring),new(4,capsule)]));
         Reject(()=>game.SetBodies(before,[new(4,ring),new(3,capsule)]),"root");
         Reject(()=>game.SetBodies(before,[new(1,null),new(5,spin with { LinearVelocity=new(float.NaN) })]));
-        Reject(()=>game.SetBody(before,4,Ball with { Mask=256 }));
+        Reject(()=>game.SetBody(before,4,Ball with { Layer=32 }));
         Reject(()=>game.SetBody(before,4,capsule with { LinearVelocity=new(0,-1e-26f,0) }),"dynamic");
         Reject(()=>game.SetBody(before,4,box with { AngularVelocity=new(0,0,float.Epsilon) }),"dynamic");
         Reject(()=>game.SetBody(before,4,Ball with { Flags=BodyFlags.LockRotation,AngularVelocity=new(1e-26f,0,0) }),"locked");
@@ -373,6 +373,8 @@ internal static partial class BodyChecks
         File.WriteAllText(empty,"{\"cosmicScene\":1,\"lastId\":\"0\",\"objects\":[]}");
         string path=Edit(root,empty);
         int landing=Simulate(path);
+        AdvancedBodies(root,empty);
+        ContinuationChecks.Run(root,empty);
         Mixed(empty);
         Recycle(empty,root);
         ShapeQueries(empty);

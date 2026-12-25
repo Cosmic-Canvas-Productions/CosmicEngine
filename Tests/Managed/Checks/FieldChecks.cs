@@ -87,7 +87,7 @@ internal static class FieldChecks
         Reject(() => project.PatchScriptFields(changed,1,2101,[new(2101,1,4.1f)]));
         Reject(() => project.PatchScriptFields(changed,1,2101,[ScriptField.Draft(2101,3,0)]));
         Reject(() => project.PatchScriptFieldsBatch(changed,[]));
-        Reject(() => project.PatchScriptFieldsBatch(changed,new ScriptFieldPatch[1025]));
+        Reject(() => project.PatchScriptFieldsBatch(changed,new ScriptFieldPatch[Project.MaximumSceneObjects+1]));
         Reject(() => project.PatchScriptFieldsBatch(changed,[new(1,2101)]));
         Reject(() => project.PatchScriptFieldsBatch(changed,[new(1,2101,[all[4]]),new(1,2101,Reset:[3])]));
         Reject(() => project.PatchScriptFieldsBatch(changed,[
@@ -186,12 +186,23 @@ internal static class FieldChecks
         int starts = FollowProbe.Starts;
         constructed = FollowProbe.Constructed;
         using var mismatch = new Project(unknown, typeof(FollowProbe).Assembly);
+        var stale=mismatch.ReviewScripts(mismatch.State.Revision);
+        Check(stale is {Current:1,Historical:0} && stale.Issues is
+            [{Object:3,Script:2101,Field:9876,Reason:ScriptIssueReason.MissingField}] &&
+            FollowProbe.Constructed==constructed,"Review missed a stale field or ran a constructor");
         Reject(() => mismatch.Play(mismatch.State.Revision));
         Check(!mismatch.State.Playing && mismatch.Find(3).Local == Matrix4x4.Identity && FollowProbe.Starts == starts &&
               FollowProbe.Constructed == constructed,
               "Stale assembly started a partially bound scene");
         mismatch.SetScriptFields(mismatch.State.Revision,3,2101,values);
         mismatch.SetScripts(mismatch.State.Revision,3,[9999]);
+        var unresolved=mismatch.ReviewScripts(mismatch.State.Revision,capacity:1);
+        Check(unresolved.Current==1 && unresolved.Historical>=1 && unresolved.HasMore &&
+            unresolved.Issues is [{Object:3,Script:9999,Action:0,Reason:ScriptIssueReason.MissingScript}],
+            "The live missing script was not the first issue");
+        var page=mismatch.ReviewScripts(mismatch.State.Revision,offset:1);
+        Check(page.Issues.Length==(int)unresolved.Total-1 && page.Issues.All(i=>i.Action>0) && !page.HasMore,
+            "Script review page lost a history issue");
         Reject(() => mismatch.Play(mismatch.State.Revision));
         Check(!mismatch.State.Playing && FollowProbe.Constructed == constructed, "Missing script ran a constructor");
         mismatch.Undo(mismatch.State.Revision);
@@ -235,9 +246,18 @@ internal static class FieldChecks
               initial.GetProperty("schema").GetArrayLength() == (trusted ? 6 : 0) &&
               initial.GetProperty("values")[5].GetProperty("text").GetString() == Values()[5].Text,
               "Agent inspector lost schema or text");
-        if (!trusted) return;
         static string Stamp(JsonElement state) => state.GetProperty("revision").GetString()!;
         string revision = Stamp(initial.GetProperty("state"));
+        var review=await Call("scene_review_scripts",new(){["revision"]=revision});
+        Check(Stamp(review.GetProperty("state"))==revision && review.GetProperty("current").GetUInt64()==(trusted ? 0ul : 1ul),
+            "Script review changed state or skipped an unloaded ID");
+        if (!trusted)
+        {
+            Check(review.GetProperty("issues")[0].GetProperty("script").GetString()=="2101","Wrong missing script ID");
+            var failure=await Send("play_begin",new(){["revision"]=revision});
+            Check(failure.IsError==true && Stamp(await Call("scene_status"))==revision,"Invalid play changed scene state");
+            return;
+        }
         Task<CallToolResult> Set(object[] values) => Send("scene_set_script_fields", new() {
             ["id"] = "1", ["script"] = "2101", ["revision"] = revision, ["values"] = values });
         foreach (object bad in new object[] {

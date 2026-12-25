@@ -72,6 +72,9 @@ internal static unsafe partial class Native
     internal static partial int cosmic_prefab_encode(PrefabHandle asset, out PrefabEncodingHandle encoding,
                                                      out byte* text, out uint size);
     [LibraryImport(Library)]
+    internal static partial int cosmic_prefab_placement_data(PrefabHandle asset,out PrefabEncodingHandle encoding,
+                                                             out byte* text,out uint size);
+    [LibraryImport(Library)]
     internal static partial void cosmic_prefab_encoding_close(nint encoding);
     [LibraryImport(Library)]
     internal static partial void cosmic_prefab_close(nint asset);
@@ -165,6 +168,14 @@ public sealed unsafe class Prefab : IDisposable
     public byte[] Encode()
     {
         Native.Check(Native.cosmic_prefab_encode(Handle,out var buffer,out byte* data,out uint size));
+        using (buffer) return new ReadOnlySpan<byte>(data,checked((int)size)).ToArray();
+    }
+
+    // Detached payload for Studio's placement baselines. Only fields that
+    // are absent from ordinary creation records need this extra copy.
+    internal byte[] PlacementData()
+    {
+        Native.Check(Native.cosmic_prefab_placement_data(Handle,out var buffer,out byte* data,out uint size));
         using (buffer) return new ReadOnlySpan<byte>(data,checked((int)size)).ToArray();
     }
 

@@ -29,6 +29,12 @@ The example images use a larger fan with an extra C# component and a reference o
 - A target's saved label helps you recognize it. Two different objects with the same label still appear separately. The source object, script and field identify the first use. Multiple fields can share one input.
 - The library requires the current scene revision. If another client changes the scene, refresh and check the parent and targets. Studio retains the layout when the selected asset is unchanged. Review it again if the file changed on disk.
 
+### Restore a placed branch
+
+Select a surviving member and choose **Overrides**. Use **Revert** for an individual change or **Restore** to recover a deleted member. **Restore all** recovers several missing members together. A single undo reverses that restoration. Current placement records save the original visibility, selection and hover settings, camera and light attachments, and per-instance mesh properties with the scene. The original prefab can change or move without losing those saved values.
+
+Older version 2 records lack those details. Studio recovers them when it finds the original prefab with the recorded identity and exact content. If the source is missing or has changed, you can still revert an edit such as a rename. Restoring deleted members or reattaching a removed mesh stays unavailable until Studio can recover the missing properties. Reopen the scene with the original revision available to retry.
+
 ### Update the library
 
 Select the new source branch in the scene. In the library, select the existing prefab, choose **Replace…** and review the selection before **Replace prefab**. Replacement checks the existing content and preserves the asset ID. The previous version is kept as a named `.bak` file. A later successful update can retire an unchanged backup that the same workspace created. Preserve any version you need independently.
@@ -144,12 +150,54 @@ Use `Project.Instantiate` for one copy, or `InstantiateBatch` to share validatio
 
 Dispose a `Prefab` when finished. Its metadata and encoded bytes describe an immutable snapshot. The lower-level `Decode` API accepts the supplied bytes directly. Use Studio's project library for disk freshness, file backups and coordinated access.
 
+## Transfer a kit between games
+
+`Project.RemapPrefab` creates a detached copy in the receiving project's ID namespace. List every mesh, material and script used by the source, including assets that intentionally retain the same number. Mappings use the pair of asset kind and ID, so a mesh and a material can both use ID 7. A missing mapping aborts the transfer. With a catalog, Cosmic also checks the destination entries and mesh slot counts. Install the target assets and trusted scripts in the receiving project first.
+
+```csharp
+using var local = destination.RemapPrefab(destination.State.Revision, source, [
+    new(AssetKind.Mesh, 7, 804),
+    new(AssetKind.Material, 7, 42),
+    new(AssetKind.Script, 106, 310)
+], localKitId);
+var copies = destination.InstantiateBatch(destination.State.Revision, local, [
+    new(Name:"East", Inputs:[eastTarget]),
+    new(Name:"West", Inputs:[westTarget])
+]);
+```
+
+Reusing the local kit ID across versions allows selected updates. Omitting the last argument retains the original prefab ID. Migration follows the destination script schema. Overrides declared as [typed asset references](ScriptComponents.md#reusable-components-and-typed-settings) use the same maps. Local scene references and external input ordering stay intact. The transfer leaves the source file and destination scene unchanged until you place the result.
+
+## Update selected copies
+
+Retain the original prefab snapshot, each selected placement's `RootAt` and its external input bindings. Pass a revision of the same kit with stable local ordering. This explicit operation compares the original source, revised source and current copy. Placements stay independent when you save a new source file.
+
+```csharp
+PrefabTarget[] selected = [
+    new(copies.RootAt(0), [eastTarget]),
+    new(copies.RootAt(1), [westTarget])
+];
+var stamp = destination.State.Revision;
+var preview = destination.UpdatePrefabs(stamp, local, revised, selected,
+    policy:PrefabPolicy.Preview);
+var issues = new PrefabConflict[preview.Conflicts];
+var result = destination.UpdatePrefabs(stamp, local, revised, selected, issues);
+```
+
+- `Preview` reads the selection and reports the total conflict count even with an empty buffer. `Abort` is the default. Any conflict then leaves every selected placement intact.
+- `KeepInstance` keeps local values where both sides changed. `TakeSource` chooses the revised value in those conflicts. Both policies preserve unrelated overrides. An unchanged mesh layout merges per material slot. An unchanged attachment list merges per script field, including field resets.
+- `PrefabConflict` names the root, member, property and, where relevant, script ID and field or zero-based material slot. The result reports the total. Read up to the supplied buffer size.
+- Incompatible member counts, parent changes, input lists and missing members block the whole operation under every policy. A legacy prefab stores positional local IDs. The caller must retain their meaning across revisions. For reordered siblings or replacement subtrees, place the revised branch separately.
+- A successful batch uses one undo command. An already-applied revision consumes no history. Re-read the scene revision if another edit intervenes.
+
+See the [cross-project and conflict checks](../Tests/Managed/Checks/PrefabUpdateChecks.cs) for a complete example.
+
 ## Limits and failure handling
 
 - The project library accepts up to 4,096 regular `.cosmicprefab` files, each up to 64 MiB. Use a normalized, case-distinct filename of 1–80 characters and at most 256 UTF-8 bytes. The base name must match the saved name exactly.
 - The scene holds up to 262,144 objects. The history memory budget, body limits and asset catalog still apply. The Studio dialog and agent accept 1–1,024 copies per request. The MCP client can submit at most 262,144 input bindings in a request. List and inspect return at most 128 entries per page.
 - Existing object IDs, project identity, mesh slots, script availability, exposed fields, parent transforms and target IDs must all be valid. [Field migration](ScriptComponents.md#change-a-saved-field) can upgrade a copy as it enters the scene. The prefab file retains its original field data.
 - References inside a prefab use local IDs starting at one. Inputs follow the last local ID. Only typed script references are remapped. IDs stored as ordinary integers or text have no such meaning.
-- This is an edit-time operation. A prefab is a single expanded hierarchy. There is no runtime spawn command or live link back to its source. Use [game checkpoints](Checkpoints.md) for supported script state during play.
+- Place templates during editing and [choose and spawn them at runtime](GameplayScene.md#choose-a-prefab-at-runtime). Source updates require an explicit selection. Use [game checkpoints](Checkpoints.md) for supported script state during play.
 
 See [verification and performance](PrefabEvidence.md) for the native and managed tests, the editor and agent exercises and the limits of the timing comparisons.

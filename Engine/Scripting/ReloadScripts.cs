@@ -128,6 +128,13 @@ public sealed unsafe partial class Project
             candidate=next;
         }
 
+        internal Native.ScriptRule[] ReviewRules(object project, Revision expected)
+        {
+            if (!ReferenceEquals(identity,project) || expected!=Origin)
+                throw new InvalidOperationException("Wrong project or stale prepared script revision");
+            return Pending.DescribeRules();
+        }
+
         internal Dispatcher Claim(object project, Revision expected)
         {
             if (!ReferenceEquals(identity,project) || expected!=Origin)
@@ -177,6 +184,7 @@ public sealed unsafe partial class Project
             var next=scripts.Claim(gate,expected);
             var rules=next.DescribeRules();
             next.UseCharacter(Character);
+            next.DataFiles=dispatcher.DataFiles;
             next.UseSounds(audio);
             fixed (Native.ScriptRule* first=rules)
                 Native.Check(Native.cosmic_refresh_scripts(owner,expected,first,(uint)rules.Length));

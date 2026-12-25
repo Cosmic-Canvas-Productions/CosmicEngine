@@ -59,7 +59,7 @@ class StepBuffers {
     static inline JPH::AlignedAllocateFunction upstream{};
     static inline JPH::AlignedFreeFunction release{};
     struct Block;
-    struct Active { StepBuffers* owner; bool updating; Block* local{}; };
+    struct Active { StepBuffers* owner; bool updating; Block* local{}; uint32_t count{}; };
     static inline thread_local Active current{};
 
     struct Block {
@@ -218,8 +218,8 @@ private:
         if (auto* p = BodyStore::take(size,align)) return p;
         if (auto* owner = current.owner) {
             if (current.local && align<=alignment) {
-                if (auto* p = current.local[0].reserve(size)) return p;
-                if (auto* p = current.local[1].reserve(size)) return p;
+                for (uint32_t i=0;i<current.count;++i)
+                    if (auto* p = current.local[i].reserve(size)) return p;
             } else if (size==pageBytes && align==alignment) {
                 if (auto* p = owner->nodePage()) return p;
             } else if (current.updating && align<=alignment) {
@@ -286,29 +286,28 @@ public:
     }
     void enterWorker() { current = {this,true}; }
     static void leaveWorker() { current = {}; }
-    // CharacterVirtual retains an array of contacts. For a hypothetical
-    // move the entire character, including that array, is local to the
-    // query. Lease two aligned blocks from the world's existing scratch
-    // arena so a growth operation may briefly own both arrays.
-    template<uint32_t capacity>
+    // CharacterVirtual retains an array of contacts. A listener also owns
+    // a map of active contacts. Both are local to the query. Lease aligned
+    // blocks from scratch, including room for growth during a move.
     class LocalArrays {
-        static constexpr auto stride=Block::bytes(capacity);
-        static_assert(2*stride<=UINT32_MAX);
         struct Storage {
             JPH::TempAllocator& allocator;
+            uint32_t bytes;
             std::byte* data;
-            explicit Storage(JPH::TempAllocator& a) :
-                allocator(a), data(static_cast<std::byte*>(a.Allocate(uint32_t(2*stride)))) {}
-            ~Storage() { allocator.Free(data,uint32_t(2*stride)); }
+            Storage(JPH::TempAllocator& a,uint32_t count,uint32_t capacity) :
+                allocator(a), bytes(uint32_t(count*Block::bytes(capacity))),
+                data(static_cast<std::byte*>(a.Allocate(bytes))) {}
+            ~Storage() { allocator.Free(data,bytes); }
         } storage;
-        Block blocks[2];
+        Block blocks[6];
         Active previous;
     public:
-        LocalArrays(StepBuffers& owner,JPH::TempAllocator& allocator) :
-            storage(allocator), previous(current) {
-            blocks[0].bind(storage.data,capacity);
-            blocks[1].bind(storage.data+stride,capacity);
-            current={&owner,true,blocks};
+        LocalArrays(StepBuffers& owner,JPH::TempAllocator& allocator,uint32_t capacity,bool listener) :
+            storage(allocator,listener ? 6u : 2u,capacity), previous(current) {
+            const uint32_t count=listener ? 6u : 2u;
+            for (uint32_t i=0;i<count;++i)
+                blocks[i].bind(storage.data+i*Block::bytes(capacity),capacity);
+            current={&owner,true,blocks,count};
         }
         LocalArrays(const LocalArrays&) = delete;
         LocalArrays& operator=(const LocalArrays&) = delete;

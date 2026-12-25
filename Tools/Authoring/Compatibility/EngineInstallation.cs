@@ -4,7 +4,8 @@ using static Cosmic.Tools.Metadata;
 
 namespace Cosmic.Tools;
 
-internal sealed record KitTemplate(string Id,string Name,string Description,bool RequiresPhysics,string Content,bool Available);
+internal sealed record KitTemplate(string Id,string Name,string Description,bool RequiresPhysics,string Content,bool Available,
+    bool EditableLibrary=false,string? UnavailableReason=null);
 internal sealed record BuildProvenance(string Revision,string Tree,string Configuration,string Dotnet,string Cmake,
     string Compiler,string SlangSha256);
 internal sealed record ReleaseProfile(int CosmicEngine,string Version,string Channel,int Build,string Platform,
@@ -50,7 +51,7 @@ internal sealed record ReleaseProfile(int CosmicEngine,string Version,string Cha
 
 internal sealed record EngineInstallation(string Status,string Label,string ContentId,string? DescriptorHash,
     string ApiHash,int Files,long Bytes,string[] Capabilities,int[] ProjectFormats,int[] SceneFormats,
-    KitTemplate[] Templates,ReleaseProfile? Engine)
+    KitTemplate[] Templates,ReleaseProfile? Engine,string? EngineId=null,string? UiHash=null)
 {
     private sealed record PayloadFile(string Path,long Bytes,string Sha256);
     private sealed record Descriptor(int CosmicStudio,string Platform,int DotnetMajor,int[] ProjectFormats,
@@ -66,13 +67,34 @@ internal sealed record EngineInstallation(string Status,string Label,string Cont
     internal const string DescriptorName="CosmicStudio.json", MetadataPath="bin/Cosmic.Engine.json";
     internal const string ToolsPath="bin/Cosmic.Tools/release/";
     internal const string ApiPath=ToolsPath+"Cosmic.dll";
+    internal const string UiPath="bin/Cosmic.Studio/release/Cosmic.UI.dll";
     private const int FileLimit=2048;
     private const long PayloadLimit=4L<<30;
 
     [JsonIgnore] internal bool Known=>Status is "verified" or "archived";
     internal bool Supports(string capability)=>Capabilities.Contains(capability,StringComparer.Ordinal);
 
-    private static Dictionary<string,PayloadFile> Payload(string root)
+    // Installation integrity always covers every byte. For project association,
+    // omit only creation-time artwork, provenance and template descriptions.
+    // Unknown files and every executable, script, package and shader still count.
+    private static string ProjectEngineId(ReleaseProfile profile,PayloadFile[] ordered)
+    {
+        using var digest=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        AppendLine(digest,"engine-v1",Digest(profile with { Provenance=null,Templates=null }));
+        foreach (var file in ordered)
+        {
+            if (file.Path==MetadataPath) continue;
+            if (file.Path.StartsWith("licenses/",StringComparison.Ordinal)) continue;
+            if (file.Path.StartsWith(ToolsPath+"Previews/",StringComparison.Ordinal) &&
+                Path.GetExtension(file.Path)==".png") continue;
+            if (file.Path.StartsWith(ToolsPath+"Templates/",StringComparison.Ordinal) &&
+                Path.GetExtension(file.Path) is ".png" or ".jpg" or ".jpeg" or ".bin" or ".gltf" or ".glb") continue;
+            AppendLine(digest,file.Path,file.Sha256);
+        }
+        return Convert.ToHexString(digest.GetHashAndReset());
+    }
+
+    private static Dictionary<string,PayloadFile> Payload(string root,bool distribution)
     {
         var result=new Dictionary<string,PayloadFile>(StringComparer.OrdinalIgnoreCase);
         int budget=FileLimit;
@@ -102,6 +124,11 @@ internal sealed record EngineInstallation(string Status,string Label,string Cont
         }
         foreach (string script in new[]{"OpenStudio.cmd","Project.ps1","NewGame.ps1","ExportGame.ps1"}) Add(script);
         Visit("bin",1);
+        if (distribution)
+        {
+            Add("ImportAudio.ps1");
+            Visit("licenses",1);
+        }
         return result;
     }
 
@@ -123,7 +150,8 @@ internal sealed record EngineInstallation(string Status,string Label,string Cont
                 !t.Name.Any(char.IsControl) && !t.Description.Any(char.IsControl)),"Invalid Studio templates");
         }
 
-        var payload=Payload(root);
+        bool distribution=descriptor?.Files.Any(item=>item.Path.StartsWith("licenses/",StringComparison.Ordinal))==true;
+        var payload=Payload(root,distribution);
         var ordered=payload.Values.OrderBy(e=>e.Path,StringComparer.Ordinal).ToArray();
         using var catalog=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         foreach (var entry in ordered) AppendLine(catalog,entry.Path,entry.Sha256);
@@ -153,6 +181,16 @@ internal sealed record EngineInstallation(string Status,string Label,string Cont
             Require(Hash(profileBytes)==Required(MetadataPath).Sha256,"Engine metadata changed during inspection");
             var profile=Decode<ReleaseProfile>(profileBytes);
             profile.Validate(true);
+            Require(profile.Capabilities.Contains("checked-distribution")==distribution,
+                "The installation does not match the declared distribution format");
+            if (distribution)
+            {
+                foreach (string path in BuiltGame.Runtime(profile.Capabilities.Contains("physics")))
+                    if (path.StartsWith("licenses/",StringComparison.Ordinal)) Required(path);
+                Required("licenses/ufbx.txt");
+                Required("licenses/Managed.txt");
+                Required(ToolsPath+"Cosmic.UI.dll");
+            }
             Require(profile.Templates!.SequenceEqual(templates) && profile.ProjectFormats.SequenceEqual(descriptor!.ProjectFormats) &&
                 profile.Capabilities.Contains("import-model")==descriptor.SupportsModelImport &&
                 profile.Capabilities.Contains("authored-capture")==descriptor.SupportsAuthoredCapture,
@@ -177,6 +215,11 @@ internal sealed record EngineInstallation(string Status,string Label,string Cont
                     "Packages/Kit/com.cosmic.selection/package.json","Packages/Kit/com.cosmic.selection/Editor/Selection.cs",
                     "Packages/Kit/com.cosmic.tuning/package.json","Packages/Kit/com.cosmic.tuning/Runtime/PlayTuning.cs"})
                     Required(studio+host);
+                if (profile.Capabilities.Contains("studio-model-decoders"))
+                {
+                    Required(studio+"Packages/Kit/com.cosmic.stl/package.json");
+                    Required(studio+"Packages/Kit/com.cosmic.stl/Worker/CosmicStl.exe");
+                }
             }
             // Previously distributed kits have an immutable fingerprint and
             // may contain a second host. Verify both before a copy upgrade.
@@ -197,8 +240,11 @@ internal sealed record EngineInstallation(string Status,string Label,string Cont
             if (profile.Capabilities.Contains("import-model")) Required(ToolsPath+"CosmicImport.exe");
             if (profile.Capabilities.Contains("mcp-stdio"))
                 foreach (string ext in new[]{"exe","dll","deps.json","runtimeconfig.json"}) Required(ToolsPath+"Cosmic.MCP."+ext);
+            string? ui=profile.Capabilities.Contains("game-ui") ? Required(UiPath).Sha256 : null;
+            if (payload.TryGetValue(ToolsPath+"Cosmic.UI.dll",out var toolsUi) && ui!=null)
+                Require(toolsUi.Sha256==ui,"Inconsistent UI APIs");
             return new("verified",profile.Version,id,descriptorHash,api,ordered.Length,total,profile.Capabilities,
-                profile.ProjectFormats,profile.SceneFormats,templates,profile);
+                profile.ProjectFormats,profile.SceneFormats,templates,profile,ProjectEngineId(profile,ordered),ui);
         }
         var (label,pinnedDescriptor)=id switch
         {

@@ -53,5 +53,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("baseline", "ui", "recorder"):
         parser.add_argument(name, type=Path)
+    parser.add_argument("--application", type=Path, help="160-byte application-directory build")
+    parser.add_argument("--origin", type=Path, help="168-byte game-origin build")
     args = parser.parse_args()
-    verify({120: args.baseline.resolve(), 144: args.ui.resolve(), 152: args.recorder.resolve()})
+    verify({size: path.resolve() for size, path in (
+        (120, args.baseline), (144, args.ui), (152, args.recorder),
+        (160, args.application), (168, args.origin)) if path is not None})

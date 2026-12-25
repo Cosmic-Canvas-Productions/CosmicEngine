@@ -4,7 +4,9 @@ Start with a [current Cosmic Studio kit](Studio.md#start-in-an-extracted-studio-
 
 Use **Inspect project…** to check the selected folder and its installation before deciding whether to run its code. Choose **Open trusted project** only for reviewed work. Wait for the initial script build and Vulkan pipelines before pressing Play.
 
-The kit includes **DeskFan**, **[Balance](Balance.md)**, **Highline**, **Moonwake** and **Empty**. Use **Assets → Import glTF or GLB** in a project with an editable library to [add models](Models.md). Use **Build → Windows build profiles** to [export the game](Export.md).
+The core kit includes **Empty**, **DeskFan** and **[Balance](Balance.md)**. Highline and Moonwake are optional template packs. New starters have editable libraries. The [model importer](Models.md) accepts glTF, GLB and FBX. Use **Build → Windows build profiles** to [export the game](Export.md).
+
+For an older gallery catalog, choose **Make assets editable…** in project inspection. Review the source and choose a new directory. The operation retains the original project and creates a separate copy with generated source assets. Compare the copy in Studio before switching your working folder. The copies share a project identity and should be treated as versions of the same game.
 
 ## Your first component
 

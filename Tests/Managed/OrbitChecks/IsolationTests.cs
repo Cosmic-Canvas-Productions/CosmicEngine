@@ -1,6 +1,7 @@
 using Cosmic.Tools.Packages;
 using Cosmic.Studio;
 using System.Text.Json;
+using System.Text;
 using Permission=Cosmic.Tools.Packages.Permission;
 
 namespace Cosmic.OrbitChecks;
@@ -74,6 +75,7 @@ internal static partial class Checks
             var after=await RestrictedWorker.Thumbnail(store,id,input,default);
             store.Revoke(id);
             await Denied();
+            await ModelWorkerChecks(store,path);
             Require(!Directory.EnumerateFileSystemEntries(Path.Combine(store.Profile,"Cache","Restricted")).Any(),"Leftover worker files.");
             var report=new {small.Isolation,regular=after.Isolation,timedOut,failed,firstMs=small.Milliseconds,bytesIn=large.Length,bytesOut=256*192*4,
                 samples,median=samples[samples.Count/2],max=samples[^1],recoveredMs=after.Milliseconds};
@@ -86,5 +88,74 @@ internal static partial class Checks
             File.WriteAllText(file,JsonSerializer.Serialize(ex.Statistics,Json));
             throw;
         }
+    }
+
+    private static byte[] AsciiTriangle(string length="1000")=>Encoding.ASCII.GetBytes($"""
+        solid Plate
+        facet normal 0 0 1
+        outer loop
+        vertex 0 0 0
+        vertex {length} 0 0
+        vertex 0 1000 0
+        endloop
+        endfacet
+        endsolid Plate
+        """);
+
+    private static async Task ModelWorkerChecks(PackageStore store,string path)
+    {
+        const string id="com.cosmic.stl";
+        var plan=await store.Add(new(id,"1.x",new(SourceKind.Kit)));
+        var set=store.Apply(plan,plan.Token);
+        var entry=set.Resolved.Packages.Single(x=>x.Id==id);
+        var spec=store.Verified(entry,default).Spec;
+        var decoder=spec.Worker!.Decoder!;
+        var worker=new ModelWorker(store,id,spec.Title,entry.Version,entry.Hash,decoder);
+        var options=new Dictionary<string,string>();
+        Task<DecodedModel> Read(byte[] input)=>RestrictedWorker.Decode(worker,".stl",input,options,default);
+        static async Task Reject(Func<Task> run,string expected)
+        {
+            try { await run(); }
+            catch (Exception ex) when (ex.Message.Contains(expected,StringComparison.OrdinalIgnoreCase)) {return;}
+            throw new Exception("Decoder accepted "+expected);
+        }
+        await Reject(()=>Read(AsciiTriangle()),"reviewed");
+        store.Authorize(store.ReviewExecution(id),Permission.Worker);
+        var ascii=await Read(AsciiTriangle());
+        Require(ascii.Glb.AsSpan(0,4).SequenceEqual("glTF"u8) && ascii.Diagnostic.Contains("1 STL triangles") &&
+            BitConverter.ToSingle(ascii.Glb,ascii.Glb.Length-24)==1 && BitConverter.ToSingle(ascii.Glb,ascii.Glb.Length-4)==-1,
+            "ASCII decoder scaling, axis or diagnostic.");
+        var binary=new byte[134];
+        "solid may also begin a binary STL"u8.CopyTo(binary);
+        BitConverter.TryWriteBytes(binary.AsSpan(80),1u);
+        BitConverter.TryWriteBytes(binary.AsSpan(108),2f);
+        BitConverter.TryWriteBytes(binary.AsSpan(124),3f);
+        options["scale"]="1";
+        options["up"]="Y";
+        options["flip"]="true";
+        var decoded=await Read(binary);
+        Require(BitConverter.ToSingle(decoded.Glb,decoded.Glb.Length-36)==2 &&
+            BitConverter.ToSingle(decoded.Glb,decoded.Glb.Length-8)==3,"Binary STL winding or options.");
+        await Reject(()=>Read([1,2,3,4]),"triangle table");
+        await Reject(()=>Read(AsciiTriangle("NaN")),"vertex");
+        await Reject(()=>Read(AsciiTriangle("0")),"non-degenerate");
+        options["scale"]="0";
+        await Reject(()=>Read(binary),"Invalid decoder option");
+        options["scale"]="1";
+        options["unrecognized"]="true";
+        await Reject(()=>Read(binary),"Unknown decoder option");
+        await Reject(()=>Task.FromResult(RestrictedWorker.ReadModel([1,2],64,default,0,default)),"response");
+        var injected=ascii.Glb.ToArray();
+        int where=injected.AsSpan().IndexOf("\"mesh\":"u8);
+        "\"uri\" :"u8.CopyTo(injected.AsSpan(where));
+        await Reject(()=>Task.Run(()=>RestrictedWorker.ValidateEmbedded(injected,default)),"URI");
+        await Reject(()=>Task.Run(()=>(decoder with {Extensions=["../stl"]}).Validate()),"capabilities");
+        await Reject(()=>Task.Run(()=>(decoder with {InputBytes=int.MaxValue}).Validate()),"capabilities");
+        await Reject(()=>Task.Run(()=>(decoder with {TimeoutMilliseconds=0}).Validate()),"capabilities");
+        store.Revoke(id);
+        options.Clear();
+        await Reject(()=>Read(binary),"reviewed");
+        File.WriteAllText(Path.Combine(path,"ModelWorker.json"),JsonSerializer.Serialize(new{ascii.Isolation,ascii.Diagnostic,
+            binary=decoded.Diagnostic,ascii.Milliseconds},Json));
     }
 }

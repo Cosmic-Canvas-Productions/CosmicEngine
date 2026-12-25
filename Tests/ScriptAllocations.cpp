@@ -1229,8 +1229,11 @@ void denseScripts() {
                 row.local.m[12]=float(call->tick*8192+i);
                 if (call->tick==4 && i==4) call->visibility[i].localVisible=1;
                 if (call->tick==6) row.id=count+1;
+                // A zero scale is a valid affine pose. Reject the next
+                // frame for changing the homogeneous row instead.
+                if (call->tick==6 && i==count-1) row.local.m[10]=0;
                 if (call->tick!=7) continue;
-                if (p.failure==0 && i==count-1) row.local.m[10]=0;
+                if (p.failure==0 && i==count-1) row.local.m[15]=0;
                 if (p.failure==1 && i==128) row.local.m[6]=std::numeric_limits<float>::quiet_NaN();
                 if (p.failure==2 && i<2) row.local.m[12]=std::numeric_limits<float>::max();
             }
@@ -1288,6 +1291,8 @@ void denseScripts() {
                   exact(a.localMatrices(),b.localMatrices()) && exact(a.matrices(),b.matrices()) &&
                   exact(reference.visibilityFlags(),subject.visibilityFlags()) && exact(a.affected(),b.affected()),
                   "Pose stream diverged from the serial edit transaction");
+            if (tick>=6)
+                check(b.local(b.find(count))[2][2]==0,"Zero scale lost during a dense script update");
             if (bad || tick==3)
                 check(before==b.revision() && visible==subject.visibilityRevision() &&
                       exact(std::span(affected),b.affected()),"Failed or empty batch changed graph state");

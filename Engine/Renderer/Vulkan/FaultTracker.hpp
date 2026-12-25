@@ -9,6 +9,8 @@
 #include <string_view>
 #include <vector>
 
+namespace cosmic { enum class RayMode; }
+
 namespace cosmic::vk {
 
 // Device creation owns this chain only until vkCreateDevice returns.
@@ -40,7 +42,7 @@ public:
     void init(VkDevice device, VkQueue queue, DiagnosticDispatch functions);
     void load(VkDevice device, VkQueue queue, const DiagnosticFeatures& enabled);
 
-    void begin(uint64_t serial, uint64_t viewport, bool reference);
+    void begin(uint64_t serial, uint64_t viewport, bool reference, RayMode backend);
     void submitted() { lastSubmitted = recording; }
     void mark(VkCommandBuffer cmd, std::string_view pass);
     void requireActive() const;
@@ -56,6 +58,11 @@ public:
     uint32_t vendorId{}, deviceId{}, driverVersion{};
 
 private:
+    struct Frame {
+        uint64_t serial{}, camera{};
+        bool reference{};
+        RayMode backend{};
+    };
     struct Marker {
         uintptr_t tag{};
         uint64_t submission{}, camera{};
@@ -65,8 +72,9 @@ private:
     VkQueue queue{};
     DiagnosticDispatch dispatch;
     std::vector<Marker> markers;
-    uint64_t issued{}, recording{}, camera{}, lastSubmitted{};
-    bool reference{}, failed{};
+    uint64_t issued{};
+    Frame recording{}, lastSubmitted{};
+    bool failed{};
     std::string report(const char* operation) const;
 };
 

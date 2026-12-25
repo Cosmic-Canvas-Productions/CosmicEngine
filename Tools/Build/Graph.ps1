@@ -3,15 +3,17 @@ function Get-CosmicGraph([string] $Name) {
     $jobs = [ordered]@{}
     $projects = [ordered]@{}
     $desktop = [Collections.Generic.List[string]]::new()
-    $hostTools = $Name -in 'CLI','MCP','StudioKit','Starline','Switchyard','ManagedTests','MCPTests','StudioTests'
-    $studio = $Name -in 'Studio','StudioKit','StudioTests' -and !($Command -eq 'Package' -and $Target -eq 'Player')
-    $player = $Name -in 'Player','StudioKit','Starline','Orbit','Relay','Meridian','Switchyard','StudioTests'
-    $physics = $Name -in 'Physics','PhysicsTests','StudioKit','Starline','Relay','Studio','ManagedTests','MCPTests','StudioTests'
+    $games=@('Orbit','Relay','Meridian','Highline','Moonwake','MarbleRack','Switchyard')
+    $hostTools = $Name -in 'CLI','MCP','StudioKit','Starline','Switchyard','ManagedTests','MCPTests','StudioTests','InstallationTests','ProjectPlayer','PlayerTests'
+    $studio = $Name -in 'Studio','StudioKit','StudioTests','InstallationTests' -and !($Command -eq 'Package' -and $Target -eq 'Player')
+    $player = $Name -in $games -or $Name -in 'Player','StudioKit','Starline','StudioTests','InstallationTests','ProjectPlayer','LoosePlayer','PlayerTests'
+    $physics = $Name -in 'Physics','PhysicsTests','StudioKit','Starline','Relay','Studio','ManagedTests','MCPTests','StudioTests',
+        'Highline','Moonwake','MarbleRack','InstallationTests','ProjectPlayer','LoosePlayer','PlayerTests'
     if ($physics) { $jobs.Physics = @('CosmicPhysics') }
     if ($hostTools) {
         $jobs.Headless = @('CosmicHeadless')
         if ($Name -notin 'MCP','MCPTests') { $projects['Cosmic.Tools']='Tools/CommandLine/Cosmic.Tools.csproj' }
-        if ($Name -in 'MCP','MCPTests','StudioKit') { $projects['Cosmic.MCP']='Tools/MCP/Cosmic.MCP.csproj' }
+        if ($Name -in 'MCP','MCPTests','StudioKit','InstallationTests') { $projects['Cosmic.MCP']='Tools/MCP/Cosmic.MCP.csproj' }
     }
     if ($player) {
         $projects['Cosmic.Player']='Player/Managed/Cosmic.Player.csproj'
@@ -32,17 +34,29 @@ function Get-CosmicGraph([string] $Name) {
         'Runtime' { $desktop.Add('CosmicRuntime') }
         'Renderer' { $desktop.Add('CosmicRenderer') }
         'SDK' { $desktop.Add('CosmicNativeSDK') }
+        'SDKTests' { $desktop.Add('CosmicNativeSDK') }
+        'InstallationTests' {
+            $projects['Cosmic.StudioChecks']='Tests/Managed/StudioChecks/Cosmic.StudioChecks.csproj'
+            $projects['Cosmic.OrbitChecks']='Tests/Managed/OrbitChecks/Cosmic.OrbitChecks.csproj'
+        }
         'Scripting' { $projects['Cosmic']='Engine/Scripting/Cosmic.csproj' }
         'PhysicsTests' { $jobs.Physics=@() }
         'Lightwell' { $desktop.Add('CosmicLightwell') }
         'Sponza' { $desktop.Add('CosmicSandbox') }
         'RecorderTests' { $desktop.Add('CosmicFilmTests') }
-        'RendererTests' { $desktop.Add('CosmicRendererChecks') }
+        'RendererTests' {
+            $desktop.Add('CosmicRendererChecks')
+            # These CPU comparisons exercise the renderer's animated poses.
+            # The scene-only configuration cannot link the display bridge.
+            $desktop.Add('CosmicFbxLightReference')
+            $desktop.Add('CosmicFbxMaterialReference')
+            $desktop.Add('CosmicCharacterViewTests')
+        }
         'Switchyard' {
             $jobs.Switchyard=@('Switchyard')
             $projects['Switchyard.Game']='Samples/Games/Switchyard/Switchyard.Game.csproj'
         }
-        { $_ -in 'Relay','Meridian','Orbit' } { $projects[$Name]="Samples/Games/$Name/$Name.csproj" }
+        { $_ -in $games -and $_ -ne 'Switchyard' } { $projects[$Name]="Samples/Games/$Name/$Name.csproj" }
         { $_ -in 'ManagedTests','MCPTests','StudioTests' } { $projects['Cosmic.Checks']='Tests/Managed/Checks/Cosmic.Checks.csproj' }
         'StudioTests' {
             $desktop.Add('CosmicControlTests')
@@ -58,25 +72,29 @@ function Get-CosmicGraph([string] $Name) {
         }
         'Windows' { $jobs.Desktop=@() }
     }
-    if ($Name -eq 'StudioKit' -and $Command -eq 'Package') {
+    $examples=$Name -eq 'StudioKit' -and $Command -eq 'Package' -and $IncludeExamples
+    if ($examples) {
         $desktop[0] = if ($studio) { 'CosmicStudioPackage' } else { 'CosmicPlayerPackage' }
         $projects['Cosmic.Checks']='Tests/Managed/Checks/Cosmic.Checks.csproj'
         $projects['Relay']='Samples/Games/Relay/Relay.csproj'
         $projects['Meridian']='Samples/Games/Meridian/Meridian.csproj'
     }
     if ($desktop.Count) { $jobs.Desktop=$desktop.ToArray() }
-    if (!$jobs.Count -and !$projects.Count -and $Name -notin 'BuildPolicy','Shader') { throw "Unknown build target $Name" }
+    if (!$jobs.Count -and !$projects.Count -and $Name -notin 'BuildPolicy','Shader','BuiltGame') { throw "Unknown build target $Name" }
     [pscustomobject]@{
         Name=$Name; Native=$jobs; Managed=$projects; Player=$player; Studio=$studio
         Headless=$hostTools; Physics=$physics
-        Demo=$Name -in 'Orbit','ManagedTests','MCPTests','StudioTests','StudioKit'
+        Demo=$examples -or $Name -in 'Orbit','ManagedTests','MCPTests','StudioTests'
         Samples=$Name -in 'Sponza','Lightwell','Windows'
     }
 }
 
 function Get-CosmicSuite([string] $Name) {
     switch ($Name) {
-        'Player' { 'Orbit' }
+        'Player' { 'PlayerTests' }
+        'Installation' { 'InstallationTests' }
+        'SDK' { 'SDKTests' }
+        { $_ -in 'Orbit','Highline','Moonwake','Relay','Meridian','Switchyard','MarbleRack' } { $Name }
         'Starline' { 'Starline' }
         'BuildPolicy' { 'BuildPolicy' }
         'Shader' { 'Shader' }
@@ -100,14 +118,30 @@ function Select-CosmicSuites([string[]] $ChangedFiles) {
             '^Documentation/(Studio|StudioPackages)\.md$|^Templates/Bellwater/README\.md$' { 'Studio'; continue }
             '\.md$|^Documentation/' { continue }
             '^Tools/Performance/|^Tests/(Performance.*|FailureReport|Telemetry(Play|Scene|Travel)|(Travel|Startup)Comparison)\.py$' { 'Performance'; continue }
-            '^Engine/Core/(FailureJournal|TraceOutput|Telemetry)\.|^Tests/Telemetry\.cpp$' { 'Core'; 'Performance'; continue }
+            '^Engine/Core/(FailureJournal|FailureLayout|TraceOutput|Telemetry)\.|^Tests/Telemetry\.cpp$' { 'Core'; 'Performance'; continue }
             '^Engine/Core/|^Tests/(Core|Actions|Playback|FrameScheduler|JobScheduler|ScratchArena|Diagnostics|Telemetry)\.' { 'Core'; continue }
             '^Engine/Physics/|^Tests/Physics' { 'Physics'; continue }
             '^Player/Recording/|^Tests/PlayerFilm' { 'Recorder'; continue }
-            '^Player/|^Samples/Games/Orbit/' { 'Player'; continue }
+            '^Player/' { 'Player'; continue }
+            '^Samples/Games/(Orbit|Highline|Moonwake|Relay|Meridian|Switchyard|MarbleRack)/' { $Matches[1]; continue }
+            '^Samples/Switchyard/' { 'Switchyard'; continue }
+            '^Tools/(PackageRenderer|CompareNativeKit)\.ps1$|^Tests/SDK/|^cmake/(SDK\.cmake|CosmicConfig\.cmake\.in)$' { 'SDK'; continue }
+            '^Tools/TestAssetCopy\.ps1$|^Tests/Content/TestAnimatedAssetCopy\.ps1$|^Tools/Authoring/Compatibility/AssetCopy.*\.cs$' { 'Studio'; 'Installation'; continue }
+            '^Tools/(Package(Studio|Managed|Candidate)|StudioInfo|VerifyWindows|TestUpgradeContracts|TestEditableStarters|TestReplayInspection|TestIndependentGame|TestLaunch|TestArtworkReload|TestLighting)\.ps1$|^Tests/Compatibility\.py$|^Tools/Authoring/Compatibility/' { 'Installation'; continue }
+            '^Engine/Version\.json$' { 'Installation'; 'Managed'; continue }
+            '^Tests/(PlayerWindow\.cs|PlayerJournal\.py)$|^Tools/Test(CameraOutputs|PlayerWindow|ExportContracts|RuntimeContracts|ExportPaths|PlayerCompatibility)\.' { 'Player'; continue }
+            '^Cosmic\.ps1$|^Tools/Build/(Actions|Graph|Driver)\.ps1$' { 'BuildPolicy'; 'Installation'; 'Player'; continue }
+            '^Tools/Build/ValidateHosts\.ps1$' { 'BuildPolicy'; 'Installation'; continue }
+            '^Tools/Import/|^Tests/Content/Fbx(Light|Material|Morph)' { 'Headless'; 'Renderer'; 'Studio'; continue }
+            '^Tests/Content/(TestInterchange|TestObjMaps)|^Tools/TestObj\.ps1$' { 'Headless'; 'Studio'; continue }
+            '^Engine/Content/(CharacterView|MaterialAnimation|MaterialSampling|CharacterScene)\.|^Engine/Animation/Parameters\.' { 'Headless'; 'Renderer'; continue }
+            '^Tests/(Content|ContentFixture|ContentWorkflows|CompressedMeshes|CompressedImages|ClientCodecs|CodecMemory)\.' { 'Headless'; 'SDK'; continue }
+            '^Engine/Scripting/GameDataFiles\.cs$|^Tools/Authoring/Projects/(ProjectDirectory|ProjectCompiler|ProjectBuild)\.cs$' { 'Installation'; 'Player'; 'Managed'; 'MCP'; 'Studio'; continue }
+            '^Engine/Scripting/(GameDependencies|GameResources|BuiltGame|HostPath|ScriptImage|GameWindow|InputReplay|PagedReplay|ReplayVerification)\.cs$|^Tools/Authoring/Projects/(GameExport|BuildProfiles|ExportData|ExportLevels)\.cs$' { 'Player'; 'Managed'; 'MCP'; 'Studio'; continue }
             '^Engine/(Renderer|Diagnostics)/|^Tests/(RenderGraph|BenchmarkRecorder|Film)\.' { 'Renderer'; continue }
             '^Studio/|^Tests/Managed/(StudioChecks|OrbitChecks)/|^Tests/ViewportTransport/|^Tests/((Controls|StudioControllers)\.cpp|ControllerFixture\.hpp)$' { 'Studio'; continue }
-            '^OpenStudio\.(cmd|ps1)$|^Tools/StudioKit/|^Tests/Phase3/|^Tests/Managed/TestAssets/CheckDesktop\.cs$' { 'Studio'; continue }
+            '^OpenStudio\.(cmd|ps1)$|^Tools/StudioKit/|^Tests/Phase3/|^Tests/Managed/TestAssets/(CheckDesktop|Orchard)\.cs$|^Tools/(BuildStudio|TestGamePortability|TestFbx)\.ps1$' { 'Studio'; continue }
+            '^Tests/Managed/TestAssets/SampleRecording\.cs$' { 'Managed'; 'Studio'; continue }
             '^Tests/(PriorGames\.ps1|SunspireFrames\.json)$' { 'Studio'; continue }
             '^Tools/ManagedKit/Project\.ps1$' { 'Managed'; 'Studio'; continue }
             '^Engine/UI/|^Tests/(Canvas|WindowsText)\.cpp$' { 'Managed'; 'Player'; 'Studio'; continue }
@@ -118,7 +152,7 @@ function Select-CosmicSuites([string[]] $ChangedFiles) {
             '^Samples/Starline/|^Tools/Build/Starline\.ps1$' { 'Starline'; continue }
             '^Samples/Games/' { 'Managed'; continue }
             '^Engine/(Storage|Scene|Content|Interop|Animation)/' { 'Headless'; continue }
-            '^cmake/(FinishShader|CheckShaders|Shaders)\.cmake$|^Tests/ShaderIncremental\.ps1$' { 'Shader'; continue }
+            '^cmake/(FinishShader|CheckShaders|ShaderDigest|Shaders)\.cmake$|^Tests/ShaderIncremental\.ps1$' { 'Shader'; continue }
             '^Cosmic\.ps1$|^Tools/Build/|^Tests/BuildPolicy\.ps1$' { 'BuildPolicy'; continue }
             default { 'Core'; 'Headless'; 'Recorder'; 'Renderer' }
         }

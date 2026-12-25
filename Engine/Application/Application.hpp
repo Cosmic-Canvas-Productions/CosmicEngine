@@ -23,6 +23,8 @@ struct ApplicationConfig {
     uint64_t frameLimit{}; // Zero means run until exit is requested.
     std::chrono::milliseconds stallTimeout{30'000}; // Automated hosts only.
     bool gamepad{}; // Optional, first connected SDL gamepad for this window.
+    bool allGamepads{}; // Pass all gamepad events to a client owning the device handles.
+    bool textInput{}; // Copy committed SDL text until the next event delivery.
 };
 
 struct ApplicationCallbacks {
@@ -40,6 +42,8 @@ struct ApplicationCallbacks {
     // Give UI a chance to consume pointer input before the physical map.
     // The raw observer above still sees the event exactly once.
     std::function<bool(const SDL_Event&)> capture;
+    std::function<void()> cancelInput; // Focus loss, minimization or a dropped input queue.
+    std::function<void()> discardPulses; // Paused frame without a simulation step.
 };
 
 struct RunStats {
@@ -57,6 +61,7 @@ public:
     Application& operator=(const Application&) = delete;
 
     SDL_Window* window() const noexcept;
+    bool focused() const noexcept;
     const Keyboard& keyboard() const noexcept { return keys; }
     const FixedStepClock& simulation() const noexcept { return scheduler.simulation(); }
     uint64_t completed() const noexcept { return scheduler.completed(); }
@@ -75,6 +80,7 @@ public:
     AllocationStats memory() const { return storage.stats(); }
     void report(std::ostream& output, const RunStats& stats) const;
     void reportDiagnostics(std::ostream& output) const;
+    static void reportDiagnostics(std::ostream& output,const DiagnosticLog& journal);
 private:
     struct Platform;
     TrackingResource storage;

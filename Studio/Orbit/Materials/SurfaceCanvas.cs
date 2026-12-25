@@ -208,12 +208,13 @@ internal sealed class SurfaceCanvas : Control
                 Text(dc,text,n.X+13,n.Y+44,Muted);
             }
             var model=Graph.Profile(pane.Instance).Model;
-            var ports=SurfaceNode.Ports(n.Op,model);
+            var ports=Graph.Ports(n.Op,pane.Instance);
             for (int i=0;i<ports.Length;i++)
             {
                 var p=In(n,i);
                 dc.DrawEllipse(n.Inputs[i]!=0 ? Link : Inset,new Pen(n.Inputs[i]!=0 ? Inset : Edge,1.8),p,5.4,5.4);
-                bool unused=output && (model==SurfaceModel.Glass || model==SurfaceModel.Emitter && i>0);
+                bool unused=output && (model==SurfaceModel.Glass ||
+                    (model is SurfaceModel.Emitter or SurfaceModel.Unlit or SurfaceModel.UnlitFront) && i>0);
                 Text(dc,ports[i],p.X+14,p.Y-9,unused ? Edge : Muted);
             }
             if (n.Op==SurfaceOp.Channel) Text(dc,"RGBA"[(int)n.Value].ToString(),n.X+115,n.Y+39,Gold);

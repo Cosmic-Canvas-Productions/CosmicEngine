@@ -140,6 +140,7 @@ public sealed partial class Screen_Voyage
     private static readonly UiColor Pearl=new(0xF9F4DDFF),Gold=new(0xFFCA63FF),Mint=new(0x78F5CFFF);
     partial void Start(ScriptContext item,GameSurface surface)
     {
+        surface.InputMode=UiInputMode.Shared;
         course=item.Shared<Voyage>();
         eye=item.Local.Translation;
     }

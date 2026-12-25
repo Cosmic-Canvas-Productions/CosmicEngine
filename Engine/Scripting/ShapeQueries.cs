@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 namespace Cosmic;
 
 // Sweep a primitive without rotating it. Omit displacement to test for
-// overlap. Rotations use XYZW unit quaternions. Masks select layers 0..7.
+// overlap. Rotations use XYZW unit quaternions. Masks select layers 0..31. The default 255 selects 0..7.
 [StructLayout(LayoutKind.Sequential)]
 public readonly struct ShapeQuery
 {
@@ -21,6 +21,8 @@ public readonly struct ShapeQuery
     public ShapeQuery(Collider shape, Vector3 origin, Vector3 displacement=default, Quaternion? rotation=null,
                       ulong ignore=0, uint mask=255, bool includeSensors=false)
     {
+        if (shape.Type>ColliderKind.Capsule)
+            throw new ArgumentException("Sweep a box, sphere or capsule against any world geometry",nameof(shape));
         Ignore = ignore;
         Origin = origin;
         Shape = shape.Type;

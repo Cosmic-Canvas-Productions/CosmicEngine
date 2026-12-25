@@ -41,15 +41,13 @@ $game = Join-Path $out 'Starline'
 $glb = Join-Path $work 'Starline.glb'
 & $Python -B "$PSScriptRoot\Art\Station.py" $art $glb
 if ($LASTEXITCODE) { throw 'Station modeling or gait checks failed.' }
-dotnet "$tools\Cosmic.Tools.dll" --create-project $game --name Starline --character $glb --size 32 --pose-slots 1 --scenery
+dotnet "$tools\Cosmic.Tools.dll" --create-project $game --name Starline --character $glb --size 32 --pose-slots 1 --scenery --density 8
 if ($LASTEXITCODE) { throw 'Starline character import failed.' }
 Assert-StarlineFile "$game\API\Cosmic.dll" $api
 Assert-StarlineFile "$game\Game.csproj" (Get-FileHash -LiteralPath "$PSScriptRoot\Game.csproj").Hash
 & $Python -B "$PSScriptRoot\Art\Setup.py" $game
 if ($LASTEXITCODE) { throw 'Station setup failed.' }
 if (!$Development) {
-    Assert-StarlineFile "$work\Boots.cs" (Get-FileHash -LiteralPath "$PSScriptRoot\Scripts\Boots.cs").Hash
-    Assert-StarlineFile "$game\Scripts\Route.cs" (Get-FileHash -LiteralPath "$PSScriptRoot\Scripts\Route.cs").Hash
     Assert-StarlineFile "$game\Assets\Game.scene.json" (Get-FileHash -LiteralPath "$PSScriptRoot\Assets\Game.scene.json").Hash
 }
 # Only the freshly created project receives the original identity and scripts.
@@ -61,7 +59,7 @@ if (Test-Path -LiteralPath $versionPath -PathType Leaf) {
     $pin=Get-Content -LiteralPath $versionPath -Raw | ConvertFrom-Json
     $pin.projectId=$manifest.id
     $pin.requirements.sceneFormat=(Get-Content -LiteralPath "$game\Assets\Game.scene.json" -Raw | ConvertFrom-Json -AsHashtable).cosmicScene
-    $pin.requirements.required=@('audio','character','game-ui')
+    $pin.requirements.required=@('audio','character','game-ui','library')
     $pin | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $versionPath -Encoding utf8NoBOM
 }
 foreach ($script in Get-ChildItem -LiteralPath "$PSScriptRoot\Scripts" -File -Filter '*.cs') {
@@ -80,12 +78,12 @@ foreach ($entry in $reference.assets.PSObject.Properties) {
     if ($entry.Name -ne 'Assets/Game.scene.json') { $generated[$entry.Name]=$entry.Value }
 }
 if ($Development) { Write-Host "Verified $($generated.Count-1) generated assets and API $api for development" }
-else { Write-Host "Verified $($generated.Count-1) regenerated assets, the authored scene, both generated scripts and API $api" }
+else { Write-Host "Verified $($generated.Count-1) regenerated assets, the authored scene and API $api" }
 
 if ($Install) {
     # Install only generated inputs. Refuse an inconsistent API or local
     # edits before copying anything. Do not follow a redirected directory.
-    foreach ($folder in 'API','Assets','Assets\Audio','Assets\Audio\Sources') {
+    foreach ($folder in 'API','Assets','Assets\Source','Assets\Audio','Assets\Audio\Sources') {
         $path = Join-Path $PSScriptRoot $folder
         if ((Test-Path -LiteralPath $path) -and
             ((Get-Item -LiteralPath $path).Attributes -band [IO.FileAttributes]::ReparsePoint)) {

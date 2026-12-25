@@ -57,6 +57,14 @@ Zero means no parent or no selection. A parent link references a persistent ID. 
 
 The default undo budget is 128 actions and 64 MiB of retained payload. The payload estimate includes vector and string capacities. It excludes allocator bookkeeping and the fixed history metadata. A single oversized edit fails. Committing a new action can evict older ones. Structural changes compile a replacement graph before publication, so they cost time and temporary memory proportional to scene size. Use fixed membership and transform updates for animation. Large-scale structural spawning and background loading need separate performance work.
 
+### Choosing scene and undo limits
+
+Open **Edit → Scene and undo limits** in Studio. **Measure saved size** encodes a private snapshot with the same checks as a save. The scene file limit is 64 MiB with at most 262,144 objects. Undo has a separate byte budget. Increasing it can make a large edit possible without changing the saved file limit.
+
+Enter positive action and byte limits to preview how much undo and redo would remain. Studio asks for confirmation before removing entries. The retained range stays contiguous around the current state, taking the nearest undo first on a tie. Limits persist in your local workspace. Replacing the document clears the entries and invalidates prior entity handles, even if the new scene reuses an object ID.
+
+In C#, read `Project.History` and call `PreviewHistory` with the current revision. Call `ConfigureHistory` with that same revision after reviewing the result. Pass `allowDiscard: true` only if you accept losing the displayed actions. Read the new revision before editing. The native equivalents are `Session::historyStatus`, `previewHistory` and `configureHistory`. Use `Project.MeasureAuthored` to check encoded size before saving. Grouping and transform batches can address the document's full object count. A group also needs a free slot for its new parent.
+
 ### Creating a hierarchy in one action
 
 For a group of new objects, use `Session::createBatch`. Each [Creation](../Engine/Scene/Session.hpp) contains an `Object` with ID zero. A persistent `transform.parent` links to an existing object. A zero-based `parentIndex` instead links to a row in the same request, including a later one. Leave both unset for a root. Here the child is first and the pivot is second.
@@ -230,7 +238,7 @@ For example, this root object has Orbit's turntable script at half speed in reve
 
 The [native document](../Engine/Scene/ScriptFields.cpp) orders overrides by script and field ID. Up to 64 per script and 256 per object may be stored. Duplicate entries, detached scripts and missing object targets are rejected. Reading a scene needs no .NET runtime. The [managed schema](../Engine/Scripting/ScriptFields.cs) checks the selected assembly's field types and ranges on edits and before play.
 
-Use `setScriptFields` or `setScriptFieldsBatch` to replace all the overrides for each selected attachment in one edit. Empty lists restore the script's initializers. A batch accepts 1–1,024 unique object and script pairs. A failed entry leaves the document, revision and history unchanged. Removing an attachment removes its settings. Reordering attachments preserves them.
+Use `setScriptFields` or `setScriptFieldsBatch` to replace all the overrides for each selected attachment in one edit. Empty lists restore the script's initializers. A batch accepts up to 262,144 distinct object and script pairs, subject to the undo budget. A failed entry leaves the document, revision and history unchanged. Removing an attachment removes its settings. Reordering attachments preserves them.
 
 During grouped creation, `Creation::references` can link an object field to another draft by zero-based index. Duplication remaps references inside the copied subtree. Targets outside the subtree stay shared. Deleting a target clears incoming references and undo restores them. These links can form cycles independently of the transform hierarchy. A play snapshot used for rendering omits the scripts and their overrides.
 

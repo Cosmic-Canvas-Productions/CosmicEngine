@@ -26,9 +26,140 @@ bool encloses(Bounds b, vec3 p) {
     return glm::all(glm::greaterThanEqual(p,b.lower-0.00001f)) &&
            glm::all(glm::lessThanEqual(p,b.upper+0.00001f));
 }
+
+void morphStreams() {
+    using glm::vec2;
+    using glm::vec4;
+    const std::array<Vertex,3> face{{
+        {{0,0,0},{0,0,1},{0,0}},{{1,0,0},{0,0,1},{1,0}},{{0,1,0},{0,0,1},{0,1}}
+    }};
+    std::vector<Vertex> source(face.begin(),face.end());
+    source.insert(source.end(),face.begin(),face.end());
+    const std::array indices{0u,1u,2u,3u,4u,5u};
+    const Bounds bounds{{0,0,0},{1,1,0}};
+    const std::vector<MeshPrimitive> parts{{{0,3},bounds,0},{{3,3},bounds,1}};
+    const std::array selected{1u,0u};
+    std::vector<vec4> tangents(3,vec4(1,0,0,-1)), colors(3,vec4(1));
+    std::vector<vec2> extra(9,vec2(.125f));
+    const MorphAttributes rest{tangents,colors,extra};
+    const std::array bind{MorphBinding{1,rest},MorphBinding{0,rest}};
+    const std::span<const SkinBinding> noSkin;
+    for (int fault=0;fault<4;++fault) {
+        auto wrong=bind;
+        if (!fault) wrong[1].primitive=1;
+        if (fault==1) wrong[1].rest.tangents=std::span(tangents).first(2);
+        if (fault==2) wrong[1].rest.colors=std::span(colors).last(1);
+        if (fault==3) wrong[1].rest.additionalUV=std::span(extra).first(8);
+        rejects([&] { DeformationLayout invalid(source,indices,parts,selected,noSkin,wrong); });
+    }
+    const auto layout=std::make_shared<DeformationLayout>(source,indices,parts,selected,noSkin,bind);
+    const MeshAsset mesh{bounds,0,0,2,5};
+    RenderScene scene({mesh},parts,{{{}},{{},true,false,0,false,true}},layout);
+    const auto handle=scene.add(0,mat4(1),std::array{1u,0u});
+    scene.submitted();
+    const auto emission=scene.emissionRevision(), shadow=scene.shadowRevision();
+    auto vertices=face;
+    vertices[0].uv={.5f,.125f};
+    vertices[2].uv1={-.25f,1.25f};
+    colors[0]={.125f,.5f,.75f,1};
+    tangents[1]={0,1,0,1};
+    extra[7]={1,2};
+    const PoseUpdate painted{0,PoseUpdate::Morph{vertices,rest}};
+    PoseWorkspace storage;
+    scene.setPose({&painted,1},storage);
+    require(scene.meshChanges()[0].appearanceRevision==1 && scene.meshChanges()[0].travel==0 &&
+            scene.emissionRevision()==emission+1 && scene.shadowRevision()==shadow+1 &&
+            scene.morphAttributes(0).additionalUV[7]==extra[7] && scene.morphAttributes(1).colors[0]==vec4(1),
+            "A shading-only morph lost its revision, attributes or slot isolation");
+    scene.setPose({&painted,1},storage);
+    require(scene.deformationRevision()==1,"Repeated morph invalidated the pose");
+    MaterialLights lights({vec3(0),vec3(1)},[&](uint32_t,uint32_t) {
+        return EmittingSection{face,std::span(indices).first(3)};
+    },{0.f,1.f});
+    Lighting result;
+    lights.bind(scene,result);
+    require(result.emitterPaint.size()==1 && result.emitterPaint[0].a.uv==vertices[0].uv &&
+            result.emitterPaint[0].a.tint.x==glm::packUnorm2x16(vec2(colors[0])),
+            "Emission sampled bind UVs or tint after a morph");
+
+    vertices[0].position.z=2;
+    const std::array swapIn{painted,PoseUpdate{1,PoseUpdate::Morph{face,rest}}};
+    for (int fault=0;fault<7;++fault) {
+        auto bad=swapIn;
+        auto& next=std::get<PoseUpdate::Morph>(bad[1].data);
+        auto broken=face;
+        auto tint=colors, frame=tangents;
+        auto uv=extra;
+        const auto nan=std::numeric_limits<float>::quiet_NaN();
+        if (!fault) next.vertices={};
+        if (fault==1) next.attributes.additionalUV=std::span(uv).first(6);
+        if (fault==2) { broken[2].uv1.y=nan; next.vertices=broken; }
+        if (fault==3) { uv[8].x=nan; next.attributes.additionalUV=uv; }
+        if (fault==4) { tint[2].z=-1; next.attributes.colors=tint; }
+        if (fault==5) { frame[1].w=0; next.attributes.tangents=frame; }
+        if (fault==6) next.attributes.colors={};
+        rejects([&] { scene.setPose(bad,storage); });
+        require(scene.deformationRevision()==1 && scene.instance(handle).upper.z==0 &&
+                scene.posedSection(0)[0].position.z==0 && scene.morphAttributes(1).colors[0]==vec4(1),
+                "A failed morph batch changed geometry, color or bounds");
+    }
+    scene.setPose({&painted,1},storage);
+    const auto live=[&](uint32_t id) { return PoseUpdate::Morph{scene.posedSection(id),scene.morphAttributes(id)}; };
+    const std::array exchange{PoseUpdate{0,live(1)},PoseUpdate{1,live(0)}};
+    scene.setPose(exchange,storage);
+    const auto moved=live(1);
+    require(scene.posedSection(0)[0].position.z==0 && scene.instance(handle).upper.z==2 &&
+            moved.vertices[0].position.z==2 && moved.vertices[2].uv1==vertices[2].uv1 &&
+            moved.attributes.tangents[1]==tangents[1] && moved.attributes.colors[0]==colors[0] &&
+            moved.attributes.additionalUV[7]==extra[7],"Borrowed morph streams corrupted a simultaneous swap");
+    scene.resetDeformation(1);
+    require(scene.instance(handle).upper.z==0 && scene.posedSection(1)[2].uv1==vec2(0) &&
+            scene.morphAttributes(1).colors[0]==vec4(1) && scene.morphAttributes(1).tangents[1]==vec4(1,0,0,-1) &&
+            scene.morphAttributes(1).additionalUV[7]==vec2(.125f),"Morph reset missed a bind attribute");
+    // Flipping a sheet across its own plane can leave its vertices and
+    // shading frame unchanged. All material sections must agree atomically.
+    const std::array reflect{PoseUpdate{0,live(0),true},PoseUpdate{1,live(1),true}};
+    const auto revision=scene.deformationRevision(),world=scene.worldRevision();
+    rejects([&] { scene.setPose(std::span(reflect).first(1),storage); });
+    require(scene.deformationRevision()==revision && scene.worldRevision()==world &&
+            !scene.instance(handle).lower.w,"A partial reflection changed the mesh");
+    scene.setPose(reflect,storage);
+    require(scene.meshChanges()[0].appearanceRevision==revision+1 && scene.worldRevision()==world+1 &&
+            scene.instance(handle).lower.w<0,"A winding-only edit did not invalidate lighting");
+    scene.setPose(reflect,storage);
+    require(scene.deformationRevision()==revision+1,"An unchanged reflection invalidated the pose");
+    rejects([&] { scene.resetDeformation(1); });
+    const std::array reset{PoseUpdate{0},PoseUpdate{1}};
+    scene.setPose(reset,storage);
+    require(!scene.instance(handle).lower.w,"A full reset retained the reflected winding");
+    // The animation payload retains every accessor row, while culling
+    // and authored bounds use the indexed triangles.
+    const std::array gaps{0u,2u,4u};
+    const std::array solo{0u};
+    const std::array stream{MorphBinding{0}};
+    const auto single=std::span(parts).first(1);
+    auto sparse=std::make_shared<DeformationLayout>(source,gaps,single,solo,noSkin,stream);
+    for (float step:{0x1p-90f,0x1p70f}) {
+        RenderScene panel({{bounds,0,0,1,1}},{parts.front()},{{{}}},sparse);
+        auto frame=source;
+        frame[2].position.z=step;
+        const PoseUpdate morph{0,PoseUpdate::Morph{std::span(frame).first(5)}};
+        panel.setPose({&morph,1});
+        require(panel.meshChanges()[0].travel==double(step),"Local units changed morph displacement");
+    }
+    RenderScene isolated({{bounds,0,0,1,1}},{parts.front()},{{{}}},sparse);
+    const auto object=isolated.add(0,mat4(1),solo);
+    source[1].position.z=9000;
+    source[2].position.z=1;
+    const PoseUpdate change{0,PoseUpdate::Morph{std::span(source).first(5)}};
+    isolated.setPose({&change,1});
+    require(isolated.instance(object).upper.z==1 && isolated.posedSection(0)[1].position.z==9000,
+            "Dormant morph rows contaminated indexed culling bounds");
+}
 } // namespace
 
 void checkDeformation() {
+    morphStreams();
     // Deform two isolated sheets. A rigid primitive between the two spans
     // tests addressing in vertex memory and the software acceleration tree.
     std::vector<Vertex> source;

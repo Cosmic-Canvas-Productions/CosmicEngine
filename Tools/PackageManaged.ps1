@@ -2,7 +2,9 @@
 # PackageRenderer.ps1 first. Test the files inside the actual archive.
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)] [string] $NativeKit,
+    [string] $NativeKit,
+    [switch] $Core,
+    [ValidateSet('Highline','Moonwake')] [string[]] $TemplatePacks,
     [string] $OutputDirectory = (& "$PSScriptRoot\Build\Path.ps1" Tests ("Starter-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
     [switch] $SkipGpu,
     [switch] $PackageOnly,
@@ -17,7 +19,10 @@ $source = Join-Path $root 'Samples\Games\Orbit'
 $meridian = Join-Path $root 'Samples\Games\Meridian'
 $kit = Join-Path $PSScriptRoot 'ManagedKit'
 $templates = Join-Path $root 'Templates'
-$native = (Get-Item -LiteralPath (Join-Path $NativeKit 'share\Cosmic\licenses')).FullName
+$native = if ($NativeKit) { (Get-Item -LiteralPath (Join-Path $NativeKit 'share\Cosmic\licenses')).FullName }
+          else { (Get-Item -LiteralPath "$managed/licenses").FullName }
+if (!$PSBoundParameters.ContainsKey('TemplatePacks') -and !$Core -and $Physics) { $TemplatePacks=@('Highline','Moonwake') }
+if (($null -ne $TemplatePacks) -and $TemplatePacks.Count -and !$Physics) { throw 'The selected template packs require physics.' }
 if (Test-Path -LiteralPath $OutputDirectory) { throw 'Choose a new directory for the starter and its checks.' }
 $out = (New-Item -ItemType Directory -Path $OutputDirectory).FullName
 $stage = Join-Path $out 'stage'
@@ -25,7 +30,8 @@ $extracted = Join-Path $out ('Extracted project ' + [char]0x03a9)
 $zip = Join-Path $out 'Cosmic-Managed-Windows-x64.zip'
 $notices = Join-Path $stage 'licenses'
 $project = Join-Path $stage 'Game'
-New-Item -ItemType Directory -Path $notices,$project | Out-Null
+New-Item -ItemType Directory -Path $notices | Out-Null
+if (!$Core) { New-Item -ItemType Directory -Path $project | Out-Null }
 function Assert-MatchingFiles([string] $First, [string] $Second) {
     if ((Get-FileHash -LiteralPath $First).Hash -ne (Get-FileHash -LiteralPath $Second).Hash) {
         throw "Files differ. Check the build and archive before using $Second"
@@ -48,18 +54,17 @@ foreach ($name in 'Cosmic.Player','Cosmic.Tools') {
 }
 $player = Join-Path $stage 'bin\Cosmic.Player\release'
 $tools = Join-Path $stage 'bin\Cosmic.Tools\release'
-foreach ($file in 'CosmicImport.exe','Cosmic.Authoring.dll','Cosmic.Transport.dll') {
+foreach ($file in 'CosmicImport.exe','Cosmic.Authoring.dll','Cosmic.UI.dll','Cosmic.Transport.dll') {
     Copy-Item -LiteralPath "$bin\Cosmic.Tools\release\$file" -Destination $tools
 }
 # The stdio executable reuses the CLI's dependency closure in the kit.
-foreach ($file in 'Cosmic.dll','Cosmic.Authoring.dll','Cosmic.Transport.dll','CosmicNative.dll') {
+foreach ($file in 'Cosmic.dll','Cosmic.Authoring.dll','Cosmic.UI.dll','Cosmic.Transport.dll','CosmicNative.dll') {
     Assert-MatchingFiles "$tools\$file" "$bin\Cosmic.MCP\release\$file"
 }
 foreach ($file in 'Cosmic.MCP.exe','Cosmic.MCP.dll','Cosmic.MCP.deps.json','Cosmic.MCP.runtimeconfig.json') {
     Copy-Item -LiteralPath "$bin\Cosmic.MCP\release\$file" -Destination $tools
 }
-if ($Physics) {
-    foreach ($projectName in 'Highline','Moonwake') {
+foreach ($projectName in $TemplatePacks) {
         $art = (New-Item -ItemType Directory -Path "$tools\Templates\$projectName").FullName
         $files = @("$projectName.gltf","$projectName.bin",'Celadon.png','Ripple.png','Spun.png','Stars.png')
         if ($projectName -eq 'Moonwake') { $files += 'Walnut.png' }
@@ -68,33 +73,41 @@ if ($Physics) {
             Assert-MatchingFiles $inputFile "$root\Samples\Games\$projectName\Assets\Source\$file"
             Copy-Item -LiteralPath $inputFile -Destination $art
         }
-    }
+        $scripts=if ($projectName -eq 'Moonwake') { 'Ferry.cs','Lantern.cs','Deck.cs' }
+                 else { 'Courier.cs','WalkingMotor.cs','Costume.cs','Signals.cs' }
+        foreach ($file in $scripts+@('Game.scene.json','Game.library.json')) {
+            $inputFile=Join-Path "$bin/Cosmic.Tools/release/Templates/$projectName" $file
+            $folder=if ($file.EndsWith('.cs')) { "$root/Samples/Games/$projectName" } else { "$root/Samples/Games/$projectName/Assets" }
+            Assert-MatchingFiles $inputFile "$folder/$file"
+            Copy-Item -LiteralPath $inputFile -Destination $art
+        }
 }
 foreach ($file in $common) { Assert-MatchingFiles "$player\$file" "$tools\$file" }
 foreach ($name in 'Cosmic.Player','Cosmic.Tools') {
     Assert-MatchingFiles "$stage\bin\$name\release\CosmicNative.dll" "$bin\$name\release\CosmicNative.dll"
 }
-Copy-Item -LiteralPath "$bin\Cosmic.Player\release\Orbit.dll" -Destination $player
 New-Item -ItemType Directory -Path "$player\Assets" | Out-Null
+Assert-MatchingFiles "$root\Engine\Renderer\Display.clut" "$bin\Cosmic.Player\release\Assets\Display.clut"
+Copy-Item -LiteralPath "$bin\Cosmic.Player\release\Assets\Display.clut" -Destination "$player\Assets"
+Copy-Item -LiteralPath "$kit\Project.ps1","$kit\NewGame.ps1","$kit\ExportGame.ps1","$kit\ImportAudio.ps1" -Destination $stage
+foreach ($guide in 'CharacterGames','GameLevels','Animation','Content','AssetRevisions','AudioGames','GameUI','OfflineRecording','Particles') {
+    Copy-Item -LiteralPath "$root/Documentation/$guide.md" -Destination $stage
+}
+New-Item -ItemType Directory -Path "$stage\Templates" | Out-Null
+Copy-Item -LiteralPath "$templates\Game.csproj.in","$templates\Move.cs.in" -Destination "$stage\Templates"
+if (!$Core) {
+Copy-Item -LiteralPath "$bin\Cosmic.Player\release\Orbit.dll" -Destination $player
 foreach ($file in 'Orbit.assets.json','Observatory.scene.json') {
     Assert-MatchingFiles "$source\$file" "$bin\Cosmic.Player\release\Assets\$file"
     Copy-Item -LiteralPath "$source\$file" -Destination "$player\Assets"
     Copy-Item -LiteralPath "$source\$file" -Destination $project
 }
-Assert-MatchingFiles "$root\Engine\Renderer\Display.clut" "$bin\Cosmic.Player\release\Assets\Display.clut"
-Copy-Item -LiteralPath "$bin\Cosmic.Player\release\Assets\Display.clut" -Destination "$player\Assets"
 Copy-Item -LiteralPath "$source\Orbit.cs" -Destination $project
 Copy-Item -LiteralPath "$templates\Game.csproj.in" -Destination "$project\Game.csproj"
-Copy-Item -LiteralPath "$kit\Play.cmd","$kit\PlayMeridian.cmd","$kit\Project.ps1","$kit\NewGame.ps1","$kit\ExportGame.ps1",
-                       "$kit\ImportAudio.ps1","$kit\README.md","$kit\AddMoon.json","$root\Documentation\GameLevels.md" -Destination $stage
-Copy-Item -LiteralPath "$root\Documentation\CharacterGames.md","$root\Documentation\Animation.md","$root\Documentation\Content.md" -Destination $stage
-Copy-Item -LiteralPath "$root\Documentation\AudioGames.md" -Destination $stage
-Copy-Item -LiteralPath "$root\Documentation\GameUI.md" -Destination $stage
-Copy-Item -LiteralPath "$root\Documentation\OfflineRecording.md" -Destination $stage
+Copy-Item -LiteralPath "$kit\Play.cmd","$kit\PlayMeridian.cmd","$kit\README.md","$kit\AddMoon.json" -Destination $stage
 $example = New-Item -ItemType Directory -Path "$stage\examples\Mica"
 Copy-Item -LiteralPath "$root\Tools\CharacterStudy\Mica.py","$root\Tools\CharacterStudy\Aster.py" -Destination $example.FullName
-New-Item -ItemType Directory -Path "$stage\Templates","$stage\Meridian\Compiled","$stage\Meridian\Assets\Source" | Out-Null
-Copy-Item -LiteralPath "$templates\Game.csproj.in","$templates\Move.cs.in" -Destination "$stage\Templates"
+New-Item -ItemType Directory -Path "$stage\Meridian\Compiled","$stage\Meridian\Assets\Source" | Out-Null
 Copy-Item -LiteralPath "$templates\Game.csproj.in" -Destination "$stage\Meridian\Game.csproj"
 Copy-Item -LiteralPath "$meridian\Meridian.cs","$meridian\Unlock.input.json","$meridian\Reset.input.json","$meridian\Alternate.bindings.json" -Destination "$stage\Meridian"
 Assert-MatchingFiles "$player\Cosmic.dll" "$bin\Meridian\release\Cosmic.dll"
@@ -118,8 +131,9 @@ if ($Physics) {
     Copy-Item -LiteralPath "$templates\Game.csproj.in" -Destination "$stage\MarbleRack\Game.csproj"
     Copy-Item -LiteralPath "$rack\Rack.cs","$rack\Game.scene.json" -Destination "$stage\MarbleRack"
 }
+}
 foreach ($file in 'Display.md','GLM.txt','SDL3.txt','SPIRV-Reflect.txt','VulkanMemoryAllocator.txt','yyjson.txt',
-                  'cgltf.txt','STB.txt','LICENSE_CC0') {
+                  'cgltf.txt','STB.txt','ufbx.txt','draco.txt','meshoptimizer.txt','TextureCodecs.txt','LICENSE_CC0') {
     Copy-Item -LiteralPath "$native\$file" -Destination $notices
 }
 
@@ -161,6 +175,10 @@ foreach ($file in $files) {
 }
 
 if ($PackageOnly) { Write-Host "Verified archive $zip"; return }
+if ($Core) {
+    & "$PSScriptRoot/TestEditableStarters.ps1" -Tools "$extracted/bin/Cosmic.Tools/release/Cosmic.Tools.exe" -Output "$out/Projects" -Render:(!$SkipGpu)
+    return
+}
 $script = Join-Path $extracted 'Project.ps1'
 $game = Join-Path $extracted 'Game'
 $tool = Join-Path $extracted 'bin\Cosmic.Tools\release\Cosmic.Tools'

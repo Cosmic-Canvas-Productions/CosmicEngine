@@ -1,0 +1,141 @@
+; FBX 7.4.0 project file
+; A controller drives a bone and a shape by property connection.
+; The controller and bone use different Euler orders. No exported normals.
+FBXHeaderExtension: {
+    FBXHeaderVersion: 1003
+    FBXVersion: 7400
+}
+GlobalSettings: {
+    Properties70: {
+        P: "UnitScaleFactor", "double", "Number", "",100
+    }
+}
+Objects: {
+    Geometry: 1, "Geometry::Sail", "Mesh" {
+        Vertices: *12 { a: 0,0,0,1,0,0,1,1,0,0,1,0 }
+        PolygonVertexIndex: *4 { a: 0,1,2,-4 }
+    }
+    Model: 2, "Model::Sail", "Mesh" {
+        Version: 232
+    }
+    Model: 6, "Model::Control", "Null" {
+        Version: 232
+        Properties70: {
+            P: "RotationOrder", "enum", "", "",1
+            P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,0
+        }
+    }
+    Model: 9, "Model::Mast", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "RotationOrder", "enum", "", "",4
+            P: "RotationActive", "bool", "", "",1
+            P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,0
+        }
+    }
+    Geometry: 11, "Geometry::Bend", "Shape" {
+        Version: 100
+        Indexes: *2 { a: 2,2 }
+        Vertices: *6 { a: 0,0,0.125,0.25,0,0.125 }
+    }
+    Geometry: 12, "Geometry::Gust", "Shape" {
+        Version: 100
+        Indexes: *1 { a: 3 }
+        Vertices: *3 { a: 0,0,-0.5 }
+    }
+    Deformer: 20, "Deformer::Billow", "BlendShape" {
+        Version: 100
+    }
+    Deformer: 21, "SubDeformer::Driven", "BlendShapeChannel" {
+        Version: 100
+        DeformPercent: 0
+    }
+    Deformer: 22, "SubDeformer::Unused", "BlendShapeChannel" {
+        Version: 100
+        DeformPercent: 0
+    }
+    Deformer: 30, "Deformer::Mast", "Skin" {
+        Version: 101
+    }
+    Deformer: 31, "SubDeformer::Mast", "Cluster" {
+        Version: 100
+        Indexes: *4 { a: 0,1,2,3 }
+        Weights: *4 { a: 1,1,1,1 }
+        Transform: *16 { a: 1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1 }
+        TransformLink: *16 { a: 1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1 }
+    }
+    AnimationStack: 100, "AnimStack::Billow", "" {
+        Properties70: {
+            P: "LocalStart", "KTime", "Time", "",-23093079000
+            P: "LocalStop", "KTime", "Time", "",23093079000
+        }
+    }
+    AnimationLayer: 101, "AnimLayer::Turn", "" {
+        Properties70: {
+            P: "Weight", "Number", "", "A",100
+            P: "BlendMode", "enum", "", "",0
+        }
+    }
+    AnimationLayer: 102, "AnimLayer::Wind", "" {
+        Properties70: {
+            P: "Weight", "Number", "", "A",60
+            P: "BlendMode", "enum", "", "",0
+        }
+    }
+    AnimationCurveNode: 111, "AnimCurveNode::Turn", "" {
+        Properties70: {
+            P: "d|X", "Number", "", "A",0
+            P: "d|Y", "Number", "", "A",20
+            P: "d|Z", "Number", "", "A",0
+        }
+    }
+    AnimationCurve: 211, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *3 { a: -23093079000,0,23093079000 }
+        KeyValueFloat: *3 { a: -25,115,70 }
+        KeyAttrFlags: *3 { a: 4,4,4 }
+        KeyAttrDataFloat: *12 { a: 0,0,0,0,0,0,0,0,0,0,0,0 }
+        KeyAttrRefCount: *3 { a: 1,1,1 }
+    }
+    AnimationCurveNode: 112, "AnimCurveNode::Wind", "" {
+        Properties70: {
+            P: "d|X", "Number", "", "A",0
+            P: "d|Y", "Number", "", "A",0
+            P: "d|Z", "Number", "", "A",0
+        }
+    }
+    AnimationCurve: 212, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *3 { a: -23093079000,-11546539500,23093079000 }
+        KeyValueFloat: *3 { a: 0,45,-35 }
+        KeyAttrFlags: *3 { a: 4,4,4 }
+        KeyAttrDataFloat: *12 { a: 0,0,0,0,0,0,0,0,0,0,0,0 }
+        KeyAttrRefCount: *3 { a: 1,1,1 }
+    }
+}
+Connections: {
+    C: "OO",1,2
+    C: "OO",2,0
+    C: "OO",6,0
+    C: "OO",9,0
+    C: "OO",20,1
+    C: "OO",21,20
+    C: "OO",22,20
+    C: "OO",11,21
+    C: "OO",12,21
+    C: "OO",30,1
+    C: "OO",31,30
+    C: "OO",9,31
+    C: "OO",101,100
+    C: "OO",102,100
+    C: "OO",111,101
+    C: "OO",112,102
+    C: "OP",211,111,"d|X"
+    C: "OP",212,112,"d|Z"
+    C: "OP",111,6,"Lcl Rotation"
+    C: "OP",112,6,"Lcl Rotation"
+    C: "PP",6,"Lcl Rotation",9,"Lcl Rotation"
+    C: "PP",6,"Lcl Rotation",21,"DeformPercent"
+}

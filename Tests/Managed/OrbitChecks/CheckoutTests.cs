@@ -14,6 +14,15 @@ internal static partial class Checks
     private sealed class LocalHistory
     {
         private readonly string origin;
+        internal static string Client()
+        {
+            string primary=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"Git","cmd","git.exe");
+            if (File.Exists(primary)) return primary;
+            string? other=Environment.GetEnvironmentVariable("COSMIC_GIT_EXECUTABLE");
+            if (other!=null && Path.IsPathFullyQualified(other) && File.Exists(other)) return other;
+            return (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
+                .Where(Path.IsPathFullyQualified).Select(path=>Path.Combine(path,"git.exe")).First(File.Exists);
+        }
         internal LocalHistory(string newGame)
         {
             if (Path.Exists(newGame)) throw new IOException("A new game directory is required.");
@@ -21,7 +30,7 @@ internal static partial class Checks
         }
         private async Task<string> Run(string root,params string[] args)
         {
-            var exe=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"Git","cmd","git.exe");
+            var exe=Client();
             var child=new ProcessStartInfo(exe){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=root,
                 RedirectStandardOutput=true,RedirectStandardInput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8};
             foreach (string key in child.Environment.Keys.Where(k=>k.StartsWith("GIT_",StringComparison.OrdinalIgnoreCase)).ToArray())
@@ -66,8 +75,72 @@ internal static partial class Checks
             Directory.CreateDirectory(Path.Combine(checkout,"Library"));
             File.WriteAllText(Path.Combine(checkout,"Library/known-test.txt"),"Generated fixture");
             await Run(checkout,"add","-f","--","Library/known-test.txt");
+            File.AppendAllText(Path.Combine(checkout,"Library/known-test.txt")," · edited again");
             File.WriteAllText(Path.Combine(checkout,"Scripts/Optional.cs"),"// New game input");
         }
+        internal async Task EmptyBranch(string relative)
+        {
+            if (Path.Exists(Path.Combine(origin,".git"))) throw new IOException("Expected an unused repository.");
+            await Run(origin,"init","--template=","--initial-branch=portability",".");
+            var folder=Path.Combine(origin,relative,"Scripts");
+            File.WriteAllText(Path.Combine(folder,"One.cs"),"// Indexed");
+            File.WriteAllText(Path.Combine(folder,"Two.cs"),"// Removed");
+            await Run(origin,"add","--",relative+"/Scripts/One.cs",relative+"/Scripts/Two.cs");
+            File.AppendAllText(Path.Combine(folder,"One.cs")," then changed");
+            File.Move(Path.Combine(folder,"Two.cs"),Path.Combine(folder,"Three.cs"));
+            // Prove no external clean driver is needed to inspect this file.
+            File.WriteAllText(Path.Combine(origin,".gitattributes"),"*.cs filter=inactive-test");
+            await Run(origin,"config","filter.inactive-test.clean","missing-cosmic-test-driver");
+            await Run(origin,"config","filter.inactive-test.required","true");
+            File.WriteAllText(Path.Combine(origin,"Outside.txt"),"Must not appear under the nested project.");
+        }
+    }
+
+    private static int UnbornRepository(string output)
+    {
+        if (Path.Exists(output)) throw new IOException("Use a fresh portability directory.");
+        Directory.CreateDirectory(output);
+        string At(string name)=>Path.Combine(output,name);
+        const string relative="Nested Ω";
+        string repo=At("Repository"),game=Path.Combine(repo,relative);
+        var history=new LocalHistory(repo);
+        Directory.CreateDirectory(repo);
+        GameWorkspace.NewStudioProject(game,"Nested",chartDensity:0,camera:true);
+        history.EmptyBranch(relative).GetAwaiter().GetResult();
+        string proof=ProjectProof(Path.Combine(repo,".git"));
+        string? original=Environment.GetEnvironmentVariable("COSMIC_GIT_EXECUTABLE");
+        string alternate=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"Git","bin","git.exe");
+        Environment.SetEnvironmentVariable("COSMIC_GIT_EXECUTABLE",File.Exists(alternate) ? alternate : LocalHistory.Client());
+        try
+        {
+            return Program.Launch(["--project",game,"--trust-project","--raster","--cache",At("Cache"),
+                "--profile",At("Profile"),"--check",At("Evidence"),"--no-user-packages"],async host=>
+            {
+                var s=host.Session;
+                var packages=host.Packages;
+                var store=packages.Store(PackageScope.Engine);
+                var plan=await packages.Preview(PackageScope.Engine,new("add","com.cosmic.git","*",new(SourceKind.Kit)),false,s.Token);
+                await packages.Apply(plan.Token,s.Token);
+                await packages.Decide(PackageScope.Engine,store.ReviewExecution("com.cosmic.git"),Permission.Editor,s.Token);
+                Require(host.Extensions.RepositoryKeys.Length==1,"No Git provider. "+host.Extensions.Diagnostics);
+                host.Invoke("health");
+                await Until(()=>!host.Health.Busy && host.Health.Last!=null,"Missing project overview.");
+                await host.Health.Inspect(true);
+                var result=host.Health.LastRepository!;
+                File.WriteAllText(At("Unborn.json"),JsonSerializer.Serialize(result,Json));
+                Require(result.Reference=="No commits yet" && result.Tracked==2 && result.Recent.Length==0 &&
+                    result.Changes.Length==2 && result.Changes.All(f=>f.Status=="Staged addition") &&
+                    result.WorkingTree is {} work && work.Any(f=>f.Path=="Scripts/One.cs" && f.Status=="Unstaged change") &&
+                    work.Any(f=>f.Path=="Scripts/Two.cs" && f.Status=="Unstaged removal") &&
+                    work.Any(f=>f.Path=="Scripts/Three.cs" && f.Status=="Untracked") && work.All(f=>f.Path!="Outside.txt"),
+                    "Git sides, client selection or subproject scope were conflated.");
+                Require(proof==ProjectProof(Path.Combine(repo,".git")),"Git inspection wrote repository internals.");
+                await Flush();
+                StudioWindow.Capture(host.Shell,At("Git.png"));
+                Console.WriteLine("Passed alternate Git path, unborn branch, filter exclusion, nested scope, staged, unstaged and untracked paths");
+            });
+        }
+        finally {Environment.SetEnvironmentVariable("COSMIC_GIT_EXECUTABLE",original);}
     }
 
     private static async Task<int> CheckoutTests(string repo,string output)
@@ -98,7 +171,7 @@ internal static partial class Checks
         string index=ProjectProof(Path.Combine(checkout,".git"));
         using var limit=new CancellationTokenSource(TimeSpan.FromMinutes(3));
         string[] options=[Assembly.GetExecutingAssembly().Location,"--checkout-host",output,"--project",checkout,
-            "--trust-project","--raster","--cache",Path.Combine(repo,"out","Phase3","Cache"),"--validation",
+            "--trust-project","--raster","--cache",At("Cache"),"--validation",
             "--stdio","--mcp-read-only","--allow-source-read","--allow-repository-read","--no-user-packages",
             "--profile",store.Profile,"--check",At("Evidence")];
         await using var a=await AgentDriver.Connect("dotnet",options,output,limit.Token);
@@ -121,7 +194,8 @@ internal static partial class Checks
         var entry=await a.Call("studio_repository",new{provider});
         a.Save("Index",new{inventory,entry,proof,before,index});
         Require(StringOf(entry,"revision")==head && entry.GetProperty("total").GetInt32()==2 &&
-            entry.GetProperty("changed").GetInt32()==1,"Repository result mismatch.");
+            entry.GetProperty("changed").GetInt32()==1 && entry.GetProperty("unstaged").GetInt32()>=1 &&
+            entry.GetProperty("untracked").GetInt32()>=1,"Repository result mismatch.");
         Require(before==ProjectProof(checkout,true) && index==ProjectProof(Path.Combine(checkout,".git")),
             "Comparison modified shared files or internal Git files.");
         Console.WriteLine("Passed cold restore, explicit trust, Git provider, independent staged output and missing input, unchanged index and read-only MCP pages.");
@@ -150,6 +224,8 @@ internal static partial class Checks
             var review=host.Health.LastRepository!;
             File.WriteAllText(At("Review.json"),JsonSerializer.Serialize(review,Json));
             Require(review.Findings.Length==2 && review.Recent.Single().Contains("Portable game inputs") &&
+                review.WorkingTree is {} local && local.Any(f=>f.Path=="Library/known-test.txt" && f.Status=="Unstaged change") &&
+                local.Any(f=>f.Path=="Scripts/Optional.cs" && f.Status=="Untracked") &&
                 review.Findings.Select(x=>x.Subject).Order().SequenceEqual(["Library/known-test.txt","Scripts/Optional.cs"]),
                 "Provider missed ownership issues. "+JsonSerializer.Serialize(review.Findings));
             await Flush();

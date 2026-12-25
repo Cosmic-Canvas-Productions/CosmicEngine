@@ -130,8 +130,6 @@ internal sealed partial class GameWorkspace
             name.Equals("Start",StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Choose a level name of 1–80 characters other than Start");
         _=Utf8.GetByteCount(name);
-        if (rename==null && Animation is {Slots:0})
-            throw new InvalidOperationException("Set animation.slots in Game.cosmicproject and reopen before adding levels");
         var edit=tools.EditLevels(Id,revision,version);
         using var lease=Lease();
         CheckLevelRoot(edit.Index);
@@ -159,7 +157,7 @@ internal sealed partial class GameWorkspace
             entries.Add(new(id,name));
         }
 
-        var (next,bytes)=LevelLibrary.Encode(AssetRoot,entries.ToArray());
+        var (next,bytes)=LevelLibrary.Encode(AssetRoot,entries.ToArray(),edit.Index);
         DiskScene? previous=null;
         if (edit.Index!=null)
         {

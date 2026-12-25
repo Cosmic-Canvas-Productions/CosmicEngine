@@ -23,7 +23,7 @@
 extern "C" {
 #endif
 
-#define COSMIC_PHYSICS_VERSION 4u
+#define COSMIC_PHYSICS_VERSION 5u
 typedef struct CosmicPhysics CosmicPhysics;
 
 enum CosmicPhysicsResult {
@@ -35,7 +35,35 @@ enum CosmicPhysicsResult {
     COSMIC_PHYSICS_CLOSED = 5
 };
 
-typedef struct CosmicQuaternion { float x, y, z, w; } CosmicQuaternion;
+// Multiple caches can be exhausted by the same update. Required is a
+// lower bound, or zero when the solver only reports an overflow flag.
+// Tick is the attempted update, or the sampled tick for read-only queries.
+enum CosmicPhysicsBudget {
+    COSMIC_BUDGET_BODIES = 1u<<0,
+    COSMIC_BUDGET_COMMANDS = 1u<<1,
+    COSMIC_BUDGET_BODY_PAIRS = 1u<<2,
+    COSMIC_BUDGET_MANIFOLDS = 1u<<3,
+    COSMIC_BUDGET_CONSTRAINTS = 1u<<4,
+    COSMIC_BUDGET_RAW_EVENTS = 1u<<5,
+    COSMIC_BUDGET_EVENTS = 1u<<6,
+    COSMIC_BUDGET_RESTING_PAIRS = 1u<<7,
+    COSMIC_BUDGET_COMPOUND_PAIRS = 1u<<8,
+    COSMIC_BUDGET_SENSOR_PAIRS = 1u<<9,
+    COSMIC_BUDGET_CHARACTER_HITS = 1u<<10,
+    COSMIC_BUDGET_JOINTS = 1u<<11,
+    COSMIC_BUDGET_LAYER_PROFILES = 1u<<12
+};
+
+typedef struct CosmicPhysicsBudgetInfo {
+    uint64_t tick;
+    uint32_t exhausted;         // CosmicPhysicsBudget flags
+    uint32_t capacity;          // first exhausted budget in flag order
+    uint64_t required;
+    uint32_t pairLimit;         // configured maxPairs on solver overflow
+    uint32_t constraintLimit;   // configured maxConstraints on solver overflow
+    uint32_t terminal;          // close this world before continuing
+    uint32_t reserved;
+} CosmicPhysicsBudgetInfo;
 
 typedef struct CosmicPhysicsSettings {
     uint32_t version;
@@ -55,7 +83,7 @@ typedef struct CosmicBody {
     uint32_t motion;
     uint32_t shape;
     uint32_t flags;
-    uint32_t layer;             // 0..7
+    uint32_t layer;             // 0..31
     uint32_t mask;              // each side must include the other's layer
     CosmicVector3 size;
     CosmicVector3 position;
@@ -69,6 +97,11 @@ typedef struct CosmicBody {
     float angularDamping;
     float gravityFactor;
     uint32_t reserved;
+    const CosmicBodyGeometry* geometry; // borrowed for cosmic_physics_open only
+    // Restore a saved pose with joints relative to its original placement.
+    // Leave all seven values zero to use position and rotation above.
+    CosmicVector3 referencePosition;
+    CosmicQuaternion referenceRotation;
 } CosmicBody;
 
 typedef struct CosmicPhysicsStamp {
@@ -107,9 +140,26 @@ enum CosmicPhysicsOp {
     COSMIC_ANGULAR_VELOCITY = 6,
     COSMIC_KINEMATIC_TARGET = 7,
     COSMIC_SUSPEND = 8,          // leave the broad phase and park at a pose
-    COSMIC_RESUME = 9            // reinsert a suspended slot at rest at a pose
+    COSMIC_RESUME = 9,           // reinsert a suspended slot at rest at a pose
+    COSMIC_DRIVE_KINEMATIC = 10, // drive a dynamic slot to a pose. Hold until release.
+    COSMIC_RELEASE_DYNAMIC = 11, // resume dynamics with the last commanded velocities
+    COSMIC_RESTORE_DRIVE = 12,  // restore driven momentum following a resume. See below.
+    COSMIC_RESTORE_MOTION = 13, // restore dynamic momentum following a resume.
+    COSMIC_FORCE_AT = 14,       // world force applied at the point in rotation.xyz
+    COSMIC_IMPULSE_AT = 15      // world impulse applied at the point in rotation.xyz
 };
 
+// Initial solver flag for restoring a driven dynamic slot. Keep it out of
+// authored scene flags. Initial velocities become the release velocities.
+enum { COSMIC_RESTORE_DRIVEN = 1u << 24 };
+
+// FORCE_AT and IMPULSE_AT use rotation.xyz as a world point and rotation.w zero.
+// DRIVE_KINEMATIC uses the same limits and units as KINEMATIC_TARGET.
+// RELEASE_DYNAMIC takes no payload. Forces and velocity overrides may follow.
+// For a pooled continuation, RESTORE_DRIVE (driven) or RESTORE_MOTION
+// (dynamic) follows RESUME. Supply the saved
+// linear velocity in value and angular velocity in rotation.xyz with w zero.
+// A restored drive holds unless a new target or release follows that tick.
 typedef struct CosmicPhysicsCommand {
     uint32_t slot;              // index in this world's original body array
     uint32_t op;
@@ -145,7 +195,7 @@ typedef struct CosmicRayHit {
     uint32_t sensor;
 } CosmicRayHit;
 
-// Predict one fixed tick of an upright, Y-up capsule. The position is
+// Predict one fixed tick of a capsule aligned with up. The position is
 // the midpoint between its two cap centres. Velocity includes any gravity,
 // jump and platform motion requested by the caller, in metres per second.
 typedef struct CosmicCapsuleMove {
@@ -158,6 +208,10 @@ typedef struct CosmicCapsuleMove {
     float slopeDegrees;
     float stepUp;
     float snapDown;
+    CosmicVector3 up;             // unit vector, world space
+    uint32_t includeDynamic;      // 0 or 1. Dynamic bodies can block or support the capsule.
+    uint32_t maxHits;             // 0 uses 256. Up to 4096 contacts per narrow-phase pass.
+    uint32_t reserved;
 } CosmicCapsuleMove;
 
 enum CosmicSupport {
@@ -177,6 +231,11 @@ typedef struct CosmicCapsuleResult {
     uint32_t reserved;
     CosmicVector3 surfaceVelocity;
     uint32_t reserved2;
+    uint64_t dynamicBody;        // strongest closing dynamic contact, or zero
+    CosmicVector3 dynamicPoint;   // world contact point on that body
+    float closingSpeed;          // m/s relative to that point
+    CosmicVector3 dynamicNormal;  // out of that body, towards the capsule
+    uint32_t dynamicSupport;      // the reported support is dynamic
 } CosmicCapsuleResult;
 
 // Cast a convex primitive at a fixed orientation. An exactly zero
@@ -211,6 +270,8 @@ COSMIC_PHYSICS_API const char* cosmic_physics_error(void);
 // also reports its zero-based position in the batch, otherwise UINT32_MAX.
 COSMIC_PHYSICS_API uint64_t cosmic_physics_error_object(void);
 COSMIC_PHYSICS_API uint32_t cosmic_physics_error_command(void);
+// Returns zeroed fields when the last operation did not fail for capacity.
+COSMIC_PHYSICS_API void cosmic_physics_error_budget(CosmicPhysicsBudgetInfo* result);
 
 // A world reserves its body slots from open to close. Membership in
 // the collision world can change on a fixed tick. Body IDs and slots
@@ -221,9 +282,10 @@ COSMIC_PHYSICS_API int32_t cosmic_physics_open(const CosmicPhysicsSettings* sett
                                                uint32_t count, CosmicPhysics** world, CosmicPhysicsFrame* initial);
 COSMIC_PHYSICS_API void cosmic_physics_close(CosmicPhysics* world);
 
-// Validate the entire command batch before applying any of it. Forces
-// and impulses apply at the centre of mass. Kinematics hold their pose
-// unless given a target. A successful step advances exactly one tick.
+// Validate the full batch before applying any command. FORCE and IMPULSE
+// act at the centre of mass. FORCE_AT and IMPULSE_AT act at a world point.
+// Kinematics hold their pose unless given a target. Release a driven body
+// before applying any forces. Success advances exactly one fixed tick.
 // Suspend or resume must be the first command on the slot. Supply a
 // world position and a unit quaternion. Both reset motion. Suspension
 // excludes every later command on the slot this tick. Resumed dynamics
@@ -273,11 +335,10 @@ COSMIC_PHYSICS_API int32_t cosmic_physics_query_all(CosmicPhysics* world, Cosmic
                                                    const CosmicShapeQuery* query, CosmicShapeHit* hits,
                                                    uint32_t capacity, uint32_t* total);
 
-// A read-only move against solid static and kinematic bodies selected by
-// the layer mask. Ignores dynamic bodies and sensors. No impulse, body
-// registration or implicit time advance. Keep input and output disjoint.
-// If a move visits more than 64 potential obstacles, fail with CAPACITY
-// rather than returning a truncated contact set. Errors leave output intact.
+// A read-only move against masked solids. Sensors are excluded. Dynamic
+// response is opt-in. Applying an impulse, advancing a platform and moving
+// a character are separate commands. Keep input and output disjoint.
+// If a pass would drop contacts, fail with CAPACITY. Errors leave output intact.
 COSMIC_PHYSICS_API int32_t cosmic_physics_test_move(CosmicPhysics* world, CosmicPhysicsStamp expected,
                                                    const CosmicCapsuleMove* move, CosmicCapsuleResult* result);
 

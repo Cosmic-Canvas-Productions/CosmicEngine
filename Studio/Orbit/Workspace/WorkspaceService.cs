@@ -48,9 +48,23 @@ internal sealed class WorkspaceService : IDisposable
         s=host.Session;
         timer.Tick+=(_,_)=>{timer.Stop();s.Try(Flush);};
         Dock.Changed+=Schedule;
+        s.InspectorScopeSaved+=SavedDocument;
         Observe(host.Scene);
         Observe(host.Game);
         Observe(host.Inspector);
+    }
+    // Carry locks forward on a save of this live document, including the
+    // inactive arrangements. Opening a different file never runs this path.
+    private void SavedDocument(string before,string after)
+    {
+        void Rebind(SavedLayout layout)
+        {
+            foreach (var (id,state) in layout.Panels.ToArray())
+                if (state.LockScope==before) layout.Panels[id]=state with {LockScope=after};
+        }
+        foreach (var layout in work.Copies.Values) Rebind(layout);
+        if (undo!=null) Rebind(undo);
+        Schedule();
     }
     private void Observe(IDisposable owner)
     {
@@ -144,7 +158,7 @@ internal sealed class WorkspaceService : IDisposable
         Pane panel;
         if (instance && pieces[0] is "scene" or "game")
         {
-            var view=new WorldView(s,host.Queue,id,pieces[0]=="game");
+            var view=new WorldView(s,host.Queue,id,pieces[0]=="game",host.ProjectPane);
             if (!view.Game) host.SelectionContext(view.Area,id);
             panel=new(id,(view.Game ? "Game " : "Scene ")+pieces[1],view.Game ? "game" : "cube",view.Root,Owner:view);
         }
@@ -344,6 +358,7 @@ internal sealed class WorkspaceService : IDisposable
     {
         timer.Stop();
         Dock.Changed-=Schedule;
+        s.InspectorScopeSaved-=SavedDocument;
         host.Screens.Changed-=DisplaysChanged;
         if (ready && !safe) s.Try(Flush);
         disposed=true;

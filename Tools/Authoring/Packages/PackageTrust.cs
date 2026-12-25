@@ -32,7 +32,7 @@ internal sealed partial class PackageStore
         Walk(item);
         return ids.Order(StringComparer.Ordinal).Select(id=>graph[id]).ToArray();
     }
-    private static string Authority(PackageSet set,Locked item)
+    internal static string Authority(PackageSet set,Locked item)
         =>Data.Fingerprint(new {Profile=ReleaseProfile.Current,Graph=Closure(set,item)});
     internal ExecutionRequest ReviewExecution(string id,CancellationToken cancel=default)
     {

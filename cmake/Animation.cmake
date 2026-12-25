@@ -1,5 +1,6 @@
 add_library(CosmicAnimation STATIC
-    Engine/Animation/Rig.hpp Engine/Animation/Rig.cpp)
+    Engine/Animation/Rig.hpp Engine/Animation/Rig.cpp
+    Engine/Animation/WeightCurves.hpp Engine/Animation/WeightCurves.cpp)
 add_library(Cosmic::Animation ALIAS CosmicAnimation)
 target_link_libraries(CosmicAnimation PUBLIC CosmicCore "$<BUILD_INTERFACE:glm::glm>")
 target_compile_definitions(CosmicAnimation PUBLIC GLM_FORCE_DEPTH_ZERO_TO_ONE)
@@ -11,4 +12,9 @@ if(COSMIC_BUILD_TESTS)
     cosmic_warnings(CosmicRigTests)
     add_test(NAME animation.rig COMMAND CosmicRigTests)
     set_tests_properties(animation.rig PROPERTIES TIMEOUT 90 LABELS cpu)
+    add_executable(CosmicWeightCurveTests Tests/Content/FbxMorphCurves.cpp)
+    target_link_libraries(CosmicWeightCurveTests PRIVATE Cosmic::Animation)
+    cosmic_warnings(CosmicWeightCurveTests)
+    add_test(NAME animation.weight-curves COMMAND CosmicWeightCurveTests)
+    set_tests_properties(animation.weight-curves PROPERTIES TIMEOUT 90 LABELS cpu)
 endif()

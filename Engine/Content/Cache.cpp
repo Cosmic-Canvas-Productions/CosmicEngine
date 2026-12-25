@@ -72,6 +72,7 @@ uint64_t publish(const Library& library, const fs::path& recipe, const fs::path&
 
 uint64_t Library::saveCacheNew(const fs::path& recipe, const fs::path& directory, std::stop_token stop) const {
     checkStop(stop);
+    require(!motion(),"Animated libraries must retain their motion and cannot prime a geometry-only cache");
     require(!stats().packed && recipe.extension() == ".json" && !files().empty() &&
             files().front().path == pathToUtf8(recipe.filename()),"Expected the original source recipe");
     const auto path = fs::absolute(recipe);
@@ -129,7 +130,8 @@ LibraryPtr Loader::openCached(const fs::path& input, const fs::path& directory, 
         }
     }
     if (!result) result = openSource(path,{},stop);
-    if (report.state != CacheState::Hit && report.state != CacheState::Unavailable) {
+    if (result->motion()) report.state=CacheState::Disabled;
+    if (!result->motion() && report.state != CacheState::Hit && report.state != CacheState::Unavailable) {
         try {
             report.writtenBytes = publish(*result,path,directory,file,stop);
         } catch (const std::exception&) {

@@ -1,8 +1,10 @@
 #include "ContentFixture.hpp"
+#include <Content/LevelAssets.hpp>
 
 #include <Core/Diagnostics.hpp>
 #include <Scene/Session.hpp>
 #include <Platform/PublishFile.hpp>
+#include <Platform/FilePath.h>
 
 #include <cmath>
 #include <cstring>
@@ -19,7 +21,8 @@ void checkGeometry(const cc::Library& lib) {
     const auto& bounds = lib.meshes()[0].bounds;
     check(bounds.lower == glm::vec3(-1,-1,0) && bounds.upper == glm::vec3(1,1,0),
           "Incorrect bounds for indexed vertices");
-    check(lib.meshes()[0].cookedBytes()+2*1024*2 == lib.stats().cookedBytes,
+    check(lib.meshes()[0].cookedBytes()+2*1024*2+lib.material(1)->data->native.bytes()+
+          lib.material(2)->data->native.bytes() == lib.stats().cookedBytes,
           "Wrong mesh or pixel byte counts");
     check(m.vertices.size() == 6 && m.indices.size() == 6 && m.sections.size() == 2 &&
           m.sections[0].firstIndex == 0 && m.sections[1].firstIndex == 3 && m.sections[1].indexCount == 3,
@@ -151,6 +154,19 @@ void cutoutColors() {
     Fixture f;
     write(f.root/f.texture,image(maskPink));
     const auto pink=f.create();
+    // Above-one masks are legal. Keeping the exact threshold matters for
+    // both fully opaque texels and blends into another animation.
+    write(f.source/"Panel.gltf",change(model(),R"("alphaCutoff":0.2)",R"("alphaCutoff":1.25)"));
+    const auto maskedLibrary=cc::Library::open(f.recipe,pink);
+    const auto packed=f.root/"AboveOne.cpack";
+    maskedLibrary->saveNew(packed);
+    check(maskedLibrary->material(1)->data->cutoff==1.25f &&
+          cc::Library::open(packed)->material(1)->data->cutoff==1.25f,
+          "The packed material clamped a legal cutoff");
+    const auto profile=maskedLibrary->material(1)->data->profile;
+    check(!profile.valid(-1,false) && !profile.valid(std::numeric_limits<float>::infinity(),false) &&
+          !profile.valid(std::numeric_limits<float>::quiet_NaN(),false),"Accepted a malformed mask");
+    write(f.source/"Panel.gltf",model());
     write(f.source/f.texture,image(maskDark));
     const auto dark=cc::Library::open(f.recipe,pink);
     const auto& base=pink->material(1)->data->color;
@@ -191,16 +207,9 @@ void largeImageReload() {
     Fixture f;
     const auto source = f.create();
     const auto path = f.source/f.texture;
-    // A valid 1 MiB PNG text chunk immediately before IEND forces a
-    // chunk boundary. Both images have the same encoded length.
-    auto large = [](const auto& pixels) {
-        auto png = image(pixels);
-        std::string text("\0\x10\0\0tEXtNote\0",13);
-        text.append(1'048'571,' ');
-        text.append("\x95\xab\x51\xec",4);
-        png.insert(png.size()-12,text);
-        return png;
-    };
+    // Both images exceed the heap snapshot threshold and have the same
+    // length. Preserve the old view even across a same-timestamp edit.
+    auto large = [](const auto& pixels) { return annotatedImage(pixels,17); };
     const auto paint = large(blue);
     write(path,paint);
     const auto first = cc::Library::open(f.recipe,source);
@@ -232,6 +241,14 @@ void largeImageReload() {
     partial[partial.size()-17] ^= 1;
     write(path,partial);
     reject([&] { (void)cc::Library::open(f.recipe,changed); });
+    const auto& original=same->material(1)->data->native.maps[0].encoded;
+    const auto& updated=changed->material(1)->data->native.maps[0].encoded;
+    const auto intact=[](const auto& image,std::string_view expected) {
+        return image.digest()==cc::Digest::compute(expected) &&
+            std::string_view(reinterpret_cast<const char*>(image.data()),image.size())==expected;
+    };
+    check(intact(original,paint) && intact(updated,large(red)),
+          "A rejected edit changed an accepted image or its digest");
 }
 
 void composition() {
@@ -301,7 +318,8 @@ void composition() {
           shared->mesh(1)->origin.files != shared->mesh(2)->origin.files &&
           shared->mesh(1)->materials != shared->mesh(2)->materials &&
           shared->material(1)->data == shared->material(3)->data &&
-          shared->stats().chartBytes == 2*shared->mesh(1)->charts->bytes(),
+          shared->stats().chartBytes == shared->mesh(1)->charts->bytes() &&
+          shared->stats().resourceBytes+shared->stats().chartBytes==shared->stats().payloadBytes,
           "Duplicate work or lost identity on shared layers and geometry");
     const auto compact = f.root/"Shared.cpack";
     shared->saveNew(compact);
@@ -312,6 +330,8 @@ void composition() {
           offline->material(1)->data == offline->material(3)->data &&
           offline->mesh(2)->storage == cc::Storage{0,0} && offline->material(4)->storage == cc::Storage{1,1} &&
           offline->stats().payloadBytes == shared->stats().payloadBytes &&
+          offline->stats().resourceBytes == shared->stats().resourceBytes &&
+          offline->stats().chartBytes == shared->stats().chartBytes &&
           offline->stats().payloadBytes*2 == offline->stats().cookedBytes &&
           offline->stats().geometryStreams == 1 && offline->stats().pixelStreams == 2,
           "Shared payload expanded or changed in the pack");
@@ -356,6 +376,29 @@ void liveAddition() {
         check(read(f.recipe) == prior && read(f.scene) == authored && !fs::exists(target) &&
               !fs::exists(f.directory/mount),"Staging affected live project files");
     };
+    // Managed Studio can create a staging tree deeper than MAX_PATH.
+    // Verify the ordinary project path and retain unexpected-child checks.
+    {
+        const auto deepRoot=pending/"Long staging";
+        const auto parent=deepRoot/std::string(88,'a')/std::string(88,'b')/std::string(88,'c');
+        const auto folder=parent/mount;
+        fs::create_directories(cosmic::platform::fileIoPath(parent,true));
+        auto deep=loader.stageSource(f.recipe,first,f.original,folder);
+        loader.verifyAddition(f.recipe,first,deep.library,folder);
+        const auto packed=parent/"Long.cpack";
+        const auto indexPath=parent/"Long.cindex";
+        const std::array scenes{parent/"Long.scene.json"};
+        fs::copy_file(f.scene,cosmic::platform::fileIoPath(scenes.front()));
+        cc::StreamPack::saveGame(*first,packed,indexPath,scenes);
+        (void)cc::StreamPack::open(packed,indexPath,first->stats().resourceCapacity);
+        const auto restored=loader.open(packed);
+        check(restored->stats().packed && restored->digest()==first->digest(),"Long-path pack changed its source");
+        check(cc::Digest::readFile(folder/"Panel.gltf",model().size())==cc::Digest::compute(model()),
+              "Long-path verification changed the source file");
+        fs::create_directory(cosmic::platform::fileIoPath(folder/"Unexpected",true));
+        reject([&] { loader.verifyAddition(f.recipe,first,deep.library,folder); });
+        fs::remove_all(cosmic::platform::fileIoPath(deepRoot,true));
+    }
     reject([&] { loader.stageSource(f.recipe,{},f.original,target); });
     reject([&] { loader.stageSource(f.recipe,first,f.original,f.directory/mount); });
     reject([&] { loader.stageSource(f.recipe,first,f.original,pending/"Source"); });
@@ -472,33 +515,35 @@ void importedLights() {
     const auto session=sc::Session::load(f.scene);
     const auto& doc=session.document();
     const auto& objects=doc.objects;
-    check(initial->warnings().empty() && objects.size()==6 && objects[1].mesh &&
+    check(initial->warnings().empty() && objects.size()==7 && objects[1].mesh &&
           objects[2].name=="Key" && objects[2].transform.parent==objects[0].transform.id &&
-          objects[2].light==sc::PointLight{{320,160,80},18,.001f,.2f,.6f} &&
+          objects[2].light==sc::PointLight{{320,160,80},18,0,.2,.6} &&
           glm::vec3(session.world().matrices()[2][3])==glm::vec3(2.125f,6,12) &&
-          objects[3].name=="Fill Ω" && objects[3].light==sc::PointLight{glm::vec3(1),1e5f,.001f} &&
-          objects[4].light && objects[4].light->innerRadians==0 &&
-          std::abs(objects[4].light->outerRadians-.78539816f)<1e-6f && objects[5].camera,
+          objects[3].name=="Fill Ω" && objects[3].light==sc::PointLight{glm::vec3(1),0,0} &&
+          objects[4].light && objects[4].light->directional &&
+          objects[4].light->intensity==glm::vec3(2500,5000,1250) &&
+          objects[5].light && objects[5].light->innerRadians==0 &&
+          std::abs(objects[5].light->outerRadians-.78539816f)<1e-6f && objects[6].camera,
           "Punctual light hierarchy, units or defaults lost");
     check(doc.environment && doc.environment->skyLux==0 &&
           doc.environment->metering==sc::MeterMode::Automatic &&
-          std::abs(doc.environment->sunLux-4197.75f)<.01f &&
-          doc.environment->sunColor==glm::vec3(.5f,1,.25f) &&
-          glm::length(doc.environment->sunDirection-glm::vec3(1,0,0))<1e-5f,
-          "Wrong imported sun axis or luminous scale");
+          doc.environment->sunLux==0 &&
+          glm::length(glm::normalize(glm::vec3(session.world().matrices()[4][2]))-glm::vec3(1,0,0))<1e-5f,
+          "Imported directional light was rotated or double counted");
     auto loaded=loader.open(f.recipe);
     auto tree=loader.readModel(f.recipe,*loaded,0);
     const auto copy=sc::Prefab::decode(tree.encode());
-    check(loaded->digest()==initial->digest() && copy.objects().size()==6 &&
+    check(loaded->digest()==initial->digest() && copy.objects().size()==7 &&
           copy.objects()[3].light==objects[2].light && copy.objects()[4].light==objects[3].light &&
-          copy.objects()[5].light==objects[4].light,"Placed model lost its light rig");
+          copy.objects()[5].light==objects[4].light && copy.objects()[6].light==objects[5].light,
+          "Placed model lost its light rig");
 
     auto selection=f.options.selection;
     selection.model->id[0]=std::byte{3};
     selection.model->name="Second rig";
     fs::create_directory(f.root/"Stage");
     const auto staged=loader.stageSource(f.recipe,loaded,f.original,f.root/"Stage"/"Rig",selection);
-    check(!staged.scene.environment && staged.scene.objects.size()==5 &&
+    check(!staged.scene.environment && staged.scene.objects.size()==6 &&
           staged.scene.objects[2].light==objects[2].light &&
           sc::Prefab::fromModel(*selection.model,staged.scene).objects()[5].light==objects[4].light,
           "Staging a lit model lost local lights or imported a global sun");
@@ -524,19 +569,55 @@ void importedLights() {
     };
     invalid(R"("type":"spot")",R"("type":"area")");
     invalid(R"("range":18)",R"("range":0)");
-    invalid(R"("range":18)",R"("range":100001)");
+    for (const auto& range:{"100001","0.00006"}) {
+        write(f.original,change(gltf,R"("range":18)",std::string("\"range\":")+range));
+        const auto output=f.root/(std::string("Cutoff-")+range);
+        cc::createProject(f.original,output,f.options);
+        const auto cutoff=sc::Session::load(output/"Game.scene.json");
+        check(cutoff.document().objects[2].light->range==std::stof(range),
+              "A finite authored light cutoff was clipped");
+    }
+    invalid(R"("range":18)",R"("range":-1)");
     invalid(R"("range":18)",R"("range":1e-80)");
     invalid(R"("intensity":320)",R"("intensity":-1)");
+    invalid(R"("intensity":320)",R"("intensity":-1e-80)");
     invalid("1,0.5,0.25","1,0.5,-1");
+    invalid("1,0.5,0.25","1.00000000001,0.5,0.25");
+    invalid(R"("outerConeAngle":0.6)",R"("outerConeAngle":1.57079633)");
     invalid(R"("outerConeAngle":0.6)",R"("outerConeAngle":0.1)");
+    const auto beam=R"("innerConeAngle":0.2,"outerConeAngle":0.6)";
+    invalid(beam,R"("innerConeAngle":0.6,"outerConeAngle":0.6)");
+    invalid(beam,R"("innerConeAngle":1.570796325,"outerConeAngle":1.57079632)");
+    write(f.original,change(gltf,beam,R"("innerConeAngle":1.57079632,"outerConeAngle":1.5707963267948966)"));
+    const auto narrow=f.root/"Narrow";
+    cc::createProject(f.original,narrow,f.options);
+    const auto precise=sc::Session::load(narrow/"Game.scene.json");
+    const auto& beamLight=*precise.document().objects[2].light;
+    check(beamLight.innerRadians==1.57079632 && beamLight.outerRadians==1.5707963267948966,
+          "Distinct spot edges collapsed into an invalid or hard beam");
     invalid(R"("spot":{})",R"("extras":{})");
     invalid(R"("light":0)",R"("light":9)");
     invalid(R"("light":0)",R"("light":"0")");
-    invalid(R"("light":0)",R"("light":2)");
+    auto repeatedSun=change(gltf,R"("light":0)",R"("light":2)");
+    write(f.original,repeatedSun);
+    const auto parallel=f.root/"Parallel";
+    auto whole=f.options;
+    whole.selection.model.reset();
+    cc::createProject(f.original,parallel,whole);
+    const auto daylight=sc::Session::load(parallel/"Game.scene.json");
+    const auto& sunRig=daylight.document();
+    check(sunRig.environment && sunRig.environment->sunLux==0 && sunRig.objects[2].light==objects[4].light &&
+          sunRig.objects[4].light==objects[4].light &&
+          sunRig.objects[2].transform.local!=sunRig.objects[4].transform.local,
+          "Independent directional sources on the same definition were dropped or merged");
+    reject([&]{sc::Document::decode(change(sunRig.encode(),R"("cosmicScene":9)",R"("cosmicScene":8)"));});
+    auto badLamp=sunRig.objects[2];
+    badLamp.light->outerRadians=.5f;
+    reject([&]{badLamp.validateComponents();});
     invalid(R"("extensionsRequired":["KHR_lights_punctual"])",R"("extensionsRequired":["KHR_lights_punctual","FUTURE"])");
     check(!fs::exists(f.root/"Rejected"),"Invalid light left a partial project");
 
-    // The limit counts live node instances, including a lamp attached
+    // Retain live node instances across pages, including a lamp attached
     // directly to a mesh. A repeated table index is not a shared slot.
     auto repeated=[&](unsigned count) {
         auto result=gltf;
@@ -555,17 +636,19 @@ void importedLights() {
         result.replace(start,end-start,list);
         write(f.original,result);
     };
-    repeated(64);
-    const auto full=f.root/"Full";
-    cc::createProject(f.original,full,f.options);
-    const auto limit=sc::Session::load(full/"Game.scene.json");
-    const auto& rig=limit.document().objects;
-    check(rig.size()==65 && rig[0].mesh && rig[0].light && rig[63].light && rig[64].camera &&
-          limit.document().environment && limit.document().environment->sunLux==0,
-          "64 punctual light instances failed to import");
-    repeated(65);
-    reject([&]{cc::createProject(f.original,f.root/"Overflow",f.options);});
-    check(!fs::exists(f.root/"Overflow"),"Excess lights left a partial project");
+    for (unsigned count : {64u,65u,129u,260u}) {
+        repeated(count);
+        const auto full=f.root/("Full"+std::to_string(count));
+        cc::createProject(f.original,full,f.options);
+        const auto lightProject=sc::Session::load(full/"Game.scene.json");
+        const auto& rig=lightProject.document().objects;
+        check(rig.size()==count+1 && rig[0].mesh && rig[0].light && rig.back().camera &&
+              lightProject.document().environment && lightProject.document().environment->sunLux==0,
+              "Punctual light hierarchy changed during import");
+        for (unsigned i=1;i<count;++i)
+            check(rig[i].light==rig[0].light && rig[i].transform.id!=rig[0].transform.id,
+                  "A repeated punctual source was dropped or merged");
+    }
 }
 
 void placedSources() {
@@ -683,8 +766,8 @@ void placedSources() {
 }
 
 void aliasAddition() {
-    // When the second source appears, a formerly unshared library can
-    // collapse duplicate geometry streams. The old view must remain valid.
+    // Two distinct bindings in one source can share geometry. Preserve
+    // the old view across a same-length edit, restoration and addition.
     Fixture f;
     auto modelText = model();
     const auto firstMesh = modelText.find(R"({"name":"Panel","primitives")");
@@ -695,21 +778,45 @@ void aliasAddition() {
     write(f.original,modelText);
     f.options.selection.meshes = {"Panel","Second"};
     auto original = f.create();
-    check(original->meshes().size() == 2 && original->stats().geometryStreams == 2,"Expected distinct streams");
+    const auto verify=[](const cc::Library& value) {
+        check(value.meshes().size()==2 && value.stats().geometryStreams==1 &&
+              value.mesh(1)->data==value.mesh(2)->data && value.mesh(1)->charts==value.mesh(2)->charts &&
+              value.stats().resourceBytes+value.stats().chartBytes==value.stats().payloadBytes &&
+              value.stats().chartBytes==value.mesh(1)->charts->bytes() &&
+              value.stats().cookedBytes==value.stats().payloadBytes+value.mesh(1)->cookedBytes(),
+              "Identical meshes in one document were charged twice");
+    };
+    verify(*original);
     auto target = f.directory/"prepare"/"Model";
     fs::create_directory(target.parent_path());
     cc::Loader loader(2);
+    auto cached=loader.openCached(f.recipe,f.root/"Cache");
+    cached=loader.openCached(f.recipe,f.root/"Cache");
+    check(cached->stats().cache.state==cc::CacheState::Hit,"Missed a shared source cache");
+    verify(*cached);
+    auto splitText=change(modelText,other,change(other,R"("indices":2)",R"("indices":3)"));
+    write(f.source/"Panel.gltf",splitText);
+    auto split=loader.open(f.recipe,original);
+    check(split->stats().geometryStreams==2 && split->mesh(1)->data==original->mesh(1)->data &&
+          split->mesh(2)->data!=original->mesh(2)->data &&
+          split->stats().resourceBytes+split->stats().chartBytes==split->stats().payloadBytes,
+          "A same-document mesh edit retained the wrong alias");
+    write(f.source/"Panel.gltf",modelText);
+    verify(*loader.open(f.recipe,split));
     auto draft = loader.stageSource(f.recipe,original,f.original,target);
     const auto& result = *draft.library;
     check(result.meshes().size() == 3 && result.stats().geometryStreams == 1 &&
           result.stats().chartsBaked == 0 && result.stats().meshesReused == 2 &&
           result.mesh(1)->data == result.mesh(2)->data && result.mesh(2)->data == result.mesh(3)->data &&
-          original->mesh(1)->data != original->mesh(2)->data,"Failed canonicalization or modified the prior library");
+          original->mesh(1)->data == result.mesh(1)->data &&
+          result.stats().resourceBytes == original->stats().resourceBytes &&
+          result.stats().chartBytes == original->stats().chartBytes,"Repeated source charged its geometry again");
     cosmic::platform::publishNewDirectory(target,f.directory/"Model");
     write(f.recipe,draft.recipe);
     auto cold = loader.open(f.recipe);
     check(result.digest() == cold->digest() && result.stats().cookedBytes == cold->stats().cookedBytes &&
           result.stats().payloadBytes == cold->stats().payloadBytes &&
+          result.stats().resourceBytes == cold->stats().resourceBytes &&
           result.stats().chartBytes == cold->stats().chartBytes,"Mismatched memory charge");
     result.saveNew(f.pack);
     cold->saveNew(f.root/"Cold.cpack");
@@ -748,19 +855,69 @@ void chartBudget() {
     try { bake(limited); throw std::runtime_error("Missed the projection scratch budget"); }
     catch (const std::bad_alloc&) {}
     check(tiny.stats().failures == 1 && !tiny.stats().bytes,"Retained failed chart scratch");
-    try {
-        Atlas::bake(vertices,indices,std::array{Atlas::Request{{0,3*256},1}});
-        throw std::runtime_error("Accepted unrepresentable chart depth");
-    } catch (const std::length_error&) {}
+    const auto full=std::array{Atlas::Request{{0,3*256},1}};
+    const auto extended=Atlas::bake(vertices,indices,full);
+    const auto pageEntry=extended.words[extended.words[14]];
+    const auto page=pageEntry & Atlas::pageAddress;
+    check(extended.texels==256 && (pageEntry & Atlas::widePage) &&
+          extended.words[page]==0 && extended.words[page+1]==256 &&
+          extended.words[page+64]==256 && extended.words.size()==dense.words.size()+3,
+          "Deep cell should extend just its page and keep every layer");
+    for (uint32_t i=0;i<256;++i)
+        check(extended.words[extended.ranges[0].samples+2*i]==255-i,"Deep surface order changed");
+    Atlas combined;
+    combined.appendCooked(dense,0);
+    combined.appendCooked(extended,3*255);
+    const std::array<cosmic::MeshRange,2> parts{{{0,3*255},{3*255,3*256}}};
+    combined.validate(parts,1);
+    check(combined.texels==511 && combined.words[combined.words[combined.ranges[1].projection+14]]==
+          (Atlas::widePage | uint32_t(dense.words.size()+page)),"Deep page relocation lost its prefix flag");
+    auto rejectCorruption=[&](size_t address,uint32_t value) {
+        auto wrong=extended;
+        wrong.words[address]=value;
+        const std::array sections{full[0].mesh};
+        reject([&]{wrong.validate(sections,1);});
+        reject([&]{Atlas{}.appendCooked(wrong,0);});
+    };
+    rejectCorruption(extended.words[14],page);
+    rejectCorruption(page,1);
+    rejectCorruption(page+1,257);
+    rejectCorruption(page+2,0);
+    rejectCorruption(page+64,UINT32_MAX);
+    // Stress the indexed insertion path with many real layers, repeated
+    // triangles and a second sample in the next cell on the page.
+    for (unsigned i=256;i<4096;++i) {
+        for (auto v:{glm::vec3(0,0,i),glm::vec3(.75f,0,i),glm::vec3(0,.75f,i)}) {
+            indices.push_back(uint32_t(vertices.size()));
+            vertices.push_back({v,{0,0,1}});
+        }
+    }
+    const auto once=indices;
+    indices.insert(indices.end(),once.begin(),once.end());
+    for (auto v:{glm::vec3(1,0,0),glm::vec3(1.75f,0,0),glm::vec3(1,.75f,0)}) {
+        indices.push_back(uint32_t(vertices.size()));
+        vertices.push_back({v,{0,0,1}});
+    }
+    const auto stress=std::array{Atlas::Request{{0,uint32_t(indices.size())},1}};
+    const auto deep=Atlas::bake(vertices,indices,stress);
+    const auto at=deep.words[deep.words[14]] & Atlas::pageAddress;
+    check(deep.texels==4097 && deep.words[at+1]==4096 && deep.words[at+2]==4097,
+          "Indexed layer merging lost overlaps or crossed a cell boundary");
+    Atlas::BakeBudget exactDeep{scratch,deep.bytes()};
+    Atlas repeat;
+    repeat.append(vertices,indices,stress,{},&exactDeep);
+    check(repeat.words==deep.words && !exactDeep.available && !scratch.stats().bytes,
+          "Deep chart bake was nondeterministic or escaped the scratch budget");
 }
 
 // A failed surface capture should tell a creator which part to fix in a
 // multi-material model. A valid first primitive guards the slot number.
-void densePanel(unsigned count, bool denseFirst) {
+void densePanel(unsigned count, bool denseFirst, bool oversized=false) {
     Fixture f;
     std::string bin;
     auto triangle = [&](float z) {
         for (auto point : {glm::vec2{0,0},glm::vec2{.09375f,0},glm::vec2{0,.09375f}}) {
+            if (oversized && z>=0) point*=65536.f;
             append(bin,point.x);
             append(bin,point.y);
             append(bin,z);
@@ -782,6 +939,7 @@ void densePanel(unsigned count, bool denseFirst) {
     source = change(source,R"("byteOffset":6,"count":3)",R"("byteOffset":6,"count":)"+std::to_string(3*count));
     source = change(source,R"("min":[-1,-1,0],"max":[1,1,0])",
                     R"("min":[0,0,-1],"max":[0.09375,0.09375,)"+std::to_string((count-1)*.125f)+"]");
+    if (oversized) source=change(source,"0.09375,0.09375","6144,6144");
     if (denseFirst) {
         source = change(source,std::string(firstPart)+","+secondPart,std::string(secondPart)+","+firstPart);
         // Keep one complete multibyte character. The last label character
@@ -791,20 +949,25 @@ void densePanel(unsigned count, bool denseFirst) {
     }
     write(f.original,source);
     write(f.root/"Shape.bin",bin);
-    if (count==255) {
-        auto library = f.create();
-        check(library->mesh(1)->charts->texels==256,"Layer boundary changed");
+    if (!oversized) {
+        auto library=f.create();
+        const auto& atlas=*library->mesh(1)->charts;
+        check(atlas.texels==count+1 && atlas.ranges.at(denseFirst ? 0 : 1).count==count,"Layer boundary changed");
+        library->saveNew(f.pack);
+        auto packed=cc::Library::open(f.pack);
+        check(packed->mesh(1)->charts->words==atlas.words && packed->digest()==library->digest(),
+              "Deep layers changed during library packing");
         return;
     }
     try {
         (void)f.create();
-        throw std::runtime_error("Accepted a 256-layer source primitive");
+        throw std::runtime_error("Accepted an oversized surface projection");
     } catch (const std::length_error& error) {
         const std::string_view message = error.what();
         if (!message.contains("Panel") || !message.contains("Mesh 1") ||
             !message.contains(denseFirst ? "primitive 1 " : "primitive 2 ") ||
             !message.contains(denseFirst ? "material 1 'Gold'" : "material 2 'Gold'") ||
-            !message.contains("255 layers"))
+            !message.contains("Oversized surface projection"))
             throw std::runtime_error(std::string("Incomplete surface diagnostic. ")+error.what());
         if (denseFirst) {
             // Compare the exact UTF-8 bytes through the delimiter. This
@@ -817,11 +980,213 @@ void densePanel(unsigned count, bool denseFirst) {
     }
 }
 
+void inclinedChartRates() {
+    Fixture f;
+    // Rotate x=z into XY before the parent transforms the normal.
+    // The local axes each project onto Z, but no surface tangent does.
+    auto data=shape();
+    for (unsigned i=0;i<4;++i)
+        std::memcpy(data.data()+16*i+8,data.data()+16*i,sizeof(float));
+    write(f.root/"Shape.bin",data);
+    auto panel=change(model(),R"("min":[-1,-1,0],"max":[1,1,0])",R"("min":[-1,-1,-1],"max":[1,1,1])");
+    panel=change(panel,R"("translation":[0.125,0,0])",R"("scale":[1,1,4096])");
+    panel=change(panel,R"("scale":[1,1,1])",R"("rotation":[0,0.38268343236509,0,0.923879532511287])");
+    write(f.original,panel);
+    const auto first=f.create();
+    const auto* original=first->mesh(1);
+    check(std::abs(original->chartDensity-8)<.001f && original->charts->texels,
+          "A tilted surface acquired the parent scale along its normal");
+
+    panel=change(panel,R"("scenes":[{"nodes":[0]}])",R"("scenes":[{"nodes":[0,2]}])");
+    panel=change(panel,R"(0.923879532511287]}])",R"(0.923879532511287]},
+           {"children":[3],"scale":[2,2,-8192]},
+           {"mesh":0,"rotation":[0,0.38268343236509,0,0.923879532511287]}])");
+    write(f.source/"Panel.gltf",panel);
+    const auto both=cc::Library::open(f.recipe,first);
+    const auto* repeated=both->mesh(1);
+    check(std::abs(repeated->chartDensity-16)<.001f && repeated->charts->texels>original->charts->texels &&
+          original->chartDensity<9 && repeated->data==original->data,
+          "Shared tilted geometry missed a mirrored placement or changed the source stream");
+}
+
+void dormantChartRates() {
+    Fixture f;
+    const auto reference=f.create();
+    auto data=shape();
+    for (unsigned i=0;i<4;++i) {
+        const float xy[]{i==1 || i==2 ? 4096.f : -4096.f,i>=2 ? 4096.f : -4096.f};
+        std::memcpy(data.data()+16*i,xy,sizeof(xy));
+    }
+    write(f.source/"Shape.bin",data);
+    auto panel=change(model(),R"("min":[-1,-1,0],"max":[1,1,0])",R"("min":[-4096,-4096,0],"max":[4096,4096,0])");
+    write(f.source/"Panel.gltf",change(panel,R"("scale":[1,1,1])",R"("scale":[0,0,0])"));
+    const auto hidden=cc::Library::open(f.recipe,reference);
+    const auto* mesh=hidden->mesh(1);
+    check(mesh->bounds.upper.x==4096 && mesh->chartDensity>0 && std::isfinite(1.f/mesh->chartDensity) &&
+          mesh->charts->texels==6,"Collapsed static geometry acquired a fictitious full-size chart");
+    // A long line still has no world-space area. It must not be
+    // mistaken for a full-size sheet along the surviving axis.
+    write(f.source/"Panel.gltf",change(panel,R"("scale":[1,1,1])",R"("scale":[0,-1,1])"));
+    const auto line=cc::Library::open(f.recipe,hidden);
+    check(line->mesh(1)->charts==mesh->charts,"A collapsed edge acquired surface area");
+    auto lines=change(panel,R"("children":[1])",R"("children":[1,2])");
+    lines=change(lines,R"("scale":[1,1,1]}])",R"("scale":[0,1,1]},{"mesh":0,"scale":[1,0,1]}])");
+    write(f.source/"Panel.gltf",lines);
+    const auto both=cc::Library::open(f.recipe,line);
+    check(both->mesh(1)->charts==mesh->charts,"Two collapsed instances manufactured a sheet");
+    hidden->saveNew(f.pack);
+    check(cc::Library::open(f.pack)->mesh(1)->charts->words==mesh->charts->words,
+          "The packed hidden mesh changed chart coverage");
+    write(f.source/"Panel.gltf",change(panel,R"("scale":[1,1,1])",
+                                      R"("scale":[-0.000244140625,0.000244140625,0.000244140625])"));
+    const auto opened=cc::Library::open(f.recipe,hidden);
+    check(opened->mesh(1)->charts->words==reference->mesh(1)->charts->words &&
+          opened->mesh(1)->data==mesh->data && mesh->charts->texels==6,
+          "Reactivating geometry did not restore the world reference chart");
+}
+
+void planarChartRates() {
+    Fixture f;
+    const auto base=f.create();
+    write(f.source/"Panel.gltf",change(model(),R"("scale":[1,1,1])",R"("scale":[1,1,1000000])"));
+    const auto flat=cc::Library::open(f.recipe,base);
+    check(flat->mesh(1)->chartDensity==8 && flat->mesh(1)->charts==base->mesh(1)->charts &&
+          !flat->stats().chartsBaked,"Scale normal to a plane changed its surface chart");
+    // Each triangle crosses two integer cell boundaries. Clipping still
+    // needs a sample in all three covered cells even at sub-micron scales.
+    for (const auto* scale:{"[1e-7,1e-7,1e-7]","[1e-14,1e-14,1e-14]"}) {
+        auto source=change(model(),"[0.125,0,0]","[0,0,0]");
+        write(f.source/"Panel.gltf",change(source,"[1,1,1]",scale));
+        const auto tiny=cc::Library::open(f.recipe,flat);
+        const auto* mesh=tiny->mesh(1);
+        check(mesh->chartDensity<1e-6f && mesh->chartTests==8 && mesh->charts->texels==6 &&
+              mesh->charts->ranges[0].count==3 && mesh->charts->ranges[1].count==3,
+              "Small world-space geometry lost indirect lighting at a texel boundary");
+    }
+    // A long thin triangle can have appreciable total area while its
+    // extent across a single texel is below float spacing at 0.5.
+    std::array<cosmic::Vertex,3> strip{{
+        {{0,0,0},{0,0,1}}, {{1024,0,0},{0,0,1}}, {{0,0x1p-34f,0},{0,0,1}}
+    }};
+    const std::array<uint32_t,3> indices{0,1,2};
+    const cosmic::SurfaceAtlas::Request request{{0,3},1};
+    const auto covered=cosmic::SurfaceAtlas::bake(strip,indices,{&request,1});
+    strip[2].position.y=0;
+    const auto collapsed=cosmic::SurfaceAtlas::bake(strip,indices,{&request,1});
+    check(covered.texels==1024 && collapsed.texels==0,"A narrow strip and a line had the same chart coverage");
+}
+
+void worldChartRates() {
+    Fixture f;
+    const auto nested = change(model(),R"("translation":[0.125,0,0])",
+        R"("translation":[0.125,0,0],"scale":[0.25,0.25,0.25])");
+    write(f.original,nested);
+    auto first = f.create();
+    const auto* original = first->mesh(1);
+    check(first->chartDensity()==8 && original->chartDensity==2 && original->charts->texels &&
+          original->charts->ranges[0].density==2 && original->charts->ranges[1].density==2 &&
+          original->bounds.lower.x==-1 && original->bounds.upper.x==1,
+          "Nested transforms changed geometry or missed world-space chart density");
+    auto invalid = *original->charts;
+    invalid.ranges[1].density = 8;
+    reject([&] { invalid.validate(original->data->sections,original->chartDensity); });
+    invalid.ranges[0].density = 8;
+    reject([&] { invalid.validate(original->data->sections,original->chartDensity); });
+
+    // A second source can reference the same stream at a larger, mirrored
+    // scale. Both aliases must still meet the requested rate in world space.
+    auto other = change(model(),R"("children":[1])",R"("children":[1,2])");
+    other = change(other,R"("scale":[1,1,1]}])",R"("scale":[0.5,0.5,0.5]},{"mesh":0,"scale":[1,-2,1]}])");
+    write(f.original,other);
+    const auto target=f.directory/"pending"/"Large";
+    fs::create_directory(target.parent_path());
+    cc::Loader loader(2);
+    auto next = loader.stageSource(f.recipe,first,f.original,target);
+    const auto* a=next.library->mesh(1);
+    const auto* b=next.library->mesh(2);
+    check(a->chartDensity==16 && b->chartDensity==16 && a->charts==b->charts &&
+          a->charts!=original->charts && a->charts->texels>original->charts->texels &&
+          original->chartDensity==2 && original->charts->ranges[0].density==2 &&
+          next.library->stats().chartsBaked==1,"Shared chart rate ignored a placement or mutated its prior revision");
+    cosmic::platform::publishNewDirectory(target,f.directory/"Large");
+    write(f.recipe,next.recipe);
+    auto cold=cc::Loader(1).open(f.recipe);
+    auto warm=loader.open(f.recipe,cold);
+    check(cold->mesh(2)->chartDensity==16 && cold->mesh(1)->charts->words==a->charts->words &&
+          warm->mesh(2)->charts==cold->mesh(2)->charts && !warm->stats().chartsBaked,
+          "Chart rates changed on cold or warm reopen");
+    cold->saveNew(f.pack);
+    next.library->saveNew(f.root/"Live.cpack");
+    auto packed=loader.open(f.pack);
+    check(read(f.pack)==read(f.root/"Live.cpack") && packed->chartDensity()==8 &&
+          packed->mesh(2)->chartDensity==16 && packed->mesh(1)->charts->words==a->charts->words &&
+          packed->mesh(2)->charts==packed->mesh(1)->charts,"Lost physical chart scale or sharing during packing");
+}
+
+void unlitCharts() {
+    Fixture f;
+    auto input=change(model(),R"("scene":0)",R"("extensionsUsed":["KHR_materials_unlit"],"scene":0)");
+    for (const auto* name : {"Tile","Gold"}) {
+        const auto key=std::string(R"("name":")")+name+R"(")";
+        input=change(input,key,key+R"(,"extensions":{"KHR_materials_unlit":{}})");
+    }
+    write(f.original,input);
+    auto source=f.create();
+    const auto* mesh=source->mesh(1);
+    check(source->chartDensity()==8 && mesh->chartDensity==8 && !source->stats().chartsBaked &&
+          !mesh->chartTests && mesh->charts && !mesh->charts->texels && mesh->charts->ranges.size()==2 &&
+          mesh->data->indices.size()==6,"An unlit mesh lost geometry or allocated lighting samples");
+    source->saveNew(f.pack);
+    auto packed=cc::Library::open(f.pack);
+    check(!packed->mesh(1)->chartTests && packed->mesh(1)->charts->words==mesh->charts->words,
+          "Unlit lookup ranges did not survive packing");
+
+    // A subsequent lit alias of the same stream needs real charts.
+    write(f.original,model());
+    const auto target=f.directory/"pending"/"Lit";
+    fs::create_directory(target.parent_path());
+    auto next=cc::Loader(2).stageSource(f.recipe,source,f.original,target);
+    const auto* lit=next.library->mesh(2);
+    check(lit->chartTests && lit->charts->texels && lit->charts==next.library->mesh(1)->charts &&
+          next.library->stats().chartsBaked==1 && !mesh->charts->texels,
+          "A lit alias inherited an unlit placeholder or modified the prior library");
+}
+
+void oversizedWorldTransform() {
+    Fixture f;
+    write(f.original,change(model(),R"("scale":[1,1,1])",R"("scale":[2000,2000,2000])"));
+    auto source=f.create();
+    auto& panel=*source->mesh(1);
+    check(panel.chartDensity==16000 && source->chartDensity()==8 && !panel.chartTests &&
+          !panel.charts->texels && !source->stats().chartsBaked && panel.bounds.upper.x==1 &&
+          std::ranges::any_of(source->warnings(),[](const auto& text) {
+              return text.contains("Panel") && text.contains("uncached direct lighting") &&
+                     text.contains("Indirect lighting can differ");
+          }),"Oversized world transform reduced chart density or silently omitted indirect samples");
+    auto warm=cc::Library::open(f.recipe,source);
+    check(std::ranges::equal(source->warnings(),warm->warnings()) && source->digest()==warm->digest(),
+          "Uncached lighting diagnostics changed on reload");
+    source->saveNew(f.pack);
+    auto packed=cc::Library::open(f.pack);
+    check(packed->mesh(1)->chartDensity==16000 && !packed->mesh(1)->chartTests &&
+          packed->mesh(1)->charts->words==panel.charts->words,
+          "Uncached surface lookup changed on pack round trip");
+}
+
 void charts() {
+    oversizedWorldTransform();
+    worldChartRates();
+    planarChartRates();
+    inclinedChartRates();
+    dormantChartRates();
+    unlitCharts();
     chartBudget();
     densePanel(255,false);
     densePanel(256,false);
     densePanel(256,true);
+    densePanel(1024,false);
+    densePanel(2,false,true);
+    densePanel(2,true,true);
     Fixture f;
     const auto source = f.create();
     const auto recipe = read(f.recipe);
@@ -895,7 +1260,11 @@ void pack() {
 
     const auto damaged = f.root/"Bad.cpack";
     auto other = data;
-    other[other.size()-33] ^= 1; // Last surface byte. The original footer is still present.
+    // Locate the working plane, independent of optional arrays following it.
+    const auto& originalSurface=source->materials().back().data->surface;
+    const auto start=other.rfind(image(originalSurface));
+    check(start!=other.npos,"Packed surface bytes not found");
+    other[start+originalSurface.size()-1] ^= 1; // Preserve the original footer.
     write(damaged,other);
     reject([&] { cc::Library::open(damaged,reused); });
     const auto checksum = cc::Digest::compute(std::string_view(other).substr(0,other.size()-32));
@@ -966,6 +1335,48 @@ void binary() {
           "GLB project creation must use one input revision");
     check(lib->files().size() == 2 && lib->mesh(1)->data->vertices[1].position.x == .75f &&
           lib->material(1)->data->color[0] == 100,"Sparse or embedded GLB data not decoded correctly");
+    // A GLB extension may append zero-sized and opaque chunks. A payload
+    // starting with a fourcc is data and must not extend or replace BIN.
+    auto extension=glb(json,bin);
+    const auto baseSize=extension.size();
+    append(extension,4u); append(extension,0x44415441u); append(extension,0x004e4942u);
+    append(extension,0u); append(extension,0x53454c45u);
+    const auto setWord=[](std::string& data,size_t at,uint32_t value) {
+        std::memcpy(data.data()+at,&value,4);
+    };
+    setWord(extension,8,uint32_t(extension.size()));
+    write(f.source/"Panel.glb",extension);
+    const auto extra=cc::Library::open(f.recipe,lib);
+    check(extra->material(1)->data->native==lib->material(1)->data->native &&
+          extra->mesh(1)->data->vertices[1].position.x==.75f && extra->digest()!=lib->digest(),
+          "Extension chunk affected decoded content or disappeared from source identity");
+    for (auto type:{0x004e4942u,0x4e4f534au}) {
+        auto wrong=extension;
+        setWord(wrong,baseSize+4,type);
+        write(f.source/"Panel.glb",wrong);
+        reject([&]{ cc::Library::open(f.recipe); });
+    }
+    for (auto length:{3u,8u,0xfffffffcu}) {
+        auto wrong=extension;
+        setWord(wrong,baseSize,length);
+        write(f.source/"Panel.glb",wrong);
+        reject([&]{ cc::Library::open(f.recipe); });
+    }
+    // A view can include up to three zero alignment bytes after the
+    // complete embedded image. Do not forgive arbitrary trailing data.
+    const auto padded=change(change(json,R"("byteLength":162)",R"("byteLength":164)"),
+                             R"("byteLength":70)",R"("byteLength":72)");
+    write(f.source/"Panel.glb",glb(padded,bin+std::string(2,'\0')));
+    const auto aligned=cc::Library::open(f.recipe);
+    check(aligned->material(1)->data->color==lib->material(1)->data->color,
+          "In-view alignment changed embedded PNG pixels");
+    for (const auto& tail:{std::string(2,'x'),std::string(6,'\0')}) {
+        auto invalid=tail.size()==2 ? padded :
+            change(change(padded,R"("byteLength":164)",R"("byteLength":168)"),
+                   R"("byteLength":72)",R"("byteLength":76)");
+        write(f.source/"Panel.glb",glb(invalid,bin+tail));
+        reject([&]{ cc::Library::open(f.recipe,lib); });
+    }
     bin[76] = 4;
     write(f.source/"Panel.glb",glb(json,bin));
     reject([&] { cc::Library::open(f.recipe); });
@@ -1045,10 +1456,13 @@ void failures() {
     invalid(R"("byteOffset":12)",R"("byteOffset":1.5)");
     invalid(R"("byteOffset":12)",R"("byteOffset":64)");
     invalid(R"("componentType":5126)",R"("componentType":5125)");
-    invalid("MASK","BLEND");
+    invalid("MASK","MULTIPLY");
     invalid(R"("roughnessFactor":0.5)",R"("roughnessFactor":-1)");
     invalid("image/png;base64","image/svg+xml;base64");
     invalid("Jggg==","Jggg=!");
+    invalid(doc,doc+"{}");
+    invalid(doc,doc+"\n\t false");
+    invalid(doc,doc+std::string("\0",1));
     for (auto path : {"../Panel.gltf","%2e%2e/Shape.bin","..%2fShape.bin","https://example.test/asset",
                       "C:/file","%5c%5cserver","bad%00name","NUL","COM1.PNG","a/b.","Shape.bin:stream","%E0%A0"})
         invalid("Shape.bin",path);
@@ -1078,8 +1492,11 @@ void failures() {
 }
 } // namespace
 
+void contentWorkflows();
+
 int main() {
     try {
+        contentWorkflows();
         importModel();
         cutoutColors();
         largeImageReload();

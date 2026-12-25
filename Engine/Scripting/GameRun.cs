@@ -66,6 +66,9 @@ public sealed partial class Project
     /// <summary>Registered destinations in Game.levels.json. The initial scene is always ID zero.</summary>
     public IReadOnlyList<GameLevel> GameLevels => RegisteredLevels?.Levels ?? (IReadOnlyList<GameLevel>)Array.Empty<GameLevel>();
 
+    /// <summary>Check a direct registered travel edge without starting a load.</summary>
+    public bool CanTravel(uint from,uint to) => from!=LevelLibrary.External && RegisteredLevels?.Allows(from,to)==true;
+
     /// <summary>Override one incoming world's resource limits before play.</summary>
     public void SetLevelBudget(Revision expected,LevelBudget budget)
     {
@@ -97,11 +100,18 @@ public sealed partial class Project
         lock (gate) return journey?.Recent(destination) ?? default;
     }
 
+    /// <summary>An interactive host may stop once this tick is settled.</summary>
+    public bool ExitRequested { get { lock (gate) return dispatcher.Window.ExitRequested; } }
+
     // A return to the document we started from must reproduce its unsaved
     // edits even when Studio started play in a secondary level. All other
     // destinations use registered files. Avoid the copy for ordinary games.
     private void BeginRun(Revision expected)
     {
+        var state=State;
+        if (state.Playing || state.Revision!=expected)
+            throw new InvalidOperationException("Starting a game requires its current edit revision");
+        dispatcher.Window=new();
         var restore=dispatcher.RestoreOnStart;
         var position=LevelPosition.Read(restore);
         if (library==null)
@@ -109,12 +119,9 @@ public sealed partial class Project
             if (position!=null) throw new InvalidDataException("This save needs a registered game level");
             return;
         }
-        var state=State;
-        if (state.Playing || state.Revision!=expected)
-            throw new InvalidOperationException("Starting a game requires its current edit revision");
         // Older saves predate the level list and belong to the home scene.
         // Never reinterpret one as a secondary document with matching IDs.
-        var first=position?.Begin(library) ?? new LevelActions(library,restore==null ? editLevel : 0,0);
+        var first=position?.Begin(library,restore!.Options) ?? new LevelActions(library,restore==null ? editLevel : 0,0);
         Native.Check(Native.cosmic_require_game_view(owner,expected));
         using var buffer=new MemoryStream();
         WriteAuthored(expected,buffer);
@@ -152,15 +159,14 @@ public sealed partial class Project
                 return journey is { Waiting:true } pending ?
                     new(pending.Resolve(expected,false),0,pending.Waiting) : new(expected,0,false);
             }
-            dispatcher.Actions.Validate(input.Buttons);
+            dispatcher.Actions.Validate(input);
             if (journey is not { } run)
             {
-                dispatcher.Check(Native.cosmic_advance_actions(owner,expected,ticks,input.Move,
-                    input.Buttons.Held,input.Buttons.Pulses));
+                ApplyInput(expected,ticks,input);
                 return new(expected with { Tick=checked(expected.Tick+ticks) },ticks,false);
             }
             ulong start=checked(run.Controls.Origin+expected.Tick);
-            var current=AdvanceRun(expected,ticks,input.Move,input.Buttons,live:true);
+            var current=AdvanceRun(expected,ticks,input,live:true);
             uint committed=checked((uint)(run.Controls.Origin+current.Tick-start));
             return new(current,committed,run.Waiting);
         }
@@ -187,12 +193,12 @@ public sealed partial class Project
     {
         lock (ScriptGate)
         {
-            dispatcher.Actions.Validate(input.Buttons);
-            return AdvanceRun(expected,1,input.Move,input.Buttons);
+            dispatcher.Actions.Validate(input);
+            return AdvanceRun(expected,1,input);
         }
     }
 
-    private Revision AdvanceRun(Revision expected,uint ticks,Vector2 move,ButtonInput buttons,
+    private Revision AdvanceRun(Revision expected,uint ticks,TickInput input,
                                 ReadOnlySpan<TickInput> recorded=default,bool live=false)
     {
         if (ticks is 0 or >65536) throw new ArgumentOutOfRangeException(nameof(ticks));
@@ -205,15 +211,15 @@ public sealed partial class Project
             if (run.Waiting) expected=run.Resolve(expected,true);
             for (int i=0;i<ticks;++i)
             {
-                TickInput data=recorded.IsEmpty ? new(move,buttons) : recorded[i];
-                dispatcher.Check(Native.cosmic_advance_actions(owner,expected,1,data.Move,data.Buttons.Held,data.Buttons.Pulses));
+                TickInput data=recorded.IsEmpty ? input : recorded[i];
+                ApplyInput(expected,1,data);
                 expected=expected with { Tick=expected.Tick+1 };
                 if (run.Controls.Intent!=LevelIntent.None)
                 {
                     expected=run.Boundary(expected,live);
                     if (run.Waiting) break;
                 }
-                buttons=buttons with { Pulses=0 };
+                if (i==0 && ticks>1 && recorded.IsEmpty) input=input.Continue();
             }
             return expected;
         }
@@ -463,7 +469,10 @@ public sealed partial class Project
         internal Revision Boundary(Revision stamp,bool live=false)
         {
             uint id=Controls.Pending.GetValueOrDefault();
-            switch (Controls.Consume())
+            var intent=Controls.Consume();
+            if (intent is LevelIntent.Prepare or LevelIntent.Enter && pending!=null && pending.Id!=id)
+                Withdraw();
+            switch (intent)
             {
                 case LevelIntent.None: return stamp;
                 case LevelIntent.Cancel:

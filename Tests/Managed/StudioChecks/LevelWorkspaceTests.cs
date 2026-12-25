@@ -9,6 +9,13 @@ internal static partial class Checks
 {
     private static async Task TestLevelWorkspace(string root)
     {
+        new WindowsProfile("At capacity",false,false,128,0,null).Validate();
+        foreach (var unreachable in new uint[] { 129,4096 })
+        {
+            try { new WindowsProfile("Unreachable",false,false,unreachable,0,null).Validate(); }
+            catch (InvalidDataException ex) when (ex.Message.Contains("128",StringComparison.Ordinal)) { continue; }
+            throw new InvalidOperationException($"Build profile accepted {unreachable} additional levels");
+        }
         if (Path.Exists(root)) throw new IOException("Choose a fresh workspace for level checks");
         Directory.CreateDirectory(root);
         var game=GameWorkspace.Create(Path.Combine(root,"Night & Ω"),"Gate",ProjectTemplate.DeskFan);

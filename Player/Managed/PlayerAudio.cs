@@ -39,8 +39,12 @@ internal static unsafe partial class Program
         private ulong ticks;
         private bool saved;
 
-        internal SoundCapture(string file)
+        internal SoundCapture(string file,ulong duration)
         {
+            // The RIFF size field counts bytes after its first eight bytes.
+            const uint maxTicks=(uint.MaxValue-(Header-8))/(SoundCatalog.SamplesPerTick*sizeof(float));
+            if (duration>maxTicks)
+                throw new ArgumentException($"A single WAV track can contain at most {maxTicks} ticks. Choose a shorter capture.");
             if (!Path.GetExtension(file).Equals(".wav",StringComparison.OrdinalIgnoreCase) ||
                 Path.Exists(file) || !Directory.Exists(Path.GetDirectoryName(file)))
                 throw new ArgumentException("Supply a new WAVE path in an existing folder for --audio-out");

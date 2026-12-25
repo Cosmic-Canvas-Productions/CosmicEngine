@@ -8,8 +8,7 @@
 
 namespace cosmic::simulation {
 
-// SI units. The integration mesh is a regular grid in material space,
-// with arbitrary 3D rest positions. Fixed ends are complete rows.
+// SI units. A regular grid can distinguish warp and weft.
 struct ClothMaterial {
     float massPerArea = 0.32f;       // kg / m^2
     glm::vec2 stretch{2500,3200};    // N / m, weft and warp
@@ -26,6 +25,19 @@ struct ClothPlane {
     float friction = 0.38f;
 };
 
+struct ClothSphere {
+    glm::vec3 center;
+    float radius;
+    float friction=.38f;
+};
+
+// Arbitrary triangle connectivity. Stretch stiffness is isotropic (N/m).
+// Bending stiffness in N m resists signed dihedral angle changes.
+struct SurfaceMaterial {
+    float massPerArea=.32f, stretch=3200.f, bending=.006f;
+    float damping=.62f, pressure=1.05f, skinFriction=.035f;
+};
+
 class ClothPatch {
 public:
     static constexpr uint32_t frequency = 240;
@@ -33,11 +45,17 @@ public:
 
     ClothPatch(uint32_t columns, uint32_t rows, std::span<const glm::vec3> rest,
                bool pinLastRow, ClothMaterial material = {});
+    // pinned has one zero or one per vertex. Winding may differ between
+    // adjacent faces. Nonmanifold edges must be split by the author.
+    ClothPatch(std::span<const glm::vec3> rest, std::span<const uint32_t> triangles,
+               std::span<const uint8_t> pinned, SurfaceMaterial material = {});
     void reset();
     // One small XPBD step. Supply either one uniform air velocity or
     // a field sampled at the grid nodes. No allocations during stepping.
     void advance(std::span<const glm::vec3> air, glm::vec3 gravity,
-                 std::span<const ClothPlane> contacts = {});
+                 std::span<const ClothPlane> contacts = {},
+                 std::span<const ClothSphere> spheres = {},
+                 std::span<const glm::vec3> targets = {});
     std::span<const glm::vec3> positions() const { return x; }
     std::span<const glm::vec3> previous() const { return prior; }
     std::span<const glm::vec3> velocities() const { return v; }
@@ -60,7 +78,14 @@ private:
     };
 
     void predict(std::span<const glm::vec3> air, glm::vec3 gravity);
+    struct Hinge {
+        uint32_t a,b,c,d;
+        float angle, compliance;
+    };
     void project();
+    void projectHinge(const Hinge& hinge);
+    std::vector<uint32_t> triangles;
+    std::vector<Hinge> hinges;
     uint32_t width{}, height{};
     float mass{}, decay{}, pressure{}, friction{};
     bool reverse{};

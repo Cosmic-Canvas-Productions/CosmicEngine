@@ -1,20 +1,29 @@
 # Standard materials are shared by all projects, including standalone
 # builds that have no sample assets or importer.
 set(STANDARD Engine/Renderer/Standard)
-foreach(entry IN ITEMS standardVS cacheOverlayVS standardPS shadowVS cutoutShadowVS cutoutShadowPS skyPS)
+foreach(entry IN ITEMS standardVS pulledStandardVS cacheOverlayVS standardPS shadowVS cutoutShadowVS pulledCutoutShadowVS cutoutShadowPS skyPS)
     cosmic_shader(CosmicRenderer ${STANDARD}/Standard.slang ${entry}
-        Engine/Renderer/InstanceData.slang ${LIGHTING_LIB} Engine/Renderer/Sampling.slang Engine/Renderer/Microfacet.slang Engine/Renderer/Sheen.slang Engine/Renderer/Film.slang Engine/Renderer/Coverage.slang Engine/Renderer/Medium.slang)
+        Engine/Renderer/InstanceData.slang ${LIGHTING_LIB} Engine/Renderer/Sampling.slang Engine/Renderer/Microfacet.slang Engine/Renderer/Sheen.slang Engine/Renderer/Film.slang Engine/Renderer/Coverage.slang ${NATIVE_TEXTURE_LIB} Engine/Renderer/Medium.slang)
 endforeach()
-foreach(entry IN ITEMS resolvePS lightingPS gbufferVS gbufferPoseVS gbufferPS)
-    cosmic_shader(CosmicRenderer ${STANDARD}/StandardDeferred.slang ${entry} ${STANDARD}/MaterialChart.slang
-        Engine/Renderer/InstanceData.slang Engine/Renderer/Deferred.slang Engine/Renderer/GeometryStreams.slang ${LIGHTING_LIB} Engine/Renderer/Sampling.slang Engine/Renderer/Microfacet.slang Engine/Renderer/Sheen.slang Engine/Renderer/Film.slang Engine/Renderer/Coverage.slang Engine/Renderer/Medium.slang ${STANDARD}/Standard.slang)
+set(DEFERRED_LIB ${STANDARD}/MaterialChart.slang ${STANDARD}/Standard.slang
+    Engine/Renderer/InstanceData.slang Engine/Renderer/Deferred.slang Engine/Renderer/GeometryStreams.slang
+    ${LIGHTING_LIB} Engine/Renderer/Sampling.slang Engine/Renderer/Microfacet.slang Engine/Renderer/Sheen.slang
+    Engine/Renderer/Film.slang Engine/Renderer/Coverage.slang ${NATIVE_TEXTURE_LIB} Engine/Renderer/Medium.slang)
+foreach(entry IN ITEMS resolvePS lightingPS gbufferVS gbufferPoseVS pulledGBufferVS pulledGBufferPoseVS gbufferPS)
+    cosmic_shader(CosmicRenderer ${STANDARD}/StandardDeferred.slang ${entry} ${DEFERRED_LIB})
 endforeach()
-set(RAY_LIB Engine/Renderer/InstanceData.slang Engine/Renderer/Deferred.slang Engine/Renderer/GeometryStreams.slang ${LIGHTING_LIB} Engine/Renderer/Sampling.slang Engine/Renderer/Microfacet.slang Engine/Renderer/Sheen.slang Engine/Renderer/Film.slang Engine/Renderer/Coverage.slang Engine/Renderer/Medium.slang
-    Engine/Renderer/Trace.slang ${STANDARD}/Standard.slang)
+foreach(entry IN ITEMS resolvePS gbufferPS)
+    cosmic_variant(CosmicRenderer ${STANDARD}/StandardDeferred.slang ${entry} ${entry}Coated
+        "-DCOSMIC_OUTPUT_CLEARCOAT=1" ${DEFERRED_LIB})
+    cosmic_variant(CosmicRenderer ${STANDARD}/StandardDeferred.slang ${entry} ${entry}Optical
+        "-DCOSMIC_OUTPUT_OPTICAL=1" ${DEFERRED_LIB})
+endforeach()
+set(RAY_LIB Engine/Renderer/InstanceData.slang Engine/Renderer/Deferred.slang Engine/Renderer/GeometryStreams.slang ${LIGHTING_LIB} Engine/Renderer/Sampling.slang Engine/Renderer/Microfacet.slang Engine/Renderer/Sheen.slang Engine/Renderer/Film.slang Engine/Renderer/Coverage.slang ${NATIVE_TEXTURE_LIB} Engine/Renderer/Medium.slang
+    Engine/Renderer/RayDomain.slang Engine/Renderer/Trace.slang ${STANDARD}/Standard.slang)
 foreach(entry IN ITEMS clearVoxelsCS voxelizeCS integrateVoxelsCS)
     cosmic_shader(CosmicRenderer ${STANDARD}/VoxelLighting.slang ${entry} ${STANDARD}/IrradianceVolume.slang
-        ${STANDARD}/VoxelSources.slang Engine/Renderer/PointSource.slang Engine/Renderer/Sampling.slang
-        Engine/Renderer/GeometryStreams.slang Engine/Renderer/Coverage.slang Engine/Renderer/InstanceData.slang)
+        ${STANDARD}/VoxelSources.slang Engine/Renderer/PointSource.slang Engine/Renderer/EmitterShapes.slang Engine/Renderer/Sampling.slang
+        Engine/Renderer/GeometryStreams.slang Engine/Renderer/Coverage.slang ${NATIVE_TEXTURE_LIB} Engine/Renderer/InstanceData.slang)
 endforeach()
 cosmic_variant(CosmicRenderer ${STANDARD}/Standard.slang standardPS voxelPS "-DCOSMIC_VOXEL=1"
     ${RAY_LIB} ${STANDARD}/IrradianceVolume.slang ${STANDARD}/LampVisibility.slang)
@@ -31,7 +40,8 @@ cosmic_ray_variant(CosmicRenderer ${STANDARD}/Standard.slang standardPS rayVoxel
     Engine/Renderer/EmitterStrata.slang Engine/Renderer/LightSampling.slang Engine/Renderer/Transport.slang
     ${STANDARD}/RayMaterial.slang Engine/Renderer/PaneTransport.slang)
 set(TRANSPORT_LIB ${RAY_LIB} Engine/Renderer/Transport.slang ${STANDARD}/RayMaterial.slang)
-cosmic_ray_variant(CosmicRenderer ${STANDARD}/Reference.slang referencePS referencePS "" ${TRANSPORT_LIB} ${STANDARD}/ReferenceMedium.slang Engine/Renderer/Iris.slang)
+cosmic_ray_variant(CosmicRenderer ${STANDARD}/Reference.slang referencePS referencePS "" ${TRANSPORT_LIB} ${STANDARD}/ReferenceMedium.slang
+    ${STANDARD}/CameraPrimitives.slang Engine/Renderer/Iris.slang)
 set(CACHE_LIB ${TRANSPORT_LIB} Engine/Renderer/SurfaceCache.slang ${STANDARD}/SurfaceLighting.slang
     Engine/Renderer/Scattering.slang Engine/Renderer/MediumProbes.slang
     Engine/Renderer/LightTargets.slang Engine/Renderer/LightSampling.slang ${STANDARD}/CacheComposite.slang)

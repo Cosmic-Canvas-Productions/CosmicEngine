@@ -83,6 +83,21 @@ In [four warmed Starline replay pairs](Benchmarks/Phase2A.TraceCost.json) at 720
 
 The [native recorder tests](../Tests/Telemetry.cpp) cover stale changes, exception paths, allocation failure, concurrent publication and late completions. [Player](../Tests/TelemetryPlay.py), [scene](../Tests/TelemetryScene.py) and [travel](../Tests/TelemetryTravel.py) checks verify attribution against real output. Preserve the frame CSV, reference image or game hashes alongside a diagnostic capture.
 
+## Player startup and presentation
+
+From a trusted export, run the following command with fresh file names.
+
+```powershell
+.\Play.exe --visible --frames 480 --trace Launch.json --benchmark-csv Pacing.csv --profile phases --diagnostics --no-checkpoints
+(Get-Content Launch.json -Raw | ConvertFrom-Json).measurements
+```
+
+The trace retains a small summary outside the event ring. `processToManagedEstimateNs` estimates process creation to managed entry using wall time. The remaining launch offsets start at managed entry. Read the manifest, script, native-call, first-submit and first-window-submit offsets separately. These are milestones within one launch. Do not add them together. Warm caches and the initial application state affect comparisons.
+
+A submission to a non-minimized window establishes when the CPU finished submitting the frame. The driver's report can arrive later. `firstReportedSubmission` identifies the earliest reported submission. `firstVisibleSubmission` and `firstVisiblePixelNs` require explicit visibility feedback. Null means the measurement is unavailable. The raw display timestamps belong to their reported time domain and surface revision. Never subtract a CPU launch offset from them.
+
+Check `presentationRequests`, `presentationReports`, `unreportedPresentations`, `pendingPresentations` and `visibleReports` before using the timeline. Pending requests are part of the unreported count. Retries, holds, dropped ticks, dropped input events, expired tick profiles and expired trace events have separate counters. The [window test](../Tools/TestPlayerWindow.ps1) runs on an isolated desktop. It checks script exit, visible submissions and feedback accounting without claiming a physical display measurement.
+
 ## Local failure reports
 
 Use [Monitor.py](../Tools/Performance/Monitor.py) on Windows with a **trusted** local executable. It runs one child, waits for exit and saves `out/Benchmarks/<name>/Report.json`. Use an existing Orbit build from the previous example. Give the source revision of the executable. Omit the optional revision if its provenance is unknown.
@@ -94,7 +109,7 @@ python -B Tools/Performance/Monitor.py --trusted-executable $player --configurat
 Get-Content "out/Benchmarks/$name/Report.json" -Raw | ConvertFrom-Json
 ```
 
-The supervisor keeps a 64 KiB local mapping open across child exit. A study can therefore retain evidence when the game cannot flush its ordinary trace. The report includes build hashes, exit status, pinned observations and recent verified activity. Check `journal.available`, `skippedBusy`, `expired` and `invalidSlots`. `last` follows the process. `renderer` follows the last submitted rendering session, which can differ after headless verification. Unmatched starts are leads. A lost event can leave a start without its end. Inspect the process exit and the failed stages together.
+The supervisor keeps a 64 KiB local mapping open across child exit. A study can therefore retain evidence when the game cannot flush its ordinary trace. The report includes build hashes, exit status, pinned observations and recent verified activity. Check `journal.available`, `managedEntry`, `submitted`, `skippedBusy`, `skippedGpuPass`, `expired` and `invalidSlots`. A monitored Player attaches at managed entry before inspecting the game. A failure at that point can have no rendering session. The monitor counts intentionally excluded GPU passes separately from contention. A legacy writer may leave the extra fields null. The reader and writer use the [same field list](../Engine/Core/FailureLayout.inc). `last` follows the process. `renderer` follows the last submitted rendering session, which can differ after headless verification. Unmatched starts are leads. A lost event can leave a start without its end. Inspect the process exit and the failed stages together.
 
 The supervisor never makes an outbound request. It stores stage names and numeric context, without free-form exception text, process memory dumps, command arguments, project paths or scene contents. A child can still print normal diagnostics to the terminal. The Windows journal is best-effort. It has no stack unwinder, hang detector or watchdog. Older binaries and crashes before engine initialization can have no journal. The isolated [failure tests](../Tests/FailureReport.py) simulate device loss and an abrupt process exit. They do not induce a physical GPU failure.
 

@@ -4,7 +4,8 @@ using System.ComponentModel;
 
 namespace Cosmic.Tools;
 
-internal sealed record PoolView(string Template,int Capacity,int Available,int Queued,int Active,int Retiring);
+internal sealed record PoolView(string Template,int Capacity,int Available,int Queued,int Active,int Retiring,
+                                string Exhaustions,string LastExhaustionTick);
 internal sealed record InstanceView(string Template,string Root,int Ordinal,string Status,string Serial,string AgeTicks,
                                     uint Tag,float[] StartPosition,float[] StartRotation);
 internal sealed record PoolPage(Snapshot State,int Offset,int Total,int Next,PoolView[] Pools,InstanceView[] Instances);
@@ -12,7 +13,8 @@ internal sealed record PoolPage(Snapshot State,int Offset,int Total,int Next,Poo
 internal sealed partial class SceneTools
 {
     private static PoolView Describe(in SpawnStats stats) =>
-        new(Number(stats.TemplateId),stats.Capacity,stats.Available,stats.Queued,stats.Active,stats.Retiring);
+        new(Number(stats.TemplateId),stats.Capacity,stats.Available,stats.Queued,stats.Active,stats.Retiring,
+            Number(stats.Exhaustions),Number(stats.LastExhaustionTick));
 
     private static InstanceView Describe(in SpawnInstance item)
     {

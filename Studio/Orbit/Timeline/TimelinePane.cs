@@ -29,23 +29,27 @@ internal sealed partial class TimelinePane : IDisposable
     private int first,highlight=-1;
     private bool hidden,closed;
     private SkeletonSampler? skeleton;
-    private (Revision Revision,ulong Actor,Take Take,SceneObject Item,Matrix4x4 Parent,Vector3[] Trail)? cached;
+    private CharacterInfo? observedRig;
+    private (Revision Revision,ulong Actor,Take Take,SceneObject Item,Matrix4x4 Parent,Vector3[] Trail,
+        CharacterSource? Source)? cached;
     private Window Owner=>(Window?)TopLevel.GetTopLevel(Root) ?? host;
     private bool Visible=>!closed && Root.IsAttachedToVisualTree() && Root.IsEffectivelyVisible;
     private CharacterInfo? Rig=>s.Project.Character;
-    internal string Clip(int number)=>number<0 ? "Rest" : Rig!.Clips[number].Name;
+    internal string Clip(int number)=>number<0 ? "Rest" :
+        Rig is {} rig && number<rig.Clips.Count ? rig.Clips[number].Name : "Missing clip "+number;
     internal TimelinePane(StudioWindow host)
     {
         this.host=host;
         s=host.Session;
         library=new(s);
-        committed=Value=Take.New("Take 1",Rig);
+        observedRig=Rig;
+        committed=Value=Take.New("Take 1",observedRig).WithBindings(observedRig);
         Canvas=new(this);
         Track=Rig==null ? Track.Root : Track.Clips;
         back=IconButton("undo","Undo timeline edit  Ctrl+Z",()=>Undo(false));
         subject=ActionButton("Use selection",()=>s.Try(()=>Target(s.Selection.LastOrDefault())),"Bind the preview to the selected object");
         subject.MaxWidth=160;
-        name=ActionButton(Value.Name,()=>_=s.TryAsync(Settings),"Name, duration and repeat");
+        name=ActionButton(Value.Name,()=>_=s.TryAsync(Settings),"Name, duration, repeat and physics handoff");
         name.MaxWidth=150;
         player=IconButton("play","Audition on the Scene view  Space",Toggle);
         audition=IconButton("eye","Show or hide the preview pose",()=>{hidden=!hidden;Refresh();});
@@ -73,24 +77,117 @@ internal sealed partial class TimelinePane : IDisposable
         s.SceneReplaced+=Clear;
     }
 
-    private void Clear() {Actor=0;cached=null;Stop();host.Scene.ShowPose(null);}
+    private void ResetSkeleton()
+    {
+        skeleton?.Dispose();
+        skeleton=null;
+        cached=null;
+        highlight=-1;
+        joint.Content="Skeleton";
+        Canvas.InvalidateVisual();
+    }
+
+    private void Clear() {Actor=0;ResetSkeleton();Stop();host.Scene.ShowPose(null);}
+
+    // Resolve an imported model's selected container to its controller mesh.
+    // A group with several actors has no implicit first actor.
+    private (ulong Actor,Take Take) ResolveTarget(ulong actor,Take take,bool fresh,bool optional=false)
+    {
+        lock (s.Tools.Commands)
+        {
+            if (actor==0 || s.State.Playing || !s.Tree.Objects.ContainsKey(actor))
+                throw new InvalidOperationException("Choose a scene object in Edit.");
+            if (!fresh && !take.Skinned) return (actor,take);
+            var rig=Rig;
+            var targets=s.AnimatedBranch(actor,topLevelOnly:true);
+            if (!fresh && take.Source(rig) is {} source) targets=targets.Where(t=>t.Source==source).ToArray();
+            if (targets.Length==0 && fresh) return (actor,take.StartOn(null,0));
+            if (targets.Length!=1)
+            {
+                if (optional) return (0,take);
+                throw new InvalidOperationException(targets.Length>1 ?
+                    "This group has several animated actors. Select the actor to animate." :
+                    "Choose an actor from this take's animated model or create a new take.");
+            }
+            var target=targets[0];
+            if (fresh) take=take.StartOn(rig,target.Mesh);
+            take.Match(rig,target.Mesh);
+            return (target.Actor,take);
+        }
+    }
+
     internal void Target(ulong actor)
     {
-        if (actor==0 || s.State.Playing) throw new InvalidOperationException("Choose a scene object in Edit.");
-        var item=s.Project.Find(actor);
-        if (Value.Skinned && item.Mesh?.Asset!=Rig?.Mesh)
-            throw new InvalidOperationException("Choose the character mesh.");
-        Actor=actor;
+        if (Busy) throw new InvalidOperationException("Finish the build before choosing a target.");
+        bool fresh=Saved==null && !Dirty && undo.Count==0 && redo.Count==0;
+        var target=ResolveTarget(actor,Value,fresh);
+        if (fresh && (target.Take.SourceMesh!=Value.SourceMesh || target.Take.Skinned!=Value.Skinned))
+        {
+            Reset(target.Take,null,target.Actor);
+            return;
+        }
+        if (Actor!=target.Actor) ResetSkeleton();
+        Actor=target.Actor;
         hidden=false;
         Refresh();
     }
 
+    private CharacterSource SelectedSource()
+    {
+        CheckBinding();
+        if (Value.Skinned && Rig is {} rig)
+        {
+            if (Actor!=0) return Value.Match(rig,s.Project.AnimationTarget(Actor))!;
+            if (Value.Source(rig) is {} source) return source;
+        }
+        throw new InvalidOperationException("Use selection to choose an animated model first.");
+    }
+
+    private SkeletonSampler Sampler(CharacterSource source)
+    {
+        if (skeleton!=null && (!ReferenceEquals(skeleton.Rig,Rig) || skeleton.Source!=source)) ResetSkeleton();
+        return skeleton??=new(s.Project,source);
+    }
+
+    private string? bindingIssue;
+
+    // A model can be reimported with a different clip order while the
+    // timeline is open. Resolve every visible key, including pending edits.
+    // Keep an invalid draft intact so restoring the file can recover it.
+    private void FollowRig()
+    {
+        if (ReferenceEquals(observedRig,Rig)) return;
+        observedRig=Rig;
+        ResetSkeleton();
+        bindingIssue=null;
+        try
+        {
+            var next=Value.ResolveBindings(observedRig);
+            next.Validate(observedRig);
+            if (!Dirty)
+            {
+                committed=next;
+                if (Saved!=null) Saved=Saved with {Take=next};
+            }
+            Value=next;
+        }
+        catch (InvalidDataException ex) { bindingIssue=ex.Message; }
+    }
+
+    private void CheckBinding()
+    {
+        FollowRig();
+        if (bindingIssue!=null) throw new InvalidOperationException(bindingIssue);
+    }
+
     private void Refresh()
     {
+        FollowRig();
+        joint.IsVisible=Value.Skinned && Rig!=null;
         if (!Visible) return;
         bool play=s.State.Playing;
         controls.IsEnabled=!Busy && !play;
-        attach.IsEnabled=!Dirty && Saved!=null && Actor!=0;
+        attach.IsEnabled=bindingIssue==null && !Dirty && Saved!=null && Actor!=0;
         back.IsEnabled=undo.Count>0;
         name.Content=Value.Name+(Dirty ? " *" : "");
         audition.Content=Icon(hidden ? "hidden" : "eye");
@@ -110,8 +207,8 @@ internal sealed partial class TimelinePane : IDisposable
         if (sample is {} motion)
             text+=motion.Fading ? $"   {Clip(motion.From.Clip)} → {Clip(motion.To.Clip)}   {motion.Weight:P0}" :
                 $"   {Clip(motion.To.Clip)}   +{motion.To.Tick}";
-        var cue=Value.Events.FirstOrDefault(e=>e.Tick==Cursor).Name;
-        details.Text=text+(cue!=null ? "   ◆ "+cue : "")+suffix;
+        var cue=string.Join("   ◆ ",Value.Events.Where(e=>e.Tick==Cursor).Select(e=>e.Name));
+        details.Text=text+(cue.Length==0 ? "" : "   ◆ "+cue)+suffix;
         details.Foreground=Muted;
         Canvas.Reveal(Cursor);
     }
@@ -144,6 +241,7 @@ internal sealed partial class TimelinePane : IDisposable
         if (!Visible || s.State.Playing) return;
         try
         {
+            CheckBinding();
             AnimationSample? sample=Value.Skinned ? Value.Cursor(Cursor) : null;
             Describe(sample);
             if (Actor==0 || !s.Tree.Objects.ContainsKey(Actor))
@@ -157,31 +255,33 @@ internal sealed partial class TimelinePane : IDisposable
             if (cached is not {} snapshot || snapshot.Revision!=s.State.Revision || snapshot.Actor!=Actor || snapshot.Take!=Value)
             {
                 SceneObject actor;
+                CharacterSource? source;
                 Matrix4x4 parent;
                 lock (s.Tools.Commands)
                 {
                     if (s.Project.State.Revision!=s.State.Revision) return;
                     actor=s.Project.Find(Actor);
-                    if (Value.Skinned && actor.Mesh?.Asset!=Rig?.Mesh)
-                        throw new InvalidOperationException("Rebind to a character.");
+                    Value.Validate(Rig);
+                    source=Value.Match(Rig,s.Project.AnimationTarget(Actor));
                     parent=actor.Parent==0 ? Matrix4x4.Identity : s.Project.Find(actor.Parent).World;
                 }
                 subject.Content=actor.Name;
                 var trail=Value.Roots.Length<2 ? [] : Enumerable.Range(0,97).Select(i=>
                     (Value.Root((int)(i*(long)Value.Duration/96),actor.Local)*parent).Translation).ToArray();
-                snapshot=(s.State.Revision,Actor,Value,actor,parent,trail);
+                snapshot=(s.State.Revision,Actor,Value,actor,parent,trail,source);
                 cached=snapshot;
             }
             var local=Value.Root(Cursor,snapshot.Item.Local);
+            var layers=Value.Layers(Rig,Cursor);
             var points=sample is {} pose && highlight!=-2 ?
-                (skeleton??=new(s.Project)).Sample(pose,local*snapshot.Parent) : Array.Empty<Vector3>();
+                Sampler(snapshot.Source!).Sample(pose,local*snapshot.Parent,layers) : Array.Empty<Vector3>();
             if ((uint)highlight<points.Length)
             {
                 var v=points[highlight];
                 details.Text+=$"   {skeleton!.Names[highlight]}   {v.X:F2}, {v.Y:F2}, {v.Z:F2}";
             }
             host.Scene.ShowPose(new(new(snapshot.Revision,Actor,local),sample,points,skeleton?.Parents ?? [],
-                snapshot.Trail,highlight));
+                snapshot.Trail,highlight,layers));
         }
         catch (Exception ex)
         {
@@ -194,16 +294,16 @@ internal sealed partial class TimelinePane : IDisposable
 
     private void PickJoint()=>s.Try(()=>
     {
-        var rig=skeleton??=new(s.Project);
+        var rig=Sampler(SelectedSource());
         new Picker<int>("Skeleton",()=>rig.Names.Select((n,i)=>new Choice<int>(n,
-            rig.Parents[i]<0 ? "Root" : "Child of "+rig.Names[rig.Parents[i]],i,"tree"))
+            (rig.Parents[i]<0 ? "Root" : "Child of "+rig.Names[rig.Parents[i]])+
+            "  ·  Node "+rig.Node(i)+(Value.Pose?.Channels.Any(c=>c.Node==rig.Node(i))==true ? "  ·  Keyed" : ""),i,"tree"))
             .Prepend(new("All joints",rig.Names.Length+" joints",-1,"tree"))
-            .Prepend(new("Hide skeleton","Skin only",-2,"hidden")),id=>
+            .Prepend(new("Hide skeleton","Skin only",-2,"hidden")),id=>s.Try(()=>
             {
-                highlight=id;
-                joint.Content=id<0 ? "Skeleton" : rig.Names[id];
-                Preview();
-            }).Show(Owner);
+                if (rig!=skeleton) throw new InvalidOperationException("The selected model changed. Reopen the skeleton.");
+                SelectJoint(id);
+            })).Show(Owner);
     });
 
     internal void Select(Track track) {Track=track;Canvas.InvalidateVisual();}

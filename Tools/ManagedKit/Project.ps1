@@ -30,7 +30,7 @@ param(
     [Parameter(ParameterSetName='Observe')] [ValidateRange(1,65536)] [int] $Ticks,
     [Parameter(ParameterSetName='Play')] [Parameter(ParameterSetName='Observe')] [ValidateSet('phases','scripts')] [string] $TickProfile,
     [Parameter(ParameterSetName='Play')] [Parameter(ParameterSetName='Observe')] [string] $TickCsv,
-    [Parameter(ParameterSetName='Observe')] [ValidateRange(0,65536)] [int] $AtTick,
+    [Parameter(ParameterSetName='Observe')] [ValidateRange(0,[int]::MaxValue)] [int] $AtTick,
     [Parameter(ParameterSetName='Inspect')] [Parameter(Mandatory,ParameterSetName='Observe')] [string] $ObjectId,
     [Parameter(ParameterSetName='Inspect')] [Parameter(Mandatory,ParameterSetName='Observe')] [string] $Component,
     [Parameter(ParameterSetName='Inspect')] [switch] $Attach,
@@ -135,16 +135,20 @@ if (!$Scene) {
     $Scene = if ($imported) { Join-Path $game 'Assets\Game.scene.json' } else { Join-Path $game 'Observatory.scene.json' }
 }
 $actor=$null
+$sourceCharacter=$false
+$projectFile = Join-Path $game 'Game.cosmicproject'
+$manifest=if ($GameDirectory -and ($Replay -or $Record -or (!$Library -and !$Catalog)) -and
+              (Test-Path -LiteralPath $projectFile -PathType Leaf)) {
+    Get-Content -LiteralPath $projectFile -Raw -Encoding utf8 | ConvertFrom-Json
+}
 if (!$Library -and !$Catalog) {
-    $projectFile = Join-Path $game 'Game.cosmicproject'
-    if ($GameDirectory -and (Test-Path -LiteralPath $projectFile -PathType Leaf) -and
-        (Test-Path -LiteralPath "$game\Assets\Game.crig" -PathType Leaf)) {
-        $manifest=Get-Content -LiteralPath $projectFile -Raw -Encoding utf8 | ConvertFrom-Json
-        if ($manifest.cosmicProject -ne 1 -or $manifest.content -cne 'character') { throw 'Unexpected character manifest.' }
+    if ($manifest -and $manifest.content -cin 'character','characterLibrary') {
+        if ($manifest.cosmicProject -ne 1) { throw 'Unexpected character manifest.' }
+        $sourceCharacter=$manifest.content -ceq 'characterLibrary'
         $actor=$manifest.animation
         if ($Studio) { throw 'Open a character project with -Studio -TrustedProject and the project path.' }
         if ($Preview) { throw 'Use -Studio -TrustedProject and -McpConfig to preview animated characters.' }
-        $Library=Join-Path $game 'Assets\Game.cpack'
+        $Library=if ($sourceCharacter) {Join-Path $game 'Assets\Game.library.json'} else {Join-Path $game 'Assets\Game.cpack'}
     } elseif ($GameDirectory -and (Test-Path -LiteralPath $projectFile -PathType Leaf) -and
         (Test-Path -LiteralPath "$game\Assets\Game.assets.json" -PathType Leaf) -and
         !(Test-Path -LiteralPath "$game\Assets\Game.library.json" -PathType Leaf)) {
@@ -156,7 +160,8 @@ $sceneFile = (Get-Item -LiteralPath $Scene).FullName
 $provider = if ($Library) { @('--library',(Get-Item -LiteralPath $Library).FullName) }
             else { @('--catalog',(Get-Item -LiteralPath $Catalog).FullName) }
 if ($null -ne $actor) {
-    $provider += @('--motion',(Get-Item -LiteralPath "$game\Assets\Game.crig").FullName)
+    if ($sourceCharacter) { $provider+='--character-source' }
+    else { $provider += @('--motion',(Get-Item -LiteralPath "$game\Assets\Game.crig").FullName) }
     foreach ($key in 'motion','solver','upload','gpu','slots') {
         $property=if ($key -eq 'slots') { 'slots' } else { $key+'MiB' }
         $value=[string]$actor.$property
@@ -172,6 +177,10 @@ if ($GameDirectory -and (Test-Path -LiteralPath "$game\Assets\Audio")) {
     $provider += @('--audio',(Get-Item -LiteralPath "$game\Assets\Audio\Game.caudio").FullName)
 }
 if ($Bindings) { $provider += @('--bindings',(Get-Item -LiteralPath $Bindings).FullName) }
+if ($manifest -and ($Replay -or $Record)) {
+    if ($manifest.cosmicProject -ne 1) {throw 'Expected a version 1 game project for recording.'}
+    $provider += @('--game-id',[string]$manifest.id)
+}
 if ($Replay) { $provider += @('--replay',(Get-Item -LiteralPath $Replay).FullName) }
 if ($Record) { $provider += @('--record',$Record) }
 if ($Diagnostics) { $provider += '--diagnostics' }

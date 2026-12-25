@@ -22,7 +22,7 @@ float3 volumeLamps(float3 p, float3 direction, float g, uint seed, out float3 mo
     moment = 0;
     float3 total = 0;
 #if defined(COSMIC_VOXEL) && !defined(COSMIC_RAY_QUERY)
-    LampVisibility occlusion = lampVisibility(p,0,grid[0].skyFrame.z > 0);
+    LampVisibility occlusion = (LampVisibility)0;
 #endif
 #ifdef COSMIC_RAY_QUERY
     float3 toward = 0;
@@ -36,11 +36,13 @@ float3 volumeLamps(float3 p, float3 direction, float g, uint seed, out float3 mo
     // direction, phase, visibility and medium transmittance are evaluated
     // at its sampled endpoint and divided by the source probability.
     for (uint i = 0; i < uint(grid[0].skyFrame.z); ++i) {
-        PointSource source = grid[0].points[i];
+        PointSource source = sourceAt(i);
+        source.intensityRadius.rgb*=fogGain(source,direction);
 #if defined(COSMIC_VOXEL) && !defined(COSMIC_RAY_QUERY)
-        float gain = occlusion.fraction(i);
-        if (gain == 0) continue;
-        source.intensityRadius.rgb *= gain;
+        if ((i&63u) == 0) occlusion = lampVisibility(p,0,true,i>>6);
+        float gain = castsShadows(source) ? occlusion.fraction(i&63u) : 1;
+        source.intensityRadius.rgb *= shadowResponse(source.shadowFog.rgb,gain);
+        if (!any(source.intensityRadius.rgb>0)) continue;
 #endif
 #ifdef COSMIC_RAY_QUERY
         if (nearEmitter(source,p)) {
@@ -48,13 +50,13 @@ float3 volumeLamps(float3 p, float3 direction, float g, uint seed, out float3 mo
             continue;
         }
 #endif
-        float3 delta = source.positionRange.xyz - p;
+        float3 delta = toSource(source,p);
         float range = source.positionRange.w;
         float d2 = dot(delta, delta);
-        if (d2 >= range*range || d2 < 1e-10) continue;
+        if (outsideSource(source,d2) || lacksDirection(source,d2)) continue;
         float d = sqrt(d2), r = source.intensityRadius.w;
-        float3 axis = delta / d;
-        float falloff = (1 - smoothstep(range * 0.8, range, d)) / max(r*r, d2);
+        float3 axis = d>0 ? delta/d : direction;
+        float falloff = source.directional != 0 ? directionalWeight(source,p) : distanceWeight(source,d) / max(r*r, d2);
         float3 value = source.intensityRadius.rgb * (falloff * hgPhase(dot(direction, axis), g));
 #ifdef COSMIC_RAY_QUERY
         float weight = dot(value,observer)*spotImportance(source,axis,min(1.0,r/d));
@@ -78,19 +80,19 @@ float3 volumeLamps(float3 p, float3 direction, float g, uint seed, out float3 mo
                     correction += incident * phaseShift.delta(direction,m.direction);
                 }
             }
-        } else if (spotSource(source)) {
+        } else if (spotSource(source) || emitterShape(source)!=0) {
             if (spotImportance(source,axis,min(1.0,r/d)) <= 0) continue;
             const uint samples = 4;
             float2 offset = float2(0,frac(.75487766*(i+1)));
             for (uint j = 0; j < samples; ++j) {
                 SphereSample q = sampleSphere(source,delta,d2,emitterSequence(j,samples,offset));
-                float3 incident = source.intensityRadius.rgb*(q.gain*hgPhase(dot(direction,q.direction),g)*
+                float3 incident = projectedIntensity(source,q.direction,true)*(q.gain*hgPhase(dot(direction,q.direction),g)*
                                                              pathBeam(p,q.direction,q.reach)/samples);
                 total += incident;
                 correction += incident * phaseShift.delta(direction,q.direction);
             }
         } else {
-            float3 incident = value * pathBeam(p,axis,d);
+            float3 incident = value * pathBeam(p,axis,source.directional != 0 ? range : d);
             total += incident;
             correction += incident * phaseShift.delta(direction,axis);
         }
@@ -107,10 +109,15 @@ float3 volumeLamps(float3 p, float3 direction, float g, uint seed, out float3 mo
         correction += close * phaseShift.delta(direction,wi);
     }
     if (selectedWeight <= 0) return close;
-    PointSource source = grid[0].points[selected];
+    PointSource source = sourceAt(selected);
+    source.intensityRadius.rgb*=fogGain(source,direction);
     float reach;
     float2 uv = float2(uint2(hash32(seed+719),hash32(seed+1079)) >> 8)/16777216.0;
-    if (meshSource(source)) {
+    if (source.directional != 0) {
+        reach = source.positionRange.w;
+        toward = source.positionRange.xyz;
+        total = source.intensityRadius.rgb*directionalWeight(source,p)*hgPhase(dot(direction,toward),g);
+    } else if (meshSource(source)) {
         MeshSample m = sampleEmitter(source,p,uv);
         if (m.pdf <= 0 || !emitterVisible(p,m)) return close;
         reach = m.reach;
@@ -122,8 +129,10 @@ float3 volumeLamps(float3 p, float3 direction, float g, uint seed, out float3 mo
         if (q.gain <= 0) return close;
         reach = q.reach;
         toward = q.direction;
-        total = source.intensityRadius.rgb*(q.gain*hgPhase(dot(direction,toward),g)*beamVisibility(p,toward,reach));
+        total = projectedIntensity(source,toward,true)*(q.gain*hgPhase(dot(direction,toward),g));
     }
+    if (!meshSource(source) && castsShadows(source))
+        total*=shadowResponse(source.shadowFog.rgb,beamVisibility(p,toward,reach));
     total *= (sum/selectedWeight) * pathBeam(p, toward, reach);
     moment += toward*dot(total,observer);
     correction += total * phaseShift.delta(direction,toward);
@@ -158,7 +167,7 @@ float3 sampleVolume(float3 p, float3 direction, PhaseShift phaseShift, out float
     seed = hash32(rng.stream ^ rng.index);
     float3 l = capDirection(sun, sourceCap(), nextPair(rng));
     if (grid[0].photometry.x > 0) {
-        float tr = beamVisibility(p,l,150)*pathBeam(p,l,150);
+        float tr = beamVisibility(p,l,rayReach())*pathBeam(p,l,rayReach());
         value += solarTint() * weatherTransmission(p) * (grid[0].photometry.x * hgPhase(dot(direction, l), g) * tr * 2 / (2 - sourceCap()));
     }
     correction = value * phaseShift.delta(direction,l);
@@ -188,7 +197,7 @@ float3 sampleVolume(float3 p, float3 direction, PhaseShift phaseShift, out float
     correction += environment * phaseShift.delta(direction,wi);
     value += environment;
 #else
-    float tr = pathBeam(p, sun, 150);
+    float tr = pathBeam(p, sun, rayReach());
     value = solarTint() * weatherTransmission(p) * (grid[0].photometry.x * hgPhase(dot(direction, sun), g) * tr * fallbackShadow(p));
     correction = value * phaseShift.delta(direction,sun);
     float3 sky = max(skyCoefficient(0),0)*grid[0].skyColor.rgb*grid[0].photometry.y;

@@ -90,7 +90,10 @@ internal static partial class Checks
     private static async Task<string> PublishPanel(StudioGame launch,CancellationToken cancel)
     {
         var game=launch.Workspace;
-        string expected=game.Capture().Digest;
+        var saved=game.CaptureExport(new(null,0),cancel);
+        string expected=saved.Digest;
+        if (File.Exists(Path.Combine(game.Root,"ProjectSettings","Windows.json")))
+            Require(expected!=saved.Code,"Saved window profiles were missing from the reviewed export.");
         await using var agent=await launch.Start(cancel);
         var session=new GameSession(agent,launch.Folder,cancel);
         var info=await session.Call("studio_export_info");
@@ -128,6 +131,15 @@ internal static partial class Checks
                               "--record",recording,"--profile","scripts","--profile-csv",Path.Combine(output,"Timing.csv"));
         Require(window.Contains("Window tap action=64"),"The pointer did not hit Reverse");
         await Play("Replay","--replay",recording);
+        string held=Path.Combine(output,"Held.creplay");
+        var hold=await Run("Hold",true,"--raster","--size","640x360","--no-checkpoints","--diagnostics",
+            "--verify","--pipeline-cache",cache,"--frames","36","--window-check","--window-tap","135","258",
+            "--window-hold-frames","30","--record",held);
+        Require(hold.Contains("Window hold ticks=120 presses=1 releases=1") && hold.Contains("Headless replay matched"),
+            "The Player lost a held control or its release outside");
+        var replay=await Run("ReplayHold",true,"--raster","--size","640x360","--no-checkpoints","--verify",
+            "--pipeline-cache",cache,"--replay",held);
+        Require(replay.Contains("Headless replay matched"),"Recorded hold did not replay");
         Console.WriteLine($"UI export matched the agent, pointer, recorded input and headless simulation at {hash}");
     }
 }

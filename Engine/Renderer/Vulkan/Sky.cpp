@@ -297,7 +297,7 @@ void Sky::prepareColumns() {
     }
 }
 
-void Sky::record(VkCommandBuffer cmd, const Daylight& sun, bool reference, bool reset) {
+void Sky::record(VkCommandBuffer cmd, const Daylight& sun, bool reference, bool reset,glm::vec4 focus) {
     const auto& air = sun.atmosphere;
     air.validate();
     const auto axis = glm::normalize(sun.direction);
@@ -318,6 +318,25 @@ void Sky::record(VkCommandBuffer cmd, const Daylight& sun, bool reference, bool 
         {layer.offset*0.001f,rotation}
     };
     pending = state;
+    pendingFocus=focus;
+    uint32_t descriptor=0;
+    auto dispatch=[&](Pass pass,uint32_t x,uint32_t y,uint32_t z=1) {
+        vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,passes[pass]);
+        vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,layout,0,1,&sets[descriptor],0,nullptr);
+        vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(state),&state);
+        vkCmdDispatch(cmd,x,y,z);
+    };
+    const auto project=[&] {
+        // The beam integral does not grade color. Supply its solar-space
+        // origin and full extent in km in that pass's push-constant slot.
+        const auto origin=glm::vec3(focus)*.001f;
+        state.grade={origin.x*rotation.x+origin.z*rotation.y,origin.y,
+                     origin.z*rotation.x-origin.x*rotation.y,focus.w*.002f};
+        transition(cmd,shadow.handle,true);
+        dispatch(CloudShadow,32,32);
+        transition(cmd,shadow.handle,false);
+        state.grade=pending->grade;
+    };
     const bool temporal = !reference && layer.temporal && layer.coverage > 0;
     pendingMoving = temporal && layer.moving;
     pendingPhase = phase;
@@ -329,6 +348,10 @@ void Sky::record(VkCommandBuffer cmd, const Daylight& sun, bool reference, bool 
     if (previous == state && moving == pendingMoving && bool(orbit) == bool(pendingOrbit) &&
         !(reset && approximate)) {
         pendingOrbit = orbit;
+        if (shadow.handle && focus!=cloudFocus) {
+            descriptor=Environment::levels;
+            project();
+        }
         return;
     }
     auto stationary = state;
@@ -371,13 +394,6 @@ void Sky::record(VkCommandBuffer cmd, const Daylight& sun, bool reference, bool 
     const bool extinction = !previous || state.absorption != previous->absorption;
     const bool transfer = extinction || state.ground != previous->ground ||
                           state.observer.z != previous->observer.z;
-    uint32_t descriptor = 0;
-    auto dispatch = [&](Pass pass, uint32_t x, uint32_t y, uint32_t z = 1) {
-        vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,passes[pass]);
-        vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,layout,0,1,&sets[descriptor],0,nullptr);
-        vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(state),&state);
-        vkCmdDispatch(cmd,x,y,z);
-    };
     auto generate = [&](Pass image, uint32_t x, uint32_t y) {
         transition(cmd,lookup[image].handle,true);
         dispatch(image,x,y);
@@ -393,9 +409,7 @@ void Sky::record(VkCommandBuffer cmd, const Daylight& sun, bool reference, bool 
             dispatch(CloudNoise,16,16,32);
             transition(cmd,noise.handle,false);
         }
-        transition(cmd,shadow.handle,true);
-        dispatch(CloudShadow,32,32);
-        transition(cmd,shadow.handle,false);
+        project();
         constexpr unsigned phases[] = {0,10,2,8,5,15,7,13,1,11,3,9,4,14,6,12};
         if (pendingOrbit) {
             prepareColumns();
@@ -480,6 +494,7 @@ void Sky::record(VkCommandBuffer cmd, const Daylight& sun, bool reference, bool 
 void Sky::submitted() {
     if (pending) {
         previous = pending;
+        cloudFocus=pendingFocus;
         orbit = pendingOrbit;
         moving = pendingMoving;
         approximate = pendingApproximate;

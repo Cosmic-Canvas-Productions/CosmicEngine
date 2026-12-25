@@ -53,6 +53,12 @@ public sealed class Orchard : Behaviour,IPlayReady,IAfterPhysics
         Check(book.TryGetStats(Root,out pool) && pool.Queued==3 && pool.Available==0 &&
             !book.TrySpawn(Root,default,Quaternion.Identity,out var missing) && missing==default,
             "Pool overflow changed the next handle");
+        Check(book.Spawn(new(Root,default,Quaternion.Identity),out missing)==new SpawnResult(SpawnFailure.Exhausted,0) &&
+              missing==default && book.TryGetStats(Root,out pool) && pool is
+              { Exhaustions:2,LastExhaustionTick:0,Available:0,Queued:3 } &&
+              book.Spawn(new(Leaf,default,Quaternion.Identity),out _).Failure==SpawnFailure.UnknownTemplate &&
+              book.Spawn(new(Root,default,default),out _).Failure==SpawnFailure.InvalidPose,
+              "A capacity rejection was confused with invalid input");
         if (Mode!=0)
             Check(item.Physics.Stats is { Suspended:3,Active:0,Bodies:3 },"Pool started in the solver");
         Check(Previous!=handles[0] && book.Status(Previous)==SpawnStatus.Invalid,"Handle crossed projects");
@@ -75,7 +81,8 @@ public sealed class Orchard : Behaviour,IPlayReady,IAfterPhysics
                   book.TryRetire(handle) && book.Status(handle)==SpawnStatus.Retiring && !book.TryRetire(handle),
                   "Duplicate retirement or missing activation");
             Check(!book.TrySpawn(Root,default,Quaternion.Identity,out _) &&
-                  book.TryGetStats(Root,out pool) && pool==new SpawnStats(2,3,0,2,1),
+                  book.TryGetStats(Root,out pool) &&
+                  pool==new SpawnStats(2,3,0,2,1) { Exhaustions=3+tick/2,LastExhaustionTick=tick },
                   "Reused a slot on its retiring tick");
             expired=handle;
         }
@@ -121,7 +128,8 @@ public sealed class Fruit : Behaviour,IPlayReady,ISpawnListener,IAfterPhysics
               !item.VisibleOf(Leaf) && item.VisibleOf(Source),"Wrong reference after expansion");
         if (Mode==2)
             body=item.Physics.AddBody(BodyDefinition.Dynamic(Collider.Sphere(.25f)) with
-                { Flags=Orchard.Fault==4 ? BodyFlags.None : BodyFlags.StartSuspended });
+                { Flags=Orchard.Fault==4 ? BodyFlags.StartSuspended : BodyFlags.None,
+                  LinearVelocity=Orchard.Fault==4 ? Vector3.UnitX : default });
         if (Orchard.Fault==5) item.Visible=true;
     }
 
@@ -351,6 +359,7 @@ internal static partial class BodyChecks
         File.WriteAllText(empty,"{\"cosmicScene\":1,\"lastId\":\"0\",\"objects\":[]}");
         for (int i=0;i<=2;++i) LaunchOrchard(empty,root,i);
         FaultOrchard(empty);
+        GameplayChecks.Run(root);
         InspectPools(empty);
         InheritedPools(empty);
         MixedListeners(empty);

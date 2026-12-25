@@ -1,5 +1,6 @@
 #include "Gallery.hpp"
 #include "Editing.hpp"
+#include "StudioLayout.hpp"
 #include <Diagnostics/Benchmark.hpp>
 #include "../Common/Pointer.hpp"
 #include "../Common/Inset.hpp"
@@ -848,6 +849,26 @@ void run(const Options& options) {
 
 int main(int argc, char** argv) {
     try {
+        if (argc==2 && std::string_view(argv[1])=="--help") {
+            std::cout<<"CosmicLightwell [--level BOARD.level] [--edit] [--raster]\n"
+                       "CosmicLightwell --export-layout BOARD.level NEW_FOLDER\n"
+                       "CosmicLightwell --apply-layout EXPORT_FOLDER EDITED.scene.json NEW.level\n"
+                       "CosmicLightwell --check-layout BOARD.level\n";
+            return 0;
+        }
+        auto path=[&](int i) {return cosmic::pathFromUtf8(argv[i]);};
+        if (argc==4 && std::string_view(argv[1])=="--export-layout") {
+            exportLayout(path(2),path(3));
+            return 0;
+        }
+        if (argc==5 && std::string_view(argv[1])=="--apply-layout") {
+            applyLayout(path(2),path(3),path(4));
+            return 0;
+        }
+        if (argc==3 && std::string_view(argv[1])=="--check-layout") {
+            checkLayout(path(2));
+            return 0;
+        }
         auto options = parse(argc,argv);
         if (options.level.empty()) {
             auto base = SDL_GetBasePath();

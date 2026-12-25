@@ -10,10 +10,10 @@ struct LightTriangle {
     float3 u;
     uint alternate;
     float3 v;
-    uint reserved;
+    uint paintIndex;
 };
 // Triangles occupy the prefix of this buffer. Raster-only views can
-// append stackless hierarchy nodes, addressed in the same record units.
+// append stackless hierarchy nodes. Optional UV/tint records follow both.
 struct EmitterRecord {
     uint4 a, b, c;
 };
@@ -40,7 +40,7 @@ bool mobileSource(PointSource source) {
 bool insideLight(float3 p, float4 source, float4 cone, float radius) {
     float3 delta = p-source.xyz;
     float d2 = dot(delta,delta);
-    if (d2 >= source.w*source.w) return false;
+    if (source.w > 0 && d2 >= source.w*source.w) return false;
     if (cone.w == 0 || d2 <= radius*radius) return true;
     float inv = rsqrt(d2);
     float3 chord = delta*inv-cone.xyz;
@@ -54,7 +54,7 @@ bool movingLightAt(float3 p) {
         [loop] while (changed != 0) {
             uint index = firstbitlow(changed)+32*word;
             changed &= changed-1;
-            PointSource light = grid[0].points[index];
+            PointSource light = sourceAt(index);
             float r = light.intensityRadius.w;
             if (insideLight(p,light.positionRange,light.normalX,r) ||
                 insideLight(p,light.normalZ,light.plane,r)) return true;
@@ -81,27 +81,24 @@ float spotImportance(PointSource source, float3 l, float size) {
     float halfChord2 = .5*dot(chord,chord);
     float bound = sqrt(source.normalX.w)+size+1e-5;
     if (halfChord2 > bound*bound) return 0;
-    float x = saturate((source.normalX.w-halfChord2)*source.normalY.x);
-    return max(.0125,x*x);
+    return max(.0125,spotWeight(source,l));
 }
 
-struct SphereSample {
-    float3 direction;
-    float reach;
-    float gain;
-};
+#include "EmitterShapes.slang"
 
 // Uniform solid angle of a finite spherical emitter with radiance
 // I f(-l)/(pi r^2). The area-to-solid-angle conversion cancels r^2.
 SphereSample sampleSphere(PointSource source, float3 delta, float d2, float2 uv) {
-    float r = source.intensityRadius.w, d = sqrt(d2), range = source.positionRange.w;
+    if (emitterShape(source) != 0) return sampleExtended(source,delta,d2,uv);
+    float r = source.intensityRadius.w, d = sqrt(d2);
     float sin2 = min(1.0,r*r/d2);
     float cap = sin2/(1+sqrt(1-sin2));
     SphereSample s;
+    s.inversePdf = 6.283185307*cap;
     s.direction = capDirection(delta/d,cap,uv);
     float h = cap*uv.x;
     s.reach = max(0,d*(1-h)-sqrt(max(0,r*r-d2*h*(2-h))));
-    float fade = 1-smoothstep(.8*range,range,d);
+    float fade = distanceWeight(source,d);
     s.gain = angularPower(source,s.direction)*((2*fade)/((2-cap)*max(d2,r*r)));
     return s;
 }
@@ -117,18 +114,41 @@ float3 emittedRadiance(PointSource light) {
 
 // Primary hits use the owning instance, independent of packet reordering
 // by visibility culling. Code zero denotes a back face or disabled source.
-uint emitterCode(uint slot) {
+uint emitterCode(uint slot,uint material) {
     for (uint i = 0; i < uint(grid[0].skyFrame.z); ++i) {
-        PointSource source = grid[0].points[i];
-        if (meshSource(source) && source.owner == slot) return i+1;
+        PointSource source = sourceAt(i);
+        if (meshSource(source) && source.owner == slot &&
+            (source.emitterMaterial == 0xffffffffu || source.emitterMaterial == material)) return i+1;
     }
     return 0;
 }
 
-float3 visibleEmitter(float encoded) {
-    uint code = uint(round(encoded*255));
+[noinline]
+float3 emitterTexel(PointSource source,float2 uv,float3 tint) {
+    uint index=source.emitterMaterial;
+    float layer=materials[index].x;
+    return source.textureScale*tint*materialBase(layer,uv.xyxy,float4(0),float4(0),materialExtras(index)).rgb;
+}
+
+float3 emitterTint(uint2 packed) {
+    return float3(packed.x & 65535u,packed.x >> 16,packed.y & 65535u)*(1.0/65535);
+}
+
+[noinline]
+float3 emitterRadianceAt(PointSource source,LightTriangle t,float2 barycentric) {
+    if (source.textureScale<=0 || t.paintIndex==0) return emittedRadiance(source);
+    EmitterRecord face=emittingRecords[source.firstPaint+t.paintIndex-1u];
+    float3 w=float3(1-barycentric.x-barycentric.y,barycentric);
+    float2 uv=asfloat(face.a.xy)*w.x + asfloat(face.b.xy)*w.y + asfloat(face.c.xy)*w.z;
+    float3 tint=emitterTint(face.a.zw)*w.x + emitterTint(face.b.zw)*w.y + emitterTint(face.c.zw)*w.z;
+    return emitterTexel(source,uv,tint);
+}
+
+[noinline]
+float3 visibleEmitter(uint code,float3 tint) {
     if (code == 0 || code > uint(grid[0].skyFrame.z)) return 0;
-    return exposed(emittedRadiance(grid[0].points[code-1]));
+    PointSource source=sourceAt(code-1);
+    return exposed(source.textureScale>0 ? tint*source.textureScale : emittedRadiance(source));
 }
 
 struct MeshSample {
@@ -140,6 +160,7 @@ struct MeshSample {
     float3 light; // emitted radiance / solid-angle PDF, including range fade
 };
 
+[noinline]
 MeshSample sampleEmitter(PointSource source, float3 p, float2 uv) {
     MeshSample hit = (MeshSample)0;
     // Mix triangle groups by projected area, including a small positive
@@ -208,17 +229,27 @@ MeshSample sampleEmitter(PointSource source, float3 p, float2 uv) {
     float cosine = -dot(hit.normal,hit.direction);
     if (cosine <= 0) return hit;
     hit.pdf = d2 / (inverseAreaPDF*cosine);
-    hit.light = emittedRadiance(source)*(rangeFade(source,p)/hit.pdf);
+    hit.light = emitterRadianceAt(source,t,b)*(rangeFade(source,p)/hit.pdf);
     return hit;
 }
 
 #ifdef COSMIC_RAY_QUERY
+float3 hitEmission(PointSource source,RayContact hit) {
+    if (source.textureScale<=0) return emittedRadiance(source);
+    uint first=drawPackets[hit.packet].x+3u*hit.triangle;
+    uint a=indexStream[first],b=indexStream[first+1],c=indexStream[first+2];
+    float3 w=float3(1-hit.barycentric.x-hit.barycentric.y,hit.barycentric);
+    float2 uv=asfloat(vertexStream.Load2(40*a+24))*w.x+asfloat(vertexStream.Load2(40*b+24))*w.y+
+              asfloat(vertexStream.Load2(40*c+24))*w.z;
+    return emitterTexel(source,uv,vertexTint(a,b,c,w).rgb);
+}
+
 // The original winding, including a mirrored object transform, decides
 // which side emits. Evaluate it identically for panes and direct light.
 uint frontEmitter(RayContact hit, float3 direction) {
     uint4 packet = drawPackets[hit.packet];
     if (materials[packet.z].y != 5) return 0;
-    uint code = emitterCode(packet.y);
+    uint code = emitterCode(packet.y,packet.z);
     if (code == 0) return 0;
     uint i = packet.x + 3*hit.triangle;
     float3 a = vertexPosition(indexStream[i]);
@@ -238,6 +269,7 @@ float emitterSegment(float3 origin, MeshSample point, out float3 direction) {
     return distance > 0.0002 ? distance-0.00005 : 0;
 }
 
+[noinline]
 bool emitterVisible(float3 origin, inout MeshSample point, out bool potential, out bool binary) {
     float3 direction;
     float maximum = emitterSegment(origin,point,direction);
@@ -246,11 +278,13 @@ bool emitterVisible(float3 origin, inout MeshSample point, out bool potential, o
     return visibility > 0;
 }
 
+[noinline]
 bool emitterVisible(float3 origin, inout MeshSample point, out bool potential) {
     bool binary;
     return emitterVisible(origin,point,potential,binary);
 }
 
+[noinline]
 bool emitterVisible(float3 origin, inout MeshSample point) {
     bool potential;
     return emitterVisible(origin,point,potential);
@@ -274,12 +308,14 @@ float sphereSegment(float3 p, float3 origin, float3 l, float reach, out float3 b
     return reach > 0 && dot(segment,l) > 0 ? distance : 0;
 }
 
+[noinline]
 float sphereVisibility(float3 p, float3 origin, float3 l, float reach, out bool potential) {
     float3 beam;
     float maximum = sphereSegment(p,origin,l,reach,beam);
     return beamVisibility(origin,beam,maximum,potential);
 }
 
+[noinline]
 float sphereVisibility(float3 p, float3 origin, float3 l, float reach) {
     bool potential;
     return sphereVisibility(p,origin,l,reach,potential);
@@ -305,9 +341,10 @@ float3 projectedSphere(float3 n, float3 axis, float d, float sin2, float2 uv, ou
     return disk + n*lift;
 }
 
-float sphereTransmission(float3 p, float3 origin, float3 n, float3 axis, float d, float sin2,
-                         uint count, float2 offset, out bool potential) {
-    float sum = 0;
+[noinline]
+float3 sphereTransmission(float3 p, float3 origin, float3 n, float3 axis, float d, float sin2,
+                          uint count, float2 offset, float3 shadowColor, out bool potential) {
+    float3 sum = 0;
     potential = false;
 #ifdef COSMIC_SOFTWARE
     [loop]
@@ -316,7 +353,7 @@ float sphereTransmission(float3 p, float3 origin, float3 n, float3 axis, float d
         float reach;
         float3 l = projectedSphere(n,axis,d,sin2,emitterSequence(j,count,offset),reach);
         bool open;
-        sum += sphereVisibility(p,origin,l,reach,open)*pathBeam(p,l,reach);
+        sum += shadowResponse(shadowColor,sphereVisibility(p,origin,l,reach,open))*pathBeam(p,l,reach);
         potential = potential || open;
     }
     return sum/count;

@@ -2,6 +2,8 @@
 
 **18 December 2026 · 3A–3L · Windows review** · [Assignment](Phase3Handoff.md) · [Decisions](Phase3.md) · [Orbit Dark](StudioConcepts/MainWorkspace/Round4/12-Orbit-Dark.png) · [Inspector 14](StudioConcepts/Inspector/14-Component-Stack-Refined.png)
 
+**Scope of the results.** These figures describe the dated installations below. The nine games, creator exercises and Starline checks have separate records. The Desktop Release suite counts overlapping GPU and reference labels. See [verification](OrbitVerification.md) for a local inventory that distinguishes archived results, available inputs and missing evidence. Repeat the checks against a new kit before attributing these results to that kit.
+
 ## Review
 
 **Single editor transition · 18 December · Ready for Windows review.** Avalonia is the only Cosmic Studio editor. The WPF project, second launcher and duplicate packaging are gone. The delivered kit is built from `54d6afa`. The full Windows run used `07a06d8`. The last two-editor snapshot is `618496d`. [Offline review](StudioReview/Single.html) · [Screenshots](StudioReview/README.md) · [Measurements and hashes](Benchmarks/Phase3.Single.json) · [Operating guide](Studio.md) · [Repeat the tests](OrbitVerification.md) · [Build from Git](BuildingFromGit.md)

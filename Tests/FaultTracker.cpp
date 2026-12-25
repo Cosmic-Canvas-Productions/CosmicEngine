@@ -100,12 +100,12 @@ void checkFaults() {
     tracker.init({}, {}, functions);
     require(tracker.checkpoints() && std::string_view(tracker.reports()) == "VK_EXT_device_fault",
             "Incorrect diagnostics availability");
-    tracker.begin(17,9,false);
+    tracker.begin(17,9,false,cosmic::RayMode::Hardware);
     tracker.mark({},"cosmic.expired");
     for (int i = 0; i < 5000; ++i) tracker.mark({},"cosmic.capture");
     tracker.mark({},std::string("cosmic.gather"));
     tracker.submitted();
-    tracker.begin(18,0,true);
+    tracker.begin(18,0,true,cosmic::RayMode::Software);
     tracker.check(VK_SUCCESS,"Normal wait");
     require(tracker.observe(VK_NOT_READY,"Poll") == VK_NOT_READY &&
             tracker.observe(VK_ERROR_OUT_OF_DATE_KHR,"Present") == VK_ERROR_OUT_OF_DATE_KHR &&
@@ -113,7 +113,8 @@ void checkFaults() {
             !tracker.lost() && reads == 0 && queries == 0,"Healthy device queried for fault data");
     const auto text = lose(tracker);
     for (const auto& fragment : {"Test wait", "VK_ERROR_DEVICE_LOST", "Test adapter", "Test driver",
-                                 "Last submitted 17, current 18, camera 0, reference",
+                                 "Last submitted 17, current 18, camera 0, reference, software rays",
+                                 "Last submitted camera 9, raster, Vulkan ray queries",
                                  "cosmic.gather at submission 17, camera 9", "no retained marker",
                                  "Memory access", "partial", "341"})
         require(text.contains(fragment),"Incomplete diagnostics");
@@ -128,8 +129,11 @@ void checkFaults() {
     functions.info = nullptr;
     functions.read = nullptr;
     missing.init({}, {}, functions);
+    missing.begin(1,0,false,cosmic::RayMode::Off);
     missing.mark({},"ignored");
-    require(!missing.checkpoints() && !missing.markerCount() && lose(missing).contains("Test wait") &&
+    const auto raster = lose(missing);
+    require(!missing.checkpoints() && !missing.markerCount() && raster.contains("Test wait") &&
+            raster.contains("raster, rays off") && !raster.contains("Last submitted camera") &&
             reads == 1 && queries == 2,"Missing extension fallback failed");
 
     FaultTracker partial;

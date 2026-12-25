@@ -11,8 +11,8 @@ internal sealed record ModelList(Snapshot State,string Digest,uint Total,uint Of
 internal sealed record IncomingModels(string Version,int Count,int? Next,string[] Files);
 internal sealed record ImportWarnings(int Count,int? Next,string[] Items);
 internal sealed record ImportReview(string Revision,Guid Id,string Digest,string Name,string File,uint? Scene,
-    uint Objects,uint Instances,uint Meshes,uint Materials,string FirstMesh,string FirstMaterial,uint Files,
-    uint TextureSize,float Density,bool Approximate,ImportWarnings Warnings);
+    uint Objects,uint Instances,uint Lights,uint Meshes,uint Materials,string FirstMesh,string FirstMaterial,uint Files,
+    uint TextureSize,float Density,bool Approximate,ModelBudget Budget,ImportWarnings Warnings);
 internal sealed record ImportResult(Snapshot State,Guid Id,uint Index,string Digest,string Backup,bool Review);
 
 internal sealed partial class GameWorkspace
@@ -46,9 +46,7 @@ internal sealed partial class GameWorkspace
                     pending.Push((file,dir.Depth+1));
                     continue;
                 }
-                var ext=Path.GetExtension(file);
-                if (!ext.Equals(".glb",StringComparison.OrdinalIgnoreCase) &&
-                    !ext.Equals(".gltf",StringComparison.OrdinalIgnoreCase)) continue;
+                if (!ModelSource.Supports(file)) continue;
                 string relative=Path.GetRelativePath(folder,file).Replace(Path.DirectorySeparatorChar,'/');
                 int count=Utf8.GetByteCount(relative);
                 if (count>2048 || (bytes+=count)>2*1024*1024)
@@ -149,7 +147,7 @@ internal sealed partial class SceneTools
         });
 
         [McpServerTool(Name="model_incoming",ReadOnly=true,OpenWorld=false,UseStructuredContent=true)]
-        [Description("List glTF and GLB filenames offered for import in the project's Incoming folder. Pass the membership version with each later page. File contents are checked separately during review and import.")]
+        [Description("List glTF, GLB, FBX and OBJ filenames offered for import in the project's Incoming folder. Pass the membership version with each later page. File contents are checked separately during review and import.")]
         public Task<IncomingModels> Incoming(CancellationToken cancellationToken,int offset=0,int limit=32,
             string? version=null)=>Protect(()=>game.IncomingPage(version,offset,limit,cancellationToken));
 
@@ -164,9 +162,9 @@ internal sealed partial class SceneTools
             var selected=await game.FromIncoming(file,scene,meshes ?? [],cancellationToken).ConfigureAwait(false);
             using var draft=await game.PrepareModel(tools,revision,name,selected,cancellationToken).ConfigureAwait(false);
             var r=draft.Review;
-            var result=new ImportReview(revision,r.Id,r.Digest,r.Name,file,r.Scene,r.Objects,r.Instances,
+            var result=new ImportReview(revision,r.Id,r.Digest,r.Name,file,r.Scene,r.Objects,r.Instances,r.Lights,
                 r.Meshes,r.Materials,Number(r.FirstMesh),Number(r.FirstMaterial),r.Files,r.TextureSize,
-                r.Density,r.Approximate,Warnings(r,0));
+                r.Density,r.Approximate,r.Budget,Warnings(r,0));
             var receipt=new Proposal(r,file,selected.Meshes.ToArray());
             cancellationToken.ThrowIfCancellationRequested();
             lock (gate) pending=receipt;

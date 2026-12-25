@@ -6,7 +6,7 @@ namespace Cosmic.Studio;
 
 internal sealed record PackageInfo(PackageScope Scope,string Id,string Title,string Version,string Hash,
     string Range,Source Origin,bool Direct,string[] Dependencies,string[] Contents,string Description,
-    string License,bool Customized,Permission Access,string? Commit,string? Warning);
+    string License,bool Customized,Permission Access,string? Commit,string? Warning,Worker? Worker=null);
 internal sealed record PackageRequest(string Operation,string Id,string? Range=null,Source? Origin=null,string? Fork=null);
 internal sealed record PackagePreview(string Token,Change[] Changes,string[] Warnings,Review[] Review);
 
@@ -15,6 +15,8 @@ internal sealed class PackageManager(StudioWindow host)
     private readonly Session s=host.Session;
     private readonly SemaphoreSlim operation=new(1,1);
     private readonly Dictionary<string,PackagePlan> proposals=[];
+    private IReadOnlyDictionary<string,string> inactiveEditors=new Dictionary<string,string>();
+    internal IReadOnlyList<ModelWorker> ModelWorkers {get;private set;}=[];
     internal bool Busy=>operation.CurrentCount==0;
     internal PackageStore Store(PackageScope scope)=>new(s.Game?.Root ?? throw new InvalidOperationException("Open a trusted game first."),
         s.Profile.Root,scope);
@@ -29,6 +31,8 @@ internal sealed class PackageManager(StudioWindow host)
         var next=new List<SourceUnit>();
         var templates=new List<LayoutFile>();
         var diagnostics=new List<string>();
+        var blocked=new Dictionary<string,string>();
+        var workers=new List<ModelWorker>();
         var token=s.Token;
         if (!host.Extensions.Safe)
         {
@@ -44,14 +48,18 @@ internal sealed class PackageManager(StudioWindow host)
                     {
                         var set=await store.Restore(cancel:token).ConfigureAwait(false);
                         if (scope==PackageScope.Project) s.Game?.IndexFeatureContent(token);
+                        var editorIds=new HashSet<string>();
+                        var approved=new Dictionary<string,(Locked Release,SourceUnit Unit)>();
+                        var scopeWorkers=new List<ModelWorker>();
                         foreach (var item in set.Resolved.Packages)
                         {
+                            var tree=store.Verified(item,token);
+                            if (tree.HasEditor) editorIds.Add(item.Id);
                             if (!ids.Add(item.Id))
                             {
                                 diagnostics.Add(item.Id+" · another scope already supplies this package. "+scope+" is inactive.");
                                 continue;
                             }
-                            var tree=store.Verified(item,token);
                             foreach (var file in tree.Paths.Where(f=>f.StartsWith("Layouts/",StringComparison.Ordinal) &&
                                 f.EndsWith(".layout.json",StringComparison.Ordinal)).Take(12))
                             {
@@ -67,10 +75,36 @@ internal sealed class PackageManager(StudioWindow host)
                                 }
                                 catch (Exception ex) {diagnostics.Add(item.Id+" · "+file+" · "+ex.Message);}
                             }
-                            if (!store.Allowed(set,item).HasFlag(Permission.Editor)) continue;
+                            var access=store.Allowed(set,item);
+                            if (access.HasFlag(Permission.Worker) && !tree.Native && !tree.Hooks &&
+                                tree.Spec.Worker is {Protocol:ModelDecoder.Protocol,Decoder:{ } decoder})
+                                scopeWorkers.Add(new(store,item.Id,tree.Spec.Title,item.Version,item.Hash,decoder));
+                            if (!access.HasFlag(Permission.Editor)) continue;
                             if (tree.HasEditor && !tree.Native && !tree.Hooks)
-                                next.Add(EditorCompiler.Package(store,item,tree));
+                                approved.Add(item.Id,(item,EditorCompiler.Package(store,set,item,tree)));
                         }
+                        // The lock has already passed cycle and version checks.
+                        // Publish dependencies first and never borrow a helper
+                        // from another scope, an ungranted or a blocked package.
+                        var resolved=new Dictionary<string,bool>();
+                        bool Activate(string id)
+                        {
+                            if (resolved.TryGetValue(id,out bool ready)) return ready;
+                            if (!approved.TryGetValue(id,out var entry)) return false;
+                            var dependencies=entry.Release.Dependencies.Keys.Where(editorIds.Contains).Order(StringComparer.Ordinal).ToArray();
+                            foreach (var dependency in dependencies)
+                            {
+                                if (Activate(dependency)) continue;
+                                var message="Editor inactive · requires an active editor grant for "+scope+"/"+dependency+".";
+                                blocked[entry.Unit.Id]=message;
+                                diagnostics.Add(entry.Unit.Id+" · "+message);
+                                return resolved[id]=false;
+                            }
+                            next.Add(entry.Unit with {References=dependencies.Select(x=>approved[x].Unit.Id).ToArray()});
+                            return resolved[id]=true;
+                        }
+                        foreach (var id in approved.Keys.Order(StringComparer.Ordinal)) Activate(id);
+                        workers.AddRange(scopeWorkers);
                     }
                     catch (Exception e) when (e is not OperationCanceledException)
                     {diagnostics.Add(scope+" needs package repair · "+e.Message);}
@@ -78,6 +112,8 @@ internal sealed class PackageManager(StudioWindow host)
             },token);
         }
         token.ThrowIfCancellationRequested();
+        inactiveEditors=blocked;
+        ModelWorkers=workers.AsReadOnly();
         foreach (var message in diagnostics) s.Report(message,true);
         host.Workspaces.PackageTemplates(templates);
         host.Extensions.Packages.Clear();
@@ -102,13 +138,14 @@ internal sealed class PackageManager(StudioWindow host)
                 tree=store.Verified(item,cancel);
                 grant=store.Allowed(set,item);
                 if (tree.Native || tree.Hooks) warning="Execution blocked · binary or build hook";
+                else if (inactiveEditors.TryGetValue(scope+"/"+item.Id,out var blocked)) warning=blocked;
                 if (scope==PackageScope.User && s.Options.NoUserPackages) warning="Personal tools disabled for this launch.";
             }
             catch (Exception ex) when (ex is not OperationCanceledException) {warning=ex.Message;}
             rows.Add(new(scope,item.Id,tree?.Spec.Title ?? item.Id,item.Version,item.Hash,direct?.Range ?? "",
                 item.Origin,direct!=null,item.Dependencies.Select(d=>d.Key+" "+d.Value).ToArray(),
                 tree?.Paths.ToArray() ?? [],tree?.Spec.Description ?? "",tree?.Spec.License ?? "",
-                item.Base!=null,grant,item.Commit,warning));
+                item.Base!=null,grant,item.Commit,warning,tree?.Spec.Worker));
         }
         return rows.ToArray();
     },cancel);

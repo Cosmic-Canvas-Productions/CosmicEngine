@@ -443,6 +443,12 @@ void queueTest() {
     mips::reduce(gradient,2,sample,1,false);
     require(sample == std::array<uint8_t,4>{128,128,128,128},"Linear map was gamma encoded");
     reject([&] { mips::reduce(gradient,2,sample,0,true); });
+    std::array<uint8_t,5*5*4> odd{};
+    for (unsigned y=0;y<5;++y) odd[4*(y*5+4)]=255;
+    mips::reduce(odd,5,gradient,2,false);
+    require(!gradient[0] && gradient[4]==102 && !gradient[8] && gradient[12]==102,
+            "Odd-sized mip reduction lost the final column");
+    reject([&] { mips::reduce(odd,5,gradient,3,false); });
     auto bad = source();
     bad.bytesPerFrame = 4;
     reject([&] { TextureQueue queue(bad,count,8,4); });
@@ -578,6 +584,14 @@ void priorityTest() {
     input.samples = 1024;
     input.pixels = 256*256;
     input.camera = view.camera();
+    input.visibility=world->visibilityRevision();
+    require(input.applies(*world,view),"A stationary camera rejected its visibility feedback");
+    auto shifted=view;
+    shifted.orthographicHeight=4;
+    require(!input.applies(*world,shifted),"Parallel camera reused perspective visibility feedback");
+    shifted=view;
+    shifted.viewport.z=.5f;
+    require(!input.applies(*world,shifted),"A new presentation gate reused stale visibility feedback");
     TextureQueue queue(tierSource(false),count,8,4);
     auto render = [&](bool reset) {
         input.integrate(view.camera(),reset);

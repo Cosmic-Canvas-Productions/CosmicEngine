@@ -44,12 +44,12 @@ struct Ramp {
 struct Voice {
     const Clip* clip{};
     SoundId sound{};
-    VoiceId id{};
+    VoiceKey id{};
     uint64_t serial{};
     uint32_t cursor{};
     Bus bus{};
     uint8_t priority{};
-    bool loop{},held{},heard{},stopping{};
+    bool loop{},held{},heard{},stopping{},legacy{};
     Ramp left,right;
 
     void level(Level value,uint32_t frames) noexcept {
@@ -72,7 +72,7 @@ struct Voice {
             *this={};
             return;
         }
-        id=0;
+        id={};
         stopping=true;
         left.set(0,count);
         right.set(0,count);
@@ -140,8 +140,10 @@ constexpr uint64_t mixWord(uint64_t state,uint64_t word) noexcept {
 }
 
 constexpr uint64_t stateMagic=0x0130524558494d43ull; // CMIXER0, version 1.
+constexpr uint64_t addressedMagic=0x0230524558494d43ull; // Complete voice keys.
 constexpr size_t headerBytes=8+8+4+4+32+20*(buses+1);
 constexpr size_t voiceBytes=4+3*8+4+4+2*20;
+constexpr size_t addressedBytes=voiceBytes+2*8;
 constexpr size_t checkBytes=8;
 
 uint64_t checksum(std::span<const std::byte> bytes) noexcept {
@@ -197,8 +199,16 @@ struct Decoder {
 };
 } // namespace
 
+void BankDigest::begin(SoundId id,uint32_t channels,uint32_t frames) noexcept {
+    value=mixWord(mixWord(mixWord(value,id),channels),frames);
+}
+
+void BankDigest::append(std::span<const float> samples) noexcept {
+    for (auto sample:samples) value=mixWord(value,std::bit_cast<uint32_t>(sample));
+}
+
 Bank::Bank(std::vector<Sound> sounds,uint64_t limit):entries(std::move(sounds)) {
-    identity=seed;
+    BankDigest digest;
     if (entries.size()>65535) throw std::length_error("Too many sounds");
     std::ranges::sort(entries,{},&Sound::id);
     SoundId previous=0;
@@ -207,10 +217,11 @@ Bank::Bank(std::vector<Sound> sounds,uint64_t limit):entries(std::move(sounds)) 
             throw std::invalid_argument("Expected unique nonzero sound IDs and nonempty clips");
         if (entry.clip.bytes()>limit-storage) throw std::length_error("Audio bank exceeds its decoded limit");
         storage+=entry.clip.bytes();
-        identity=mixWord(mixWord(mixWord(identity,entry.id),entry.clip.channels()),entry.clip.frames());
-        for (auto value:entry.clip.samples()) identity=mixWord(identity,std::bit_cast<uint32_t>(value));
+        digest.begin(entry.id,entry.clip.channels(),entry.clip.frames());
+        digest.append(entry.clip.samples());
         previous=entry.id;
     }
+    identity=digest.value;
 }
 
 const Clip* Bank::find(SoundId id) const noexcept {
@@ -231,9 +242,20 @@ struct Mixer::State {
         for (auto& ramp:gains) ramp.set(1);
     }
 
-    Voice* find(VoiceId id) noexcept {
-        if (id!=0) for (auto& slot:slots) if (slot.main.id==id) return &slot.main;
-        return nullptr;
+    Voice* find(VoiceKey id) noexcept {
+        if (!id) return nullptr;
+        Voice* legacy=nullptr;
+        for (auto& slot:slots) {
+            if (slot.main.id==id) return &slot.main;
+            if (slot.main.legacy && id.script && !id.channel && slot.main.id==VoiceKey(id.owner)) legacy=&slot.main;
+        }
+        // A pre-channel checkpoint has no attachment identifier. The first
+        // attachment to control its old default voice adopts that voice.
+        return legacy;
+    }
+
+    bool addressed() const noexcept {
+        return std::ranges::any_of(slots,[](const Slot& s) { return s.main.id.script || s.main.id.channel; });
     }
 
     void mix(std::span<Stereo> part,Meter& result) noexcept {
@@ -271,7 +293,7 @@ StartResult Mixer::play(const Play& request) noexcept {
     auto& storage=*state;
     const auto* clip=source->find(request.sound);
     if (!clip) return StartResult::Missing;
-    if (!valid(request.bus) || !valid(request.level) || request.firstFrame>=clip->frames() ||
+    if (!request.voice.valid() || !valid(request.bus) || !valid(request.level) || request.firstFrame>=clip->frames() ||
         (!request.voice && request.loop)) return StartResult::Invalid;
 
     Slot* idle=nullptr;
@@ -283,6 +305,8 @@ StartResult Mixer::play(const Play& request) noexcept {
             same=&slot;
             break;
         }
+        if (current.legacy && request.voice.script && !request.voice.channel && current.id==VoiceKey(request.voice.owner))
+            same=&slot;
         if (!current.clip) {
             if (!idle) idle=&slot;
         } else if (!idle && slot.available() && (current.stopping || current.priority<=request.priority)) {
@@ -314,29 +338,33 @@ StartResult Mixer::play(const Play& request) noexcept {
     return result;
 }
 
-bool Mixer::adjust(VoiceId id,Level level,uint32_t frames) noexcept {
+bool Mixer::adjust(VoiceKey id,Level level,uint32_t frames) noexcept {
     if (!valid(level)) return false;
     auto* voice=state->find(id);
     if (!voice) return false;
+    voice->id=id;
+    voice->legacy=false;
     voice->level(level,frames);
     return true;
 }
 
-bool Mixer::pause(VoiceId id,bool held) noexcept {
+bool Mixer::pause(VoiceKey id,bool held) noexcept {
     auto* voice=state->find(id);
     if (!voice) return false;
+    voice->id=id;
+    voice->legacy=false;
     voice->held=held;
     return true;
 }
 
-bool Mixer::stop(VoiceId id,uint32_t fadeFrames) noexcept {
+bool Mixer::stop(VoiceKey id,uint32_t fadeFrames) noexcept {
     auto* voice=state->find(id);
     if (!voice) return false;
     voice->release(fadeFrames);
     return true;
 }
 
-bool Mixer::position(VoiceId id,Position& output) const noexcept {
+bool Mixer::position(VoiceKey id,Position& output) const noexcept {
     const auto* voice=state->find(id);
     if (!voice) return false;
     output={voice->sound,voice->cursor,voice->held,voice->loop};
@@ -364,6 +392,15 @@ void Mixer::reset() noexcept {
     state->reset();
 }
 
+void Mixer::retire(std::span<uint64_t> owners,uint32_t fadeFrames) noexcept {
+    if (owners.empty()) return;
+    std::ranges::sort(owners);
+    for (auto& slot:state->slots) {
+        auto& current=slot.main;
+        if (current.id.owner && std::ranges::binary_search(owners,current.id.owner)) current.release(fadeFrames);
+    }
+}
+
 bool Mixer::enterLevel(const Mixer& previous,uint32_t fadeFrames) noexcept {
     if (&previous==this || previous.source!=source || previous.capacity()!=capacity()) return false;
     state->gains=previous.state->gains;
@@ -372,7 +409,7 @@ bool Mixer::enterLevel(const Mixer& previous,uint32_t fadeFrames) noexcept {
     std::ranges::copy(previous.state->slots,state->slots.begin());
     for (auto& slot:state->slots) {
         auto& current=slot.main;
-        if (current.id && current.bus!=Bus::Music) current.release(fadeFrames);
+        if (current.id.owner && (current.legacy || current.id.script || current.bus!=Bus::Music)) current.release(fadeFrames);
     }
     return true;
 }
@@ -402,7 +439,8 @@ uint32_t Mixer::capacity() const noexcept { return uint32_t(state->slots.size())
 
 size_t Mixer::snapshotBytes() const noexcept {
     const auto a=activity();
-    return headerBytes+voiceBytes*(a.active+a.releasing)+checkBytes;
+    const auto width=state->addressed() ? addressedBytes : voiceBytes;
+    return headerBytes+width*(a.active+a.releasing)+checkBytes;
 }
 
 void Mixer::capture(std::span<std::byte> output) const {
@@ -410,10 +448,12 @@ void Mixer::capture(std::span<std::byte> output) const {
     // C++ bool layouts, structure padding, queued PCM or device diagnostics.
     expect(output.size()==snapshotBytes());
     Encoder save{output};
-    save.u64(stateMagic);
+    const bool keyed=state->addressed();
+    const auto width=keyed ? addressedBytes : voiceBytes;
+    save.u64(keyed ? addressedMagic : stateMagic);
     save.u64(source->fingerprint());
     save.u32(capacity());
-    save.u32(uint32_t((output.size()-headerBytes-checkBytes)/voiceBytes));
+    save.u32(uint32_t((output.size()-headerBytes-checkBytes)/width));
     const auto& a=state->totals;
     save.u64(a.started);
     save.u64(a.restarts);
@@ -427,7 +467,11 @@ void Mixer::capture(std::span<std::byte> output) const {
         if (!v.clip) continue;
         save.u32(i);
         save.u64(v.sound);
-        save.u64(v.id);
+        save.u64(v.id.owner);
+        if (keyed) {
+            save.u64(v.id.script);
+            save.u64(v.id.channel);
+        }
         save.u64(v.serial);
         save.u32(v.cursor);
         save.u32(uint32_t(v.bus)|(uint32_t(v.loop)<<2)|(uint32_t(v.held)<<3)|
@@ -439,13 +483,16 @@ void Mixer::capture(std::span<std::byte> output) const {
     save.u64(checksum(output.first(output.size()-checkBytes)));
 }
 
-void Mixer::restore(std::span<const std::byte> input) {
-    expect(input.size()>=headerBytes+checkBytes && input.size()<=headerBytes+voiceBytes*2*capacity()+checkBytes);
+void Mixer::restore(std::span<const std::byte> input,bool adoptLegacyOwners) {
+    expect(input.size()>=headerBytes+checkBytes && input.size()<=headerBytes+addressedBytes*2*capacity()+checkBytes);
     Decoder saved{input.first(input.size()-checkBytes)};
     expect(checksum(saved.input)==Decoder{input.last(checkBytes)}.u64());
-    expect(saved.u64()==stateMagic && saved.u64()==source->fingerprint() && saved.u32()==capacity());
+    const auto magic=saved.u64();
+    const bool keyed=magic==addressedMagic;
+    const auto width=keyed ? addressedBytes : voiceBytes;
+    expect((keyed || magic==stateMagic) && saved.u64()==source->fingerprint() && saved.u32()==capacity());
     const uint32_t count=saved.u32();
-    expect(count<=capacity()*2 && input.size()==headerBytes+checkBytes+count*voiceBytes);
+    expect(count<=capacity()*2 && input.size()==headerBytes+checkBytes+count*width);
 
     auto next=std::make_unique<State>(capacity());
     auto& a=next->totals;
@@ -456,7 +503,8 @@ void Mixer::restore(std::span<const std::byte> input) {
     expect(a.started>=count && a.restarts<=a.started && a.stolen<=a.started-a.restarts);
     next->master=saved.ramp();
     for (auto& gain:next->gains) gain=saved.ramp();
-    std::vector<uint64_t> ids,serials;
+    std::vector<VoiceKey> ids;
+    std::vector<uint64_t> serials;
     ids.reserve(count);
     serials.reserve(count);
     uint32_t first=0;
@@ -468,7 +516,13 @@ void Mixer::restore(std::span<const std::byte> input) {
         auto& v=i%2 ? slot.tail : slot.main;
         v.sound=saved.u64();
         v.clip=source->find(v.sound);
-        v.id=saved.u64();
+        v.id.owner=saved.u64();
+        if (keyed) {
+            v.id.script=saved.u64();
+            v.id.channel=saved.u64();
+        }
+        expect(v.id.valid());
+        v.legacy=adoptLegacyOwners && v.id.owner && !v.id.script;
         v.serial=saved.u64();
         v.cursor=saved.u32();
         const auto flags=saved.u32();
@@ -496,7 +550,7 @@ void Mixer::restore(std::span<const std::byte> input) {
     };
     unique(ids);
     unique(serials);
-    expect(saved.input.empty());
+    expect(saved.input.empty() && next->addressed()==keyed);
     state.swap(next);
 }
 

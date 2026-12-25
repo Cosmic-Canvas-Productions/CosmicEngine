@@ -3,6 +3,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $StarterZip,
+    [switch] $Core,
     [switch] $PackageOnly,
     [string] $GraphicsBuild = (& "$PSScriptRoot\Build\Path.ps1" Desktop),
     [string] $OutputDirectory = (& "$PSScriptRoot\Build\Path.ps1" Tests ("StudioKit-" + (Get-Date -Format 'yyyyMMdd-HHmmss')))
@@ -20,7 +21,7 @@ $extracted = Join-Path $out ('Studio & games ' + [char]0x03a9)
 $zip = Join-Path $out 'Cosmic-Studio-Windows-x64.zip'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::ExtractToDirectory($starter,$stage)
-if (!(Test-Path -LiteralPath "$stage\Relay\Compiled\Relay.dll")) { throw 'Build the managed starter with -Physics.' }
+if (!(Test-Path -LiteralPath "$stage/bin/Cosmic.Player/release/CosmicPhysics.dll")) { throw 'Build the managed starter with -Physics.' }
 function Assert-StudioFiles([string] $First, [string] $Second) {
     if ((Get-FileHash -LiteralPath $First).Hash -ne (Get-FileHash -LiteralPath $Second).Hash) {
         throw "Files differ. Check the build and archive before using $Second"
@@ -28,7 +29,7 @@ function Assert-StudioFiles([string] $First, [string] $Second) {
 }
 
 # Restrict inputs to the application, its dependencies and the display table.
-$shared = 'Cosmic.dll','CosmicPhysics.dll','Cosmic.Authoring.dll','Cosmic.Transport.dll','ModelContextProtocol.Core.dll',
+$shared = 'Cosmic.dll','CosmicPhysics.dll','Cosmic.Authoring.dll','Cosmic.UI.dll','Cosmic.Transport.dll','ModelContextProtocol.Core.dll',
           'Microsoft.Extensions.AI.Abstractions.dll','Microsoft.Extensions.DependencyInjection.Abstractions.dll',
           'Microsoft.Extensions.Logging.Abstractions.dll'
 foreach ($file in $shared) {
@@ -47,8 +48,11 @@ Assert-StudioFiles "$source\CosmicNative.dll" "$GraphicsBuild\Release\CosmicStud
 & "$PSScriptRoot\StudioKit\StageStudio.ps1" -Stage $stage -Bin $bin
 $covers=Join-Path $stage 'bin\Cosmic.Tools\release\Previews'
 New-Item -ItemType Directory -Path $covers | Out-Null
-foreach ($id in 'desk-fan','balance','highline','moonwake','empty') {
-    Copy-Item -LiteralPath "$PSScriptRoot\StudioKit\Previews\$id.png" -Destination $covers
+$installed=& "$stage/bin/Cosmic.Tools/release/Cosmic.Tools.exe" --list-templates | ConvertFrom-Json
+if ($LASTEXITCODE) {throw 'Could not discover installed templates.'}
+foreach ($id in $installed.id) {
+    $preview="$PSScriptRoot/StudioKit/Previews/$id.png"
+    if (Test-Path -LiteralPath $preview) {Copy-Item -LiteralPath $preview -Destination $covers}
 }
 & "$PSScriptRoot\StudioInfo.ps1" -Kit $stage -GraphicsBuild $GraphicsBuild
 [IO.Compression.ZipFile]::CreateFromDirectory($stage,$zip)
@@ -61,6 +65,10 @@ foreach ($file in $files) {
 
 & "$PSScriptRoot\StudioInfo.ps1" -Kit $extracted -Verify
 if ($PackageOnly) { Write-Host "Verified archive $zip"; return }
+if ($Core) {
+    & "$PSScriptRoot/TestEditableStarters.ps1" -Tools "$extracted/bin/Cosmic.Tools/release/Cosmic.Tools.exe" -Output "$out/Projects" -Render
+    return
+}
 
 # Validate the actual launcher with its prebuilt game before any rebuild.
 # The --check variant writes an offscreen render without taking desktop focus.

@@ -9,7 +9,7 @@ using Component=Cosmic.UI.Component;
 
 namespace Cosmic.Studio;
 
-internal sealed record ScreenOutput(string Type,ulong Id,string Source,string Digest,int Bytes,string? Previous);
+internal sealed record ScreenOutput(string Type,ulong Id,string Source,string Digest,int Bytes,string? Previous,string Input);
 
 internal sealed class ScreenLibrary(Session s)
 {
@@ -52,13 +52,22 @@ internal sealed class ScreenLibrary(Session s)
         if (game.ReadScreen(screen.Name)!=screen || screen.Layout.Text==null)
             throw new IOException("Read the current layout and companion files again.");
         var doc=new UiDocument(screen.Layout.Text,screen.Layout.Relative,screen.Styles.Text,screen.Theme.Text);
-        var buttons=Validate(doc.Component,doc.Source,s.Project.Actions);
+        var actions=s.Project.Actions;
+        var buttons=Validate(doc.Component,doc.Source,actions);
+        var input=new StringBuilder("Buttons target their own controls. Only the frontmost screen handles shortcuts.");
+        foreach (int button in buttons)
+        {
+            var actual=actions.Buttons.Single(b=>b.Id==button).Name;
+            input.Append($"\n{button} · {actual}");
+            foreach (var shortcut in Enumerable.Range(0,doc.Component.Count).Select(doc.Component.Style)
+                         .Where(v=>v.Action==button && v.Shortcut.Length>0).Select(v=>v.Shortcut).Distinct())
+                input.Append(shortcut==actual ? " · shortcut enabled" : $" · {shortcut} shortcut disabled (name conflict)");
+        }
         var data=doc.Component.Cook(doc.Source);
         var hash=SHA256.HashData(Encoding.UTF8.GetBytes($"{game.Id:N}/{screen.Type}"));
         ulong id=BinaryPrimitives.ReadUInt64LittleEndian(hash)|1UL<<63;
         var body=Resource("Screen").Replace("__Path__","Assets/UI/"+screen.Name+".cui").Replace("__Script__",id.ToString(CultureInfo.InvariantCulture))
-            .Replace("__Type__",screen.Type).Replace("__Data__",Convert.ToBase64String(data))
-            .Replace("__Buttons__",string.Join("\n",buttons.Select(i=>$"        if (item.Buttons.Pressed({i})) Press(item,{i});")));
+            .Replace("__Type__",screen.Type).Replace("__Data__",Convert.ToBase64String(data));
         string code=screen.Seal(body);
         if (Encoding.UTF8.GetByteCount(code)>GameWorkspace.MaximumCodeBytes)
             throw new InvalidDataException("This screen exceeds 1 MiB of generated code. Split into smaller components.");
@@ -70,7 +79,7 @@ internal sealed class ScreenLibrary(Session s)
             ScreenFiles.Check(screen.Script,script.Text);
             previous=script.Digest;
         }
-        return new(screen.Type,id,code,ScreenFiles.Digest(code),data.Length,previous);
+        return new(screen.Type,id,code,ScreenFiles.Digest(code),data.Length,previous,input.ToString());
     }
     internal ScriptSave Publish(ScreenFiles screen,ScreenOutput reviewed,string revision,CancellationToken cancel,Action? recheck=null)
     {
@@ -108,11 +117,11 @@ internal sealed class ScreenLibrary(Session s)
     {
         var game=Game;
         GameWorkspace.CheckName(name);
-        if (id is <1 or >64 || name.Length>48 || s.Project.Actions.Buttons.Any(b=>b.Id==id ||
-            b.Name.Equals(name,StringComparison.OrdinalIgnoreCase))) throw new ArgumentException("Choose a free ID (1–64) and a unique name.");
-        if (inputs.Length>16 || inputs.Distinct().Count()!=inputs.Length ||
-            inputs.Any(value=>value.Length is <1 or >32 || value.Any(c=>c!='.' && !char.IsAsciiLetterOrDigit(c))))
-            throw new ArgumentException("Expected up to sixteen distinct input controls.");
+        if (id is <1 or >GameActions.MaximumId || name.Length>48 || s.Project.Actions.Buttons.Any(b=>b.Id==id ||
+            b.Name.Equals(name,StringComparison.OrdinalIgnoreCase))) throw new ArgumentException($"Choose a free ID (1–{GameActions.MaximumId}) and a unique name.");
+        if (inputs.Length>GameActions.PhysicalControls.Count || inputs.Distinct().Count()!=inputs.Length ||
+            inputs.Any(value=>!GameActions.PhysicalControls.Contains(value)))
+            throw new ArgumentException("Expected distinct, supported input controls.");
         string code="using Cosmic;\n\n[assembly: GameAction("+id+", "+JsonSerializer.Serialize(name)+
             string.Concat(inputs.Select(value=>", "+JsonSerializer.Serialize(value)))+")]\n";
         string index=game.Capture(s.Token).Digest;

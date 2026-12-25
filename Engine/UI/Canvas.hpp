@@ -70,12 +70,22 @@ struct Coverage {
     std::vector<uint8_t> alpha;            // Row-major, padded to four bytes per row
     uint32_t stride() const noexcept { return (width+3u)&~3u; }
 };
+// Half-open pixel coordinates in the original layout. Shaping and line
+// breaks always use the complete TextStyle even when only a sliver is seen.
+struct TextClip {
+    uint32_t left{},top{},right{},bottom{};
+    bool operator==(const TextClip&) const = default;
+};
 class TextEngine {
 public:
     virtual ~TextEngine()=default;
     // Return a tightly cropped, grayscale coverage bitmap. Empty labels
     // (including visible whitespace) may return an empty bitmap.
     virtual Coverage paint(std::u16string_view text,TextStyle)=0;
+    // Providers supporting large layouts can measure first and rasterize
+    // visible ink only. The default protects existing bitmap providers.
+    virtual Coverage paintVisible(std::u16string_view,TextStyle,TextClip,uint32_t maskBytes);
+    virtual bool clipsInk() const noexcept { return false; }
 };
 
 // On Windows this uses DirectWrite. Other hosts can supply a TextEngine

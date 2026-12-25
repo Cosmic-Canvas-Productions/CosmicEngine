@@ -1,6 +1,8 @@
 #include <Core/Telemetry.hpp>
 #include <Renderer/StandardModel.hpp>
 #include <Renderer/RendererRestart.hpp>
+#include <Renderer/FrameProgram.hpp>
+#include <Renderer/Vulkan/Selection.hpp>
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -730,6 +732,12 @@ void checkDeviceRestart() {
     const auto second = owner->createViewport(83,89);
     owner->destroyViewport(expired);
     owner->setRenderScale(first,.625f);
+    const FrameProgram::Instruction expression[]={
+        {FrameProgram::Op::Scene},{FrameProgram::Op::Constant,0,0,0,{.25f,1,.75f,1}},
+        {FrameProgram::Op::Multiply,0,1}
+    };
+    const FrameProgram grade(expression);
+    owner->setFrameProgram(&grade);
     owner->setPathTracing(second,true);
     owner->setRenderScale(.75f);
     owner->resize(resized);
@@ -802,6 +810,60 @@ void checkHeadless() {
     const auto panel = world->add(0,glm::mat4(1),std::array{0u});
     constexpr OffscreenTarget original{320,192};
     constexpr OffscreenTarget other{303,177};
+    // Mixed adapters, including a GPU advertising ray queries that cannot
+    // bind a deferred path for this scene. The required path wins first.
+    static_assert(vk::adapterScore(RayMode::Hardware,2,true,false,false,false) < 0);
+    static_assert(vk::adapterScore(RayMode::Hardware,1,true,true,true,true) >
+                  vk::adapterScore(RayMode::Hardware,2,true,true,false,true));
+    static_assert(vk::adapterScore(RayMode::Automatic,1,true,true,true,true) >
+                  vk::adapterScore(RayMode::Automatic,2,true,true,false,true));
+    static_assert(vk::adapterScore(RayMode::Software,2,false,true,false,false) < 0);
+    {
+        RendererOptions opts;
+        opts.rays = RayMode::Off;
+        opts.gi = GlobalIllumination::Environment;
+        opts.path = RenderPath::Forward;
+        opts.validate = true;
+        opts.viewportCapacity = UINT8_MAX;
+        opts.lazyViewports = true;
+        opts.applicationName = "Headless forward";
+        opts.renderScale = 2.f/3;
+        Renderer renderer(original,geometry,programs,opts);
+        const auto info = renderer.info();
+        require(!info.temporalAA && info.renderScale == 1.f && info.requestedRenderScale == opts.renderScale &&
+                info.applicationName == opts.applicationName,"Forward performance preset did not negotiate capabilities");
+        const auto monitor = renderer.createViewport(107,83);
+        renderer.setRenderScale(monitor,.55f);
+        renderer.setRenderScale(.75f);
+        require(renderer.viewportInfo(monitor).renderScale == 1.f && renderer.info().renderScale == 1.f &&
+                renderer.info().requestedRenderScale == .75f,"Runtime scale did not retain the native fallback");
+        const View view{{0,0,3.8f},{0,0,0},glm::radians(59.f),0};
+        require(renderer.render(view,*world),"Forward fallback failed to draw");
+        View left=view, right=view;
+        left.viewport={0,0,.5f,1};
+        right.orthographicHeight=3;
+        right.nearClip=0;
+        right.eye.z=320;
+        right.farClip=450;
+        renderer.resizeViewport(monitor,original.width/2,original.height);
+        const std::array layers{ViewportLayer{monitor,{.5f,0},{.5f,1}}};
+        left.layers=layers;
+        right.pick=PickRequest{{.5f,.5f},99};
+        std::array batch{CameraRender{monitor,right},CameraRender{{},left}};
+        std::span<const uint32_t> mapped;
+        require(renderer.renderViews(*world,batch,{.mapped=&mapped}) &&
+                mapped.size()==size_t(original.width)*original.height,"Split-screen readback failed");
+        const auto hit=renderer.pollPick();
+        require(hit && hit->viewport==monitor && hit->hit && hit->hit->instance==panel &&
+                std::abs(hit->hit->depth-320)<.05f,"Secondary parallel camera used stale picking planes");
+        require((mapped[original.height/2*original.width+original.width/4]&0xffffffu) &&
+                (mapped[original.height/2*original.width+original.width*3/4]&0xffffffu),
+                "A split-screen camera left its output blank");
+        renderer.destroyViewport(monitor);
+        reject([&] { (void)vk::rasterScale(.5f,false,AntiAliasing::Off); });
+        reject([&] { renderer.setRenderScale(.49f); });
+        renderer.waitIdle();
+    }
     for (auto mode : {RayMode::Off,RayMode::Automatic,RayMode::Software}) {
         RendererOptions opts;
         opts.viewportCapacity = 1;
@@ -811,6 +873,7 @@ void checkHeadless() {
         opts.path = RenderPath::Visibility;
         opts.renderScale = .75f;
         opts.pipelineCacheDirectory = "HeadlessPipelines";
+        opts.applicationName = "Headless deferred";
         unsigned primary = 0, companion = 0;
         bool published = true;
         auto inspect = [&](std::span<const PassTiming> passes) {
@@ -820,6 +883,7 @@ void checkHeadless() {
         opts.onViewportTimings = [&](auto,auto passes) { ++companion; inspect(passes); };
         Renderer renderer(original,geometry,programs,opts);
         require(renderer.info().offscreen && !renderer.info().surfaceRevision,"Headless renderer created a surface");
+        require(renderer.info().applicationName == opts.applicationName,"Unexpected Vulkan application identity");
         reject<std::logic_error>([&] { (void)renderer.presentMode(); });
         reject<std::logic_error>([&] { renderer.resize(); });
         reject<std::logic_error>([&] { renderer.recreateSurface(); });

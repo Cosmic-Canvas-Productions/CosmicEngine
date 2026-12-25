@@ -9,7 +9,7 @@
       </Panel>
       <Label id="name" text="Meridian" size="21" grow="1" bind="name" />
       <Progress id="charge" height="6" radius="3" value="0.76" fill="#304B58" ink="#E9B958" />
-      <Button id="equip" text="Equip" action="1" size="16" height="38" fill="#235C62" radius="6" />
+      <Button id="equip" text="Equip" action="1" shortcut="Equip" size="16" height="38" fill="#235C62" radius="6" />
       <Label id="badge" overlay="true" text="× 3" anchorX="1" pivotX="1" width="32" height="24" ink="#F0D8A5" size="16" />
     </Panel>
   </Template>

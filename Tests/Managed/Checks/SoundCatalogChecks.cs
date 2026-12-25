@@ -50,16 +50,18 @@ internal static partial class SoundChecks
         Wave(dir,"Chimes",48000,2,2400,880);
     }
 
-    internal static void Catalog(string dir)
+    internal static void Catalog(string dir,string? fixture=null)
     {
         string bank=Path.Combine(dir,"Game.caudio");
         string repeat=Path.Combine(dir,"Same.caudio");
         string broken=Path.Combine(dir,"Bad.caudio");
-        WaveSource lead=new(2,"Lead Ω",Wave(dir,"Lead",44100,1,4410,400));
-        WaveSource bells=new(ulong.MaxValue,"Chimes",Wave(dir,"Chimes",48000,2,2400,880));
+        WaveSource lead=new(2,"Lead Ω",fixture==null ? Wave(dir,"Lead",44100,1,4410,400) : Path.Combine(fixture,"Lead.wav"));
+        WaveSource bells=new(ulong.MaxValue,"Chimes",fixture==null ? Wave(dir,"Chimes",48000,2,2400,880) : Path.Combine(fixture,"Chimes.wav"));
         const int bytes=4800*4+2400*8;
         var meta=SoundCatalog.CookNew(bank,[bells,lead],8,bytes);
         var sorted=SoundCatalog.CookNew(repeat,[lead,bells],8);
+        SoundCatalog.CookNew(Path.Combine(dir,"Extended.caudio"),[lead,bells,lead with { Id=11,Name="Extra" }],8);
+        SoundCatalog.CookNew(Path.Combine(dir,"Smaller.caudio"),[lead,bells],4);
         var reopened=SoundCatalog.Inspect(bank,bytes);
         byte[] source=File.ReadAllBytes(bank);
         Check(source.AsSpan().SequenceEqual(File.ReadAllBytes(repeat)) &&
@@ -121,11 +123,14 @@ internal static partial class SoundChecks
         Console.WriteLine($"Audio catalog passed sorted imports, {bytes} decoded bytes, {refused} malformed files and cancellation");
     }
 
-    internal static void Run(string output)
+    internal static void Run(string output,string? fixture=null)
     {
         string dir=Directory.CreateDirectory(Path.Combine(output,"Sound-"+Guid.NewGuid().ToString("N"))).FullName;
-        Catalog(dir);
+        Catalog(dir,fixture);
         Session(dir);
+        Mapped(dir,fixture);
         Travel(dir);
+        Vehicles(dir);
+        Occupants(dir);
     }
 }

@@ -94,8 +94,9 @@ if ($Player) {
             $data -notmatch "frames=$frames ticks=$($result.ticks) retries=0 droppedTicks=0 world=$($result.world)\b") {
             throw "Relay player verification failed. See $log"
         }
-        Assert-RelayFile $record $trace
     }
+    dotnet $checks --compare-loose-input $scene $scripts --catalog $catalog $trace $record --states "$out\Recorded.states.json"
+    if ($LASTEXITCODE) { throw 'Relay player recording does not match the independent lap.' }
     Assert-RelayFile "$out\Live.png" "$out\Recorded.png"
     & $launcher --check 2>&1 | Out-File -LiteralPath "$out\Launch.log" -Encoding utf8
     if ($LASTEXITCODE -or !(Select-String -LiteralPath "$out\Launch.log" -Quiet -SimpleMatch "world=$($result.world)")) {

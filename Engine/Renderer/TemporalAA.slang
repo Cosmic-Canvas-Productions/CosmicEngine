@@ -290,7 +290,8 @@ float4 temporalAAPS(float4 position : SV_Position) : SV_Target {
     if (movedOverlay(uv,historyUV)) return current;
     float speed = length(motion / taa.texel);
     float oldZ = priorHDR.SampleLevel((floor(historyUV / taa.texel) + 0.5) * taa.texel, 0).a;
-    float expected = z > 0 && trajectory.w > 0 ? trajectory.z : current.a * previous.w;
+    // The vertex path supplies prior axial depth for both projection types.
+    float expected = z > 0 ? trajectory.z : current.a * previous.w;
     float mismatch = abs(oldZ - expected) / max(0.02, expected * 0.025);
     // On a locked camera, an uncovered background has zero speed. Use
     // foreground motion and the local depth interval to distinguish it

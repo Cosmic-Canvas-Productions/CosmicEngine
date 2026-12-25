@@ -42,7 +42,7 @@ class FiberDistribution {
     }
 
 public:
-    explicit FiberDistribution(double roughness) : exponent(1/std::max(0.08,roughness)) {
+    explicit FiberDistribution(double roughness) : exponent(1/std::max(1.0/127.0,roughness)) {
         for (unsigned i = 0; i < samples; ++i) {
             const double mu = (i+0.5)/samples;
             rings[i] = {mu,std::sqrt(1-mu*mu),area(mu)};

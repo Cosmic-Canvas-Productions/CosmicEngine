@@ -9,7 +9,7 @@ Use **Build → Windows build profiles** in a trusted Cosmic project to make a l
 ## From Studio
 
 1. Open a [C# project](Projects.md), for example [Balance](Balance.md). Stop Play, finish outstanding edits in Inspector and save the scene and C# source.
-2. Choose **Build → Windows build profiles**. Select a profile and review its scene, audio, level, size and streaming requirements. **Save profile** writes changes to the shared project settings.
+2. Choose **Build → Windows build profiles**. Select a profile and review its scene, audio, level, size and streaming requirements. To catch startup failures, enable **Run the game for one frame before publishing**. This optional check runs trusted code and needs a graphics device. **Save profile** writes changes to the shared project settings.
 3. Choose **Review build** and check the profile, scene and sources. A profile can require a saved scene. Resolve any problems before exporting.
 4. Choose **Export**. Studio prepares the game under a fresh name, builds the saved scripts, verifies the candidate and publishes the folder. Follow progress in Activity.
 5. Open the reported directory and launch `Play.exe`. Keep the whole directory together.
@@ -50,12 +50,51 @@ Export permission is independent of `-AllowProjectAuthoring` and `-AllowCopies`.
 | `Play.exe`, player DLLs and runtime JSON | Start the engine and load the game. Keep the executable name and directory layout intact. |
 | `Game.cosmicbuild` | Project identity, title, source and script digests, content type, physics capability, required file names, lengths and SHA-256 values. |
 | `Assets` | One authored scene, the display transform and either the procedural catalog or the installed [cooked pack](Content.md) for imported content. |
-| `Scripts` | The compiled `Game.dll` and referenced local managed assemblies and native sidecars that the bundler discovers. |
+| `Scripts` | The compiled `Game.dll`, referenced local managed assemblies, native sidecars and declared game libraries. |
 | `licenses` | Engine dependency notices, including the physics notice when the solver is present. |
 
 A placed [model](Models.md) or [prefab](Prefabs.md) is a scene hierarchy in the export. Scripts, material assignments and local poses travel with the objects. The editor’s model index, prefab files and import inbox stay outside the pack. The full accepted library is included even if a scene does not reference every mesh.
 
-The default game build omits game debug symbols using [C# code generation settings](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/compiler-options/code-generation). The package omits the editor, compiler, source project, undo history, recovery files and raw glTF inputs. Check custom code, asset metadata, dependency notices and any paths embedded in engine binaries before sharing a build. Arbitrary data files, reflection-only dependencies and dynamically located plug-ins need separate handling. A project can depend on external files even if the package check passes.
+The default game build omits game debug symbols using [C# code generation settings](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/compiler-options/code-generation). The package omits the editor, compiler, source project, undo history, recovery files and raw source models unless you explicitly add them as game data. Check custom code, asset metadata, dependency notices and any paths embedded in engine binaries before sharing a build.
+
+## Include data, libraries and action requirements
+
+Create `Assets/Game.data.json` in the project for files your scripts read. Both paths are relative to `Assets`. An omitted target keeps the source path. For example, a localization team can deliver one file for a specific locale.
+
+```json
+{
+  "cosmicData": 1,
+  "files": [
+    { "source": "Tables/Enemies.json" },
+    { "source": "Dialogue/Intro.json", "target": "Locales/en/Intro.json" }
+  ]
+}
+```
+
+Use forward slashes. Optional `bytes` and `sha256` fields pin a source file to a length and digest. The exporter checks both the source and the staged copy. The game checks every declared data file on startup. A declaration accepts up to 2,048 files totalling 8 GiB. Keep game data clear of engine-owned paths, links, parent references, case collisions and overlapping file and directory names. Use the target from your script in Studio and in a published game. The API resolves the declared source while editing and the staged file in a build. It works independently of the working directory. Dispose the returned stream and cache decoded data outside the fixed update loop.
+
+```csharp
+public override void OnStart(ScriptContext item)
+{
+    using var file = item.OpenGameData("Locales/en/Intro.json");
+    using var text = new System.IO.StreamReader(file);
+    item.Log(text.ReadToEnd());
+}
+```
+
+For dependencies reached through reflection or by another native module, configure the trusted C# build to put the DLLs beside `Game.dll`. Add assembly declarations in game source.
+
+```csharp
+using Cosmic;
+
+[assembly: GameDependency("Dialogue.dll")]
+[assembly: GameDependency("SimulationNative.dll", true)]
+[assembly: RequiresGameAction(23, "Inventory")]
+```
+
+The second argument to `GameDependency` identifies a native file. Declare indirect native dependencies individually. Libraries are copied into the exported `Scripts` directory. Missing declared files stop the build. Include any third-party notices and test the complete dependency chain on a clean target machine.
+
+Published screens are checked against the compiled action map. A script that builds a menu dynamically can declare required actions on its class or assembly. Supply an ID alone or add the expected name to catch a reused ID. The optional profile property `verifyStartup` performs a muted, checkpoint-free frame after the structural check. Test later menus and level transitions separately.
 
 The [script loader](../Engine/Scripting/ScriptImage.cs) resolves dependencies in a dedicated [.NET load context](https://learn.microsoft.com/en-us/dotnet/core/dependency-loading/understanding-assemblyloadcontext). This is an assembly loading mechanism. It provides no isolation from a malicious script.
 
@@ -63,7 +102,15 @@ The [script loader](../Engine/Scripting/ScriptImage.cs) resolves dependencies in
 
 A game can implement [versioned component checkpoints](Checkpoints.md). The exported DeskFan template saves its motor angle on clean exit and restores it on the next interactive launch. [Balance](Balance.md#progress-between-launches) requests a save at each station. Use `--no-checkpoints` to skip this behavior. An export includes the project ID, authored level and trusted scripts. Player progress belongs in the user profile. The Studio operator’s own local slots stay in the project directory.
 
+## Preview artwork before export
+
+When launching the loose Player with `--library`, add `--diagnostics` to see whether artwork can be reloaded. In the interactive game, press F5 after saving new artwork. For a fixed-frame test, use `--apply-at 2` to make the revision visible on the second frame. Use `--reload-at 2` to begin preparation on that frame and apply it when ready. Either accepts `--reload-from` with a replacement library.
+
+Keep the IDs, material slots, character skeleton, parts and animation clips compatible. The game keeps its level, checkpoints, script state and mixer. Exported games and indexed streams pin their content. Preview the loose library without `--stream-index`, snapshots, film capture or live replay before rebuilding those outputs.
+
 ## Verification and replay
+
+If Windows cannot start the executable inside a deeply nested output, use the .NET host from a short working directory. Supply the absolute path to the exported `Cosmic.Player.dll`. For example, `dotnet "D:\Game builds\Release\Cosmic.Player.dll" --verify-build` checks the export. Replace `--verify-build` with `--verify-startup` to run a single frame, or omit the option to play. Keep all adjacent files in place. The exporter chooses the managed host automatically for long staging paths.
 
 `Play.exe --verify-build` checks [the manifest and file hashes](../Engine/Scripting/BuiltGame.cs), loads the scripting API and game assembly, checks script definitions and saved fields, binds the CPU asset provider and compares the authored transforms. It checks solver availability when included. It runs without opening a Vulkan window or starting gameplay callbacks. It cannot certify GPU behavior, gameplay correctness, external dependencies or a machine you have yet to test.
 

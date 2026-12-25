@@ -54,6 +54,7 @@ bool touchesPose(float3 origin, MeshSample point) {
     ray.TMin = 0.0001;
     ray.TMax = emitterSegment(origin,point,ray.Direction);
     if (ray.TMax <= ray.TMin) return false;
+    if (!usableRay(origin,ray.Direction,ray.TMin,ray.TMax)) return true;
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_FORCE_OPAQUE> query;
     query.TraceRayInline(rayWorld,RAY_FLAG_NONE,deformingMask,ray);
     while (query.Proceed()) {}
@@ -71,9 +72,9 @@ float3 captureFace(uint id, uint triangle) {
     MeshVertex c = loadVertex(indexStream[first + 2]);
     float3 e1 = mul(instance.world, float4(b.position - a.position, 0)).xyz;
     float3 e2 = mul(instance.world, float4(c.position - a.position, 0)).xyz;
-    float3 face = normalize(cross(e1,e2));
+    float3 face = rayPlaneNormal(e1,e2);
     if (materials[packet.z].y == 5) return face;
-    return captureFront(instance,face,a.normal + b.normal + c.normal);
+    return captureFront(instance,face,a.normal + b.normal + c.normal,packet.z);
 }
 
 // Verify only links inside the projected pose bounds. Reject uncertain
@@ -84,13 +85,14 @@ bool dirtyShadow(uint4 task, uint4 map, uint lane, uint address, float3 p, uint 
     if ((proof & replayVeto) != 0) return true;
     uint triangle = cards[map.y + 2*(task.y+lane)];
     float3 face = captureFace(task.x,triangle);
+    if (!any(face != 0)) return true;
     float3 origin = rayStart(p,face);
     SampleSequence rng = sequenceAt(uint2(address,task.x),0,341);
     advancePairs(rng,proof>>31);
     [loop] while (affected != 0) {
         uint bit = affected & (0u-affected);
         affected ^= bit;
-        PointSource source = grid[0].points[firstbitlow(bit)];
+        PointSource source = sourceAt(firstbitlow(bit));
         SampleSequence stream = rng;
         advancePairs(stream,countbits((proof | sources) & (bit-1u)));
         float2 offset = nextPair(stream);

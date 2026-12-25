@@ -91,8 +91,11 @@ internal static class UpgradeClient
             RedirectStandardInput=true,RedirectStandardError=true,RedirectStandardOutput=true,
             StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8
         };
-        foreach (var argument in new[]{"--upgrade-copy",plan.Source,"--kit",root,"--destination",plan.Destination,
-            "--confirm",plan.Id,"--trust-project","--watch-stdin"}) info.ArgumentList.Add(argument);
+        bool repair=!plan.RequiresTrustedProject;
+        foreach (var argument in new[]{repair ? "--repair-copy" : "--upgrade-copy",plan.Source,"--kit",root,
+            "--destination",plan.Destination,"--confirm",plan.Id}) info.ArgumentList.Add(argument);
+        if (!repair) info.ArgumentList.Add("--trust-project");
+        info.ArgumentList.Add("--watch-stdin");
         cancel.ThrowIfCancellationRequested();
         using var child=Process.Start(info) ?? throw new IOException("Could not start the installed validator.");
         using var cancellation=cancel.UnsafeRegister(static value=>
@@ -116,7 +119,7 @@ internal static class UpgradeClient
         if (string.IsNullOrWhiteSpace(text)) throw new IOException("No upgrade receipt. "+await errors);
         using var json=JsonDocument.Parse(text);
         var data=json.RootElement;
-        if (child.ExitCode!=0 || data.GetProperty("status").GetString()!="published")
+        if (child.ExitCode!=0 || data.GetProperty("status").GetString()!=(repair ? "repair-copy" : "published"))
         {
             string reason=data.TryGetProperty("message",out var field) ? field.GetString() ?? text : text;
             if (cancel.IsCancellationRequested && !Path.Exists(plan.Destination)) throw new OperationCanceledException(reason,cancel);
@@ -124,7 +127,8 @@ internal static class UpgradeClient
         }
         var receipt=data.GetProperty("result").Deserialize<UpgradeResult>(Metadata.Json);
         if (receipt==null || receipt.PlanId!=plan.Id || receipt.Destination!=plan.Destination || receipt.ProjectId!=plan.ProjectId ||
-            receipt.ContentId!=plan.ContentId || !Directory.Exists(receipt.Destination)) throw new IOException("Invalid upgrade receipt.");
+            receipt.ContentId!=plan.ContentId || receipt.RepairOnly!=repair || repair!=(receipt.VerifiedExport==null) ||
+            !Directory.Exists(receipt.Destination)) throw new IOException("Invalid upgrade receipt.");
         return receipt;
     }
 }

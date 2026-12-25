@@ -12,6 +12,8 @@ namespace cosmic::vk {
 namespace {
 using Command = VkDrawIndexedIndirectCommand;
 static_assert(sizeof(Command) == 5 * sizeof(uint32_t) && offsetof(Command, firstInstance) == 16);
+static_assert(sizeof(VkDrawIndirectCommand)==16 &&
+              offsetof(VkDrawIndirectCommand,firstInstance)==offsetof(Command,vertexOffset));
 struct CullView {
     visibility::Frustum planes;
     uint32_t totalBatches, firstBatch, compact, packetIds;
@@ -22,6 +24,7 @@ static_assert(sizeof(CullView) == 112 && offsetof(CullView, totalBatches) == 96)
 void IndirectPipeline::init(Device& device, RendererOptions options) {
     mode = visibility::select(options.drawMode, device.indirect);
     packetIds = options.path == RenderPath::Visibility;
+    pullRasterUVs = device.pullRasterUVs;
     validate = options.validate;
     profile = options.profile;
     if (mode == visibility::Mode::Direct) {
@@ -190,7 +193,8 @@ void IndirectFrame::prepare(Device& device, const IndirectPipeline& pipeline, co
 void IndirectFrame::dispatch(VkCommandBuffer cmd, const IndirectPipeline& pipeline, uint32_t maxGroups) const {
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.pipeline);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.layout, 0, 1, &set, 0, nullptr);
-    CullView params{planes, static_cast<uint32_t>(groups.size()), 0, uint32_t(compact), uint32_t(pipeline.packetIds)};
+    CullView params{planes, static_cast<uint32_t>(groups.size()), 0, uint32_t(compact),
+                    uint32_t(pipeline.packetIds) | (uint32_t(pipeline.pullRasterUVs)<<1)};
     while (params.firstBatch < params.totalBatches) {
         const auto count = std::min(maxGroups, params.totalBatches - params.firstBatch);
         vkCmdPushConstants(cmd, pipeline.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(params), &params);
@@ -199,9 +203,14 @@ void IndirectFrame::dispatch(VkCommandBuffer cmd, const IndirectPipeline& pipeli
     }
 }
 
-void IndirectFrame::draw(VkCommandBuffer cmd, size_t group) const {
+void IndirectFrame::draw(VkCommandBuffer cmd, size_t group,bool pull) const {
     const auto& batch = groups[group];
-    if (compact)
+    if (pull && compact)
+        vkCmdDrawIndirectCount(cmd,commands.handle,offset(batch.first),commands.handle,
+                               group*sizeof(uint32_t),batch.count,sizeof(Command));
+    else if (pull)
+        vkCmdDrawIndirect(cmd,commands.handle,offset(batch.first),batch.count,sizeof(Command));
+    else if (compact)
         vkCmdDrawIndexedIndirectCount(cmd, commands.handle, offset(batch.first), commands.handle,
                                       group * sizeof(uint32_t), batch.count, sizeof(Command));
     else
@@ -236,9 +245,11 @@ void IndirectFrame::resolve(Device& device, const IndirectPipeline& pipeline) {
             Command actual;
             std::memcpy(&actual, bytes + offset(dest), sizeof(actual));
             const auto& packet = candidates[source].draw;
-            const auto firstInstance = pipeline.packetIds && !group.blended ? source : packet.z;
+            const bool packetIds=pipeline.packetIds && !group.blended;
+            const auto firstInstance=packetIds ? source : packet.z;
+            const auto fourth=pipeline.pullRasterUVs ? firstInstance : 0u;
             if (actual.indexCount != packet.x || actual.firstIndex != packet.y ||
-                actual.firstInstance != firstInstance || actual.vertexOffset != 0 || actual.instanceCount != uint32_t(keep))
+                actual.firstInstance != firstInstance || uint32_t(actual.vertexOffset)!=fourth || actual.instanceCount != uint32_t(keep))
                 throw std::runtime_error("GPU visibility disagrees with CPU reference at packet " + std::to_string(source));
             kept += keep;
         }

@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory,ParameterSetName='Import')] [string] $Source,
     [Parameter(Mandatory,ParameterSetName='Character')] [string] $Character,
     [Parameter(ParameterSetName='Character')] [uint32] $NodeIndex,
+    [Parameter(ParameterSetName='Character')] [ValidateRange('Positive')] [uint64] $FirstMeshId,
     [Parameter(ParameterSetName='Character')] [ValidateRange(1,4096)] [int] $PoseSlots,
     [Parameter(ParameterSetName='Character')] [switch] $Scenery,
     [Parameter(Mandatory,ParameterSetName='Template')] [ValidateSet('DeskFan','Balance','Highline','Moonwake','Empty')] [string] $Template,
@@ -46,6 +47,7 @@ if ($PSCmdlet.ParameterSetName -eq 'Character') {
     $file = (Get-Item -LiteralPath $Character).FullName
     $options = @('--create-project',$target,'--name',$Name,'--character',$file,'--size',$TextureSize)
     if ($PSBoundParameters.ContainsKey('NodeIndex')) { $options += @('--node',$NodeIndex) }
+    if ($PSBoundParameters.ContainsKey('FirstMeshId')) { $options += @('--mesh-id',$FirstMeshId.ToString([Globalization.CultureInfo]::InvariantCulture)) }
     if ($PSBoundParameters.ContainsKey('PoseSlots')) { $options += @('--pose-slots',$PoseSlots) }
     if ($Scenery) { $options += '--scenery' }
 } else {

@@ -8,6 +8,22 @@ public enum CheckpointPhase { Disabled, Ready, Requested, Writing, Saved, Failed
 public readonly record struct CheckpointStatus(CheckpointPhase Phase, ulong? SavedTick,
     ulong? RequestTick, SaveFailure? Failure, bool SyncPending, bool CleanupPending);
 
+/// <summary>Directory cost before serialization. Remaining bytes must accommodate all payloads.</summary>
+public readonly record struct CheckpointCapacity(int Records,int DirectoryBytes,SaveLimits Limits)
+{
+    public int MandatoryPayloadBytes { get; init; }
+    public bool FitsDirectory=>Records>0 && Records<=Limits.MaxRecords && DirectoryBytes<=Limits.MaxBytes;
+    public int MinimumBytes=>checked(DirectoryBytes+MandatoryPayloadBytes);
+    public bool FitsMinimum=>FitsDirectory && MinimumBytes<=Limits.MaxBytes;
+    public int PayloadBudget=>FitsDirectory ? Limits.MaxBytes-DirectoryBytes : 0;
+    internal void RequireMinimum()
+    {
+        if (!FitsMinimum)
+            throw new InvalidOperationException($"Checkpoint requires {Records} records and at least {MinimumBytes} bytes. "+
+                $"The configured slot allows {Limits.MaxRecords} records and {Limits.MaxBytes} bytes.");
+    }
+}
+
 public sealed unsafe partial class Project
 {
     // The host may check the final receipt after Stop or a failed tick.
@@ -22,19 +38,47 @@ public sealed unsafe partial class Project
         get { lock (gate) return dispatcher.RequestError; }
     }
 
+    /// <summary>
+    /// Inspect the current document or playing world's complete checkpoint directory without invoking scripts.
+    /// This includes the registered level marker and global records. It cannot predict user payload sizes.
+    /// </summary>
+    public CheckpointCapacity InspectCheckpointCapacity(Revision expected,SaveLimits? limits=null)
+    {
+        lock (ScriptGate)
+        {
+            var state=State;
+            if (state.Revision!=expected)
+                throw new InvalidOperationException("Inspect checkpoint capacity at the current revision");
+            var bounds=limits ?? dispatcher.RequestLimits ?? SaveLimits.Default;
+            if (state.Playing) return dispatcher.MeasureCheckpoint(bounds);
+            int count=(library==null ? 0 : dispatcher.HasLevelState ? 2 : 1)+dispatcher.GameStates.Count+(Sounds==null ? 0 : 1);
+            if (dispatcher.HasPersistentTypes) count+=InspectPersistence(state.Count,validate:false);
+            return bounds.Measure(count) with
+            {
+                MandatoryPayloadBytes=(library==null ? 0 : GameSaveKeys.LevelBytes+(dispatcher.HasLevelState ? 4 : 0))+
+                    (Sounds==null ? 0 : SoundSession.MinimumBytes)
+            };
+        }
+    }
+
     // Only a trusted host can choose the slot. Never let a script choose
     // a path in the host or enable writes by restoring a plain snapshot.
     public void PlayWithCheckpoints(Revision expected, GameSaveSlot slot, SaveRevision? observed = null,
                                     CancellationToken cancellation = default)
+        =>PlayWithCheckpoints(expected,slot,RestoreOptions.Exact,observed,cancellation);
+
+    public void PlayWithCheckpoints(Revision expected, GameSaveSlot slot, RestoreOptions options,
+                                    SaveRevision? observed = null, CancellationToken cancellation = default)
     {
         ArgumentNullException.ThrowIfNull(slot);
+        SaveSnapshot.ValidateOptions(options);
         if (GameId == Guid.Empty || slot.GameId != GameId)
             throw new ArgumentException("Checkpoint slot belongs to a different game",nameof(slot));
         _ = ScriptGate; // reject callback reentry before touching the slot
         var initial = slot.Read(cancellation);
         if (observed is { } revision && initial.Revision != revision)
             throw new SaveException(SaveFailure.Stale,"The checkpoint changed before play");
-        PlayWithProgress(expected,initial.Snapshot,new CheckpointWriter(slot,initial),cancellation);
+        PlayWithProgress(expected,initial.Snapshot?.ForRestore(options),new CheckpointWriter(slot,initial),cancellation);
     }
 
     private void StartWithSave(Revision expected,SaveSnapshot? restore,CheckpointWriter? writer,PreparedLevel? level)
@@ -105,6 +149,7 @@ internal sealed class CheckpointTransfer(GameSaveSlot slot,SaveBuilder image,int
 
 internal sealed class CheckpointWriter(GameSaveSlot slot, SaveLoad origin)
 {
+    internal SaveLimits Limits=>slot.Limits;
     internal SaveRevision Previous { get; private set; } = origin.Revision;
     internal string? Error { get; private set; }
     internal bool Requested => status.Phase == CheckpointPhase.Requested;
@@ -114,15 +159,12 @@ internal sealed class CheckpointWriter(GameSaveSlot slot, SaveLoad origin)
     // an in-flight image. The channel still admits only one outstanding write.
     private CheckpointTransfer? active;
 
-    internal CheckpointTransfer? Prepare(int records,int payloadHint,CheckpointTransfer? previous)
+    internal CheckpointTransfer Prepare(CheckpointCapacity capacity,int payloadHint,CheckpointTransfer? previous)
     {
+        capacity.RequireMinimum();
+        int records=capacity.Records;
         if (previous?.Fits(slot,records)==true) return previous;
-        // Preserve the usual failure phase for an undersized slot. The
-        // simulation can still run until it actually requests a save.
-        if (records>slot.Limits.MaxRecords) return null;
-        SaveNative.Layout(records,0,out _,out int fixedBytes);
-        if (fixedBytes>slot.Limits.MaxBytes) return null;
-        int available=slot.Limits.MaxBytes-fixedBytes;
+        int available=capacity.PayloadBudget;
         int estimate=Math.Min(available,Math.Max(payloadHint,Math.Max(128,records*16)));
         var image=new SaveBuilder(slot.GameId,0,records,slot.Limits,estimate);
         return new CheckpointTransfer(slot,image,records);
@@ -156,7 +198,7 @@ internal sealed class CheckpointWriter(GameSaveSlot slot, SaveLoad origin)
             // Serializers read the committed game on the simulation thread.
             var worker=owner.RequestBuffer ??
                 throw new InvalidOperationException("Save directory exceeds the configured limits");
-            worker.Image.BeginPrivate();
+            worker.Image.BeginPrivate(gameTick);
             owner.WriteRecords(worker.Image);
             worker.Submit(Previous,gameTick);
             active=worker;
@@ -199,6 +241,14 @@ internal sealed unsafe partial class Dispatcher
 {
     internal CheckpointWriter? RequestsOnStart { get; set; }
     internal bool RequestsActive => scope.Writer != null;
+    internal SaveLimits? RequestLimits=>scope.Writer?.Limits;
+    internal bool HasPersistentTypes=>saveGroups.Count!=0;
+    internal bool Persistent(ulong script)=>saveGroups.ContainsKey(script);
+    internal CheckpointCapacity MeasureCheckpoint(SaveLimits limits)=>limits.Measure(SaveRecordCount) with
+    {
+        MandatoryPayloadBytes=(scope.Levels==null ? 0 : GameSaveKeys.LevelBytes)+(scope.Dormant?.PayloadBytes ?? 0)+
+            (scope.Sounds?.SnapshotBytes ?? 0)
+    };
     internal CheckpointTransfer? RequestBuffer { get; private set; }
     private bool transferring;
     internal bool NeedsSettledLevel=>CaptureOnStop.HasValue || scope.Writer is { Requested:true };
@@ -212,6 +262,7 @@ internal sealed unsafe partial class Dispatcher
         RequestsOnStart=initial ? previous.RequestsOnStart : previous.scope.Writer;
         RequestBuffer=previous.RequestBuffer;
         CaptureOnStop=previous.CaptureOnStop;
+        FinalCaptureLimits=previous.FinalCaptureLimits;
     }
 
     internal void EndTransfer(Dispatcher previous)

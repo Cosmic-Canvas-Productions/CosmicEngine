@@ -14,6 +14,7 @@ internal sealed record PackagePlan(PackageScope Scope,string Previous,Manifest D
 internal sealed partial class PackageStore
 {
     internal const string ManifestFile="manifest.json",LockFile="packages-lock.json";
+    private const int MaxRequirements=128,MaxLocked=256;
     internal readonly PackageScope Scope;
     internal readonly string Root,Cache,Kit,Profile,Project;
     private readonly string manifest,locked,journal,backup;
@@ -86,8 +87,9 @@ internal sealed partial class PackageStore
     }
     private void Check(Manifest file)
     {
-        if (file.Format!=1 || file.Requirements.Length>128 || file.Origins?.Count>128)
-            throw new InvalidDataException("Unsupported or oversized manifest.");
+        if (file.Format!=1) throw new InvalidDataException("Unsupported package manifest version.");
+        if (file.Requirements.Length>MaxRequirements || file.Origins?.Count>MaxRequirements)
+            throw new InvalidDataException($"The package manifest allows {MaxRequirements} direct requirements and {MaxRequirements} explicit origins.");
         var ids=new HashSet<string>();
         foreach (var item in file.Requirements)
         {
@@ -109,7 +111,9 @@ internal sealed partial class PackageStore
     private void Check(Manifest direct,Lockfile file)
     {
         Check(direct);
-        if (file.Format!=1 || file.Manifest!=Data.Fingerprint(direct) || file.Packages.Length>256 ||
+        if (file.Packages.Length>MaxLocked)
+            throw new InvalidDataException($"The package lock exceeds its limit of {MaxLocked} distinct packages.");
+        if (file.Format!=1 || file.Manifest!=Data.Fingerprint(direct) ||
             file.Packages.Any(x=>x==null)) throw new InvalidDataException("Package lock does not match the manifest. Resolve explicitly.");
         var map=file.Packages.ToDictionary(p=>p.Id,StringComparer.Ordinal);
         HashSet<string> visiting=[],visited=[];

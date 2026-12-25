@@ -150,6 +150,7 @@ function Get-CosmicBinaries {
     $files = @(
         "$graphics\Release\CosmicImport.exe",
         "$graphics\Release\CosmicContentRendererTests.exe",
+        "$graphics\Release\CosmicParticleTests.exe",
         "$graphics\GalleryDemo\Release\CosmicLightwell.exe"
     )
     if ($ReferenceDirectory) { $files += "$graphics\Release\CosmicSandbox.exe" }
@@ -162,7 +163,7 @@ function Get-CosmicBinaries {
             if ($Physics) { $files += "$bin\$target\release\CosmicPhysics.dll" }
         }
         foreach ($target in 'Cosmic.Tools','Cosmic.MCP') {
-            foreach ($file in 'Cosmic.Authoring.dll','Cosmic.Transport.dll') { $files += "$bin\$target\release\$file" }
+            foreach ($file in 'Cosmic.Authoring.dll','Cosmic.UI.dll','Cosmic.Transport.dll') { $files += "$bin\$target\release\$file" }
         }
         foreach ($file in 'Cosmic.Player.exe','Cosmic.Player.deps.json','Cosmic.Player.runtimeconfig.json','Assets\Display.clut') {
             $files += "$bin\Cosmic.Player\release\$file"
@@ -279,14 +280,17 @@ if ($Managed) {
         Register-CosmicArchive 'Starter\Cosmic-Managed-Windows-x64.zip'
         $results.Add('The [two-room example](Starter/stage/GameLevels.md) compiled directly from the shipped guide. The component kept a held action across a level change, saved the clock and visit count on the night shift, and reproduced the final rotor pose after a restore.')
         if ($Physics) {
+            # Each TestRelay run checks its recording against the loaded script module.
+            # Rebuilding Relay.dll as Game.dll changes that module ID. Compare the full set of
+            # verified states alongside the independent pilot, inputs and rendered frames.
             foreach ($file in 'Live.png','Recorded.png','Finish.png','Midway.png','Replay.png',
-                              'Lap.creplay','Recorded.creplay','Lap.json','Lap.input.json') {
+                              'Lap.creplay','Recorded.states.json','Lap.json','Lap.input.json') {
                 $local = (Get-FileHash -LiteralPath "$out\Relay\$file").Hash
                 $copy = (Get-FileHash -LiteralPath "$out\Starter\Relay\$file").Hash
                 if ($local -ne $copy) { throw "Packaged Relay differs from development in $file" }
                 Write-Host "$local  $file"
             }
-            $results.Add('The [rebuilt physics game](Starter/Relay/Midway.png) reproduced the [development lap](Relay/Lap.json), recordings and images.')
+            $results.Add('The [rebuilt physics game](Starter/Relay/Midway.png) reproduced the [development lap](Relay/Lap.json), [verified recording states](Starter/Relay/Recorded.states.json) and images.')
         $results.Add('The [Marble Rack recording](Starter/MarbleRack/Recorded.png) matched [playback](Starter/MarbleRack/Views.csv) after switching marbles. Both marbles [repeated their motion](Starter/MarbleRack/36000.json) across 200 turns.')
             $results.Add('')
         }
@@ -321,6 +325,8 @@ if ($Studio) {
     }
     Invoke-CosmicVerification 'Offline recording with the extracted Studio players' 'Film' {
         $kit = Join-Path "$out\StudioKit" ('Studio & games ' + [char]0x03a9)
+        & "$PSScriptRoot\TestIndependentGame.ps1" -Kit $kit -Output "$out\Independent" -Motion
+        $results.Add('The [independent project](Independent/Evidence.json) passed creation with new glTF, copy upgrade, export, two first frames, level entry, declared data lookup and recovery from a separate process.')
         & "$PSScriptRoot\TestFilm.ps1" -Runtime $kit -OutputDirectory "$out\StudioKit"
         $results.Add('The [offline recorder](Logs/Film.log) matched the [music](StudioKit/Film/Music/Film.json) and [controls](StudioKit/Film/Panel/Film.json) examples at five supported rates. The checks include exact image and audio hashes, partial final frames and quota failures.')
     }
@@ -371,7 +377,7 @@ Invoke-CosmicVerification 'Full native test suite' 'Tests' {
     if ($cases.Count -ne [int]$suite.tests -or [int]$suite.failures -or [int]$suite.skipped -or [int]$suite.disabled) {
         throw 'Incomplete CTest run'
     }
-    foreach ($name in 'core.clock','core.actions','audio.clip','audio.mixer','audio.transport','audio.output','ui.canvas','ui.text','ui.graphics','application.controls','scene.transforms','scene.fields','scene.timeline','scene.level','scene.population','scene.motion','scene.scripts','scene.visibility.raster','scene.visibility.software','scene.visibility.automatic','animation.rig','content.character','content.character-view','content.character-gpu','content.import','content.derived','content.codecs','content.reload','content.streaming','content.stream-gpu','simulation.lightwell','renderer.lightwell') {
+    foreach ($name in 'core.clock','core.actions','audio.clip','audio.mixer','audio.transport','audio.output','ui.canvas','ui.text','ui.graphics','application.controls','scene.transforms','scene.fields','scene.timeline','scene.level','scene.population','scene.motion','scene.scripts','scene.visibility.raster','scene.visibility.software','scene.visibility.automatic','animation.rig','content.character','content.character-view','content.character-gpu','content.import','content.derived','content.compressed-images','content.codecs','content.reload','content.streaming','content.stream-gpu','simulation.lightwell','renderer.lightwell') {
         if ($cases.name -notcontains $name) { throw "Missing test $name" }
     }
     if ($ReferenceDirectory -and $cases.name -notcontains 'renderer.visibility.1') { throw 'Missing Sponza tests' }

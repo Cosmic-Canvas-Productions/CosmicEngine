@@ -34,7 +34,7 @@ struct AmbientOcclusion {
     void destroy(Device& device);
     void initializeHistory(VkCommandBuffer cmd, const Image& current, const Image& previous) const;
     void build(VkCommandBuffer cmd, VkExtent2D extent, const AmbientTargets& targets,
-               const glm::mat4& camera) const;
+               const glm::mat4& camera, CameraProjection projection) const;
     void draw(VkCommandBuffer cmd, VkExtent2D extent, VkPipelineLayout scene, VkDescriptorSet set,
               const View& view, uint32_t phase, VkPipeline pipeline, VkImageView output) const;
 };

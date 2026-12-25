@@ -10,14 +10,15 @@ internal sealed class VectorEntry
 {
     internal readonly TextBox[] Axis=[Entry(),Entry(),Entry()];
     internal readonly Control Row;
-    private readonly string label;
+    private readonly string label,axes;
 
-    internal VectorEntry(string title,Vector3 start)
+    internal VectorEntry(string title,Vector3 start,string channels="XYZ")
     {
         label=title;
+        axes=channels;
         Control Cell(int i)
         {
-            string key="XYZ"[i].ToString();
+            string key=channels[i].ToString();
             Axis[i].Text=EditService.Number(start[i]);
             Axis[i].MinWidth=0;
             AutomationProperties.SetName(Axis[i],title+" "+key);
@@ -34,7 +35,7 @@ internal sealed class VectorEntry
         for (int i=0;i<3;i++)
         {
             if (!float.TryParse(Axis[i].Text,NumberStyles.Float,CultureInfo.InvariantCulture,out float value) ||
-                !float.IsFinite(value)) throw new FormatException($"Enter a finite number for {label} {"XYZ"[i]}.");
+                !float.IsFinite(value)) throw new FormatException($"Enter a finite number for {label} {axes[i]}.");
             result[i]=value;
         }
         return result;

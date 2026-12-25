@@ -13,7 +13,7 @@ namespace cosmic::vk {
 class Sky {
 public:
     void init(Device& owner, PipelineBatch& batch, VkSampler sampler, bool enabled, bool clouds);
-    void record(VkCommandBuffer cmd, const Daylight& sun, bool reference, bool reset);
+    void record(VkCommandBuffer cmd, const Daylight& sun, bool reference, bool reset,glm::vec4 focus);
     void submitted();
     ~Sky();
     Sky() = default;
@@ -58,6 +58,7 @@ private:
     std::array<VkPipeline,Count> passes{};
     std::array<VkDescriptorSet,Environment::levels+3> sets{};
     std::optional<Parameters> previous, pending;
+    glm::vec4 cloudFocus{}, pendingFocus{};
     bool moving{}, pendingMoving{};
     bool approximate{}, pendingApproximate{};
     unsigned phase{}, pendingPhase{};

@@ -1,5 +1,3 @@
-using System.Globalization;
-using System.Numerics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -11,48 +9,15 @@ internal sealed record SavedTake(Take Take,string Digest,string Source,string As
 internal sealed record ControllerChange(ulong Object,string Revision,ulong[] Remove,ulong[] After,string Name);
 internal sealed class TakeLibrary(Session s)
 {
-    private const string Header="// Cosmic timeline 1 ";
-    private static string PathTo(Guid id,string hash)=>$"Assets/Timelines/{id:N}/{hash}.cosanim";
+    internal const string Marker=GameWorkspace.TimelineMarker;
+    private const string Header=TimelineCode.Header;
+    private static string PathTo(Guid id,string hash)=>TimelineCode.PathTo(id,hash);
     private GameWorkspace Game=>s.Game!=null && s.Extensions?.Safe!=true && !s.Options.Safe ? s.Game :
         throw new InvalidOperationException("Use a trusted project for generated scripts.");
-    private static string Resource(string name)
-    {
-        using var file=typeof(TakeLibrary).Assembly.GetManifestResourceStream("Cosmic."+name) ??
-            throw new InvalidDataException("This installation is missing the "+name+" timeline template.");
-        using var reader=new StreamReader(file);
-        return reader.ReadToEnd().ReplaceLineEndings("\n").Trim();
-    }
-    private static string Code(Take take,string hash)
-    {
-        static string Number(float n)=>n.ToString("R",CultureInfo.InvariantCulture)+"f";
-        static string Vector(Vector3 v)=>$"new({Number(v.X)},{Number(v.Y)},{Number(v.Z)})";
-        static string Flag(bool value)=>value ? "true" : "false";
-        string ns="Cosmic.Authored.T"+take.Id.ToString("N");
-        string curve=Resource("Motion").Replace("namespace Cosmic.Studio.Motion;","namespace "+ns+";");
-        string component=Resource("Controller")
-            .Replace("__Name__",take.Type)
-            .Replace("__Script__",take.Script.ToString(CultureInfo.InvariantCulture))
-            .Replace("__Base__",take.Skinned ? "AnimatedBehaviour" : "Behaviour,ISaveState")
-            .Replace("__Save__",take.Skinned ? "protected override" : "public")
-            .Replace("__Version__",(Convert.ToUInt32(hash[..8],16) | 1u).ToString(CultureInfo.InvariantCulture))
-            .Replace("__Duration__",take.Duration.ToString(CultureInfo.InvariantCulture))
-            .Replace("__Loop__",Flag(take.Loop))
-            .Replace("__Roots__",string.Join(",\n        ",take.Roots.Select(k=>FormattableString.Invariant(
-                $"new({k.Tick},{Vector(k.Position)},{Vector(k.Rotation)},{Vector(k.Scale)},Ease.{k.Ease})"))))
-            .Replace("__States__",string.Join(",\n        ",take.States.Select(k=>FormattableString.Invariant(
-                $"new({k.Tick},{k.Clip},{k.Start},{k.Fade},{Flag(k.Loop)})"))))
-            .Replace("__Events__",string.Join(",\n        ",take.Events.Select(k=>FormattableString.Invariant(
-                $"new({k.Tick},{JsonSerializer.Serialize(k.Name)})"))));
-        return Header+hash+"\n// Generated from "+PathTo(take.Id,hash)+". Edit the take in Studio.\n"+curve+"\n\n"+component+"\n";
-    }
-
-    internal static Guid? Identify(string file)
-    {
-        const string prefix="Scripts/Timeline_";
-        if (!file.StartsWith(prefix,StringComparison.Ordinal) || !file.EndsWith(".cs",StringComparison.Ordinal)
-            || !Guid.TryParseExact(file.AsSpan(prefix.Length,file.Length-prefix.Length-3),"N",out var id)) return null;
-        return id;
-    }
+    internal static string Schedule(Take take)=>TimelineCode.Schedule(take);
+    internal static string Code(Take take,string hash,bool legacy=false)=>TimelineCode.Code(take,hash,legacy);
+    internal static bool Matches(Take take,string hash,string source)=>TimelineCode.Matches(take,hash,source);
+    internal static Guid? Identify(string file)=>TimelineCode.Identify(file);
 
     internal Choice<Guid>[] List(CancellationToken cancel)
     {
@@ -95,26 +60,23 @@ internal sealed class TakeLibrary(Session s)
     {
         var game=Game;
         var source=game.ReadScript($"Scripts/Timeline_{id:N}.cs",cancel);
-        string header=source.Text.Split('\n',2)[0].TrimEnd('\r');
-        if (header.Length!=Header.Length+64 || !header.StartsWith(Header,StringComparison.Ordinal) ||
-            header[Header.Length..].Any(c=>!char.IsAsciiHexDigit(c)))
-            throw new InvalidDataException("The selected script has no matching timeline header.");
-        string hash=header[Header.Length..];
-        string relative=PathTo(id,hash);
-        var bytes=Read(AssetOperations.Child(game.Root,relative));
-        var take=JsonSerializer.Deserialize<Take>(bytes,Take.Format) ?? throw new InvalidDataException("Missing timeline.");
-        take.Validate(s.Project.Character);
-        if (take.Id!=id || hash!=Hash(bytes) || Code(take,hash)!=source.Text.ReplaceLineEndings("\n"))
-            throw new InvalidDataException("Timeline and script differ. Preserve the modified script and open a matching pair.");
-        return new(take,source.Digest,source.Path,relative);
+        var generated=game.CompareTimeline(source.Path,source.Text,s.Project.Character);
+        if (!generated.Matches) throw GameWorkspace.TimelineMismatch(source.Path);
+        return new(generated.Take,source.Digest,source.Path,generated.Asset);
     }
 
-    internal SavedTake Publish(Take take,SavedTake? prior,string revision,CancellationToken cancel,Action? check=null)
+    internal SavedTake Publish(Take take,SavedTake? prior,string revision,CancellationToken cancel,Action? check=null,
+        ulong mesh=0)
     {
         var game=Game;
-        take.Validate(s.Project.Character);
-        if (prior!=null && (prior.Take.Id!=take.Id || Open(take.Id,cancel).Digest!=prior.Digest))
+        var rig=s.Project.Character;
+        take.Validate(rig);
+        var existing=prior!=null ? Open(take.Id,cancel) : null;
+        if (prior!=null && (prior.Take.Id!=take.Id || existing!.Digest!=prior.Digest))
             throw new IOException("The timeline script changed. Open the saved version or fork this take.");
+        take=take.BindForPublish(rig,existing?.Take,mesh);
+        take=take with { LegacyStateVersion=existing!=null && Schedule(take)==Schedule(existing.Take)
+            ? existing.Take.LegacyStateVersion : 0 };
         s.Tools.RequireEditing(revision);
         var bytes=JsonSerializer.SerializeToUtf8Bytes(take,Take.Format);
         string hash=Hash(bytes);
@@ -147,14 +109,28 @@ internal sealed class TakeLibrary(Session s)
             var types=s.Project.ScriptTypes;
             if (!types.Any(t=>t.Id==take.Script && t.Animated==take.Skinned))
                 throw new InvalidOperationException("The compiled controller is unavailable.");
-            if (take.Skinned && item.Mesh?.Asset!=s.Project.Character!.Mesh)
-                throw new InvalidOperationException("This take needs the skinned mesh.");
-            if (take.Roots.Length!=0 && item.Body!=null)
-                throw new InvalidOperationException("Put root animation on a transform without a physics body.");
-            var remove=item.Scripts.Where(id=>take.Skinned && id!=take.Script &&
-                types.Any(type=>type.Animated && type.Id==id)).ToArray();
+            take.Match(s.Project.Character,s.Project.AnimationTarget(actor));
+            if (take.Physics is {} drive) drive.Match(item.Body,take.Roots);
+            else if (take.Roots.Length!=0 && item.Body!=null)
+                throw new InvalidOperationException("Choose a matching physics track in Take settings or attach this root motion to an object without a body.");
+            var remove=item.Scripts.Where(id=>id!=take.Script &&
+                types.Any(type=>type.Id==id && (take.Skinned && type.Animated ||
+                    take.Roots.Length!=0 && type.ControlsTransform))).ToArray();
             var after=item.Scripts.Except(remove).ToList();
             if (!after.Contains(take.Script)) after.Add(take.Script);
+            var metadata=types.ToDictionary(t=>t.Id);
+            bool pooled=after.Any(id=>metadata[id].PoolSize!=0);
+            for (ulong parent=item.Parent;parent!=0 && !pooled;)
+            {
+                var ancestor=s.Project.Find(parent);
+                pooled=ancestor.Scripts.Any(id=>metadata[id].PoolSize!=0);
+                parent=ancestor.Parent;
+            }
+            if (pooled)
+                foreach (var id in after)
+                    if (metadata[id] is {Persistent:true,TransientWhenPooled:false})
+                        throw new InvalidOperationException($"Object {actor} belongs to a pool. Script {id} needs a transient lifetime. "+
+                            "Republish an older generated controller before attaching it.");
             return new(actor,revision,remove,after.ToArray(),item.Name);
         }
     }

@@ -27,8 +27,11 @@ public sealed record Selection(string Revision,ulong Session,bool Playing,IReadO
 public interface IEditorContext
 {
     Selection Capture();
+    /// <summary>Scene-wide authoring for trusted tools. Each operation takes
+    /// a snapshot from Capture, including operations on unselected objects.</summary>
+    ISceneEditor Scene=>throw new NotSupportedException("This host does not provide scene-wide editing.");
     void Position(Selection expected,ulong id,Vector3 position);
-    /// <summary>Apply 1 to 1,024 distinct transforms as one undoable change.
+    /// <summary>Apply distinct transforms from the current selection as one undoable change.
     /// Invalid objects, invalid transforms and stale snapshots reject the batch.</summary>
     void SetTransforms(Selection expected,IReadOnlyList<ObjectTransform> changes);
     /// <summary>Set one zero-based material slot, preserving its siblings.
@@ -49,12 +52,19 @@ public interface IView
     void Button(string caption,Action run);
     void Text(string id,string label,string initial,Action<string> commit);
     void Component(Component component,Action<string,int> activated,double height);
+    /// <summary>Request a new draw after a button or input callback returns.
+    /// Multiple requests are combined. Keep paging state on the window.</summary>
+    void Refresh()=>throw new NotSupportedException("This host does not support redrawing a tool.");
 }
 
 public interface IEditorWindow
 {
     void Draw(IEditorContext context,IView view);
 }
+/// <summary>Opt in to a new Draw when the selection or document changes,
+/// including undo. The same window instance is reused. Keep Draw free of
+/// side effects and give editable controls stable IDs across redraws.</summary>
+public interface ISelectionWindow : IEditorWindow {}
 public interface IEditorCommand
 {
     void Execute(IEditorContext context);

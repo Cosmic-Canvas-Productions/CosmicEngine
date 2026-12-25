@@ -12,6 +12,7 @@ internal sealed record Command(string Id,string Group,string Title,Action Run,Ke
     internal string Reason=>Enabled ? "" : Help ?? (Id switch
     {
         "undo" or "redo"=>"Stop Play and check the undo history.",
+        "edit.pending"=>"No pending inspector fields or tool input.",
         "delete" or "duplicate" or "child"=>"Select an object in Edit mode.",
         "pause" or "step"=>"Start Play first.",
         "restore"=>"No previous recovery file is available.",

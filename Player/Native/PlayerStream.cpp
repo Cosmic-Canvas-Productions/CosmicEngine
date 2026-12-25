@@ -19,37 +19,68 @@ LevelAssetsPtr PlayerStream::Readers::read(const StreamPack& pack, const scene::
 }
 
 PlayerStream::PlayerStream(scene::Session& scene, StreamPack store, uint64_t stagingLimit,
-                           uint64_t deviceLimit, uint64_t preloadLimit, unsigned workers, uint32_t resumeOrdinal)
-    : pack(std::move(store)), readers(std::make_shared<Readers>(workers)),
-      uploadLimit(stagingLimit), gpuLimit(deviceLimit), restoring(resumeOrdinal) {
+                           uint64_t deviceLimit, uint64_t preloadLimit, unsigned workers, uint32_t resumeOrdinal,
+                           std::span<const uint8_t> allowed,std::shared_ptr<const CharacterMotion> sourceRig,
+                           uint32_t reserve)
+    : pack(std::move(store)), routes(allowed.begin(),allowed.end()), readers(std::make_shared<Readers>(workers)),
+      rig(std::move(sourceRig)),characterSlots(rig ? std::max(1u,reserve) : 0),
+      uploadLimit(stagingLimit), gpuLimit(deviceLimit),
+      textures(TexturePolicy::from(scene.document().environment.value_or(scene::EnvironmentSettings{}))), restoring(resumeOrdinal) {
     scene.setCatalog(scene.revision(),pack.catalog());
     if (pack.levelCount()) pack.verifyLevel(0,scene.document());
     if (restoring && restoring>=pack.levelCount()) throw std::invalid_argument("Save uses an unindexed level");
-    const auto combined=pack.together();
+    const auto combined=pack.together({},characterSlots,rig.get());
     warmed=combined.payload && combined.payload<=preloadLimit && combined.payload<=pack.payloadLimit() &&
            combined.upload<=uploadLimit;
     if (warmed) {
         trace::Span read(trace::Kind::AssetRead,0,"preload");
         active=pack.prepareTogether({},&readers->workers);
     } else active=selectFirst(scene);
-    if (active->meshes().empty()) throw std::invalid_argument("The initial streamed level needs geometry");
-    if (LevelUpload::requiredBytes(*active)>uploadLimit)
+    if (LevelUpload::requiredBytes(*active,characterSlots,rig.get(),textures)>uploadLimit)
         throw std::length_error("Initial model upload exceeds the level limit");
+}
+
+uint32_t PlayerStream::configureAnimation(const scene::Document& scene,std::span<const scene::AssetId> controllers,
+                                           uint32_t capacity,uint64_t solverBytes) {
+    if (!rig || animation || device || !solverBytes) throw std::logic_error("Invalid indexed animation configuration");
+    const auto minimum=Character::requiredSlots(scene,controllers,capacity,nullptr,rig->parts(),nullptr,0,nullptr,rig->nodeTracks());
+    if (!capacity) {
+        if (pack.levelCount()>1) throw std::invalid_argument("Reserve poses for a multi-level game");
+        characterSlots=minimum;
+    } else if (characterSlots!=capacity) {
+        // A single level can infer capacity once script pools are bound.
+        if (pack.levelCount()>1 || characterSlots!=1) throw std::invalid_argument("Inconsistent indexed animation capacity");
+        characterSlots=capacity;
+    }
+    if (rig->rig().poseBytes()*characterSlots>solverBytes)
+        throw std::length_error("Indexed animation solver budget exceeded");
+    animation=std::make_shared<const IndexedMotion>(IndexedMotion{rig,{controllers.begin(),controllers.end()},
+        solverBytes,characterSlots});
+    return characterSlots;
+}
+
+void PlayerStream::configureMotion(const scene::Session& scene,MotionView::Slots plan) {
+    if (device || !active) throw std::logic_error("Cannot configure motion after graphics startup");
+    moving=std::make_shared<const scene::MotionPlan>(plan.begin(),plan.end());
+    if (plan.empty()) return;
+    const auto fits=[&] {
+        const auto extra=MotionView::uploadBytes(active->meshes(),plan);
+        return extra<=uploadLimit && LevelUpload::requiredBytes(*active,characterSlots,rig.get(),textures)<=uploadLimit-extra;
+    };
+    if (!fits() && (!reduce(scene) || !fits())) throw std::length_error("Initial mesh motion upload exceeds the level limit");
 }
 
 LevelAssetsPtr PlayerStream::selectFirst(const scene::Session& scene) const {
     if (restoring) {
         trace::Span read(trace::Kind::AssetRead,restoring,"restore");
-        auto level=pack.prepareLevel(restoring,active,{},&readers->workers);
-        if (!level->meshes().empty()) return level;
-        // A camera-only destination still needs one valid render model.
-        // Fall back to the same entry binding as a normal empty transition.
+        return pack.prepareLevel(restoring,active,{},&readers->workers);
     }
     return readers->read(pack,scene.document(),active,{});
 }
 
 PlayerStream::Request::Request(const PlayerStream& player, uint64_t limit)
-    : pack(player.pack), readers(player.readers), source(player.active),
+    : pack(player.pack), readers(player.readers), animation(player.animation),moving(player.moving),
+      textures(player.textures),motionBytes(player.rig ? player.rig->motionBytes() : 0), slots(player.characterSlots), source(player.active),
       payloadLimit(limit), uploadLimit(player.uploadLimit),
       surfaces(player.device ? player.device->surfacePlan() : SurfacePlan{}),
       restoring(player.restoring), render(bool(player.device)) {
@@ -64,21 +95,24 @@ uint64_t PlayerStream::Request::prepare(const scene::Document& scene, std::stop_
     if (restoring) pack.verifyLevel(restoring,scene,cancel);
     if (!source) {
         usage=pack.preloadedUsage(scene,cancel);
-        const auto retained=pack.activeBytes();
+        const auto retained=pack.activeBytes()+motionBytes;
         if (retained>payloadLimit) throw std::length_error("Retained light geometry exceeds the level budget");
         ready=true;
         return retained;
     }
     next=readers->read(pack,scene,source,cancel,true);
     usage=next->usage();
-    const auto overlap=source->usage().residentBytes+usage.addedBytes();
+    const auto overlap=source->usage().residentBytes+usage.addedBytes()+motionBytes;
     if (overlap>payloadLimit) throw std::length_error("Overlapping assets exceed the level budget");
-    replace=!source->contains(*next);
+    // Drop unused pages on departure. Retaining a strict superset across a
+    // low-cost hub would invalidate a budget computed for direct routes.
+    replace=!source->sameSelection(*next);
     if (replace) {
-        if (LevelUpload::requiredBytes(*next)>uploadLimit)
+        const auto extra=MotionView::uploadBytes(next->meshes(),*moving);
+        if (extra>uploadLimit || LevelUpload::requiredBytes(*next,slots,animation ? animation->rig.get() : nullptr,textures)>uploadLimit-extra)
             throw std::length_error("Contiguous model upload exceeds the level limit");
         if (render) {
-            auto input=std::make_shared<Pending>(next,source,uploadLimit,cancel);
+            auto input=std::make_shared<Pending>(next,source,uploadLimit,cancel,animation.get(),*moving,textures);
             if (epoch && !cancel.stop_requested()) {
                 std::lock_guard lock(readers->gate);
                 if (epoch==readers->epoch) readers->pending=input;
@@ -99,20 +133,21 @@ uint64_t PlayerStream::Request::prepare(const scene::Document& scene, std::stop_
 void PlayerStream::inspect(const scene::Session& scene, uint32_t ordinal, std::optional<LevelUpload>& staged) {
     if (device) throw std::logic_error("Cannot inspect active graphics");
     pack.verifyLevel(ordinal,scene.document());
-    if (ordinal) {
-        auto selected=readers->read(pack,scene.document(),active,{});
-        if (!active->contains(*selected)) {
-            staged.reset();
-            active=std::move(selected);
-        }
+    if (ordinal && !warmed) {
+        // The verification order is the manifest order, which need not be
+        // a real travel route. Validate each scene independently.
+        staged.reset();
+        active.reset();
+        active=readers->read(pack,scene.document(),{},{});
     }
-    if (!staged) staged.emplace(active,uploadLimit);
+    if (animation) Character::requiredSlots(scene.document(),animation->controllers,characterSlots,nullptr,rig->parts(),nullptr,0,nullptr,rig->nodeTracks());
+    if (!staged) staged.emplace(active,uploadLimit,std::stop_token{},animation.get(),*moving,textures);
     staged->checkScene(scene);
 }
 
 void PlayerStream::finishInspection(uint32_t count) const {
     if (count!=pack.levelCount()) throw std::invalid_argument("Incomplete inspection of indexed levels");
-    const auto plan=pack.plan();
+    const auto plan=pack.plan({},routes,characterSlots,rig.get());
     if (plan.overlap>pack.payloadLimit())
         throw std::length_error("Direct level travel needs "+std::to_string(plan.overlap)+" bytes of CPU payload");
     if (plan.largest.upload>uploadLimit) throw std::length_error("Insufficient level upload budget");
@@ -124,7 +159,7 @@ void PlayerStream::finishInspection(uint32_t count) const {
 bool PlayerStream::reduce(const scene::Session& scene) {
     if (!warmed || device) return false;
     auto first=selectFirst(scene);
-    if (first->meshes().empty() || first->sameSelection(*active)) return false;
+    if (first->sameSelection(*active)) return false;
     active=std::move(first);
     warmed=false;
     return true;
@@ -132,7 +167,8 @@ bool PlayerStream::reduce(const scene::Session& scene) {
 
 LevelUpload PlayerStream::initial() const {
     if (device || !active) throw std::logic_error("The player already consumed its initial level");
-    return {active,uploadLimit};
+    if (rig && !animation) throw std::logic_error("Missing indexed animation settings");
+    return {active,uploadLimit,{},animation.get(),*moving,textures};
 }
 
 void PlayerStream::attach(Renderer& renderer, const scene::Session& scene, LevelUpload& first, bool diagnostics, const char* capture) {
@@ -152,7 +188,7 @@ void PlayerStream::attach(Renderer& renderer, const scene::Session& scene, Level
         // these pages, including when restoring directly into another level.
         try {
             View start{};
-            start.setCamera(scene::cameraPose(scene,scene.world().find(playerCamera(scene.document()))));
+            start.setCamera(scene::cameraPose(scene,scene.world().find(playerCamera(scene))));
             gallery::illuminate(start,view->lights(),scene.document().environment.value_or(scene::EnvironmentSettings{}),0);
             renderer.reserveFrames(start,view->target(),capture);
         } catch (...) {
@@ -166,6 +202,9 @@ void PlayerStream::attach(Renderer& renderer, const scene::Session& scene, Level
     if (warmed) {
         // The fixed GPU slots need no more reads. Pixel and atlas
         // pages can retire even if lights still need the mesh data.
+        // Keep only the selected, charged light pages after the fixed
+        // geometry upload. GraphicsAssets installs the cube on first use.
+        fixedLights.assign(active->imageLights().begin(),active->imageLights().end());
         view->releasePayload();
         active.reset();
     }
@@ -257,8 +296,7 @@ void PlayerStream::commit(const scene::Session& scene, Request& request) {
         }
     }
     // Publication cannot throw after a successful renderer exchange.
-    // Subsets (including empty scenes) reuse the current GPU table.
-    // Keep its leases charged during the next transition.
+    // Only identical selections reuse the current GPU table.
     restoring=0;
     if (replace) active=request.next;
     if (replace) hasCandidate=false;

@@ -19,9 +19,9 @@
     "Assets/Audio/Sources/Star6.wav": "6bfac6d3453f3910532a89c398b0864f8f2b185664893c1610b780f5f76c6741",
     "Assets/Audio/Sources/Star7.wav": "882f67cb80927b4d588a2f1d5bec0ee884230d4a44cea43b4f77f9338bd47540",
     "Assets/Audio/Sources/Star8.wav": "44012d4f9a7b1c2bcc8894d870abe3378ae83c0b5b725ff12e8e6c37edad4c0c",
-    "Assets/Game.cpack": "be395f7d8e1c75ca0013b5f46992d31f6f00147e1ff6f6cb5d5ff7914de359e0",
-    "Assets/Game.crig": "ec10a2c6bdc1e407bb254ce8e58cf9d3d6914bdc6d5f3b973cc50c8a7cf6cf98",
-    "Assets/Game.scene.json": "020b023f5bbc562f0b752a06ab4818adddd0515ac5b9727ab46a20ebccdf66d2"
+    "Assets/Game.library.json": "d4cd577be0109e3b7c810da9628647ba80b8983e8edf6244c7aadf806b90c7b3",
+    "Assets/Source/Starline.glb": "b2485db8cde50b3b16472d5d561274945ae0ba4b1ab6a597793460f4b8ac76ee",
+    "Assets/Game.scene.json": "785cc1bfffd94906c0b576e7644d644adba1f94a0852c16e6b7199e08dd7e857"
   },
   "film": {
     "frameCount": 3210,

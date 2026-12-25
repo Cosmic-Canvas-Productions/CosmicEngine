@@ -159,6 +159,7 @@ internal static class Ui
         ["layers"]="M2 8 L12 2 22 8 12 14 Z M2 12 L12 18 22 12 M2 16 L12 22 22 16",
         ["list"]="M4 5 H5 M9 5 H21 M4 12 H5 M9 12 H21 M4 19 H5 M9 19 H21",
         ["file"]="M5 2 H14 L20 8 V22 H5 Z M14 2 V8 H20 M8 13 H17 M8 17 H15",
+        ["textInput"]="M13 5 H3 V19 H13 M18 5 H21 V19 H18 M13 2 H18 M15.5 2 V22 M13 22 H18 M6 9 H11 M8.5 9 V15",
         ["star"]="M12 2 L15 8.5 22 9.5 17 14.5 18 21 12 18 6 21 7 14.5 2 9.5 9 8.5 Z",
         ["alert"]="M12 3 L22 21 H2 Z M12 9 V14 M12 17 H12.5",
         ["import"]="M12 2 V15 M7 10 L12 15 17 10 M3 15 V21 H21 V15",
@@ -166,9 +167,9 @@ internal static class Ui
         ["console"]="M3 6 L9 12 3 18 M12 18 H21",["more"]="M4 12 h1 M12 12 h1 M20 12 h1"
     };
 
-    internal static async Task<string?> Pick(Window owner,string title,string pattern,bool save=false,string? suggested=null)
+    internal static async Task<string?> Pick(Window owner,string title,string pattern,bool save=false,string? suggested=null,params string[] alternatives)
     {
-        FilePickerFileType[] types=[new(title){Patterns=[pattern]}];
+        FilePickerFileType[] types=[new(title){Patterns=[pattern,..alternatives]}];
         if (save)
         {
             var file=await owner.StorageProvider.SaveFilePickerAsync(new()

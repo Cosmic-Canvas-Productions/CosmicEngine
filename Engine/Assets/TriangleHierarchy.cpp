@@ -23,9 +23,13 @@ void include(Bounds& target, Bounds additional) {
 }
 
 bool valid(Bounds box) {
+    // Midpoint sums and edge differences must fit in the float
+    // traversal records. Local coordinates can otherwise be much
+    // larger than the placed geometry.
+    constexpr glm::vec3 maximum(0.5f*limit);
     return glm::all(glm::lessThanEqual(box.lower,box.upper)) &&
-           glm::all(glm::lessThanEqual(glm::abs(box.lower), glm::vec3(1e17f))) &&
-           glm::all(glm::lessThanEqual(glm::abs(box.upper), glm::vec3(1e17f)));
+           glm::all(glm::lessThanEqual(glm::abs(box.lower),maximum)) &&
+           glm::all(glm::lessThanEqual(glm::abs(box.upper),maximum));
 }
 
 bool contains(Bounds box, Bounds child) {
@@ -33,8 +37,11 @@ bool contains(Bounds box, Bounds child) {
            glm::all(glm::greaterThanEqual(box.upper,child.upper));
 }
 
-float area(Bounds box) {
-    auto d = box.upper - box.lower;
+// The surface area heuristic squares lengths and multiplies by a
+// primitive count. Use double for the costs and centroid ratios only.
+// Nodes, triangle order and the device layout stay in source units.
+double area(Bounds box) {
+    const auto d = glm::dvec3(box.upper)-glm::dvec3(box.lower);
     return d.x*d.y + d.y*d.z + d.z*d.x;
 }
 
@@ -56,7 +63,7 @@ struct Bin {
         include(box,b);
         count += n;
     }
-    float cost() const { return count ? area(box)*float(count) : 0; }
+    double cost() const { return count ? area(box)*count : 0; }
 };
 
 struct Builder {
@@ -100,20 +107,21 @@ struct Builder {
         constexpr unsigned bins = 16;
         int axis = -1;
         uint32_t plane = 0;
-        float best = limit, multiplier = 0;
-        const glm::vec3 extent = centers.upper - centers.lower;
-        const auto bucket = [&](const Item& item, int dim, float scale) {
-            return std::min(uint32_t((item.center[dim]-centers.lower[dim])*scale), bins-1);
+        double best = std::numeric_limits<double>::max(), multiplier = 0;
+        const auto lower = glm::dvec3(centers.lower);
+        const auto extent = glm::dvec3(centers.upper)-lower;
+        const auto bucket = [&](const Item& item, int dim, double scale) {
+            return std::min(uint32_t((item.center[dim]-lower[dim])*scale), bins-1);
         };
         const bool forceMedian = uint32_t(std::bit_width(n-1)) >= maxDepth - level;
         if (!forceMedian) {
             for (int dim = 0; dim < 3; ++dim) {
-                if (extent[dim] <= 1e-25f) continue;
-                const float scale = bins/extent[dim];
+                if (extent[dim] <= 0) continue;
+                const double scale = bins/extent[dim];
                 std::array<Bin,bins> slices{};
                 for (const auto& item : items) slices[bucket(item,dim,scale)].add(item.box,1);
                 Bin right, left;
-                std::array<float,bins> rightCost{};
+                std::array<double,bins> rightCost{};
                 for (int i = bins-1; i > 0; --i) {
                     right.add(slices[i].box,slices[i].count);
                     rightCost[i] = right.cost();
@@ -121,7 +129,7 @@ struct Builder {
                 for (uint32_t i = 1; i < bins; ++i) {
                     left.add(slices[i-1].box, slices[i-1].count);
                     if (!left.count || left.count == n) continue;
-                    const float cost = left.cost() + rightCost[i];
+                    const double cost = left.cost() + rightCost[i];
                     if (cost < best) {
                         best = cost;
                         axis = dim;
@@ -133,7 +141,7 @@ struct Builder {
         }
         // A branch fetches two 32-byte child records. Calibrate the SAH
         // traversal cost in units of leaf triangle tests.
-        if (n <= leafLimit && (axis < 0 || best >= area(box) * (float(n)-1.5f))) {
+        if (n <= leafLimit && (axis < 0 || best >= area(box) * (double(n)-1.5))) {
             leaf();
             return;
         }
@@ -214,6 +222,12 @@ void TriangleHierarchy::append(std::span<const Vertex> vertices, std::span<const
     Builder builder{nodes,&triangles,depth};
     for (const auto& primitive : primitives) {
         const auto mesh = primitive.range;
+        if (primitive.topology!=MeshTopology::Triangles) {
+            if (!validElements(primitive.topology,mesh.indexCount) || mesh.firstIndex>indices.size() ||
+                mesh.indexCount>indices.size()-mesh.firstIndex)
+                throw std::invalid_argument("Invalid non-surface range");
+            continue;
+        }
         checkRange(mesh,indices.size());
         items.clear();
         items.reserve(mesh.indexCount/3);

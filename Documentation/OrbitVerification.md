@@ -75,12 +75,15 @@ The Launch group opens Home and prepares a fresh copy of the Meridian sample. Ea
 
 Views covers a routed AZERTY key event, Meridian controller action equivalence, Game focus and monitor transitions. The native `application.controls` test in the Studio suite opens real process-local SDL virtual devices, including hotplug. Assets includes the two-editor preview space and allocation regression. Packages compares the current lock with all cached downloads, including pending proposals and independently updated projects.
 
+Assets runs `ModelDrop` with the paired Studio importer, the Lantern GLB and locally generated glTF, OBJ, MTL, PNG and FBX inputs. The check raises Avalonia file drag events in Project and Scene, verifies placement and undo, then exercises source links, archived dependencies, failed imports, saving and reloading. Packages runs `DecoderBrowser` with a granted and revoked STL decoder. These checks cover actual storage items and routed handlers. Native Explorer pointer gestures are outside this test.
+
 ## Windows and installed kit
 
 Run the integrated `.\Cosmic.ps1 Verify -Full -Offline` once the focused checks are green. For an independent package use `.\Cosmic.ps1 Package -Target Studio -Configuration Release -Offline -Json`. Use the artifact path from the completed build. Retain the kit ID for every game. [VerifyCreators.ps1](../Tests/Phase3/VerifyCreators.ps1) extracts its own copy, records the archive and kit hashes, uses the installed runtime files in the desktop driver and launches the production stdio server. See [Bellwater](../Templates/Bellwater/README.md) for the controls and test inputs. Set `$olderGame` to a disposable reviewed DeskFan project created with the earlier pinned kit.
 
 ```powershell
 .\Tests\Phase3\VerifyCreators.ps1 -Archive $archive -Destination out\Phase3\CreatorsCheck -UpgradeSource $olderGame
+.\Tests\Phase3\VerifyCreators.ps1 -Archive $archive -Destination out\Phase3\InventoryCheck -InventoryOnly
 ```
 
 The script writes Stages.json and Match.json. Both game exports should also run by double-clicking Play.exe with Studio closed. Do not copy only the executable. Retain its accompanying runtime, content, licenses and manifest.
@@ -128,6 +131,17 @@ $switchyard = Join-Path $windows 'Switchyard\Switchyard-Windows-x64.zip'
 ```
 
 [VerifyGames](../Tests/Phase3/VerifyGames.ps1) runs the existing Studio clients on the installed Avalonia host. `-TrustedHistory build` is only for a trusted, preserved Phase 1B working directory with its input manifest and checks. Omit it on a fresh machine and mark historical Moonwake and Sunspire unverified. For a focused repeat, add `-Game Relay,Meridian`. See the stage logs and `Summary.json`.
+
+`Summary.json` reports a partial run when any game is omitted. An explicitly requested run with missing historical inputs exits with an error and records `Untested`. A changed reference hash fails. Only the preserved Sunspire stage includes historical Moonwake. The ordinary Moonwake sample has its own stage.
+
+Use [InspectFixtures](../Tests/Phase3/InspectFixtures.ps1) to inventory local inputs and read the earlier Desktop Release, games, creators and two Starline records. The command records which files were present and their digests. It executes no games. Missing records stay untested. The historical Desktop suite counted 156 cases and included all 45 reference cases within its 98 GPU cases. The other records belong to separate runs.
+
+```powershell
+.\Tests\Phase3\InspectFixtures.ps1 -TrustedHistory build -Report out\FixtureInventory.json
+.\Tests\PriorGames.ps1 -TrustedHistory build -CheckOnly
+```
+
+Omit `-TrustedHistory` from the inventory command if the preserved tree is absent. Choose a new report path for each inventory. A full history check reads the project manifest, preserved test and export files, replay inputs, saves and original reference captures. Inspection does not authorize running imported code.
 
 Sunspire uses [two recorded sets of PNG hashes](../Tests/SunspireFrames.json) from before the editor transition. The original captures come from `build/core270/Run4/Review1`. The matching Avalonia files come from `out/Phase3/GamesFinal/Legacy/OrbitReview` on the [verified Phase 3 kit](Benchmarks/Phase3.Verification.json). The encoders use different lossless compression. The test checks both sets against their own SHA-256 values, compares all 14 decoded 1280 × 720 images with zero RGB differences allowed, and requires identical files on a second launch of the current editor. Player, save and replay comparisons still use the original file hashes.
 

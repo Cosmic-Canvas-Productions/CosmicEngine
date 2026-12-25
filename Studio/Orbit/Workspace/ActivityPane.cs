@@ -96,8 +96,7 @@ internal sealed class ActivityPane : IDisposable
     });
     private bool CanUndo(ActivityItem? item)
     {
-        if (item?.Receipt is not {Undoable:true} receipt || host.Session.Closed || host.Session.Edits.Pending>0 ||
-            host.Extensions.Drafts.Count>0) return false;
+        if (item?.Receipt is not {Undoable:true} receipt || host.Session.Closed || host.Session.Edits.AllPending>0) return false;
         var state=host.Session.Tools.Status();
         return state.CanUndo && !state.Playing && receipt.After==state.Revision;
     }
@@ -149,10 +148,11 @@ internal sealed class ActivityPane : IDisposable
             (item.State is ActivityState.Saved or ActivityState.Completed);
         if (item==null) {description.Text=agentOnly ? "No recorded requests." : "No matching activity.";return;}
         var duration=(item.Live ? DateTime.UtcNow : item.Updated)-item.Started;
+        var preview=approve.IsVisible ? host.Link?.Preview(item.Id) : null;
         description.Text=$"#{item.Id}   {item.Actor}   ·   {item.Started.ToLocalTime():g}   ·   {duration.TotalSeconds:F1} s\n"+
             item.Stage+(string.IsNullOrEmpty(item.Target) ? "" : "\n"+item.Target)+(item.Parent!=null ? "\nPart of #"+item.Parent : "")+
-            (item.Receipt is not {} receipt ? "" : "\n"+string.Join("\n",receipt.Details)+
-            (receipt.Omitted>0 ? $"\n+ {receipt.Omitted} more" : "")+
+            (item.Receipt is not {} receipt ? "" : "\n"+(preview ?? string.Join("\n",receipt.Details))+
+            (preview==null && receipt.Omitted>0 ? $"\n+ {receipt.Omitted} more" : "")+
             (receipt.Before=="" ? "" : "\nRevision "+receipt.Before)+(receipt.After=="" ? "" : "\n→ "+receipt.After));
     }
     public void Dispose()

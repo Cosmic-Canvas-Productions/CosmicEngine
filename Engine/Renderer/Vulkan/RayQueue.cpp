@@ -53,22 +53,24 @@ void RayQueue::init(Device& device, PipelineBatch& batch, std::span<const VkDesc
     info.setLayoutCount = uint32_t(sets.size());
     info.pSetLayouts = sets.data();
     check(vkCreatePipelineLayout(device.handle,&info,nullptr,&layout),"Create ray queue layout");
+    checkpoints = device.faults.checkpoints() ? &device.faults : nullptr;
     batch.compute(classify,layout,shaders.classify,"classify");
+    constexpr VkPipelineCreateFlags flags = VK_PIPELINE_CREATE_DISPATCH_BASE_BIT;
     if (!shaders.groupedBroad.empty())
-        batch.compute(broad,layout,shaders.groupedBroad,"groupedGatherBroad");
-    batch.compute(base,layout,shaders.grouped,"groupedGather");
+        batch.compute(broad,layout,shaders.groupedBroad,"groupedGatherBroad",flags);
+    batch.compute(base,layout,shaders.grouped,"groupedGather",flags);
     if (device.thinSheets && !shaders.groupedSheet.empty())
-        batch.compute(sheet,layout,shaders.groupedSheet,"groupedGatherSheet");
-    batch.compute(film,layout,shaders.groupedFilm,"groupedGatherFilm");
+        batch.compute(sheet,layout,shaders.groupedSheet,"groupedGatherSheet",flags);
+    batch.compute(film,layout,shaders.groupedFilm,"groupedGatherFilm",flags);
     if (!shaders.groupedBroad.empty() && !shaders.groupedSharp.empty())
-        batch.compute(sharp,layout,shaders.groupedSharp,"groupedGatherSharp");
+        batch.compute(sharp,layout,shaders.groupedSharp,"groupedGatherSharp",flags);
     // PipelineBatch fills the destination handles after setup.
     const bool splitSheets = device.thinSheets && !shaders.groupedSheet.empty() && !shaders.groupedSharpSheet.empty();
     pairedSheets = splitSheets && shaders.pairedSheetGather;
     if (splitSheets)
-        batch.compute(sharpSheet,layout,shaders.groupedSharpSheet,"groupedGatherSharpSheet");
+        batch.compute(sharpSheet,layout,shaders.groupedSharpSheet,"groupedGatherSharpSheet",flags);
     if ((!device.thinSheets || splitSheets) && !shaders.groupedCoat.empty())
-        batch.compute(coat,layout,shaders.groupedCoat,"groupedGatherCoat");
+        batch.compute(coat,layout,shaders.groupedCoat,"groupedGatherCoat",flags);
 }
 
 void RayQueue::record(VkCommandBuffer cmd, VkExtent2D extent, VkBuffer work, const glm::mat4& camera,
@@ -97,37 +99,41 @@ void RayQueue::record(VkCommandBuffer cmd, VkExtent2D extent, VkBuffer work, con
                  write | VK_ACCESS_2_TRANSFER_WRITE_BIT);
             vkCmdFillBuffer(cmd,work,0,headerBytes,0);
             sync(cmd,VK_PIPELINE_STAGE_2_TRANSFER_BIT,VK_ACCESS_2_TRANSFER_WRITE_BIT,compute,read | write);
+            if (checkpoints) checkpoints->mark(cmd,"cosmic.gather.classify");
             vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,classify);
             vkCmdDispatch(cmd,(w+15)/16,(h+15)/16,1);
 
             // Dispatch the worst-case number of groups without a CPU
-            // readback. Empty groups exit after two coherent counter loads.
-            const uint32_t groups = (push.pixels+63)/64;
-            auto gather = [&](VkPipeline pipeline) {
+            // readback. Slices read disjoint tokens. A retry reserves its
+            // own output atomically, consumed only after the stage barrier.
+            auto gather = [&](VkPipeline pipeline, std::string_view name) {
+                if (checkpoints) checkpoints->mark(cmd,name);
                 vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline);
-                vkCmdDispatch(cmd,std::min(groups,256u),(groups+255)/256,1);
+                gatherDispatches(push.pixels,[cmd](uint32_t y,uint32_t columns,uint32_t rows) {
+                    vkCmdDispatchBase(cmd,0,y,0,columns,rows,1);
+                });
             };
             sync(cmd,compute,write,compute,read | write);
             // The broad passes append to distinct retry lists. Publish
             // both lists and diffuse sheet results before the sharp passes.
-            if (broad) gather(broad);
-            if (layered && sheet) gather(sheet);
+            if (broad) gather(broad,"cosmic.gather.broad");
+            if (layered && sheet) gather(sheet,"cosmic.gather.sheet");
             if (broad || (layered && sheet))
                 sync(cmd,compute,write,compute,read | write);
             // The narrow passes share memory bandwidth and tracing
             // resources. Finish the sheets first before launching
             // the dry pass, then let both full integrators consume retries.
             if (layered && narrow) {
-                if (sharpSheet) gather(sharpSheet);
-                if (wet) gather(coat);
+                if (sharpSheet) gather(sharpSheet,"cosmic.gather.sharpSheet");
+                if (wet) gather(coat,"cosmic.gather.coat");
             }
             if (sharp && layered && narrow)
                 sync(cmd,compute,write,compute,read | write);
-            if (sharp) gather(sharp);
+            if (sharp) gather(sharp,"cosmic.gather.sharp");
             if (sharp || (layered && narrow))
                 sync(cmd,compute,write,compute,read | write);
-            gather(base);
-            if (layered) gather(film);
+            gather(base,"cosmic.gather.base");
+            if (layered) gather(film,"cosmic.gather.film");
         }
     }
 }

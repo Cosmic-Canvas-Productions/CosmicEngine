@@ -321,5 +321,6 @@ internal static partial class Checks
         Require(scene.Orbit==null,"Home left a custom Scene camera.");
         Require(s.Project.State.Revision==selected && s.Project.Find(14).Local==startLocal &&
             s.Selection.SequenceEqual([14ul]),$"Scene navigation edited the project. {revision} → {selected} → {s.Project.State.Revision}.");
+        await SceneCameraRange(host,14);
     }
 }

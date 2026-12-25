@@ -27,6 +27,7 @@ double rowNorm(const glm::dmat3& m) {
 // including their residual, with a large margin for rounding. A poorly
 // conditioned or very distant instance simply takes the full cell.
 bool stable(const InstanceData& instance, double radius, double density) {
+    if (instance.projected()) return false;
     const glm::dmat3 a(instance.world), b = glm::transpose(glm::dmat3(instance.normal));
     const auto world = rowNorm(a)*radius + magnitude(instance.world[3]);
     const auto ray = std::max(magnitude(instance.lower),magnitude(instance.upper));
@@ -135,7 +136,11 @@ bool visitPages(const SurfaceAtlas& atlas, std::span<const uint32_t> indices, st
         const auto& range = atlas.ranges[primitive];
         const auto mesh = range.mesh;
         if (range.projection != cursor) return false;
-        cursor += 15 + (mesh.indexCount/3+15)/16;
+        if (cursor>src.size() || src.size()-cursor<15)
+            throw std::invalid_argument("Truncated surface projection header");
+        // An empty non-surface range has no triangle assignment bitset.
+        const bool empty=!range.count && src[cursor+4]==cursor+15;
+        cursor += 15 + (empty ? 0u : (mesh.indexCount/3+15)/16);
         if (cursor > range.samples || range.samples > src.size() || range.count > (src.size()-range.samples)/2 ||
             mesh.firstIndex > indices.size() || mesh.indexCount > indices.size()-mesh.firstIndex ||
             !(std::isfinite(range.density) && range.density > 0) || range.count > SurfaceAtlas::maxTexels)
@@ -150,9 +155,12 @@ bool visitPages(const SurfaceAtlas& atlas, std::span<const uint32_t> indices, st
                 if (!(tile&63) && cancel.stop_requested()) throw std::runtime_error("Surface preparation cancelled");
                 const auto page = src[first+tile];
                 if (!page) continue;
-                if (page != cursor || pageArea > range.samples-cursor) return false;
-                cursor += pageArea;
-                visit(uint32_t(primitive),uint32_t(axis),page);
+                const auto words=pageArea+uint32_t((page & SurfaceAtlas::widePage)!=0);
+                if ((page & SurfaceAtlas::pageAddress)!=cursor || words>range.samples-cursor) return false;
+                cursor+=words;
+                // The optional accelerator packs each span into two bytes.
+                // Keep wide intervals intact in both serial and batch uploads.
+                if (!(page & SurfaceAtlas::widePage)) visit(uint32_t(primitive),uint32_t(axis),page);
             }
         }
         if (cursor != range.samples) return false;

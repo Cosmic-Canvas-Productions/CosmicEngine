@@ -13,7 +13,7 @@ internal sealed class RecoveryStore : IDisposable
 {
     internal string Folder { get; }
     private readonly string session=Guid.NewGuid().ToString("N");
-    private readonly Queue<DiskScene> owned=new(3);
+    private readonly Queue<(DiskScene Scene,DiskScene? Metadata)> owned=new(3);
     private FileStream? marker;
     private long timestamp;
 
@@ -64,9 +64,13 @@ internal sealed class RecoveryStore : IDisposable
     // Enumerate only our format. Do not treat arbitrary JSON files as a
     // checkpoint. Verify contents before displaying a recovery offer and
     // again when the user actually chooses to restore it.
-    internal DiskScene? Latest(CancellationToken cancel)
+    internal DiskScene? Latest(CancellationToken cancel)=>Candidates(cancel).FirstOrDefault();
+
+    // Each interrupted window gets its own offer. An invalid newer
+    // checkpoint cannot hide the earlier intact copy in that session.
+    internal DiskScene[] Candidates(CancellationToken cancel)
     {
-        if (!Exists()) return null;
+        if (!Exists()) return [];
         List<DiskScene> files=[];
         foreach (var path in Directory.EnumerateFiles(Folder,"*.scene.json"))
         {
@@ -81,16 +85,25 @@ internal sealed class RecoveryStore : IDisposable
             files.Add(new(path,digest));
         }
         files.Sort((a,b)=>string.CompareOrdinal(b.FileName,a.FileName));
+        var sessions=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var result=new List<DiskScene>();
         foreach (var item in files)
         {
             cancel.ThrowIfCancellationRequested();
-            try { if (SceneStorage.Matches(item)) return item; }
+            string id=Path.GetFileName(item.FileName)[17..49];
+            if (sessions.Contains(id)) continue;
+            try
+            {
+                if (!SceneStorage.Matches(item)) continue;
+                sessions.Add(id);
+                result.Add(item);
+            }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
-        return null;
+        return result.ToArray();
     }
 
-    internal DiskScene Write(Action<Stream> write,CancellationToken cancel)
+    internal DiskScene Write(Action<Stream> write,CancellationToken cancel,Func<DiskScene,DiskScene?>? metadata=null)
     {
         cancel.ThrowIfCancellationRequested();
         if (!Exists())
@@ -102,16 +115,20 @@ internal sealed class RecoveryStore : IDisposable
             FileShare.None,1,FileOptions.DeleteOnClose);
         timestamp=Math.Max(timestamp+1,DateTime.UtcNow.Ticks);
         var item=SceneStorage.Snapshot(Folder,digest=>$"{timestamp:x16}.{session}.{digest}.scene.json",write,cancel);
-        owned.Enqueue(item);
+        owned.Enqueue((item,metadata?.Invoke(item)));
         while (owned.Count>2) Retire();
         return item;
     }
 
     private void Retire()
     {
-        var item=owned.Dequeue();
+        var (item,metadata)=owned.Dequeue();
         if (Exists() && File.Exists(item.FileName) && SceneStorage.Matches(item))
+        {
             File.Delete(item.FileName);
+            if (metadata!=null && metadata.FileName==item.FileName+".editor.json" &&
+                File.Exists(metadata.FileName) && SceneStorage.Matches(metadata)) File.Delete(metadata.FileName);
+        }
     }
 
     internal void Clear()
@@ -165,21 +182,28 @@ internal sealed class RecoverySchedule
 // clean idle frame. At most one background file operation per window.
 // The worker never waits for the dispatcher, including during shutdown.
 internal sealed class Recovery(Project project,Options options,CancellationToken cancel,
-    Action<string,bool> report) : IDisposable
+    Action<string,bool> report,PlacementBook placements) : IDisposable
 {
+    internal sealed record Offer(DiskScene Scene,string Name);
     private readonly RecoveryStore store=new(options);
     private readonly RecoverySchedule schedule=new();
     private Task? pending;
-    private Task<DiskScene?>? search;
+    private Task<Offer[]>? search;
     private (ulong Content,ulong LastId)? capturing;
     private bool snapshots, clear;
     internal bool DiscardOnClose { get; set; }
-    internal DiskScene? Previous { get; private set; }
+    internal Offer[] Offers {get;private set;}=[];
+    internal DiskScene? Previous=>Offers.FirstOrDefault()?.Scene;
     internal bool Busy=>pending!=null;
 
     internal void Start()
     {
-        search=Task.Run(()=>store.Latest(cancel),cancel);
+        search=Task.Run(()=>store.Candidates(cancel).Select(disk=>
+        {
+            cancel.ThrowIfCancellationRequested();
+            var origin=placements.Read(disk,true);
+            return new Offer(disk,origin.Level is { } level ? $"{origin.LevelName}   ·   #{level}" : "Scene copy");
+        }).ToArray(),cancel);
         pending=search;
     }
 
@@ -202,7 +226,7 @@ internal sealed class Recovery(Project project,Options options,CancellationToken
                 pending.GetAwaiter().GetResult();
                 if (search!=null)
                 {
-                    Previous=search.Result;
+                    Offers=search.Result;
                     if (Previous!=null)
                     {
                         var saved=new DateTime(RecoveryStore.Time(Previous),DateTimeKind.Utc).ToLocalTime();
@@ -238,13 +262,15 @@ internal sealed class Recovery(Project project,Options options,CancellationToken
             return;
         }
         if (!dirty || !schedule.Update(key,now)) return;
+        var metadata=placements.Capture();
         var copy=project.BeginDocument(revision);
         capturing=key;
         // Never pass cancellation to Task.Run here. The delegate owns
         // the native copy and must release it even when already canceled.
         pending=Task.Run(()=>
         {
-            using (copy) store.Write(stream=>project.WriteDocument(copy,stream,cancel),cancel);
+            using (copy) store.Write(stream=>project.WriteDocument(copy,stream,cancel),cancel,
+                disk=>placements.Store(disk,metadata,true,cancel));
         });
     }
 

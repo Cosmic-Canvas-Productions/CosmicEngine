@@ -63,23 +63,26 @@ internal static class ActionChecks
             Reject(() => { using var game = new Project(empty, code); });
         }
         Invalid(new GameActionAttribute(0,"Use"));
-        Invalid(new GameActionAttribute(65,"Use"));
+        Invalid(new GameActionAttribute(GameActions.MaximumId+1,"Use"));
         Invalid(new GameActionAttribute(1,"MoveLeft"));
         Invalid(new GameActionAttribute(1,"1st"));
         Invalid(new GameActionAttribute(2,"A-B"));
         Invalid(new GameActionAttribute(1,""));
         Invalid(new GameActionAttribute(1,new string('X',49)));
         Invalid(new GameActionAttribute(1,"Use","Pad.Bad"));
-        Invalid(new GameActionAttribute(1,"Use","Key.Escape"));
-        Invalid(new GameActionAttribute(1,"Use","Key.F7"));
+        Invalid(new GameActionAttribute(1,"Use","Key.Esc"));
+        Invalid(new GameActionAttribute(1,"Use","Key.F0"));
         Invalid(new GameActionAttribute(1,"Use","Mouse.Left","Mouse.Left"));
         Invalid(new(1,"Use"), new(1,"Open"));
         Invalid(new(1,"Use"), new(64,"use"));
-        Invalid(new GameActionAttribute(1,"Use", Enumerable.Range(0,17).Select(i => "Key." + (char)('A'+i)).ToArray()));
-        using var all = new Project(empty, Scripts(Enumerable.Range(1,64)
+        using var broad=new Project(empty,Scripts(new GameActionAttribute(1,"Use",GameActions.PhysicalControls.ToArray())));
+        Check(broad.Actions.Buttons[0].Controls.Count>16 && broad.Actions.Buttons[0].Controls.SequenceEqual(GameActions.PhysicalControls),
+              "Action could not bind all distinct physical controls");
+        using var all = new Project(empty, Scripts(Enumerable.Range(1,GameActions.MaximumId)
             .Select(i => new GameActionAttribute(i, $"Button_{i}", "Key.A")).ToArray()));
         Check(all.Actions.Sample(all.Actions.Buttons.Select(b => b.Name).ToArray()).Held == ulong.MaxValue,
               "Incomplete range of action IDs");
+        InputChecks.Extended(all.Actions);
     }
 
     private static void Bindings(GameActions actions, string directory)
@@ -94,7 +97,7 @@ internal static class ActionChecks
         Reject(() => actions.Sample([null!]));
         Reject(() => actions.Sample(new string[65]));
         Reject(() => default(ButtonState).Pressed(0));
-        Reject(() => default(ButtonState).Released(65));
+        Reject(() => default(ButtonState).Released(GameActions.MaximumId+1));
         string path = Path.Combine(directory,"Controls Ω.json");
         GameActions Apply(string text)
         {
@@ -102,6 +105,9 @@ internal static class ActionChecks
             return actions.WithBindings(path);
         }
         var modified = Apply("""{"cosmicBindings":1,"controls":{"Jump":[],"MoveLeft":["Key.J"],"Use":["Pad.East","Key.Space"]}}""");
+        var analogue=Apply("""{"cosmicBindings":2,"controls":{},"deadZone":0.4,"injectLeftStick":false,"gamepadOrder":[2,0]}""");
+        Check(analogue.Analog==new AnalogOptions(.4f,false) && analogue.GamepadOrder.SequenceEqual([2,0,1,3,4,5,6,7]),
+            "Configured analog options or slot priority lost");
         Check(!modified.Buttons[0].Controls.Any() && modified.Movement[0].Controls.Single() == "Key.J" &&
               modified.Buttons[1].Controls.SequenceEqual(["Pad.East", "Key.Space"]) &&
               modified.Id("Use") == 64 && modified.Sample(["Jump"]) == new ButtonInput(1) &&
@@ -112,14 +118,17 @@ internal static class ActionChecks
             "{", "[]", "{}", new string(' ',65537), """{"cosmicBindings":1,"controls":null}""",
             """{"cosmicBindings":1,"controls":{},"unknown":0}""",
             """{"cosmicBindings":1,"cosmicBindings":1,"controls":{}}""",
-            """{"cosmicBindings":2,"controls":{}}""",
+            """{"cosmicBindings":3,"controls":{}}""",
+            """{"cosmicBindings":2,"controls":{},"deadZone":1}""",
+            """{"cosmicBindings":2,"controls":{},"injectLeftStick":"false"}""",
+            """{"cosmicBindings":2,"controls":{},"gamepadOrder":[2,2]}""",
             """{"cosmicBindings":1,"controls":{"Jump":null}}""",
             """{"cosmicBindings":1,"controls":{"Jump":[null]}}""",
             """{"cosmicBindings":1,"controls":{"Jump":["Mouse.Left","Mouse.Left"]}}""",
             """{"cosmicBindings":1,"controls":{"Jump":[],"Jump":[]}}""",
             """{"cosmicBindings":1,"controls":{"jump":["Key.K"]}}""",
-            """{"cosmicBindings":1,"controls":{"MoveDown":["Key.F5"]}}""",
-            """{"cosmicBindings":1,"controls":{"Jump":["Key.F6"]}}"""
+            """{"cosmicBindings":1,"controls":{"MoveDown":["Key.F13"]}}""",
+            """{"cosmicBindings":1,"controls":{"Jump":["Key.F0"]}}"""
         }) Reject(() => Apply(bad));
     }
 
@@ -168,6 +177,7 @@ internal static class ActionChecks
         down = pressed = released = 0;
         Verify();
         game.Stop(game.State.Revision);
-        Console.WriteLine($"Action bindings, 64 IDs, two listeners and {stamp.Tick} ticks passed with zero callback bytes");
+        Console.WriteLine($"Action bindings, {GameActions.MaximumId} IDs, two listeners and {stamp.Tick} ticks passed with zero callback bytes");
+        InputChecks.Exercise(empty,root);
     }
 }

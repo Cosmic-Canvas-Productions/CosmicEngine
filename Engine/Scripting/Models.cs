@@ -5,11 +5,23 @@ using System.Runtime.InteropServices;
 namespace Cosmic;
 
 public sealed record ModelAsset(Guid GameId,Guid Id,string Name,uint File,uint? Scene,
-                                uint Objects,uint Meshes,uint Materials);
+                                uint Objects,uint Meshes,uint Materials)
+{
+    public ulong ImageLight {get;init;}
+}
+
+/// <summary>Measured totals for the candidate library before publication.
+/// Payload counts distinct streams. Cooked bytes count every reference.
+/// Resources and lighting charts have separate admission budgets.</summary>
+[StructLayout(LayoutKind.Sequential)]
+public readonly record struct ModelBudget(ulong PreviousPayloadBytes,ulong PayloadBytes,ulong CookedBytes,
+    ulong ResourceBytes,ulong ResourceCapacity,ulong ChartBytes,ulong ChartCapacity,
+    uint GeometryStreams,uint PixelStreams);
 
 internal sealed record ModelAddition(Prefab Assembly,string Digest,byte[] Recipe,
-    ulong FirstMesh,ulong FirstMaterial,uint Meshes,uint Materials,uint Files,string[] Warnings) : IDisposable
+    ulong FirstMesh,ulong FirstMaterial,uint Meshes,uint Materials,uint Files,ModelBudget Budget,string[] Warnings) : IDisposable
 {
+    internal ulong ImageLight {get;init;}
     public void Dispose() => Assembly.Dispose();
 }
 
@@ -45,12 +57,20 @@ internal static unsafe partial class Native
     [LibraryImport(Library)]
     internal static partial int cosmic_model_info(RuntimeHandle owner,uint index,out ModelInfo result);
     [LibraryImport(Library)]
+    internal static partial int cosmic_model_image_light(RuntimeHandle owner,uint index,out ulong result);
+    [LibraryImport(Library)]
+    internal static partial ulong cosmic_prefab_model_light(PrefabHandle assembly);
+    [LibraryImport(Library)]
+    internal static unsafe partial int cosmic_library_image_lights(RuntimeHandle owner,ulong* ids,uint capacity,out uint count);
+    [LibraryImport(Library)]
     internal static partial int cosmic_load_read_model(LoadHandle load,uint index,out PrefabHandle assembly);
     [LibraryImport(Library)]
     internal static partial int cosmic_load_prepare_model(LoadHandle load,in ModelRequest request,
                                                           out ModelPreview info,out PrefabHandle assembly);
     [LibraryImport(Library)]
     internal static partial int cosmic_load_model_warning(LoadHandle load,uint index,out nint message);
+    [LibraryImport(Library)]
+    internal static partial int cosmic_load_model_budget(LoadHandle load,out ModelBudget result);
     [LibraryImport(Library)]
     internal static partial int cosmic_load_verify_model(LoadHandle load,byte* prior,uint priorBytes,
                                                         byte* next,uint nextBytes);
@@ -61,6 +81,27 @@ internal static unsafe partial class Native
 
 public sealed partial class Project
 {
+    // Keep source-library preview, project tools and Studio in sync
+    // with content::LoadStats::recipeCapacity.
+    internal const int MaximumRecipeBytes=64<<20;
+
+    /// <summary>Embedded environment light IDs, including earlier sources retained by reimport.</summary>
+    public unsafe ulong[] ImageLights()
+    {
+        lock (gate)
+        {
+            Native.Check(Native.cosmic_library_image_lights(owner,null,0,out uint count));
+            if (count==0) return [];
+            var lights=new ulong[count];
+            fixed (ulong* ids=lights)
+            {
+                Native.Check(Native.cosmic_library_image_lights(owner,ids,count,out uint written));
+                if (written!=count) throw new InvalidOperationException("The image light catalog changed.");
+            }
+            return lights;
+        }
+    }
+
     // GameId identifies the owning project. Only source libraries with
     // authored model entries can be used to reconstruct a hierarchy.
     public unsafe ModelAsset ModelAt(uint index)
@@ -68,11 +109,12 @@ public sealed partial class Project
         lock (gate)
         {
             Native.Check(Native.cosmic_model_info(owner,index,out var item));
+            Native.Check(Native.cosmic_model_image_light(owner,index,out var light));
             string name=Marshal.PtrToStringUTF8(item.Name)!;
             GC.KeepAlive(owner);
             return new(new Guid(new ReadOnlySpan<byte>(item.Project,16),bigEndian:true),
                        new Guid(new ReadOnlySpan<byte>(item.Id,16),bigEndian:true),name,item.File,
-                       item.HasScene!=0 ? item.Scene : null,item.Objects,item.Meshes,item.Materials);
+                       item.HasScene!=0 ? item.Scene : null,item.Objects,item.Meshes,item.Materials) {ImageLight=light};
         }
     }
 
@@ -154,10 +196,17 @@ public sealed partial class Project
             {
                 cancel.ThrowIfCancellationRequested();
                 Native.Check(code);
-                if (preview.Bytes is 0 or >8388608 || preview.Recipe==null || preview.Digest==null ||
-                    preview.FirstMesh==0 || preview.FirstMaterial==0 || preview.Meshes==0 || preview.Materials==0 ||
+                if (preview.Bytes is 0 or >MaximumRecipeBytes || preview.Recipe==null || preview.Digest==null ||
+                    (preview.FirstMesh==0)!=(preview.Meshes==0) || (preview.FirstMaterial==0)!=(preview.Materials==0) ||
+                    (preview.Meshes!=0 && preview.Materials==0) ||
                     preview.Files==0 || preview.Reserved!=0 || preview.Warnings>4096)
                     throw new InvalidDataException("Invalid model preview");
+                Native.Check(Native.cosmic_load_model_budget(load,out var budget));
+                if (budget.ResourceBytes>budget.ResourceCapacity || budget.ChartBytes>budget.ChartCapacity ||
+                    budget.PayloadBytes>budget.CookedBytes || (budget.GeometryStreams!=0 && budget.PixelStreams==0) ||
+                    (preview.Materials!=0 && budget.PixelStreams==0) ||
+                    (preview.Meshes!=0 && budget.GeometryStreams==0))
+                    throw new InvalidDataException("Invalid prepared model budget");
                 var warnings=new string[preview.Warnings];
                 for (uint i=0;i<warnings.Length;++i)
                 {
@@ -167,13 +216,17 @@ public sealed partial class Project
                 var digest=Hash(preview.Digest);
                 var recipe=new ReadOnlySpan<byte>(preview.Recipe,checked((int)preview.Bytes)).ToArray();
                 GC.KeepAlive(load);
+                var imageLight=Native.cosmic_prefab_model_light(assembly);
                 var model=new Prefab(assembly);
-                if (model.GameId!=project.GameId || model.Id!=id || model.Name!=name || model.Objects<2 ||
-                    model.Scripts!=0 || model.Cameras!=0 || model.Lights!=0 || model.HasBody ||
-                    model.Inputs.Count!=0 || model.Meshes==0)
-                    throw new InvalidDataException("A placement must contain only transforms and mesh instances");
+                if (model.GameId!=project.GameId || model.Id!=id || model.Name!=name || model.Objects<1 ||
+                    model.Scripts!=0 || model.HasBody || model.Inputs.Count!=0 ||
+                    (model.Meshes==0)!=(preview.Meshes==0) ||
+                    (model.Meshes==0 && model.Cameras==0 && model.Lights==0 && imageLight==0) ||
+                    (model.Meshes==0 && preview.Materials!=0 && model.Lights==0) ||
+                    model.Meshes>=model.Objects || model.Cameras>=model.Objects || model.Lights>=model.Objects)
+                    throw new InvalidDataException("Expected a model group with meshes, cameras or lighting");
                 return new(model,digest,recipe,preview.FirstMesh,preview.FirstMaterial,
-                           preview.Meshes,preview.Materials,preview.Files,warnings);
+                           preview.Meshes,preview.Materials,preview.Files,budget,warnings) {ImageLight=imageLight};
             }
             catch { assembly.Dispose(); throw; }
         }
@@ -219,6 +272,7 @@ public sealed partial class Project
                     int code=Native.cosmic_load_commit_model(project.owner,stamp,load,&PublishModel,GCHandle.ToIntPtr(state));
                     if (call.Error!=null) ExceptionDispatchInfo.Throw(call.Error);
                     Native.Check(code);
+                    project.RefreshCharacter();
                 }
             }
             finally { state.Free(); }

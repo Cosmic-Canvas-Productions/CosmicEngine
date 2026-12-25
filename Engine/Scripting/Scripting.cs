@@ -19,6 +19,13 @@ public sealed class ScriptAttribute(ulong id) : Attribute
     // Reserve this many instances of each attached root (including the
     // authored one) at Play. All start dormant. Zero disables pooling.
     public int PoolSize { get; set; }
+    /// <summary>Optional ID of an exposed int on the template root. Its authored
+    /// override sets this root's reservation. Missing overrides use PoolSize.
+    /// Changing the live field never resizes an already running pool.</summary>
+    public uint PoolSizeField { get; set; }
+    /// <summary>Declare exclusive control of this object's local transform.
+    /// This prevents attaching competing motion tracks in either order.</summary>
+    public bool ControlsTransform { get; set; }
 }
 
 public readonly record struct FixedTime(ulong Tick, double Seconds, double DeltaSeconds)
@@ -36,7 +43,12 @@ public readonly record struct FixedTime(ulong Tick, double Seconds, double Delta
 public readonly record struct ScriptType(ulong Id, string Name)
 {
     public int PoolSize { get; init; }
+    public uint PoolSizeField { get; init; }
     public bool Animated { get; init; }
+    public bool ControlsTransform { get; init; }
+    public bool Persistent { get; init; }
+    public bool TransientWhenPooled { get; init; }
+    public bool SavesWithSpawn { get; init; }
 }
 
 // One scoped view per callback. The local matrix is writable. World is the
@@ -89,30 +101,76 @@ public readonly ref struct ScriptContext
     // finishes. Copy a pose only when a game actually asks for it.
     public Matrix4x4 World => rows.IsEmpty ? default : rows[index].World;
     public ulong ObjectId { get; }
+    public ulong ScriptId { get; }
     public ulong Generation { get; }
     public FixedTime Time { get; }
+    /// <summary>Ask the interactive Player to exit after this simulation step.
+    /// The host finishes pending work and normal save-on-exit handling. Studio,
+    /// replay and fixed-duration tools keep their own lifetimes.</summary>
+    public void RequestExit()=>scope.Window.ExitRequested=true;
+
+    /// <summary>User-selected deterministic seed retained across level changes.</summary>
+    public ulong ReplaySeed => scope.Seed;
     /// <summary>The saved game clock at the start of this run, across level changes.</summary>
     public ulong? RestoredTick => scope.RestoredTick;
-    /// <summary>True only at tick zero of the level reopened from a checkpoint.</summary>
-    public bool IsRestoring=>Time.Tick==0 && scope.RestoredTick.HasValue && (scope.Levels?.Origin ?? 0)==0;
+    /// <summary>Departure tick of this restored ILevelState instance, including after a checkpoint resume.</summary>
+    public ulong? LevelDepartureTick=>scope.ResumedComponents?[binding]==true ? scope.LevelDepartureTick : null;
+    /// <summary>True at restored startup or a retained level return, except for newly initialized components.</summary>
+    public bool IsRestoring=>Time.Tick==0 && !IsPooled && (LevelDepartureTick.HasValue ||
+        scope.RestoredTick.HasValue && (scope.Levels?.Origin ?? 0)==0 && scope.NewComponents?[binding]!=true);
+    public RestoreReport? Restoration=>scope.Restoration;
     public ulong GameTick => checked((scope.RestoredTick ?? 0) + (scope.Levels?.Origin ?? 0) + Time.Tick);
     public LevelControl Levels => new(scope.Levels,phase);
-    public SoundControl Sound => new(scope.Sounds,ObjectId);
+    /// <summary>Open a declared Assets/Game.data.json target for reading.
+    /// Use the same target in the editor and Player. Load data at startup
+    /// or at a level boundary and dispose the returned stream.</summary>
+    public Stream OpenGameData(string target)=>(scope.DataFiles ??
+        throw new InvalidOperationException("The host did not provide a game data root.")).Open(target);
+    public SoundControl Sound => new(scope.Sounds,ObjectId,ScriptId);
     /// <summary>Control this attachment's animation from an AnimatedBehaviour callback.</summary>
     public AnimationControl Animation => scope.AnimationBindings?[binding] is AnimatedBehaviour owner
-        ? new(ref owner.Track,GameTick,scope.Character)
+        ? new(owner,GameTick,scope.Character)
         : throw new InvalidOperationException("Attach an AnimatedBehaviour to control animation");
+    /// <summary>
+    /// Read another actor's current pose. Resolve its reference at startup.
+    /// For an attachment, animate in FixedUpdate and read here in AfterFixedUpdate
+    /// so the result includes every edit for this tick regardless of object order.
+    /// </summary>
+    public BonePose BoneOf(ObjectReference reference,int node)
+    {
+        int row=ReferenceRow(reference);
+        if (scope.ActorRows is not { } rowsWithAnimation || row>=rowsWithAnimation.Length || rowsWithAnimation[row] is not { } actor)
+            throw new InvalidOperationException("The selected object has no animation controller");
+        return new AnimationControl(actor,GameTick,scope.Character).Bone(node);
+    }
     // Requests in FixedUpdate and AfterPhysics on the same tick share a
     // checkpoint. A true return means accepted. Poll Checkpoint to learn
     // whether the asynchronous write succeeded.
     public CheckpointStatus Checkpoint => scope.Writer?.Read() ?? default;
+    /// <summary>Directory readiness for the selected request slot. Null when requests are disabled.</summary>
+    public CheckpointCapacity? CheckpointCapacity=>scope.CheckpointCapacity;
     public bool TryRequestCheckpoint() =>
         phase is LogPhase.FixedUpdate or LogPhase.AfterPhysics && scope.Writer?.TryRequest(GameTick) == true;
 
     public Vector2 Move { get; } // Horizontal and vertical axes in [-1,1].
-    public ButtonState Buttons { get; }
+    public ButtonState Buttons => Input.Captured ? default : scope.Input.Buttons[0];
+    /// <summary>Per-player axes, buttons, pointer motion, text and UI interactions for this tick.</summary>
+    public GameInput Input=>new(scope.Input,ObjectId,ScriptId);
     public PhysicsContext Physics => new(scope,phase,binding,ObjectId);
-    public SpawnContext Spawns => new(scope.Spawns,index,phase,Time.Tick,rows);
+    public GameplayScene Scene => scope.Components!=null ? new(scope,Generation) :
+        throw new NotSupportedException("The active native host does not support gameplay scene access");
+    public SpawnContext Spawns => new(scope.Spawns,scope.Physics,index,phase,Time.Tick,GameTick,rows);
+    /// <summary>True on both dormant and active members of a reserved branch.</summary>
+    public bool IsPooled=>scope.Spawns?.Contains((uint)index)==true;
+
+    /// <summary>Apply a saved pose and velocity to this owner's registered body during OnStart.</summary>
+    public void RestoreBody(in BodyContinuation state)
+    {
+        if (phase!=LogPhase.Start || scope.Spawns?.IsRoot(index)==true || scope.Physics==null)
+            throw new InvalidOperationException("Restore a registered non-pooled root body in OnStart");
+        scope.Physics.RestoreBody(ObjectId,in state,Local);
+        Local=state.Transform;
+    }
 
     public void Log(scoped ReadOnlySpan<char> message, LogLevel level = LogLevel.Info) =>
         journal.Write(binding,phase,level,message,0);
@@ -145,7 +203,7 @@ public readonly ref struct ScriptContext
 
     internal unsafe ScriptContext(ref Native.Row row, Native.RowVisibility* display, uint ownerRow,
                            ulong generation, FixedTime time, Vector2 move, PlayScope shared,
-                           Span<Native.Row> all, ButtonState buttons, in Native.Journal journal,
+                           Span<Native.Row> all, ulong scriptId, in Native.Journal journal,
                            uint binding, LogPhase phase, ulong* writeMask=null)
     {
         writes=writeMask;
@@ -157,17 +215,22 @@ public readonly ref struct ScriptContext
         scope = shared;
         rows = all;
         ObjectId = row.Id;
+        ScriptId = scriptId;
         Generation = generation;
         Time = time;
-        Move = move;
-        Buttons = buttons;
+        Move = new GameInput(shared.Input,row.Id,scriptId).Captured ? default : move;
     }
 }
 
 // Shared objects are owned by the dispatcher for one generation only.
 // No static state, type registry or links back to a live native session.
+internal sealed class WindowRequests { internal bool ExitRequested; }
+
 internal sealed class PlayScope
 {
+    internal WindowRequests Window=new();
+    internal ulong Seed;
+    internal readonly InputState Input=new();
     // Independent native modules can issue the same integer generation.
     // Use one managed identity per linked play, shared by every target.
     internal object? Identity { get; private set; }
@@ -177,14 +240,25 @@ internal sealed class PlayScope
     internal PhysicsWorld? Physics { get; private set; }
     internal LevelHandle? Retirement { get; set; }
     internal LevelActions? Levels { get; set; }
+    internal GameDataFiles? DataFiles { get; set; }
     internal PhysicsSettings? AuthoredSettings { get; set; }
     internal SpawnBook? Spawns { get; set; }
+    internal Behaviour[]? Components { get; set; }
+    internal bool ResetPooledScene { get; set; }
     internal uint TrackedScripts { get; set; }
     internal Behaviour[]? AnimationBindings { get; set; }
+    internal AnimatedBehaviour?[]? ActorRows { get; set; }
+    internal AnimationTargets? Targets { get; set; }
     internal CharacterInfo? Character { get; set; }
     internal SoundSession? Sounds { get; set; }
     internal ulong? RestoredTick { get; set; }
+    internal bool[]? NewComponents { get; set; }
+    internal bool[]? ResumedComponents { get; set; }
+    internal ulong? LevelDepartureTick { get; set; }
+    internal Dispatcher.LevelMemory? Dormant { get; set; }
+    internal RestoreReport? Restoration { get; set; }
     internal CheckpointWriter? Writer { get; set; }
+    internal CheckpointCapacity? CheckpointCapacity { get; set; }
     internal GameValues? Progress { get; set; }
     internal ref T GameState<T>() where T:unmanaged,ISaveState
     {
@@ -220,12 +294,23 @@ internal sealed class PlayScope
         Sounds = null;
         Physics?.Close(Retirement);
         Physics = null;
+        Spawns?.DiscardTargetCaptures();
         Spawns = null;
+        Components=null;
+        ResetPooledScene=false;
         Levels = null;
         TrackedScripts = 0;
         AnimationBindings = null;
+        ActorRows = null;
+        Targets=null;
         AuthoredSettings = null;
         RestoredTick = null;
+        NewComponents = null;
+        ResumedComponents = null;
+        LevelDepartureTick = null;
+        Dormant = null;
+        Restoration = null;
+        CheckpointCapacity = null;
         Progress = null;
         cleanup = null;
         values = null;
@@ -251,10 +336,15 @@ public interface IPlayReady
 internal sealed unsafe partial class Dispatcher
 {
     private readonly Dictionary<ulong, Registration> types = new(ObjectIdComparer.Instance);
+    private readonly HashSet<ulong> localControllers=new(ObjectIdComparer.Instance);
+    private readonly HashSet<ulong> transientWhenPooled=new(ObjectIdComparer.Instance);
     private readonly bool measure;
-    private readonly bool hasReadyHandlers,hasPhysicsHandlers;
+    private readonly bool hasReadyHandlers,hasPhysicsHandlers,hasLateUpdates;
     private Behaviour[] instances = [];
     private readonly PlayScope scope = new();
+    internal WindowRequests Window { get=>scope.Window;set=>scope.Window=value; }
+    internal GameDataFiles? DataFiles { get=>scope.DataFiles;set=>scope.DataFiles=value; }
+    internal TickInput PendingInput;
     private int started;
     private ulong generation;
     private Exception? failure;
@@ -265,6 +355,7 @@ internal sealed unsafe partial class Dispatcher
     internal Native.PoolRule[] PoolRules { get; } = [];
     internal GameActions Actions { get; }
     internal bool HasAssembly { get; }
+    private readonly SaveRecordMigrationAttribute[] migrations=[];
     internal void UseLevels(LevelActions? controls) => scope.Levels=controls;
 
     // The first user message may come hundreds of ticks into play.
@@ -283,26 +374,47 @@ internal sealed unsafe partial class Dispatcher
     internal Dispatcher(Assembly? assembly, bool measureAllocations)
     {
         measure = measureAllocations;
+        ReplayModule=assembly?.ManifestModule.ModuleVersionId ?? Guid.Empty;
         HasAssembly = assembly!=null;
         Actions = new GameActions(assembly);
         if (assembly == null) return;
+        RegisterSounds(0,assembly);
+        RequiresGameActionAttribute.Validate(Actions,assembly.GetCustomAttributes<RequiresGameActionAttribute>(),
+            assembly.GetName().Name ?? "Game");
+        migrations=assembly.GetCustomAttributes<SaveRecordMigrationAttribute>().ToArray();
+        SaveRecordMigrationAttribute.Validate(migrations);
+        var limits=assembly.GetCustomAttribute<GameStateLimitsAttribute>() ?? new();
+        limits.Validate();
         List<GameLayout.Format>? formats=null;
-        foreach (var type in assembly.GetExportedTypes())
+        foreach (var type in ComponentTypes(assembly))
         {
-            if (type.IsValueType && type.GetCustomAttribute<GameStateAttribute>() is { } state)
-                GameLayout.Register(ref formats,type,state.Id);
+            // Global save records and limits belong to the game. Libraries
+            // contribute behaviours without adding unrelated game state.
+            if (type.Assembly==assembly && type.IsValueType && type.GetCustomAttribute<GameStateAttribute>() is { } state)
+                GameLayout.Register(ref formats,type,state.Id,limits);
             if (type.GetCustomAttribute<ScriptAttribute>() is not { } script) continue;
+            RegisterSounds(script.Id,type);
+            RequiresGameActionAttribute.Validate(Actions,type.GetCustomAttributes<RequiresGameActionAttribute>(),
+                type.FullName ?? type.Name);
             if (script.Id == 0 || !type.IsSubclassOf(typeof(Behaviour)) || type.IsAbstract ||
                 type.ContainsGenericParameters || type.GetConstructor(Type.EmptyTypes) == null)
                 throw new ArgumentException($"Invalid script component {type.FullName}");
             if (script.PoolSize is <0 or >262144)
                 throw new ArgumentException($"PoolSize must be between 0 and 262144 for {type.FullName}");
-            if (types.ContainsKey(script.Id))
-                throw new ArgumentException($"Duplicate script asset {script.Id}");
+            if (types.TryGetValue(script.Id,out var duplicate))
+                throw new ArgumentException($"Duplicate script asset {script.Id} on {duplicate.Type.AssemblyQualifiedName} and {type.AssemblyQualifiedName}");
             if (type.IsSubclassOf(typeof(AnimatedBehaviour)))
             {
                 CheckAnimationType(type,script.PoolSize);
                 hasAnimationTypes=true;
+            }
+            if (typeof(IAnimationTargetListener).IsAssignableFrom(type))
+            {
+                if (!typeof(AnimatedBehaviour).IsAssignableFrom(type))
+                    throw new ArgumentException($"Animation target listeners must derive from AnimatedBehaviour ({type.FullName})");
+                if (RuntimeFeature.IsDynamicCodeCompiled)
+                    foreach (var target in type.GetInterfaceMap(typeof(IAnimationTargetListener)).TargetMethods)
+                        RuntimeHelpers.PrepareMethod(target.MethodHandle);
             }
             if (typeof(IGameUI).IsAssignableFrom(type))
             {
@@ -317,7 +429,30 @@ internal sealed unsafe partial class Dispatcher
             // Prepare it under the same rules as an editor reload, before
             // lazy assembly resolution can charge the first fixed tick.
             var update=PrepareFixedUpdate(type);
-            types.Add(script.Id,new(type,RegisterFields(script.Id,type),script.PoolSize,types.Count,update));
+            if (typeof(IAfterFixedUpdate).IsAssignableFrom(type))
+            {
+                hasLateUpdates=true;
+                // Even a listener with no ordinary update needs a tick.
+                if (update==UpdateKind.Passive) update=UpdateKind.Scalar;
+                if (RuntimeFeature.IsDynamicCodeCompiled)
+                    foreach (var target in type.GetInterfaceMap(typeof(IAfterFixedUpdate)).TargetMethods)
+                        RuntimeHelpers.PrepareMethod(target.MethodHandle);
+            }
+            var observed=RegisterFields(script.Id,type);
+            if (script.PoolSizeField!=0)
+            {
+                if (script.PoolSize==0 || !exposed.TryGetValue((script.Id,script.PoolSizeField),out var field) ||
+                    field.Info.Kind!=ScriptFieldKind.Int || field.FieldType!=typeof(int))
+                    throw new ArgumentException($"PoolSizeField on {type.FullName} needs PoolSize and an exposed int");
+                Validate(script.Id,script.PoolSizeField,ScriptFieldKind.Int,script.PoolSize);
+            }
+            types.Add(script.Id,new(type,observed,script.PoolSize,script.PoolSizeField,types.Count,update));
+            if (script.ControlsTransform) localControllers.Add(script.Id);
+            bool transient=typeof(ITransientWhenPooled).IsAssignableFrom(type);
+            bool activation=typeof(ISpawnState).IsAssignableFrom(type);
+            if (transient && activation)
+                throw new ArgumentException($"Choose one pooled persistence policy on {type.FullName}");
+            if (transient || activation) transientWhenPooled.Add(script.Id);
             if (RuntimeFeature.IsDynamicCodeCompiled && typeof(ISpawnListener).IsAssignableFrom(type))
                 foreach (var target in type.GetInterfaceMap(typeof(ISpawnListener)).TargetMethods)
                     RuntimeHelpers.PrepareMethod(target.MethodHandle);
@@ -327,19 +462,30 @@ internal sealed unsafe partial class Dispatcher
                 foreach (var target in type.GetInterfaceMap(typeof(IAfterPhysics)).TargetMethods)
                     RuntimeHelpers.PrepareMethod(target.MethodHandle);
         }
-        if (formats!=null) gameLayout=new GameLayout(formats);
+        if (formats!=null) gameLayout=new GameLayout(formats,limits);
         ScriptTypes = Array.AsReadOnly(types.OrderBy(item => item.Key)
             .Select(item => new ScriptType(item.Key, item.Value.Type.FullName ?? item.Value.Type.Name)
-                { PoolSize=item.Value.PoolSize, Animated=item.Value.Type.IsSubclassOf(typeof(AnimatedBehaviour)) }).ToArray());
+                {
+                    PoolSize=item.Value.PoolSize, PoolSizeField=item.Value.PoolSizeField,
+                    Animated=item.Value.Type.IsSubclassOf(typeof(AnimatedBehaviour)),
+                    Persistent=typeof(ISaveState).IsAssignableFrom(item.Value.Type),
+                    ControlsTransform=localControllers.Contains(item.Key),
+                    TransientWhenPooled=typeof(ITransientWhenPooled).IsAssignableFrom(item.Value.Type),
+                    SavesWithSpawn=typeof(ISpawnState).IsAssignableFrom(item.Value.Type)
+                }).ToArray());
         if (hasAnimationTypes) AnimationTypes=ScriptTypes.Where(script=>script.Animated).Select(script=>script.Id).ToArray();
         if (ScriptTypes.Any(script=>script.PoolSize!=0))
             PoolRules=ScriptTypes.Where(script=>script.PoolSize!=0)
-                .Select(script=>new Native.PoolRule { Script=script.Id,Capacity=(uint)script.PoolSize }).ToArray();
+                .Select(script=>new Native.PoolRule { Script=script.Id,Capacity=(uint)script.PoolSize,
+                                                     CapacityField=script.PoolSizeField }).ToArray();
         // Stable save ranks belong to this assembly, independent of which
         // behaviours a scene uses and of reflection enumeration order.
         foreach (var script in ScriptTypes)
             if (typeof(ISaveState).IsAssignableFrom(types[script.Id].Type))
+            {
                 saveGroups.Add(script.Id,saveGroups.Count);
+                HasLevelState|=typeof(ILevelState).IsAssignableFrom(types[script.Id].Type);
+            }
     }
 
     // A game may reference a helper assembly only from
@@ -475,6 +621,7 @@ internal sealed unsafe partial class Dispatcher
             capacityHint = 0;
             instances = [];
             updateEnds=null;
+            lateBindings=[];
             generation = 0;
             return;
         }
@@ -506,6 +653,7 @@ internal sealed unsafe partial class Dispatcher
                         throw new InvalidOperationException("Stale prepared bindings");
                     preparedGeneration=0;
                 }
+                CheckAssets(call,ref binding);
                 var batch=prepared ? initializers : null;
                 initializers=null;
                 uint first = 0;
@@ -526,25 +674,42 @@ internal sealed unsafe partial class Dispatcher
                         if (!prepared) registration.Observed?.AddSlot(call->Rows[link.Row].Id,(int)i);
                         instances[i] = (Behaviour)Activator.CreateInstance(registration.Type)!;
                     }
+                    if (scope.Spawns!=null && types[link.Script] is { PoolSizeField:>0 } marker)
+                        exposed[(link.Script,marker.PoolSizeField)].Assign(instances[i],marker.PoolSize);
                     uint count = call->Bindings[i].FieldCount;
                     if (count != 0) BindFields(instances[i], call->Fields + first, count);
                     first += count;
                 }
                 binding = uint.MaxValue;
+                if (instances.Length!=0 && (Native.ScriptOptions.Supported&Native.GameplayCommands)!=0)
+                {
+                    NativeBindings.Prepare(typeof(Native.Gameplay));
+                    scope.ReferenceIdentity();
+                    scope.Components=instances;
+                }
                 if (hasAnimationTypes) BindAnimations(call,ref binding);
+                scope.Spawns?.BindRecords(call,instances,scope.Targets);
                 if (hasUiTypes) BindUI();
                 if (gameLayout!=null) scope.Progress??=new GameValues(gameLayout,null);
                 if (soundEngine!=null) StartSound();
                 if (saveGroups.Count!=0 || RestoreOnStart!=null || gameLayout!=null || scope.Sounds!=null)
                     BindState(call,ref binding);
-                if (actors.Length!=0 && RestoreOnStart!=null) CheckRestoredAnimation(ref binding);
+                if (actors.Length!=0 && (RestoreOnStart!=null || scope.ResumedComponents!=null)) CheckRestoredAnimation(ref binding);
                 if (RequestsOnStart is { } writer)
                 {
                     if (SaveRecordCount == 0)
                         throw new InvalidOperationException("Checkpoint requests require at least one persistent script");
                     CheckpointCode.Prepare();
                     PrepareWriters();
-                    RequestBuffer=writer.Prepare(SaveRecordCount,capacityHint,RequestBuffer);
+                    var capacity=MeasureCheckpoint(writer.Limits);
+                    scope.CheckpointCapacity=capacity;
+                    RequestBuffer=writer.Prepare(capacity,capacityHint,RequestBuffer);
+                }
+                else if (CaptureOnStop.HasValue && SaveRecordCount!=0)
+                {
+                    var capacity=MeasureCheckpoint(FinalCaptureLimits ?? SaveLimits.Default);
+                    capacity.RequireMinimum();
+                    scope.CheckpointCapacity=capacity;
                 }
                 scope.Writer = RequestsOnStart;
             }
@@ -564,6 +729,12 @@ internal sealed unsafe partial class Dispatcher
             throw new InvalidOperationException("The saved game clock is exhausted");
         if (call->ReservedProfile != 0 || (call->Metrics == null) != (call->ProfileMode == ProfileMode.Off))
             throw new InvalidOperationException("Invalid profile destination");
+        if (call->Phase==0) scope.Input.Reset(Actions);
+        else
+        {
+            scope.Input.Advance(PendingInput,call->Move,call->Buttons,ActiveUI,Actions);
+            if (PendingInput.Extended) PendingInput=PendingInput.Continue();
+        }
         if (call->Metrics != null) ProfileTick(call);
         else RunCallbacks(call);
         if (call->Phase == 0)
@@ -575,12 +746,13 @@ internal sealed unsafe partial class Dispatcher
                 physics.Start(call,scope.Spawns,strict);
                 if (hasPhysicsHandlers) physics.PrepareHandlers(instances,scope.Spawns!=null);
             }
+            if (hasLateUpdates) PrepareLateUpdates();
             if (hasReadyHandlers)
             {
                 NotifyReady(call);
                 scope.Physics?.ValidateRoots(call);
             }
-            scope.Sounds?.Start(RestoreOnStart!=null);
+            scope.Sounds?.Start();
             scope.Spawns?.CaptureChildren(call);
             scope.Spawns?.Track(call);
             if (ui!=null)
@@ -599,6 +771,11 @@ internal sealed unsafe partial class Dispatcher
             }
             OfferIdleTicks(call);
         }
+        if (scope.Targets is {} targets)
+        {
+            if (targets.Dirty) NotifyTargets(call,targets);
+            else scope.Spawns?.DiscardTargetCaptures();
+        }
     }
 
     // Keep readiness work out of ordinary updates. A failure propagates
@@ -616,7 +793,7 @@ internal sealed unsafe partial class Dispatcher
             try
             {
                 ready.OnReady(new ScriptContext(ref call->Rows[row], call->Visibility, row, generation, time, call->Move, scope, rows,
-                                                call->Buttons, in call->Journal, (uint)i, LogPhase.Ready,mask));
+                                                call->Bindings[i].Script, in call->Journal, (uint)i, LogPhase.Ready,mask));
             }
             catch (Exception error)
             {
@@ -687,7 +864,7 @@ internal sealed unsafe partial class Dispatcher
                 var row = call->Bindings[i].Row;
                 if (row >= writable) throw new InvalidOperationException("Invalid script slot");
                 var context = new ScriptContext(ref call->Rows[row], call->Visibility, row, generation, time, call->Move, scope, rows,
-                                                call->Buttons, in call->Journal, (uint)i, phase, mask);
+                                                call->Bindings[i].Script, in call->Journal, (uint)i, phase, mask);
                 if (call->Phase == 0)
                 {
                     instances[i].OnStart(context);
@@ -701,6 +878,8 @@ internal sealed unsafe partial class Dispatcher
                 }
                 else instances[i].FixedUpdate(context);
             }
+            if (call->Phase==1 && lateBindings.Length!=0)
+                InvokeLateUpdates(call,time,rows,writable,mask,book,ref i);
         }
         catch (Exception error)
         {

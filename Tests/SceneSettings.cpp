@@ -123,6 +123,20 @@ void lighting() {
         R"({"speedUp":0})", R"({"speedDown":101})", R"({"localExposure":1.01})", R"({"focusDistance":0})",
         R"({"apertureRadius":0.11})", R"({"shutter":-1})", R"({"shutter":0.3,"shutter":0.7})"
     }) reject<std::invalid_argument>([&]{ (void)decode(json); });
+    const auto extended=decode(R"({"panorama":"18446744073709551615","framePass":"713","shadowDistance":420,)"
+        R"("indirectDistance":33,"cloudShadowDistance":750,"rayDistance":950,"fogRadius":850,)"
+        R"("textureMiB":170,"textureUploadKiB":512,"residentTextureSide":64})",7);
+    check(extended.environment->panorama==UINT64_MAX && extended.environment->framePass==713 &&
+          extended.environment->textureMiB==170 && extended.environment->fogRadius==850 &&
+          Document::decode(extended.encode()).environment==extended.environment,
+          "Extended environment assets, coverage and texture budgets did not round-trip");
+    const auto full=decode(R"({"residentTextureSide":8192})",7);
+    check(full.environment->residentTextureSide==8192 &&
+          Document::decode(full.encode()).environment==full.environment,"8K resident texture setting changed");
+    for (const char* json:{R"({"textureMiB":-1})",R"({"residentTextureSide":8193})",R"({"textureUploadKiB":1.5})",
+            R"({"shadowDistance":-1})",R"({"panorama":1})",R"({"framePass":"abc"})"})
+        reject<std::invalid_argument>([&]{ (void)decode(json,7); });
+    reject<std::invalid_argument>([&]{ (void)decode(R"({"panorama":"54"})",6); });
     const auto doc=decode(R"({"sunDirection":[0.5,0.2,-1],"sunColor":[1,0.8,0.5],"skyTint":[0.6,0.7,1],)"
                           R"("sunLux":10240,"skyLux":1310,"skyRotation":0.8,"sunRadius":0.04,"emissionScale":2,)"
                           R"("ev100":10.25,"whiteBalance":5000,"tint":-0.1,"bloom":0.075,"bloomAngle":1.5,)"
@@ -189,8 +203,19 @@ void spotlights() {
     check(at!=std::string::npos,"Spotlight file omitted the scene version");
     stale[at+version.size()-1]='4';
     reject([&]{(void)Document::decode(stale);});
-    for (auto [inner,outer] : {std::pair{.01f,0.f},std::pair{.2f,.2f},std::pair{.3f,.2f},
-                              std::pair{-.1f,.2f},std::pair{0.f,1.58f},std::pair{0.f,1e-30f}}) {
+    lamp.emission.cone=true;
+    lamp.emission.falloff={.25f,.2f,1.f,4.f,5.f,true,false};
+    for (auto [inner,outer]:{std::pair{0.f,0.f},std::pair{.2f,.2f},std::pair{.3f,1.6f},std::pair{2.f,3.f},
+                           std::pair{3.1414f,3.1415f}}) {
+        lamp.innerRadians=inner;
+        lamp.outerRadians=outer;
+        check(Document::decode(doc.encode()).objects.back().light==lamp,"Beam or light falloff changed");
+    }
+    lamp.emission.falloff.farEnd=-1;
+    reject([&]{(void)doc.encode();});
+    lamp.emission={};
+    for (auto [inner,outer] : {std::pair{.01f,0.f},std::pair{.3f,.2f},
+                              std::pair{-.1f,.2f},std::pair{0.f,3.15f},std::pair{0.f,1e-30f}}) {
         lamp.innerRadians=inner;
         lamp.outerRadians=outer;
         reject([&]{(void)doc.encode();});

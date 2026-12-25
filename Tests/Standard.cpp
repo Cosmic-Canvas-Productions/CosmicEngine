@@ -31,6 +31,8 @@ void embeddedPrograms() {
     const auto pack = cosmic::standard::shaders({});
     require(pack.rays.pairedSheetGather && !pack.software.pairedSheetGather &&
             !cosmic::RayShaders{}.pairedSheetGather,"Unexpected sheet queue specialization");
+    require(pack.rays.surfaceMaterialMask && pack.software.surfaceMaterialMask &&
+            !cosmic::RayShaders{}.surfaceMaterialMask,"Unexpected transport material mask");
     auto code = [](std::span<const uint32_t> words) {
         require(words.size() > 5 && words.front() == 0x07230203u,"Invalid built-in shader module");
     };
@@ -45,6 +47,27 @@ void embeddedPrograms() {
         const spv_reflect::ShaderModule reflection(words.size_bytes(),words.data());
         require(reflection.GetResult() == SPV_REFLECT_RESULT_SUCCESS,"Cannot reflect a standard program");
         const auto& module = reflection.GetShaderModule();
+        // Keep every user varying within 16 full FP32 locations.
+        // An array consumes a location per element, including the last
+        // entry when no later field would otherwise expose an overflow.
+        auto checkVaryings=[](auto fields,uint32_t count) {
+            for (uint32_t i=0;i<count;++i) {
+                const auto& field=*fields[i];
+                if (field.decoration_flags&SPV_REFLECT_DECORATION_BUILT_IN) continue;
+                uint64_t extent=std::max(1u,field.numeric.matrix.column_count);
+                for (uint32_t d=0;d<field.array.dims_count;++d) extent*=field.array.dims[d];
+                require(field.location+extent<=16,"Exceeded the 64-component raster interface");
+            }
+        };
+        if (module.shader_stage==SPV_REFLECT_SHADER_STAGE_VERTEX_BIT)
+            checkVaryings(module.output_variables,module.output_variable_count);
+        if (module.shader_stage==SPV_REFLECT_SHADER_STAGE_FRAGMENT_BIT)
+            checkVaryings(module.input_variables,module.input_variable_count);
+        for (uint32_t i=0;i<module.capability_count;++i) {
+            const auto capability=module.capabilities[i].value;
+            require(capability!=SpvCapabilityInt16 && capability!=SpvCapabilityFloat16,
+                    "Material storage introduced optional 16-bit arithmetic");
+        }
         uint32_t expected = 0;
         for (uint32_t i = 0; i < module.spec_constant_count; ++i) {
             const auto bit = module.spec_constants[i].constant_id - cosmic::vk::features::first;
@@ -58,12 +81,93 @@ void embeddedPrograms() {
         }
         return false;
     };
+    for (auto program:{pack.vertex,pack.cacheOverlayVertex,pack.deferred.gbufferVertex,
+                      pack.cutoutShadowVertex,pack.cutoutShadowFragment})
+        require(!reads(program,1,6),"Indexed raster path pulls a redundant geometry stream");
+    const std::array ranges{cosmic::VertexUVRange{0,3,13}};
+    cosmic::Geometry manyUVs;
+    manyUVs.uvRanges=ranges;
+    const auto pulled=cosmic::standard::shaders(manyUVs);
+    require(!pack.pullRasterUVs && pulled.pullRasterUVs,"Incorrect raster UV layout selection");
+    for (auto program:{pulled.vertex,pulled.cacheOverlayVertex,pulled.deferred.gbufferVertex})
+        require(reads(program,1,5) && reads(program,1,6),"Missing wide UV geometry inputs");
+    const std::array coordinates{glm::vec2{}};
+    manyUVs.additionalUV=coordinates;
+    auto layers=std::make_shared<cosmic::NativeTextures>();
+    auto& layer=layers->layers.emplace_back();
+    manyUVs.nativeTextures=layers;
+    layer.active=true;
+    layer.factors.transforms.resize(12);
+    layer.factors.transforms.back().source=14;
+    require(!cosmic::standard::shaders(manyUVs).pullRasterUVs,"Material-local UV mapping should fit the indexed path");
+    layer.factors.transforms.emplace_back().source=2;
+    require(cosmic::standard::shaders(manyUVs).pullRasterUVs,"High material-local UV mapping was lost");
+    layer.factors.transforms.clear();
+    layer.factors.physical.mask=cosmic::MaterialOptics::specularBit;
+    require(cosmic::standard::shaders(manyUVs).pullRasterUVs,"High untransformed optical UVs were lost");
     auto readsDepth = [&](std::span<const uint32_t> words) { return reads(words,0,2); };
+    auto verifyTargets = [&](const cosmic::Geometry& geometry,uint32_t count) {
+        const auto deferred=cosmic::standard::shaders(geometry).deferred;
+        for (auto program:{deferred.resolve,deferred.gbufferFragment}) {
+            code(program);
+            require(!readsDepth(program),"A deferred material pass reads the raster shadow");
+            const spv_reflect::ShaderModule shader(program.size_bytes(),program.data());
+            const auto& module=shader.GetShaderModule();
+            uint32_t locations{};
+            for (uint32_t i=0;i<module.output_variable_count;++i) {
+                const auto location=module.output_variables[i]->location;
+                require(location<count,"A material pass writes an unbound color attachment");
+                if (location>=5) {
+                    const auto format=count==8 ? SPV_REFLECT_FORMAT_R32G32B32A32_UINT : SPV_REFLECT_FORMAT_R32G32_UINT;
+                    require(module.output_variables[i]->format==format,"Material output disagrees with optical storage");
+                }
+                locations|=1u<<location;
+            }
+            require(locations==(1u<<count)-1,"A material pass leaves a color attachment undefined");
+        }
+    };
+    verifyTargets({},6);
+    auto native=std::make_shared<cosmic::NativeTextures>();
+    native->layers.resize(1);
+    native->layers[0].factors.film.coat=.5f;
+    cosmic::Geometry geometry;
+    geometry.nativeTextures=native;
+    verifyTargets(geometry,6);
+    native->layers[0].active=true;
+    verifyTargets(geometry,7);
+    native->layers[0].factors.film.coat=0;
+    verifyTargets(geometry,6);
+    native->layers[0].factors.physical.mask=cosmic::MaterialOptics::specularBit;
+    verifyTargets(geometry,6);
+    auto& surfaceLayer=native->layers[0];
+    auto& physical=surfaceLayer.factors.physical;
+    // A black static tint contributes nothing. The same rest pose must
+    // retain its storage when an animation can turn the layer on.
+    for (auto mask:{cosmic::MaterialOptics::sheenBit,cosmic::MaterialOptics::anisotropyBit,
+                    cosmic::MaterialOptics::iridescenceBit}) {
+        physical.mask=mask;
+        verifyTargets(geometry,6);
+        surfaceLayer.motion.active=true;
+        verifyTargets(geometry,8);
+        surfaceLayer.motion.active=false;
+        verifyTargets(geometry,6);
+    }
+    physical.iridescence[3]=.75f;
+    verifyTargets(geometry,8);
+    physical.mask=cosmic::MaterialOptics::anisotropyBit;
+    physical.surface[0]=.5f;
+    verifyTargets(geometry,8);
+    physical.mask=cosmic::MaterialOptics::sheenBit;
+    physical.sheen[0]=.25f;
+    verifyTargets(geometry,8);
+    native->layers[0].factors.film.coat=.5f;
+    verifyTargets(geometry,8);
+    require(reads(pack.deferred.lighting,2,18),"Deferred lighting cannot reconstruct optical layers");
     require(readsDepth(pack.deferred.lighting) && readsDepth(pack.fragment),"Raster sun visibility needs depth");
     require(!readsDepth(pack.voxels.voxelize) && readsDepth(pack.voxels.integrate) &&
             readsDepth(pack.voxels.forward) && readsDepth(pack.voxels.lighting),
             "Voxel material capture must stay independent of the current sun shadow");
-    for (auto program : {pack.deferred.resolve,pack.deferred.gbufferFragment,pack.rays.classify,
+    for (auto program : {pack.rays.classify,
                          pack.rays.grouped,pack.rays.groupedBroad,pack.rays.groupedSheet,
                          pack.rays.groupedSharpSheet,pack.rays.groupedSharp,pack.rays.groupedFilm,pack.rays.groupedCoat,
                          pack.rays.selectMotion,pack.software.selectReceivers})
@@ -97,18 +201,61 @@ void materials() {
     const auto validate = shaders({}).validateMaterials;
     require(validate != nullptr,"Missing standard material validator");
     const std::array table{opaque(0),opaque(1,{.wettable = 1,.cutoff = .3f}),
-                           textile(1,{.2f,.5f}),foliage(1),glass(2),meshEmitter(2),decal(1)};
+                           textile(1,{.2f,.5f}),foliage(1),glass(2),meshEmitter(2),decal(1),unlit(1,{80,10,5}),
+                           unlitColor(1,.4f),unlitColor(2,0,true),
+                           unlitColor(1,0,false,cosmic::UnlitTexture::FrontColor)};
     validate(table,3);
     require(table[1].castShadow && table[1].alphaCutoff == .3f && table[2].thinSheet &&
             table[3].thinSheet && table[4].pane && !table[4].castShadow && table[5].emissive &&
             table[6].decal && table[6].alphaBlend,"Material routes changed");
+    require(!table[7].emissive && !table[7].castShadow && table[7].emission==glm::vec3(80,10,5) &&
+            table[7].parameters.z==float(cosmic::UnlitTexture::Disabled),
+            "An unlit lamp created a second light or changed its color");
+    require(table[8].parameters.z==float(cosmic::UnlitTexture::BaseColor) && table[8].alphaCutoff==.4f &&
+            !table[8].alphaBlend && !table[8].castShadow && !table[8].emissive &&
+            table[9].parameters.z==float(cosmic::UnlitTexture::BaseColor) && table[9].sourceAlpha &&
+            table[9].alphaBlend && !table[9].castShadow && !table[9].emissive,"Unlit alpha route changed");
+    reject([&]{ unlitColor(0,.1f,true); },"Accepted conflicting unlit coverage");
+    require(table[10].needsCoverageTest() && !table[9].needsCoverageTest() && !table[7].needsCoverageTest(),
+            "Single-sided unlit geometry omitted the face coverage test");
+    reject([&]{ unlitColor(0,0,false,cosmic::UnlitTexture::Disabled); },"Accepted an untextured color mode");
+    auto invalid=table;
+    invalid[8].parameters.z=.5f;
+    reject([&]{ validate(invalid,3); },"Accepted a fractional texture mode");
+    invalid=table;
+    invalid[9].emission={0,1,0};
+    reject([&]{ validate(invalid,3); },"Accepted extra emission on an unlit blend");
+    reject([&]{ unlit(0,{-1,0,0}); },"Accepted negative unlit luminance");
+    const std::array windows{transmission(0),transmission(1,.36f),transmission(2,0,true)};
+    validate(windows,3);
+    require(windows[0].transmission && windows[0].alphaBlend && !windows[0].sourceAlpha &&
+            !windows[0].castShadow && !windows[0].pane && windows[1].needsCoverageTest() &&
+            windows[1].parameters.w==.36f && windows[2].parameters.z==1,
+            "Transmission, mask or opacity routes changed");
+    reject([&]{ transmission(0,.1f,true); },"Accepted simultaneous blend and cutout for transmission");
+    auto invalidWindow=windows;
+    invalidWindow[0].reflectanceLayer=1;
+    validate(invalidWindow,3);
+    invalidWindow[0].transmission=false;
+    reject([&]{ validate(invalidWindow,3); },"Accepted transmission without ordered RGB composition");
+    invalidWindow=windows;
+    invalidWindow[0].parameters.z=.5f;
+    reject([&]{ validate(invalidWindow,3); },"Accepted an invalid transmission coverage mode");
     reject([&]{ validate(table,2); },"Accepted a missing texture layer");
     for (float value : {-1.f,1.1f,std::numeric_limits<float>::quiet_NaN(),std::numeric_limits<float>::infinity()}) {
         reject([&]{ opaque(0,{.wettable = value}); },"Accepted bad film response");
-        reject([&]{ textile(0,{.cutoff = value}); },"Accepted bad coverage");
         reject([&]{ foliage(0,{.transmission = value}); },"Accepted bad transmission");
         reject([&]{ decal(0,value); },"Accepted bad decal opacity");
     }
+    for (float value : {-1.f,std::numeric_limits<float>::quiet_NaN(),std::numeric_limits<float>::infinity()}) {
+        reject([&]{ textile(0,{.cutoff = value}); },"Accepted bad coverage");
+        reject([&]{ transmission(0,value); },"Accepted bad transmission cutout");
+    }
+    const std::array hidden{textile(0,{.cutoff=1.1f}),transmission(0,1.1f)};
+    validate(hidden,1);
+    for (const auto& layer:hidden)
+        require(layer.needsCoverageTest() && layer.alphaCutoff==1.1f && layer.parameters.w==1.1f,
+                "A fully masked surface was clamped or changed to opaque");
     reject([&]{ glass(1u << 24); },"Accepted an imprecise layer number");
     auto copy = table;
     copy[0].parameters.x = .5f;
@@ -215,7 +362,7 @@ void authoredEmitters() {
         return EmittingSection{vertices,std::span(indices).subspan(section*3,3)};
     };
     const std::vector<glm::vec3> colors{{0,0,0},{8,4,0},{0,4,8}};
-    scene->setMaterialLights(std::make_unique<MaterialLights>(colors,lookup));
+    scene->setMaterialLights(std::make_unique<MaterialLights>(colors,lookup,std::vector<float>{0,8,0}));
     auto panel=scene->add(0,glm::mat4(1),std::array{1u,2u});
     std::array room{PointLight{{0,3,0},10,{1,2,3},.02f}};
     auto render=[&](float scale=1.f) {
@@ -227,21 +374,27 @@ void authoredEmitters() {
         if (lights.points.size()>1) {
             require(lights.emitterScene==scene->id() && lights.emitterRevision==scene->emissionRevision(),
                     "Wrong emission revision");
-            validateEmitter(lights.points[1],lights.triangles);
+            for (const auto& source:lights.points.subspan(1)) validateEmitter(source,lights.triangles);
         }
         return lights;
     };
     auto lights=render();
-    require(lights.points.size()==2 && lights.triangles.size()==2 &&
-            lights.points[1].intensity==glm::vec3(1) && lights.points[1].mesh.area==1 && reads==2,
-            "Area-weighted emission did not conserve flux");
-    require(render(.5f).points[1].intensity==glm::vec3(.5f) && reads==2,"Power change rebuilt geometry");
+    require(lights.points.size()==3 && lights.triangles.size()==2 &&
+            lights.points[1].intensity==glm::vec3(1,.5f,0) && lights.points[2].intensity==glm::vec3(0,.5f,1) &&
+            lights.points[1].mesh.area==.5f && lights.points[1].emitterMaterial==1 &&
+            lights.points[2].emitterMaterial==2 && lights.emitterPaint.size()==1 &&
+            lights.triangles[0].paint==1 && !lights.triangles[1].paint && reads==2,
+            "Emitting material color, texture or flux was lost across sections");
+    const auto dim=render(.5f);
+    require(dim.points[1].intensity==glm::vec3(.5f,.25f,0) && dim.points[1].textureScale==4 && reads==2,
+            "Power change rebuilt geometry or missed a texture");
     auto scale=glm::mat4(1);
     scale[1][1]=3;
     scale[3]=glm::vec4(7,-3,1,1);
     scene->setTransform(panel,scale);
     const auto moved=render();
-    require(moved.points[1].intensity==glm::vec3(3) && moved.points[1].position==glm::vec3(7.5f,-1.5f,1) &&
+    require(moved.points[1].intensity==glm::vec3(3,1.5f,0) && moved.points[2].intensity==glm::vec3(0,1.5f,3) &&
+            moved.points[1].position==glm::vec3(7.5f,-1.5f,1) &&
             reads==4,"Source transform changed radiance or lost the light");
     scene->setMaterial(panel,1,0);
     require(render().points[1].intensity==glm::vec3(3,1.5f,0) && reads==5,"Emitting slot edit was ignored");
@@ -254,11 +407,10 @@ void authoredEmitters() {
     std::array<PointLight,64> full{};
     Lighting over;
     over.points=full;
-    try {
-        scene->materialLights()->bind(*scene,over);
-        throw std::runtime_error("Light budget overflow accepted");
-    } catch (const std::length_error&) {}
-    require(over.points.data()==full.data() && over.triangles.empty(),"Rejected light list was overwritten");
+    scene->materialLights()->bind(*scene,over);
+    require(over.points.size()==65 && std::ranges::equal(over.points.first(64),full) &&
+            over.points.back().mesh.count==1 && over.triangles.size()==1,
+            "Material light did not cross a full light page");
     scene->remove(panel);
     require(render().points.size()==1 && reads==6,"Removed light survived");
 }
@@ -391,12 +543,12 @@ void environment() {
     auto write = [&](const Environment::Header& head, bool damaged) {
         std::ofstream out(path,std::ios::binary);
         out.exceptions(std::ios::badbit | std::ios::failbit);
-        out.write(reinterpret_cast<const char*>(&head),sizeof(head));
+        out.write(reinterpret_cast<const char*>(&head),Environment::legacyBytes);
         out.write(reinterpret_cast<const char*>(sky.radiance.data()),4*Environment::cubeWords);
         out.write(reinterpret_cast<const char*>(sky.brdf.data()),4*Environment::brdfWords);
         if (damaged) {
             uint32_t inf = 0x7c000000;
-            out.seekp(sizeof(head));
+            out.seekp(Environment::legacyBytes);
             out.write(reinterpret_cast<const char*>(&inf),sizeof(inf));
         }
     };
@@ -423,7 +575,7 @@ void checkLightwell(const std::filesystem::path& directory);
 void checkLibrary(const std::filesystem::path& directory);
 void checkPicking();
 void checkPressure(unsigned workers=0, bool persist=true);
-void checkSunMap();
+void checkSunMap(std::string_view group);
 void checkViewports();
 void checkPresentation();
 void checkHeadless();
@@ -432,6 +584,7 @@ void checkTextureQueue();
 void checkStreaming();
 void checkSpotlights(unsigned workers=0, bool persist=true);
 void checkStationaryLights();
+void checkExtendedLights(std::string_view mode);
 void checkNearEmitters();
 void checkNormalFrames();
 void checkTraversal();
@@ -456,8 +609,8 @@ int main(int argc, char** argv) {
             checkPicking();
             return 0;
         }
-        if (argc == 2 && std::string_view(argv[1]) == "--check-sun-map") {
-            checkSunMap();
+        if ((argc==2 || argc==3) && std::string_view(argv[1])=="--check-sun-map") {
+            checkSunMap(argc==3 ? argv[2] : "all");
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--check-pressure") {
@@ -478,6 +631,10 @@ int main(int argc, char** argv) {
         }
         if (argc == 2 && std::string_view(argv[1]) == "--check-stationary") {
             checkStationaryLights();
+            return 0;
+        }
+        if (argc == 3 && std::string_view(argv[1]) == "--check-extended-lights") {
+            checkExtendedLights(argv[2]);
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--check-spotlights") {

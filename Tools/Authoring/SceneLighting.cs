@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 namespace Cosmic.Tools;
 
 internal enum DisplayCurve : uint { ACES, AgX, Filmic, Neutral }
-internal enum SkyModel : uint { Panorama, Atmosphere }
+internal enum SkyModel : uint { Panorama, Atmosphere, ImageBased }
 internal enum MeterMode : uint { Manual, Automatic }
 
 // Host editing contract only. Keep the scripting assembly independent
@@ -18,7 +18,10 @@ internal readonly record struct SceneLighting(
     float CloudDensity,float WindX,float WindZ,float FogDensity,float FogBase,float FogFalloff,float FogRadius,
     float FogAnisotropy,Vector3 FogColor,Vector3 FogCenter,float Wetness,float Pooling,MeterMode Metering,
     float Compensation,float MinEV,float MaxEV,float SpeedUp,float SpeedDown,float LocalExposure,
-    float FocusDistance,float ApertureRadius,float Shutter);
+    float FocusDistance,float ApertureRadius,float Shutter,
+    float ShadowDistance=0,ulong Panorama=0,ulong FramePass=0,
+    float IndirectDistance=0,float CloudShadowDistance=0,float RayDistance=0,
+    uint TextureMiB=0,uint TextureUploadKiB=0,uint ResidentTextureSide=0);
 
 internal sealed partial class SceneTools
 {

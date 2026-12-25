@@ -40,12 +40,16 @@ internal sealed unsafe partial class Display
     }
     internal ulong[] InBox(Vector4 bounds)
     {
-        ulong[] ids=new ulong[4096];
-        uint count;
-        fixed (ulong* ptr=ids)
-            Native.Check(Host.cosmic_view_box(view,bounds.X,bounds.Y,bounds.Z,bounds.W,ptr,(uint)ids.Length,out count));
-        return count>ids.Length ? throw new InvalidOperationException("Narrow the box to at most 4,096 objects.") :
-            ids.AsSpan(0,(int)count).ToArray();
+        ulong[] ids=new ulong[256];
+        while (true)
+        {
+            uint count;
+            fixed (ulong* ptr=ids)
+                Native.Check(Host.cosmic_view_box(view,bounds.X,bounds.Y,bounds.Z,bounds.W,ptr,(uint)ids.Length,out count));
+            if (count<=ids.Length) return count==ids.Length ? ids : ids.AsSpan(0,(int)count).ToArray();
+            if (count>Project.MaximumSceneObjects) throw new InvalidOperationException("Unexpected box selection size.");
+            ids=new ulong[count];
+        }
     }
 }
 
@@ -55,8 +59,8 @@ internal sealed partial class Session
     {
         lock (Tools.Commands)
         {
-            var next=(extend ? Selection.Concat(ids) : ids).Distinct().Take(4097).ToArray();
-            if (next.Length>4096) throw new InvalidOperationException("Select at most 4,096 objects at once.");
+            var next=(extend ? Selection.Concat(ids) : ids).Distinct().Take(Tree.Objects.Count+1).ToArray();
+            if (next.Length>Tree.Objects.Count) throw new InvalidOperationException("Selection exceeds the current document.");
             if (next.Any(id=>id==0 || !Tree.Objects.TryGetValue(id,out _))) throw new InvalidOperationException("Selection changed.");
             if (!Project.State.Playing) SelectInEditor(next.LastOrDefault());
             else if (State.Revision.Generation!=Project.State.Revision.Generation)
@@ -223,23 +227,20 @@ internal sealed partial class WorldView
     }
     internal async Task SnapTo(Vector2 uv,bool vertex)
     {
-        if (session.Selection.Count!=1 || session.State.Playing) throw new InvalidOperationException("Select one object to move.");
-        var selected=session.Selection[0];
-        var revision=session.Tools.Status().Revision;
+        TransformSelection targets;
+        lock (session.Tools.Commands) targets=new(session,Tool.Move);
         var hit=await Probe(uv,vertex);
         lock (session.Tools.Commands)
         {
             if (disposed || hit.Camera!=CameraVersion || hit.Stamp!=session.Project.State.Revision ||
-                !session.Selection.SequenceEqual([selected])) throw new InvalidOperationException("The snap target changed.");
-            if (hit.Object==0 || hit.Object==selected || hit.Point.Depth<=0)
+                hit.Stamp!=targets.Stamp || !session.Selection.SequenceEqual(targets.Objects))
+                throw new InvalidOperationException("The snap target changed.");
+            if (hit.Object==0 || targets.Carries(session,hit.Object) || hit.Point.Depth<=0)
                 throw new InvalidOperationException("Choose another object's visible surface.");
-            if (vertex && hit.Point.HasVertex==0) throw new InvalidOperationException("Vertex snapping needs a static library mesh.");
-            var item=session.Project.Find(selected);
-            var parent=item.Parent==0 ? Matrix4x4.Identity : session.Project.Find(item.Parent).World;
-            if (!Matrix4x4.Invert(parent,out var inverse)) throw new InvalidOperationException("Singular parent.");
-            var local=item.Local;
-            local.Translation=Vector3.Transform(vertex ? hit.Point.Vertex : hit.Point.World,inverse);
-            session.Edit((tools,_)=>tools.TransformBatch(revision,[new(selected.ToString(),item.Parent.ToString(),EditService.Matrix(local))]));
+            if (vertex && hit.Point.HasVertex==0) throw new InvalidOperationException("The picked surface has no vertex data.");
+            var delta=(vertex ? hit.Point.Vertex : hit.Point.World)-targets.Active.World.Translation;
+            var changes=targets.Changes(targets.Transform(Matrix4x4.CreateTranslation(delta),Tool.Move));
+            if (changes.Length!=0) session.Edit((tools,_)=>tools.TransformBatch(targets.Revision,changes));
         }
     }
     private void SnapNext(bool vertex)
@@ -247,7 +248,7 @@ internal sealed partial class WorldView
         vertexSnap=vertex;
         surfaceSnap=true;
         actionBox.IsVisible=true;
-        action.Text=(vertex ? "Vertex" : "Surface")+" snap     Click another mesh     Esc to cancel";
+        action.Text=(vertex ? "Vertex" : "Surface")+" snap     Align the active pivot to another mesh     Esc to cancel";
         Area.Focus();
     }
 }

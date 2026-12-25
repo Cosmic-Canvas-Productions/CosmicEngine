@@ -74,7 +74,7 @@ void exercise(unsigned workers, uint32_t step) {
     const auto last=bindings.back().row;
     auto previous=poses[last].local;
     const std::vector<uint32_t> affected(graph.affected().begin(),graph.affected().end());
-    poses[last].local[0].x=0;
+    poses[last].local[0].w=1;
     reject([&] { map.publish(graph,ticket,poses,&jobs); });
     poses[last].local=previous;
     poses[last].local[3].x=std::numeric_limits<float>::quiet_NaN();
@@ -90,6 +90,10 @@ void exercise(unsigned workers, uint32_t step) {
     map.replace(0,base,base+count);
     reject([&] { map.publish(graph,ticket,poses); });
     check(map.publish(graph,map.stamp(graph),poses,&jobs)==1,"Actor reuse was missed");
+    poses[last].local[0].x=0;
+    check(map.publish(graph,map.stamp(graph),poses,&jobs)==1,"Collapsed actor was not published");
+    poses[last].local=previous;
+    check(map.publish(graph,map.stamp(graph),poses,&jobs)==1,"Revealed actor was not published");
 
     auto id=base+count;
     const auto calls=allocations.load();

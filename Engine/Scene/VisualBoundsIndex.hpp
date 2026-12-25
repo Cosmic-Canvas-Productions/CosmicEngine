@@ -251,10 +251,11 @@ class VisualBoundsIndex {
                 [&](auto& visit,auto&,VisualBounds&) {
                     region.walk(graph,key.root,[&](uint32_t slot) {
                         if (const auto* box=visit(slot)) {
-                            for (int c=0;c<3;++c) basis=glm::max(basis,glm::abs(glm::vec3(world[slot][c])));
+                            const auto pose=detail::visualWorld(world[slot],*scene.document().objects[slot].mesh,lookup);
+                            for (int c=0;c<3;++c) basis=glm::max(basis,glm::abs(glm::vec3(pose[c])));
                             local=glm::max(local,glm::max(glm::abs(box->lower),glm::abs(box->upper)));
-                            first=glm::min(first,glm::vec3(world[slot][3]));
-                            last=glm::max(last,glm::vec3(world[slot][3]));
+                            first=glm::min(first,glm::vec3(pose[3]));
+                            last=glm::max(last,glm::vec3(pose[3]));
                         }
                     });
                 },&out.range);
@@ -298,8 +299,10 @@ class VisualBoundsIndex {
     // Keep the grid partition until the next rebuild. A moved instance
     // stays in its original block. Refit that block from the current poses
     // and retain its local bounds, which only a component change can affect.
-    void refit(const TransformGraph& graph) noexcept {
-        const auto poses=graph.matrices();
+    template<class Lookup>
+    void refit(const Session& scene,Lookup& lookup) {
+        const auto poses=scene.world().matrices();
+        const auto& entries=scene.document().objects;
         for (auto& block : blocks) {
             if (!block.count) continue;
             const auto begin=block.slots.begin(), end=begin+block.count;
@@ -307,10 +310,11 @@ class VisualBoundsIndex {
             for (size_t j=0;j<dirty && !rebuild;++j)
                 rebuild=std::find(begin,end,changedSlots[j])!=end;
             if (!rebuild) continue;
-            block.first=block.last=poses[*begin];
             for (auto i=begin;i!=end;++i) {
-                if (i!=begin) block.extend(poses[*i]);
-                block.cover(poses[*i],{block.localMin,block.localMax},i==begin);
+                const auto pose=detail::visualWorld(poses[*i],*entries[*i].mesh,lookup);
+                if (i==begin) block.first=block.last=pose;
+                else block.extend(pose);
+                block.cover(pose,{block.localMin,block.localMax},i==begin);
             }
             const auto peak=[](glm::vec3 v) { return double(std::max({v.x,v.y,v.z})); };
             const auto bound=[&](int i) {
@@ -372,14 +376,15 @@ class VisualBoundsIndex {
                 [&](auto& visit,auto&,VisualBounds&) {
                     region.walk(graph,target.root,[&](uint32_t slot) {
                         if (const auto* box=visit(slot)) {
-                            auto& id=current[region.grid.cell(world[slot][3])];
+                            const auto pose=detail::visualWorld(world[slot],*scene.document().objects[slot].mesh,lookup);
+                            auto& id=current[region.grid.cell(pose[3])];
                             if (!id || blocks[id-1].count==width) {
                                 if (cursor>=region.limit) throw std::logic_error("Changed geometry during bounds query");
                                 id=++cursor;
                                 blocks[id-1].count=0;
                             }
                             auto& block=blocks[id-1];
-                            block.append(block.count++,slot,world[slot],*box);
+                            block.append(block.count++,slot,pose,*box);
                         }
                     });
                 },&out.range);
@@ -490,7 +495,7 @@ public:
         if (eligible && key==target && meshes>=threshold) {
             if (!graph.contains(entity)) throw std::invalid_argument("Invalid bounds target");
             if (dirty) {
-                refit(graph);
+                refit(scene,lookup);
                 const auto result=query(scene,frame,lookup);
                 dirty=0;
                 return result;

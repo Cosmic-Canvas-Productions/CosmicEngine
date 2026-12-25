@@ -4,6 +4,7 @@
 #include <Renderer/Emitters.hpp>
 #include <Renderer/Pane.hpp>
 #include <Renderer/Photography.hpp>
+#include <Content/GalleryBindings.hpp>
 #ifdef COSMIC_SPONZA
 #include "../Samples/Renderer/Shots.hpp"
 #endif
@@ -269,17 +270,23 @@ void clearSky() {
 
 void coverage() {
     const auto one = [](float cutoff, bool blend) {
+        SceneMaterial single{{0,0,0,0}};
+        single.frontOnly=true;
         return RenderScene({{box,0,0,1,1}},{{{0,3},box,0}},
-                           {{{0,0,0,0}},{{1,0,0,0},true,blend,cutoff},{{1,0,0,0},true,false,0.8f}});
+                           {{{0,0,0,0}},{{1,0,0,0},true,blend,cutoff},{{1,0,0,0},true,false,0.8f},single});
     };
     rejects([&] { one(0.5f,true); });
     rejects([&] { one(-0.2f,false); });
-    rejects([&] { one(1.05f,false); });
+    rejects([&] { one(std::numeric_limits<float>::infinity(),false); });
+    auto hidden=one(1.05f,false);
+    hidden.add(0,origin,std::array<uint32_t,1>{1});
+    require(hidden.draws()[0].masked && hidden.materials()[1].parameters.w==1.05f,
+            "A cutoff above one should hide even fully opaque samples");
     rejects([&] { one(std::numeric_limits<float>::quiet_NaN(),false); });
     auto scene = one(0.35f,false);
     const auto id = scene.add(0,origin,std::array<uint32_t,1>{0});
     require(!scene.draws()[0].masked,"Opaque material has a coverage map");
-    for (uint32_t slot : {1u,2u,0u}) {
+    for (uint32_t slot : {1u,2u,0u,3u,0u}) {
         const auto shadow = scene.shadowRevision(), world = scene.worldRevision();
         scene.setMaterial(id,0,slot);
         const auto& draw = scene.draws()[0];
@@ -321,8 +328,57 @@ void transforms() {
     scene.setTransform(second, scaled);
     scene.submitted();
     require(scene.instance(second).previous == scaled && scene.revision() == steady, "Stationary history changed");
-    rejects([&] { scene.setTransform(second, glm::scale(origin, {1, 0, 1})); });
+    rejects([&] { scene.setTransform(second, glm::mat4(0)); });
     require(scene.revision() == steady, "Rejected transform mutated scene");
+    const auto plane=glm::scale(move,{2,-3,0});
+    scene.setTransform(second,plane);
+    require(data.projected() && !data.hasInverse() && data.hasArea() && data.visible() && data.world==plane &&
+            data.lower.z==move[3].z && data.upper.z==move[3].z &&
+            glm::mat3(data.normal)*glm::vec3(1,1,1)==glm::vec3(0,0,-1),
+            "Flattened mirrored surface changed positions or orientation");
+    scene.submitted();
+    scene.setVisible(second,false);
+    for (auto scale : {glm::vec3(0),glm::vec3(0,2,0)}) {
+        const auto line=glm::scale(move,scale);
+        scene.setTransform(second,line);
+        require(data.projected() && !data.hasInverse() && !data.hasArea() && !data.visible() && data.world==line,
+                "Non-surface instance changed visibility or pose");
+    }
+    // Well-conditioned unit conversions can overflow or underflow the determinant
+    // without collapsing any axis. Exercise both handednesses and test
+    // the recovered inverse independently against the placement.
+    constexpr float tiny=0x1p-55f;
+    const auto turn=glm::rotate(move,.61f,glm::normalize(glm::vec3(3,-2,1)));
+    for (float sign:{-1.f,1.f}) for (float unit:{0x1p-42f,tiny,0x1p-80f,0x1p43f,0x1p70f,0x1p120f}) {
+        const auto units=glm::scale(turn,{sign*unit,2*unit,.25f*unit});
+        scene.setTransform(second,units);
+        require(data.projected() && data.hasInverse() && data.hasArea() && !data.visible(),
+                "An invertible unit conversion lost its chart inverse");
+        const auto residual=glm::transpose(glm::mat3(data.normal))*glm::mat3(units)-glm::mat3(1);
+        for (int i=0;i<3;++i)
+            require(glm::length(residual[i])<2.e-6f,"Unit conversion changed chart coordinates");
+    }
+    // One huge and one tiny reciprocal direction can leave the determinant
+    // finite while overflowing or erasing an individual inverse cofactor.
+    for (float s:{0x1p70f,0x1p-70f,0x1p120f,0x1p-120f}) for (float sign:{-1.f,1.f}) {
+        const auto units=glm::scale(origin,{sign*s,s,1.f/s});
+        scene.setTransform(second,units);
+        require(data.projected() && data.hasInverse() && data.world==units &&
+                glm::transpose(glm::mat3(data.normal))*glm::mat3(units)==glm::mat3(1),
+                "A mixed-axis unit conversion lost an inverse cofactor");
+    }
+    auto flattened=glm::scale(origin,glm::vec3(tiny));
+    flattened[1]=glm::vec4(tiny,tiny*1.e-7f,0,0);
+    for (const auto& unstable:{flattened,glm::scale(origin,glm::vec3(std::numeric_limits<float>::denorm_min()))}) {
+        scene.setTransform(second,unstable);
+        require(data.projected() && !data.hasInverse() && data.hasArea() && !data.visible(),
+                "An unrepresentable or unreliable inverse reached chart lookup");
+    }
+    scene.setTransform(second,scaled);
+    require(!data.projected() && data.hasInverse() && data.hasArea() && !data.visible() && data.normal[0].x==-.5f,
+            "Restored scale overrode hidden state");
+    scene.setVisible(second,true);
+    require(data.visible() && data.world==scaled,"A restored instance could not be shown");
 }
 void reversedDepth() {
     using namespace cosmic::visibility;
@@ -464,6 +520,22 @@ void daylight() {
                         clip.z > (projection * (p + glm::vec4(direction, 0))).z, "Clipped or inverted shadow map");
             }
     }
+    constexpr glm::vec3 sun{0,1,0};
+    const auto near=lightFocus({0,0,0},8,4096);
+    require(lightFocus({.001f,0,0},8,4096)==near && lightFocus({.004f,0,0},8,4096)!=near,
+            "Unstable light-map snapping");
+    const auto direct=sunProjection(scene,sun,near);
+    const auto remote=glm::vec3(50000,0,-20000);
+    scene.add(0,glm::translate(origin,remote),bindings);
+    require(sunProjection(scene,sun,near)==direct,"Remote caster reduced local shadow resolution");
+    const auto shifted=sunProjection(scene,sun,lightFocus(remote,8,4096));
+    const auto uv=shifted*glm::vec4(remote+glm::vec3(1,0,0),1);
+    require(std::abs(glm::length(glm::vec2(uv))-.125f)<1e-5f,"Shifted projection lost world scale");
+    const auto wide=sunProjection(scene,sun)*glm::vec4(1,0,0,0);
+    require(glm::length(glm::vec2(wide))<.0001f,"Full caster fit did not include the distant mesh");
+    scene.add(0,glm::translate(origin,{0.f,600.f,0.f}),bindings);
+    const auto overhead=sunProjection(scene,sun,near)*glm::vec4(0,600,0,1);
+    require(overhead.z>0 && overhead.z<1,"Local projection omitted an offscreen occluder above the receiver");
     Lighting lights;
     LightState previous;
     previous.assign(lights);
@@ -476,6 +548,35 @@ void daylight() {
     require(std::abs(glm::length(glm::vec3(grid.solar)) - 1.f) < 1e-6f &&
             std::abs(glm::dot(glm::vec3(grid.solarColor), observer) - 1.f) < 1e-6f &&
             grid.solarColor.w > 1e-5f && grid.solarColor.w < 1.1e-5f, "Incorrect solar parameters");
+    {
+        View longView;
+        for (auto distance:{5.f,2500.f,LightingRange::maximum,4*LightingRange::maximum}) {
+            longView.farClip=distance;
+            gallery::illuminate(longView,{});
+            auto camera=longView.camera();
+            LightGrid clipped{};
+            clipped.build(longView.lighting,origin,{},nullptr,&camera);
+            require(clipped.cameraClip.y==distance &&
+                    clipped.cameraClip.w==std::clamp(distance,Daylight{}.rayDistance,LightingRange::maximum),
+                    "Automatic ray coverage changed the projection or exceeded the transport range");
+        }
+        scene::EnvironmentSettings authored;
+        authored.rayDistance=72;
+        gallery::illuminate(longView,{},authored);
+        require(longView.lighting.daylight.rayDistance==72,"Wide view lost explicit secondary ray distance");
+        authored.rayDistance=LightingRange::maximum+1;
+        gallery::illuminate(longView,{},authored);
+        rejects([&] { grid.build(longView.lighting,origin,{}); });
+    }
+    lights.daylight.rayDistance=2500;
+    lights.daylight.cloudShadowDistance=128;
+    CameraPose lens;
+    lens.eye=remote;
+    grid.build(lights,origin,{},nullptr,&lens);
+    require(grid.cameraClip.w==2500 && grid.cloudRegion==glm::vec4(remote,128),"World lighting bounds lost on upload");
+    lights.daylight.rayDistance=-1;
+    rejects([&] { grid.build(lights,origin,{}); });
+    lights.daylight.rayDistance=120;
     lights.daylight.direction = {};
     rejects([&] { grid.build(lights, origin, {}); });
     lights.daylight = {};
@@ -524,8 +625,63 @@ void spotLighting() {
     source.spot.direction.x += .25f;
     require(!saved.matches(lighting) && !saved.tracks(lighting),"Spotlight edit retained incompatible illumination");
     const auto valid = source;
+    source.spot={{0,0,-1},.4f,.4f};
+    source.emission.falloff={.25f,.1f,.2f,5.f,9.f,true,true};
+    grid.build(lighting,camera,{});
+    require(g.y.x==0 && g.x.w>0 && spotResponse(source.spot,{0,0,-1})==1 &&
+            spotResponse(source.spot,{1,0,0})==0,"Hard-edged spot changed");
+    require(grid.points[0].attenuation==glm::vec4(.1f,.2f,5.f,9.f) &&
+            grid.points[0].decayStart==.25f && grid.points[0].attenuationFlags==3,
+            "Light attenuation omitted from the GPU profile");
+    source.spot={{0,0,-1},1.57079632,std::numbers::pi_v<double>/2};
+    grid.build(lighting,camera,{});
+    const auto middle=float((source.spot.outer-source.spot.inner)/2);
+    require(g.y.x>0 && std::abs(spotResponse(source.spot,{1,0,-middle})-.25f)<1e-5f,
+            "Equatorial cone below one float ULP lost its falloff");
+    auto& controls=source.emission.controls;
+    controls.shadowColor={.2f,.4f,.7f};
+    controls.fogIntensity=.4f;
+    controls.barnDoors=true;
+    controls.doorAngles={0,.25f,.5f,-.1f};
+    source.frame={{0,2,0},{-3,0,0},{0,0,4}};
+    grid.build(lighting,camera,{});
+    require(grid.points[0].shadowFog==glm::vec4(.2f,.4f,.7f,.4f) && g.end.w==1 &&
+            g.z==glm::vec4(0,1,0,1) && g.areas.x==0 && g.offset.x==1 && g.areas.w<0,
+            "Missing shutter direction, shadow tint or fog weight");
+    controls.volumetric=false;
+    source.frame[0]*=-1.f;
+    grid.build(lighting,camera,{});
+    require(!grid.points[0].shadowFog.w && g.z==glm::vec4(0,-1,0,-1),
+            "Fog switch or mirrored shutter handedness lost");
+    controls={};
+    controls.groundProjection=controls.frontFacingVolumetric=false;
+    source.projectionMaterial=37;
+    source.spot={{0,0,-1},.2,.6};
+    grid.build(lighting,camera,{});
+    require(grid.points[0].projectionMaterial==37 && g.end.w==6 &&
+            std::abs(double(grid.points[0].projectionScale)-.5/std::tan(.6))<1e-6 &&
+            g.z==glm::vec4(0,-1,0,-1),"Missing projection image, basis, mode or perspective scale");
+    source.spot={{0,0,-1},1.6f,2.4f};
+    grid.build(lighting,camera,{});
+    require(std::abs(double(grid.points[0].projectionScale)+.5/2.4)<1e-6,
+            "Wide projected image lost its edges");
+    source.projectionMaterial=UINT32_MAX;
+    controls={};
+    source.frame=glm::mat3(1);
+    grid.build(lighting,camera,{});
+    require(spotResponse(source.spot,{1,0,0})==1 && spotResponse(source.spot,{0,0,1})==0,
+            "Wide beam clipped at 90 degrees");
+    source.spot={{0,0,-1},glm::pi<float>()-.0002f,glm::pi<float>()-.0001f};
+    grid.build(lighting,camera,{});
+    const auto edge=spotResponse(source.spot,{.00015f,0,1});
+    require(g.y.z>0 && edge>.17f && edge<.18f,"Near-180-degree beam lost its narrow falloff");
+    source.spot={};
+    source.emission.cone=true;
+    grid.build(lighting,camera,{});
+    require(grid.points[0].intensity==glm::vec3(0),"Closed cone emitted like a point lamp");
+    source=valid;
     for (auto cone : {SpotCone{{0,0,0},.1f,.2f},SpotCone{{1,0,0},-.1f,.6f},
-                      SpotCone{{0,1,0},.3f,.3f},SpotCone{{0,0,1},.1f,1.6f},
+                      SpotCone{{0,1,0},.4f,.3f},SpotCone{{0,0,1},.1f,3.2f},
                       SpotCone{{1,0,0},.1f,0},SpotCone{{1,0,0},0,std::numeric_limits<float>::quiet_NaN()}}) {
         source.spot = cone;
         rejects([&] { grid.build(lighting,camera,{}); });
@@ -618,6 +774,50 @@ void clusteredLighting() {
     LightGrid grid{};
     grid.build(lights, camera, {});
     const auto scale = grid.photometry.z;
+    {
+        const auto old=points[63];
+        auto& beam=points[63];
+        beam.directional=true;
+        beam.spot={{0,-3,-4},0,0};
+        beam.intensity={123,231,124};
+        grid.build(lights,camera,{});
+        const auto& at=grid.points[63];
+        require(at.directional && at.intensity==beam.intensity && at.sourceRadius==0 &&
+                glm::distance(at.position,glm::vec3(0,.6f,.8f))<1e-6f && at.range==lights.daylight.rayDistance &&
+                std::ranges::all_of(grid.masks,[](auto m){return (m.y&0x80000000u)!=0;}),
+                "Parallel light lost a cluster, orientation or intensity");
+        beam.intensity={};
+        grid.build(lights,camera,{});
+        require(std::ranges::none_of(grid.masks,[](auto m){return (m.y&0x80000000u)!=0;}),
+                "Disabled directional light retained stale clusters");
+        beam=old;
+        grid.build(lights,camera,{});
+        require(!grid.points[63].directional,"Stale directional flag on a local lamp");
+        beam.range=0;
+        beam.sourceRadius=.5f;
+        beam.frame={{-4,0,0},{1,2,0},{0,0,3}};
+        beam.emission={LightShape::Rectangle,LightDecay::Linear,false,true};
+        grid.build(lights,camera,{});
+        const auto& g=at.mesh.guide;
+        require(g.end==glm::uvec4(1,2,1,0) && glm::vec3(g.areas)==glm::vec3(0,0,-1) &&
+                std::abs(at.sourceRadius-std::sqrt(7.25f))<.00001f &&
+                std::abs(g.areas.w*at.sourceRadius*at.sourceRadius-8)<.00001f,
+                "Changed rectangular emitter size, direction, shadows or falloff");
+        for (auto shape:{LightShape::Sphere,LightShape::Volume}) {
+            beam.emission={shape,LightDecay::Cubic,true,true};
+            grid.build(lights,camera,{});
+            require(g.end==glm::uvec4(uint32_t(shape),3,0,0) && g.areas.x<0 &&
+                    glm::length(glm::vec3(g.x)*at.sourceRadius-beam.frame[0]*.5f)<.00001f &&
+                    glm::length(glm::vec3(g.z)*at.sourceRadius-beam.frame[1]*.5f)<.00001f &&
+                    glm::length(glm::vec3(g.offset)*at.sourceRadius-beam.frame[2]*.5f)<.00001f,
+                    "Changed transformed sphere or volume axes");
+        }
+        beam.emission.enabled=false;
+        grid.build(lights,camera,{});
+        require(at.intensity==glm::vec3{},"A disabled emitter still provides light");
+        beam=old;
+        grid.build(lights,camera,{});
+    }
     // At 5 m the center light straddles the middle two rows and columns.
     const int z = int(std::log2(5.f / 0.05f) * grid.clusters.z);
     for (int y : {8,9}) for (int x : {15,16})
@@ -637,6 +837,42 @@ void clusteredLighting() {
         grid.build(lights, camera, {});
         throw std::runtime_error("Light capacity exceeded silently");
     } catch (const std::length_error&) {}
+    {
+        std::vector<LightGrid> pages;
+        std::vector<PointLight> unlimited(260,points[0]);
+        for (size_t i=0;i<unlimited.size();++i) {
+            unlimited[i].range=0;
+            unlimited[i].intensity={float(i+1),1,0};
+        }
+        constexpr size_t storage=5*sizeof(LightGrid);
+        for (size_t count : {65u,129u,260u,255u,128u,64u,1u,0u}) {
+            lights.points=std::span(unlimited).first(count);
+            buildLightPages(pages,storage,lights,camera,{});
+            require(pages.size()==std::max<size_t>(1,(count+63)/64) &&
+                    pages.front().skyFrame.z==float(count),"Incorrect light page count");
+            for (size_t page=0;page<pages.size();++page) {
+                glm::uvec2 mask{};
+                for (unsigned j=0;j<64 && page*64+j<count;++j) {
+                    mask[j/32]|=1u<<(j%32);
+                    require(pages[page].points[j].intensity==unlimited[page*64+j].intensity,
+                            "Incorrect light identifier at a page boundary");
+                }
+                require(std::ranges::all_of(pages[page].masks,[&](auto m){return m==mask;}),
+                        "Stale or missing light cluster bits across pages");
+            }
+        }
+        lights.points=unlimited;
+        LightState prior;
+        prior.assign(lights);
+        uint64_t changed=UINT64_MAX;
+        require(prior.tracks(lights,&changed) && !changed,"Stable large rig discarded history");
+        unlimited[256].intensity.x+=1;
+        require(!prior.tracks(lights,&changed) && !changed,"Light 257 left stale transport history");
+        try {
+            buildLightPages(pages,storage-1,lights,camera,{});
+            throw std::runtime_error("Light pages exceeded the device range");
+        } catch (const std::length_error&) {}
+    }
     lights.points = std::span(points).first<1>();
     // A sphere behind the eye can graze one edge of the frustum
     // without covering all columns of every slice it touches.
@@ -695,6 +931,11 @@ void clusteredLighting() {
     require(visible > 1000, "Insufficient cluster test coverage");
     lights.points = std::span(points).first<1>();
     points[0].sourceRadius = 0;
+    points[0].range = 0;
+    grid.build(lights,camera,{});
+    require(std::ranges::all_of(grid.masks,[](auto m){return m==glm::uvec2(1,0);}),
+            "Unbounded point light vanished in a far cluster");
+    points[0].sourceRadius = -.01f;
     rejects([&] { grid.build(lights, camera, {}); });
 }
 
@@ -747,12 +988,36 @@ void paneOrdering() {
     sorted({far.slot,near.slot});
     world.setTransform(hidden,glm::translate(origin,glm::vec3(0,0,-3)));
     sorted({hidden.slot,far.slot,near.slot});
+    View parallel{{0,0,0},{0,0,-1},glm::radians(65.f),0};
+    parallel.orthographicHeight=4;
+    for (bool reverseZ:{false,true}) {
+        matrix=visibility::camera(parallel,1,reverseZ);
+        sorted({hidden.slot,far.slot,near.slot});
+    }
+    parallel.eye.z=-4;
+    parallel.target.z=0;
+    matrix=visibility::camera(parallel,1,true);
+    sorted({near.slot,far.slot,hidden.slot});
+    matrix=visibility::camera({{0,0,0},{0,0,-1},glm::radians(65.f),0},1,true);
     world.setMaterial(far,0,1);
     sorted({hidden.slot,near.slot});
     world.remove(hidden);
     sorted({near.slot});
     world.remove(near);
     sorted({});
+
+    // Both planes fit comfortably in the camera once the model scale
+    // is applied. Adding either pair of local Z bounds overflows float.
+    constexpr float front=-0x1.4p127f, back=-0x1.8p127f;
+    constexpr Bounds all{{-1,-1,back},{1,1,0}};
+    RenderScene large({{all,0,0,2,1}},
+        {{{0,6},{{-1,-1,front},{1,1,front}},0},{{6,6},{{-1,-1,back},{1,1,back}},1}},{glass});
+    const std::array<uint32_t,2> pair{0,0};
+    large.add(0,glm::scale(origin,glm::vec3(1,1,0x1p-126f)),pair);
+    auto parts=large.draws();
+    visibility::orderPanes(order,parts,large,matrix);
+    require(order.size()==2 && parts[order.front()].primitiveIndex==1 &&
+            parts[order.back()].primitiveIndex==0,"Transparent parts lost order during unit conversion");
 }
 
 void meshEmitters() {
@@ -845,6 +1110,23 @@ void meshEmitters() {
     grid.build(detached,camera,{});
     require(grid.moving.z == 0 && !previous.matches(detached) && !previous.tracks(detached),
             "Detached emitters reused the scene's visibility");
+    {
+        auto divided=lighting;
+        std::vector<PointLight> sources(65,PointLight{});
+        sources.front()=sources.back()=rig.sources[0];
+        divided.points=sources;
+        std::vector<LightGrid> pages;
+        auto update=[&]{ buildLightPages(pages,2*sizeof(LightGrid),divided,camera,{}); };
+        rejects(update);
+        sources.front().emitterMaterial=4;
+        rejects(update);
+        sources.back().emitterMaterial=4;
+        rejects(update);
+        sources.back().emitterMaterial=3;
+        update();
+        require(pages.front().points[0].emitterMaterial==4 && pages.back().points[0].emitterMaterial==3,
+                "Distinct material emitters on one mesh merged across pages");
+    }
     const auto intensity = rig.sources[0].intensity;
     rig.sources[0].intensity.r = std::numeric_limits<float>::max();
     rejects([&] { grid.build(lighting,camera,{}); });

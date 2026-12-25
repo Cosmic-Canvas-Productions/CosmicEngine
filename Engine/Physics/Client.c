@@ -20,7 +20,7 @@ int main(void) {
     CosmicRayHit hit = {0};
     int collisions = 0;
     CHECK(cosmic_physics_version() == COSMIC_PHYSICS_VERSION);
-    CHECK(sizeof(CosmicBody) == 120 && sizeof(CosmicBodyPose) == 64 && sizeof(CosmicPhysicsFrame) == 56);
+    CHECK(sizeof(CosmicBody) == 160 && sizeof(CosmicBodyPose) == 64 && sizeof(CosmicPhysicsFrame) == 56);
     cfg.version = COSMIC_PHYSICS_VERSION;
     cfg.deltaSeconds = 1.0f / 120;
     cfg.maxPairs = cfg.maxConstraints = 256;
@@ -60,8 +60,9 @@ int main(void) {
     CHECK(!cosmic_physics_query_all(world,frame.stamp,&cast,NULL,0,&total) && total==2);
     CHECK(!cosmic_physics_query_all(world,frame.stamp,&cast,swept,2,&total) && total==2);
     CHECK(swept[1].object==45 && swept[1].normal.z>0.99f && fabsf(swept[1].point.z)<0.001f);
-    CHECK(sizeof(CosmicCapsuleMove)==56 && sizeof(CosmicCapsuleResult)==72);
+    CHECK(sizeof(CosmicCapsuleMove)==80 && sizeof(CosmicCapsuleResult)==112);
     CosmicCapsuleMove movement={0};
+    movement.up.y=1;
     movement.position.z=1.3f;
     movement.mask=255;
     movement.velocity.z=-180;

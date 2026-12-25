@@ -211,6 +211,7 @@ internal static class FixedBatchChecks
         Passive(empty);
         Mixed(empty);
         Pools(empty);
+        SceneJobChecks.Run(empty);
         Console.WriteLine("Fixed batches kept order, masks, profiles, dormant gaps, level activation and failure recovery");
     }
 }

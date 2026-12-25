@@ -87,7 +87,7 @@ internal sealed class AgentControls : Window
                 AgentAccess.Build=>"Build and execute game code",
                 AgentAccess.Packages=>"Change project packages without activation",
                 AgentAccess.Models=>"Import models",
-                AgentAccess.Audio=>"Install game audio from Incoming",
+                AgentAccess.Audio=>"Review and update game audio",
                 AgentAccess.Save=>"Save the shared document",
                 AgentAccess.Scene=>"Edit scene and selection",
                 AgentAccess.Export=>"Build and publish a standalone game",

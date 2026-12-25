@@ -1,12 +1,15 @@
 #include "Detail.h"
+#include "RegularEntry.hpp"
 
 #include <Core/Utf8.h>
+#include <Platform/FilePath.h>
 #include <Platform/PublishFile.hpp>
 
 #if defined(_WIN32)
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <bcrypt.h>
 #endif
 
 namespace cosmic::content::detail {
@@ -46,6 +49,24 @@ void unchanged(const fs::path& path, const File& expected, fs::file_time_type mo
 }
 } // namespace
 
+// Studio checks this stamp before using the dependency list. Hash the
+// original bytes (including GLB chunks) while they're still in memory.
+std::string dependencyDigest(Bytes source) {
+#if defined(_WIN32)
+    BCRYPT_ALG_HANDLE algorithm{};
+    if (BCryptOpenAlgorithmProvider(&algorithm,BCRYPT_SHA256_ALGORITHM,nullptr,0) < 0) return {};
+    Digest digest;
+    const auto status = BCryptHash(algorithm,nullptr,0,const_cast<PUCHAR>(source.data()),ULONG(source.size()),
+                                   digest.bytes.data(),ULONG(digest.bytes.size()));
+    BCryptCloseAlgorithmProvider(algorithm,0);
+    if (status >= 0) return digest.hex();
+#else
+    (void)source;
+#endif
+    // A missing stamp asks Studio to rescan. Do not write a false stamp.
+    return {};
+}
+
 void validatePath(std::string_view relative) {
     require(!relative.empty() && relative.size() <= 2048 && validUtf8(relative) &&
             relative.find_first_of("\\:*?\"<>|") == relative.npos,"Expected a local UTF-8 project path");
@@ -79,11 +100,13 @@ std::string localUri(std::string_view file, std::string_view uri) {
     return std::string(base)+decoded;
 }
 
-Blob base64(std::string_view uri, bool image) {
+Blob base64(std::string_view uri, bool image,std::stop_token stop) {
     const auto comma = uri.find(',');
     const auto type = uri.substr(0,comma);
     require(comma != uri.npos && (image ?
-        type == "data:image/png;base64" || type == "data:image/jpeg;base64" :
+        type == "data:image/png;base64" || type == "data:image/jpeg;base64" ||
+        type == "data:image/webp;base64" || type == "data:image/ktx2;base64" ||
+        type == "data:image/vnd-ms.dds;base64" :
         type == "data:application/octet-stream;base64" || type == "data:application/gltf-buffer;base64"),
         "Expected a supported base64 glTF data URI");
     uri.remove_prefix(comma+1);
@@ -91,23 +114,29 @@ Blob base64(std::string_view uri, bool image) {
     const auto pad = uri.ends_with("==") ? 2 : uri.ends_with("=") ? 1 : 0;
     const auto count = uri.size()/4*3-pad;
     require(count <= (image ? maxImage : maxSource),"Oversized embedded glTF resource");
-    auto data = std::make_shared<std::string>(count,'\0');
+    auto data=std::make_shared<Snapshot>();
     uint32_t bits{}, available{};
     size_t index{};
-    for (auto c : uri.substr(0,uri.size()-pad)) {
-        bits = (bits<<6) | uint32_t(sextet(c));
-        available += 6;
-        if (available >= 8) {
-            available -= 8;
-            (*data)[index++] = char((bits>>available)&255);
+    data->capture(count,[&](char* next,size_t length) {
+        while (length--) {
+            while (available<8) {
+                require(index<uri.size()-pad,"Incorrect base64 padding");
+                bits=(bits<<6) | uint32_t(sextet(uri[index++]));
+                available+=6;
+            }
+            available-=8;
+            *next++=char((bits>>available)&255);
         }
-    }
-    require(index == count && !(bits & ((1u<<available)-1)),"Incorrect base64 padding");
+    },stop);
+    require(index==uri.size()-pad && !(bits & ((1u<<available)-1)),"Incorrect base64 padding");
     return data;
 }
 
 Files::Files(Builder& output, fs::path folder, fs::path mirror, std::string mount)
-    : builder(output), root(fs::canonical(folder)), staging(std::move(mirror)),
+    // MSVC canonical() can strip the extended prefix. Reapply it before
+    // resolving nested entries and checking every component for links.
+    : builder(output), root(platform::fileIoPath(fs::canonical(platform::fileIoPath(folder,true)),true)),
+      staging(platform::fileIoPath(mirror,true)),
       prefix(staging.empty() ? "" : std::move(mount)), entries(output.sources.size()) {
     // When preparing an addition, the input budget spans both mounts.
     for (const auto& file : output.sources) {
@@ -137,8 +166,12 @@ fs::path Files::resolve(std::string_view relative) const {
     auto path = root;
     for (const auto& part : pathFromUtf8(relative)) {
         path /= part;
-        if (!regularEntry(path))
+        if (!regularEntry(path)) {
+            std::error_code error;
+            if (fs::symlink_status(path,error).type()==fs::file_type::not_found)
+                throw MissingSourceFile("Missing file in project path: "+std::string(relative));
             throw std::invalid_argument("Missing file or link in project path: "+std::string(relative));
+        }
     }
     if (!fs::is_regular_file(path)) throw std::invalid_argument("Expected a file: "+std::string(relative));
     return path;
@@ -185,23 +218,24 @@ Blob Files::read(uint32_t index, Need need) {
     const bool hashOnly = need == Need::Digest && staging.empty() && file.size > MiB &&
                           index < old.size() && old[index].path == file.path && old[index].size == file.size;
     Hasher h;
-    auto result = std::make_shared<std::string>();
+    auto result=std::make_shared<Snapshot>();
     size_t used{};
-    result->resize_and_overwrite(hashOnly ? MiB : size_t(file.size),[&](char* out, size_t) noexcept {
-        while (used < file.size && !builder.stop.stop_requested()) {
-            const auto part = std::min<size_t>(MiB,file.size-used);
-            auto* next = hashOnly ? out : out+used;
-            if (!input.read(next,std::streamsize(part))) break;
-            h.raw(next,part);
-            used += part;
-        }
-        return hashOnly ? size_t{} : used;
-    });
+    auto read=[&](char* next,size_t count) {
+        checkStop(builder.stop);
+        if (!input.read(next,std::streamsize(count)))
+            throw std::runtime_error("Incomplete or changing source: "+file.path);
+        if (hashOnly) h.raw(next,count);
+        used+=count;
+    };
+    if (hashOnly) {
+        auto buffer=std::make_unique_for_overwrite<char[]>(MiB);
+        while (used<file.size) read(buffer.get(),std::min<size_t>(MiB,file.size-used));
+    } else result->capture(size_t(file.size),read,builder.stop);
     checkStop(builder.stop);
     if (used != file.size || input.peek() != std::char_traits<char>::eof() || input.bad())
         throw std::runtime_error("Incomplete or changing source: "+file.path);
     unchanged(path,file,entry.modified);
-    const auto digest = h.finish();
+    const auto digest = hashOnly ? h.finish() : result->digest();
     if (entry.read && file.digest != digest) throw std::runtime_error("Inconsistent source data: "+file.path);
     if (!entry.read) {
         file.digest = digest;
@@ -209,7 +243,7 @@ Blob Files::read(uint32_t index, Need need) {
         // Keep the exact immutable input, including a large GLB or shared
         // texture, without a second file read and hash during publication.
         if (!staging.empty()) {
-            const auto destination = staging/pathFromUtf8(file.path);
+            const auto destination = staging/pathFromUtf8(file.path).make_preferred();
             fs::create_directories(destination.parent_path());
             platform::writeNew(destination,*result);
         }

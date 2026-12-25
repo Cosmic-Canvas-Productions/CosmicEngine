@@ -24,7 +24,7 @@ internal sealed partial class Session
     {
         if (ids.Count==0 || !Ready || Project.State.Playing || State.Revision!=Project.State.Revision)
             throw new InvalidOperationException("Choose branches in the current edit scene.");
-        if (ids.Count>4096 || ids.Any(id=>!Tree.Objects.ContainsKey(id))) throw new InvalidOperationException("Invalid branch selection.");
+        if (ids.Count>Tree.Objects.Count || ids.Any(id=>!Tree.Objects.ContainsKey(id))) throw new InvalidOperationException("Invalid branch selection.");
         if (ids.Count==1) return [ids.First()];
         // Each branch occupies a single range in Hierarchy, even when it
         // is filtered, collapsed, or stored in non-parent-first file order.
@@ -38,7 +38,6 @@ internal sealed partial class Session
             end=rank+1;
             while (end<Tree.Objects.Count && Tree.Order(end).Depth>at.Depth) ++end;
         }
-        if (roots.Count>1024) throw new InvalidOperationException("Choose up to 1024 separate branches.");
         return ids.Where(roots.Remove).ToArray();
     }
     internal ulong[] Branches(string revision,ulong[] ids,bool copy)

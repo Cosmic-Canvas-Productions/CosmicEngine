@@ -44,9 +44,14 @@ internal static partial class Checks
                 bool active=slot.Status is SpawnStatus.Active or SpawnStatus.Retiring;
                 Require(slot.Ordinal==i && slot.TemplateId==2 && (slot.Serial==0)==(slot.Status==SpawnStatus.Dormant)
                     && (slot.Tag==0)==(slot.Status==SpawnStatus.Dormant),"Invalid lantern identity");
-                Require(project.TryReadBody(Now,slot.RootId,out var p) && p.Suspended!=active &&
-                    lamps[i*4+2].Boolean==active && lamps[i*4].Integer==(active ? slot.Tag : 0) &&
-                    lamps[i*4+3].Vector==(active ? slot.StartPosition : Vector3.Zero),"Lantern listener or physics");
+                if (!project.TryReadBody(Now,slot.RootId,out var p))
+                    throw new InvalidOperationException($"Missing lantern body {slot.RootId} at tick {Now.Tick}");
+                if (p.Suspended==active || lamps[i*4+2].Boolean!=active ||
+                    lamps[i*4].Integer!=(active ? slot.Tag : 0) ||
+                    lamps[i*4+3].Vector!=(active ? slot.StartPosition : Vector3.Zero))
+                    throw new InvalidOperationException($"Lantern {slot.RootId} at tick {Now.Tick} is {slot.Status} "+
+                        $"with tag {slot.Tag}, suspended={p.Suspended}, falling={lamps[i*4+2].Boolean}, "+
+                        $"drop={lamps[i*4].Integer}, launch={lamps[i*4+3].Vector}, origin={slot.StartPosition}");
                 if (active) Require(p.Position.X==slot.StartPosition.X && p.LinearVelocity.Y<0,"Lantern flight");
             }
             return stats;
@@ -99,6 +104,7 @@ internal static partial class Checks
         Revision Now()=>project.State.Revision;
         string folder=Directory.CreateDirectory(Path.Combine(output,"Progress")).FullName;
         var slot=new GameSaveSlot(folder,project.GameId,0);
+        float departure=project.Find(1).World.M41;
         SaveLoad prior=default;
         var history=new List<object>();
         var launch=project.Actions.Sample(taps:["Sail"]);
@@ -108,7 +114,7 @@ internal static partial class Checks
             var state=pier.Read();
             Require(project.RestoredTick==prior.Snapshot?.Tick && project.Checkpoint.Phase==CheckpointPhase.Ready &&
                 state.Wave==wave && state.Score==(wave-1)*6 && state.Cleared==wave-1 &&
-                state is { Playing:false,Complete:false,Settled:0,Issued:0,Position:0 } &&
+                state is { Playing:false,Complete:false,Settled:0,Issued:0 } && state.Position==departure &&
                 pier.Inspect().Available==4 && pier.Snapshot().All(x=>x.Uses==0),"Incorrect departure");
             List<object> commands=[];
             int goal=0;

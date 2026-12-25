@@ -1,0 +1,88 @@
+// The generated component owns this non-pooled body's checkpoint. A pooled
+// lifetime is restored by its spawner, including the drive and velocities.
+public sealed partial class __Name__ : IPlayReady, IAfterPhysics
+{
+    private static readonly BodyMotion motion=BodyMotion.__Motion__;
+    private static readonly int through=__Through__;
+    private BodyHandle handle;
+    private BodyContinuation savedBody;
+
+    private void CheckDriver(ScriptContext item)
+    {
+        if (!item.Physics.TryGetAuthoredBody(item.ObjectId,out var definition) || definition.Motion!=motion ||
+            (definition.Flags&BodyFlags.StartSuspended)!=0)
+            throw new InvalidOperationException($"Timeline requires an active {motion} body on object {item.ObjectId}.");
+        if ((definition.Flags&BodyFlags.LockRotation)!=0)
+            foreach (var key in roots)
+                if (key.Rotation!=Vector3.Zero)
+                    throw new InvalidOperationException("The timeline's body has locked rotation.");
+    }
+
+    private void BindBody(ScriptContext item)
+    {
+        if (!item.Physics.TryGetBody(item.ObjectId,out handle) || item.Physics.RegisteredMotion(handle)!=motion)
+            throw new InvalidOperationException("Timeline body missing during activation.");
+    }
+
+    public void OnReady(ScriptContext item)
+    {
+        if (item.IsPooled) return;
+        BindBody(item);
+        savedBody=item.Physics.CaptureBody(handle);
+    }
+
+    public void AfterPhysics(ScriptContext item)
+    {
+        if (!item.IsPooled) savedBody=item.Physics.CaptureBody(handle);
+    }
+
+    private void ApplyTarget(ScriptContext item,bool restoring)
+    {
+        if (restoring)
+        {
+            item.RestoreBody(savedBody);
+            return;
+        }
+        if (motion==BodyMotion.Dynamic && Frame>through) return;
+        var target=MotionCurve.Root(roots,Frame,rest);
+        // Before the solver opens the starting pose belongs to the scene.
+        if (!item.IsPooled && item.GameTick==origin)
+        {
+            item.Local=target;
+            return;
+        }
+        var orientation=Quaternion.Normalize(Quaternion.CreateFromRotationMatrix(target));
+        if (motion==BodyMotion.Kinematic)
+            item.Physics.MoveKinematic(handle,target.Translation,orientation);
+        else item.Physics.DriveKinematic(handle,target.Translation,orientation);
+    }
+
+    private void StartLifetime(ScriptContext item)
+    {
+        BindBody(item);
+        var lifetime=item.Spawns;
+        rest=Matrix4x4.CreateFromQuaternion(lifetime.StartRotation);
+        rest.Translation=lifetime.StartPosition;
+        if (!lifetime.IsResuming) return;
+        // The regular FixedUpdate below will apply the next tick once.
+        origin=checked(item.GameTick-lifetime.AgeTicks);
+        int previous=(int)(loop ? (lifetime.AgeTicks-1)%duration : Math.Min(lifetime.AgeTicks-1,duration));
+        LastMarker=MotionCurve.At(events,previous)+1;
+        if (loop && lifetime.AgeTicks>duration && LastMarker==0) LastMarker=events.Length;
+        Frame=previous;
+    }
+
+    private void CheckRelease(ScriptContext item)
+    {
+        if (motion==BodyMotion.Dynamic && item.GameTick-origin==(ulong)through+1)
+            item.Physics.ReleaseDynamic(handle);
+    }
+
+    private void ReadBody(ref StateReader reader,ulong elapsed)
+    {
+        savedBody=BodyContinuation.Read(ref reader);
+        bool driven=motion==BodyMotion.Dynamic && elapsed!=0 && elapsed<=(ulong)through;
+        if (savedBody.Motion!=motion || savedBody.Driven!=driven || savedBody.Suspended)
+            throw new System.IO.InvalidDataException("Saved body motion disagrees with the timeline.");
+    }
+}

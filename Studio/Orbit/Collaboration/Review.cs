@@ -13,37 +13,45 @@ internal sealed record AgentReview(DateTime Since,int Changes,int Completed,int 
 
 internal sealed partial class AgentLink
 {
-    private sealed record Proposal(Placement[] Positions,ProposalTicket Ticket,string Target);
+    private sealed record Proposal(string Revision,SceneProposal Batch,AgentReceipt Receipt);
     private readonly Dictionary<long,Proposal> proposals=[];
     internal ProposalTicket Propose(string revision,AgentPosition[] changes)
     {
-        if (changes is not {Length:>=1 and <=16} || s.Tools.Status().Revision!=revision || s.Project.State.Playing)
-            throw new McpException("Use the latest stopped revision and one to sixteen positions.");
-        var ids=new HashSet<ulong>();
-        var moves=new List<Placement>();
-        var preview=new List<string>();
-        foreach (var c in changes)
-        {
-            if (c==null || !ulong.TryParse(c.Id,out ulong id) || id==0 || id.ToString()!=c.Id || !ids.Add(id) ||
-                !float.IsFinite(c.X) || !float.IsFinite(c.Y) || !float.IsFinite(c.Z))
-                throw new McpException("Choose distinct object IDs and finite coordinates.");
-            var obj=s.Project.Find(id);
-            var matrix=EditService.Matrix(obj.Local);
-            preview.Add(FormattableString.Invariant($"#{id}  ({matrix[12]}, {matrix[13]}, {matrix[14]}) → ({c.X}, {c.Y}, {c.Z})"));
-            matrix[12]=c.X;matrix[13]=c.Y;matrix[14]=c.Z;
-            moves.Add(new(c.Id,obj.Parent.ToString(),matrix));
-        }
+        if (changes is not {Length:>=1 and <=1024} || changes.Any(c=>c==null))
+            throw new McpException("Propose one to 1,024 local positions.");
+        return ProposeScene(revision,changes.Select(c=>new ProposedObject(c.Id,Position:[c.X,c.Y,c.Z])).ToArray(),
+            null,false,"studio_propose");
+    }
+
+    internal ProposalTicket ProposeScene(string revision,ProposedObject[]? changes,EnvironmentEdit? environment,
+        bool resetEnvironment,string tool="studio_propose_scene")
+    {
+        lock(s.Tools.Commands)
         lock(gate)
         {
             Guard();
-            if (proposals.Count>=12) throw new McpException("Wait for local review of earlier proposals.");
-            string target="Objects "+string.Join(", ",ids);
-            long serial=s.Activity.Record(Actor,"studio_propose","Review proposed local positions",ActivityState.Proposed,revision,
-                target,receipt:new(revision,"",false,preview.ToArray(),0));
-            var ticket=new ProposalTicket(serial,revision,preview.ToArray());
-            proposals.Add(serial,new(moves.ToArray(),ticket,target));
-            return ticket;
+            if (!Has(AgentAccess.Propose) || host.Link!=this || host.Session!=s || s.Closed)
+                throw new McpException("Proposal access has expired.");
+            if (s.Tools.Status().Revision!=revision || s.Project.State.Playing)
+                throw new McpException("Use the latest stopped revision.");
+            var batch=SceneProposal.Prepare(s,revision,changes,environment,resetEnvironment);
+            // Leave room for non-proposal rows in the bounded Activity journal.
+            if (proposals.Count>=160 || proposals.Values.Sum(x=>x.Batch.Bytes)+batch.Bytes>32*1024*1024)
+                throw new McpException("Wait for local review of earlier proposals.");
+            // Pending review always shows every change. Bound the persisted
+            // summary so that many large batches cannot break history writes.
+            int budget=4096;
+            var summary=batch.Preview.TakeWhile(line=>(budget-=32+line.Length*2)>=0).ToArray();
+            var receipt=new AgentReceipt(revision,"",false,summary,batch.Preview.Length-summary.Length);
+            long serial=s.Activity.Record(Actor,tool,"Review proposed scene changes",ActivityState.Proposed,revision,
+                batch.Target,receipt:receipt);
+            proposals.Add(serial,new(revision,batch,receipt));
+            return new(serial,revision,batch.Preview.ToArray());
         }
+    }
+    internal string? Preview(long record)
+    {
+        lock(gate) return proposals.TryGetValue(record,out var p) ? string.Join("\n",p.Batch.Preview) : null;
     }
     internal bool Pending(long record)
     {
@@ -54,8 +62,7 @@ internal sealed partial class AgentLink
         lock (gate)
         {
             foreach (var (id,p) in proposals)
-                s.Activity.Finish(id,"Proposal withdrawn · access ended",ActivityState.Cancelled,p.Target,
-                    new(p.Ticket.Revision,"",false,p.Ticket.Changes,0));
+                s.Activity.Finish(id,"Proposal withdrawn · access ended",ActivityState.Cancelled,p.Batch.Target,p.Receipt);
             proposals.Clear();
         }
     }
@@ -65,25 +72,24 @@ internal sealed partial class AgentLink
         lock (gate)
         {
             if (!proposals.TryGetValue(id,out var p)) throw new InvalidOperationException("The proposal has expired.");
-            if (accept && (s.Edits.Pending>0 || host.Extensions.Drafts.Count>0))
+            if (accept && s.Edits.AllPending>0)
                 throw new InvalidOperationException("Finish pending drafts before accepting a proposal.");
-            var ticket=p.Ticket;
-            var receipt=new AgentReceipt(ticket.Revision,"",false,ticket.Changes,0);
+            var batch=p.Batch;
             proposals.Remove(id);
-            if (!accept || !Has(AgentAccess.Propose))
+            if (!accept || !Has(AgentAccess.Propose) || host.Link!=this || host.Session!=s || s.Closed)
             {
-                s.Activity.Finish(id,"Declined locally",ActivityState.Denied,p.Target,receipt);
+                s.Activity.Finish(id,accept ? "Proposal access expired" : "Declined locally",ActivityState.Denied,batch.Target,p.Receipt);
                 return;
             }
             try
             {
-                var state=s.Tools.TransformBatch(ticket.Revision,p.Positions);
-                s.Activity.Finish(id,"Approved in Studio · one undo step",ActivityState.Applied,p.Target,
-                    receipt with {After=state.Revision,Undoable=state.CanUndo && state.Revision!=ticket.Revision});
+                var state=s.Tools.ApplyVisuals(p.Revision,batch.Poses,batch.Components,batch.ChangeEnvironment,batch.Environment);
+                s.Activity.Finish(id,"Approved in Studio · one undo step",ActivityState.Applied,batch.Target,
+                    p.Receipt with {After=state.Revision,Undoable=state.CanUndo && state.Revision!=p.Revision});
             }
             catch
             {
-                s.Activity.Finish(id,"Conflict · request a fresh proposal",ActivityState.Failed,p.Target,receipt);
+                s.Activity.Finish(id,"Conflict · request a fresh proposal",ActivityState.Failed,batch.Target,p.Receipt);
                 throw;
             }
         }
@@ -115,9 +121,15 @@ internal sealed partial class OrbitAgent
     public AgentReview Activity(int offset=0,int limit=32)=>Link.Review(offset,limit);
 
     [McpServerTool(Name="studio_propose",Destructive=false,OpenWorld=false,UseStructuredContent=true)]
-    [Description("Propose up to 16 local positions for explicit human review in Agent activity. This request cannot approve itself. Check studio_activity for its outcome.")]
+    [Description("Propose up to 1,024 local positions for explicit human review in Agent activity. This request cannot approve itself. Check studio_activity for its outcome.")]
     public Task<ProposalTicket> Propose(string revision,AgentPosition[] changes,CancellationToken cancellationToken)=>
         Ui(()=>Link.Propose(revision,changes),cancellationToken);
+
+    [McpServerTool(Name="studio_propose_scene",Destructive=false,OpenWorld=false,UseStructuredContent=true)]
+    [Description("Propose one undoable scene edit for local review. Use up to 1,024 distinct object IDs and/or sparse scene_environment settings or resetEnvironment. Objects accept parent (retains local), local (16 row-major values) or position, rotationDegrees (XYZ, yaw Y/pitch X/roll Z) and scale triples, materials (slot and asset ID), and lightProfile (innerRadians, outerRadians, moving). Check studio_activity for the local decision.")]
+    public Task<ProposalTicket> ProposeScene(string revision,CancellationToken cancellationToken,
+        ProposedObject[]? changes=null,EnvironmentEdit? environment=null,bool resetEnvironment=false)=>
+        Ui(()=>Link.ProposeScene(revision,changes,environment,resetEnvironment),cancellationToken);
 
     [McpServerTool(Name="studio_save",Destructive=true,OpenWorld=false,UseStructuredContent=true)]
     [Description("Save the current document at its exact stopped revision. Requires a separate grant. Unrelated unsaved local edits block saving. Drafts remain private.")]

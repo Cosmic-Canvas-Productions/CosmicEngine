@@ -16,7 +16,15 @@ internal static partial class Checks
         var first=new PreviewStore(folder,new(),_=>true);
         var other=new PreviewStore(folder,new(),_=>true,false);
         string Key(int id)=>PreviewStore.Hash("Preview "+id);
-        Require(first.Store(Key(0),pixels),"Could not write first preview");
+        foreach (int side in new[]{0,31,PreviewStore.Side+1})
+        {
+            try {first.Store(Key(0),pixels,side);throw new Exception("Invalid CPU sampling size entered the cache.");}
+            catch (ArgumentException) {}
+        }
+        Require(first.Store(Key(0),pixels,72),"Could not write first preview");
+        using (var tile=other.TryRead(Key(0)))
+            Require(tile is {Cached:true,RasterSide:72} && tile.Bgra.SequenceEqual(pixels),
+                "The shared cache lost its actual sampling size or expanded pixels.");
         long size=first.Scan().Occupied;
         var p=first.Policy;
         first.Configure(p.Store,false,2*size,p.KeepFree);

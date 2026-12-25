@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
@@ -41,21 +40,27 @@ uint64_t chainBytes(uint32_t side) {
 void reduce(std::span<const uint8_t> source, uint32_t side, std::span<uint8_t> destination,
             uint32_t target, bool srgb) {
     if (source.size() != rgbaBytes(side) || destination.size() != rgbaBytes(target) ||
-        target > side || side%target || !std::has_single_bit(side/target))
+        !contains(side,target))
         throw std::invalid_argument("Incompatible material mip levels");
     static const ColorTables color;
-    const auto step = side/target;
-    const uint64_t samples = uint64_t(step)*step;
+    // Integer overlap weights preserve every edge texel at odd sizes.
+    // Use unit weights on evenly divisible inputs, including power-of-two maps.
+    const uint64_t unit = side%target ? target : 1;
+    const uint64_t step = uint64_t(side)*unit/target;
+    const uint64_t samples = step*step;
     for (uint32_t y = 0; y < target; ++y) {
         for (uint32_t x = 0; x < target; ++x) {
             uint64_t r = 0, g = 0, b = 0, a = 0;
-            for (uint32_t dy = 0; dy < step; ++dy) {
-                auto p = source.data()+4*(size_t(y*step+dy)*side+x*step);
-                for (uint32_t dx = 0; dx < step; ++dx, p += 4) {
-                    r += srgb ? color.linear[p[0]] : p[0];
-                    g += srgb ? color.linear[p[1]] : p[1];
-                    b += srgb ? color.linear[p[2]] : p[2];
-                    a += p[3];
+            const auto left=x*step,right=left+step,top=y*step,bottom=top+step;
+            for (auto v=top/unit;v*unit<bottom;++v) {
+                const auto height=std::min(bottom,(v+1)*unit)-std::max(top,v*unit);
+                auto p = source.data()+4*(v*side+left/unit);
+                for (auto u=left/unit;u*unit<right;++u,p+=4) {
+                    const auto weight=height*(std::min(right,(u+1)*unit)-std::max(left,u*unit));
+                    r += weight*(srgb ? color.linear[p[0]] : p[0]);
+                    g += weight*(srgb ? color.linear[p[1]] : p[1]);
+                    b += weight*(srgb ? color.linear[p[2]] : p[2]);
+                    a += weight*p[3];
                 }
             }
             auto encode = [&](uint64_t sum) {

@@ -241,7 +241,9 @@ internal static partial class Checks
         await View(new(new(4.6f,4.1f,6.6f),new(0,.35f,-2.1f),Vector3.UnitY,.87f),"Overview");
         await Screen("Workspace",true);
         host.Invoke("save");
-        await Until(()=>!s.Dirty,"Studio did not save the game.");
+        // Dirty clears once the scene commits. Placement data still belongs
+        // to the same save and must be included in the authored file digest.
+        await Until(()=>!s.Writing && !s.Dirty,"Studio did not finish saving the game.");
         Require(p.State.Count==file.Parts.Count+4+file.Lanterns.Count*6,"Unexpected object count.");
         file.Save("Saved",new{p.State.Count,game.Id,s.ActiveCode,file.Kit,hash=ProjectProof(game.Root,true)});
         file.Pass("Saved",new{p.State.Count,game.Scene});

@@ -38,7 +38,7 @@ internal static partial class Checks
             Save("Steps",steps);
             Console.Error.WriteLine("Passed "+name);
         }
-        internal Crossing(string repo,string output,bool create)
+        internal Crossing(string repo,string output,bool create,string? waves=null)
         {
             Root=Path.Combine(output,"Bellwater");
             Run=Path.Combine(output,create ? "Create" : "Reopen");
@@ -46,7 +46,8 @@ internal static partial class Checks
             if (Path.Exists(Run) || create && Path.Exists(output)) throw new IOException("Use a new exercise directory.");
             Kit=EngineInstallation.ReadKit(GameWorkspace.RuntimeRoot).ContentId;
             Directory.CreateDirectory(Run);
-            string Template(string name)=>File.ReadAllText(Path.Combine(repo,"Templates","Bellwater",name)).ReplaceLineEndings("\n");
+            string templates=Path.Combine(GameWorkspace.RuntimeRoot,"examples","Templates","Bellwater");
+            string Template(string name)=>File.ReadAllText(Path.Combine(templates,name)).ReplaceLineEndings("\n");
             Hud=Template("Voyage.cui");
             Gameplay=Template("Skipper.cs");
             Art=Path.Combine(repo,"out","Phase3","External","Lantern","Lantern.glb");
@@ -54,14 +55,50 @@ internal static partial class Checks
                 "A79458C4B02D695187A952F23A63B8BF278E7BC3D316A3C2A314F2D6974181F1","Restore the licensed Lantern.glb fixture.");
             string[] names=["01 Dawn","02 Rain","03 Tide","04 Bell","05 Gull","06 Spray","07 Rise","08 Slip","09 Harbour"];
             double[] tones=[261.626,329.628,391.995,440,523.251,659.255,783.991,146.832,1046.502];
-            Sounds=names.Select((name,i)=>new WaveSource((ulong)i+1,name,Path.Combine(Archive,name+".wav"))).ToArray();
-            if (create)
+            Sounds=names.Select((name,i)=>new WaveSource((ulong)i+1,name,Path.Combine(Archive,name+".wav")){Storage=SoundStorage.Auto}).ToArray();
+            if (create && waves!=null)
+            {
+                Directory.CreateDirectory(Archive);
+                foreach (var clip in Sounds) File.Copy(Path.Combine(waves,Path.GetFileName(clip.File)),clip.File);
+            }
+            else if (create)
             {
                 Directory.CreateDirectory(Archive);
                 for (int i=0;i<tones.Length;i++) Chime(Sounds[i].File,tones[i]);
             }
             Arrange();
+            if (create)
+            {
+                static object Source(string path)
+                {
+                    using var bytes=File.OpenRead(path);
+                    return new{name=Path.GetFileName(path),sha256=Convert.ToHexString(SHA256.HashData(bytes))};
+                }
+                Save("Inputs",new
+                {
+                    Kit,lantern=Source(Art),waveSource=waves==null ? "test fixture" : "supplied files",
+                    sounds=Sounds.Select(clip=>Source(clip.File)),
+                    installedExamples=new[]{Source(Path.Combine(templates,"Skipper.cs")),Source(Path.Combine(templates,"Voyage.cui"))},
+                    design=new{lanes=Lanes,props=Parts.Count,models=Lanterns.Count}
+                });
+            }
             Pass("Inputs",new{Kit,Art,clips=Sounds.Length,props=Parts.Count,models=Lanterns.Count});
+        }
+        internal void Route(IReadOnlyList<TickInput> ticks,ulong world)
+        {
+            Require(ticks.Count==1200,"Unexpected crossing duration.");
+            // Compare every effective action without coupling two independently
+            // authored games to the same project ID, module ID or recording codec.
+            var rows=new List<object>();
+            for (int i=0;i<ticks.Count;i++)
+            {
+                var value=ticks[i];
+                var expected=new TickInput(new(i<160 ? 0 : i<340 ? -1 : i<700 ? 1 : i<880 ? -1 : 0,0),
+                    new(0,i==0 ? 1UL : 0UL));
+                Require(value==expected,"Different movement, action or extra input at tick "+(i+1));
+                rows.Add(new{value.Move.X,value.Move.Y,value.Buttons.Held,value.Buttons.Pulses});
+            }
+            Save("LogicalInputs",new{world=world.ToString("x16"),rows});
         }
         private void Arrange()
         {

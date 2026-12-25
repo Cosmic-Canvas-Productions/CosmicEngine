@@ -211,6 +211,16 @@ internal static partial class Checks
                 await Flush();
                 var first=await prefabs.Capture("Channel beacon",false);
                 Require(first.Asset.Objects==3 && first.Asset.Inputs.Count==1,"Unexpected capture");
+                var editor=new EditorContext(s,s.Token){Published=true};
+                SceneEditorChecks.Edit(editor);
+                var scattered=await SceneEditorChecks.Scatter(editor,first.Asset.Name,west);
+                Require(scattered.Count==2 && p.State.Count==count+6 && s.Placements.Origin(scattered.FirstId)!=null,
+                    "SDK placement lost instances or metadata.");
+                host.Invoke("undo");
+                Require(p.State.Count==count,"Configured SDK placements did not undo together.");
+                Step("Editor SDK grouped placement",new{scattered.Count,scattered.Stride});
+                s.Select(source);
+                await prefabs.Inspect(first.Asset.Name);
                 await Until(()=>prefabs.Asset!=null,"Library selection");
                 try {await prefabs.Place();throw new Exception("Missing reference accepted");}
                 catch (InvalidDataException ex) {Step("Missing reference rejected",ex.Message);}

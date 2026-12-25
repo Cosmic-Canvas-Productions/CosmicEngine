@@ -14,7 +14,7 @@ internal sealed partial class MaterialPane : IDisposable
     private readonly Image preview=new(){Height=183,Stretch=Stretch.Uniform};
     private readonly StackPanel options=Column();
     private readonly TextBlock status=Label("",12,Muted),cost=Label("",12,Muted),identity=Label("",13,Fore,true);
-    private readonly Button update,back,forward,gpu,model,surface,add,variant;
+    private readonly Button update,back,forward,gpu,model,surface,add,variant,retire;
     internal readonly TextBox Name=Entry(hint:"Material name");
     internal readonly ComboBox Names=new(){MinWidth=130,MaxWidth=240,FontSize=12,MinHeight=27};
     private readonly ComboBox type=new(){MinWidth=102,FontSize=12,MinHeight=26,
@@ -81,13 +81,14 @@ internal sealed partial class MaterialPane : IDisposable
         {
             if (await Prompt(Owner,"Material instance","New instance name",Current.Name+" variant","Create") is {} name) AddInstance(name);
         }));
+        retire=ActionButton("Retire in a copy…",Retire,"Remap uses of a published variant in a separate project");
         model=ActionButton("Sphere",PreviewMesh,"Preview on a sphere or choose a project mesh");
         surface=ActionButton("Solid",()=>Select(Graph.Nodes.Single(n=>n.Op==SurfaceOp.Output).Id),
             "Edit the surface model and optical parameters on the output node");
         surface.HorizontalAlignment=model.HorizontalAlignment=HorizontalAlignment.Stretch;
         var toolbar=Bar(ActionButton("New",()=>_=Run(New)),ActionButton("Open…",()=>Pick(false)),
             ActionButton("Fork…",()=>Pick(true),"Make a graph from a library material"),
-            Names,variant,back,forward,ActionButton("Frame",Canvas.Fit),ActionButton("Slang",()=>Try(ShowCode)),gpu,update);
+            Names,variant,retire,back,forward,ActionButton("Frame",Canvas.Fit),ActionButton("Slang",()=>Try(ShowCode)),gpu,update);
         Names.SelectionChanged+=(_,_)=>
         {
             if (switching || Names.SelectedIndex<0) return;
@@ -152,6 +153,8 @@ internal sealed partial class MaterialPane : IDisposable
         forward.IsEnabled=!Busy && redo.Count>0;
         gpu.IsEnabled=!Busy;
         Name.IsEnabled=options.IsEnabled=Names.IsEnabled=variant.IsEnabled=!Busy;
+        retire.IsVisible=Instance>0 && Current.Material!="0";
+        retire.IsEnabled=!Busy && !Dirty && host.ProjectPane.Operations.Editable;
         type.IsEnabled=add.IsEnabled=!Busy && Instance==0;
     }
     private void Refresh(bool draw=true)
@@ -187,6 +190,7 @@ internal sealed partial class MaterialPane : IDisposable
         if (Busy) throw new InvalidOperationException("Wait for the current graph operation.");
         next.Order(true);
         if (next==Graph) return;
+        bool prune=redo.Count!=0 || undo.Count>=128;
         if (undo.Count>=128)
         {
             var kept=undo.Take(96).Reverse().ToArray();
@@ -196,6 +200,7 @@ internal sealed partial class MaterialPane : IDisposable
         if (selected!=null) Selected=selected.Value;
         if (instance!=null) Instance=instance.Value;
         Document=Document with {Graph=next};
+        if (prune) Document.Prune(undo);
         Proof=null;
         Refresh(draw);
     }
@@ -231,7 +236,7 @@ internal sealed partial class MaterialPane : IDisposable
         while (Graph.Nodes.Any(n=>Math.Abs(n.X-x)<162 && Math.Abs(n.Y-y)<125))
         {
             y+=132;
-            if (y>725) {x+=196;y=28;}
+            if (y>1600) {x+=196;y=28;}
         }
         var node=SurfaceNode.New(id,operation,x,y);
         Change(Graph with {Nodes=[..Graph.Nodes,node]},id);
@@ -248,6 +253,8 @@ internal sealed partial class MaterialPane : IDisposable
     }
     private void Replace(GraphDocument document,int instance=0,bool saved=true)
     {
+        active?.Cancel();
+        Document.ReleaseExcept(document);
         Document=document;
         Instance=instance;
         Selected=Graph.Nodes[0].Id;
@@ -266,12 +273,35 @@ internal sealed partial class MaterialPane : IDisposable
         if (await Drop() && await Prompt(Owner,"New material","Base material name","Glaze","Create") is {} name)
             Replace(new(SurfaceGraph.New(SurfaceGraph.Name(name)),[],null),saved:false);
     }
+    private void Retire()
+    {
+        if (Busy || Dirty || Instance==0) return;
+        ulong old=ulong.Parse(Current.Material,CultureInfo.InvariantCulture);
+        new Picker<ulong>("Choose a replacement for "+Current.Name,
+            ()=>s.Assets.Where(x=>x.Kind==AssetKind.Material && x.Id!=old)
+                .Select(x=>new Choice<ulong>(x.Name,"#"+x.Id,x.Id,"material")),
+            id=>_=Run(async ()=>
+            {
+                if (Dirty || Current.Material!=old.ToString(CultureInfo.InvariantCulture))
+                    throw new InvalidOperationException("The selected graph changed. Choose a variant again.");
+                Busy=true;
+                Buttons();
+                await AssetCopyDialog.Run(s,Owner,new(1,Retire:new(old,id)));
+            })).Show(Owner);
+    }
+
     private void Pick(bool fork)
     {
         if (Busy) return;
         new Picker<ulong>(fork ? "Fork into new graph" : "Open published graph",
             ()=>s.Assets.Where(x=>x.Kind==AssetKind.Material).Select(x=>new Choice<ulong>(x.Name,"#"+x.Id,x.Id,"material")),
             id=>_=Run(async ()=>{if (await Drop()) await Open(id,fork);})).Show(Owner);
+    }
+    private void Finish()
+    {
+        Busy=false;
+        if (closed) Document.Dispose();
+        else Buttons();
     }
     internal async Task Open(ulong id,bool fork)
     {
@@ -282,9 +312,10 @@ internal sealed partial class MaterialPane : IDisposable
         {
             var cancel=s.Token;
             var document=await Task.Run(()=>fork ? library.Fork(id,name+" copy",cancel) : library.Open(id,cancel),cancel);
-            if (!closed) Replace(document,fork ? 0 : Array.FindIndex(document.Graph.Instances,v=>v.Material==id.ToString()),!fork);
+            if (closed) document.Dispose();
+            else Replace(document,fork ? 0 : Array.FindIndex(document.Graph.Instances,v=>v.Material==id.ToString()),!fork);
         }
-        finally {Busy=false;Buttons();}
+        finally {Finish();}
     }
     internal async Task Publish()
     {
@@ -296,9 +327,9 @@ internal sealed partial class MaterialPane : IDisposable
             var result=await library.Publish(Document,s.Tools.Status().Revision,s.Token);
             if (closed) return;
             Replace(result.Document,Instance);
-            s.Report($"Material graph saved · {result.Side} px · {result.Bytes:N0} bytes");
+            s.Report($"Material graph saved · {result.Resolution} · {result.Bytes:N0} bytes");
         }
-        finally {Busy=false;Buttons();}
+        finally {Finish();}
     }
     internal async Task Check()
     {
@@ -311,14 +342,14 @@ internal sealed partial class MaterialPane : IDisposable
                 job.Token),s.Token,summary:x=>$"{x.Instructions} instructions · maximum error {x.MaximumError:G3}");
             if (!closed) {Costs(program);status.Text="Vulkan matched the CPU surface.";status.Foreground=Fore;}
         }
-        finally {Busy=false;Buttons();}
+        finally {Finish();}
     }
     private void ShowCode()
     {
         var program=new SurfaceProgram(Graph,Instance,Document.Maps);
         var text=Entry();
         text.AcceptsReturn=true;text.IsReadOnly=true;text.Height=double.NaN;text.FontFamily=new("Consolas");
-        text.Text=program.Slang((int)Math.Min(2048,s.Project.HasLibrary ? s.Project.Library.TextureSize : 512));
+        text.Text=program.Slang(s.Project.HasLibrary ? checked((int)s.Project.Library.TextureSize) : 512);
         new Window{Title=Current.Name+"   /   Generated Slang",Content=text,Width=730,Height=510,
             Background=PanelBg,WindowStartupLocation=WindowStartupLocation.CenterOwner}.Show(Owner);
     }
@@ -334,7 +365,20 @@ internal sealed partial class MaterialPane : IDisposable
     }
     private void Costs(SurfaceProgram program)
     {
+        int side=s.Project.HasLibrary ? checked((int)s.Project.Library.TextureSize) : 512;
+        string format=$"Bake {side} × {side}";
+        if (Graph.Native!=null)
+        {
+            var (color,finish,normal)=SourceMaterial.Direct(Graph,Instance);
+            format=color!=0 && finish!=0 && normal!=0 ? "Original images" : $"Edited outputs {side} × {side}";
+        }
         cost.Text=$"{program.Operations} nodes   ·   {program.Textures} texture reads"+
+            $"\n{format}   ·   {Document.Maps.Values.Sum(m=>m.Bytes)/(1<<20):N0} MiB in maps"+
+            (Graph.Native?.Scalars.Opacity!=null && (Graph.Cutoff>0 || Graph.Channels!.Source.Blend!=0) ?
+                "\nSwatch includes the opacity map. Check lighting and extra maps in Game." :
+                Graph.Native!=null ? "\nSwatch shows base channels. Check lighting, opacity and extra maps in Game." :
+                Graph.SpecularGlossiness ? "\nSpecular-glossiness. Check imported lighting and opacity in Game." :
+                Graph.Channels!=null ? "\nSwatch shows base channels. Check imported lighting, opacity and sampling in Game." : "")+
             (Proof is {} proof ? $"\nSPIR-V   {proof.Instructions} instructions\nGPU error   {proof.MaximumError:G3}" : "");
     }
     private async void Preview(bool debounce=true)
@@ -389,6 +433,7 @@ internal sealed partial class MaterialPane : IDisposable
         closed=true;
         s.Changed-=Buttons;
         active?.Cancel();
+        if (!Busy) Document.Dispose();
         preview.Source=null;
         picture?.Dispose();
     }

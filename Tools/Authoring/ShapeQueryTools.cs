@@ -26,7 +26,7 @@ internal sealed partial class SceneTools
         ? new(x,y,z) : throw new McpException("Supply three numbers for each query vector");
 
     [McpServerTool(Name="play_raycast", ReadOnly=true, OpenWorld=false, UseStructuredContent=true)]
-    [Description("Cast 1..128 finite rays against one completed play step. Origin and displacement are XYZ in world metres. Use an eight-bit layer mask, an optional decimal object ID to ignore and includeSensors to include sensors. Results follow input order. A miss has hit=false and id=0. Suspended bodies are excluded.")]
+    [Description("Cast 1..128 finite rays against one completed play step. Origin and displacement are XYZ in world metres. Use a 32-bit layer mask (255 by default for layers 0..7), an optional decimal object ID to ignore and includeSensors to include sensors. Results follow input order. A miss has hit=false and id=0. Suspended bodies are excluded.")]
     public RayPage Raycast(string revision, RayRequest[] rays) => Access(() =>
     {
         var state=Expected(revision);

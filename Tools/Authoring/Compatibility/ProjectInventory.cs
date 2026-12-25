@@ -58,9 +58,11 @@ internal sealed class ProjectInventory
     }
 
     internal static bool Converted(string relative)=>Paths.Equals(relative,"API/Cosmic.dll") ||
+        Paths.Equals(relative,"API/Cosmic.UI.dll") ||
         Paths.Equals(relative,ProjectVersion.FileName);
 
-    internal void CopyTo(string destination,CancellationToken cancel)
+    internal void CopyTo(string destination,CancellationToken cancel,bool libraryCopy=false,bool replaceCharacter=false,
+                         bool includeMetadata=false)
     {
         Require(!Exists(destination),"The upgrade staging directory is occupied");
         Directory.CreateDirectory(destination);
@@ -69,7 +71,10 @@ internal sealed class ProjectInventory
             cancel.ThrowIfCancellationRequested();
             string target=Path.Combine(destination,file.Relative);
             if (file.Directory) { Directory.CreateDirectory(target); continue; }
-            if (Converted(file.Relative)) continue;
+            if (replaceCharacter && (Paths.Equals(file.Relative,BuiltGame.Pack) ||
+                                     Paths.Equals(file.Relative,BuiltGame.Motion))) continue;
+            if (!includeMetadata && (libraryCopy ? Paths.Equals(file.Relative,GameWorkspace.FileName) ||
+                              Paths.Equals(file.Relative,ProjectVersion.FileName) : Converted(file.Relative))) continue;
             var input=Path.Combine(Root,file.Relative);
             DirectoryPath(Path.GetDirectoryName(input)!);
             using var from=Metadata.Read(input,file.Bytes);

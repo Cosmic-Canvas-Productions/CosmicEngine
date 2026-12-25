@@ -6,7 +6,7 @@
 // Shared by the headless tools and the game player. Check the version
 // before reading any other fields. All storage belongs to the current
 // invocation and expires as soon as the callback returns.
-enum { COSMIC_SCRIPT_VERSION = 50 };
+enum { COSMIC_SCRIPT_VERSION = 52 };
 /* Returning this value from phase 1 requests one synchronous notification
    once the whole batch has been validated and applied. There is no
    notification on failure. All other nonzero returns are errors. */
@@ -145,10 +145,12 @@ typedef struct CosmicRowVisibility { uint8_t hidden, localVisible; } CosmicRowVi
 
 /* Before Play, one rule per registered pool script, in increasing script
    ID order. Capacity counts whole copies including the authored template.
+   A nonzero capacityField names a positive integer override on each root.
+   Zero preserves the original constant-capacity rule and ABI layout.
    Rule storage is borrowed only while opening the play session. */
 typedef struct CosmicPoolRule {
     uint64_t script;
-    uint32_t capacity, reserved;
+    uint32_t capacity, capacityField;
 } CosmicPoolRule;
 
 /* Phase 0 only. Instances are sorted first by prototype object ID and

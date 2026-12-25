@@ -46,6 +46,49 @@ void letters() {
     std::cout<<samples<<" multilingual text and face combinations, three alignments, antialiasing and wrapping passed\n";
 }
 
+void largeLayouts() {
+    Canvas canvas;
+    Command label{{0,0,1280,720},Kind::Label};
+    label.value=36;
+    label.count=5;
+    label.align=Align::Center;
+    for (auto [w,h]:{std::pair{1280u,720u},std::pair{3840u,2160u},std::pair{5120u,2160u},
+                     std::pair{7680u,4320u},std::pair{1280u,720u}}) {
+        auto& frame=canvas.prepare(w,h,{},std::span(&label,1),u"Hello");
+        check(frame.quads().size()==1 && frame.maskBytes()>0 && frame.maskBytes()<512*1024,
+              "Large label charged layout pixels instead of ink");
+    }
+    label.area={-5000,0,11280,720};
+    label.flags=wrapText|rightToLeft;
+    Command clip{{625,330,30,60},Kind::Clip},end{{},Kind::EndClip};
+    std::array commands{clip,label,end};
+    auto& clipped=canvas.prepare(3840,2160,{},commands,u"مرحبا");
+    check(clipped.quads().size()==1 && clipped.quads()[0].bounds.width<=90 &&
+          clipped.quads()[0].bounds.height<=180,"Clipped ink exceeded visible region");
+    auto token=clipped.masks()[0].token;
+    commands[0].area.x+=4;
+    check(canvas.prepare(3840,2160,{},commands,u"مرحبا").masks()[0].token!=token,"Stale clipped glyphs");
+    label.flags=0;
+    label.value=400;
+    for (float size:{100.f,500.f,900.f,1024.f,1025.f,1200.f,1400.f,1600.f,2200.f}) {
+        auto checkText=systemText();
+        auto glyph=checkText->paint(u"M",{3840,2160,size,0,Align::Center});
+        check(glyph.width>0 && glyph.height>0,"A valid size produced no ink");
+    }
+    label.count=1;
+    auto& huge=canvas.prepare(3840,2160,{},std::span(&label,1),u"M");
+    check(huge.quads().size()==1 && huge.maskBytes()>0,"Large em size");
+    label.kind=Kind::Counter;
+    label.flags=uint32_t(Face::Mono);
+    auto& digit=canvas.prepare(3840,2160,{},std::span(&label,1),u"3");
+    check(digit.quads().size()==1 && digit.maskBytes()>0,"Large single counter glyph");
+    auto engine=systemText();
+    try {
+        (void)engine->paintVisible(u"Hello",{3840,2160,140,0,Align::Center},{0,0,3840,2160},256);
+        throw std::runtime_error("Visible ink budget ignored");
+    } catch (const std::length_error&) {}
+}
+
 void refresh() {
     Canvas frame;
     std::array<Command,48> rows{};
@@ -141,6 +184,7 @@ void counters(Kind kind) {
 int main() {
     try {
         letters();
+        largeLayouts();
         refresh();
         counters(Kind::Label);
         counters(Kind::Counter);

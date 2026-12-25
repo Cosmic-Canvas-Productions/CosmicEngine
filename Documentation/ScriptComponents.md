@@ -74,6 +74,33 @@ Use a public, concrete behaviour with a public parameterless constructor. Choose
 
 The inspector accepts an exact field name or its numeric ID. Use a decimal point. Quote each assignment in PowerShell, including comma-separated vectors. The first equals sign splits the assignment. Text permits 1,024 UTF-8 bytes and excludes NUL. Numbers and vector components must be finite. Field lists accept up to 64 overrides per attachment and 256 total per object. A document still has a 64 MiB limit.
 
+## Reusable components and typed settings
+
+A game can share components through a sibling DLL. The project loader discovers public `[Script]` types in the verified managed dependency set. Reference the component library from the game build, or declare `[assembly: GameDependency("GameComponents.dll")]` for a library used only through metadata. Keep it alongside the game's entry assembly. A custom host passing an already loaded `Assembly` uses the explicit declarations to select trusted libraries. Duplicate script IDs report both types. The entry assembly owns global game-state declarations.
+
+```csharp
+public enum Mode : short { Automatic=1, Manual=2 }
+
+public struct PaintSettings
+{
+    [Expose(1)] public Mode Mode;
+    [Expose(2, Asset=AssetKind.Material)] public AssetReference Paint;
+}
+
+[Script(7003)]
+public sealed class PaintTool : Behaviour
+{
+    [ExposeGroup(100)] public PaintSettings Primary;
+    [ExposeGroup(200)] public PaintSettings Secondary;
+}
+```
+
+Groups are mutable public struct fields. Offsets add to nested current and former IDs, so `Primary.Paint` has key 102 and `Secondary.Paint` has key 202. Only annotated leaves bind. Initializers on all other members survive. `DescribeScript` reports dotted names, enum options, flag support and asset kinds. Use `ScriptField.Choice(7003, 101, Mode.Automatic)` and `ScriptField.Asset(7003, 102, materialId)` for typed edits.
+
+Enum constants must fit a signed 32-bit scene integer. `[Flags]` permits combinations of known bits. Asset references carry a mesh, material or script kind. They store canonical unsigned decimal text to retain all 64 bits, with zero meaning unassigned. Script IDs must be registered. The host checks mesh and material IDs against a loaded catalog. Scene field and text budgets still apply after flattening groups.
+
+See [gameplay scene access](GameplayScene.md) for runtime queries and [the nested setting checks](../Tests/Managed/Checks/SettingsChecks.cs) for a complete round trip.
+
 ## Edit through MCP
 
 1. Inspect `scene_script_types` and `scene_list`. Use `scene_scripts` to assign the desired ordered list of script IDs when needed.
@@ -98,7 +125,7 @@ For a new group, this is the `objects` array for `scene_create_batch` in a game 
 ]
 ```
 
-Use `scene_set_script_fields_batch` for one to 1,024 existing components. Supply a revision and a `changes` array. The following example assumes followers with IDs 4 and 5 and a shared anchor with ID 9. Use the actual IDs returned by your server.
+Use `scene_set_script_fields_batch` for up to 262,144 existing components within the document and undo budgets. Supply a revision and a `changes` array. The following example assumes followers with IDs 4 and 5 and a shared anchor with ID 9. Use the actual IDs returned by your server.
 
 ```json
 [

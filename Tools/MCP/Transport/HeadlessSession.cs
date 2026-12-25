@@ -1,6 +1,5 @@
 using Cosmic;
 using System.Globalization;
-using System.Runtime.Loader;
 using System.Text.Json;
 
 namespace Cosmic.Tools;
@@ -13,9 +12,12 @@ internal static class HeadlessSession
     {
         string? path = null, assembly = null, output = null, catalog = null, library = null, previewCache = null;
         string? motion=null,sounds=null;
+        bool characterSource=false;
         uint? motionLimit=null,poseSlots=null;
         string? bindings = null, playback = null, body = null;
         string? saveRoot = null, saveId = null, saveSlot = null, writeVersion = null;
+        string? saveProfile=null, maxRecords=null, maxBytes=null, restoreMode=null, importPath=null, exportPath=null;
+        bool trustLegacyClips=false;
         bool checkpointInfo = false, resumeCheckpoint = false, allowWrites = false;
         bool physics = false, contacts = false, showPhysicsSettings = false;
         (string Id, string Script)? observation = null;
@@ -51,7 +53,8 @@ internal static class HeadlessSession
                 case "--replay": playback = Path.GetFullPath(Once(playback)); break;
                 case "--catalog": catalog = Path.GetFullPath(Next()); break;
                 case "--library": library = Path.GetFullPath(Next()); break;
-                case "--motion" when motion==null: motion=Path.GetFullPath(Next()); break;
+                case "--motion" when motion==null && !characterSource: motion=Path.GetFullPath(Next()); break;
+                case "--character-source" when motion==null && !characterSource: characterSource=true; break;
                 case "--audio" when sounds==null: sounds=Path.GetFullPath(Next()); break;
                 case "--pose-slots" when poseSlots==null:
                     if (!uint.TryParse(Next(),NumberStyles.None,CultureInfo.InvariantCulture,out uint slots) || slots is 0 or >4096)
@@ -65,6 +68,13 @@ internal static class HeadlessSession
                     break;
                 case "--save-directory": output = Path.GetFullPath(Next()); break;
                 case "--checkpoint-directory": saveRoot = Path.GetFullPath(Once(saveRoot)); break;
+                case "--checkpoint-profile": saveProfile=Once(saveProfile); break;
+                case "--checkpoint-max-records": maxRecords=Once(maxRecords); break;
+                case "--checkpoint-max-bytes": maxBytes=Once(maxBytes); break;
+                case "--checkpoint-restore": restoreMode=Once(restoreMode); break;
+                case "--trust-checkpoint-clip-order" when !trustLegacyClips: trustLegacyClips=true; break;
+                case "--checkpoint-import": importPath=Path.GetFullPath(Once(importPath)); break;
+                case "--checkpoint-export": exportPath=Path.GetFullPath(Once(exportPath)); break;
                 case "--game-id": saveId = Once(saveId); break;
                 case "--checkpoint-slot": saveSlot = Once(saveSlot); break;
                 case "--allow-checkpoint-writes" when !allowWrites: allowWrites = true; break;
@@ -97,7 +107,11 @@ internal static class HeadlessSession
             !Path.GetExtension(library).Equals(".cpack",StringComparison.OrdinalIgnoreCase) ||
             !Path.GetExtension(motion).Equals(".crig",StringComparison.OrdinalIgnoreCase)))
             throw new ArgumentException("Supply --library MODEL.cpack with --motion FILE.crig. Use Studio for animated frames.");
-        if (motion==null && (motionLimit!=null || poseSlots!=null)) throw new ArgumentException("Animation limits require --motion");
+        if (characterSource && (library==null || catalog!=null || preview ||
+            !Path.GetExtension(library).Equals(".json",StringComparison.OrdinalIgnoreCase)))
+            throw new ArgumentException("Supply --library Game.library.json with --character-source for an editable character.");
+        if (!characterSource && motion==null && (motionLimit!=null || poseSlots!=null))
+            throw new ArgumentException("Animation limits require --motion or --character-source");
         bool assets = catalog != null || library != null;
         if (replaceScripts && (!stdio || assembly == null))
             throw new ArgumentException("Use --reload-scripts with --scripts and --stdio");
@@ -124,30 +138,46 @@ internal static class HeadlessSession
             (!stdio && output != null) || (preview && (!stdio || !assets)) || (!preview && previewCache != null))
             throw new ArgumentException("Use --scene FILE [--catalog FILE | --library FILE [--motion FILE.crig]] [--audio GAME.caudio] [--scripts TRUSTED.dll] " +
                 "[--bindings FILE] [--diagnostics] [--profile phases|scripts [--profile-csv FILE]] [--inspect | --physics-settings | --ticks N [--observe OBJECT SCRIPT | --physics-settings | --physics | --contacts | --body ID] | " +
-                "--replay FILE [--at-tick N] [--observe OBJECT SCRIPT | --physics-settings | --physics | --contacts | --body ID] | " +
+                "--replay FILE [--game-id UUID] [--at-tick N] [--observe OBJECT SCRIPT | --physics-settings | --physics | --contacts | --body ID] | " +
                 "--stdio [--reload-scripts] [--replay FILE] [--save-directory DIR] [--preview [--preview-cache DIR]]]");
         if (output != null && !Directory.Exists(output)) throw new DirectoryNotFoundException("Missing save directory");
 
         Guid saveGame = default;
         CheckpointStore? checkpoints = null;
-        if (saveRoot != null || saveId != null || saveSlot != null || allowWrites || checkpointInfo ||
-            resumeCheckpoint || writeVersion != null)
+        bool configured = saveRoot != null || saveSlot != null || allowWrites || checkpointInfo ||
+            resumeCheckpoint || writeVersion != null || saveProfile!=null || maxRecords!=null || maxBytes!=null ||
+            restoreMode!=null || trustLegacyClips || importPath!=null || exportPath!=null;
+        if (!configured && playback!=null && saveId!=null)
+        {
+            if (!Guid.TryParseExact(saveId,"D",out saveGame) || saveGame==Guid.Empty)
+                throw new ArgumentException("Supply a nonempty --game-id UUID for project replay");
+        }
+        else if (configured || saveId!=null)
         {
             if (saveRoot == null || saveSlot == null || !Guid.TryParseExact(saveId,"D",out saveGame) ||
                 saveGame == Guid.Empty || !Directory.Exists(saveRoot))
                 throw new ArgumentException("Supply --game-id UUID --checkpoint-directory EXISTING_DIR --checkpoint-slot N");
             bool checkpointRun = resumeCheckpoint || writeVersion != null;
+            if (importPath!=null && (resumeCheckpoint || writeVersion==null || stdio || checkpointInfo))
+                throw new ArgumentException("Use --checkpoint-import FILE with --write-checkpoint VERSION for a local run");
+            if (exportPath!=null && !checkpointInfo)
+                throw new ArgumentException("Use --checkpoint-export NEW_PATH with --checkpoint-info");
+            if ((restoreMode!=null || trustLegacyClips) && !resumeCheckpoint && importPath==null)
+                throw new ArgumentException("Use --checkpoint-restore with --resume-checkpoint or --checkpoint-import");
             bool validMode = stdio ? !checkpointInfo && !checkpointRun && assembly != null
                 : checkpointInfo ? !allowWrites && !checkpointRun && ticks == 0 && !showPhysicsSettings
                                  : !allowWrites && checkpointRun && assembly != null && ticks != 0;
             if (!validMode || inspect || playback != null)
                 throw new ArgumentException("Choose --checkpoint-info, --scripts DLL --stdio [--allow-checkpoint-writes], " +
                     "or --scripts DLL --ticks N [--resume-checkpoint] [--write-checkpoint VERSION]");
-            checkpoints = new CheckpointStore(new GameSaveSlot(saveRoot,saveGame,CheckpointStore.Parse(saveSlot)),
-                                              allowWrites || writeVersion != null);
+            uint slot=CheckpointStore.Parse(saveSlot);
+            var limits=CheckpointStore.ParseLimits(maxRecords,maxBytes);
+            var target=saveProfile==null ? new GameSaveSlot(saveRoot,saveGame,slot,limits) :
+                GameSaveSlot.OpenProfile(saveRoot,saveProfile,saveGame,slot,limits);
+            checkpoints = new CheckpointStore(target,allowWrites || writeVersion != null);
             if (checkpointInfo)
             {
-                Console.WriteLine(JsonSerializer.Serialize(checkpoints.Describe(await checkpoints.Read(default))));
+                Console.WriteLine(checkpoints.DescribeLocal(await checkpoints.Read(default),saveProfile,exportPath));
                 return 0;
             }
         }
@@ -157,15 +187,24 @@ internal static class HeadlessSession
         var jsonOutput = Console.Out;
         Console.SetOut(Console.Error);
         using var source = replaceScripts ? new ScriptSource(assembly!) : null;
-        var scripts=assembly==null || source!=null ? null : AssemblyLoadContext.Default.LoadFromAssemblyPath(assembly);
+        var scripts=assembly==null || source!=null ? null : ScriptImage.LoadTrusted(assembly);
+        // A loose recording made before the launcher forwarded project IDs
+        // has an explicitly empty owner. Never take a game ID from the file.
+        InputReplay? replay=null;
+        if (playback!=null && saveGame!=Guid.Empty)
+        {
+            replay=InputReplay.Load(playback,source?.ReadActions() ?? new GameActions(scripts));
+            if (replay.Origin?.Game==Guid.Empty) saveGame=Guid.Empty;
+        }
         uint motionMiB=motionLimit ?? GameAnimation.Default.MotionMiB;
-        using var project = source?.Open(path,catalog,library,saveGame,motion:motion,motionMiB:motionMiB,poseSlots:poseSlots ?? 0) ??
-            (motion!=null ? Project.OpenCharacter(saveGame,path,library!,motion,scripts,motionLimitBytes:(ulong)motionMiB<<20,poseSlots:poseSlots ?? 0) :
+        using var project = source?.Open(path,catalog,library,saveGame,motion:motion,motionMiB:motionMiB,
+                poseSlots:poseSlots ?? 0,characterSource:characterSource) ??
+            (motion!=null || characterSource ? Project.OpenCharacter(saveGame,path,library!,motion,scripts,motionLimitBytes:(ulong)motionMiB<<20,poseSlots:poseSlots ?? 0) :
                 new Project(saveGame,path,scripts,catalogFile:catalog,libraryFile:library));
         if (sounds!=null) project.LoadSounds(sounds);
         var applyBindings = bindings == null ? null : GameActions.ReadBindings(bindings);
         var actions = applyBindings?.Invoke(project.Actions) ?? project.Actions;
-        var replay = playback == null ? null : InputReplay.Load(playback, actions);
+        if (playback!=null) replay??=InputReplay.Load(playback,actions);
         var tools = new SceneTools(project,output,preview ? new ScenePreview(previewCache) : null,actions,replay,
                                    source,applyBindings) { Checkpoints = checkpoints };
         if (inspect)
@@ -185,6 +224,7 @@ internal static class HeadlessSession
             {
                 if (replay != null)
                 {
+                    project.PrepareReplay(replay);
                     int position = at ?? replay.Ticks;
                     if (position > replay.Ticks)
                         throw new ArgumentException($"The recording ends at tick {replay.Ticks}");
@@ -203,8 +243,15 @@ internal static class HeadlessSession
                 }
                 else if (ticks > 0)
                 {
-                    if (resumeCheckpoint)
-                        project.Play(project.State.Revision,previous.Snapshot ?? throw new InvalidOperationException("Checkpoint is empty"));
+                    if (resumeCheckpoint || importPath!=null)
+                    {
+                        var policy=CheckpointStore.Policy(restoreMode,trustLegacyClips);
+                        var data=importPath==null ? previous.Snapshot ?? throw new InvalidOperationException("Checkpoint is empty") :
+                            SaveSnapshot.ReadArchive(saveGame,importPath,checkpoints!.Limits);
+                        project.Play(project.State.Revision,data.ForRestore(policy));
+                        if (policy!=RestoreOptions.Exact)
+                            Console.Error.WriteLine(JsonSerializer.Serialize(project.Restoration));
+                    }
                     else project.Play(project.State.Revision);
                     project.Advance(project.State.Revision, ticks);
                 }

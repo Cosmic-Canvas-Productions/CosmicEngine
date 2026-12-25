@@ -283,13 +283,28 @@ struct Pool {
     }
 };
 
-// Match the managed query fixture. At each step mix a downward sweep,
-// a stationary overlap and a horizontal sweep crossing eight bodies.
+// Two transitions per crossing, including the first simulated step.
+// All continuous sensor storage must already exist when stepping begins.
+void sensorBudget() {
+    using namespace trial;
+    auto gate=box(101,{},{3,3,.02f});
+    gate.flags=COSMIC_SENSOR|COSMIC_CONTINUOUS;
+    World game({gate,box(12,{0,0,-2},{.2f,.2f,.2f},COSMIC_KINEMATIC)});
+    watching=true;
+    for (unsigned i=0;i<512;++i) {
+        game.command(1,COSMIC_KINEMATIC_TARGET,{0,0,i%2 ? -2.f : 2.f},{0,0,0,1});
+        check(game.frame.events==2,"A rapid passage lost a sensor event");
+    }
+    watching=false;
+    check(allocations.load()==0 && joltCalls.load()==0 && !game.frame.scratchFallbacks &&
+          !game.frame.bufferFallbacks,"Heap traffic in continuous sensing");
+}
+
 void capsuleBudget() {
     using namespace trial;
     World game({box(1,{0,-.25f,0},{16,.25f,16}),box(2,{1.5f,.105f,0},{1,.105f,1}),
                 box(3,{3.5f,.21f,0},{1,.21f,1}),box(4,{5.5f,.85f,0},{1,.85f,2})});
-    CosmicCapsuleMove q{0,{-.5f,.8f,0},255,{3,-.08f,0},.3f,.5f,46,.30f,.26f};
+    CosmicCapsuleMove q{0,{-.5f,.8f,0},255,{3,-.08f,0},.3f,.5f,46,.30f,.26f,{0,1,0},1,0,0};
     CosmicCapsuleResult result{};
     uint64_t hash=14695981039346656037ull;
     const auto step=game.frame.stamp;
@@ -310,6 +325,8 @@ void capsuleBudget() {
     check(q.position.x>4.1f && q.position.x<4.21f,"Movement trial did not reach the wall");
 }
 
+// Match the managed query fixture. At each step mix a downward sweep,
+// a stationary overlap and a horizontal sweep crossing eight bodies.
 void queryScale(uint32_t requests, uint32_t steps, std::string_view mode, const char* path) {
     using namespace trial;
     constexpr uint32_t warm=24;
@@ -560,6 +577,7 @@ int main(int argc, char** argv) {
             profile(4097,4,"burst",16,nullptr,true);
             profile(4096,1,"dormant",16,nullptr,true);
             profile(64,2,"rest",30,nullptr,true);
+            sensorBudget();
             capsuleBudget();
             for (auto mode : {"batch","single","prefix"}) queryScale(257,12,mode,nullptr);
             return 0;

@@ -8,15 +8,22 @@ internal sealed class DebuggerPane : IDisposable
     private readonly StudioPlay debug;
     private readonly TextBlock clock=Label("",14,Fore,true),counts=Info(),recording=Info(),slot=Info(),
         build=Info(),changes=Info(),diagnostics=Info(),codes=Info(),timings=Info();
-    private readonly Button record,replay,save,load,inspect,write,restore,collect,apply,discard,restart,compile;
+    private readonly Button record,replay,save,load,inspect,write,restore,backup,openBackup,collect,apply,discard,restart,compile;
     private readonly CheckBox automatic=new(){Content="Build on script save during Play",MinHeight=22,FontSize=12};
     internal readonly TextBox Slot=Entry("0","Checkpoint slot number");
-    internal readonly ComboBox Kind=new(){ItemsSource=new[]{"Local position","Full local transform","Tuned numbers"},
+    internal readonly TextBox Profile=Entry("","Optional profile");
+    internal readonly ComboBox RestoreMode=new(){ItemsSource=new[]{"Exact","Compatible","Compatible, reset sound"},
+        SelectedIndex=0,FontSize=12,MinWidth=130,MinHeight=26};
+    private readonly CheckBox legacyOrder=new(){Content="Confirmed legacy clip order",MinHeight=22,FontSize=12};
+    internal readonly ComboBox Kind=new(){ItemsSource=new[]{"Local position","Full local transform","Tuned fields"},
         SelectedIndex=0,FontSize=13,MinWidth=150,MinHeight=26};
     private readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromMilliseconds(300)};
     private readonly Queue<string> messages=[];
     private string? cursor;
     private string? ticket,review;
+    private const int PageSize=24;
+    private int firstRow;
+    private readonly Button previousChanges,nextChanges;
     private CheckpointStore? store;
     private CheckpointInfo? SlotInfo {get;set;}
     internal sealed record SlotSummary(string Slot,string Version,string? Tick,int Records,int Bytes,bool Recovered);
@@ -52,6 +59,14 @@ internal sealed class DebuggerPane : IDisposable
         Button Make(string title,Action command)=>ActionButton(title,()=>s.Try(command));
         Button Async(string title,Func<Task> command)=>ActionButton(title,()=>_=s.TryAsync(command));
         Slot.Width=70;
+        Profile.Width=138;
+        Profile.Hint("Leave blank for the original UserData folder. Use lowercase letters, digits, hyphens and underscores.");
+        RestoreMode.Hint("Compatible applies declared moves, initializes additions and cancels missing prefetch targets.");
+        legacyOrder.Hint("Older saves use clip numbers. Enable only if the original clip order is unchanged.");
+        Profile.TextChanged+=(_,_)=>
+        {
+            if (SlotInfo!=null) { SlotInfo=null;store=null;Refresh(); }
+        };
         Slot.TextChanged+=(_,_)=>
         {
             if (SlotInfo?.Slot!=Slot.Text) {SlotInfo=null;store=null;Refresh();}
@@ -64,7 +79,7 @@ internal sealed class DebuggerPane : IDisposable
         replay=Make("Replay",()=>{debug.Begin(true);Game();});
         save=Async("Save…",async ()=>
         {
-            if (await Pick(host,"New input recording","*.replay",true,"Session.replay") is {} path)
+            if (await Pick(host,"New input recording","*.creplay",true,"Session.creplay","*.replay") is {} path)
             {
                 await debug.Save(path);
                 s.Report("Saved "+path);
@@ -72,7 +87,7 @@ internal sealed class DebuggerPane : IDisposable
         });
         load=Async("Open…",async ()=>
         {
-            if (await Pick(host,"Input recording","*.replay") is {} path) await debug.Load(path);
+            if (await Pick(host,"Input recording","*.creplay",false,null,"*.replay") is {} path) await debug.Load(path);
         });
         inspect=Async("Inspect",Inspect);
         write=Async("Save slot",async ()=>
@@ -87,6 +102,23 @@ internal sealed class DebuggerPane : IDisposable
             await Write(expected);
         });
         restore=Async("Restore",()=>Restore(s.Tools.Status().Revision));
+        backup=Async("Export backup…",async ()=>
+        {
+            var selection=Reviewed();
+            if (await Pick(host,"Checkpoint backup","*.save",true,"Progress.save") is not { } path) return;
+            if (selection!=SlotInfo) throw new InvalidOperationException("Checkpoint selection changed.");
+            await Backup(path);
+        });
+        openBackup=Async("Open backup…",async ()=>
+        {
+            var selection=Reviewed();
+            string revision=s.Tools.Status().Revision;
+            if (await Pick(host,"Checkpoint backup","*.save") is not { } path) return;
+            if (selection!=SlotInfo) throw new InvalidOperationException("Checkpoint selection changed.");
+            await Restore(revision,path);
+        });
+        backup.Hint("Save a detached archive to a new file. Existing backups stay intact.");
+        openBackup.Hint("Open a backup in paused play. Choose Save slot after reviewing the result.");
         collect=Make("Capture",()=>
         {
             var batch=debug.Collect(s.Tools.Status().Revision,s.Selection.ToArray(),(CopyKind)Kind.SelectedIndex);
@@ -95,12 +127,15 @@ internal sealed class DebuggerPane : IDisposable
         });
         apply=Make("Apply to scene",()=>debug.Apply(ticket!));
         discard=Make("Discard",()=>{debug.Discard(ticket!);Refresh();});
+        previousChanges=Make("Previous",()=>{firstRow=Math.Max(0,firstRow-PageSize);review=null;Refresh();});
+        nextChanges=Make("Next",()=>{firstRow+=PageSize;review=null;Refresh();});
         restart=Async("Restart Play",async ()=>{await debug.Restart();Game();});
         compile=Async("Build C#",s.Compile);
         automatic.Click+=(_,_)=>{if (s.Watch!=null) s.Watch.Enabled=automatic.IsChecked==true;};
         var a=Column(Card("Input recording",recording,Bar(record,replay,load,save)),
-            Card("Local checkpoint",slot,Bar(Label("Slot",12,Muted),Slot,inspect,write,restore)),
-            Card("Selected changes",Bar(Kind,collect),changes,Bar(discard,apply)));
+            Card("Local checkpoint",slot,Bar(Profile,Label("Slot",12,Muted),Slot,inspect,write),
+                Bar(RestoreMode,legacyOrder,restore),Bar(backup,openBackup)),
+            Card("Selected changes",Bar(Kind,collect),changes,Bar(previousChanges,nextChanges),Bar(discard,apply)));
         var b=Column(Card("Gameplay code",build,codes,automatic,Bar(compile,restart)),
             Card("Fixed updates",timings),Card("Script diagnostics",diagnostics));
         a.Spacing=b.Spacing=9;
@@ -148,9 +183,10 @@ internal sealed class DebuggerPane : IDisposable
     internal Task Inspect()=>Use(async ()=>
     {
         var number=CheckpointStore.Parse(Slot.Text ?? "");
-        var target=s.Game!.Checkpoints(number,true);
+        string? profile=Profile.Text;
+        var target=s.Game!.Checkpoints(number,true,string.IsNullOrEmpty(profile) ? null : profile);
         var status=await s.Tools.InspectSlot(target,s.Token);
-        if (Slot.Text!=status.Slot) throw new InvalidOperationException("Checkpoint selection changed.");
+        if (Slot.Text!=status.Slot || Profile.Text!=profile) throw new InvalidOperationException("Checkpoint selection changed.");
         store=target;
         SlotInfo=status;
     });
@@ -164,13 +200,40 @@ internal sealed class DebuggerPane : IDisposable
         s.Report($"Saved slot {current.Slot} at tick {SlotInfo.Tick}."+
             (result.SyncPending ? " Sync pending." : "")+(result.CleanupPending ? " Cleanup pending." : ""));
     });
-    internal Task Restore(string revision)=>Use(async ()=>
+    internal Task Backup(string path)=>Use(async ()=>
     {
         var current=Reviewed();
-        var result=await s.Tools.RestoreFromSlot(store,revision,current.Version,s.Token);
+        var target=store!;
+        await target.Execute(async ()=>
+        {
+            var original=await target.Read(s.Token);
+            target.Match(original,current.Version);
+            if (original.Snapshot==null) throw new InvalidOperationException("The selected slot is empty.");
+            await Task.Run(()=>original.Snapshot.WriteArchive(path),s.Token);
+            return true;
+        });
+        s.Report($"Exported slot {current.Slot} to {path}.");
+    });
+    internal Task Restore(string revision,string? archive=null)=>Use(async ()=>
+    {
+        var current=Reviewed();
+        var options=RestoreMode.SelectedIndex switch
+        {
+            1=>RestoreOptions.Compatible,
+            2=>RestoreOptions.Compatible | RestoreOptions.ResetSound,
+            _=>RestoreOptions.Exact
+        };
+        if (legacyOrder.IsChecked==true) options|=RestoreOptions.TrustLegacyClipOrder;
+        var result=await s.Tools.RestoreFromSlot(store,revision,current.Version,s.Token,options,archive);
         SlotInfo=result.Checkpoint;
         s.Refresh();
-        s.Report($"Restored slot {current.Slot} at tick {SlotInfo.Tick}. Press F7 to resume.");
+        string details=result.Restoration is { } report ?
+            $" {report.ChangedRecords} migrated, {report.NewComponents} new components, {report.NewValues} new values."+
+            (report.SoundInitialized ? " Mixer reset." : "")+
+            (report.CancelledPrefetch is { } id ? $" Cancelled prefetch of level {id}." : "") : "";
+        string source=archive==null ? $"Restored slot {current.Slot} at tick {SlotInfo.Tick}." :
+            $"Opened backup at tick {s.Project.State.GameTick}. Review it before saving to slot {current.Slot}.";
+        s.Report($"{source}{details} Press F7 to resume.");
     });
     private void Refresh()
     {
@@ -182,10 +245,10 @@ internal sealed class DebuggerPane : IDisposable
         clock.Text=(playing ? paused ? "Paused" : "Running" : "Edit scene")+"    /    "+s.SceneTitle;
         counts.Text=playing ? $"Game {state.GameTick:N0}    ·    Run {state.RunTick:N0}    ·    Level {state.LevelId ?? 0}    ·    {s.Player.Stream.Dropped:N0} missed ticks" :
             "120 Hz     ·     Play  F5     ·     Step  F6     ·     Pause or resume  F7";
-        recording.Text=debug.Recording ? $"{debug.RecordedTicks:N0} / 65,536 ticks   ·   Finish pauses Play" :
+        recording.Text=debug.Recording ? $"{debug.RecordedTicks:N0} ticks   ·   {debug.StoredInputBytes/(1<<20):N0} MiB in sealed pages   ·   Finish pauses Play" :
             debug.RecordingError ?? debug.ReplayResult ?? (debug.Trace is {} trace ?
                 $"{trace.Ticks:N0} ticks   ·   {trace.Ticks/120.0:F2} s   ·   {trace.ExpectedWorld:x16}" :
-                "Record from a fresh start. Input includes stepped ticks. Replay checks the final world.");
+                "Record from a fresh start. Replay checks world and game contributions at saved ticks.");
         record.Content=debug.Recording ? "Finish" : "Record Play";
         record.IsEnabled=debug.Recording || !playing && ready;
         replay.IsEnabled=!playing && ready && debug.Trace!=null;
@@ -197,19 +260,44 @@ internal sealed class DebuggerPane : IDisposable
             item.Tick==null ? $"Slot {item.Slot} is empty." :
             $"Level {item.LevelId ?? "0"}   ·   Tick {item.Tick}   ·   {item.Records} records   ·   {item.Bytes:N0} B"+
             (item.Recovered ? "   ·   Recovered earlier save" : "");
-        Slot.IsEnabled=inspect.IsEnabled=!Busy && editable;
-        write.IsEnabled=inspect.IsEnabled && paused && !debug.Frozen && item!=null;
-        restore.IsEnabled=inspect.IsEnabled && !playing && ready && item?.Tick!=null;
-        Kind.IsEnabled=collect.IsEnabled=paused && s.Selection.Count is >0 and <=1024;
+        bool fits=true;
+        if (store!=null && item!=null)
+        {
+            slot.Text+="\n"+store.DirectoryPath;
+            if (paused)
+            {
+                var capacity=s.Project.InspectCheckpointCapacity(state.Revision,store.Limits);
+                fits=capacity.FitsMinimum;
+                if (!fits) slot.Text+=capacity.Records==0 ? "\nNo checkpoint records in the current scene." :
+                    $"\nNeeds {capacity.Records:N0} records and at least {capacity.MinimumBytes:N0} bytes.";
+            }
+        }
+        Profile.IsEnabled=Slot.IsEnabled=inspect.IsEnabled=!Busy && editable;
+        write.IsEnabled=inspect.IsEnabled && paused && !debug.Frozen && item!=null && fits;
+        backup.IsEnabled=inspect.IsEnabled && item?.Tick!=null;
+        legacyOrder.IsEnabled=RestoreMode.IsEnabled=openBackup.IsEnabled=inspect.IsEnabled && !playing && ready && item!=null;
+        restore.IsEnabled=openBackup.IsEnabled && item?.Tick!=null;
+        bool original=debug.OriginalDocument(state);
+        Kind.IsEnabled=paused && !state.EnteringLevel.HasValue && original && s.Selection.Count>0;
+        collect.IsEnabled=Kind.IsEnabled && (Kind.SelectedIndex!=(int)CopyKind.Tuning || !debug.Frozen);
         if (ticket!=current?.Ticket)
         {
             ticket=current?.Ticket;
-            review=current==null ? null : Describe(current);
+            firstRow=0;
+            review=null;
         }
-        changes.Text=current==null ? "Pause and select objects. Capture values to review after Stop." :
-            review+(playing ? "\nStop to review and apply." : "");
+        var count=current==null ? 0 : current.Kind==CopyKind.Tuning ? current.Values.Length : current.Items.Length;
+        previousChanges.IsVisible=nextChanges.IsVisible=count>PageSize;
+        previousChanges.IsEnabled=firstRow>0;
+        nextChanges.IsEnabled=firstRow+PageSize<count;
+        if (current!=null) review??=Describe(current,firstRow,count);
+        var stale=current?.Edit!=null && (current.Edit!=s.Tools.Status().Revision || current.Code!=s.ActiveCode);
+        changes.Text=current==null ?
+            playing && !original ? "Runtime level · Inspection and temporary tuning only. Capture changes in the original document." :
+            "Pause and select objects. Capture local transforms or sampled overrides to review after Stop." :
+            review+(playing ? "\nStop to review and apply." : stale ? "\nScene or gameplay changed. Discard and capture again." : "");
         apply.IsVisible=discard.IsVisible=current!=null;
-        apply.IsEnabled=current?.Edit!=null && !playing && ready;
+        apply.IsEnabled=current?.Edit!=null && !playing && ready && !stale;
         string Version(string? code)=>code==null ? "—" : code[..12];
         build.Text=$"Active    {Version(s.ActiveCode)}\nPending    {(s.Compiling ? "Building…" : Version(s.QueuedCode))}";
         codes.Text=s.CompileIssue ?? (s.QueuedCode!=null ? "Queued for validation on Stop." :
@@ -232,11 +320,16 @@ internal sealed class DebuggerPane : IDisposable
         }
         diagnostics.Text=messages.Count==0 ? "No script messages." : string.Join("\n",messages.Reverse());
     }
-    private static string Describe(PlayCapture item)
+    private static string Describe(PlayCapture item,int first,int count)
     {
-        var rows=item.Kind==CopyKind.Tuning ? item.Values.Select(v=>$"#{v.Key.Object}   {v.Schema.Name}   {v.Override:G6}") :
-            item.Items.Select(x=>$"{x.Name}   #{x.Id}   {x.Local.Translation:G4}");
-        return $"{item.Kind}   ·   Tick {item.Tick}   ·   {item.Items.Length} "+(item.Items.Length==1 ? "object" : "objects")+
+        static string DescribeValue(ScriptField value)=>value.Kind==ScriptFieldKind.Text ?
+            System.Text.Json.JsonSerializer.Serialize(value.Text) : EditService.Show(value) ?? "";
+        var rows=item.Kind==CopyKind.Tuning ? item.Values.Skip(first).Take(PageSize).Select(v=>
+            $"#{v.Key.Object}   {v.Key.Script}.{v.Schema.Name}   {DescribeValue(v.Original)} → {DescribeValue(v.Override!.Value)}") :
+            item.Items.Skip(first).Take(PageSize).Select(x=>$"{x.Name}   #{x.Id}   "+
+                (item.Kind==CopyKind.Position ? $"{x.Local.Translation:G4}" : $"{x.Local}"));
+        return $"{item.Kind}   ·   Tick {item.Tick}   ·   {item.Items.Length:N0} "+(item.Items.Length==1 ? "object" : "objects")+
+            (count>PageSize ? $"\nRows {first+1:N0}–{Math.Min(first+PageSize,count):N0} of {count:N0}" : "")+
             "\n"+string.Join("\n",rows);
     }
     public void Dispose()

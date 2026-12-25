@@ -11,13 +11,12 @@ internal sealed partial class ExtensionService : IDisposable
     private readonly StudioWindow host;
     internal Window ActiveOwner=>host.ActiveWindow();
     private readonly Session s;
-    private readonly Dictionary<string,string> drafts=new(StringComparer.Ordinal);
     private readonly Dictionary<string,Border> slots=new(StringComparer.Ordinal);
     private readonly List<FileSystemWatcher> watchers=[];
     private Dictionary<string,ToolModule> modules=new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<string,Registration> tools=new(StringComparer.OrdinalIgnoreCase);
     internal IEnumerable<Registration> Tools=>tools.Values;
-    internal IReadOnlyDictionary<string,string> Drafts=>drafts;
+    internal ToolDrafts Drafts=>s.Edits.Tools;
     internal readonly List<WeakReference> Retired=[];
     internal string? Diagnostics {get;private set;}
     internal bool Busy {get; private set;}
@@ -42,6 +41,7 @@ internal sealed partial class ExtensionService : IDisposable
         timer.Tick+=(_,_)=>{timer.Stop();_=s.TryAsync(()=>Reload());};
         Safe=s.Options.Safe || File.Exists(Marker);
         s.Extensions=this;
+        s.Changed+=SelectionChanged;
     }
     internal async Task Start()
     {
@@ -143,6 +143,7 @@ internal sealed partial class ExtensionService : IDisposable
                     .ToDictionary(x=>x.Id,StringComparer.OrdinalIgnoreCase));
             Watch(inputs);
             var prior=modules.ToDictionary(x=>x.Key,x=>x.Value.Digest,StringComparer.OrdinalIgnoreCase);
+            var images=modules.Where(x=>x.Value.Image!=null).ToDictionary(x=>x.Key,x=>x.Value.Image!,StringComparer.OrdinalIgnoreCase);
             var compiled=await Task.Run(async ()=>
             {
                 var set=new List<EditorBinary>();
@@ -150,7 +151,11 @@ internal sealed partial class ExtensionService : IDisposable
                 {
                     var snap=EditorCompiler.Inspect(unit,token);
                     if (force || snap.Digest!=prior.GetValueOrDefault(unit.Id))
-                        set.Add(await EditorCompiler.Compile(snap,token).ConfigureAwait(false));
+                    {
+                        var binary=await EditorCompiler.Compile(snap,images,token).ConfigureAwait(false);
+                        if (binary.Image is { } image) images[unit.Id]=image;
+                        set.Add(binary);
+                    }
                     else set.Add(new(snap,null,"",0));
                 }
                 foreach (var part in set)
@@ -183,7 +188,7 @@ internal sealed partial class ExtensionService : IDisposable
                 var unit=part.Input.Unit;
                 if (force || !modules.TryGetValue(unit.Id,out var module) || module.Digest!=part.Input.Digest)
                 {
-                    module=new(part);
+                    module=new(part,next);
                     created.Add(module);
                 }
                 next.Add(unit.Id,module);
@@ -208,7 +213,7 @@ internal sealed partial class ExtensionService : IDisposable
         }
         finally
         {
-            foreach (var failed in created) failed.Dispose();
+            foreach (var failed in created.AsEnumerable().Reverse()) failed.Dispose();
             if (ticket==request) { Busy=false;active=null; }
             if (marked)
                 try { File.Delete(Marker); } catch (IOException e) {s.Error(e);}
@@ -217,6 +222,34 @@ internal sealed partial class ExtensionService : IDisposable
 
     private static bool IsPanel(Registration tool)=>tool.Provider is IEditorWindow or IAvaloniaPanel;
     internal static string PanelId(string id)=>"extension."+id;
+    private readonly HashSet<Control> pendingDraws=[];
+    private void SelectionChanged()
+    {
+        foreach (var entry in tools.Values)
+            if (entry.Provider is ISelectionWindow && slots[entry.Id].Child is { } content)
+                RequestDraw(entry,content);
+    }
+    private void RequestDraw(Registration entry,Control content)
+    {
+        // Never redraw from a document mutation, an input callback or the
+        // publication of a new assembly. Ignore stale panels after a reload.
+        if (closed || !pendingDraws.Add(content)) return;
+        Dispatch.UIThread.Post(()=>
+        {
+            pendingDraws.Remove(content);
+            if (closed || !slots.TryGetValue(entry.Id,out var slot) || slot.Child!=content ||
+                host.Dock.Find(PanelId(entry.Id))==null) return;
+            ++callbacks;
+            try
+            {
+                var panel=Content(entry,modules[entry.Origin],out var context);
+                slot.Child=panel;
+                context.Published=true;
+            }
+            catch (Exception e) {s.Report("Could not refresh "+entry.Title+" · "+e.Message,true);}
+            finally {--callbacks;}
+        });
+    }
     private Control Content(Registration entry,ToolModule module,out EditorContext context)
     {
         context=new(s,module.Lifetime);
@@ -227,9 +260,11 @@ internal sealed partial class ExtensionService : IDisposable
                 throw new InvalidOperationException("An advanced panel must supply unparented content.");
             return control;
         }
-        var view=new ToolView(s,entry.Id,drafts,module.Lifetime);
+        Control? content=null;
+        var view=new ToolView(s,entry.Id,Drafts,module.Lifetime,()=>RequestDraw(entry,
+            content ?? throw new InvalidOperationException("Request a refresh from a tool callback after Draw.")));
         ((IEditorWindow)entry.Provider).Draw(context,view);
-        return view.Finish();
+        return content=view.Finish();
     }
     private void Open(string id)
     {
@@ -241,7 +276,7 @@ internal sealed partial class ExtensionService : IDisposable
             if (IsPanel(entry))
             {
                 var slot=slots[id];
-                if (slot.Child==null)
+                if (slot.Child==null || entry.Provider is ISelectionWindow && host.Dock.Find(PanelId(id))==null)
                 {
                     slot.Child=Content(entry,module,out var context);
                     context.Published=true;
@@ -304,7 +339,7 @@ internal sealed partial class ExtensionService : IDisposable
             host.Commands.Add(PanelId(id),new(PanelId(id),panel ? "Window" : "Tools",entry.Title,()=>Open(id),Owner:entry.Origin));
         }
         host.ApplyExtensions(inspectorChanged);
-        foreach (var old in prior.Values.Except(next.Values))
+        foreach (var old in prior.Values.Except(next.Values).Reverse())
         {
             Retired.Add(new(old));
             old.Dispose();
@@ -342,10 +377,11 @@ internal sealed partial class ExtensionService : IDisposable
     {
         if (closed) return;
         closed=true;
+        s.Changed-=SelectionChanged;
         timer.Stop();active?.Cancel();
         foreach (var watcher in watchers) watcher.Dispose();
         foreach (var slot in slots.Values) slot.Child=null;
-        foreach (var module in modules.Values) module.Dispose();
+        foreach (var module in modules.Values.Reverse()) module.Dispose();
         tools.Clear();
         modules.Clear();
     }

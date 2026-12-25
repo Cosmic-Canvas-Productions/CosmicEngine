@@ -15,7 +15,10 @@ inline constexpr uint32_t groupSize = 64;
 // Count materialized receivers, including independent copies and both
 // faces of a sheet. The immutable chart and sparse page table are shared.
 inline constexpr uint32_t surfaceBytes = 32, lightingBytes = 16, maskBytes = 4, stationaryBytes = 16;
-uint32_t surfaceCount(std::span<const SurfaceAtlas::Range> ranges, const Draw& draw);
+// Standalone draw lists without a material table must conservatively
+// treat every masked draw as a possible cutout.
+uint32_t surfaceCount(std::span<const SurfaceAtlas::Range> ranges, const Draw& draw,
+                      std::span<const SceneMaterial> materials = {});
 
 // Fixed samples consume one bit per lamp, plus the sun and a veto bit.
 bool replayLights(const Lighting& lights);
@@ -27,7 +30,8 @@ struct Reservation {
     uint32_t replayOffset(uint64_t budget, uint32_t maxRange) const;
 };
 Reservation reserve(std::span<const SurfaceAtlas::Range> ranges, std::span<const Draw> draws,
-                    uint32_t current, uint64_t budget, uint32_t maxRange, bool links, bool stationary = false);
+                    uint32_t current, uint64_t budget, uint32_t maxRange, bool links, bool stationary = false,
+                    std::span<const SceneMaterial> materials = {});
 
 // Conservative envelope of every beam from a receiver box. For the sun
 // the far box is a translation and expansion of the receiver. Local lights
@@ -54,6 +58,23 @@ struct LightVolume {
 private:
     glm::vec3 origin{}, axis{};
     float range{}, radius{}, sine{}, cosine{};
+    bool directional{};
+};
+
+// Local pose comparisons cover transforms and shape changes. Material
+// animation can change coverage or radiance with no geometric motion.
+// Only queue submission advances the key of the captured field.
+struct CaptureKey {
+    uint64_t sceneId{}, topology{}, materials{};
+    CaptureKey() = default;
+    explicit CaptureKey(const RenderScene& scene)
+        : sceneId(scene.id()), topology(scene.topologyRevision()), materials(scene.materialRevision()) {}
+    bool sameBindings(const RenderScene& scene) const {
+        return sceneId==scene.id() && topology==scene.topologyRevision();
+    }
+    bool canTrackPoses(const RenderScene& scene) const {
+        return sameBindings(scene) && materials==scene.materialRevision();
+    }
 };
 
 // Independent of the renderer's two in-flight mappings. Only an accepted

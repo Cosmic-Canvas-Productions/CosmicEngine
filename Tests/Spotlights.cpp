@@ -13,6 +13,7 @@
 #include <cmath>
 #include <filesystem>
 #include <iostream>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -33,7 +34,7 @@ void require(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
 }
 
-Model card() {
+Model card(bool projected=false,bool backgroundOnly=false) {
     const std::array<Vertex,4> vertices{{
         {{-2,-2,0},{0,0,1},{0,0}},{{2,-2,0},{0,0,1},{1,0}},
         {{2,2,0},{0,0,1},{1,1}},{{-2,2,0},{0,0,1},{0,1}}}};
@@ -43,7 +44,31 @@ Model card() {
     const std::array<uint8_t,4> surface{128,128,220,0};
     const std::array layers{TextureLayer{{1,color},{1,surface}}};
     const std::array table{opaque(0)};
-    return {sources,layers,table,12};
+    if (!projected) return {sources,layers,table,12};
+    // Keep the working layer deliberately neutral. Only a native image
+    // fetch can produce the expected quadrant colors and half-alpha.
+    auto native=std::make_shared<NativeTextures>();
+    native->layers.resize(2);
+    auto& filter=native->layers[1];
+    filter.active=filter.alpha=true;
+    filter.images[0]=1;
+    native->images.push_back({8192,17,true,[](std::span<uint8_t> rgba) {
+        size_t at{};
+        for (unsigned w=8192,h=17;w||h;w>>=1,h>>=1) {
+            for (unsigned y=0;y<std::max(1u,h);++y) for (unsigned x=0;x<std::max(1u,w);++x) {
+                const bool right=x>=w/2, bottom=y>=h/2;
+                rgba[at++]=uint8_t((right!=bottom)*255);
+                rgba[at++]=uint8_t((!bottom)*255);
+                rgba[at++]=uint8_t(right*255);
+                rgba[at++]=right && !bottom ? uint8_t(128) : uint8_t(255);
+            }
+        }
+        require(at==rgba.size(),"Wrong projected texture mip size");
+    }});
+    const std::array projectedLayers{layers[0],layers[0]};
+    const std::array projectedTable{opaque(0),opaque(1)};
+    return {std::span(sources).first(backgroundOnly ? 0 : sources.size()),projectedLayers,projectedTable,
+            12,{},TexturePlan{0,{},native}};
 }
 
 LinearCapture expose(Renderer& renderer, RenderScene& world, View view, unsigned frames) {
@@ -673,6 +698,272 @@ Images checkpointSeries(RayMode ray, bool local, bool constrained) {
     return result;
 }
 } // namespace
+
+// Compare the offscreen light integrators against independent quadrature.
+// At fixed axial candela, spherical shells and uniform emissive balls
+// have the same integrated irradiance outside their support. A panel
+// must instead respect its orientation and the transformed emitting area.
+void checkExtendedLights(std::string_view mode) {
+    require(mode=="hardware" || mode=="software" || mode=="raster","Unknown emitter backend");
+    auto model=card(true);
+    const auto geometry=model.geometry();
+    const auto programs=shaders(geometry);
+    auto scene=model.createScene();
+    scene->add(0,glm::scale(glm::mat4(1),glm::vec3(.02f)),std::array{0u});
+    RendererOptions opts;
+    opts.validate=true;
+    opts.rays=mode=="raster" ? RayMode::Off : mode=="software" ? RayMode::Software : RayMode::Automatic;
+    opts.path=RenderPath::Visibility;
+    opts.gi=GlobalIllumination::Environment;
+    opts.ambient=AmbientMode::Off;
+    opts.antialiasing=AntiAliasing::Off;
+    opts.multisample=opts.optics=opts.denoise=false;
+    opts.reference={8,0,295};
+    opts.volumetrics=true;
+    opts.pipelineCacheDirectory="SpotlightPipelines";
+    Renderer renderer(target,geometry,programs,opts);
+    View view{{0,0,.2f},{0,0,0},.25f,0};
+    view.lighting.sunLux=view.lighting.skyLux=0;
+    view.lighting.ev100=8;
+    PointLight lamp{{0,0,2},0,glm::vec3(1200),0};
+    view.lighting.points={&lamp,1};
+    const auto channels=[&](bool tracing) {
+        const auto image=expose(renderer,*scene,view,tracing ? 3 : 1);
+        require(image.samples==(tracing ? 24u : 0u),"Missing extended light samples");
+        glm::dvec3 sum(0);
+        for (const auto& rgb:image.rgb) {
+            require(rgb.g>=0 && std::isfinite(rgb.g),"Invalid extended source lighting");
+            sum+=glm::dvec3(rgb.r,rgb.g,rgb.b);
+        }
+        return sum/double(image.rgb.size());
+    };
+    const auto read=[&](bool tracing){return channels(tracing).g;};
+    constexpr int n=256;
+    double expected=0;
+    for (int j=0;j<n;++j) for (int i=0;i<n;++i) {
+        const double a=(2*i+1.)/n-1.,b=(2*j+1.)/n-1.;
+        const double x=a+.25*b,y=.5*b;
+        const double d2=x*x+y*y+4.;
+        expected+=16./(d2*d2);
+    }
+    expected/=n*n;
+    for (bool trace:{false,true}) {
+        if (trace) {
+            if (mode=="raster" || !renderer.canPathTrace()) break;
+            renderer.setPathTracing(true);
+        }
+        lamp={{0,0,2},0,glm::vec3(1200),0};
+        const auto reference=channels(trace);
+        const auto base=reference.g;
+        require(base>0,"No reference illumination");
+        for (auto [decay,ratio]:{std::pair{LightDecay::Constant,4.},std::pair{LightDecay::Linear,2.},
+                               std::pair{LightDecay::Cubic,.5}}) {
+            lamp.emission.decay=decay;
+            const auto response=read(trace)/base;
+            require(std::abs(response-ratio)<.008*ratio,"Incorrect light decay");
+        }
+        lamp.emission={};
+        auto& falloff=lamp.emission.falloff;
+        falloff.decayStart=.5f;
+        require(std::abs(read(trace)/base-.25)<.004,"Decay did not start at the authored distance");
+        falloff.decayStart=3;
+        require(std::abs(read(trace)/base-4)<.035,"Light decayed within its start distance");
+        falloff={0,1,3,1,3,true,false};
+        require(std::abs(read(trace)/base-2)<.02,"Near attenuation did not precede decay");
+        falloff.farEnabled=true;
+        require(std::abs(read(trace)/base-1)<.01,"Overlapping near and far ramps changed");
+        falloff={0,0,0,1,1,false,true};
+        require(read(trace)/base<.0001,"Hard far cutoff leaked illumination");
+        lamp.emission={};
+        lamp.emission.cone=true;
+        require(read(trace)/base<.0001,"A closed cone emitted light");
+        lamp.spot={{0,0,-1},.2f,.2f};
+        require(std::abs(read(trace)/base-1)<.01,"Hard-edged cone lost on-axis energy");
+        auto& controls=lamp.emission.controls;
+        controls.volumetric=false;
+        controls.barnDoors=true;
+        controls.doorAngles={0,.25f,.25f,.25f};
+        const auto half=read(trace)/base;
+        lamp.position.x=.1f;
+        const auto left=read(trace)/base;
+        lamp.position={0,.1f,2};
+        lamp.frame={glm::vec3(0,2,0),glm::vec3(-1,0,0),glm::vec3(0,0,1)};
+        const auto rolled=read(trace)/base;
+        lamp.frame[0]*=-1.f;
+        const auto reflectedDoor=read(trace)/base;
+        lamp.position={.1f,0,2};
+        controls.doorAngles={.25f,.25f,0,.25f};
+        const auto top=read(trace)/base;
+        controls.doorAngles={.25f,.25f,.25f,0};
+        const auto bottom=read(trace)/base;
+        std::cout << "Doors half " << half << " left " << left << " rolled " << rolled
+                  << " mirror " << reflectedDoor << " top " << top << " bottom " << bottom << std::endl;
+        require(std::abs(half-.5)<.012 && left<.0001 && rolled<.0001 && top<.0001 &&
+                std::abs(reflectedDoor-1)<.012 && std::abs(bottom-1)<.012,
+                "Barn door aperture, roll, reflection or surface energy changed");
+        lamp.position={0,0,2};
+        lamp.frame=glm::mat3(1);
+        controls={};
+        lamp.position={.12f,.12f,2};
+        const auto unfiltered=channels(trace);
+        lamp.projectionMaterial=1;
+        const auto red=channels(trace)/unfiltered;
+        lamp.frame[0]*=-1.f;
+        const auto blue=channels(trace)/unfiltered;
+        lamp.frame={glm::vec3(0,2,0),glm::vec3(-1,0,0),glm::vec3(0,0,1)};
+        const auto green=channels(trace)/unfiltered;
+        lamp.frame[0]*=-1.f;
+        const auto translucent=channels(trace)/unfiltered;
+        controls.groundProjection=false;
+        const auto plain=channels(trace)/unfiltered;
+        std::cout << "Projection RGB " << red.r << " " << green.g << " " << blue.b
+                  << " half " << translucent.r << " plain " << plain.r << std::endl;
+        require(glm::length(red-glm::dvec3(1,0,0))<.015 && glm::length(blue-glm::dvec3(0,0,1))<.015 &&
+                glm::length(green-glm::dvec3(0,1,0))<.015 && glm::length(plain-glm::dvec3(1))<.015 &&
+                glm::length(translucent-glm::dvec3(128./255))<.015,
+                "Projected native image, handedness, roll, alpha or surface switch changed");
+        lamp.projectionMaterial=UINT32_MAX;
+        lamp.frame=glm::mat3(1);
+        lamp.position={0,0,2};
+        controls={};
+        lamp.spot.direction={1,0,0};
+        require(read(trace)/base<.0001,"A hard cone emitted outside its axis");
+        lamp.spot.inner=1.7f;
+        lamp.spot.outer=2.5f;
+        require(std::abs(read(trace)/base-1)<.01,"Wide spotlight was clipped");
+        lamp={{0,0,2},0,glm::vec3(300),0};
+        lamp.directional=true;
+        lamp.spot.direction={0,0,-1};
+        require(std::abs(read(trace)/base-1)<.01,"Parallel illumination lost energy");
+        lamp.emission.falloff={0,0,0,1,3,false,true};
+        require(std::abs(read(trace)/base-.5)<.01,"Parallel source lost its axial attenuation");
+        lamp.position.z=4;
+        require(read(trace)/base<.0001,"Parallel cutoff ignored the emitter plane");
+        lamp={{0,0,2},0,glm::vec3(1200),0};
+        if (mode!="raster") {
+            const auto pose=glm::translate(glm::mat4(1),glm::vec3(0,0,.7f));
+            const auto blocker=scene->add(0,glm::scale(pose,glm::vec3(.2f)),std::array{0u});
+            const double blocked=read(trace)/base;
+            lamp.emission.controls.shadowColor={.25f,.5f,.75f};
+            const auto colored=channels(trace)/reference;
+            std::cout << "Occluded RGB " << colored.r << " " << colored.g << " " << colored.b << std::endl;
+            require(glm::length(colored-glm::dvec3(.25,.5,.75))<.018,"Occluded RGB response changed");
+            lamp.emission.shadows=false;
+            const double clear=read(trace)/base;
+            scene->remove(blocker);
+            require(blocked<.0001 && std::abs(clear-1)<.01,"CastShadows did not control occlusion");
+        }
+        lamp.emission={};
+        lamp.sourceRadius=.5f;
+        lamp.emission.shape=LightShape::Sphere;
+        const auto sphere=read(trace)/base;
+        lamp.emission.shape=LightShape::Volume;
+        const auto volume=read(trace)/base;
+        lamp.emission.shape=LightShape::Rectangle;
+        lamp.frame={glm::vec3(2,0,0),glm::vec3(.5f,1,0),glm::vec3(0,0,1)};
+        const auto panel=read(trace)/base;
+        lamp.frame[0].x=-2;
+        const auto mirror=read(trace)/base;
+        lamp.frame[2].z=-1;
+        const auto back=read(trace)/base;
+        lamp.frame=glm::mat3(1);
+        lamp.emission.enabled=false;
+        const auto disabled=read(trace)/base;
+        std::cout << mode << " paths " << trace << " shell " << sphere << " volume " << volume
+                  << " panel " << panel << " mirrored " << mirror << " expected " << expected
+                  << " back " << back << " disabled " << disabled << std::endl;
+        require(std::abs(sphere-1)<.02 && std::abs(volume-1)<.02,"Changed spherical flux");
+        require(std::abs(panel-expected)<.02 && std::abs(mirror-expected)<.02,
+                "Wrong panel shape, shear, reflected scale or normalization");
+        require(back<.0001 && disabled<.0001,"Disabled light or back of a one-sided rectangle emitted");
+
+        // Cross both mask words, every page boundary and the old 8-bit limit.
+        const PointLight dark{{0,0,2},0,glm::vec3(0),0};
+        std::vector<PointLight> lamps(260,dark);
+        constexpr std::array active{31u,32u,63u,64u,127u,128u,255u,256u,259u};
+        for (auto i:active) lamps[i].intensity=glm::vec3(1200.f/float(active.size()));
+        view.lighting.points=lamps;
+        const double pages=read(trace)/base;
+        require(std::abs(pages-1)<.015,"Paged direct lighting lost a source");
+        // Look away from the receiver so only scattering can light this view.
+        const auto previous=view;
+        view=View{{0,0,.2f},{0,0,2},.25f,0};
+        view.lighting=previous.lighting;
+        view.fog.extinction=.5f;
+        view.fog.anisotropy=0;
+        view.fog.falloff=0;
+        view.fog.radius=.5f;
+        lamp={{0,0,-.8f},0,glm::vec3(1200),0};
+        lamp.emission.shadows=false;
+        view.lighting.points={&lamp,1};
+        const auto medium=read(trace);
+        require(medium>0,"No scattered reference illumination");
+        std::ranges::fill(lamps,dark);
+        lamps.back()=lamp;
+        view.lighting.points=lamps;
+        const double last=read(trace)/medium;
+        lamps.back().spot={{0,0,1},.4,.4};
+        lamps.back().emission.controls.fogIntensity=.25f;
+        const auto reduced=read(trace)/medium;
+        lamps.back().emission.controls.volumetric=false;
+        const auto off=read(trace)/medium;
+        std::cout << "Fog adjusted " << reduced << " disabled " << off << std::endl;
+        require(std::abs(reduced-.25)<.015 && off<.0001,"Spot fog amount or visibility switch ignored");
+        auto& projector=lamps.back();
+        projector=lamp;
+        projector.position={.17f,.17f,-.8f};
+        projector.spot={{0,0,1},.45,.45};
+        projector.frame[2]*=-1.f;
+        const auto lit=channels(trace);
+        projector.projectionMaterial=1;
+        projector.emission.controls.groundProjection=false;
+        const auto scattered=channels(trace)/lit;
+        projector=lamp;
+        projector.position.z=1.2f;
+        projector.spot={{0,0,-1},.4,.4};
+        const auto facing=read(trace);
+        projector.emission.controls.frontFacingVolumetric=false;
+        const auto hidden=read(trace);
+        std::cout << "Projection in fog " << scattered.r << " " << scattered.g << " " << scattered.b
+                  << " front " << facing << " hidden " << hidden << std::endl;
+        require(glm::length(scattered-glm::dvec3(1,0,0))<.025 && facing>0 && hidden<.0001*facing,
+                "Projected image or camera-facing beam lost in atmospheric scattering");
+        lamps.back()=lamp;
+        lamps.back().emission.falloff={0,0,0,.2f,.3f,false,true};
+        const double cutoff=read(trace)/medium;
+        std::cout << "Paged direct " << pages << " fog " << medium << " last " << last
+                  << " fog cutoff " << cutoff << std::endl;
+        require(std::abs(last-1)<.025 && cutoff<.0001,"Paged fog lost light or attenuation");
+        view=previous;
+        view.lighting.points={&lamp,1};
+    }
+    if (mode=="raster") {
+        // A light rig can be the first object dropped into an empty level.
+        // Its projection must reach fog without an unrelated mesh.
+        auto background=card(true,true);
+        const auto data=background.geometry();
+        renderer.replaceGeometry(data,shaders(data));
+        scene=background.createScene();
+        view=View{{0,0,.2f},{0,0,2},.25f,0};
+        view.lighting.sunLux=view.lighting.skyLux=0;
+        view.lighting.ev100=8;
+        view.fog.extinction=.5f;
+        view.fog.anisotropy=view.fog.falloff=0;
+        view.fog.radius=.5f;
+        lamp={{.17f,.17f,-.8f},0,glm::vec3(1200),0};
+        lamp.emission.shadows=false;
+        lamp.spot={{0,0,1},.45,.45};
+        lamp.frame[2]*=-1.f;
+        view.lighting.points={&lamp,1};
+        const auto lit=channels(false);
+        lamp.projectionMaterial=1;
+        const auto filtered=channels(false)/lit;
+        std::cout << "Projection without geometry " << filtered.r << " " << filtered.g << " " << filtered.b << std::endl;
+        require(lit.g>0 && glm::length(filtered-glm::dvec3(1,0,0))<.025,
+                "Empty stage lost a projected texture");
+    }
+    require(!Renderer::validationErrors(),"Extended light validation error");
+}
 
 void checkStationaryLights() {
     SDL_SetMainReady();

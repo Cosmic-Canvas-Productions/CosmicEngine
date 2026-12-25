@@ -8,7 +8,7 @@ internal sealed partial class WorldView
     internal uint PathSamples {get;private set;}
     internal bool CanPathTrace=>deviceCanTrace && Loaded && !Failed && !session.State.Playing &&
         SupportsReference;
-    private bool SupportsReference=>Settings.Shading==Shading.Lit && !Settings.Parallel &&
+    private bool SupportsReference=>Settings.Shading==Shading.Lit &&
         !session.Options.Raster && !Settings.Raster;
     private bool deviceCanTrace;
     private uint previousBatch;
@@ -90,7 +90,7 @@ internal sealed partial class WorldView
         {
             // A pending edit, lighting drag or late frame from another
             // camera cannot serve as the real-time side of this shot.
-            bool matched=Settled && !Failed && session.LightPreview==null &&
+            bool matched=Settled && !Failed && session.LightPreview==null && session.EmitterPreview==null &&
                 shownPreview.Object==0 && (PathGoal==0 || HasComparison);
             if (matched) compareVersion=CameraVersion+1;
             else ForgetComparison();

@@ -8,7 +8,7 @@ internal sealed record AgentHealthRow(string Kind,string Id,string Name,string F
 internal sealed record AgentHealthPage(string Snapshot,string Section,string? Project,string? Pin,string? Installation,bool Compatible,
     int Objects,int Resources,int Issues,bool Truncated,int Total,int Offset,int? Next,AgentHealthRow[] Rows);
 internal sealed record AgentRepository(string[] Providers,string? Provider,string? Revision,int Tracked,int Changed,int Total,
-    int Offset,int? Next,HealthIssue[] Findings);
+    int Offset,int? Next,HealthIssue[] Findings,int? Unstaged=null,int? Untracked=null);
 
 internal sealed partial class OrbitAgent
 {
@@ -60,7 +60,7 @@ internal sealed partial class OrbitAgent
     }
 
     [McpServerTool(Name="studio_repository",ReadOnly=true,OpenWorld=false,UseStructuredContent=true)]
-    [Description("List locally approved repository providers, or compare the saved shared files with one provider's tracked paths. No staging, history text, credentials, branches or remote operations.")]
+    [Description("List approved local repository providers or compare ownership against indexed paths. Changed is HEAD versus index. Unstaged and untracked count working-tree changes when the provider supports them. No staging, history text, credentials, branches or remote operations.")]
     public async Task<AgentRepository> Repository(CancellationToken cancellationToken,string? provider=null,int offset=0,int limit=64)
     {
         if (offset<0 || limit is <1 or >128) throw new McpException("Choose a nonnegative offset and 1–128 rows.");
@@ -75,7 +75,8 @@ internal sealed partial class OrbitAgent
             int count=data.Findings.Length;
             if (offset>count) throw new McpException("Offset exceeds the page count.");
             return new(keys,provider,data.Reference,data.Tracked,data.Changes.Length,count,offset,offset+limit<count ? offset+limit : null,
-                data.Findings.Skip(offset).Take(limit).ToArray());
+                data.Findings.Skip(offset).Take(limit).ToArray(),
+                data.WorkingTree?.Count(f=>f.Status!="Untracked"),data.WorkingTree?.Count(f=>f.Status=="Untracked"));
         }
         finally {scanLock.Release();}
     }

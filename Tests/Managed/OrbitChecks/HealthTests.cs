@@ -62,6 +62,21 @@ internal static partial class Checks
         Require(first.Ready && first.Operations.Length==5 && first.Resources.Count(x=>x.Group=="materials")==6 &&
             first.Files.Any(f=>f.Role==FileRole.Private && f.Path=="UserData") && !first.Files.Any(f=>f.Path.Contains("Private.txt")) &&
             first.Files.Any(f=>f.Role==FileRole.Review && f.Path=="Game.notes"),"Classification or compatibility failed.");
+        // Project compatibility inspects the signature only. The runtime
+        // validates bank contents and checksums when it opens the project.
+        Directory.CreateDirectory(Path.GetDirectoryName(game.AudioFile)!);
+        foreach (string tag in new[]{"CAUDIO01","CAUDIO02"})
+        {
+            File.WriteAllBytes(game.AudioFile,Encoding.ASCII.GetBytes(tag));
+            Require(ProjectInspection.Inspect(game.Manifest).Required.Contains("audio"),"Missing audio capability for "+tag);
+        }
+        foreach (string tag in new[]{"CAUDIO00","CAUDIO03","CAUDIO0\u0001","XAUDIO01"})
+        {
+            File.WriteAllBytes(game.AudioFile,Encoding.ASCII.GetBytes(tag));
+            try { ProjectInspection.Inspect(game.Manifest); throw new InvalidOperationException("Accepted unknown bank "+tag); }
+            catch (UnsupportedProject e) when (e.Message.Contains("Game.caudio")) { }
+        }
+        File.Move(game.AudioFile,At("Rejected.bank"));
         string model=At("Assets/Primitives/Shapes.bin");
         File.Move(model,model+".held");
         var broken=Probe("Missing");

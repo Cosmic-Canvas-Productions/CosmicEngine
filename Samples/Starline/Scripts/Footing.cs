@@ -1,43 +1,48 @@
 using Cosmic;
+using System.Numerics;
 using static System.MathF;
+using M=System.Numerics.Matrix4x4;
 
 namespace Starline;
 
-// Boots.cs stores one sample per fixed tick of the grounded leg motions.
-// The game reads this curve once. The renderer evaluates the full rig as usual.
-internal static partial class Footing
+public sealed partial class Transit
 {
-    private static float Sole(float center,float pitch,float lateral,float upright)
+    // Character-specific calibration in ankle-local coordinates. Leave both
+    // names blank on a floating character or a rig without separate feet.
+    [Expose(106)] public string RightAnkle="AnkleR";
+    [Expose(107)] public string LeftAnkle="AnkleL";
+    [Expose(108)] public Vector3 SoleCenter=new(0,-.092f,.047f);
+    [Expose(109,Minimum=0)] public float SoleRadius=.093f;
+    [Expose(110,Minimum=0)] public float DepthRatio=1.49f;
+    [Expose(111,Minimum=0)] public float RimHeight=.007f;
+    [Expose(112,Minimum=0)] public float RimExtra=.019f;
+    private int right,left;
+
+    private void BindFeet(CharacterInfo rig)
     {
-        // Support of the two lower elliptical rings of the boot in the direction
-        // of the deck normal. Axial rotation of the boot is its pitch.
-        float along=1.49f*upright*pitch;
-        float reach=Sqrt(lateral*lateral+along*along);
-        return center*upright-.093f*reach+Min(0,.007f*upright-.019f*reach);
+        right=RightAnkle.Length==0 ? -1 : rig.Bone(RightAnkle);
+        left=LeftAnkle.Length==0 ? -1 : rig.Bone(LeftAnkle);
     }
 
-    public static float Offset(in AnimationSample pose,float lateral,float upright)
+    private float Sole(in M foot,float lateral,float upright)
     {
-        int row;
-        int n=(int)pose.ElapsedTicks;
-        if(pose.From.Clip==0 && pose.To.Clip==3 && pose.FadeTicks==12 && n<12)
-            row=60+n;
-        else if(pose.From.Clip==3 && pose.To.Clip==0 && pose.FadeTicks==26 && n<26)
-        {
-            int start=((int)(pose.From.Tick%60)+60-n)%60;
-            if(start>12) throw new InvalidDataException("A stop must start at a beat or landing");
-            row=72+start*26+n;
-        }
-        else if(pose.To.Clip==3 && !pose.Fading) row=(int)(pose.To.Tick%60);
-        else if(pose.From.Clip==3 && pose.To.Clip==4 && n==0) row=(int)(pose.From.Tick%60);
-        else return .258f*Abs(lateral);
-        var data=Curve.Slice(4*row,4);
-        float right=data[0]/50000f,rp=data[1]/30000f;
-        float left=data[2]/50000f,lp=data[3]/30000f;
-        float level=Min(Sole(right,rp,0,1),Sole(left,lp,0,1));
-        float bank=Min(Sole(right,rp,lateral,upright)-.165f*lateral,
-                       Sole(left,lp,lateral,upright)+.165f*lateral);
-        // Keep the natural gap when neither foot is planted.
+        // Support of two elliptical sole rings along the deck's normal.
+        var center=Vector3.Transform(SoleCenter,foot);
+        float across=foot.M11*lateral+foot.M12*upright;
+        float up=foot.M21*lateral+foot.M22*upright;
+        float along=DepthRatio*(foot.M31*lateral+foot.M32*upright);
+        float reach=Sqrt(across*across+along*along);
+        return center.X*lateral+center.Y*upright-SoleRadius*reach+Min(0,RimHeight*up-RimExtra*reach);
+    }
+
+    private float FootOffset(AnimationControl animation,float lateral,float upright)
+    {
+        if (right<0 && left<0) return 0;
+        var a=animation.Bone(right>=0 ? right : left).Model;
+        var b=left>=0 && right>=0 ? animation.Bone(left).Model : a;
+        float level=Min(Sole(a,0,1),Sole(b,0,1));
+        float bank=Min(Sole(a,lateral,upright),Sole(b,lateral,upright));
+        // Preserve the animator's gap when neither foot is planted.
         return Max(0,level)-bank;
     }
 }

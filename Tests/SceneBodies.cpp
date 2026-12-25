@@ -53,6 +53,13 @@ void roundTrip() {
     for (size_t i=0;i<scene.objects.size();++i)
         check(scene.objects[i].body==again.objects[i].body,"Lost body settings");
     check(again.objects.back().scriptFields==owner.scriptFields,"Lost script fields");
+    // A particle emitter selects a newer scene format without changing the body schema.
+    owner.particles=ParticleComponent(ParticleState{});
+    const auto mixed=scene.encode();
+    const auto restored=Document::decode(mixed);
+    check(mixed.contains(R"("cosmicScene": 8)") && restored.objects.back().body==owner.body &&
+          restored.objects.back().particles==owner.particles,"Body and emitter failed to round-trip together");
+    owner.particles={};
     for (auto& obj : scene.objects) obj.body={};
     const auto version2=scene.encode();
     check(!version2.contains("\"body\"") && Document::decode(version2).encode()==version2,"Legacy encoding changed");
@@ -83,6 +90,86 @@ void roundTrip() {
           !live.world().contains(target) && !live.canUndo(),"Replacement kept the old body index or history");
 }
 
+void advanced() {
+    Document source=roots(5);
+    source.objects[0].name="Dock";
+    source.objects[0].body=BodyComponent(floorShape);
+    source.objects[1].name="Hatch";
+    source.objects[2].name="Scaled visual";
+    source.objects[2].transform.parent=2;
+    source.objects[2].transform.local=glm::scale(pose(1),glm::vec3(3,.25f,2));
+    {
+        const CosmicQuaternion identity{0,0,0,1};
+        CosmicColliderPart parts[]{
+            {COSMIC_BOX,{1,.3f,2},{1,0,0},identity,0,0},
+            {COSMIC_CAPSULE,{.1f,.4f,0},{.5f,.5f,0},{0,0,.70710678f,.70710678f},0,0},
+            {COSMIC_CONVEX_HULL,{},{-1,0,1},identity,4,0}};
+        CosmicVector3 vertices[]{{0,0,0},{1,0,0},{0,1,0},{0,0,1}};
+        CosmicJoint hinge{1,COSMIC_HINGE,0,{-1,0,0},{0,1,0},-.3f,1.1f,.5f,0};
+        CosmicBodyGeometry data{parts,vertices,nullptr,&hinge,3,4,0,1};
+        auto body=bodyDefaults(COSMIC_DYNAMIC,COSMIC_COMPOUND,{});
+        body.geometry=&data;
+        source.objects[1].body=BodyComponent(body);
+        uint32_t indices[]{0,2,1,0,1,3};
+        parts[0]={COSMIC_TRIANGLE_MESH,{},{},identity,4,6};
+        data={parts,vertices,indices,nullptr,1,4,6,0};
+        body=bodyDefaults(COSMIC_STATIC,COSMIC_TRIANGLE_MESH,{});
+        body.geometry=&data;
+        source.objects[3].body=BodyComponent(body);
+        vertices[0].x=100;
+        indices[0]=100;
+        hinge.other=0;
+    }
+    const auto json=source.encode();
+    check(json.contains(R"("cosmicScene": 7)") && json.contains("triangleMesh") &&
+          json.contains("convexHull") && json.contains("hinge"),"New body schema missing");
+    auto loaded=Document::decode(json);
+    check(loaded.encode()==json && loaded.objects[1].body==source.objects[1].body &&
+          loaded.objects[3].body==source.objects[3].body,"Immutable geometry data changed on round trip");
+    auto invalid=[&](std::string from,std::string to) {
+        auto malformed=json;
+        malformed.replace(malformed.find(from),from.size(),to);
+        reject<std::exception>([&]{ (void)Document::decode(malformed); });
+    };
+    invalid(R"("cosmicScene": 7)",R"("cosmicScene": 6)");
+    invalid(R"("other": "1")",R"("other": "2")");
+    invalid(R"("other": "1")",R"("other": "5")");
+    invalid(R"("other": "1")",R"("other": "50")");
+    invalid(R"("type": "hinge")",R"("type": "fixed")");
+    invalid(R"("type": "convexHull")",R"("type": "triangleMesh")");
+    Session scene(std::move(loaded));
+    const auto find=[&](ObjectId id){return scene.world().find(id);};
+    const auto linked=[&](ObjectId id,ObjectId target) {
+        const auto joints=scene.document().objects[find(id).slot].body.joints();
+        return joints.size()==1 && joints[0].other==target;
+    };
+    auto initial=scene.revision();
+    reject([&]{scene.erase(initial,find(1));});
+    reject([&]{scene.setBodies(initial,std::array{BodyEdit{find(1),{}}});});
+    check(initial==scene.revision() && !scene.canUndo(),"Broken link changed the document");
+    scene.setBodies(initial,std::array{BodyEdit{find(1),{}},BodyEdit{find(2),BodyComponent(sphere)}});
+    scene.undo(scene.revision());
+    check(linked(2,1) && scene.bodyCount()==3,"Undo failed to restore a pair of linked bodies");
+    auto copies=scene.editBranches(scene.revision(),std::array{find(2),find(1)},true);
+    check(linked(copies[0],copies[1]),"Duplicating a linked selection retained a stale joint target");
+    scene.undo(scene.revision());
+    scene.redo(scene.revision());
+    check(linked(copies[0],copies[1]),"History lost the copied joint link");
+    auto prefab=scene.capturePrefab(scene.revision(),find(2),{{std::byte{1}},{std::byte{2}},"Hatch"});
+    auto bytes=prefab.encode();
+    check(bytes.contains(R"("cosmicPrefab": 4)") && prefab.inputs().size()==1,"Prefab lost the external joint input");
+    const auto asset=Prefab::decode(bytes);
+    const auto target=std::array{find(4)};
+    const std::array place{PrefabPlacement{{},target,pose(10)}};
+    const auto copy=scene.instantiate(scene.revision(),asset,place);
+    check(linked(copy.first,4),"Prefab joint was not rebound to its chosen input");
+    const auto none=std::array{find(5)};
+    reject([&]{scene.instantiate(scene.revision(),asset,std::array{PrefabPlacement{{},none}});});
+    scene.editBranches(scene.revision(),std::array{find(4),find(copy.first)},false);
+    scene.undo(scene.revision());
+    check(linked(copy.first,4),"Undoing a linked erase lost its joint");
+}
+
 void invalidData() {
     auto parse=[](std::string value,uint32_t version=3) {
         return Document::decode("{\"cosmicScene\":"+std::to_string(version)+
@@ -91,10 +178,16 @@ void invalidData() {
     };
     const std::string part=R"({"motion":"dynamic","collider":{"type":"sphere","radius":0.25})";
     auto normal=parse(part+"}");
+    const auto expanded=parse(part+R"(,"layer":31,"mask":4294967295,"sensor":true,"continuous":true})",7);
+    const auto* gate=expanded.objects[0].body.get();
+    check(gate && gate->layer==31 && gate->mask==UINT32_MAX && gate->flags==(COSMIC_SENSOR|COSMIC_CONTINUOUS),
+          "Version 7 lost high layers or swept sensors");
+    reject<std::exception>([&]{ parse(part+R"(,"layer":32})",7); });
+    reject<std::exception>([&]{ parse(part+R"(,"mask":4294967296})",7); });
     check(normal.objects[0].body==BodyComponent(sphere),"Incorrect body defaults");
-    for (auto version : {4u,5u})
+    for (auto version : {4u,5u,6u,7u,8u})
         check(parse(part+"}",version).objects[0].body==BodyComponent(sphere),"Later versions changed body defaults");
-    for (auto version : {1u,2u,6u}) reject<std::exception>([&]{ parse(part+"}",version); });
+    for (auto version : {1u,2u,UINT32_MAX}) reject<std::exception>([&]{ parse(part+"}",version); });
     for (auto key : {R"("sensor":1)",R"("sensor":true,"continuous":true)",R"("motion":"static")",
                      R"("friction":null)",R"("layer":8)",R"("mask":-1)",R"("mask":1.5)",R"("mask":256)",
                      R"("mass":0)",R"("mass":1e9)",R"("linearVelocity":[999,999,0])",R"("angularVelocity":[0,0])",
@@ -297,6 +390,7 @@ void limits() {
 int main() {
     try {
         roundTrip();
+        advanced();
         invalidData();
         edits();
         playMembership();

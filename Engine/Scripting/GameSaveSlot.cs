@@ -46,6 +46,21 @@ public sealed class GameSaveSlot
     public Guid GameId { get; }
     public uint Slot { get; }
     public SaveLimits Limits { get; }
+    public string DirectoryPath=>root;
+
+    /// <summary>Open an isolated profile beneath a trusted save root. Existing unnamed slots stay in the root.</summary>
+    public static GameSaveSlot OpenProfile(string root,string profile,Guid gameId,uint slot,SaveLimits? limits=null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(root);
+        ArgumentException.ThrowIfNullOrWhiteSpace(profile);
+        if (profile.Length>48 || profile.Any(c=>c is not (>= 'a' and <= 'z' or >= '0' and <= '9' or '-' or '_')))
+            throw new ArgumentException("Use 1–48 lowercase letters, digits, hyphens or underscores for a profile",nameof(profile));
+        var result=new GameSaveSlot(Path.Combine(root,"profile-"+profile),gameId,slot,limits);
+        var directory=Directory.CreateDirectory(result.DirectoryPath);
+        if ((directory.Attributes&FileAttributes.ReparsePoint)!=0)
+            throw new IOException("A checkpoint profile must be an ordinary local directory");
+        return result;
+    }
 
     public GameSaveSlot(string root, Guid gameId, uint slot, SaveLimits? limits = null)
     {

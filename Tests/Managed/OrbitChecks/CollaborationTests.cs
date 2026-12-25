@@ -24,10 +24,15 @@ internal static partial class Checks
         {
             var names=await read.Tools();
             read.Save("Discovery",names);
-            Require(names.Contains("scene_status") && names.Contains("studio_propose") && !names.Intersect(new[]{
+            Require(names.Contains("scene_status") && names.Contains("studio_propose") &&
+                names.Contains("scene_environment") && names.Contains("studio_propose_scene") && !names.Intersect(new[]{
+                "scene_set_environment","scene_set_light_profile",
                 "studio_build_scripts","studio_editor_source","scene_position","play_begin","studio_save","studio_export_game",
                 "studio_package_apply","studio_package_activate","studio_workspace","studio_write_script"}).Any(),"Read-only discovery.");
             string revision=await read.Revision();
+            await read.Call("scene_environment",new{revision});
+            await read.Call("scene_set_environment",new{revision,values=new{sunLux=123}},true);
+            await read.Call("scene_set_light_profile",new{revision,id="19",innerRadians=.1f,outerRadians=.5f,moving=true},true);
             await read.Call("scene_position",new{revision,id="13",x=1,y=2,z=3},true);
             await read.Call("studio_package_activate",new{id="no.access"},true);
             Require(await read.Revision()==revision,"A disabled tool mutated the scene.");
@@ -157,6 +162,26 @@ internal static partial class Checks
             "Decision missing from the journal.");
         Pass("Approval only in Studio, exact Activity entry, grouped local Undo");
 
+        var proposedAt=await a.Revision();
+        await a.Call("studio_propose_scene",new{revision=proposedAt,
+            changes=new[]{new{id="13",materials=new[]{new{slot=0,id="9999999"}}}}},true);
+        var sceneTicket=await a.Call("studio_propose_scene",new
+        {
+            revision=proposedAt,
+            changes=new object[]
+            {
+                new{id="13",rotationDegrees=new[]{10f,20f,30f},materials=new[]{new{slot=0,id="9"}}},
+                new{id="19",lightProfile=new{innerRadians=.2f,outerRadians=.4f,moving=true}}
+            },
+            environment=new{sunLux=321f,skyTint=new[]{.5f,.2f,.9f}}
+        });
+        Require(sceneTicket.GetProperty("changes").GetArrayLength()>=5 && await a.Revision()==proposedAt,
+            "Mixed review missing details or mutated the document.");
+        a.Save("SceneProposal",sceneTicket);
+        Send("Mixed");
+        await Wait("MixedReviewed");
+        Pass("Reviewed rotation, material, spotlight and environment in one undoable edit");
+
         string before=await a.Revision();
         var copy=await a.Call("studio_branches",new{revision=before,operation="duplicate",ids=new[]{"13","14"}});
         Require(copy.GetProperty("ids").GetArrayLength()==2,"Branch duplication failed.");
@@ -173,7 +198,10 @@ internal static partial class Checks
         var renamed=await a.Call("studio_rename_level",new{revision=StringOf(registered,"revision"),version=StringOf(registered,"version"),
             name="Crossing",id=levelId});
         version=StringOf(renamed,"version");
+        await a.Call("studio_propose_scene",new{revision=StringOf(renamed,"revision"),environment=new{skyLux=1234}});
         var open=await a.Call("studio_open_level",new{revision=StringOf(renamed,"revision"),version,id=levelId});
+        Send("LevelChanged");
+        await Wait("LevelProposalExpired");
         await a.Call("scene_create",new{revision=StringOf(open,"revision"),name="Survey record"});
         await a.Call("studio_save_level",new{revision=await a.Revision(),version,id=levelId,savedDigest="stale"},true);
         var saved=await a.Call("studio_save_level",new{revision=await a.Revision(),version,id=levelId,savedDigest=StringOf(open,"savedDigest")});
@@ -270,7 +298,8 @@ internal static partial class Checks
         var reduced=await a.Tools();
         a.Save("AfterRevoke",reduced);
         Require(reduced.Contains("scene_status") && !reduced.Any(t=>t is "studio_export_game" or "studio_editor_source"
-            or "scene_position" or "studio_workspace_tool"),"Refreshed discovery exposed revoked tools.");
+            or "scene_position" or "scene_set_environment" or "scene_set_light_profile" or "studio_propose" or
+                "studio_propose_scene" or "studio_workspace_tool"),"Refreshed discovery exposed revoked tools.");
         await a.Call("studio_export_game",export,true);
         await a.Call("studio_editor_status",reject:true);
         await a.Call("scene_position",new{revision=await a.Revision(),id="13",x=0,y=0,z=0},true);

@@ -52,7 +52,34 @@ void applyFilm(inout SurfaceBRDF s, float3 face, float coverage) {
 
 float topCosine(SurfaceBRDF s, float3 l) {
     float c = dot(s.n, l);
+    if (s.clear.amount > 0) c = max(c,dot(s.clear.normal,l));
     return s.wet > 0 ? max(c, dot(s.coat, l)) : c;
+}
+
+// KHR_materials_clearcoat uses a fixed 1.5 top interface and view-angle
+// Schlick weighting for the whole layer, including the base emission.
+float clearWeight(SurfaceLayer layer, float3 view) {
+    float c = 1-saturate(abs(dot(layer.normal,view)));
+    return layer.amount * (0.04+0.96*c*c*c*c*c);
+}
+
+SurfaceBRDF clearLobe(SurfaceBRDF s) {
+    s.n = s.clear.normal;
+    s.nv = max(0.0001,saturate(dot(s.n,s.v)));
+    float alpha = s.clear.rough*s.clear.rough;
+    s.alphaSquared = alpha*alpha;
+    s.edgeLoss = 0;
+    s.dielectric = 0;
+    s.f0 = 1; // The layer's own Fresnel factor is already in clearWeight.
+    s.diffuse = 0;
+    s.weave = 0;
+    s.wet = 0;
+    s.clear = (SurfaceLayer)0;
+    return s;
+}
+
+float clearAlbedo(SurfaceBRDF s) {
+    return 1-ggxResponse(saturate(dot(s.clear.normal,s.v)),s.clear.rough).x;
 }
 
 float4 filmResponse(float cosine) {
@@ -87,6 +114,8 @@ SurfaceBRDF coatLobe(SurfaceBRDF s) {
     s.n = s.coat;
     s.nv = max(0.0001, saturate(dot(s.n, s.v)));
     s.alphaSquared = filmAlphaSquared();
+    s.clear.anisotropy = 0;
+    s.clear.retroreflection = 0;
     s.wet = 0;
     return s;
 }

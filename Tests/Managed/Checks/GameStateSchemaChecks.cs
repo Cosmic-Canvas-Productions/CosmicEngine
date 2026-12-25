@@ -14,11 +14,14 @@ internal static partial class LevelChecks
     private enum Shape { Number, MissingContract, Pointer, Handle, Reference, Generic, Duplicate, InvalidId, ZeroVersion,
         PrivateField, StaticField, NoId, RepeatedField, TooManyFields, BadFieldType, EditableField }
 
-    private static MemoryStream MakeSchema(Shape shape,int count,int size)
+    private static MemoryStream MakeSchema(Shape shape,int count,int size,GameStateLimitsAttribute? limits)
     {
         var assembly=new PersistedAssemblyBuilder(new AssemblyName("Game_"+Guid.NewGuid().ToString("N")),
             typeof(object).Assembly);
         var module=assembly.DefineDynamicModule("Test");
+        if (limits!=null)
+            assembly.SetCustomAttribute(new CustomAttributeBuilder(typeof(GameStateLimitsAttribute)
+                .GetConstructor([typeof(int),typeof(int),typeof(int)])!,[limits.MaxTypes,limits.MaxValueBytes,limits.MaxTotalBytes]));
         var attribute=typeof(GameStateAttribute).GetConstructor([typeof(uint)])!;
         for (int i=0;i<count;++i)
         {
@@ -80,9 +83,10 @@ internal static partial class LevelChecks
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static WeakReference TestSchema(string scene,Shape shape,int count,int size,string? expected)
+    private static WeakReference TestSchema(string scene,Shape shape,int count,int size,string? expected,
+        GameStateLimitsAttribute? limits=null)
     {
-        using var stream=MakeSchema(shape,count,size);
+        using var stream=MakeSchema(shape,count,size,limits);
         var loader=new AssemblyLoadContext("schema",isCollectible:true);
         try
         {
@@ -157,6 +161,12 @@ internal static partial class LevelChecks
         images.Add(TestSchema(scene,Shape.Number,1,16385,"exceeds 16384"));
         images.Add(TestSchema(scene,Shape.Number,17,16384,"exceeds 262144"));
         images.Add(TestSchema(scene,Shape.Number,257,4,"More than 256"));
+        images.Add(TestSchema(scene,Shape.Number,1,16,"Game state limits",new(0)));
+        images.Add(TestSchema(scene,Shape.Number,1,16,"Game state limits",new(maxValueBytes:65536)));
+        images.Add(TestSchema(scene,Shape.Number,1,16,"Game state limits",new(maxTotalBytes:64*1024*1024+1)));
+        images.Add(TestSchema(scene,Shape.Number,2,16,"exceeds 31",new(maxTotalBytes:31)));
+        images.Add(TestSchema(scene,Shape.Number,1,65535,null,new(maxValueBytes:65535)));
+        images.Add(TestSchema(scene,Shape.Number,257,1024,null,new(257,1024,257*1024)));
         foreach (Shape bad in new[]{Shape.PrivateField,Shape.StaticField,Shape.NoId,Shape.RepeatedField,Shape.TooManyFields})
             images.Add(TestSchema(scene,bad,1,16,"Invalid observed game value"));
         images.Add(TestSchema(scene,Shape.BadFieldType,1,16,"Unsupported observed game value"));

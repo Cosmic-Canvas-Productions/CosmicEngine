@@ -21,7 +21,8 @@ internal static class McpChecks
         {
             "scene_set_bodies", "play_pools", "play_physics", "play_raycast", "play_query_shapes", "play_test_moves", "play_trace_capsule",
             "scene_physics_settings", "scene_set_physics_settings",
-            "scene_status", "scene_list", "scene_get", "scene_script_types", "scene_script_fields",
+            "scene_environment", "scene_set_environment", "scene_set_light_profile",
+            "scene_status", "scene_list", "scene_get", "scene_script_types", "scene_script_fields", "scene_review_scripts",
             "scene_asset_users", "scene_bounds", "scene_create", "scene_create_batch", "scene_group", "scene_duplicate", "scene_components",
             "scene_select", "scene_position", "scene_reparent", "scene_transform_batch", "scene_scripts", "scene_rename",
             "scene_delete", "scene_undo", "scene_redo", "play_begin", "play_step", "play_end"
@@ -447,6 +448,39 @@ internal static class McpChecks
         var components = (await Call("scene_get", new() { ["id"] = id })).GetProperty("objects")[0].GetProperty("components");
         Check(components.GetProperty("mesh").GetProperty("materials")[0].GetString() == "303" &&
               components.GetProperty("light").GetProperty("range").GetSingle() == 6, "Component output mismatch");
+        revision = Stamp(await Call("scene_set_light_profile", new()
+        {
+            ["revision"] = revision, ["id"] = id, ["innerRadians"] = .2f, ["outerRadians"] = .45f, ["moving"] = true
+        }));
+        revision = Stamp(await Call("scene_components", new()
+        {
+            ["revision"] = revision, ["id"] = id, ["components"] = Parts(.2f)
+        }));
+        var spot = (await Call("scene_get",new() { ["id"] = id })).GetProperty("objects")[0]
+            .GetProperty("components").GetProperty("light").GetProperty("profile");
+        Check(spot.GetProperty("moving").GetBoolean() && spot.GetProperty("innerRadians").GetSingle()==.2f &&
+              spot.GetProperty("outerRadians").GetSingle()==.45f,"Changing a component lost its spotlight profile");
+        var env = await Call("scene_environment",new() { ["revision"] = revision });
+        var sky = env.GetProperty("settings").GetProperty("skyLux").GetSingle();
+        revision = Stamp(await Call("scene_set_environment",new()
+        {
+            ["revision"] = revision, ["values"] = new { sunLux=456f, toneMap="AgX", skyTint=new[] {.3f,.6f,.2f} }
+        }));
+        var changedEnv = await Call("scene_environment",new() { ["revision"] = revision });
+        var settings = changedEnv.GetProperty("settings");
+        Check(changedEnv.GetProperty("saved").GetBoolean() && settings.GetProperty("sunLux").GetSingle()==456 &&
+            settings.GetProperty("toneMap").GetString()=="AgX" && settings.GetProperty("skyLux").GetSingle()==sky &&
+            settings.GetProperty("skyTint")[1].GetSingle()==.6f,"Sparse MCP environment edit lost values");
+        foreach (object invalid in new object[] { new {sunLux=-1}, new {skyTint=new[]{1f,2f}}, new {sunLux=2,unknown=1} })
+            Check((await Send("scene_set_environment",new() { ["revision"]=revision,["values"]=invalid })).IsError==true
+               && Stamp(await Call("scene_status"))==revision,"Invalid environment changed the revision");
+        revision = Stamp(await Call("scene_set_environment",new() { ["revision"]=revision, ["reset"]=true }));
+        Check(!(await Call("scene_environment",new() { ["revision"]=revision })).GetProperty("saved").GetBoolean(),
+            "Environment reset retained authored settings");
+        revision = Stamp(await Call("scene_undo",new() { ["revision"]=revision }));
+        Check((await Call("scene_environment",new() { ["revision"]=revision })).GetProperty("settings").GetProperty("sunLux").GetSingle()==456,
+            "Undo did not restore the authored environment");
+        revision = Stamp(await Call("scene_undo",new() { ["revision"]=revision }));
         revision = Stamp(await Call("scene_components", new()
         {
             ["revision"] = revision, ["id"] = id, ["components"] = empty
@@ -493,7 +527,8 @@ internal static class McpChecks
             Check(obj.Scripts.SequenceEqual([1002UL]) && obj.Parent == 1 && obj.Local.M42 == 3 &&
                   restored.Find(2).Local.M42 == 1, "MCP save lost edits or persisted preview motion");
             Check(obj.Mesh?.Asset == 202 && obj.Mesh.Materials.SequenceEqual([303UL]) &&
-                  obj.Camera?.VerticalFovRadians == .9f && obj.Light?.Radius == .1f && restored.State.Count == 5,
+                   obj.Camera?.VerticalFovRadians == .9f && obj.Light?.Radius == .2f &&
+                   obj.LightProfile == new LightSettings(.2f,.45f,true) && restored.State.Count == 5,
                   "Saved mesh, camera, light or copy undo changed");
         }
         finally { File.Delete(copy); }

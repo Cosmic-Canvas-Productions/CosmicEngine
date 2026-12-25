@@ -7,6 +7,8 @@ internal sealed record Options(string Scene, string? Catalog, string? Library, s
     string? Bindings, string? Saves, string? Cache, string? Check, bool Stdio, bool Validation, bool Raster)
 {
     internal GameWorkspace? Workspace { get; init; }
+    internal string AssetsDirectory=>Path.GetDirectoryName(Path.GetFullPath(Library ?? Catalog ?? Scene))
+        ?? throw new InvalidDataException("A graphics asset directory is required");
     internal bool TrustEditorCode {get;init;}
     internal bool Advanced {get;init;}
     internal bool Safe {get;init;}

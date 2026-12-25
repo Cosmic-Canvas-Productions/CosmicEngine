@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import namedtuple
 import datetime
 import json
 import mmap
@@ -17,12 +18,60 @@ import uuid
 from measurements import digest, require
 
 ROOT = Path(__file__).resolve().parents[2]
-HEADER = struct.Struct("<8sIIQQ")
-SLOT = struct.Struct("<9QII24sQ")
-HISTORY, PINS, SIZE = 256, 24, 65536
-MAGIC = b"CEFAIL01"
-PHASES = ("", "started", "completed", "failed", "sample", "warning", "error", "submitted",
-          "deviceLost", "adapter", "driver", "retry", "subframe")
+
+
+def load_layout():
+    """Use the native writer's field list, including its order and phase labels."""
+    formats = {"Tag": "8s", "ProcessId": "I", "uint32_t": "I", "Counter": "Q",
+               "uint64_t": "Q", "Phase": "I", "Label": "24s"}
+    phases, layout, structures = [""], None, {}
+    block, fields = None, []
+    source = ROOT / "Engine/Core/FailureLayout.inc"
+    for line in source.read_text(encoding="ascii").splitlines():
+        if not line or line.startswith(("//", "#")):
+            continue
+        match = re.fullmatch(r"COSMIC_JOURNAL_([A-Z]+)\(([a-zA-Z0-9_,]*)\)", line)
+        require(match is not None, "Malformed journal layout")
+        command, values = match.groups()
+        args = values.split(",")
+        if command == "PHASE":
+            phases.append(args[1])
+        elif command == "LAYOUT":
+            magic, size, capacity, pins, counters = args
+            layout = magic.encode(), int(size), int(capacity), int(pins), counters.encode()
+        elif command == "BEGIN":
+            require(block is None and values not in structures, "Invalid journal type")
+            block, fields = values, []
+        elif command == "FIELD":
+            kind, name = args
+            if kind in structures:
+                fields.extend(structures[kind])
+            else:
+                fields.append((name, formats[kind]))
+        elif command == "END":
+            require(block and fields and len(dict(fields)) == len(fields), "Invalid journal fields")
+            structures[block] = fields
+            block = None
+        else:
+            raise ValueError("Unknown journal layout declaration")
+    require(layout and not block and len(set(phases)) == len(phases), "Incomplete journal layout")
+    return layout, tuple(phases), structures
+
+
+(MAGIC, SIZE, HISTORY, PINS, COUNTER_MAGIC), PHASES, FIELDS = load_layout()
+
+
+def wire(name):
+    fields = FIELDS[name]
+    return (struct.Struct("<" + "".join(fmt for _, fmt in fields)),
+            namedtuple(name, [key for key, _ in fields]))
+
+
+HEADER, Header = wire("Header")
+SLOT, Slot = wire("Slot")
+COUNTERS, Counters = wire("Counters")
+COUNTER_OFFSET = HEADER.size + (HISTORY + PINS * 4) * SLOT.size
+require(COUNTER_OFFSET + COUNTERS.size <= SIZE, "Journal exceeds its shared mapping")
 LOG_PHASES = ("none", "bind", "start", "ready", "fixedUpdate", "stop", "dispose", "commit",
               "physics", "afterPhysics", "gameUI")
 KINDS = frozenset(("frame render fixed gameplay batch dispatchDelay worker join playerRun rendererSetup renderStage pipeline pipelineJob "
@@ -30,7 +79,7 @@ KINDS = frozenset(("frame render fixed gameplay batch dispatchDelay worker join 
                    "allocatorReserved driverLocal driverBudget workingSet privateCommit managedAllocation "
                    "assetBytes uploadBytes retainedAssets assetPeak assetReuse resourceBytes engine").split())
 BYTES = frozenset(("allocatorActive allocatorReserved driverLocal driverBudget workingSet privateCommit "
-                   "managedAllocation assetBytes uploadBytes retainedAssets assetPeak assetReuse").split())
+                   "managedAllocation assetBytes uploadBytes retainedAssets assetPeak assetReuse resourceBytes").split())
 FILES = ("CosmicNative.dll", "CosmicPhysics.dll", "Cosmic.dll", "Cosmic.Player.dll", "Game.cosmicbuild",
          "Cosmic.Studio.dll", "Cosmic.Tools.dll", "Cosmic.MCP.dll", "Cosmic.Authoring.dll")
 EXCEPTIONS = {0xC0000005: "accessViolation", 0xC0000409: "failFast", 0xC00000FD: "stackOverflow",
@@ -38,31 +87,34 @@ EXCEPTIONS = {0xC0000005: "accessViolation", 0xC0000409: "failFast", 0xC00000FD:
 
 
 def parse_slot(blob, index, published):
-    values = SLOT.unpack_from(blob, HEADER.size + SLOT.size * index)
-    seq, ns, session, frame, tick, world, submission, value, duration, phase, thread, name, commit = values
-    if not (0 < seq == commit <= published and 0 < phase < len(PHASES) and thread):
+    slot = Slot(*SLOT.unpack_from(blob, HEADER.size + SLOT.size * index))
+    seq, phase = slot.sequence, slot.phase
+    if not (0 < seq == slot.commit <= published and 0 < phase < len(PHASES) and slot.thread):
         return None
     if index < HISTORY and (index != (seq - 1) % HISTORY or published - seq >= HISTORY):
         return None
     try:
-        kind = name.rstrip(b"\0").decode("ascii")
+        kind = slot.name.rstrip(b"\0").decode("ascii")
     except UnicodeError:
         return None
     if kind not in KINDS:
         return None
-    event = dict(sequence=str(seq), atNs=ns, session=str(session), frame=str(frame), tick=str(tick),
-                 world=str(world), submission=str(submission), thread=thread, kind=kind, phase=PHASES[phase])
+    phase = PHASES[phase]
+    event = dict(sequence=str(seq), atNs=slot.time, session=str(slot.session), frame=str(slot.frame),
+                 tick=str(slot.tick), world=str(slot.world), submission=str(slot.submission),
+                 thread=slot.thread, kind=kind, phase=phase)
+    value, duration = slot.value, slot.duration
     if duration:
         event["durationNs"] = duration
-    if phase in (5, 6):
+    if phase in ("warning", "error"):
         event["source"] = LOG_PHASES[value] if value < len(LOG_PHASES) else "unknown"
-    elif phase == 9:
+    elif phase == "adapter":
         event.update(vendorId=value >> 32, deviceId=value & 0xFFFFFFFF)
-    elif phase == 10:
+    elif phase == "driver":
         event["driverVersion"] = value
-    elif phase == 8:
+    elif phase == "deviceLost":
         event["recordingSubmission"] = str(value)
-    elif phase == 4:
+    elif phase == "sample":
         event["value"] = value
         event["unit"] = "bytes" if kind in BYTES else "ns"
     elif value:
@@ -74,7 +126,9 @@ def parse(blob, pid):
     """The child is gone. Reject uncommitted slots and unrelated writers."""
     if len(blob) != SIZE:
         return {"available": False, "reason": "badSize"}
-    magic, owner, capacity, published, skipped = HEADER.unpack_from(blob)
+    header = Header(*HEADER.unpack_from(blob))
+    magic, owner, capacity = header.signature, header.process, header.capacity
+    published, skipped = header.published, header.skipped
     if magic != MAGIC or capacity != HISTORY:
         return {"available": False, "reason": "badHeader"}
     if not owner:
@@ -103,7 +157,12 @@ def parse(blob, pid):
         elif e["phase"] in ("completed", "failed", "retry", "subframe") and active.get(key):
             active[key].pop()
     open_scopes = sorted((e for entries in active.values() for e in entries), key=lambda e: int(e["sequence"]))
+    counters = Counters(*COUNTERS.unpack_from(blob, COUNTER_OFFSET))
+    extended = counters.signature == COUNTER_MAGIC
     return {"available": True, "published": str(published), "skippedBusy": str(skipped),
+            "skippedGpuPass": str(counters.skippedGpuPass) if extended else None,
+            "managedEntry": bool(counters.managedEntry) if extended else None,
+            "submitted": "submitted" in last, "capacity": HISTORY,
             "expired": str(max(0, published - HISTORY)), "invalidSlots": min(HISTORY, published) - len(rows),
             "last": last, "renderer": renderer, "unmatchedStarts": open_scopes[-12:], "recent": rows[-64:]}
 

@@ -102,6 +102,18 @@ internal static class ContentChecks
         Check(extent.Bounds == new VisualBounds(new(-1,-1,0),new(1,1,0),2,1) &&
               extent.Fit is { } plate && plate.HalfExtents==new System.Numerics.Vector3(1,1,.01f),
               "Cooked bounds or planar thickness diverged");
+        var surface=cooked.FitCollider(cooked.State.Revision,root,CollisionFitKind.TriangleMesh);
+        var boxes=cooked.FitCollider(cooked.State.Revision,root,CollisionFitKind.CompoundBoxes);
+        Check(surface.Shape.Indices.Length==3 && surface.Shape.Vertices.Length==3 &&
+              surface.Bounds==extent.Bounds && surface.Sources.SequenceEqual([root+1]) &&
+              boxes.Shape.Parts.Length==1 && boxes.Shape.Parts[0].Shape.Size.Z==.01f,
+              "Indexed surface or per-visual box lost its source placement");
+        cooked.Transform(cooked.State.Revision,root+1,root,System.Numerics.Matrix4x4.CreateScale(-2,1,1));
+        var mirrored=cooked.FitCollider(cooked.State.Revision,root,CollisionFitKind.TriangleMesh);
+        Check(mirrored.Shape.Indices[1]==surface.Shape.Indices[2] &&
+              mirrored.Shape.Indices[2]==surface.Shape.Indices[1] && mirrored.Bounds.Maximum.X==2,
+              "Baking a mirrored visual lost front-face winding");
+        cooked.Undo(cooked.State.Revision);
         cooked.Undo(cooked.State.Revision);
         var mesh = game.Origin(AssetKind.Mesh, 1);
         var paint = game.Origin(AssetKind.Material, 1);
@@ -162,11 +174,23 @@ internal static class ContentChecks
         game.SetScripts(game.State.Revision, 1, [1002UL]);
         game.SaveNew(game.State.Revision, files.Playable);
         game.Play(game.State.Revision);
-        await Rejected(game.ReloadAssetsAsync(game.State.Revision), "Reload entered the play world");
+        // A temporary art preview may refresh pixels, never the active
+        // catalog layout, simulation clock, or editable revision's artwork.
+        File.WriteAllBytes(files.Texture, Red);
+        await game.ReloadAssetsAsync(game.State.Revision);
+        var live=game.State;
+        Check(live.Playing && live.RunTick==0 && game.Library.Digest==original.Digest,
+              "Preview changed the authored library or advanced the clock");
+        File.Copy(files.Extended,files.Recipe,true);
+        await Rejected(game.ReloadAssetsAsync(live.Revision),"A live reload changed the catalog layout");
+        Check(game.State==live && game.Library.Digest==original.Digest,"Failed reload changed the play session");
+        File.WriteAllText(files.Recipe,recipe);
         game.Advance(game.State.Revision, 60);
         Check(MathF.Abs(game.Find(1).Local.M42 - .25f) < 1e-6f, "Script did not drive imported object");
         game.Stop(game.State.Revision);
-        Check(game.Find(1).Local.M42 == 0, "Simulation altered authored program");
+        Check(game.Find(1).Local.M42 == 0 && game.Library.Digest==original.Digest,
+              "Play changed the authored program or retained preview artwork");
+        File.WriteAllBytes(files.Texture,Blue);
     }
 
     private static async Task Agent(Files files, string host, bool preview)
@@ -256,9 +280,11 @@ internal static class ContentChecks
         var play = await Call("play_begin", new() { ["revision"] = current });
         var step = await Call("play_step", new() { ["revision"] = play.GetProperty("revision"), ["ticks"] = 60 });
         string moving = await Image(step.GetProperty("revision").GetString()!, "Moving");
-        Check((await Send("scene_reload_assets", new() { ["revision"] = step.GetProperty("revision") })).IsError == true,
-              "Imported library changed under playback");
-        var stopped = await Call("play_end", new() { ["revision"] = step.GetProperty("revision") });
+        File.WriteAllBytes(files.Texture,Blue);
+        var live = await Call("scene_reload_assets", new() { ["revision"] = step.GetProperty("revision") });
+        string temporary = await Image(live.GetProperty("revision").GetString()!, "Preview");
+        if (preview) Check(temporary!=moving && temporary!=initial,"Moving preview retained the old texture or lost its pose");
+        var stopped = await Call("play_end", new() { ["revision"] = live.GetProperty("revision") });
         string restored = await Image(stopped.GetProperty("revision").GetString()!, "Restored", true);
         if (preview) Check(initial == kept && red != initial && red != moving && red == restored,
                            "Stale asset, lost script pose or wrong edit state in frozen preview");
@@ -293,11 +319,15 @@ internal static class ContentChecks
               mesh.GetProperty("materials")[0].GetString() == "2", "Missing default materials or attachment");
         var bounds = await Call("scene_bounds", new()
         {
-            ["revision"] = created.GetProperty("state").GetProperty("revision"), ["id"] = ids[0], ["recenter"] = true
+            ["revision"] = created.GetProperty("state").GetProperty("revision"), ["id"] = ids[0], ["recenter"] = true,
+            ["collision"]="triangleMesh"
         });
         Check(bounds.GetProperty("meshes").GetInt32()==1 && bounds.GetProperty("minimum")[0].GetSingle()==-1 &&
               bounds.GetProperty("box").GetProperty("collider").GetProperty("halfExtents")[2].GetSingle()==.01f,
               "MCP imported geometry disagrees with cooked mesh bounds");
+        var collision=bounds.GetProperty("collision").GetProperty("collider");
+        Check(collision.GetProperty("type").GetString()=="triangleMesh" &&
+              collision.GetProperty("indices").GetArrayLength()==3,"Missing MCP collision surface");
         var undone = await Call("scene_undo", new() { ["revision"] = created.GetProperty("state").GetProperty("revision") });
         Check(undone.GetProperty("objectCount").GetInt32() == 2, "Undo lost an authored object");
         Console.WriteLine($"Two model files, {tools.Count} MCP tools, default materials, rollback and simulation passed");

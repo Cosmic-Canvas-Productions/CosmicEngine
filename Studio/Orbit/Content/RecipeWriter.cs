@@ -1,5 +1,3 @@
-using System.Runtime.CompilerServices;
-using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -21,38 +19,9 @@ internal static unsafe partial class Host
 // catalog validator and replace-with-backup protocol as model addition.
 internal sealed unsafe class RecipeWriter(Session s)
 {
-    private sealed class Commit(Action apply)
-    {
-        internal Exception? Error;
-        internal void Publish()=>apply();
-    }
-    [UnmanagedCallersOnly(CallConvs=[typeof(CallConvCdecl)])]
-    private static int Publish(nint state)
-    {
-        var call=(Commit)GCHandle.FromIntPtr(state).Target!;
-        try {call.Publish();return 0;}
-        catch (Exception e) {call.Error=e;return 1;}
-    }
-    private void Install(LoadHandle job,Revision stamp,Action apply)
-    {
-        var commit=new Commit(apply);
-        var pin=GCHandle.Alloc(commit);
-        try
-        {
-            s.Project.WithSceneHandle(owner=>
-            {
-                var code=Native.cosmic_load_commit_model(owner,stamp,job,&Publish,GCHandle.ToIntPtr(pin));
-                if (commit.Error!=null) ExceptionDispatchInfo.Throw(commit.Error);
-                Native.Check(code);
-                return true;
-            });
-        }
-        finally {pin.Free();}
-    }
-
     // Called on the content worker while holding the cooperating writer lease.
     internal LibraryPublication Apply(GameWorkspace game,string revision,Action<JsonObject> change,
-        ActivityJob activity,Action? reviewed=null)
+        ActivityJob activity,Action? reviewed=null,Action? publishing=null)
     {
         var cancel=activity.Token;
         cancel.ThrowIfCancellationRequested();
@@ -62,21 +31,8 @@ internal sealed unsafe class RecipeWriter(Session s)
             ?.AsObject() ?? throw new InvalidDataException("Invalid asset recipe.");
         change(document);
         var next=JsonSerializer.SerializeToUtf8Bytes(document,StudioProfile.Json);
-        Revision stamp;
-        LoadHandle Open()
-        {
-            lock (s.Tools.Commands)
-            {
-                s.Tools.CheckReview(game,revision);
-                stamp=s.Project.State.Revision;
-                return s.Project.WithSceneHandle(owner=>
-                {
-                    Native.Check(Native.cosmic_load_begin(owner,stamp,out var load));
-                    return load;
-                });
-            }
-        }
-        using var request=Open();
+        using var publication=s.Tools.BeginModel(game,revision).Request;
+        var request=publication.NativeRequest;
         using var registration=cancel.UnsafeRegister(static value=>Native.cosmic_load_cancel((LoadHandle)value!),request);
         activity.Update("Compiling mesh and material inputs");
         Span<byte> digest=stackalloc byte[32];
@@ -94,11 +50,12 @@ internal sealed unsafe class RecipeWriter(Session s)
         Native.Check(code);
         var result=SceneStorage.WriteRecipe(prior.Scene,next,cancel,publish=>
         {
+            publishing?.Invoke();
             lock (s.Tools.Commands)
             {
                 s.Tools.CheckReview(game,revision);
                 activity.Committing("Publishing the verified library");
-                Install(request,stamp,publish);
+                s.Tools.PublishModel(game,revision,publication,publish,cancel);
             }
         });
         s.Invalidate();

@@ -15,7 +15,8 @@ internal sealed partial class DesignerPane
     private static string Number(float value)=>value.ToString("0.###",CultureInfo.InvariantCulture);
     private void Palette()
     {
-        foreach (var (kind,icon) in new[]{(Kind.Panel,"layers"),(Kind.Label,"file"),(Kind.Button,"select"),(Kind.Progress,"scale"),(Kind.AssetPicker,"pick")})
+        foreach (var (kind,icon) in new[]{(Kind.Panel,"layers"),(Kind.Label,"file"),(Kind.Button,"select"),
+            (Kind.TextInput,"textInput"),(Kind.Progress,"scale"),(Kind.AssetPicker,"pick")})
         {
             var control=IconButton(icon,"Add or drag "+kind,()=>s.Try(()=>Add(kind)),15);
             control.MinWidth=25;
@@ -85,7 +86,8 @@ internal sealed partial class DesignerPane
                 {
                     while (ends.Count!=0 && ends.Peek()<=i) ends.Pop();
                     var id=c.Id(i);
-                    var icon=c.Control(i) switch {Kind.Label=>"file",Kind.Panel=>"layers",Kind.Button=>"select",Kind.Progress=>"scale",_=>"pick"};
+                    var icon=c.Control(i) switch {Kind.Label=>"file",Kind.Panel=>"layers",Kind.Button=>"select",
+                        Kind.TextInput=>"textInput",Kind.Progress=>"scale",_=>"pick"};
                     rows.Add(new(id[(id.LastIndexOf('.')+1)..],id+" · "+c.Control(i),id,icon,ends.Count));
                     ends.Push(c.After(i));
                 }
@@ -297,8 +299,9 @@ internal sealed partial class DesignerPane
             items.Add(Across("74,*",Label(name,12,Muted),entry));
         }
         Section("Content");
-        if (kind is Kind.Label or Kind.Button or Kind.AssetPicker) Input("text");
-        if (kind==Kind.Button) Input("action");
+        if (kind is Kind.Label or Kind.Button or Kind.AssetPicker or Kind.TextInput) Input("text");
+        if (kind==Kind.Button) {Input("action");Input("shortcut");}
+        if (i==0) Input("minHeight");
         if (kind==Kind.Progress) Input("value");
         Input("bind");
         Input("style");
@@ -316,7 +319,8 @@ internal sealed partial class DesignerPane
         Section("Appearance");
         if (kind!=Kind.Label) {Input("fill");Input("radius");}
         if (kind!=Kind.Panel) Input("ink");
-        if (kind is Kind.Button or Kind.Label or Kind.AssetPicker) {Input("size");Input("font");}
+        if (kind is Kind.Button or Kind.Label or Kind.AssetPicker or Kind.TextInput) {Input("size");Input("font");}
+        if (kind==Kind.TextInput) Input("rtl");
         if (kind==Kind.Label) {Input("align");Input("wrap");Input("rtl");}
         Input("focus");
     }

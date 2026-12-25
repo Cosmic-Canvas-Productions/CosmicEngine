@@ -100,8 +100,10 @@ internal static partial class Checks
             await panel.Apply();await panel.Review();
             Require(panel.Plan?.Problem?.Contains("Indexed")==true,"Invalid streaming accepted.");
             panel.Stream.IsChecked=false;
+            panel.VerifyStartup.IsChecked=true;
             await panel.Apply();await panel.Review();
-            Require(panel.Plan is {Problem:null},"Valid profile blocked.");
+            Require(panel.Plan is {Problem:null,Profile.VerifyStartup:true} && panel.VerifyStartup.IsChecked==true,
+                "Startup verification was lost when the profile was saved.");
             await Flush();
             StudioWindow.Capture(host.Shell,At("Settings.png"));
             await panel.Export();

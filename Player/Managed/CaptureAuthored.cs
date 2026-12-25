@@ -12,8 +12,8 @@ internal static unsafe partial class Program
     {
         Native.VerifyLayout(cosmic_player_version());
         if (sizeof(Settings) != cosmic_player_settings_size() || sizeof(Report) != 40 || sizeof(Vector2) != 8 ||
-            sizeof(TickInput) != 24 || sizeof(ControlBinding) != 4 || sizeof(PlayerProfile)!=56 ||
-            sizeof(FilmSettings)!=32 || sizeof(MotionSettings)!=48 || sizeof(CharacterFrame)!=48 ||
+            sizeof(CompactTick) != 24 || sizeof(ControlBinding) != 4 || sizeof(PlayerProfile)!=56 ||
+            sizeof(FilmSettings)!=32 || sizeof(MotionSettings)!=48 || sizeof(CharacterFrame)!=72 ||
             sizeof(UiBuffer)!=cosmic_player_ui_buffer_size() || sizeof(UiCommand)!=64)
             throw new NotSupportedException("Incompatible player layout");
     }
@@ -25,10 +25,29 @@ internal static unsafe partial class Program
         return (Number(sizes[0],8192),Number(sizes[1],8192));
     }
 
+    private static Mode ParseRays(string value)=>value switch
+    {
+        "auto"=>0, "off"=>Mode.Raster, "hardware"=>Mode.HardwareRays, "software"=>Mode.SoftwareRays,
+        _=>throw new ArgumentException("Choose auto, off, hardware or software for --rays")
+    };
+
+    private static void ValidateIntegrator(Mode flags,uint resolution)
+    {
+        if (flags.HasFlag(Mode.SurfaceCache) && flags.HasFlag(Mode.Raster))
+            throw new ArgumentException("Surface GI requires rays. Remove --raster or --rays off.");
+        if (!flags.HasFlag(Mode.Reference)) return;
+        if (resolution!=0)
+            throw new ArgumentException("Path tracing uses full resolution. Remove --render-scale.");
+        if ((flags & (Mode.PreferVolume | Mode.SurfaceCache))!=0)
+            throw new ArgumentException("Use --gi volume or --gi cache for real-time lighting only. Remove --path-trace.");
+        if (flags.HasFlag(Mode.Raster))
+            throw new ArgumentException("Path tracing requires rays. Remove --raster or --rays off.");
+    }
+
     private static Mode ParseGi(string value)=>value switch
     {
-        "auto"=>0, "volume"=>Mode.PreferVolume,
-        _=>throw new ArgumentException("Choose auto or volume for --gi")
+        "auto"=>0, "volume"=>Mode.PreferVolume, "cache"=>Mode.SurfaceCache,
+        _=>throw new ArgumentException("Choose auto, cache or volume for --gi")
     };
 
     // Reserve the low word for RenderQuality. The high word is the
@@ -57,7 +76,7 @@ internal static unsafe partial class Program
             throw new ArgumentException(allowExr
                 ? "Supply a frame count and a new PNG or EXR path in an existing directory"
                 : "Supply a frame count and a new PNG path in an existing directory");
-        return Path.Combine(folder,$"Orbit-{Guid.NewGuid():N}{extension}");
+        return Path.Combine(folder,$"Cosmic-{Guid.NewGuid():N}{extension}");
     }
 
     private static int CaptureAuthored(string[] args,ref string? staged)
@@ -66,6 +85,7 @@ internal static unsafe partial class Program
         string? scene=null,assets=null,capture=null,cache=null;
         Mode flags=Mode.Authored;
         uint width=640,height=360,frames=8,quality=0,resolution=0;
+        uint workers=Project.DefaultWorkerLimit;
         var seen=new HashSet<string>(StringComparer.Ordinal);
         for (int i=1;i<args.Length;++i)
         {
@@ -84,9 +104,11 @@ internal static unsafe partial class Program
                 case "--capture": capture=Path.GetFullPath(Value()); break;
                 case "--pipeline-cache": cache=Path.GetFullPath(Value()); break;
                 case "--frames": frames=Number(Value(),16384); break;
+                case "--workers": workers=Number(Value(),Project.MaximumWorkerLimit); break;
                 case "--size": (width,height)=ImageSize(Value()); break;
                 case "--validation": flags|=Mode.Validate; break;
-                case "--raster": flags|=Mode.Raster; break;
+                case "--raster" when !seen.Contains("--rays"): flags|=Mode.Raster; break;
+                case "--rays" when !seen.Contains("--raster"): flags|=ParseRays(Value()); break;
                 case "--path-trace": flags|=Mode.Reference; break;
                 case "--quality": quality=ParseQuality(Value()); break;
                 case "--render-scale": resolution=ParseRenderScale(Value()); break;
@@ -97,12 +119,7 @@ internal static unsafe partial class Program
         }
         if (scene==null || assets==null || capture==null)
             throw new ArgumentException("Use --authored --scene FILE with --catalog or --library and --capture PNG or EXR");
-        if (flags.HasFlag(Mode.Reference) && resolution!=0)
-            throw new ArgumentException("Path-traced stills use full resolution. Remove --render-scale.");
-        if (flags.HasFlag(Mode.Reference|Mode.PreferVolume))
-            throw new ArgumentException("Use --gi volume for real-time lighting only. Remove --path-trace.");
-        if (flags.HasFlag(Mode.Reference|Mode.Raster))
-            throw new ArgumentException("Path tracing requires rays. Remove --raster.");
+        ValidateIntegrator(flags,resolution);
         if (string.Equals(cache,capture,StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Use distinct pipeline cache and image paths");
         CheckLayout();
@@ -113,7 +130,7 @@ internal static unsafe partial class Program
         {
             Settings settings=new() { Width=width,Height=height,Frames=frames,Flags=flags,TapX=-1,TapY=-1,
                                       Quality=quality|resolution,Application=(nint)application };
-            int code=cosmic_player_run(scene,assets,staged,cache,null,in settings,null,0,out report,error,1024);
+            int code=cosmic_player_run_workers(scene,assets,staged,cache,null,in settings,null,0,out report,error,1024,null,null,workers);
             if (code!=0)
                 throw new InvalidOperationException(Marshal.PtrToStringUTF8((nint)error) ?? "Capture failed");
         }

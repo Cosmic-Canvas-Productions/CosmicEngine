@@ -63,12 +63,14 @@ internal sealed partial class SceneTools
                 var proposed = await Task.Run(() => update.Prepare(onDisk,cancellationToken,candidate),cancellationToken);
                 if (proposed != null && replay != null && !replay.Compatible(proposed))
                     throw new McpException("The selected recording requires the previous game actions");
-                var mapped = proposed == null ? null : applyBindings?.Invoke(proposed) ?? proposed;
                 verify?.Invoke();
                 result = Mutate(() =>
                 {
                     var before = Expected(revision);
                     cancellationToken.ThrowIfCancellationRequested();
+                    // Resolve the current operator settings under the command gate
+                    // so a completed build cannot replace a newer controls map.
+                    var mapped = proposed == null ? null : applyBindings?.Invoke(proposed) ?? proposed;
                     update.Publish();
                     if (mapped != null) actions = mapped;
                     var after = project.State;

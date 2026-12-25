@@ -25,10 +25,11 @@ public enum BodyFlags : uint
     None=0, Sensor=1, Continuous=2, NeverSleep=4, LockRotation=8, StartSuspended=16
 }
 
-public enum ColliderKind : uint { Box=1, Sphere=2, Capsule=3 }
+public enum ColliderKind : uint { Box=1, Sphere=2, Capsule=3, Compound=4, ConvexHull=5, TriangleMesh=6 }
 
-public readonly record struct Collider
+public readonly partial record struct Collider
 {
+    private readonly Contents? data;
     internal uint Kind { get; }
     public ColliderKind Type => (ColliderKind)Kind;
     // Box half extents, sphere radius in X, or capsule radius in X
@@ -45,9 +46,10 @@ public readonly record struct Collider
 
 // All dimensions are in metres. The rigid root supplies the centre and
 // orientation. Place any visual scale on a child mesh.
-public readonly record struct BodyDefinition
+public readonly partial record struct BodyDefinition
 {
-    public Collider Shape { get; }
+    private JointSet? Constraints { get; init; }
+    public Collider Shape { get; init; }
     public BodyMotion Motion { get; }
     public float Mass { get; }
     public BodyFlags Flags { get; init; }
@@ -80,7 +82,10 @@ public readonly record struct BodyHandle
     internal object? Identity { get; }
     internal int Index { get; }
     public ulong ObjectId { get; }
-    internal BodyHandle(object identity, int index, ulong id) { Identity=identity; Index=index; ObjectId=id; }
+    /// <summary>Nonzero when the lookup was bound to a particular spawned lifetime.</summary>
+    public ulong Activation { get; }
+    internal BodyHandle(object identity,int index,ulong id,ulong activation=0)
+        =>(Identity,Index,ObjectId,Activation)=(identity,index,id,activation);
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -188,8 +193,8 @@ public readonly ref struct PhysicsContext
     public void Configure(PhysicsSettings settings) => Starting.Configure(settings);
     public BodyHandle AddBody(BodyDefinition definition) => Starting.Register(binding,id,definition);
     // Every OnStart sees the saved components, independent of script order.
-    // Copy any values needed later. The full definitions leave memory once
-    // startup hands the bodies to the solver.
+    // Once OnReady runs, use Definition(handle) to inspect a registered
+    // body regardless of whether an author or a startup script created it.
     public bool TryGetAuthoredBody(ulong objectId, out BodyDefinition definition)
     {
         if (phase!=LogPhase.Start)
@@ -199,18 +204,27 @@ public readonly ref struct PhysicsContext
         return false;
     }
 
-    public bool Available => scope.Physics is { Open: true };
+    public bool Available => scope?.Physics is { Open: true };
+    /// <summary>Capture the pose and membership. Dynamic bodies also keep their velocities.</summary>
+    public BodyContinuation CaptureBody(BodyHandle body)=>World.CaptureBody(body);
     public PhysicsStats Stats => World.Stats;
     // All poses in registration order for the current phase.
     public ReadOnlySpan<BodyPose> Poses => World.Poses;
     public ReadOnlySpan<Contact> Contacts => World.Contacts;
     public BodyPose Pose(BodyHandle body) => World.Pose(body);
-    public bool TryGetBody(ulong objectId, out BodyHandle body) => World.Find(objectId,out body);
+    public bool TryGetBody(ulong objectId, out BodyHandle body) =>
+        World.Find(objectId,out body,phase==LogPhase.Ready && id==objectId);
 
     public void AddForce(BodyHandle body, Vector3 force) =>
         Writable.Queue(binding,body,PhysicsOp.Force,force);
     public void AddImpulse(BodyHandle body, Vector3 impulse) =>
         Writable.Queue(binding,body,PhysicsOp.Impulse,impulse);
+    /// <summary>Apply a world force in newtons at a world-space point in metres.</summary>
+    public void AddForceAt(BodyHandle body,Vector3 force,Vector3 point) =>
+        Writable.Queue(binding,body,PhysicsOp.ForceAt,force,new Quaternion(point,0));
+    /// <summary>Apply a world impulse in N·s at a world-space point in metres.</summary>
+    public void AddImpulseAt(BodyHandle body,Vector3 impulse,Vector3 point) =>
+        Writable.Queue(binding,body,PhysicsOp.ImpulseAt,impulse,new Quaternion(point,0));
     public void AddTorque(BodyHandle body, Vector3 torque) =>
         Writable.Queue(binding,body,PhysicsOp.Torque,torque);
     public void AddAngularImpulse(BodyHandle body, Vector3 impulse) =>
@@ -221,6 +235,21 @@ public readonly ref struct PhysicsContext
         Writable.Queue(binding,body,PhysicsOp.AngularVelocity,velocity);
     public void MoveKinematic(BodyHandle body, Vector3 position, Quaternion rotation) =>
         Writable.Queue(binding,body,PhysicsOp.KinematicTarget,position,rotation);
+
+    /// <summary>Drive a dynamic body as a kinematic target for this tick. It holds its last
+    /// pose until released, suspended or driven again. No change to its authored mass or shape.</summary>
+    public void DriveKinematic(BodyHandle body,Vector3 position,Quaternion rotation) =>
+        Writable.Queue(binding,body,PhysicsOp.DriveKinematic,position,rotation);
+
+    /// <summary>Release a driven body with its last velocity. Issue any velocity override,
+    /// impulse or force after this command in the same fixed tick.</summary>
+    public void ReleaseDynamic(BodyHandle body) =>
+        Writable.Queue(binding,body,PhysicsOp.ReleaseDynamic,default);
+
+    /// <summary>Whether this dynamic body is driven at the most recent completed physics tick.</summary>
+    public bool IsDriven(BodyHandle body) => World.IsDriven(body);
+    public BodyMotion RegisteredMotion(BodyHandle body) => World.RegisteredMotion(body);
+    public BodyDefinition Definition(BodyHandle body) => World.Definition(body);
 
     // Queue one membership change before any other command for this
     // body. Both changes reset motion. An impulse or velocity may follow
@@ -240,7 +269,7 @@ public readonly ref struct PhysicsContext
         Resume(body,pose.Position,pose.Rotation);
     }
 
-    // A speculative move against solid static and kinematic bodies.
+    // A speculative move against static, kinematic and optionally dynamic solids.
     // Supply the owner's ID to ignore its collider. A kinematic character
     // can then queue MoveKinematic with the chosen position in FixedUpdate.
     public CapsuleResult TestMove(scoped in CapsuleMove move) => World.TestMove(in move);
@@ -248,7 +277,9 @@ public readonly ref struct PhysicsContext
     // Predict on the last completed world without advancing simulation.
     // The first step matches TestMove. See Project.TraceCapsule.
     public CapsuleTrace TraceCapsule(scoped in CapsuleMove first,float gravityY,scoped Span<CapsuleResult> path) =>
-        World.TraceCapsule(in first,gravityY,path);
+        World.TraceCapsule(in first,new Vector3(0,gravityY,0),path);
+    public CapsuleTrace TraceCapsule(scoped in CapsuleMove first,Vector3 gravity,scoped Span<CapsuleResult> path) =>
+        World.TraceCapsule(in first,gravity,path);
 
     public PhysicsHit Raycast(PhysicsRay ray)
     {

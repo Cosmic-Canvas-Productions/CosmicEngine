@@ -93,6 +93,15 @@ From the repository root, follow the [normal Windows build](../README.md) for gr
 
 The [physics build](../Tools/BuildPhysics.ps1) can also run on its own. The first build fetches a [hash-pinned source archive](../Engine/Physics/CMakeLists.txt). Pass `-JoltSource C:\path\to\JoltPhysics-5.7.0` to use an existing source tree. With a local override, verify that source independently. `BuildManaged.ps1 -Physics` copies the Release DLL and its license. Omit `-Player` for the CPU and managed tests alone. [Full local verification](../Tools/VerifyWindows.ps1) accepts `-Physics` and also respects `-JoltSource`.
 
+After building Studio with [BuildStudio.ps1](../Tools/BuildStudio.ps1), repeat the [assembly check](../Tests/Managed/OrbitChecks/PhysicsAssemblyTests.cs) in a fresh directory. It exercises body editing, undo, Play, trace retention, export and the standalone player. Use the same binaries for the player, editor and physics module.
+
+```powershell
+ctest --test-dir out/Build/win-x64/Physics -C Release -R '^physics\.' --output-on-failure
+$check = 'out/Managed/bin/Cosmic.OrbitChecks/release/Cosmic.OrbitChecks.exe'
+$run = Join-Path 'out/Temporary' ('Physics-' + [guid]::NewGuid().ToString('N'))
+& $check --physics-assembly $run
+```
+
 ## When callbacks run
 
 | Phase | Script and engine work |
@@ -113,11 +122,60 @@ The host prepares the native bindings and the managed physics dispatch methods b
 
 - Use `BodyDefinition.Static` for floors and walls, `Kinematic` for scripted motion and `Dynamic` for objects the solver can move. A physics root must be parentless and free of scale, shear and reflection. After startup, write visual effects on children. A script that writes a body’s transform fails play.
 - `Collider.Box` takes three positive half extents. A box has rounded edges, with a radius up to 5 cm or a quarter of its shortest half extent. `Collider.Capsule(radius, halfCylinderLength)` has end centres along local Y. The total length is twice the sum of both inputs. Rotate the root to align it with another axis.
-- Use metres, seconds, kilograms and radians. The default gravity vector is `(0, -9.81, 0)`. Forces and impulses act at the centre of mass. `AddForce` and `AddTorque` last one tick. `AddImpulse` and `AddAngularImpulse` apply once. Velocity commands set the requested velocity before integration. `MoveKinematic` takes a target centre and a unit quaternion in world coordinates. An uncommanded kinematic body holds its last pose.
-- `BodyFlags.Continuous` enables linear casts for dynamic solids. Use it for small fast objects. The solver still uses finite time steps and contact margins. Test high speeds, rapid rotation and thin surfaces at the chosen tick rate. `NeverSleep` and `LockRotation` are dynamic-only options.
-- Assign a layer number from 0 to 7. Both masks must contain the bit for the other layer. A mask of 1 accepts only layer zero. A sensor reports overlaps without pushing an object. Continuous sensors are unsupported. For a fast crossing use substeps or a segment query.
+- For several shapes at one pivot, use `Collider.Compound`. `Collider.ConvexHull` accepts a noncoplanar point cloud. `Collider.TriangleMesh` preserves holes and concave sections on a static body. See [baking and joints](ScenePhysics.md#compound-bodies-hulls-and-static-surfaces).
+- Use metres, seconds, kilograms and radians. The default gravity vector is `(0, -9.81, 0)`. `AddForce` and `AddImpulse` act at the centre of mass. `AddForceAt` and `AddImpulseAt` take a world point and can generate rotation. Forces and torques last one tick. Impulses apply once. Velocity commands set the requested velocity before integration. `MoveKinematic` takes a target pivot and a unit quaternion in world coordinates. An uncommanded kinematic body holds its last pose.
+- `BodyFlags.Continuous` enables linear casts for dynamic solids and [swept detection for sensors](#fast-sensors-and-collision-layers). Test high speeds, rapid rotation and thin surfaces at the chosen tick rate. `NeverSleep` and `LockRotation` are dynamic-only options.
 - Treat the read-only spans as callback-local data. `Poses` is in body registration order. Contact IDs are ordered from smaller to larger. On `Added`, the normal points from the first to the second and the point is representative. `Removed` carries IDs and sensor status. A resting contact stays present while asleep. Waking it alone should never produce another landing. These events describe changes to a pair. They omit the full contact manifold.
 - `PhysicsRay` takes a start and a **displacement**. A hit fraction of 0.25 is a quarter of the distance along that segment. An inside start can yield a zero normal. Sensors are excluded unless requested. For batch queries provide disjoint buffers and at least one hit slot per ray. Check `Hit` before using the result.
+
+## Give a moving body back to the solver
+
+Use `MoveKinematic` on a permanently kinematic registration. To animate a **dynamic** body and release it into simulation, call `DriveKinematic(handle, position, rotation)` in each `FixedUpdate` of the animated segment. The target is the body pivot in world space. The solver computes both linear and angular velocity from the motion. During the drive, the body behaves as a kinematic collider. It holds its last pose with zero velocity for any tick without a target.
+
+Call `ReleaseDynamic(handle)` on the next fixed tick to carry the final velocity into free motion. A release after a stationary hold starts from rest. Put any velocity override, impulse or force **after** the release, in the same tick. A drive and a release cannot target the same slot in one tick. Suspension ends the drive and clears motion.
+
+During `OnStart`, use `TryGetAuthoredBody` to see the saved definition. From `OnReady` onward, `Definition` and `RegisteredMotion` report the registration. `IsDriven` reports the last completed tick. These reads exclude commands queued for the next step.
+
+[Body and spawn continuations](Checkpoints.md#continue-moving-actors) preserve the driven flag and velocities. Undriven records still use version 1. Version 2 encodes a driven dynamic body in the same number of bytes. Restore the controlling script's time alongside its body so the next command arrives on the same tick. Joint anchors use the original reference pose.
+
+## Capsule movement with arbitrary gravity
+
+`TestMove` predicts one fixed step against the last completed world. Supply a unit `up` and align the capsule's local Y axis with it. Gravity, jumps, carrying and pushing are choices for the game. The query skips sensors, the ignored object and layers outside the mask. Static and kinematic solids participate by default. Choose `includeDynamic: true` to stand on a dynamic body or have a crate block a move.
+
+Here is one policy for a kinematic character in `FixedUpdate`. The inputs are a body handle `actor`, its unit `up` direction and the desired velocity relative to its support, including gravity for this tick. The game adds platform velocity when grounded and limits a sideways push to 2 N·s.
+
+```csharp
+var physics = item.Physics;
+var pose = physics.Pose(actor);
+var query = new CapsuleMove(pose.Position, velocity, .3f, .5f,
+    ignore: actor.ObjectId, up: up, includeDynamic: true, maxHits: 512);
+var support = physics.TestMove(query.WithMotion(pose.Position, Vector3.Zero));
+if (support.Grounded)
+    velocity += support.SurfaceVelocity;
+var move = physics.TestMove(query.WithMotion(pose.Position, velocity));
+if (move.DynamicBodyId != 0 && move.ClosingSpeed > 0 &&
+    MathF.Abs(Vector3.Dot(move.DynamicNormal, up)) < .5f &&
+    physics.TryGetBody(move.DynamicBodyId, out var crate) && !physics.IsDriven(crate))
+{
+    var impulse = -move.DynamicNormal * MathF.Min(2f, .5f * move.ClosingSpeed);
+    physics.AddImpulseAt(crate, impulse, move.DynamicPoint);
+}
+physics.MoveKinematic(actor, move.Position, pose.Rotation);
+```
+
+Reading support does not carry the actor by itself. A platform at 3 m/s contributes 0.025 m in a 1/120 s tick when its velocity is added. `SurfaceVelocity` is measured at the support point. `DynamicSupport` identifies dynamic support. `DynamicBodyId`, `DynamicPoint`, `DynamicNormal` and `ClosingSpeed` describe the strongest closing dynamic contact. The normal points from the obstacle toward the capsule. Queries leave the world untouched. An explicit impulse adds to any reaction from the character's own solid body when the solver runs. Choose whether the controller or a solid body should supply the push.
+
+`maxHits` budgets actual contacts per collision pass. Zero selects 256, with a maximum of 4,096. A crowded bounding box alone cannot exhaust that budget. If a collision pass exceeds the limit, the query reports `PhysicsBudget.CharacterHits` and returns no partial answer. Retry with a larger value, change the filter or simplify the overlapping surfaces.
+
+`TraceCapsule` predicts 1 to 240 steps with other bodies frozen. Include the first step of gravity in the initial velocity. Supply world acceleration in m/s² for subsequent steps. The vector overload supports changes in both lateral and vertical velocity. Height and support use the query's up direction. The scalar overload applies acceleration along world Y. The MCP tool `play_trace_capsule` accepts `gravity` as XYZ or `gravityY` as a number.
+
+## Fast sensors and collision layers
+
+Choose a layer from 0 to 31. Both bodies' masks must contain the bit for the other layer. A mask of 1 accepts only layer zero. `PhysicsLimits.DefaultMask` is 255 and keeps existing games and queries on layers 0 through 7. Use `1u << 31` for layer 31 alone or `PhysicsLimits.AllLayers` for all 32. A world supports up to 65,535 distinct combinations of layer, mask and mobility.
+
+A sensor reports overlaps without pushing. Existing sensors use discrete detection. To detect a complete crossing between two samples, enable **both** `BodyFlags.Sensor` and `BodyFlags.Continuous` on the sensor, including a stationary trigger. Continuous mode on the moving solid alone leaves the trigger discrete. The opt-in pass compares the bodies' relative linear travel during each solver substep.
+
+When the bodies start and finish outside, a complete crossing can publish both `Added` and `Removed` in the same fixed tick. Read all events in order. A body that ends inside stays tracked until it leaves or is suspended. The test respects collision masks and connected-body exclusions. Teleports between ticks do not trace the intervening distance. Rotations are sampled at substep boundaries. Increase substeps for fast rotation or repeated crossings within a tick.
 
 ## Capacity and failure
 
@@ -129,6 +187,12 @@ A rejected native command identifies the first invalid index. Invalid inputs and
 
 For a native consumer, see the [C header](../Engine/Physics/Physics.h) and [C17 test program](../Engine/Physics/Client.c). Calls for one world serialize. Ensure all users have finished before closing a world. Separate worlds may advance concurrently. Use the original slot indices even when scene IDs are sparse. Read the thread-local error before calling the API again.
 
+The 65,536 body slots include suspended bodies and all reserved instances. A step accepts at most 524,288 commands. World limits are 1,048,576 body pairs, 262,144 contact constraints, 1,048,576 contact events and 262,144 joints. Place the origin so body pivots stay within ±100,000 metres on each axis. These are upper bounds. The configured budgets and available memory may be smaller. See [PhysicsLimits](../Engine/Scripting/PhysicsLimits.cs).
+
+Handle `PhysicsCapacityException` separately from invalid arguments. Its `Budget` reports the tick, exhausted resource flags, capacity and a lower bound on the amount required when known. A zero `Required` means the solver did not return a count. Use `PairLimit` and `ConstraintLimit` to distinguish pair or manifold pressure from contact constraint pressure. The flags distinguish raw callback storage, published contact events, sleeping pairs, compound contacts and swept sensor pairs. A query overflow permits a corrected retry. A terminal step failure stops the world without publishing partial poses or contacts.
+
+The native physics ABI is version 5. Rebuild consumers with the current headers and deploy the matching module. Read `cosmic_physics_error_budget` alongside the thread-local error after a capacity failure. The extended body descriptor borrows its shape and joint arrays for the duration of a call. Keep the arrays alive until that call returns.
+
 ## Scope
 
-Body slots are registered at startup. [Suspend and resume](BodyPools.md) move registered bodies out of the simulation or back into it without invalidating their handles. This version supports primitives, forces, ray queries and contact transitions. Runtime spawning, joints, terrain, arbitrary mesh collision, a character controller and network rollback are still open. Replays compare actual poses for one build and platform. Preserve the exact scene, settings, scripts and native binaries with a reference run.
+Body slots are registered at startup. [Suspend and resume](BodyPools.md) move registered bodies out of the simulation or back into it without invalidating their handles. Dynamic object populations use reserved templates. A rigid root owns its shape and moves all its visual children. Use joints for articulated objects, static surfaces for concave scenery and compound convex pieces for moving concave shapes. Character movement predicts a step while the game chooses input, jump, carry and push response. The engine does not promise network rollback or bitwise equality across processors. Preserve the exact scene, settings, scripts and native binaries with a reference run.

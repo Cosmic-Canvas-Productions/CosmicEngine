@@ -230,14 +230,20 @@ internal static class ComponentUpgradeChecks
                 mesh=new { asset,materials=new[]{material} },scripts=new[]{script}
             }}
         });
-        foreach (var bytes in new[]{Scene(5),Scene(0),Scene(script:"18446744073709551615"),
+        using var profile=typeof(ComponentUpgradeChecks).Assembly.GetManifestResourceStream("Cosmic.Tests.EngineVersion.json")
+            ?? throw new InvalidDataException("Missing the engine compatibility profile.");
+        using var descriptor=JsonDocument.Parse(profile);
+        var versions=descriptor.RootElement.GetProperty("sceneFormats").EnumerateArray().Select(v=>v.GetInt32()).ToArray();
+        Check(versions.Length>0 && versions.All(v=>v>0) && versions.Distinct().Count()==versions.Length,
+            "Expected unique, positive scene format versions");
+        foreach (var bytes in new[]{Scene(checked(versions.Max()+1)),Scene(0),Scene(script:"18446744073709551615"),
                                     Scene(asset:"77"),Scene(material:"88"),Scene(parent:"1"),Scene()[..^1]})
         {
             Reject<InvalidOperationException>(()=>game.PrepareScene(Now(),bytes));
             Check(game.State==state && game.WorldDigest(Now())==initial,"Invalid scene damaged current state");
         }
         using var stale=game.PrepareScene(Now(),Scene());
-        for (int version=1;version<=4;++version)
+        foreach (int version in versions)
         {
             using var next=game.PrepareScene(Now(),Scene(version));
             game.CommitScene(next);
@@ -249,6 +255,7 @@ internal static class ComponentUpgradeChecks
             using var roundTrip=game.PrepareScene(Now(),copy.ToArray());
             Check(roundTrip.ObjectCount==1,"Published scene failed to reload");
         }
+        Console.WriteLine($"Read scene formats {string.Join(", ",versions)}. Future formats, missing scripts, assets, parents, stale and damaged input preserved the owner");
     }
 
     internal static void Run(string directory)
@@ -258,7 +265,6 @@ internal static class ComponentUpgradeChecks
         Scale();
         Reopen(root);
         SceneReaders(root);
-        Console.WriteLine("Read scene v1 through v4. Missing scripts, assets, parents, stale and damaged input preserved the owner");
         Console.WriteLine("Detached migration, limits, cancellation, cross-session references, stale writes and replay passed");
     }
 }

@@ -14,9 +14,28 @@ internal sealed partial class GameWorkspace
     internal string Name { get; }
     internal Guid Id { get; }
     internal bool Imported { get; }
-    internal GameAnimation? Animation { get; }
-    internal bool EditableLibrary=>Imported && Animation==null;
-    internal string Motion=>Path.Combine(Root,BuiltGame.Motion);
+    // Explicit character projects keep their requested budgets. Ordinary
+    // libraries infer motion from the accepted recipe. A model addition
+    // can then publish files and metadata through one recipe switch.
+    private readonly GameAnimation? declaredAnimation;
+    private volatile bool libraryMotion;
+    internal bool CharacterProject=>declaredAnimation!=null;
+    internal GameAnimation? Animation=>declaredAnimation ?? (libraryMotion ? GameAnimation.Default : null);
+    internal void UpdateLibraryMotion(bool active)
+    {
+        if (EditableLibrary && !CharacterProject) libraryMotion=active;
+    }
+
+    internal static bool HasMotion(JsonElement recipe)
+    {
+        if (recipe.ValueKind!=JsonValueKind.Object || !recipe.TryGetProperty("sources",out var sources) ||
+            sources.ValueKind!=JsonValueKind.Array) throw new InvalidDataException("Invalid library sources");
+        foreach (var source in sources.EnumerateArray())
+            if (source.ValueKind==JsonValueKind.Object && source.TryGetProperty("character",out _)) return true;
+        return false;
+    }
+    internal bool EditableLibrary { get; }
+    internal string? Motion=>Animation!=null && !EditableLibrary ? Path.Combine(Root,BuiltGame.Motion) : null;
     private static readonly JsonSerializerOptions MotionFormat=new()
     {
         PropertyNamingPolicy=JsonNamingPolicy.CamelCase, AllowDuplicateProperties=false,
@@ -24,7 +43,7 @@ internal sealed partial class GameWorkspace
     };
     internal string Manifest=>Path.Combine(Root,FileName);
     internal string Scene=>Path.Combine(Root,"Assets","Game.scene.json");
-    internal string Assets=>Animation!=null ? Path.Combine(Root,BuiltGame.Pack) :
+    internal string Assets=>Animation!=null && !EditableLibrary ? Path.Combine(Root,BuiltGame.Pack) :
         Path.Combine(Root,"Assets",Imported ? "Game.library.json" : "Game.assets.json");
     internal string Saves=>Path.Combine(Root,"Scenes");
     internal string Scripts=>Path.Combine(Root,"Scripts");
@@ -35,22 +54,25 @@ internal sealed partial class GameWorkspace
     internal string ViewCache=>Path.Combine(Cache,"Viewport");
     internal string ExportFolder=>Path.Combine(Root,"Builds");
 
-    internal CheckpointStore Checkpoints(uint slot,bool writable)
+    internal CheckpointStore Checkpoints(uint slot,bool writable,string? profile=null)
     {
         Regular(Root,true);
         string directory=Path.Combine(Root,"UserData");
         Directory.CreateDirectory(directory);
         Regular(directory,true);
-        return new CheckpointStore(new GameSaveSlot(directory,Id,slot),writable);
+        var target=profile==null ? new GameSaveSlot(directory,Id,slot) : GameSaveSlot.OpenProfile(directory,profile,Id,slot);
+        return new CheckpointStore(target,writable);
     }
 
-    private GameWorkspace(string root,string name,Guid id,bool imported,GameAnimation? animation=null)
+    private GameWorkspace(string root,string name,Guid id,bool imported,GameAnimation? animation=null,
+                          bool packed=false)
     {
         if (string.IsNullOrWhiteSpace(name) || name.Length>80 || name.Any(char.IsControl) ||
             name.Trim()!=name || id==Guid.Empty)
             throw new InvalidDataException("A project needs a name of 1–80 characters and a unique ID");
         (Root,Name,Id,Imported)=(root,name,id,imported);
-        Animation=animation;
+        declaredAnimation=animation;
+        EditableLibrary=imported && !packed;
     }
 
     private static void Regular(string path,bool directory=false)
@@ -122,15 +144,28 @@ internal sealed partial class GameWorkspace
                 default: throw new InvalidDataException("Unknown or invalid project property "+property.Name);
             }
         }
-        if (version!=Version || title==null || content is not ("catalog" or "library" or "character") ||
-            (content=="character")!=(animation!=null))
+        if (version!=Version || title==null || content is not ("catalog" or "library" or "character" or "characterLibrary") ||
+            (content is "character" or "characterLibrary")!=(animation!=null))
             throw new InvalidDataException("Incomplete or unsupported Cosmic project");
         animation?.Validate(false);
-        var result=new GameWorkspace(root,title,id,content!="catalog",animation);
+        var result=new GameWorkspace(root,title,id,content!="catalog",animation,packed:content=="character");
         Regular(Path.Combine(root,"Assets"),true);
         Regular(result.Scene);
         Regular(result.Assets);
-        if (animation!=null) Regular(result.Motion);
+        if (result.EditableLibrary && !result.CharacterProject)
+        {
+            try
+            {
+                using var recipe=JsonDocument.Parse(ReadFile(result.Assets,Project.MaximumRecipeBytes),
+                    new JsonDocumentOptions {AllowDuplicateProperties=false});
+                result.UpdateLibraryMotion(HasMotion(recipe.RootElement));
+            }
+            catch (JsonException error)
+            {
+                throw new InvalidDataException($"Invalid library recipe at {result.Assets}. {error.Message}",error);
+            }
+        }
+        if (result.Motion is {} motion) Regular(motion);
         Regular(result.ProjectFile);
         Regular(Path.Combine(root,"API"),true);
         Regular(result.Api);
@@ -190,9 +225,9 @@ internal sealed partial class GameWorkspace
             File.WriteAllText(Path.Combine(Game.Root,".gitignore"),"/bin/\n/obj/\n/Library/\n/Builds/\n/UserData/\n/Scenes/.cosmic-recovery/\n*.cosmic-lock\n*.bak\n");
             using (var file=new FileStream(Game.Manifest,FileMode.CreateNew,FileAccess.Write,FileShare.None))
             {
-                if (Game.Animation!=null)
+                if (Game.CharacterProject)
                     JsonSerializer.Serialize(file,new {cosmicProject=Version,id=Game.Id,name=Game.Name,
-                        content="character",animation=Game.Animation},MotionFormat);
+                        content="characterLibrary",animation=Game.Animation},MotionFormat);
                 else
                     JsonSerializer.Serialize(file,new {cosmicProject=Version,id=Game.Id,name=Game.Name,
                         content=Game.Imported ? "library" : "catalog"},new JsonSerializerOptions{WriteIndented=true});
@@ -206,7 +241,8 @@ internal sealed partial class GameWorkspace
             {
                 cancel.ThrowIfCancellationRequested();
                 if (Path.Exists(target.Root)) throw new IOException("Choose a new project folder");
-                _=OpenForUse(Game.Root);
+                var checkedProject=OpenForUse(Game.Root);
+                target.UpdateLibraryMotion(checkedProject.Animation!=null);
                 cancel.ThrowIfCancellationRequested();
                 try {Directory.Move(Game.Root,target.Root);break;}
                 catch (Exception e) when (attempt<6 && OperatingSystem.IsWindows() &&
@@ -229,6 +265,8 @@ internal sealed partial class GameWorkspace
         }
     }
 
+    // Kept for compatibility checks against existing catalog games. New
+    // projects use CreateTemplate and have editable model sources.
     internal static GameWorkspace Create(string destination,string name,ProjectTemplate template,
         CancellationToken cancel=default)
     {
@@ -239,17 +277,23 @@ internal sealed partial class GameWorkspace
         Directory.CreateDirectory(Path.Combine(pending.Root,"Assets"));
         Directory.CreateDirectory(pending.Scripts);
         Install("Gallery.json",pending.Assets);
+        pending.InstallStarter(template);
+        return draft.Publish(cancel);
+    }
+
+    private void InstallStarter(ProjectTemplate template)
+    {
         if (template==ProjectTemplate.Balance)
         {
-            Install("Balance.json",pending.Scene);
-            Install("Beam.cs",Path.Combine(pending.Scripts,"Beam.cs"));
-            Install("Markers.cs",Path.Combine(pending.Scripts,"Markers.cs"));
+            Install("Balance.json",Scene);
+            Install("Beam.cs",Path.Combine(Scripts,"Beam.cs"));
+            Install("Markers.cs",Path.Combine(Scripts,"Markers.cs"));
         }
-        else
+        else if (template==ProjectTemplate.DeskFan)
         {
-            Install(template==ProjectTemplate.DeskFan ? "Fan.json" : "Empty.json",pending.Scene);
-            Install("Rotor.cs",Path.Combine(pending.Scripts,"Rotor.cs"));
+            Install("Fan.json",Scene);
+            Install("Rotor.cs",Path.Combine(Scripts,"Rotor.cs"));
         }
-        return draft.Publish(cancel);
+        else Install("Empty.json",Scene);
     }
 }

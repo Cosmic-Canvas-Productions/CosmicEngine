@@ -78,6 +78,8 @@ The corresponding low-level commands are `cmake --preset core`, `cmake --build -
 
 Choose the command you need. StudioKit builds the editor, player and their dependencies. Packaging is separate. Use `.\Cosmic.ps1 Studio` for the project chooser, or `.\Cosmic.ps1 Studio -TrustedProject 'D:\Games\My project'` for a trusted development project. After the Release Studio suite, `.\OpenStudio.ps1 -Sample Relay -Raster` opens Relay without a rebuild. Pinned installations and standalone exports retain their own launch paths. See [project compatibility](Phase1CCompatibility.md).
 
+For a comparison of loose scenes, editable projects, saved documents and independently exported games, see [what the sample games exercise](GameExamples.md).
+
 ### Without Sponza
 
 The renderer, Player and Studio can build with samples disabled. For the procedural sandbox and Lightwell from Git alone, use the `samples` preset. Keep one MSBuild worker.

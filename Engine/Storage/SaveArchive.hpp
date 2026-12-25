@@ -27,6 +27,22 @@ struct SaveKey {
     auto operator<=>(const SaveKey&) const = default;
 };
 
+// Interoperability with Cosmic.GameSaveKeys. SaveWriter and SaveView also
+// serve unrelated native schemas and do not impose these domain rules.
+struct GameSaveKeys {
+    static constexpr SaveKey level{1,0}, sound{2ull+UINT32_MAX,0}, levelMemory{3ull+UINT32_MAX,0};
+    static constexpr uint32_t levelVersion=1, levelMagic=0x314c564c, levelBytes=20;
+    static constexpr uint32_t soundVersion=1, levelMemoryVersion=2, absentLevel=UINT32_MAX;
+    static constexpr std::optional<SaveKey> value(uint32_t id) noexcept {
+        if (id==0) return std::nullopt;
+        return SaveKey{uint64_t{id}+1,0};
+    }
+    static constexpr bool isValue(SaveKey key) noexcept {
+        return key.owner==0 && key.type>level.type && key.type<sound.type;
+    }
+    static constexpr bool isComponent(SaveKey key) noexcept { return key.owner!=0 && key.type!=0; }
+};
+
 struct SaveRecord {
     SaveKey key;
     uint32_t version{}; // Chosen by the owner of the record schema.

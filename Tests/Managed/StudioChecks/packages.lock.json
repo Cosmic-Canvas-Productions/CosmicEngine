@@ -172,6 +172,7 @@
         "type": "Project",
         "dependencies": {
           "Cosmic": "[1.0.0, )",
+          "Cosmic.UI": "[1.0.0, )",
           "ModelContextProtocol.Core": "[2.4.1, 2.4.1]"
         }
       },

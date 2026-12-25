@@ -428,6 +428,45 @@ void dividedBranches() {
     std::cout << "Complete and partial trees, missing metadata, refits and invalidation passed with 1, 2, 4 and 8 worker limits\n";
 }
 
+void movingInstances() {
+    struct Samples {
+        glm::mat4 nodeTransform(AssetId asset) const {
+            check(asset==12,"Expected the rigid stream");
+            return glm::scale(pose(9),glm::vec3(-2,1,1));
+        }
+        const Bounds* operator()(AssetId) const { return &unitBox; }
+    } lookup;
+    constexpr uint32_t count=33000;
+    Document source{count+1};
+    source.objects.reserve(count+1);
+    source.objects.push_back({{1,0,pose(3)}});
+    for (uint32_t i=0;i<count;++i) {
+        Mesh mesh{i%2 ? 13u : 12u,{22}};
+        mesh.attributes=InstanceAttributes({},InstancePose{pose(float(i)),!(i%2)});
+        source.objects.push_back({{i+2,1,pose(0)},"Part",std::move(mesh)});
+    }
+    Session scene(std::move(source));
+    const auto root=scene.world().find(1);
+    reject([&] { (void)measureVisuals(scene,root,true,pose(0),[](AssetId) { return &unitBox; }); });
+    VisualBoundsIndex index(std::pmr::get_default_resource(),4);
+    auto inspect=[&](glm::mat4 axes,float lo,float hi) {
+        const auto full=measureVisuals(scene,root,true,axes,lookup);
+        const auto exact=index.measure(scene,root,true,axes,1,lookup);
+        check(exact.meshes==count && full.box.lower==exact.box.lower && full.box.upper==exact.box.upper &&
+              full.box.lower.x==lo && full.box.upper.x==hi,
+              "Dropped or double-applied placement during an indexed measurement");
+    };
+    const auto tilt=glm::rotate(pose(0),.7f,glm::vec3(1,0,0));
+    inspect(pose(0),-65986,33003);
+    inspect(tilt,-65986,33003);
+    inspect(pose(0),-65986,33003);
+    const Transform moved{2,1,pose(-80000)};
+    scene.transform(scene.revision(),std::span(&moved,1));
+    inspect(tilt,-79990,33003);
+    inspect(pose(0),-79990,33003);
+    std::cout << "Animated bounds for 33,000 mirrored and skinned copies with refits passed\n";
+}
+
 void stackDepth() {
     constexpr uint32_t count=64000;
     Document source{count};
@@ -450,6 +489,7 @@ int main() {
         lookupReuse();
         movingReference();
         dividedBranches();
+        movingInstances();
         stackDepth();
         std::cout << "Visual bounds for 2,048 transformed boxes, play, undo and 64,000-level branch passed\n";
         return 0;

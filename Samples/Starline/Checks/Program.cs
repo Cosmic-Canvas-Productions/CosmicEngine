@@ -27,7 +27,7 @@ sealed partial class Trial
     private readonly float[] samples=new float[800];
     private long allocated;
     private Project world=null!;
-    private FileStream audio=null!;
+    private FileStream? audio;
     private BinaryWriter motion=null!;
     private Status status=null!;
     private static void Require(bool good,string message)
@@ -56,15 +56,21 @@ sealed partial class Trial
         objects=LoadTrack(Path.Combine(assets,"Game.scene.json"));
     }
 
-    private Project Open(uint workers=4)
+    private Project Open(uint workers=4,bool silent=false)
     {
-        var w=Project.OpenCharacter(id,Path.Combine(assets,"Game.scene.json"),Path.Combine(assets,"Game.cpack"),
-                        Path.Combine(assets,"Game.crig"),game,true,workers,poseSlots:1);
+        string source=Path.Combine(assets,"Game.library.json");
+        bool editable=File.Exists(source);
+        var w=Project.OpenCharacter(id,Path.Combine(assets,"Game.scene.json"),
+                        editable ? source : Path.Combine(assets,"Game.cpack"),
+                        editable ? null : Path.Combine(assets,"Game.crig"),game,true,workers,poseSlots:1);
         try
         {
-            w.LoadSounds(sounds);
-            Require(w.Sounds!.Clips.Count==16 && w.Character!.Clips.Count==5 &&
-                    w.State.Count==objects,"Missing assets");
+            if(!silent)
+            {
+                w.LoadSounds(sounds);
+                Require(w.Sounds!.Clips.Count==16,"Shipped Starline sound catalog changed");
+            }
+            Require(w.Character!.Clips.Count==5 && w.State.Count==objects,"Missing shipped assets");
             return w;
         }
         catch { w.Dispose(); throw; }
@@ -93,10 +99,15 @@ sealed partial class Trial
         status=Read(world);
         var s=world.State;
         var ui=world.ReadUI(s.Revision)!.Value;
-        var meter=world.ReadSound(s.Revision);
         Require(world.TryReadAnimation(s.Revision,1,out var actor),"No live performer");
         var pose=actor.Animation;
         Motion(motion,world,status,pose);
+        if(audio==null)
+        {
+            Require(s.GameTick==(ulong)input.Count && ui.Tick==s.GameTick && ui.Commands>0,"Silent frame failed");
+            return;
+        }
+        var meter=world.ReadSound(s.Revision);
         world.ReadSoundSamples(s.Revision,samples);
         audio.Write(MemoryMarshal.AsBytes(samples.AsSpan()));
         Require(s.GameTick==(ulong)input.Count && meter.Ticks==s.GameTick && ui.Tick==s.GameTick &&
@@ -131,6 +142,21 @@ sealed partial class Trial
     internal void Run(string mode)
     {
         CultureInfoSetup();
+        if(mode=="silent")
+        {
+            // Validate the authored route and sample contacts without a bank.
+            using var track=new BinaryWriter(File.Open(Path.Combine(results,"Motion.bin"),FileMode.CreateNew));
+            motion=track;
+            using var test=Open(silent:true);
+            world=test;
+            test.Play(test.State.Revision);
+            Trip("clean");
+            Require(allocated==0,$"Silent callbacks allocated {allocated} bytes");
+            ulong digest=test.WorldDigest(test.State.Revision);
+            InputReplay.Capture(test.Actions,input.ToArray(),digest).SaveNew(Path.Combine(results,"Starline.creplay"));
+            Console.WriteLine($"Silent route {input.Count} ticks, {status} world {digest:x16} and {allocated} script bytes");
+            return;
+        }
         using var pcm=File.Open(Path.Combine(results,"Run.f32"),FileMode.CreateNew);
         using var keys=new BinaryWriter(File.Open(Path.Combine(results,"Motion.bin"),FileMode.CreateNew));
         motion=keys;

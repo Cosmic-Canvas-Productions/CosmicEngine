@@ -19,13 +19,17 @@ struct DefocusPush {
     float side;
     uint block;
     float4 interval;
+    float farClip;
+    uint orthographic;
 };
 [[vk::push_constant]] ConstantBuffer<DefocusPush> lens;
 
 float blurRadius(float depth) {
     // The sample uses linear camera-space z in alpha, with the far
     // distance reserved for directions at infinity.
-    float power = depth > 0 && depth < 149.99 ? rcp(depth) : 0;
+    if (lens.orthographic != 0)
+        return clamp(lens.pupilScale*(depth*lens.focusPower-1),-lens.limit,lens.limit);
+    float power = depth > 0 && depth < lens.farClip ? rcp(depth) : 0;
     return clamp(lens.pupilScale*(lens.focusPower-power),-lens.limit,lens.limit);
 }
 

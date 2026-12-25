@@ -241,6 +241,39 @@ void isolation() {
     reject([&] { session.simulate({}); });
 }
 
+void mountedEdit() {
+    auto source=example();
+    source.objects[1].mount=ActorMount({8,3,pose(0,0,4)});
+    constexpr uint8_t flags=Object::hidden|Object::unselectable;
+    source.objects[1].nodeFlags=flags;
+    Session scene(source);
+    const auto camera=[&] { return scene.world().find(2); };
+    const auto& mount=source.objects[1].mount;
+    const auto intact=[&](ObjectId id) {
+        const auto& row=scene.document().objects[scene.world().find(id).slot];
+        return row.mount==mount && row.nodeFlags==flags;
+    };
+    scene.setComponents(scene.revision(),camera(),{},Camera{.75f},{});
+    check(intact(2),"Lens edit detached the camera from its actor");
+    scene.undo(scene.revision());
+    check(intact(2) && scene.document().objects[1].camera==source.objects[1].camera,
+          "Undo did not restore the mounted camera");
+    scene.redo(scene.revision());
+    const auto frozen=scene.snapshot();
+    check(intact(2) && frozen.objects[1].mount==mount && frozen.objects[1].nodeFlags==flags &&
+          frozen.objects[1].camera==Camera{.75f},
+          "Snapshot or redo detached the mounted camera");
+    const auto copy=scene.duplicate(scene.revision(),camera());
+    const auto group=scene.editBranches(scene.revision(),std::array{camera(),scene.world().find(copy)},true);
+    check(intact(copy) && group.size()==2 && intact(group[0]) && intact(group[1]),
+          "Single or multi-branch duplication lost local flags or mounts");
+    scene.editVisuals(scene.revision(),{},{{camera(),{},Camera{.9f},{}}},nullptr);
+    SceneCopy paged(scene);
+    while (!paged.append(scene)) {}
+    check(intact(2) && paged.encode()==scene.document().encode() && frozen.objects[1].camera==Camera{.75f},
+          "Live edit or paged copy changed the frozen camera");
+}
+
 void copiesAndComponents() {
     auto source = example();
     source.objects.front().scripts = {101,102};
@@ -269,8 +302,12 @@ void copiesAndComponents() {
     check(branch == 18 && scene.selection() == branch && scene.world().size() == 10 &&
           scene.document().lastId == 22 && !scene.world().contains(mesh),"Duplicated wrong hierarchy");
     const auto root = scene.world().find(branch);
+    size_t original=0;
     for (uint32_t slot = 6; slot < 10; ++slot) {
         const auto& object = scene.document().objects[slot];
+        while (original<source.objects.size() && source.objects[original].transform.parent!=1) ++original;
+        check(original<source.objects.size() && object.name==source.objects[original++].name,
+              "Copy reversed the displayed order of siblings");
         check(scene.world().parent(scene.world().at(slot)) == root,"Copy kept a link to the original");
         if (object.name == "First") check(object.camera && object.light && object.mesh &&
             object.mesh->materials.size() == 2 && object.scripts == source.objects.front().scripts,
@@ -1241,6 +1278,7 @@ int main() {
         rangeHistory();
         mixedMembership();
         patchReplay();
+        mountedEdit();
         copiesAndComponents();
         isolation();
         playFork();

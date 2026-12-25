@@ -11,7 +11,8 @@ FrameGraph::FrameGraph(Sun sun, bool msaa, Capture capture, Visibility visibilit
                        FrameFeatures features)
     : deferred(path != RenderPath::Forward), reference(features.pathTrace), denoise(features.filterLighting),
       taa(features.temporalAA), upscale(features.upscale), defocus(features.defocus), motion(features.motion),
-      grouped(features.grouped), quality(features.quality),
+      grouped(features.grouped), effect(features.frameEffect), withParticles(features.particles),
+      withOpticalLayers(features.opticalLayers), quality(features.quality),
       volumeTile(features.volumeTile), aoMode(ambient), visibilityMode(visibility) {
     const bool rays = features.rays, cache = features.cache;
     if (features.textureFeedback && (path != RenderPath::Visibility || reference))
@@ -191,9 +192,12 @@ FrameGraph::FrameGraph(Sun sun, bool msaa, Capture capture, Visibility visibilit
                 demand = graph.write(sample,result,Access::ComputeWrite);
             }
         }
-        constexpr std::array names{"Base", "Normal", "Surface", "Velocity"};
+        constexpr std::array names{"Base", "Normal", "Surface", "Velocity", "Emission and occlusion",
+                                   "Specular reflectance", "Clearcoat", "Optical layers"};
         static_assert(names.size() == surface.size());
-        for (auto slot : {Slot::Base, Slot::Normal, Slot::Surface, Slot::Velocity}) {
+        for (auto slot : {Slot::Base, Slot::Normal, Slot::Surface, Slot::Velocity, Slot::Emission, Slot::Reflectance, Slot::Clearcoat, Slot::OpticalLayers}) {
+            if (slot==Slot::Clearcoat && !(features.clearcoat || withOpticalLayers)) continue;
+            if (slot==Slot::OpticalLayers && !withOpticalLayers) continue;
             auto image = bind(slot, graph.transient(names[channel(slot)], Kind::Color));
             surface[channel(slot)] = graph.write(writer, image, Access::ColorWrite);
         }
@@ -238,8 +242,10 @@ FrameGraph::FrameGraph(Sun sun, bool msaa, Capture capture, Visibility visibilit
                 skyReader(p);
                 graph.read(p, world, worldRead);
                 graph.read(p, depth, Access::DepthReadSampled);
-                for (auto channel : {Slot::Normal, Slot::Base, Slot::Surface})
+                for (auto channel : {Slot::Normal, Slot::Base, Slot::Surface, Slot::Reflectance})
                     graph.read(p, surface[FrameGraph::channel(channel)], Access::Sampled);
+                if (features.clearcoat || withOpticalLayers) graph.read(p,surface[channel(Slot::Clearcoat)],Access::Sampled);
+                if (withOpticalLayers) graph.read(p,surface[channel(Slot::OpticalLayers)],Access::Sampled);
             };
             inputs(gather);
             // Rigid motion raises the adaptive budget for short histories.
@@ -319,7 +325,9 @@ FrameGraph::FrameGraph(Sun sun, bool msaa, Capture capture, Visibility visibilit
             graph.read(light, radiance, Access::StorageRead);
         }
         graph.read(light, depth, Access::DepthReadSampled);
-        for (auto image : surface) graph.read(light, image, Access::Sampled);
+        for (size_t i=0;i<surface.size();++i)
+            if (i<channel(Slot::Clearcoat) || (i==channel(Slot::Clearcoat) && features.clearcoat) || withOpticalLayers)
+                graph.read(light,surface[i],Access::Sampled);
         if (ambient != AmbientMode::Off) graph.read(light, visibilityTerm, Access::Sampled);
         // Forward overlays share the HDR target and test against read-only camera depth.
         if (indirect()) graph.read(light, indirectCommands, Access::IndirectRead);
@@ -394,6 +402,19 @@ FrameGraph::FrameGraph(Sun sun, bool msaa, Capture capture, Visibility visibilit
             auto color = bind(Slot::Msaa, graph.transient("Multisample color", Kind::Color));
             (void)graph.write(scene, color, Access::ColorWrite);
         }
+    }
+
+    if (withParticles) {
+        auto buffer=bind(Slot::ParticleBuffer,graph.external("Particle sprites",Kind::Buffer,Access::Undefined));
+        buffer=graph.write(pass(Command::ParticleMotion,"cosmic.particleMotion"),buffer,Access::ComputeWrite);
+        auto draw=pass(Command::ParticleDraw,"cosmic.particleDraw");
+        graph.read(draw,buffer,Access::StorageRead);
+        graph.read(draw,hdr,historyRead);
+        auto layer=graph.write(draw,bind(Slot::ParticleLayer,graph.transient("Particle radiance",Kind::Color)),Access::ColorWrite);
+        auto compose=pass(Command::ParticleResolve,"cosmic.particleResolve");
+        graph.read(compose,layer,Access::Sampled);
+        graph.read(compose,hdr,historyRead);
+        hdr=graph.write(compose,bind(Slot::ParticleScene,graph.transient("Scene with particles",Kind::Color)),Access::ColorWrite);
     }
 
     if (defocus) {
@@ -516,8 +537,17 @@ FrameGraph::FrameGraph(Sun sun, bool msaa, Capture capture, Visibility visibilit
         hdr = source[count-1];
     }
     if (capture == Capture::Linear && features.captureLens) readback();
+    const auto sensorAccess = computeReference && !features.optics ? Access::ShaderSample : Access::Sampled;
+    if (effect) {
+        auto filter = pass(Command::FrameEffect, "cosmic.framePass");
+        graph.read(filter, hdr, sensorAccess);
+        graph.read(filter, bind(Slot::PriorEffect, graph.external("Previous frame pass", Kind::Color, Access::Sampled)),
+                   Access::Sampled);
+        hdr = graph.write(filter, bind(Slot::Effect, graph.external("Frame pass", Kind::Color, Access::Sampled)),
+                          Access::ColorWrite);
+    }
     auto display = pass(Command::Display, "cosmic.display");
-    graph.read(display, hdr, computeReference && !features.optics ? Access::ShaderSample : Access::Sampled);
+    graph.read(display, hdr, effect ? Access::Sampled : sensorAccess);
     auto output = bind(Slot::Output, features.offscreen ?
         graph.external("Viewport output", Kind::Color, Access::Sampled) :
         graph.external("Swapchain", Kind::BackBuffer, Access::Acquired));
@@ -578,13 +608,16 @@ const Image& FrameGraph::attachment(Slot slot, const Targets& targets) {
         return targets.optics.grid.volumes[size_t(slot) - size_t(Slot::GridBuild)];
     case Slot::Output: return targets.texture;
     case Slot::Resolved: return targets.resolved;
+    case Slot::Effect: return targets.effect;
+    case Slot::ParticleLayer: return targets.particleLayer;
+    case Slot::ParticleScene: return targets.particleScene;
     case Slot::ScaleState: return targets.scaleState;
     case Slot::DecalAge: return targets.decalAge;
     case Slot::Hdr:    return targets.hdr;
     case Slot::Depth:  return targets.depth;
     case Slot::Msaa:   return targets.msaa;
     case Slot::Ids:    return targets.ids;
-    case Slot::Base: case Slot::Normal: case Slot::Surface: case Slot::Velocity:
+    case Slot::Base: case Slot::Normal: case Slot::Surface: case Slot::Velocity: case Slot::Emission: case Slot::Reflectance: case Slot::Clearcoat: case Slot::OpticalLayers:
         return targets.gbuffer[channel(slot)];
     default:
         if (slot < Slot::LensFirst || slot > Slot::LensLast) throw std::logic_error("Unbound graph image");
@@ -593,6 +626,23 @@ const Image& FrameGraph::attachment(Slot slot, const Targets& targets) {
 }
 
 void FrameGraph::appendMemory(VmaAllocator allocator, const Targets& targets, MemoryStats& result) const {
+    const auto account=[&](const Image& image,const std::string& name,bool history) {
+        if (!image.allocation) throw std::logic_error("Missing allocation for " + name);
+        VmaAllocationInfo info{};
+        if (image.sharedBytes) info.size = image.sharedBytes;
+        else {
+            vmaGetAllocationInfo(allocator, image.allocation, &info);
+            if (!history) result.transientBytes += info.size;
+        }
+        auto it = std::ranges::find(result.attachments, name, &AttachmentMemory::name);
+        if (it == result.attachments.end()) {
+            result.attachments.push_back({name, info.size, 1, history, image.sharedBytes != 0});
+        } else {
+            it->bytes += info.size;
+            it->shared |= image.sharedBytes != 0;
+            ++it->images;
+        }
+    };
     // The previous-frame bindings refer to the opposite slot's histories.
     // Swapchain and shadow images are owned outside the per-frame targets.
     for (size_t i = 0; i < slots.size(); ++i) {
@@ -601,24 +651,11 @@ void FrameGraph::appendMemory(VmaAllocator allocator, const Targets& targets, Me
         if (resource.first == rg::unused || (resource.kind != Kind::Color && resource.kind != Kind::Depth)) continue;
         if ((slot >= Slot::PriorDiffuse && slot <= Slot::PriorGuide) || slot == Slot::PreviousAO ||
             slot == Slot::PreviousReference || slot == Slot::PreviousScattering || slot == Slot::PriorResolved ||
-            slot == Slot::PriorState || slot == Slot::Shadow || slot == Slot::PickIds || slot == Slot::PickDepth) continue;
-        const auto& image = attachment(slot, targets);
-        if (!image.allocation) throw std::logic_error("Missing allocation for " + resource.name);
-        VmaAllocationInfo info{};
-        if (image.sharedBytes) info.size = image.sharedBytes;
-        else {
-            vmaGetAllocationInfo(allocator, image.allocation, &info);
-            if (!resource.imported) result.transientBytes += info.size;
-        }
-        auto it = std::ranges::find(result.attachments, resource.name, &AttachmentMemory::name);
-        if (it == result.attachments.end()) {
-            result.attachments.push_back({resource.name, info.size, 1, resource.imported, image.sharedBytes != 0});
-        } else {
-            it->bytes += info.size;
-            it->shared |= image.sharedBytes != 0;
-            ++it->images;
-        }
+            slot == Slot::PriorEffect || slot == Slot::PriorState || slot == Slot::Shadow || slot == Slot::PickIds || slot == Slot::PickDepth) continue;
+        account(attachment(slot,targets),resource.name,resource.imported);
     }
+    // This private image lives between ordered draws within a single pass.
+    if (targets.backdrop.handle) account(targets.backdrop,"Transmission backdrop",false);
 }
 
 void FrameGraph::allocate(Device& gpu, VkExtent2D extent, VkExtent2D output, std::array<Targets*,2> frames,
@@ -651,8 +688,18 @@ void FrameGraph::describe(TargetBatch& device, VkExtent2D extent, VkExtent2D out
     if (volumeTile) targets.volume.allocate(device, extent, volumeTile);
     if (motion) targets.motion.allocate(device,output);
     if (defocus) targets.defocus.allocate(device,output,quality);
+    if (withParticles) {
+        device.image(targets.particleLayer,output,device.cameraFormat,
+                     VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT,VK_SAMPLE_COUNT_1_BIT);
+        device.image(targets.particleScene,output,device.cameraFormat,
+                     VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                     VK_SAMPLE_COUNT_1_BIT);
+    }
     if (firstGrid != rg::unused) targets.optics.grid.allocate(device, output);
     if (firstOptical != rg::unused) targets.optics.allocate(device, output);
+    if (effect)
+        device.image(targets.effect, output, device.cameraFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                     VK_IMAGE_USAGE_SAMPLED_BIT, VK_SAMPLE_COUNT_1_BIT);
     if (upscale)
         device.image(targets.scaleState, output, hdrFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
                      VK_IMAGE_USAGE_SAMPLED_BIT, VK_SAMPLE_COUNT_1_BIT);
@@ -698,8 +745,8 @@ void FrameGraph::describe(TargetBatch& device, VkExtent2D extent, VkExtent2D out
             device.image(targets.ids, extent, visibilityFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
                          VK_IMAGE_USAGE_SAMPLED_BIT, VK_SAMPLE_COUNT_1_BIT);
             break;
-        case Slot::Base: case Slot::Normal: case Slot::Surface: case Slot::Velocity:
-            device.image(targets.gbuffer[channel(slots[i])], extent, gbufferFormats[channel(slots[i])],
+        case Slot::Base: case Slot::Normal: case Slot::Surface: case Slot::Velocity: case Slot::Emission: case Slot::Reflectance: case Slot::Clearcoat: case Slot::OpticalLayers:
+            device.image(targets.gbuffer[channel(slots[i])], extent, materialFormats(true,withOpticalLayers)[channel(slots[i])],
                          VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_SAMPLE_COUNT_1_BIT);
             break;
         default: throw std::logic_error("Missing transient allocation for " + resource.name);
@@ -780,7 +827,7 @@ Scope scope(Access access) {
     case Access::CopySource:
         return {VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL};
     case Access::CopyDestination:
-        return {VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED};
+        return {VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL};
     case Access::StorageImageWrite:
         return {VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, VK_IMAGE_LAYOUT_GENERAL};
     case Access::ComputeReadWrite:
@@ -809,13 +856,19 @@ Scope scope(Access access) {
 
 Scope FrameGraph::resourceScope(size_t index, Access access) const {
     auto result = scope(access);
+    if (slots[index]==Slot::ParticleBuffer && access==Access::StorageRead)
+        result.stage=VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT;
     if (!grouped || (access != Access::Sampled && access != Access::DepthReadSampled)) return result;
     // The first reader of a G-buffer may be a fragment pass. Publish
     // writes to compute as well, even with no later layout transition.
     // The same scope protects next-frame history and transient aliases.
-    switch (slots[index]) {
-    case Slot::Depth: case Slot::Base: case Slot::Normal: case Slot::Surface: case Slot::Velocity:
-    case Slot::LightDiffuse: case Slot::LightGuide: case Slot::PriorDiffuse: case Slot::PriorGuide:
+    const auto slot=slots[index];
+    if (slot>=Slot::LightDiffuse && slot<=Slot::LightGuide)
+        return scope(lightHistoryAccess(size_t(slot)-size_t(Slot::LightDiffuse)));
+    if (slot>=Slot::PriorDiffuse && slot<=Slot::PriorGuide)
+        return scope(lightHistoryAccess(size_t(slot)-size_t(Slot::PriorDiffuse)));
+    switch (slot) {
+    case Slot::Depth: case Slot::Base: case Slot::Normal: case Slot::Surface: case Slot::Velocity: case Slot::Emission: case Slot::Reflectance: case Slot::Clearcoat: case Slot::OpticalLayers:
         result.stage |= VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
         break;
     default: break;
@@ -877,6 +930,7 @@ void FrameGraph::synchronize(VkCommandBuffer cmd, const rg::Step& step, const Ta
             buffer.srcQueueFamilyIndex = buffer.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
             switch (slot) {
             case Slot::PickReadback: buffer.buffer = bindings.pickReadback; break;
+            case Slot::ParticleBuffer: buffer.buffer = bindings.sprites; break;
             case Slot::TextureFeedback: buffer.buffer = bindings.textureFeedback; break;
             case Slot::Pixels: buffer.buffer = bindings.pixels; break;
             case Slot::VisibilityReadback: buffer.buffer = bindings.readback; break;

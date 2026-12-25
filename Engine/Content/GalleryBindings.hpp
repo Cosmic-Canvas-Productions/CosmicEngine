@@ -1,8 +1,10 @@
 #pragma once
 
 #include <Content/ProceduralGallery.hpp>
+#include <Core/LightBudget.hpp>
 #include <Scene/Publication.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <stdexcept>
@@ -45,17 +47,6 @@ inline void configure(RendererOptions& options, uint32_t profile) {
     if (units && options.debug==DebugView::Lit) options.renderScale=float(units)/30000.f;
 }
 
-// Keys follow the procedural provider's model slots. Document IDs and
-// artist-facing names live in the project catalog, independent of order.
-inline constexpr std::array<std::string_view,6> meshSources{
-    "gallery/block","gallery/globe","gallery/column","gallery/ring","gallery/button","gallery/floor"
-};
-inline constexpr std::array<std::string_view,10> materialSources{
-    "gallery/travertine","gallery/teak","gallery/gilt","gallery/turquoise","gallery/lapis",
-    "gallery/porcelain","gallery/patina","gallery/inlay","gallery/basalt","gallery/emitter"
-};
-
-static_assert(meshSources.size() == Floor + 1 && materialSources.size() == Count + 1);
 
 inline auto meshSlots(const standard::Model& gallery) {
     std::array<scene::MeshSlot,meshSources.size()> slots;
@@ -85,6 +76,11 @@ inline void illuminate(View& view, std::span<const PointLight> lights,
     sun.skyTint=env.skyTint;
     sun.angularRadius=env.sunRadius;
     sun.skyRotation=env.skyRotation;
+    sun.shadowDistance=env.shadowDistance;
+    sun.indirectDistance=env.indirectDistance;
+    sun.cloudShadowDistance=env.cloudShadowDistance;
+    sun.rayDistance=env.rayDistance!=0 ? env.rayDistance :
+        std::clamp(view.farClip,Daylight{}.rayDistance,LightingRange::maximum);
     view.lighting.sunLux=env.sunLux;
     view.lighting.skyLux=env.skyLux;
     view.lighting.ev100=env.ev100;

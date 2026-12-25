@@ -30,7 +30,120 @@ bool encloses(Bounds b, vec3 p) {
     return glm::all(glm::greaterThanEqual(p,b.lower)) && glm::all(glm::lessThanEqual(p,b.upper));
 }
 
+void verifyTangents() {
+    // The authored tangent is intentionally oblique to both the UV axes
+    // and triangle edges. Include negative determinants and a small mesh.
+    const auto t=glm::normalize(vec3(.4f,.9f,0));
+    const std::array authored{vec4(t,1),vec4(t,-1),vec4(0)};
+    const std::array<uint32_t,3> indices{5,6,7};
+    for (auto size:{1.f,1.e-6f}) {
+        std::array<Vertex,3> rest{},posed{};
+        rest[1].position.x=size;
+        rest[2].position.y=size;
+        for (auto& vertex:rest) vertex.normal=vec3(0,0,1);
+        for (auto scale:{1.25f,-1.25f}) {
+            auto matrix=glm::rotate(mat4(1),.85f,glm::normalize(vec3(1,-2,3)));
+            matrix=glm::scale(matrix,vec3(scale,.45f,2));
+            matrix[1]+=.2f*matrix[0];
+            SkinTransform transform(matrix);
+            for (size_t i=0;i<rest.size();++i) {
+                posed[i].position=transform.point(rest[i].position);
+                posed[i].normal=transform.normal(rest[i].normal);
+            }
+            const auto mapped=glm::normalize(vec3(matrix*vec4(t,0)));
+            std::array<vec4,3> direct{};
+            deformTangents(rest,posed,indices,5,authored,direct);
+            for (size_t i=0;i<rest.size();++i) {
+                const auto expected=authored[i].w==0 ? vec4(0) : vec4(mapped,scale<0 ? -authored[i].w : authored[i].w);
+                const auto skinned=transform.tangent(authored[i],posed[i].normal);
+                require(glm::length(skinned-expected)<1.e-5f && glm::length(direct[i]-expected)<1.e-5f &&
+                        std::abs(glm::dot(vec3(direct[i]),posed[i].normal))<1.e-5f,
+                        "A deformation changed tangent orientation or handedness");
+            }
+            deformTangents(rest,rest,indices,5,authored,direct);
+            require(direct==authored,"Returning to the original pose changed authored tangents");
+        }
+    }
+}
+
+void verifyDualQuaternions() {
+    // At halfway between opposite 60 degree rotations a linear skin
+    // shortens this spoke by half. A dual-quaternion skin keeps its
+    // radius and moves it beyond the AABB of both joint endpoints.
+    const std::array<Vertex,1> rest{{{{1,0,0},{1,0,0}}}};
+    std::array<Vertex,1> result{};
+    const auto rotate=[](float angle){
+        return SkinTransform(glm::rotate(mat4(1),glm::radians(angle),vec3(0,0,1)));
+    };
+    const std::array palette{rotate(-60),rotate(60)};
+    const std::array<SkinElement,2> pair{{{0,.5f},{1,.5f}}};
+    for (const float fraction:{.25f,1.f}) {
+        const std::array rows{SkinWeights::extended(0,2,fraction)};
+        SkinSection section;
+        section.build(rest,{0,2,rows,pair},0,0);
+        section.apply(rest,rows,palette,result);
+        const auto expected=vec3(.5f+.5f*fraction,0,0);
+        require(rows[0].dualTagged() && rows[0].dualWeight()==fraction &&
+                glm::length(result[0].position-expected)<1.e-6f &&
+                glm::length(result[0].normal-vec3(1,0,0))<1.e-6f &&
+                encloses(section.measure(palette,palette).bounds,expected),
+                "Dual quaternion twist changed length or escaped culling bounds");
+        const std::array mirrored{rotate(-120),rotate(120)};
+        section.apply(rest,rows,mirrored,result);
+        require(glm::length(result[0].position+expected)<1.e-6f,
+                "Opposite quaternion signs selected the long rotation");
+    }
+    rejects([]{SkinWeights::extended(0,2,0);});
+    rejects([]{SkinWeights::extended(0,0,1);});
+    rejects([]{SkinWeights::extended(0,2,-.25f);});
+    rejects([]{SkinWeights::extended(0,2,1.01f);});
+    rejects([]{SkinWeights::extended(0,1,std::numeric_limits<float>::quiet_NaN());});
+
+    std::mt19937 engine(415);
+    std::uniform_real_distribution<float> random(-1,1);
+    const auto vector=[&] { return vec3(random(engine),random(engine),random(engine)); };
+    std::vector<SkinElement> stream;
+    std::vector<SkinWeights> rows;
+    std::vector<Vertex> source;
+    for (unsigned i=0;i<96;++i) {
+        source.push_back({vector()*20.f,glm::normalize(vector())});
+        const auto count=1+i%7;
+        rows.push_back(SkinWeights::extended(uint32_t(stream.size()),count,float(i%3+1)/3.f));
+        float sum{};
+        for (unsigned j=0;j<count;++j) {
+            const float weight=.01f+std::abs(random(engine));
+            sum+=weight;
+            stream.push_back({(i+j)%9,weight});
+        }
+        for (unsigned j=1;j<=count;++j) stream[stream.size()-j].weight/=sum;
+    }
+    SkinSection skin;
+    skin.build(source,{0,9,rows,stream},0,0);
+    std::array<SkinTransform,9> previous{},next{};
+    auto prior=source,posed=source;
+    for (int step=0;step<256;++step) {
+        for (auto& m:next) {
+            auto frame=glm::rotate(glm::translate(mat4(1),vector()*25.f),
+                                   random(engine)*3.14f,glm::normalize(vector()));
+            frame=glm::scale(frame,vector()*2.f);
+            frame[0]+=.3f*frame[2];
+            if (step%11==0) frame[1]=vec4(0);
+            m=SkinTransform(frame);
+        }
+        const auto measured=skin.measure(previous,next);
+        skin.apply(source,rows,next,posed);
+        for (size_t i=0;i<source.size();++i)
+            require(encloses(measured.bounds,posed[i].position) &&
+                    glm::length(posed[i].position-prior[i].position)<=measured.travel,
+                    "DQ support excludes a posed vertex or underestimates displacement");
+        previous=next;
+        prior.swap(posed);
+    }
+}
+
 void verifyMath() {
+    verifyDualQuaternions();
+    verifyTangents();
     rejects([] { SkinWeights::blend({},{0,0,0,0}); });
     rejects([] { SkinWeights::blend({0,1,2,65536},{0,0,0,1}); });
     rejects([] { SkinWeights::blend({},{2,-1,0,0}); });
@@ -39,6 +152,28 @@ void verifyMath() {
     rejects([] { SkinTransform pose(mat4(0)); });
     const auto single = SkinWeights::blend({1,3,65535,0},{0,1e-8f,1,0});
     require(single.joint(0) == 65535 && single.weight(0) == 65535 && !single.weight(1),"Incorrect weight packing");
+
+    {
+        const std::array<Vertex,1> rest{{{{0,1,0},{0,1,0}}}};
+        std::array<Vertex,1> result{};
+        std::array<SkinTransform,10> palette{};
+        for (size_t i=0;i<palette.size();++i) palette[i].x.w=float(i);
+        const std::array rows{SkinWeights::extended(0,5)};
+        std::array<SkinElement,5> influences{{{0,.125f},{2,.25f},{4,.375f},{7,.125f},{9,.125f}}};
+        SkinSection extended;
+        extended.build(rest,{0,10,rows,influences},0,0);
+        extended.apply(rest,rows,palette,result);
+        require(extended.supports.size()==5 && result[0].position==vec3(4,1,0) &&
+                encloses(extended.measure(palette,palette).bounds,result[0].position),
+                "A later joint was missing from deformation or its conservative bounds");
+        rejects([&]{rows[0].evaluate(palette);});
+        rejects([&]{extended.build(rest,{0,10,rows},0,0);});
+        for (auto invalid:std::array<SkinElement,5>{{{0,.125f},{10,.125f},{9,-.125f},{9,.25f},
+                                                   {9,std::numeric_limits<float>::quiet_NaN()}}}) {
+            influences.back()=invalid;
+            rejects([&]{extended.build(rest,{0,10,rows,influences},0,0);});
+        }
+    }
 
     std::mt19937 rng(627);
     std::uniform_real_distribution<float> distribution(-1.f,1.f);
@@ -86,9 +221,42 @@ void verifyMath() {
         std::copy_n(next,4,previous);
         out.swap(prior);
     }
-    SkinTransform singular;
-    singular.x = singular.y = singular.z = vec4(0);
-    require(singular.normal(vec3(0,0,1)) == vec3(0,0,1),"Undefined normal on collapsed blend");
+    for (float step:{0x1p-90f,0x1p70f}) {
+        SkinTransform start[4],end[4];
+        for (auto& m:end) m.x.w=step;
+        require(skin.measure(start,end).travel==double(step),"Local units changed joint displacement");
+    }
+    const SkinTransform singular(glm::scale(mat4(1),vec3(0)));
+    require(singular.normal(vec3(0,0,1)) == vec3(0,0,1),"Undefined normal on collapsed joint");
+    const SkinTransform flat(glm::scale(mat4(1),vec3(2,3,0)));
+    require(flat.point({1,1,1})==vec3(2,3,0) && flat.normal({1,1,1})==vec3(0,0,1) &&
+            flat.tangent({1,0,1,-1},{0,0,1})==vec4(1,0,0,-1),"Collapsed surface lost its shading frame");
+    const auto turn=glm::rotate(mat4(1),.8f,vec3(0,1,0));
+    // The affine determinant can overflow or underflow while the surviving
+    // normal has resolvable components. Keep the tangent hand in sync.
+    const auto signedScale=[&](int x,int y,int z) {
+        for (float sign:{-1.f,1.f}) {
+            const vec3 scale(std::ldexp(sign,x),std::ldexp(1.f,y),std::ldexp(1.f,z));
+            const SkinTransform scaled(glm::scale(turn,scale));
+            const auto n=scaled.normal({0,0,1});
+            const auto t=scaled.tangent({1,0,0,-1},n);
+            require(glm::dot(n,vec3(turn[2]))>.99999f &&
+                    glm::length(t-vec4(sign*vec3(turn[0]),-sign))<1.e-5f,
+                    "A valid signed scale reversed or dropped the shading frame");
+        }
+    };
+    for (int exponent:{-120,-90,-70,-60,-55,-52,-50,-49,-44,-24,0,24,40,43,50,70,90,120})
+        signedScale(exponent,exponent,exponent);
+    signedScale(-120,-60,0);
+    signedScale(-120,-52,20);
+    signedScale(0,-76,-120);
+    signedScale(40,-120,-70);
+    signedScale(20,35,-90);
+    for (const float scale : {1.e-6f,1.e-24f,1.e12f}) {
+        const SkinTransform scaled(glm::scale(turn,vec3(scale,2*scale,0)));
+        require(glm::dot(scaled.normal(vec3(0,0,1)),vec3(turn[2]))>.99999f,
+                "A surviving surface lost its rotated normal");
+    }
 }
 } // namespace
 
@@ -116,6 +284,39 @@ void checkSkinning() {
     require(layout->jointCount()==5 && layout->skinWeights().size()==6 && layout->section(0)->skin.firstJoint==2 &&
             layout->section(2)->skin.firstWeight==0 && !layout->section(1)->skin,"Mismatched palette offsets");
     const MeshAsset mesh{{{0,0,0},{1,1,2}},0,0,3,1};
+    {
+        // Both float palettes are identical. A native 180-degree relative
+        // rotation changes hemisphere between the two clock samples.
+        const std::array dualRows{SkinWeights::rigid(0),SkinWeights::extended(0,2,1),SkinWeights::rigid(1)};
+        const std::array<SkinElement,2> pair{{{0,.5f},{1,.5f}}};
+        const SkinBinding oriented[]{{0,2,dualRows,pair}};
+        auto orientedLayout=std::make_shared<DeformationLayout>(source,indices,parts,selected,oriented);
+        RenderScene target({mesh},parts,{{{}}},orientedLayout);
+        const auto turn=[](double degrees) {
+            return glm::rotate(glm::dmat4(1),glm::radians(degrees),glm::dvec3(0,0,1));
+        };
+        const auto left=turn(45.-1.e-7),right=turn(45.+1.e-7),other=turn(-135.);
+        const std::array matrices{SkinTransform(mat4(left)),SkinTransform(mat4(other))};
+        require(matrices[0]==SkinTransform(mat4(right)),"The orientation probe needs a shared float frame");
+        std::array basis{glm::dmat3(left),glm::dmat3(other)};
+        const PoseUpdate edits[]{{0,PoseUpdate::OrientedJoints{matrices,basis}}};
+        target.setPose(edits);
+        const auto first=target.posedSection(0)[1].position;
+        const auto revision=target.poseRevision(0);
+        target.setPose(edits);
+        require(target.poseRevision(0)==revision,"A repeated orientation advanced transport");
+        basis[0]=glm::dmat3(right);
+        target.setPose(edits);
+        const auto second=target.posedSection(0)[1].position;
+        require(target.poseRevision(0)>revision && first.y<-.7f && second.y>.7f &&
+                glm::length(first+second)<1.e-6f,"A rounded joint matrix erased a DQ hemisphere change");
+        basis[0][0][0]=std::numeric_limits<double>::quiet_NaN();
+        rejects([&]{target.setPose(edits);});
+        require(target.posedSection(0)[1].position==second,"A rejected joint basis changed the visible pose");
+        const PoseUpdate reset[]{{0}};
+        target.setPose(reset);
+        require(target.posedSection(0)[1].position==source[1].position,"A stale joint basis survived a reset");
+    }
     RenderScene scene({mesh},parts,{{{}}},layout);
     const uint32_t bindings[]{0,0,0};
     const auto t = SkinTransform(glm::translate(mat4(1),vec3(0,0,4)));
@@ -138,7 +339,7 @@ void checkSkinning() {
     invalid[2].x.w = std::numeric_limits<float>::infinity();
     rejects([&] { scene.setSkin(0,invalid); });
     invalid[2] = SkinTransform{};
-    invalid[1].x = {};
+    invalid[1].x.y = std::numeric_limits<float>::quiet_NaN();
     rejects([&] { scene.setSkin(0,invalid); });
     require(scene.worldRevision()==version && scene.poseRevision(2)==1 && !scene.poseRevision(0) &&
             scene.instance(handle).upper.z>=6 && scene.instance(next).lower.z<=-12,"Incorrect skin edit transaction");
@@ -236,5 +437,5 @@ void checkSkinning() {
             "A direct emitter skinned unrelated actors");
     require(emitters.posedVertices()[7].position.z==6 && cpu[0].position.z==4,
             "The CPU fallback missed pending skin changes");
-    std::cout << "Validated 96,000 affine blends, atomic poses, support bounds and skinned software refits\n";
+    std::cout << "Validated 96,000 affine blends, 24,576 dual quaternion samples, atomic poses, support bounds and skinned software refits\n";
 }

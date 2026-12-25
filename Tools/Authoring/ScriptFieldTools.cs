@@ -10,7 +10,8 @@ namespace Cosmic.Tools;
 internal sealed record Setting(uint Field, string? Script = null, bool? Boolean = null, int? Integer = null,
                                float? Number = null, float[]? Vector = null, string? Text = null,
                                string? Target = null, int? TargetIndex = null);
-internal sealed record Member(uint Field, string Name, string Type, double? Minimum, double? Maximum);
+internal sealed record Member(uint Field, string Name, string Type, double? Minimum, double? Maximum,
+                              string? Asset=null,IReadOnlyList<ScriptOption>? Options=null,bool Flags=false);
 internal sealed record FormerMember(uint Field,string Type,uint Target);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed record ComponentSettings(string Id, string Script, Setting[] Values);
@@ -24,6 +25,9 @@ internal sealed record Readings(Snapshot State, string Id, string Script, Observ
 
 internal sealed record ObservationRow(string Id, Setting[] Values);
 internal sealed record ObservationBatch(Snapshot State, string Script, Member[] Columns, ObservationRow[] Rows);
+internal sealed record BindingIssue(string Id,string Script,uint Field,uint Action,string Reason);
+internal sealed record BindingPage(Snapshot State,SceneHistory History,ulong Current,ulong Historical,ulong FormerValues,
+                                   ulong Offset,bool More,BindingIssue[] Issues);
 
 internal sealed partial class SceneTools
 {
@@ -46,7 +50,7 @@ internal sealed partial class SceneTools
         _ => throw new McpException("Invalid stored field")
     };
 
-    private static ScriptField ReadField(Setting setting, ulong? owner = null)
+    internal static ScriptField ReadField(Setting setting, ulong? owner = null)
     {
         if (setting == null || setting.Field == 0) throw new McpException("Supply a nonzero field number");
         ulong script = setting.Script == null ? owner ?? throw new McpException("Each draft field needs a script ID")
@@ -77,6 +81,17 @@ internal sealed partial class SceneTools
         return fields;
     }
 
+    [McpServerTool(Name = "scene_review_scripts", ReadOnly = true, OpenWorld = false, UseStructuredContent = true)]
+    [Description("Check the stopped scene and optionally retained history against loaded script IDs, saved fields and migration rules. No script is created. Supply the same revision and increasing offsets to page the issues. Action zero means the current scene. Other actions count from the oldest retained edit, starting at one. Only current issues prevent play. Script loading and runtime-only checks are separate.")]
+    public BindingPage ReviewScripts(string revision,bool includeHistory=true,ulong offset=0,int limit=128)=>Access(()=>
+    {
+        if (limit is <0 or >256) throw new McpException("Choose up to 256 script issues per page.");
+        var state=Expected(revision);
+        var result=project.ReviewScripts(state.Revision,includeHistory:includeHistory,offset:offset,capacity:limit);
+        return new BindingPage(Describe(state),project.History,result.Current,result.Historical,result.FormerValues,offset,result.HasMore,
+            result.Issues.Select(i=>new BindingIssue(Number(i.Object),Number(i.Script),i.Field,i.Action,i.Reason.ToString())).ToArray());
+    });
+
     [McpServerTool(Name = "scene_script_fields", ReadOnly = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Inspect C# settings and live observation names by script ID. Optionally supply object id to include saved overrides. Former keys name the old field, type and current target. Use only current fields for edits. LastMigration counts changes across the project on its last successful script or document load. Missing settings use script initializers. Use play_observe at the current play revision to read live values. An unloaded script has registered=false and its stored values remain readable. The tool does not run constructors.")]
     public Inspector ScriptFields(string script, string? id = null) => Access(() =>
@@ -85,8 +100,7 @@ internal sealed partial class SceneTools
         if (asset == 0) throw new McpException("Supply a nonzero script ID");
         bool registered = project.ScriptTypes.Any(type => type.Id == asset);
         if (id == null && !registered) throw new McpException("No registered component with this script ID");
-        var schema = project.DescribeScript(asset).Select(field =>
-            new Member(field.Id, field.Name, Label(field.Kind), field.Minimum, field.Maximum)).ToArray();
+        var schema = project.DescribeScript(asset).Select(DescribeMember).ToArray();
         Setting[] values = id == null ? [] : project.GetScriptFields(Id(id), asset).Select(DescribeField).ToArray();
         var observations = ObservationSchema(asset);
         var former=project.DescribeFormerFields(asset).Select(field =>
@@ -94,6 +108,9 @@ internal sealed partial class SceneTools
         return new Inspector(Describe(project.State), script, id, registered, schema, values, observations,
                              former,project.LastScriptMigration);
     });
+
+    internal static Member DescribeMember(ScriptFieldInfo field)=>
+        new(field.Id,field.Name,Label(field.Kind),field.Minimum,field.Maximum,field.Asset?.ToString(),field.Options,field.Flags);
 
     private Member[] ObservationSchema(ulong script) => project.DescribeObservations(script)
         .Select(field => new Member(field.Id,field.Name,Label(field.Kind),null,null)).ToArray();
@@ -137,11 +154,12 @@ internal sealed partial class SceneTools
     });
 
     [McpServerTool(Name = "scene_patch_script_fields", Destructive = true, OpenWorld = false, UseStructuredContent = true)]
-    [Description("Change only named settings on 1 to 1024 attached components. Inspect scene_script_fields for the schema. Each change needs an object id and script (ID strings) plus values to assign, reset (numeric field IDs for script defaults), or both. Each value has field and one of boolean, integer, number, vector (three numbers), text or target (object ID string, 0 to clear). Name 1 to 64 distinct fields per component. Other overrides, including links, survive. Each object and script pair must be unique. One revision and undo step for all changes.")]
+    [Description("Change only named settings on up to 262144 attached components. Inspect scene_script_fields for the schema. Each change needs an object id and script (ID strings) plus values to assign, reset (numeric field IDs for script defaults), or both. Each value has field and one of boolean, integer, number, vector (three numbers), text or target (object ID string, 0 to clear). Name 1 to 64 distinct fields per component. Other overrides, including links, survive. Each object and script pair must be unique. One revision and undo step for all changes.")]
     public Snapshot PatchScriptFields(string revision, ComponentPatch[] changes) =>
         Change(revision, stamp =>
         {
-            if (changes is not { Length: >= 1 and <= 1024 }) throw new McpException("Expected 1 to 1024 components");
+            if (changes is not { Length: >= 1 and <= Project.MaximumSceneObjects })
+                throw new McpException($"Expected 1 to {Project.MaximumSceneObjects} components");
             static ScriptFieldPatch Read(ComponentPatch change)
             {
                 if (change == null) throw new McpException("Missing component patch");
@@ -170,11 +188,12 @@ internal sealed partial class SceneTools
         });
 
     [McpServerTool(Name = "scene_set_script_fields_batch", Destructive = true, OpenWorld = false, UseStructuredContent = true)]
-    [Description("Apply 1 to 1024 component overrides in one revision and undo action. Each entry supplies id, script and the complete values list as in scene_set_script_fields. To retain omitted fields use scene_patch_script_fields. Each object and script pair must be unique. A failed entry leaves the entire selection unchanged.")]
+    [Description("Apply up to 262144 component overrides in one revision and undo action. Each entry supplies id, script and the complete values list as in scene_set_script_fields. To retain omitted fields use scene_patch_script_fields. Each object and script pair must be unique. A failed entry leaves the entire selection unchanged.")]
     public Snapshot SetScriptFieldsBatch(string revision, ComponentSettings[] changes) =>
         Change(revision, stamp =>
         {
-            if (changes is not { Length: >= 1 and <= 1024 }) throw new McpException("Expected 1 to 1024 components");
+            if (changes is not { Length: >= 1 and <= Project.MaximumSceneObjects })
+                throw new McpException($"Expected 1 to {Project.MaximumSceneObjects} components");
             var edits = new ScriptFieldEdit[changes.Length];
             for (int i = 0; i < changes.Length; ++i)
             {

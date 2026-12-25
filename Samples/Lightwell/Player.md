@@ -12,6 +12,26 @@ Press **F2** to start editing. Click a ring, post or marble in either camera and
 
 **Ctrl + S** saves a numbered copy beside the original. **Enter** plays the edited board and returns to the editor. Press **F1** to see the controls. To open a saved level, run `./CosmicLightwell.exe --level Assets/Gallery-edit-1.level` from the extracted folder.
 
+## Edit the layout in Studio
+
+The sample can project a board into a regular Cosmic scene. Choose a new folder. These commands assume that the Studio executable is on your PATH.
+
+```powershell
+./CosmicLightwell.exe --export-layout ./Assets/Gallery.level ./Workshop
+Cosmic.Studio --scene ./Workshop/Board.scene.json --catalog ./Workshop/Board.assets.json --save-directory ./Workshop
+```
+
+In Studio, move the **Start**, **Target** or **Post** group on the X and Z axes. Matching X and Z scales set a post's radius in metres. Cameras support rigid position, orientation and vertical field of view. Save a scene copy in the workshop. If you named it `Edited.scene.json`, transfer those changes to a new playable board with the following commands.
+
+```powershell
+./CosmicLightwell.exe --apply-layout ./Workshop ./Workshop/Edited.scene.json ./Edited.level
+./CosmicLightwell.exe --level ./Edited.level
+```
+
+Keep the exported `Original.level` with that workshop. It preserves board IDs, the next unused ID, target order and the list of cameras. Applying the layout uses the persistent IDs of the exported group anchors. Renaming or reordering the rows is safe. Removing a required anchor, overlapping board objects or extending beyond the table fails validation. Use the in-game editor to add or remove board pieces and change their order, then export a fresh workshop.
+
+The Studio scene also contains the architecture, visible ornaments and lighting. Changes to these details remain in the scene. The Lightwell executable supplies board rules, animation and controls when playing a `.level` file.
+
 ## Check another GPU
 
 Open PowerShell in the extracted folder. These commands exercise the installed game without build tools, a shader compiler or the Vulkan validation layer. The checks run in a hidden window and create temporary files for a saved level and image comparisons. Keep the supplied Gallery.level unchanged.

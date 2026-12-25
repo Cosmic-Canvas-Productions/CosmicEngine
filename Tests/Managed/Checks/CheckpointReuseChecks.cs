@@ -70,6 +70,16 @@ internal static class CheckpointReuseChecks
 {
     private static void Exhaust(Project game,GameSaveSlot slot)
     {
+        if (!game.InspectCheckpointCapacity(game.State.Revision,slot.Limits).FitsMinimum)
+        {
+            try { game.PlayWithCheckpoints(game.State.Revision,slot); }
+            catch (InvalidOperationException error) when (error.Message.Contains("Checkpoint requires"))
+            {
+                Check(!game.State.Playing && slot.Read()==default,"An impossible save directory entered play");
+                return;
+            }
+            throw new Exception("An impossible save directory reached gameplay");
+        }
         game.PlayWithCheckpoints(game.State.Revision,slot);
         game.Advance(game.State.Revision,1);
         Check(game.Checkpoint is {Phase:CheckpointPhase.Failed,Failure:SaveFailure.Invalid} &&

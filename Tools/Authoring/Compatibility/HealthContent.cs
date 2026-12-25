@@ -50,7 +50,7 @@ internal sealed partial class ProjectHealth
         }
     }
 
-    private void InspectModel(string relative,string consumer,bool trace)
+    private void InspectModel(string relative,string consumer,bool trace,JsonElement selection)
     {
         if (!documents.Add(relative)) return;
         try
@@ -60,18 +60,11 @@ internal sealed partial class ProjectHealth
             // The format reader already checked every source on a successful
             // pass. On failure collect the individual broken consumer edges.
             Require(metadataBudget>0,"Inspection reached the metadata budget.");
-            using var gltf=ProjectInspection.ModelJson(model);
-            metadataBudget-=Math.Min(64L<<20,new FileInfo(model).Length);
-            foreach (var group in new[]{"buffers","images"})
+            metadataBudget-=Math.Min(ModelInputs.MaximumJson,new FileInfo(model).Length);
+            foreach (var name in ModelInputs.Dependencies(model,selection,cancel))
             {
-                if (!gltf.RootElement.TryGetProperty(group,out var entries)) continue;
-                foreach (var entry in entries.EnumerateArray())
-                {
-                    string uri=Text(entry,"uri");
-                    if (uri.Length==0 || uri.StartsWith("data:",StringComparison.Ordinal)) continue;
-                    try {ProjectInspection.Source(Path.GetDirectoryName(model)!,ProjectInspection.LocalUri(uri));}
-                    catch(Exception ex) when (Recoverable(ex)) {Issue(uri,relative,ex.Message);}
-                }
+                try { ProjectInspection.Source(Path.GetDirectoryName(model)!,name); }
+                catch(Exception ex) when (Recoverable(ex)) { Issue(name,relative,ex.Message); }
             }
         }
         catch(Exception ex) when (Recoverable(ex)) {Issue(relative,consumer,ex.Message);}
@@ -105,7 +98,7 @@ internal sealed partial class ProjectHealth
                     {
                         cancel.ThrowIfCancellationRequested();
                         string source="Assets/"+Text(item,"file");
-                        InspectModel(source,file,trace);
+                        InspectModel(source,file,trace,item);
                         Inventory(item,source);
                     }
                 }
@@ -156,7 +149,7 @@ internal sealed partial class ProjectHealth
         {
             using var document=Document(relative,64<<20);
             var value=document.RootElement;
-            Require(Text(value,"cosmicScene") is "1" or "2" or "3" or "4" or "5","Unknown scene format. No hierarchy decoded.");
+            Require(Text(value,"cosmicScene") is "1" or "2" or "3" or "4" or "5" or "6" or "7" or "8" or "9" or "10" or "11","Unknown scene format. No hierarchy decoded.");
             var current=objects.Count;
             var ids=new HashSet<string>();
             foreach (var item in value.GetProperty("objects").EnumerateArray())

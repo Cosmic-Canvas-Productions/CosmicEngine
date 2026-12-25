@@ -100,6 +100,7 @@ void TextureFeedback::record(VkCommandBuffer cmd, const Frame& frame, VkDescript
 
 void TextureFeedback::Frame::submitted(const RenderScene& world, const View& view) {
     pose = view.camera();
+    viewport = view.viewport;
     cut = view.cut;
     scene = world.id();
     topology = world.topologyRevision();
@@ -134,9 +135,10 @@ void TextureFeedback::Frame::resolve(Device& device, streaming::Feedback& result
             }
         }
         if (mipGap > 0) result.integrate(pose,cut || result.scene != scene || result.topology != topology ||
-                                        result.visibility != visibility ||
+                                        result.visibility != visibility || result.viewport != viewport ||
                                         result.samples != count || result.pixels != float(raster.width)*raster.height);
         result.camera = pose;
+        result.viewport = viewport;
         result.scene = scene;
         result.topology = topology;
         result.visibility = visibility;

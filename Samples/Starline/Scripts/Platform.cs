@@ -6,10 +6,11 @@ using M=System.Numerics.Matrix4x4;
 namespace Starline;
 
 [Script(47002)]
-public sealed class Platform : Behaviour,IPlayReady
+public sealed class Platform : Behaviour,IPlayReady,IAfterFixedUpdate
 {
-    [Expose(1,Minimum=1,Maximum=6)] public int Part=1;
-    [Expose(2,Minimum=0,Maximum=35)] public int Slot;
+    [Expose(1,Minimum=1,Maximum=8)] public int Part=1;
+    [Expose(2,Minimum=0,Maximum=Crew.Slots-1)] public int Slot;
+    [Expose(3,Minimum=0)] public int PickupSound;
     private Crew crew=null!;
     private Transit train=null!;
     private M authored;
@@ -20,31 +21,13 @@ public sealed class Platform : Behaviour,IPlayReady
         authored=item.Local;
         visible=item.Visible;
         crew=item.Shared<Crew>();
-        switch(Part)
-        {
-            case 1: ++crew.Camera; break;
-            case 2: ++crew.Departures; break;
-            case 3: break;
-            case 4:
-                ulong bit=1ul<<Slot;
-                if((uint)Slot>=36 || (crew.Stars&bit)!=0)
-                    throw new InvalidDataException("A pilot star is missing or duplicated");
-                var cue=Route.Cues[Slot];
-                var home=new Vector3(cue.Lane*1.65f,cue.Barrier==2?2.133f:1.03f,-cue.Tick/30f);
-                if(Vector3.DistanceSquared(home,authored.Translation)>.0001f)
-                    throw new InvalidDataException("A pilot star is off the timed course");
-                crew.Stars|=bit;
-                break;
-            case 5: break;
-            case 6 when (uint)Slot<6: break;
-            default: throw new InvalidDataException("Unknown railway role");
-        }
+        if (Part is 4 or 6 or 7 or 8) crew.Register(Part,Slot,authored.Translation,PickupSound);
     }
 
     public void OnReady(ScriptContext item)
     {
-        train=crew.Driver??throw new InvalidDataException("Mica is missing");
-        FixedUpdate(item);
+        train=crew.Prepare();
+        AfterFixedUpdate(item);
     }
 
     private void Visible(ScriptContext item,bool now)
@@ -68,7 +51,7 @@ public sealed class Platform : Behaviour,IPlayReady
         return M.CreateWorld(eye,target-eye,Vector3.UnitY);
     }
 
-    public override void FixedUpdate(ScriptContext item)
+    public void AfterFixedUpdate(ScriptContext item)
     {
         var p=train.Position;
         float a=train.Clock;
@@ -86,7 +69,7 @@ public sealed class Platform : Behaviour,IPlayReady
                 item.Local=authored*M.CreateTranslation(p.X*.719f,p.Y*.31f,p.Z);
                 break;
             case 4:
-                int remaining=Route.Cues[Slot].Tick-train.CourseTick;
+                int remaining=crew.ArrivalTicks[Slot]-train.CourseTick;
                 bool taken=(train.Collected&(1ul<<Slot))!=0;
                 bool inView=remaining is >-96 and <1240;
                 if(!inView)
@@ -115,16 +98,15 @@ public sealed class Platform : Behaviour,IPlayReady
                            *M.CreateTranslation(1.77f*Cos(bob*.5f),.659f*Sin(bob),2.86f*Sin(bob*.5f));
                 break;
             case 6:
-                int index=Slot;
-                while(index<Route.Cues.Length && Route.Cues[index].Tick<train.CourseTick-130) index+=6;
-                if(index>=Route.Cues.Length)
+                int index=crew.LampIndex(Slot);
+                while(index<crew.Stars.Count && crew.Stars[index].Tick<train.CourseTick-130) index+=crew.Lamps;
+                if(index>=crew.Stars.Count)
                 {
                     item.Local=M.CreateTranslation(Slot,-16,-200);
                     break;
                 }
-                var front=Route.Cues[index];
-                item.Local=M.CreateTranslation(1.65f*front.Lane-.273f,
-                    (front.Barrier==2?2.133f:1.03f)+.319f,-front.Tick/30f+.815f);
+                var front=crew.Stars[index];
+                item.Local=M.CreateTranslation(front.Position+new Vector3(-.273f,.319f,.815f));
                 break;
         }
     }

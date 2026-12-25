@@ -37,6 +37,18 @@ internal static partial class Checks
             int ix=cooked.Index("moon.charge");
             Require(cooked.Sample(ix,cooked.Style(ix),180).Value==.5f &&
                 cooked.TranslatedText(cooked.Index("sun.name"),"EL")=="Ηλιακός","Motion or translation lost.");
+            var surface=new GameSurface(cooked);
+            int sun=cooked.Index("sun.name");
+            surface.Localize("el-GR");
+            Require(surface.Style(sun).Text=="Ηλιακός","Regional language fallback");
+            surface.Bind("sun","Score 42");
+            surface.Localize("en-GB");
+            surface.Localize("EL-GR-u-nu-latn");
+            Require(surface.Style(sun).Text=="Score 42","A locale change reset live data");
+            surface.Unbind("sun");
+            Require(surface.Style(sun).Text=="Ηλιακός","Unbind did not restore the current translation");
+            surface.Localize("");
+            Require(surface.Style(sun).Text==cooked.Style(sun).Text,"Authored fallback lost");
         }
     }
 }

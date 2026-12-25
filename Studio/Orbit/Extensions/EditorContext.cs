@@ -5,7 +5,7 @@ using Cosmic.UI;
 
 namespace Cosmic.Studio;
 
-internal sealed class EditorContext(Session session,CancellationToken lifetime,bool inspection=false) : IEditorContext
+internal sealed partial class EditorContext(Session session,CancellationToken lifetime,bool inspection=false) : IEditorContext,ISceneEditor
 {
     internal bool Published {get;set;}
     public CancellationToken Lifetime=>lifetime;
@@ -17,10 +17,14 @@ internal sealed class EditorContext(Session session,CancellationToken lifetime,b
     }
     private void Check(Selection expected)
     {
-        Check();
-        ArgumentNullException.ThrowIfNull(expected);
+        VerifySnapshot(expected);
         if (inspection || !Published || !session.Ready || expected.Playing || session.Project.State.Playing)
             throw new InvalidOperationException("The extension can edit only in a live, stopped workspace.");
+    }
+    private void VerifySnapshot(Selection expected)
+    {
+        Check();
+        ArgumentNullException.ThrowIfNull(expected);
         if (expected.Revision!=session.Tools.Status().Revision || expected.Session!=session.Project.State.Revision.Generation ||
             !expected.Objects.Select(x=>x.Id).SequenceEqual(session.Selection))
             throw new InvalidOperationException("The selection or document changed. Capture again.");
@@ -52,7 +56,7 @@ internal sealed class EditorContext(Session session,CancellationToken lifetime,b
         Check();
         ArgumentNullException.ThrowIfNull(changes);
         int count=changes.Count;
-        if (count is <1 or >1024) throw new ArgumentOutOfRangeException(nameof(changes),"Supply 1 to 1,024 transforms.");
+        if (count is <1 or >Project.MaximumSceneObjects) throw new ArgumentOutOfRangeException(nameof(changes));
         // Snapshot caller-owned lists before validating under the document
         // lock. Never take a parent or a list of eligible IDs on trust.
         var copy=new ObjectTransform[count];
@@ -129,10 +133,16 @@ internal sealed class EditorContext(Session session,CancellationToken lifetime,b
     }
 }
 
-internal sealed class ToolView(Session session,string id,Dictionary<string,string> drafts,CancellationToken token) : IView
+internal sealed class ToolView(Session session,string id,ToolDrafts drafts,CancellationToken token,Action? refresh=null) : IView
 {
     private readonly StackPanel root=Column();
     private readonly HashSet<string> entries=new(StringComparer.Ordinal);
+    public void Refresh()
+    {
+        Dispatch.UIThread.VerifyAccess();
+        token.ThrowIfCancellationRequested();
+        refresh?.Invoke();
+    }
     internal Control Finish()
     {
         root.Margin=new(16);
@@ -160,15 +170,16 @@ internal sealed class ToolView(Session session,string id,Dictionary<string,strin
         if (string.IsNullOrWhiteSpace(key) || key.Length>128 || !entries.Add(key))
             throw new InvalidDataException("A tool input needs a unique stable ID.");
         var field=id+"/"+key;
-        var box=Entry(drafts.GetValueOrDefault(field,initial));
+        var box=Entry(initial);
+        drafts.Bind(field,label,initial,box);
         box.Hint(label+" · Enter to apply · Esc to reset");
-        void Mark()=>box.BorderBrush=drafts.ContainsKey(field) ? Warn : Rule;
+        void Mark()=>box.BorderBrush=drafts.Pending(field) ? Warn : Rule;
         Mark();
         box.PropertyChanged+=(_,e)=>
         {
             if (e.Property==TextBox.TextProperty && !token.IsCancellationRequested)
             {
-                drafts[field]=box.Text ?? "";
+                drafts.Propose(field,label,initial,box);
                 Mark();
             }
         };
@@ -179,7 +190,12 @@ internal sealed class ToolView(Session session,string id,Dictionary<string,strin
             session.Try(()=>
             {
                 token.ThrowIfCancellationRequested();
-                if (e.Key==Key.Enter) commit(box.Text ?? "");
+                if (e.Key==Key.Enter)
+                {
+                    var value=box.Text ?? "";
+                    commit(value);
+                    initial=value;
+                }
                 else box.Text=initial;
                 drafts.Remove(field);
                 Mark();

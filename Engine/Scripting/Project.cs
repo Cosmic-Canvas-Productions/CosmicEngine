@@ -22,15 +22,64 @@ public readonly record struct SceneState(Revision Revision, ulong Selection, uin
     public ulong GameTick => checked((RestoredTick ?? 0)+RunTick);
     internal ulong RunOrigin { get; init; }
 }
-public enum AssetKind : uint { Mesh = 1, Material = 2, Script = 3 }
+public enum AssetKind : uint { Mesh = 1, Material = 2, Script = 3, Sound = 4, TransformTrack = 5 }
 public sealed record AssetInfo(AssetKind Kind, ulong Id, string Name, string Source, uint Slots);
 public readonly record struct ReferencePage(uint Count, uint Next);
 public sealed record MeshComponent(ulong Asset, ulong[] Materials);
-public sealed record CameraComponent(float VerticalFovRadians);
+public readonly record struct MaterialVariantSlot(int Slot,ulong Original,ulong Material);
+public sealed record MaterialVariant(uint Index,string Name,IReadOnlyList<MaterialVariantSlot> Slots);
+/// <summary>Meshes sharing one model use the same group and variant indices.</summary>
+public sealed record MaterialVariantSet(ulong Group,IReadOnlyList<MaterialVariant> Variants)
+{
+    /// <summary>Restore participating slots, then apply one named choice. Other overrides remain intact.</summary>
+    public ulong[] Resolve(ReadOnlySpan<ulong> current,uint? index)
+    {
+        var result=current.ToArray();
+        foreach (var variant in Variants)
+            foreach (var choice in variant.Slots) result[choice.Slot]=choice.Original;
+        if (index is {} key)
+            foreach (var variant in Variants)
+                if (variant.Index==key)
+                    foreach (var choice in variant.Slots) result[choice.Slot]=choice.Material;
+        return result;
+    }
+}
+public sealed record CameraComponent(float VerticalFovRadians)
+{
+    public CameraSettings Settings { get; init; } = new();
+}
+/// <summary>Extended shapes use the local radius and the object's linear transform.
+/// A rectangle spans local XY and emits towards local −Z.</summary>
+public enum LightShape { Punctual, Rectangle, Sphere, Volume }
+/// <summary>Distance falloff for a local light, normalized at one metre.</summary>
+public enum LightDecay { Quadratic, Constant, Linear, Cubic }
+/// <summary>Linear RGB candela or directional lux. Local distances are in metres.
+/// Zero radius selects an ideal point. Zero range leaves inverse-square falloff unbounded.</summary>
 public sealed record LightComponent(Vector3 Intensity, float Range, float Radius);
+/// <summary>Half angles in radians. A point light has two zero angles. Moving is independent of the beam shape.</summary>
+public readonly record struct LightSettings(float InnerRadians, float OuterRadians, bool Moving)
+{
+    /// <summary>A parallel beam along local -Z. Set both angles to zero and supply RGB illuminance in lux.</summary>
+    public bool Directional { get; init; }
+    public LightShape Shape { get; init; }
+    public LightDecay Decay { get; init; }
+    /// <summary>Keep an explicitly closed spot at zero angles. Positive outer angles always form a beam.</summary>
+    public bool ExplicitCone { get; init; }
+    public bool Unshadowed { get; init; }
+    public bool Disabled { get; init; }
+}
 public sealed record SceneObject(ulong Id, ulong Parent, string Name, Matrix4x4 Local, Matrix4x4 World,
                                  MeshComponent? Mesh, CameraComponent? Camera, LightComponent? Light, ulong[] Scripts)
 {
+    /// <summary>Captured with the other components. Null only when this object has no light.</summary>
+    public LightSettings? LightProfile { get; init; }
+    private readonly StoredParticles? particles;
+    /// <summary>Particle settings and elapsed time captured with the other components.</summary>
+    public ParticleState? Particles
+    {
+        get => particles?.State;
+        init => particles = value is { } state ? new(state) : null;
+    }
     // Check just the pose. The edit still validates all authored settings
     // and the current revision before committing anything.
     public bool CanHostBody => Parent==0 && Native.cosmic_body_root_issue(Parent,Local)==0;
@@ -48,6 +97,10 @@ public sealed record SceneObject(ulong Id, ulong Parent, string Name, Matrix4x4 
 // scene, revisions, history, simulation clock and lifetime of the play world.
 public sealed unsafe partial class Project : IDisposable
 {
+    public const uint DefaultWorkerLimit=4, MaximumWorkerLimit=64;
+    /// <summary>Maximum lanes per computation team, counting the caller. Some readers use fewer.</summary>
+    public uint WorkerLimit { get; }
+
     private readonly object gate = new();
     private readonly RuntimeHandle owner;
     internal string? LibraryPath { get; }
@@ -56,11 +109,11 @@ public sealed unsafe partial class Project : IDisposable
     private long previousCallbackBytes;
 
     public Project(string sceneFile, Assembly? trustedScripts = null, bool measureAllocations = false,
-                   uint workerLimit = 4, string? catalogFile = null, string? libraryFile = null)
+                   uint workerLimit = DefaultWorkerLimit, string? catalogFile = null, string? libraryFile = null)
         : this(Guid.Empty,sceneFile,trustedScripts,measureAllocations,workerLimit,catalogFile,libraryFile) { }
 
     public Project(Guid gameId, string sceneFile, Assembly? trustedScripts = null, bool measureAllocations = false,
-                   uint workerLimit = 4, string? catalogFile = null, string? libraryFile = null)
+                   uint workerLimit = DefaultWorkerLimit, string? catalogFile = null, string? libraryFile = null)
         : this(gameId,sceneFile,trustedScripts,measureAllocations,workerLimit,catalogFile,libraryFile,null) { }
 
     /// <summary>
@@ -70,7 +123,7 @@ public sealed unsafe partial class Project : IDisposable
     /// </summary>
     public static Project OpenEditable(Guid gameId, string sceneFile, string libraryFile, string cacheDirectory,
                                        Assembly? trustedScripts = null, bool measureAllocations = false,
-                                       uint workerLimit = 4)
+                                       uint workerLimit = DefaultWorkerLimit)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(libraryFile);
         ArgumentException.ThrowIfNullOrWhiteSpace(cacheDirectory);
@@ -83,8 +136,8 @@ public sealed unsafe partial class Project : IDisposable
     // The player has already selected the level index. Pin it for both
     // execution and verification, including the absence of an index.
     internal static Project OpenPlayer(Guid id,string file,Assembly? scripts,bool measure,
-        string provider,bool imported,LevelLibrary? levels,PlayerLibraryOpener? open=null) =>
-        new(id,file,scripts,measure,4,imported ? null : provider,imported ? provider : null,null,false,levels,open);
+        string provider,bool imported,LevelLibrary? levels,PlayerLibraryOpener? open=null,uint workerLimit=DefaultWorkerLimit) =>
+        new(id,file,scripts,measure,workerLimit,imported ? null : provider,imported ? provider : null,null,false,levels,open);
 
     internal (RuntimeHandle Owner,Dispatcher Scripts) PlayerBindings => (owner,dispatcher);
 
@@ -93,6 +146,8 @@ public sealed unsafe partial class Project : IDisposable
                     bool discover=true,LevelLibrary? levels=null,PlayerLibraryOpener? open=null)
     {
         if (catalogFile != null && libraryFile != null) throw new ArgumentException("Choose one asset provider");
+        if (workerLimit is 0 or >MaximumWorkerLimit) throw new ArgumentOutOfRangeException(nameof(workerLimit));
+        WorkerLimit=workerLimit;
         Native.VerifyLayout(Native.cosmic_version());
         NativeBindings.Prepare(typeof(Native));
         this.measureAllocations = measureAllocations;
@@ -100,6 +155,7 @@ public sealed unsafe partial class Project : IDisposable
         dispatcher = new Dispatcher(trustedScripts, measureAllocations);
         var path = Path.GetFullPath(sceneFile);
         library=discover ? LevelLibrary.Discover(Path.GetDirectoryName(path)!) : levels;
+        dispatcher.DataFiles=new(library?.Root ?? Path.GetDirectoryName(path)!);
         HasLibrary = libraryFile != null;
         LibraryPath = libraryFile == null ? null : Path.GetFullPath(libraryFile);
         nint instance;
@@ -119,14 +175,17 @@ public sealed unsafe partial class Project : IDisposable
         owner = new RuntimeHandle(instance, dispatcher);
         try
         {
-            if (open!=null)
+            if (LibraryPath!=null)
             {
                 Character=DescribeCharacter();
                 dispatcher.UseCharacter(Character);
             }
             // The first Play, editor read and command-line export must see
             // the same keys as a later Open or script replacement.
-            if (dispatcher.HasMigrations)
+            // An unrelated alias in another component must not turn a
+            // repairable document into a strict migration. When this file
+            // uses an alias, validate and publish the whole change atomically.
+            if (dispatcher.HasMigrations && ReviewScripts(State.Revision,includeHistory:false,capacity:0).FormerValues!=0)
             {
                 var stamp=State.Revision;
                 using var prepared=new PreparedScripts(gate,stamp,dispatcher);
@@ -175,7 +234,16 @@ public sealed unsafe partial class Project : IDisposable
     {
         lock (gate)
         {
-            Native.Check(Native.cosmic_object(owner, id, index, out var item));
+            var lens=new CameraSettings();
+            Native.Item item;
+            Native.LampProfile profile;
+            Native.ParticlePacket particles=default;
+            if (Native.Particles.Available)
+                Native.Check(Native.Particles.cosmic_object_v3(owner,id,index,out item,out profile,out lens,
+                    out particles,(uint)sizeof(Native.ParticlePacket)));
+            else if (Native.Cameras.Available)
+                Native.Check(Native.Cameras.cosmic_object_v2(owner,id,index,out item,out profile,out lens));
+            else Native.Check(Native.cosmic_object_profiled(owner,id,index,out item,out profile));
             var name = Marshal.PtrToStringUTF8(item.Name)!;
             var scripts = new ReadOnlySpan<ulong>(item.Scripts, checked((int)item.ScriptCount)).ToArray();
             var parts = item.Parts;
@@ -184,9 +252,10 @@ public sealed unsafe partial class Project : IDisposable
             GC.KeepAlive(owner);
             return new(item.Id, item.Parent, name, item.Local, item.World,
                        (parts.Flags & 4) != 0 ? new(parts.Mesh, materials) : null,
-                       (parts.Flags & 1) != 0 ? new(parts.Fov) : null,
+                       (parts.Flags & 1) != 0 ? new(parts.Fov) { Settings=lens } : null,
                        (parts.Flags & 2) != 0 ? new(new(parts.Red, parts.Green, parts.Blue), parts.Range, parts.Radius) : null,
-                       scripts) { Body=body, Visible=(item.Hidden & Native.HiddenSelf)==0,
+                       scripts) { Body=body, LightProfile=(parts.Flags & 2)!=0 ? profile.Read() : null,
+                           Particles=particles.State, Visible=(item.Hidden & Native.HiddenSelf)==0,
                            VisibleInHierarchy=item.Hidden==0 };
         }
     }
@@ -206,10 +275,41 @@ public sealed unsafe partial class Project : IDisposable
         }
     }
 
+    /// <summary>Artist-authored alternate material bindings for one mesh in the current catalog.</summary>
+    public MaterialVariantSet MaterialVariants(ulong mesh)
+    {
+        lock (gate)
+        {
+            Native.Check(Native.cosmic_asset_variants(owner,mesh,null,0,out uint count,out ulong group));
+            if (count==0) return new(0,[]);
+            var entries=new Native.MaterialChoice[checked((int)count)];
+            fixed (Native.MaterialChoice* output=entries)
+            {
+                Native.Check(Native.cosmic_asset_variants(owner,mesh,output,count,out uint written,out group));
+                if (written!=count) throw new InvalidOperationException("The material catalog changed during inspection.");
+            }
+            List<MaterialVariant> variants=[];
+            for (int first=0;first<entries.Length;)
+            {
+                var index=entries[first].Variant;
+                int end=first+1;
+                while (end<entries.Length && entries[end].Variant==index) end++;
+                var slots=new MaterialVariantSlot[end-first];
+                for (int i=first;i<end;i++)
+                    slots[i-first]=new(checked((int)entries[i].Slot),entries[i].Original,entries[i].Material);
+                variants.Add(new(index,Marshal.PtrToStringUTF8(entries[first].Name)!,slots));
+                first=end;
+            }
+            GC.KeepAlive(owner);
+            return new(group,variants);
+        }
+    }
+
     public ReferencePage AssetUsers(AssetKind kind, ulong id, uint offset, Span<ulong> result)
     {
         lock (gate)
         {
+            if (kind==AssetKind.Sound) return SoundUsers(id,offset,result);
             fixed (ulong* ids = result)
             {
                 Native.Check(Native.cosmic_asset_users(owner, kind, id, offset, ids, (uint)result.Length,
@@ -257,10 +357,11 @@ public sealed unsafe partial class Project : IDisposable
     public ulong Group(Revision expected, ReadOnlySpan<ulong> members, string name,
                        Matrix4x4? pivot = null, BodyDefinition? body = null)
     {
-        if (members.Length is < 1 or > 1024) throw new ArgumentOutOfRangeException(nameof(members));
+        if (members.Length is < 1 or >= MaximumSceneObjects) throw new ArgumentOutOfRangeException(nameof(members));
         _ = NameBytes(name);
         var world=pivot.GetValueOrDefault();
-        var definition=body is { } value ? Native.RigidBody.Pack(in value) : default;
+        using var pins=new Native.BodyPins();
+        var definition=body is { } value ? Native.RigidBody.Pack(in value,pins) : default;
         lock (gate)
         fixed (ulong* ids=members)
         {
@@ -276,13 +377,30 @@ public sealed unsafe partial class Project : IDisposable
     }
 
     public void SetComponents(Revision expected, ulong id, MeshComponent? mesh, CameraComponent? camera, LightComponent? light)
+        => SetComponents(expected,id,mesh,camera,light,null);
+
+    /// <summary>Replace components in one undoable edit. Omit the profile to retain an existing beam.
+    /// Supply two zero angles and clear ExplicitCone to replace a spotlight with a point light.</summary>
+    public void SetComponents(Revision expected, ulong id, MeshComponent? mesh, CameraComponent? camera,
+                              LightComponent? light, LightSettings? profile)
     {
+        if (light==null && profile.HasValue) throw new ArgumentException("A light profile requires a lamp",nameof(profile));
         lock (gate)
         {
             fixed (ulong* ids = mesh?.Materials)
             {
                 var parts = PackComponents(mesh, ids, camera, light);
-                Native.Check(Native.cosmic_components(owner, expected, id, in parts));
+                var packed=Native.LampProfile.Pack(profile.GetValueOrDefault());
+                if (camera!=null && Native.Cameras.Available)
+                {
+                    var lens=camera.Settings;
+                    Native.Check(Native.Cameras.cosmic_components_v2(owner,expected,id,in parts,profile.HasValue ? &packed : null,&lens));
+                }
+                else
+                {
+                    if (camera!=null) Native.Cameras.Require(camera.Settings);
+                    Native.Check(Native.cosmic_components_profiled(owner,expected,id,in parts,profile.HasValue ? &packed : null));
+                }
             }
         }
     }
@@ -341,16 +459,13 @@ public sealed unsafe partial class Project : IDisposable
         BeginRun(expected);
         try
         {
+            replayOrigin=OriginFor(dispatcher.RestoreOnStart);
             if (journey is { } run && run.Controls.Current!=editLevel)
                 ActivateLevelLocked(expected,incoming ?? throw new InvalidOperationException("Prepare the saved level first"),
                     run.Controls,dispatcher.RestoreOnStart!);
             else
             {
-                if (Character!=null)
-                {
-                    fixed (ulong* scripts=dispatcher.AnimationTypes)
-                        Native.Check(Native.cosmic_character_check(owner,expected,scripts,(uint)dispatcher.AnimationTypes.Length));
-                }
+                if (Character!=null) _=CharacterSlots(expected);
                 fixed (Native.PoolRule* rules = dispatcher.PoolRules)
                     dispatcher.Check(Native.cosmic_play_pooled(owner,expected,&Dispatcher.Dispatch,owner.Context,
                                                                rules,(uint)dispatcher.PoolRules.Length));
@@ -369,19 +484,33 @@ public sealed unsafe partial class Project : IDisposable
     {
         lock (ScriptGate)
         {
-            if (journey!=null) AdvanceRun(expected,ticks,move,default);
+            if (journey!=null) AdvanceRun(expected,ticks,new TickInput(move,default));
             else dispatcher.Check(Native.cosmic_advance(owner, expected, ticks, move));
         }
     }
 
     public void Advance(Revision expected, uint ticks, Vector2 move, ButtonInput buttons)
+        =>AdvanceInput(expected,ticks,new TickInput(move,buttons));
+
+    public void AdvanceInput(Revision expected,uint ticks,TickInput input)
     {
         lock (ScriptGate)
         {
-            dispatcher.Actions.Validate(buttons);
-            if (journey!=null) AdvanceRun(expected,ticks,move,buttons);
-            else dispatcher.Check(Native.cosmic_advance_actions(owner, expected, ticks, move, buttons.Held, buttons.Pulses));
+            dispatcher.Actions.Validate(input);
+            if (journey!=null) AdvanceRun(expected,ticks,input);
+            else ApplyInput(expected,ticks,input);
         }
+    }
+
+    private void ApplyInput(Revision expected,uint ticks,in TickInput input)
+    {
+        dispatcher.PendingInput=input;
+        try
+        {
+            dispatcher.Check(Native.cosmic_advance_actions(owner,expected,ticks,input.Move,
+                input.Buttons.Held,input.Buttons.Pulses));
+        }
+        finally { dispatcher.PendingInput=default; }
     }
 
     // Hash matrix bits in document order, independent of the native player's
@@ -422,10 +551,41 @@ public sealed unsafe partial class Project : IDisposable
         ulong cursor=checked(expected.Tick+(journey?.Controls.Origin ?? 0));
         if (ticks <= 0 || cursor >= (ulong)replay.Ticks || ticks > replay.Ticks - (int)cursor)
             throw new ArgumentOutOfRangeException(nameof(ticks), "The requested ticks are outside the recording");
-        var slice=replay.Samples.Slice((int)cursor,ticks);
-        if (journey!=null) AdvanceRun(expected,(uint)ticks,default,default,slice);
-        else fixed (TickInput* samples = slice)
-            dispatcher.Check(Native.cosmic_advance_samples(owner, expected, samples, (uint)ticks));
+        int position=checked((int)cursor),end=position+ticks;
+        var checks=replay.Checks;
+        int mark=replay.IndexAtOrAfter(position);
+        if (!checks.IsEmpty)
+        {
+            replay.MatchStart(replayOrigin);
+            if (checks[mark].Tick==position)
+                InputReplay.Compare(checks[mark++],MeasureLocked(position));
+        }
+        while (position<end)
+        {
+            var page=replay.Page(position,out int offset);
+            int next=Math.Min(end,position+page.Ticks-offset);
+            if (mark<checks.Length) next=Math.Min(next,checks[mark].Tick);
+            int count=next-position;
+            var slice=page.Samples.Slice(offset,count);
+            if (journey!=null) expected=AdvanceRun(expected,(uint)count,default,slice);
+            else if (page.Extended)
+            {
+                foreach (ref readonly var sample in slice)
+                {
+                    ApplyInput(expected,1,sample);
+                    expected=expected with {Tick=expected.Tick+1};
+                }
+            }
+            else
+            {
+                fixed (CompactTick* samples = page.Compact.AsSpan(offset,count))
+                    dispatcher.Check(Native.cosmic_advance_samples(owner, expected, samples, (uint)count));
+                expected=expected with {Tick=expected.Tick+(uint)count};
+            }
+            position=next;
+            if (mark<checks.Length && checks[mark].Tick==position)
+                InputReplay.Compare(checks[mark++],MeasureLocked(position));
+        }
     }
 
     // Follow this recording for the next exact number of ticks. Interleave

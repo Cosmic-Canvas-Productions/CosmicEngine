@@ -223,6 +223,16 @@ internal static class Program
 
     public static async Task<int> Main(string[] args)
     {
+        if (args is ["--gameplay-checks",var gameplayDirectory])
+        {
+            GameplayChecks.Run(Path.GetFullPath(gameplayDirectory));
+            return 0;
+        }
+        if (args is ["--input-checks",var inputDirectory])
+        {
+            InputChecks.Run(Path.GetFullPath(inputDirectory));
+            return 0;
+        }
         if (args.Length == 3 && args[0] == "--checkpoint-client")
         {
             await CheckpointClient.Run(args[1],args[2]);
@@ -278,9 +288,14 @@ internal static class Program
             SoundChecks.Fixture(soundsDirectory);
             return 0;
         }
-        if (args is ["--sound-checks",var soundOutput])
+        if (args is ["--sound-scale-checks",var scaleOutput])
         {
-            SoundChecks.Run(soundOutput);
+            SoundChecks.Scale(scaleOutput);
+            return 0;
+        }
+        if (args is ["--sound-checks",_] or ["--sound-checks",_,"--fixtures",_])
+        {
+            SoundChecks.Run(args[1],args.Length==4 ? args[3] : null);
             return 0;
         }
         if (args is ["--ui-checks",var uiOutput])
@@ -331,6 +346,11 @@ internal static class Program
         if (args.Length == 2 && args[0] == "--component-upgrades")
         {
             ComponentUpgradeChecks.Run(args[1]);
+            return 0;
+        }
+        if (args is ["--scene-cache",var cacheFolder,var cacheTool])
+        {
+            SceneCacheChecks.Run(Path.GetFullPath(cacheFolder),Path.GetFullPath(cacheTool));
             return 0;
         }
         if (args.Length == 2 && args[0] == "--fixed-batches")
@@ -464,6 +484,13 @@ internal static class Program
         if (args.Length == 4 && args[0] == "--switchyard-config")
         {
             await SwitchyardChecks.Generated(args[1],args[2],args[3]);
+            return 0;
+        }
+        if ((args.Length==7 || (args.Length==9 && args[7]=="--states")) &&
+            args[0]=="--compare-loose-input" && args[3] is "--catalog" or "--library")
+        {
+            Cosmic.TestAssets.SampleRecording.Compare(args[1],args[2],args[3]=="--catalog" ? args[4] : null,
+                args[3]=="--library" ? args[4] : null,args[5],args[6],statesPath:args.Length==9 ? args[8] : null);
             return 0;
         }
         if (args.Length == 5 && args[0] is "--switchyard" or "--switchyard-preview")

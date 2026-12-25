@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ScriptABI.h"
+#include "Gameplay.hpp"
 #include <Core/Actions.hpp>
 #include <Core/Diagnostics.hpp>
 #include <Core/FrameScheduler.hpp>
@@ -45,6 +46,7 @@ public:
 private:
     ScriptWorld(scene::Session& scene, uint32_t limit, std::pmr::memory_resource& memory);
     scene::Session& session;
+    Gameplay gameplay{session};
     std::pmr::memory_resource* const storage;
     CosmicDispatch dispatch{};
     void* context{};

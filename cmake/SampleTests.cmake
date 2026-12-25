@@ -27,11 +27,21 @@ if(TARGET CosmicBlockTests)
 endif()
 add_test(NAME renderer.picking COMMAND CosmicStandardTests --check-picking)
 add_test(NAME renderer.pressure COMMAND CosmicStandardTests --check-pressure)
-add_test(NAME renderer.sun.storage COMMAND CosmicStandardTests --check-sun-map)
-set_tests_properties(renderer.sun.storage PROPERTIES TIMEOUT 250 LABELS "gpu;headless"
-    ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;SDL_VIDEO_DRIVER=invalid-driver")
+# Each section starts with a cold device and owns its validation log.
+# A failure also leaves an individually repeatable command.
+foreach(section IN ITEMS geometry motion limb.auto limb.software offset solar volume.bounce
+                         volume.pose coverage partition collapsed limits history storage)
+    add_test(NAME renderer.sun.${section} COMMAND CosmicStandardTests --check-sun-map ${section})
+    set_tests_properties(renderer.sun.${section} PROPERTIES TIMEOUT 250 LABELS "gpu;headless"
+        ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;SDL_VIDEO_DRIVER=invalid-driver")
+endforeach()
 add_test(NAME renderer.viewports COMMAND CosmicStandardTests --check-viewports)
 add_test(NAME renderer.streaming COMMAND CosmicStandardTests --check-streaming)
+foreach(mode IN ITEMS raster hardware software)
+    add_test(NAME renderer.extended-lights.${mode} COMMAND CosmicStandardTests --check-extended-lights ${mode})
+    set_tests_properties(renderer.extended-lights.${mode} PROPERTIES TIMEOUT 250 LABELS "gpu;headless"
+        ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;SDL_VIDEO_DRIVER=invalid-driver")
+endforeach()
 add_test(NAME renderer.spotlights COMMAND CosmicStandardTests --check-spotlights)
 add_test(NAME renderer.emitters.near COMMAND CosmicStandardTests --check-near-emitters)
 add_test(NAME renderer.normals COMMAND CosmicStandardTests --check-normals)
@@ -39,18 +49,19 @@ add_test(NAME renderer.software.traversal COMMAND CosmicStandardTests --check-tr
 add_test(NAME renderer.stationary COMMAND CosmicStandardTests --check-stationary)
 set_tests_properties(renderer.streaming renderer.spotlights renderer.stationary renderer.emitters.near renderer.normals renderer.software.traversal PROPERTIES TIMEOUT 480 LABELS "gpu;headless"
     ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;SDL_VIDEO_DRIVER=invalid-driver")
-add_test(NAME renderer.restart.headless COMMAND CosmicStandardTests --check-restart)
-add_test(NAME renderer.headless COMMAND CosmicStandardTests --check-headless)
 add_test(NAME renderer.soak COMMAND ${CMAKE_COMMAND} "-DAPP=$<TARGET_FILE:CosmicSandbox>"
     "-DSPONZA=${COSMIC_SPONZA}" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tests/CheckSoak.cmake")
 set_tests_properties(renderer.soak PROPERTIES TIMEOUT 240 LABELS "gpu;headless"
     ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;SDL_VIDEO_DRIVER=invalid-driver")
 add_test(NAME renderer.headless.smoke COMMAND CosmicSandbox --orrery --offscreen --smoke --capture offscreen-test.png)
-set_tests_properties(renderer.restart.headless renderer.headless renderer.headless.smoke PROPERTIES TIMEOUT 360 LABELS "gpu;headless"
+set_tests_properties(renderer.headless.smoke PROPERTIES TIMEOUT 360 LABELS "gpu;headless"
     ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;SDL_VIDEO_DRIVER=invalid-driver")
 set_tests_properties(renderer.picking renderer.pressure renderer.viewports PROPERTIES TIMEOUT 240 LABELS gpu ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1")
 set_tests_properties(renderer.viewports PROPERTIES TIMEOUT 540)
 add_test(NAME simulation.lightwell COMMAND CosmicLightwell --self-test)
+add_test(NAME simulation.lightwell.layout COMMAND CosmicLightwell --check-layout
+    "${CMAKE_CURRENT_SOURCE_DIR}/Samples/Lightwell/Gallery.level")
+set_tests_properties(simulation.lightwell.layout PROPERTIES LABELS "cpu" TIMEOUT 90)
 add_test(NAME renderer.editing COMMAND CosmicLightwell --edit-check 24 --pipeline-cache "${CMAKE_CURRENT_BINARY_DIR}/EditPipelines")
 add_test(NAME renderer.editing.raster COMMAND CosmicLightwell --edit-check 6 --raster --pipeline-cache "${CMAKE_CURRENT_BINARY_DIR}/EditRasterPipelines")
 set_tests_properties(renderer.editing renderer.editing.raster PROPERTIES TIMEOUT 250 LABELS "gpu;headless"

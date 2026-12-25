@@ -9,10 +9,14 @@ namespace Cosmic.StudioChecks;
 
 internal static partial class Checks
 {
-    private static async Task<string> RunCourse(string root,string output,CancellationToken cancel,
-                                                string stage,bool ok,params string[] controls)
+    private static Task<string> RunCourse(string root,string output,CancellationToken cancel,
+                                           string stage,bool ok,params string[] controls)=>
+        RunStandalonePlayer(Path.Combine(root,"Play.exe"),output,cancel,stage,ok,controls);
+
+    private static async Task<string> RunStandalonePlayer(string executable,string output,CancellationToken cancel,
+                                                          string stage,bool ok,params string[] controls)
     {
-        var launch=new ProcessStartInfo(Path.Combine(root,"Play.exe"))
+        var launch=new ProcessStartInfo(executable)
         {
             WorkingDirectory=output,UseShellExecute=false,CreateNoWindow=true,
             RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,

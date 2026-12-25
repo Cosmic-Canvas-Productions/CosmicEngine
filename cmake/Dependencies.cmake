@@ -28,12 +28,3 @@ find_path(COSMIC_SPIRV_REFLECT_DIR spirv_reflect.c
     REQUIRED)
 add_library(CosmicSpirvReflect STATIC "${COSMIC_SPIRV_REFLECT_DIR}/spirv_reflect.c")
 target_include_directories(CosmicSpirvReflect SYSTEM PUBLIC "$<BUILD_INTERFACE:${COSMIC_SPIRV_REFLECT_DIR}>")
-
-# Only the standalone C library is needed. The upstream test data includes
-# non-portable filenames, so avoid extracting the entire repository on Windows.
-if(COSMIC_SPONZA)
-    set(ufbx_dir "${CMAKE_BINARY_DIR}/ufbx-0.23.0")
-    cosmic_sources(ufbx-0.23.0 ufbx.c ufbx.h LICENSE)
-    add_library(ufbx STATIC "${ufbx_dir}/ufbx.c")
-    target_include_directories(ufbx SYSTEM PUBLIC "${ufbx_dir}")
-endif()

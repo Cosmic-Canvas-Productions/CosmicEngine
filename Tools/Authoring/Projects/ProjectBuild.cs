@@ -50,7 +50,8 @@ internal sealed partial class GameWorkspace
         for (var dir=new DirectoryInfo(Root);dir!=null;dir=dir.Parent)
             foreach (var name in AmbientFiles)
                 if (File.Exists(Path.Combine(dir.FullName,name))) return null;
-        return System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription;
+        // Invalidate receipts from compilers that embedded scratch paths.
+        return System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription+" / portable-paths-1";
     }
 
     private async Task<ProjectBuild> Execute(SceneTools tools,string revision,string? expected,
