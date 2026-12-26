@@ -8,5 +8,6 @@ if errorlevel 1 goto build
 start "" "%studio%\Cosmic.Studio.exe" %*
 exit /b %errorlevel%
 :build
-echo Build the Windows editor with Cosmic.ps1 Build -Target Studio -Configuration Release first.
+echo Run this from the repository root in PowerShell 7.4 or newer.
+echo .\Cosmic.ps1 Build -Target StudioKit -Configuration Release
 exit /b 1

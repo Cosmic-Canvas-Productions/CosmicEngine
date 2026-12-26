@@ -1,6 +1,36 @@
 # Cosmic Engine
 
-Use `main` for development. The [milestone tags](Documentation/BuildingFromGit.md#milestone-tags) preserve each completed phase. To try Studio without building, download `Phase3-Studio.zip` from the [Windows release](https://github.com/Cosmic-Canvas-Productions/CosmicEngine/releases/tag/phase-3-studio-review), extract it and run `Open Studio.cmd`.
+Cosmic is a Windows-first 3D game engine with a C++23 runtime, a Vulkan renderer, C# scripting and the Avalonia-based Cosmic Studio editor.
+
+## Start developing on Windows
+
+Use `main` for current work. Install the [Windows x64 toolchain](Documentation/BuildingFromGit.md#toolchain) and run these commands in **PowerShell 7.4 or newer**. The first build downloads dependencies. The editor and core tests work without the optional Sponza artwork.
+
+```powershell
+git clone https://github.com/Cosmic-Canvas-Productions/CosmicEngine.git
+Set-Location CosmicEngine
+.\Cosmic.ps1 Doctor
+.\Cosmic.ps1 Test -Suite Core -Configuration Release
+.\Cosmic.ps1 Build -Target StudioKit -Configuration Release
+.\OpenStudio.ps1
+```
+
+**StudioKit** includes the editor, Player, command-line tools and MCP. After a successful Release build, `OpenStudio.cmd` opens the project chooser without rebuilding. Choose **New project**, enter a name and a location outside the engine’s generated folders, then select **Create project**.
+
+| I want to… | Start here |
+| --- | --- |
+| Check the CPU core without .NET or a graphics SDK | [Core build and tests](Documentation/BuildingFromGit.md#1-check-the-core-in-isolation) |
+| Work on the editor or build a game | [Studio guide](Documentation/Studio.md) · [C# projects](Documentation/Projects.md) · [Sample games](Documentation/GameExamples.md) |
+| Change engine code and run focused tests | [Developer workflow](Documentation/BuildingFromGit.md#everyday-development) · [Build and storage](Documentation/Phase1CBuild.md) |
+| Test the renderer with independent assets | [Lightwell](Documentation/UsingRenderer.md) · [Optional Sponza reference](Documentation/BuildingFromGit.md#with-the-284-visual-reference) |
+| Review the latest checks and known issues | [Implementation record](Documentation/GeneralPurposeFixes.md) · [Asset import requirements](Documentation/AssetImportRequirements.md) |
+
+A clone contains source, templates, tests and tracked sample assets. Local build outputs, recovery folders, project exports and the original Sponza art stay on the machine that created them. See [what to transfer separately](Documentation/BuildingFromGit.md#inputs-and-local-files) when handing off a game.
+
+<details>
+<summary>Milestones, packaged releases and earlier verification</summary>
+
+The [milestone tags](Documentation/BuildingFromGit.md#milestone-tags) preserve each completed phase. To try the earlier Phase 3 Studio without building, download `Phase3-Studio.zip` from the [Windows release](https://github.com/Cosmic-Canvas-Productions/CosmicEngine/releases/tag/phase-3-studio-review), extract it and run `Open Studio.cmd`.
 
 **[Cosmic Studio 3A–3L](Documentation/Phase3Report.md) is ready for Windows review.** The [Avalonia application](Documentation/Studio.md) is the only editor. See the [single-editor Windows results](Documentation/Benchmarks/Phase3.Single.json). From a prepared checkout, run `OpenStudio.cmd` or `.\OpenStudio.ps1` in PowerShell 7. Both open the project chooser. See [package and C# tools](Documentation/StudioPackages.md), [Bellwater](Templates/Bellwater/README.md), [verification](Documentation/OrbitVerification.md) and [screenshots and timings](Documentation/StudioReview/README.md).
 
@@ -8,33 +38,33 @@ Use `main` for development. The [milestone tags](Documentation/BuildingFromGit.m
 
 **[Phase 2A performance and diagnostics](Documentation/Phase2A.md) passed local Windows verification.** [Implementation and verification report](Documentation/Phase2AReport.md) · [Measured workloads](Documentation/Benchmarks/)
 
-**Phase 1C passed local verification.** [Play Starline with isolated saves](out/Staging/Phase1C-RC/Play%20Starline.cmd) · [Open Starline in Studio](out/Staging/Phase1C-RC/Open%20Starline.cmd) · [Candidate instructions](out/Staging/Phase1C-RC/README.md) · [Archive checksums](out/Staging/Phase1C-RC/SHA256SUMS.txt)
+**Phase 1C passed local verification.** The [Starline project](Samples/Starline/README.md) is in Git. The original `out/Staging/Phase1C-RC/` candidate contains `Play Starline.cmd` with isolated saves, `Open Starline.cmd`, `README.md` and `SHA256SUMS.txt`.
 
-The [Phase 1C migration report](Documentation/Phase1CMigrationReport.md) records the migration, verification milestones, issues and disk use. Use `.\Cosmic.ps1 Doctor` and `.\Cosmic.ps1 Plan -Target Studio` to inspect the local setup. All new build output belongs under `out/`.
+The [Phase 1C migration report](Documentation/Phase1CMigrationReport.md) records the migration, verification milestones, issues and disk use. Use `.\Cosmic.ps1 Doctor` and `.\Cosmic.ps1 Plan -Target StudioKit -Configuration Release` to inspect the local setup. All new build output belongs under `out/`.
 
 **[Phase 1C decisions and implementation](Documentation/Phase1C.md)** · [Build and storage](Documentation/Phase1CBuild.md) · [Engine versions, upgrades and Hub](Documentation/Phase1CCompatibility.md) · [Verification ledger](Documentation/Phase1CVerification.md)
 
 **[Build from a fresh Git checkout](Documentation/BuildingFromGit.md)** for the CPU core, Lightwell, Studio or the full Sponza comparison. Links under `out/`, `build/` and `Exports/` refer to local files.
 
-**[Phase 1B](Documentation/Phase1B.md)** brings [game UI](Documentation/GameUI.md), [offline recording](Documentation/OfflineRecording.md) and [editable Starline](Samples/Starline/README.md) into one source tree. Keep the [previous candidate](build/Phase1B/RC/README.md) and its private saves available for recovery.
+**[Phase 1B](Documentation/Phase1B.md)** brings [game UI](Documentation/GameUI.md), [offline recording](Documentation/OfflineRecording.md) and [editable Starline](Samples/Starline/README.md) into one source tree. Keep the previous candidate (`build/Phase1B/RC/README.md`) and its private saves available for recovery.
 
 [Overall development progress](Documentation/OverallProgress.md) covers the engine core, renderer, playable projects, measured performance and remaining work. See [script components](Documentation/ScriptComponents.md) to expose C# fields, link scene objects and change settings from the inspector or MCP.
 
-Cosmic is a Windows-first 3D game engine in C++23. **Sponza is the default scene for renderer development and visual comparisons.** Use the same camera preset and sampling settings for before-and-after captures.
+</details>
 
 ## Engine core
 
 Lightwell and Sponza use the same [application lifecycle and frame scheduler](Documentation/EngineCore.md). **Space** pauses Lightwell and **F6** advances one fixed tick while paused. Both samples accept `--diagnostics` to report frame retries and tracked application memory.
 
-From a built checkout, run `.\OpenStudio.ps1 -Sample Relay -Raster` to edit Relay. Press **F5** to play. To [create a game and attach C# scripts](Documentation/Projects.md), choose **New project** in the [Studio launcher](OpenStudio.cmd). Review projects before opening them with code execution enabled. See [controls](Documentation/Studio.md#navigate) and [MCP in the same session](Documentation/Studio.md#working-with-an-mcp-client).
+To edit Relay, build it with `.\Cosmic.ps1 Build -Target Relay -Configuration Release` alongside the Release StudioKit, then run `.\OpenStudio.ps1 -Sample Relay -Raster`. Press **F5** to play. To [create a game and attach C# scripts](Documentation/Projects.md), choose **New project** in the [Studio launcher](OpenStudio.cmd). Review projects before opening them with code execution enabled. See [controls](Documentation/Studio.md#navigate) and [MCP in the same session](Documentation/Studio.md#working-with-an-mcp-client).
 
-[Play Sunspire](Exports/Sunspire/Play.exe) from the historical export. Move with **WASD**, jump with **Space** and enter a gate with **E**. Complete both islands and return to the observatory. Follow [the level guide](Documentation/GameLevels.md) to create a two-room game with shared progress in C#.
+If you have the historical Sunspire export, launch `Exports/Sunspire/Play.exe`. Move with **WASD**, jump with **Space** and enter a gate with **E**. Complete both islands and return to the observatory. Follow [the level guide](Documentation/GameLevels.md) to create a two-room game with shared progress in C#.
 
-[Animate Mica](Documentation/CharacterGames.md) in the matching Studio kit. Generate the example GLB, create a project with `NewGame.ps1 -Character`, then use the attached C# component to blend between idle, walk and wave. See [native animation](Documentation/Animation.md) and [the verified character workflow](build/core279/README.md).
+[Animate Mica](Documentation/CharacterGames.md) in the matching Studio kit. Generate the example GLB, create a project with `NewGame.ps1 -Character`, then use the attached C# component to blend between idle, walk and wave. See [native animation](Documentation/Animation.md) and the local verification notes in `build/core279/README.md`.
 
-[Import and play sounds from C#](Documentation/AudioGames.md), inspect the live mix in Studio or through MCP, then [compare the exported samples](build/core284/README.md). [Aster Station](build/core281/Aster-Station.mp4) shows a character and rigid scenery from the same model.
+[Import and play sounds from C#](Documentation/AudioGames.md) and inspect the live mix in Studio or through MCP. The local comparison in `build/core284/README.md` covers exported samples. The historical recording `build/core281/Aster-Station.mp4` shows a character and rigid scenery from the same model.
 
-Use the **Highline** template for character movement or **Moonwake** for reusable gameplay objects. [Play the exported Moonwake game](Exports/Moonwake/Play.exe). Extract a complete Studio kit in a fresh directory and keep it separate from the launcher workspace.
+Use the **Highline** template for character movement or **Moonwake** for reusable gameplay objects. The original machine also has a standalone export at `Exports/Moonwake/Play.exe`. Extract a complete Studio kit in a fresh directory and keep it separate from the launcher workspace.
 
 Run `.\NewGame.ps1 -Template Balance -Name Balance -Destination ..\Balance` from the kit to [play and change a game](Documentation/Balance.md) built with [scene physics](Documentation/ScenePhysics.md). Open **Tools → Physics and contacts** for solver settings. For a new C# field ID or numeric type, see [upgrading saved values](Documentation/ScriptComponents.md#change-a-saved-field). Use **Build → Windows build profiles** to [make a local Windows player](Documentation/Export.md).
 
@@ -60,7 +90,7 @@ Try [Marble Rack](Documentation/BodyPools.md) in the Studio kit to see two physi
 
 [Script diagnostics](Documentation/ScriptDiagnostics.md) identify the failing object, component and tick. Use the same records from the inspector, C# or an MCP client. See the [failure tests and measurements](Documentation/DiagnosticEvidence.md).
 
-The [Windows starter](out/Staging/Phase1C-RC/Archives/Cosmic-Managed-Windows-x64.zip) lets you build C# gameplay and print an MCP configuration without rebuilding C++. See [the starter instructions](Tools/ManagedKit/README.md), [import, live reload and game measurements](Documentation/ContentEvidence.md) and [script component measurements](Documentation/ComponentEvidence.md). [Milestone 127](Documentation/SimulationEvidence.md) covers controls, transform timing, editing and recording. [Windows verification](out/Clean/out/Tests/Windows-be0eb807c5094b1586b9c9343376d543/Verification.md) lists the tested builds. The [Phase 1B results](build/Phase1B/Windows/Verification.md) are the previous reference. Keep [Windows 284](build/Windows-284/Verification.md) for historical comparisons. [Earlier core measurements](Documentation/CoreEvidence.md) cover [sustained frame times](Documentation/CoreEvidence.md#sustained-1080p-runs), [continuous scripted simulation](Documentation/CoreEvidence.md#one-continuous-simulated-hour), CPU and allocation checks, [large scene files](Documentation/CoreEvidence.md#large-scene-files), [group creation](Documentation/CoreEvidence.md#grouped-authoring), [MCP stress tests](Documentation/CoreEvidence.md#long-running-mcp-session), the first Flecs evaluation and the rendered C# replay. The [gameplay study](Documentation/GameplayEvidence.md) compares Flecs with packed arrays for motion, optional components, defaults, structural changes and scene updates.
+The Windows starter (`out/Staging/Phase1C-RC/Archives/Cosmic-Managed-Windows-x64.zip` in the historical staging area) lets you build C# gameplay and print an MCP configuration without rebuilding C++. See [the starter instructions](Tools/ManagedKit/README.md), [import, live reload and game measurements](Documentation/ContentEvidence.md) and [script component measurements](Documentation/ComponentEvidence.md). [Milestone 127](Documentation/SimulationEvidence.md) covers controls, transform timing, editing and recording. [Windows verification](Documentation/Phase1CVerification.md) lists the tested builds. The historical comparison files are `out/Clean/out/Tests/Windows-be0eb807c5094b1586b9c9343376d543/Verification.md`, `build/Phase1B/Windows/Verification.md` and `build/Windows-284/Verification.md`. [Earlier core measurements](Documentation/CoreEvidence.md) cover [sustained frame times](Documentation/CoreEvidence.md#sustained-1080p-runs), [continuous scripted simulation](Documentation/CoreEvidence.md#one-continuous-simulated-hour), CPU and allocation checks, [large scene files](Documentation/CoreEvidence.md#large-scene-files), [group creation](Documentation/CoreEvidence.md#grouped-authoring), [MCP stress tests](Documentation/CoreEvidence.md#long-running-mcp-session), the first Flecs evaluation and the rendered C# replay. The [gameplay study](Documentation/GameplayEvidence.md) compares Flecs with packed arrays for motion, optional components, defaults, structural changes and scene updates.
 
 Build the simulation, playback controls and diagnostics tests without the Vulkan SDK, Slang, SDL or scene assets in a separate build directory.
 
@@ -82,11 +112,13 @@ An exported [Balance](Documentation/Balance.md#progress-between-launches) game c
 
 [Save and resume](Documentation/Checkpoints.md) walks through a script-controlled checkpoint. Choose **Desk fan** and use **Checkpoints** beside Play in a project. See the [storage and recovery tests](Documentation/CheckpointEvidence.md) and [play startup measurements](Documentation/PlayMeasurements.md).
 
-In a trusted project with an editable library, use **Assets → Import glTF or GLB** to [add models](Documentation/Studio.md#import-place-and-repair-art) and place copies. Studio and MCP share model IDs. Importing files through MCP requires an explicit grant. Studio can [reuse imported assets](Documentation/ContentCache.md) after reopening a project.
+In a trusted project with an editable library, use **Assets → Import model…** (glTF, GLB, FBX or OBJ) to [add models](Documentation/Studio.md#import-place-and-repair-art) and place copies. Studio and MCP share model IDs. Importing files through MCP requires an explicit grant. Studio can [reuse imported assets](Documentation/ContentCache.md) after reopening a project.
 
 In a game project, press **Ctrl+P** to save a [prefab](Documentation/Prefabs.md) or place copies. The Studio library and local MCP tools use the same scene commands. Each placement makes independent objects that can be undone together.
 
 ## Sponza walkthrough
+
+Sponza is the reference scene for renderer development and visual comparisons. It requires [separately supplied artwork and a reference build](Documentation/BuildingFromGit.md#with-the-284-visual-reference). Use the same camera preset and sampling settings for before-and-after captures.
 
 [Launch the live tour](Showcase.cmd) after a Release build or [record the nine-shot walkthrough](Documentation/Showcase.md).
 
@@ -102,7 +134,7 @@ For a moving sun and a fixed camera, try `--sun-time 2026-06-21T11:24:00Z --day-
 
 See the [renderer progress report](Documentation/RendererProgress.md) for running features, measured frame costs and the handoff to scene and gameplay work. Read the [rendering architecture draft](Documentation/RenderingArchitecture.md) for the approved direction, technical proposals and review questions.
 
-Sponza 2022 by Frank Meinl and Anton Kaplanyan, Intel Sample Library. See the [credits and terms](ArtExamples/main_sponza/credits_license.txt) supplied with the scene.
+Sponza 2022 by Frank Meinl and Anton Kaplanyan, Intel Sample Library. See the credits and terms in `ArtExamples/main_sponza/credits_license.txt` supplied with the scene.
 
 [Texture streaming](Documentation/TextureStreaming.md) is optional. Add `--texture-mib 256` to keep a coarse version of the entire scene and stream high detail into a bounded pool. For offline captures use `--wait-textures` or keep the fully resident default. The optional [BC7 cooker](Documentation/TextureStreaming.md#compressed-detail) fits all 32 garden pairs and exact cutout masks into that 256 MiB detail budget.
 
@@ -148,13 +180,15 @@ Run `.\out\Build\win-x64\Desktop\Release\CosmicSandbox.exe` for the default scen
 
 ## Build on Windows
 
+For the editor and Player, follow [Start developing on Windows](#start-developing-on-windows). The following instructions cover the optional renderer reference build.
+
 Use a recent Visual Studio installation with Desktop development with C++, CMake 3.28 or newer with a matching Visual Studio generator, and a [Vulkan SDK](https://vulkan.lunarg.com/sdk/home#windows) containing `slangc`, Vulkan headers and the validation layer. The first configure downloads versioned source archives for [SDL3](https://github.com/libsdl-org/SDL), [GLM](https://github.com/g-truc/glm) and [Vulkan Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator). The [dependency inventory](Dependencies/Inputs.json) records the hashes, versions, consumers and licenses. [CMake](cmake/Inputs.cmake) checks each archive before use.
 
 The renderer builds [SPIRV-Reflect](https://github.com/KhronosGroup/SPIRV-Reflect) from the SDK's `Source/SPIRV-Reflect` directory to check display shader interfaces. If your SDK omits those sources, point `-DCOSMIC_SPIRV_REFLECT_DIR=...` at a SPIRV-Reflect source checkout.
 
-Keep the original `ArtExamples/main_sponza/NewSponza_Main_Yup_003.fbx`, `textures/` folder and `credits_license.txt` together. The [importer](Tools/ImportSponza.cpp) uses [ufbx](https://github.com/ufbx/ufbx/tree/v0.23.0) at build time. Its version 2 cache preserves mesh-local geometry, transforms into a meter-based world, UV channels and per-instance material assignments. CMake rebuilds the roughly 681 MiB cache when the FBX, textures or importer change. Normal launches reuse the cache. [BakeEnvironment](Tools/BakeEnvironment.cpp) processes `textures/kloppenheim_05_4k.hdr` into a separate 16 MiB lighting cache. [BakeSurfaces](Tools/BakeSurfaces.cpp) also builds `Sponza.ccards` for surface-cache GI and `Sponza.cbvh` for optional [software triangle traversal](Documentation/Transport.md#software-traversal). Both scenes use the precomputed `Assets/Display.clut`. Blender and OpenColorIO are only needed to regenerate this file. Use `-DCOSMIC_SPONZA=OFF` to build without the Sponza assets.
+Keep the original `ArtExamples/main_sponza/NewSponza_Main_Yup_003.fbx`, `textures/` folder and `credits_license.txt` together. The [importer](Tools/ImportSponza.cpp) uses [ufbx](https://github.com/ufbx/ufbx/tree/v0.23.0) at build time. Its version 2 cache preserves mesh-local geometry, transforms into a meter-based world, UV channels and per-instance material assignments. CMake rebuilds the roughly 681 MiB cache when the FBX, textures or importer change. Normal launches reuse the cache. [BakeEnvironment](Tools/BakeEnvironment.cpp) processes `textures/kloppenheim_05_4k.hdr` into a separate 16 MiB lighting cache. [BakeSurfaces](Tools/BakeSurfaces.cpp) also builds `Sponza.ccards` for surface-cache GI and `Sponza.cbvh` for optional [software triangle traversal](Documentation/Transport.md#software-traversal). Both scenes use the precomputed [display table](Engine/Renderer/Display.clut), copied to `Assets/Display.clut` at build time. Blender and OpenColorIO are only needed to regenerate this file. Use `-DCOSMIC_SPONZA=OFF` to build without the Sponza assets.
 
-From PowerShell in the repository root, run
+With the Sponza sources in place, run these commands from the repository root in PowerShell.
 
 ```powershell
 cmake --preset reference

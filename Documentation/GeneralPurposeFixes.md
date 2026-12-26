@@ -1,5 +1,7 @@
 # Cosmic general-purpose implementation record
 
+The findings and verification summaries are tracked in Git. Links into `out/`, `build/`, `Exports/` and other local output folders refer to the machine that ran those checks. A fresh clone omits those files. See [Building Cosmic from Git](BuildingFromGit.md) to build the engine and generate new test results.
+
 Work starts at `dece47eb129f1294136464767680ced52c097329` on 24 December 2026. The [audit](GeneralPurposeAudit.md) preserves the observations and original test conditions. Its source line numbers refer to that revision.
 
 **Open** means the acceptance criteria remain. **In progress** indicates active work. **Partial** records a narrower improvement with outstanding criteria. **Implemented** awaits verification. **Verified** requires a passing check of the change and a documented scope. A sample or deliberate resource budget is evaluated against the workflow it affects. Renaming a sample, hiding a warning or raising an arbitrary limit is insufficient.

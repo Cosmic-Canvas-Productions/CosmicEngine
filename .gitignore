@@ -2,6 +2,11 @@
 /out/
 /.vs/
 /CMakeUserPresets.json
+/cmake-build-*/
+/.cache/clangd/
+__pycache__/
+*.pyc
+*.pyo
 
 # Separate projects, local recovery, large source art and generated data.
 /Hub/
@@ -18,6 +23,9 @@
 # Keep C# intermediates, editor state, checkpoints and credentials local.
 **/bin/
 **/obj/
+# Authored model directories can use format names such as Assets/OBJ/.
+!**/Assets/**/obj/
+!**/Assets/**/bin/
 **/UserData/
 **/.cosmic-recovery/
 *.cosmic-lock

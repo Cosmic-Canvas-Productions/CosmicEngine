@@ -4,7 +4,18 @@
 
 ## Start in a source checkout
 
-Use PowerShell 7 from the repository root. After restoring the engine prerequisites, `.\Cosmic.ps1 Test -Suite Studio -Configuration Release -Offline` builds and checks Cosmic Studio. Review `.\Cosmic.ps1 Storage -Json` before a build. On a working tree with intentionally retained outputs above the configured limit, add `-AllowLarge` to preserve those outputs and continue. `OpenStudio.cmd` opens the project chooser.
+Install the [Windows build prerequisites](BuildingFromGit.md#toolchain). Open PowerShell 7.4 or newer at the repository root. The first build uses the network to restore dependencies. Build the editor, Player and authoring tools together, then open the project chooser.
+
+```powershell
+.\Cosmic.ps1 Build -Target StudioKit -Configuration Release
+.\OpenStudio.ps1
+```
+
+After that build, `OpenStudio.cmd` also opens the chooser. To edit a bundled sample, build it first with the same configuration, for example `.\Cosmic.ps1 Build -Target Relay -Configuration Release`. Use the matching sample name for Meridian or Orbit.
+
+For the full editor checks, follow the [test and fixture instructions](OrbitVerification.md#build-and-fixtures). Use `-Offline` only with a [prepared local cache](Phase1CBuild.md). Review `.\Cosmic.ps1 Storage -Json` before a large build. If you have enough disk space and intend to keep existing output above the configured limit, add `-AllowLarge` to the build command.
+
+### Launch options
 
 ```powershell
 .\OpenStudio.ps1

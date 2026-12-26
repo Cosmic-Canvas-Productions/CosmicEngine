@@ -19,7 +19,7 @@ $exe=Join-Path $studio 'Cosmic.Studio.exe'
 if (![IO.File]::Exists($exe) -or ![IO.File]::Exists("$studio/Avalonia.Win32.dll") -or
     ![IO.File]::Exists("$studio/Cosmic.Studio.deps.json") -or
     ![IO.File]::ReadAllText("$studio/Cosmic.Studio.deps.json").Contains('Avalonia.Win32/')) {
-    throw 'Build the Release Studio target first. See Documentation/Studio.md.'
+    throw 'Run .\Cosmic.ps1 Build -Target StudioKit -Configuration Release from the repository root in PowerShell 7.4 or newer. See Documentation/BuildingFromGit.md.'
 }
 $arguments=@()
 if ($TrustedProject) {

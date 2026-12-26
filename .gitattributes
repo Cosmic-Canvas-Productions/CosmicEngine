@@ -4,15 +4,21 @@
 # These inputs include native or mixed line endings. Preserve the bytes
 # used by the launcher, locked restore and asset fingerprint checks.
 *.cmd -text whitespace=cr-at-eol
-*.gltf -text
+# Preserve imported model and material bytes, including ASCII variants.
+*.[gG][lL][tT][fF] -text
+*.[fF][bB][xX] -text
+*.[oO][bB][jJ] -text
+*.[mM][tT][lL] -text
 **/packages.lock.json -text whitespace=cr-at-eol
 Samples/Games/**/Assets/*.scene.json -text
 
-*.bin binary
+*.[bB][iI][nN] binary
 *.clut binary
 *.rgb binary
 *.png binary
-*.glb binary
+*.[gG][lL][bB] binary
+*.[dD][dD][sS] binary
+*.[kK][tT][xX]2 binary
 *.wav binary
 *.cpack binary
 *.crig binary
