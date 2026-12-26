@@ -604,6 +604,7 @@ bool Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
         for (const auto& layer:geometry.nativeTextures->layers) features.include(layer);
     device.nativeMaps = features.maps;
     device.additionalMaterialFeatures=features.additional;
+    if (geometry.nativeTextures) device.additionalMaterialFeatures|=vk::floatTextureFeatures(*geometry.nativeTextures);
     device.clearcoatMaterials=features.clearcoat;
     device.opticalLayers=geometry.usesOpticalLayers();
     device.transmissiveMaterials = geometry.transmissiveMaterials;
@@ -869,8 +870,9 @@ bool Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
                    surfacePreparation,software,staging);
     }
     if (filterLight) {
-        if (grouped) filter.queue.init(device,batch,sets,shaders.rays);
-        filter.init(device, batch, sceneLayout, shaders.rays);
+        const auto gatherProfile=cache.gatherProfile(shaders.rays);
+        if (grouped) filter.queue.init(device,batch,sets,shaders.rays,gatherProfile);
+        filter.init(device,batch,sceneLayout,shaders.rays,gatherProfile,options.diagnostics);
         std::cout << "Indirect gather: " << (grouped ? "grouped compute" : "fragment") << '\n';
         adaptiveSampling = quality != RayQuality::Ultra && options.adaptiveSampling;
         adaptiveCuts = quality != RayQuality::Ultra && options.adaptiveCuts;
@@ -1334,7 +1336,8 @@ vk::FrameGraph& Renderer::Impl::graph(const ViewportState& vp, Capture capture, 
             .localExposure = bool(effects.exposureGrid), .picking = pick, .offscreen = vp.offscreen, .sharedTransport = shared,
             .textureFeedback = !vp.reference && bool(feedback), .textureStreaming = bool(materials.stream),
             .decalHistory = !vp.reference && bool(decalHistory), .voxelLighting = !vp.reference && bool(voxels),
-            .frameEffect = bool(effect), .particles = sprites, .clearcoat=device.clearcoatMaterials,.opticalLayers=device.opticalLayers};
+            .frameEffect = bool(effect), .particles = sprites, .clearcoat=device.clearcoatMaterials,.opticalLayers=device.opticalLayers,
+            .surfaceLookup = !vp.reference && cache.hasLookup()};
         cached = std::make_unique<vk::FrameGraph>(sun, device.samples != VK_SAMPLE_COUNT_1_BIT, capture, visibility, path,
                        vp.reference ? AmbientMode::Off : ao.mode, features);
         if (profile) {
@@ -1920,7 +1923,7 @@ void Renderer::Impl::record(ViewportState& vp, Frame& frame, const BackBuffer& o
             const VkDescriptorSet sets[] = {materials.set, frame.sceneData.set, frame.deferred.set, frame.rays.set};
             const auto operation = vk::FilterStep(uint32_t(compiled.command(step)) - uint32_t(Command::Gather));
             filter.record(cmd, operation, sceneLayout, vp.rasterSize, frame.targets.light, frame.camera, view, sets,
-                          vp.gatherWork.handle,frame.surfaces.sunCells);
+                          vp.gatherWork.handle,frame.surfaces.sunCells,frame.surfaces.fullMaterials);
             break;
         }
         case Command::MediumTransport: {
@@ -1929,9 +1932,13 @@ void Renderer::Impl::record(ViewportState& vp, Frame& frame, const BackBuffer& o
             break;
         }
         case Command::SurfaceCapture:
+        case Command::SurfaceLookup:
         case Command::SurfaceTransport: {
+            using Pass = vk::SurfaceCache::Pass;
+            const auto operation = compiled.command(step);
             const VkDescriptorSet sets[] = {materials.set, frame.sceneData.set, frame.deferred.set, frame.rays.set};
-            cache.record(cmd, frame.surfaces, sets, compiled.command(step) == Command::SurfaceCapture);
+            cache.record(cmd, frame.surfaces, sets, operation == Command::SurfaceCapture ? Pass::Capture :
+                                                   operation == Command::SurfaceLookup ? Pass::Lookup : Pass::Transport);
             break;
         }
         case Command::TracePaths: {
@@ -2430,13 +2437,14 @@ bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<co
             const bool cameraMoved = history && projection != vp.previousProjection;
             const bool heldView = lightHistory && !movedLights && !cameraMoved;
             if (cache && !vp.reference) {
-                if (shared) cache.reuse(device,frame.surfaces,frame.rays.set,*world,draws);
+                if (shared) cache.reuse(device,frame.surfaces,frame.rays.set,*world,draws,view.lighting);
                 else {
                     if (view.resetTransport) cache.restart();
                     cache.prepare(device, frame.surfaces, frame.rays.set, *world, draws, view.lighting, view.fog,
                                   stream, movedLights ? &vp.previousIllumination : nullptr, heldView);
                     if (batch) batch->iteration = cache.iteration();
                 }
+                if (filter) filter.prepare(device,sceneLayout,frame.surfaces.fullMaterials);
             }
             // A direct or voxel-lit camera still has object velocity.
             // Keep its reprojection independent of surface GI availability.

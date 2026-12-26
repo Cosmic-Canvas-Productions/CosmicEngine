@@ -4,13 +4,15 @@
 #include <memory>
 
 namespace cosmic::content::detail {
+const float* halfLevels() noexcept;
 // Compressed payloads remain immutable. A decoder owns at most one
 // transcoding state, shared across every authored level of one image.
 class CompressedImage {
     struct State;
     std::unique_ptr<State> state;
 public:
-    explicit CompressedImage(std::span<const uint8_t> bytes,std::pmr::memory_resource& scratch,bool normal=false);
+    explicit CompressedImage(std::span<const uint8_t> bytes,std::pmr::memory_resource& scratch,
+                             bool normal=false,bool native=false);
     ~CompressedImage();
     CompressedImage(const CompressedImage&)=delete;
     explicit operator bool() const noexcept { return bool(state); }

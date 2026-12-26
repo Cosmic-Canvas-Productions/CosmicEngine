@@ -94,7 +94,7 @@ float3 unpackLamp(uint packed) {
 float lampRetention(float3 p, float3 n, uint address, bool movingLight, out uint sunlight) {
     SurfaceSample old = readSurface(address);
     sunlight = old.light.y >> 24;
-    if ((old.diffuse & uncoveredTexel) != 0) return 0;
+    if (old.diffuse == uncoveredTexel) return 0;
     float travel = length(old.position - p);
     float angle = dot(cardNormal(old.normals>>16),n);
     return (movingLight ? 0.3 : 0.875) * exp2(-18*travel) * smoothstep(0.82,0.995,angle);

@@ -11,15 +11,26 @@
 
 // Each immutable geometry binding knows which paths it can exercise.
 // The general default remains available for custom scene providers.
+#ifdef COSMIC_RESIDENT_MATERIALS
+// Texture arrays have no extended material records. Eliminate their
+// sampling and optical branches before driver specialization. Geometry
+// can still supply colors, tangents and an opacity cutoff.
+[vk::constant_id(2708)]
+const uint materialAttributes = 194u;
+static const uint materialFeatures = 0u;
+static const uint additionalMaterialFeatures = 0u;
+#else
 [vk::constant_id(2708)]
 const uint materialFeatures = 195;
 [vk::constant_id(2712)]
 const uint additionalMaterialFeatures = 0u;
+#define materialAttributes materialFeatures
+#endif
 
 // Four 32-vertex page addresses per row, allocated only where a tint
 // exists. This also keeps ray traversal independent of the mesh count.
 float4 vertexTint(uint index) {
-    if ((materialFeatures & 2u) == 0) return float4(1);
+    if ((materialAttributes & 2u) == 0) return float4(1);
     if (index/128 >= vertexColors[0].x) return float4(1);
     uint address = vertexColors[1+index/128][(index/32)%4];
     if (address == 0) return float4(1);
@@ -27,7 +38,7 @@ float4 vertexTint(uint index) {
 }
 
 float4 vertexTint(uint a, uint b, uint c, float3 weights) {
-    if ((materialFeatures & 2u) == 0) return float4(1);
+    if ((materialAttributes & 2u) == 0) return float4(1);
     if (vertexColors[0].x == 0) return float4(1);
     return vertexTint(a)*weights.x + vertexTint(b)*weights.y + vertexTint(c)*weights.z;
 }
@@ -37,8 +48,21 @@ float4 vertexTint(uint a, uint b, uint c, float3 weights) {
 struct ExtraUV {
     float4 values[13];
 };
+// Pure ray entry points have no raster varyings. Pass the interpolation
+// coordinates through the lighting call chain and fetch a sparse UV only
+// when sampled. This avoids three private 13-vector arrays per material.
+#if defined(COSMIC_UPDATE_CARDS) || defined(COSMIC_CAPTURE_CARDS) || defined(COSMIC_REFERENCE) || defined(COSMIC_BASE_GATHER) || defined(COSMIC_FILM_GATHER)
+#define COSMIC_HIT_UVS 1
+struct SampleUV {
+    uint3 corners;
+    float2 weights;
+    bool valid;
+};
+#else
+typedef ExtraUV SampleUV;
+#endif
 struct SurfaceInputs {
-    ExtraUV uv, tx, ty;
+    SampleUV uv, tx, ty;
     float4 tangent;
     float footprint;
     // Large layered materials fetch extra streams per operand. Retain
@@ -48,7 +72,7 @@ struct SurfaceInputs {
 };
 
 float4 vertexTangent(uint index,float4x4 world) {
-    if ((materialFeatures&16u)==0) return 0;
+    if ((materialAttributes&16u)==0) return 0;
     uint4 header=vertexColors[0];
     if (header.y==0 || index>=header.w) return 0;
     uint address=vertexColors[header.y+index/128][(index/32)%4];
@@ -66,7 +90,7 @@ float4 vertexTangent(uint index,float4x4 world) {
     return float4(t*rsqrt(len),source.w*(mirror ? -1 : 1));
 }
 float4 triangleTangent(uint3 i,float3 w,float4x4 world) {
-    if ((materialFeatures&16u)==0) return 0;
+    if ((materialAttributes&16u)==0) return 0;
     return vertexTangent(i.x,world)*w.x+vertexTangent(i.y,world)*w.y+vertexTangent(i.z,world)*w.z;
 }
 
@@ -135,14 +159,17 @@ ExtraUV vertexUVs(uint index,uint materialIndex) {
     return gatherUVs(index,uvBindings(materialIndex));
 }
 
-float2 selectedUV(float4 primary,ExtraUV extra,uint bits,float scale=1) {
-    uint slot=(bits>>8)&31u;
-    if (slot==0) return primary.xy;
-    if (slot==1) return primary.zw;
-    if ((materialFeatures&32u)==0 || slot>=25) return 0;
-    float4 pair=extra.values[(slot-2)/2];
-    return scale*((slot&1)!=0 ? pair.zw : pair.xy);
+#ifdef COSMIC_HIT_UVS
+[noinline]
+float2 hitUV(SampleUV sample,uint source,float scale,bool gradient) {
+    if (!sample.valid || source<2 || (materialFeatures&32u)==0) return 0;
+    float2 a=vertexUV(sample.corners.x,source);
+    float2 u=vertexUV(sample.corners.y,source)-a;
+    float2 v=vertexUV(sample.corners.z,source)-a;
+    if (gradient) return scale*(u*sample.weights.x+v*sample.weights.y);
+    return a+u*sample.weights.x+v*sample.weights.y;
 }
+#endif
 
 SurfaceInputs triangleInputs(uint3 indices,float3 w,float2 dx,float2 dy,uint materialIndex) {
     SurfaceInputs inputs=(SurfaceInputs)0;
@@ -152,6 +179,12 @@ SurfaceInputs triangleInputs(uint3 indices,float3 w,float2 dx,float2 dy,uint mat
     inputs.bary=w.yz;
     inputs.baryX=dx;
     inputs.baryY=dy;
+#ifdef COSMIC_HIT_UVS
+    SampleUV uv={indices,w.yz,true}, tx={indices,dx,true}, ty={indices,dy,true};
+    inputs.uv=uv;
+    inputs.tx=tx;
+    inputs.ty=ty;
+#else
     uint2 bindings=uvBindings(materialIndex);
     ExtraUV a=gatherUVs(indices.x,bindings), b=gatherUVs(indices.y,bindings), c=gatherUVs(indices.z,bindings);
     [unroll] for (uint j=0;j<13;++j) {
@@ -160,6 +193,7 @@ SurfaceInputs triangleInputs(uint3 indices,float3 w,float2 dx,float2 dy,uint mat
         inputs.tx.values[j]=u*dx.x+v*dx.y;
         inputs.ty.values[j]=u*dy.x+v*dy.y;
     }
+#endif
     return inputs;
 }
 
@@ -217,13 +251,16 @@ SurfaceInputs rasterInputs(RasterUV uv,float4 tangent,uint materialIndex) {
         if (pullRasterUVs!=0) {
             float3 weights=uv.values[0].xyz;
             inputs=triangleInputs(uv.corners,weights,ddx(weights.yz),ddy(weights.yz),materialIndex);
-        } else {
+        }
+#ifndef COSMIC_HIT_UVS
+        else {
             [unroll] for (uint j=0;j<6;++j) {
                 inputs.uv.values[j]=uv.values[j];
                 inputs.tx.values[j]=ddx(uv.values[j]);
                 inputs.ty.values[j]=ddy(uv.values[j]);
             }
         }
+#endif
     }
     inputs.tangent=tangent;
     inputs.footprint=1;
@@ -300,10 +337,27 @@ float2 placeTextureUV(float2 v,uint4 info,float4 basis,bool gradient) {
     return gradient ? result : result+asfloat(info.yz);
 }
 
-float2 mappedUV(float4 primary,ExtraUV additional,uint flags,uint first,uint pose,uint bits,float scale,bool gradient) {
+float2 mappedUV(float4 primary,SampleUV additional,uint flags,uint first,uint pose,uint bits,float scale,bool gradient) {
     uint slot=(bits>>8)&31u;
-    if ((materialFeatures&(1u<<30))==0 || slot>=((flags>>8)&31u))
-        return selectedUV(primary,additional,bits,scale);
+    uint count=(materialFeatures&(1u<<30))==0 ? 0u : (flags>>8)&31u;
+    if (slot>=count) {
+        if (slot==0) return primary.xy;
+        if (slot==1) return primary.zw;
+        if ((materialFeatures&32u)==0 || slot>=25) return 0;
+#ifdef COSMIC_HIT_UVS
+        // Match gatherUVs for untransformed slots on a material with a
+        // compact binding table. Slots 0 and 1 live in the primary input.
+        uint source=slot;
+        if (count!=0) {
+            if (slot-2>=count) return 0;
+            source=nativeDirectory[nativeDirectory[first+16].w+2u*(slot-2)].x;
+        }
+        return hitUV(additional,source,scale,gradient);
+#else
+        float4 pair=additional.values[(slot-2)/2];
+        return scale*((slot&1)!=0 ? pair.zw : pair.xy);
+#endif
+    }
     uint address=nativeDirectory[first+16].w+2u*slot;
     uint4 info=nativeDirectory[address];
     float4 basis;
@@ -315,8 +369,12 @@ float2 mappedUV(float4 primary,ExtraUV additional,uint flags,uint first,uint pos
     float2 v=0;
     if (info.x<2) v=info.x==0 ? primary.xy : primary.zw;
     else if ((materialFeatures&32u)!=0) {
+#ifdef COSMIC_HIT_UVS
+        v=hitUV(additional,info.x,scale,gradient);
+#else
         float4 pair=additional.values[slot/2];
         v=scale*((slot&1u)!=0 ? pair.zw : pair.xy);
+#endif
     }
     return placeTextureUV(v,info,basis,gradient);
 }
@@ -377,6 +435,10 @@ float4 residentBase(float3 uv, float2 tx, float2 ty, MaterialExtras extra) {
 
 [noinline]
 float4 materialBase(float layer,float4 uv,float4 tx,float4 ty,MaterialExtras extra) {
+    // Without a material directory there is no per-map UV or sampler
+    // selection. Keep the resident mip and streaming selection intact.
+    if ((materialFeatures & 1u) == 0)
+        return residentBase(float3(uv.xy,layer),tx.xy,ty.xy,extra);
     if ((materialFeatures&4u)!=0 && nativeColorActive(extra))
         return nativeBaseColor(uv,tx,ty,extra);
     uint bits=extra.sampling.x;
@@ -430,7 +492,7 @@ bool coveredResident(float4 material,float4 uv,float vertexAlpha,MaterialExtras 
 // Ray, voxel and cache candidates have no fragment derivatives.
 [noinline]
 bool covered(float4 material,float4 uv,uint materialIndex,float vertexAlpha,SurfaceInputs inputs) {
-    if ((materialFeatures&64u)==0 || material.w<=0) return true;
+    if ((materialAttributes&64u)==0 || material.w<=0) return true;
     MaterialExtras extra=materialExtras(materialIndex);
     extra.inputs=inputs;
     if ((materialFeatures&4u)!=0 && nativeColorActive(extra))
@@ -441,13 +503,13 @@ bool covered(float4 material,float4 uv,uint materialIndex,float vertexAlpha,Surf
 // Use the same footprint and independent opacity sampler as base color.
 // The forward passes can reuse their already filtered, tinted sample.
 bool coveredSample(float4 material,float4 uv,float vertexAlpha,MaterialExtras extra,float tintedAlpha) {
-    if ((materialFeatures&64u)==0 || material.w<=0) return true;
+    if ((materialAttributes&64u)==0 || material.w<=0) return true;
     if ((materialFeatures&4u)!=0 && nativeColorActive(extra)) return tintedAlpha>=material.w;
     return coveredResident(material,uv,vertexAlpha,extra);
 }
 [noinline]
 bool coveredRaster(float4 material,float4 uv,uint materialIndex,float vertexAlpha,SurfaceInputs inputs) {
-    if ((materialFeatures&64u)==0 || material.w<=0) return true;
+    if ((materialAttributes&64u)==0 || material.w<=0) return true;
     MaterialExtras extra=materialExtras(materialIndex);
     extra.inputs=inputs;
     if ((materialFeatures&4u)!=0 && nativeColorActive(extra))
@@ -461,7 +523,7 @@ bool coveredRaster(float4 material,float4 uv,uint materialIndex,float vertexAlph
 bool coveredHit(uint draw, uint triangle, float2 barycentric) {
     uint4 packet = drawPackets[draw];
     float4 material = materials[packet.z];
-    if ((materialFeatures&64u)==0 || material.w <= 0) return true;
+    if ((materialAttributes&64u)==0 || material.w <= 0) return true;
     uint start = packet.x + 3*triangle;
     float4 a = asfloat(vertexStream.Load4(40*indexStream[start]+24));
     float4 b = asfloat(vertexStream.Load4(40*indexStream[start+1]+24));

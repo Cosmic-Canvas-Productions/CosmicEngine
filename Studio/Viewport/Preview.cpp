@@ -15,6 +15,7 @@
 #include <cmath>
 #include <limits>
 #include <stdexcept>
+#include <type_traits>
 
 namespace {
 using namespace cosmic;
@@ -54,6 +55,7 @@ vec3 normalized(vec3 value,vec3 fallback) {
 }
 template<class T> vec4 read(std::span<const T> bytes,uint32_t index) {
     const auto* p=bytes.data()+size_t(index)*4;
+    if constexpr (std::is_same_v<T,float>) return vec4(p[0],p[1],p[2],p[3]);
     return vec4(p[0],p[1],p[2],p[3])*(1.f/float(std::numeric_limits<T>::max()));
 }
 template<class T> vec4 filtered(std::span<const T> pixels,uint32_t side,TextureSampler sampler,vec2 uv,bool color,
@@ -103,7 +105,7 @@ template<class T> vec4 filtered(std::span<const T> pixels,uint32_t side,TextureS
 // the rasterizer has interpolated the actual mesh UVs.
 void validateOpacity(const CosmicOpacityPreview& data,std::span<TextureTransform> mappings) {
     const auto invalid=[] { throw std::invalid_argument("Invalid opacity preview"); };
-    if (!data.steps || !data.rgba || !data.stepCount || data.stepCount>TextureExpressions::maxSteps ||
+    if (!data.steps || bool(data.rgba)==bool(data.linear) || !data.stepCount || data.stepCount>TextureExpressions::maxSteps ||
         !data.imageCount || data.imageCount>data.stepCount || !data.side ||
         data.side>content::ImportOptions::maximumTextureSize ||
         uint64_t(data.imageCount)*data.side*data.side*4!=data.components ||
@@ -160,8 +162,11 @@ vec4 applyOpacity(const Layer& layer,vec4 tint,const auto& coordinate) {
             const auto src=coordinate(binding.direct() ? binding.vertexStream() : sampler.coordinate(),binding.direct());
             const auto* a=step.affine;
             const vec2 uv{src.x*a[0]+src.y*a[1]+a[2],src.x*a[3]+src.y*a[4]+a[5]};
-            const auto plane=std::span(data.rgba+stride*step.image,stride);
-            stack[depth++]=filtered(plane,data.side,sampler,uv,false,&seed,step.width,step.height);
+            const auto sample=[&](const auto* pixels) {
+                const auto plane=std::span(pixels+stride*step.image,stride);
+                return filtered(plane,data.side,sampler,uv,false,&seed,step.width,step.height);
+            };
+            stack[depth++]=data.linear ? sample(data.linear) : sample(data.rgba);
         } else {
             const vec4 over=stack[--depth];
             const vec4 under=(step.op&TextureStep::isolated) ? vec4(0) : stack[--depth];

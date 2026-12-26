@@ -168,7 +168,8 @@ public:
     void destroy(Buffer& buffer);
     VkPipeline pipeline(VkPipelineLayout layout, VkFormat format, ShaderPair shaders, Raster pass,
                         std::span<const VkFormat> targets = {},
-                        VkPrimitiveTopology topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
+                        VkPrimitiveTopology topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+                        const RenderProfile* fragmentProfile = nullptr);
     VkPipeline computePipeline(VkPipelineLayout layout, std::span<const uint32_t> code, VkPipelineCreateFlags flags = 0,
                                const RenderProfile* profile = nullptr);
     VkDeviceAddress address(VkBuffer buffer) const;

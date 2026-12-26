@@ -252,19 +252,20 @@ internal static unsafe partial class Host
     [LibraryImport(Library)]
     private static partial int cosmic_studio_material_image_v2(nint view,ulong id,uint map,byte* encoded,uint bytes);
     [LibraryImport(Library)]
-    private static partial int cosmic_studio_material_extent_v3(byte* encoded,uint bytes,out uint width,
-        out uint height,out uint format,out uint componentBits,out uint redGreen);
-    internal static (int Width,int Height,string Suffix,bool HighPrecision,bool RedGreen) NativeExtent(ReadOnlySpan<byte> image)
+    private static partial int cosmic_studio_material_extent_v4(byte* encoded,uint bytes,out uint width,
+        out uint height,out uint format,out uint componentBits,out uint redGreen,out uint floating);
+    internal static (int Width,int Height,string Suffix,bool HighPrecision,bool RedGreen,bool Floating)
+        NativeExtent(ReadOnlySpan<byte> image)
     {
         fixed (byte* encoded=image)
         {
-            Native.Check(cosmic_studio_material_extent_v3(encoded,(uint)image.Length,out var w,out var h,out var codec,
-                out var bits,out var redGreen));
+            Native.Check(cosmic_studio_material_extent_v4(encoded,(uint)image.Length,out var w,out var h,out var codec,
+                out var bits,out var redGreen,out var floating));
             return (checked((int)w),checked((int)h),codec switch
             {
                 1=>".png",2=>".jpg",3=>".webp",4=>".ktx2",5=>".dds",
                 _=>throw new InvalidDataException("Unknown material texture encoding.")
-            },bits==16,redGreen!=0);
+            },bits>=16,redGreen!=0,floating!=0);
         }
     }
 
@@ -274,6 +275,22 @@ internal static unsafe partial class Host
     [LibraryImport(Library)]
     private static partial int cosmic_studio_material_input16_v2(byte* encoded,uint bytes,uint sampler,uint flags,
         uint side,ushort* rgba,uint components,SourceAffine* affine);
+    [LibraryImport(Library)]
+    private static partial int cosmic_studio_material_input_float(byte* encoded,uint bytes,uint sampler,uint flags,
+        uint side,float* rgba,uint components,SourceAffine* affine);
+    internal static float[] MaterialInputFloat(ReadOnlySpan<byte> image,int side,uint sampler,bool linear,bool coverage,
+        SourceAffine? affine=null,bool normal=false)
+    {
+        if (side is <1 or >GraphMap.MaximumSide) throw new ArgumentOutOfRangeException(nameof(side));
+        var target=new float[side*side*4];
+        uint flags=(linear ? 0u : 1u)|(coverage ? 2u : 0u)|(normal ? 4u : 0u);
+        var transform=affine.GetValueOrDefault();
+        fixed (byte* encoded=image)
+        fixed (float* rgba=target)
+            Native.Check(cosmic_studio_material_input_float(encoded,(uint)image.Length,sampler,flags,(uint)side,rgba,
+                (uint)target.Length,affine.HasValue ? &transform : null));
+        return target;
+    }
     internal static ushort[] MaterialInput16(ReadOnlySpan<byte> image,int side,uint sampler,bool linear,bool coverage,
         SourceAffine? affine=null,bool normal=false)
     {

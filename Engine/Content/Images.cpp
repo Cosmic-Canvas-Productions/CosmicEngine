@@ -73,6 +73,14 @@ struct ImageArena {
         throw std::bad_alloc();
     }
 
+    // Signed channel pairs expanded for CPU sampling and unassociated
+    // FP16 maps can require an RGBA32F plane. The larger limit applies
+    // only to already validated image dimensions, never codec scratch.
+    void* allocatePixels(size_t size) {
+        if (auto* ptr=allocate(size,16*cosmic::content::detail::maxTexturePixels)) return ptr;
+        throw std::bad_alloc();
+    }
+
     void release(void* ptr) noexcept {
         if (!ptr) return;
         auto* block = static_cast<Block*>(ptr)-1;
@@ -182,18 +190,29 @@ bool hasTransparentPixels(std::span<const uint8_t> source) {
     if (components!=2 && components!=4) return false;
     const auto transparent=[](const auto* pixels,size_t count,auto opaque) {
         for (size_t i=3;i<count;i+=4)
-            if (pixels[i]!=opaque) return true;
+            if (pixels[i]<opaque) return true;
         return false;
     };
     if (encoded) {
         // A texture author can paint different coverage into the reduced
         // levels. Inspect them in order, holding only one level at a time.
         while (const size_t bytes=encoded.nextBytes()) {
-            auto* pixels=static_cast<uint8_t*>(arena.allocateSampler(bytes));
+            auto* pixels=static_cast<uint8_t*>(arena.allocatePixels(bytes));
             encoded.read({pixels,bytes},{});
-            const bool found=encoded.layout().wide ?
-                transparent(reinterpret_cast<const uint16_t*>(pixels),bytes/2,UINT16_MAX) :
-                transparent(pixels,bytes,UINT8_MAX);
+            const auto layout=encoded.layout();
+            bool found=false;
+            if (layout.floating==FloatTexture::Rgba32) {
+                found=transparent(reinterpret_cast<const float*>(pixels),bytes/4,1.f);
+            } else if (layout.floating==FloatTexture::Rgba16) {
+                const auto* half=halfLevels();
+                const auto* input=reinterpret_cast<const uint16_t*>(pixels);
+                for (size_t i=3;i<bytes/2;i+=4) if (half[input[i]]<1.f) {
+                    found=true;
+                    break;
+                }
+            } else if (layout.wide) {
+                found=transparent(reinterpret_cast<const uint16_t*>(pixels),bytes/2,UINT16_MAX);
+            } else found=transparent(pixels,bytes,UINT8_MAX);
             arena.release(pixels);
             if (found) return true;
         }
@@ -267,29 +286,35 @@ uint8_t srgb8(float c) {
 }
 
 template<class T> T encode(float c,bool srgb) {
-    c=std::clamp(c,0.f,1.f);
-    if constexpr (sizeof(T)==1) if (srgb) return srgb8(c);
-    if (srgb) c=c<=.0031308f ? c*12.92f : 1.055f*std::pow(c,1.f/2.4f)-.055f;
-    return T(c*float(std::numeric_limits<T>::max())+.5f);
+    if constexpr (std::is_same_v<T,float>) return c;
+    else {
+        c=std::clamp(c,0.f,1.f);
+        if constexpr (sizeof(T)==1) if (srgb) return srgb8(c);
+        if (srgb) c=c<=.0031308f ? c*12.92f : 1.055f*std::pow(c,1.f/2.4f)-.055f;
+        return T(c*float(std::numeric_limits<T>::max())+.5f);
+    }
 }
 
 // Generate the same mip levels for working layers, graph operations and
 // native uploads. Each step filters a rectangle in linear light.
 void mip(ImageArena& arena,const void* input,uint32_t w,uint32_t h,void* output,bool wide,
-         bool color,bool coverage,TextureSampler sampler,std::stop_token stop) {
+         FloatTexture floating,bool color,bool coverage,TextureSampler sampler,std::stop_token stop) {
     const auto edge=[](TextureSampler::Edge mode) {
         if (mode==TextureSampler::Edge::Clamp) return STBIR_EDGE_CLAMP;
         if (mode==TextureSampler::Edge::Mirror) return STBIR_EDGE_REFLECT;
         return STBIR_EDGE_WRAP;
     };
     const auto width=std::max(1u,w>>1),height=std::max(1u,h>>1);
-    const auto format=wide ? (color ? STBIR_TYPE_FLOAT : STBIR_TYPE_UINT16) :
+    const auto format=floating==FloatTexture::Rgba16 ? STBIR_TYPE_HALF_FLOAT :
+                      floating!=FloatTexture::None ? STBIR_TYPE_FLOAT :
+                      wide ? (color ? STBIR_TYPE_FLOAT : STBIR_TYPE_UINT16) :
                              (color ? STBIR_TYPE_UINT8_SRGB : STBIR_TYPE_UINT8);
-    const int stride=wide ? 8 : 4;
+    const int stride=floating==FloatTexture::Rgba32 ? 16 : wide ? 8 : 4;
+    const auto channels=floating==FloatTexture::Rg32 ? STBIR_2CHANNEL : coverage ? STBIR_RGBA : STBIR_RGBA_NO_AW;
     STBIR_RESIZE resize;
     stbir_resize_init(&resize,input,int(w),int(h),int(w)*stride,output,int(width),int(height),int(width)*stride,
-                      coverage ? STBIR_RGBA : STBIR_RGBA_NO_AW,format);
-    if (wide && color) {
+                      channels,format);
+    if (wide && color && floating==FloatTexture::None) {
         // stb has no 16-bit sRGB type. Convert scanlines in the
         // resizer's scratch space, never allocating a float image.
         stbir_set_user_data(&resize,output);
@@ -320,7 +345,8 @@ struct Level {
     void* data{};
     uint32_t width{},height{};
     bool wide{};
-    size_t bytes() const { return size_t(width)*height*(wide ? 8u : 4u); }
+    FloatTexture floating{};
+    size_t bytes() const { return size_t(width)*height*(floating==FloatTexture::Rgba32 ? 16u : wide ? 8u : 4u); }
 };
 
 Level decode(ImageArena& arena,CompressedImage& encoded,std::span<const uint8_t> source,std::stop_token stop,
@@ -330,9 +356,12 @@ Level decode(ImageArena& arena,CompressedImage& encoded,std::span<const uint8_t>
                 "Native image dimensions changed after import",stop);
     arena.expectImage(source.size(),width,height);
     if (encoded) {
-        auto* pixels=static_cast<uint8_t*>(arena.allocateSampler(encoded.nextBytes()));
+        auto* pixels=static_cast<uint8_t*>(arena.allocatePixels(encoded.nextBytes()));
         encoded.read({pixels,encoded.nextBytes()},stop);
-        return {pixels,width,height,encoded.layout().wide};
+        const auto layout=encoded.layout();
+        // CPU sampling needs the implicit B and A channels as well.
+        return {pixels,width,height,layout.wide,
+                layout.floating==FloatTexture::Rg32 ? FloatTexture::Rgba32 : layout.floating};
     }
     if (jpegPrecision) {
         CosmicJpegInfo info{width,height,jpegPrecision};
@@ -420,6 +449,26 @@ AxisTable coordinates(uint32_t size,uint32_t count,TextureSampler::Edge edge,boo
 }
 
 using Sample=std::array<float,4>;
+template<class T> struct SampleReader {
+    const float* gamma{};
+    const float* half{};
+    SampleReader(bool color,FloatTexture floating) {
+        if constexpr (!std::is_same_v<T,float>) {
+            if (floating==FloatTexture::Rgba16) half=halfLevels();
+            else if (color) gamma=linearLevels<T>();
+        }
+    }
+    Sample operator()(const T* p) const {
+        if constexpr (std::is_same_v<T,float>) return {p[0],p[1],p[2],p[3]};
+        else {
+            if (half) return {half[p[0]],half[p[1]],half[p[2]],half[p[3]]};
+            constexpr float scale=1.f/float(std::numeric_limits<T>::max());
+            if (gamma) return {gamma[p[0]],gamma[p[1]],gamma[p[2]],float(p[3])*scale};
+            return {float(p[0])*scale,float(p[1])*scale,float(p[2])*scale,float(p[3])*scale};
+        }
+    }
+};
+
 Sample mix(const Sample& low,const Sample& high,float f) {
     Sample result;
     for (size_t i=0;i<4;++i) result[i]=low[i]+(high[i]-low[i])*f;
@@ -447,7 +496,7 @@ Axis sampleAxis(float value,uint32_t extent,TextureSampler::Edge edge,bool point
 template<class T> struct Grid {
     const T* pixels;
     uint32_t stride,rows;
-    const float* gamma;
+    SampleReader<T> unpack;
     bool coverage;
     AxisTable xs,ys;
     // Cache only the horizontal samples needed by the two rows of
@@ -462,19 +511,16 @@ template<class T> struct Grid {
     Grid(const Level& image,uint32_t width,uint32_t height,bool color,bool alpha,TextureSampler sampler,
          const Footprint& filter,std::pmr::memory_resource& scratch) :
         pixels(static_cast<const T*>(image.data)),stride(image.width),rows(image.height),
-        gamma(color ? linearLevels<T>() : nullptr),coverage(alpha),
+        unpack(color,image.floating),coverage(alpha),
         xs(coordinates(image.width,width*filter.xTaps,sampler.s(),filter.point,scratch)),
         ys(coordinates(image.height,height*filter.yTaps,sampler.t(),filter.point,scratch)),
         lower(scratch),upper(scratch) {}
 
     const T* pixel(uint32_t x,uint32_t y) const { return pixels+4*(y*stride+x); }
     Sample read(uint32_t x,uint32_t y) const {
-        constexpr float scale=1.f/float(std::numeric_limits<T>::max());
-        const auto* p=pixel(x,y);
-        const float alpha=float(p[3])*scale;
-        const float k=coverage ? alpha : 1.f;
-        if (gamma) return {gamma[p[0]]*k,gamma[p[1]]*k,gamma[p[2]]*k,alpha};
-        return {float(p[0])*scale*k,float(p[1])*scale*k,float(p[2])*scale*k,alpha};
+        auto value=unpack(pixel(x,y));
+        if (coverage) for (int i=0;i<3;++i) value[i]*=value[3];
+        return value;
     }
     Sample at(float u,float v,TextureSampler sampler,bool point) const {
         const auto x=sampleAxis(u,stride,sampler.s(),point),y=sampleAxis(v,rows,sampler.t(),point);
@@ -506,11 +552,21 @@ template<class T> struct Grid {
     }
 };
 
-template<class T,class U> void convert(const T* in,U* out,size_t count) {
-    if constexpr (std::is_same_v<T,U>) std::memcpy(out,in,count*sizeof(T));
-    else for (size_t i=0;i<count;++i) {
-        if constexpr (sizeof(T)==1) out[i]=U(in[i]*257u);
-        else out[i]=U((in[i]+128u)/257u); // Round once after filtering all sixteen bits.
+template<class T,class U> void convert(const T* in,U* out,size_t count,bool color,FloatTexture floating) {
+    if constexpr (!std::is_same_v<U,float> && !std::is_same_v<T,float>) {
+        if (floating==FloatTexture::None) {
+            if constexpr (std::is_same_v<T,U>) std::memcpy(out,in,count*sizeof(T));
+            else for (size_t i=0;i<count;++i) {
+                if constexpr (sizeof(T)==1) out[i]=U(in[i]*257u);
+                else out[i]=U((in[i]+128u)/257u);
+            }
+            return;
+        }
+    }
+    const SampleReader<T> unpack(color,floating);
+    for (size_t i=0;i<count;i+=4) {
+        const auto value=unpack(in+i);
+        for (size_t c=0;c<4;++c) out[i+c]=encode<U>(value[c],color && c<3);
     }
 }
 
@@ -519,10 +575,10 @@ template<class T,class U> void sampleImage(ImageArena& arena,CompressedImage& en
                                           std::stop_token stop,std::span<const float> affine) {
     const Footprint filter(image,width,height,sampler,affine);
     const auto down=[&] {
-        Level next{nullptr,std::max(1u,image.width>>1),std::max(1u,image.height>>1),image.wide};
-        next.data=arena.allocateSampler(next.bytes());
+        Level next{nullptr,std::max(1u,image.width>>1),std::max(1u,image.height>>1),image.wide,image.floating};
+        next.data=arena.allocatePixels(next.bytes());
         if (encoded.nextBytes()) encoded.read({static_cast<uint8_t*>(next.data),next.bytes()},stop);
-        else mip(arena,image.data,image.width,image.height,next.data,image.wide,color,coverage,sampler,stop);
+        else mip(arena,image.data,image.width,image.height,next.data,image.wide,image.floating,color,coverage,sampler,stop);
         return next;
     };
     for (uint32_t i=0;i<filter.level;++i) {
@@ -532,12 +588,12 @@ template<class T,class U> void sampleImage(ImageArena& arena,CompressedImage& en
     }
     const auto taps=filter.xTaps*filter.yTaps;
     if (image.width==1 && image.height==1) {
-        convert(static_cast<const T*>(image.data),rgba.data(),4);
+        convert(static_cast<const T*>(image.data),rgba.data(),4,color,image.floating);
         for (size_t i=4;i<rgba.size();i+=4) std::memcpy(&rgba[i],rgba.data(),4*sizeof(U));
         return;
     }
     if (affine.empty() && taps==1 && filter.blend==0 && image.width==width && image.height==height) {
-        convert(static_cast<const T*>(image.data),rgba.data(),rgba.size());
+        convert(static_cast<const T*>(image.data),rgba.data(),rgba.size(),color,image.floating);
         return;
     }
     // The usual axis-aligned path caches rows. A sheared or rotated
@@ -554,7 +610,7 @@ template<class T,class U> void sampleImage(ImageArena& arena,CompressedImage& en
         if (single && affine.empty()) {
             // A lone point sample preserves even RGB under zero alpha.
             for (uint32_t x=0;x<width;++x)
-                convert(base.pixel(base.xs[x].first,base.ys[y].first),dest+x*4,4);
+                convert(base.pixel(base.xs[x].first,base.ys[y].first),dest+x*4,4,color,image.floating);
             continue;
         }
         std::fill(row.begin(),row.end(),Sample{});
@@ -607,13 +663,15 @@ template<class T> void workingImage(std::span<const uint8_t> source,std::span<T>
     CompressedImage encoded(source,scratch,normal);
     auto image=decode(arena,encoded,source,stop);
     if (!rgba.empty()) {
-        if (image.wide) sampleImage<uint16_t>(arena,encoded,image,rgba,width,height,color,coverage,sampler,stop,affine);
+        if (image.floating==FloatTexture::Rgba32)
+            sampleImage<float>(arena,encoded,image,rgba,width,height,color,coverage,sampler,stop,affine);
+        else if (image.wide) sampleImage<uint16_t>(arena,encoded,image,rgba,width,height,color,coverage,sampler,stop,affine);
         else sampleImage<uint8_t>(arena,encoded,image,rgba,width,height,color,coverage,sampler,stop,affine);
     }
     // Validate all authored levels during import, even without a working
     // layer or when minification did not touch the entire pyramid.
     while (const size_t bytes=encoded.nextBytes()) {
-        auto* data=static_cast<uint8_t*>(arena.allocateSampler(bytes));
+        auto* data=static_cast<uint8_t*>(arena.allocatePixels(bytes));
         encoded.read({data,bytes},stop);
         arena.release(data);
     }
@@ -656,14 +714,25 @@ void nativeMipChain(std::span<const uint8_t> source, uint32_t width, uint32_t he
                     bool color, bool coverage, TextureSampler sampler, std::span<uint8_t> chain,bool normal) {
     ImageArena arena(*std::pmr::new_delete_resource());
     arena.check(width && height && sampler.valid(),"Invalid native texture dimensions or sampler",{});
-    CompressedImage encoded(source,arena.resource,normal);
-    const auto image=decode(arena,encoded,source,{},width,height);
+    CompressedImage encoded(source,arena.resource,normal,true);
+    Level image;
+    if (encoded) {
+        arena.check(encoded.width()==width && encoded.height()==height,
+                    "Native image dimensions changed after import",{});
+        const auto layout=encoded.layout();
+        image={nullptr,width,height,layout.wide,layout.storage(normal)};
+    } else image=decode(arena,encoded,source,{},width,height);
     arena.check(!image.wide || (reinterpret_cast<uintptr_t>(chain.data())%alignof(uint16_t))==0,
                 "Unaligned native 16-bit texture storage",{});
-    const size_t stride=image.wide ? 8 : 4;
+    const size_t stride=image.floating==FloatTexture::Rgba32 ? 16 : image.wide ? 8 : 4;
     arena.check(chain.size()>=image.bytes(),"Missing native texture storage",{});
-    std::memcpy(chain.data(),image.data,image.bytes());
-    arena.release(image.data);
+    // Let compressed sources write directly to the upload chain. A full
+    // 8K RGBA32F working plane alone would otherwise consume another GiB.
+    if (encoded) encoded.read(chain.first(image.bytes()),{});
+    else {
+        std::memcpy(chain.data(),image.data,image.bytes());
+        arena.release(image.data);
+    }
     // Mips are independent rectangles. The base level is an exact copy,
     // never reconstructed by enlarging a preview or a resident tail.
     while (width>1 || height>1) {
@@ -671,7 +740,7 @@ void nativeMipChain(std::span<const uint8_t> source, uint32_t width, uint32_t he
         auto next=chain.subspan(size_t(width)*height*stride);
         arena.check(next.size()>=size_t(nextW)*nextH*stride,"Incomplete native texture mip chain",{});
         if (encoded.nextBytes()) encoded.read(next.first(size_t(nextW)*nextH*stride),{});
-        else mip(arena,chain.data(),width,height,next.data(),image.wide,color,coverage,sampler,{});
+        else mip(arena,chain.data(),width,height,next.data(),image.wide,image.floating,color,coverage,sampler,{});
         width=nextW;
         height=nextH;
         chain=next;
@@ -689,6 +758,15 @@ void decodeTexture16(std::span<const uint8_t> source, std::span<uint16_t> rgba, 
                      bool color, bool coverage, std::pmr::memory_resource& scratch, std::stop_token stop,
                      TextureSampler sampler,std::span<const float> affine,bool normal) {
     if (!width || !height) throw std::invalid_argument("Invalid 16-bit texture size");
+    if (!affine.empty() && (affine.size()!=6 || !std::ranges::all_of(affine,[](float x){return std::isfinite(x);})))
+        throw std::invalid_argument("Invalid texture input transform");
+    workingImage(source,rgba,width,height,color,coverage,scratch,stop,sampler,affine,normal);
+}
+
+void decodeTextureFloat(std::span<const uint8_t> source, std::span<float> rgba, uint32_t width, uint32_t height,
+                        bool color, bool coverage, std::pmr::memory_resource& scratch, std::stop_token stop,
+                        TextureSampler sampler,std::span<const float> affine,bool normal) {
+    if (!width || !height) throw std::invalid_argument("Invalid floating texture size");
     if (!affine.empty() && (affine.size()!=6 || !std::ranges::all_of(affine,[](float x){return std::isfinite(x);})))
         throw std::invalid_argument("Invalid texture input transform");
     workingImage(source,rgba,width,height,color,coverage,scratch,stop,sampler,affine,normal);

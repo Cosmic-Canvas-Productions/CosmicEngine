@@ -76,7 +76,8 @@ add_test(NAME renderer.standard COMMAND CosmicStandardTests)
 add_test(NAME renderer.scene COMMAND CosmicSceneTests)
 add_test(NAME renderer.restart.headless COMMAND CosmicStandardTests --check-restart)
 add_test(NAME renderer.headless COMMAND CosmicStandardTests --check-headless)
-set_tests_properties(renderer.restart.headless renderer.headless PROPERTIES TIMEOUT 360 LABELS "gpu;headless"
+add_test(NAME renderer.surface-bounces COMMAND CosmicStandardTests --check-surface-bounces)
+set_tests_properties(renderer.restart.headless renderer.headless renderer.surface-bounces PROPERTIES TIMEOUT 360 LABELS "gpu;headless"
     ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;SDL_VIDEO_DRIVER=invalid-driver")
 set_tests_properties(simulation.cloth renderer.graph renderer.standard renderer.scene PROPERTIES LABELS cpu)
 foreach(target CosmicStandardTests CosmicClothTests CosmicGraphTests CosmicSceneTests)

@@ -25,6 +25,7 @@ enum class TargetProperty : uint32_t {
     DiffuseTransmission, DiffuseColor, Anisotropy, AnisotropyAngle, Dispersion,
     DiffuseFactor, SpecularFactor, Glossiness,
     ScatterStrength, MultiscatterColor, ScatterAnisotropy, Retroreflection,
+    LinearColor, BaseOpacity,
     LightKind=96, FogIntensity, ShadowColor, BarnDoors, LeftDoor, RightDoor, TopDoor, BottomDoor, Volumetric,
     GroundProjection, FrontFacingVolumetric,
     // These ranges each have room for 32 MaterialMap sockets.
@@ -86,7 +87,7 @@ struct Parameter {
     uint32_t textureIndex() const { return uint32_t(target)%32; }
     TargetProperty textureField() const { return TargetProperty(uint32_t(target)&224u); }
     bool material() const {
-        return (target>=TargetProperty::BaseColor && target<=TargetProperty::Retroreflection) ||
+        return (target>=TargetProperty::BaseColor && target<=TargetProperty::BaseOpacity) ||
                (texture() && textureIndex()<(textureLayer() ? layerInputs : textureInputs));
     }
     unsigned width() const {
@@ -96,12 +97,14 @@ struct Parameter {
         }
         switch (target) {
         case TargetProperty::BaseColor:
+        case TargetProperty::BaseOpacity:
         case TargetProperty::DiffuseFactor:
             return 4;
         case TargetProperty::MatrixTranslation:
         case TargetProperty::LightColor:
         case TargetProperty::ShadowColor:
         case TargetProperty::Emission:
+        case TargetProperty::LinearColor:
         case TargetProperty::SpecularColor:
         case TargetProperty::AttenuationColor:
         case TargetProperty::SheenColor:
@@ -167,6 +170,9 @@ struct Parameter {
             case TargetProperty::Dispersion:
                 return value.x>=0;
             case TargetProperty::SpecularColor: return value.x>=0 && value.y>=0 && value.z>=0;
+            case TargetProperty::LinearColor:
+                return value.x>=0 && value.y>=0 && value.z>=0 &&
+                       value.x<=65504 && value.y<=65504 && value.z<=65504;
             case TargetProperty::IridescenceIor: return value.x>=1;
             case TargetProperty::ScatterAnisotropy: return value.x>-1 && value.x<1;
             case TargetProperty::AttenuationDistance: return value.x>0;

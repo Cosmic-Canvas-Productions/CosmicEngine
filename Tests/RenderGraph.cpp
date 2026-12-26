@@ -19,6 +19,7 @@
 #include <thread>
 
 #include <algorithm>
+#include <bit>
 #include <sstream>
 #include <iostream>
 #include <limits>
@@ -908,11 +909,11 @@ void sharedLightingPlans() {
                     for (auto tile : {0u,12u}) {
                         FrameGraph graph(Sun::Cached,false,capture,Vis::Indirect,path,AmbientMode::Temporal,
                             {.rays=true,.cache=true,.temporalAA=true,.volumeTile=tile,.software=software,
-                             .deformation=true,.offscreen=offscreen,.sharedTransport=true});
+                             .deformation=true,.offscreen=offscreen,.sharedTransport=true,.surfaceLookup=true});
                         const auto& plan = graph.plan();
                         for (const auto& step : plan.steps) {
                             const auto cmd = graph.command(step);
-                            require(cmd != Command::SurfaceCapture && cmd != Command::SurfaceTransport &&
+                            require(cmd != Command::SurfaceCapture && cmd != Command::SurfaceLookup && cmd != Command::SurfaceTransport &&
                                     cmd != Command::MediumTransport,
                                     "Companion camera advanced scene lighting");
                         }
@@ -951,6 +952,96 @@ void surfacePlans() {
                     "Lighting reads unfinished outgoing radiance");
         }
     }
+}
+
+void surfaceLookupPlans() {
+    using Command = FrameGraph::Command;
+    using Capture = FrameGraph::Capture;
+    using Vis = FrameGraph::Visibility;
+    using Sun = FrameGraph::Sun;
+    rejects("Surface lookup", [] {
+        FrameGraph(Sun::Cached,false,Capture::None,Vis::Direct,RenderPath::Visibility,
+                   AmbientMode::Off,{.rays=true,.surfaceLookup=true});
+    });
+    const auto readWrite=cosmic::vk::scope(Access::ComputeReadWrite);
+    constexpr auto storage=VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+    require((readWrite.stage & VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT) &&
+            (readWrite.access & storage)==storage,"Pending samples need compute storage reads and writes");
+
+    for (bool software : {false,true})
+        for (bool deformation : {false,true})
+            for (auto tile : {0u,12u})
+                for (bool filter : {false,true})
+                    for (bool lookup : {false,true}) {
+                        FrameGraph graph(Sun::Traced,false,Capture::Display,Vis::Indirect,
+                            RenderPath::Visibility,AmbientMode::Temporal,
+                            {.rays=true,.cache=true,.filterLighting=filter,.splitLighting=filter,
+                             .volumeTile=tile,.software=software,.atmosphere=true,.deformation=deformation,
+                             .grouped=filter && !software,.surfaceLookup=lookup});
+                        const auto& plan=graph.plan();
+                        const auto& steps=plan.steps;
+                        const auto command=[&](const Step& step) { return graph.command(step); };
+                        const auto find=[&](Command stage) { return std::ranges::find(steps,stage,command); };
+                        const auto outgoing=[&](const Step& step, Access before, Access after) {
+                            return std::ranges::any_of(step.barriers,[&](const Barrier& b) {
+                                return plan.resources.at(b.resource).name=="Outgoing light" &&
+                                       b.before==before && b.after==after;
+                            });
+                        };
+                        require(std::ranges::count(steps,Command::SurfaceLookup,command)==int(lookup) &&
+                                std::ranges::count(steps,Command::SurfaceTransport,command)==1,
+                                "Surface bounce repeated or missing a stage");
+                        const auto resolve=find(Command::SurfaceTransport);
+                        const auto first=lookup ? find(Command::SurfaceLookup) : resolve;
+                        const auto lastInput=find(tile ? Command::MediumTransport : Command::SurfaceCapture);
+                        const auto prior=deformation && !software ? Access::ComputeReadWrite : Access::StorageRead;
+                        const auto state=lookup ? Access::ComputeReadWrite : Access::ComputeWrite;
+                        require(lastInput<first && outgoing(*first,prior,state),
+                                "Surface bounce overwrites a live motion list or starts before capture");
+                        if (lookup)
+                            require(first+1==resolve && first->name=="cosmic.surfaceLookup" &&
+                                    outgoing(*resolve,state,Access::ComputeReadWrite),
+                                    "Pending samples are not visible to the second surface pass");
+                        const auto shade=find(filter ? Command::Gather : Command::Lighting);
+                        require(resolve<shade && shade!=steps.end() && outgoing(*shade,state,Access::StorageRead),
+                                "Lighting reads unresolved surface samples");
+                    }
+}
+
+void gatherPrograms() {
+    using cosmic::vk::GatherProgram;
+    // Opaque test tokens only. These handles never reach a Vulkan function.
+    const auto first=std::bit_cast<VkPipeline>(uint64_t{1});
+    const auto complete=std::bit_cast<VkPipeline>(uint64_t{2});
+    GatherProgram custom,standard,absent;
+    {
+        std::array code{3u,7u,9u};
+        custom.initial(code,false)=first;
+        standard.initial(code,true)=first;
+        code.fill(0);
+    }
+    unsigned builds=0;
+    const auto compile=[&](std::span<const uint32_t> code) {
+        ++builds;
+        require(std::ranges::equal(code,std::array{3u,7u,9u}),"Gather retained a borrowed shader span");
+        return complete;
+    };
+    custom.expand(compile);
+    absent.expand(compile);
+    require(!builds && !absent && custom.select(false)==first && custom.select(true)==first,
+            "A custom or missing shader compiled a redundant gather pipeline");
+    bool rejected=false;
+    try { (void)standard.select(true); }
+    catch (const std::logic_error&) { rejected=true; }
+    require(rejected,"Gather silently selected an incomplete material profile");
+    try {
+        standard.expand([](auto) -> VkPipeline { throw std::runtime_error("Compilation refused"); });
+    } catch (const std::runtime_error&) {}
+    require(standard.select(false)==first,"Refused expansion lost an in-flight gather program");
+    standard.expand(compile);
+    standard.expand(compile);
+    require(builds==1 && standard.select(true)==complete && standard.select(false)==first,
+            "Switching cameras lost or recompiled an existing gather program");
 }
 
 void transportMaterials() {
@@ -1001,6 +1092,21 @@ void transportMaterials() {
             selected->nativeTextures && selected->opaqueQueries && !selected->clearcoatMaterials &&
             selected->attributeFlags==(16u|32u|(1u<<22)) && selection.accepts(scene,{}),
             "Camera-only features expanded the transport pipeline");
+
+    // Precision is a directory-wide shader capability. Narrowing the
+    // material subset must not lose linear sampling on receivers.
+    textures->images.resize(3);
+    auto& input=textures->images.front();
+    input.wide=true;
+    require(!vk::floatTextureFeatures(*textures),"Normalized input requested floating texture reads");
+    input.floating=FloatTexture::Rgba16;
+    auto floating=complete;
+    floating.additionalMaterialFeatures|=vk::floatTextureFeatures(*textures);
+    vk::TransportMaterials hdr;
+    const auto mapped=hdr.select(geometry,shaders,floating);
+    require(mapped && mapped->additionalMaterialFeatures==(1u<<20) && hdr.accepts(scene,{}),
+            "Transport specialization dropped HDR decoding or retained unrelated operations");
+    textures->images.clear();
 
     PointLight light{};
     light.projectionMaterial=1;
@@ -1826,6 +1932,8 @@ int main() {
         softwarePlans();
         skyPlans();
         surfacePlans();
+        surfaceLookupPlans();
+        gatherPrograms();
         transportMaterials();
         overlayBands();
         lightingPlans();

@@ -36,7 +36,8 @@ struct CharacterView::MaterialAnimation {
     static bool applies(const animation::Parameter& field,const Pixels& pixels) {
         if (field.target==Target::AlphaCutoff) return field.reference.x!=0;
         if (pixels.profile.unlit())
-            return field.target==Target::BaseColor || (field.texture() &&
+            return field.target==Target::BaseColor || field.target==Target::LinearColor ||
+                   field.target==Target::BaseOpacity || (field.texture() &&
                    (field.textureIndex()==0 || field.textureIndex()==uint32_t(MaterialMap::Opacity)));
         return true;
     }
@@ -181,6 +182,8 @@ struct CharacterView::MaterialAnimation {
             switch (channel.target) {
             case Target::BaseColor:
             case Target::DiffuseFactor: f[0]=v.apply(f[0]); break;
+            case Target::LinearColor: rgb(f[0]); break;
+            case Target::BaseOpacity: f[0].a=v.apply(f[0]).a; break;
             case Target::Roughness: scalar(f[1].x); break;
             case Target::Metallic: scalar(f[1].y); break;
             case Target::SpecularFactor: rgb(f[1]); break;

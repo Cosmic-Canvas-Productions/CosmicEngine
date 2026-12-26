@@ -26,7 +26,7 @@ public:
             if (usage.sources[i]) features.include(textures.layers[i]);
         RenderProfile profile=complete;
         profile.nativeMaps=features.maps;
-        profile.additionalMaterialFeatures=features.additional;
+        profile.additionalMaterialFeatures=features.additional|(complete.additionalMaterialFeatures&floatTextureFeature);
         profile.nativeTextures=features.active;
         profile.clearcoatMaterials=features.clearcoat;
         if (!usage.candidates) profile.opaqueQueries=true;

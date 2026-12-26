@@ -36,6 +36,26 @@ internal static partial class Checks
         return file;
     }
 
+    private static byte[] ExtendedDds(bool signed)
+    {
+        var file=signed ? FlatBc5Dds() : EmissiveDds();
+        BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(128),signed ? 84u : 10u);
+        if (signed)
+        {
+            for (int i=148;i<file.Length;i+=16)
+            {
+                file[i]=192; // -64
+                file[i+8]=32;
+            }
+        }
+        else for (int i=148;i<file.Length;i+=8)
+        {
+            BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(i),0xc0004400); // 4, -2
+            BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(i+4),0x3c003800); // 0.5, 1
+        }
+        return file;
+    }
+
     private static async Task<int> CompressedImageChecks(string output)
     {
         if (Path.Exists(output)) throw new IOException("Choose a fresh texture format test folder.");
@@ -154,6 +174,7 @@ internal static partial class Checks
         Session Start()=>new(Options.Read(["--project",project,"--profile",At("Profile"),
             "--trust-project","--stdio","--allow-material-writes"]));
         ulong copy,edited,independent;
+        var extendedOutputs=new List<(ulong Material,string Source,string Published,System.Numerics.Vector4 Value)>();
         using (var session=Start())
         {
             await session.Start();
@@ -229,6 +250,48 @@ internal static partial class Checks
             // The authored factor is .5 even though the base swatch holds
             // byte 128. Rounding that factor before the mask yields 84.
             ExpectAlpha(swatch,83);
+            foreach (bool signed in new[]{false,true})
+            {
+                using var inputMap=new GraphMap(ExtendedDds(signed),source:true);
+                var plane=inputMap.Working(8,0,false,false);
+                var sampled=plane.Pixel(0,0,false);
+                float x=-64f/127,y=32f/127;
+                Require(inputMap.Floating && inputMap.HighPrecision && inputMap.RedGreen==signed &&
+                    inputMap.WorkingBytes(8)==8*8*16 &&
+                    sampled==(signed ? new System.Numerics.Vector4(x,y,0,1) : new(4,-2,.5f,1)),
+                    "The Studio graph clipped signed or HDR samples, or applied an sRGB transfer.");
+                if (signed)
+                {
+                    var n=inputMap.Working(8,0,true,false,normal:true).Pixel(0,0,true);
+                    Require(Math.Abs(n.X-(x+1)*.5f)<1e-7f && Math.Abs(n.Y-(y+1)*.5f)<1e-7f &&
+                        Math.Abs(n.Z-(1+MathF.Sqrt(1-x*x-y*y))*.5f)<2e-7f,
+                        "A signed tangent normal was filtered as a data pair.");
+                }
+                // Both inputs produce alpha near 0.1875 after linear
+                // bias, gain, inversion, scale and the base factor.
+                var external=green with {Scalars=green.Scalars with
+                    {Opacity=green.Scalars.Opacity! with {Channel=0,Map=inputMap.Digest}},
+                    Adjustments=new([new(11,signed ? .75f : 0,signed ? .5f : .125f)],1)};
+                var material=update with {Channels=update.Channels! with {Native=external}};
+                var inputs=new Dictionary<string,GraphMap>(draft.Maps){[inputMap.Digest]=inputMap};
+                ExpectAlpha(new SurfaceProgram(material,0,inputs).Bake(8,session.Token),48);
+                using var extended=book.Fork(original,signed ? "Signed color" : "HDR color",session.Token);
+                extended.Maps.Add(inputMap.Digest,new GraphMap(ExtendedDds(signed),source:true));
+                var plugged=extended.Graph.Change(extended.Graph.Current(1,0) with {Map=inputMap.Digest});
+                var direct=await book.Publish(extended with {Graph=plugged},session.Tools.Status().Revision,session.Token);
+                ulong publishedId=ulong.Parse(direct.Document.Graph.Instances[0].Material);
+                using (var unchanged=Host.ReadSource(session,publishedId,session.Token))
+                    Require(direct.BakedOutputs==0 && unchanged?.Color.Digest==inputMap.Digest,
+                        "A directly connected signed or HDR source changed during publication.");
+                var previous=direct.Document.Graph;
+                var repeat=previous.Change(previous.Current(1,0) with {Value=2});
+                var baked=await book.Publish(direct.Document with {Graph=repeat},session.Tools.Status().Revision,session.Token);
+                using var computed=Host.ReadSource(session,publishedId,session.Token);
+                Require(baked.BakedOutputs==1 && computed?.Color is {Floating:true,Width:32,Height:32} outputMap &&
+                    outputMap.Working(32,0,false,false).Pixel(0,0,false)==sampled,
+                    "A computed graph output quantized signed or HDR values.");
+                extendedOutputs.Add((publishedId,inputMap.Digest,computed!.Color.Digest,sampled));
+            }
             var cutout=swatch with {Channels=swatch.Channels with {Blend=0},Cutoff=.326f};
             ExpectAlpha(cutout,255);
             Require(Host.DrawGraph(session,panel,cutout with {Cutoff=.327f},64,0,0).All(value=>value==0),
@@ -333,7 +396,21 @@ internal static partial class Checks
             using var third=Host.ReadSource(packed,independent,session.Token,out _);
             CheckIndependent(third,true);
             CompareInputs(reopened,third,"Reading an independent opacity socket from the Player pack");
+            foreach (var outputMap in extendedOutputs)
+            {
+                using var restored=new GraphLibrary(session).Open(outputMap.Material,session.Token);
+                Require(restored.Maps.TryGetValue(outputMap.Source,out var source) && source.Floating &&
+                    source.Working(8,0,false,false).Pixel(0,0,false)==outputMap.Value,
+                    "Reopening an edited graph lost its signed or HDR source.");
+                using var editable=Host.ReadSource(session,outputMap.Material,session.Token);
+                using var player=Host.ReadSource(packed,outputMap.Material,session.Token,out _);
+                Require(player?.Color is {Floating:true,Width:32,Height:32} plane &&
+                    plane.Digest==outputMap.Published && plane.Working(32,0,false,false).Pixel(0,0,false)==outputMap.Value,
+                    "The Player pack changed a signed or HDR graph output.");
+                CompareInputs(editable,player,"Reading a floating-point material from the Player pack");
+            }
         }
+        Console.WriteLine("Passed BC5 SNORM and RGBA16F graph sources, computed edits, reload and Player pack.");
         Console.WriteLine("Passed DDS, WebP and KTX2 import, graph edit, publication, reload, export and Player source recovery.");
         Console.WriteLine("Passed zero-step independent RGB and opacity, shared RGBA, channel edit, reload and Player pack.");
         return 0;

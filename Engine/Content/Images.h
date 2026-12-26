@@ -13,10 +13,10 @@ inline constexpr uint32_t maxTextureSide=16384;
 inline constexpr size_t maxTexturePixels=size_t(64)<<20;
 // RGBA16 plus the decoder's initial estimate of one filter byte per row.
 inline constexpr size_t maxImagePlane=8*maxTexturePixels+maxTextureSide;
-// Both axes halve until one reaches 1. Bound that geometric series by
-// 4/3 of the base, then allow the single-axis tail and the DX10 header.
+// Both axes halve until one reaches 1. Bound the largest linear RGBA32F
+// chain by 4/3 of the base, then allow the single-axis tail and DX10 header.
 // Round up to whole MiB. Keep in sync with Studio GraphMap.
-inline constexpr size_t maxImageMiB=(8*(maxTexturePixels*4/3+2*maxTextureSide)+148+(1u<<20)-1)>>20;
+inline constexpr size_t maxImageMiB=(16*(maxTexturePixels*4/3+2*maxTextureSide)+148+(1u<<20)-1)>>20;
 inline constexpr size_t maxImage=maxImageMiB<<20;
 
 // Values cross the Studio native metadata boundary. Append new formats.
@@ -32,6 +32,12 @@ enum class ImageComponent : uint8_t { Unspecified, Red, Alpha };
 struct ImageLayout {
     bool wide{},redGreen{};
     ImageComponent single{};
+    FloatTexture floating{};
+    // Signed two-channel data is read as a pair. A tangent-space
+    // normal needs the reconstructed third component before filtering.
+    FloatTexture storage(bool normal) const noexcept {
+        return normal && floating==FloatTexture::Rg32 ? FloatTexture::Rgba32 : floating;
+    }
 };
 ImageLayout imageLayout(std::span<const uint8_t> source);
 bool wideImage(std::span<const uint8_t> source);
@@ -50,5 +56,10 @@ void decodeTexture(std::span<const uint8_t> source, std::span<uint8_t> rgba, uin
 void decodeTexture16(std::span<const uint8_t> source, std::span<uint16_t> rgba, uint32_t width, uint32_t height,
                      bool color, bool coverage, std::pmr::memory_resource& scratch, std::stop_token stop,
                      TextureSampler sampler={},std::span<const float> affine={},bool normal=false);
+// Linear output for extended-range textures and graph evaluation. Color
+// slots apply the sRGB transfer only to normalized source channels.
+void decodeTextureFloat(std::span<const uint8_t> source, std::span<float> rgba, uint32_t width, uint32_t height,
+                        bool color, bool coverage, std::pmr::memory_resource& scratch, std::stop_token stop,
+                        TextureSampler sampler={},std::span<const float> affine={},bool normal=false);
 } // namespace cosmic::content::detail
 

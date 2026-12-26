@@ -8,6 +8,7 @@
 #include "wavelet2PS.h"
 #include "wavelet4PS.h"
 #include "wavelet8PS.h"
+#include <iostream>
 
 namespace cosmic::vk {
 void LightTargets::allocate(TargetBatch& device, VkExtent2D extent, bool grouped) {
@@ -74,30 +75,66 @@ void LightTargets::destroy(Device& device) {
     for (auto& img : history) device.destroy(img);
 }
 
-void LightingFilter::init(Device& device, PipelineBatch& batch, VkPipelineLayout layout, const RayShaders& shaders) {
+namespace {
+std::span<const VkFormat> filterFormats(FilterStep step, bool split) {
+    static constexpr VkFormat formats[] = {hdrFormat, hdrFormat, hdrFormat, hdrFormat};
+    const uint32_t count[] = {split ? 2u : 3u,1,4,3,2,2,2};
+    return {formats,count[size_t(step)]};
+}
+} // namespace
+
+void LightingFilter::init(Device& device, PipelineBatch& batch, VkPipelineLayout layout, const RayShaders& shaders,
+                          std::optional<RenderProfile> profile, bool diagnostics) {
+    specialized=profile;
+    report=diagnostics;
     const std::span<const uint32_t> code[] = {shaders.gather, shaders.gatherDirect, reprojectLightPS, wavelet1PS, wavelet2PS, wavelet4PS, wavelet8PS};
-    const uint32_t count[] = {shaders.gatherDirect.empty() ? 3u : 2u,1,4,3,2,2,2};
-    const VkFormat formats[] = {hdrFormat, hdrFormat, hdrFormat, hdrFormat};
     static constexpr std::array names{"gather","directLight","reprojectLight","wavelet1","wavelet2","wavelet4","wavelet8"};
     static_assert(names.size()==std::size(code));
+    const auto add=[&](GatherProgram& program, FilterStep step, std::span<const uint32_t> shader,
+                       std::string_view name, bool single=false) {
+        if (shader.empty()) return;
+        const auto mask=step==FilterStep::Gather || step==FilterStep::Direct ? profile : std::nullopt;
+        const auto formats=single ? std::span<const VkFormat>{} : filterFormats(step,!shaders.gatherDirect.empty());
+        batch.graphics(program.initial(shader,mask.has_value()),layout,hdrFormat,{fullscreenVS,shader},
+                       Raster::Display,formats,name,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,mask);
+    };
     for (size_t i = queue ? 1u : 0u; i < pipelines.size(); ++i)
-        if (!code[i].empty()) batch.graphics(pipelines[i], layout, hdrFormat, {fullscreenVS, code[i]},
-                                             Raster::Display, {formats, count[i]}, names[i]);
+        add(pipelines[i],FilterStep(i),code[i],names[i]);
     thinSheets = device.thinSheets;
-    if (!queue && !shaders.gatherFilm.empty())
-        batch.graphics(gatherFilm, layout, hdrFormat, {fullscreenVS, shaders.gatherFilm},
-                       Raster::Display, {formats, count[0]}, "gatherFilm");
-    if (!shaders.gatherDirect.empty() && !shaders.gatherDirectFilm.empty())
-        batch.graphics(gatherDirectFilm, layout, hdrFormat, {fullscreenVS, shaders.gatherDirectFilm},
-                       Raster::Display, {}, "directLightFilm");
+    if (!queue) add(gatherFilm,FilterStep::Gather,shaders.gatherFilm,"gatherFilm");
+    if (!shaders.gatherDirect.empty())
+        add(gatherDirectFilm,FilterStep::Direct,shaders.gatherDirectFilm,"directLightFilm",true);
+}
+
+void LightingFilter::prepare(Device& device, VkPipelineLayout layout, bool fullMaterials) {
+    if (specialized && fullMaterials) {
+        if (queue) queue.expand(device);
+        const auto expand=[&](GatherProgram& program,std::span<const VkFormat> formats) {
+            program.expand([&](auto code) {
+                return device.pipeline(layout,hdrFormat,{fullscreenVS,code},Raster::Display,formats);
+            });
+        };
+        for (auto step:{FilterStep::Gather,FilterStep::Direct})
+            expand(pipelines[size_t(step)],filterFormats(step,split()));
+        expand(gatherFilm,filterFormats(FilterStep::Gather,split()));
+        expand(gatherDirectFilm,{});
+    }
+    if (report && loggedFull!=fullMaterials) {
+        const bool narrow=specialized && !fullMaterials;
+        const auto& profile=narrow ? *specialized : static_cast<const RenderProfile&>(device);
+        std::cout << "Gather materials: " << (narrow ? "specialized" : specialized ? "expanded" : "full")
+                  << ", maps " << profile.nativeMaps << ", attributes " << profile.attributeFlags
+                  << ", additional " << profile.additionalMaterialFeatures << '\n';
+        loggedFull=fullMaterials;
+    }
 }
 
 void LightingFilter::record(VkCommandBuffer cmd, FilterStep step, VkPipelineLayout layout, VkExtent2D extent,
                             const LightTargets& targets, const glm::mat4& camera, const View& view,
-                            std::span<const VkDescriptorSet> sets, VkBuffer work, uint32_t sunCells) const {
+                            std::span<const VkDescriptorSet> sets, VkBuffer work, uint32_t sunCells, bool fullMaterials) const {
     const bool layers = thinSheets || view.lighting.film.coverage > 0;
     if (queue && step == FilterStep::Gather) {
-        queue.record(cmd,extent,work,camera,view,sets,layers);
+        queue.record(cmd,extent,work,camera,view,sets,layers,fullMaterials);
         return;
     }
     // The full-screen direct shader uses the draw's material word for
@@ -121,16 +158,16 @@ void LightingFilter::record(VkCommandBuffer cmd, FilterStep step, VkPipelineLayo
     for (size_t i = 0; i < images.size(); ++i) views[i] = images[i].view;
     VkPipeline layered = VK_NULL_HANDLE;
     if (layers) {
-        if (step == FilterStep::Gather) layered = gatherFilm;
-        if (step == FilterStep::Direct) layered = gatherDirectFilm;
+        if (step == FilterStep::Gather) layered = gatherFilm.select(fullMaterials);
+        if (step == FilterStep::Direct) layered = gatherDirectFilm.select(fullMaterials);
     }
-    fullscreen(cmd, extent, {views,images.size()}, pipelines[size_t(step)], layered);
+    fullscreen(cmd, extent, {views,images.size()}, pipelines[size_t(step)].select(fullMaterials), layered);
 }
 
 void LightingFilter::destroy(Device& device) {
     queue.destroy(device);
-    for (auto pipe : pipelines) vkDestroyPipeline(device.handle, pipe, nullptr);
-    vkDestroyPipeline(device.handle, gatherFilm, nullptr);
-    vkDestroyPipeline(device.handle, gatherDirectFilm, nullptr);
+    for (auto& pipe : pipelines) pipe.destroy(device);
+    gatherFilm.destroy(device);
+    gatherDirectFilm.destroy(device);
 }
 } // namespace cosmic::vk

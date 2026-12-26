@@ -33,6 +33,12 @@ void embeddedPrograms() {
             !cosmic::RayShaders{}.pairedSheetGather,"Unexpected sheet queue specialization");
     require(pack.rays.surfaceMaterialMask && pack.software.surfaceMaterialMask &&
             !cosmic::RayShaders{}.surfaceMaterialMask,"Unexpected transport material mask");
+    require(pack.rays.gatherMaterialMask && pack.software.gatherMaterialMask &&
+            !cosmic::RayShaders{}.gatherMaterialMask,"Unexpected gather material mask");
+    require(cosmic::RayShaders{}.surfaceLookup.empty(),"Custom packs must opt into pending receiver updates");
+    require(cosmic::RayShaders{}.surfaceTrace.empty() && cosmic::RayShaders{}.surfaceResolve.empty() &&
+            cosmic::RayShaders{}.surfaceResidentResolve.empty(),
+            "Custom packs must opt into split path traversal");
     auto code = [](std::span<const uint32_t> words) {
         require(words.size() > 5 && words.front() == 0x07230203u,"Invalid built-in shader module");
     };
@@ -187,7 +193,9 @@ void embeddedPrograms() {
                 "Filtered composition must consume the reconstructed light without tracing or reading AO again");
         for (auto program : {rays->lighting,rays->overlay,rays->voxelLighting,rays->voxelOverlay,
                              rays->reference,rays->surfaceCapture,
-                             rays->surfaceUpdate,rays->cacheLighting,rays->gather,rays->cacheOverlay,
+                             rays->surfaceLookup,rays->surfaceTrace,rays->surfaceResolve,rays->surfaceResidentResolve,
+                             rays->surfaceUpdate,
+                             rays->cacheLighting,rays->gather,rays->cacheOverlay,
                              rays->filteredLighting,rays->mediumUpdate,rays->gatherFilm,rays->gatherDirect,
                              rays->rawCacheOverlay,rays->cacheInspector}) {
             code(program);
@@ -205,6 +213,35 @@ void materials() {
                            unlitColor(1,.4f),unlitColor(2,0,true),
                            unlitColor(1,0,false,cosmic::UnlitTexture::FrontColor)};
     validate(table,3);
+    // Closed catalogs can omit unused features even with cutouts,
+    // lights, sheets and transparent layers in the same scene.
+    cosmic::Geometry binding{};
+    binding.configureMaterials(std::span(table).first(7));
+    require(binding.alphaTests && binding.thinSheets && binding.prewarmOverlays &&
+            !binding.extendedMaterials && !binding.singleSided && !binding.opaqueQueries,
+            "The renderer selected unused features or lost masked sheets");
+    binding.configureMaterials(table);
+    require(binding.extendedMaterials && !binding.singleSided,
+            "Unlit radiance needs extended materials without a native texture directory");
+    auto alternative=opaque(1);
+    alternative.frontOnly=alternative.animatedCutoff=true;
+    binding.configureMaterials(std::array{opaque(0),alternative});
+    require(binding.extendedMaterials && binding.alphaTests && binding.singleSided &&
+            !binding.opaqueQueries && !binding.thinSheets && !binding.prewarmOverlays,
+            "An unassigned alternative lost winding or animated opacity");
+    auto native=std::make_shared<cosmic::NativeTextures>();
+    native->layers.resize(3);
+    binding.nativeTextures=native;
+    binding.configureMaterials(std::array{opaque(0),blend(1),transmission(2)});
+    require(binding.extendedMaterials && binding.transmissiveMaterials &&
+            binding.surfaceMaterials.sources.size()==3 && binding.surfaceMaterials.sources[0] &&
+            !binding.surfaceMaterials.sources[1] && binding.surfaceMaterials.sources[2],
+            "A camera overlay displaced a material visible to rays");
+    binding.nativeTextures.reset();
+    binding.configureMaterials(std::array{opaque(0)});
+    require(binding.opaqueQueries && !binding.extendedMaterials && !binding.singleSided &&
+            !binding.alphaTests && !binding.transmissiveMaterials && binding.surfaceMaterials.sources.empty(),
+            "The previous catalog leaked into a replacement binding");
     require(table[1].castShadow && table[1].alphaCutoff == .3f && table[2].thinSheet &&
             table[3].thinSheet && table[4].pane && !table[4].castShadow && table[5].emissive &&
             table[6].decal && table[6].alphaBlend,"Material routes changed");
@@ -574,6 +611,7 @@ void environment() {
 void checkLightwell(const std::filesystem::path& directory);
 void checkLibrary(const std::filesystem::path& directory);
 void checkPicking();
+void checkSurfaceBounces();
 void checkPressure(unsigned workers=0, bool persist=true);
 void checkSunMap(std::string_view group);
 void checkViewports();
@@ -611,6 +649,10 @@ int main(int argc, char** argv) {
         }
         if ((argc==2 || argc==3) && std::string_view(argv[1])=="--check-sun-map") {
             checkSunMap(argc==3 ? argv[2] : "all");
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--check-surface-bounces") {
+            checkSurfaceBounces();
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--check-pressure") {

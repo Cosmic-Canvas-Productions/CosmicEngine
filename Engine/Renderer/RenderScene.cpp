@@ -34,6 +34,22 @@ bool valid(Bounds box) {
 
 RenderScene::~RenderScene() = default;
 
+void Geometry::configureMaterials(std::span<const SceneMaterial> materials) {
+    surfaceMaterials=SurfaceMaterials::collect(materials,nativeTextures ? nativeTextures->layers.size() : 0);
+    extendedMaterials=bool(nativeTextures);
+    opaqueQueries=true;
+    alphaTests=singleSided=thinSheets=transmissiveMaterials=prewarmOverlays=false;
+    for (const auto& m : materials) {
+        extendedMaterials |= m.extended();
+        opaqueQueries &= !m.needsCoverageTest();
+        alphaTests |= m.animatedCutoff || m.alphaCutoff>0;
+        singleSided |= m.frontOnly;
+        thinSheets |= m.pairedLighting();
+        transmissiveMaterials |= m.transmission;
+        prewarmOverlays |= m.usesBlendPipeline();
+    }
+}
+
 Geometry::SurfaceMaterials Geometry::SurfaceMaterials::collect(std::span<const SceneMaterial> materials, size_t layers) {
     if (!layers || !std::ranges::any_of(materials,&SceneMaterial::cameraOnlyOverlay)) return {};
     SurfaceMaterials result;

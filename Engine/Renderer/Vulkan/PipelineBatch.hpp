@@ -30,7 +30,8 @@ public:
     explicit PipelineBatch(Device& owner) : device(owner) {}
     void graphics(VkPipeline& out, VkPipelineLayout layout, VkFormat format, ShaderPair shaders,
                   Raster pass, std::span<const VkFormat> targets = {}, std::string_view label = {},
-                  VkPrimitiveTopology topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
+                  VkPrimitiveTopology topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+                  std::optional<RenderProfile> fragmentProfile = {});
     void compute(VkPipeline& out, VkPipelineLayout layout, std::span<const uint32_t> shader,
                  std::string_view label, VkPipelineCreateFlags flags = 0,
                  std::optional<RenderProfile> profile = {});

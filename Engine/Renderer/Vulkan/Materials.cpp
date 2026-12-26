@@ -589,6 +589,8 @@ void Materials::replace(std::span<const TexturePatch> patches) {
         if (!(device.attributeFlags&(1u<<22)) &&
             std::ranges::any_of(source.images,&NativeTextures::Image::wide))
             throw std::invalid_argument("Native patch requires a wide image shader");
+        if (floatTextureFeatures(source)&~device.additionalMaterialFeatures)
+            throw std::invalid_argument("Native patch requires a floating texture shader");
         std::vector<uint8_t> referenced(source.images.size());
         plan.emplace(source,layerCount,device.limits.maxImageArrayLayers,device.maxStorageRange);
         if (plan->poseTransforms!=poseTransforms)
@@ -650,7 +652,7 @@ void Materials::replace(std::span<const TexturePatch> patches) {
                 throw std::invalid_argument("Invalid or duplicate native mip chain");
             const auto& input=source.images[map.index];
             const unsigned bank=input.srgb && !input.wide ? 1u : 0u;
-            const auto cell=uint64_t(rows[plan->offsets[map.index+1]].z)*(input.wide ? 2 : 1);
+            const auto cell=uint64_t(rows[plan->offsets[map.index+1]].z)*input.cells();
             const auto capacity=uint64_t(nativePages[bank])*NativeTexturePlan::pageTexels;
             if (cell>=capacity || map.pixels.size()/4>capacity-cell)
                 throw std::invalid_argument("Native mip chain exceeds the destination image");
@@ -713,7 +715,7 @@ void Materials::replace(std::span<const TexturePatch> patches) {
     }
     if (edit && !replacement) for (const auto& map:edit->images) {
         const auto& input=edit->source->images[map.index];
-        const auto cell=uint64_t(rows[plan->offsets[map.index+1]].z)*(input.wide ? 2 : 1);
+        const auto cell=uint64_t(rows[plan->offsets[map.index+1]].z)*input.cells();
         auto& target=nativeImages[input.srgb && !input.wide ? 1 : 0];
         check(vmaCopyMemoryToAllocation(device.allocator,map.pixels.data(),transfer.staging.allocation,
                                       offset,map.pixels.size()),"Stage new native texture");

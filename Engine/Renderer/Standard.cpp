@@ -27,6 +27,10 @@
 #include "swrayVoxelOverlayPS.h"
 #include "referencePS.h"
 #include "surfaceCaptureCS.h"
+#include "surfaceLookupCS.h"
+#include "surfaceTraceCS.h"
+#include "surfaceResolveCS.h"
+#include "surfaceResidentResolveCS.h"
 #include "surfaceUpdateCS.h"
 #include "mediumUpdateCS.h"
 #include "cacheLightingPS.h"
@@ -52,6 +56,10 @@
 #include "swrayOverlayPS.h"
 #include "swreferencePS.h"
 #include "swsurfaceCaptureCS.h"
+#include "swsurfaceLookupCS.h"
+#include "swsurfaceTraceCS.h"
+#include "swsurfaceResolveCS.h"
+#include "swsurfaceResidentResolveCS.h"
 #include "swsurfaceUpdateCS.h"
 #include "swmediumUpdateCS.h"
 #include "swcacheLightingPS.h"
@@ -171,6 +179,9 @@ ShaderPair shaders(const Geometry& geometry) {
             .groupedSharp = groupedSharpCS, .fixedEmitterReplay = true, .partitionedTriangles = true,
             .selectInvalidated = true, .groupedCoat = groupedCoatCS, .stationaryWithLinks = true,
             .pairedSheetGather = true, .surfaceMaterialMask = true,
+            .surfaceLookup = surfaceLookupCS, .gatherMaterialMask = true,
+            .surfaceTrace = surfaceTraceCS, .surfaceResolve = surfaceResolveCS,
+            .surfaceResidentResolve = surfaceResidentResolveCS,
         },
         .software = {
             .lighting = swrayLightingPS, .overlay = swrayOverlayPS, .reference = swreferencePS,
@@ -183,6 +194,9 @@ ShaderPair shaders(const Geometry& geometry) {
             .stationaryIrradiance = true, .tracedSun = true, .voxelLighting = swrayVoxelLightingPS,
             .voxelOverlay = swrayVoxelOverlayPS, .stationaryWithLinks = true,
             .surfaceMaterialMask = true,
+            .surfaceLookup = swsurfaceLookupCS, .gatherMaterialMask = true,
+            .surfaceTrace = swsurfaceTraceCS, .surfaceResolve = swsurfaceResolveCS,
+            .surfaceResidentResolve = swsurfaceResidentResolveCS,
         },
         .cutoutShadowVertex = pull ? Shader(pulledCutoutShadowVS) : Shader(cutoutShadowVS),
         .cutoutShadowFragment = cutoutShadowPS,

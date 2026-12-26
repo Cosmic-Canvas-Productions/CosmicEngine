@@ -112,6 +112,14 @@ Supply one `CharacterPose` per slot to `crowd.sampleAll(poses, workers)`. Each r
 
 `CharacterScene` binds slots to stable scene object IDs and animated script types. Pass the current document, controller script IDs, character parts and transform tracks to `Character::requiredSlots`. Each part inherits its nearest controlling ancestor, including itself. The current hierarchy needs one slot per independent controller plus a shared slot for any rest copies, with a minimum of one. If every placement has a controller and gameplay can detach a child, reserve one extra slot for all detached parts. The automatic player budget includes this allowance. An independent camera or lamp detached from its controller returns to its authored rest transform and visibility. Stationary geometry uploads once ahead of the animated vertex ranges. The scene's `sample` method consumes the sorted animation cursors for the current tick. Simulation can advance or restore many times without uploading intermediate poses.
 
+## FBX material animation
+
+Studio converts Blender and Phong FBX material curves alongside the geometry. A take can animate a material even when the mesh has no skeleton. The editable project and the exported game use the same curves.
+
+- `DiffuseColor` and `DiffuseFactor` multiply to tint the surface. `SpecularColor` and `SpecularFactor` control reflectance independently of Blender roughness and metalness.
+- An image linked to a Blender socket replaces the socket's unkeyed default. Explicit numeric keys modulate the image. A separate alpha map keeps its own UV animation. `TransparencyFactor` controls opacity as `1 − TransparencyFactor` and applies once.
+- On the converted material, `COSMIC_material_maps.linearColorFactor` carries linear RGB when a tint exceeds the standard glTF range. The normalized base color still supplies opacity. Independent key times, held values and weighted control points retain their own curves.
+
 ## Artist and memory constraints
 
 - Choose a scene with `--scene N` or isolate a skinned mesh with `--node N`. Both use zero-based file indices. Joints must belong to the chosen scene. Ancestors are retained during rig compaction.

@@ -231,11 +231,13 @@ internal sealed class GraphLibrary(Session s)
         for (int i=0;i<graph.Instances.Length;i++)
         {
             var direct=graph.Native!=null ? SourceMaterial.Direct(graph,i) : default;
-            var bits=wide && (direct.Color==0 || direct.Finish==0 || direct.Normal==0) ?
-                new SurfaceProgram(graph,i,document.Maps).HighPrecision : 0;
+            var program=wide && (direct.Color==0 || direct.Finish==0 || direct.Normal==0) ?
+                new SurfaceProgram(graph,i,document.Maps) : null;
+            var bits=program?.HighPrecision??0;
+            var floating=program?.Floating??0;
             void Plane(int node,SurfaceOutputs mask)
             {
-                if (node==0) bytes+=((bits&mask)!=0 ? 9L : 5L)*side*side;
+                if (node==0) bytes+=(floating&mask)!=0 ? 148+16L*side*side : ((bits&mask)!=0 ? 9L : 5L)*side*side;
                 else originals.Add(graph.Current(node,i).Map!);
             }
             Plane(direct.Color,SurfaceOutputs.Color);
@@ -320,13 +322,15 @@ internal sealed class GraphLibrary(Session s)
                 usedExtensions.Add(extension);
                 if (required) requiredExtensions.Add(extension);
             }
-            JsonObject Texture(string name,byte[] encodedMap,uint sampler)
+            JsonObject Texture(string name,byte[] encodedMap,uint sampler,bool floating=false)
             {
-                string uri=name+".png";
+                string uri=name+(floating ? ".dds" : ".png");
+                string? codec=floating ? "MSFT_texture_dds" : null;
+                if (codec!=null) Declare(codec,true);
                 Store(key+uri,encodedMap);
                 int index=images.Count;
                 images.Add(new JsonObject{["uri"]=uri});
-                var descriptor=SurfaceChannels.Texture(index,sampler,textures,samplers);
+                var descriptor=SurfaceChannels.Texture(index,sampler,textures,samplers,codec);
                 native?.Mappings?.Author(descriptor,sampler,Declare);
                 return descriptor;
             }
@@ -385,7 +389,7 @@ internal sealed class GraphLibrary(Session s)
                     // outputs above still use their original encoded images.
                     baked??=program.BakeOutputs(side,token,direct);
                     bakedOutputs++;
-                    owner[property]=Texture(name+i,baked.Encode(plane,token),sampler);
+                    owner[property]=Texture(name+i,baked.Encode(plane,token),sampler,baked.IsFloating(plane));
                 }
                 Store(key+$"Bake{i}.slang",System.Text.Encoding.UTF8.GetBytes(program.Slang(side)));
                 var surface=new JsonObject{["name"]=current.Name};

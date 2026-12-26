@@ -978,8 +978,8 @@ void run(const Options& options) {
         if (window) return std::make_unique<cosmic::Renderer>(*window,geometry,shaders,config);
         return std::make_unique<cosmic::Renderer>(output,geometry,shaders,config);
     };
-    auto geometryFor = [&](const Sponza& palace) {
-        auto geometry = palace.geometry();
+    auto geometryFor = [&](const Sponza& palace, const cosmic::RenderScene& world) {
+        auto geometry = palace.geometry(world);
         if (!options.meshLamps || options.renderer.debug == cosmic::DebugView::Photometry)
             geometry.localLights = cosmic::LocalLights::Spheres;
         else geometry.localLights = options.flashlight || !options.spots.empty()
@@ -1020,7 +1020,7 @@ void run(const Options& options) {
         column.source = palace.instances.at("column_2ndfloor_10");
         names = std::move(palace.instances);
         if (options.column && !options.smoke) column.advance(*scene);
-        auto geometry = geometryFor(palace);
+        auto geometry = geometryFor(palace,*scene);
         profileStage("scene");
         return create(geometry);
     }();
@@ -1117,7 +1117,7 @@ void run(const Options& options) {
     const auto benchmarkStart = Clock::now();
     bool recoveryAvailable = options.recoverDevice;
     auto restart = [&] {
-        auto geometry = model ? model->geometry() : geometryFor(*source);
+        auto geometry = model ? model->geometry() : geometryFor(*source,*scene);
         auto shaders = programs(geometry);
         const cosmic::RendererRestartPlan plan(*renderer);
         cursor.cancel();

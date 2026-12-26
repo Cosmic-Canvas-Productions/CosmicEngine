@@ -80,6 +80,6 @@ private:
     std::shared_ptr<const TextureSource> detail;
     std::shared_ptr<const NativeTextures> native;
     SurfaceAtlas atlas;
-    bool opaqueOnly{}, thinSheets{}, angularEmitters{};
+    bool angularEmitters{};
 };
 } // namespace cosmic::standard

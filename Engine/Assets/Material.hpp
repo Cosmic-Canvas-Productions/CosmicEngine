@@ -39,6 +39,11 @@ inline constexpr uint32_t maxVertexTextureCoordinates=1u<<16;
 // high bits above the occlusion selector. Physical pages are independent.
 inline constexpr uint32_t maxMaterialSources=(1u<<(15+2))-1;
 
+// Linear native material texels. The numeric values occupy bits 29..30
+// of the mip directory (NativeTextures.slang). Normalized maps continue
+// using their separate 8/16-bit flag.
+enum class FloatTexture : uint8_t { None, Rgba16, Rg32, Rgba32 };
+
 // Compact sampler state shared by import, cooked materials and the
 // standard shaders. The zero state keeps the normal anisotropic path.
 struct TextureSampler {

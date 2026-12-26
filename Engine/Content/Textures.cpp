@@ -7,6 +7,7 @@
 #include <map>
 #include <memory_resource>
 #include <tuple>
+#include <type_traits>
 
 namespace cosmic::content {
 namespace {
@@ -318,13 +319,14 @@ enum class Filter { Linear, Color, Coverage, Normal };
 struct SharedImage {
     std::once_flag filtered;
     std::vector<uint8_t> pixels;
+    std::vector<float> linear;
     unsigned references{};
     bool cached{};
 };
 struct FilterPlan {
     using Key=std::tuple<uintptr_t,uint32_t,Filter>;
     std::map<Key,SharedImage> sources;
-    std::unordered_map<const uint8_t*,bool> normalPairs;
+    std::unordered_map<const uint8_t*,ImageLayout> layouts;
     std::atomic_uint32_t decoded{};
     // Account for simultaneous compressed, inflated and filtered planes
     // including the larger intermediate allocation used by Adam7.
@@ -332,21 +334,22 @@ struct FilterPlan {
     size_t available;
 
     explicit FilterPlan(uint32_t side) : available(64*MiB/(size_t(side)*side*4)) {}
+    ImageLayout layout(const NativeImage& map) {
+        if (textureFormat(map.encoded)!=TextureFormat::Dds) return {};
+        auto [entry,first]=layouts.try_emplace(map.encoded.data());
+        if (first) entry->second=imageLayout(map.encoded);
+        return entry->second;
+    }
     SharedImage* use(const NativeImage& map,TextureSampler sampler,Filter filter) {
         if (map.encoded.empty()) return nullptr;
         // Most normal maps and scalar inputs share the same linear filter.
         // Only a red-green pair needs its own reconstructed blue plane.
-        if (filter==Filter::Normal) {
-            filter=Filter::Linear;
-            if (textureFormat(map.encoded)==TextureFormat::Dds) {
-                auto [entry,first]=normalPairs.try_emplace(map.encoded.data());
-                if (first) entry->second=imageLayout(map.encoded).redGreen;
-                if (entry->second) filter=Filter::Normal;
-            }
-        }
+        const auto info=layout(map);
+        if (filter==Filter::Normal && !info.redGreen) filter=Filter::Linear;
+        const size_t cost=info.floating!=FloatTexture::None ? sizeof(float) : 1;
         auto& image=sources[{reinterpret_cast<uintptr_t>(map.encoded.data()),sampler.bits,filter}];
-        if (++image.references==2 && available) {
-            --available;
+        if (++image.references==2 && available>=cost) {
+            available-=cost;
             image.cached=true;
         }
         return &image;
@@ -360,13 +363,14 @@ struct Channel {
     TextureSampler sampler;
     Filter mode;
     SharedImage* shared;
+    bool floating{};
 
     std::span<const TextureStep> program;
     std::span<const NativeImage> leaves;
     Channel(Builder& builder, FilterPlan& batch, const NativeMaterial& native, uint32_t target,
             TextureSampler sampling, Filter filter)
         : output(builder),plan(batch),map(native.maps[target]),sampler(sampling),mode(filter),
-          shared(batch.use(map,sampling,filter)) {
+          shared(batch.use(map,sampling,filter)),floating(batch.layout(map).floating!=FloatTexture::None) {
         const auto all=std::span(native.expressions.steps);
         if (all.empty() || target<all.front().target || target>all.back().target) return;
         size_t first{},operand=materialMapCount;
@@ -374,10 +378,11 @@ struct Channel {
         size_t end=first;
         while (end<all.size() && all[end].target==target) ++end;
         program=all.subspan(first,end-first);
-        leaves=std::span(native.maps).subspan(operand);
+        leaves=std::span(native.maps).subspan(operand,std::ranges::count(program,TextureStep::sample,&TextureStep::op));
+        for (const auto& leaf:leaves) floating|=batch.layout(leaf).floating!=FloatTexture::None;
         if (target==uint32_t(MaterialMap::Color) && !program.empty()) mode=Filter::Coverage;
     }
-    void evaluate(uint32_t side,std::vector<uint8_t>& out) const;
+    template<class T,class Alloc> void evaluate(uint32_t side,std::vector<T,Alloc>& out) const;
     bool present() const { return shared!=nullptr; }
     void decode(uint32_t side, std::vector<uint8_t>& out) const {
         if (!program.empty()) {
@@ -397,6 +402,32 @@ struct Channel {
         output.images.at(map.encoded.digest().bytes).decoded=true;
         ++plan.decoded;
     }
+    // Swatches are byte images, but a negative gain or a dark tint can
+    // move a signed or HDR sample back into display range. Apply the
+    // socket controls in linear space before the first quantization.
+    template<class F> void linearPixels(uint32_t side,F consume) const {
+        const auto decodeLinear=[&](auto& pixels) {
+            pixels.resize(size_t(side)*side*4);
+            decodeTextureFloat(map.encoded,pixels,side,side,mode==Filter::Color || mode==Filter::Coverage,
+                               mode==Filter::Coverage,plan.scratch,output.stop,sampler,{},mode==Filter::Normal);
+            output.images.at(map.encoded.digest().bytes).decoded=true;
+            ++plan.decoded;
+        };
+        std::pmr::vector<float> temporary(&plan.scratch);
+        std::span<const float> samples;
+        if (program.empty() && shared->cached) {
+            std::call_once(shared->filtered,[&] { decodeLinear(shared->linear); });
+            samples=shared->linear;
+        } else {
+            if (program.empty()) decodeLinear(temporary);
+            else evaluate(side,temporary);
+            samples=temporary;
+        }
+        for (size_t i=0;i<samples.size();i+=4) {
+            if (!(i&65535)) checkStop(output.stop);
+            consume(i,samples.data()+i);
+        }
+    }
 };
 
 float adjusted(const Pixels& pixels,MaterialMap map,float x) {
@@ -413,7 +444,7 @@ uint8_t srgb(float x) {
 // canonical unit square stands in for every UV set. Keep the entire
 // live stack in linear FP32 and round only the final swatch. On large
 // inspection grids process bounded tiles using a single decoded input.
-void Channel::evaluate(uint32_t side,std::vector<uint8_t>& out) const {
+template<class T,class Alloc> void Channel::evaluate(uint32_t side,std::vector<T,Alloc>& out) const {
     static const auto linear=[] {
         std::vector<float> table(65536);
         for (size_t i=0;i<table.size();++i) {
@@ -431,7 +462,8 @@ void Channel::evaluate(uint32_t side,std::vector<uint8_t>& out) const {
     const auto pixels=side*side;
     const auto tile=std::min(pixels,uint32_t(192*MiB/(sizeof(glm::vec4)*peak)));
     std::pmr::vector<glm::vec4> values(&plan.scratch);
-    std::pmr::vector<uint16_t> image(&plan.scratch);
+    constexpr bool extended=std::is_same_v<T,float>;
+    std::pmr::vector<std::conditional_t<extended,float,uint16_t>> image(&plan.scratch);
     values.resize(size_t(tile)*peak);
     image.resize(size_t(pixels)*4);
     out.resize(size_t(pixels)*4);
@@ -456,17 +488,23 @@ void Channel::evaluate(uint32_t side,std::vector<uint8_t>& out) const {
                 // Use the very same rest transform for dissolve and for
                 // decoding. Compose keyed placement once per input.
                 sampled.affine=rest;
-                decodeTexture16(source.encoded,image,side,side,color,mode==Filter::Coverage,
-                                plan.scratch,output.stop,sampling,rest!=TextureStep::identity ?
-                                std::span<const float>(rest) : std::span<const float>{},mode==Filter::Normal);
+                const auto transform=rest!=TextureStep::identity ? std::span<const float>(rest) : std::span<const float>{};
+                if constexpr (extended)
+                    decodeTextureFloat(source.encoded,image,side,side,color,mode==Filter::Coverage,
+                                       plan.scratch,output.stop,sampling,transform,mode==Filter::Normal);
+                else decodeTexture16(source.encoded,image,side,side,color,mode==Filter::Coverage,
+                                     plan.scratch,output.stop,sampling,transform,mode==Filter::Normal);
                 output.images.at(source.encoded.digest().bytes).decoded=true;
                 ++plan.decoded;
                 auto* plane=values.data()+tile*depth++;
                 for (uint32_t p=0;p<count;++p) {
                     if (!(p&16383)) checkStop(output.stop);
                     const auto* v=image.data()+4*(first+p);
-                    const auto channel=[&](uint16_t raw) { return color ? linear[raw] : float(raw)/65535; };
-                    plane[p]={channel(v[0]),channel(v[1]),channel(v[2]),float(v[3])/65535};
+                    if constexpr (extended) plane[p]={v[0],v[1],v[2],v[3]};
+                    else {
+                        const auto channel=[&](uint16_t raw) { return color ? linear[raw] : float(raw)/65535; };
+                        plane[p]={channel(v[0]),channel(v[1]),channel(v[2]),float(v[3])/65535};
+                    }
                 }
             } else {
                 const bool isolated=(step.op&TextureStep::isolated)!=0;
@@ -483,8 +521,12 @@ void Channel::evaluate(uint32_t side,std::vector<uint8_t>& out) const {
         for (uint32_t p=0;p<count;++p) {
             if (!(p&16383)) checkStop(output.stop);
             auto* v=out.data()+4*(first+p);
-            for (int c=0;c<3;++c) v[c]=color ? srgb(values[p][c]) : unit(values[p][c]);
-            v[3]=unit(values[p].a);
+            if constexpr (extended) {
+                for (int c=0;c<4;++c) v[c]=values[p][c];
+            } else {
+                for (int c=0;c<3;++c) v[c]=color ? srgb(values[p][c]) : unit(values[p][c]);
+                v[3]=unit(values[p].a);
+            }
         }
     }
 }
@@ -532,6 +574,19 @@ void padCutout(const Channel& image, std::span<uint8_t> pixels, size_t side) {
 void baseColor(const Channel& image, uint32_t side, Pixels& result) {
     const bool coverage = result.blend || result.cutoff > 0;
     auto& out = result.color;
+    if (image.floating) {
+        out.resize(size_t(side)*side*4);
+        size_t empty{};
+        const auto& f=result.native.factors;
+        image.linearPixels(side,[&](size_t i,const float* v) {
+            for (int c=0;c<3;++c) out[i+c]=srgb(adjusted(result,MaterialMap::Color,v[c])*f.color[c]);
+            const auto alpha=(result.native.expressions.baseColorRGBOnly ? 1.f : v[3])*f.color[3]*f.halo;
+            out[i+3]=coverage ? unit(alpha) : 255;
+            empty+=out[i+3]==0;
+        });
+        if (coverage && empty && empty<out.size()/4) padCutout(image,out,side);
+        return;
+    }
     if (!image.present()) out.resize(size_t(side)*side*4,255);
     else image.decode(side,out);
     std::array<std::array<uint8_t,256>,4> lut;
@@ -555,6 +610,14 @@ void baseColor(const Channel& image, uint32_t side, Pixels& result) {
 }
 
 void finish(const Channel& image, uint32_t side, Pixels& result) {
+    if (image.floating) {
+        const auto& f=result.native.factors;
+        image.linearPixels(side,[&](size_t i,const float* v) {
+            result.surface[i+2]=unit(f.finish[0]*adjusted(result,MaterialMap::Surface,v[1]));
+            result.surface[i+3]=unit(f.finish[1]*adjusted(result,MaterialMap::Surface,v[2]));
+        });
+        return;
+    }
     std::vector<uint8_t> pixels;
     if (image.present()) image.decode(side,pixels);
     for (size_t i = 0; i < result.surface.size(); i += 4) {
@@ -570,6 +633,16 @@ void specGloss(const Channel& diffuse, const Channel& reflection, uint32_t side,
     baseColor(diffuse,side,result);
     const auto& spec=result.native.factors.finish;
     auto& rgb=result.reflectance;
+    if (reflection.floating) {
+        rgb.resize(size_t(side)*side*4);
+        reflection.linearPixels(side,[&](size_t i,const float* v) {
+            for (int c=0;c<3;++c) rgb[i+c]=srgb(spec[c]*adjusted(result,MaterialMap::Surface,v[c]));
+            result.surface[i+2]=unit(1-spec[3]*v[3]);
+            result.surface[i+3]=0;
+            rgb[i+3]=255;
+        });
+        return;
+    }
     if (!reflection.present()) rgb.assign(size_t(side)*side*4,255);
     else reflection.decode(side,rgb);
     for (size_t i=0; i<rgb.size(); i+=4) {
@@ -584,27 +657,56 @@ void specGloss(const Channel& diffuse, const Channel& reflection, uint32_t side,
 void lighting(const Channel& emission, const Channel& occlusion, uint32_t side, Pixels& result) {
     if (!emission.present() && !occlusion.present()) return;
     auto& out=result.lighting;
-    if (!emission.present()) out.assign(size_t(side)*side*4,255);
+    if (emission.floating) {
+        out.resize(size_t(side)*side*4);
+        emission.linearPixels(side,[&](size_t i,const float* v) {
+            for (int c=0;c<3;++c) out[i+c]=srgb(adjusted(result,MaterialMap::Emission,v[c]));
+        });
+    } else if (!emission.present()) out.assign(size_t(side)*side*4,255);
     else emission.decode(side,out);
-    std::vector<uint8_t> visibility;
-    if (occlusion.present()) occlusion.decode(side,visibility);
+    if (!emission.floating && result.native.factors.adjust[size_t(MaterialMap::Emission)]!=TextureAdjust{}) {
+        for (size_t i=0;i<out.size();i+=4) {
+            if (!(i&65535)) checkStop(emission.output.stop);
+            for (int c=0;c<3;++c) out[i+c]=srgb(adjusted(result,MaterialMap::Emission,linearChannel[out[i+c]]));
+        }
+    }
     // glTF defaults to linear red. The interchange source may select
     // a different component without changing the shared image.
     const auto channel=occlusion.sampler.channel();
+    if (occlusion.floating) {
+        occlusion.linearPixels(side,[&](size_t i,const float* v) {
+            const float scalar=channel==5 ? v[0]*.2126f+v[1]*.7152f+v[2]*.0722f : v[channel ? channel-1 : 0];
+            const auto occluded=adjusted(result,MaterialMap::Occlusion,scalar);
+            out[i+3]=unit(1-result.native.factors.visibility*(1-occluded));
+        });
+        return;
+    }
+    std::vector<uint8_t> visibility;
+    if (occlusion.present()) occlusion.decode(side,visibility);
     const auto visibilityAt=[&](size_t i) {
         if (channel==5) return (visibility[i]*.2126f+visibility[i+1]*.7152f+visibility[i+2]*.0722f)/255.f;
         return visibility[i+(channel ? channel-1 : 0)]/255.f;
     };
     for (size_t i=0; i<out.size(); i+=4) {
         if (!(i&65535)) checkStop(emission.output.stop);
-        if (result.native.factors.adjust[size_t(MaterialMap::Emission)]!=TextureAdjust{})
-            for (int c=0;c<3;++c) out[i+c]=srgb(adjusted(result,MaterialMap::Emission,linearChannel[out[i+c]]));
         const auto occluded=visibility.empty() ? 1.f : adjusted(result,MaterialMap::Occlusion,visibilityAt(i));
         out[i+3]=unit(1-result.native.factors.visibility*(1-occluded));
     }
 }
 
 void normals(const Channel& image, uint32_t side, Pixels& result) {
+    if (image.floating) {
+        image.linearPixels(side,[&](size_t i,const float* v) {
+            const auto decode=[&](int c) { return 2*adjusted(result,MaterialMap::Normal,v[c])-1; };
+            const auto x=decode(0)*result.native.factors.normalScale;
+            const auto y=decode(1)*result.native.factors.normalScale;
+            const auto z=std::max(0.f,decode(2));
+            const auto scale=.5f/std::sqrt(std::max(1e-20f,x*x+y*y+z*z));
+            result.surface[i]=unit(.5f+x*scale);
+            result.surface[i+1]=unit(.5f-y*scale);
+        });
+        return;
+    }
     std::vector<uint8_t> pixels;
     if (image.present()) image.decode(side,pixels);
     for (size_t i = 0; i < result.surface.size(); i += 4) {

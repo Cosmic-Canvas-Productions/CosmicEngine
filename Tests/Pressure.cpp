@@ -25,7 +25,7 @@ void require(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
 }
 
-Model panels(bool cache, uint32_t count=2, std::span<const SceneMaterial> materials={}) {
+Model panels(bool cache, uint32_t count=2, std::span<const SceneMaterial> materials={}, float density=4.f) {
     const std::array<Vertex,4> vertices{{
         {{-1,-1,0},{0,0,1},{0,0}},{{1,-1,0},{0,0,1},{1,0}},
         {{1,1,0},{0,0,1},{1,1}},{{-1,1,0},{0,0,1},{0,1}}}};
@@ -35,7 +35,7 @@ Model panels(bool cache, uint32_t count=2, std::span<const SceneMaterial> materi
     const std::array layers{TextureLayer{{1,paint},{1,surface}}};
     const std::array table{opaque(0)};
     if (materials.empty()) materials=table;
-    return {sources,layers,materials,cache ? 4.f : 0.f};
+    return {sources,layers,materials,cache ? density : 0.f};
 }
 
 struct File {
@@ -916,6 +916,103 @@ void scatteredPoses(unsigned workers, bool persist) {
     require(capture(true,true,true)==expected,"Capped fallback lost scattered poses");
 }
 } // namespace
+
+// Compare the optional lookup stage with the original full integrator.
+// The front of the textile sees open sky. The back sees a partial glass
+// pane and a lit wall. A ray crossing the pane must replay both sides of
+// its sheet, even in the final, partially occupied workgroup.
+void checkSurfaceBounces() {
+    constexpr uint32_t width=112, height=56;
+    const std::array finishes{opaque(0),textile(0,{.85f,0}),glass(0,{.absorption=75})};
+    // More than two dispatch rows force a wrap of the bounded path
+    // storage. Each panel also ends with a partial workgroup.
+    const auto model=panels(true,3,finishes,43.f);
+    const auto geometry=model.geometry();
+    File file;
+    file.name+=".exr";
+    const auto capture=[&](RayMode rays,uint32_t budget) {
+        auto programs=shaders(geometry);
+        if (!budget) {
+            programs.rays.surfaceLookup={};
+            programs.software.surfaceLookup={};
+        } else if (budget==6) {
+            // Exercise opt-out and compare the general terminal shader
+            // against both the single-pass and compact array variants.
+            programs.rays.surfaceResidentResolve={};
+            programs.software.surfaceResidentResolve={};
+        }
+        RendererOptions opts;
+        opts.validate=true;
+        opts.optics=false;
+        opts.ambient=AmbientMode::Off;
+        opts.antialiasing=AntiAliasing::Off;
+        opts.path=RenderPath::Visibility;
+        opts.gi=GlobalIllumination::SurfaceCache;
+        opts.rays=rays;
+        if (budget) opts.surfaceBudgetMiB=budget;
+        opts.quality=RayQuality::Balanced;
+        opts.debug=DebugView::CacheIndirect;
+        opts.pipelineCacheDirectory="BouncePipelines";
+        Renderer renderer(OffscreenTarget{width,height},geometry,programs,opts);
+        require(renderer.usesSurfaceCache(),"Skipped the surface bounce comparison");
+        auto scene=model.createScene();
+        const auto place=[](float x,float z,float scale) {
+            return glm::scale(glm::translate(glm::mat4(1),{x,0,z}),glm::vec3(scale));
+        };
+        scene->add(0,place(-1,0,1),std::array{1u});
+        scene->add(1,place(1,0,1),std::array{0u});
+        scene->add(1,place(0,-1,3),std::array{0u});
+        const auto pane=scene->add(2,place(-1,-.38f,.76f),std::array{2u});
+        View view{{0,0,2},{0,0,0},2.f*std::atan(.5f),0};
+        view.lighting.daylight.direction=glm::normalize(glm::vec3{.8f,.1f,.6f});
+        view.lighting.sunLux=8000;
+        view.lighting.skyLux=5000;
+        std::vector<glm::vec3> images;
+        for (unsigned frame=0;frame<19;++frame) {
+            if (frame==16) scene->setVisible(pane,false);
+            view.resetTransport=frame==0 || frame==16;
+            const bool read=frame<2 || frame==12 || frame==15 || frame==16 || frame==18;
+            require(renderer.render(view,*scene,read ? file.name.c_str() : nullptr),"Missing a bounce frame");
+            if (frame==0) {
+                const auto stats=renderer.sceneStats();
+                require(stats.surfaceTexels>32768 && stats.surfaceDemand==stats.surfaceTexels,
+                        "Bounce comparison needs multiple batches of fully resident receivers");
+            }
+            if (read) {
+                const LinearCapture image(file.name,width,height);
+                images.insert(images.end(),image.rgb.begin(),image.rgb.end());
+            }
+        }
+        return images;
+    };
+    for (auto mode : {RayMode::Automatic,RayMode::Software}) {
+        const auto full=capture(mode,0);
+        const auto pixels=width*height;
+        require(full.size()==6*pixels,"Missing transport reference images");
+        unsigned affected=0;
+        float error=0;
+        for (size_t i=0;i<pixels;++i)
+            if (i%width<width/2 && full[i]!=full[4*pixels+i]) ++affected;
+        // The same receivers fit at all three budgets. The spare bytes
+        // allow a combined resolve, a one-row batch, then two rows.
+        for (uint32_t budget : {3u,6u,8u}) {
+            const auto split=capture(mode,budget);
+            require(split.size()==full.size(),"Missing transport comparison images");
+            for (size_t i=0;i<full.size();++i) {
+                for (int c=0;c<3;++c) {
+                    const float delta=std::abs(full[i][c]-split[i][c]);
+                    require(std::isfinite(delta),"Invalid bounce radiance");
+                    error=std::max(error,delta);
+                }
+            }
+        }
+        std::cout << "Surface bounce " << (mode==RayMode::Software ? "software" : "automatic")
+                  << ", " << full.size() << " pixels at 3 budgets, pane changed " << affected << ", max error " << error << '\n';
+        require(affected>pixels/100,"Glass control did not exercise the second transport pass");
+        require(error<=.001f,"Split surface transport changed indirect lighting");
+    }
+    require(!Renderer::validationErrors(),"Invalid Vulkan state during surface transport");
+}
 
 void checkPressure(unsigned workers, bool persist) {
     refusedReveal(workers,persist);

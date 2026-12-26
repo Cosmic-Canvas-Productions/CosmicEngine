@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -32,6 +33,7 @@ struct FbxLightSource {
     double colorScale=1;
 };
 double fbxColorScale(const ufbx_scene& source,const ufbx_element& element,const char* key,double peak);
+bool fbxExtendedTint(const ufbx_scene& source,const ufbx_element& element,const char* key,uint32_t width);
 double fbxLightColorScale(const ufbx_scene& source,const ufbx_light& lamp);
 bool hasFbxGeometryTransform(const ufbx_node& node);
 struct FbxTextureSource {
@@ -65,6 +67,8 @@ struct FbxMaterialSource {
     const char* anisotropy{};
     const char* rotation{};
     std::array<double,3> base{},reflection{};
+    double baseWeight{1},reflectionWeight{1};
+    std::optional<std::array<float,3>> linearFallback;
     double alpha{1},emissionScale{1};
     double restPower{1},restLuminance{1};
     bool transparent{},phong{},gloss{},specGloss{},absolute{},unlit{};

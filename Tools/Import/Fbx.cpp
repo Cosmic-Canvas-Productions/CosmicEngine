@@ -1474,28 +1474,37 @@ struct Conversion {
                 inverted=mask && !blender;
             }
         }
-        if (blender && mask) {
-            opacity=1;
-            motion.opacity=nullptr;
-        }
-        motion.alpha=opacity;
+        // A linked Blender socket overrides its static UI fallback. An
+        // authored FBX driver is a separate multiplier. Keep it on the
+        // material so the mask and its placement remain independent.
+        if (blender && mask && !motion.opacity) opacity=1;
         require(opacity>=0 && opacity<=1,"Material opacity must be between zero and one");
         // View-dependent dissolve multiplies the independent opacity
         // map. At grazing angles even a zero centre value becomes opaque.
         const bool halo=obj && wavefront.halo.contains(label) && opacity<1;
         if (halo) out.scalar(maps(),"halo",opacity);
         if (!complement) maskScale=halo || motion.opacity ? 1.f : opacity;
-        const auto baseColor=blender && albedo ? glm::vec3(1) : color(m.base_color,1);
-        if (blender && albedo) motion.color=nullptr;
+        const auto baseColor=blender && albedo && !motion.color ? glm::vec3(1) : color(m.base_color,1);
+        const auto& baseWeight=blender && (motion.color || motion.intensity) ?
+            legacy.diffuse_factor : m.base_factor;
         motion.base={baseColor.x,baseColor.y,baseColor.z};
-        const auto base=baseColor*factor(m.base_factor,1);
+        motion.baseWeight=baseWeight.has_value ? baseWeight.value_real : 1.;
+        const auto base=baseColor*real(motion.baseWeight);
         require(glm::all(glm::greaterThanEqual(base,glm::vec3(0))) &&
                 glm::all(glm::lessThanEqual(base,glm::vec3(65504))),"Invalid material base color");
-        // Wavefront RGB reflectivity can exceed one. The glTF factor
-        // is normalized for readers of the core schema. The required
-        // extension preserves the exact linear multiplier for Cosmic.
+        // FBX tints and their weights may exceed one even when the
+        // rest color does not. Choose one binding across all takes.
+        // Only the fallback for ordinary glTF readers is normalized.
         const auto peak=std::max({1.f,base.x,base.y,base.z});
-        if (peak>1) out.floats(maps(),"linearColorFactor",std::array{base.x,base.y,base.z});
+        const auto extendedTint=[&](const char* tint,const char* weight,glm::vec3 color,double gain) {
+            return (tint && gain>1) || (weight && std::max({color.x,color.y,color.z})>1) ||
+                   fbxExtendedTint(source,material->element,tint,3) ||
+                   fbxExtendedTint(source,material->element,weight,1);
+        };
+        if (peak>1 || extendedTint(motion.color,motion.intensity,baseColor,motion.baseWeight)) {
+            out.floats(maps(),"linearColorFactor",std::array{base.x,base.y,base.z});
+            motion.linearFallback=std::array{base.x/peak,base.y/peak,base.z/peak};
+        }
         bool hasAlpha=false;
         if (albedo) bind(pbr,"baseColorTexture",*albedo,&hasAlpha);
         // A Principled Base Color connection reads only RGB. Its alpha
@@ -1524,6 +1533,9 @@ struct Conversion {
         }
         if (independentOpacity) flag(maps(),"baseColorRGBOnly");
         const std::array rgba{base.x/peak,base.y/peak,base.z/peak,(mask && !motion.opacity) || halo ? 1.f : opacity};
+        // A static opacity multiplier on a mask is already in its
+        // texture binding. Color animation must not apply it twice.
+        motion.alpha=rgba[3];
         out.floats(pbr,"baseColorFactor",rgba);
         if (opacity<1 || mask || (hasAlpha && !independentOpacity) || motion.opacity)
             out.text(target,"alphaMode","BLEND");
@@ -1556,9 +1568,15 @@ struct Conversion {
         const auto& finish=features.roughness_as_glossiness.enabled ? m.glossiness : m.roughness;
         const auto* rough=obj ? mtlMap("Pr") : map(finish);
         const bool phong=!obj && material->shader_type==UFBX_SHADER_FBX_PHONG;
+        // Blender can carry explicit FBX reflection curves alongside its
+        // Principled roughness and metallic inputs. Keep those inputs in
+        // their native workflow and add absolute reflectance separately.
+        const bool blenderReflectance=blender && (motion.specular || motion.reflectivity);
+        const bool legacyReflectance=phong || blenderReflectance;
         const auto* shiny=obj ? mtlMap("Ns") : phong ? map(legacy.specular_exponent) : nullptr;
-        const auto* spec=obj ? mtlMap("Ks") : phong ? map(legacy.specular_color) :
+        const auto* spec=obj ? mtlMap("Ks") : legacyReflectance ? map(legacy.specular_color) :
                          specShader ? map(m.specular_color) : nullptr;
+        const auto* reflectivity=legacyReflectance ? map(legacy.specular_factor) : nullptr;
         if (rough && rough==shiny) rough=nullptr;
         // Wavefront exporters can include both an old Phong fallback and
         // a PBR roughness. The latter is authoritative for a PBR reader.
@@ -1586,8 +1604,8 @@ struct Conversion {
                          m.sheen_roughness.has_value || m.sheen_color.texture || m.sheen_roughness.texture);
         const bool anisotropic=m.specular_anisotropy.has_value || m.specular_rotation.has_value ||
                                m.specular_anisotropy.texture || m.specular_rotation.texture;
-        const bool absolute=spec || specShader || (obj && property("Ks")) ||
-                            (phong && legacy.specular_color.has_value);
+        const bool absolute=spec || reflectivity || blenderReflectance || specShader || (obj && property("Ks")) ||
+                            (phong && (legacy.specular_color.has_value || motion.specular || motion.reflectivity));
         // The legacy specular-glossiness factor is limited to [0,1] and
         // excludes sheen and anisotropy. KHR_materials_specular accepts
         // nonnegative RGB multipliers. Keep the absolute F0 marker so
@@ -1595,14 +1613,19 @@ struct Conversion {
         // may bring a factor above one back into the physical range.
         bool specGloss=false;
         if (absolute) {
-            const auto raw=phong ? color(legacy.specular_color,1) : color(m.specular_color,1);
+            const auto raw=blender && spec && !motion.specular ? glm::vec3(1) :
+                           color(legacyReflectance ? legacy.specular_color : m.specular_color,1);
             motion.reflection={raw.x,raw.y,raw.z};
             motion.absolute=true;
-            const auto tint=phong ? color(legacy.specular_color,1)*factor(legacy.specular_factor,1) :
-                                    color(m.specular_color,1);
+            if (legacyReflectance && legacy.specular_factor.has_value &&
+                !(blender && reflectivity && !motion.reflectivity))
+                motion.reflectionWeight=legacy.specular_factor.value_real;
+            const auto tint=raw*real(motion.reflectionWeight);
             require(glm::all(glm::greaterThanEqual(tint,glm::vec3(0))) &&
                     glm::all(glm::lessThanEqual(tint,glm::vec3(65504))),"Invalid material specular color");
-            specGloss=!sheen && !anisotropic && glm::all(glm::lessThanEqual(tint,glm::vec3(1)));
+            specGloss=!blenderReflectance && !reflectivity && !sheen && !anisotropic &&
+                      !extendedTint(motion.specular,motion.reflectivity,raw,motion.reflectionWeight) &&
+                      glm::all(glm::lessThanEqual(tint,glm::vec3(1)));
             motion.specGloss=specGloss;
             if (specGloss) {
                 auto* workflow=feature("KHR_materials_pbrSpecularGlossiness",true);
@@ -1616,6 +1639,7 @@ struct Conversion {
                 auto* workflow=feature("KHR_materials_specular",true);
                 out.floats(workflow,"specularColorFactor",std::array{tint.r,tint.g,tint.b});
                 if (spec) bind(workflow,"specularColorTexture",*spec);
+                if (reflectivity) layer(workflow,"specularTexture",*reflectivity);
             }
         } else if (features.pbr.enabled && active(features.specular) &&
                    (m.specular_factor.has_value || m.specular_color.has_value ||

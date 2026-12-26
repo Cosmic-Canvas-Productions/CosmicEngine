@@ -128,7 +128,8 @@ void validateDisplayShader(std::span<const uint32_t> code) {
 }
 
 VkPipeline Device::pipeline(VkPipelineLayout layout, VkFormat format, ShaderPair shaders, Raster pass,
-                            std::span<const VkFormat> targets, VkPrimitiveTopology topology) {
+                            std::span<const VkFormat> targets, VkPrimitiveTopology topology,
+                            const RenderProfile* fragmentProfile) {
     if (!targets.empty() && (pass != Raster::Display || targets.size() > gbufferFormats.size()))
         throw std::invalid_argument("Invalid fullscreen color targets");
     const bool shadow = pass == Raster::Shadow || pass == Raster::CutoutShadow;
@@ -157,7 +158,8 @@ VkPipeline Device::pipeline(VkPipelineLayout layout, VkFormat format, ShaderPair
 
     const ShaderOptions vertexOptions(*this,pass == Raster::Shadow ? shaders.shadowVertex : shaders.vertex);
     stages[0].pSpecializationInfo = vertexOptions.data();
-    const ShaderOptions options(*this,shaders.fragment,rgb);
+    const ShaderOptions options(fragmentProfile ? *fragmentProfile : static_cast<const RenderProfile&>(*this),
+                                shaders.fragment,rgb);
     if (frag) stages[1].pSpecializationInfo = options.data();
     VkVertexInputBindingDescription binding{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
     static_assert(offsetof(Vertex,uv1)==offsetof(Vertex,uv)+sizeof(glm::vec2));

@@ -517,6 +517,144 @@ void pairedNormals() {
     verify(*next,full);
 }
 
+void floatingMaps() {
+    using namespace cc::detail;
+    using cosmic::FloatTexture;
+    auto& scratch=*std::pmr::new_delete_resource();
+    const auto bytes=[](auto& values) {
+        return std::span<uint8_t>(reinterpret_cast<uint8_t*>(values.data()),sizeof(values));
+    };
+    const auto half=[](File& data,std::array<uint16_t,4> sample) {
+        for (auto v:sample) data.insert(data.end(),{uint8_t(v),uint8_t(v>>8)});
+    };
+    // Include a subnormal, negative zero and a deliberately independent
+    // 1x1 tail. The DX10 color slot still supplies linear HDR radiance.
+    auto hdr=header(2,1,2,10,16);
+    half(hdr,{0xc400,0x3800,0x7bff,0x3c00});
+    half(hdr,{0x0001,0x8000,0x3400,0x3c00});
+    half(hdr,{0x4000,0xb800,0x3400,0x3800});
+    std::array<uint16_t,12> raw{};
+    nativeMipChain(hdr,2,1,true,true,{},bytes(raw));
+    check(std::ranges::equal(bytes(raw),Bytes(hdr).subspan(148)) &&
+          imageLayout(hdr).floating==FloatTexture::Rgba16 && hasTransparentPixels(hdr),
+          "RGBA16F authored levels or opacity changed");
+    std::array<float,8> values{};
+    decodeTextureFloat(hdr,values,2,1,true,true,scratch,{});
+    check(values==std::array<float,8>{-4,.5f,65504,1,0x1p-24f,-0.f,.25f,1} && std::signbit(values[5]),
+          "RGBA16F gamma, sign, denormal or range changed");
+    // Cover every finite half value, including all subnormals and both zeros.
+    auto gamut=header(128,128,1,10,1024);
+    auto pattern=[](unsigned i) {return (i&0x7c00)==0x7c00 ? 0u : i;};
+    std::vector<float> expanded(65536);
+    for (unsigned i=0;i<expanded.size();++i) {
+        const auto v=pattern(i);
+        gamut.insert(gamut.end(),{uint8_t(v),uint8_t(v>>8)});
+    }
+    decodeTextureFloat(gamut,expanded,128,128,true,true,scratch,{});
+    for (unsigned i=0;i<expanded.size();++i) {
+        const auto v=pattern(i);
+        const int e=(v>>10)&31;
+        const auto magnitude=std::ldexp(float((v&1023)+(e ? 1024 : 0)),std::max(1,e)-25);
+        check(std::abs(expanded[i])==magnitude && std::signbit(expanded[i])==bool(v&0x8000),
+              "Finite binary16 value did not expand exactly");
+    }
+    std::array<float,4> low{};
+    // Force isotropic mip selection on this single-row image.
+    cosmic::TextureSampler mip;
+    mip.bits=uint32_t(cosmic::TextureSampler::Min::NearestMipNearest)<<5;
+    decodeTextureFloat(hdr,low,1,1,true,true,scratch,{},mip);
+    check(low==std::array<float,4>{2,-.5f,.25f,.5f},"Authored HDR mip was regenerated or quantized");
+    auto opaque=hdr;
+    put(opaque,144,3);
+    nativeMipChain(opaque,2,1,true,true,{},bytes(raw));
+    check(raw.back()==0x3c00 && !hasTransparentPixels(opaque),"RGBA16F opaque alpha mode changed");
+    put(hdr,144,2);
+    std::array<float,12> straight{};
+    nativeMipChain(hdr,2,1,true,true,{},bytes(straight));
+    check(imageLayout(hdr).floating==FloatTexture::Rgba32 &&
+          std::ranges::equal(std::span(straight).last(4),std::array<float,4>{4,-1,.5f,.5f}),
+          "Premultiplied RGBA16F lost straight, extended-range color");
+    // Computed graph images use float storage so a signed BC5 interpolant
+    // or an operation beyond half range survives publication without rounding.
+    auto generated=header(2,1,1,2,32);
+    constexpr std::array<float,8> computed{65536,-64.f/127,.125f,1,0x1p-30f,32.f/127,-2,.5f};
+    generated.resize(148+sizeof(computed));
+    std::memcpy(generated.data()+148,computed.data(),sizeof(computed));
+    decodeTextureFloat(generated,values,2,1,true,true,scratch,{});
+    nativeMipChain(generated,2,1,true,false,{},bytes(straight));
+    check(values==computed && std::ranges::equal(std::span(straight).first(8),computed),
+          "Computed linear DDS narrowed, clipped or transformed a sample");
+    auto legacy=header(2,1,1,tag("DXT1"),16);
+    put(legacy,84,113); // D3DFMT_A16B16G16R16F
+    half(legacy,{0x4400,0xbc00,0x3c00,0x3c00});
+    half(legacy,{0x4000,0xc200,0x0000,0x3c00});
+    nativeMipChain(legacy,2,1,true,false,{},bytes(raw));
+    check(std::ranges::equal(std::span(raw).last(4),std::array<uint16_t,4>{0x4200,0xc000,0x3800,0x3c00}),
+          "Generated HDR mip was clipped or filtered in sRGB");
+    auto broken=legacy;
+    put(broken,128,0x3c007c00); // Positive infinity
+    reject([&]{decodeTexture(broken,{},0,false,false,scratch,{});});
+    broken=hdr;
+    broken.pop_back();
+    reject([&]{decodeTexture(broken,{},0,false,false,scratch,{});});
+
+    // An ascending and a descending signed block, with all eight codes.
+    // Each painted level ends with a complete block despite edge clipping.
+    auto signedPair=header(5,3,3,84);
+    for (unsigned block=0;block<4;++block) for (unsigned c=0;c<2;++c) {
+        uint64_t bits=c ? 0x7f80 : 0xc07f; // G = (-128,127), R = (127,-64)
+        for (unsigned i=0;i<16;++i) bits|=uint64_t((i+block)&7u)<<(16+3*i);
+        for (unsigned i=0;i<8;++i) signedPair.push_back(uint8_t(bits>>(8*i)));
+    }
+    constexpr float signedRed[]{1,-64.f/127,698.f/889,507.f/889,316.f/889,125.f/889,-66.f/889,-257.f/889};
+    constexpr float signedGreen[]{-1,1,-.6f,-.2f,.2f,.6f,-1,1};
+    std::array<float,36> rg{};
+    std::array<float,72> xyz{};
+    nativeMipChain(signedPair,5,3,false,false,{},bytes(rg));
+    nativeMipChain(signedPair,5,3,false,false,{},bytes(xyz),true);
+    const auto layout=imageLayout(signedPair);
+    check(layout.redGreen && layout.storage(false)==FloatTexture::Rg32 &&
+          layout.storage(true)==FloatTexture::Rgba32 && !hasTransparentPixels(signedPair),
+          "Signed BC5 normal, RGB or alpha layout changed");
+    for (uint32_t i=0;i<18;++i) {
+        const auto k=(i<15 ? (i%5<4 ? i%5+4*(i/5) : 1+4*(i/5)) : (i<17 ? i-15+2 : 3))&7u;
+        const auto x=signedRed[k],y=signedGreen[k],z=std::sqrt(std::max(0.f,1-x*x-y*y));
+        check(std::abs(rg[2*i]-x)<1e-7f && std::abs(rg[2*i+1]-y)<1e-7f &&
+              std::abs(xyz[4*i]-(x+1)*.5f)<1e-7f && std::abs(xyz[4*i+1]-(y+1)*.5f)<1e-7f &&
+              std::abs(xyz[4*i+2]-(z+1)*.5f)<2e-7f && xyz[4*i+3]==1,
+              "Signed BC5 interpolation, clipped block, normal or authored mip changed");
+    }
+    auto bc5s=header(2,1,1,tag("BC5S"));
+    bc5s.insert(bc5s.end(),signedPair.begin()+148,signedPair.begin()+164);
+    std::array<float,6> pair{};
+    nativeMipChain(bc5s,2,1,false,false,{},bytes(pair));
+    decodeTextureFloat(bc5s,values,2,1,true,false,scratch,{});
+    check(values==std::array<float,8>{1,-1,0,1,-64.f/127,1,0,1} &&
+          std::abs(pair[4]-63.f/254)<1e-7f && pair[5]==0,
+          "Signed BC5 lost linear color, signed data or generated mip");
+    signedPair.pop_back();
+    reject([&]{decodeTexture(signedPair,{},0,false,false,scratch,{});});
+    // Reopen both editable and packed forms. Exercise replacement
+    // across codecs with required and optional extensions.
+    auto full=header(8,4,1,10,64);
+    for (unsigned i=0;i<32;++i) half(full,{0x4400,0xbc00,0x3800,0x3c00});
+    {
+        Fixture f;
+        write(f.original,change(document(dds),"[1,0.5,1,0.75]","[0.125,0.5,1,0.75]"));
+        write(f.root/f.texture,image(full));
+        const auto lib=f.create();
+        const auto& swatch=lib->material(1)->data->color;
+        check(std::ranges::equal(std::span(swatch).first(4),std::array<uint8_t,4>{188,0,188,191}),
+              "The library clipped an HDR source before applying the material tint");
+    }
+    auto pair8=header(8,4,1,84);
+    pair8.insert(pair8.end(),signedPair.begin()+148,signedPair.begin()+180);
+    external(dds,false,full,pair8);
+    external(dds,true,pair8,full);
+    embedded(dds,full);
+    uri(dds,pair8);
+}
+
 void affineSampling() {
     // R16 ramp, four units per pixel. An affine operand is sampled on
     // the CPU when producing a preview and at native resolution in game.
@@ -677,6 +815,7 @@ void run() {
     scalarComponents();
     blockInterpolants();
     pairedNormals();
+    floatingMaps();
     scanlines();
     affineSampling();
     malformed(bc);
@@ -706,6 +845,56 @@ void large() {
     check(!std::memcmp(sample.data(),encoded.data()+encoded.size()-8,8),"8K DDS preview ignored authored tail");
     std::cout<<"Matched "<<pixels<<" RGBA16 texels across "<<levels<<" authored 8K DDS levels, "
              <<encoded.size()<<" encoded bytes\n";
+    put(encoded,128,10); // RGBA16F
+    // Keep every finite bit pattern, mapping reserved exponents to 30.
+    for (size_t i=offset+1;i<encoded.size();i+=2)
+        if ((encoded[i]&0x7c)==0x7c) encoded[i]^=4;
+    put(encoded,encoded.size()-8,0xc2004400);
+    put(encoded,encoded.size()-4,0x3c000001);
+    nativeMipChain(encoded,side,side,true,true,{},chain);
+    check(std::ranges::equal(chain,Bytes(encoded).subspan(offset)),"An 8K RGBA16F mip changed");
+    std::array<float,4> linear{};
+    decodeTextureFloat(encoded,linear,1,1,true,true,*std::pmr::new_delete_resource(),{});
+    check(linear==std::array<float,4>{4,-3,0x1p-24f,1},"8K floating preview lost a signed or HDR sample");
+    std::cout<<"Matched "<<pixels<<" RGBA16F texels across "<<levels<<" authored 8K DDS levels, "
+             <<encoded.size()<<" encoded bytes\n";
+
+    // Exercise both the two-component upload and the larger normal plane.
+    // Every authored mip uses a different signed pair, including the two
+    // smallest levels where only a fraction of a BC5 block is visible.
+    encoded=header(side,side,levels,84);
+    chain=File{};
+    encoded.reserve(offset+pixels+32);
+    for (unsigned level=0;level<levels;++level) {
+        const auto blocks=((side>>level)+3)/4;
+        const auto begin=encoded.size();
+        encoded.resize(begin+16*blocks*blocks);
+        for (size_t block=begin;block<encoded.size();block+=16) {
+            encoded[block]=uint8_t(192+level);
+            encoded[block+8]=uint8_t(32+level);
+        }
+    }
+    for (bool normal:{false,true}) {
+        const auto stride=normal ? 4u : 2u;
+        std::vector<float> texels(pixels*stride);
+        nativeMipChain(encoded,side,side,false,false,{},
+                       {reinterpret_cast<uint8_t*>(texels.data()),texels.size()*sizeof(float)},normal);
+        size_t first{};
+        for (unsigned level=0;level<levels;++level) {
+            const auto end=first+stride*(side>>level)*(side>>level);
+            const float x=float(int(level)-64)/127,y=float(level+32)/127;
+            const auto z=(1+std::sqrt(1-x*x-y*y))*.5f;
+            for (size_t i=first;i<end;i+=stride) {
+                if (normal)
+                    check(texels[i]==(1+x)*.5f && texels[i+1]==(1+y)*.5f &&
+                          std::abs(texels[i+2]-z)<2e-7f && texels[i+3]==1,"An 8K signed normal mip changed");
+                else check(texels[i]==x && texels[i+1]==y,"An 8K signed data mip changed");
+            }
+            first=end;
+        }
+        std::cout<<"Matched "<<pixels<<" BC5 SNORM "<<(normal ? "normal" : "data")<<" texels across "
+                 <<levels<<" authored 8K DDS levels, "<<encoded.size()<<" encoded bytes\n";
+    }
 }
 } // namespace dds_test
 

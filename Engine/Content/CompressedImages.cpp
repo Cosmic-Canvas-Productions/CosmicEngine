@@ -15,6 +15,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 namespace {
@@ -78,6 +79,17 @@ extern "C" void* cosmic_image_resize(void* data,size_t size) {
 namespace cosmic::content::detail {
 using ImageBytes=std::span<const uint8_t>;
 
+const float* halfLevels() noexcept {
+    // Keep every binary16 pattern distinct, including negative zero and
+    // subnormals, when a working image needs floating-point samples.
+    static const auto values=[] {
+        std::array<float,65536> table;
+        for (size_t i=0;i<table.size();++i) table[i]=basist::half_to_float(uint16_t(i));
+        return table;
+    }();
+    return values.data();
+}
+
 TextureFormat textureFormat(ImageBytes data) noexcept {
     constexpr std::array<uint8_t,8> png{137,80,78,71,13,10,26,10};
     constexpr std::array<uint8_t,12> ktx2{171,75,84,88,32,50,48,187,13,10,26,10};
@@ -130,7 +142,7 @@ void dimensions(uint32_t w,uint32_t h) {
 struct DdsImage {
     using Decoder=basist::dds_transcoder;
     enum class Alpha : uint32_t { Unknown, Straight, Premultiplied, Opaque, Custom };
-    enum class Layout { Standard, R16, L16, RG16, RGBA16, RGB10A2, BGR10A2, BC4, BC5 };
+    enum class Layout { Standard, R16, L16, RG16, RGBA16, RGB10A2, BGR10A2, BC4, BC5, BC5Signed, RGBA16F, RGBA32F };
 
     Decoder decoder;
     Alpha mode{};
@@ -138,8 +150,17 @@ struct DdsImage {
     uint32_t width{},height{},levels{};
     bool alpha{},srgb{};
     bool wide() const { return layout!=Layout::Standard || mode==Alpha::Premultiplied; }
+    FloatTexture floating() const {
+        if (layout==Layout::BC5Signed) return FloatTexture::Rg32;
+        if (layout==Layout::RGBA32F) return FloatTexture::Rgba32;
+        if (layout!=Layout::RGBA16F) return FloatTexture::None;
+        // Removing premultiplication can exceed both the range and
+        // precision of the original binary16 values.
+        return mode==Alpha::Premultiplied ? FloatTexture::Rgba32 : FloatTexture::Rgba16;
+    }
     bool redGreen() const {
-        return layout==Layout::RG16 || layout==Layout::BC5 || decoder.get_dds_format()==basist::dds_format::cR8G8;
+        return layout==Layout::RG16 || layout==Layout::BC5 || layout==Layout::BC5Signed ||
+               decoder.get_dds_format()==basist::dds_format::cR8G8;
     }
     ImageComponent single() const {
         using Format=basist::dds_format;
@@ -236,16 +257,19 @@ struct DdsImage {
         }
     }
 
-    // The pinned transcoder handles LDR BC and byte-channel formats. Route
-    // wider UNORM values directly to Cosmic's RGBA16 path to avoid any
-    // intermediate RGBA8 quantization. Honor legacy channel masks explicitly.
+    // The pinned transcoder handles LDR BC and byte-channel formats.
+    // Read wider, signed and floating layouts without an intermediate
+    // RGBA8 conversion. Honor legacy FourCCs and masks explicitly.
     static Layout wideLayout(ImageBytes data,bool extended,uint32_t code) {
         if (extended) {
             switch (word(data,128)) { // DXGI_FORMAT
+                case 2: return Layout::RGBA32F;
+                case 10: return Layout::RGBA16F;
                 case 11: return Layout::RGBA16;
                 case 24: return Layout::RGB10A2;
                 case 35: return Layout::RG16;
                 case 56: return Layout::R16;
+                case 84: return Layout::BC5Signed;
                 default: return Layout::Standard;
             }
         }
@@ -255,6 +279,9 @@ struct DdsImage {
             case 35: return Layout::BGR10A2;
             case 36: return Layout::RGBA16;
             case 81: return Layout::L16;
+            case 113: return Layout::RGBA16F; // D3DFMT_A16B16G16R16F
+            case 116: return Layout::RGBA32F; // D3DFMT_A32B32G32R32F
+            case 0x53354342: return Layout::BC5Signed; // BC5S
         }
         const auto flags=word(data,80),bits=word(data,88),r=word(data,92),g=word(data,96);
         const auto b=word(data,100),a=word(data,104);
@@ -290,7 +317,19 @@ struct DdsImage {
         layout=wideLayout(data,extended,code);
         const auto pitch=(word(data,8)&8) ? word(data,20) : 0u; // DDSD_PITCH
         header=data.first(extended ? 148 : 128);
-        const auto body=data.subspan(header.size());
+        auto body=data.subspan(header.size());
+        if (layout==Layout::BC5Signed) {
+            // DDSD_LINEARSIZE counts compressed bytes, not a row pitch.
+            // Every level includes complete 4x4 blocks, even a 1x1 tail.
+            for (uint32_t i=0;i<levels;++i) {
+                const auto row=((std::max(1u,width>>i)+3)/4)*16;
+                const auto size=size_t(row)*((std::max(1u,height>>i)+3)/4);
+                check(body.size()>=size,"Truncated signed BC5 mip");
+                planes[i]={body.data(),row,row};
+                body=body.subspan(size);
+            }
+            return;
+        }
         if (layout==Layout::Standard) {
             // A word-aligned base can also look DWORD-aligned, making Basis
             // reject a complete shorter mip chain. Parse just the format in
@@ -303,7 +342,7 @@ struct DdsImage {
                       "Invalid or unsupported pitched DDS material");
             }
             check(decoder.start_transcoding(),
-                  "Invalid or unsupported DDS material. Expected uncompressed UNORM or BC1-BC5 or BC7 with complete mip data");
+                  "Invalid or unsupported DDS material. Expected UNORM, RGBA16F, RGBA32F, BC1-BC5 or BC7 with complete mip data");
             check(!decoder.get_layers() && decoder.get_faces()==1 &&
                   (decoder.get_data()==formatProbe.data() || decoder.get_levels()==levels),
                   "Invalid DDS material image layout");
@@ -315,10 +354,44 @@ struct DdsImage {
             srgb=extended && decoder.is_srgb();
             return;
         }
-        alpha=(layout==Layout::RGBA16 || layout==Layout::RGB10A2 || layout==Layout::BGR10A2) &&
+        const bool rgba16=layout==Layout::RGBA16 || layout==Layout::RGBA16F;
+        alpha=(rgba16 || layout==Layout::RGBA32F || layout==Layout::RGB10A2 || layout==Layout::BGR10A2) &&
               mode!=Alpha::Opaque && mode!=Alpha::Custom;
-        const uint32_t stride=layout==Layout::RGBA16 ? 8 : layout==Layout::L16 || layout==Layout::R16 ? 2 : 4;
+        const uint32_t stride=layout==Layout::RGBA32F ? 16 : rgba16 ? 8 :
+                              layout==Layout::L16 || layout==Layout::R16 ? 2 : 4;
         scanlines(body,stride,pitch);
+    }
+
+    void floatingPixels(uint32_t level,uint8_t* out) const {
+        const auto& plane=planes[level];
+        const auto w=std::max(1u,width>>level),h=std::max(1u,height>>level);
+        const auto* values=layout==Layout::RGBA16F && mode==Alpha::Premultiplied ? halfLevels() : nullptr;
+        for (uint32_t y=0;y<h;++y) {
+            const auto* row=plane.data+size_t(y)*plane.pitch;
+            if (floating()==FloatTexture::Rgba16) {
+                auto* dst=reinterpret_cast<uint16_t*>(out+size_t(y)*w*8);
+                std::memcpy(dst,row,w*8);
+                if (mode==Alpha::Opaque) for (uint32_t i=3;i<w*4;i+=4) dst[i]=0x3c00;
+                for (uint32_t i=0;i<w*4;++i)
+                    check((dst[i]&0x7c00)!=0x7c00,"Non-finite RGBA16F material component");
+                continue;
+            }
+            auto* dst=reinterpret_cast<float*>(out+size_t(y)*w*16);
+            if (!values) std::memcpy(dst,row,w*16);
+            for (uint32_t x=0;x<w;++x,dst+=4) {
+                if (values) {
+                    uint16_t src[4];
+                    std::memcpy(src,row+x*8,8);
+                    for (int k=0;k<4;++k) dst[k]=values[src[k]];
+                }
+                if (mode==Alpha::Opaque) dst[3]=1;
+                for (int k=0;k<4;++k) check(std::isfinite(dst[k]),"Non-finite floating DDS material component");
+                if (mode==Alpha::Premultiplied) for (int k=0;k<3;++k) {
+                    dst[k]=dst[3]!=0 ? dst[k]/dst[3] : 0;
+                    check(std::isfinite(dst[k]),"Unassociated DDS material component exceeds FP32");
+                }
+            }
+        }
     }
 
     void widePixels(uint32_t level,uint16_t* out) const {
@@ -353,14 +426,25 @@ struct DdsImage {
     // BC4 and BC5 interpolate between byte endpoints. Rounding each
     // interpolant to a byte would erase small differences in masks,
     // heights and normal components. Round once to UNORM16 instead.
-    static std::array<uint16_t,16> bcChannel(const uint8_t* src) {
-        const uint32_t a=257u*src[0], b=257u*src[1], steps=a>b ? 7u : 5u;
-        std::array<uint16_t,8> palette{uint16_t(a),uint16_t(b),0,0,0,0,0,65535};
-        for (uint32_t j=1;j<steps;++j)
-            palette[j+1]=uint16_t(((steps-j)*a+j*b+steps/2)/steps);
+    template<class T> static std::array<T,16> bcChannel(const uint8_t* src) {
+        std::array<T,8> palette{};
+        if constexpr (std::is_same_v<T,float>) {
+            // Both -128 and -127 map to -1. Select the interpolation
+            // mode using the original signed endpoints, then round the
+            // rational interpolants only once to FP32.
+            const int first=std::bit_cast<int8_t>(src[0]),second=std::bit_cast<int8_t>(src[1]);
+            const int a=std::max(-127,first),b=std::max(-127,second),steps=first>second ? 7 : 5;
+            palette={float(a)/127,float(b)/127,0,0,0,0,-1,1};
+            for (int j=1;j<steps;++j) palette[j+1]=float((steps-j)*a+j*b)/float(127*steps);
+        } else {
+            const uint32_t a=257u*src[0], b=257u*src[1], steps=a>b ? 7u : 5u;
+            palette={uint16_t(a),uint16_t(b),0,0,0,0,0,65535};
+            for (uint32_t j=1;j<steps;++j)
+                palette[j+1]=uint16_t(((steps-j)*a+j*b+steps/2)/steps);
+        }
         uint64_t bits{};
         std::memcpy(&bits,src+2,6);
-        std::array<uint16_t,16> values;
+        std::array<T,16> values;
         for (auto& sample:values) {
             sample=palette[bits&7];
             bits>>=3;
@@ -368,22 +452,29 @@ struct DdsImage {
         return values;
     }
 
-    void bc45(uint32_t level,uint16_t* out) const {
-        Decoder::slice_desc slice{};
-        check(decoder.get_slice_desc(slice,level,0,0),"Missing BC4 or BC5 mip");
-        const auto* src=decoder.get_data()+slice.m_ofs;
-        const bool pair=layout==Layout::BC5;
-        for (uint32_t y=0;y<slice.m_height;y+=4)
-            for (uint32_t x=0;x<slice.m_width;x+=4,src+=pair ? 16 : 8) {
-                const auto red=bcChannel(src);
-                const auto green=pair ? bcChannel(src+8) : std::array<uint16_t,16>{};
-                for (uint32_t j=0;j<std::min(4u,slice.m_height-y);++j) {
-                    auto* dest=out+4*(slice.m_width*(y+j)+x);
-                    for (uint32_t i=0;i<std::min(4u,slice.m_width-x);++i,dest+=4) {
+    template<class T> void bc45(uint32_t level,T* out,bool compact=false) const {
+        const auto w=std::max(1u,width>>level),h=std::max(1u,height>>level);
+        const uint32_t stride=compact ? 2 : 4;
+        const auto* src=planes[level].data;
+        if (!src) {
+            Decoder::slice_desc slice{};
+            check(decoder.get_slice_desc(slice,level,0,0),"Missing BC4 or BC5 mip");
+            src=decoder.get_data()+slice.m_ofs;
+        }
+        const bool pair=layout!=Layout::BC4;
+        for (uint32_t y=0;y<h;y+=4)
+            for (uint32_t x=0;x<w;x+=4,src+=pair ? 16 : 8) {
+                const auto red=bcChannel<T>(src);
+                const auto green=pair ? bcChannel<T>(src+8) : std::array<T,16>{};
+                for (uint32_t j=0;j<std::min(4u,h-y);++j) {
+                    auto* dest=out+stride*(w*(y+j)+x);
+                    for (uint32_t i=0;i<std::min(4u,w-x);++i,dest+=stride) {
                         dest[0]=red[4*j+i];
                         dest[1]=green[4*j+i];
-                        dest[2]=0;
-                        dest[3]=65535;
+                        if (!compact) {
+                            dest[2]=0;
+                            dest[3]=std::is_same_v<T,float> ? 1 : 65535;
+                        }
                     }
                 }
             }
@@ -460,10 +551,26 @@ struct DdsImage {
         }
     }
 
-    void read(uint32_t level,std::span<uint8_t> pixels,bool normal,std::pmr::memory_resource& pool) {
+    void read(uint32_t level,std::span<uint8_t> pixels,bool normal,bool compact,std::pmr::memory_resource& pool) {
         const auto count=uint32_t(pixels.size()/(wide() ? 8 : 4));
         auto* out=reinterpret_cast<uint16_t*>(pixels.data());
         check(!wide() || !(reinterpret_cast<uintptr_t>(out)%alignof(uint16_t)),"Unaligned DDS image destination");
+        if (floating()==FloatTexture::Rgba32 || layout==Layout::BC5Signed)
+            check(!(reinterpret_cast<uintptr_t>(out)%alignof(float)),"Unaligned floating DDS destination");
+        if (layout==Layout::RGBA16F || layout==Layout::RGBA32F) return floatingPixels(level,pixels.data());
+        if (layout==Layout::BC5Signed) {
+            auto* values=reinterpret_cast<float*>(pixels.data());
+            bc45(level,values,compact);
+            // Only a normal socket expects the [0,1] form. Reconstruct
+            // tangent Z in signed space before filtering any components.
+            if (normal) for (size_t i=0;i<pixels.size()/sizeof(float);i+=4) {
+                const double x=values[i],y=values[i+1];
+                values[i]=float((1+x)*.5);
+                values[i+1]=float((1+y)*.5);
+                values[i+2]=float((1+std::sqrt(std::max(0.,1-x*x-y*y)))*.5);
+            }
+            return;
+        }
         if (layout==Layout::BC4 || layout==Layout::BC5) bc45(level,out);
         else if (layout!=Layout::Standard) widePixels(level,out);
         else if (decoder.get_dds_format()==basist::dds_format::cBC7) bc7(level,pixels.data());
@@ -536,7 +643,7 @@ struct CompressedImage::State {
     std::pmr::memory_resource& pool;
     ImageBytes data;
     uint32_t width{},height{},levels{1},next{};
-    bool alpha{},greenInAlpha{},wide{},normal{};
+    bool alpha{},greenInAlpha{},wide{},normal{},compact{};
     std::unique_ptr<basist::ktx2_transcoder> basis;
     std::unique_ptr<DdsImage> dds;
 
@@ -609,12 +716,14 @@ struct CompressedImage::State {
 
     size_t bytes() const noexcept {
         if (next>=levels) return 0;
-        return size_t(std::max(1u,width>>next))*std::max(1u,height>>next)*(wide ? 8 : 4);
+        const auto format=dds ? dds->floating() : FloatTexture::None;
+        const bool full=format==FloatTexture::Rgba32 || (format==FloatTexture::Rg32 && !compact);
+        return size_t(std::max(1u,width>>next))*std::max(1u,height>>next)*(full ? 16 : wide ? 8 : 4);
     }
 
     void read(std::span<uint8_t> pixels) {
         check(bytes() && pixels.size()==bytes(),"Invalid compressed image destination");
-        if (dds) dds->read(next,pixels,normal,pool);
+        if (dds) dds->read(next,pixels,normal,compact,pool);
         else if (!basis) {
             check(WebPDecodeRGBAInto(data.data(),data.size(),pixels.data(),pixels.size(),int(4*width)),
                   "Cannot decode WebP image");
@@ -633,13 +742,14 @@ struct CompressedImage::State {
     }
 };
 
-CompressedImage::CompressedImage(ImageBytes bytes,std::pmr::memory_resource& scratch,bool normal) {
+CompressedImage::CompressedImage(ImageBytes bytes,std::pmr::memory_resource& scratch,bool normal,bool native) {
     const auto format=textureFormat(bytes);
     if (format==TextureFormat::Ktx2 || format==TextureFormat::WebP || format==TextureFormat::Dds) {
         initialize(format);
         Request guard(scratch);
         state=std::make_unique<State>(bytes,scratch,format);
         state->normal=normal;
+        state->compact=native && !normal && state->dds && state->dds->floating()==FloatTexture::Rg32;
     }
 }
 CompressedImage::~CompressedImage()=default;
@@ -648,7 +758,7 @@ uint32_t CompressedImage::height() const noexcept { return state->height; }
 int CompressedImage::channels() const noexcept { return state->alpha ? 4 : 3; }
 ImageLayout CompressedImage::layout() const noexcept {
     if (!state || !state->dds) return {};
-    return {state->wide,state->dds->redGreen(),state->dds->single()};
+    return {state->wide,state->dds->redGreen(),state->dds->single(),state->dds->floating()};
 }
 size_t CompressedImage::nextBytes() const noexcept { return state ? state->bytes() : 0; }
 

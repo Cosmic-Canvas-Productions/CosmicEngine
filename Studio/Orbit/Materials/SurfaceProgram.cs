@@ -19,6 +19,7 @@ internal sealed class SurfaceProgram
     private readonly Op[] program;
     private readonly SurfaceOutputs[] uses;
     private readonly SurfaceOutputs highPrecision;
+    internal SurfaceOutputs Floating {get;}
     private readonly bool needsWorkingImages;
     private readonly SurfaceChannels channels;
     private readonly SourceMaterial? source;
@@ -88,6 +89,7 @@ internal sealed class SurfaceProgram
             Mark(op.C,mask);
             if (op.Map==null) continue;
             if (op.Map.HighPrecision) highPrecision|=mask;
+            if (op.Map.Floating) Floating|=mask;
             needsWorkingImages|=source!=null || op.Map.Deferred;
             bool color=(mask&SurfaceOutputs.Color)!=0;
             uint sampler=color ? channels.ColorSampler :
@@ -209,7 +211,7 @@ internal sealed class SurfaceProgram
     {
         var requested=(direct.Color==0 ? SurfaceOutputs.Color : 0) |
             (direct.Finish==0 ? SurfaceOutputs.Finish : 0) | (direct.Normal==0 ? SurfaceOutputs.Normal : 0);
-        var images=new SurfaceImages(side,requested,highPrecision);
+        var images=new SurfaceImages(side,requested,highPrecision,Floating);
         Evaluate(side,cancel,null,published:images);
         return images;
     }

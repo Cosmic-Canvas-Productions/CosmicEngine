@@ -176,6 +176,10 @@ COSMIC_API int32_t cosmic_studio_material_extent_v2(const uint8_t* encoded, uint
 // third channel occupy a second working plane when shared across inputs.
 COSMIC_API int32_t cosmic_studio_material_extent_v3(const uint8_t* encoded, uint32_t bytes,
     uint32_t* width, uint32_t* height, uint32_t* format, uint32_t* componentBits, uint32_t* redGreen);
+// Extended-range maps must be evaluated using material_input_float.
+COSMIC_API int32_t cosmic_studio_material_extent_v4(const uint8_t* encoded, uint32_t bytes,
+    uint32_t* width, uint32_t* height, uint32_t* format, uint32_t* componentBits, uint32_t* redGreen,
+    uint32_t* floating);
 // Match the cooker's working layer for swatches and graph evaluation.
 // Flags are 1 for sRGB, 2 for alpha coverage and 4 for a tangent-space
 // normal map. Zero side validates the encoded input.
@@ -185,6 +189,9 @@ COSMIC_API int32_t cosmic_studio_material_input16(const uint8_t* encoded, uint32
     uint32_t sampler, uint32_t flags, uint32_t side, uint16_t* rgba, uint32_t components);
 COSMIC_API int32_t cosmic_studio_material_input16_v2(const uint8_t* encoded, uint32_t bytes,
     uint32_t sampler, uint32_t flags, uint32_t side, uint16_t* rgba, uint32_t components,
+    const float* affine);
+COSMIC_API int32_t cosmic_studio_material_input_float(const uint8_t* encoded, uint32_t bytes,
+    uint32_t sampler, uint32_t flags, uint32_t side, float* rgba, uint32_t components,
     const float* affine);
 // Null reflectance keeps metallic-roughness shading with authored sampling.
 // A caller may pass &preview.channels and sizeof(CosmicMaterialPreview)
@@ -215,6 +222,9 @@ typedef struct CosmicOpacityPreview {
     // factor times halo instead of the alpha byte in the base swatch.
     uint32_t independent;
     float baseAlpha;
+    // Alternative to the normalized plane for signed or HDR masks.
+    // Exactly one of rgba and linear supplies all imageCount planes.
+    const float* linear;
 } CosmicOpacityPreview;
 COSMIC_API int32_t cosmic_studio_surface_specular(const CosmicViewSource*, uint64_t mesh, uint32_t side,
     float yaw, float pitch, uint32_t* bgra, uint32_t count, const uint8_t* color, const uint8_t* surface,

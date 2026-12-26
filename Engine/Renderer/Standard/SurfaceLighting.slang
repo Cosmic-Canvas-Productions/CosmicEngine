@@ -298,24 +298,34 @@ float3 fallbackLight(RayContact hit, float3 p, float3 d, uint points, inout Samp
     bool sheet = (sheetKind(m.kind) || opticalSheet(m.clear));
     float wet = sheet ? 0 : m.layer;
     if (wet > 0) m.n = normalize(lerp(m.n,m.face,wet*(1-grid[0].film.w)));
-    float3 lamps, sky;
-    float visible;
-    float3 incident = uncoveredHemisphere(m,p,points,rng,lamps,sky,visible);
     float3 back, single;
     float3 front = averageScattering(m,back,single);
-    float3 value = m.lighting.rgb + front*incident + single*lamps;
-    if (!sheet) {
-        // Match broadReflectance for sky and preserve the directional
-        // solar lobe. The one-sample cacheSun already includes weather.
-        float3 f0 = cardFresnel(m,wet);
-        float roughness = projectedRoughness(m,wet,single);
-        float3 reflected = singleAlbedo(f0,ggxResponse(1,roughness).zw);
-        value += (min(0.999,front+reflected)-front)*sky;
-        value += solarReflection(m.n,f0,roughness,d,visible);
-    } else if (any(back > 0)) {
-        m.face = -m.face;
-        m.n = -m.n;
-        value += back*uncoveredHemisphere(m,p,points,rng,lamps,sky,visible);
+    // Keep a single copy of the complete sun, lamp and sky traversal
+    // in the executable. Sample the front before the back so both sides
+    // consume exactly the same random pairs as separate evaluations.
+    uint sides = sheet && any(back > 0) ? 2u : 1u;
+    float3 value = 0;
+    [loop] for (uint side = 0; side < sides; ++side) {
+        if (side != 0) {
+            m.face = -m.face;
+            m.n = -m.n;
+        }
+        float3 lamps, sky;
+        float visible;
+        float3 incident = uncoveredHemisphere(m,p,points,rng,lamps,sky,visible);
+        if (side != 0) value += back*incident;
+        else {
+            value = m.lighting.rgb + front*incident + single*lamps;
+            if (!sheet) {
+                // Match broadReflectance for sky and preserve the directional
+                // solar lobe. The one-sample cacheSun already includes weather.
+                float3 f0 = cardFresnel(m,wet);
+                float roughness = projectedRoughness(m,wet,single);
+                float3 reflected = singleAlbedo(f0,ggxResponse(1,roughness).zw);
+                value += (min(0.999,front+reflected)-front)*sky;
+                value += solarReflection(m.n,f0,roughness,d,visible);
+            }
+        }
     }
     return value;
 }
@@ -375,11 +385,11 @@ float3 cachedRadiance(RayContact hit, uint address, float3 d, bool firstIteratio
     return value;
 }
 
-#if defined(COSMIC_BROAD_GATHER) || defined(COSMIC_SHORT_GATHER)
+#if defined(COSMIC_BROAD_GATHER) || defined(COSMIC_SHORT_GATHER) || defined(COSMIC_LOOKUP_CARDS)
 // The full estimator handles panes and uncharted hits. Restart those
 // pixels from their original sequence so no random draws are lost.
 [noinline]
-bool broadIncident(float3 origin, float3 d, inout SampleSequence rng, out float3 li) {
+bool broadIncident(float3 origin, float3 d, inout SampleSequence rng, out float3 li, bool firstIteration = false) {
     li = 0;
     RayContact hit = traceSurface(origin,d,0.0001,rayReach(),transportMask);
     if (hit.pane || transmissionPacket(hit.packet)) return false;
@@ -387,7 +397,7 @@ bool broadIncident(float3 origin, float3 d, inout SampleSequence rng, out float3
     if (hit.valid()) {
         uint address = findCard(hit,origin+d*hit.t,d);
         if (address == invalidCard || directionalMaterial(hit)) return false;
-        value = cachedRadiance(hit,address,d,false);
+        value = cachedRadiance(hit,address,d,firstIteration);
     } else value = skyLookup(d,0) * grid[0].photometry.y;
     li = transportSegment(origin,d,hit.t,value,rng);
     return true;
@@ -395,19 +405,25 @@ bool broadIncident(float3 origin, float3 d, inout SampleSequence rng, out float3
 #endif
 
 [noinline]
-float3 incidentRadiance(float3 origin, float3 d, uint points, bool firstIteration, inout SampleSequence rng) {
-    RadiancePath path = followPanes(origin,d,rng);
+float3 incidentEndpoint(RadiancePath path, uint points, bool firstIteration, inout SampleSequence rng) {
     RayContact hit = path.hit;
-    origin = path.origin;
-    d = path.direction;
+    float3 origin = path.origin;
+    float3 d = path.direction;
     float3 value;
     if (hit.valid()) {
         float3 p = origin + d * hit.t;
+#ifdef COSMIC_RESOLVE_CARDS
+        // Traversal already consumed all ordinary resident receivers.
+        // A directional hit may still need its previous indirect light.
+        uint address = invalidCard;
+        if (directionalMaterial(hit)) address = findCard(hit,p,d);
+#else
         uint address = findCard(hit, p, d);
+#endif
         RayMaterial m = (RayMaterial)0;
         [branch] if (directionalMaterial(hit))
             m = rayMaterial(hit,d,clamp(.02*hit.t,.00001,.16));
-        [branch] if (m.clear.retroreflection > 0) {
+        [branch] if ((additionalMaterialFeatures & 512u) != 0 && m.clear.retroreflection > 0) {
             SurfaceBRDF b = rayBRDF(m,-d);
             value = m.lighting.rgb + offscreenLights(b,p,m.face,points,rng,false);
             if (grid[0].photometry.x > 0 && sideMatches(b,m.face,solarAxis())) {
@@ -421,4 +437,10 @@ float3 incidentRadiance(float3 origin, float3 d, uint points, bool firstIteratio
         else value = fallbackLight(hit,p,d,points,rng) + pathEmission(path);
     } else value = pathEnvironment(path);
     return pathResult(path,value,rng);
+}
+
+[noinline]
+float3 incidentRadiance(float3 origin, float3 d, uint points, bool firstIteration, inout SampleSequence rng) {
+    RadiancePath path = followPanes(origin,d,rng);
+    return incidentEndpoint(path,points,firstIteration,rng);
 }

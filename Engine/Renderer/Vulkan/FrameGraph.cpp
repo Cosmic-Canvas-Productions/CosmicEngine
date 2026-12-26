@@ -115,6 +115,7 @@ FrameGraph::FrameGraph(Sun sun, bool msaa, Capture capture, Visibility visibilit
 
     rg::Graph::Resource surfaces, radiance, medium;
     if (features.sharedTransport && !cache) throw std::invalid_argument("Shared transport requires a surface cache");
+    if (features.surfaceLookup && !cache) throw std::invalid_argument("Surface lookup requires a surface cache");
     if (cache && (!rays || reference)) throw std::invalid_argument("Surface cache requires real-time tracing");
     if (features.sharedTransport) {
         surfaces = bind(Slot::Surfaces,graph.external("Surface attributes",Kind::Buffer,Access::StorageRead));
@@ -142,13 +143,23 @@ FrameGraph::FrameGraph(Sun sun, bool msaa, Capture capture, Visibility visibilit
             medium = graph.write(probes, bind(Slot::Medium, graph.external("Medium probes",
                                  Kind::Buffer, Access::StorageRead)), Access::ComputeReadWrite);
         }
-        auto transport = pass(Command::SurfaceTransport, "cosmic.surfaceTransport");
-        skyReader(transport);
-        if (volumeTile) graph.read(transport, medium, Access::StorageRead);
-        graph.read(transport, world, worldRead);
-        graph.read(transport, surfaces, Access::StorageRead);
-        graph.read(transport, previous, Access::StorageRead);
-        radiance = graph.write(transport, radiance, Access::ComputeWrite);
+        const auto bounce = [&](auto stage, Access output) {
+            skyReader(stage);
+            if (volumeTile) graph.read(stage, medium, Access::StorageRead);
+            graph.read(stage, world, worldRead);
+            graph.read(stage, surfaces, Access::StorageRead);
+            graph.read(stage, previous, Access::StorageRead);
+            radiance = graph.write(stage, radiance, output);
+        };
+        // The lookup writes either a completed sample or a pending marker
+        // into this iteration's output. Order all lookup batches before
+        // resolving pending samples, keeping last iteration's input intact.
+        // The same lookup pipeline also consumes completed incident
+        // light during transport, so its storage binding is read/write.
+        if (features.surfaceLookup)
+            bounce(pass(Command::SurfaceLookup, "cosmic.surfaceLookup"), Access::ComputeReadWrite);
+        bounce(pass(Command::SurfaceTransport, "cosmic.surfaceTransport"),
+               features.surfaceLookup ? Access::ComputeReadWrite : Access::ComputeWrite);
     }
 
     // The camera cull never feeds the sun pass. Its cached depth must include

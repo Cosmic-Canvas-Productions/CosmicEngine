@@ -45,7 +45,7 @@ bool RayQueue::supported(const Device& device, const RayShaders& shaders, uint32
 }
 
 void RayQueue::init(Device& device, PipelineBatch& batch, std::span<const VkDescriptorSetLayout> sets,
-                    const RayShaders& shaders) {
+                    const RayShaders& shaders, std::optional<RenderProfile> profile) {
     VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(Push)};
     VkPipelineLayoutCreateInfo info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     info.pushConstantRangeCount = 1;
@@ -55,26 +55,36 @@ void RayQueue::init(Device& device, PipelineBatch& batch, std::span<const VkDesc
     check(vkCreatePipelineLayout(device.handle,&info,nullptr,&layout),"Create ray queue layout");
     checkpoints = device.faults.checkpoints() ? &device.faults : nullptr;
     batch.compute(classify,layout,shaders.classify,"classify");
-    constexpr VkPipelineCreateFlags flags = VK_PIPELINE_CREATE_DISPATCH_BASE_BIT;
+    const auto gather=[&](GatherProgram& program,std::span<const uint32_t> code,std::string_view label) {
+        batch.compute(program.initial(code,profile.has_value()),layout,code,label,
+                      VK_PIPELINE_CREATE_DISPATCH_BASE_BIT,profile);
+    };
     if (!shaders.groupedBroad.empty())
-        batch.compute(broad,layout,shaders.groupedBroad,"groupedGatherBroad",flags);
-    batch.compute(base,layout,shaders.grouped,"groupedGather",flags);
+        gather(broad,shaders.groupedBroad,"groupedGatherBroad");
+    gather(base,shaders.grouped,"groupedGather");
     if (device.thinSheets && !shaders.groupedSheet.empty())
-        batch.compute(sheet,layout,shaders.groupedSheet,"groupedGatherSheet",flags);
-    batch.compute(film,layout,shaders.groupedFilm,"groupedGatherFilm",flags);
+        gather(sheet,shaders.groupedSheet,"groupedGatherSheet");
+    gather(film,shaders.groupedFilm,"groupedGatherFilm");
     if (!shaders.groupedBroad.empty() && !shaders.groupedSharp.empty())
-        batch.compute(sharp,layout,shaders.groupedSharp,"groupedGatherSharp",flags);
+        gather(sharp,shaders.groupedSharp,"groupedGatherSharp");
     // PipelineBatch fills the destination handles after setup.
     const bool splitSheets = device.thinSheets && !shaders.groupedSheet.empty() && !shaders.groupedSharpSheet.empty();
     pairedSheets = splitSheets && shaders.pairedSheetGather;
     if (splitSheets)
-        batch.compute(sharpSheet,layout,shaders.groupedSharpSheet,"groupedGatherSharpSheet",flags);
+        gather(sharpSheet,shaders.groupedSharpSheet,"groupedGatherSharpSheet");
     if ((!device.thinSheets || splitSheets) && !shaders.groupedCoat.empty())
-        batch.compute(coat,layout,shaders.groupedCoat,"groupedGatherCoat",flags);
+        gather(coat,shaders.groupedCoat,"groupedGatherCoat");
+}
+
+void RayQueue::expand(Device& device) {
+    for (auto program:{&broad,&base,&sheet,&film,&sharp,&sharpSheet,&coat})
+        program->expand([&](auto code) {
+            return device.computePipeline(layout,code,VK_PIPELINE_CREATE_DISPATCH_BASE_BIT);
+        });
 }
 
 void RayQueue::record(VkCommandBuffer cmd, VkExtent2D extent, VkBuffer work, const glm::mat4& camera,
-                      const View& view, std::span<const VkDescriptorSet> sets, bool layered) const {
+                      const View& view, std::span<const VkDescriptorSet> sets, bool layered, bool fullMaterials) const {
     vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,layout,0,uint32_t(sets.size()),sets.data(),0,nullptr);
     // Bit 4 splits the same input list between dry sheets and water.
     // Bit 5 lets the sheet programs share the output at the barrier.
@@ -83,8 +93,8 @@ void RayQueue::record(VkCommandBuffer cmd, VkExtent2D extent, VkBuffer work, con
     // With no sheets, the coat pass owns every layered token. Still
     // classify them at the back and send retries to the front.
     const bool narrow = sharpSheet || wet;
-    const uint32_t specialized = uint32_t(broad != VK_NULL_HANDLE) | (uint32_t(sheet || wet) << 1) |
-                                 (uint32_t(narrow) << 2) | (uint32_t(sharp != VK_NULL_HANDLE) << 3) |
+    const uint32_t specialized = uint32_t(bool(broad)) | (uint32_t(sheet || wet) << 1) |
+                                 (uint32_t(narrow) << 2) | (uint32_t(bool(sharp)) << 3) |
                                  (uint32_t(wet) << 4) | (uint32_t(pairedSheets) << 5);
     const auto tile = region(extent);
     for (uint32_t y = 0; y < extent.height; y += tile.height) {
@@ -106,9 +116,9 @@ void RayQueue::record(VkCommandBuffer cmd, VkExtent2D extent, VkBuffer work, con
             // Dispatch the worst-case number of groups without a CPU
             // readback. Slices read disjoint tokens. A retry reserves its
             // own output atomically, consumed only after the stage barrier.
-            auto gather = [&](VkPipeline pipeline, std::string_view name) {
+            auto gather = [&](const GatherProgram& pipeline, std::string_view name) {
                 if (checkpoints) checkpoints->mark(cmd,name);
-                vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline);
+                vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline.select(fullMaterials));
                 gatherDispatches(push.pixels,[cmd](uint32_t y,uint32_t columns,uint32_t rows) {
                     vkCmdDispatchBase(cmd,0,y,0,columns,rows,1);
                 });
@@ -140,13 +150,7 @@ void RayQueue::record(VkCommandBuffer cmd, VkExtent2D extent, VkBuffer work, con
 
 void RayQueue::destroy(Device& device) {
     vkDestroyPipeline(device.handle,classify,nullptr);
-    vkDestroyPipeline(device.handle,broad,nullptr);
-    vkDestroyPipeline(device.handle,base,nullptr);
-    vkDestroyPipeline(device.handle,sheet,nullptr);
-    vkDestroyPipeline(device.handle,sharp,nullptr);
-    vkDestroyPipeline(device.handle,sharpSheet,nullptr);
-    vkDestroyPipeline(device.handle,coat,nullptr);
-    vkDestroyPipeline(device.handle,film,nullptr);
+    for (auto program:{&broad,&base,&sheet,&film,&sharp,&sharpSheet,&coat}) program->destroy(device);
     vkDestroyPipelineLayout(device.handle,layout,nullptr);
 }
 } // namespace cosmic::vk

@@ -45,8 +45,11 @@ cosmic_ray_variant(CosmicRenderer ${STANDARD}/Reference.slang referencePS refere
 set(CACHE_LIB ${TRANSPORT_LIB} Engine/Renderer/SurfaceCache.slang ${STANDARD}/SurfaceLighting.slang
     Engine/Renderer/Scattering.slang Engine/Renderer/MediumProbes.slang
     Engine/Renderer/LightTargets.slang Engine/Renderer/LightSampling.slang ${STANDARD}/CacheComposite.slang)
+# Reduce material and secondary lighting temporaries before driver compilation.
+# Apply the same optimization to queued and fullscreen gathers.
+set(CACHE_FLAGS "-DCOSMIC_CACHE=1;-O2")
 cosmic_ray_variant(CosmicRenderer ${STANDARD}/MediumUpdate.slang mediumUpdateCS mediumUpdateCS
-    "-DCOSMIC_UPDATE_CARDS=1;-DCOSMIC_MEDIUM_UPDATE=1" ${CACHE_LIB})
+    "-DCOSMIC_UPDATE_CARDS=1;-DCOSMIC_MEDIUM_UPDATE=1;-O2" ${CACHE_LIB})
 list(APPEND CACHE_LIB ${STANDARD}/SurfaceConstants.slang)
 cosmic_variant(CosmicRenderer ${STANDARD}/SelectReceivers.slang selectReceiversCS selectMotionCS
     "-DCOSMIC_RAY_QUERY=1;-capability;spvRayQueryKHR;-DCOSMIC_SELECT_MOTION=1" ${TRANSPORT_LIB} ${STANDARD}/SurfaceConstants.slang)
@@ -54,13 +57,21 @@ cosmic_shader(CosmicRenderer ${STANDARD}/SelectReceivers.slang selectReceiversCS
     ${STANDARD}/SurfaceConstants.slang ${STANDARD}/Standard.slang ${LIGHTING_LIB})
 cosmic_ray_variant(CosmicRenderer ${STANDARD}/SurfaceUpdate.slang surfaceCS surfaceCaptureCS
     "-DCOSMIC_CAPTURE_CARDS=1" ${CACHE_LIB} Engine/Renderer/SurfaceEmitters.slang Engine/Renderer/EmitterStrata.slang)
+cosmic_ray_variant(CosmicRenderer ${STANDARD}/SurfaceUpdate.slang surfaceCS surfaceLookupCS
+    "-DCOSMIC_UPDATE_CARDS=1;-DCOSMIC_LOOKUP_CARDS=1" ${CACHE_LIB})
+cosmic_ray_variant(CosmicRenderer ${STANDARD}/SurfaceUpdate.slang surfaceCS surfaceTraceCS
+    "-DCOSMIC_UPDATE_CARDS=1;-DCOSMIC_TRACE_CARDS=1" ${CACHE_LIB})
+cosmic_ray_variant(CosmicRenderer ${STANDARD}/SurfaceUpdate.slang surfaceCS surfaceResolveCS
+    "-DCOSMIC_UPDATE_CARDS=1;-DCOSMIC_RESOLVE_CARDS=1" ${CACHE_LIB})
+cosmic_ray_variant(CosmicRenderer ${STANDARD}/SurfaceUpdate.slang surfaceCS surfaceResidentResolveCS
+    "-DCOSMIC_UPDATE_CARDS=1;-DCOSMIC_RESOLVE_CARDS=1;-DCOSMIC_RESIDENT_MATERIALS=1" ${CACHE_LIB})
 cosmic_ray_variant(CosmicRenderer ${STANDARD}/SurfaceUpdate.slang surfaceCS surfaceUpdateCS
     "-DCOSMIC_UPDATE_CARDS=1" ${CACHE_LIB})
 cosmic_ray_variant(CosmicRenderer ${STANDARD}/StandardDeferred.slang lightingPS cacheLightingPS
-    "-DCOSMIC_CACHE=1" ${CACHE_LIB} ${STANDARD}/CacheGather.slang)
+    "${CACHE_FLAGS}" ${CACHE_LIB} ${STANDARD}/CacheGather.slang)
 cosmic_ray_variant(CosmicRenderer ${STANDARD}/StandardDeferred.slang cacheInspectPS cacheInspectPS
-    "-DCOSMIC_CACHE=1" ${CACHE_LIB} ${STANDARD}/CacheGather.slang)
-set(FILTER_DEFINES "-DCOSMIC_CACHE=1;-DCOSMIC_FILTER=1")
+    "${CACHE_FLAGS}" ${CACHE_LIB} ${STANDARD}/CacheGather.slang)
+set(FILTER_DEFINES "${CACHE_FLAGS};-DCOSMIC_FILTER=1")
 set(GROUPED_SOURCE ${STANDARD}/GroupedGather.slang)
 set(GROUPED_LIB ${CACHE_LIB} ${STANDARD}/StandardDeferred.slang ${STANDARD}/CacheGather.slang)
 set(GROUPED_FLAGS "-DCOSMIC_RAY_QUERY=1;-capability;spvRayQueryKHR;${FILTER_DEFINES}")
@@ -94,4 +105,4 @@ cosmic_variant(CosmicRenderer ${STANDARD}/StandardDeferred.slang lightingPS filt
     "${GROUPED_FLAGS}" ${CACHE_LIB} ${STANDARD}/CacheGather.slang)
 cosmic_ray_variant(CosmicRenderer ${STANDARD}/CacheOverlay.slang cacheOverlayPS cacheOverlayPS "${FILTER_DEFINES}" ${CACHE_LIB} ${STANDARD}/CacheGather.slang)
 cosmic_ray_variant(CosmicRenderer ${STANDARD}/CacheOverlay.slang cacheOverlayPS rawCacheOverlayPS
-    "-DCOSMIC_CACHE=1" ${CACHE_LIB} ${STANDARD}/CacheGather.slang)
+    "${CACHE_FLAGS}" ${CACHE_LIB} ${STANDARD}/CacheGather.slang)

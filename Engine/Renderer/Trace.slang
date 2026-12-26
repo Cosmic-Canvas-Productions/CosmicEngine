@@ -24,8 +24,12 @@ struct RayContact {
 };
 
 #include "Coverage.slang"
+#ifdef COSMIC_RESIDENT_MATERIALS
+static const uint transmissiveMaterials = 0;
+#else
 [vk::constant_id(2710)]
 const uint transmissiveMaterials = 0;
+#endif
 
 bool transmissionPacket(uint packet) {
     if (transmissiveMaterials==0 || packet==0xffffffffu) return false;

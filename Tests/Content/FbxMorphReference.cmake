@@ -262,24 +262,141 @@ if(visibilityOnly OR lightsOnly OR materialsOnly)
         if(AlphaOne STREQUAL original OR AlphaHalf STREQUAL AlphaOne)
             message(FATAL_ERROR "Failed to isolate the Blender scalar alpha socket")
         endif()
+        # A numeric key on a linked socket must survive. Without keys the
+        # Blender UI fallback must remain dormant. Test each input as the
+        # sole animation in a take so another channel cannot hide its loss.
+        set(properties DiffuseColor DiffuseFactor TransparencyFactor SpecularColor SpecularFactor)
+        set(OpaqueStatic "${Opaque}")
+        set(LinkedDefaults "${BothMotion}")
+        foreach(property IN LISTS properties)
+            string(REGEX MATCH "    C: \"OP\",2[0-9][0-9],3,\"${property}\"" link "${Shared}")
+            if(NOT link)
+                message(FATAL_ERROR "Missing keyed FBX property ${property}")
+            endif()
+            string(REPLACE "${link}" "" OpaqueStatic "${OpaqueStatic}")
+            string(REPLACE "${link}" "" LinkedDefaults "${LinkedDefaults}")
+            string(REGEX REPLACE "    C: \"OP\",2[0-9][0-9],3,\"[^\"]+\"" "" isolated "${Shared}")
+            string(REPLACE "${first}" "${link}\n${first}" ${property} "${isolated}")
+        endforeach()
+        string(REGEX REPLACE "    C: \"OP\",[47],3,\"[^\"]+\"" "" Bare "${Shared}")
+        set(reflections [=[    C: "OP",4,3,"DiffuseColor"
+    C: "OP",4,3,"SpecularColor"
+    C: "OP",7,3,"SpecularFactor"]=])
+        string(REPLACE "    C: \"OP\",4,3,\"DiffuseColor\"" "${reflections}" ReflectionMaps "${BothMotion}")
+        # Combine a held diffuse weight and a cubic transparency curve
+        # with RGB channels on independent time grids and moving maps.
+        set(held "KeyValueFloat: *4 { a: 0.8,0.5,0.4,0.65 }\n        KeyAttrFlags: *1 { a: ")
+        set(cubic "KeyValueFloat: *4 { a: 0,0.5,0.25,0.75 }\n        KeyAttrFlags: *1 { a: ")
+        string(REPLACE "${held}4" "${held}2" mixed "${BothMotion}")
+        string(REPLACE "${cubic}4" "${cubic}8" MixedKeys "${mixed}")
+        if(Bare STREQUAL Shared OR ReflectionMaps STREQUAL BothMotion OR
+           mixed STREQUAL BothMotion OR MixedKeys STREQUAL mixed)
+            message(FATAL_ERROR "Failed to isolate FBX material inputs")
+        endif()
+        # A plain VEC3 sampler with coincident times must carry the
+        # same HDR range as independent/weighted channels. Also animate
+        # opacity on the normalized fallback while linear RGB changes.
+        string(REPLACE "-11546539500,34539618500" "0,23093079000" uniform "${DiffuseColor}")
+        string(REPLACE "0.3,0.8,0.2,0.6" "1.8,2.4,1.3,3.8" wide "${uniform}")
+        string(REPLACE "\"DiffuseFactor\", \"Number\", \"\", \"A\",0.8"
+                       "\"DiffuseFactor\", \"Number\", \"\", \"A\",1" Linear "${wide}")
+        string(REPLACE "0.8,0.5,0.4,0.65" "4.5,3.5,2.5,3.5" LinearAlpha "${MixedKeys}")
+        string(REPLACE "0.75,0.65,0.3,0.7" "3.5,4,0.3,1.75" WideSpecular "${original}")
+        if(uniform STREQUAL DiffuseColor OR wide STREQUAL uniform OR Linear STREQUAL wide OR
+           LinearAlpha STREQUAL MixedKeys OR WideSpecular STREQUAL original)
+            message(FATAL_ERROR "Failed to isolate HDR FBX material keys")
+        endif()
+        # Independent stacks exercise static counterparts and clips
+        # in which opacity is the only changing channel of the tint.
+        set(secondTake [=[    AnimationStack: 110, "AnimStack::Glaze", "" {
+        Properties70: {
+            P: "LocalStart", "KTime", "Time", "",-23093079000
+            P: "LocalStop", "KTime", "Time", "",46186158000
+        }
+    }
+    AnimationLayer: 111,"AnimLayer::Detail","" {
+    }
+]=])
+        string(REPLACE "    AnimationCurveNode: 200," "${secondTake}    AnimationCurveNode: 200," paired "${LinearAlpha}")
+        string(REPLACE "${first}" "    C: \"OO\",111,110\n${first}" paired "${paired}")
+        string(REPLACE "212,101" "212,111" OpacityTake "${paired}")
+        string(REPLACE "204,101" "204,111" split "${OpacityTake}")
+        string(REPLACE "218,101" "218,111" SplitTakes "${split}")
+        string(REPLACE "    C: \"OP\",212,3,\"TransparencyFactor\"" "" maskOnly "${ColorMotion}")
+        string(REPLACE "${transparency}" "${transparency}.375" StaticMask "${maskOnly}")
+        if(OpacityTake STREQUAL paired OR SplitTakes STREQUAL OpacityTake OR StaticMask STREQUAL maskOnly)
+            message(FATAL_ERROR "Failed to separate FBX opacity and tint drivers")
+        endif()
+        # All keys are inside [0,1]. Slopes of +4 and -4 put the first
+        # frame of the take halfway up a cubic segment, above one.
+        set(overshoot [=[KeyTime: *4 { a: -46186158000,0,46186158000,92372316000 }
+        KeyValueFloat: *4 { a: 0.98,0.98,0.98,0.98 }
+        KeyAttrFlags: *1 { a: 3080 }
+        KeyAttrDataFloat: *4 { a: 1082130432,-1065353216,0,0 }]=])
+        set(red [=[KeyTime: *4 { a: -23093079000,-11546539500,34539618500,46186158000 }
+        KeyValueFloat: *4 { a: 0.3,0.8,0.2,0.6 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }]=])
+        set(highlight [=[KeyTime: *4 { a: -23093079000,0,23093079000,46186158000 }
+        KeyValueFloat: *4 { a: 0.4,0.8,0.1,0.2 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }]=])
+        string(REPLACE "${red}" "${overshoot}" cubicTint "${BothMotion}")
+        string(REPLACE "    C: \"OP\",204,3,\"DiffuseFactor\"" "" CubicTint "${cubicTint}")
+        string(REPLACE "${highlight}" "${overshoot}" CubicSpecular "${original}")
+        # One additive layer can exceed the unit range on its own
+        # color, specular or weight input. Reuse the original curves.
+        set(addLayer [=[    AnimationLayer: 303,"AnimLayer::Plus","" {
+        Properties70: {
+            P: "Weight", "Number", "", "A",100
+            P: "BlendMode", "enum", "", "",0
+        }
+    }
+]=])
+        foreach(input IN ITEMS Tint Weight Specular)
+            if(input STREQUAL "Specular")
+                set(id 214)
+                string(REPLACE "0.4,0.8,0.1,0.2" "0.8,0.7,0.95,0.9" layerSource "${original}")
+            elseif(input STREQUAL "Tint")
+                set(id 200)
+                string(REPLACE "0.3,0.8,0.2,0.6" "0.8,0.7,0.95,0.9" layerSource "${BothMotion}")
+            else()
+                set(id 204)
+                string(REPLACE "0.8,0.5,0.4,0.65" "0.8,0.7,0.95,0.9" layerSource "${BothMotion}")
+            endif()
+            string(REPLACE "    Video: 5," "${addLayer}    Video: 5," layered "${layerSource}")
+            string(REPLACE "101,100" "101,100\n    C: \"OO\",303,100\n    C: \"OO\",${id},303"
+                   Additive${input} "${layered}")
+        endforeach()
+        set(blenderCards "")
         foreach(card IN ITEMS Shared Opaque OpaqueMotion ColorMotion MaskMotion MaskSelector BothMotion
-                              AlphaMotion AlphaOne AlphaHalf)
+                              AlphaMotion AlphaOne AlphaHalf OpaqueStatic LinkedDefaults Bare
+                              ReflectionMaps MixedKeys Linear LinearAlpha OpacityTake SplitTakes
+                              CubicTint AdditiveTint AdditiveWeight ${properties})
             string(REPLACE "FBXVersion: 7400" "FBXVersion: 7400\n    ${creator}" Blender${card} "${${card}}")
+            list(APPEND blenderCards Blender${card})
         endforeach()
         foreach(variant IN ITEMS Swap SwapMotion SwapOnly Physical LuminanceOnly StandardBindings
                                  MovingGroup PlacedGroup TwoLayers WideLayers AnimatedLayers
-                                 BlenderAlphaOne BlenderAlphaHalf BlenderAlphaMotion
-                                 ColorMotion MaskMotion MaskSelector BlenderShared BlenderOpaque
-                                 BlenderOpaqueMotion BlenderColorMotion BlenderMaskMotion BlenderMaskSelector BlenderBothMotion)
+                                 ColorMotion MaskMotion MaskSelector WideSpecular StaticMask
+                                 CubicTint CubicSpecular AdditiveSpecular ${blenderCards})
             set(folder "${scratch}/${variant}")
             file(MAKE_DIRECTORY "${folder}")
             file(WRITE "${folder}/Card.fbx" "${${variant}}")
-            run("${importer}" convert-fbx "${folder}/Card.fbx" "${folder}/Converted" --size 64)
+            execute_process(COMMAND "${importer}" convert-fbx "${folder}/Card.fbx" "${folder}/Converted" --size 64
+                OUTPUT_VARIABLE conversion ECHO_OUTPUT_VARIABLE RESULT_VARIABLE status)
+            if(NOT status EQUAL 0 OR (variant MATCHES "^Blender" AND conversion MATCHES "Unsupported FBX animation property"))
+                message(FATAL_ERROR "Incomplete FBX material conversion in ${folder}")
+            endif()
             run("${importer}" create "${folder}/Converted/Source.gltf" "${folder}/Project" --size 64 --density 0)
             set(matte "")
-            if(variant STREQUAL "BlenderShared")
+            string(REGEX REPLACE "^Blender" "" cardName "${variant}")
+            list(FIND properties "${cardName}" keyIndex)
+            if(variant STREQUAL "BlenderBare")
+                set(matte bare)
+            elseif(variant STREQUAL "BlenderShared" OR variant STREQUAL "BlenderLinear" OR keyIndex GREATER_EQUAL 0)
                 set(matte shared)
-            elseif(variant STREQUAL "BlenderOpaque")
+            elseif(variant STREQUAL "BlenderOpaque" OR variant STREQUAL "BlenderOpaqueStatic")
                 set(matte opaque)
             elseif(variant STREQUAL "BlenderOpaqueMotion")
                 set(matte separate-opaque)
@@ -291,6 +408,36 @@ if(visibilityOnly OR lightsOnly OR materialsOnly)
                 set(matte separate)
             endif()
             run("${reference}" "${folder}/Card.fbx" "${folder}/Project" "${folder}/Repacked" ${matte})
+            # Checking only the runtime poses would miss out-of-range
+            # values on a standard fallback accessor. Require the HDR
+            # binding on each risky track.
+            if(variant MATCHES "(Cubic|Additive)(Tint|Weight|Specular)$")
+                file(READ "${folder}/Converted/Source.gltf" converted)
+                if(variant MATCHES "Specular$")
+                    set(binding "KHR_materials_specular/specularColorFactor")
+                else()
+                    set(binding "COSMIC_material_maps/linearColorFactor")
+                endif()
+                if(NOT converted MATCHES "/materials/0/extensions/${binding}")
+                    message(FATAL_ERROR "Missing extended ${binding} track in ${folder}")
+                endif()
+            endif()
+            if(variant STREQUAL "BlenderLinear")
+                file(READ "${folder}/Converted/Source.gltf" converted)
+                set(pointer animations 0 channels 0 target extensions KHR_animation_pointer pointer)
+                string(JSON target GET "${converted}" ${pointer})
+                if(NOT target STREQUAL "/materials/0/extensions/COSMIC_material_maps/linearColorFactor")
+                    message(FATAL_ERROR "HDR color keys must use the linear RGB binding")
+                endif()
+                # The same HDR values are invalid for a unit glTF input.
+                string(JSON invalid SET "${converted}" ${pointer} "\"/materials/0/emissiveFactor\"")
+                file(WRITE "${folder}/Converted/Invalid.gltf" "${invalid}")
+                execute_process(COMMAND "${importer}" create "${folder}/Converted/Invalid.gltf"
+                    "${folder}/Invalid" --size 64 --density 0 RESULT_VARIABLE status ERROR_VARIABLE issue)
+                if(status EQUAL 0 OR NOT issue MATCHES "Invalid property keyframe")
+                    message(FATAL_ERROR "Expected unit glTF range validation in ${folder}: ${issue}")
+                endif()
+            endif()
             if(variant STREQUAL "TwoLayers" OR variant STREQUAL "AnimatedLayers")
                 # Force the first animated operand onto its mesh stream
                 # even though its normal slot fits. Keep the same FBX as

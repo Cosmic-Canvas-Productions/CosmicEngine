@@ -14,18 +14,40 @@ internal sealed class SurfaceImages
     internal SurfaceOutputs Requested {get;}
     private readonly int side;
     private readonly SurfaceOutputs wide;
+    private readonly SurfaceOutputs floating;
+    private const int DdsHeader=148;
     private readonly byte[][] data=new byte[3][];
-    internal SurfaceImages(int side,SurfaceOutputs requested,SurfaceOutputs wide)
+    internal SurfaceImages(int side,SurfaceOutputs requested,SurfaceOutputs wide,SurfaceOutputs floating=0)
     {
         if (side is <4 or >GraphMap.MaximumSide) throw new ArgumentOutOfRangeException(nameof(side));
         this.side=side;
         this.wide=wide;
+        this.floating=floating;
         Requested=requested;
         for (int i=0;i<3;i++)
         {
             var plane=(SurfaceOutputs)(1<<i);
-            if ((requested&plane)!=0) data[i]=GC.AllocateUninitializedArray<byte>(side*side*((wide&plane)!=0 ? 8 : 4));
+            if ((requested&plane)==0) continue;
+            data[i]=IsFloating(i) ? LinearDds(side) : GC.AllocateUninitializedArray<byte>(side*side*((wide&plane)!=0 ? 8 : 4));
         }
+    }
+
+    internal bool IsFloating(int index)=>((int)floating&(1<<index))!=0;
+
+    // A computed output can contain negative values and energy above 1.
+    // Keep the FP32 graph result in a standard linear DX10 DDS. Unedited
+    // sockets retain the original compressed source and painted mip chain.
+    private static byte[] LinearDds(int side)
+    {
+        var file=GC.AllocateUninitializedArray<byte>(checked(DdsHeader+16*side*side));
+        file.AsSpan(0,DdsHeader).Clear();
+        void Set(int offset,uint value)=>BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(offset),value);
+        "DDS "u8.CopyTo(file);
+        Set(4,124); Set(8,0x100f); Set(12,(uint)side); Set(16,(uint)side); Set(20,(uint)side*16);
+        Set(76,32); Set(80,4);
+        "DX10"u8.CopyTo(file.AsSpan(84));
+        Set(108,0x1000); Set(128,2); Set(132,3); Set(140,1); Set(144,1);
+        return file;
     }
 
     private void Store(int index,int pixel,Vector4 rgba,bool srgb)
@@ -33,6 +55,15 @@ internal sealed class SurfaceImages
         var plane=(SurfaceOutputs)(1<<index);
         if ((Requested&plane)==0) return;
         var target=data[index];
+        if (IsFloating(index))
+        {
+            for (int c=0;c<4;c++)
+            {
+                if (!float.IsFinite(rgba[c])) throw new InvalidDataException("A material graph output exceeds FP32.");
+                BinaryPrimitives.WriteSingleLittleEndian(target.AsSpan(DdsHeader+16*pixel+4*c),rgba[c]);
+            }
+            return;
+        }
         if (srgb) rgba=new(GraphMap.Display(rgba.X),GraphMap.Display(rgba.Y),GraphMap.Display(rgba.Z),rgba.W);
         if ((wide&plane)!=0)
         {
@@ -58,6 +89,8 @@ internal sealed class SurfaceImages
     internal byte[] Encode(int index,CancellationToken cancel)
     {
         if ((uint)index>=3 || data[index]==null) throw new InvalidOperationException("The graph output was not generated.");
+        cancel.ThrowIfCancellationRequested();
+        if (IsFloating(index)) return data[index];
         return ((int)wide&(1<<index))==0 ? GraphMap.Encode(data[index],side) : Encode16(data[index],side,side,cancel);
     }
 

@@ -292,9 +292,8 @@ Sponza::Sponza(sponza::Fabric fabric, float transmission, bool meshLamps, cosmic
     }
     read(file, vertices, header.vertices);
     read(file, indices, header.indices);
-    textiles = fabric != sponza::Fabric::Off;
+    const bool textiles = fabric != sponza::Fabric::Off;
     const bool plants = garden.selection != sponza::Garden::Off;
-    thinSheets = textiles || plants;
     const size_t extraLayers = (plants ? 2 : 0) + (fabric == sponza::Fabric::Both ? 2 : int(textiles));
     TextureTail tail;
     std::vector<uint64_t> metal;
@@ -313,7 +312,7 @@ Sponza::Sponza(sponza::Fabric fabric, float transmission, bool meshLamps, cosmic
     baseIndices = indices.size();
     basePrimitives = primitives.size();
     sponza::PlantBindings animation;
-    if (thinSheets) {
+    if (textiles || plants) {
         sponza::DecorationScene decoration{vertices,indices,color,surface,meshes,primitives,table,nodes,bindings,
                                             budgetMiB ? header.materials : 0u,metal};
         sponza::addTextiles(decoration,fabric,transmission,wind ? &panels : nullptr);
@@ -381,7 +380,7 @@ Sponza::Sponza(sponza::Fabric fabric, float transmission, bool meshLamps, cosmic
               << scene->draws().size() << " draws | " << scene->materials().size() << " materials\n";
 }
 
-cosmic::Geometry Sponza::geometry() const {
+cosmic::Geometry Sponza::geometry(const cosmic::RenderScene& world) const {
     cosmic::Geometry result{vertices, indices, {textures ? TextureTail::baseSide : colorSize, color},
             {textures ? TextureTail::mapSide : surfaceSize, surface}, &sky, &atlas, [this] {
         auto tree = cosmic::TriangleHierarchy::load(findCache().parent_path() / "Sponza.cbvh",
@@ -389,7 +388,10 @@ cosmic::Geometry Sponza::geometry() const {
         const auto additions = std::span(primitives).subspan(basePrimitives);
         if (!additions.empty()) tree.append(vertices,indices,additions);
         return tree;
-    }, !textiles, thinSheets, cosmic::LocalLights::Mixed, deformation, {}, textures};
+    }};
+    result.deformation=deformation;
+    result.textures=textures;
+    result.configureMaterials(world.materials());
     result.angularEmitters = angularEmitters;
     result.rayPrimitives = primitives;
     return result;

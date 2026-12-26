@@ -82,8 +82,9 @@ struct VertexUVRange {
 
 // Native-resolution maps accompany the low-detail working layers.
 // Dimensions are independent, including non-square and odd-sized images.
-// Callers supply tightly concatenated RGBA mip levels, largest first,
-// with one byte per channel or little-endian uint16_t for wide images.
+// Callers supply tightly concatenated mip levels, largest first.
+// Normalized RGBA is byte or wide uint16_t. Linear floating channels
+// use little-endian binary16 or binary32 in the indicated layout.
 // A geometry upload consumes one image at a time and retains no spans.
 struct NativeTextures {
     struct Image {
@@ -91,11 +92,15 @@ struct NativeTextures {
         bool srgb{};
         std::function<void(std::span<uint8_t>)> decode;
         bool wide{};
+        FloatTexture floating{};
+        uint32_t cells() const noexcept {
+            return floating==FloatTexture::Rgba32 ? 4u : wide ? 2u : 1u;
+        }
         uint64_t mipBytes() const noexcept {
             uint64_t count{};
             for (auto w=width,h=height;w||h;w>>=1,h>>=1)
                 count+=uint64_t(w ? w : 1)*(h ? h : 1);
-            return count*(wide ? 8 : 4);
+            return count*4*cells();
         }
     };
     struct Motion {
@@ -188,7 +193,7 @@ struct Geometry {
     // initial library uses it. Later tables can still request the pass.
     bool prewarmOverlays = true;
 
-    // Optional source usage for surface capture and transport only.
+    // Optional source usage for capture, transport and lighting gathers.
     // Own the summary so model edits cannot invalidate a staged binding.
     // An empty summary requests the complete shader. Runtime catalogs
     // and light projections are checked before using a narrower one.
@@ -197,6 +202,11 @@ struct Geometry {
         bool candidates{}, alphaTests{}, singleSided{};
         static SurfaceMaterials collect(std::span<const SceneMaterial> materials, size_t layers);
     } surfaceMaterials{};
+
+    // Call after binding nativeTextures when the full material catalog is
+    // known. Include unassigned alternatives and possible animation states.
+    // Leave the conservative defaults for open-ended scene providers.
+    void configureMaterials(std::span<const SceneMaterial> materials);
 
     bool usesOpticalLayers() const noexcept {
         constexpr uint32_t mask=MaterialOptics::sheenBit|MaterialOptics::iridescenceBit|
@@ -288,9 +298,24 @@ struct RayShaders {
     // program publishes diffuse light for narrow sheets. The second
     // completes the reflection or sends the whole pixel for one retry.
     bool pairedSheetGather{};
-    // The two surface programs only access shadow/pane ray hits,
+    // The surface programs only access shadow/pane ray hits,
     // surface charts and materials referenced by the lighting table.
     bool surfaceMaterialMask{};
+    // Optional first stage of a surface bounce. It writes completed
+    // histories or pending receivers to the output slot. Supply only
+    // with an update shader that understands resolvePending.
+    std::span<const uint32_t> surfaceLookup{};
+    // The indirect and direct gathers read primary surfaces from the
+    // G-buffer. Their ray hits and light sources use the same material
+    // subset as surface transport. Custom programs opt in separately.
+    bool gatherMaterialMask{};
+    // Optional matched pair for pending paths. Trace writes five full
+    // precision history records per lane in a temporary output range.
+    // Resolve shades the same batch before the next one reuses it.
+    std::span<const uint32_t> surfaceTrace{}, surfaceResolve{};
+    // Compile without the extended material directory on texture-array
+    // scenes. Selection uses the complete binding, never a per-view mask.
+    std::span<const uint32_t> surfaceResidentResolve{};
 };
 
 // A textured pipeline may check its material ABI once per immutable

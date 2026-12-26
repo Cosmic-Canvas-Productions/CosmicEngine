@@ -98,7 +98,7 @@ std::shared_ptr<const NativeTextures> nativePlan(std::span<const Material> mater
                 [owner=material.data,i,srgb,coverage,sampler,normal](std::span<uint8_t> chain) {
                     const auto& original=owner->native.maps[i];
                     detail::nativeMipChain(original.encoded,original.width,original.height,srgb,coverage,sampler,chain,normal);
-                },layout.wide});
+                },layout.wide,layout.storage(normal)});
         }
     }
     return source;
@@ -495,7 +495,8 @@ std::shared_ptr<const NativeTextureEdit> prepareNativeEdit(const Library& before
             const auto index=id-1;
             const auto& old=prior->images[index];
             const auto& image=next.images[index];
-            if (image.width!=old.width || image.height!=old.height || image.srgb!=old.srgb || image.wide!=old.wide) {
+            if (image.width!=old.width || image.height!=old.height || image.srgb!=old.srgb ||
+                image.wide!=old.wide || image.floating!=old.floating) {
                 result->rebuild=true;
                 break;
             }
@@ -572,7 +573,8 @@ ModelUpload::Change ModelUpload::compare(const Library& before, const Library& a
             for (size_t k=0;k<a.native.maps.size();++k) {
                 const auto& left=a.native.maps[k].encoded;
                 const auto& right=b.native.maps[k].encoded;
-                if (left.empty()!=right.empty() || detail::wideImage(left)!=detail::wideImage(right) ||
+                const auto old=detail::imageLayout(left),next=detail::imageLayout(right);
+                if (left.empty()!=right.empty() || old.wide!=next.wide || old.floating!=next.floating ||
                     (k<materialMapCount && mapSampler(a,MaterialMap(k))!=mapSampler(b,MaterialMap(k)))) return Change::Geometry;
             }
             nativeChanged=true;

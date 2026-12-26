@@ -16,9 +16,11 @@ internal sealed class GraphMap : IDisposable
     internal bool OriginalPixels {get;}
     private readonly byte[] pixels=[];
     private readonly ushort[] wide=[];
+    private readonly float[] samples=[];
     internal bool HighPrecision {get;}
     internal bool RedGreen {get;}
-    internal bool Deferred=>pixels.Length==0 && wide.Length==0;
+    internal bool Floating {get;}
+    internal bool Deferred=>pixels.Length==0 && wide.Length==0 && samples.Length==0;
     internal string Suffix {get;}
     internal string? TextureExtension=>Suffix switch
     {
@@ -38,14 +40,14 @@ internal sealed class GraphMap : IDisposable
     internal static byte Unit(float n)=>(byte)(Math.Clamp(n,0,1)*255+.5f);
     internal static float Display(float c)=>c<=.0031308f ? c*12.92f : 1.055f*MathF.Pow(c,1/2.4f)-.055f;
     internal static byte Srgb(float c)=>Unit(Display(c));
-    private long DecodedBytes=>pixels.LongLength+2*wide.LongLength;
+    private long DecodedBytes=>pixels.LongLength+2*wide.LongLength+4*samples.LongLength;
     internal long Bytes=>DecodedBytes+EncodedBytes;
     internal long ResidentBytes=>DecodedBytes+file.ResidentBytes;
     internal const int MaximumSide=Cosmic.Tools.ModelImport.MaximumTextureSize;
     internal const int MaximumInputSide=16384;
     internal const long MaximumInputPixels=64L<<20;
-    // Match Images.h. Include all authored RGBA16 levels and the DX10 header.
-    internal const int MaximumEncodedMiB=(int)((8*(MaximumInputPixels*4/3+2*MaximumInputSide)+148+(1<<20)-1)>>20);
+    // Match Images.h. Include all linear RGBA32F levels and the DX10 header.
+    internal const int MaximumEncodedMiB=(int)((16*(MaximumInputPixels*4/3+2*MaximumInputSide)+148+(1<<20)-1)>>20);
     internal const int MaximumEncodedBytes=MaximumEncodedMiB<<20;
     internal GraphMap(byte[] image,bool source=false):this(new GraphImage(image),image,source,long.MaxValue) {}
     internal unsafe GraphMap(GraphImage file,ReadOnlySpan<byte> image,bool source,long allowance)
@@ -60,7 +62,7 @@ internal sealed class GraphMap : IDisposable
         {
             // Use the same decoder, source dimensions and authored mips
             // as the cooker. Original graph links keep the encoded bytes.
-            (Width,Height,Suffix,HighPrecision,RedGreen)=Host.NativeExtent(image);
+            (Width,Height,Suffix,HighPrecision,RedGreen,Floating)=Host.NativeExtent(image);
             return;
         }
         fixed (byte* encoded=image)
@@ -108,6 +110,7 @@ internal sealed class GraphMap : IDisposable
         file=original.file;
         Suffix=original.Suffix;
         HighPrecision=original.HighPrecision || affine!=null || precise && !original.OriginalPixels;
+        Floating=original.Floating;
         if (original.OriginalPixels && affine==null)
         {
             Width=original.Width;
@@ -116,12 +119,13 @@ internal sealed class GraphMap : IDisposable
             return;
         }
         Width=Height=side;
-        if (HighPrecision) wide=ReadBytes(bytes=>Host.MaterialInput16(bytes,side,sampler,linear,coverage,affine,normal));
+        if (Floating) samples=ReadBytes(bytes=>Host.MaterialInputFloat(bytes,side,sampler,linear,coverage,affine,normal));
+        else if (HighPrecision) wide=ReadBytes(bytes=>Host.MaterialInput16(bytes,side,sampler,linear,coverage,affine,normal));
         else pixels=ReadBytes(bytes=>Host.MaterialInput(bytes,side,sampler,linear,coverage,normal));
     }
     private int WorkingSide(int side)=>Width==1 && Height==1 ? 1 : side;
     internal long WorkingBytes(int side,bool precise=false)=>OriginalPixels ? 4L*Width*Height :
-        (long)WorkingSide(side)*WorkingSide(side)*(HighPrecision || precise ? 8 : 4);
+        (long)WorkingSide(side)*WorkingSide(side)*(Floating ? 16 : HighPrecision || precise ? 8 : 4);
     internal GraphMap Working(int side,uint sampler,bool linear,bool coverage,bool precise=false,SourceAffine? affine=null,bool normal=false)=>
         new(this,WorkingSide(side),sampler,linear,coverage,precise,affine,normal);
     internal static GraphMap Read(string path,long available=long.MaxValue,bool source=false)
@@ -158,6 +162,7 @@ internal sealed class GraphMap : IDisposable
     internal Vector4 Pixel(int x,int y,bool linear)
     {
         int i=(y*Width+x)*4;
+        if (Floating) return new(samples.AsSpan(i,4));
         if (HighPrecision) return linear ?
             new(wide[i]/65535f,wide[i+1]/65535f,wide[i+2]/65535f,wide[i+3]/65535f) :
             new(Gamma16[wide[i]],Gamma16[wide[i+1]],Gamma16[wide[i+2]],wide[i+3]/65535f);
@@ -356,6 +361,7 @@ internal static unsafe partial class Host
         internal ushort* Rgba;
         internal uint Independent;
         internal float BaseAlpha;
+        internal float* Linear;
     }
     [LibraryImport(Library)]
     private static partial int cosmic_studio_surface_v2(nint source,ulong mesh,uint side,float yaw,float pitch,byte* target,
@@ -456,6 +462,7 @@ internal static unsafe partial class Host
             fixed (PreviewStep* steps=alpha?.Steps)
             fixed (SourceTransform* transforms=alpha?.Mappings)
             fixed (ushort* pixels=alpha?.Pixels)
+            fixed (float* linear=alpha?.Linear)
             fixed (byte* outPixels=bgra,a=surface.Base,b=surface.Packed,specular=surface.Reflectance)
             {
                 if (alpha!=null)
@@ -467,13 +474,14 @@ internal static unsafe partial class Host
                     preview.Channel=alpha.Mask.Channel;
                     preview.Invert=alpha.Mask.Invert ? 1u : 0u;
                     preview.Complement=(alpha.Mask.Sampler&SurfaceChannels.Complement)!=0 ? 1u : 0u;
-                    preview.Components=(uint)alpha.Pixels.Length;
+                    preview.Components=(uint)(alpha.Pixels.Length+alpha.Linear.Length);
                     preview.Scale=alpha.Mask.Scale;
                     preview.Bias=alpha.Bias;
                     preview.Gain=alpha.Gain;
                     preview.Steps=steps;
                     preview.Mappings=transforms;
                     preview.Rgba=pixels;
+                    preview.Linear=linear;
                     if (surface.Source is {Expressions.BaseColorRGBOnly:true} source)
                     {
                         preview.Independent=1;

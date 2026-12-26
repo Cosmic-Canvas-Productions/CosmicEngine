@@ -285,8 +285,101 @@ inline void charts() {
     }
 }
 
+// Use one BC5_SNORM file as a color input and a tangent-space normal.
+// A negative coordinate contributes positive energy after the authored
+// channel adjustment. The other triangle scales 4.0 down to 0.5, which
+// catches both clipping and an accidental sRGB transfer before shading.
+inline void floatingDds() {
+    Fixture f;
+    auto dds=[](uint32_t format) {
+        std::vector<uint8_t> file(148);
+        const auto field=[&](size_t at,uint32_t v) { std::memcpy(file.data()+at,&v,4); };
+        field(0,0x20534444); field(4,124); field(8,format==10 ? 0x100f : 0x81007);
+        field(12,4); field(16,4); field(20,format==10 ? 32 : 16);
+        field(76,32); field(80,4); field(84,0x30315844); field(108,0x1000);
+        field(128,format); field(132,3); field(140,1);
+        return file;
+    };
+    auto half=dds(10);
+    for (unsigned i=0;i<16;++i) half.insert(half.end(),{0,0x44,0,0xc0,0,0x38,0,0x3c});
+    auto pair=dds(84);
+    pair.insert(pair.end(),{192,0,0,0,0,0,0,0,32,0,0,0,0,0,0,0});
+    write(f.root/"Linear.dds",image(half));
+    write(f.root/"Signed.dds",image(pair));
+    auto doc=model();
+    const auto at=doc.find(R"("materials":)");
+    doc.replace(at,doc.find(R"("buffers":)")-at,R"(
+      "extensionsUsed":["MSFT_texture_dds"],"extensionsRequired":["MSFT_texture_dds"],
+      "materials":[
+        {"name":"Tile","normalTexture":{"index":1},
+         "pbrMetallicRoughness":{"baseColorTexture":{"index":0},"baseColorFactor":[0.125,1,1,1]}},
+        {"name":"Gold","normalTexture":{"index":1},"pbrMetallicRoughness":{"baseColorTexture":{"index":1}}}],
+      "textures":[{"extensions":{"MSFT_texture_dds":{"source":0}}},
+                  {"extensions":{"MSFT_texture_dds":{"source":1}}}],
+      "images":[{"uri":"Linear.dds"},{"uri":"Signed.dds"}],)");
+    f.options.chartDensity=0;
+    write(f.original,doc);
+    f.create()->saveNew(f.pack);
+    auto session=cosmic::scene::Session::load(f.scene);
+    cc::RenderAssets assets(session,session.revision(),f.pack,2);
+    auto geometry=assets.geometry();
+    check(geometry.nativeTextures && geometry.nativeTextures->images.size()==3,
+          "Signed data and tangent normals shared the same native plane");
+    auto native=std::make_shared<cosmic::NativeTextures>(*geometry.nativeTextures);
+    using cosmic::FloatTexture;
+    const auto layout=[&](size_t layer,size_t map) {
+        return native->images.at(native->layers.at(layer).images[map]-1).floating;
+    };
+    check(layout(0,0)==FloatTexture::Rgba16 && layout(0,2)==FloatTexture::Rgba32 &&
+          layout(1,0)==FloatTexture::Rg32 && layout(1,2)==FloatTexture::Rgba32,
+          "Signed or half-float native plane encoding changed");
+    native->layers[1].factors.adjust[0]={.25f,-1};
+    geometry.nativeTextures=native;
+    assets.publish();
+    constexpr unsigned size=96;
+    const auto file=f.root/"Extended.exr";
+    const auto capture=cosmic::pathToUtf8(file);
+    for (auto mode:{cosmic::DebugView::Base,cosmic::DebugView::Normal}) {
+        auto options=settings(cosmic::RenderPath::Visibility,mode);
+        cosmic::Renderer renderer(cosmic::OffscreenTarget{size,size},geometry,
+                                  cosmic::standard::shaders(geometry),options);
+        cosmic::View view{};
+        view.eye={.125f,0,3};
+        view.target={.125f,0,0};
+        view.orthographicHeight=2;
+        view.verticalFovRadians=1.f;
+        view.cut=view.resetTransport=true;
+        view.lighting.sunLux=view.lighting.skyLux=0;
+        view.lighting.ev100=0;
+        check(renderer.render(view,assets.target(),capture.c_str()),"Missing linear DDS capture");
+        LinearCapture frame(file,size,size);
+        constexpr float u=-64.f/127,v=32.f/127;
+        const auto normal=.5f+.5f*glm::vec3(u,-v,std::sqrt(1-u*u-v*v));
+        float worst{};
+        unsigned samples{};
+        for (unsigned y=3;y<size-3;++y) for (unsigned x=3;x<size-3;++x) {
+            if (x+y>=size-2 && x+y<=size+2) continue;
+            const auto expected=mode==cosmic::DebugView::Normal ? normal :
+                x+y>size ? glm::vec3(.5f,0,.5f) : glm::vec3(.25f-u,0,.25f);
+            const auto delta=glm::abs(frame.rgb[y*size+x]-expected);
+            const auto error=std::max({delta.r,delta.g,delta.b});
+            if (!(error<.004f)) {
+                const auto actual=frame.rgb[y*size+x];
+                std::cerr<<"Floating texture view="<<unsigned(mode)<<" xy="<<x<<','<<y<<" expected="
+                         <<expected.r<<','<<expected.g<<','<<expected.b<<" got="
+                         <<actual.r<<','<<actual.g<<','<<actual.b<<'\n';
+                throw std::runtime_error("Linear HDR or signed DDS sampling changed");
+            }
+            worst=std::max(worst,error);
+            ++samples;
+        }
+        std::cout<<"Floating DDS view="<<unsigned(mode)<<" pixels="<<samples<<" maxLinearError="<<worst<<'\n';
+    }
+}
+
 inline void verify() {
     cosmic::Application host({.mode=cosmic::WindowMode::Offscreen});
+    floatingDds();
     charts();
     fineDetail();
 }

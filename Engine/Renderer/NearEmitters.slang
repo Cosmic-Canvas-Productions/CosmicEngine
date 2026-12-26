@@ -26,8 +26,9 @@ struct NearEmitters {
         ++count;
         reach = max(reach,2.25*source.intensityRadius.w);
     }
+    bool inRange(uint i) { return count!=0 && i>=first && i<=last; }
     bool contains(uint i,float3 p) {
-        if (count==0 || i<first || i>last) return false;
+        if (!inRange(i)) return false;
         return nearEmitter(sourceAt(i),p);
     }
 };
@@ -52,9 +53,12 @@ float3 incidentMesh(float3 p, float3 face, float3 l, NearEmitters lights) {
         }
         uint code = frontEmitter(hit,l);
         if (code == 0) return 0;
-        if (!lights.contains(code-1,p)) return 0;
+        if (!lights.inRange(code-1)) return 0;
         PointSource source = sourceAt(code-1);
-        return hitEmission(source,hit)*(through*rangeFade(source,p)*pathBeam(p,l,hit.t));
+        if (!nearEmitter(source,p)) return 0;
+        // nearEmitter excludes textured sources. They keep their
+        // original triangle and UV sampling in the regular reservoir.
+        return emittedRadiance(source)*(through*rangeFade(source,p)*pathBeam(p,l,hit.t));
     }
     return 0;
 #else

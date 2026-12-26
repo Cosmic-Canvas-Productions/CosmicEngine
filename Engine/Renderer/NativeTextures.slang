@@ -3,7 +3,8 @@
 // Matches the row order in Vulkan/NativeTextures.hpp. Each image entry
 // points at a series of (width,height,first texel,mip count) rows. A
 // texel index is local to the sRGB or linear image, including at a seam.
-// A high mip-count bit indicates two linear cells per RGBA16 sample.
+// Bit 31 marks wide samples. Bits 29..30 encode FloatTexture, so a
+// floating map bypasses the normalized color transfer even in RGB slots.
 [[vk::binding(16, 0)]] Texture2DArray<float4> nativeData;
 [[vk::binding(17, 0)]] Texture2DArray<float4> nativeColor;
 
@@ -37,7 +38,23 @@ float nativeHalo(MaterialExtras extra) {
     if ((materialFeatures&(1u<<31))==0 || (extra.flags&128u)==0) return 1;
     return asfloat(nativeDirectory[extra.first+19].w);
 }
-float4 nativeTexel(uint address, bool srgb, bool wide) {
+uint nativeWord(int4 cell) {
+    uint4 bytes=uint4(nativeData.Load(cell)*255+.5);
+    return bytes.x | (bytes.y<<8) | (bytes.z<<16) | (bytes.w<<24);
+}
+[noinline]
+float4 nativeFloatTexel(uint address,uint encoding) {
+    address*=encoding==3 ? 4u : 2u;
+    int4 cell=int4(address&1023u,(address>>10)&1023u,address>>20,0);
+    uint a=nativeWord(cell),b=nativeWord(cell+int4(1,0,0,0));
+    if (encoding==1) return float4(unpackHalf2x16ToFloat(a),unpackHalf2x16ToFloat(b));
+    if (encoding==2) return float4(asfloat(a),asfloat(b),0,1);
+    return asfloat(uint4(a,b,nativeWord(cell+int4(2,0,0,0)),nativeWord(cell+int4(3,0,0,0))));
+}
+float4 nativeTexel(uint address, bool srgb, uint layoutCode) {
+    if ((additionalMaterialFeatures&(1u<<20))!=0 && (layoutCode&3u)!=0)
+        return nativeFloatTexel(address,layoutCode&3u);
+    bool wide=layoutCode!=0;
     if (wide) address*=2u;
     int4 cell=int4(address&1023u,(address>>10)&1023u,address>>20,0);
     if (!wide) return srgb ? nativeColor.Load(cell) : nativeData.Load(cell);
@@ -57,16 +74,16 @@ float4 nativeLevel(uint4 info, float2 uv, uint bits, bool point, bool srgb, bool
     uint2 u=nativeAxis(uv.x,bits&3u,info.x,x,point);
     uint2 v=nativeAxis(uv.y,(bits>>2)&3u,info.y,y,point);
     uint2 row=info.z+v*info.x;
-    bool wide=(materialFeatures&(1u<<22))!=0 && (info.w>>31)!=0;
+    uint layoutCode=(materialFeatures&(1u<<22))!=0 ? info.w>>29 : 0u;
     if (point) {
-        float4 texel=nativeTexel(row.x+u.x,srgb,wide);
+        float4 texel=nativeTexel(row.x+u.x,srgb,layoutCode);
         if (coverage) texel.rgb*=texel.a;
         return texel;
     }
-    float4 a=nativeTexel(row.x+u.x,srgb,wide);
-    float4 b=nativeTexel(row.x+u.y,srgb,wide);
-    float4 c=nativeTexel(row.y+u.x,srgb,wide);
-    float4 d=nativeTexel(row.y+u.y,srgb,wide);
+    float4 a=nativeTexel(row.x+u.x,srgb,layoutCode);
+    float4 b=nativeTexel(row.x+u.y,srgb,layoutCode);
+    float4 c=nativeTexel(row.y+u.x,srgb,layoutCode);
+    float4 d=nativeTexel(row.y+u.y,srgb,layoutCode);
     if (coverage) {
         a.rgb*=a.a;
         b.rgb*=b.a;
@@ -91,7 +108,7 @@ float4 straightColor(float4 value,bool coverage) {
 float4 nativeSample(uint address,float2 uv,float2 tx,float2 ty,uint bits,bool srgb,bool coverage) {
     if (address==0) return float4(1);
     uint4 base=nativeDirectory[address];
-    base.w&=0x7fffffffu;
+    base.w&=0x1fffffffu;
     NativeFootprint f=nativeFootprint(base.xy,base.w,tx,ty,bits);
     uint level=uint(f.lod);
     // A single nearest sample can retain even hidden source RGB exactly.

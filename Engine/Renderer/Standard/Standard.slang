@@ -57,6 +57,10 @@ float4 materialSurface(float layer, float4 uv, float4 tx, float4 ty, MaterialExt
     // values. Independent specular RGB stays in the source UV domain.
     bool native=(materialFeatures&4u)!=0 && (extra.flags&1u)!=0;
     reflectance=0;
+    if ((materialFeatures & 1u) == 0) {
+        MapCoordinates primary = {uv.xy,tx.xy,ty.xy};
+        return surfaceLayer(layer,primary,0);
+    }
     if (native) {
         float4 value=nativeSurface(uv,tx,ty,extra,reflectance);
         if (nativeSurfaceActive(extra)) return value;
@@ -73,6 +77,7 @@ float4 materialSurface(float layer, float4 uv, float4 tx, float4 ty, MaterialExt
 }
 [noinline]
 float4 sampledLighting(float4 uv, float4 tx, float4 ty, MaterialExtras extra) {
+    if ((materialFeatures & 1u) == 0) return float4(0,0,0,1);
     if ((materialFeatures&4u)!=0 && (extra.flags&1u)!=0 &&
         (nativeMap(extra,3)!=0 || nativeMap(extra,4)!=0))
         return nativeLighting(uv,tx,ty,extra);
@@ -210,7 +215,7 @@ float visibility(float3 p, float3 normal) {
 // back faces and arbitrary ray footprints. UV density must not change
 // the strength of the perturbation.
 float3 mappedNormal(float3 n, float3 dx, float3 dy, float2 tx, float2 ty, float2 encoded,float4 authored) {
-    if ((materialFeatures&16u)!=0 && abs(authored.w)>1e-5) {
+    if ((materialAttributes&16u)!=0 && abs(authored.w)>1e-5) {
         float3 t=authored.xyz-n*dot(n,authored.xyz);
         float len=dot(t,t);
         if (len>1e-14) {

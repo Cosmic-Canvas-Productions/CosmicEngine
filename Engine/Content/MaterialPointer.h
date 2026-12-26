@@ -68,6 +68,7 @@ inline animation::TargetProperty materialPointer(yyjson_val* material,std::strin
     struct Field { std::string_view path; Target target; };
     static constexpr Field fields[]{
         {"pbrMetallicRoughness/baseColorFactor",Target::BaseColor},
+        {"extensions/COSMIC_material_maps/linearColorFactor",Target::LinearColor},
         {"pbrMetallicRoughness/roughnessFactor",Target::Roughness},
         {"pbrMetallicRoughness/metallicFactor",Target::Metallic},
         {"normalTexture/scale",Target::NormalScale},
@@ -105,6 +106,17 @@ inline animation::TargetProperty materialPointer(yyjson_val* material,std::strin
         {"extensions/KHR_materials_pbrSpecularGlossiness/glossinessFactor",Target::Glossiness},
     };
     for (const auto& field:fields) if (path==field.path) {
+        // A linear RGB multiplier overrides the normalized fallback's
+        // color channels. Its opacity still comes from the core VEC4.
+        // Bind them separately so sampler order and crossfades cannot
+        // overwrite an HDR sample with the fallback chromaticity.
+        if (field.target==Target::LinearColor)
+            require(yyjson_arr_size(yyjson_obj_get(parent,"linearColorFactor"))==3,
+                    "Missing animated linear material RGB multiplier");
+        if (field.target==Target::BaseColor || field.target==Target::DiffuseFactor) {
+            auto* maps=yyjson_obj_get(yyjson_obj_get(material,"extensions"),"COSMIC_material_maps");
+            if (yyjson_obj_get(maps,"linearColorFactor")) return Target::BaseOpacity;
+        }
         if (field.target==Target::AttenuationDistance)
             require(yyjson_is_num(yyjson_obj_get(parent,"attenuationDistance")),
                     "Infinite attenuation distance cannot be animated");

@@ -60,7 +60,7 @@ struct FrameFeatures {
     bool optics{}, captureLens{}, meter{}, software{}, atmosphere{}, defocus{}, motion{};
     RayQuality quality = RayQuality::High;
     bool deformation{}, grouped{}, localExposure{}, picking{}, offscreen{}, sharedTransport{}, textureFeedback{}, textureStreaming{}, decalHistory{};
-    bool voxelLighting{}, frameEffect{}, particles{}, clearcoat{}, opticalLayers{};
+    bool voxelLighting{}, frameEffect{}, particles{}, clearcoat{}, opticalLayers{}, surfaceLookup{};
 };
 
 // Compile once per combination of enabled passes. No swapchain handles,
@@ -69,7 +69,8 @@ class TargetBatch;
 struct Scope;
 class FrameGraph {
 public:
-    enum class Command { UploadPose, Atmosphere, Shadow, Voxelize, VoxelLighting, RayScene, TracePaths, SurfaceCapture, MediumTransport, SurfaceTransport, Cull,
+    enum class Command { UploadPose, Atmosphere, Shadow, Voxelize, VoxelLighting, RayScene, TracePaths,
+                         SurfaceCapture, MediumTransport, SurfaceLookup, SurfaceTransport, Cull,
                          Scene, Visibility, Resolve, TextureFeedback, GBuffer, DepthPyramid, Horizons,
                          Spatial, Temporal, Gather, DirectLight, ReprojectLight, Blur1, Blur2, Blur4, Blur8,
                          Lighting, FogBounds, Scatter, Integrate, ApplyFog, DecalHistory, Antialias,

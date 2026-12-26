@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstddef>
+#include <cstdio>
 #include <iostream>
 #include <stdexcept>
 
@@ -17,6 +19,23 @@ using cards::surfaceBytes;
 using cards::lightingBytes;
 using cards::groupSize;
 constexpr uint32_t dispatchWidth = 256;
+constexpr uint32_t rowsPerBatch = 2;
+// SurfaceUpdate writes the terminal hit, ray, transport and random state
+// as five complete BounceHistory records. Never quantize ray coordinates.
+constexpr VkDeviceSize pathRowBytes = 5ull*dispatchWidth*groupSize*lightingBytes;
+static_assert(groupSize == 64 && lightingBytes == 16);
+
+void publishStorage(VkCommandBuffer cmd, VkAccessFlags2 source = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT) {
+    VkMemoryBarrier2 memory{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    memory.srcStageMask = memory.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    memory.srcAccessMask = source;
+    memory.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+    VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    dependency.memoryBarrierCount = 1;
+    dependency.pMemoryBarriers = &memory;
+    vkCmdPipelineBarrier2(cmd,&dependency);
+}
+
 constexpr size_t queueEntries(size_t packets, size_t groups, size_t texels) {
     // All offsets are measured in 16-byte map entries. Reserve a
     // counter followed by one packed group/lane code per receiver.
@@ -63,7 +82,10 @@ struct Push {
     uint32_t period = 1, warmup = 0, motion = 0, links = 0;
     uint32_t lampRays = 0, movingOnly = 0, sunMotion = 0, sunHistory = 0;
     uint32_t stationary = 0, firstMobile = 0, motionCells = 0, replayOffset = 0;
+    uint32_t resolvePending = 0, pathOffset = 0, pathRows = 0;
 };
+static_assert(offsetof(Push,resolvePending) == 64 && offsetof(Push,pathOffset) == 68 &&
+              offsetof(Push,pathRows) == 72 && sizeof(Push) == 76);
 } // namespace
 
 void SurfaceCache::setQuality(RayQuality quality) {
@@ -108,16 +130,42 @@ void SurfaceCache::init(Device& device, PipelineBatch& batch, std::span<const Vk
     constexpr VkPipelineCreateFlags flags = VK_PIPELINE_CREATE_DISPATCH_BASE_BIT;
     TransportMaterials mask;
     const auto profile=mask.select(geometry,shaders,device);
+    const bool splitPaths = !shaders.surfaceLookup.empty() && !shaders.surfaceTrace.empty() &&
+                            !shaders.surfaceResolve.empty();
     if (profile) {
         // A later catalog or light may require the full shader. Own its
         // code, since the calling shader spans expire after setup.
         auto& programs=complete.emplace();
         programs.eligibility=std::move(mask);
+        programs.specialized=*profile;
         programs.captureCode.assign(shaders.surfaceCapture.begin(),shaders.surfaceCapture.end());
+        if (!shaders.surfaceLookup.empty())
+            programs.lookupCode.assign(shaders.surfaceLookup.begin(),shaders.surfaceLookup.end());
+        if (splitPaths) {
+            programs.traceCode.assign(shaders.surfaceTrace.begin(),shaders.surfaceTrace.end());
+            programs.resolveCode.assign(shaders.surfaceResolve.begin(),shaders.surfaceResolve.end());
+        }
         programs.updateCode.assign(shaders.surfaceUpdate.begin(),shaders.surfaceUpdate.end());
     }
-    batch.compute(capture, layout, shaders.surfaceCapture, "surfaceCapture", flags, profile);
-    batch.compute(update, layout, shaders.surfaceUpdate, "surfaceTransport", flags, profile);
+    batch.compute(pipelines.capture, layout, shaders.surfaceCapture, "surfaceCapture", flags, profile);
+    if (!shaders.surfaceLookup.empty())
+        batch.compute(pipelines.lookup, layout, shaders.surfaceLookup, "surfaceLookup", flags, profile);
+    if (splitPaths) {
+        batch.compute(pipelines.trace, layout, shaders.surfaceTrace, "surfaceTrace", flags, profile);
+        // Exclude the material directory at shader build time when the
+        // entire binding is resident texture arrays. Keep the general
+        // variant for additional UVs or any native material, even if a
+        // particular view's rays cannot currently hit that material.
+        const bool resident = !shaders.surfaceResidentResolve.empty() && !profile &&
+            !device.extendedMaterials && !device.nativeTextures && !device.transmissiveMaterials &&
+            !device.clearcoatMaterials && !device.nativeMaps && !device.additionalMaterialFeatures &&
+            (device.attributeFlags & ~(16u | 64u | 128u)) == 0;
+        const auto resolve = resident ? shaders.surfaceResidentResolve : shaders.surfaceResolve;
+        pipelines.residentResolve = resident;
+        batch.compute(pipelines.resolve, layout, resolve, resident ? "surfaceResidentResolve" : "surfaceResolve",
+                      flags, profile);
+    }
+    batch.compute(pipelines.update, layout, shaders.surfaceUpdate, "surfaceTransport", flags, profile);
     if (software && local && !shaders.selectReceivers.empty())
         batch.compute(selectReceivers, layout, shaders.selectReceivers, "selectReceivers", flags);
     else if (!software && local && geometry.deformation && !shaders.selectMotion.empty() &&
@@ -199,13 +247,35 @@ void SurfaceCache::reserve(Device& device, std::span<const Draw> draws, std::spa
     const auto attributes = VkDeviceSize(next.capacity)*(surfaceBytes+(next.linkOffset ? cards::maskBytes : 0u)+tail);
     const auto history = VkDeviceSize(next.capacity)*lightingBytes;
     auto replacement = std::make_unique<SurfaceAllocation>(device);
+    // Preserve all resident receivers and visibility data. A hard device
+    // limit also reserves headroom for required mappings and other passes.
+    if (pipelines.trace && pipelines.resolve && !device.allocationLimit) {
+        const auto spare = std::min<VkDeviceSize>(device.maxStorageRange-history,
+                                                  (budget-attributes-2*history)/2);
+        const auto wanted = next.capacity <= dispatchWidth*groupSize ? 1u : rowsPerBatch;
+        replacement->pathRows = uint32_t(std::min<VkDeviceSize>(wanted,spare/pathRowBytes));
+    }
     auto fallback = [&] {
         replacement.reset();
         reserve(device,draws,materials,false,false);
     };
     try {
         device.localBuffer(replacement->surfaces,attributes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-        for (auto& b : replacement->lighting) device.localBuffer(b,history,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        for (;;) {
+            try {
+                const auto bytes = history + replacement->pathRows*pathRowBytes;
+                for (auto& b : replacement->lighting) device.localBuffer(b,bytes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+                break;
+            } catch (const AllocationLimitExceeded&) {
+                if (!replacement->pathRows) throw;
+            } catch (const VulkanMemoryError&) {
+                if (!replacement->pathRows) throw;
+            }
+            // Either allocation can fail. Retry both at their required
+            // size before falling back to fewer optional capture features.
+            for (auto& b : replacement->lighting) device.destroy(b);
+            replacement->pathRows = 0;
+        }
     } catch (const AllocationLimitExceeded&) {
         if (!offset && !next.stationaryOffset) throw;
         return fallback();
@@ -223,9 +293,10 @@ void SurfaceCache::reserve(Device& device, std::span<const Draw> draws, std::spa
     replayOffset = offset;
     stationaryOffset = next.stationaryOffset;
     recapture = true;
+    const auto historyBytes = 2*(history + storage->pathRows*pathRowBytes);
     std::cout << "Surface cache: " << pages << " pages, " << samples << " mesh samples, "
               << capacity << " instance texels, "
-              << (attributes+2*history+atlasBytes)/1048576.0 << " MiB, " << requested << " requested"
+              << (attributes+historyBytes+atlasBytes)/1048576.0 << " MiB, " << requested << " requested"
               << (stationaryOffset ? ", stationary lights" : offset ? ", mesh shadow replay" : "") << '\n';
 }
 
@@ -493,17 +564,24 @@ void SurfaceCache::refreshMaterials(std::span<const TexturePatch> patches) noexc
 void SurfaceCache::prepare(Device& device, SurfaceFrame& frame, VkDescriptorSet set, const RenderScene& scene,
                            std::span<const Draw> draws, const Lighting& lights, const Fog& layer,
                            const streaming::TextureQueue* textures, const LightState* motionHistory, bool heldView) {
+    const auto priorGeneration = generation;
     frame.fullMaterials=complete && !complete->eligibility.accepts(scene,lights.points);
+    const bool firstComplete = frame.fullMaterials && !complete->pipelines.update;
     if (frame.fullMaterials) {
-        // Compile at most one complete pair. Keep both pairs alive for
+        // Compile at most one complete set. Keep both sets alive for
         // other in-flight cameras, including when a projector changes.
         const auto ensure=[&](VkPipeline& pipeline,std::vector<uint32_t>& code) {
             if (pipeline) return;
             pipeline=device.computePipeline(layout,code,VK_PIPELINE_CREATE_DISPATCH_BASE_BIT);
             std::vector<uint32_t>().swap(code);
         };
-        ensure(complete->capture,complete->captureCode);
-        ensure(complete->update,complete->updateCode);
+        ensure(complete->pipelines.capture,complete->captureCode);
+        if (hasLookup()) ensure(complete->pipelines.lookup,complete->lookupCode);
+        if (pipelines.trace && pipelines.resolve) {
+            ensure(complete->pipelines.trace,complete->traceCode);
+            ensure(complete->pipelines.resolve,complete->resolveCode);
+        }
+        ensure(complete->pipelines.update,complete->updateCode);
     }
     // Compare against the last successful cache submission, even when the
     // application has used the path tracer or skipped a frame since then.
@@ -645,6 +723,17 @@ void SurfaceCache::prepare(Device& device, SurfaceFrame& frame, VkDescriptorSet 
               "Reset surface selection count");
     }
     frame.generation = generation;
+    if (generation != priorGeneration || firstComplete) {
+        const bool specialized = complete && !frame.fullMaterials;
+        const auto& profile = specialized ? complete->specialized : static_cast<const RenderProfile&>(device);
+        std::cout << "Surface transport: " << (hasLookup() ? "lookup and resolve" : "single pass")
+                  << ", " << (specialized ? "specialized" : complete ? "expanded" : "full")
+                  << " materials, maps " << profile.nativeMaps << ", attributes " << profile.attributeFlags
+                  << ", additional " << profile.additionalMaterialFeatures
+                  << ", path rows " << storage->pathRows
+                  << (storage->pathRows && pipelines.residentResolve ? ", resident arrays" : "")
+                  << ", " << frame.groups << " groups, " << frame.texels << " active, " << frame.posed << " posed\n";
+    }
     const auto paths = period == 8 ? 4u : period == 4 ? 8u : 0u;
     // A rigid-only edit is not a new pose. Resolve affected characters
     // immediately, without carrying the previous blocker into the estimate.
@@ -658,9 +747,12 @@ void SurfaceCache::prepare(Device& device, SurfaceFrame& frame, VkDescriptorSet 
 }
 
 void SurfaceCache::reuse(Device& device, SurfaceFrame& frame, VkDescriptorSet set, const RenderScene& scene,
-                         std::span<const Draw> draws) {
+                         std::span<const Draw> draws, const Lighting& lighting) {
     if (!storage || !captured.canTrackPoses(scene) || revision != scene.worldRevision())
         throw std::logic_error("Shared transport requires the same world snapshot");
+    // Sharing a transport result does not imply sharing a camera's
+    // projectors. Check this view before selecting the gather programs.
+    frame.fullMaterials=complete && !complete->eligibility.accepts(scene,lighting.points);
     // This view only reads transport. It never writes a selection list.
     frame.sunCells = 0;
     if (frame.generation != generation || frame.sceneId != scene.id() || frame.revision != scene.worldRevision())
@@ -719,7 +811,8 @@ void SurfaceCache::recordMedium(VkCommandBuffer cmd, std::span<const VkDescripto
 }
 
 void SurfaceCache::record(VkCommandBuffer cmd, const SurfaceFrame& frame, std::span<const VkDescriptorSet> sets,
-                          bool capturePass) const {
+                          Pass pass) const {
+    const bool capturePass = pass == Pass::Capture;
     if (!frame.groups || (capturePass && !recapture && !settle)) return;
     Push push{frame.packets, frame.groups, iteration(),
               uint32_t(illumination.local.size()),period,warmup,
@@ -784,19 +877,57 @@ void SurfaceCache::record(VkCommandBuffer cmd, const SurfaceFrame& frame, std::s
         push.motion |= 512u;
         push.links &= ~2u; // Projection clipping already ran during selection.
     }
-    const auto pipeline=frame.fullMaterials ? (capturePass ? complete->capture : complete->update) :
-                                              (capturePass ? capture : update);
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+    const auto& stages = frame.fullMaterials ? complete->pipelines : pipelines;
+    const auto pipeline = capturePass ? stages.capture : pass == Pass::Lookup ? stages.lookup : stages.update;
+    push.resolvePending = uint32_t(pass == Pass::Transport && hasLookup());
+    if (push.resolvePending && stages.trace && stages.resolve && storage && storage->pathRows) {
+        push.pathOffset = capacity;
+        push.pathRows = storage->pathRows;
+    }
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, uint32_t(sets.size()), sets.data(), 0, nullptr);
     vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
     const uint32_t rows = (push.groups + dispatchWidth - 1) / dispatchWidth;
+    if (push.pathRows) {
+        // Absolute IDs keep the sample sequence independent of batching.
+        // The scratch suffix wraps once per batch. Finish every read of
+        // the previous paths before the next trace can reuse those rows.
+        for (uint32_t y=0;y<rows;y+=push.pathRows) {
+            const auto count = std::min(rows-y,push.pathRows);
+            if (y) publishStorage(cmd,VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+            auto& faults = storage->owner.faults;
+            const auto mark = [&](const char* stage) {
+                if (!faults.checkpoints()) return;
+                char name[64];
+                std::snprintf(name,sizeof(name),"cosmic.surface.%s rows %u-%u",stage,y,y+count-1);
+                faults.mark(cmd,name);
+            };
+            mark("trace");
+            vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,stages.trace);
+            vkCmdDispatchBase(cmd,0,y,0,dispatchWidth,count,1);
+            publishStorage(cmd);
+            mark("resolve");
+            vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,stages.resolve);
+            vkCmdDispatchBase(cmd,0,y,0,dispatchWidth,count,1);
+        }
+        // The path shaders publish incident light independently. Reuse
+        // the lookup program to combine the two sides and finish history
+        // after every exceptional hit is complete. This branch of lookup
+        // consumes the stored radiance without tracing another ray.
+        publishStorage(cmd);
+        auto& faults = storage->owner.faults;
+        if (faults.checkpoints()) faults.mark(cmd,"cosmic.surface.combine");
+        vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,stages.lookup);
+        for (uint32_t y=0;y<rows;y+=rowsPerBatch)
+            vkCmdDispatchBase(cmd,0,y,0,dispatchWidth,std::min(rows-y,rowsPerBatch),1);
+        return;
+    }
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
     // Even hardware ray queries can trace millions of paths on a fresh
     // scene. Bound each dispatch in both backends. The shaders index
     // disjoint groups by absolute group ID, preserving every receiver,
     // replay offset and sample seed. The selection barrier below still
     // applies to the complete set of batches before capture starts.
     const auto dispatchRows=[cmd](uint32_t count) {
-        constexpr uint32_t rowsPerBatch=2; // 32,768 receivers at 64 lanes.
         for (uint32_t y=0;y<count;y+=rowsPerBatch)
             vkCmdDispatchBase(cmd,0,y,0,dispatchWidth,std::min(count-y,rowsPerBatch),1);
     };
@@ -806,14 +937,7 @@ void SurfaceCache::record(VkCommandBuffer cmd, const SurfaceFrame& frame, std::s
         // Selection writes to the mapping tail or the bounce output.
         // Consume each list only after selection finishes and keep
         // recapture from replacing positions before they have been read.
-        VkMemoryBarrier2 memory{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
-        memory.srcStageMask = memory.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-        memory.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
-        memory.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
-        VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-        dependency.memoryBarrierCount = 1;
-        dependency.pMemoryBarriers = &memory;
-        vkCmdPipelineBarrier2(cmd,&dependency);
+        publishStorage(cmd);
         vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline);
     }
     dispatchRows(rows);
@@ -853,11 +977,16 @@ void SurfaceCache::destroy(Device& device) {
     device.destroy(medium);
     vkDestroyPipeline(device.handle, selectReceivers, nullptr);
     vkDestroyPipeline(device.handle, probeUpdate, nullptr);
-    vkDestroyPipeline(device.handle, capture, nullptr);
-    vkDestroyPipeline(device.handle, update, nullptr);
+    const auto release = [&](const Pipelines& stages) {
+        vkDestroyPipeline(device.handle, stages.capture, nullptr);
+        vkDestroyPipeline(device.handle, stages.lookup, nullptr);
+        vkDestroyPipeline(device.handle, stages.trace, nullptr);
+        vkDestroyPipeline(device.handle, stages.resolve, nullptr);
+        vkDestroyPipeline(device.handle, stages.update, nullptr);
+    };
+    release(pipelines);
     if (complete) {
-        vkDestroyPipeline(device.handle,complete->capture,nullptr);
-        vkDestroyPipeline(device.handle,complete->update,nullptr);
+        release(complete->pipelines);
         complete.reset();
     }
     vkDestroyPipelineLayout(device.handle, layout, nullptr);

@@ -777,6 +777,14 @@ void materialChannels(const FbxMaterialSource& item,const ufbx_anim& anim,const 
             else transfer(lane,CurveResponse::Direct,weight,0);
         }
         if (diffuse) {
+            if (item.linearFallback) {
+                // RGB can exceed glTF's unit range. Place those curves
+                // on the linear extension and retain normalized RGB on
+                // the standard VEC4 when it carries an opacity curve.
+                if (rgb || strength) emit("extensions/COSMIC_material_maps/linearColorFactor",clip);
+                if (!alpha) return;
+                for (size_t i=0;i<3;++i) clip.drivers[i]=constant((*item.linearFallback)[i]);
+            }
             auto& lane=clip.drivers.emplace_back(alpha ? alpha->drivers.front() : constant(item.alpha));
             if (alpha && item.transparent) transfer(lane,CurveResponse::Direct,-1,1);
         }
@@ -785,14 +793,14 @@ void materialChannels(const FbxMaterialSource& item,const ufbx_anim& anim,const 
     const auto weight=[](const ufbx_material_map& factor) {
         return factor.has_value ? double(factor.value_real) : 1.;
     };
-    tint(item.color,item.intensity,item.base,weight(m.pbr.base_factor),
+    tint(item.color,item.intensity,item.base,item.baseWeight,
          item.specGloss ? spec+"diffuseFactor" : pbr+"baseColorFactor",true);
     if (!item.unlit) {
         const auto channel=[&](const char* key,const char* path,uint32_t width=1) {
             if (const auto input=read(key,width)) emit(path,*input);
         };
         if (item.absolute)
-            tint(item.specular,item.reflectivity,item.reflection,item.phong ? weight(m.fbx.specular_factor) : 1.,
+            tint(item.specular,item.reflectivity,item.reflection,item.reflectionWeight,
                  item.specGloss ? spec+"specularFactor" : "extensions/KHR_materials_specular/specularColorFactor",false);
         else {
             channel(item.specular,"extensions/KHR_materials_specular/specularColorFactor",3);
@@ -947,6 +955,48 @@ double fbxColorScale(const ufbx_scene& source,const ufbx_element& provider,const
     return std::ldexp(1.,exponent-int(fraction==.5));
 }
 
+// Choose the RGB binding for the whole material before writing any
+// take. Even a take boundary can fall between keys, so an envelope of
+// the key values alone cannot establish that the sampler fits [0,1].
+bool fbxExtendedTint(const ufbx_scene& source,const ufbx_element& provider,const char* key,uint32_t width) {
+    if (!key) return false;
+    AppliedProperties links;
+    const auto [element,name]=driverProperty(provider,key,links);
+    const auto unbounded=[](ufbx_extrapolation end) {
+        return end.mode==UFBX_EXTRAPOLATION_SLOPE || end.mode==UFBX_EXTRAPOLATION_REPEAT_RELATIVE;
+    };
+    for (const auto* stack:source.anim_stacks) {
+        if (!stack->layers.count) continue;
+        const auto& layers=stack->anim->layers;
+        for (size_t i=0;i<layers.count;++i) {
+            const auto* layer=layers.data[i];
+            const auto* prop=ufbx_find_anim_prop(layer,element,name.c_str());
+            if (!prop || !prop->anim_value) continue;
+            // The first layer replaces the rest value. Ordinary opacity
+            // blends stay within their inputs. Sums and composed vector
+            // drivers have no such guarantee, even with unit keys.
+            if (i && layer->blended && (layer->additive || name==UFBX_Lcl_Rotation || name==UFBX_Lcl_Scaling))
+                return true;
+            const auto& value=*prop->anim_value;
+            for (uint32_t lane=0;lane<width;++lane) {
+                if (value.default_value.v[lane]>1.) return true;
+                const auto* curve=value.curves[lane];
+                if (!curve) continue;
+                if (unbounded(curve->pre_extrapolation) || unbounded(curve->post_extrapolation)) return true;
+                const ufbx_keyframe* prior=nullptr;
+                for (const auto& k:curve->keyframes) {
+                    if (k.value>1.) return true;
+                    if (prior && prior->interpolation==UFBX_INTERPOLATION_CUBIC && k.time>prior->time &&
+                        animation::rangeOfCubic(prior->value,prior->value+prior->right.dy,
+                                                k.value-k.left.dy,k.value).second>1.) return true;
+                    prior=&k;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 bool hasFbxGeometryTransform(const ufbx_node& node) {
     if (node.has_geometry_transform) return true;
     for (auto* key:{geometricTranslation,geometricRotation,geometricScaling}) {
@@ -991,8 +1041,14 @@ FbxMaterialSource fbxMaterialSource(const ufbx_material& m,uint32_t index) {
         return p && (p->flags&(UFBX_PROP_FLAG_CONNECTED|UFBX_PROP_FLAG_ANIMATED)) ? p->name.data : nullptr;
     };
     switch (m.shader_type) {
+    case UFBX_SHADER_BLENDER_PHONG:
+        // The Principled mapping omits legacy weights and reflectance.
+        // Explicit FBX drivers on those properties still belong to the
+        // material, independently of any connected image and its UVs.
+        t.metal=field("ReflectionFactor");
+        [[fallthrough]];
     case UFBX_SHADER_FBX_PHONG:
-        t.phong=true;
+        t.phong=m.shader_type==UFBX_SHADER_FBX_PHONG;
         t.specular=field("SpecularColor","Specular");
         t.reflectivity=field("SpecularFactor");
         t.finish=field("ShininessExponent","Shininess");
@@ -1004,15 +1060,6 @@ FbxMaterialSource fbxMaterialSource(const ufbx_material& m,uint32_t index) {
         t.transparent=true;
         t.emission=field("EmissiveColor","Emissive");
         t.power=field("EmissiveFactor");
-        break;
-    case UFBX_SHADER_BLENDER_PHONG:
-        t.color=field("DiffuseColor");
-        t.opacity=field("TransparencyFactor");
-        t.transparent=true;
-        t.emission=field("EmissiveColor");
-        t.power=field("EmissiveFactor");
-        t.finish=field("ShininessExponent","Shininess");
-        t.metal=field("ReflectionFactor");
         break;
     case UFBX_SHADER_OSL_STANDARD_SURFACE:
     case UFBX_SHADER_ARNOLD_STANDARD_SURFACE: {

@@ -9,7 +9,7 @@ namespace Cosmic.Studio;
 internal readonly record struct PreviewStep(uint Op,uint Sampler,uint Image,uint Width,uint Height,
     float Opacity,SourceAffine Affine);
 
-internal sealed record OpacityPreview(PreviewStep[] Steps,SourceTransform[] Mappings,ushort[] Pixels,
+internal sealed record OpacityPreview(PreviewStep[] Steps,SourceTransform[] Mappings,ushort[] Pixels,float[] Linear,
     uint Count,int Side,ScalarTexture Mask,float Bias,float Gain)
 {
     internal static OpacityPreview? Create(SourceMaterial? source,IReadOnlyDictionary<string,GraphMap> maps,
@@ -46,16 +46,21 @@ internal sealed record OpacityPreview(PreviewStep[] Steps,SourceTransform[] Mapp
             }
         if (steps.Count==0) Primary();
         int stride=checked(side*side*4);
-        long bytes=2L*stride*(images.Count+1);
+        bool floating=images.Keys.Any(key=>maps[key.Map].Floating);
+        long bytes=(floating ? 4L : 2L)*stride*(images.Count+1);
         if (bytes>GraphLibrary.MapLimit || (long)stride*images.Count>Array.MaxLength)
             throw new InvalidDataException("This opacity preview exceeds the available image working memory.");
-        var pixels=GC.AllocateUninitializedArray<ushort>(checked(stride*images.Count));
+        int components=checked(stride*images.Count);
+        ushort[] pixels=floating ? [] : GC.AllocateUninitializedArray<ushort>(components);
+        float[] linear=floating ? GC.AllocateUninitializedArray<float>(components) : [];
         foreach (var (key,index) in images)
         {
             cancel.ThrowIfCancellationRequested();
-            maps[key.Map].ReadBytes(bytes=>Host.MaterialInput16(bytes,side,key.Sampling,true,false))
-                .CopyTo(pixels,index*stride);
+            if (floating) maps[key.Map].ReadBytes(bytes=>Host.MaterialInputFloat(bytes,side,key.Sampling,true,false))
+                .CopyTo(linear,index*stride);
+            else maps[key.Map].ReadBytes(bytes=>Host.MaterialInput16(bytes,side,key.Sampling,true,false))
+                    .CopyTo(pixels,index*stride);
         }
-        return new([..steps],source.Mappings?.Inputs??[],pixels,(uint)images.Count,side,mask,bias,gain);
+        return new([..steps],source.Mappings?.Inputs??[],pixels,linear,(uint)images.Count,side,mask,bias,gain);
     }
 }

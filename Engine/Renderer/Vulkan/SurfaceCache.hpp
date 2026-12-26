@@ -23,6 +23,8 @@ struct SurfaceAllocation {
     uint64_t lastReader{};
     Buffer surfaces;
     std::array<Buffer,2> lighting{};
+    // Both histories have the same optional transport scratch suffix.
+    uint32_t pathRows{};
 };
 
 struct SurfaceFrame {
@@ -47,10 +49,15 @@ public:
     // Bind this tick's completed solution to another camera. Keep
     // mapping storage separate because those slots have distinct fences.
     void reuse(Device& device, SurfaceFrame& frame, VkDescriptorSet set, const RenderScene& scene,
-               std::span<const Draw> draws);
+               std::span<const Draw> draws, const Lighting& lighting);
+    std::optional<RenderProfile> gatherProfile(const RayShaders& shaders) const {
+        if (complete && shaders.gatherMaterialMask) return complete->specialized;
+        return {};
+    }
     void recordMedium(VkCommandBuffer cmd, std::span<const VkDescriptorSet> sets) const;
+    enum class Pass { Capture, Lookup, Transport };
     void record(VkCommandBuffer cmd, const SurfaceFrame& frame, std::span<const VkDescriptorSet> sets,
-                bool capture) const;
+                Pass pass) const;
     // Every camera using the cache reads its current generation, even
     // when another camera was responsible for the transport update.
     void readBy(uint64_t submission) noexcept { storage->lastReader = submission; }
@@ -58,7 +65,8 @@ public:
     void completeThrough(uint64_t submission);
     void submitted(const RenderScene& scene, const SurfaceFrame& frame, SceneStats& stats);
     void destroy(Device& device);
-    explicit operator bool() const { return update != VK_NULL_HANDLE; }
+    explicit operator bool() const { return pipelines.update != VK_NULL_HANDLE; }
+    bool hasLookup() const { return pipelines.lookup != VK_NULL_HANDLE; }
     VkBuffer surfaceBuffer() const { return storage ? storage->surfaces.handle : VK_NULL_HANDLE; }
     VkBuffer mediumBuffer() const { return medium.handle; }
     VkBuffer output() const { return storage ? storage->lighting[write].handle : VK_NULL_HANDLE; }
@@ -83,11 +91,16 @@ private:
              const cards::Changes& changes, const streaming::TextureQueue* textures, bool reserveQueue,
              bool heldView, Mapping mode);
     VkPipelineLayout layout{};
-    VkPipeline capture{}, update{}, probeUpdate{}, selectReceivers{};
+    VkPipeline probeUpdate{}, selectReceivers{};
+    struct Pipelines {
+        VkPipeline capture{}, lookup{}, update{}, trace{}, resolve{};
+        bool residentResolve{};
+    } pipelines;
     struct CompletePrograms {
         TransportMaterials eligibility;
-        std::vector<uint32_t> captureCode, updateCode;
-        VkPipeline capture{}, update{};
+        RenderProfile specialized;
+        std::vector<uint32_t> captureCode, lookupCode, updateCode, traceCode, resolveCode;
+        Pipelines pipelines;
     };
     std::optional<CompletePrograms> complete;
     std::vector<SurfaceAtlas::Range> ranges;

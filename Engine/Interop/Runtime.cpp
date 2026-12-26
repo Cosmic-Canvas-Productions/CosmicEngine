@@ -1021,10 +1021,10 @@ int32_t cosmic_studio_surface_specular(const CosmicViewSource* source,uint64_t m
         const uint8_t* reflectance,const CosmicMaterialChannels* channels,uint32_t channelBytes) {
     return protect([&] {
         static_assert(sizeof(CosmicMaterialPreview)==sizeof(CosmicMaterialChannels)+sizeof(uint32_t));
-        // Accept the original opacity prefix without reading the added
-        // independent-alpha tail beyond a previous caller's allocation.
+        // Accept both earlier prefixes without reading an added tail
+        // beyond a previous caller's allocation.
         CosmicOpacityPreview parameters{};
-        const auto* opacity=channelBytes==sizeof(parameters) ||
+        const auto* opacity=channelBytes==sizeof(parameters) || channelBytes==offsetof(CosmicOpacityPreview,linear) ||
             channelBytes==offsetof(CosmicOpacityPreview,independent) ? &parameters : nullptr;
         const bool extended=opacity || channelBytes==sizeof(CosmicMaterialPreview);
         require(data && profileBytes==sizeof(*data) && channels && (extended || channelBytes==sizeof(*channels)),
@@ -1310,9 +1310,15 @@ int32_t cosmic_studio_material_extent_v2(const uint8_t* encoded,uint32_t bytes,
 
 int32_t cosmic_studio_material_extent_v3(const uint8_t* encoded,uint32_t bytes,
         uint32_t* width,uint32_t* height,uint32_t* format,uint32_t* componentBits,uint32_t* redGreen) {
+    uint32_t floating{};
+    return cosmic_studio_material_extent_v4(encoded,bytes,width,height,format,componentBits,redGreen,&floating);
+}
+
+int32_t cosmic_studio_material_extent_v4(const uint8_t* encoded,uint32_t bytes,
+        uint32_t* width,uint32_t* height,uint32_t* format,uint32_t* componentBits,uint32_t* redGreen,uint32_t* floating) {
     return protect([&] {
-        require(encoded && bytes && bytes<=content::detail::maxImage && width && height && format && componentBits && redGreen,
-                "Invalid material image metadata request");
+        require(encoded && bytes && bytes<=content::detail::maxImage && width && height && format &&
+                componentBits && redGreen && floating,"Invalid material image metadata request");
         const std::span<const uint8_t> data(encoded,bytes);
         const auto codec=content::detail::textureFormat(data);
         require(codec!=content::detail::TextureFormat::Unknown,"Unknown material texture encoding");
@@ -1321,8 +1327,10 @@ int32_t cosmic_studio_material_extent_v3(const uint8_t* encoded,uint32_t bytes,
         *height=info.second;
         *format=uint32_t(codec);
         const auto layout=content::detail::imageLayout(data);
-        *componentBits=layout.wide ? 16 : 8;
+        *componentBits=layout.floating==FloatTexture::Rg32 || layout.floating==FloatTexture::Rgba32
+            ? 32 : layout.wide ? 16 : 8;
         *redGreen=uint32_t(layout.redGreen);
+        *floating=uint32_t(layout.floating!=FloatTexture::None);
     });
 }
 
@@ -1368,6 +1376,20 @@ int32_t cosmic_studio_material_input16_v2(const uint8_t* encoded,uint32_t bytes,
                 side && side<=content::ImportOptions::maximumTextureSize && rgba && components==side*side*4,"Invalid 16-bit material input request");
         content::detail::decodeTexture16({encoded,bytes},{rgba,components},side,side,(flags&1)!=0,(flags&2)!=0,
                                          *std::pmr::new_delete_resource(),{},sampling,{affine,affine ? 6u : 0u},(flags&4)!=0);
+    });
+}
+
+int32_t cosmic_studio_material_input_float(const uint8_t* encoded,uint32_t bytes,uint32_t sampler,
+        uint32_t flags,uint32_t side,float* rgba,uint32_t components,const float* affine) {
+    return protect([&] {
+        TextureSampler sampling;
+        sampling.bits=sampler;
+        require(encoded && bytes && bytes<=content::detail::maxImage && sampling.valid() && flags<=7 &&
+                side && side<=content::ImportOptions::maximumTextureSize && rgba && components==side*side*4,
+                "Invalid floating material input request");
+        content::detail::decodeTextureFloat({encoded,bytes},{rgba,components},side,side,(flags&1)!=0,(flags&2)!=0,
+                                            *std::pmr::new_delete_resource(),{},sampling,
+                                            {affine,affine ? 6u : 0u},(flags&4)!=0);
     });
 }
 

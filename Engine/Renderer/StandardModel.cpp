@@ -68,8 +68,6 @@ Model::Model(std::span<const MeshSource> sources, std::span<const TextureLayer> 
         if (m.parameters.y==float(MaterialKind::opaque) && (optics.mask&MaterialOptics::diffuseBit))
             m.diffuseTransmission=true;
     }
-    opaqueOnly = std::ranges::none_of(materials,&SceneMaterial::needsCoverageTest);
-    thinSheets = std::ranges::any_of(materials,&SceneMaterial::pairedLighting);
     colorSize = detail ? textures.residentSide : layers[0].color.size;
     surfaceSize = detail ? textures.residentSide : layers[0].surface.size;
     if (detail && (!mips::contains(detail->colorSide,colorSize) || !mips::contains(detail->surfaceSide,surfaceSize)))
@@ -242,13 +240,8 @@ Geometry Model::geometry(const Environment* sky) const & {
     result.vertexTangents=vertexTangents;
     result.uvRanges=uvRanges;
     result.additionalUV=additionalUV;
-    result.alphaTests=std::ranges::any_of(materials,[](const auto& m){return m.animatedCutoff || m.alphaCutoff>0;});
-    result.singleSided=std::ranges::any_of(materials,&SceneMaterial::frontOnly);
     result.nativeTextures=native;
-    if (native) result.surfaceMaterials=Geometry::SurfaceMaterials::collect(materials,native->layers.size());
-    result.extendedMaterials=native || std::ranges::any_of(materials,&SceneMaterial::extended);
-    result.transmissiveMaterials=std::ranges::any_of(materials,&SceneMaterial::transmission);
-    result.prewarmOverlays=std::ranges::any_of(materials,&SceneMaterial::usesBlendPipeline);
+    result.configureMaterials(materials);
     if (!lighting.empty()) result.lighting={lightingSize,lighting};
     result.textures=detail;
     if (!atlas.ranges.empty()) result.surfaces = &atlas;
@@ -256,8 +249,6 @@ Geometry Model::geometry(const Environment* sky) const & {
     if (!result.backgroundOnly)
         result.softwareGeometry = [this] { return TriangleHierarchy::build(vertices,indices,primitives); };
     result.library = library;
-    result.opaqueQueries = opaqueOnly;
-    result.thinSheets = thinSheets;
     result.angularEmitters = angularEmitters;
     result.rayPrimitives = primitives;
     return result;

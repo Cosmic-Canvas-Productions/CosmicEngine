@@ -30,12 +30,12 @@ struct Sponza {
                     cosmic::ThinPane pane = {}, uint32_t layers = 1, float decalOpacity = 0.55f,
                     sponza::GardenOptions garden = {}, bool wind = false,
                     uint32_t budgetMiB = 0, uint32_t uploadKiB = 2048, bool bc7 = false, uint32_t halfMiB = 0);
-    cosmic::Geometry geometry() const;
+    cosmic::Geometry geometry(const cosmic::RenderScene& world) const;
     static std::vector<cosmic::PointLight> lamps(cosmic::RenderScene& scene);
 
 private:
     size_t baseVertices{}, baseIndices{}, basePrimitives{};
-    bool textiles{}, thinSheets{}, angularEmitters{};
+    bool angularEmitters{};
     std::vector<cosmic::MeshPrimitive> primitives;
 };
 

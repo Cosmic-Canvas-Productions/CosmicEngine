@@ -10,6 +10,15 @@
 
 namespace cosmic::vk {
 
+// Bit 20 of additionalMaterialFeatures enables linear signed and HDR
+// unpacking. Ordinary geometry never needs the extra texture reads.
+inline constexpr uint32_t floatTextureFeature=1u<<20;
+inline uint32_t floatTextureFeatures(const NativeTextures& textures) noexcept {
+    return std::ranges::any_of(textures.images,[](const auto& image) {
+        return image.floating!=FloatTexture::None;
+    }) ? floatTextureFeature : 0u;
+}
+
 // Bits 16..19 of additionalMaterialFeatures mirror the four call sites
 // in NativeTextures.slang. Constant adjustments and filtering do not
 // require a layered expression interpreter in any shader.
@@ -154,16 +163,18 @@ public:
             throw std::invalid_argument("Invalid native image count");
         directory.resize(size_t(layers)*layerRows,glm::uvec4{0});
         offsets.resize(source.images.size()+1);
-        // Keep 16-bit components in adjacent pairs of linear RGBA8 cells.
-        // Allocate these first so every pair starts at an even address.
-        for (bool wide:{true,false}) for (size_t i=0;i<source.images.size();++i) {
+        // Pack by descending cell count. Two- and four-cell samples
+        // stay aligned and never cross a row or a page.
+        for (uint32_t stride:{4u,2u,1u}) for (size_t i=0;i<source.images.size();++i) {
             const auto& image=source.images[i];
-            if (wide!=image.wide) continue;
-            const uint32_t stride=wide ? 2u : 1u;
+            if (stride!=image.cells()) continue;
+            if (image.floating>FloatTexture::Rgba32 || (image.floating!=FloatTexture::None && !image.wide))
+                throw std::invalid_argument("Invalid native floating texture layout");
+            const auto flags=(image.wide ? 0x80000000u : 0u)|(uint32_t(image.floating)<<29);
             uint32_t w=image.width,h=image.height;
             if (!w || !h || w>16384 || h>16384 || uint64_t(w)*h>64u*1024u*1024u || !image.decode)
                 throw std::invalid_argument("Invalid native texture source");
-            auto& plane=*planes[image.srgb && !wide ? 1 : 0];
+            auto& plane=*planes[image.srgb && !image.wide ? 1 : 0];
             const auto first=plane.texels;
             const auto levels=uint32_t(std::bit_width(std::max(w,h)));
             if ((directory.size()+levels)*sizeof(glm::uvec4)>storageRange)
@@ -172,7 +183,7 @@ public:
             for (uint32_t m=0;m<levels;++m) {
                 if (plane.texels+uint64_t(w)*h*stride>uint64_t(std::min(4096u,maxPages))*pageTexels)
                     throw std::length_error("Native texture pages exceed the device array limit");
-                directory.emplace_back(w,h,uint32_t(plane.texels/stride),levels|(wide ? 0x80000000u : 0u));
+                directory.emplace_back(w,h,uint32_t(plane.texels/stride),levels|flags);
                 plane.texels+=uint64_t(w)*h*stride;
                 w=std::max(1u,w>>1);
                 h=std::max(1u,h>>1);

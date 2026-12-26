@@ -31,9 +31,8 @@ Scene reference(const fs::path& path) {
     options.target_axes=ufbx_axes_right_handed_y_up;
     options.use_blender_pbr_material=true;
     Scene result(ufbx_load_memory(bytes.data(),bytes.size(),&options,nullptr),ufbx_free_scene);
-    if (!result || result->anim_stacks.count!=1 || result->materials.count!=1 ||
-        !result->materials.data[0]->pbr.base_color.texture)
-        throw std::runtime_error("Missing source material, texture or animation");
+    if (!result || !result->anim_stacks.count || result->materials.count!=1)
+        throw std::runtime_error("Missing source material or animation");
     return result;
 }
 struct Report {
@@ -87,13 +86,15 @@ void verifyLayerRows(const cosmic::NativeTextures& textures,uint32_t slot,const 
         throw std::runtime_error("Inconsistent texture pose count");
 }
 
-void verify(const ufbx_scene& source,const cc::Character& asset,Report& report,std::string_view policy) {
+void verify(const ufbx_scene& source,const cc::Character& asset,Report& report,std::string_view policy,
+            uint32_t clip) {
     const bool directLayer=policy=="direct";
     const auto matte=directLayer ? std::string_view{} : policy;
-    if (asset.rig().clips().size()!=1 || asset.parts().size()!=1) throw std::runtime_error("Missing source or clip");
+    if (asset.rig().clips().size()!=source.anim_stacks.count || asset.parts().size()!=1)
+        throw std::runtime_error("Missing source or clip");
     cc::CharacterView view(asset);
     view.add();
-    const auto* take=source.anim_stacks.data[0]->anim;
+    const auto* take=source.anim_stacks.data[clip]->anim;
     const auto duration=take->time_end-take->time_begin;
     // ufbx 0.23.0 collapses the transform of a UV-swapped texture.
     // Evaluate the control placement independently with that one flag
@@ -114,12 +115,25 @@ void verify(const ufbx_scene& source,const cc::Character& asset,Report& report,s
     const auto& author=*source.materials.data[0];
     const bool blender=author.shader_type==UFBX_SHADER_BLENDER_PHONG;
     const bool separate=matte=="separate" || matte=="separate-opaque";
-    const bool scalarAlpha=matte=="scalar" || matte=="scalar-opaque";
+    const bool bare=matte=="bare";
+    const bool scalarAlpha=bare || matte=="scalar" || matte=="scalar-opaque";
     if (blender!=!matte.empty() || (blender && !separate && !scalarAlpha && matte!="opaque" && matte!="shared"))
         throw std::runtime_error("Unexpected source shader or matte fixture");
     const auto* root=author.pbr.base_color.texture;
-    const auto operands=root->type==UFBX_TEXTURE_LAYERED ? root->layers.count : 1;
-    if (!operands) throw std::runtime_error("Expected a source placement");
+    const auto operands=!root ? 0 : root->type==UFBX_TEXTURE_LAYERED ? root->layers.count : 1;
+    if (bare!=!operands) throw std::runtime_error("Unexpected source placement count");
+    // Enumerate the actual take connections independently of the
+    // importer's shader map. Blender's reduced PBR view omits several
+    // numeric Phong controls even when a take supplies explicit keys.
+    const auto keyed=[&](const char* property) {
+        return std::ranges::any_of(source.anim_layers,[&](const ufbx_anim_layer* layer) {
+            return ufbx_find_anim_prop(layer,&author.element,property)!=nullptr;
+        });
+    };
+    const bool diffuseKeys=keyed("DiffuseColor"),weightKeys=keyed("DiffuseFactor");
+    const bool opacityKeys=keyed("TransparencyFactor");
+    const bool specularKeys=keyed("SpecularColor"),reflectivityKeys=keyed("SpecularFactor");
+    const bool hasReflection=blender && (specularKeys || reflectivityKeys);
     std::set<const ufbx_texture*> inputs;
     std::vector<bool> animatedUV(operands);
     for (size_t branch=0;branch<operands;++branch) {
@@ -137,6 +151,10 @@ void verify(const ufbx_scene& source,const cc::Character& asset,Report& report,s
     if (blender && bool(mask(author))==scalarAlpha)
         throw std::runtime_error("Unexpected Blender source matte connection");
     if (const auto* t=mask(author)) inputs.insert(t);
+    if (hasReflection) {
+        if (const auto* t=author.fbx.specular_color.texture) inputs.insert(t);
+        if (const auto* t=author.fbx.specular_factor.texture) inputs.insert(t);
+    }
     const auto control=[&](bool animated) {
         std::vector<uint32_t> layers;
         if (animated) for (const auto* layer:take->layers) layers.push_back(layer->typed_id);
@@ -164,12 +182,12 @@ void verify(const ufbx_scene& source,const cc::Character& asset,Report& report,s
     }
     // Socket ownership survives a later replacement of an initially
     // opaque albedo with a file whose alpha varies.
-    const bool rgbOnly=separate || scalarAlpha;
+    const bool rgbOnly=!bare && (separate || scalarAlpha);
     if (pixels.native.expressions.baseColorRGBOnly!=rgbOnly)
         throw std::runtime_error("Incorrect handling of the base texture's independent alpha");
     if (blender) {
         const auto& opacity=pixels.native.maps.at(size_t(cosmic::MaterialMap::Opacity));
-        const bool blended=matte!="opaque" && matte!="scalar-opaque";
+        const bool blended=opacityKeys || (matte!="opaque" && matte!="scalar-opaque");
         if (bool(opacity.encoded.size())!=separate || pixels.blend!=blended)
             throw std::runtime_error("Lost or duplicated a Blender alpha input");
         const auto slot=asset.library()->materials()[view.posedMaterials()[0]].storage.slot;
@@ -180,10 +198,20 @@ void verify(const ufbx_scene& source,const cc::Character& asset,Report& report,s
         if (bool(flags&(1u<<13))!=rgbOnly || bool(flags&2u)!=blended)
             throw std::runtime_error("Incorrect native alpha sampling flags");
         if (rgbOnly) {
-            const auto alpha=uint8_t(std::lround(255*(scalarAlpha ? author.pbr.opacity.value_real : 1.)));
+            const auto alpha=uint8_t(std::lround(255*((scalarAlpha || opacityKeys) ? author.pbr.opacity.value_real : 1.)));
             if (pixels.color.empty()) throw std::runtime_error("Missing working color");
             for (size_t i=3;i<pixels.color.size();i+=4)
                 if (pixels.color[i]!=alpha) throw std::runtime_error("Working color multiplied by unbound alpha");
+        }
+        if (bool(pixels.native.factors.physical.mask&cosmic::MaterialOptics::absoluteSpecular)!=hasReflection)
+            throw std::runtime_error("Unexpected Blender reflection model");
+        if (hasReflection) {
+            const auto checkMap=[&](const ufbx_material_map& map,cosmic::MaterialMap socket) {
+                if (bool(map.texture)!=!pixels.native.maps.at(size_t(socket)).encoded.empty())
+                    throw std::runtime_error("Lost a Blender reflection texture");
+            };
+            checkMap(author.fbx.specular_color,cosmic::MaterialMap::SpecularColor);
+            checkMap(author.fbx.specular_factor,cosmic::MaterialMap::Specular);
         }
     }
     if (operands>1) {
@@ -201,22 +229,39 @@ void verify(const ufbx_scene& source,const cc::Character& asset,Report& report,s
         if (!state) throw std::runtime_error("Reference evaluation failed");
         const auto& m=*(rest ? source.materials.data[0] : state->materials.data[0]);
         if (rest) view.sample({});
-        else view.sample({0,time,ca::Wrap::Clamp});
+        else view.sample({clip,time,ca::Wrap::Clamp});
         const auto& pose=scene.materialPoses()[0];
         const auto& f=pose.factors;
         for (int c=0;c<3;++c) {
-            // A linked Principled socket replaces its UI fallback.
-            report.compare(f[0][c],blender ? 1. : m.pbr.base_color.value_vec3.v[c]*m.pbr.base_factor.value_real,"diffuse",time);
+            // A linked image replaces an unkeyed Principled default.
+            // Numeric curves retain their original property clocks.
+            const auto diffuse=blender && root && !diffuseKeys ? 1. : m.pbr.base_color.value_vec3.v[c];
+            const auto gain=blender && (diffuseKeys || weightKeys) ? m.fbx.diffuse_factor.value_real :
+                                                                     m.pbr.base_factor.value_real;
+            report.compare(f[0][c],diffuse*gain,"diffuse",time);
+            if (hasReflection) {
+                const auto& tint=m.fbx.specular_color;
+                const auto& factor=m.fbx.specular_factor;
+                const auto color=!tint.has_value || (tint.texture && !specularKeys) ? 1. : tint.value_vec3.v[c];
+                const auto scale=!factor.has_value || (factor.texture && !reflectivityKeys) ? 1. : factor.value_real;
+                report.compare(f[4][c]*f[4].w,color*scale,"specular reflectance",time);
+            }
             report.compare(pose.emission[c],m.pbr.emission_color.value_vec3.v[c]*m.pbr.emission_factor.value_real,"emission",time);
         }
         const auto& p=m.pbr;
-        report.compare(f[0].a,blender && !scalarAlpha ? 1. : p.opacity.has_value ? p.opacity.value_real : 1-m.fbx.transparency_factor.value_real,
-                       "opacity",time);
+        const auto opacity=p.opacity.has_value ? p.opacity.value_real : 1-m.fbx.transparency_factor.value_real;
+        auto coverage=f[0].a;
+        if (mask(m) && (!blender || separate))
+            coverage*=pixels.native.factors.scalarBindings.at(
+                size_t(cosmic::MaterialMap::Opacity)-size_t(cosmic::MaterialMap::Roughness)).scale;
+        report.compare(coverage,blender && !scalarAlpha && !opacityKeys ? 1. : opacity,"opacity",time);
         if (m.shader_type==UFBX_SHADER_FBX_PHONG) {
+            const bool absolute=pixels.native.factors.physical.mask&cosmic::MaterialOptics::absoluteSpecular;
             for (int c=0;c<3;++c)
-                report.compare(f[1][c],m.fbx.specular_color.value_vec3.v[c]*m.fbx.specular_factor.value_real,"specular",time);
+                report.compare(absolute ? f[4][c]*f[4].w : f[1][c],
+                               m.fbx.specular_color.value_vec3.v[c]*m.fbx.specular_factor.value_real,"specular",time);
             const auto power=m.fbx.specular_exponent.value_real;
-            report.compare(1-f[1].w,std::pow(2./(power+2),.25),"roughness",time);
+            report.compare(absolute ? f[1].x : 1-f[1].w,std::pow(2./(power+2),.25),"roughness",time);
         } else if (m.features.pbr.enabled) {
             const auto scalar=[&](float value,const ufbx_material_map& map,const char* name) {
                 if (map.has_value) report.compare(value,map.value_real,name,time);
@@ -278,8 +323,7 @@ void verify(const ufbx_scene& source,const cc::Character& asset,Report& report,s
             // stream. An animated file can have its own placement even
             // when the sampler addresses the mesh's UV stream directly.
             const bool local=coordinate!=UINT32_MAX && !pose.transforms.empty();
-            const bool animatedInput=socket==cosmic::MaterialMap::Opacity ? tex->props.num_animated>0 :
-                                                                          animatedUV[branch];
+            const bool animatedInput=socket==cosmic::MaterialMap::Color ? animatedUV[branch] : tex->props.num_animated>0;
             if (local ? coordinate>=pose.transforms.size() : animatedInput)
                 throw std::runtime_error("Missing animated UV transform");
             const auto stages=path(tex,branch);
@@ -290,7 +334,12 @@ void verify(const ufbx_scene& source,const cc::Character& asset,Report& report,s
                                                        take->time_begin+time,nullptr,nullptr));
                 if (!unswapped) throw std::runtime_error("Failed to evaluate UV control");
                 const auto& original=*unswapped->materials.data[0];
-                tex=socket==cosmic::MaterialMap::Opacity ? mask(original) : original.pbr.base_color.texture;
+                switch (socket) {
+                case cosmic::MaterialMap::Opacity: tex=mask(original); break;
+                case cosmic::MaterialMap::Specular: tex=original.fbx.specular_factor.texture; break;
+                case cosmic::MaterialMap::SpecularColor: tex=original.fbx.specular_color.texture; break;
+                default: tex=original.pbr.base_color.texture; break;
+                }
             }
             const auto placements=path(tex,branch);
             if (placements.size()!=stages.size() || std::ranges::any_of(placements,exchange))
@@ -331,6 +380,10 @@ void verify(const ufbx_scene& source,const cc::Character& asset,Report& report,s
         };
         for (size_t branch=0;branch<operands;++branch)
             inspect(m.pbr.base_color.texture,cosmic::MaterialMap::Color,branch);
+        if (hasReflection) {
+            if (const auto* t=m.fbx.specular_color.texture) inspect(t,cosmic::MaterialMap::SpecularColor,0);
+            if (const auto* t=m.fbx.specular_factor.texture) inspect(t,cosmic::MaterialMap::Specular,0);
+        }
         if (const auto* t=mask(m); t && (!blender || separate)) {
             const auto& scalar=pixels.native.factors.scalarBindings.at(
                 size_t(cosmic::MaterialMap::Opacity)-size_t(cosmic::MaterialMap::Roughness));
@@ -342,6 +395,20 @@ void verify(const ufbx_scene& source,const cc::Character& asset,Report& report,s
                 throw std::runtime_error("Lost opacity polarity or scalar channel");
             inspect(t,cosmic::MaterialMap::Opacity,0);
         }
+    }
+    if (source.anim_stacks.count>1) {
+        // A missing component in either take contributes its authored
+        // rest value. The alpha-only fallback must leave linear RGB alone.
+        const ca::Time a{clip,duration*.37},b{clip ? 0u : 1u,duration*.61};
+        view.sample(a);
+        const auto first=scene.materialPoses()[0].factors;
+        view.sample(b);
+        const auto second=scene.materialPoses()[0].factors;
+        constexpr float mix=.375f;
+        view.sample(a,b,mix);
+        for (auto index:{0,4}) for (int c=0;c<4;++c)
+            report.compare(scene.materialPoses()[0].factors[index][c],
+                           first[index][c]*(1-mix)+second[index][c]*mix,"blend",a.seconds);
     }
 }
 } // namespace
@@ -355,13 +422,16 @@ int main(int argc,char** argv) try {
     const auto actor=cc::Character::fromLibrary(cc::Loader(1).open(recipe));
     if (!actor) throw std::runtime_error("No motion");
     Report report;
-    verify(*scene,*actor,report,policy);
-    verify(*scene,*cc::Character::openEditable(recipe,actor->motionBytes(),1),report,policy);
+    const auto editable=cc::Character::openEditable(recipe,actor->motionBytes(),1);
     const auto packed=fs::path(argv[3]);
     actor->saveNew(packed);
     const auto read=cc::Character::openPacked(packed);
-    if (read->clipDigest(0)!=actor->clipDigest(0)) throw std::runtime_error("Clip identity changed");
-    verify(*scene,*read,report,policy);
+    for (uint32_t clip=0;clip<scene->anim_stacks.count;++clip) {
+        verify(*scene,*actor,report,policy,clip);
+        verify(*scene,*editable,report,policy,clip);
+        if (read->clipDigest(clip)!=actor->clipDigest(clip)) throw std::runtime_error("Clip identity changed");
+        verify(*scene,*read,report,policy,clip);
+    }
     std::cout<<argv[1]<<" scalar comparisons "<<report.checks<<" failures "<<report.failures
              <<" largest error "<<report.peak<<"\n";
     return report.failures!=0;

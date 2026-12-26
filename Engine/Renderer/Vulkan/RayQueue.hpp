@@ -2,8 +2,38 @@
 
 #include "Device.hpp"
 #include <algorithm>
+#include <optional>
 
 namespace cosmic::vk {
+
+// Shader spans belong to the caller only during startup. Own a copy
+// while a later edit could need the complete material profile. Keep
+// both pipeline handles alive for overlapping cameras and submissions.
+class GatherProgram {
+public:
+    VkPipeline& initial(std::span<const uint32_t> shader, bool specialized) {
+        if (specialized) source.assign(shader.begin(),shader.end());
+        return primary;
+    }
+    void expand(auto compile) {
+        if (source.empty()) return;
+        expanded=compile(std::span<const uint32_t>(source));
+        std::vector<uint32_t>().swap(source);
+    }
+    explicit operator bool() const { return primary != VK_NULL_HANDLE; }
+    VkPipeline select(bool full) const {
+        if (full && !source.empty()) throw std::logic_error("Gather material profile was not prepared");
+        return full && expanded ? expanded : primary;
+    }
+    void destroy(Device& device) {
+        vkDestroyPipeline(device.handle,primary,nullptr);
+        vkDestroyPipeline(device.handle,expanded,nullptr);
+    }
+
+private:
+    VkPipeline primary{}, expanded{};
+    std::vector<uint32_t> source;
+};
 
 // A viewport owns one scratch list. The total allocation stays within
 // the previous two-slot budget, even for narrow or panoramic targets.
@@ -47,16 +77,19 @@ struct RayQueue {
 
     static bool supported(const Device& device, const RayShaders& shaders, uint32_t sceneBuffers);
     explicit operator bool() const { return layout != VK_NULL_HANDLE; }
-    void init(Device& device, PipelineBatch& batch, std::span<const VkDescriptorSetLayout> sets, const RayShaders& shaders);
+    void init(Device& device, PipelineBatch& batch, std::span<const VkDescriptorSetLayout> sets,
+              const RayShaders& shaders, std::optional<RenderProfile> profile);
+    void expand(Device& device);
     void record(VkCommandBuffer cmd, VkExtent2D extent, VkBuffer work, const glm::mat4& camera, const View& view,
-                std::span<const VkDescriptorSet> sets, bool layered) const;
+                std::span<const VkDescriptorSet> sets, bool layered, bool fullMaterials) const;
     void destroy(Device& device);
 
 private:
     VkPipelineLayout layout{};
     FaultTracker* checkpoints{};
     bool pairedSheets{};
-    VkPipeline classify{}, broad{}, base{}, sheet{}, film{}, sharp{}, sharpSheet{}, coat{};
+    VkPipeline classify{};
+    GatherProgram broad, base, sheet, film, sharp, sharpSheet, coat;
 };
 
 } // namespace cosmic::vk
