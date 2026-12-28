@@ -221,6 +221,7 @@ void Feedback::integrate(const CameraPose& pose, bool reset) {
 void TextureQueue::resetPriorities(bool interactive) {
     progressive = interactive && info.halfSlots;
     info.visibleWeight = info.residentWeight = info.halfWeight = 0;
+    if (rank.empty()) return;
     for (auto& item : state) {
         item.score = item.fineScore = 0;
         item.prefetch = false;
@@ -237,7 +238,9 @@ void TextureQueue::request(uint32_t layer, float score) {
 
 void TextureQueue::observe(RenderScene& scene, const View& view, uint32_t width, uint32_t height,
                            const Feedback* feedback) {
-    if (!width || !height) return;
+    // An all-native layout has no working mip candidates. Hints still
+    // follow the public validation path even for permanently held IDs.
+    if (!width || !height || (rank.empty() && view.textures.empty())) return;
     const auto camera = visibility::camera(view,float(width)/height);
     const auto volume = visibility::extract(camera);
     const bool measured = feedback && feedback->weights.size() == state.size() && feedback->applies(scene,view);
@@ -440,6 +443,7 @@ void TextureQueue::retryFailed() {
 }
 
 void TextureQueue::select() {
+    if (rank.empty()) return;
     finishRead();
     // Select the working set first, favoring a committed pair when
     // noisy tile samples make two materials trade places.

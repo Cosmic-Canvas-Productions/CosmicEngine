@@ -6,9 +6,8 @@
 // Reapply this layer's albedo, normal and roughness before alpha compositing.
 // The overlay pipelines only read depth. Reject hidden fragments before
 // their reflection, lighting and visibility queries.
-[shader("fragment")]
-[earlydepthstencil]
-float4 cacheOverlayPS(nointerpolation uint id : TEXCOORD11, Varyings input, bool front : SV_IsFrontFace) : SV_Target {
+float4 cacheOverlayFragment(uint id,Varyings input,bool front,uint sampleMask,out float3 factors) {
+    factors=1;
     float4 layer = materials[object.materialIndex];
     uint mode=rasterTopology();
     bool pane=mode<3 && transmissionPass==0 && layer.y==1;
@@ -19,43 +18,53 @@ float4 cacheOverlayPS(nointerpolation uint id : TEXCOORD11, Varyings input, bool
     float alpha=0;
     if (pane) {
         face=n=paneFace(input);
+        if (sampleMask==0) return 0;
         response=paneResponse(layer,dot(-view,n));
     } else {
         MaterialExtras extra = materialExtras(object.materialIndex);
         extra.inputs=rasterInputs(input.additional,input.tangent,object.materialIndex);
         if (mode==0 && !visibleFace(object.materialIndex,front,instances[id])) discard;
         float4 tx = ddx(input.uv), ty = ddy(input.uv);
+        float3 normalDx=mode==0 ? ddx(input.world) : 0;
+        float3 normalDy=mode==0 ? ddy(input.world) : 0;
+        // The deferred pass is single-sampled. Uncovered lanes still
+        // supply quad derivatives through this point. All later texture
+        // reads use explicit gradients or levels, including ray hits.
+        if (sampleMask==0) return 0;
         base = materialBase(layer.x,input.uv,tx,ty,extra) * input.tint;
         base.a*=angularOpacity(extra,input.normal,view);
         if (mode>=3) {
             if (!coveredSample(layer,input.uv,input.tint.a,extra,base.a)) discard;
             float3 rgb=base.rgb;
             if (!usesUnlitColor(layer)) rgb+=sampledLighting(input.uv,tx,ty,extra).rgb;
-            return float4(cameraColor(rgb),overlayCoverage(layer,base.a));
+            float coverage=overlayCoverage(layer,base.a);
+            factors=coverage;
+            return float4(cameraColor(rgb),coverage);
         }
         if (transmissionPass==0 && usesUnlitColor(layer)) {
             return float4(cameraColor(base.rgb),overlayCoverage(layer,base.a));
         }
-        maps = materialSurface(layer.x,input.uv,tx,ty,extra,reflectance);
+        // Ordinary blending preserves the destination with zero source alpha.
+        // Transmission writes only RGB and uses source alpha as the destination
+        // multiplier, so its identity is zero reflection and a factor of one.
+        alpha=transmissionPass!=0 ? 1 : overlayCoverage(layer,base.a);
+        if (transmissionPass!=0) {
+            if (!coveredSample(layer,input.uv,input.tint.a,extra,base.a)) discard;
+            if (transmissionOpacity(layer,base.a)==0) return float4(0,0,0,1);
+        } else if (alpha==0) return 0;
+        SubstrateSamples samples;
+        maps = materialSurface(layer.x,input.uv,tx,ty,extra,reflectance,samples);
         lighting = sampledLighting(input.uv,tx,ty,extra);
         face = faceCamera(input.normal, input.world);
         float3 geometric = face;
-        float3 normalDx=mode==0 ? ddx(input.world) : 0;
-        float3 normalDy=mode==0 ? ddy(input.world) : 0;
         n = mappedNormal(face,normalDx,normalDy,
                          textureDx(tx,extra,extra.sampling.z),textureDy(ty,extra,extra.sampling.z),maps.xy,input.tangent);
         float3 plane = cross(normalDx,normalDy);
         if (dot(plane,plane) > 1e-24) face = faceCamera(plane,input.world);
         n = validShadingNormal(n,face,view);
-        clear = readInterface(input.uv,tx,ty,extra,geometric,normalDx,normalDy,face,view,id);
+        clear = readInterface(input.uv,tx,ty,extra,geometric,normalDx,normalDy,face,view,id,samples);
         lighting.rgb *= 1-clearWeight(clear,view);
-        if (transmissionPass!=0 && !coveredSample(layer,input.uv,input.tint.a,extra,base.a)) discard;
         surface=float4(maps.zw,0,(transmissionPass!=0 ? 8 : layer.y)/255);
-        alpha=transmissionPass!=0 ? 1 : overlayCoverage(layer,base.a);
-        // All derivatives are available to adjacent lanes. Zero source
-        // coverage preserves the destination on the ordinary blend path.
-        // A transmission pass instead blends each color independently.
-        if (transmissionPass==0 && alpha==0) return 0;
     }
     float4 lit;
 #ifdef COSMIC_FILTER
@@ -79,6 +88,24 @@ float4 cacheOverlayPS(nointerpolation uint id : TEXCOORD11, Varyings input, bool
     if (transmissionPass!=0)
         return transmissionOverlay(layer,base,lit.rgb,
             transmittedColor(clear,n,view,base.rgb,maps.w,reflectance),transmissionRoughness(maps.z,clear.ior),
-            input.world,n,view,face,input.clip.xy,clear);
+            input.world,n,view,face,input.clip.xy,clear,factors);
     return lit;
+}
+
+[shader("fragment")]
+[earlydepthstencil]
+float4 cacheOverlayPS(nointerpolation uint id : TEXCOORD11, Varyings input, bool front : SV_IsFrontFace,
+                      uint sampleMask : SV_Coverage) : SV_Target {
+    float3 unused;
+    return cacheOverlayFragment(id,input,front,sampleMask,unused);
+}
+
+[shader("fragment")]
+[earlydepthstencil]
+DualTransmission dualCacheOverlayPS(nointerpolation uint id : TEXCOORD11, Varyings input, bool front : SV_IsFrontFace,
+                                    uint sampleMask : SV_Coverage) {
+    float3 factors;
+    float4 color=cacheOverlayFragment(id,input,front,sampleMask,factors);
+    DualTransmission result={color,float4(factors,1)};
+    return result;
 }

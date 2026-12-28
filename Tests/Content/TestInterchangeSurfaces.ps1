@@ -46,7 +46,11 @@ function Test-SurfaceFile([string]$name,[string]$format,[string]$source,[int]$co
     if ($LASTEXITCODE) {throw "Cannot cook $name. $check"}
     $check=& $Importer check "$dest/Output.cpack" 2>&1
     if ($LASTEXITCODE) {throw "Cannot reopen $name. $check"}
-    return Get-Content -LiteralPath "$dest/Source.gltf" -Raw | ConvertFrom-Json
+    $document=Get-Content -LiteralPath "$dest/Source.gltf" -Raw | ConvertFrom-Json
+    if ($document.asset.generator -cnotmatch '^Cosmic Interchange [1-9][0-9]*$') {
+        throw "Missing conversion version in $name."
+    }
+    return $document
 }
 function Test-SourceTexture([string]$name,$doc,$binding,[string]$key) {
     $source=$doc.textures[$binding.index].source
@@ -116,6 +120,124 @@ Test-ScalarDds 56 'r' @(17,195) # R16
 Test-ScalarDds 80 'r' @(195,0,0,0,0,0,0,0) # BC4
 Test-ScalarDds 28 'l' @(90,71,12,195) # RGBA keeps the existing luminance default.
 Write-Output 'Verified scalar DDS channels and explicit overrides for OBJ and FBX.'
+
+# In a legacy FBX material, a unit weight on black transparency is not
+# a command to discard the entire surface. Keep explicit coverage and
+# preserve a real colored transmission on the same material family.
+function Test-LegacyCoverage([string]$name,[string]$shader,[string]$opacity,[string]$color,[bool]$glass) {
+    $text=$panel.Replace('Maps/Original shade.png','Uniform.png').Replace('ShadingModel: "phong"',"ShadingModel: `"$shader`"")
+    $reflection=if ($shader -eq 'phong') {'P: "SpecularColor", "Color", "", "A",0.5,0.25,0.125'} else {''}
+    $text=$text.Replace('P: "DiffuseColor", "Color", "", "A",1,1,1',@"
+P: "DiffuseColor", "Color", "", "A",1,1,1
+            $reflection
+            P: "TransparentColor", "Color", "", "A",$color
+            P: "TransparencyFactor", "Number", "", "A",1
+            P: "Opacity", "double", "Number", "",$opacity
+"@)
+    $doc=Test-SurfaceFile $name fbx $text 2
+    $material=$doc.materials[0]
+    $alpha=$material.pbrMetallicRoughness.baseColorFactor[3]
+    $blend=$material.PSObject.Properties['alphaMode'] -and $material.alphaMode -ceq 'BLEND'
+    $transmit=$material.PSObject.Properties['extensions'] -and
+        $null -ne $material.extensions.PSObject.Properties['KHR_materials_transmission']
+    if ($alpha -ne [double]$opacity -or $blend -ne ($alpha -lt 1) -or $transmit -ne $glass) {
+        throw "Changed $shader coverage or optical transmission for $name."
+    }
+    Test-SourceTexture $name $doc $material.pbrMetallicRoughness.baseColorTexture Uniform
+    if ($shader -eq 'phong') {
+        $spec=$material.extensions.KHR_materials_pbrSpecularGlossiness
+        if ($spec.diffuseFactor[3] -ne $alpha) {throw "Changed Phong diffuse coverage for $name."}
+        Test-SourceTexture $name $doc $spec.diffuseTexture Uniform
+    }
+}
+Test-LegacyCoverage SolidPhong phong 1 '0,0,0' $false
+Test-LegacyCoverage FadedLambert lambert 0.375 '0,0,0' $false
+Test-LegacyCoverage InvisiblePhong phong 0 '0,0,0' $false
+Test-LegacyCoverage TintedPhong phong 1 '1,0.5,0.25' $true
+# A vector named Opacity is not a scalar coverage value. Its first
+# component must not erase the otherwise opaque material.
+$vectorOpacity=$panel.Replace('Maps/Original shade.png','Uniform.png').Replace(
+    'P: "DiffuseColor", "Color", "", "A",1,1,1',@'
+P: "DiffuseColor", "Color", "", "A",1,1,1
+            P: "Opacity", "Vector3D", "Vector", "U",0,1,1
+'@)
+$doc=Test-SurfaceFile VectorOpacity fbx $vectorOpacity 2
+if ($doc.materials[0].pbrMetallicRoughness.baseColorFactor[3] -ne 1 -or
+    $doc.materials[0].PSObject.Properties['alphaMode']) {throw 'Vector Opacity changed scalar coverage.'}
+Write-Output 'Verified legacy FBX opacity, invisible materials and colored transmission.'
+
+# A legacy Phong exporter can write the specular weight under an ambiguous
+# name. The independent, already-weighted RGB must confirm every channel.
+$phong=$panel.Replace('Maps/Original shade.png','Uniform.png').Replace(
+    'P: "DiffuseColor", "Color", "", "A",1,1,1',@'
+P: "DiffuseColor", "Color", "", "A",1,1,1
+            P: "SpecularColor", "Color", "", "A",0.8,0.5,0.25
+            P: "ShininessFactor", "Number", "", "A",0.25
+            P: "Specular", "Vector3D", "Vector", "",0.2,0.125,0.0625
+'@)
+function Test-PhongWeight([string]$name,[string]$text,[double[]]$expected) {
+    $doc=Test-SurfaceFile $name fbx $text 2
+    $spec=$doc.materials[0].extensions.KHR_materials_pbrSpecularGlossiness
+    foreach ($i in 0..2) {
+        if ([Math]::Abs($spec.specularFactor[$i]-$expected[$i]) -gt 1e-6) {
+            throw "$name changed Phong specular channel $i to $($spec.specularFactor[$i])."
+        }
+    }
+    return $doc
+}
+$rawPhong=@(.8,.5,.25)
+$null=Test-PhongWeight LegacyWeight $phong @(.2,.125,.0625)
+$null=Test-PhongWeight RoundedWeight ($phong.Replace('0.2,0.125','0.200000003,0.125')) @(.2,.125,.0625)
+$null=Test-PhongWeight ConflictingWeight ($phong.Replace('0.0625','0.0626')) $rawPhong
+$null=Test-PhongWeight UnconfirmedWeight ($phong.Replace('"Specular",','"Other",')) $rawPhong
+$vectorWeight=$phong.Replace('"ShininessFactor", "Number", "", "A",0.25','"ShininessFactor", "Vector3D", "", "A",0.25,1,1')
+$null=Test-PhongWeight VectorWeight $vectorWeight $rawPhong
+$explicit=$phong.Replace('P: "Specular",','P: "SpecularFactor", "Number", "", "A",0.5'+"`n"+'P: "Specular",')
+$null=Test-PhongWeight ExplicitWeight $explicit @(.4,.25,.125)
+$null=Test-PhongWeight ExplicitUnitWeight ($explicit.Replace('"A",0.5'+"`n",'"A",1'+"`n")) $rawPhong
+$connection='C: "OP",4,3,"DiffuseColor"'
+$mapped=$phong.Replace($connection,$connection+"`n"+'    C: "OP",4,3,"SpecularColor"')
+$doc=Test-PhongWeight MappedSpecular $mapped $rawPhong
+Test-SourceTexture MappedSpecular $doc $doc.materials[0].extensions.KHR_materials_pbrSpecularGlossiness.specularGlossinessTexture Uniform
+# Matching the rest color is insufficient when the authored RGB is keyed.
+$keyed=$phong.Replace('    Texture: 4,',@'
+    AnimationStack: 10, "AnimStack::Glint", "" {
+        Properties70: {
+            P: "LocalStart", "KTime", "Time", "",0
+            P: "LocalStop", "KTime", "Time", "",46186158000
+        }
+    }
+    AnimationLayer: 11, "AnimLayer::Pass", "" {}
+    AnimationCurveNode: 12, "AnimCurveNode::SpecularColor", "" {
+        Properties70: {
+            P: "d|X", "Number", "", "A",0.8
+            P: "d|Y", "Number", "", "A",0.5
+            P: "d|Z", "Number", "", "A",0.25
+        }
+    }
+    AnimationCurve: 13, "AnimCurve::", "" {
+        Default: 0.8
+        KeyVer: 4008
+        KeyTime: *2 { a: 0,46186158000 }
+        KeyValueFloat: *2 { a: 0.8,0.3 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 2 }
+    }
+    Texture: 4,
+'@).Replace($connection,@'
+C: "OP",4,3,"DiffuseColor"
+    C: "OO",11,10
+    C: "OO",12,11
+    C: "OP",12,3,"SpecularColor"
+    C: "OP",13,12,"d|X"
+'@)
+$doc=Test-PhongWeight AnimatedSpecular $keyed $rawPhong
+if ('/materials/0/extensions/KHR_materials_pbrSpecularGlossiness/specularFactor' -cnotin
+    $doc.animations[0].channels.target.extensions.KHR_animation_pointer.pointer) {
+    throw 'The animated specular tint lost its material channel.'
+}
+Write-Output 'Verified legacy Phong specular weights, conflicts, texture and animation precedence.'
 
 # A quoted hash belongs to the material label. A literal percent
 # escape in another label must not alias it in the reader.
@@ -1005,6 +1127,44 @@ $doc=Test-FbxLayers MixedGrid 4 .5 Stripe 3
 Test-LayerProgram MixedGrid $doc Bottom Stripe 5 .5
 $unit=@(Get-LayerCoordinates MixedGrid $doc $doc.materials[0].pbrMetallicRoughness.baseColorTexture)
 if (($unit.U | Measure-Object -Minimum).Minimum -ne 0) {throw 'Sampling introduced a spurious texel phase.'}
+# A texture can have a valid UV plane with Scaling.Z=0. Inspect the
+# coordinates actually bound to both the Phong and fallback texture.
+$planar=[IO.File]::ReadAllText("$root/SolidPhong.fbx").Replace('Uniform.png','Bottom.png')
+foreach ($name in 'PlanarIdentity','PlanarTilt','PlanarSwap','PlanarCollapsed') {
+    $properties=switch ($name) {
+        PlanarIdentity {'P: "Scaling","Vector","","A",1,1,0'}
+        PlanarCollapsed {'P: "Scaling","Vector","","A",0,1,0'}
+        default {@'
+P: "Scaling","Vector","","A",0.5,2,0
+P: "Translation","Vector","","A",0.125,-0.25,0.375
+P: "Rotation","Vector","","A",30,0,45
+'@
+        }
+    }
+    if ($name -eq 'PlanarSwap') {$properties+="`n"+'P: "UVSwap","bool","","",1'}
+    $surface=Test-SurfaceFile $name fbx (Set-SurfaceDomain $planar Linked $properties) 2
+    $painted=$surface.materials[0]
+    foreach ($binding in $painted.pbrMetallicRoughness.baseColorTexture,
+             $painted.extensions.KHR_materials_pbrSpecularGlossiness.diffuseTexture) {
+        Test-SourceTexture $name $surface $binding Bottom
+        $mapped=@(Get-LayerCoordinates $name $surface $binding)
+        foreach ($i in 0..2) {
+            $u=$unit[$i].U
+            $v=1-$unit[$i].V
+            if ($name -eq 'PlanarCollapsed') {$u=$v=0}
+            elseif ($name -ne 'PlanarIdentity') {
+                if ($name -eq 'PlanarSwap') {$u,$v=$v,$u}
+                # Undo translation, Z and X rotations, then UV scale.
+                $x=$u-.125
+                $y=$v+.25
+                $u=($x+$y)*[Math]::Sqrt(2)
+                $v=(($y-$x)*[Math]::Sqrt(3/8)-.1875)/2
+            }
+            if ([Math]::Abs($mapped[$i].U-$u) -gt 1e-6 -or
+                [Math]::Abs($mapped[$i].V-(1-$v)) -gt 1e-6) {throw "Wrong $name UVs at corner $i."}
+        }
+    }
+}
 # A compound scalar may select one component for the entire stack only
 # when every participating input has that same component.
 $paint=[IO.File]::ReadAllText("$root/MixedGrid.fbx").Replace('Bottom.png','Input-61.dds')

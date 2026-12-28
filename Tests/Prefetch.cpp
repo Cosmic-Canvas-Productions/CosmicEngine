@@ -6,8 +6,10 @@
 #include <Renderer/FrameProgram.hpp>
 #include <Renderer/Standard.hpp>
 #include <Renderer/TextureStreaming.hpp>
+#include <Renderer/Vulkan/NativeTextures.hpp>
 #include <SDL3/SDL_main.h>
 
+#include <algorithm>
 #include <chrono>
 #include <iostream>
 
@@ -145,14 +147,19 @@ void streamed(bool early) {
     const sc::AssetId slots[]={assets->meshes().front().id};
     cc::LevelUpload next(pool.prepare(room.document(),live.assets()),1ull<<20,{},nullptr,slots,policy);
     const auto data=next.geometry();
-    check(data.textures && data.textures->pinned.size()==1 && data.deformation && data.baseColor.size==4,
+    check(data.textures && data.textures->pinned.size()==1 && data.textures->compactNative &&
+          data.nativeTextures && data.nativeTextures->layers.size()==4 &&
+          std::ranges::all_of(data.nativeTextures->layers,[](const auto& layer){ return layer.active; }) &&
+          data.deformation && data.baseColor.size==4,
           "Invalid streamed, deforming scene fixture");
     constexpr uint64_t budget=136;
     uint64_t bytes{},library{};
     const auto start=Clock::now();
     for (unsigned tick=0;;++tick) {
         const auto step=live.prepare(renderer,next,budget);
-        check(tick<1000 && step.stage!=Stage::Direct && step.bytes<=budget,"Unbounded streamed library transfer");
+        check(tick<1000,"Streamed library did not complete within 1000 ticks");
+        check(step.stage!=Stage::Direct,"A streamed library step required an unbudgeted direct transfer");
+        check(step.bytes<=budget,"Streamed library step exceeded its byte budget");
         if (step.stage==Stage::Ready) break;
         if (step.stage==Stage::Textures) bytes+=step.bytes;
         if (step.stage==Stage::Library) {
@@ -164,15 +171,24 @@ void streamed(bool early) {
     const auto mesh=data.vertices.size_bytes()+data.indices.size_bytes();
     if (early) check(library<mesh,"Early activation missed the partial mesh transfer");
     else {
-        check(bytes==data.baseColor.rgba.size()+data.surface.rgba.size()+data.lighting.rgba.size(),
-              "Wrong streamed tail staging charge");
-        check(library>mesh+17*17*8,"Missing pinned texture or software hierarchy staging charge");
+        // All four layers use the native directory. The working arrays
+        // need only one initialized descriptor slice, even on prefetch.
+        check(bytes==4*4*8+data.lighting.rgba.size(),
+              "Unexpected duplicate working texture upload");
+        const auto& native=*data.nativeTextures;
+        const cosmic::vk::NativeTexturePlan plan(native,uint32_t(native.layers.size()),2048,UINT32_MAX);
+        auto required=mesh+plan.directory.size()*sizeof(glm::uvec4);
+        for (const auto& map:native.images) required+=map.mipBytes();
+        check(library>required,"Missing native texture, directory or software hierarchy staging charge");
     }
     live.replace(renderer,room,next);
-    check(renderer.textureStats().pinned==1 && renderer.textureResident(data.textures->pinned.front()),
+    check(renderer.textureStats().pinned==4 && renderer.textureResident(data.textures->pinned.front()),
           "Activation dropped exact cutout coverage");
     live.publish(room);
     draw();
+    const auto stats=renderer.textureStats();
+    check(stats.resident==4 && !stats.missing && !stats.bytesUploaded && !stats.promotions,
+          "Activation duplicated resident native detail");
     renderer.waitIdle();
     std::cout << (early ? "Partial" : "Complete") << " traced library " << library << " bytes, tails "
               << bytes << " bytes in " << std::chrono::duration<double>(Clock::now()-start).count() << " s\n";

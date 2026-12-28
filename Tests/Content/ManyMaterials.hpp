@@ -10,6 +10,8 @@
 #include <Renderer/Vulkan/NativeTextures.hpp>
 #include <Renderer/Vulkan/WorkingLayers.hpp>
 #include <Assets/TextureMips.hpp>
+#include <bit>
+#include <limits>
 
 namespace content_test {
 
@@ -18,6 +20,10 @@ namespace content_test {
 // older packed swatches that differ by just one authored channel.
 inline void constantMaterialPool() {
     using namespace cosmic;
+    const vk::WorkingLayers identity(2,2,nullptr,false);
+    for (const auto value:{-2.25f,0.875f,std::numeric_limits<float>::quiet_NaN()})
+        check(std::bit_cast<uint32_t>(identity.shaderLayer(value))==std::bit_cast<uint32_t>(value),
+              "An untextured custom shader parameter was converted to a texture index");
     constexpr uint32_t count=2055, side=4, raw=4, firstRaw=count-raw;
     constexpr uint32_t bytes=side*side*4;
     std::vector<cc::Material> materials(count);
@@ -68,6 +74,38 @@ inline void constantMaterialPool() {
     try { (void)cc::ModelUpload::texturePlan(materials,side,{(raw-1)*pair,side*4,2}); }
     catch (const std::length_error&) { refused=true; }
     check(refused,"An explicit streaming budget discarded legacy cutout coverage");
+
+    // With no coverage pins and plenty of room for replacements, a
+    // mixed library must still rank the four raw sources independently
+    // of the permanently resident native constants.
+    for (auto& material:materials) {
+        auto p=std::make_shared<cc::Pixels>(*material.data);
+        p->cutoff=0;
+        material.data=std::move(p);
+    }
+    const auto mixed=cc::ModelUpload::texturePlan(materials,side,{3*pair,side*4,2});
+    check(mixed.native && mixed.source && mixed.source->compactNative && mixed.source->pinned.empty(),
+          "A relaxed budget duplicated native constants");
+    const vk::WorkingLayers layout(count,count,mixed.native.get(),true,mixed.source->compactNative);
+    streaming::TextureQueue queue(*mixed.source,count,mixed.residentSide,mixed.residentSide,layout.mapping(),count);
+    queue.request(0,100);
+    queue.request(firstRaw,1);
+    queue.request(count-1,2);
+    queue.select();
+    check(queue.nativeCount()==firstRaw && queue.stats().capacity==2 && queue.stats().wanted==2 &&
+          queue.stats().missing==2 && queue.resident(0) && !queue.resident(firstRaw),
+          "A native hint displaced a raw working source");
+    // A voxel draw needs its permanent physical slice even if the
+    // camera promotes a different material into the same detail slot.
+    check(layout.shaderLayer(0)==0 && layout.shaderLayer(float(firstRaw-1))==0 &&
+          layout.shaderLayer(0,queue.mapping())==0,
+          "A native voxel draw addressed a missing working layer");
+    for (uint32_t i=firstRaw;i<count;++i) {
+        const auto slice=i-firstRaw;
+        check(layout.shaderLayer(float(i))==float(slice) && layout.owner(slice)==i &&
+              layout.shaderLayer(float(i),queue.mapping())==-float(slice+1u),
+              "Voxel color did not follow its compacted legacy source");
+    }
 }
 
 // The mesh has only two visible triangles. Its named variants require
@@ -222,6 +260,8 @@ inline void manyMaterials(bool fullDirectory=false) {
         working.overridePixels(count-2,true);
         check(working.slot(count-2)==vacated && working.slot(0)==vk::WorkingLayers::absent &&
               working.slot(1)!=vacated && working.slot(count-1)==0,"Reassigning an override damaged its neighbors");
+        check(working.shaderLayer(float(count-2))==float(vacated) && working.shaderLayer(0)==0,
+              "Voxel colors retained a released pixel override");
         RendererOptions options;
         options.validate=true;
         options.path=RenderPath::Visibility;

@@ -4,6 +4,7 @@ struct SurfaceConstants {
     uint lampRays, movingOnly, sunMotion, sunHistory;
     uint stationary, firstMobile, motionCells, replayOffset;
     uint resolvePending, pathOffset, pathRows;
+    uint preserveHeld;
 };
 [[vk::push_constant]] ConstantBuffer<SurfaceConstants> update;
 

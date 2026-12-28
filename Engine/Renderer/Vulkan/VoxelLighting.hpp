@@ -5,6 +5,7 @@
 
 namespace cosmic::vk {
 class PipelineBatch;
+class WorkingLayers;
 
 // Persistent world-space data. Reuse across cameras and resize. The
 // frame graph publishes the new field together with its sun projection.
@@ -37,7 +38,7 @@ public:
     bool lampsChanged(const Lighting& lighting) const;
     void submitted(const Plan& plan, const Lighting& lighting);
     void capture(VkCommandBuffer cmd, VkDescriptorSet material, VkDescriptorSet scene, const Plan& plan,
-                 std::span<const Draw> draws) const;
+                 std::span<const Draw> draws, const WorkingLayers& working) const;
     void illuminate(VkCommandBuffer cmd, VkDescriptorSet material, VkDescriptorSet scene, const Plan& plan,
                     bool localShadows) const;
 

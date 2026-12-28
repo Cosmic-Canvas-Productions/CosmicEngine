@@ -160,11 +160,137 @@ internal static partial class Checks
             await Frame();
             StudioWindow.Capture(host.Shell,At("Placed.png"));
             Console.WriteLine("Passed Scene OBJ drop, original dependencies, undo and redo.");
+            await FrameBeforeFirstScene(host,scene.Orbit!.Value.Target);
+            await Frame();
+
+            // A diagnostic Scene and the lit Game preview need different
+            // renderer settings. Exercise the first Game frame in Edit mode
+            // without an authored camera, then request a new Scene frame.
+            var originalView=scene.Settings;
+            var sceneProbe=new PaintProbe(scene.Area);
+            var gameProbe=new PaintProbe(host.Game.Area);
+            scene.Configure(originalView with {Shading=Shading.Depth});
+            await Frame();
+            var preview=host.Game;
+            int sceneFrames=scene.Presentations;
+            host.Dock.Show("game");
+            Require(!OrbitApplication.VisibleViewsReady(host),"A hidden Scene satisfied Game startup.");
+            await Until(()=>OrbitApplication.VisibleViewsReady(host),"No Game preview after the model drop.",120);
+            Require(!p.State.Playing && preview.Loaded && preview.Shown.HasCamera==0 && preview.Shown.Errors==0 &&
+                preview.Shown.Stamp==p.State.Revision,"Missing the current no-camera Game frame.");
+            await Flush();
+            await VerifyPaint(preview,gameProbe,"Game preview");
+            scene.ReleaseHidden();
+            host.Dock.Show("scene");
+            await Flush();
+            Require(scene.Settled && scene.Presentations==sceneFrames,
+                "Returning to the unchanged edit view repeated its GPU upload.");
+            await VerifyPaint(scene,sceneProbe,"Depth after GPU release");
+            scene.FrameSelected();
+            await Frame();
+            Require(scene.Presentations>sceneFrames && scene.Settings.Shading==Shading.Depth,
+                "The Depth view stopped updating after Game preview.");
+            await Flush();
+            await VerifyPaint(scene,sceneProbe,"Depth return");
+            scene.Configure(originalView);
+            await Frame();
+            Console.WriteLine("Passed Depth Scene to Game preview and back after model placement.");
+
             BrowserItem ModelItem()
             {
                 pane.Browse(Shelf.Models);
                 return pane.Matches.Single(x=>x.Model?.Id==model.Id);
             }
+            // Inserting a branch rebuilds the visibility mask when an
+            // unrelated object is hidden. That redraw must still frame
+            // the new model, even if it starts well outside the old view.
+            var savedScene=scene.Snapshot();
+            s.ToggleVisibility(root);
+            scene.SetCamera(new(new(30,0,6),new(30,0,0),new(0,1,0),.8f));
+            await Frame();
+            var tile=p.ModelAt(before.Models);
+            pane.Browse(Shelf.Models);
+            await pane.Activate(pane.Matches.Single(x=>x.Model?.Id==tile.Id));
+            var placed=s.Selection.Single();
+            var bounds=p.Bounds(p.State.Revision,placed);
+            await Frame();
+            Require(placed!=root && s.Hidden(root) && bounds.HasGeometry &&
+                scene.Orbit?.Target==bounds.Center && scene.Shown.Camera.Target==bounds.Center,
+                "Refreshing the visibility mask cancelled framing of the newly placed model.");
+            host.Invoke("undo");
+            await Until(()=>p.State.Count==model.Objects,"The masked placement did not undo.");
+            s.ToggleVisibility(root);
+            s.Select(root);
+            scene.Restore(savedScene);
+            await Frame();
+            Console.WriteLine("Passed model framing with an unrelated hidden branch.");
+
+            // Look at an interior point of the XY triangle at the origin.
+            // The OBJ was placed separately by a drop on the ground plane.
+            scene.SetCamera(new(new(.25f,.25f,.2f),new(.25f,.25f,0),new(0,1,0),.8f));
+            scene.Isolate();
+            await Frame();
+            var subject=scene.Orbit;
+            var beforeTile=(await scene.Probe(new(.5f,.5f))).Object;
+            var overlays=new HashSet<ulong>();
+            void Record(ulong id)=>overlays.Add(id);
+            bool notified=false;
+            void Notice(string message,bool failed)
+            {
+                if (!failed && message.Contains("Leave isolation",StringComparison.Ordinal)) notified=true;
+            }
+            s.Feedback+=Notice;
+            scene.SelectionRecorded+=Record;
+            try
+            {
+                pane.Browse(Shelf.Models);
+                await pane.Activate(pane.Matches.Single(x=>x.Model?.Id==tile.Id));
+                await Frame();
+                Require(p.State.Count==model.Objects+tile.Objects && s.Selection.Single()!=root,
+                    $"Isolated placement created {p.State.Count} objects, expected {model.Objects+tile.Objects}.");
+                Require(scene.Isolated,"Model activation silently cleared the isolated selection.");
+                Require(scene.Orbit==subject,"Model activation moved the camera to an invisible root.");
+                Require(notified,"Model placement failed to explain isolation.");
+                var inserted=s.Selection.Single();
+                Require(!overlays.Contains(inserted) && (await scene.Probe(new(.5f,.5f))).Object==beforeTile,
+                    "The isolated view showed the new model's handles or picked its mesh.");
+                scene.Isolate();
+                await Frame();
+                await Until(()=>overlays.Contains(inserted),"Leaving isolation did not restore the model handles.");
+                var hit=(await scene.Probe(new(.5f,.5f))).Object;
+                Require(hit>=inserted && hit<inserted+tile.Objects,"Leaving isolation did not restore the triangle.");
+                s.Select(root);
+                scene.Isolate();
+                await Frame();
+            }
+            finally {s.Feedback-=Notice;scene.SelectionRecorded-=Record;}
+            host.Invoke("undo");
+            await Until(()=>p.State.Count==model.Objects,"The isolated placement did not undo.");
+            await Frame();
+            Require(scene.Isolated,"Undoing an unrelated placement cleared isolation.");
+            // Deliberately submit between the native commit and its queued
+            // UI notification. A stale filter must never become current.
+            s.Tools.Redo(s.Tools.Status().Revision);
+            Require(s.State.Revision!=p.State.Revision,"The redo did not precede the outline refresh.");
+            scene.Schedule();
+            s.Refresh();
+            await Frame();
+            Require(scene.Isolated && (await scene.Probe(new(.5f,.5f))).Object==beforeTile,
+                "The isolated view reused its pre-insertion filter for the new revision.");
+            host.Invoke("undo");
+            await Until(()=>p.State.Count==model.Objects,"Redo of the unrelated placement did not undo.");
+            host.Invoke("undo");
+            await Until(()=>p.State.Count==0,"Undoing the isolated branch left objects behind.");
+            Require(!scene.Isolated,"An empty isolation set left the next placement invisible.");
+            host.Invoke("redo");
+            await Until(()=>p.State.Count==model.Objects,"Redo of the isolated branch failed.");
+            Require(!scene.Isolated && p.Find(root).Local.Translation==where,
+                "Restoring the original branch changed its transform or resurrected isolation.");
+            s.Select(root);
+            scene.Restore(savedScene);
+            await Frame();
+            Console.WriteLine("Passed model activation without leaving Scene isolation.");
+
             var target=Enumerable.Range(0,checked((int)model.Objects)).Select(i=>p.Find(root+(ulong)i))
                 .First(o=>o.Mesh!=null);
             var priorMaterial=target.Mesh!.Materials[0];

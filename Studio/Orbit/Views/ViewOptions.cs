@@ -271,6 +271,9 @@ internal sealed partial class WorldView
     {
         options.Check(Game);
         if (options.Parallel && Orbit==null) throw new InvalidOperationException("Choose a Scene camera first.");
+        // A tab switch in the same dispatcher turn can still borrow our
+        // previous renderer. Avoid tearing it down for an unseen mode.
+        bool replace=!RenderQueue.Compatible(Settings.Style,options.Style);
         bool draw=Settings.Style!=options.Style || Settings.Size!=options.Size || Settings.Parallel!=options.Parallel;
         // Match a fresh Player capture when only the output size changes.
         // A camera cut alone preserves indirect light from the previous view.
@@ -282,13 +285,14 @@ internal sealed partial class WorldView
             if (!ViewState.CanStore(next,originalClips)) originalClips=null;
             Orbit=next;
         }
+        if (Settings.Parallel!=options.Parallel) ++ViewpointVersion;
         Settings=options;
         UpdateCadence();
         statBox.IsVisible=Settings.Statistics;
         Toolbar();
         overlay.InvalidateVisual();
         if (PreviewId!=0 && Orbit is {} current && options.Parallel!=(current.OrthographicHeight>0)) SetCamera(Orbit);
-        else if (draw) InvalidateView();
+        else if (draw) InvalidateView(deferEdit:replace);
         else SettingsChanged?.Invoke();
     }
     private static Pose Perspective(Pose pose)=>pose with {OrthographicHeight=0,

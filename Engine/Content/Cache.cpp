@@ -82,6 +82,14 @@ uint64_t Library::saveCacheNew(const fs::path& recipe, const fs::path& directory
 }
 
 LibraryPtr Loader::openCached(const fs::path& input, const fs::path& directory, std::stop_token stop) {
+    return openCache(input,directory,stop,true);
+}
+
+LibraryPtr Loader::openCachedReadOnly(const fs::path& input, const fs::path& directory, std::stop_token stop) {
+    return openCache(input,directory,stop,false);
+}
+
+LibraryPtr Loader::openCache(const fs::path& input, const fs::path& directory, std::stop_token stop, bool writable) {
     checkStop(stop);
     const auto path = fs::absolute(input);
     require(path.extension() == ".json","Caching requires a source library recipe");
@@ -116,6 +124,14 @@ LibraryPtr Loader::openCached(const fs::path& input, const fs::path& directory, 
             checkStop(stop);
         }
     }
+    if (previous && !result && !writable) {
+        // Never mix a stale editor revision with freshly imported data in
+        // the player. Release it before rebuilding the complete library.
+        const auto digest=previous->digest();
+        previous.reset();
+        result=openSource(path,{},stop);
+        report.state=result->digest()==digest ? CacheState::Rejected : CacheState::Changed;
+    }
     if (previous && !result) {
         // The recipe or a dependency changed. Redo selection and match
         // individual conversion outputs by freshly recomputed hashes.
@@ -131,7 +147,7 @@ LibraryPtr Loader::openCached(const fs::path& input, const fs::path& directory, 
     }
     if (!result) result = openSource(path,{},stop);
     if (result->motion()) report.state=CacheState::Disabled;
-    if (!result->motion() && report.state != CacheState::Hit && report.state != CacheState::Unavailable) {
+    if (writable && !result->motion() && report.state != CacheState::Hit && report.state != CacheState::Unavailable) {
         try {
             report.writtenBytes = publish(*result,path,directory,file,stop);
         } catch (const std::exception&) {

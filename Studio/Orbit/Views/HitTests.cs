@@ -81,8 +81,9 @@ internal sealed partial class WorldView
     private ulong boxCamera;
     private Revision boxRevision;
     private ulong[]? excluded;
-    private ulong[]? isolated;
-    private ulong isolatedGeneration,isolatedStructure;
+    private HashSet<ulong>? isolated;
+    private Outline? isolatedTree;
+    private ulong isolatedStructure;
     private bool vertexSnap,surfaceSnap;
     internal bool Isolated=>isolated!=null;
     internal SurfaceHit? LastPick {get;private set;}
@@ -90,8 +91,7 @@ internal sealed partial class WorldView
     {
         if (Game || session.State.Playing || isolated==null && session.Selection.Count==0)
             throw new InvalidOperationException("Select objects to isolate in an edit view.");
-        isolated=isolated!=null ? null : session.Selection.ToArray();
-        isolatedGeneration=session.State.Revision.Generation;
+        isolated=isolated!=null ? null : session.Selection.ToHashSet();
         RebuildFilter();
         InvalidateView();
         Toolbar();
@@ -101,27 +101,54 @@ internal sealed partial class WorldView
         RebuildFilter();
         InvalidateView();
     }
+    private void OnSceneReplaced()
+    {
+        // Object IDs are local to the document. CheckVisibility follows
+        // this notification and rebuilds the combined mask for the new one.
+        isolated=null;
+        isolatedTree=null;
+    }
     private void RebuildFilter()
     {
-        if (session.State.Playing || isolatedGeneration!=session.State.Revision.Generation) isolated=null;
+        var tree=session.Tree;
+        // Adding a branch also changes the world generation. Keep the
+        // surviving roots by ID across edits and undo in the same scene.
+        if (session.State.Playing) isolated=null;
+        if (isolated!=null)
+        {
+            isolated.RemoveWhere(id=>!tree.Objects.ContainsKey(id));
+            if (isolated.Count==0) isolated=null;
+        }
+        isolatedTree=isolated==null ? null : tree;
         if (isolated==null)
         {
             excluded=session.Mask.IsEmpty ? null : session.Mask.ToArray();
             return;
         }
-        var include=isolated.ToHashSet();
-        var tree=session.Tree;
         var hide=new List<ulong>();
         int depth=int.MaxValue;
         for (int i=0;i<tree.Objects.Count;i++)
         {
             var visit=tree.Order(i);
             var node=tree.At(visit.Slot);
-            if (visit.Depth<=depth) depth=include.Contains(node.Id) ? visit.Depth : int.MaxValue;
+            if (visit.Depth<=depth) depth=isolated.Contains(node.Id) ? visit.Depth : int.MaxValue;
             if (depth==int.MaxValue && node.Mesh) hide.Add(node.Id);
         }
         isolatedStructure=tree.Structure;
         excluded=hide.Concat(session.Mask.ToArray()).Distinct().Order().ToArray();
+    }
+    // The renderer only needs mesh IDs. A transform handle can also
+    // belong to a group with no mesh, including a placed model's root.
+    private bool ShowsSelection(ulong id)
+    {
+        if (session.Hidden(id)) return false;
+        if (isolated==null) return true;
+        while (id!=0 && session.Tree.Objects.TryGetValue(id,out var node))
+        {
+            if (isolated.Contains(id)) return true;
+            id=node.Parent;
+        }
+        return false;
     }
     private void ResetPicks()
     {
@@ -165,7 +192,7 @@ internal sealed partial class WorldView
         queue.Submit(channel,prior with
         {
             Draw=prior.Draw with {Flags=flags,Pointer=pick.GetValueOrDefault()},Sequence=pickSequence,
-            Extend=extendPick,Probe=pendingProbe,InspectOnly=true
+            Extend=extendPick,Probe=pendingProbe,InspectOnly=true,Refresh=RenderQueue.RefreshPolicy.Exact
         });
         pendingProbe=null;
         pick=null;

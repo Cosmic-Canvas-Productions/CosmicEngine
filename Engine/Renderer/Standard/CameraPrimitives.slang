@@ -106,10 +106,11 @@ bool filmMaterial(RayContact hit,float2 gradient,float3 direction,float coverage
     face=dot(face,face)>1e-20 ? normalize(face) : -direction;
     if (dot(face,direction)>0) face=-face;
     float4 reflectance;
-    float4 maps=materialSurface(material.x,uv,tx,ty,extra,reflectance);
+    SubstrateSamples samples;
+    float4 maps=materialSurface(material.x,uv,tx,ty,extra,reflectance,samples);
     float3 position=mul(instance.world,float4(lerp(a.position,b.position,t),1)).xyz;
     result.face=face;
-    result.clear=readInterface(uv,tx,ty,extra,face,0,0,face,-direction,packet.y);
+    result.clear=readInterface(uv,tx,ty,extra,face,0,0,face,-direction,packet.y,samples);
     float3 n=mappedNormal(face,0,0,textureDx(tx,extra,extra.sampling.z),
                           textureDy(ty,extra,extra.sampling.z),maps.xy,extra.inputs.tangent);
     result.n=validShadingNormal(n,face,-direction);

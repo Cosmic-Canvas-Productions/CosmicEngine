@@ -133,6 +133,12 @@ internal static partial class Checks
             if (args is ["--scene-range",var focusId,..var rangeArgs] && ulong.TryParse(focusId,out ulong selectionId))
                 return Program.Launch(rangeArgs,host=>SceneCameraRange(host,selectionId));
             if (args is ["--viewport-paint",..var paintArgs]) return Program.Launch(paintArgs,ViewportPaint);
+            if (args is ["--viewport-play-game",..var playViewArgs])
+                return Program.Launch(playViewArgs,ViewportPlayGame,
+                    session=>session.Tools.SetTrace(session.Tools.ReadTrace(limit:0).Version,true));
+            if (args is ["--viewport-model" or "--viewport-model-game" or "--viewport-reimport-game",var modelSlot,..var viewOptions])
+                return Program.Launch(viewOptions,w=>ViewportModel(w,uint.Parse(modelSlot),
+                    args[0]!="--viewport-model",args[0]=="--viewport-reimport-game"));
             if (args is ["--preview-cache",var cacheDir]) return PreviewCapacity(Path.GetFullPath(cacheDir));
             if (args is ["--reference-gesture",..var pointerArgs]) return Program.Launch(pointerArgs,ReferenceGesture);
             if (args is ["--cadence",..var rateArgs]) return Program.Launch(rateArgs,Cadence);

@@ -96,14 +96,36 @@ internal static partial class Checks
                 for (int i=0;i<3;i++)
                 {
                     var previous=capture.Read();
-                    KeyPress(game.Area,Key.J);
+                    // Pin the first tick that can consume this press. A release
+                    // can land in a later batch and compose during the next tap.
+                    Revision beforePress;
+                    lock (s.Tools.Commands)
+                    {
+                        beforePress=p.State.Revision;
+                        KeyPress(game.Area,Key.J);
+                    }
                     game.Area.RaiseEvent(new KeyEventArgs{RoutedEvent=InputElement.KeyUpEvent,Source=game.Area,Key=Key.J});
                     ++changes;
                     int sign=(changes&1)==0 ? 1 : -1;
-                    await Until(()=>p.Find(marker).Local.M41==sign &&
-                        capture.Read().Game.InputToComposition.Count>previous.Game.InputToComposition.Count &&
-                        capture.Read().Scene.InputToComposition.Count>previous.Scene.InputToComposition.Count,
-                        "Input did not advance both rendered views on "+monitor.Description);
+                    ulong expectedTick=checked(beforePress.Tick+1);
+                    bool Composed(WorldView view,FrameSummary prior,FrameSummary current)
+                    {
+                        var shown=view.Shown.Stamp;
+                        if (shown.Generation!=beforePress.Generation || shown.Tick<expectedTick ||
+                            current.InputToComposition.Count<=prior.InputToComposition.Count) return false;
+                        // InputTick reports the oldest input in a coalesced batch.
+                        // Match the state actually drawn by each compositor.
+                        long added=current.Samples+current.Dropped-prior.Samples-prior.Dropped;
+                        return capture.Recent(view.Game,(int)Math.Min(added,current.Samples)).Any(frame=>
+                            frame.Generation==beforePress.Generation && frame.Tick>=expectedTick &&
+                            frame.Delivery.Ui is {Drawn:true,InputToCompositionMs:not null});
+                    }
+                    await Until(()=>
+                    {
+                        if (p.Find(marker).Local.M41!=sign) return false;
+                        var current=capture.Read();
+                        return Composed(game,previous.Game,current.Game) && Composed(scene,previous.Scene,current.Scene);
+                    },"Input did not advance both rendered views on "+monitor.Description);
                     if (outputIndex==0 && i<2)
                     {
                         using var image=File.Create(At("Frame"+i+".png"));

@@ -116,14 +116,165 @@ internal sealed partial class WorldView
         if (next!=Orbit && ViewState.CanStore(next,originalClips)) SetCamera(next,false,originalClips);
     }
 
+    private (Revision Stamp,ulong Viewpoint,ulong[] Selection)? pendingFrameSelection;
+    private void FrameWhenLoaded()
+    {
+        // A model can be activated while the Scene tab is hidden. Keep only
+        // the latest request and let normal tab attachment start rendering.
+        if (pendingFrameSelection==null) Presented+=FrameAfterLoad;
+        pendingFrameSelection=(session.State.Revision,ViewpointVersion,session.Selection.ToArray());
+    }
+
+    private void FrameAfterLoad(WorldView view)
+    {
+        Presented-=FrameAfterLoad;
+        var saved=pendingFrameSelection;
+        pendingFrameSelection=null;
+        if (saved is {} request && request.Viewpoint==ViewpointVersion && request.Stamp==Shown.Stamp &&
+            session.Selection.SequenceEqual(request.Selection))
+            session.Try(FrameSelected);
+    }
+
+    // Visit each selected branch once in hierarchy order. A selected child
+    // with geometry is already enclosed by its ancestor. An empty child's
+    // origin still contributes, even when a sibling has a mesh.
+    internal static List<ulong> FrameBranches(int[] ranks,int count,
+        Func<int,(ulong Id,int Depth,bool Mesh)> at,Action<ulong> empty,Func<ulong,bool>? visible=null)
+    {
+        Array.Sort(ranks);
+        List<ulong> roots=[];
+        var pending=new Stack<(ulong Id,int Depth)>();
+        int next=0;
+        while (next<ranks.Length)
+        {
+            int rank=ranks[next++];
+            var root=at(rank);
+            roots.Add(root.Id);
+            while (++rank<count && (next<ranks.Length || pending.Count!=0))
+            {
+                var row=at(rank);
+                while (pending.TryPeek(out var parent) && parent.Depth>=row.Depth)
+                    empty(pending.Pop().Id);
+                if (row.Depth<=root.Depth) break;
+                if (next<ranks.Length && ranks[next]==rank)
+                {
+                    ++next;
+                    pending.Push((row.Id,row.Depth));
+                }
+                // Every unresolved selected ancestor contains this mesh.
+                if (pending.Count!=0 && row.Mesh && (visible==null || visible(row.Id))) pending.Clear();
+            }
+        }
+        while (pending.TryPop(out var remaining)) empty(remaining.Id);
+        return roots;
+    }
+
+    // Measure the actual mesh hierarchy in each requested rigid frame.
+    // Rotating the world's enclosing box invents corners between distant objects.
+    internal static (Pose Camera,ViewClips Clips)? FitSelection(Pose pose,float aspect,bool parallel,
+        Func<Matrix4x4,(Vector3 Min,Vector3 Max)> measure)
+    {
+        const double margin=1.08;
+        var (min,max)=measure(Matrix4x4.Identity);
+        var center=min*.5f+max*.5f;
+        var extent=Vector3.Max(max-center,center-min);
+        static float Largest(Vector3 v)=>Math.Max(v.X,Math.Max(v.Y,v.Z));
+        if (!(Largest(Vector3.Abs(center))<=ViewState.CoordinateLimit)) return null;
+        // The native bounds API uses rigid-body frames. Rebase nearby objects
+        // before projection, then account for any remaining offset on large maps.
+        var limit=new Vector3(PhysicsLimits.Position);
+        var origin=Vector3.Clamp(center,-limit,limit);
+        (Vector3 Min,Vector3 Max) Relative(Matrix4x4 axes)
+        {
+            var (first,last)=measure(axes);
+            var pivot=Vector3.TransformNormal(center-origin,Matrix4x4.Transpose(axes));
+            return (first-pivot,last-pivot);
+        }
+        var back=Vector3.Normalize(pose.Eye-pose.Target);
+        var right=Vector3.Normalize(Vector3.Cross(pose.Up,back));
+        var up=Vector3.Normalize(Vector3.Cross(back,right));
+        right=Vector3.Normalize(Vector3.Cross(up,back));
+        var camera=Matrix4x4.CreateWorld(origin,-back,up);
+        var (low,high)=Relative(camera);
+        double gate=pose.Fit(aspect),tangent=MathF.Tan(.5f*pose.Fov);
+        if (!(gate>0 && double.IsFinite(gate) && tangent>0 && aspect>0)) return null;
+        // Leave room for narrowing the eye to scene coordinates, including
+        // a selection smaller than one representable step at its pivot.
+        float scale=Largest(Vector3.Max(Vector3.Abs(min),Vector3.Abs(max)));
+        double accuracy=Math.Max(2e-10,4*(MathF.BitIncrement(scale)-scale));
+        double clearance=Math.Max(accuracy,.01*Largest(extent));
+        double distance=Math.Max(0,high.Z)+clearance;
+        double maximum=OrbitLimit(center,back);
+        float height=0;
+        if (parallel || pose.OrthographicHeight>0)
+        {
+            var half=Vector3.Max(-low,high);
+            double span=Math.Max(half.X/aspect,half.Y);
+            // A point or an end-on line has no projected area.
+            if (span==0) span=half.Z>0 ? half.Z : 1;
+            height=(float)(2*(margin*span+accuracy)/gate);
+            if (!(height>0)) return null;
+            // Orthographic zoom is independent of depth and field of view.
+            distance=Math.Max(distance,Math.Min(span,maximum));
+        }
+        else if (min==max)
+        {
+            // Cameras, lights and empty objects still need a useful orbit.
+            distance=Math.Max(distance,Math.Min(maximum,margin/(tangent*gate*Math.Min(1,aspect))));
+        }
+        else
+        {
+            // For every point p relative to the pivot we need
+            // distance >= dot(p,back) + margin*abs(dot(p,axis))/tan(halfFov).
+            // Measuring the two plane normals keeps each lateral extreme
+            // paired with its own depth, even across a sparse hierarchy.
+            double Required(Vector3 axis,Vector3 vertical,double slope)
+            {
+                double weight=margin/slope;
+                double length=Math.Sqrt(1+weight*weight);
+                var depth=back*(float)(1/length);
+                var side=axis*(float)(weight/length);
+                double Plane(Vector3 normal)=>Relative(Matrix4x4.CreateWorld(origin,-normal,vertical)).Max.Z;
+                return (Math.Max(Plane(depth+side),Plane(depth-side))+accuracy)*length;
+            }
+            distance=Math.Max(distance,Required(right,up,tangent*gate*aspect));
+            distance=Math.Max(distance,Required(up,right,tangent*gate));
+        }
+        if (distance>maximum) return null;
+        var bound=new Vector3(ViewState.CoordinateLimit);
+        var eye=Vector3.Clamp(center+back*(float)distance,-bound,bound);
+        var framed=pose with {Eye=eye,Target=center,OrthographicHeight=height};
+        if (!ViewState.CanStore(framed)) return null;
+        return (framed,new((float)(.5*(distance-high.Z)),(float)(1.2*(distance-low.Z))));
+    }
+
     private bool SetDistance(Pose pose,float near,float far,bool reset)
     {
         var planes=originalClips ?? new ViewClips(pose.NearClip,pose.FarClip);
         var next=pose with {NearClip=Math.Min(planes.Near,near),FarClip=Math.Max(planes.Far,far)};
         ViewClips? original=next.NearClip==planes.Near && next.FarClip==planes.Far ? null : planes;
         if (!ViewState.CanStore(next,original)) return false;
+        // A Scene following an authored camera can already have an
+        // orthographic lens while the free-camera toolbar is perspective.
+        bool adoptProjection=next.OrthographicHeight>0 && !Settings.Parallel;
+        if (adoptProjection) Settings=Settings with {Parallel=true};
         SetCamera(next,reset,original);
+        if (adoptProjection) Toolbar();
         return true;
+    }
+
+    private static double OrbitLimit(Vector3 pivot,Vector3 axis)
+    {
+        // Limit travel along the orbit ray, keeping the selected pivot fixed.
+        const float bound=ViewState.CoordinateLimit;
+        double maximum=double.PositiveInfinity;
+        for (int i=0;i<3;i++)
+        {
+            if (axis[i]==0) continue;
+            double end=axis[i]>0 ? bound : -bound;
+            maximum=Math.Min(maximum,(end-pivot[i])/axis[i]);
+        }
+        return maximum;
     }
 
     private void Zoom(Pose pose,double amount)
@@ -132,15 +283,8 @@ internal sealed partial class WorldView
         var offset=pose.Eye-pose.Target;
         float old=offset.Length();
         var axis=offset/old;
-        // Limit travel along the orbit ray, keeping the selected pivot fixed.
         const float bound=ViewState.CoordinateLimit;
-        double maximum=double.PositiveInfinity;
-        for (int i=0;i<3;i++)
-        {
-            if (axis[i]==0) continue;
-            double end=axis[i]>0 ? bound : -bound;
-            maximum=Math.Min(maximum,(end-pose.Target[i])/axis[i]);
-        }
+        double maximum=OrbitLimit(pose.Target,axis);
         // Keep sub-unit models usable. The smallest representable movement
         // depends on the pivot's coordinates and the native direction test.
         var pivot=Vector3.Abs(pose.Target);

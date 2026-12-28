@@ -37,6 +37,12 @@ namespace fs=std::filesystem;
 using namespace content::detail;
 using Val=yyjson_mut_val;
 
+// Bump when existing FBX/OBJ conversions need review. Studio embeds the
+// same revision. Keep it out of Originals.json, which identifies inputs.
+constexpr unsigned interchangeVersion =
+#include "InterchangeVersion.inc"
+;
+
 std::string str(ufbx_string value) {return value.length ? std::string(value.data,value.length) : std::string{};}
 std::string errorMessage(const ufbx_error& error) {
     char message[2048]{};
@@ -1127,7 +1133,16 @@ struct Conversion {
     }
     static ufbx_matrix textureMapping(const ufbx_texture& t) {
         const auto* props=&t.props;
-        if (!ufbx_find_int(props,"UVSwap",0)) return t.uv_to_texture;
+        const auto inverse=[](ufbx_transform placement) {
+            // Some 2D textures have Scaling=(U,V,0). Complete the normal
+            // axis after computing the pivot offset so a singular 3D
+            // inverse cannot erase both UVs. Leave U and V untouched.
+            if (placement.scale.z==0) placement.scale.z=1;
+            const auto forward=ufbx_transform_to_matrix(&placement);
+            return ufbx_matrix_invert(&forward);
+        };
+        if (!ufbx_find_int(props,"UVSwap",0))
+            return t.uv_transform.scale.z==0 ? inverse(t.uv_transform) : t.uv_to_texture;
         // UVSwap exchanges the output axes of texture_to_uv. In ufbx
         // 0.23.0 this path scales Y and Z to zero, so its inverse has
         // already lost both coordinates. Reconstruct the placement from
@@ -1145,8 +1160,7 @@ struct Conversion {
         const auto rotated=ufbx_quat_rotate_vec3(placement.rotation,local);
         for (size_t i=0;i<3;++i)
             placement.translation.v[i]+=rotated.v[i]+pivot.v[i];
-        const auto forward=ufbx_transform_to_matrix(&placement);
-        auto mapping=ufbx_matrix_invert(&forward);
+        auto mapping=inverse(placement);
         std::swap(mapping.cols[0],mapping.cols[1]);
         return mapping;
     }
@@ -1259,6 +1273,45 @@ struct Conversion {
         const ufbx_material* material{};
     };
     std::map<const ufbx_material*,Surface> surfaces;
+
+    static const ufbx_prop* localProperty(const ufbx_material& material,const char* key) {
+        auto props=material.props;
+        props.defaults=nullptr;
+        return ufbx_find_prop(&props,key);
+    }
+
+    // VALUE_INT can also be present on vectors. VALUE_REAL requires
+    // exactly one numeric component, including integer scalars.
+    static const ufbx_prop* staticProperty(const ufbx_material& material,const char* key,
+                                           ufbx_prop_flags kind=UFBX_PROP_FLAG_VALUE_REAL) {
+        const auto* p=localProperty(material,key);
+        if (!p || !(p->flags&kind) || (p->flags&(UFBX_PROP_FLAG_SYNTHETIC|UFBX_PROP_FLAG_CONNECTED|
+            UFBX_PROP_FLAG_ANIMATED|UFBX_PROP_FLAG_NO_VALUE)) || ufbx_find_prop_texture(&material,key)) return nullptr;
+        return p;
+    }
+
+    // Some Phong exporters store the specular weight as ShininessFactor.
+    // Accept that ambiguous name only when independent, material-local
+    // legacy RGB confirms the product. A template's unit SpecularFactor
+    // is a default, while an explicit one always wins.
+    static std::optional<double> legacySpecularWeight(const ufbx_material& material) {
+        if (localProperty(material,"SpecularFactor") || ufbx_find_prop_texture(&material,"SpecularFactor")) return {};
+        const auto* factor=staticProperty(material,"ShininessFactor");
+        if (!factor || !(factor->value_real>=0 && factor->value_real<=1)) return {};
+        const auto* color=staticProperty(material,"SpecularColor",UFBX_PROP_FLAG_VALUE_VEC3);
+        const auto* combined=staticProperty(material,"Specular",UFBX_PROP_FLAG_VALUE_VEC3);
+        if (!color || !combined) return {};
+        // The three properties can have been rounded to float separately.
+        // Relative error keeps even a small conflicting channel significant.
+        constexpr double tolerance=4.*std::numeric_limits<float>::epsilon();
+        for (size_t i=0;i<3;++i) {
+            const double expected=color->value_vec3.v[i]*factor->value_real;
+            const double actual=combined->value_vec3.v[i];
+            if (!std::isfinite(expected) || !std::isfinite(actual) || expected<0 || actual<0 ||
+                std::abs(expected-actual)>tolerance*std::max(expected,actual)) return {};
+        }
+        return factor->value_real;
+    }
 
     Surface surface(const ufbx_material* material) {
         if (auto it=surfaces.find(material);it!=surfaces.end()) return it->second;
@@ -1452,7 +1505,7 @@ struct Conversion {
         const bool blender=material->shader_type==UFBX_SHADER_BLENDER_PHONG;
         const auto* albedo=map(m.base_color);
         const auto* mask=map(m.opacity);
-        bool inverted=false,complement=false;
+        bool inverted=false,complement=false,blackTransmission=false;
         float opacity=factor(m.opacity,1);
         float maskScale=1;
         if (obj) {
@@ -1472,6 +1525,21 @@ struct Conversion {
                 if (!mask) mask=map(legacy.transparency_factor);
                 // Blender exports its alpha input as a transparency connection.
                 inverted=mask && !blender;
+            }
+            // Legacy FBX can author coverage independently of the RGB
+            // transparency weight. ufbx exposes the weight as transmission,
+            // but does not map the scalar Opacity on Lambert and Phong.
+            // Never let an inherited default override a map or curve.
+            if (!mask && !motion.opacity && !motion.transmission && !m.opacity.has_value &&
+                (material->shader_type==UFBX_SHADER_FBX_LAMBERT || material->shader_type==UFBX_SHADER_FBX_PHONG)) {
+                if (const auto* coverage=staticProperty(*material,"Opacity")) {
+                    opacity=real(coverage->value_real);
+                    // A black transparency color transmits no light,
+                    // even with a unit weight. Emitting a glass layer
+                    // here would remove the material's diffuse response.
+                    blackTransmission=!map(m.transmission_color) && !map(m.transmission_factor) &&
+                        color(m.transmission_color,1)==glm::vec3(0);
+                }
             }
         }
         // A linked Blender socket overrides its static UI fallback. An
@@ -1620,6 +1688,9 @@ struct Conversion {
             if (legacyReflectance && legacy.specular_factor.has_value &&
                 !(blender && reflectivity && !motion.reflectivity))
                 motion.reflectionWeight=legacy.specular_factor.value_real;
+            if (phong && !spec && !reflectivity && !motion.specular && !motion.reflectivity &&
+                motion.reflectionWeight==1.)
+                if (const auto weight=legacySpecularWeight(*material)) motion.reflectionWeight=*weight;
             const auto tint=raw*real(motion.reflectionWeight);
             require(glm::all(glm::greaterThanEqual(tint,glm::vec3(0))) &&
                     glm::all(glm::lessThanEqual(tint,glm::vec3(65504))),"Invalid material specular color");
@@ -1717,7 +1788,7 @@ struct Conversion {
                 out.scalar(controls(),filter ? "filterGain" : "iorGain",real(mm->value_vec2.y));
             }
         };
-        if (refracting || (!obj && active(features.transmission))) {
+        if (refracting || (!obj && !blackTransmission && active(features.transmission))) {
             const auto* through=map(m.transmission_factor);
             const auto transmission=refracting || (through && blender) ? 1.f :
                 factor(m.transmission_factor,through ? 1.f : 0.f);
@@ -2855,7 +2926,7 @@ void convertInterchange(ModelFormat format,const std::filesystem::path& input,co
     }
     if (!source) throw std::invalid_argument(kind+" read failed: "+errorMessage(error));
     if (obj) paths.normals.prepare(*source);
-    SourceDocument out(destination);
+    SourceDocument out(destination,"Cosmic Interchange "+std::to_string(interchangeVersion));
     Conversion conversion{files,*source,out,obj,approximate,paths};
     conversion.clusterModes=needDom ? FbxSkin::links(*source) : std::move(clusterModes);
     const auto geometryNodes=conversion.nodes();

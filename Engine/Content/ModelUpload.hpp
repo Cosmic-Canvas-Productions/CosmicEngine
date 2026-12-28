@@ -7,6 +7,7 @@
 #include <Scene/Publication.hpp>
 
 namespace cosmic::content {
+class SceneAssets;
 
 struct PublishedModel {
     LibraryPtr assets;
@@ -33,10 +34,13 @@ struct ModelUpload {
         return result;
     }
     void build(LibraryPtr library,std::stop_token stop={},MotionView::Slots plan={},TexturePolicy textures={});
+    void build(const SceneAssets& selection,std::stop_token stop={},MotionView::Slots plan={},TexturePolicy textures={});
     // A compatible edit may have no changed pixels. The layer spans
     // borrow from 'after' and must be submitted before it is released.
     enum class Change { Layout, Geometry, Layers };
     static Change compare(const Library& before, const Library& after, std::vector<TexturePatch>& patches,
+                          TexturePolicy textures={});
+    static Change compare(const SceneAssets& before,const SceneAssets& after,std::vector<TexturePatch>& patches,
                           TexturePolicy textures={});
     // Rigid streams precede the relocated skin slots for a character.
     static void attachLights(RenderScene& target,std::span<const Mesh> meshes,

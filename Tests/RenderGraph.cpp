@@ -4,6 +4,7 @@
 #include <Renderer/ImageStorage.hpp>
 #include <random>
 #include <Renderer/Vulkan/FrameGraph.hpp>
+#include <Renderer/Vulkan/LightingMarkers.hpp>
 #include <Renderer/Vulkan/OverlayBands.hpp>
 #include <Renderer/Vulkan/TransportMaterials.hpp>
 #include <Renderer/Vulkan/Presentation.hpp>
@@ -217,6 +218,76 @@ void passTimestamps() {
     PassClock narrow{0x3fe,0xff};
     require(narrow.advance(0x102)==4 && narrow.advance(0x5ff)==0 && narrow.advance(0x204)==2,
             "Incorrect masked GPU timeline");
+    using cosmic::vk::RayQueue;
+    constexpr VkBufferUsageFlags ordinary=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    static_assert(RayQueue::usage(false,64)==ordinary && RayQueue::usage(true,0)==ordinary);
+    static_assert(RayQueue::usage(true,64)==(ordinary|VK_BUFFER_USAGE_TRANSFER_SRC_BIT));
+    // Enumerate all stage subsets. Missing optional stages cannot leave
+    // unavailable query slots between the first and last written marker.
+    for (unsigned active=0;active<256;++active) {
+        cosmic::vk::GatherMarkers markers;
+        require(!markers.append("before") && markers.start({3840,2160},{3840,1088}) &&
+                !markers.start({3840,2160},{3840,1072}) && markers.region.height==1088,
+                "A later gather region replaced the first one");
+        uint32_t written=1;
+        for (unsigned i=0;i<8;++i) {
+            if (!(active & (1u<<i))) continue;
+            require(markers.append("stage") && markers.count==++written && markers.names[written-2]=="stage",
+                    "Gather timestamps left an unwritten slot");
+        }
+        require(markers.count<=markers.capacity && (active!=255 || !markers.append("overflow")),
+                "Gather markers exceeded the timestamp pool");
+        if (written<3) {
+            require(!markers.finish(8),"Read back an incomplete gather");
+            continue;
+        }
+        require(markers.finish(active) && markers.words==((active&8u) ? 6u : 5u) &&
+                markers.flags==active && !markers.finish(0) && !markers.append("late"),
+                "A gather copied an extra token or reused the first counter snapshot");
+        markers.reset();
+        require(!markers.count && !markers.flags && !markers.words && markers.start({1,1},{1,1}),
+                "A frame slot retained stale gather counters");
+    }
+}
+
+void lightingTimestamps() {
+    using cosmic::vk::LightingMarkers;
+    using Part=LightingMarkers::Part;
+    using Times=std::array<uint64_t,size_t(Part::Count)>;
+    LightingMarkers markers;
+    require(!markers.active() && !markers.enter(Part::Alpha),"Lighting timestamps enabled by default");
+    markers.start(3);
+    require(markers.active() && markers.step==3 && !markers.enter(Part::Fullscreen) &&
+            markers.split(17,9,UINT64_MAX,{})==Times{9},"Fullscreen lighting needs no extra timestamp");
+    for (auto part : {Part::Unordered,Part::Alpha,Part::Transmission,Part::Alpha,Part::Backdrop,Part::Pane,Part::Other})
+        require(markers.enter(part) && !markers.enter(part),"Repeated lighting draws consumed a query");
+    // Narrow counter wraps after six ticks. The second boundary goes
+    // backwards. The last lies beyond the entire enclosing lighting pass.
+    const uint64_t narrow[]{0x300,0xfe,0x102,0x106,0x108,0x109,0x114};
+    require(markers.count==7 && markers.split(250,16,0xff,narrow)==Times{6,0,4,4,1,1,0},
+            "Overlapping lighting markers moved the pass boundary");
+    markers.reset();
+    require(!markers.active() && !markers.count && !markers.enter(Part::Backdrop),
+            "Lighting markers survived a slot reset");
+    markers.start(0);
+    const uint64_t wide[]{2,UINT64_MAX,3};
+    require(markers.enter(Part::Alpha) && markers.enter(Part::Transmission) && markers.enter(Part::Backdrop) &&
+            markers.split(UINT64_MAX-2,8,UINT64_MAX,wide)==Times{5,0,0,1,2,0,0},
+            "Wrapped lighting timestamps charged the wrong part");
+    markers.start(1);
+    std::array<uint64_t,LightingMarkers::capacity> values{};
+    for (uint32_t i=0;i<values.size();++i) {
+        const auto part=i%2 ? Part::Transmission : Part::Alpha;
+        require(markers.enter(part) && markers.count==i+1,
+                "Lighting timestamps left an unwritten slot");
+        require(!markers.enter(part) && markers.count==i+1,"Duplicate draw consumed the reserved overflow query");
+        values[i]=i+1;
+    }
+    require(!markers.enter(Part::Backdrop) && markers.count==values.size(),"Lighting timestamp pool overflow");
+    const auto times=markers.split(0,41,UINT64_MAX,values);
+    uint64_t sum=0;
+    for (auto ticks : times) sum+=ticks;
+    require(times==Times{1,0,16,15,0,0,9} && sum==41,"Lost or double-counted lighting overflow time");
 }
 
 void pipelineBuilds() {
@@ -264,6 +335,26 @@ void pipelineBuilds() {
     for (auto i : {1,4,0,9}) jobs.push_back({size_t(i),[&,i] { order.push_back(i); }});
     execute(jobs,1);
     require(order == std::vector<int>({9,4,1,0}),"Large pipeline was scheduled late");
+
+    for (const bool hit : {false,true}) {
+        std::atomic_uint probes=0, ordinary=0, large=0;
+        std::array<Job,4> warm{{
+            {12,[&]{ ++ordinary; }},
+            {4,[&]{ ++ordinary; },[]() -> bool { throw std::logic_error("Probed two pipelines"); }},
+            {10,[&]{ ++large; },[&]{ ++probes; return hit; }},
+            {6,[&]{ ++ordinary; }}
+        }};
+        execute(warm,3);
+        require(probes==1 && ordinary==3 && large==unsigned(!hit),
+                "A probe skipped or duplicated an ordinary pipeline");
+        probes=0; ordinary=0; large=0;
+        execute(warm,1);
+        require(!probes && ordinary==3 && large==1,"Serial batch performed a duplicate lookup");
+        probes=0; ordinary=0; large=0;
+        warm[1].cached=[&]() -> bool { ++probes; throw std::invalid_argument("cached graphics error"); };
+        rejects("cached graphics error",[&]{ execute(warm,3); });
+        require(probes==1 && !ordinary && !large,"Retried or ignored a pipeline creation error");
+    }
 }
 
 void storagePlanning() {
@@ -345,16 +436,45 @@ void pipelineFiles() {
     };
     auto decode = [&](std::string bytes) {
         std::istringstream input(std::move(bytes));
-        return readCache(input,gpu);
+        const auto archive=readArchive(input,gpu);
+        return readGroup(input,archive,0,gpu);
     };
     const auto original = encode();
     require(decode(original) == payload,"Valid pipeline payload rejected");
-    uint64_t restored = 0;
     std::istringstream input(original);
-    require(readCache(input,gpu,&restored) == payload && restored == header.hash,"Verified pipeline hash lost");
-    require(snapshotSize(limit,limit-16) == limit && snapshotSize(limit+1,0) == limit &&
-            snapshotSize(limit+1,limit-16) == limit/2 && snapshotSize(size_t(-1),7) == limit/2,
-            "Unbounded or stalled pipeline snapshot");
+    const auto legacy=readArchive(input,gpu);
+    const CacheVersion known=legacy.index.entries[0].version;
+    require(legacy.legacy && legacy.count==1 && readGroup(input,legacy,0,gpu)==payload &&
+            known.bytes==payload.size() && known.hash==header.hash,"Verified pipeline hash lost");
+    std::istringstream unchanged(original);
+    require(readGroup(unchanged,readArchive(unchanged,gpu),0,gpu,known).empty() &&
+            std::streamoff(unchanged.tellg())==std::streamoff(sizeof(Header)),"Re-read an unchanged sibling pipeline cache");
+    // Two tabs may save different entries without changing the file size.
+    payload.back() ^= std::byte{1};
+    auto other=encode();
+    std::istringstream sibling(other);
+    const auto replacement=readArchive(sibling,gpu);
+    require(readGroup(sibling,replacement,0,gpu,known)==payload &&
+            replacement.index.entries[0].version.hash==header.hash &&
+            header.hash!=known.hash,"Missed a replacement pipeline cache of the same size");
+    other.back() ^= 1;
+    std::istringstream corrupt(other);
+    require(readGroup(corrupt,readArchive(corrupt,gpu),0,gpu,known).empty(),"Accepted corrupt sibling pipeline data");
+    payload.back() ^= std::byte{1};
+    auto maximum=header;
+    maximum.bytes=limit;
+    require(validLength(maximum,limit+sizeof(Header)),"Rejected a full-size v1 cache");
+    ++maximum.bytes;
+    require(!validLength(maximum,limit+sizeof(Header)+1),"Accepted an oversized v1 cache");
+    maximum.magic=archiveMagic;
+    maximum.bytes=prefix+capacity;
+    require(validLength(maximum,limit),"Envelope is missing from the v2 cache budget");
+    ++maximum.bytes;
+    require(!validLength(maximum,limit+1),"Accepted an oversized v2 archive");
+    require(snapshotSize(capacity,capacity)==capacity && !snapshotSize(1024,1023) &&
+            snapshotSize(capacity+1,limit)==capacity && snapshotSize(size_t(-1),1024)==1024 &&
+            !snapshotSize(limit+1,sizeof(binary)) && !snapshotSize(sizeof(binary),capacity),
+            "Split a fitting group or exceeded the driver snapshot budget");
     for (size_t i = 0; i < original.size(); ++i) {
         auto wrong = original;
         wrong[i] ^= 1;
@@ -362,17 +482,95 @@ void pipelineFiles() {
         require(decode(original.substr(0,i)).empty(),"Truncated pipeline file accepted");
     }
     require(decode(original+"x").empty(),"Trailing bytes accepted");
+
+    // Validate independent lookup, checksums and recency without Vulkan.
+    constexpr auto surface=materialKey(1,0), layers=materialKey(0,1);
+    static_assert(surface!=layers && materialKey(0,0)==common);
+    Archive archive;
+    Payload alternate=payload;
+    alternate.back()^=std::byte{1};
+    require(archive.append(common,known) && archive.append(surface,{alternate.size(),checksum(alternate)}) &&
+            !archive.append(surface,known) && !archive.append(layers,{capacity,0}),
+            "Accepted an invalid pipeline directory");
+    archive.index.legacyKeys[0]=layers;
+    archive.touch(surface);
+    archive.touch(layers);
+    std::ostringstream output;
+    require(archive.writeHeader(output,gpu.driverVersion),"Could not encode pipeline directory");
+    for (const Payload* part:{&payload,&alternate})
+        output.write(reinterpret_cast<const char*>(part->data()),std::streamsize(part->size()));
+    const auto grouped=output.str();
+    std::istringstream stream(grouped);
+    const auto loaded=readArchive(stream,gpu);
+    require(!loaded.legacy && loaded.count==2 && loaded.find(surface)==1 && loaded.find(layers)==2 &&
+            loaded.index.legacyKeys[0]==layers && loaded.usage.order[0]==1 &&
+            std::streamoff(stream.tellg())==std::streamoff(sizeof(Header)+prefix),
+            "Archive lookup lost metadata or loaded unrelated data");
+    require(readGroup(stream,loaded,0,gpu,known).empty() &&
+            std::streamoff(stream.tellg())==std::streamoff(sizeof(Header)+prefix) &&
+            readGroup(stream,loaded,1,gpu,known)==alternate && readGroup(stream,loaded,0,gpu)==payload,
+            "Cache groups cannot be read independently or missed an equal-size replacement");
+    auto damaged=grouped;
+    damaged.back()^=1;
+    std::istringstream isolated(damaged);
+    const auto salvage=readArchive(isolated,gpu);
+    require(readGroup(isolated,salvage,1,gpu).empty() && readGroup(isolated,salvage,0,gpu)==payload,
+            "Damaged group leaked into Vulkan or poisoned an intact sibling");
+    damaged=grouped;
+    damaged[sizeof(Header)+sizeof(Directory)]^=1;
+    std::istringstream torn(damaged);
+    const auto fallback=readArchive(torn,gpu);
+    require(fallback.usage.order[0]==0 && readGroup(torn,fallback,1,gpu)==alternate,
+            "Torn recency hint affected the driver data");
+    damaged=grouped;
+    damaged[sizeof(Header)]^=1;
+    require(decode(damaged).empty() && decode(grouped+"x").empty() &&
+            decode(grouped.substr(0,grouped.size()-1)).empty(),"Accepted a damaged cache directory");
+
+    // Simulate pressure using lengths only. Promote the last group, admit
+    // one new group, and retain the working set without trimming a binary.
+    constexpr auto mib=1024u*1024u;
+    Archive old, next;
+    require(old.append(common,{48*mib,1}) && old.append(surface,{32*mib,2}) &&
+            old.append(layers,{32*mib,3}) && next.append(materialKey(1,1),{32*mib,4}),
+            "Unexpected snapshot size limit");
+    old.touch(layers);
+    for (size_t i=0;i<old.count;++i) {
+        const auto& entry=old.index.entries[old.usage.order[i]];
+        next.append(entry.key,entry.version);
+    }
+    require(next.count==3 && next.find(layers)==1 && next.find(common)==2 &&
+            next.find(surface)==next.count && next.bytes==112*mib,"Did not retain the most recent complete groups");
+    Archive full;
+    for (size_t i=0;i<maxGroups;++i) require(full.append(i,known),"Short pipeline directory");
+    require(!full.append(maxGroups,known),"Unbounded pipeline directory");
+
+    // A v1 migration cannot assume that a driver's bounded subset still
+    // contains every source key. Give an independent material a slot even
+    // when the common v1 payload by itself exceeds the entire file budget.
+    Archive migrated;
+    require(migrated.append(surface,{32*mib,1}) &&
+            migrated.append(common,{snapshotSize(limit+1,capacity-migrated.bytes),2}) &&
+            migrated.bytes==capacity,"Saturated legacy cache displaced an active material");
+    const decltype(Directory::legacyKeys) aliases{surface,layers};
+    migrated.inheritAliases(aliases,false);
+    require(migrated.index.legacyKeys==decltype(Directory::legacyKeys){},
+            "A partial legacy snapshot retained stale routing aliases");
+    migrated.inheritAliases(aliases,true);
+    require(migrated.index.legacyKeys[0]==layers && !migrated.index.legacyKeys[1],
+            "An inherited alias hid an independent material group");
+
     ++gpu.driverVersion;
-    require(decode(original).empty(),"Different driver accepted");
+    require(decode(original).empty() && decode(grouped).empty(),"Different driver accepted");
     --gpu.driverVersion;
     ++gpu.vendorID;
-    require(decode(original).empty(),"Different vendor accepted");
+    require(decode(original).empty() && decode(grouped).empty(),"Different vendor accepted");
     --gpu.vendorID;
     ++gpu.deviceID;
-    require(decode(original).empty(),"Different device accepted");
+    require(decode(original).empty() && decode(grouped).empty(),"Different device accepted");
     --gpu.deviceID;
     ++gpu.pipelineCacheUUID[VK_UUID_SIZE-1];
-    require(decode(original).empty(),"Different cache UUID accepted");
+    require(decode(original).empty() && decode(grouped).empty(),"Different cache UUID accepted");
     --gpu.pipelineCacheUUID[VK_UUID_SIZE-1];
     payload[0] ^= std::byte{1};
     require(decode(encode()).empty(),"Invalid driver header size accepted");
@@ -1021,13 +1219,13 @@ void gatherPrograms() {
         code.fill(0);
     }
     unsigned builds=0;
-    const auto compile=[&](std::span<const uint32_t> code) {
+    const auto compile=[&](VkPipeline& output,std::span<const uint32_t> code) {
         ++builds;
         require(std::ranges::equal(code,std::array{3u,7u,9u}),"Gather retained a borrowed shader span");
-        return complete;
+        output=complete;
     };
-    custom.expand(compile);
-    absent.expand(compile);
+    custom.prepare(true,compile);
+    absent.prepare(true,compile);
     require(!builds && !absent && custom.select(false)==first && custom.select(true)==first,
             "A custom or missing shader compiled a redundant gather pipeline");
     bool rejected=false;
@@ -1035,13 +1233,37 @@ void gatherPrograms() {
     catch (const std::logic_error&) { rejected=true; }
     require(rejected,"Gather silently selected an incomplete material profile");
     try {
-        standard.expand([](auto) -> VkPipeline { throw std::runtime_error("Compilation refused"); });
+        standard.prepare(true,[](VkPipeline&,auto) { throw std::runtime_error("Compilation refused"); });
     } catch (const std::runtime_error&) {}
     require(standard.select(false)==first,"Refused expansion lost an in-flight gather program");
-    standard.expand(compile);
-    standard.expand(compile);
+    standard.prepare(true,compile);
+    standard.compiled();
+    standard.prepare(true,compile);
     require(builds==1 && standard.select(true)==complete && standard.select(false)==first,
             "Switching cameras lost or recompiled an existing gather program");
+
+    // A wet camera can first appear after the startup shader bytes are
+    // gone, including after a different camera needed the full materials.
+    for (bool masked:{false,true}) for (bool fullFirst:{false,true}) {
+        GatherProgram film;
+        {
+            std::array code{3u,7u,9u};
+            film.defer(code,masked);
+            code.fill(0);
+        }
+        require(!film,"A deferred gather already has a pipeline");
+        builds=0;
+        for (bool full:{fullFirst,!fullFirst,fullFirst,!fullFirst}) {
+            const auto expected=masked && full ? complete : first;
+            film.prepare(full,[&](VkPipeline& output,auto code) {
+                compile(output,code);
+                output=expected;
+            });
+            film.compiled();
+            require(film && film.select(full)==expected,"A wet camera selected the wrong material profile");
+        }
+        require(builds==(masked ? 2u : 1u),"Wet camera toggles rebuilt an existing gather program");
+    }
 }
 
 void transportMaterials() {
@@ -1093,6 +1315,20 @@ void transportMaterials() {
             selected->attributeFlags==(16u|32u|(1u<<22)) && selection.accepts(scene,{}),
             "Camera-only features expanded the transport pipeline");
 
+    // Unknown directory capabilities must reach the full shader unchanged.
+    const auto unsupported=[&](uint32_t vk::RenderProfile::*field,uint32_t mask) {
+        auto extended=complete;
+        extended.*field|=mask;
+        vk::TransportMaterials probe;
+        require(!probe.select(geometry,shaders,extended),"An unknown feature reached a narrowed shader");
+    };
+    for (unsigned bit=0;bit<32;++bit) {
+        const auto mask=1u<<bit;
+        if (bit==14 || bit>23) unsupported(&vk::RenderProfile::nativeMaps,mask);
+        if ((bit<4 || bit>7) && bit!=22) unsupported(&vk::RenderProfile::attributeFlags,mask);
+        if (bit!=9 && (bit<16 || bit>20)) unsupported(&vk::RenderProfile::additionalMaterialFeatures,mask);
+    }
+
     // Precision is a directory-wide shader capability. Narrowing the
     // material subset must not lose linear sampling on receivers.
     textures->images.resize(3);
@@ -1104,7 +1340,8 @@ void transportMaterials() {
     floating.additionalMaterialFeatures|=vk::floatTextureFeatures(*textures);
     vk::TransportMaterials hdr;
     const auto mapped=hdr.select(geometry,shaders,floating);
-    require(mapped && mapped->additionalMaterialFeatures==(1u<<20) && hdr.accepts(scene,{}),
+    require(mapped && mapped->additionalMaterialFeatures==(1u<<20) && (mapped->attributeFlags&(1u<<22)) &&
+            hdr.accepts(scene,{}),
             "Transport specialization dropped HDR decoding or retained unrelated operations");
     textures->images.clear();
 
@@ -1904,6 +2141,7 @@ int main() {
         rayBuildList();
         rayPartitions();
         passTimestamps();
+        lightingTimestamps();
         pipelineBuilds();
 #ifdef COSMIC_TEST_SAMPLE_DAYLIGHT
         checkSunClock();

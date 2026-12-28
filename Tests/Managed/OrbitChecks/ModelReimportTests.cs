@@ -117,7 +117,21 @@ internal static partial class Checks
             string root=Directory.CreateDirectory(At(name)).FullName;
             using var model=ModelSource.Prepare(source,256,false,default).GetAwaiter().GetResult();
             model.Originals!.Stage(root,default);
-            return OriginalModel.Open(root,model.Path).Original;
+            var archive=OriginalModel.Open(root,model.Path);
+            Require(archive.ConversionAdvice(model.Path)==null,"The importer and Studio disagree on conversion version.");
+            string probe=Path.Combine(root,"Edited.gltf");
+            string? Advice(string json)
+            {
+                File.WriteAllText(probe,json);
+                return archive.ConversionAdvice(probe);
+            }
+            Require(Advice("""{"extras":{"asset":{"generator":"Cosmic"}},"asset":{"version":"2.0"}}""")?.Contains("unknown")==true &&
+                Advice("""{"asset":{"generator":"Cosmic","generator":"Other"}}""")?.Contains("unknown")==true &&
+                Advice("""{"asset":{"generator":"\uD800"}}""")?.Contains("unknown")==true &&
+                Advice("""{"asset":{"generator":"Cosmic""")?.Contains("unknown")==true &&
+                Advice(JsonSerializer.Serialize(new{asset=new{generator=$"Cosmic Interchange {OriginalModel.InterchangeVersion+1}"}}))
+                    ?.Contains("newer")==true,"An edited or future conversion was mistaken for a legacy source.");
+            return archive.Original;
         }
         var original=Metadata.HashFile(obj);
         var other=Metadata.HashFile(fbx);
@@ -174,7 +188,7 @@ internal static partial class Checks
                 var mounted=SourcePath(source);
                 var archive=i<2 ? null : OriginalModel.Open(game.Root,source.Path);
                 archive?.Verify(s.Token);
-                Require(item.Source==source && ModelSourceLink.Available(s,source) &&
+                Require(archive?.ConversionAdvice(mounted)==null && item.Source==source && ModelSourceLink.Available(s,source) &&
                     ModelSourceLink.Read(s,models[i].Id,source.Path,archive)==inputs[i] &&
                     Metadata.HashFile(archive?.Original ?? mounted)==Metadata.HashFile(inputs[i]),
                     "Lost original, browser association or working copy for "+inputs[i]);
@@ -293,6 +307,19 @@ internal static partial class Checks
             CheckState();
             for (uint i=0;i<models.Length;i++)
                 if (i!=2) VerifySource(i);
+            // Recreate the unversioned FBX header in this disposable project,
+            // accept it as an older library would, then verify read-only advice.
+            var legacy=SourcePath(Source(3));
+            var archiveKey=OriginalModel.Key(legacy);
+            string current=JsonSerializer.Serialize($"Cosmic Interchange {OriginalModel.InterchangeVersion}");
+            File.WriteAllText(legacy,File.ReadAllText(legacy).Replace(current,"\"Cosmic\"",StringComparison.Ordinal));
+            await ops.Reload(s.Token);
+            var accepted=Snapshot();
+            var advice=await ops.Check(s.Token,true);
+            Require(advice.Length==1 && advice[0].Index==Source(3).Index &&
+                advice[0].Problem.Contains("Unversioned FBX") && advice[0].Problem.Contains("Reimport original") &&
+                accepted==Snapshot(),"Verifying a legacy FBX changed the library or missed the upgrade advice.");
+            CheckState();
             var beforeLinked=SourcePath(Source(0));
             string SavedImage(string file)=>Path.Combine(Path.GetDirectoryName(file)!,Path.GetFileName(image));
             var beforeGlb=SourcePath(Source(1));
@@ -310,6 +337,8 @@ internal static partial class Checks
                 VerifySource(i);
                 CheckState();
             }
+            Require(OriginalModel.Key(Source(3).Path)==archiveKey && (await ops.Check(s.Token,true)).Length==0,
+                "Explicit reimport changed the FBX archive identity or retained the legacy conversion.");
             Require(File.ReadAllBytes(SavedImage(beforeLinked)).SequenceEqual(priorImage) &&
                 File.ReadAllBytes(SavedImage(SourcePath(Source(0)))).SequenceEqual(nextImage) &&
                 Metadata.HashFile(beforeLinked)==initial[0] && Metadata.HashFile(beforeGlb)==initial[1] &&

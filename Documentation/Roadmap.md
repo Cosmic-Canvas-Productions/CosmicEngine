@@ -12,7 +12,7 @@ The engine targets Windows first, with C++23, Vulkan, Slang and C# scripting. Th
 | [2. Engine foundations](#phase-2-engine-foundations) | Keep large projects responsive under load | [2A–2G verified locally](Phase2Report.md) |
 | [3. Cosmic Studio](#phase-3-cosmic-studio) | Give people and agents a complete authoring workflow | [3A–3L Windows results](Phase3Report.md) · Awaiting owner review |
 | [4. Gameplay systems](#phase-4-gameplay-systems) | Support more complex commercial games | Proposed |
-| [5. Rendering](#phase-5-rendering) | Scale visual quality across hardware and scene sizes | Proposed |
+| [5. Rendering](#phase-5-rendering) | Scale visual quality across hardware and scene sizes | [Verified gains](PerformanceOptimizationReport.md#acceptance-and-remaining-limits) and [1080p results and remaining bottlenecks](PerformanceArchitectureReport.md#status). [Low-budget Vulkan device loss](PerformanceArchitectureReport.md#stationary-light-failure-and-follow-up) remains open. |
 | [6. Flagship game](#phase-6-flagship-game) | Prove the workflow with a polished playable slice | Proposed |
 | [7. Distribution](#phase-7-distribution) | Prepare Cosmic Engine 1.0 for public release | Proposed |
 

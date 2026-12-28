@@ -297,10 +297,21 @@ void tryLayer(uint packet, uint offset, uint4 map, bool paired, float3 direction
     }
 }
 
+// A filtered reflection must use the exact same posed chart as the hit.
+// Only that caller consumes this output. Scalar lookups discard it.
+struct CardProjection {
+    uint4 map;
+    uint projection;
+    float2 uv;
+    float3x3 world;
+    float3x3 inverse;
+};
+
 // Reject the back of a wall and any point too far from the captured tangent
 // plane. A miss triggers explicit shading instead of a sample from the wrong
 // room. Distances are in local texels so nonuniform instance scale is safe.
-uint findCard(RayContact hit, float3 p, float3 direction) {
+uint findCard(RayContact hit, float3 p, float3 direction, out CardProjection projected) {
+    projected = (CardProjection)0;
     uint4 map = cardMap[hit.packet];
     if (map.x == invalidCard) return invalidCard;
     uint axisBits = cards[(map.x & chartAddress) + 15 + hit.triangle / 16];
@@ -320,6 +331,11 @@ uint findCard(RayContact hit, float3 p, float3 direction) {
     if (!cardPoint(hit,map.y,world,inverse,local)) return invalidCard;
     local *= density;
     float2 uv = axis == 0 ? local.yz : axis == 1 ? local.zx : local.xy;
+    projected.map = map;
+    projected.projection = projection;
+    projected.uv = uv;
+    projected.world = world;
+    projected.inverse = inverse;
     uint2 list = cardSlot(projection,int2(floor(uv)));
     uint maskStart = 0;
     if (depthTable(projection,list)) {
@@ -386,4 +402,9 @@ uint findCard(RayContact hit, float3 p, float3 direction) {
         }
     }
     return closest;
+}
+
+uint findCard(RayContact hit, float3 p, float3 direction) {
+    CardProjection ignored;
+    return findCard(hit,p,direction,ignored);
 }

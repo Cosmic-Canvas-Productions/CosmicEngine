@@ -10,7 +10,7 @@ using System.Text.Json;
 internal static unsafe partial class Program
 {
     private const string Library = "CosmicNative";
-    [Flags] private enum Mode : uint { Validate = 1, Raster = 2, WindowCheck = 4, Diagnostics = 8, Imported = 16, ApplyAt = 32, Inspect = 64, HasSolver = 128, Authored = 256, LiveReplay = 512, Reference = 1024, PreferVolume = 2048, Reloadable = 4096, HardwareRays = 8192, SoftwareRays = 16384, SurfaceCache = 32768 }
+    [Flags] private enum Mode : uint { Validate = 1, Raster = 2, WindowCheck = 4, Diagnostics = 8, Imported = 16, ApplyAt = 32, Inspect = 64, HasSolver = 128, Authored = 256, LiveReplay = 512, Reference = 1024, PreferVolume = 2048, Reloadable = 4096, HardwareRays = 8192, SoftwareRays = 16384, SurfaceCache = 32768, PipelineStatistics = 65536, SerialPipelines = 131072 }
     [StructLayout(LayoutKind.Sequential)]
     private readonly record struct Settings(uint Width, uint Height, uint Frames, Mode Flags, uint ReloadFrame,
                                             uint InputTicks, nint Inputs, nint ReloadSource, nint Bindings,
@@ -24,6 +24,9 @@ internal static unsafe partial class Program
 
     [LibraryImport(Library)] private static partial void cosmic_player_report_entry();
     [LibraryImport(Library)] private static partial uint cosmic_player_version();
+    [LibraryImport(Library,StringMarshalling=StringMarshalling.Utf8)]
+    private static partial int cosmic_player_open_cached_library(string scene,string library,string cache,
+                                                                  uint workers,out nint runtime);
     [LibraryImport(Library)] private static partial int cosmic_player_motion_slots(RuntimeHandle owner,ulong* meshes,uint count);
     private static void ConfigureMovement(Project project,MotionReserve[]? moving)
     {
@@ -231,6 +234,7 @@ internal static unsafe partial class Program
             string? scene=null,catalog=null,sample=null,displayName=null;
             string? assembly = null, capture = null, cache = null, csv = null, input = null, reloadSource = null, bindings = null;
             string? recording = null, playback = null;
+            string? sourceCache=null;
             ulong? replaySeed=null;
             string? audio=null, audioOutput=null;
             string? filmFolder=null;
@@ -285,7 +289,7 @@ internal static unsafe partial class Program
             for (int i = 0; !inspect && i < args.Length; ++i)
             {
                 if (built!=null && args[i] is "--scene" or "--scripts" or "--library" or "--catalog" or "--sample" or "--title" or
-                    "--audio" or "--snapshot" or "--reload-at" or "--apply-at" or "--reload-from" or
+                    "--audio" or "--snapshot" or "--reload-at" or "--apply-at" or "--reload-from" or "--content-cache" or
                     "--motion" or "--character-source" or "--pose-slots" or "--motion-limit-mib" or "--solver-limit-mib" or
                     "--stream-index" or "--asset-limit-mib" or "--upload-limit-mib" or "--gpu-limit-mib" or "--preload-limit-mib")
                     throw new ArgumentException("The contents of an exported game are fixed");
@@ -339,6 +343,7 @@ internal static unsafe partial class Program
                         string ceiling=Value();
                         stream.Preload=ceiling=="0" ? 0 : Number(ceiling,65536);
                         break;
+                    case "--content-cache" when sourceCache==null: sourceCache=Path.GetFullPath(Value()); break;
                     case "--catalog":
                     case "--library":
                         if (provider) throw new ArgumentException("Choose one asset provider");
@@ -410,6 +415,8 @@ internal static unsafe partial class Program
                     case "--quality" when !quality.HasValue: quality=ParseQuality(Value()); break;
                     case "--render-scale" when !resolution.HasValue: resolution=ParseRenderScale(Value()); break;
                     case "--diagnostics": flags |= Mode.Diagnostics; break;
+                    case "--pipeline-statistics": flags |= Mode.PipelineStatistics; break;
+                    case "--serial-pipelines": flags |= Mode.SerialPipelines; break;
                     case "--profile" when mode==ProfileMode.Off:
                         mode=Value() switch
                         {
@@ -547,6 +554,15 @@ internal static unsafe partial class Program
             Guid gameId=built?.Id ?? save?.Game ?? traceGame;
             stream.TraceFirstOpen=telemetryPath!=null;
             var open=motion.Opener ?? stream.Select(levels,flags.HasFlag(Mode.Imported),catalog,built==null ? null : save?.Restore?.LevelId);
+            if (sourceCache is { } trustedDirectory)
+            {
+                // Only a trusted launcher may supply this path. Never discover
+                // a conversion cache next to an arbitrary downloaded model.
+                if (open!=null || snapshot || !flags.HasFlag(Mode.Imported) || Path.GetExtension(catalog)!=".json")
+                    throw new ArgumentException("Use --content-cache with a trusted source --library and no custom loader.");
+                open=(string level,string sourceFile,uint count,out nint owner)=>
+                    cosmic_player_open_cached_library(level,sourceFile,trustedDirectory,count,out owner);
+            }
             if (built!=null) cache??=GameCache(built.Id);
             byte[]? title=built==null && displayName==null ? null : Encoding.UTF8.GetBytes(game+'\0');
             bool diagnostics=flags.HasFlag(Mode.Diagnostics);
@@ -557,8 +573,16 @@ internal static unsafe partial class Program
             bool produceInput=recording!=null || (filmFolder!=null && playback==null);
             bool plainScene=built==null && trusted==null && levels==null && !motion.NeedsProject &&
                 (open==null || snapshot) && audio==null;
+            ulong opening=Offset();
             using var gameRun=plainScene && !produceInput && playback==null && replaySeed==null && frames!=0 && !visible ? null :
                 Project.OpenPlayer(gameId,scene,trusted,diagnostics,catalog,flags.HasFlag(Mode.Imported),levels,open,workers);
+            if (gameRun!=null && built==null && flags.HasFlag(Mode.Imported) && (diagnostics || telemetryPath!=null))
+            {
+                ulong elapsed=Offset()-opening;
+                var loaded=gameRun.Library;
+                Console.WriteLine(FormattableString.Invariant(
+                    $"Player project open {elapsed/1e6:F3} ms, conversion cache {loaded.Cache.State}, {loaded.Cache.AcceptedBytes} cache bytes read, {loaded.Cache.WrittenBytes} written, {loaded.DecodedImages} images decoded, {loaded.ChartsBaked} charts baked"));
+            }
             motion.BindSource(gameRun,catalog);
             if (audio!=null) LoadSounds(gameRun!,audio,audioHash);
             string? loadedAudioHash=gameRun?.Sounds?.FileHash;

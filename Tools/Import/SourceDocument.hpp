@@ -32,7 +32,7 @@ class SourceDocument final {
 public:
     yyjson_mut_doc* const doc;
     Val *root{},*meshes{},*materials{},*nodes{},*roots{};
-    explicit SourceDocument(const std::filesystem::path& destination);
+    explicit SourceDocument(const std::filesystem::path& destination,std::string_view generator="Cosmic");
     ~SourceDocument();
     Val* object(Val* parent,const char* key=nullptr) const;
     Val* array(Val* parent,const char* key) const;

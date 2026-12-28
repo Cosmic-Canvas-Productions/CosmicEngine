@@ -136,6 +136,7 @@ if (!$Scene) {
 }
 $actor=$null
 $sourceCharacter=$false
+$projectLibrary=$false
 $projectFile = Join-Path $game 'Game.cosmicproject'
 $manifest=if ($GameDirectory -and ($Replay -or $Record -or (!$Library -and !$Catalog)) -and
               (Test-Path -LiteralPath $projectFile -PathType Leaf)) {
@@ -153,7 +154,10 @@ if (!$Library -and !$Catalog) {
         (Test-Path -LiteralPath "$game\Assets\Game.assets.json" -PathType Leaf) -and
         !(Test-Path -LiteralPath "$game\Assets\Game.library.json" -PathType Leaf)) {
         $Catalog = Join-Path $game 'Assets\Game.assets.json'
-    } elseif ($imported) { $Library = Join-Path $game 'Assets\Game.library.json' }
+    } elseif ($imported) {
+        $Library = Join-Path $game 'Assets\Game.library.json'
+        $projectLibrary=$manifest -and $manifest.cosmicProject -eq 1 -and $manifest.content -ceq 'library'
+    }
     else { $Catalog = Join-Path $game 'Orbit.assets.json' }
 }
 $sceneFile = (Get-Item -LiteralPath $Scene).FullName
@@ -269,6 +273,11 @@ if ($McpConfig -or $Inspect -or $Observe) {
 
 Build-CosmicProjectScripts
 if ($BuildOnly) { return }
+# The script build above already established trust for this project. A
+# custom library or a data-only launch must not inherit that trust.
+if ($projectLibrary -and [IO.File]::Exists((Join-Path $game 'Library\Content.cosmiccache'))) {
+    $provider += @('--content-cache',(Join-Path $game 'Library'))
+}
 $player = Join-Path $PSScriptRoot 'bin\Cosmic.Player\release\Cosmic.Player.exe'
 & $player --scene $sceneFile @provider --scripts $assembly --pipeline-cache (Join-Path $PSScriptRoot 'Cache')
 if ($LASTEXITCODE) { throw 'The game exited with an error.' }

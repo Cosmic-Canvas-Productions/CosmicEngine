@@ -62,7 +62,9 @@ internal static partial class Checks
     private sealed class Pace
     {
         private long previous;
-        private readonly List<double> frames=[],workers=[],copies=[],total=[],gpu=[];
+        private readonly List<double> frames=[],workers=[],copies=[],total=[];
+        private readonly List<FrameDelivery> deliveries=[];
+        private readonly List<ViewStatistics> statistics=[];
         internal int Count=>frames.Count;
         internal void Record(WorldView v)
         {
@@ -71,7 +73,8 @@ internal static partial class Checks
             workers.Add(v.LastDrawMs);
             copies.Add(v.LastTransferMs);
             total.Add(v.LastTotalMs);
-            if (v.Settings.Statistics && v.Statistics.GpuMs>=0) gpu.Add(v.Statistics.GpuMs);
+            deliveries.Add(v.Delivery);
+            if (v.Settings.Statistics) statistics.Add(v.Statistics);
         }
         internal static object? Times(List<double> data)
         {
@@ -79,8 +82,24 @@ internal static partial class Checks
             var ordered=data.Order().ToArray();
             return new {n=data.Count,median=ordered[data.Count/2],p99=data.Count>=100 ? ordered[(int)Math.Ceiling(data.Count*.99)-1] : (double?)null,worst=ordered[^1]};
         }
+        // Keep the presentation callback cheap. Project the samples after
+        // the run, excluding pending and unavailable GPU timestamps.
+        private object? Delivery(Func<FrameDelivery,double> read)=>Times(deliveries.Select(read).ToList());
+        private object? HostTime(Func<ViewStatistics,double> read)=>Times(statistics.Select(read).ToList());
+        private object? GpuTime(Func<ViewStatistics,double> read)=>
+            Times(statistics.Where(s=>s.Timestamps!=0 && s.GpuMs>=0).Select(read).ToList());
         internal object Data=>new{frameMs=Times(frames),workerMs=Times(workers),copyMs=Times(copies),totalMs=Times(total),
-            gpuMs=Times(gpu),hz=frames.Count>0 ? 1000/frames.Average() : 0};
+            gpuMs=GpuTime(s=>s.GpuMs),hz=frames.Count>0 ? 1000/frames.Average() : 0,
+            queueMs=Delivery(d=>d.QueueMs),publishMs=Delivery(d=>d.PublishMs),dispatchMs=Delivery(d=>d.DispatchMs),
+            bitmapLockMs=Delivery(d=>d.Bitmap.LockMs),bitmapCopyMs=Delivery(d=>d.Bitmap.CopyMs),
+            bitmapUnlockMs=Delivery(d=>d.Bitmap.UnlockMs),
+            preparationMs=HostTime(s=>s.PreparationMs),fenceMs=HostTime(s=>s.FenceMs),
+            completionMs=HostTime(s=>s.CompletionMs),displayCopyMs=HostTime(s=>s.DisplayCopyMs),
+            gpuGeometryMs=GpuTime(s=>s.Passes.GeometryMs),gpuCaptureMs=GpuTime(s=>s.Passes.CaptureMs),
+            gpuBounceMs=GpuTime(s=>s.Passes.BounceMs),gpuGatherMs=GpuTime(s=>s.Passes.GatherMs),
+            gpuShadingMs=GpuTime(s=>s.Passes.ShadingMs),gpuFilterMs=GpuTime(s=>s.Passes.FilterMs),
+            gpuAtmosphereMs=GpuTime(s=>s.Passes.AtmosphereMs),gpuLensMs=GpuTime(s=>s.Passes.LensMs),
+            gpuOtherMs=GpuTime(s=>s.Passes.OtherMs)};
     }
     private static unsafe void RotatingImage()
     {

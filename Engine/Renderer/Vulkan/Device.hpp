@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <span>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 
 struct SDL_Window;
@@ -71,7 +72,8 @@ constexpr VkPrimitiveTopology listTopology(uint32_t width) {
 enum class Raster { Forward, Blended, Shadow, CutoutShadow, Visibility, CutoutVisibility,
                     GBuffer, Resolve, Lighting, Overlay, Display, Scatter, Pick, DecalHistory, Canvas,
                     TransmissionR, TransmissionG, TransmissionB,
-                    OverlayTransmissionR, OverlayTransmissionG, OverlayTransmissionB };
+                    OverlayTransmissionR, OverlayTransmissionG, OverlayTransmissionB,
+                    TransmissionDual, OverlayTransmissionDual };
 
 // Optional inline tracing. Only the acceleration structure entry points
 // are extension commands. No ray tracing pipeline or SBT is required.
@@ -169,9 +171,10 @@ public:
     VkPipeline pipeline(VkPipelineLayout layout, VkFormat format, ShaderPair shaders, Raster pass,
                         std::span<const VkFormat> targets = {},
                         VkPrimitiveTopology topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
-                        const RenderProfile* fragmentProfile = nullptr);
+                        const RenderProfile* fragmentProfile = nullptr, std::string_view label = "directGraphics",
+                        bool cachedOnly = false);
     VkPipeline computePipeline(VkPipelineLayout layout, std::span<const uint32_t> code, VkPipelineCreateFlags flags = 0,
-                               const RenderProfile* profile = nullptr);
+                               const RenderProfile* profile = nullptr, std::string_view label = "directCompute");
     VkDeviceAddress address(VkBuffer buffer) const;
     RayDevice rays;
     PipelineCache pipelines;
@@ -179,7 +182,7 @@ public:
     PresentCommands presentCommands;
     VkPhysicalDeviceLimits limits{};
     visibility::Capabilities indirect;
-    bool anisotropy{}, primitiveId{}, bcTextures{};
+    bool anisotropy{}, primitiveId{}, bcTextures{}, pipelineCacheControl{};
 
     VkInstance instance{};
     VkDebugUtilsMessengerEXT messenger{};
@@ -195,6 +198,8 @@ public:
     PFN_vkCmdBeginDebugUtilsLabelEXT beginLabel{};
     PFN_vkCmdEndDebugUtilsLabelEXT endLabel{};
     PFN_vkCmdSetColorWriteMaskEXT setColorWriteMask{};
+    bool dualSourceBlend{};
+    void reportPipeline(VkPipeline pipeline, std::string_view label, size_t shaderBytes) const;
     VmaAllocator allocator{};
     VkFormat depthFormat{};
 
@@ -202,6 +207,8 @@ private:
     void selectGpu(bool allowRays, const Geometry& geometry, const ShaderPair& shaders,
                    const RendererOptions& options);
     bool memoryBudget{};
+    PFN_vkGetPipelineExecutablePropertiesKHR executableProperties{};
+    PFN_vkGetPipelineExecutableStatisticsKHR executableStatistics{};
 };
 
 } // namespace cosmic::vk

@@ -2,6 +2,7 @@
 #include "TargetBatch.hpp"
 #include <algorithm>
 #include <stdexcept>
+#include <string_view>
 
 namespace cosmic::vk {
 using rg::Access;
@@ -636,18 +637,21 @@ const Image& FrameGraph::attachment(Slot slot, const Targets& targets) {
     }
 }
 
-void FrameGraph::appendMemory(VmaAllocator allocator, const Targets& targets, MemoryStats& result) const {
-    const auto account=[&](const Image& image,const std::string& name,bool history) {
-        if (!image.allocation) throw std::logic_error("Missing allocation for " + name);
+uint64_t FrameGraph::targetMemory(VmaAllocator allocator, const Targets& targets, MemoryStats* details) const {
+    uint64_t transient = 0;
+    const auto account=[&](const Image& image,std::string_view name,bool history) {
+        if (!image.allocation) throw std::logic_error("Missing allocation for " + std::string(name));
+        if (!details && (history || image.sharedBytes)) return;
         VmaAllocationInfo info{};
         if (image.sharedBytes) info.size = image.sharedBytes;
         else {
             vmaGetAllocationInfo(allocator, image.allocation, &info);
-            if (!history) result.transientBytes += info.size;
+            if (!history) transient += info.size;
         }
-        auto it = std::ranges::find(result.attachments, name, &AttachmentMemory::name);
-        if (it == result.attachments.end()) {
-            result.attachments.push_back({name, info.size, 1, history, image.sharedBytes != 0});
+        if (!details) return;
+        auto it = std::ranges::find(details->attachments, name, &AttachmentMemory::name);
+        if (it == details->attachments.end()) {
+            details->attachments.push_back({std::string(name), info.size, 1, history, image.sharedBytes != 0});
         } else {
             it->bytes += info.size;
             it->shared |= image.sharedBytes != 0;
@@ -667,6 +671,7 @@ void FrameGraph::appendMemory(VmaAllocator allocator, const Targets& targets, Me
     }
     // This private image lives between ordered draws within a single pass.
     if (targets.backdrop.handle) account(targets.backdrop,"Transmission backdrop",false);
+    return transient;
 }
 
 void FrameGraph::allocate(Device& gpu, VkExtent2D extent, VkExtent2D output, std::array<Targets*,2> frames,

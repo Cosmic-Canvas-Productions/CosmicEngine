@@ -1,5 +1,6 @@
 using System.Numerics;
 using Avalonia.Platform.Storage;
+using Avalonia.VisualTree;
 using Cosmic.Tools;
 
 namespace Cosmic.Studio;
@@ -252,9 +253,17 @@ internal sealed partial class ProjectPane
         if (item.Asset!=null) Use(item.Asset);
         else if (item.Model is { } model)
         {
+            var scene=host.Dock.Panels.Select(p=>p.Owner).OfType<WorldView>()
+                .Where(v=>!v.Game && v.Area.IsAttachedToVisualTree() && v.Area.IsEffectivelyVisible)
+                .MaxBy(v=>v.LastPresented) ?? host.Scene;
+            var viewpoint=scene.ViewpointVersion;
             var id=await s.AddModel(item.Index!.Value,model.Id,Matrix4x4.Identity,s.Tools.Status().Revision);
             s.Select(id);
-            host.Scene.FrameSelected();
+            // Activation places a new root, outside every branch in an
+            // existing isolation set. Keep the visible subject in view.
+            if (scene.Isolated)
+                s.Report($"Placed {item.Name} outside the isolated selection. Leave isolation to see it.");
+            else if (viewpoint==scene.ViewpointVersion) scene.FrameSelected();
         }
         else if (item.Shelf==Shelf.Files) await OpenDocument(item);
         else Details(item);

@@ -15,10 +15,13 @@ using namespace content_test;
 
 struct OverlayProbe final : cosmic::vk::pipeline_jobs::Probe {
     std::atomic_uint regular{},tinted{},reference{};
-    bool rejectReference{};
+    bool rejectReference{},rejectSecondOverlay{};
     void batch(size_t,unsigned,uint32_t,uint32_t,uint32_t,std::span<const uint8_t>) override {}
     void begin(size_t,std::string_view label,bool,uint64_t,uint64_t) override {
-        if (label=="overlay" || label=="blended") ++regular;
+        if (label=="overlay" || label=="blended") {
+            if (++regular==2 && rejectSecondOverlay)
+                throw std::runtime_error("Injected overlay compilation failure");
+        }
         if (label.starts_with("transmission")) ++tinted;
         if (label=="pathTrace") {
             ++reference;
@@ -92,7 +95,7 @@ void cards(Fixture& f) {
    "extensions":{"KHR_materials_transmission":{"transmissionFactor":1,"transmissionTexture":{"index":0}},
                  "KHR_materials_clearcoat":{"clearcoatFactor":0.4,"clearcoatNormalTexture":{"index":2,"scale":0.6}}}},
   {"name":"White","doubleSided":true,"extensions":{"KHR_materials_unlit":{}}},
-  {"name":"Smooth","pbrMetallicRoughness":{"metallicFactor":0,"roughnessFactor":0},
+  {"name":"Smooth","pbrMetallicRoughness":{"metallicFactor":0,"roughnessFactor":0,"metallicRoughnessTexture":{"index":0}},
    "extensions":{"KHR_materials_transmission":{"transmissionFactor":1}}},
   {"name":"Frosted","pbrMetallicRoughness":{"metallicFactor":0,"roughnessFactor":0.44},
    "extensions":{"KHR_materials_transmission":{"transmissionFactor":1},"KHR_materials_ior":{"ior":0.6}}},
@@ -193,6 +196,96 @@ void measure(std::span<const uint32_t> pixels,bool lit) {
     }
 }
 
+// A zero-coverage fragment must preserve every channel of the destination.
+// Compare the interior of a single triangle against hiding its instance.
+// Keep the positive control and restoration at the exact same screen pixels.
+void zeroCoverage(cosmic::Renderer& renderer,cosmic::RenderScene& world,const cosmic::Geometry& geometry,
+                  const cosmic::View& view,uint32_t material,unsigned stride,unsigned x,unsigned y) {
+    using namespace cosmic;
+    const auto packets=world.draws();
+    const auto packet=std::ranges::find(packets,material,&Draw::materialIndex);
+    check(packet!=packets.end() && packet->alphaBlend && geometry.nativeTextures,
+          "Expected a native blended material for the coverage probe");
+    const auto slot=packet->instanceSlot;
+    const InstanceHandle handle{world.id(),slot,world.records()[slot].identity.y};
+    const auto layer=uint32_t(world.materials()[material].parameters.x);
+    auto capture=[&] {
+        const auto pixels=renderer.renderMappedDisplay(view,world);
+        std::array<uint32_t,16*16> patch{};
+        for (unsigned j=0;j<16;++j)
+            for (unsigned i=0;i<16;++i)
+                patch[16*j+i]=pixels[(y+j)*stride+x+i];
+        return patch;
+    };
+    auto apply=[&](std::shared_ptr<const NativeTextures> source) {
+        auto edit=std::make_shared<NativeTextureEdit>();
+        edit->source=std::move(source);
+        renderer.replaceTextureLayers(world.geometryKey(),std::array{TexturePatch{layer,{},{},edit}});
+    };
+    const auto visible=capture();
+    world.setVisible(handle,false);
+    const auto hidden=capture();
+    check(visible!=hidden,"The coverage probe did not see the original layer");
+    world.setVisible(handle,true);
+    auto transparent=std::make_shared<NativeTextures>(*geometry.nativeTextures);
+    transparent->layers.at(layer).factors.color[3]=0;
+    apply(transparent);
+    check(capture()==hidden,"A zero-coverage layer affected the backdrop");
+    apply(geometry.nativeTextures);
+    check(capture()==visible,"Restoring fractional coverage changed visible shading");
+}
+
+// Keep the pane entirely outside the measured camera patch but centered
+// on the receiver's solar rays. The only route from a map edit to these
+// pixels is the incident light, independent of the backdrop compositor.
+void transmissionShadow(cosmic::Renderer& renderer,cosmic::RenderScene& world,
+                        const cosmic::Geometry& geometry,cosmic::View view) {
+    using namespace cosmic;
+    constexpr uint32_t pane=6,receiver=10;
+    const auto packets=world.draws();
+    const auto instance=[&](uint32_t material) {
+        const auto packet=std::ranges::find(packets,material,&Draw::materialIndex);
+        check(packet!=packets.end(),"Missing a transmission shadow card");
+        const auto slot=packet->instanceSlot;
+        return InstanceHandle{world.id(),slot,world.records()[slot].identity.y};
+    };
+    const auto window=instance(pane),target=instance(receiver);
+    for (const auto& record:world.records())
+        if (record.visible() && record.identity.x!=window.slot && record.identity.x!=target.slot)
+            world.setVisible({world.id(),record.identity.x,record.identity.y},false);
+    glm::mat4 towardReceiver(1);
+    towardReceiver[0].x=towardReceiver[2].z=-1;
+    towardReceiver[3]={1.5f,0,1.5f,1};
+    world.setTransform(window,towardReceiver);
+    world.setTransform(target,glm::mat4(1));
+    view.lighting.daylight.direction={1,0,1};
+    view.lighting.sunLux=120;
+    const auto layer=uint32_t(world.materials()[pane].parameters.x);
+    const auto id=geometry.nativeTextures->layers.at(layer).images[uint32_t(MaterialMap::Surface)];
+    check(id && geometry.nativeTextures->images.at(id-1).mipBytes()==4,"Expected a one-texel packed surface");
+    const auto capture=[&](float metallic,uint8_t blueChannel) {
+        auto source=std::make_shared<NativeTextures>(*geometry.nativeTextures);
+        source->layers[layer].factors.finish[1]=metallic;
+        auto edit=std::make_shared<NativeTextureEdit>();
+        edit->source=std::move(source);
+        edit->images.push_back({id-1,{0,0,blueChannel,255}});
+        renderer.replaceTextureLayers(world.geometryKey(),std::array{TexturePatch{layer,{},{},edit}});
+        const auto pixels=renderer.renderMappedDisplay(view,world);
+        std::array<uint32_t,12*12> center{};
+        for (unsigned j=0;j<12;++j)
+            for (unsigned i=0;i<12;++i)
+                center[12*j+i]=pixels[(height/2-6+j)*width+width/2-6+i];
+        return center;
+    };
+    const auto dielectric=capture(0,255);
+    check(capture(1,0)==dielectric,"Zero metallic factor and zero mapped metal gave different shadows");
+    const auto blocked=capture(1,255);
+    const auto green=[](uint32_t pixel) { return (pixel>>8)&255u; };
+    for (size_t i=0;i<blocked.size();++i)
+        check(green(dielectric[i])>green(blocked[i])+8,"A metallic pane did not block the transmitted light");
+    check(capture(0,255)==dielectric,"Restoring the dielectric factor failed to restore its shadow");
+}
+
 void verify(cosmic::RayMode backend) {
     using namespace cosmic;
     Fixture f;
@@ -254,6 +347,9 @@ void verify(cosmic::RayMode backend) {
         };
         std::cout << "Path " << unsigned(path) << std::endl;
         compare();
+        // The transmitting BLEND card sits over an unlit white target.
+        view.lighting.sunLux=0;
+        zeroCoverage(renderer,assets.target(),geometry,view,4,width,372,88);
         std::cout << "Transmission pipelines " << probe.tinted.load() << std::endl;
         check(probe.regular==0 && (probe.tinted==1 || probe.tinted==3),
               "Transmission-only geometry built an unused blend pipeline or skipped a color channel");
@@ -288,7 +384,10 @@ void verify(cosmic::RayMode backend) {
             check(probe.reference==2,"Viewports compiled the same reference integrator twice");
             std::cout << "Reference" << std::endl;
             compare();
+            renderer.setPathTracing(false);
         }
+        if (backend!=RayMode::Off && renderer.info().rays!=RayMode::Off)
+            transmissionShadow(renderer,assets.target(),geometry,view);
     }
 }
 // A later material table can still use ordinary alpha blending. Destroy
@@ -300,6 +399,10 @@ void delayedOverlay() {
     auto doc=model();
     constexpr std::string_view old=R"("alphaMode":"MASK","alphaCutoff":0.2)";
     doc.replace(doc.find(old),old.size(),R"("alphaMode":"BLEND")");
+    // The blend table must work for all three primitive widths.
+    doc=change(doc,secondPart,std::string(secondPart)+R"(,
+        {"mode":0,"attributes":{"POSITION":0,"TEXCOORD_0":1},"material":0},
+        {"mode":1,"attributes":{"POSITION":0,"TEXCOORD_0":1},"material":0})");
     write(f.original,doc);
     f.create()->saveNew(f.pack);
     Application host({.mode=WindowMode::Offscreen});
@@ -333,11 +436,20 @@ void delayedOverlay() {
     view.eye={.125f,0,3};
     view.target={.125f,0,0};
     view.cut=view.resetTransport=true;
+    probe.rejectSecondOverlay=true;
+    bool failed=false;
+    try { (void)renderer->renderMappedDisplay(view,assets.target()); }
+    catch (const std::runtime_error&) { failed=true; }
+    check(failed && probe.regular>=2,"Missing partial overlay compilation failure");
+    probe.rejectSecondOverlay=false;
+    probe.regular=0;
     for (unsigned frame=0;frame<2;++frame) {
         auto pixels=renderer->renderMappedDisplay(view,assets.target());
-        check(!pixels.empty() && probe.regular==1 && !probe.tinted,
+        check(!pixels.empty() && probe.regular==3 && !probe.tinted,
               "The first ordinary blend failed to build and reuse its pipeline");
     }
+    // Sample the blended triangle to the right of the shared diagonal.
+    zeroCoverage(*renderer,assets.target(),geometry,view,0,128,80,56);
     const auto memory=renderer->memoryStats();
     check(std::ranges::none_of(memory.attachments,[](const AttachmentMemory& item) {
         return item.name=="Transmission backdrop" || item.name=="Clearcoat";

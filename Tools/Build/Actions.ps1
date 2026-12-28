@@ -131,6 +131,24 @@ function Invoke-CosmicTests([string] $TargetName) {
         }
         return
     }
+    if ($target -eq 'ViewportTests') {
+        $null=[IO.Directory]::CreateDirectory("$folder/Scenes")
+        $assets="$repo/Samples/Games/Meridian/Assets"
+        $checks="$bin/Cosmic.StudioChecks/$managedConfig/Cosmic.StudioChecks.exe"
+        Invoke-CosmicCommand $checks @('--model-project',"$assets/Source","$folder/ModelProject")
+        $ui="$bin/Cosmic.OrbitChecks/$managedConfig/Cosmic.OrbitChecks.dll"
+        $viewArgs=@('--scene',"$assets/Game.scene.json",'--library',"$assets/Game.library.json",
+            '--scripts',"$bin/Meridian/$managedConfig/Meridian.dll",'--reload-scripts','--cache',"$folder/Cache",
+            '--save-directory',"$folder/Scenes",'--validation')
+        Invoke-CosmicCommand dotnet (@($ui,'--viewport-paint')+$viewArgs+@('--check',"$folder/Paint"))
+        Invoke-CosmicCommand dotnet (@($ui,'--scene-range','14')+$viewArgs+@('--check',"$folder/CameraRange"))
+        # renderer.stationary is registered separately. Its constrained
+        # reflection case can cause a device loss during normal desktop use.
+        Write-Warning 'Separate GPU regression renderer.stationary remains open. See Documentation/PerformanceArchitectureReport.md before running it.'
+        Invoke-CosmicCommand ctest @('--test-dir',$paths.Desktop,'-C',$nativeConfig,'--no-tests=error','--output-on-failure',
+            '-R','^(renderer\.(graph|pressure|surface-bounces)|content\.(streaming|character-view|material-curves|native-edits|film|film-rays|film-software|attributes|attributes-rays|attributes-software|residency|reload|stream-gpu|stream-rays|prefetch-traced|many-materials))$')
+        return
+    }
     if ($target -in 'ManagedTests','MCPTests','StudioTests') {
         $folder=Join-Path $paths.Tests "$target-$id"
         $null=[IO.Directory]::CreateDirectory($folder)

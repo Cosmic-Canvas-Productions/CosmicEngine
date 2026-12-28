@@ -104,10 +104,11 @@ struct Settings {
     uint64_t gameOrigin; // Application ticks already span levels, but start at zero on restore.
     enum : uint32_t { Validate = 1, Raster = 2, WindowCheck = 4, Diagnostics = 8, Library = 16, ApplyAt = 32,
                       Inspect = 64, HasSolver = 128, Authored = 256, LiveReplay = 512, Reference = 1024, PreferVolume = 2048, Reloadable = 4096,
-                      HardwareRays = 8192, SoftwareRays = 16384, SurfaceCache = 32768 };
+                      HardwareRays = 8192, SoftwareRays = 16384, SurfaceCache = 32768, PipelineStatistics = 65536,
+                      SerialPipelines = 131072 };
     static constexpr uint32_t knownFlags = Validate | Raster | WindowCheck | Diagnostics | Library | ApplyAt |
         Inspect | HasSolver | Authored | LiveReplay | Reference | PreferVolume | Reloadable |
-        HardwareRays | SoftwareRays | SurfaceCache;
+        HardwareRays | SoftwareRays | SurfaceCache | PipelineStatistics | SerialPipelines;
 };
 struct Report {
     uint64_t frames{}, ticks{}, retries{}, dropped{}, digest{};
@@ -391,7 +392,8 @@ Report play(const char* source, const char* catalog, const char* capture, const 
         // route cannot create a script world, step physics or activate pools.
         constexpr uint32_t allowed = Settings::Validate | Settings::Raster | Settings::Diagnostics |
                                      Settings::Library | Settings::Authored | Settings::Reference | Settings::PreferVolume |
-                                     Settings::HardwareRays | Settings::SoftwareRays | Settings::SurfaceCache;
+                                     Settings::HardwareRays | Settings::SoftwareRays | Settings::SurfaceCache |
+                                     Settings::PipelineStatistics | Settings::SerialPipelines;
         if ((settings.flags & ~allowed) || !capture || !settings.frames || csv || callback || context ||
             settings.inputTicks || settings.inputs || settings.reloadFrame || settings.reloadSource ||
             settings.bindings || settings.bindingCount || settings.recording || settings.recordingCapacity ||
@@ -562,6 +564,8 @@ Report play(const char* source, const char* catalog, const char* capture, const 
     options.presentTiming = (csv || metrics.tracing) && mode!=WindowMode::Offscreen;
     options.validate = (settings.flags & Settings::Validate) != 0;
     options.diagnostics = diagnostics;
+    options.pipelineStatistics = (settings.flags & Settings::PipelineStatistics) != 0;
+    if (settings.flags & Settings::SerialPipelines) options.pipelineWorkers=1;
     if (backend==Settings::Raster) options.rays=RayMode::Off;
     if (backend==Settings::HardwareRays) options.rays=RayMode::Hardware;
     if (backend==Settings::SoftwareRays) options.rays=RayMode::Software;

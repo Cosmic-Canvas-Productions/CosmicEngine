@@ -1,12 +1,19 @@
 #pragma once
 
+#include <Core/Diagnostics.hpp>
+#include <Core/JobScheduler.hpp>
+#include <Renderer/NativeDecode.hpp>
 #include <Renderer/Renderer.hpp>
 #include <glm/glm.hpp>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cstring>
 #include <cmath>
+#include <exception>
+#include <mutex>
+#include <thread>
 
 namespace cosmic::vk {
 
@@ -22,13 +29,16 @@ inline uint32_t floatTextureFeatures(const NativeTextures& textures) noexcept {
 // Bits 16..19 of additionalMaterialFeatures mirror the four call sites
 // in NativeTextures.slang. Constant adjustments and filtering do not
 // require a layered expression interpreter in any shader.
+inline constexpr uint32_t mapProgramFeature=1u<<16, rotationProgramFeature=1u<<17,
+                          iorProgramFeature=1u<<18, filterProgramFeature=1u<<19;
 inline uint32_t programFeatures(const TextureExpressions& expressions) noexcept {
+    static_assert(textureExpressionTargets.size()==TextureStep::filter+1);
     uint32_t mask{};
     for (const auto& step:expressions.steps) {
-        if (step.target<materialMapCount) mask|=1u<<16;
-        else if (step.target==TextureStep::rotation) mask|=1u<<17;
-        else if (step.target==TextureStep::ior) mask|=1u<<18;
-        else if (step.target==TextureStep::filter) mask|=1u<<19;
+        if (step.target<materialMapCount) mask|=mapProgramFeature;
+        else if (step.target==TextureStep::rotation) mask|=rotationProgramFeature;
+        else if (step.target==TextureStep::ior) mask|=iorProgramFeature;
+        else if (step.target==TextureStep::filter) mask|=filterProgramFeature;
     }
     return mask;
 }
@@ -37,9 +47,20 @@ inline uint32_t programFeatures(const TextureExpressions& expressions) noexcept 
 // wide samples, 23..29 for optical layers and 30..31 for transforms
 // and map operations. Option 2712 carries the remaining features.
 struct NativeMaterialFeatures {
+    static constexpr uint32_t transforms=1u<<22, adjustments=1u<<23;
     uint32_t maps{}, additional{};
     bool active{}, clearcoat{};
     bool operator==(const NativeMaterialFeatures&) const = default;
+
+    // Narrowing rebuilds the two material words from a subset of layers.
+    // A new directory-wide capability must survive until its scope is known.
+    static constexpr bool canNarrow(uint32_t mapBits, uint32_t attributes, uint32_t extra) noexcept {
+        constexpr auto knownMaps=((1u<<baseMapCount)-1u) | (MaterialOptics::allBits<<15) | transforms | adjustments;
+        constexpr auto knownAttributes=16u|32u|64u|128u|(1u<<22);
+        constexpr auto knownExtra=MaterialOptics::retroreflectionBit | mapProgramFeature | rotationProgramFeature |
+                                  iorProgramFeature | filterProgramFeature | floatTextureFeature;
+        return !(mapBits&~knownMaps) && !(attributes&~knownAttributes) && !(extra&~knownExtra);
+    }
 
     void include(const NativeTextures::Layer& layer) noexcept {
         static_assert(baseMapCount==14 && MaterialOptics::allBits==127);
@@ -49,8 +70,8 @@ struct NativeMaterialFeatures {
         maps |= layer.factors.physical.shaderLayers(layer.motion.active)<<15;
         additional |= layer.factors.physical.mask&MaterialOptics::retroreflectionBit;
         additional |= programFeatures(layer.expressions);
-        if (!layer.factors.transforms.empty()) maps |= 1u<<22;
-        if (layer.factors.adjusted() || layer.factors.halo!=1 || !layer.expressions.empty()) maps |= 1u<<23;
+        if (!layer.factors.transforms.empty()) maps |= transforms;
+        if (layer.factors.adjusted() || layer.factors.halo!=1 || !layer.expressions.empty()) maps |= adjustments;
         for (uint32_t k=0;k<baseMapCount;++k)
             if (layer.images[k]) maps |= 1u<<k;
     }
@@ -100,42 +121,170 @@ public:
         return slot<baseMapCount ? slot : opticalBase*4+slot-baseMapCount;
     }
 
+    // Coverage.slang reads animated factors only for the final posed
+    // entries of the scene table. Multiple entries may share one layer.
+    static constexpr bool unposedMaterial(uint32_t index,size_t count,size_t posed) noexcept {
+        return posed<=count && index<count-posed;
+    }
+
+    // See transmittedFraction and transmissionOverlay. Without tinted
+    // inputs, optical extensions or a volume, all three channels use the
+    // same destination factor. Reflection and the sampled backdrop stay
+    // RGB. Read the current directory so edits and raw overrides take
+    // effect on the very next draw.
+    static bool combineTransmission(std::span<const glm::uvec4> directory,uint32_t layer,bool dualSource) noexcept {
+        if (layer>=directory.size()/layerRows) return false;
+        const auto* row=directory.data()+size_t(layer)*layerRows;
+        const auto flags=row[3].z;
+        // A second source can carry independent RGB factors. Only slab
+        // dispersion can change the shading itself between the three draws.
+        if (dualSource) return (flags&1u)!=0 && !(row[mediumRow].z&MaterialOptics::dispersionBit);
+        const auto color=row[4];
+        return (flags&(1u|4u|8u|16u))==1u && !row[0].x && !(row[3].w>>5) &&
+               !row[mediumRow].z && color.x==color.y && color.y==color.z;
+    }
+
     struct Chain { uint32_t index; size_t bytes; };
 
-    // GeometryUpload consumes ranges in order. Retain the current page
-    // across split transfers and only one decoded image at a time.
+    // GeometryUpload consumes ranges in order and can request a page
+    // repeatedly across split transfers. A span lives until the caller
+    // advances to the next page. Keep custom callbacks serial.
     struct Pages {
         std::vector<Chain> chains;
         uint64_t texels{};
         uint32_t count() const { return uint32_t((texels+pageTexels-1)/pageTexels); }
+        size_t decodedBytes() const noexcept { return image.capacity(); }
         std::span<const std::byte> read(const NativeTextures& source,uint32_t page) {
+            if (failure) std::rethrow_exception(failure);
+            if (page>=count() || (page!=current && page!=current+1u))
+                throw std::logic_error("Native texture upload is out of order");
             if (page!=current) {
-                if (page>=count() || page!=current+1u)
-                    throw std::logic_error("Native texture upload is out of order");
                 buffer.resize(pageTexels*4);
+                direct=false;
                 size_t used{};
                 while (used<buffer.size()) {
                     if (offset==image.size()) {
                         if (next==chains.size()) break;
-                        const auto chain=chains[next++];
-                        image.resize(chain.bytes);
-                        source.images.at(chain.index).decode(image);
+                        try { decode(source); }
+                        catch (...) {
+                            // This page may already contain the end of
+                            // an earlier chain. Never expose a partial page
+                            // or repeat an arbitrary callback after failure.
+                            failure=std::current_exception();
+                            releaseDecode();
+                            throw;
+                        }
                         offset=0;
+                    }
+                    // GeometryUpload copies this span to mapped staging
+                    // before advancing. Only assemble pages straddling a
+                    // decode boundary and the independently held last page.
+                    if (!used && page+1<count() && image.size()-offset>=buffer.size()) {
+                        direct=true;
+                        offset+=buffer.size();
+                        break;
                     }
                     const auto n=std::min(buffer.size()-used,image.size()-offset);
                     std::memcpy(buffer.data()+used,image.data()+offset,n);
                     offset+=n;
                     used+=n;
                 }
-                std::fill(buffer.begin()+used,buffer.end(),uint8_t(0));
+                if (!direct) std::fill(buffer.begin()+used,buffer.end(),uint8_t(0));
                 current=page;
+                // A split transfer can request the final page again.
+                // Only its copy in buffer must survive into the next bank.
+                if (current+1==count()) releaseDecode();
             }
+            if (direct) return std::as_bytes(std::span(image).subspan(offset-buffer.size(),buffer.size()));
             return std::as_bytes(std::span(buffer));
         }
     private:
+        static constexpr size_t window=64u<<20;
         std::vector<uint8_t> image,buffer;
-        size_t next{},offset{};
+        std::shared_ptr<JobScheduler> team;
+        std::exception_ptr failure;
+        size_t next{},offset{},serialUntil{};
         uint32_t current=UINT32_MAX;
+        bool direct{};
+
+        // Simultaneous uploads share a bounded set of helpers. Do not
+        // retain threads after the last active decode bank is consumed.
+        static std::shared_ptr<JobScheduler> acquireTeam(unsigned lanes) {
+            static std::mutex gate;
+            static std::weak_ptr<JobScheduler> active;
+            std::lock_guard lock(gate);
+            auto result=active.lock();
+            if (!result) {
+                result=std::make_shared<JobScheduler>(lanes);
+                active=result;
+            }
+            return result;
+        }
+
+        void releaseDecode() {
+            std::vector<uint8_t>().swap(image);
+            offset=0;
+            team.reset();
+        }
+
+        void resizeImage(size_t bytes) {
+            // The previous chain is fully consumed. Avoid overlapping two
+            // large allocations during growth or pinning a large plane for
+            // subsequent small chains. Equal-sized images reuse storage.
+            if (image.capacity()<bytes || (image.capacity()>window && image.capacity()!=bytes))
+                std::vector<uint8_t>().swap(image);
+            image.resize(bytes);
+        }
+
+        void decode(const NativeTextures& source) {
+            // Only independent, retryable content codecs may run together.
+            // Bound their combined output and codec scratch separately.
+            // Larger individual images still use the full serial path.
+            constexpr size_t scratchBytes=96u<<20;
+            constexpr unsigned maxJobs=8;
+            static const unsigned lanes=std::clamp(std::thread::hardware_concurrency(),1u,maxJobs);
+            struct Job {
+                const IndependentDecode* decoder;
+                size_t start,bytes;
+            };
+            std::array<Job,maxJobs> jobs;
+            size_t count{},bytes{};
+            if (next>=serialUntil && lanes>1) {
+                while (count<lanes && next+count<chains.size()) {
+                    const auto chain=chains[next+count];
+                    if (chain.bytes>window-bytes) break;
+                    const auto* decoder=source.images.at(chain.index).decode.target<IndependentDecode>();
+                    if (!decoder) break;
+                    jobs[count++]={decoder,bytes,chain.bytes};
+                    bytes+=chain.bytes;
+                }
+            }
+            if (count>1 && bytes>=(256u<<10)) {
+                try {
+                    if (!team) team=acquireTeam(lanes);
+                    resizeImage(bytes);
+                    TrackingResource scratch(scratchBytes,std::pmr::new_delete_resource());
+                    const auto result=team->parallelFor(count,[&](size_t i,const JobContext&) {
+                        const auto& job=jobs[i];
+                        job.decoder->read(std::span(image).subspan(job.start,job.bytes),scratch);
+                    });
+                    if (result==JobResult::Complete) {
+                        next+=count;
+                        return;
+                    }
+                } catch (const std::bad_alloc&) {
+                    // The scheduler joins siblings before rethrowing.
+                }
+                // Scratch exhaustion or admission pressure. Discard
+                // partial output and retry one image at a time.
+                serialUntil=next+count;
+                std::vector<uint8_t>().swap(image);
+            }
+            const auto chain=chains[next];
+            resizeImage(chain.bytes);
+            source.images.at(chain.index).decode(image);
+            ++next;
+        }
     };
 
     std::array<std::shared_ptr<Pages>,2> planes{std::make_shared<Pages>(),std::make_shared<Pages>()};

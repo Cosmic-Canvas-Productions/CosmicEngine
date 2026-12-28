@@ -159,23 +159,14 @@ float4 cacheLighting(float2 pixel, float3 p, float3 face, float3 n, float4 base,
 // Interpolate the indirect field only. Keep the actual hit material,
 // direct visibility and the receiver's measured surface normal sharp.
 [noinline]
-float3 filteredIrradiance(RayContact hit, float3 p, float3 face, float3 fallback, bool cameraRay) {
-    uint4 map = cardMap[hit.packet];
-    if (map.x == invalidCard) return fallback;
-    uint axisBits = cards[(map.x & chartAddress)+15+hit.triangle/16];
-    uint axis = (axisBits >> ((hit.triangle & 15)*2)) & 3;
-    uint projection = map.x+axis*5;
-    InstanceData instance = instances[drawPackets[hit.packet].y];
-    if (!instanceHasInverse(instance)) return fallback;
-    float3x3 inverse = transpose((float3x3)instance.normal);
+float3 filteredIrradiance(CardProjection chart, float3 p, float3 face, float3 fallback, bool cameraRay) {
+    uint4 map = chart.map;
+    uint projection = chart.projection;
+    float3x3 inverse = chart.inverse;
     bool paired = asfloat(map.w) < 0;
     float density = abs(asfloat(map.w));
-    float3 center = mul(instance.world,float4(0,0,0,1)).xyz;
-    float3x3 world = (float3x3)instance.world;
-    float3 local = mul(inverse,p-center);
-    if (!cardPoint(hit,map.y,world,inverse,local)) return fallback;
-    local *= density;
-    float2 uv = axis == 0 ? local.yz : axis == 1 ? local.zx : local.xy;
+    float3x3 world = chart.world;
+    float2 uv = chart.uv;
     // A mirror seen through a pane resolves individual samples. A glossy
     // footprint also integrates over reflected directions, so gather only
     // the nearest four cells there.
@@ -226,7 +217,6 @@ float3 glossyReceiver(RadiancePath path, float cameraDistance, float rough,
     float3 direction = path.direction;
     if (!hit.valid()) return pathResult(path,pathEnvironment(path,cameraRay),rng);
     float3 p = origin + hit.t * direction;
-    uint address = findCard(hit, p, direction);
     float3 value = 0;
     // A broad incident cone can still see a directional retroreflector.
     // Test the sampled weight so zero texels retain the ordinary cache.
@@ -243,6 +233,7 @@ float3 glossyReceiver(RadiancePath path, float cameraDistance, float rough,
         distance = -1;
         return 0;
 #else
+        uint address = findCard(hit, p, direction);
         if (address != invalidCard)
             value = cachedRadiance(hit,address,direction,false);
         else value = fallbackLight(hit, p, direction, camera.pointCount, rng) + pathEmission(path);
@@ -267,13 +258,17 @@ float3 glossyReceiver(RadiancePath path, float cameraDistance, float rough,
         float3 specular = integratedSpecular(b,material.rough);
         float3 weight = front + back + specular;
         float3 irradiance = 0;
+        // Keep the posed matrices live only between lookup and filtering.
+        // Emissive and rejected paths above don't read the chart at all.
+        CardProjection chart;
+        uint address = findCard(hit,p,direction,chart);
         if (address != invalidCard) {
             SurfaceSample texel = surfaceSamples[address];
             float3 indirect = outgoing[address].rgb;
             float3 mean = broadReflectance(texel);
             if (sheetCard(texel)) mean += unpackDiffuse(texel.specular);
             irradiance = indirect / max(mean,0.025);
-            if (cameraRay || rough < 0.15) irradiance = filteredIrradiance(hit,p,material.face,irradiance,cameraRay);
+            if (cameraRay || rough < 0.15) irradiance = filteredIrradiance(chart,p,material.face,irradiance,cameraRay);
         } else if (retroWeight(b) > 0) {
             value += directionalSky(b,p,material.face,rng)*material.lighting.a;
         } else {

@@ -10,8 +10,81 @@ import time
 
 from measurements import digest, identity, load, require, save, summarize
 # Load the engine adapter before Starline exposes its separate game checks.
-from Trace import summary
+from Trace import sequence, summary
 from Starline import ROOT, payload, run_player, sample
+
+
+def pipeline_jobs(trace, setup, pipeline, log):
+    """Validate a single startup compilation on a complete Player trace."""
+    def inside(outer, inner):
+        delta = inner["atNs"] - outer["atNs"]
+        return 0 <= delta and delta + inner["durationNs"] <= outer["durationNs"]
+
+    events = trace["events"]
+    jobs = [e for e in events if e["kind"] == "pipelineJob"]
+    batches = [e for e in events if e["kind"] == "batch" and inside(pipeline, e)]
+    require(inside(setup, pipeline) and len(batches) == 1, "Missing or ambiguous pipeline batch")
+    batch = batches[0]
+    require(jobs and all(inside(batch, e) and e.get("label") and
+            e["label"] not in {"compute", "graphics"} and e["value"] > 0 for e in jobs), "Unattributed pipeline work")
+
+    # WorkBatch recorded its job count. JobScheduler.parallelFor records
+    # dynamic lanes, each of which can compile multiple programs.
+    lanes = batch.get("label") == "frame"
+    require(lanes or (not batch.get("label") and batch["value"] == len(jobs)), "Incomplete pipeline batch")
+    counters = [c for c in trace.get("counters", []) if c["kind"] == "pipelineJob"]
+    if "counters" in trace or (lanes and "schema" in trace):
+        require(len(counters) == 1 and sequence(counters[0]["count"]) == len(jobs)
+                and not sequence(counters[0]["failures"]),
+                "Incomplete pipeline job trace")
+
+    # The cache report also counts pipelines outside this batch. Use the
+    # batch's own log or trace counter when its value describes lanes.
+    lines = [line for line in log.splitlines() if line.startswith("Startup pipelines")]
+    workers = batch["value"] if lanes else None
+    if lines:
+        match = re.fullmatch(r"Startup pipelines ([1-9][0-9]*) jobs, ([1-9][0-9]*) workers, "
+                             r"([0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?) ms elapsed", lines[0])
+        require(len(lines) == 1 and match and int(match[1]) == len(jobs), "Inconsistent pipeline job report")
+        require(not lanes or workers == int(match[2]), "Inconsistent pipeline worker report")
+        workers = int(match[2])
+        # PipelineBatch::finish times execute(), including the scheduler
+        # batch, inside the pipeline span. Allow clock and print rounding.
+        upper = pipeline["durationNs"] / 1e6
+        tolerance = max(0.01, upper * 1e-5)
+        require(batch["durationNs"] / 1e6 - tolerance <= float(match[3]) <= upper + tolerance,
+                "Inconsistent pipeline elapsed time")
+    require(not lanes or lines or counters, "Missing pipeline job count")
+    if workers is not None:
+        # A helper can fail to start or have no work before the caller
+        # finishes. The actual thread count is only a lower bound.
+        require(len({e["thread"] for e in jobs}) <= workers <= min(len(jobs), pipeline["value"] or 6),
+                "Invalid pipeline worker count")
+    return jobs
+
+
+def pipeline_memory(trace, setup, pipeline):
+    """Keep process-local driver estimates distinct from allocator charges."""
+    names = ("beforePipelines", "afterPipelines")
+    kinds = ("driverLocal", "driverBudget")
+    samples = {}
+    for event in trace["events"]:
+        label, kind = event.get("label"), event["kind"]
+        if label not in names or kind not in kinds:
+            continue
+        stamp = event["atNs"]
+        at_edge = (stamp <= pipeline["atNs"] if label == names[0] else
+                   stamp >= pipeline["atNs"] + pipeline["durationNs"])
+        require(at_edge and setup["atNs"] <= stamp <= setup["atNs"] + setup["durationNs"],
+                "Driver sample outside the pipeline boundary")
+        key = (label, kind)
+        require(key not in samples and type(event.get("value")) is int and event["value"] >= 0,
+                "Duplicate or invalid pipeline memory sample")
+        samples[key] = event["value"]
+    if not samples:
+        return None  # Older traces and devices without a heap budget.
+    require(len(samples) == len(names) * len(kinds), "Incomplete pipeline memory measurements")
+    return {name: {kind: samples[name, kind] for kind in kinds} for name in names}
 
 
 def inspect(folder):
@@ -32,10 +105,6 @@ def inspect(folder):
     def ms(row):
         return row["durationNs"] / 1e6
 
-    def inside(outer, inner):
-        delta = inner["atNs"] - outer["atNs"]
-        return 0 <= delta and delta + inner["durationNs"] <= outer["durationNs"]
-
     with (folder / "Frames.csv").open(newline="", encoding="utf-8-sig") as file:
         frames = list(csv.DictReader(file))
     require([int(r["Frame"]) for r in frames] == list(range(1, 9)) and
@@ -43,11 +112,7 @@ def inspect(folder):
             "Incomplete frame sequence")
     setup, = group("rendererSetup")
     pipeline, = group("pipeline")
-    jobs = group("pipelineJob")
-    require(inside(setup, pipeline) and jobs and all(inside(pipeline, e) and e.get("label") and
-            e["label"] not in {"compute", "graphics"} and e["value"] > 0 for e in jobs), "Unattributed pipeline work")
-    batched = [e for e in group("batch") if inside(pipeline, e)]
-    require(len(batched) == 1 and batched[0]["value"] == len(jobs), "Incomplete pipeline batch")
+    jobs = pipeline_jobs(trace, setup, pipeline, log)
     stages = {e["label"]: ms(e) for e in group("renderStage")}
     require(len(stages) == len(group("renderStage")) and
             set(stages) >= {"device", "staticUpload", "displayTables", "materials", "rayScene"},
@@ -67,6 +132,7 @@ def inspect(folder):
                 firstSubmitMs=float(sample(log, r"First frame submitted elapsedMs=([0-9.]+)")),
                 initializationMs=float(sample(log, r"Renderer ready initializationMs=([0-9.]+)")),
                 setupMs=ms(setup), pipelineWallMs=ms(pipeline), stagesMs=stages, batchJobs=job_times,
+                pipelineMemoryBytes=pipeline_memory(trace, setup, pipeline),
                 trace=digest(folder / "Trace.json"), log=digest(folder / "Player.log"), process=load(folder / "Process.json"))
 
 

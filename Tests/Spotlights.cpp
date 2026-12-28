@@ -435,6 +435,7 @@ std::array<double,2> reflectedSheet(const Environment& sky,RayMode mode,uint32_t
     opts.antialiasing=AntiAliasing::Off;
     opts.multisample=opts.optics=false;
     opts.validate=true;
+    opts.diagnostics=true;
     opts.pipelineCacheDirectory="StationaryPipelines";
     Renderer renderer(target,geometry,shaders(geometry),opts);
     auto view=View{{0,0,.25f},{0,0,0},glm::radians(35.f),0};
@@ -501,6 +502,7 @@ std::array<double,10> reflectedConductor(uint32_t budget) {
     opts.antialiasing = AntiAliasing::Off;
     opts.multisample = opts.optics = false;
     opts.validate = true;
+    opts.diagnostics = true;
     opts.pipelineCacheDirectory = "StationaryPipelines";
     Renderer renderer(target,geometry,shaders(geometry),opts);
     auto view = View{.25f*axis,{0,0,0},glm::radians(56.f),0};
@@ -583,6 +585,7 @@ void partialPolish(RayMode mode) {
     opts.multisample = opts.optics = false;
     opts.debug = DebugView::Reflections;
     opts.validate = true;
+    opts.diagnostics = true;
     opts.pipelineCacheDirectory = "StationaryPipelines";
     Renderer renderer(target,geometry,shaders(geometry),opts);
     View view{{0,1.8f,.42f},{0,0,0},.86f};
@@ -631,6 +634,7 @@ Images checkpointSeries(RayMode ray, bool local, bool constrained) {
     opts.antialiasing = AntiAliasing::Off;
     opts.multisample = opts.optics = opts.denoise = false;
     opts.validate = true;
+    opts.diagnostics = true;
     opts.pipelineCacheDirectory = "StationaryPipelines";
     Renderer renderer(target,geometry,programs,opts);
     auto view = View{{0,0,3},{0,0,0},glm::radians(60.f),0};

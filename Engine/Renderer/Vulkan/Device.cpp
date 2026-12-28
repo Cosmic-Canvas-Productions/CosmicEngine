@@ -145,6 +145,7 @@ void Device::init(SDL_Window* window, bool allowRays, const Geometry& geometry, 
     VkPhysicalDeviceVulkan13Features features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
     features.synchronization2 = VK_TRUE;
     features.dynamicRendering = VK_TRUE;
+    features.pipelineCreationCacheControl = pipelineCacheControl;
     VkPhysicalDeviceVulkan12Features v12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
     v12.drawIndirectCount = indirect.drawCount;
     features.pNext = &v12;
@@ -186,6 +187,19 @@ void Device::init(SDL_Window* window, bool allowRays, const Geometry& geometry, 
             deviceExtensions.push_back(VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME);
         }
     }
+    VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR executables{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR};
+    if (options.pipelineStatistics && std::ranges::any_of(supported,[](const auto& ext) {
+            return !std::strcmp(ext.extensionName,VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
+        })) {
+        VkPhysicalDeviceFeatures2 caps{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,&executables};
+        vkGetPhysicalDeviceFeatures2(gpu,&caps);
+        if (executables.pipelineExecutableInfo) {
+            executables.pNext=v12.pNext;
+            v12.pNext=&executables;
+            deviceExtensions.push_back(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
+        }
+    }
     const bool feedback = surfaceQueries && timing.enable(gpu,supported,deviceExtensions,v12.pNext);
     DiagnosticFeatures extensionsForDiagnostics;
     if (diagnostics) extensionsForDiagnostics.enable(gpu,supported,deviceExtensions,v12.pNext);
@@ -202,6 +216,7 @@ void Device::init(SDL_Window* window, bool allowRays, const Geometry& geometry, 
     enabled.robustBufferAccess = available.robustBufferAccess;
     enabled.samplerAnisotropy = available.samplerAnisotropy;
     enabled.textureCompressionBC = available.textureCompressionBC;
+    enabled.dualSrcBlend = available.dualSrcBlend;
     bcTextures = enabled.textureCompressionBC != 0;
     // SPIR-V declares Geometry for fragment PrimitiveId even without a geometry stage.
     enabled.geometryShader = available.geometryShader;
@@ -211,9 +226,21 @@ void Device::init(SDL_Window* window, bool allowRays, const Geometry& geometry, 
     anisotropy = enabled.samplerAnisotropy != 0;
     deviceInfo.pEnabledFeatures = &enabled;
     check(vkCreateDevice(gpu, &deviceInfo, nullptr, &handle), "Create logical device");
+    if (executables.pipelineExecutableInfo) {
+        executableProperties=reinterpret_cast<PFN_vkGetPipelineExecutablePropertiesKHR>(
+            vkGetDeviceProcAddr(handle,"vkGetPipelineExecutablePropertiesKHR"));
+        executableStatistics=reinterpret_cast<PFN_vkGetPipelineExecutableStatisticsKHR>(
+            vkGetDeviceProcAddr(handle,"vkGetPipelineExecutableStatisticsKHR"));
+        if (!executableProperties) executableStatistics=nullptr;
+    }
+    if (options.pipelineStatistics && !executableStatistics)
+        std::clog << "Pipeline statistics unavailable on the selected Vulkan device\n";
     if (masks.extendedDynamicState3ColorWriteMask)
         setColorWriteMask=reinterpret_cast<PFN_vkCmdSetColorWriteMaskEXT>(
             vkGetDeviceProcAddr(handle,"vkCmdSetColorWriteMaskEXT"));
+    // Dispersion still requires independent masks. Use one transmission
+    // pipeline for both cases and keep the original paths on other devices.
+    dualSourceBlend=enabled.dualSrcBlend && setColorWriteMask;
     vkGetDeviceQueue(handle, family, 0, &queue);
     faults.load(handle,queue,extensionsForDiagnostics);
     if (feedback) presentCommands.load(instance,handle);
@@ -335,6 +362,7 @@ void Device::selectGpu(bool allowRays, const Geometry& geometry, const ShaderPai
             if (score > bestScore) {
                 bestScore = score;
                 gpu = candidate;
+                pipelineCacheControl = v13.pipelineCreationCacheControl != 0;
                 depthFormat = depth;
                 family = i;
                 indirect = {compute, features.features.multiDrawIndirect != 0,

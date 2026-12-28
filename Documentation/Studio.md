@@ -77,6 +77,14 @@ Activity groups each background job by actor and stage. Select an entry to inspe
 
 ## Navigate and preview
 
+Studio opens the visible viewports in your saved layout. **Game** uses the default view if the scene has no active camera and indicates that in its toolbar. To use your framing in a scene without a camera, choose **Camera from Scene view** (`Ctrl+Alt+C`) in a perspective Scene view. The camera keeps the field of view, clipping distances and any fixed aspect ratio. Moving the Scene camera later leaves the game camera in place. **Depth** displays distance in grayscale. Choose **Lit** in the Scene toolbar to see materials.
+
+Double-click a model in the Project browser to place and frame it. Framing includes distant parts of a hierarchy. Select an individual part and use **Frame** to look closer. If Scene is hidden, the first available camera can finish framing when the tab opens. Changing the camera or selection cancels a pending framing request.
+
+In an isolated Scene, a new model sits outside the isolated branches and the view stays on the current subject. Choose **Leave isolation** to see the model and its transform handles. Isolation ends when you remove its last root, open another scene or enter Play.
+
+During longer updates, Studio keeps the last image visible and shows elapsed time while it waits for the renderer, prepares resources or renders a new frame. If Vulkan reports an error, review the details in Activity, then use **Retry viewport** in the affected view.
+
 **Look around.** In Perspective, hold the right mouse button and move the mouse to turn in place. Drag right to look right and up to look up. Keep holding the button and use WASD to fly, Q to descend and E to rise. Let go of the movement keys to keep looking from your new position. Release the button or press Esc to stop. A plain right-click opens the Scene menu.
 
 **Adjust travel speed.** While holding the right button, scroll to change the speed shown in the corner. Four wheel steps double or halve it. Each Scene view remembers its own speed. Hold Shift for a temporary fourfold boost. With the Scene focused, the arrow keys also move the perspective camera. To change how far the mouse turns the camera, open **Edit → Preferences → Appearance & input** and adjust **Scene navigation sensitivity**.
@@ -209,6 +217,10 @@ In a trusted project with an editable library, drop one or more local glTF, GLB,
 Drop files directly into **Scene** to import and place each assembly at the pointer. Hold Ctrl to snap. Ctrl+Z removes one placement at a time. Imported assets stay in Project. Use **Assets → Import model with options** for a different name, indexed scene, exact mesh selection, decoder settings or a preview of the import cost. Studio checks new models for unsupported features even in an older project created with approximations enabled.
 
 FBX and OBJ imports keep an editable glTF copy and the original source with its referenced files under `ProjectSettings/Importers`. Open the model with Space to see the source. Right-click it and choose **Reimport original** to read the latest working copy. Only your local Studio profile records the external path. If that path is missing or you open the project on another computer, Studio uses the verified project snapshot. **Relink or replace** selects a different working copy. The external files stay untouched.
+
+For archived FBX and OBJ models, the asset details and input verification show advice when the editable conversion is older, unrecognized or newer than this kit. The converter version lives in the generated glTF header. The source archive still identifies the original bytes and dependencies. Opening a project never replaces edited content automatically.
+
+If an older FBX has an invisible surface despite an opaque source, save a project copy, use **Reimport original** there and compare the materials, placements, animation and any edits before adopting it. The importer reads explicit static opacity on legacy Phong and Lambert materials. A black transparency color with a weight of one can coexist with full opacity.
 
 To try STL, add `com.cosmic.stl` from **Kit** in Packages, review the release and grant Worker access. Dropping an STL uses the approved decoder defaults. Set the meters per source unit, up axis and triangle winding in **Import model with options**. Right-click a converted model or source in Project to **Reimport with decoder** using the retained original, or **Replace decoder input** to select another export. See [model decoder packages](StudioPackages.md#isolated-model-importers).
 

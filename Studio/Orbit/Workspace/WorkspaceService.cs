@@ -27,6 +27,7 @@ internal sealed class WorkspaceService : IDisposable
             DockNode.Group("activity","console","inspector"),.68)},new())
     };
     private WorkingSet work=new(1,"General",new());
+    private WorkingSet? starting;
     private Dictionary<string,SavedLayout> presets=new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> packageNames=new(StringComparer.OrdinalIgnoreCase);
     private readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromMilliseconds(850)};
@@ -46,6 +47,11 @@ internal sealed class WorkspaceService : IDisposable
     {
         this.host=host;
         s=host.Session;
+        // The temporary default Scene can have a different renderer, camera
+        // and even tab from the saved layout. Compiling it first can block
+        // the visible Game for a whole extra Vulkan initialization. A new
+        // workspace can still overlap preparation with script compilation.
+        host.Queue.RestoringLayout=File.Exists(Local) || File.Exists(Local+".previous");
         timer.Tick+=(_,_)=>{timer.Stop();s.Try(Flush);};
         Dock.Changed+=Schedule;
         s.InspectorScopeSaved+=SavedDocument;
@@ -114,6 +120,52 @@ internal sealed class WorkspaceService : IDisposable
     internal void Start()
     {
         if (ready) return;
+        try {OpenWorkspace();}
+        finally {ResumeViews();}
+    }
+    private WorkingSet ReadLocal()=>StudioProfile.Recover(Local,()=>new WorkingSet(1,"General",new()),
+        ValidateSet,Warn,out damaged);
+
+    // Only the validated local working copy selects a starting camera.
+    // Package panels, additional views and floating windows are resolved
+    // during normal restoration, after their owners and displays are known.
+    internal static (string Id,ViewOptions Settings)? InitialViewport(SavedLayout layout,Func<string,bool> known)
+    {
+        if (layout.Dock.Floating.Count!=0 || layout.Ids().Any(id=>!known(id))) return null;
+        // A saved diagnostic or parallel Game view would make restoration
+        // fail, even if the invalid tab is currently behind Scene.
+        try {layout.Panels.GetValueOrDefault("game")?.View?.Settings?.Check(true);}
+        catch (InvalidDataException) {return null;}
+        (string Id,ViewOptions Settings)? result=null;
+        foreach (var group in layout.Dock.Root.Leaves())
+        {
+            if (group.Selected is not ("scene" or "game")) continue;
+            if (result!=null) return null;
+            var settings=layout.Panels.GetValueOrDefault(group.Selected)?.View?.Settings ?? new();
+            result=(group.Selected,settings);
+        }
+        return result;
+    }
+
+    internal void PrepareViewport()
+    {
+        if (!host.Queue.RestoringLayout || host.Extensions.Safe || ready || disposed || s.Closed || starting!=null) return;
+        // Consume this same snapshot in OpenWorkspace. The default Scene
+        // remains suspended until the saved tab and pose have been restored.
+        starting=ReadLocal();
+        if (!starting.Copies.TryGetValue(starting.Active,out var layout) ||
+            InitialViewport(layout,id=>Dock.Panels.Any(panel=>panel.Id==id)) is not {} first) return;
+        (first.Id=="game" ? host.Game : host.Scene).PrepareDisplay(first.Settings);
+    }
+    private void ResumeViews()
+    {
+        if (!host.Queue.RestoringLayout) return;
+        host.Queue.RestoringLayout=false;
+        foreach (var panel in Dock.Panels)
+            if (panel.Owner is WorldView view) view.Schedule();
+    }
+    private void OpenWorkspace()
+    {
         host.Screens.Changed+=DisplaysChanged;
         safe=host.Extensions.Safe;
         if (!safe)
@@ -124,7 +176,8 @@ internal sealed class WorkspaceService : IDisposable
                 if (packageNames.Remove(id)) defaults.Remove(id);
                 if (!defaults.ContainsKey(id)) presets[id]=layout.Portable();
             }
-            work=StudioProfile.Recover(Local,()=>new WorkingSet(1,"General",new()),ValidateSet,Warn,out damaged);
+            work=starting ?? ReadLocal();
+            starting=null;
             Recovered=badNames || damaged;
             if (!NamesAvailable.Contains(Active))
             {
@@ -208,6 +261,8 @@ internal sealed class WorkspaceService : IDisposable
         var copy=layout.Copy();
         var previous=Capture();
         applying=true;
+        bool held=host.Queue.RestoringLayout;
+        host.Queue.RestoringLayout=true;
         try
         {
             void Prepare(SavedLayout next)
@@ -225,7 +280,11 @@ internal sealed class WorkspaceService : IDisposable
             try {Prepare(copy);}
             catch {Prepare(previous);throw;}
         }
-        finally {applying=false;}
+        finally
+        {
+            applying=false;
+            if (!held) ResumeViews();
+        }
     }
     private void UpdateLabel()
     {

@@ -5,9 +5,9 @@ function Get-CosmicGraph([string] $Name) {
     $desktop = [Collections.Generic.List[string]]::new()
     $games=@('Orbit','Relay','Meridian','Highline','Moonwake','MarbleRack','Switchyard')
     $hostTools = $Name -in 'CLI','MCP','StudioKit','Starline','Switchyard','ManagedTests','MCPTests','StudioTests','InstallationTests','ProjectPlayer','PlayerTests'
-    $studio = $Name -in 'Studio','StudioKit','StudioTests','InstallationTests' -and !($Command -eq 'Package' -and $Target -eq 'Player')
+    $studio = $Name -in 'Studio','StudioKit','StudioTests','ViewportTests','InstallationTests' -and !($Command -eq 'Package' -and $Target -eq 'Player')
     $player = $Name -in $games -or $Name -in 'Player','StudioKit','Starline','StudioTests','InstallationTests','ProjectPlayer','LoosePlayer','PlayerTests'
-    $physics = $Name -in 'Physics','PhysicsTests','StudioKit','Starline','Relay','Studio','ManagedTests','MCPTests','StudioTests',
+    $physics = $Name -in 'Physics','PhysicsTests','StudioKit','Starline','Relay','Studio','ManagedTests','MCPTests','StudioTests','ViewportTests',
         'Highline','Moonwake','MarbleRack','InstallationTests','ProjectPlayer','LoosePlayer','PlayerTests'
     if ($physics) { $jobs.Physics = @('CosmicPhysics') }
     if ($hostTools) {
@@ -58,6 +58,13 @@ function Get-CosmicGraph([string] $Name) {
         }
         { $_ -in $games -and $_ -ne 'Switchyard' } { $projects[$Name]="Samples/Games/$Name/$Name.csproj" }
         { $_ -in 'ManagedTests','MCPTests','StudioTests' } { $projects['Cosmic.Checks']='Tests/Managed/Checks/Cosmic.Checks.csproj' }
+        'ViewportTests' {
+            foreach ($targetName in 'CosmicGraphTests','CosmicStandardTests','CosmicLevelAssetsTests',
+                    'CosmicStreamRendererTests','CosmicContentRendererTests','CosmicCharacterViewTests',
+                    'CosmicNativeEditTests','CosmicSurfaceFilmTests','CosmicAttributeTests','CosmicPrefetchTests') {
+                $desktop.Add($targetName)
+            }
+        }
         'StudioTests' {
             $desktop.Add('CosmicControlTests')
             $desktop.Add('CosmicCanvasTests')
@@ -65,10 +72,12 @@ function Get-CosmicGraph([string] $Name) {
                 $desktop.Add('CosmicTextTests')
                 $desktop.Add('CosmicStudioControllerTests')
             }
+            $projects['Relay']='Samples/Games/Relay/Relay.csproj'
+        }
+        { $_ -in 'StudioTests','ViewportTests' } {
             $projects['Cosmic.StudioChecks']='Tests/Managed/StudioChecks/Cosmic.StudioChecks.csproj'
             $projects['Cosmic.OrbitChecks']='Tests/Managed/OrbitChecks/Cosmic.OrbitChecks.csproj'
             $projects['Meridian']='Samples/Games/Meridian/Meridian.csproj'
-            $projects['Relay']='Samples/Games/Relay/Relay.csproj'
         }
         'Windows' { $jobs.Desktop=@() }
     }
@@ -105,6 +114,7 @@ function Get-CosmicSuite([string] $Name) {
         'Renderer' { 'RendererTests' }
         'Recorder' { 'RecorderTests' }
         'Studio' { 'StudioTests' }
+        'Viewport' { 'ViewportTests' }
         'Managed' { 'ManagedTests' }
         'MCP' { 'MCPTests' }
         'Lightwell' { 'Lightwell' }
@@ -138,7 +148,13 @@ function Select-CosmicSuites([string[]] $ChangedFiles) {
             '^Tests/(Content|ContentFixture|ContentWorkflows|CompressedMeshes|CompressedImages|ClientCodecs|CodecMemory)\.' { 'Headless'; 'SDK'; continue }
             '^Engine/Scripting/GameDataFiles\.cs$|^Tools/Authoring/Projects/(ProjectDirectory|ProjectCompiler|ProjectBuild)\.cs$' { 'Installation'; 'Player'; 'Managed'; 'MCP'; 'Studio'; continue }
             '^Engine/Scripting/(GameDependencies|GameResources|BuiltGame|HostPath|ScriptImage|GameWindow|InputReplay|PagedReplay|ReplayVerification)\.cs$|^Tools/Authoring/Projects/(GameExport|BuildProfiles|ExportData|ExportLevels)\.cs$' { 'Player'; 'Managed'; 'MCP'; 'Studio'; continue }
-            '^Engine/(Renderer|Diagnostics)/|^Tests/(RenderGraph|BenchmarkRecorder|Film)\.' { 'Renderer'; continue }
+            '^Tests/(StreamRenderer|ContentRenderer|Content/ManyMaterials|Pressure|Spotlights|NativeTextureEdits|RenderGraph|FilmRenderer|MaterialAttributes|Prefetch)\.' { 'Renderer'; 'Viewport'; continue }
+            '^cmake/StandardShaders\.cmake$|^Engine/Renderer/(Standard/[^/]+\.slang$|Standard/Programs\.hpp$|(Renderer|Standard|NativeDecode|TextureQueue|TextureStreaming|Coverage|Deferred|Microfacet|Sheen|SurfaceCache|NativeTextures|PaneTransport|Trace)\.)' { 'Renderer'; 'Viewport'; continue }
+            '^Engine/Renderer/Vulkan/(Materials|TransportMaterials|NativeTextures|Pipeline|PipelineCache|PipelineBlob|PipelineBatch|PassProfiler|RayQueue|LightingFilter|LightingMarkers|FrameGraph|Device|Renderer|SceneBuffers|SurfaceCache|VoxelLighting|WorkingLayers)\.' { 'Renderer'; 'Viewport'; continue }
+            '^Engine/Scripting/Models\.cs$' { 'Managed'; 'MCP'; 'Studio'; 'Viewport'; continue }
+            '^Studio/Viewport/|^Studio/Orbit/(Program|RenderQueue|WorldView|StudioWindow|Workspace/WorkspaceService|Views/(SceneNavigation|Navigation)|World/Branches)\.cs$' { 'Studio'; 'Viewport'; continue }
+            '^Tests/Managed/(OrbitChecks/(Viewport|ViewTests|SceneCameraTests)|StudioChecks/ModelAdditionTests)' { 'Studio'; 'Viewport'; continue }
+            '^Engine/(Renderer|Diagnostics)/|^Tests/(BenchmarkRecorder|Film)\.' { 'Renderer'; continue }
             '^Studio/|^Tests/Managed/(StudioChecks|OrbitChecks)/|^Tests/ViewportTransport/|^Tests/((Controls|StudioControllers)\.cpp|ControllerFixture\.hpp)$' { 'Studio'; continue }
             '^OpenStudio\.(cmd|ps1)$|^Tools/StudioKit/|^Tests/Phase3/|^Tests/Managed/TestAssets/(CheckDesktop|Orchard)\.cs$|^Tools/(BuildStudio|TestGamePortability|TestFbx)\.ps1$' { 'Studio'; continue }
             '^Tests/Managed/TestAssets/SampleRecording\.cs$' { 'Managed'; 'Studio'; continue }

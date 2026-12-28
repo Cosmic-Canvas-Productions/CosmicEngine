@@ -233,6 +233,32 @@ void animatedMorph(bool skinned,bool gpu,bool rays,bool compute,const fs::path& 
             const auto required=cc::LevelUpload::requiredBytes(*full,2,rig.get());
             const auto total=rig->estimate(full->meshes(),full->usage().residentBytes,2);
             check(required==total.uploadBytes,"Indexed pose underestimated the mixed skin and morph upload");
+            // Either live appearance fits alone. Retaining the other
+            // skin after a scripted swap would reject a valid scene.
+            auto alternate=document;
+            alternate.objects.front().mesh=both.objects.back().mesh;
+            const cc::SceneAssets a({character->library(),document}),b({character->library(),alternate});
+            auto changedSkin=b.selection();
+            changedSkin.retain(a.selection(),{.solverBytes=total.solverBytes});
+            check(changedSkin==b.selection(),"Solver-limited swap retained a different skin");
+            const auto cap=std::max(cc::CharacterView(*character,a,2,{}).uploadBytes(),
+                                    cc::CharacterView(*character,b,2,{}).uploadBytes());
+            const cc::CharacterBudget budget{cap,UINT64_MAX};
+            try {
+                const cc::SceneAssets pair({character->library(),both});
+                cc::CharacterView rejected(*character,pair,2,budget);
+                throw std::runtime_error("Combined character bindings unexpectedly fit the single-appearance budget");
+            } catch (const std::length_error&) {}
+            auto active=a.selection();
+            for (const auto* target:{&b,&a}) {
+                auto next=target->selection();
+                next.retain(active,{.uploadBytes=cap});
+                const cc::SceneAssets live(next);
+                const cc::CharacterView accepted(*character,live,2,budget);
+                check(accepted.uploadBytes()<=cap && next==target->selection(),
+                      "Live swap kept the previous skin under an upload cap");
+                active=std::move(next);
+            }
             const cc::IndexedMotion indexed{rig,{controllers.front()},total.solverBytes,2};
             cc::LevelUpload installed(full,required,{},&indexed);
             sc::Session world(std::move(both));
@@ -245,6 +271,13 @@ void animatedMorph(bool skinned,bool gpu,bool rays,bool compute,const fs::path& 
             } catch (const std::length_error&) {}
         }
         sc::Session game(std::move(document));
+        const cc::SceneAssets selectedArt({character->library(),game.document()});
+        cc::CharacterScene editable(*character,selectedArt,1,{});
+        editable.publishWithControllers(game,controllers);
+        const cc::SceneAssets emptyArt({character->library(),sc::Document{}});
+        cc::CharacterScene unused(*character,emptyArt,1,{});
+        check(unused.geometry().backgroundOnly && unused.geometry().vertices.empty() &&
+              selectedArt.meshes().size()==1,"An unused character was uploaded in an editable view");
         cc::CharacterScene subset(*rig,*level,1,{});
         subset.publishWithControllers(game,controllers);
         auto& target=subset.target();
@@ -253,6 +286,9 @@ void animatedMorph(bool skinned,bool gpu,bool rays,bool compute,const fs::path& 
         rig.reset();
         level.reset();
         const std::array<cc::CharacterFrame,1> frames{{{1,controllers.front(),120,0,0}}};
+        check(editable.uploadBytes()==subset.uploadBytes() && editable.sample(frames,120) &&
+              editable.target().morphAttributes(0).additionalUV[2]==glm::vec2(.09375f,.03125f),
+              "Editable character selection lost its pose or used another mesh's streams");
         check(subset.sample(frames,120) && target.jointTransforms().empty() &&
               target.morphAttributes(0).additionalUV[2]==glm::vec2(.09375f,.03125f),
               "Indexed morph lost its pose or mesh-local stream");
@@ -1373,6 +1409,49 @@ void mixed(bool gpu,bool rays,bool compute,const fs::path& output,bool projectio
     const auto two=cc::CharacterView::required(*asset,2);
     check(two.uploadBytes-one.uploadBytes==skin.cookedBytes() &&
           two.solverBytes==2*one.solverBytes,"Duplicated scenery per actor");
+    // Changing only a material should settle after its first publication,
+    // even under the rig's exact solver cap. Check a static and a skinned
+    // object against the same mixed library.
+    for (const auto& shape:asset->library()->meshes().first(2)) {
+        sc::Document single;
+        auto& item=single.objects.emplace_back();
+        item.transform.id=++single.lastId;
+        item.name="Switch";
+        item.mesh=sc::Mesh{shape.id,{1}};
+        sc::Session world(std::move(single));
+        world.setCatalog(world.revision(),asset->library()->catalog());
+        const auto initial=cc::SceneAssets::Selection(asset->library(),world.document());
+        const cc::SceneAssets::Limits limits{.solverBytes=one.solverBytes};
+        const auto select=[&](sc::AssetId material) {
+            world.setComponents(world.revision(),world.world().find(1),sc::Mesh{shape.id,{material}},{},{});
+            return cc::SceneAssets::Selection(asset->library(),world.document());
+        };
+        auto second=select(2);
+        second.retain(initial,limits);
+        const cc::SceneAssets both(second);
+        cc::CharacterScene editable(*asset,both,1,{UINT64_MAX,one.solverBytes});
+        for (sc::AssetId material:{2u,1u,2u}) {
+            auto current=select(material);
+            current.retain(second,limits);
+            check(current==second,"Alternating material IDs rebuilt a mixed-rig binding");
+            editable.publishWithControllers(world,{});
+            const auto& target=editable.target();
+            const auto handle=target.find({1,0});
+            check(handle && target.materialBindings(*handle).front()==material-1,
+                  "Retained material binding displayed the wrong appearance");
+        }
+    }
+    {
+        const cc::SceneAssets scenery({asset->library(),doc});
+        sc::Session world(doc);
+        cc::CharacterScene editable(*asset,scenery,1,{});
+        editable.publishWithControllers(world,{});
+        check(!editable.geometry().deformation && !editable.geometry().backgroundOnly && !editable.controllers(),
+              "Unplaced rig changed the static scenery");
+        if (asset->nodeTracks().empty())
+            reject([&] { (void)static_cast<const cc::CharacterMotion&>(*asset).estimate(
+                scenery.meshes(),scenery.usage().residentBytes,1); });
+    }
     const std::array<sc::AssetId,1> types{14};
     for (int i=0;i<2;++i) {
         sc::Object actor;

@@ -33,6 +33,49 @@ void limits(float density, bool scaled=false) {
     check(full==shapeBytes+layer+library->material(1)->data->bytes(),"Unexpected fixture");
     const auto left=scene(1,{1,1}), right=scene(1,{2,2}), both=scene(1,{1,2});
     const auto none=sc::Document{};
+    const cc::SceneAssets emptyView({library,none}),leftView({library,left}),rightView({library,right});
+    check(!emptyView.usage().residentBytes && emptyView.meshes().empty() && emptyView.materials().empty() &&
+          leftView.usage().residentBytes==full-layer && leftView.materials().size()==1 &&
+          leftView.materials().front().data==library->material(1)->data && !leftView.sameLayout(rightView),
+          "Editable selection retained unreferenced art or missed a material change");
+    auto hidden=left;
+    hidden.objects.front().nodeFlags=sc::Object::hidden;
+    check(cc::SceneAssets::Selection(library,hidden)==leftView.selection(),"Hiding a mesh invalidated its upload");
+    hidden.objects.emplace_back().light.emplace().projectionMaterial=2;
+    const cc::SceneAssets projected({library,hidden});
+    check(projected.usage().residentBytes==full && projected.sameLayout(cc::SceneAssets({library,both})),
+          "Projector dependency or hidden mesh omitted from editable selection");
+    auto activeBindings=leftView.selection();
+    activeBindings.retain(rightView.selection(),{});
+    auto swapped=rightView.selection();
+    swapped.retain(activeBindings,{});
+    check(swapped==activeBindings && activeBindings==projected.selection() && leftView.selection()!=swapped,
+          "A repeated live swap rebuilt the upload or changed edit bindings");
+    using Limits=cc::SceneAssets::Limits;
+    const auto cap=std::max(leftView.usage().residentBytes,rightView.usage().residentBytes);
+    check(cap<cc::SceneAssets(activeBindings).usage().residentBytes,"Expected a larger joint payload");
+    const uint32_t row=4*library->textureSize();
+    for (const auto& limit:{Limits{.uploadBytes=cap},Limits{.gpuBytes=cap},
+                           Limits{.textures={.detailBytes=cap}},Limits{.textures={.bytesPerFrame=row-1}}}) {
+        auto current=activeBindings;
+        for (const auto* target:{&leftView,&rightView,&leftView}) {
+            auto next=target->selection();
+            next.retain(current,limit);
+            check(next==target->selection() && cc::SceneAssets(next).usage().residentBytes<=cap,
+                  "Earlier Play bindings displaced an individually affordable appearance");
+            current=std::move(next);
+        }
+    }
+    auto materialSwap=leftView.selection();
+    materialSwap.retain(rightView.selection(),{.solverBytes=cap});
+    check(materialSwap==activeBindings,"A solver-only budget rebuilt an unchanged mesh on a material swap");
+    auto noMesh=emptyView.selection();
+    noMesh.retain(materialSwap,{.solverBytes=cap});
+    check(noMesh==emptyView.selection(),"A solver cap retained an obsolete mesh");
+    auto adaptive=leftView.selection();
+    adaptive.retain(rightView.selection(),{.textures={.bytesPerFrame=row}});
+    check(adaptive==activeBindings,"A valid one-row transfer disabled adaptive Play binding reuse");
+    reject([&] { (void)cc::SceneAssets::Selection(library,scene(1,{1,999})); });
     std::stop_source stop;
     stop.request_stop();
     reject([&] { cc::StreamPack::saveNew(*library,f.pack,index,stop.get_token()); });
@@ -251,8 +294,17 @@ void aliases() {
           alias->meshes()[0].data==original->meshes()[0].data &&
           alias->materials()[1].data==original->materials()[1].data,"Alias-only scene performed IO");
     auto both=scene(2,{3,4});
+    const cc::SceneAssets onlyAlias({shared,both});
+    check(onlyAlias.meshes().size()==1 && onlyAlias.meshes()[0].id==2 &&
+          onlyAlias.meshes()[0].storage==cc::Storage{0,0} && onlyAlias.meshes()[0].materials==shared->mesh(2)->materials &&
+          onlyAlias.meshes()[0].data==shared->mesh(1)->data && onlyAlias.meshes()[0].charts==shared->mesh(1)->charts &&
+          onlyAlias.materials()[0].id==3 && onlyAlias.materials()[0].storage==cc::Storage{0,0} &&
+          onlyAlias.materials()[1].storage==cc::Storage{1,1},"Editable alias kept its old global slots");
     both.objects.emplace_back().mesh=sc::Mesh{1,{1,2}};
     auto merged=store.prepare(both,alias);
+    const cc::SceneAssets joined({shared,both});
+    check(joined.meshes()[1].storage==cc::Storage{0,0} && joined.materials()[3].storage==cc::Storage{1,1} &&
+          joined.usage().residentBytes==onlyAlias.usage().residentBytes,"Editable aliases duplicated physical pages");
     check(merged->meshes().size()==2 && merged->materials().size()==4 &&
           merged->meshes()[1].storage==cc::Storage{0,0} && merged->materials()[3].storage==cc::Storage{1,1} &&
           merged->usage().geometryStreams==1 && merged->usage().pixelStreams==2 && !merged->usage().bytesRead &&
@@ -605,6 +657,12 @@ void variantSelection() {
     pine.objects[1].mesh=sc::Mesh{1,{3,2}};
     snow.objects[1].mesh=sc::Mesh{1,{4,2}};
     other.objects[1].mesh=sc::Mesh{2,{7,6}};
+    const cc::SceneAssets editable({both,pine});
+    check(editable.meshes().size()==1 && editable.materials().size()==4 &&
+          editable.selection()==cc::SceneAssets::Selection(both,snow) &&
+          editable.selection()==cc::SceneAssets::Selection(both,original) &&
+          editable.selection()!=cc::SceneAssets::Selection(both,other),
+          "Editable material variant changes lost original, alternate or model-specific bindings");
     const auto left=f.root/"Pine.scene.json",right=f.root/"Other.scene.json";
     pine.saveNew(left);
     other.saveNew(right);

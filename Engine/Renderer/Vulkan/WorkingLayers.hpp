@@ -49,6 +49,29 @@ public:
     uint32_t capacity() const { return allocated; }
     uint32_t owner(uint32_t slice) const { return owners.empty() ? slice : owners.at(slice); }
     uint32_t slot(uint32_t logical) const { return indices.empty() ? logical : indices.at(logical); }
+    uint32_t logicalIndex(float value) const {
+        const auto count=indices.empty() ? allocated : uint32_t(indices.size());
+        if (!(value>=0 && value<float(count)) || value!=float(uint32_t(value)))
+            throw std::invalid_argument("Invalid material texture layer");
+        return uint32_t(value);
+    }
+
+    // Custom shaders can use an arbitrary first parameter. Interpret it
+    // as an index only when remapping. Voxelization always requests the
+    // permanent array, even if a camera uses transient detail slots.
+    float shaderLayer(float value,std::span<const float> detail={}) const {
+        if (indices.empty() && detail.empty()) return value;
+        const auto logical=logicalIndex(value);
+        if (!detail.empty()) {
+            if (logical>=detail.size()) throw std::invalid_argument("Missing material texture mapping");
+            if (indices.empty() || detail[logical]>=0) return detail[logical];
+        }
+        const auto slice=slot(logical);
+        // A native-only channel never samples the zero placeholder.
+        // Negative addresses select the permanent low mip array.
+        if (slice==absent) return 0.f;
+        return detail.empty() ? float(slice) : -float(slice+1u);
+    }
     std::span<const uint32_t> mapping() const { return indices; }
     uint64_t revision() const { return generation; }
 

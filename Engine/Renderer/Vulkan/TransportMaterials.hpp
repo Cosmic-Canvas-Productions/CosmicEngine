@@ -20,6 +20,8 @@ public:
         const auto& usage=geometry.surfaceMaterials;
         if (!shaders.surfaceMaterialMask || !complete.nativeTextures || !geometry.nativeTextures ||
             usage.sources.empty() || usage.sources.size()!=geometry.nativeTextures->layers.size()) return {};
+        if (!NativeMaterialFeatures::canNarrow(complete.nativeMaps,complete.attributeFlags,
+                                              complete.additionalMaterialFeatures)) return {};
 
         const auto& textures=*geometry.nativeTextures;
         for (size_t i=0;i<usage.sources.size();++i)

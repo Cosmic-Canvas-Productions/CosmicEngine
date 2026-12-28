@@ -1,4 +1,5 @@
 #include "Standard.hpp"
+#include "Standard/Programs.hpp"
 #include <Assets/Material.hpp>
 
 #include <algorithm>
@@ -9,6 +10,12 @@
 #include "pulledStandardVS.h"
 #include "cacheOverlayVS.h"
 #include "standardPS.h"
+#include "dualTransmissionPS.h"
+#include "dualCacheOverlayPS.h"
+#include "dualBasicCacheOverlayPS.h"
+#include "dualRawCacheOverlayPS.h"
+#include "swdualCacheOverlayPS.h"
+#include "swdualRawCacheOverlayPS.h"
 #include "voxelPS.h"
 #include "voxelLightingPS.h"
 #include "clearVoxelsCS.h"
@@ -42,6 +49,9 @@
 #include "classifyCS.h"
 #include "groupedCS.h"
 #include "groupedBroadCS.h"
+#include "groupedBasicCS.h"
+#include "groupedBasicBroadCS.h"
+#include "groupedBasicSharpCS.h"
 #include "groupedSheetCS.h"
 #include "groupedSharpSheetCS.h"
 #include "groupedSharpCS.h"
@@ -51,6 +61,7 @@
 #include "gatherDirectPS.h"
 #include "filteredLightingPS.h"
 #include "cacheOverlayPS.h"
+#include "basicCacheOverlayPS.h"
 #include "rawCacheOverlayPS.h"
 #include "swrayLightingPS.h"
 #include "swrayOverlayPS.h"
@@ -72,6 +83,8 @@
 #include "resolvePSCoated.h"
 #include "resolvePSOptical.h"
 #include "lightingPS.h"
+#include "backgroundPS.h"
+#include "depthPS.h"
 #include "gbufferVS.h"
 #include "gbufferPoseVS.h"
 #include "pulledGBufferVS.h"
@@ -81,6 +94,79 @@
 #include "gbufferPSOptical.h"
 
 namespace cosmic::standard {
+
+static bool sameProgram(std::span<const uint32_t> a, std::span<const uint32_t> b) noexcept {
+    return a.data()==b.data() && a.size()==b.size();
+}
+
+std::span<const uint32_t> detail::materialProgram(std::span<const uint32_t> program,
+                                                  uint32_t maps, uint32_t attributes, uint32_t additional) noexcept {
+    // NativeMaterialFeatures maps bits 0..13 to ordinary image slots and
+    // 23 to layer adjustments. Tangents, alpha tests and sidedness remain
+    // specialized. Unknown future bits always use the general module.
+    static_assert(baseMapCount==14);
+    constexpr uint32_t baseMaps=((1u<<baseMapCount)-1u) | (1u<<23);
+    constexpr uint32_t baseAttributes=16u | 64u | 128u;
+    if (additional || (maps&~baseMaps) || (attributes&~baseAttributes)) return program;
+    // Deferred overlays and expanded gathers own copies of their modules.
+    // Check every word before specializing a non-borrowed program.
+    const auto matches=[&](std::span<const uint32_t> original) {
+        return sameProgram(program,original) || (program.size()==original.size() &&
+            std::equal(program.begin(),program.end(),original.begin()));
+    };
+    if (matches(groupedCS)) return groupedBasicCS;
+    if (matches(groupedBroadCS)) return groupedBasicBroadCS;
+    if (matches(groupedSharpCS)) return groupedBasicSharpCS;
+    if (matches(cacheOverlayPS)) return basicCacheOverlayPS;
+    if (matches(dualCacheOverlayPS)) return dualBasicCacheOverlayPS;
+    return program;
+}
+
+std::span<const uint32_t> detail::dualTransmissionShader(const ShaderPair& shaders) noexcept {
+    const auto vertex=shaders.vertex, fragment=shaders.fragment;
+    if (sameProgram(fragment,standardPS) && (sameProgram(vertex,standardVS) || sameProgram(vertex,pulledStandardVS)))
+        return dualTransmissionPS;
+    if (!sameProgram(vertex,cacheOverlayVS) && !sameProgram(vertex,pulledStandardVS)) return {};
+    if (sameProgram(fragment,cacheOverlayPS)) return dualCacheOverlayPS;
+    if (sameProgram(fragment,rawCacheOverlayPS)) return dualRawCacheOverlayPS;
+    if (sameProgram(fragment,swcacheOverlayPS)) return swdualCacheOverlayPS;
+    if (sameProgram(fragment,swrawCacheOverlayPS)) return swdualRawCacheOverlayPS;
+    return {};
+}
+
+bool detail::standardShadows(const ShaderPair& shaders) noexcept {
+    return sameProgram(shaders.shadowVertex,shadowVS) &&
+           (sameProgram(shaders.cutoutShadowVertex,cutoutShadowVS) ||
+            sameProgram(shaders.cutoutShadowVertex,pulledCutoutShadowVS)) &&
+           sameProgram(shaders.cutoutShadowFragment,cutoutShadowPS);
+}
+
+std::span<const uint32_t> detail::backgroundOrDepth(std::span<const uint32_t> lighting,
+                                                    std::span<const uint32_t> resolve,
+                                                    DebugView debug, bool backgroundOnly) {
+    // standard::shaders borrows these static arrays. An override of either
+    // stage keeps the original programmable pass, even for an empty scene.
+    if (!sameProgram(lighting,lightingPS) || (!resolve.empty() && !sameProgram(resolve,resolvePS) &&
+        !sameProgram(resolve,resolvePSCoated) && !sameProgram(resolve,resolvePSOptical))) return {};
+    if (debug==DebugView::Depth) return depthPS;
+    if (!backgroundOnly) return {};
+    // Other diagnostics can draw charts or sample lighting even on misses.
+    switch (debug) {
+    case DebugView::Lit:
+    case DebugView::Base:
+    case DebugView::Normal:
+    case DebugView::Surface:
+    case DebugView::Velocity:
+    case DebugView::TriangleIds:
+    case DebugView::DirectLight:
+    case DebugView::SunVisibility:
+    case DebugView::LampLight:
+    case DebugView::Wireframe:
+        return backgroundPS;
+    default:
+        return {};
+    }
+}
 
 void validateTable(std::span<const SceneMaterial> materials, uint32_t layers) {
     for (size_t i = 0; i < materials.size(); ++i) {

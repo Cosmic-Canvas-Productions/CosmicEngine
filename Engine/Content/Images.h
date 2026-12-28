@@ -46,7 +46,8 @@ bool hasTransparentPixels(std::span<const uint8_t> source);
 // Destination holds row-major linear RGB in Vulkan cube addressing.
 void decodeSkyFace(std::span<const uint8_t> source,uint32_t side,std::span<float> rgb,std::stop_token stop);
 void nativeMipChain(std::span<const uint8_t> source, uint32_t width, uint32_t height,
-                    bool color, bool coverage, TextureSampler sampler, std::span<uint8_t> chain,bool normal=false);
+                    bool color, bool coverage, TextureSampler sampler, std::span<uint8_t> chain,bool normal=false,
+                    std::pmr::memory_resource& scratch=*std::pmr::new_delete_resource());
 // Empty destination with side zero validates the entire encoded image.
 void decodeTexture(std::span<const uint8_t> source, std::span<uint8_t> rgba, uint32_t side,
                    bool color, bool coverage, std::pmr::memory_resource& scratch, std::stop_token stop,

@@ -73,10 +73,15 @@ add_custom_target(CosmicRendererChecks DEPENDS CosmicGraphTests CosmicSceneTests
     CosmicStandardTests CosmicRayDomainTests)
 add_test(NAME renderer.graph COMMAND CosmicGraphTests)
 add_test(NAME renderer.standard COMMAND CosmicStandardTests)
+add_test(NAME renderer.pressure COMMAND CosmicStandardTests --check-pressure)
+set_tests_properties(renderer.pressure PROPERTIES TIMEOUT 240 LABELS gpu ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1")
 add_test(NAME renderer.scene COMMAND CosmicSceneTests)
 add_test(NAME renderer.restart.headless COMMAND CosmicStandardTests --check-restart)
 add_test(NAME renderer.headless COMMAND CosmicStandardTests --check-headless)
 add_test(NAME renderer.surface-bounces COMMAND CosmicStandardTests --check-surface-bounces)
+add_test(NAME renderer.stationary COMMAND CosmicStandardTests --check-stationary)
+set_tests_properties(renderer.stationary PROPERTIES TIMEOUT 480 LABELS "gpu;headless"
+    ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;SDL_VIDEO_DRIVER=invalid-driver")
 set_tests_properties(renderer.restart.headless renderer.headless renderer.surface-bounces PROPERTIES TIMEOUT 360 LABELS "gpu;headless"
     ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;SDL_VIDEO_DRIVER=invalid-driver")
 set_tests_properties(simulation.cloth renderer.graph renderer.standard renderer.scene PROPERTIES LABELS cpu)

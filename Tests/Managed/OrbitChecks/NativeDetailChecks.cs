@@ -11,8 +11,8 @@ namespace Cosmic.OrbitChecks;
 internal static partial class Checks
 {
     // Two reusable scanlines keep fixture generation independent of the
-    // 512 MiB decoded size. The UV window spans exactly 256 native texels
-    // but just two project texels. Only native sampling resolves 16 bars.
+    // 512 MiB decoded size. Alternate every native texel so even the
+    // first reduction to 4096 loses the color and opacity pattern.
     private static string DetailPattern(string output,bool interlaced)
     {
         const int side=8192;
@@ -27,11 +27,11 @@ internal static partial class Checks
         }
         for (int x=0;x<side;x++)
         {
-            if ((x&16)==0) Set(color.AsSpan(x*8),60000,1000,2200,65535);
+            if ((x&1)==0) Set(color.AsSpan(x*8),60000,1000,2200,65535);
             else Set(color.AsSpan(x*8),1300,1600,61000,65535);
             // Both opacities map to byte 128. Only the original 16-bit
             // samples fall on opposite sides of the alpha threshold.
-            Set(mask.AsSpan(x*8),60000,1100,59000,(ushort)((x&16)==0 ? 32768 : 33023));
+            Set(mask.AsSpan(x*8),60000,1100,59000,(ushort)((x&1)==0 ? 32768 : 33023));
         }
         var png=interlaced ? Adam7Detail(side,color,mask) :
             SurfaceImages.EncodeRows16(side,side,y=>(y&128)==0 ? color : mask,default);
@@ -108,8 +108,11 @@ internal static partial class Checks
     {
         using (var data=new BinaryWriter(File.Create(Path.Combine(output,"Board.bin"))))
         {
+            // Magnify a 16 by 16 patch straddling the color/mask boundary
+            // at row 3200. Keep both derivatives below one source texel.
+            const float left=3072f/8192,right=3088f/8192,top=3192f/8192,bottom=3208f/8192;
             foreach (float f in new float[]{-1,-1,0,1,-1,0,1,1,0,-1,1,0,
-                .375f,.40625f,.40625f,.40625f,.40625f,.375f,.375f,.375f}) data.Write(f);
+                left,bottom,right,bottom,right,top,left,top}) data.Write(f);
             foreach (ushort i in new ushort[]{0,1,2,2,3,0}) data.Write(i);
         }
         string source=Path.Combine(output,"Board.gltf");

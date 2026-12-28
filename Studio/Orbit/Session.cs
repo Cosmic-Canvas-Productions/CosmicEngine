@@ -296,19 +296,9 @@ internal sealed partial class Session : IDisposable
         Tree.Consumed();
     }
 
-    // Only the selection command can certify that a new edit revision
-    // describes the same pixels. Capture both sides under the command
-    // lock. A queued edit before Refresh breaks the match automatically.
-    private (Revision Before,Revision After)? selectionChange;
-    private void SelectInEditor(ulong id)
-    {
-        var before=Project.State.Revision;
-        Tools.Select(Tools.Status().Revision,id.ToString());
-        var after=Project.State.Revision;
-        selectionChange=after==(before with {Edit=before.Edit+1}) ? (before,after) : null;
-    }
+    private void SelectInEditor(ulong id)=>Tools.Select(Tools.Status().Revision,id.ToString());
     internal bool OnlySelectionChanged(Revision previous)=>
-        selectionChange is {} pair && pair.Before==previous && pair.After==State.Revision && !State.Playing;
+        !State.Playing && Tools.OnlySelectionChanged(previous,State.Revision);
 
     internal void Select(ulong id,bool extend=false)
     {

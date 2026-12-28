@@ -389,12 +389,28 @@ float3 cachedRadiance(RayContact hit, uint address, float3 d, bool firstIteratio
 // The full estimator handles panes and uncharted hits. Restart those
 // pixels from their original sequence so no random draws are lost.
 [noinline]
-bool broadIncident(float3 origin, float3 d, inout SampleSequence rng, out float3 li, bool firstIteration = false) {
+bool broadIncident(float3 origin, float3 d, inout SampleSequence rng, out float3 li,
+#ifdef COSMIC_LOOKUP_CARDS
+                   bool firstIteration, out RayContact terminal) {
+    terminal = (RayContact)0;
+    terminal.packet = invalidCard;
+#else
+                   bool firstIteration = false) {
+#endif
     li = 0;
     RayContact hit = traceSurface(origin,d,0.0001,rayReach(),transportMask);
     if (hit.pane || transmissionPacket(hit.packet)) return false;
     float3 value;
     if (hit.valid()) {
+#ifdef COSMIC_LOOKUP_CARDS
+        // A missing chart always reaches the full endpoint, independent
+        // of position rounding. No pane was crossed or RNG consumed.
+        // A charted packet that misses an individual cell still replays.
+        if (cardMap[hit.packet].x == invalidCard) {
+            terminal = hit;
+            return false;
+        }
+#endif
         uint address = findCard(hit,origin+d*hit.t,d);
         if (address == invalidCard || directionalMaterial(hit)) return false;
         value = cachedRadiance(hit,address,d,firstIteration);

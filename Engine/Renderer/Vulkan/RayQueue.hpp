@@ -6,24 +6,35 @@
 
 namespace cosmic::vk {
 
-// Shader spans belong to the caller only during startup. Own a copy
-// while a later edit could need the complete material profile. Keep
-// both pipeline handles alive for overlapping cameras and submissions.
+class PassProfiler;
+
+// Shader spans belong to the caller only during startup. A dry scene
+// can first need a wet gather in either material profile. Keep both
+// handles alive for overlapping cameras and submissions.
 class GatherProgram {
 public:
-    VkPipeline& initial(std::span<const uint32_t> shader, bool specialized) {
-        if (specialized) source.assign(shader.begin(),shader.end());
+    void defer(std::span<const uint32_t> shader, bool masked) {
+        specialized=masked;
+        source.assign(shader.begin(),shader.end());
+    }
+    VkPipeline& initial(std::span<const uint32_t> shader, bool masked) {
+        if (masked) defer(shader,true);
         return primary;
     }
-    void expand(auto compile) {
-        if (source.empty()) return;
-        expanded=compile(std::span<const uint32_t>(source));
-        std::vector<uint32_t>().swap(source);
+    void prepare(bool full, auto enqueue) {
+        auto& pipeline=full && specialized ? expanded : primary;
+        if (!pipeline && !source.empty()) enqueue(pipeline,std::span<const uint32_t>(source));
     }
-    explicit operator bool() const { return primary != VK_NULL_HANDLE; }
+    // Called after the batch joins. A failed build can retry missing
+    // handles without replacing those already in use.
+    void compiled() {
+        if (primary && (!specialized || expanded)) std::vector<uint32_t>().swap(source);
+    }
+    explicit operator bool() const { return primary || expanded; }
     VkPipeline select(bool full) const {
-        if (full && !source.empty()) throw std::logic_error("Gather material profile was not prepared");
-        return full && expanded ? expanded : primary;
+        const auto pipeline=full && specialized ? expanded : primary;
+        if (!pipeline && !source.empty()) throw std::logic_error("Gather material profile was not prepared");
+        return pipeline;
     }
     void destroy(Device& device) {
         vkDestroyPipeline(device.handle,primary,nullptr);
@@ -32,6 +43,7 @@ public:
 
 private:
     VkPipeline primary{}, expanded{};
+    bool specialized{};
     std::vector<uint32_t> source;
 };
 
@@ -47,6 +59,10 @@ struct RayQueue {
         return uint32_t(std::min<VkDeviceSize>(budget,VkDeviceSize(extent.width)*extent.height));
     }
     static constexpr VkDeviceSize headerBytes = 6 * sizeof(uint32_t);
+    static constexpr VkBufferUsageFlags usage(bool statistics,uint32_t timestampBits) {
+        return VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+               (statistics && timestampBits ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0u);
+    }
     static constexpr VkDeviceSize bytes(VkExtent2D extent) {
         return headerBytes + 8ull * capacity(extent);
     }
@@ -79,9 +95,11 @@ struct RayQueue {
     explicit operator bool() const { return layout != VK_NULL_HANDLE; }
     void init(Device& device, PipelineBatch& batch, std::span<const VkDescriptorSetLayout> sets,
               const RayShaders& shaders, std::optional<RenderProfile> profile);
-    void expand(Device& device);
+    void prepare(PipelineBatch& batch, std::optional<RenderProfile> profile, bool full, bool layered, bool wet);
+    void compiled();
     void record(VkCommandBuffer cmd, VkExtent2D extent, VkBuffer work, const glm::mat4& camera, const View& view,
-                std::span<const VkDescriptorSet> sets, bool layered, bool fullMaterials) const;
+                std::span<const VkDescriptorSet> sets, bool layered, bool fullMaterials,
+                PassProfiler* detail=nullptr) const;
     void destroy(Device& device);
 
 private:

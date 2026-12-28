@@ -8,6 +8,7 @@
 
 namespace cosmic::content {
 class LevelAssets;
+class SceneAssets;
 
 struct CharacterPose {
     animation::Time first{}, second{};
@@ -44,6 +45,8 @@ public:
     CharacterView(const Character& character,uint32_t slots,CharacterBudget limits,std::stop_token cancel={},
                   MotionView::Slots plan={});
     CharacterView(const CharacterMotion& character,const LevelAssets& selection,uint32_t slots,
+                  CharacterBudget limits,std::stop_token cancel={},MotionView::Slots plan={});
+    CharacterView(const Character& character,const SceneAssets& selection,uint32_t slots,
                   CharacterBudget limits,std::stop_token cancel={},MotionView::Slots plan={});
     CharacterView(const CharacterView&)=delete;
     CharacterView& operator=(const CharacterView&)=delete;

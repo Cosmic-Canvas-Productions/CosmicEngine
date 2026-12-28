@@ -201,6 +201,16 @@ inline void animatedSurfaces(CurveSurface kind,bool gpu=false,cosmic::RayMode mo
     }
     const std::array<sc::AssetId,1> scripts{170};
     check(ids.size()==2,"Missing animated material controllers");
+    if (!gpu) {
+        sc::Document projector;
+        auto& light=projector.objects.emplace_back().light.emplace();
+        light.outerRadians=.6;
+        light.projectionMaterial=library->materials().front().id;
+        const cc::SceneAssets surface({library,projector});
+        cc::CharacterScene projected(*asset,surface,1,{});
+        check(projected.geometry().backgroundOnly && projected.target().materialPoses().size()==1,
+              "An isolated projector lost its animated material table");
+    }
     const auto near=[](float a,float b) {
         if (!(std::abs(a-b)<.0001f)) {
             std::cerr<<"Value "<<a<<" expected "<<b<<"\n";

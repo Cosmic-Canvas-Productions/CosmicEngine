@@ -124,26 +124,31 @@ public sealed partial class Project
     public async Task<Prefab> ReadModelAsync(Revision expected,uint index,CancellationToken cancel=default)
     {
         cancel.ThrowIfCancellationRequested();
-        using var request=BeginReload(expected);
-        return await Task.Run(()=>request.ReadModel(index,cancel),cancel).ConfigureAwait(false);
+        // Capture the installed, immutable library under the same gate as a
+        // writer. Preview and placement each own a cancellation token and
+        // a native snapshot, but neither may acquire or release a writer's lease.
+        LoadHandle load;
+        lock (gate) Native.Check(Native.cosmic_load_begin(owner,expected,out load));
+        using (load)
+            return await Task.Run(()=>ReadModel(load,index,cancel),cancel).ConfigureAwait(false);
+    }
+
+    private static Prefab ReadModel(LoadHandle load,uint index,CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        using var registration=cancel.UnsafeRegister(static value=>Native.cosmic_load_cancel((LoadHandle)value!),load);
+        int code=Native.cosmic_load_read_model(load,index,out var result);
+        try
+        {
+            cancel.ThrowIfCancellationRequested();
+            Native.Check(code);
+            return new Prefab(result);
+        }
+        catch { result.Dispose(); throw; }
     }
 
     internal sealed partial class Reload
     {
-        internal Prefab ReadModel(uint index,CancellationToken cancel)
-        {
-            cancel.ThrowIfCancellationRequested();
-            using var registration=cancel.UnsafeRegister(static value=>Native.cosmic_load_cancel((LoadHandle)value!),load);
-            int code=Native.cosmic_load_read_model(load,index,out var result);
-            try
-            {
-                cancel.ThrowIfCancellationRequested();
-                Native.Check(code);
-                return new Prefab(result);
-            }
-            catch { result.Dispose(); throw; }
-        }
-
         // Pack the UTF-8 strings into one buffer. All pointers have call
         // lifetime only. No handle or native view is borrowed across an await.
         internal unsafe ModelAddition PrepareModel(string file,string stage,string name,Guid id,

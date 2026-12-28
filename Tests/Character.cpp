@@ -1133,6 +1133,9 @@ void composition() {
     cc::Loader loader(2);
     auto library=f.create();
     check(!cc::Character::fromLibrary(library),"A static project unexpectedly has a rig");
+    const auto playerCache=f.root/"PlayerCache";
+    library->saveCacheNew(f.recipe,playerCache);
+    const auto staticEntry=read(playerCache/"Content.cosmiccache");
     const auto actor=f.root/"Moving leaf.gltf",pivot=f.root/"Pivot.glb",fan=f.root/"Fan.glb";
     const auto binary=exampleBytes();
     write(actor,change(exampleJson(),R"("byteLength":396)",R"("uri":"Keys.bin","byteLength":396)"));
@@ -1267,6 +1270,12 @@ void composition() {
     check(reopened && reopened->library()->stats().cache.state==cc::CacheState::Disabled,
           "Geometry cache was mistaken for a complete rigged project");
     checkPoses(*reopened);
+    const auto player=cc::Character::fromLibrary(loader.openCachedReadOnly(f.recipe,playerCache));
+    check(player && player->library()->stats().cache.state==cc::CacheState::Disabled &&
+          player->library()->digest()==joined->library()->digest() &&
+          read(playerCache/"Content.cosmiccache")==staticEntry,
+          "Player reused a stale static conversion after importing animated models");
+    checkPoses(*player);
     const auto another=f.root/"MixedCold";
     reopened->saveNew(another);
     check(read(motion)==read(another/"Motion.crig") && read(folder/"Model.cpack")==read(another/"Model.cpack"),

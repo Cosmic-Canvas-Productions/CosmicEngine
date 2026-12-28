@@ -2,6 +2,12 @@
 
 The renderer keeps a smaller version of every texture available and streams higher resolution color and surface maps together. This is opt-in. The default Sponza launch still loads all layers. Streaming trades detail on low-priority materials for a smaller GPU working set. Geometry, the coarse texture arrays, shadows and the surface cache have independent lifetimes.
 
+## Native project materials
+
+Imported materials with a complete native representation keep their authored mip chains. When a project uses streaming, the working pool ranks only layers that require it. Native layers keep their logical IDs, count as full and pinned, and never trigger a duplicate detail promotion. An entirely native upload needs one initialized working slice for descriptors and no demand feedback. Legacy raw layers retain their pin and replacement requirements. Voxel lighting reads the permanent raw slice even while a camera uses a promoted detail slot.
+
+Changing the working budget still affects genuinely streamed layers. Runtime edits to a streamed project replace the immutable source as a unit. The noncompact streaming contract remains available to applications that supply their own working arrays. See [measurements and parity checks](PerformanceOptimizationReport.md).
+
 ## Try it in Sponza
 
 From the repository root, after a [Release build](../README.md#build-on-windows), run

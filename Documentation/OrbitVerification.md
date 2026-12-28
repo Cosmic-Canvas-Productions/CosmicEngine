@@ -4,6 +4,40 @@
 
 Run from a trusted checkout in PowerShell 7.4 or newer. Use the Windows toolchain in [Building from Git](BuildingFromGit.md), .NET 10 SDK, the Vulkan SDK including validation and Slang, a compatible GPU, Git and a real interactive desktop. The extended coverage includes real windows, mixed scale factors, worker processes, private project files, two interrupted processes and temporary local Git repositories. Keep other GPU workloads stopped. Let the checks move and close their windows without interference.
 
+## Viewport checks
+
+Use the existing Release tree and a consistent cache policy. The following example assumes the offline cache is complete. The test desktop keeps the automated windows separate from the developer's desktop.
+
+```powershell
+$env:COSMIC_CHECK_DESKTOP='separate'
+.\Cosmic.ps1 Test -Suite Viewport -Configuration Release -Offline
+```
+
+The suite checks a pending import, the Studio window before and after a repaint, camera framing and navigation, native rendering and recovery from GPU allocation limits. It uses Meridian for the interactive checks. It also checks selection-only updates in both views, rapid shading changes, prefetch under a tight transfer budget, mixed raw and native materials, surface-lighting bounces, stationary light histories, and glass and material attributes with raster, hardware and software ray backends. The [reflected sheet test](../Tests/Spotlights.cpp) checks the indirect result with 8 MiB and 1 MiB surface budgets. Its smaller cache must shade a leaf without a chart. Both the constrained and unconstrained cases use the same mirror, camera, textures and sky rotations. Record GPU timings and compare the actual captures separately as described in the [performance report](PerformanceOptimizationReport.md).
+
+For a project-specific check, use a **disposable trusted project and profile**. Start in perspective with a visible model suitable for framing. The test changes the live scene and workspace, places an installed model and can create a camera. Supply the zero-based model index, the project root, the profile directory and a fresh output directory.
+
+```powershell
+$check='.\out\Managed\bin\Cosmic.OrbitChecks\release\Cosmic.OrbitChecks.exe'
+& $check --viewport-model $index --project $project --trust-project --profile $profileRoot --validation --check $evidence
+```
+
+Use `--viewport-model-game` when the saved workspace opens with Game as its only visible viewport. That run verifies startup before switching tabs. To repeat conversion through **Reimport original** before placement, substitute `--viewport-reimport-game`. This writes new assets in the disposable project.
+
+For the exported native-detail check, run `& $check --native-detail-raster $output` with a fresh disposable output directory and the matching Release Player installed by StudioKit. The fixture magnifies a 16 × 16 texel region of an 8192 × 8192 RGBA16 source. Each neighboring column changes color or opacity. The two mask values both round to the same byte. Inspect `Player.png` and `Bars.json` for the resolved color and masked rows. The interlaced variant uses `--native-detail-interlaced`.
+
+Inspect `Frames.jsonl` for opening, queue, publication, worker and dispatch times. Worker time includes publication. A reused image has no new frame duration. Dispatcher sampling starts after startup. Enable the viewport statistics overlay in the disposable profile to include GPU pass timings. `Pan.json` measures intervals between presentations during a continuous middle-button drag. The numbered moves in `Frames.jsonl` are separate edits that wait for each image to settle.
+
+`Pan.json` and the `pace` section of `Play.json` also report queue, publication, dispatch and bitmap lock, copy and unlock times. With statistics enabled they include renderer preparation, waits, display copy and individual GPU passes. Each field counts its own samples. GPU fields exclude unavailable and pending timestamps. Frame intervals start at the second presentation. Compare these distributions separately because CPU and GPU work can overlap.
+
+On a new camera with matching statistics settings, compare `AddedCamera`, `DepthReturn` and `GameReturn`. The rapid switch borrows the Lit display for Game and withdraws its initial edit. A surviving transfer adds one settled batch of eight GPU submissions to the original Lit counter. A fresh renderer starts a separate counter. Check the allocation and transfer counts before comparing submissions. The Game return interval includes the depth pick. The worker and publication fields separate this interaction from rendering.
+
+Automatic expiry can defer once for an idle display borrowed by a withdrawn edit before it produced its first image. An explicit release, an ordinary idle renderer or a Play frame receives no such extension. Check that hiding one reader leaves any other visible reader active, and that repeated timer ticks still release the unused display.
+
+The check compares the live display against a repaint and saves the renderer images separately. It requires a framed model with visible depth and contrasting lit pixels, checks that the unchanged Scene image survives GPU release, switches tabs during an in-flight draw and verifies the new Game camera. It also picks geometry in Depth and frames the selected part in Lit. The output includes `Framed.scene.json` for repeating startup with the placed model and the same library. The check leaves the project's saved scene intact.
+
+On a disposable project with a saved active camera and Game selected, run `--viewport-play-game` in place of `--viewport-model $index`. It checks live presentation in Play, compares window pixels on Pause and Step, then verifies that Stop restores the edit camera and object count. Pausing must replace the last live frame with exactly one frozen snapshot, including when both share a tick. The check rejects an in-flight live completion with that tick, requests the paused frame across repeated refreshes and verifies both the displayed snapshot and the presentation count. The output includes `Play.json`, images of each stationary view and `StartupTrace.json`. Inspect the `pipeline` span for elapsed time. The individual `pipelineJob` spans can overlap across threads.
+
 ## Build and fixtures
 
 Start by checking the build graph, storage and dependencies. Restore the required caches once before using offline mode. Keep earlier installations, evidence, project files and recovery. If the storage limit is already exceeded, check the available space and add `-AllowLarge` to the commands that build after confirming capacity.

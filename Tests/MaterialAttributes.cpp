@@ -292,7 +292,12 @@ void mixedUV(RenderPath path) {
                                             {{2,2},bounds,1,MeshTopology::UnlitLines},
                                             {{4,3},bounds,2}};
     std::vector<glm::vec2> texcoords(7*stride);
-    for (size_t i=0;i<7;++i) texcoords[i*stride+33]={.005f,.00124f};
+    // Keep an identical copy in UV1 as a reference that never uses
+    // sparse vertex addressing. Only UV35 participates in the morph.
+    for (size_t i=0;i<7;++i) {
+        texcoords[i*stride+33]={.005f,.00124f};
+        vertices[i].uv1=texcoords[i*stride+33];
+    }
     geometry.vertices=vertices;
     geometry.indices=indices;
     geometry.tangentRanges={};
@@ -316,8 +321,11 @@ void mixedUV(RenderPath path) {
     auto view=camera();
     view.eye.x=view.target.x=0;
     Renderer renderer(OffscreenTarget{size,size},geometry,standard::shaders(geometry),opts);
-    auto read=[&](std::string_view prefix) {
+    std::vector<uint32_t> original;
+    auto read=[&](std::string_view prefix,bool restored=false) {
         auto image=renderer.renderMappedDisplay(view,world);
+        if (original.empty()) original.assign(image.begin(),image.end());
+        if (restored) check(std::ranges::equal(image,original),"Wide UV reset changed pixels");
         std::array<unsigned,3> regions{};
         for (size_t i=0;i<image.size();++i) {
             unsigned pixel=image[i];
@@ -334,10 +342,46 @@ void mixedUV(RenderPath path) {
     world.setPose({&painted,1});
     const auto hidden=read("hidden");
     world.resetDeformation(2);
-    const auto reset=read("reset");
+    const auto reset=read("reset",true);
     check(bindRegion[0]==2 && bindRegion[1]>150 && bindRegion[2]>9500,"Mixed primitive source changed");
     check(hidden[0]==bindRegion[0] && hidden[1]==bindRegion[1] && hidden[2]==0,"Wide morph failed");
     check(reset==bindRegion,"Wide morph reset failed");
+    if (path==RenderPath::Visibility) {
+        check(inputs[12].source==35 && inputs[13].source==35,"Missing sparse test coordinates");
+        // Project the alternating emission stripes at about two texels
+        // per pixel. Each pose has a nonzero gradient on only one axis.
+        // UV1 uses the primary interpolation and UV35 the sparse hit data.
+        auto striped=[&](bool vertical) {
+            auto posed=vertices;
+            auto streams=uv;
+            for (size_t i=0;i<3;++i) {
+                const float y=vertical ? (i==2 ? .00062f : .00512f) : .00352f+.0035f*posed[4+i].position.x;
+                posed[4+i].uv1=streams[i*stride+33]={.005f,y};
+            }
+            const PoseUpdate pose{2,PoseUpdate::Morph{std::span(posed).subspan(4),{{},{},streams}}};
+            world.setPose({&pose,1});
+            auto image=renderer.renderMappedDisplay(view,world);
+            return std::vector<uint32_t>(image.begin(),image.end());
+        };
+        const auto horizontal=striped(false),vertical=striped(true);
+        check(horizontal!=original && vertical!=original && horizontal!=vertical,
+              "Mapped UV gradient probes did not distinguish both axes");
+        world.resetDeformation(2);
+        auto primary=std::make_shared<NativeTextures>(*native);
+        for (auto& transform:primary->layers[0].factors.transforms)
+            if (transform.source==35) transform.source=1;
+        auto edit=std::make_shared<NativeTextureEdit>();
+        edit->source=std::move(primary);
+        edit->rebuild=true;
+        renderer.replaceTextureLayers(world.geometryKey(),std::array{TexturePatch{0,{},{},edit}});
+        check(std::ranges::equal(renderer.renderMappedDisplay(view,world),original),
+              "Identical primary and sparse UVs produced different visibility frames");
+        world.setPose({&painted,1});
+        check(std::ranges::equal(renderer.renderMappedDisplay(view,world),original),
+              "Changing UV35 affected the rebound UV1 material");
+        check(striped(false)==horizontal && striped(true)==vertical,
+              "Varying primary and sparse UVs produced different visibility frames");
+    }
 }
 
 void run(RayMode rays,bool variants) {

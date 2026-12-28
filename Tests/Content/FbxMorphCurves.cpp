@@ -178,6 +178,33 @@ void textureExchange() {
     at(swapped,.5,true);
     at(swapped,1-1e-12,true);
     at(swapped,1,false);
+    // At zero depth, an oblique texture still has two valid axes. For
+    // input (.75,.125,0), undo the translation, then 45 degrees around Z
+    // and 30 around X. The animated UV exchange precedes both rotations.
+    auto planar=clip;
+    planar.tracks[0].rest={.125,-.25,.375};
+    planar.tracks[1].rest={.5,2,0};
+    planar.tracks.push_back({TransformProperty::Rotation,{30,0,45}});
+    const auto tilted=encodeTextureCurves(planar,0,&exchange);
+    for (double t:{0.,.5,1.}) {
+        std::array<float,2> offset{};
+        std::array<float,4> basis{};
+        sampleWeightCurves(tilted,t,offset);
+        sampleWeightCurves(tilted,t,basis);
+        const auto u=offset[0]+.75f*basis[0]+.875f*basis[1];
+        const auto v=offset[1]+.75f*basis[2]+.875f*basis[3];
+        const auto expectedV=1.-((t==.5 ? 1. : -.25)*std::sqrt(3./8.)-.1875)/2.;
+        check(std::abs(u-std::sqrt(2.))<1e-6 && std::abs(v-expectedV)<1e-6,
+              "Zero depth collapsed a rotated texture placement");
+    }
+    for (auto axis:{0,1}) {
+        auto collapsed=planar;
+        collapsed.tracks[1].rest[axis]=0;
+        const auto data=encodeTextureCurves(collapsed,0);
+        std::array<float,4> basis{};
+        sampleWeightCurves(data,0,basis);
+        check(basis==std::array<float,4>{},"Invented a collapsed texture axis");
+    }
     for (size_t size=0;size<swapped.size();++size)
         reject([&] { validateWeightCurves(std::span(swapped).first(size),4,1); });
     auto invalid=swapped;
@@ -188,6 +215,7 @@ void textureExchange() {
     reject([&] { validateWeightCurves(invalid,4,1); });
     TransformClip parent{-2,-1,24000};
     parent.tracks.push_back({TransformProperty::Translation,{.5,.25,0}});
+    parent.tracks.push_back({TransformProperty::Scaling,{1,1,0}});
     const std::array layers{TextureLayer{parent},TextureLayer{clip,exchange}};
     const auto nested=encodeTextureLayers(layers,0.);
     check(textureCurves(nested) && nested[3]==3 && validateWeightCurves(nested,4,1)==3,

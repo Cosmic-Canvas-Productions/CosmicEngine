@@ -3,6 +3,8 @@
 #include "FrameGraph.hpp"
 #include <Renderer/Renderer.hpp>
 #include <spirv_reflect.h>
+#include <iostream>
+#include <syncstream>
 #include <optional>
 #include <stdexcept>
 #include <string_view>
@@ -24,6 +26,7 @@ struct ShaderOptions {
     VkSpecializationMapEntry entries[features::count]{};
     uint32_t values[features::count]{};
     VkSpecializationInfo info{0,entries,0,values};
+    pipeline_files::Key cacheKey{};
 
     ShaderOptions(const RenderProfile& device, std::span<const uint32_t> code,bool transmissionPass=false) {
         const uint32_t options[] = {uint32_t(device.opaqueQueries),uint32_t(!device.thinSheets),
@@ -36,6 +39,10 @@ struct ShaderOptions {
                                    uint32_t(device.pullRasterUVs),device.additionalMaterialFeatures};
         static_assert(std::size(options) == features::count);
         const auto used = features::declared(code);
+        // Route only by material constants actually declared by this stage.
+        // No constants or shader variants are modified for cache placement.
+        cacheKey = pipeline_files::materialKey((used & (1u<<7)) ? options[7] : 0u,
+                                              (used & (1u<<11)) ? options[11] : 0u);
         for (uint32_t i = 0; i < features::count; ++i) {
             if (!(used & (1u<<i))) continue;
             uint32_t j = info.mapEntryCount++;
@@ -65,11 +72,53 @@ struct Module {
 };
 }
 
+void Device::reportPipeline(VkPipeline pipeline,std::string_view label,size_t shaderBytes) const try {
+    VkPipelineInfoKHR info{VK_STRUCTURE_TYPE_PIPELINE_INFO_KHR,nullptr,pipeline};
+    const auto programs=enumerate<VkPipelineExecutablePropertiesKHR>(
+        [&](uint32_t* n,VkPipelineExecutablePropertiesKHR* items) {
+            for (uint32_t i=0;i<*n && items;++i)
+                items[i].sType=VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_PROPERTIES_KHR;
+            return executableProperties(handle,&info,n,items);
+        });
+    // Each pipeline can include several driver executables. Names and
+    // statistics are implementation-defined, so keep the stage and index.
+    std::osyncstream log(std::clog);
+    log << "Pipeline statistics " << label << " programs " << programs.size() << " bytes " << shaderBytes << '\n';
+    for (uint32_t i=0;i<programs.size();++i) {
+        VkPipelineExecutableInfoKHR executable{VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_INFO_KHR,nullptr,pipeline,i};
+        const auto stats=enumerate<VkPipelineExecutableStatisticKHR>(
+            [&](uint32_t* n,VkPipelineExecutableStatisticKHR* items) {
+                for (uint32_t j=0;j<*n && items;++j)
+                    items[j].sType=VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_STATISTIC_KHR;
+                return executableStatistics(handle,&executable,n,items);
+            });
+        const auto& program=programs[i];
+        log << "Executable " << label << '[' << i << "] " << program.name << " stages "
+            << program.stages << " subgroup " << program.subgroupSize << " statistics " << stats.size() << '\n';
+        for (const auto& metric:stats) {
+            log << "Statistic " << label << '[' << i << "] " << metric.name << " = ";
+            switch (metric.format) {
+            case VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_BOOL32_KHR: log << bool(metric.value.b32); break;
+            case VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_INT64_KHR: log << metric.value.i64; break;
+            case VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_UINT64_KHR: log << metric.value.u64; break;
+            case VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_FLOAT64_KHR: log << metric.value.f64; break;
+            default: log << "unrecognized format"; break;
+            }
+            log << '\n';
+        }
+    }
+} catch (...) {
+    // The creation succeeded, but ownership has not yet passed to the caller.
+    vkDestroyPipeline(handle,pipeline,nullptr);
+    throw;
+}
+
 VkPipeline Device::computePipeline(VkPipelineLayout layout, std::span<const uint32_t> code, VkPipelineCreateFlags flags,
-                                   const RenderProfile* profile) {
+                                   const RenderProfile* profile, std::string_view label) {
     const Module module(handle, code);
     VkComputePipelineCreateInfo info{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     info.flags = flags;
+    if (executableStatistics) info.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;
     info.layout = layout;
     info.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0,
                   VK_SHADER_STAGE_COMPUTE_BIT, module.handle, "main"};
@@ -81,8 +130,10 @@ VkPipeline Device::computePipeline(VkPipelineLayout layout, std::span<const uint
     query.pPipelineCreationFeedback = &feedback;
     query.pNext = info.pNext;
     info.pNext = &query;
-    check(vkCreateComputePipelines(handle, pipelines.handle, 1, &info, nullptr, &pipeline), "Create compute pipeline");
-    pipelines.record(feedback);
+    const auto cache = pipelines.acquire(handle,options.cacheKey);
+    check(vkCreateComputePipelines(handle, cache, 1, &info, nullptr, &pipeline), "Create compute pipeline");
+    pipelines.record(cache,feedback);
+    if (executableStatistics) reportPipeline(pipeline,label,code.size_bytes());
     return pipeline;
 }
 
@@ -129,7 +180,7 @@ void validateDisplayShader(std::span<const uint32_t> code) {
 
 VkPipeline Device::pipeline(VkPipelineLayout layout, VkFormat format, ShaderPair shaders, Raster pass,
                             std::span<const VkFormat> targets, VkPrimitiveTopology topology,
-                            const RenderProfile* fragmentProfile) {
+                            const RenderProfile* fragmentProfile, std::string_view label, bool cachedOnly) {
     if (!targets.empty() && (pass != Raster::Display || targets.size() > gbufferFormats.size()))
         throw std::invalid_argument("Invalid fullscreen color targets");
     const bool shadow = pass == Raster::Shadow || pass == Raster::CutoutShadow;
@@ -139,9 +190,11 @@ VkPipeline Device::pipeline(VkPipelineLayout layout, VkFormat format, ShaderPair
     const bool scatter = pass == Raster::Scatter;
     const bool canvas = pass == Raster::Canvas;
     const bool scene = !scatter && !canvas && pass != Raster::Display && pass != Raster::Resolve && pass != Raster::Lighting;
-    const bool rgbOverlay = pass>=Raster::OverlayTransmissionR && pass<=Raster::OverlayTransmissionB;
-    const bool rgb = rgbOverlay || (pass>=Raster::TransmissionR && pass<=Raster::TransmissionB);
-    const uint32_t channel = rgb ? uint32_t(pass) -
+    const bool dual = pass==Raster::TransmissionDual || pass==Raster::OverlayTransmissionDual;
+    const bool rgbOverlay = (pass>=Raster::OverlayTransmissionR && pass<=Raster::OverlayTransmissionB) ||
+                            pass==Raster::OverlayTransmissionDual;
+    const bool rgb = dual || rgbOverlay || (pass>=Raster::TransmissionR && pass<=Raster::TransmissionB);
+    const uint32_t channel = rgb && !dual ? uint32_t(pass) -
         uint32_t(rgbOverlay ? Raster::OverlayTransmissionR : Raster::TransmissionR) : 0;
     const bool alphaBlend = pass == Raster::Blended || pass == Raster::Overlay || rgb;
     const bool mrt = pass == Raster::GBuffer || pass == Raster::Resolve;
@@ -216,13 +269,12 @@ VkPipeline Device::pipeline(VkPipelineLayout layout, VkFormat format, ShaderPair
         rgba.srcColorBlendFactor = rgba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
         rgba.dstColorBlendFactor = rgba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
     } else if (rgb) {
-        // Premultiplied reflection + transmitted background. One masked
-        // draw per color preserves per-fragment composition order, even
-        // when a primitive overlaps itself. No dual-source blend feature.
+        // Premultiplied reflection + transmitted background. Keep the
+        // destination depth in alpha, including for overlapping triangles.
         rgba.blendEnable = VK_TRUE;
         rgba.colorWriteMask = VK_COLOR_COMPONENT_R_BIT<<channel;
         rgba.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
-        rgba.dstColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+        rgba.dstColorBlendFactor = dual ? VK_BLEND_FACTOR_SRC1_COLOR : VK_BLEND_FACTOR_SRC_ALPHA;
     } else if (alphaBlend) {
         rgba.blendEnable = VK_TRUE;
         rgba.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
@@ -241,6 +293,8 @@ VkPipeline Device::pipeline(VkPipelineLayout layout, VkFormat format, ShaderPair
     rendering.pColorAttachmentFormats = targets.data();
     rendering.depthAttachmentFormat = scene || pass == Raster::Lighting ? depthFormat : VK_FORMAT_UNDEFINED;
     VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+    if (cachedOnly) info.flags |= VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
+    if (executableStatistics) info.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;
     info.pNext = &rendering;
     info.stageCount = frag ? 2 : 1;
     info.pStages = stages;
@@ -259,8 +313,13 @@ VkPipeline Device::pipeline(VkPipelineLayout layout, VkFormat format, ShaderPair
     query.pPipelineCreationFeedback = &feedback;
     query.pNext = info.pNext;
     info.pNext = &query;
-    check(vkCreateGraphicsPipelines(handle, pipelines.handle, 1, &info, nullptr, &pipeline), "Create graphics pipeline");
-    pipelines.record(feedback);
+    const auto cache = pipelines.acquire(handle,frag && options.cacheKey ? options.cacheKey : vertexOptions.cacheKey);
+    const auto result=vkCreateGraphicsPipelines(handle, cache, 1, &info, nullptr, &pipeline);
+    if (cachedOnly && result==VK_PIPELINE_COMPILE_REQUIRED) return VK_NULL_HANDLE;
+    check(result,"Create graphics pipeline");
+    pipelines.record(cache,feedback);
+    if (executableStatistics) reportPipeline(pipeline,label,pass==Raster::Shadow ? shaders.shadowVertex.size_bytes() :
+        shaders.vertex.size_bytes()+shaders.fragment.size_bytes());
     return pipeline;
 }
 

@@ -109,7 +109,9 @@ internal sealed class AssetOperations(Session s)
                     {
                         try
                         {
-                            ModelSourceLink.Archive(s,ModelSourceLink.Identity(s,i),input.Path)?.Verify(job.Token);
+                            var archive=ModelSourceLink.Archive(s,ModelSourceLink.Identity(s,i),input.Path);
+                            archive?.Verify(job.Token);
+                            if (archive?.ConversionAdvice(path) is { } advice) result.Add(new(i,input.Path,advice));
                         }
                         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
                         {result.Add(new(i,input.Path,"Original model needs attention · "+ex.Message));}

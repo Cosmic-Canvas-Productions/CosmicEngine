@@ -15,6 +15,9 @@ class Probe;
 struct Job {
     size_t bytes;
     std::function<void()> build;
+    // At most one large scratch user may start ahead of a parallel
+    // batch, and only if it can be created without compiling.
+    std::function<bool()> cached{};
 };
 
 // Every job has a unique output. Completion (including failure) joins all
@@ -35,11 +38,13 @@ public:
     void compute(VkPipeline& out, VkPipelineLayout layout, std::span<const uint32_t> shader,
                  std::string_view label, VkPipelineCreateFlags flags = 0,
                  std::optional<RenderProfile> profile = {});
-    void finish(unsigned workers, bool profile);
+    bool empty() const noexcept { return jobs.empty(); }
+    void finish(unsigned workers, bool profile, bool statistics=false);
 
 private:
     Device& device;
     pipeline_jobs::Probe* observer{};
+    bool sampleHeaps{};
     std::vector<pipeline_jobs::Job> jobs;
 };
 } // namespace cosmic::vk

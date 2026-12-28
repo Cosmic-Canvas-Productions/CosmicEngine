@@ -421,8 +421,14 @@ struct TextureProjection {
         glm::dmat3 matrix;
         glm::dvec3 origin;
         sampleTransformCurves(tracks,seconds,&matrix,&origin);
-        // Keep Z through inversion, including out-of-plane pivots. A
-        // collapsed placement uses the same zero inverse as the reader.
+        // A 2D texture may have zero depth. Complete its rotated normal
+        // after pivot evaluation, as the importer does at rest. A missing
+        // U or V axis still leaves the placement singular.
+        if (matrix[2]==glm::dvec3(0.)) {
+            const auto normal=glm::cross(matrix[0],matrix[1]);
+            const auto length=glm::length(normal);
+            if (length>0.) matrix[2]=normal/length;
+        }
         auto inverse=std::abs(glm::determinant(matrix))<=std::sqrt(std::numeric_limits<double>::min()) ?
             glm::dmat3(0) : glm::inverse(matrix);
         const auto offset=-(inverse*origin);

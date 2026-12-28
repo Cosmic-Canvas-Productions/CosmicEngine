@@ -711,8 +711,9 @@ void decodeSkyFace(std::span<const uint8_t> source,uint32_t side,std::span<float
 }
 
 void nativeMipChain(std::span<const uint8_t> source, uint32_t width, uint32_t height,
-                    bool color, bool coverage, TextureSampler sampler, std::span<uint8_t> chain,bool normal) {
-    ImageArena arena(*std::pmr::new_delete_resource());
+                    bool color, bool coverage, TextureSampler sampler, std::span<uint8_t> chain,bool normal,
+                    std::pmr::memory_resource& scratch) {
+    ImageArena arena(scratch);
     arena.check(width && height && sampler.valid(),"Invalid native texture dimensions or sampler",{});
     CompressedImage encoded(source,arena.resource,normal,true);
     Level image;

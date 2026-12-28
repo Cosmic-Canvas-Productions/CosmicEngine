@@ -111,7 +111,8 @@ public:
                   std::vector<VmaAllocation>& blocks, bool reuse, bool serial) const;
     void beginScratch(VkCommandBuffer cmd, const Targets& targets) const;
     bool prepareStorage(Targets& targets) const;
-    void appendMemory(VmaAllocator allocator, const Targets& targets, MemoryStats& result) const;
+    // Shared allocations are charged once by the viewport that owns them.
+    uint64_t targetMemory(VmaAllocator allocator, const Targets& targets, MemoryStats* details) const;
     void synchronize(VkCommandBuffer cmd, const rg::Step& step, const Targets& targets,
                      VkImage shadow, VkImage output, External bindings) const;
 

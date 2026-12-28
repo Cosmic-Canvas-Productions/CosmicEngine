@@ -64,7 +64,7 @@ using scene::json::require;
 namespace fs=std::filesystem;
 using Val=yyjson_mut_val;
 
-SourceDocument::SourceDocument(const fs::path& destination)
+SourceDocument::SourceDocument(const fs::path& destination,std::string_view generator)
     : storage(allocated(yyjson_mut_doc_new(nullptr)),yyjson_mut_doc_free),
       target(fs::absolute(destination)),doc(storage.get()) {
     if (fs::exists(target) || target.filename().empty())
@@ -73,7 +73,7 @@ SourceDocument::SourceDocument(const fs::path& destination)
     yyjson_mut_doc_set_root(doc,root);
     auto* asset=object(root,"asset");
     text(asset,"version","2.0");
-    text(asset,"generator","Cosmic");
+    text(asset,"generator",generator);
     buffers=array(root,"buffers");
     views=array(root,"bufferViews");
     accessors=array(root,"accessors");

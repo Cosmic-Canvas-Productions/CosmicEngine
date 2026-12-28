@@ -9,11 +9,9 @@ namespace cosmic::studio {
 void DragPreview::bind(const scene::Session& scene, const RenderScene& target,
                        const scene::Publication& published, std::span<const scene::ObjectId> objects) {
     const auto& graph=scene.world();
-    const auto lights=published.lights();
-    sources.assign(lights.begin(),lights.end());
     const auto particles=published.particles();
     emitters.assign(particles.begin(),particles.end());
-    const auto slots=published.lightSlots();
+    lamps.clear();
     rows.clear();
     roots.clear();
     roots.reserve(objects.size());
@@ -35,11 +33,7 @@ void DragPreview::bind(const scene::Session& scene, const RenderScene& target,
                 while (group<rows.size() && rows[group].slot!=parent) ++group;
                 if (group==rows.size()) throw std::logic_error("Invalid preview subtree order");
             }
-            auto light=UINT32_MAX;
-            if (node.light) {
-                const auto source=std::ranges::find(slots,slot);
-                if (source!=slots.end()) light=uint32_t(source-slots.begin());
-            }
+            if (node.light) lamps.push_back({slot,uint32_t(rows.size())});
             uint32_t particle=UINT32_MAX;
             if (node.particles) {
                 const auto it=std::ranges::lower_bound(emitters,node.transform.id,{},&ParticleSource::objectId);
@@ -52,30 +46,29 @@ void DragPreview::bind(const scene::Session& scene, const RenderScene& target,
                 instance=target.find({node.transform.id,0});
                 if (!instance) throw std::logic_error("Missing preview instance");
             }
-            rows.push_back({slot,slot==subject.slot ? UINT32_MAX : group,light,particle,instance,node.transform.local,
+            rows.push_back({slot,slot==subject.slot ? UINT32_MAX : group,particle,instance,node.transform.local,
                             glm::mat4(1),node.camera ? node.transform.id : 0,node.transform.id,
                             node.mesh ? node.mesh->attributes : scene::InstanceAttributes{}});
         }
     }
+    std::ranges::sort(lamps,{},&Lamp::slot);
 }
 
 void DragPreview::apply(RenderScene& target, std::span<const glm::mat4> locals,
                         const scene::Publication& published,scene::CameraRig* cameras) {
     if (rows.empty() || roots.size()!=locals.size()) throw std::logic_error("Missing preview geometry");
     const auto lights=published.lights();
-    if (lights.size()!=sources.size()) throw std::logic_error("Preview light population changed");
-    std::ranges::copy(lights,sources.begin());
+    sources.assign(lights.begin(),lights.end());
     for (size_t i=0;i<roots.size();++i) {
         const auto& root=roots[i];
         rows[root.first].world=root.basis*locals[i];
     }
     for (auto& row : rows) {
         if (row.parent!=UINT32_MAX) row.world=rows[row.parent].world*row.local;
-        if (row.camera || row.source!=UINT32_MAX) {
+        if (row.camera && cameras) {
             auto world=row.world;
             if (const auto* link=published.mount(row.object)) world*=link->node;
-            if (row.camera && cameras) cameras->preview(row.camera,world);
-            if (row.source!=UINT32_MAX) scene::positionLight(sources[row.source],world);
+            cameras->preview(row.camera,world);
         }
         if (row.mesh) {
             auto world=row.world;
@@ -86,6 +79,18 @@ void DragPreview::apply(RenderScene& target, std::span<const glm::mat4> locals,
             target.setTransform(*row.mesh,world);
         }
         if (row.particle!=UINT32_MAX) emitters[row.particle].world=row.world;
+    }
+    // Clip sampling can change which lamps are visible between bind and
+    // apply, even when the visible count is unchanged.
+    if (lamps.empty()) return;
+    const auto slots=published.lightSlots();
+    for (size_t i=0;i<slots.size();++i) {
+        const auto lamp=std::ranges::lower_bound(lamps,slots[i],{},&Lamp::slot);
+        if (lamp==lamps.end() || lamp->slot!=slots[i]) continue;
+        const auto& row=rows[lamp->row];
+        auto world=row.world;
+        if (const auto* link=published.mount(row.object)) world*=link->node;
+        scene::positionLight(sources[i],world);
     }
 }
 

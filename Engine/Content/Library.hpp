@@ -345,6 +345,10 @@ public:
     // and hashed. The file is a conversion hint, not a deployment pack.
     LibraryPtr openCached(const std::filesystem::path& input, const std::filesystem::path& directory,
                           std::stop_token stop = {});
+    // Reuse a trusted conversion only after an exact source match. A local
+    // player must not publish, repair or replace the editor's cache.
+    LibraryPtr openCachedReadOnly(const std::filesystem::path& input, const std::filesystem::path& directory,
+                                  std::stop_token stop = {});
     // Add a project-relative glTF or GLB to an existing recipe. Keep
     // settings and IDs and publish a new, fully checked sibling recipe.
     // The existing recipe, source files and authored scene stay untouched.
@@ -369,6 +373,7 @@ public:
                             uint32_t index, std::stop_token stop = {});
 private:
     friend struct detail::Builder;
+    LibraryPtr openCache(const std::filesystem::path&, const std::filesystem::path&, std::stop_token, bool writable);
     LibraryPtr openSource(const std::filesystem::path&, LibraryPtr previous, std::stop_token);
     LibraryPtr restoreSource(const std::filesystem::path&, const LibraryPtr&, detail::CacheIndex&, std::stop_token);
     LibraryPtr loadPack(const std::filesystem::path&, const LibraryPtr& previous, std::stop_token,

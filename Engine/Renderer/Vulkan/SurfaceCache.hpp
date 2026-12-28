@@ -78,6 +78,7 @@ public:
     void setQuality(RayQuality quality);
     // Called with all readers idle. The next prepare/reuse binds the
     // new probe grid without touching chart data or surface storage.
+    void prepareMedium(PipelineBatch& batch, uint32_t volumeTile);
     void setMedium(Device& device, uint32_t volumeTile);
     uint32_t iteration() const { return recapture && !tracking && !solarHistory && !remap && !movingLights ? 0u : age; }
     bool trackingMotion() const { return tracking || cameraOnly; }
@@ -92,6 +93,7 @@ private:
              bool heldView, Mapping mode);
     VkPipelineLayout layout{};
     VkPipeline probeUpdate{}, selectReceivers{};
+    std::vector<uint32_t> mediumCode;
     struct Pipelines {
         VkPipeline capture{}, lookup{}, update{}, trace{}, resolve{};
         bool residentResolve{};
@@ -118,6 +120,7 @@ private:
     uint64_t budget{}, requested{}, atlasBytes{};
     uint32_t capacity{}, write{}, age{};
     uint32_t period{1}, warmup{}, fixedPeriod{1};
+    bool previousStatic{};
     bool adaptiveBounces{};
     // The full work list stays stable for transport. A second span in
     // this frame's mapping can override it for the direct capture pass.

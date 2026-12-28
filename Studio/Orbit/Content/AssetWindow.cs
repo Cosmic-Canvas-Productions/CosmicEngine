@@ -226,7 +226,11 @@ internal sealed class AssetWindow : Window
                     var archive=ModelSourceLink.Archive(s,identity,source.Path);
                     var local=ModelSourceLink.Read(s,identity,source.Path,archive);
                     if (archive!=null)
+                    {
                         lines.Add($"Original · {Path.GetFileName(archive.Original)} · {archive.Count-1} dependencies");
+                        string path=AssetOperations.Child(Path.GetDirectoryName(s.Game.Assets)!,source.Path);
+                        lines.Add(archive.ConversionAdvice(path) ?? $"Cosmic Interchange v{OriginalModel.InterchangeVersion}");
+                    }
                     lines.Add(local ?? "Saved copy · "+(archive?.Relative ?? source.Path));
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)

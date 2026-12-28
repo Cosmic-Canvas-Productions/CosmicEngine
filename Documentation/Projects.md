@@ -73,7 +73,7 @@ Look for **45°** in the first `Angle` result and **90°** in the second, allowi
 | `Assets` | The default `Game.scene.json` and either `Game.assets.json` for the supplied gallery or `Game.library.json` for imported art. Preserve the referenced art and its relative paths. |
 | `Scripts`, root `*.cs` | Editable C# sources, including subdirectories under Scripts. Keep any custom build inputs and dependencies as well. |
 | `Scenes` | Additional documents and scene copies. Include any other directories where you deliberately save scenes. |
-| `Library`, `bin`, `obj` | Generated files. Studio owns private builds under Library. Imported games also keep a [local content cache](ContentCache.md) here. The command-line player and IDE have separate build outputs. |
+| `Library`, `bin`, `obj` | Generated files. Studio owns private builds under Library. Imported games also keep a [local content cache](ContentCache.md) here. Playing a trusted source project with `Project.ps1 -GameDirectory` can reuse the [verified conversion](ContentCache.md#play-a-trusted-source-project) without writing to that cache. The command-line player and IDE have separate build outputs. |
 
 A source file can be up to 1 MiB. Studio accepts up to 1,024 scripts totaling 32 MiB in UTF-8. A rebuild checks the scene, current sources and retained history before accepting a new assembly. Compilation runs on a worker and has a three-minute timeout. A failure during an edit leaves the previous compatible build active. Check build output before assuming play will use a recent source change.
 

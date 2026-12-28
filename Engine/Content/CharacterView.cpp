@@ -199,15 +199,23 @@ struct CharacterView::Source {
     uint64_t payload;
     uint32_t geometryStreams,pixelStreams,side;
     float density;
+    bool requireTarget=true;
     explicit Source(const Library& all)
         : shapes(all.meshes()), layers(all.materials()), payload(all.stats().payloadBytes),
           geometryStreams(all.stats().geometryStreams), pixelStreams(all.stats().pixelStreams),
           side(all.textureSize()), density(all.chartDensity()) {}
-    Source(const CharacterMotion& motion,const LevelAssets& selection)
+    template<class Selection> explicit Source(const Selection& selection)
         : shapes(selection.meshes()), layers(selection.materials()), payload(selection.usage().residentBytes),
           geometryStreams(selection.usage().geometryStreams), pixelStreams(selection.usage().pixelStreams),
-          side(selection.textureSize()), density(selection.chartDensity()) {
+          side(selection.textureSize()), density(selection.chartDensity()) {}
+    Source(const CharacterMotion& motion,const LevelAssets& selection) : Source(selection) {
         if (motion.indexedPack()!=selection.packDigest()) throw std::invalid_argument("Wrong geometry pack for motion");
+    }
+    Source(const Character& actor,const SceneAssets& selection) : Source(selection) {
+        if (actor.library()!=selection.library()) throw std::invalid_argument("Wrong scene library for motion");
+        // The editor can retain a rig while every skin is unplaced, or
+        // while only its detached lights and cameras remain in the world.
+        requireTarget=false;
     }
 };
 
@@ -216,7 +224,7 @@ CharacterBudget CharacterView::required(const Character& actor,uint32_t slots,Te
 }
 
 CharacterBudget CharacterView::required(const CharacterMotion& actor,const Source& library,uint32_t slots,TexturePolicy textures) {
-    const auto estimate=actor.estimate(library.shapes,library.payload,slots);
+    const auto estimate=actor.estimateBinding(library.shapes,library.payload,slots,library.requireTarget);
     const auto motion=MaterialAnimation::requirements(actor.rig(),library.layers,library.pixelStreams);
     const auto savings=ModelUpload::savedBytes(library.layers,library.side,textures,motion);
     return {estimate.uploadBytes-savings,estimate.solverBytes,textures};
@@ -230,6 +238,10 @@ CharacterView::CharacterView(const Character& actor,uint32_t count,CharacterBudg
     : CharacterView(actor,Source(*actor.library()),count,limits,cancel,plan) {}
 
 CharacterView::CharacterView(const CharacterMotion& actor,const LevelAssets& selection,uint32_t count,
+                             CharacterBudget limits,std::stop_token cancel,MotionView::Slots plan)
+    : CharacterView(actor,Source(actor,selection),count,limits,cancel,plan) {}
+
+CharacterView::CharacterView(const Character& actor,const SceneAssets& selection,uint32_t count,
                              CharacterBudget limits,std::stop_token cancel,MotionView::Slots plan)
     : CharacterView(actor,Source(actor,selection),count,limits,cancel,plan) {}
 
@@ -318,8 +330,8 @@ CharacterView::CharacterView(const CharacterMotion& actor,const Source& library,
     // The model resolves physical coverage, paired transmission and
     // auxiliary texture layers while building the upload. A character
     // needs that same material table, including the animated tail.
-    if (meshes.empty()) scene=model->createScene();
-    else scene=model->createScene(layout,artwork ? artwork->samples : std::vector<MaterialPose>{});
+    // A projector can retain animated artwork without any mesh in view.
+    scene=model->createScene(layout,artwork ? artwork->samples : std::vector<MaterialPose>{});
     ModelUpload::attachLights(*scene,library.shapes,library.layers,order,posedMaterials());
     const auto list=library.layers;
     materials.reserve(animated.size());

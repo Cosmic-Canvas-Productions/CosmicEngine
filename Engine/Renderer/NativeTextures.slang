@@ -74,7 +74,7 @@ float4 nativeLevel(uint4 info, float2 uv, uint bits, bool point, bool srgb, bool
     uint2 u=nativeAxis(uv.x,bits&3u,info.x,x,point);
     uint2 v=nativeAxis(uv.y,(bits>>2)&3u,info.y,y,point);
     uint2 row=info.z+v*info.x;
-    uint layoutCode=(materialFeatures&(1u<<22))!=0 ? info.w>>29 : 0u;
+    uint layoutCode=(materialLayoutFeatures&(1u<<22))!=0 ? info.w>>29 : 0u;
     if (point) {
         float4 texel=nativeTexel(row.x+u.x,srgb,layoutCode);
         if (coverage) texel.rgb*=texel.a;
@@ -127,10 +127,28 @@ float4 nativeSample(uint address,float2 uv,float2 tx,float2 ty,uint bits,bool sr
 }
 
 float2 textureDx(float4 primary,MaterialExtras extra,uint bits) {
+#ifndef COSMIC_COMPACT_TRIANGLE
     return mappedUV(primary,extra.inputs.tx,extra.flags,extra.first,extra.pose,bits,extra.inputs.footprint,true);
+#else
+#ifdef COSMIC_BASE_MAP_MATERIALS
+    SampleUV sample=(SampleUV)0;
+#else
+    SampleUV sample={extra.inputs.corners,extra.inputs.baryX,extra.inputs.valid};
+#endif
+    return mappedUV(primary,sample,extra.flags,extra.first,extra.pose,bits,extra.inputs.footprint,true);
+#endif
 }
 float2 textureDy(float4 primary,MaterialExtras extra,uint bits) {
+#ifndef COSMIC_COMPACT_TRIANGLE
     return mappedUV(primary,extra.inputs.ty,extra.flags,extra.first,extra.pose,bits,extra.inputs.footprint,true);
+#else
+#ifdef COSMIC_BASE_MAP_MATERIALS
+    SampleUV sample=(SampleUV)0;
+#else
+    SampleUV sample={extra.inputs.corners,extra.inputs.baryY,extra.inputs.valid};
+#endif
+    return mappedUV(primary,sample,extra.flags,extra.first,extra.pose,bits,extra.inputs.footprint,true);
+#endif
 }
 // Operator numbers match TextureStep and the file converter. A layer
 // is sampled in its own coordinate system and transfer function before
@@ -240,7 +258,9 @@ float4 expressionSample(MaterialExtras extra,uint address,uint primary,float4 uv
                     st=source==0 ? uv.xy : uv.zw;
                     dx=source==0 ? tx.xy : tx.zw;
                     dy=source==0 ? ty.xy : ty.zw;
-                } else if ((materialFeatures&32u)!=0) {
+                }
+#ifndef COSMIC_BASE_MAP_MATERIALS
+                else if ((materialLayoutFeatures&32u)!=0) {
                     // Pull the three mesh coordinates only when a layer
                     // needs a stream beyond the ordinary material slots.
                     uint3 ids=extra.inputs.corners;
@@ -251,6 +271,7 @@ float4 expressionSample(MaterialExtras extra,uint address,uint primary,float4 uv
                     dx=(u*extra.inputs.baryX.x+v*extra.inputs.baryX.y)*extra.inputs.footprint;
                     dy=(u*extra.inputs.baryY.x+v*extra.inputs.baryY.y)*extra.inputs.footprint;
                 }
+#endif
                 bits&=255u;
             } else {
                 st=textureUV(uv,extra,bits);
@@ -470,7 +491,7 @@ float3 volumeTransmittance(float4 absorption,float distance) {
 // The last ten bindings extend the original directory. Keep a single
 // sampling site for the variable maps to avoid duplicating the filter.
 uint opticalMask(MaterialExtras extra) {
-    if ((((materialFeatures>>23)&127u)|(additionalMaterialFeatures&512u))==0 || extra.flags==0) return 0;
+    if ((((materialLayoutFeatures>>23)&127u)|(additionalMaterialFeatures&512u))==0 || extra.flags==0) return 0;
     return nativeDirectory[extra.first+26].z;
 }
 uint opticalAddress(MaterialExtras extra,uint index) {
@@ -569,15 +590,26 @@ float4 dielectricReflectance(MaterialExtras extra,float4 uv,float4 tx,float4 ty)
     return weightedReflectance(value,ior,mask);
 }
 
+// A clearcoat can reference the same linear maps as the substrate.
+// Preserve the samples before roughness scaling, surface packing, normal
+// strength and bump mapping. The two lobes keep independent responses.
+struct SubstrateSamples {
+    float3 normal;
+    float roughness;
+};
+
 [noinline]
-float4 nativeSurface(float4 uv,float4 tx,float4 ty,MaterialExtras extra,out float4 reflectance) {
+float4 nativeSurface(float4 uv,float4 tx,float4 ty,MaterialExtras extra,out float4 reflectance,
+                     out SubstrateSamples samples) {
+    samples=(SubstrateSamples)0;
     bool specular=(extra.flags&4u)!=0;
     reflectance=0;
-    if ((materialFeatures&(1u<<23))!=0 && (opticalMask(extra)&1u)!=0)
+    if ((materialLayoutFeatures&(1u<<23))!=0 && (opticalMask(extra)&1u)!=0)
         reflectance=dielectricReflectance(extra,uv,tx,ty);
     if (!nativeSurfaceActive(extra) && !specular) return 0;
     float4 f=materialFactors(extra,1);
     float4 texel=nativeChannel(extra,1,uv,tx,ty,extra.sampling.y&4095u,specular);
+    samples.roughness=texel.g;
     float4 packed=float4(.5,.5,saturate(f.xy*texel.gb));
     if (specular) {
         reflectance=float4(transportFraction(texel.rgb*f.rgb),1);
@@ -594,8 +626,10 @@ float4 nativeSurface(float4 uv,float4 tx,float4 ty,MaterialExtras extra,out floa
         packed.z=sqrt(sqrt(2/(exponent+2)));
     }
     uint normal=nativeMap(extra,2);
-    if (normal!=0) packed.xy=nativeNormal(nativeChannel(extra,2,uv,tx,ty,extra.sampling.z,false).rgb,
-                                       materialFactors(extra,2).x);
+    if (normal!=0) {
+        samples.normal=nativeChannel(extra,2,uv,tx,ty,extra.sampling.z,false).rgb;
+        packed.xy=nativeNormal(samples.normal,materialFactors(extra,2).x);
+    }
     packed.xy=nativeBump(extra,uv,tx,ty,packed.xy);
     return packed;
 }
@@ -617,8 +651,17 @@ struct MaterialFilm {
     uint normalFlags;
     bool hasNormal;
 };
+
+// Equal directory addresses identify the same mip chain. The complete
+// sampler word also includes the UV set and transform. Reject independent
+// map adjustments, expression programs and raw surface replacements.
+bool sharedCoatSample(MaterialExtras extra,uint address,uint substrate,uint samplerBits,uint substrateBits) {
+    return nativeSurfaceActive(extra) && (extra.flags&64u)==0 && address!=0 &&
+           samplerBits==substrateBits && !nativeExpression(address) && address==nativeMap(extra,substrate);
+}
+
 [noinline]
-MaterialFilm materialFilm(float4 uv,float4 tx,float4 ty,MaterialExtras extra) {
+MaterialFilm materialFilm(float4 uv,float4 tx,float4 ty,MaterialExtras extra,SubstrateSamples samples) {
     MaterialFilm film=(MaterialFilm)0;
     film.ior=1.5;
     if ((materialFeatures&4u)==0 || extra.flags==0) return film;
@@ -628,13 +671,25 @@ MaterialFilm materialFilm(float4 uv,float4 tx,float4 ty,MaterialExtras extra) {
     film.ior=sampledIndex(extra,uv,tx,ty,false);
     if ((materialFeatures&8u)!=0 && a.z>0) {
         float4 amount=nativeChannel(extra,5,uv,tx,ty,samplers.x,false);
-        float4 finish=nativeChannel(extra,6,uv,tx,ty,samplers.y,false);
         film.coat=a.z*layerValue(amount,samplers.x,amount.r);
-        film.roughness=scaledValue(a.w*layerValue(finish,samplers.y,finish.g),samplers.y);
+        // A specular-glossiness map uses sRGB. Only a linear packed
+        // metallic-roughness map can supply the standard green channel.
+        float roughness=samples.roughness;
+        [branch] if ((extra.flags&4u)!=0 ||
+                     !sharedCoatSample(extra,nativeMap(extra,6),1,samplers.y,extra.sampling.y&4095u)) {
+            float4 finish=nativeChannel(extra,6,uv,tx,ty,samplers.y,false);
+            roughness=layerValue(finish,samplers.y,finish.g);
+        }
+        film.roughness=scaledValue(a.w*roughness,samplers.y);
         film.normalFlags=samplers.z;
         uint normal=nativeMap(extra,7);
         film.hasNormal=normal!=0;
-        if (film.hasNormal) film.normal=nativeNormal(nativeChannel(extra,7,uv,tx,ty,samplers.z,false).rgb,b.x);
+        if (film.hasNormal) {
+            float3 direction=samples.normal;
+            [branch] if (!sharedCoatSample(extra,normal,2,samplers.z,extra.sampling.z))
+                direction=nativeChannel(extra,7,uv,tx,ty,samplers.z,false).rgb;
+            film.normal=nativeNormal(direction,b.x);
+        }
     }
     if (b.y>0) {
         float4 through=nativeChannel(extra,8,uv,tx,ty,samplers.w,false);

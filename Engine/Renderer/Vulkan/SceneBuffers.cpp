@@ -98,17 +98,10 @@ void SceneBuffers::update(Device& device, const RenderScene& scene, SceneStats& 
         sceneId = 0;
         auto* dst = static_cast<glm::vec4*>(materials.mapped);
         const size_t first=full ? 0 : table.size()-poses.size();
+        const auto detail=textures ? textures->mapping() : std::span<const float>{};
         for (size_t i = first; i < table.size(); ++i) {
             dst[i] = table[i].parameters;
-            const auto logical=uint32_t(dst[i].x);
-            if (textures) dst[i].x=textures->mapping()[logical];
-            if (!working.mapping().empty() && (!textures || dst[i].x<0)) {
-                // A zero placeholder is never sampled for a native channel.
-                // Negative values select the permanent low mip array.
-                const auto slice=working.slot(logical);
-                dst[i].x=slice==WorkingLayers::absent ? 0.f :
-                         textures ? -float(slice+1u) : float(slice);
-            }
+            dst[i].x=working.shaderLayer(dst[i].x,detail);
             if (extendedMaterials) {
                 const auto& s = table[i].sampling;
                 dst[table.size()+i] = glm::vec4(table[i].emission, float(table[i].lightingLayer));
@@ -123,7 +116,7 @@ void SceneBuffers::update(Device& device, const RenderScene& scene, SceneStats& 
                                   ((s.color.bits>>9)<<16)|(s.occlusion.channel()<<19);
                 // Streaming can swap the working image slot independently
                 // of the immutable source directory.
-                const auto source=device.nativeTextures ? uint32_t(table[i].parameters.x)+1u : 0u;
+                const auto source=device.nativeTextures ? working.logicalIndex(table[i].parameters.x)+1u : 0u;
                 static_assert(maxMaterialSources==(1u<<17)-1);
                 dst[2*table.size()+i] = glm::vec4(float((s.color.bits&511u)|((source&32767u)<<9)), float(surface),
                     float(normal|((source>>15)<<22)), float(s.emission.bits|((s.occlusion.bits&4095u)<<12)));

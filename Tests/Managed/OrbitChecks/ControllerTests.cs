@@ -30,6 +30,37 @@ internal static partial class Checks
             return (camera,rig);
         }
 
+        private static string SwitchingLamp(string folder)
+        {
+            Directory.CreateDirectory(folder);
+            using (var stream=new BinaryWriter(File.Create(Path.Combine(folder,"Switch.bin"))))
+            {
+                foreach (float f in new float[] { 0,1,2, -1,-1,0, 1,-1,0, 0,1,0 }) stream.Write(f);
+                stream.Write(new byte[] {0,1,0,0});
+            }
+            var file=Path.Combine(folder,"Switch.gltf");
+            File.WriteAllText(file,"""
+                {"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0,2]}],
+                 "extensionsUsed":["KHR_animation_pointer","KHR_node_visibility","KHR_lights_punctual"],
+                 "extensions":{"KHR_lights_punctual":{"lights":[{"type":"point","intensity":3},{"type":"point","intensity":2}]}},
+                 "nodes":[{"name":"Gate","children":[1],"extensions":{"KHR_node_visibility":{"visible":false}}},
+                          {"name":"Front","mesh":0,"extensions":{"KHR_lights_punctual":{"light":0}}},
+                          {"name":"Rear","mesh":0,"translation":[0,0,-1],"extensions":{"KHR_lights_punctual":{"light":1}}}],
+                 "meshes":[{"name":"Triangle","primitives":[{"attributes":{"POSITION":1},"material":0}]}],
+                 "materials":[{"name":"Face"}],
+                 "buffers":[{"uri":"Switch.bin","byteLength":52}],
+                 "bufferViews":[{"buffer":0,"byteLength":12},{"buffer":0,"byteOffset":12,"byteLength":36},
+                                {"buffer":0,"byteOffset":48,"byteLength":3}],
+                 "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"SCALAR","min":[0],"max":[2]},
+                              {"bufferView":1,"componentType":5126,"count":3,"type":"VEC3","min":[-1,-1,0],"max":[1,1,0]},
+                              {"bufferView":2,"componentType":5121,"count":3,"type":"SCALAR"}],
+                 "animations":[{"name":"Gate","samplers":[{"input":0,"output":2,"interpolation":"STEP"}],
+                   "channels":[{"sampler":0,"target":{"path":"pointer","extensions":{"KHR_animation_pointer":{
+                     "pointer":"/nodes/0/extensions/KHR_node_visibility/visible"}}}}]}]}
+                """);
+            return file;
+        }
+
         private static string Lines(string folder)
         {
             Directory.CreateDirectory(folder);
@@ -580,7 +611,42 @@ internal static partial class Checks
                 s.Placements.Compare(record).Single(change=>change.Object==shared.Id && change.Kind=="Mesh and materials").Restore!();
                 Require(Snapshot().SequenceEqual(intact),"Restoring an instanced placement changed the pose.");
                 await Frame();
-                Console.WriteLine("Passed Studio camera-only project, FBX drop, preview, attach, play and reload.");
+                // Preview adds a hidden mounted light ahead of a visible one.
+                // Hide the unrelated equipment light during the preview.
+                var gate=await Drop(SwitchingLamp(At("Switch")));
+                var front=s.AnimatedBranch(gate,topLevelOnly:true).First();
+                var toggle=Take.New("Switch",p.Character!,front.Mesh);
+                var drag=new DragPose(p.State.Revision,front.Actor,p.Find(front.Actor).Local);
+                var center=p.Bounds(p.State.Revision,gate).Center;
+                scene.SetCamera(new(center+4*Vector3.UnitZ,center,Vector3.UnitY,.87f));
+                scene.Isolate();
+                s.ToggleVisibility(root);
+                await Frame();
+                async Task<ulong> PickLamp(int tick)
+                {
+                    var sample=toggle.Cursor(tick);
+                    scene.ShowPose(new(drag,sample,[],[],[]));
+                    await Frame();
+                    Require(scene.DisplayedPose?.Clip==sample,"Lamp visibility preview missed tick "+tick);
+                    return (await scene.Probe(new(.5f,.5f))).Object;
+                }
+                var rearHit=await PickLamp(0);
+                var frontHit=await PickLamp(120);
+                Require(rearHit!=0 && frontHit!=0 && frontHit!=rearHit && await PickLamp(0)==rearHit,
+                    "The animated front triangle did not reveal and cover the rear triangle.");
+                // One triangle starts hidden by the clip. The other is visible
+                // at rest. Republish both with the branch hidden in the editor.
+                s.ToggleVisibility(gate);
+                Require(await PickLamp(120)==0 && await PickLamp(0)==0,
+                    "Sampling a clip made an editor-hidden mesh pickable.");
+                s.ToggleVisibility(gate);
+                Require(await PickLamp(0)==rearHit && await PickLamp(120)==frontHit,
+                    "Removing the editor mask changed the clip's visibility.");
+                scene.ShowPose(null);
+                s.ToggleVisibility(root);
+                scene.Isolate();
+                await Frame();
+                Console.WriteLine("Passed Studio camera-only project, FBX drop, preview, attach, play, reload and animated lamps.");
             });
         }
     }

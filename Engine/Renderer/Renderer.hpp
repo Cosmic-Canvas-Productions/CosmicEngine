@@ -802,6 +802,9 @@ struct RendererOptions {
     // Reserve descriptor space but allocate camera slots only on demand.
     // Useful when the active camera count varies across game levels.
     bool lazyViewports{};
+    // Developer opt-in. The driver's statistics flag can affect both
+    // compilation and cache hits. Keep it off for timing measurements.
+    bool pipelineStatistics{};
     RenderEffects effects() const {
         return {atmosphere,clouds,volumetrics,metering,localExposure,depthOfField,motionBlur};
     }
@@ -840,6 +843,13 @@ struct FrameBufferMemory {
     std::string name;
     uint64_t bytes{};
     bool operator==(const FrameBufferMemory&) const = default;
+};
+
+// Primary raster extent and renderer-wide allocation counters. Matches
+// MemoryStats without querying driver budgets or enumerating attachments.
+struct MemorySummary {
+    uint32_t rasterWidth{}, rasterHeight{};
+    uint64_t allocatedBytes{}, transientBytes{};
 };
 
 struct MemoryStats {
@@ -992,6 +1002,9 @@ public:
     // pipelines on this device before releasing the old set. A rejected candidate
     // leaves the current scene and view history intact. Call between frames.
     void replaceGeometry(Geometry geometry, ShaderPair shaders);
+    // Apply the incoming world's allocation limit during staging. Failure
+    // restores the previous limit along with its live geometry.
+    void replaceGeometry(Geometry geometry, ShaderPair shaders, uint64_t allocationLimit);
     // Test the identity used to bind a RenderScene before committing a
     // pending change. The caller retains the key across resource uploads.
     bool usesGeometry(const GeometryKey& library) const noexcept;
@@ -1026,6 +1039,9 @@ public:
     bool usesSurfaceCache() const;
     SurfacePlan surfacePlan() const noexcept;
     bool canPathTrace() const;
+    // A background-only world has no acceleration structures. Lit
+    // cameras keep their request for the next populated world while
+    // canPathTrace() and active pipeline information report false.
     void setPathTracing(bool enabled);
     // Set between frames. Applies on the next raster submission. A new
     // input extent or a native/upscaled switch restarts this view's history
@@ -1114,6 +1130,7 @@ public:
     static constexpr unsigned maxPendingPicks = 64;
     std::optional<PickResult> pollPick();
     // Query between frames on the render thread. Does not wait for GPU completion.
+    MemorySummary memorySummary() const;
     MemoryStats memoryStats() const;
     std::vector<FrameBufferMemory> frameBuffers() const;
     TextureStats textureStats() const;

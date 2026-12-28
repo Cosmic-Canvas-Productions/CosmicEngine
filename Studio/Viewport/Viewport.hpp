@@ -3,6 +3,7 @@
 #include "Viewport.h"
 #include "DragPreview.hpp"
 #include <Content/ModelUpload.hpp>
+#include <Content/LevelAssets.hpp>
 #include <Content/GraphicsAssets.hpp>
 #include <Content/CharacterScene.hpp>
 #include <Scene/Prefab.hpp>
@@ -18,11 +19,12 @@ struct CosmicViewSource {
     cosmic::scene::MotionPlan movement;
     std::shared_ptr<const cosmic::scene::AssetCatalog> catalog;
     cosmic::content::LibraryPtr library;
+    std::optional<cosmic::content::SceneAssets::Selection> selection;
+    uint64_t playGeneration{};
     cosmic::content::CharacterPtr character;
     std::unique_ptr<cosmic::animation::Pose> skeleton;
     uint32_t slots{};
-    cosmic::content::CharacterBudget budget{};
-    uint64_t gpuBytes{};
+    cosmic::content::SceneAssets::Limits limits;
     uint32_t modelThumbnail(const cosmic::scene::Prefab& model,uint32_t side,float yaw,float pitch,
                         std::span<uint32_t> bgra) const;
     uint32_t thumbnail(uint64_t mesh, uint64_t material, uint32_t side, float yaw, float pitch,
@@ -88,6 +90,8 @@ private:
     cosmic::OffscreenTarget size{};
     std::shared_ptr<const cosmic::scene::AssetCatalog> catalog;
     cosmic::content::PublishedModel model;
+    std::unique_ptr<cosmic::content::SceneAssets> resident;
+    uint64_t residentPlay{};
     std::vector<glm::vec3> galleryPositions;
     std::vector<uint32_t> galleryIndices;
     cosmic::content::CharacterPtr displayedCharacter;
@@ -106,7 +110,7 @@ private:
     cosmic::scene::CameraRig cameras;
     std::optional<cosmic::CameraPose> camera;
     cosmic::scene::EnvironmentSettings environment;
-    cosmic::content::TexturePolicy texturePolicy;
+    cosmic::content::SceneAssets::Limits residentLimits;
     cosmic::content::GraphicsAssets graphicsAssets;
     std::optional<cosmic::scene::EnvironmentSettings> displayedLighting;
     std::vector<cosmic::PointLight> displayedLights;
@@ -117,9 +121,11 @@ private:
     uint32_t displayedGroup{};
     std::optional<cosmic::PickHit> picked;
     std::optional<cosmic::CameraFrame> latest;
-    std::vector<cosmic::InstanceHandle> hidden;
-    std::vector<uint64_t> lightIds;
-    std::vector<uint8_t> hiddenLights;
+    struct ExcludedMesh { cosmic::InstanceHandle handle; bool restore{}; };
+    std::vector<ExcludedMesh> hidden;
+    struct LightSlot { uint32_t slot; uint64_t object; };
+    std::vector<LightSlot> lightIds;
+    std::vector<uint32_t> hiddenLights;
     std::vector<cosmic::PointLight> activeLights;
     uint64_t lightScene{}, requiredLights{}, lightCapacity=cosmic::LightBudget::capacity;
     bool excessLights() const { return requiredLights>lightCapacity; }

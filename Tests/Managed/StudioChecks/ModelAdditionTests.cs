@@ -231,7 +231,17 @@ internal static partial class Checks
             new ModelSelection(Path.Combine(away,"Meridian.gltf"),meshes:["Pole star"]));
         using (more)
         {
+            // A thumbnail/detail preview and placement both read the installed
+            // hierarchy. Neither should take or release the active writer's lease.
+            var beforeAppend=Now();
+            var preview=project.ReadModelAsync(beforeAppend,0);
+            using var placement=await project.ReadModelAsync(beforeAppend,0);
+            using var details=await preview;
+            Require(details.Encode().SequenceEqual(bytes) && placement.Encode().SequenceEqual(bytes),
+                    "Concurrent model readers did not see the installed library");
+            await Fail(()=>project.ReloadAssetsAsync(Now()),"already running");
             var result=await more.Accept(more.Review.Digest);
+            await Fail(()=>project.ReadModelAsync(beforeAppend,0),"stale");
             var page=tools.Models(game,result.State.Revision,0,1);
             Require(page.Next==1 && page.Items.Single().Id==review.Id &&
                     tools.Models(game,Token(),1,1).Items.Single().Id==more.Review.Id &&

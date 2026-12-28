@@ -1,4 +1,5 @@
 #include <Renderer/StandardModel.hpp>
+#include <Renderer/Vulkan/PipelineProbe.hpp>
 #include <Assets/Environment.hpp>
 #include <Core/Telemetry.hpp>
 #include "LinearCapture.hpp"
@@ -8,6 +9,8 @@
 #include <glm/ext/matrix_transform.hpp>
 #include <glm/gtc/constants.hpp>
 
+#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <fstream>
@@ -23,6 +26,19 @@ namespace fs = std::filesystem;
 
 void require(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
+}
+
+// Exercise the live HUD query both immediately after target changes and
+// again with its cached footprint. Inspect the underlying allocations last.
+MemoryStats checkedMemory(const Renderer& renderer) {
+    const auto first=renderer.memorySummary();
+    const auto repeat=renderer.memorySummary();
+    auto full=renderer.memoryStats();
+    for (const auto& summary : {first,repeat})
+        require(summary.rasterWidth==full.rasterWidth && summary.rasterHeight==full.rasterHeight &&
+                summary.allocatedBytes==full.allocatedBytes() && summary.transientBytes==full.transientBytes,
+                "Viewport memory counters disagree with the live allocation breakdown");
+    return full;
 }
 
 Model panels(bool cache, uint32_t count=2, std::span<const SceneMaterial> materials={}, float density=4.f) {
@@ -61,7 +77,11 @@ void exercise(SDL_Window& window, RayMode mode, bool cache, unsigned workers, bo
     opts.path = RenderPath::Visibility;
     opts.rays = mode;
     opts.gi = cache ? GlobalIllumination::SurfaceCache : GlobalIllumination::Environment;
-    opts.surfaceBudgetMiB = 16;
+    // Fit the 145-panel atlas but not a supplementary pair of trace
+    // rows. A hard allocation limit skips those optional rows. Freeing
+    // them from the warm-up atlas would pay for the entire ray scene
+    // before the limit walk could reach acceleration storage.
+    opts.surfaceBudgetMiB = 2;
     opts.present = PresentMode::Immediate;
     opts.pipelineWorkers = workers;
     if (persist) opts.pipelineCacheDirectory = "PressurePipelines";
@@ -76,7 +96,7 @@ void exercise(SDL_Window& window, RayMode mode, bool cache, unsigned workers, bo
         opts.allocationLimit = 0;
     }
     Renderer renderer(window,geometry,programs,opts);
-    auto bytes = [&] { return renderer.memoryStats().allocatedBytes(); };
+    auto bytes = [&] { return checkedMemory(renderer).allocatedBytes(); };
     const auto initial = bytes();
     auto small = model.createScene(), large = model.createScene();
     const auto center = small->add(0,glm::mat4(1),std::array{0u});
@@ -271,6 +291,25 @@ void exercise(SDL_Window& window, RayMode mode, bool cache, unsigned workers, bo
               << " acceleration storage, cache " << cache << ", all captures matched\n";
 }
 
+struct WeatherPipelines final : vk::pipeline_jobs::Probe {
+    // Keep --inspect-pipelines able to observe the entire pressure test.
+    Probe* previous=vk::pipeline_jobs::Observe::active();
+    std::atomic_uint film{}, coat{}, medium{};
+    void batch(size_t jobs,unsigned workers,uint32_t vendor,uint32_t device,uint32_t driver,
+               std::span<const uint8_t> cache) override {
+        if (previous) previous->batch(jobs,workers,vendor,device,driver,cache);
+    }
+    void begin(size_t id,std::string_view label,bool compute,uint64_t first,uint64_t second) override {
+        if (label=="groupedGatherFilm" || label=="gatherFilm") ++film;
+        if (label=="groupedGatherCoat") ++coat;
+        if (label=="mediumUpdate") ++medium;
+        if (previous) previous->begin(id,label,compute,first,second);
+    }
+    void end(size_t id,bool success) noexcept override {
+        if (previous) previous->end(id,success);
+    }
+};
+
 // Compare switching a live editor renderer with creating Player directly in
 // the same weather. Include a second camera and an in-flight submission.
 void switchEffects(RayMode mode, unsigned workers, bool persist) {
@@ -293,10 +332,12 @@ void switchEffects(RayMode mode, unsigned workers, bool persist) {
     opts.pipelineWorkers=workers;
     if (persist) opts.pipelineCacheDirectory="PressurePipelines";
     constexpr OffscreenTarget target{233,137};
+    WeatherPipelines pipelines;
+    vk::pipeline_jobs::Observe observe(pipelines);
     Renderer renderer(target,geometry,programs,opts);
     const auto original=renderer.info().geometryRevision;
     const auto second=renderer.createViewport(112,91);
-    const auto bytes=[&]{ return renderer.memoryStats().allocatedBytes(); };
+    const auto bytes=[&]{ return checkedMemory(renderer).allocatedBytes(); };
 
     const View dry{{0,0,3},{0,0,0},glm::radians(61.f),0};
     View rain=dry;
@@ -338,6 +379,8 @@ void switchEffects(RayMode mode, unsigned workers, bool persist) {
     require(reading==manual,"Manual exposure readback disagrees with the camera");
     auxiliary(dry);
     const auto before=renderer.info();
+    require(!pipelines.film && !pipelines.coat && !pipelines.medium,
+            "Dry cameras compiled wet or volumetric lighting shaders");
     const auto resident=bytes();
     try {
         renderer.setEffects({.clouds=true});
@@ -367,7 +410,7 @@ void switchEffects(RayMode mode, unsigned workers, bool persist) {
         Renderer fresh(target,geometry,programs,opts);
         launch=milliseconds();
         auto image=capture(fresh,rain);
-        separate=fresh.memoryStats();
+        separate=checkedMemory(fresh);
         return image;
     }();
     require(reference!=baseline,"Weather had no visible effect");
@@ -423,7 +466,7 @@ void switchEffects(RayMode mode, unsigned workers, bool persist) {
         // Exercise both the complete display and Studio's unpublished
         // samples against an independent renderer with a full lens pass.
         require(capture(renderer,rain,round!=0)==reference && reading==automatic,"Live and fresh weather frames disagree");
-        const auto paired=renderer.memoryStats();
+        const auto paired=checkedMemory(renderer);
         require(paired.transientBytes<=separate.transientBytes,"Shared scratch grew the working set");
         for (const auto& attachment:separate.attachments) {
             if (!attachment.history) continue;
@@ -467,6 +510,11 @@ void switchEffects(RayMode mode, unsigned workers, bool persist) {
         require(renderer.info().geometryRevision==original && renderer.usesGeometry(geometry.library),
                 "Weather switch replaced the geometry");
         require(bytes()==resident,"Weather switch retained storage");
+        // One independent pipeline per renderer, shared across both cameras
+        // and both weather cycles. A rejected allocation can keep a pipeline.
+        require(pipelines.medium==(cache ? 2u : 0u) && pipelines.film==(before.gather ? 2u : 0u) &&
+                pipelines.coat==(before.gather==GatherMode::Grouped ? 2u : 0u),
+                "Weather omitted a shader or rebuilt it after a camera or effect change");
     }
     std::cout << "Live weather dryBytes=" << resident << " wetBytes=" << peak << " exact=1\n";
 }
@@ -918,16 +966,24 @@ void scatteredPoses(unsigned workers, bool persist) {
 } // namespace
 
 // Compare the optional lookup stage with the original full integrator.
-// The front of the textile sees open sky. The back sees a partial glass
-// pane and a lit wall. A ray crossing the pane must replay both sides of
-// its sheet, even in the final, partially occupied workgroup.
+// The front of the textile sees open sky followed by an uncharted wall.
+// The back sees a partial glass pane and a lit wall. A ray crossing the
+// pane must replay both sides, even in the last partial workgroup.
 void checkSurfaceBounces() {
     constexpr uint32_t width=112, height=56;
+    static constexpr std::array captures{0u,1u,12u,23u,24u,26u,43u,45u,46u,47u,48u,49u,50u,62u,65u};
     const std::array finishes{opaque(0),textile(0,{.85f,0}),glass(0,{.absorption=75})};
     // More than two dispatch rows force a wrap of the bounded path
     // storage. Each panel also ends with a partial workgroup.
-    const auto model=panels(true,3,finishes,43.f);
-    const auto geometry=model.geometry();
+    const auto model=panels(false,4,finishes);
+    auto geometry=model.geometry();
+    // Keep an off-camera opaque wall in the ray scene without a chart.
+    // Its terminal intersections must survive lookup and both forms
+    // of completion, including nonzero draw and triangle indices.
+    std::array<SurfaceAtlas::Request,4> charts;
+    for (uint32_t i=0;i<charts.size();++i) charts[i]={model.primitive(i).range,43.f,i!=3};
+    const auto atlas=SurfaceAtlas::bake(geometry.vertices,geometry.indices,charts);
+    geometry.surfaces=&atlas;
     File file;
     file.name+=".exr";
     const auto capture=[&](RayMode rays,uint32_t budget) {
@@ -960,27 +1016,54 @@ void checkSurfaceBounces() {
             return glm::scale(glm::translate(glm::mat4(1),{x,0,z}),glm::vec3(scale));
         };
         scene->add(0,place(-1,0,1),std::array{1u});
-        scene->add(1,place(1,0,1),std::array{0u});
+        const auto receiver=scene->add(1,place(1,0,1),std::array{0u});
         scene->add(1,place(0,-1,3),std::array{0u});
         const auto pane=scene->add(2,place(-1,-.38f,.76f),std::array{2u});
+        const auto wall=scene->add(3,glm::rotate(place(0,3,7),glm::pi<float>(),glm::vec3(0,1,0)),std::array{0u});
+        // Keep the uncharted wall out of the glass control. Compare the
+        // lit rear panel with and without the pane, then vary only the wall.
+        scene->setVisible(wall,false);
         View view{{0,0,2},{0,0,0},2.f*std::atan(.5f),0};
-        view.lighting.daylight.direction=glm::normalize(glm::vec3{.8f,.1f,.6f});
+        // Light the rear panel above the two foreground receivers. From
+        // z=-1 to z=0 the sunlight ray rises three units in y.
+        view.lighting.daylight.direction=glm::normalize(glm::vec3{.2f,.9f,.3f});
         view.lighting.sunLux=8000;
         view.lighting.skyLux=5000;
         std::vector<glm::vec3> images;
-        for (unsigned frame=0;frame<19;++frame) {
-            if (frame==16) scene->setVisible(pane,false);
-            view.resetTransport=frame==0 || frame==16;
-            const bool read=frame<2 || frame==12 || frame==15 || frame==16 || frame==18;
+        uint32_t originalCount=0;
+        size_t nextCapture=0;
+        for (unsigned frame=0;frame<=captures.back();++frame) {
+            // Balanced warms up for 12 steps, then cycles through eight
+            // groups of receivers. Exercise both history slots across a
+            // complete cycle before restarting, moving and relighting.
+            if (frame==24) scene->setVisible(pane,false);
+            if (frame==26) scene->setVisible(wall,true);
+            if (frame==46) scene->setVisible(receiver,false);
+            if (frame==47) {
+                scene->setTransform(receiver,place(1,.1f,1));
+                scene->setVisible(receiver,true);
+            }
+            if (frame==50) {
+                view.lighting.skyLux=1200;
+                view.lighting.daylight.direction=glm::normalize(glm::vec3{-.8f,.3f,.6f});
+            }
+            view.resetTransport=frame==0 || frame==24 || frame==26;
+            const bool read=nextCapture<captures.size() && frame==captures[nextCapture];
             require(renderer.render(view,*scene,read ? file.name.c_str() : nullptr),"Missing a bounce frame");
+            const auto stats=renderer.sceneStats();
             if (frame==0) {
-                const auto stats=renderer.sceneStats();
+                originalCount=stats.surfaceTexels;
                 require(stats.surfaceTexels>32768 && stats.surfaceDemand==stats.surfaceTexels,
                         "Bounce comparison needs multiple batches of fully resident receivers");
             }
+            if (frame==23 || frame==45 || frame==65)
+                require(stats.surfaceIteration>12,"Bounce control did not reach staggered updates");
+            if (frame==46) require(stats.surfaceTexels<originalCount,"Hidden receivers still had bounce tasks");
+            if (frame==47) require(stats.surfaceTexels==originalCount,"Missing revealed bounce tasks");
             if (read) {
                 const LinearCapture image(file.name,width,height);
                 images.insert(images.end(),image.rgb.begin(),image.rgb.end());
+                ++nextCapture;
             }
         }
         return images;
@@ -988,11 +1071,13 @@ void checkSurfaceBounces() {
     for (auto mode : {RayMode::Automatic,RayMode::Software}) {
         const auto full=capture(mode,0);
         const auto pixels=width*height;
-        require(full.size()==6*pixels,"Missing transport reference images");
-        unsigned affected=0;
+        require(full.size()==captures.size()*pixels,"Missing transport reference images");
+        unsigned affected=0, uncharted=0;
         float error=0;
-        for (size_t i=0;i<pixels;++i)
+        for (size_t i=0;i<pixels;++i) {
             if (i%width<width/2 && full[i]!=full[4*pixels+i]) ++affected;
+            if (i%width>=width/2 && full[4*pixels+i]!=full[5*pixels+i]) ++uncharted;
+        }
         // The same receivers fit at all three budgets. The spare bytes
         // allow a combined resolve, a one-row batch, then two rows.
         for (uint32_t budget : {3u,6u,8u}) {
@@ -1007,8 +1092,10 @@ void checkSurfaceBounces() {
             }
         }
         std::cout << "Surface bounce " << (mode==RayMode::Software ? "software" : "automatic")
-                  << ", " << full.size() << " pixels at 3 budgets, pane changed " << affected << ", max error " << error << '\n';
+                  << ", " << full.size() << " pixels at 3 budgets, pane changed " << affected
+                  << ", uncharted wall changed " << uncharted << ", max error " << error << '\n';
         require(affected>pixels/100,"Glass control did not exercise the second transport pass");
+        require(uncharted>pixels/100,"Opaque control did not exercise uncharted hit completion");
         require(error<=.001f,"Split surface transport changed indirect lighting");
     }
     require(!Renderer::validationErrors(),"Invalid Vulkan state during surface transport");
@@ -2125,16 +2212,44 @@ void volumeBounce() {
                             TextureLayer{{1,green},{1,surface}},TextureLayer{{1,black},{1,surface}},
                             TextureLayer{{1,neutral},{1,metal}}};
     const std::array table{opaque(0),opaque(1),opaque(2),opaque(3),opaque(4)};
-    const Model model(sources,layers,table,0);
-    auto geometry = model.geometry();
-    const auto programs = shaders(geometry);
     File capture;
     capture.name += ".exr";
-    for (auto [path,mode] : {std::pair{RenderPath::Visibility,RayMode::Off},
-                            std::pair{RenderPath::GBuffer,RayMode::Off},
-                            std::pair{RenderPath::Forward,RayMode::Off},
-                            std::pair{RenderPath::Visibility,RayMode::Automatic},
-                            std::pair{RenderPath::GBuffer,RayMode::Software}}) {
+    struct Variant { RenderPath path; RayMode mode; bool compact{}; };
+    for (auto [path,mode,compact] : {Variant{RenderPath::Visibility,RayMode::Off},
+                                    Variant{RenderPath::Visibility,RayMode::Off,true},
+                                    Variant{RenderPath::GBuffer,RayMode::Off},
+                                    Variant{RenderPath::Forward,RayMode::Off},
+                                    Variant{RenderPath::Visibility,RayMode::Automatic},
+                                    Variant{RenderPath::GBuffer,RayMode::Software}}) {
+        TexturePlan textures;
+        if (compact) {
+            // The receiver is native. Red, green and black are now in
+            // permanent slices 0, 1 and 2, one below their logical IDs.
+            auto native=std::make_shared<NativeTextures>();
+            native->images.push_back({1,1,true,[neutral](auto pixels) {
+                std::ranges::copy(neutral,pixels.begin());
+            }});
+            native->layers.resize(layers.size());
+            native->layers[0].active=true;
+            native->layers[0].images[0]=1;
+            native->layers[0].factors.finish={245.f/255.f,0,1,1};
+            auto stream=std::make_shared<TextureSource>();
+            stream->colorSide=stream->surfaceSide=1;
+            stream->compactNative=true;
+            // Deliberately give the red, green and black layers different
+            // detail slots from their permanent voxel slices.
+            stream->pinned={2,3,1,4};
+            stream->budgetBytes=4*2*4; // Four pairs of one RGBA texel each.
+            stream->read=[layers](uint32_t slot,auto paint,auto maps) {
+                require(slot>0 && slot<layers.size(),"Voxel scene requested native fallback pixels");
+                std::ranges::copy(layers[slot].color.rgba,paint.begin());
+                std::ranges::copy(layers[slot].surface.rgba,maps.begin());
+            };
+            textures={1,stream,native};
+        }
+        const Model model(sources,layers,table,0,{},textures);
+        auto geometry=model.geometry();
+        const auto programs=shaders(geometry);
         RendererOptions opts;
         opts.validate = true;
         opts.optics = false;
@@ -2147,6 +2262,8 @@ void volumeBounce() {
         const auto info = renderer.info();
         require(info.voxelLighting && info.sunShadowMap && !info.surfaceCache,"Missing volume for an uncharted model");
         require(mode == RayMode::Automatic || mode == info.rays,"Volume changed the direct-light backend");
+        if (compact) require(renderer.textureStats().fallbackBytes==32 && renderer.textureResident(0),
+                             "Mixed voxel scene retained a native working slice");
         auto world = model.createScene();
         const auto receiver = world->add(0,glm::mat4(1),std::array{0u});
         View view{{0,0,1.8f},{0,0,0},glm::radians(61.f),0};
@@ -2184,6 +2301,10 @@ void volumeBounce() {
         sample(true);
         require(warm.r > .01f && warm.g+warm.b < .001f,"Missing or contaminated red solar reflection");
         require(cool.g > .01f && cool.r+cool.b < .001f,"Stale opaque material in reflected light");
+        if (compact) {
+            require(!renderer.textureStats().failed,"Mixed voxel scene failed a texture request");
+            continue;
+        }
         world->setMaterial(receiver,0,4);
         const auto polished = sample(true);
         require(polished.g > .5f*cool.g && polished.r+polished.b < .001f,
@@ -2343,6 +2464,7 @@ static void sunStorage() {
             auto render = [&](bool refresh) {
                 require(renderer.render(view,*world,image.name.c_str()),"Missing sun test frame");
                 require(renderer.sceneStats().shadowRendered == (depth && refresh),"Sun pass ran on the wrong frame");
+                checkedMemory(renderer);
                 return image.read();
             };
             const auto first = render(true);

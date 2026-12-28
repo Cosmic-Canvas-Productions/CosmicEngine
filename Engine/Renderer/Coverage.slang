@@ -22,9 +22,23 @@ static const uint additionalMaterialFeatures = 0u;
 #else
 [vk::constant_id(2708)]
 const uint materialFeatures = 195;
+#ifdef COSMIC_BASE_MAP_MATERIALS
+static const uint additionalMaterialFeatures = 0u;
+#else
 [vk::constant_id(2712)]
 const uint additionalMaterialFeatures = 0u;
+#endif
 #define materialAttributes materialFeatures
+#endif
+
+// Keep native maps, layer adjustments, clearcoat, transmission and the
+// two primary UV sets. The host checks both feature words before using
+// this module. Only extra UVs, transforms, wide samples and the optical
+// extensions consult this subset of the 2708 flags.
+#ifdef COSMIC_BASE_MAP_MATERIALS
+static const uint materialLayoutFeatures = 0u;
+#else
+#define materialLayoutFeatures materialFeatures
 #endif
 
 // Four 32-vertex page addresses per row, allocated only where a tint
@@ -48,11 +62,23 @@ float4 vertexTint(uint a, uint b, uint c, float3 weights) {
 struct ExtraUV {
     float4 values[13];
 };
-// Pure ray entry points have no raster varyings. Pass the interpolation
-// coordinates through the lighting call chain and fetch a sparse UV only
-// when sampled. This avoids three private 13-vector arrays per material.
-#if defined(COSMIC_UPDATE_CARDS) || defined(COSMIC_CAPTURE_CARDS) || defined(COSMIC_REFERENCE) || defined(COSMIC_BASE_GATHER) || defined(COSMIC_FILM_GATHER)
+// Ray hits and visibility-buffer resolves reconstruct from triangle
+// indices and weights. Pass those coordinates through the lighting call
+// chain and fetch sparse UVs only when sampled. This avoids three private
+// 13-vector arrays per material.
+// The base-map shaders retain the full RasterUV interface. The host
+// excludes bindings outside the primary sets, so no sparse data is needed.
+#if defined(COSMIC_UPDATE_CARDS) || defined(COSMIC_CAPTURE_CARDS) || defined(COSMIC_REFERENCE) || \
+    defined(COSMIC_BASE_GATHER) || defined(COSMIC_FILM_GATHER) || defined(COSMIC_BASE_MAP_MATERIALS)
 #define COSMIC_HIT_UVS 1
+#endif
+// Long transport paths benefit from carrying the triangle just once.
+// Visibility resolves repeatedly consume all three operands. Keeping
+// them ready there avoids spilling the reconstructed sample records.
+#if defined(COSMIC_UPDATE_CARDS) || defined(COSMIC_BASE_MAP_MATERIALS)
+#define COSMIC_COMPACT_TRIANGLE 1
+#endif
+#ifdef COSMIC_HIT_UVS
 struct SampleUV {
     uint3 corners;
     float2 weights;
@@ -62,13 +88,18 @@ struct SampleUV {
 typedef ExtraUV SampleUV;
 #endif
 struct SurfaceInputs {
+#ifndef COSMIC_COMPACT_TRIANGLE
     SampleUV uv, tx, ty;
+#elif !defined(COSMIC_BASE_MAP_MATERIALS)
+    bool valid;
+#endif
     float4 tangent;
     float footprint;
-    // Large layered materials fetch extra streams per operand. Retain
-    // interpolation data only in the shader, independent of vertex layout.
+#ifndef COSMIC_BASE_MAP_MATERIALS
+    // Layered texture operands can pull any stream on this triangle.
     uint3 corners;
     float2 bary,baryX,baryY;
+#endif
 };
 
 float4 vertexTangent(uint index,float4x4 world) {
@@ -104,7 +135,7 @@ uint materialSource(uint4 sampling) {
 // many raw UV sets used by mutually exclusive alternatives. The varying
 // count depends only on the active material's inputs.
 uint2 uvBindings(uint materialIndex) {
-    if ((materialFeatures&(1u<<30))==0) return 0;
+    if ((materialLayoutFeatures&(1u<<30))==0) return 0;
     uint count,stride;
     materials.GetDimensions(count,stride);
     uint2 directory=uint2(materials[count-1].xy);
@@ -116,7 +147,7 @@ uint2 uvBindings(uint materialIndex) {
     return uint2(nativeDirectory[first+16].w,(nativeDirectory[first+3].z>>8)&31u);
 }
 uint2 vertexUVRange(uint index) {
-    if ((materialFeatures&32u)==0) return 0;
+    if ((materialLayoutFeatures&32u)==0) return 0;
     uint4 header=vertexColors[0];
     if (header.z==0 || index>=header.w) return 0;
     uint address=vertexColors[header.z+index/4][index%4];
@@ -139,7 +170,7 @@ ExtraUV gatherUVs(uint index,uint2 bindings) {
     uint2 range=vertexUVRange(index);
     uint first=range.x,pairs=range.y;
     if (pairs==0) return extra;
-    if ((materialFeatures&(1u<<30))!=0 && bindings.y!=0) {
+    if ((materialLayoutFeatures&(1u<<30))!=0 && bindings.y!=0) {
         [loop] for (uint slot=0;slot<bindings.y;++slot) {
             uint source=nativeDirectory[bindings.x+2*slot].x;
             if (source<2 || source-2>=2*pairs) continue;
@@ -155,14 +186,14 @@ ExtraUV gatherUVs(uint index,uint2 bindings) {
     return extra;
 }
 ExtraUV vertexUVs(uint index,uint materialIndex) {
-    if ((materialFeatures&32u)==0) return (ExtraUV)0;
+    if ((materialLayoutFeatures&32u)==0) return (ExtraUV)0;
     return gatherUVs(index,uvBindings(materialIndex));
 }
 
 #ifdef COSMIC_HIT_UVS
 [noinline]
 float2 hitUV(SampleUV sample,uint source,float scale,bool gradient) {
-    if (!sample.valid || source<2 || (materialFeatures&32u)==0) return 0;
+    if (!sample.valid || source<2 || (materialLayoutFeatures&32u)==0) return 0;
     float2 a=vertexUV(sample.corners.x,source);
     float2 u=vertexUV(sample.corners.y,source)-a;
     float2 v=vertexUV(sample.corners.z,source)-a;
@@ -174,12 +205,15 @@ float2 hitUV(SampleUV sample,uint source,float scale,bool gradient) {
 SurfaceInputs triangleInputs(uint3 indices,float3 w,float2 dx,float2 dy,uint materialIndex) {
     SurfaceInputs inputs=(SurfaceInputs)0;
     inputs.footprint=1;
-    if ((materialFeatures&32u)==0) return inputs;
+#ifndef COSMIC_BASE_MAP_MATERIALS
+    if ((materialLayoutFeatures&32u)==0) return inputs;
     inputs.corners=indices;
     inputs.bary=w.yz;
     inputs.baryX=dx;
     inputs.baryY=dy;
-#ifdef COSMIC_HIT_UVS
+#ifdef COSMIC_COMPACT_TRIANGLE
+    inputs.valid=true;
+#elif defined(COSMIC_HIT_UVS)
     SampleUV uv={indices,w.yz,true}, tx={indices,dx,true}, ty={indices,dy,true};
     inputs.uv=uv;
     inputs.tx=tx;
@@ -193,6 +227,7 @@ SurfaceInputs triangleInputs(uint3 indices,float3 w,float2 dx,float2 dy,uint mat
         inputs.tx.values[j]=u*dx.x+v*dx.y;
         inputs.ty.values[j]=u*dy.x+v*dy.y;
     }
+#endif
 #endif
     return inputs;
 }
@@ -247,7 +282,7 @@ RasterVertex pullVertex(uint corner) {
 
 SurfaceInputs rasterInputs(RasterUV uv,float4 tangent,uint materialIndex) {
     SurfaceInputs inputs=(SurfaceInputs)0;
-    if ((materialFeatures&32u)!=0) {
+    if ((materialLayoutFeatures&32u)!=0) {
         if (pullRasterUVs!=0) {
             float3 weights=uv.values[0].xyz;
             inputs=triangleInputs(uv.corners,weights,ddx(weights.yz),ddy(weights.yz),materialIndex);
@@ -339,11 +374,11 @@ float2 placeTextureUV(float2 v,uint4 info,float4 basis,bool gradient) {
 
 float2 mappedUV(float4 primary,SampleUV additional,uint flags,uint first,uint pose,uint bits,float scale,bool gradient) {
     uint slot=(bits>>8)&31u;
-    uint count=(materialFeatures&(1u<<30))==0 ? 0u : (flags>>8)&31u;
+    uint count=(materialLayoutFeatures&(1u<<30))==0 ? 0u : (flags>>8)&31u;
     if (slot>=count) {
         if (slot==0) return primary.xy;
         if (slot==1) return primary.zw;
-        if ((materialFeatures&32u)==0 || slot>=25) return 0;
+        if ((materialLayoutFeatures&32u)==0 || slot>=25) return 0;
 #ifdef COSMIC_HIT_UVS
         // Match gatherUVs for untransformed slots on a material with a
         // compact binding table. Slots 0 and 1 live in the primary input.
@@ -368,7 +403,7 @@ float2 mappedUV(float4 primary,SampleUV additional,uint flags,uint first,uint po
     } else basis=asfloat(nativeDirectory[address+1]);
     float2 v=0;
     if (info.x<2) v=info.x==0 ? primary.xy : primary.zw;
-    else if ((materialFeatures&32u)!=0) {
+    else if ((materialLayoutFeatures&32u)!=0) {
 #ifdef COSMIC_HIT_UVS
         v=hitUV(additional,info.x,scale,gradient);
 #else
@@ -379,7 +414,18 @@ float2 mappedUV(float4 primary,SampleUV additional,uint flags,uint first,uint po
     return placeTextureUV(v,info,basis,gradient);
 }
 float2 textureUV(float4 primary,MaterialExtras extra,uint bits) {
+#ifndef COSMIC_COMPACT_TRIANGLE
     return mappedUV(primary,extra.inputs.uv,extra.flags,extra.first,extra.pose,bits,1,false);
+#else
+    // Keep each operand explicit here and in textureDx/Dy. Selecting
+    // from a SurfaceInputs parameter copies the entire UV palette.
+#ifdef COSMIC_BASE_MAP_MATERIALS
+    SampleUV sample=(SampleUV)0;
+#else
+    SampleUV sample={extra.inputs.corners,extra.inputs.bary,extra.inputs.valid};
+#endif
+    return mappedUV(primary,sample,extra.flags,extra.first,extra.pose,bits,1,false);
+#endif
 }
 
 #include "NativeTextures.slang"
@@ -534,7 +580,7 @@ bool coveredHit(uint draw, uint triangle, float2 barycentric) {
     // A material assigned to existing geometry can reference a sparse
     // color or opacity stream even when the mesh has no other maps.
     SurfaceInputs additional=(SurfaceInputs)0;
-    if ((materialFeatures&32u)!=0 && ((materialFeatures&((256u<<11)|(1u<<30)|(1u<<31)))!=0 ||
+    if ((materialLayoutFeatures&32u)!=0 && ((materialFeatures&((256u<<11)|(1u<<30)|(1u<<31)))!=0 ||
         materialExtras(packet.z).sampling.x>=512u))
         additional=triangleInputs(indices,w,0,0,packet.z);
     return covered(material,a + (b-a)*barycentric.x + (c-a)*barycentric.y,packet.z,alpha,additional);

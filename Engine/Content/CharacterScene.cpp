@@ -168,16 +168,25 @@ CharacterScene::CharacterScene(const Character& source,uint32_t reserve,Characte
                                MotionView::Slots plan) {
     const auto& library=*source.library();
     view=std::make_unique<CharacterView>(source,reserve,limits,cancel,plan);
-    bindSlots(library.meshes(),library.materials());
-    tracks.assign(source.nodeTracks().begin(),source.nodeTracks().end());
-    for (const auto& range:source.sources()) sourceStarts.push_back(range.firstNode);
+    bindMotion(source,library.meshes(),library.materials());
+}
+
+CharacterScene::CharacterScene(const Character& source,const SceneAssets& selection,uint32_t reserve,
+                               CharacterBudget limits,std::stop_token cancel,MotionView::Slots plan) {
+    view=std::make_unique<CharacterView>(source,selection,reserve,limits,cancel,plan);
+    bindMotion(source,selection.meshes(),selection.materials());
 }
 
 CharacterScene::CharacterScene(const CharacterMotion& motion,const LevelAssets& selection,uint32_t reserve,
                                CharacterBudget limits,std::stop_token cancel,MotionView::Slots plan) {
     view=std::make_unique<CharacterView>(motion,selection,reserve,limits,cancel,plan);
-    bindSlots(selection.meshes(),selection.materials());
-    // An indexed level may retain a detached lamp without selecting
+    bindMotion(motion,selection.meshes(),selection.materials());
+}
+
+void CharacterScene::bindMotion(const CharacterMotion& motion,std::span<const Mesh> shapes,
+                                std::span<const Material> surfaces) {
+    bindSlots(shapes,surfaces);
+    // A scene may retain a detached lamp without selecting
     // geometry for its original parent. Keep just the source-node map.
     if (view->bindings().size()!=motion.parts().size())
         allParts.assign(motion.parts().begin(),motion.parts().end());
@@ -256,7 +265,10 @@ ExtractionStats CharacterScene::publishWithControllers(const scene::Session& sce
 
     std::vector<Character::Controller> next;
     std::vector<Character::Placement> placements;
-    const auto used=Character::requiredSlots(scene.document(),scripts,slots(),&next,view->bindings(),
+    // A selected subset with no skins must still distinguish static
+    // meshes from legacy single-mesh animation bindings.
+    const auto sourceParts=allParts.empty() ? view->bindings() : std::span<const CharacterPart>(allParts);
+    const auto used=Character::requiredSlots(scene.document(),scripts,slots(),&next,sourceParts,
                                               &placements,previewObject,&scene.world(),tracks);
     std::vector<scene::AssetId> nextTypes;
     if (!same) nextTypes.assign(scripts.begin(),scripts.end());
@@ -309,9 +321,8 @@ ExtractionStats CharacterScene::publishWithControllers(const scene::Session& sce
         instances.push_back({placement->slot,part->rigNode});
         transforms.push_back(view->nodeTransform(placement->slot,part->rigNode));
     }
-    const auto parts=allParts.empty() ? view->bindings() : std::span<const CharacterPart>(allParts);
     for (const auto& link:mounts) {
-        const auto node=detail::attachmentNode(*link.binding,view->rig(),parts,tracks,sourceStarts);
+        const auto node=detail::attachmentNode(*link.binding,view->rig(),sourceParts,tracks,sourceStarts);
         const auto placement=std::ranges::lower_bound(placements,link.owner,{},&Character::Placement::object);
         const bool track=link.binding->kind==scene::ActorNode::Kind::Track;
         if (placement==placements.end() || placement->object!=link.owner ||

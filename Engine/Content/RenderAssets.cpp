@@ -7,6 +7,7 @@
 #include <tuple>
 #include "LevelView.hpp"
 #include <Renderer/Emitters.hpp>
+#include <Renderer/NativeDecode.hpp>
 #include <Renderer/PreparedSurface.hpp>
 
 #include <algorithm>
@@ -94,11 +95,13 @@ std::shared_ptr<const NativeTextures> nativePlan(std::span<const Material> mater
             if (step) layer.expressionImages.push_back(entry->second);
             else layer.images[i]=entry->second;
             if (!added) continue;
-            source->images.push_back({image.width,image.height,srgb,
-                [owner=material.data,i,srgb,coverage,sampler,normal](std::span<uint8_t> chain) {
+            source->images.push_back({image.width,image.height,srgb,IndependentDecode{
+                [owner=material.data,i,srgb,coverage,sampler,normal](std::span<uint8_t> chain,
+                                                                  std::pmr::memory_resource& scratch) {
                     const auto& original=owner->native.maps[i];
-                    detail::nativeMipChain(original.encoded,original.width,original.height,srgb,coverage,sampler,chain,normal);
-                },layout.wide,layout.storage(normal)});
+                    detail::nativeMipChain(original.encoded,original.width,original.height,srgb,coverage,sampler,
+                                           chain,normal,scratch);
+                }},layout.wide,layout.storage(normal)});
         }
     }
     return source;
@@ -153,18 +156,21 @@ standard::TexturePlan ModelUpload::texturePlan(std::span<const Material> materia
         pages.push_back(layer.data);
         if (exactCoverage(*layer.data) || (!motion.empty() && motion[slot].cutoff)) source->pinned.push_back(slot);
     }
+    // The native directory is immutable for a streamed scene. These
+    // layers already resolve every sample (including cutout and emission)
+    // at native detail. Promoting a second, unused copy also invalidates
+    // lighting history for no change in any sampled texel.
+    source->compactNative=native && std::ranges::any_of(native->layers,
+        [](const auto& layer){ return layer.active; });
     const auto slots=plan.budget/plan.pairBytes;
     if (slots<plan.pinned+2) {
-        // Native channels already have their complete mip chains. Charge
-        // only real working layers when duplicating the pinned set would
-        // exceed an explicit budget. A full pool needs no replacement.
+        // A pool that holds every working layer needs no replacement.
         const auto raw=native ? uint32_t(std::ranges::count_if(native->layers,
             [](const auto& layer){ return !layer.active; })) : plan.layers;
         const auto pins=native ? uint32_t(std::ranges::count_if(source->pinned,
             [&](uint32_t slot){ return !native->layers[slot].active; })) : plan.pinned;
         if (!slots || slots<std::min(raw,pins+2))
             throw std::length_error("Texture detail budget needs room for cutout and emission data, a visible layer and a replacement");
-        source->compactNative=true;
     }
     source->read=[pages=std::move(pages)](uint32_t slot,std::span<uint8_t> color,std::span<uint8_t> maps) {
         const auto& pixels=*pages.at(slot);
@@ -319,6 +325,11 @@ void ModelUpload::build(LibraryPtr library,std::stop_token stop,MotionView::Slot
     bound.assets = std::move(library);
 }
 
+void ModelUpload::build(const SceneAssets& selection,std::stop_token stop,MotionView::Slots plan,TexturePolicy textures) {
+    buildModel(*this,selection,selection.usage(),stop,plan,textures);
+    bound.assets=selection.library();
+}
+
 uint64_t LevelUpload::requiredBytes(const LevelAssets& selection,uint32_t characterSlots,const CharacterMotion* motion,
                                     TexturePolicy textures) {
     return selection.uploadBytes(characterSlots,motion)-
@@ -469,7 +480,8 @@ struct Job {
 
 // A native edit owns prefiltered mip chains so no original files are
 // reopened or decoded on the rendering thread for an in-place change.
-std::shared_ptr<const NativeTextureEdit> prepareNativeEdit(const Library& before,const Library& after) {
+template<class Source>
+std::shared_ptr<const NativeTextureEdit> prepareNativeEdit(const Source& before,const Source& after) {
     auto result=std::make_shared<NativeTextureEdit>();
     const auto prior=nativePlan(before.materials());
     result->source=nativePlan(after.materials());
@@ -522,10 +534,10 @@ template<class T> bool equalStream(const std::vector<T>& a, const std::vector<T>
     return a.size() == b.size() && (a.empty() || !std::memcmp(a.data(),b.data(),a.size()*sizeof(T)));
 }
 
-} // namespace
-
-ModelUpload::Change ModelUpload::compare(const Library& before, const Library& after,
-                                         std::vector<TexturePatch>& patches,TexturePolicy textures) {
+template<class Source>
+ModelUpload::Change compareBindings(const Source& before,const Source& after,
+                                    std::vector<TexturePatch>& patches,TexturePolicy textures) {
+    using Change=ModelUpload::Change;
     patches.clear();
     if (!before.sameLayout(after)) return Change::Layout;
     if (&before.catalog() == &after.catalog()) return Change::Layers;
@@ -583,7 +595,7 @@ ModelUpload::Change ModelUpload::compare(const Library& before, const Library& a
         // Decide before accepting any patch, even for an unrelated layer.
         if (b.profile.model==SurfaceModel::Emitter && &a!=&b && !equalStream(a.color,b.color)) return Change::Geometry;
     }
-    if (nativeChanged && savedBytes(after.materials(),after.textureSize(),textures)) return Change::Geometry;
+    if (nativeChanged && ModelUpload::savedBytes(after.materials(),after.textureSize(),textures)) return Change::Geometry;
     const auto edit=nativeChanged ? prepareNativeEdit(before,after) : nullptr;
     for (uint32_t i = 0; i < after.materials().size(); ++i) {
         const auto stream = after.materials()[i].storage;
@@ -598,10 +610,21 @@ ModelUpload::Change ModelUpload::compare(const Library& before, const Library& a
         patch.native=edit;
         // A live stream reads immutable pages on a worker. Replace it
         // atomically instead of patching only the resident low mips.
-        if (patches.empty() && savedBytes(after.materials(),after.textureSize(),textures)) return Change::Geometry;
+        if (patches.empty() && ModelUpload::savedBytes(after.materials(),after.textureSize(),textures)) return Change::Geometry;
         patches.push_back(patch);
     }
     return Change::Layers;
+}
+} // namespace
+
+ModelUpload::Change ModelUpload::compare(const Library& before,const Library& after,
+                                         std::vector<TexturePatch>& patches,TexturePolicy textures) {
+    return compareBindings(before,after,patches,textures);
+}
+
+ModelUpload::Change ModelUpload::compare(const SceneAssets& before,const SceneAssets& after,
+                                         std::vector<TexturePatch>& patches,TexturePolicy textures) {
+    return compareBindings(before,after,patches,textures);
 }
 
 namespace {

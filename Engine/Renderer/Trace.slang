@@ -51,7 +51,7 @@ struct RayVolumes {
 #endif
     float indices[maxPaneEvents]; // sampled on entry, including under nested media
 };
-bool volumeTransport() { return (materialFeatures&(2u<<23))!=0; }
+bool volumeTransport() { return (materialLayoutFeatures&(2u<<23))!=0; }
 uint interiorSlot(RayVolumes media) {
     if (!volumeTransport() || media.depth==0) return 0xffffffffu;
     return drawPackets[media.entries[media.depth-1]].y;
@@ -124,6 +124,15 @@ float3 transmittedBeam(RayContact hit,float3 direction,bool measured=false) {
     bool sheetScatter=(mask&256u)!=0 && thickness<=0;
     float strength=sheetScatter ? opticalFactor(extra,4).a : 0;
     uint count=sheetScatter ? 15u : (mask&16u)!=0 ? 14u : (mask&4u)!=0 ? 11u : (mask&3u)!=0 ? 9u : 6u;
+    // A straight dielectric connection ignores roughness and normal maps.
+    // The packed surface contributes only blue times the current metallic
+    // factor. Require exact +0 and unadjusted UNORM data, so a float sample
+    // or expression cannot conceal a nonfinite product. Keep all independent
+    // scalar overrides and raw replacements below, including animated draws.
+    if (count==6 && !specular && asuint(metal)==0u && (extra.flags&64u)==0 &&
+        (additionalMaterialFeatures&((1u<<16)|(1u<<20)))==0 &&
+        nativeMap(extra,0)==0 && nativeMap(extra,5)==0 && nativeMap(extra,8)==0 &&
+        nativeMap(extra,10)==0 && nativeMap(extra,11)==0) count=0;
     [loop] for (uint k=0;k<count;++k) {
         uint map=k<2 ? k : k==2 ? 5u : k==3 ? 8u : k==4 ? 10u : 11u;
         uint bits=k==0 ? extra.sampling.x : k==1 ? extra.sampling.y&4095u : k==2 ? film.x :

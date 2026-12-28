@@ -979,6 +979,35 @@ void projectResidency() {
     }
     const auto mask=library->materials()[0].storage.slot;
     const auto pack=cc::Library::open(f.pack);
+    {
+        // A project can contain several imported models when neither
+        // viewport has placed one. Exercise the exact Studio upload path.
+        const cc::SceneAssets empty({library,cosmic::scene::Document{}});
+        cc::ModelUpload background;
+        background.build(empty);
+        const auto blank=background.geometry();
+        check(blank.backgroundOnly && blank.vertices.empty() && !blank.nativeTextures,
+              "Empty editable view uploaded unplaced models");
+        auto last=doc;
+        last.objects.erase(last.objects.begin(),last.objects.end()-1);
+        const cc::SceneAssets selected({library,last}),all({library,doc});
+        cc::ModelUpload single;
+        single.build(selected);
+        const auto geometry=single.geometry();
+        check(!geometry.backgroundOnly && selected.meshes().size()==1 && selected.materials().size()==2 &&
+              selected.usage().pixelStreams==2 && geometry.nativeTextures &&
+              geometry.nativeTextures->layers.size()==2 && single.bound.target->materials().size()==2,
+              "Editable upload included materials belonging to unplaced models");
+        cosmic::scene::Session world(std::move(last));
+        world.setCatalog(world.revision(),library->catalog());
+        single.bound.publish(world);
+        check(single.bound.target->find({doc.objects.back().transform.id,0}).has_value(),
+              "Selected model did not publish its remapped slots");
+        std::vector<cosmic::TexturePatch> edits;
+        check(cc::ModelUpload::compare(selected,all,edits)==cc::ModelUpload::Change::Layout &&
+              cc::ModelUpload::compare(selected,cc::SceneAssets({pack,world.document()}),edits)==cc::ModelUpload::Change::Layers &&
+              edits.empty(),"Editable dependency or unchanged reimport lost its layout");
+    }
     const auto pairBytes=2*cosmic::mips::chainBytes(17);
     const cc::TexturePolicy policy{pairBytes*3,4*17*4,4};
     const auto compact=cc::ModelUpload::texturePlan(pack->materials(),17,{pairBytes*2,4*17,4});
@@ -1006,6 +1035,14 @@ void projectResidency() {
     auto geometry=assets.geometry();
     check(geometry.textures && geometry.baseColor.size==4 && geometry.surface.size==4 &&
           geometry.baseColor.rgba.size()==4*4*4*4,"Incorrect resident page dimensions for a 17 x 17 source");
+    check(geometry.textures->compactNative && geometry.nativeTextures &&
+          std::ranges::all_of(geometry.nativeTextures->layers,[](const auto& layer){ return layer.active; }),
+          "A relaxed detail budget requested duplicate copies of native project textures");
+    // Exercise the noncompact source contract as a control. The subsequent
+    // library reload must return to the project's native-only layout.
+    auto working=std::make_shared<cosmic::TextureSource>(*geometry.textures);
+    working->compactNative=false;
+    geometry.textures=std::move(working);
     cosmic::Renderer renderer(cosmic::OffscreenTarget{128,128},geometry,cosmic::standard::shaders(geometry),options);
     assets.releaseUpload();
     geometry={};
@@ -1014,7 +1051,7 @@ void projectResidency() {
     check(initial.streaming && initial.layers==4 && initial.capacity==2 && initial.pinned==1 &&
           renderer.textureResident(mask) && initial.detailBytes==policy.detailBytes,
           "Project textures did not enter the requested pool");
-    auto focus=[&](uint32_t index) {
+    auto focus=[&](uint32_t index,uint32_t capacity=2) {
         cosmic::View view{};
         view.verticalFovRadians=1;
         view.eye={float(index)*8,0,3};
@@ -1028,7 +1065,7 @@ void projectResidency() {
             (void)renderer.renderMappedDisplay(view,assets.target());
             const auto next=renderer.textureStats();
             check(!next.failed && next.bytesUploaded-prior<=policy.bytesPerFrame &&
-                  next.resident<=2 && renderer.textureResident(mask),"Texture budget or exact coverage violated");
+                  next.resident<=capacity && renderer.textureResident(mask),"Texture budget or exact coverage violated");
             if (renderer.textureResident(layers[index])) return;
         } while (Clock::now()<end);
         throw std::runtime_error("Camera did not promote the visible material");
@@ -1045,7 +1082,13 @@ void projectResidency() {
     check(result && result->state==ReloadState::Replaced && renderer.textureStats().streaming,
           "A hot edit left the old detail source attached");
     assets.publish();
-    focus(0);
+    const auto revision=renderer.textureStats().revision;
+    for (uint32_t index:{0u,2u,1u,0u}) focus(index,4);
+    const auto native=renderer.textureStats();
+    check(native.capacity==4 && native.pinned==4 && native.resident==4 && native.wanted==4 &&
+          !native.feedback && !native.bytesUploaded && !native.promotions && !native.evictions &&
+          !native.loading && !native.missing && native.revision==revision,
+          "Camera changes invalidated or transferred immutable native project textures");
     renderer.waitIdle();
     std::cout << "Project texture pool " << end.detailBytes << " detail bytes, " << end.promotions
               << " promotions, " << end.evictions << " evictions\n";
@@ -1143,7 +1186,20 @@ void sharedPack(cosmic::RayMode backend,bool residentOnly) {
     check(capture(2) == original,"Alias changed material or geometry");
     reload(ReloadState::Unchanged,2);
     write(f.source/"Second.png",image(red));
+    const auto priorSplit=library;
     reload(ReloadState::Replaced,3);
+    {
+        cosmic::scene::Document placed;
+        placed.objects.emplace_back().mesh=cosmic::scene::Mesh{2,library->mesh(2)->materials};
+        const cc::SceneAssets oldArt({priorSplit,placed}),newArt({library,placed});
+        std::vector<cosmic::TexturePatch> edits;
+        check(cc::ModelUpload::compare(oldArt,newArt,edits)==cc::ModelUpload::Change::Layers &&
+              edits.size()==1 && edits.front().layer==0 && edits.front().native,
+              "Texture-only reimport used a global slot for a local viewport");
+        placed.objects.front().mesh=cosmic::scene::Mesh{1,library->mesh(1)->materials};
+        check(cc::ModelUpload::compare(cc::SceneAssets({priorSplit,placed}),cc::SceneAssets({library,placed}),edits)==
+              cc::ModelUpload::Change::Layers && edits.empty(),"Unused texture edits invalidated selected geometry");
+    }
     const auto revised = capture(2);
     check(revised != original && capture(1) == original,"Detached texture modified the other material");
     write(f.source/f.texture,image(red));

@@ -20,6 +20,8 @@ public:
                    MotionView::Slots plan={});
     CharacterScene(const CharacterMotion& motion,const LevelAssets& selection,uint32_t reserve,
                    CharacterBudget limits,std::stop_token cancel={},MotionView::Slots plan={});
+    CharacterScene(const Character& source,const SceneAssets& selection,uint32_t reserve,
+                   CharacterBudget limits,std::stop_token cancel={},MotionView::Slots plan={});
     CharacterScene(const CharacterScene&)=delete;
     CharacterScene& operator=(const CharacterScene&)=delete;
     // The controller type list must be sorted, unique and nonzero.
@@ -53,11 +55,12 @@ public:
     // One row per attached controller in persistent owner order.
     bool sample(std::span<const CharacterFrame> frames,uint32_t hertz,WorkBatch* workers=nullptr);
 private:
+    void bindMotion(const CharacterMotion& motion,std::span<const Mesh> shapes,std::span<const Material> surfaces);
     void bindSlots(std::span<const Mesh> shapes,std::span<const Material> surfaces);
     std::vector<scene::AssetId> meshes, materials, types;
     std::vector<uint32_t> meshSlots,sourceStarts;
     std::vector<CharacterTrack> tracks;
-    std::vector<CharacterPart> allParts; // Only when indexed geometry omits a source mesh.
+    std::vector<CharacterPart> allParts; // Only when selected geometry omits a source mesh.
     std::vector<uint8_t> restStates;
     std::vector<Character::Controller> owners;
     std::vector<CharacterPose> requests;

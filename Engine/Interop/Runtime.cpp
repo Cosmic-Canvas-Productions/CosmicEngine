@@ -345,7 +345,7 @@ struct CosmicRuntime {
     RecentBounds bounds;
     VisualBoundsIndex index{&storage,workerLimit};
     CosmicRuntime(const std::filesystem::path& path, const char* catalog, uint32_t limit, bool imported = false,
-                  const char* cache = nullptr,uint64_t sourceMotionLimit=0)
+                  const char* cache = nullptr,uint64_t sourceMotionLimit=0,bool readOnlyCache=false)
         : session(Session::load(path)), workerLimit(limit),
           catalogPath(catalog ? std::filesystem::absolute(pathOf(catalog)) : std::filesystem::path{}) {
         if (imported) {
@@ -354,7 +354,9 @@ struct CosmicRuntime {
                 library=character->library();
             } else {
                 content::Loader loader(std::min(8u,limit));
-                library = cache ? loader.openCached(catalogPath,pathOf(cache)) : loader.open(catalogPath);
+                if (!cache) library=loader.open(catalogPath);
+                else if (readOnlyCache) library=loader.openCachedReadOnly(catalogPath,pathOf(cache));
+                else library=loader.openCached(catalogPath,pathOf(cache));
                 character=content::Character::fromLibrary(library);
             }
             session.setCatalog(session.revision(),library->catalog());
@@ -392,6 +394,16 @@ const DiagnosticLog* playerJournal(const CosmicRuntime& owner) noexcept {
 }
 std::shared_ptr<trace::Recorder> playerRecorder(CosmicRuntime& owner) noexcept { return owner.telemetry; }
 } // namespace cosmic::managed
+
+extern "C" __declspec(dllexport) int32_t cosmic_player_open_cached_library(
+    const char* path,const char* library,const char* cache,uint32_t workers,CosmicRuntime** output) {
+    if (output) *output=nullptr;
+    return protect([&] {
+        require(output && library && *library && cache && *cache && workers && workers<=64,
+                "Expected a source library, private cache directory and valid worker limit");
+        *output=new CosmicRuntime(pathOf(path),library,workers,true,cache,0,true);
+    });
+}
 
 extern "C" __declspec(dllexport) int32_t cosmic_player_motion_slots(
     CosmicRuntime* owner,const uint64_t* assets,uint32_t count) noexcept {

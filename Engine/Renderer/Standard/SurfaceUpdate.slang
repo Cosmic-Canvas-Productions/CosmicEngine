@@ -92,6 +92,35 @@ groupshared float3 oppositeLight[64];
 // byte. Empty receivers have all bits clear. Neither can alias this
 // intermediate value, even when the 24-bit sample ordinal wraps.
 static const uint pendingBounce = 0x00ffffffu;
+
+// The sample count never exceeds 128. Use the top two bits together
+// only between lookup and completion, leaving all three floats intact
+// for a terminal hit's barycentrics and distance. Each dispatch has
+// the same packet count. Out-of-range IDs use the normal path replay.
+static const uint terminalBounce = 0xc0000000u;
+uint packetBits() {
+    return min(30u,firstbithigh(max(1u,update.packets-1u))+1u);
+}
+BounceHistory deferredBounce(RayContact terminal) {
+    BounceHistory result = (BounceHistory)0;
+    result.samples = pendingBounce;
+    uint bits = packetBits();
+    if (terminal.packet < (1u << bits) && terminal.triangle <= (~terminalBounce >> bits)) {
+        result.rgb = float3(terminal.barycentric,terminal.t);
+        result.samples = terminalBounce | (terminal.triangle << bits) | terminal.packet;
+    }
+    return result;
+}
+
+// All passes use the absolute group ID, even across scratch-buffer
+// batches. The lookup and replay decisions must agree on every tick.
+bool heldBounceGroup(uint groupID) {
+    if (update.iteration==0 || update.iteration<update.warmup ||
+        update.period<=1 || variableSun()) return false;
+    uint phase = update.iteration-update.warmup;
+    return ((hash32(groupID) ^ phase) & (update.period-1)) != 0;
+}
+
 #if defined(COSMIC_TRACE_CARDS) || defined(COSMIC_RESOLVE_CARDS)
 static const uint tracedBounce = 0x00fffffeu;
 
@@ -156,6 +185,20 @@ bool nearDeformation(float3 p) {
 void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     uint groupID = group.y * 256 + group.x;
     if (groupID >= update.groups) return;
+#ifdef COSMIC_UPDATE_CARDS
+    // On a stationary held group the first pass already copied every
+    // completed history. No lane can contain a pending or traced bounce.
+    // Exit uniformly before loading task or sheet data. Moving groups
+    // still require the per-receiver deformation and history tests.
+    if ((update.resolvePending != 0 || update.preserveHeld != 0) &&
+        update.motion == 0 && heldBounceGroup(groupID)) {
+        if (update.resolvePending != 0) return;
+        // Two consecutive stationary holds mean both slots already
+        // contain identical history. The first hold still copies it.
+        uint previous = update.iteration - update.warmup - 1u;
+        if (((hash32(groupID) ^ previous) & (update.period-1u)) != 0) return;
+    }
+#endif
 #if defined(COSMIC_CAPTURE_CARDS) && !defined(COSMIC_SOFTWARE)
     // Each batch covers four original 64-lane tasks. Recover the exact
     // group and lane before looking up a material or seeding its RNG.
@@ -211,8 +254,13 @@ void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                                sheetKind(float(uint(materials[drawPackets[task.x].z].y))));
     // Replay unresolved paths from the original history and sample
     // sequence. Inactive lanes of a paired group still owe a barrier.
+    uint continuation = 0;
     if (update.resolvePending != 0) {
-        if (active) active = updated[address].samples == pendingBounce;
+        if (active) {
+            uint tag = updated[address].samples;
+            if ((tag & terminalBounce) == terminalBounce) continuation = tag;
+            active = tag == pendingBounce || continuation != 0;
+        }
 #ifdef COSMIC_TRACE_CARDS
         if (!active) return;
 #else
@@ -227,18 +275,14 @@ void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         // Only single-sided groups may diverge before the sheet barrier.
         bool fixedReceiver = (map.y & movingCard) == 0 && !paired && (task.z & 0xff00u) == 0;
         uint motion = update.motion & ~measurePoses;
-        if ((motion == 0 || (motion == 1 && fixedReceiver)) &&
-            !variableSun() && update.period > 1 && sampleIndex >= update.warmup) {
-            uint phase = sampleIndex-update.warmup;
-            if (((hash32(groupID) ^ phase) & (update.period-1)) != 0) {
-                if (motion == 0 || !active) {
-                    if (active) updated[address] = prior;
-                    return;
-                }
-                if (!nearDeformation(surfaceSamples[address].position)) {
-                    updated[address] = prior;
-                    return;
-                }
+        if ((motion == 0 || (motion == 1 && fixedReceiver)) && heldBounceGroup(groupID)) {
+            if (motion == 0 || !active) {
+                if (active) updated[address] = prior;
+                return;
+            }
+            if (!nearDeformation(surfaceSamples[address].position)) {
+                updated[address] = prior;
+                return;
             }
         }
         sampleIndex = prior.samples & 0x00ffffffu;
@@ -415,6 +459,8 @@ void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     float3 opposite = 0;
 #ifdef COSMIC_LOOKUP_CARDS
     bool pending = false;
+    RayContact terminal = (RayContact)0;
+    terminal.packet = invalidCard;
 #endif
     bool sheet = sheetCard(texel);
     bool stable = occupied && (update.motion & measurePoses) != 0 && (texel.specular & stablePose) != 0;
@@ -460,14 +506,32 @@ void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         if (update.resolvePending != 0) incident = updated[address].rgb;
         else
 #endif
-        if (dot(face,d) > 0) {
+        // A saved hit already passed lookup's horizon test. In a split
+        // trace never leave its contact data in the incident-light slot
+        // because a separately optimized grazing dot rounded to zero.
+        if (continuation != 0 || dot(face,d) > 0) {
 #ifdef COSMIC_LOOKUP_CARDS
             // Most rays terminate on a cached surface or the sky. Keep
             // traversal of those paths independent of the material,
             // refraction and explicit light loops for exceptional hits.
-            pending = !broadIncident(origin,d,rng,incident,update.iteration == 0);
-#elif defined(COSMIC_TRACE_CARDS)
-            RadiancePath path = followPanes(origin,d,rng);
+            pending = !broadIncident(origin,d,rng,incident,update.iteration == 0,terminal);
+#else
+            // Both kernels regenerate the ray and RNG from the same
+            // sample ordinal. At the first opaque hit followPanes has
+            // unit transmission and no scatter or reflected segment.
+            RadiancePath path = (RadiancePath)0;
+            [branch] if (continuation != 0) {
+                uint bits = packetBits();
+                float3 contact = updated[address].rgb;
+                path.hit.packet = continuation & ((1u << bits)-1u);
+                path.hit.triangle = (continuation & ~terminalBounce) >> bits;
+                path.hit.barycentric = contact.xy;
+                path.hit.t = contact.z;
+                path.origin = origin;
+                path.direction = d;
+                path.transmittance = 1;
+            } else path = followPanes(origin,d,rng);
+#ifdef COSMIC_TRACE_CARDS
             // A pane may end at the sky or another cached receiver.
             // Only a missing or directional surface needs shading.
             RayContact hit = path.hit;
@@ -485,7 +549,8 @@ void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                 updated[address].rgb = pathResult(path,endpoint,rng);
             }
 #else
-            incident = incidentRadiance(origin,d,update.points,update.iteration == 0,rng);
+            incident = incidentEndpoint(path,update.points,update.iteration == 0,rng);
+#endif
 #endif
         }
         opposite = incident*weight.y;
@@ -509,9 +574,10 @@ void surfaceCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     }
 #ifdef COSMIC_LOOKUP_CARDS
     if (pending && active) {
-        BounceHistory deferred = (BounceHistory)0;
-        deferred.samples = pendingBounce;
-        updated[address] = deferred;
+        // A sheet may be pending solely because of its opposite side.
+        // Replay these pairs together from their original state.
+        if (exchange) terminal.packet = invalidCard;
+        updated[address] = deferredBounce(terminal);
         return;
     }
 #endif

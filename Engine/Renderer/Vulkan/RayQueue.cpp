@@ -1,5 +1,6 @@
 #include "RayQueue.hpp"
 #include "PipelineBatch.hpp"
+#include "PassProfiler.hpp"
 
 namespace cosmic::vk {
 namespace {
@@ -64,7 +65,8 @@ void RayQueue::init(Device& device, PipelineBatch& batch, std::span<const VkDesc
     gather(base,shaders.grouped,"groupedGather");
     if (device.thinSheets && !shaders.groupedSheet.empty())
         gather(sheet,shaders.groupedSheet,"groupedGatherSheet");
-    gather(film,shaders.groupedFilm,"groupedGatherFilm");
+    if (device.thinSheets) gather(film,shaders.groupedFilm,"groupedGatherFilm");
+    else film.defer(shaders.groupedFilm,profile.has_value());
     if (!shaders.groupedBroad.empty() && !shaders.groupedSharp.empty())
         gather(sharp,shaders.groupedSharp,"groupedGatherSharp");
     // PipelineBatch fills the destination handles after setup.
@@ -73,18 +75,33 @@ void RayQueue::init(Device& device, PipelineBatch& batch, std::span<const VkDesc
     if (splitSheets)
         gather(sharpSheet,shaders.groupedSharpSheet,"groupedGatherSharpSheet");
     if ((!device.thinSheets || splitSheets) && !shaders.groupedCoat.empty())
-        gather(coat,shaders.groupedCoat,"groupedGatherCoat");
+        coat.defer(shaders.groupedCoat,profile.has_value());
 }
 
-void RayQueue::expand(Device& device) {
-    for (auto program:{&broad,&base,&sheet,&film,&sharp,&sharpSheet,&coat})
-        program->expand([&](auto code) {
-            return device.computePipeline(layout,code,VK_PIPELINE_CREATE_DISPATCH_BASE_BIT);
+void RayQueue::prepare(PipelineBatch& batch, std::optional<RenderProfile> profile, bool full, bool layered, bool wet) {
+    const auto gather=[&](GatherProgram& program,std::string_view label) {
+        program.prepare(full,[&](VkPipeline& target,auto code) {
+            batch.compute(target,layout,code,label,VK_PIPELINE_CREATE_DISPATCH_BASE_BIT,profile);
         });
+    };
+    if (full) {
+        gather(broad,"groupedGatherBroad");
+        gather(base,"groupedGather");
+        gather(sheet,"groupedGatherSheet");
+        gather(sharp,"groupedGatherSharp");
+        gather(sharpSheet,"groupedGatherSharpSheet");
+    }
+    if (layered) gather(film,"groupedGatherFilm");
+    if (wet) gather(coat,"groupedGatherCoat");
+}
+
+void RayQueue::compiled() {
+    for (auto program:{&broad,&base,&sheet,&film,&sharp,&sharpSheet,&coat}) program->compiled();
 }
 
 void RayQueue::record(VkCommandBuffer cmd, VkExtent2D extent, VkBuffer work, const glm::mat4& camera,
-                      const View& view, std::span<const VkDescriptorSet> sets, bool layered, bool fullMaterials) const {
+                      const View& view, std::span<const VkDescriptorSet> sets, bool layered, bool fullMaterials,
+                      PassProfiler* detail) const {
     vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,layout,0,uint32_t(sets.size()),sets.data(),0,nullptr);
     // Bit 4 splits the same input list between dry sheets and water.
     // Bit 5 lets the sheet programs share the output at the barrier.
@@ -100,6 +117,9 @@ void RayQueue::record(VkCommandBuffer cmd, VkExtent2D extent, VkBuffer work, con
     for (uint32_t y = 0; y < extent.height; y += tile.height) {
         for (uint32_t x = 0; x < extent.width; x += tile.width) {
             const auto w = std::min(extent.width-x,tile.width), h = std::min(extent.height-y,tile.height);
+            // Report the first region only. Each interval includes the
+            // preceding barrier and classification includes counter setup.
+            const bool measure=detail && !x && !y && detail->startGather(cmd,extent,{w,h});
             const Push push{camera,{view.eye,view.time},specialized,x,y,w*h};
             vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(push),&push);
             // The previous reader can be in another submission on this
@@ -112,6 +132,7 @@ void RayQueue::record(VkCommandBuffer cmd, VkExtent2D extent, VkBuffer work, con
             if (checkpoints) checkpoints->mark(cmd,"cosmic.gather.classify");
             vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,classify);
             vkCmdDispatch(cmd,(w+15)/16,(h+15)/16,1);
+            if (measure) detail->finishGatherStage(cmd,"cosmic.gather.classify");
 
             // Dispatch the worst-case number of groups without a CPU
             // readback. Slices read disjoint tokens. A retry reserves its
@@ -122,6 +143,7 @@ void RayQueue::record(VkCommandBuffer cmd, VkExtent2D extent, VkBuffer work, con
                 gatherDispatches(push.pixels,[cmd](uint32_t y,uint32_t columns,uint32_t rows) {
                     vkCmdDispatchBase(cmd,0,y,0,columns,rows,1);
                 });
+                if (measure) detail->finishGatherStage(cmd,name);
             };
             sync(cmd,compute,write,compute,read | write);
             // The broad passes append to distinct retry lists. Publish
@@ -144,6 +166,17 @@ void RayQueue::record(VkCommandBuffer cmd, VkExtent2D extent, VkBuffer work, con
                 sync(cmd,compute,write,compute,read | write);
             gather(base,"cosmic.gather.base");
             if (layered) gather(film,"cosmic.gather.film");
+            if (measure) {
+                static_assert(headerBytes==sizeof(GatherMarkers::Counters));
+                // Include words left zero by the fill. Finish the copy
+                // before the next region or submission reuses this list.
+                constexpr auto transfer=VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+                constexpr auto load=VK_ACCESS_2_TRANSFER_READ_BIT, store=VK_ACCESS_2_TRANSFER_WRITE_BIT;
+                sync(cmd,compute | transfer,write | store,transfer,load);
+                detail->copyGatherCounters(cmd,work,specialized);
+                sync(cmd,transfer,load | store,compute | transfer | VK_PIPELINE_STAGE_2_HOST_BIT,
+                     write | store | VK_ACCESS_2_HOST_READ_BIT);
+            }
         }
     }
 }

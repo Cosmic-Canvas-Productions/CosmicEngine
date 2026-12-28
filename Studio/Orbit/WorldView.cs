@@ -12,13 +12,23 @@ internal sealed partial class WorldView : IDisposable
     internal readonly Control Root;
     internal readonly Grid Area;
     internal DisplayFrame Shown {get; private set;}
+    internal bool ShownSnapshot {get; private set;}
     internal ulong CameraVersion {get; private set;}
+    // CameraVersion also changes when lighting or visibility invalidates
+    // the pixels. Only a new viewpoint should cancel a pending frame selection.
+    internal ulong ViewpointVersion {get; private set;}
     internal ulong Displayed {get; private set;}
     internal Pose? Orbit {get; private set;}
     internal bool Loaded => image.HasFrame;
-    internal bool Settled=>Loaded && !MorePaths && !MissingReference && !channel.Busy && !dirty && pick==null && Displayed==CameraVersion &&
-        Shown.Stamp==session.Project.State.Revision;
+    internal bool Settled=>Loaded && !Failed && !MorePaths && !MissingReference && !channel.Busy && !dirty && pick==null && Displayed==CameraVersion &&
+        MatchesFrame(session.Project.State);
+    // Pausing need not advance the revision. A live frame still carries the
+    // moving history, even if its channel has since been released or reused.
+    private bool MatchesFrame(SceneState state)=>Shown.Stamp==state.Revision &&
+        (!state.Playing || ShownSnapshot || session.Player.Stream.Running);
     internal int Presentations {get; private set;}
+    internal int DrawRequests {get; private set;}
+    internal int PrepareRequests {get; private set;}
     internal long FirstPresented {get; private set;}
     internal long LastPresented {get; private set;}
     internal double LastDrawMs {get; private set;}
@@ -37,7 +47,8 @@ internal sealed partial class WorldView : IDisposable
     internal event Action<Exception>? RenderFailed;
     internal Tool Mode {get; private set;}=Tool.Move;
     internal bool Snap {get; private set;}
-    internal bool Failed {get; private set;}
+    internal Exception? RenderError {get; private set;}
+    internal bool Failed=>RenderError!=null;
     private readonly Session session;
     private readonly RenderQueue queue;
     private RenderQueue.Channel channel;
@@ -45,13 +56,15 @@ internal sealed partial class WorldView : IDisposable
     private bool extendPick;
     private readonly FrameImage image=new(){Stretch=Stretch.Uniform};
     private readonly TextBlock loading=Label("Preparing Vulkan…",13,Muted);
+    private readonly DispatcherTimer progress=new(){Interval=TimeSpan.FromMilliseconds(500)};
+    private readonly Button retry;
     private readonly TextBlock lightNote=Label("",13,Brush("#ffda94"));
     internal bool LightBudgetExceeded=>lightNote.IsVisible;
     private readonly TextBlock info=Label("",12,Muted);
     private readonly StackPanel tools=Row();
     private readonly StackPanel viewMenus=Row();
     private readonly Gizmo overlay;
-    private bool cut=true,dirty=true,disposed,playing,finishLighting;
+    private bool cut=true,dirty=true,disposed,playing,finishLighting,editPosted;
     private Vector2? pick;
     private Revision pickStamp;
     private Manipulator? gesture;
@@ -68,6 +81,15 @@ internal sealed partial class WorldView : IDisposable
         channel=new(Present,Fail);
         overlay=new(this){IsHitTestVisible=false};
         loading.HorizontalAlignment=HorizontalAlignment.Center;
+        loading.IsHitTestVisible=false;
+        loading.Padding=new(10,5);
+        loading.Margin=new(8);
+        loading.Background=Black;
+        progress.Tick+=(_,_)=>UpdateProgress();
+        retry=ActionButton("Retry viewport",()=>InvalidateView());
+        retry.HorizontalAlignment=HorizontalAlignment.Center;
+        retry.VerticalAlignment=VerticalAlignment.Center;
+        retry.IsVisible=false;
         lightNote.IsVisible=false;
         lightNote.IsHitTestVisible=false;
         lightNote.TextWrapping=TextWrapping.Wrap;
@@ -76,7 +98,7 @@ internal sealed partial class WorldView : IDisposable
         lightNote.Background=Brush("#35281c");
         lightNote.Padding=new(10,6);
         lightNote.Margin=new(8);
-        Area=new Grid { Background=Black,ClipToBounds=true,Focusable=true,Children={image,overlay,loading,lightNote} };
+        Area=new Grid { Background=Black,ClipToBounds=true,Focusable=true,Children={image,overlay,loading,lightNote,retry} };
         var toolstrip=new ScrollViewer
         {
             Content=tools,HorizontalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Hidden,
@@ -127,7 +149,11 @@ internal sealed partial class WorldView : IDisposable
         session.LightingChanged+=LightChanged;
         session.ParticlesChanged+=ParticlesChanged;
         if (game) session.TransformChanged+=GameTransformChanged;
-        if (!Game) session.VisibilityChanged+=OnVisibility;
+        if (!Game)
+        {
+            session.VisibilityChanged+=OnVisibility;
+            session.SceneReplaced+=OnSceneReplaced;
+        }
         session.Changed+=OnChanged;
     }
 
@@ -159,8 +185,9 @@ internal sealed partial class WorldView : IDisposable
 
     private void OnChanged()
     {
-        if (!Game && (Isolated && (session.State.Playing || isolatedGeneration!=session.State.Revision.Generation ||
-            isolatedStructure!=session.Tree.Structure) || Shown.Stamp.Generation!=session.State.Revision.Generation))
+        if (!Game && (Isolated && (session.State.Playing || isolatedTree!=session.Tree ||
+            isolatedStructure!=session.Tree.Structure || !session.Tree.Modified.IsEmpty) ||
+            Shown.Stamp.Generation!=session.State.Revision.Generation))
             RebuildFilter();
         if (gesture!=null && session.State.Revision!=preview.Expected) CancelGesture();
         if (PickingSurface && !CanAim) CancelAim();
@@ -180,7 +207,7 @@ internal sealed partial class WorldView : IDisposable
         {
             // A selection changes the gizmo and the command stamp. Keep
             // an idle publication, including both sides of a comparison.
-            bool keep=(!Game || PathSamples!=0) && Loaded && !Failed && !dirty && !cut && !MorePaths && Displayed==CameraVersion &&
+            bool keep=Loaded && !Failed && !dirty && !cut && !MorePaths && Displayed==CameraVersion &&
                 pick==null && gesture==null && shownPreview.Object==0 && Audition==null &&
                 session.LightPreview==null && session.EmitterPreview==null && session.OnlySelectionChanged(Shown.Stamp) &&
                 channel.AcceptSelection(Shown.Stamp,session.State.Revision,Displayed);
@@ -204,7 +231,27 @@ internal sealed partial class WorldView : IDisposable
             Dispatch.UIThread.Post(Schedule,DispatcherPriority.Render);
             return;
         }
-        Schedule();
+        if (dirty) ScheduleEdit();
+        else Schedule();
+    }
+
+    // Placement, selection and framing can arrive in one UI turn. Keep the
+    // invalidation synchronous, but publish only the final edit. Navigation,
+    // picks, progressive frames and Play continue to submit immediately.
+    private void ScheduleEdit()
+    {
+        if (session.State.Playing || !session.Ready || pick!=null || PathGoal!=0 || gesture!=null || Navigating)
+        {
+            Schedule();
+            return;
+        }
+        if (editPosted || disposed || !Area.IsAttachedToVisualTree()) return;
+        editPosted=true;
+        Dispatch.UIThread.Post(()=>
+        {
+            editPosted=false;
+            if (!disposed && dirty) Schedule();
+        },DispatcherPriority.Render);
     }
 
     private void ParticlesChanged()
@@ -237,7 +284,7 @@ internal sealed partial class WorldView : IDisposable
     {
         if (!Game || disposed || Failed || !session.Project.State.Playing || session.Player.Stream.Running)
             throw new InvalidOperationException("A paused Game view is required.");
-        if (Loaded && Displayed==CameraVersion && Shown.Stamp==session.Project.State.Revision) return true;
+        if (Loaded && Displayed==CameraVersion && MatchesFrame(session.Project.State)) return true;
         if (!Area.IsAttachedToVisualTree())
         {
             queue.Detach(channel);
@@ -248,17 +295,58 @@ internal sealed partial class WorldView : IDisposable
         return false;
     }
 
-    private void Schedule()=>Schedule(false);
+    internal void Schedule()=>Schedule(false);
+
+    // Keep the last complete frame interactive during a slow publication.
+    // Report the stage on the graphics worker, including time queued behind
+    // a different view. An idle viewport has no polling timer.
+    private void UpdateProgress()
+    {
+        if (disposed || Failed || !channel.Busy || !Area.IsAttachedToVisualTree())
+        {
+            progress.Stop();
+            loading.IsVisible=!disposed && !Failed && !Loaded;
+            loading.Text="Preparing Vulkan…";
+            return;
+        }
+        long start=channel.Submitted;
+        var elapsed=Stopwatch.GetElapsedTime(start);
+        if (elapsed.TotalMilliseconds<500) return;
+        string stage=Volatile.Read(ref channel.Started)<start ? "Waiting for renderer" :
+            Volatile.Read(ref channel.Published)<start ? "Preparing Vulkan resources" : "Rendering";
+        loading.VerticalAlignment=Loaded ? VerticalAlignment.Bottom : VerticalAlignment.Center;
+        loading.Text=$"{stage} · {elapsed.TotalSeconds:0.0} s";
+        loading.IsVisible=true;
+    }
+
     private void Schedule(bool retainDisplay)
     {
-        if (!Area.IsAttachedToVisualTree() || !Area.IsEffectivelyVisible || Area.Bounds.Width<1 ||
+        if (queue.RestoringLayout || !Area.IsAttachedToVisualTree() || !Area.IsEffectivelyVisible || Area.Bounds.Width<1 ||
             TopLevel.GetTopLevel(Area) is Window {WindowState:WindowState.Minimized}) return;
         DrawFrame(retainDisplay);
+        if (channel.Busy && !progress.IsEnabled && !Failed && !disposed) progress.Start();
+    }
+    // Load only immutable resources on this view's own worker channel.
+    // Camera, HUD, previews and world state are published again by the
+    // first real draw, after script activation and workspace restoration.
+    internal void PrepareDisplay(ViewOptions settings)
+    {
+        if (disposed || Failed || session.Closed || channel.Busy || channel.OwnsDisplay || Loaded) return;
+        var state=session.Project.State;
+        if (state.Playing) return;
+        var (width,height)=settings.Pixels;
+        queue.Submit(channel,new(new((uint)width,(uint)height,0,1),state.Revision,
+            CameraVersion,false,default,settings.Style,PrepareOnly:true));
+        ++PrepareRequests;
     }
     private void DrawFrame(bool retainDisplay=false)
     {
         if (disposed || Failed || channel.Busy) return;
         var state=session.Project.State;
+        // A worker can install a branch before the UI receives its outline.
+        // OnChanged schedules the matching mask as soon as Refresh completes.
+        if (!Game && !state.Playing && (Isolated || session.HasHidden) &&
+            state.Revision!=session.State.Revision) return;
         if (LightingGroup!=LightGroup.All && (state.Playing || Settings.Shading!=Shading.Lit ||
             state.Revision.Generation!=Shown.Stamp.Generation))
         {
@@ -276,14 +364,12 @@ internal sealed partial class WorldView : IDisposable
             // Overlap loading the graphics resources with the script build.
             // Drawing the pre-build state would advance temporal lighting
             // by a different number of frames on cache hits and misses.
-            if (Id=="scene" && !channel.OwnsDisplay)
-                queue.Submit(channel,new(new((uint)renderWidth,(uint)renderHeight,0,1),state.Revision,
-                    CameraVersion,false,default,Settings.Style,PrepareOnly:true));
+            if (Id=="scene") PrepareDisplay(Settings);
             return;
         }
         if (pick!=null && pickStamp!=state.Revision) ResetPicks();
         if (pick!=null && !state.Playing && Shown.Stamp==state.Revision && InspectDisplay()) return;
-        bool clean=!dirty && Shown.Stamp==state.Revision && pick==null;
+        bool clean=!dirty && MatchesFrame(state) && pick==null;
         if (clean && !MorePaths && !MissingReference) return;
         if (SkipFrame(state)) return;
         // Use the state at submission. Session notifications can precede
@@ -326,8 +412,12 @@ internal sealed partial class WorldView : IDisposable
         var pose=!state.Playing && gesture==null && Audition?.Root.Expected==state.Revision ? Audition : null;
         queue.Submit(channel,new(request,state.Revision,CameraVersion,Game,pose?.Root ?? transform,Settings.Style|(profiling ? 65536u : 0),extendPick,
             pickSequence,pendingProbe,state.Playing ? null : excluded,pose,Lighting:light,Particles:particles,Accumulate:refine,
-            RefreshComparison:compare,GestureRoots:pose==null && transform.Object!=0 ? source?.previewRoots : null),
+            RefreshComparison:compare,GestureRoots:pose==null && transform.Object!=0 ? source?.previewRoots : null,
+            Refresh:trace || pick!=null || pendingProbe!=null ? RenderQueue.RefreshPolicy.Exact :
+                live ? RenderQueue.RefreshPolicy.Live :
+                state.Playing ? RenderQueue.RefreshPolicy.Exact : RenderQueue.RefreshPolicy.Edit),
             reuseHidden:true,retainDisplay:retainDisplay);
+        ++DrawRequests;
         pendingProbe=null;
         cut=dirty=finishLighting=false;
         pick=null;
@@ -336,14 +426,25 @@ internal sealed partial class WorldView : IDisposable
     internal static bool Accept(RenderQueue.Submission request,DisplayFrame frame,SceneState current,ulong camera,bool running)
         => request.Camera==camera && frame.Stamp.Generation==current.Revision.Generation &&
            request.World.Generation==frame.Stamp.Generation &&
-           (current.Playing && running || frame.Stamp==current.Revision && request.World==frame.Stamp);
+           (current.Playing && running || frame.Stamp==current.Revision && request.World==frame.Stamp &&
+               (!current.Playing || (request.Draw.Flags&DisplayRequest.Snapshot)!=0));
 
     private void Present(RenderQueue.Presentation result)
     {
         var request=result.Request;
+        if (Loaded) loading.IsVisible=false;
         // A failed copy can leave one newer draw in flight. Drain it
         // without replacing the retry message, HUD or displayed frame.
         if (Failed) {request.Probe?.Stale();return;}
+        if (result.Superseded)
+        {
+            // A skipped frame did not consume its camera cut or lighting reset.
+            cut|=(request.Draw.Flags&DisplayRequest.Cut)!=0;
+            finishLighting|=(request.Draw.Flags&DisplayRequest.Snapshot)!=0;
+            dirty=true;
+            Schedule();
+            return;
+        }
         if (request.PrepareOnly)
         {
             if (session.Ready) Schedule();
@@ -402,6 +503,7 @@ internal sealed partial class WorldView : IDisposable
         else CopyFrame(result);
         LastDrawMs=result.DrawMs;
         Shown=frame;
+        ShownSnapshot=(request.Draw.Flags&DisplayRequest.Snapshot)!=0;
         var readings=result.Readings;
         bool excess=readings.RequiredLights>readings.LightCapacity;
         if (excess)
@@ -442,15 +544,27 @@ internal sealed partial class WorldView : IDisposable
     private void Fail(Exception e)
     {
         if (Failed) return;
-        Failed=true;
+        RenderError=e;
+        progress.Stop();
         epoch=++CameraVersion;
         ResetPicks();
         buttons=0;
         ClearPaths();
         RenderFailed?.Invoke(e);
-        loading.Text="Viewport unavailable · Home to retry";
-        loading.IsVisible=true;
+        loading.IsVisible=false;
+        ToolTip.SetTip(retry,e.GetBaseException().Message);
+        retry.IsVisible=true;
         session.Error(e);
+    }
+    private void ClearFailure()
+    {
+        if (!Failed) return;
+        RenderError=null;
+        retry.IsVisible=false;
+        ToolTip.SetTip(retry,null);
+        loading.Text="Preparing Vulkan…";
+        loading.VerticalAlignment=VerticalAlignment.Center;
+        loading.IsVisible=true;
     }
     internal Rect Region()
     {
@@ -478,14 +592,16 @@ internal sealed partial class WorldView : IDisposable
         }
         originalClips=pose==null ? null : original;
         Orbit=pose;
+        ++ViewpointVersion;
         InvalidateView(reset);
     }
 
     // Render options and visibility can invalidate the displayed pixels
     // and pending picks without changing which camera the view follows.
-    private void InvalidateView(bool reset=true)
+    private void InvalidateView(bool reset=true,bool deferEdit=false)
     {
         if (reset && Navigating) EndNavigation();
+        if (reset) channel.SupersedeEdit(Settings.Style);
         SettingsChanged?.Invoke();
         ++CameraVersion;
         if (reset) epoch=CameraVersion;
@@ -493,8 +609,9 @@ internal sealed partial class WorldView : IDisposable
         cut|=reset;
         ResetPicks();
         dirty=true;
-        Failed=false;
-        Schedule();
+        ClearFailure();
+        if (deferEdit) ScheduleEdit();
+        else Schedule();
     }
     private Pose? Camera()
     {
@@ -509,31 +626,67 @@ internal sealed partial class WorldView : IDisposable
     }
     internal void FrameSelected()
     {
-        if (session.Selection.Count==0 || Camera() is not Pose pose) return;
+        if (disposed || Game || session.Selection.Count==0) return;
+        // A restored orbit already has a usable lens. A new Scene needs
+        // its first presentation to supply the default camera.
+        if (!Loaded && Orbit==null)
+        {
+            FrameWhenLoaded();
+            return;
+        }
+        if ((Orbit ?? Camera()) is not Pose pose) return;
         var project=session.Project;
-        var min=new Vector3(float.MaxValue);
-        var max=new Vector3(float.MinValue);
+        (Pose Camera,ViewClips Clips)? fit;
         lock (session.Tools.Commands)
         {
-            var revision=project.State.Revision;
-            foreach (var id in session.Selection)
+            var state=project.State;
+            var revision=state.Revision;
+            // A selected light or empty subtree contributes its origin. Resolve
+            // those once for all planes while this revision is pinned.
+            Dictionary<ulong,Vector3>? origins=null;
+            void IncludeOrigin(ulong id)=>(origins??=[]).Add(id,project.Find(id).World.Translation);
+            var roots=session.Selection;
+            var tree=session.Tree;
+            // A reparent or document change can precede the UI refresh.
+            // Only collapse branches using the matching native outline.
+            if (roots.Count>1 && session.State.Revision.Generation==revision.Generation &&
+                Outline.Read(project).Outline==tree.Version.Outline)
             {
-                var bounds=project.Bounds(revision,id);
-                var point=bounds.HasGeometry ? bounds.Center : project.Find(id).World.Translation;
-                min=Vector3.Min(min,bounds.HasGeometry ? bounds.Minimum : point);
-                max=Vector3.Max(max,bounds.HasGeometry ? bounds.Maximum : point);
+                var ranks=roots.Select(id=>tree.Rank(tree.Objects.Slot(id))).ToArray();
+                roots=FrameBranches(ranks,tree.Objects.Count,rank=>
+                {
+                    var visit=tree.Order(rank);
+                    var node=tree.At(visit.Slot);
+                    return (node.Id,visit.Depth,node.Mesh);
+                },IncludeOrigin,state.Playing ? id=>project.Bounds(revision,id,descendants:false).HasGeometry : null);
             }
+            (Vector3 Min,Vector3 Max) Measure(Matrix4x4 axes)
+            {
+                var min=new Vector3(float.MaxValue);
+                var max=new Vector3(float.MinValue);
+                foreach (var id in roots)
+                {
+                    if (origins?.ContainsKey(id)==true) continue;
+                    var bounds=project.Bounds(revision,id,frame:axes);
+                    if (!bounds.HasGeometry) {IncludeOrigin(id);continue;}
+                    min=Vector3.Min(min,bounds.Minimum);
+                    max=Vector3.Max(max,bounds.Maximum);
+                }
+                if (origins!=null)
+                {
+                    var inverse=Matrix4x4.Transpose(axes);
+                    foreach (var origin in origins.Values)
+                    {
+                        var point=Vector3.TransformNormal(origin-axes.Translation,inverse);
+                        min=Vector3.Min(min,point);
+                        max=Vector3.Max(max,point);
+                    }
+                }
+                return (min,max);
+            }
+            fit=FitSelection(pose,(float)renderWidth/renderHeight,Settings.Parallel,Measure);
         }
-        var center=min*.5f+max*.5f;
-        float size=Vector3.Distance(max,min)*.5f;
-        if (!(size>0)) size=1;
-        float aspect=(float)renderWidth/renderHeight;
-        float tangent=MathF.Tan(pose.Fov*.5f)*pose.Fit(aspect)*Math.Min(aspect,1);
-        float distance=1.12f*size/MathF.Sin(MathF.Atan(tangent));
-        float height=pose.OrthographicHeight>0 ? 2*distance*MathF.Tan(.5f*pose.Fov) : 0;
-        var framed=pose with {Eye=center+Vector3.Normalize(pose.Eye-pose.Target)*distance,Target=center,
-            OrthographicHeight=height};
-        if (!SetDistance(framed,.5f*(distance-size),1.2f*(distance+size),reset:true))
+        if (fit is not {} shot || !SetDistance(shot.Camera,shot.Clips.Near,shot.Clips.Far,reset:true))
             session.Report("Selection is outside the Scene camera range. The previous view is unchanged.");
     }
 
@@ -803,7 +956,8 @@ internal sealed partial class WorldView : IDisposable
         internal CameraPlane Camera {get; private set;}
         internal int? Hit(Vector2 pointer)
         {
-            if (drawnCamera!=view.Displayed || handleObject==0 || handleObject!=view.session.Selection.LastOrDefault())
+            if (drawnCamera!=view.Displayed || handleObject==0 || handleObject!=view.session.Selection.LastOrDefault() ||
+                !view.ShowsSelection(handleObject))
                 return null;
             if (view.Mode is Tool.Move or Tool.Scale && center is {} p && Vector2.DistanceSquared(p,pointer)<64) return -1;
             float closest=6;
@@ -841,7 +995,7 @@ internal sealed partial class WorldView : IDisposable
                 if (s.Selection.LastOrDefault()==pose.Root.Object) return;
             }
             if (s.Selection.Count==0 || s.State.Playing || view.Shown.Stamp!=s.State.Revision ||
-                s.Hidden(s.Selection[^1]) || view.excluded is {} filter && Array.BinarySearch(filter,s.Selection[^1])>=0) return;
+                !view.ShowsSelection(s.Selection[^1])) return;
             SceneObject item;
             Tools.LightProfile profile=default;
             Matrix4x4 world;
@@ -898,6 +1052,7 @@ internal sealed partial class WorldView : IDisposable
     public void Dispose()
     {
         disposed=true;
+        progress.Stop();
         DetachCadence();
         ResetPicks();
         if (channel.Busy) channel.Request.Probe?.Stale();
@@ -909,6 +1064,7 @@ internal sealed partial class WorldView : IDisposable
         session.ParticlesChanged-=ParticlesChanged;
         if (Game) session.TransformChanged-=GameTransformChanged;
         session.VisibilityChanged-=OnVisibility;
+        session.SceneReplaced-=OnSceneReplaced;
         session.Changed-=OnChanged;
         ForgetComparison();
         queue.Release(channel);

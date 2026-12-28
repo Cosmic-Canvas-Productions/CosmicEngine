@@ -13,6 +13,7 @@ struct Case : Fixture {
     unsigned serial{};
 
     cc::LibraryPtr open() const { return cc::Loader(3).openCached(recipe,cache); }
+    cc::LibraryPtr player() const { return cc::Loader(3).openCachedReadOnly(recipe,cache); }
     void identical(const fs::path& input, const cc::Library& value) {
         const auto cold = cc::Loader(1).open(input);
         const auto& stats = value.stats();
@@ -34,6 +35,10 @@ struct Case : Fixture {
 void initial() {
     Case f;
     const auto generated = f.create();
+    const auto empty=f.player();
+    check(empty->stats().cache.state==Empty && !empty->stats().cache.writtenBytes && !fs::exists(f.cache),
+          "Player populated a missing editor cache");
+    f.identical(f.recipe,*empty);
     const auto bytes = generated->saveCacheNew(f.recipe,f.cache);
     check(bytes && bytes == fs::file_size(f.file),"Missing primed cache file");
     auto hit = f.open();
@@ -41,6 +46,14 @@ void initial() {
           !hit->stats().cache.writtenBytes && !hit->stats().imagesDecoded && !hit->stats().chartsBaked,
           "The first open did not reuse project creation");
     f.identical(f.recipe,*hit);
+    const auto stamp=fs::last_write_time(f.file)-std::chrono::hours(2);
+    fs::last_write_time(f.file,stamp);
+    const auto player=f.player();
+    const auto& stats=player->stats();
+    check(stats.cache.state==Hit && stats.cache.acceptedBytes==bytes && !stats.cache.writtenBytes &&
+          !stats.imagesDecoded && !stats.chartsBaked && fs::last_write_time(f.file)==stamp,
+          "Player did not reuse the exact verified conversion");
+    f.identical(f.recipe,*player);
     reject([&] { generated->saveCacheNew(f.recipe,f.cache); });
     generated->saveNew(f.pack);
     auto packed = cc::Library::open(f.pack);
@@ -80,6 +93,12 @@ void edits() {
         check(bytes.size() == fs::file_size(file),"Expected an edit of equal length");
         write(file,bytes);
         fs::last_write_time(file,before);
+        const auto saved=read(f.file);
+        const auto player=f.player();
+        check(player->stats().cache.state==Changed && !player->stats().cache.writtenBytes &&
+              !player->stats().meshesReused && !player->stats().materialsReused && read(f.file)==saved,
+              "Player reused or replaced an editor conversion after a matching-timestamp change");
+        f.identical(f.recipe,*player);
         auto revision = f.open();
         const auto& cache = revision->stats().cache;
         check(cache.state == Changed && cache.acceptedBytes && !cache.writeFailed && cache.writtenBytes &&
@@ -134,6 +153,7 @@ void aliases() {
           !unseeded->stats().materialsReused && unseeded->stats().cache.state == Disabled,
           "Deployment data supplied source conversions");
     reject([&] { loader.openCached(f.pack,f.cache); });
+    reject([&] { loader.openCachedReadOnly(f.pack,f.cache); });
     const auto impostor = f.root/"Bad.cpack";
     write(impostor,read(f.file));
     reject([&] { loader.open(impostor,packed); });
@@ -179,6 +199,10 @@ void corruption() {
         if (offset == damaged.size()) damaged.resize(80);
         else damaged[offset] ^= 1;
         write(f.file,damaged);
+        const auto player=f.player();
+        check(player->stats().cache.state==Rejected && !player->stats().cache.writtenBytes &&
+              player->digest()==first->digest() && read(f.file)==damaged,
+              "Player accepted or rewrote a corrupt editor cache");
         auto recovered = f.open();
         const auto& outcome = recovered->stats().cache;
         check(outcome.state == Rejected && !outcome.acceptedBytes && outcome.writtenBytes == original.size() &&
@@ -188,17 +212,20 @@ void corruption() {
     }
     const auto before = read(f.recipe);
     write(f.recipe,"{}");
+    reject([&] { f.player(); });
     reject([&] { f.open(); });
     write(f.recipe,before);
     const auto buffer = f.source/"Shape.bin";
     write(buffer,shape(std::numeric_limits<float>::quiet_NaN()));
     reject([&] { f.open(); });
     fs::remove(buffer);
+    reject([&] { f.player(); });
     reject([&] { f.open(); });
     check(read(f.file) == original,"Failed import replaced the last good revision");
     write(buffer,shape());
     std::stop_source cancelled;
     cancelled.request_stop();
+    reject([&] { cc::Loader(2).openCachedReadOnly(f.recipe,f.cache,cancelled.get_token()); });
     reject([&] { cc::Loader(2).openCached(f.recipe,f.cache,cancelled.get_token()); });
     check(read(f.file) == original && f.open()->stats().cache.state == Hit,"Cancelled import changed cache");
 }
@@ -224,6 +251,7 @@ void isolation() {
     std::error_code error;
     fs::create_hard_link(f.file,link,error);
     if (!error) {
+        check(f.player()->stats().cache.state == Unavailable,"Player used a hard-linked cache");
         check(f.open()->stats().cache.state == Unavailable && fs::equivalent(f.file,link),
               "An aliased cache file was used");
         std::cout << "Hard-link isolation verified\n";

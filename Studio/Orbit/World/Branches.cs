@@ -82,7 +82,7 @@ internal sealed partial class Session
     {
         Edit((t,revision)=>
         {
-            if (view.Game || view.ActiveCamera is not { } camera || view.Settings.Parallel)
+            if (view.Game || view.ActiveCamera is not { } camera || view.Settings.Parallel || camera.OrthographicHeight>0)
                 throw new InvalidOperationException("Choose a perspective Scene camera.");
             var frame=Matrix4x4.CreateWorld(camera.Eye,camera.Target-camera.Eye,camera.Up);
             if (kind=="align")
@@ -95,7 +95,12 @@ internal sealed partial class Session
             }
             Draft data=kind switch
             {
-                "camera"=>new("Camera",Local:EditService.Matrix(frame),Components:new(null,new(camera.Fov),null)),
+                // Framing can extend both clip planes to include the selected
+                // geometry. A fresh default lens can clip the entire shot.
+                "camera"=>new("Camera",Local:EditService.Matrix(frame),Components:new(null,new(camera.Fov)
+                {
+                    Settings=new() {NearClip=camera.NearClip,FarClip=camera.FarClip,AspectRatio=camera.AspectRatio}
+                },null)),
                 "light"=>new("Point light",Local:EditService.Matrix(Matrix4x4.CreateTranslation(camera.Target+Vector3.UnitY*2)),
                     Components:new(null,null,new([48,42,36],9,.12f))),
                 "target"=>new("Object",Local:EditService.Matrix(Matrix4x4.CreateTranslation(camera.Target))),

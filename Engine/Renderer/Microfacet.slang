@@ -132,7 +132,7 @@ float3 interferenceResponse(SurfaceBRDF s,float vh) {
 }
 
 float3 surfaceFresnel(SurfaceBRDF s,float vh) {
-    if ((materialFeatures&(16u<<23))!=0 && s.clear.iridescence.z>0)
+    if ((materialLayoutFeatures&(16u<<23))!=0 && s.clear.iridescence.z>0)
         return interferenceResponse(s,vh);
     return s.f0+(1-s.edgeLoss-s.f0)*pow(1-vh,5.0);
 }
@@ -183,7 +183,7 @@ float ggxDensity(float3 n, float3 v, float3 l, float3 h, float nh, float vh, flo
 }
 
 bool anisotropic(SurfaceBRDF s) {
-    return (materialFeatures&(8u<<23))!=0 && s.clear.anisotropy.w>0;
+    return (materialLayoutFeatures&(8u<<23))!=0 && s.clear.anisotropy.w>0;
 }
 
 // Directional slope variance and correlated visibility share the

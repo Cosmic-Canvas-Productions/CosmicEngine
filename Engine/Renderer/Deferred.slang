@@ -129,7 +129,7 @@ SurfaceLayer loadInterface(int3 coord) {
             layer.rough=max(0.08,value.w);
         }
     }
-    if ((materialFeatures & (60u<<23))!=0 || (additionalMaterialFeatures&512u)!=0) {
+    if ((materialLayoutFeatures & (60u<<23))!=0 || (additionalMaterialFeatures&512u)!=0) {
         layer.iridescence=unpackInterference(reflectanceImage.Load(coord).zw);
         layer.sheen=opticalValue(clearcoatImage.Load(coord).zw);
         uint4 sampled=opticalImage.Load(coord);

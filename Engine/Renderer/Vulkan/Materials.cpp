@@ -92,12 +92,35 @@ void uploadRows(const Device& device, VkCommandBuffer cmd, VkBuffer staging, VkI
     }
 }
 
+// Both prefetch and live edits can start and end inside an atlas row.
+// At most three regions cover a partial row, complete rows and a tail.
+void copyNativeCells(VkCommandBuffer cmd,VkBuffer staging,VkImage image,VkDeviceSize from,
+                     uint32_t page,uint32_t start,uint32_t count) {
+    constexpr auto side=NativeTexturePlan::side;
+    VkBufferImageCopy regions[3]{};
+    uint32_t n=0;
+    while (count) {
+        const auto x=start%side;
+        const auto width=std::min(count,side-x);
+        const auto height=width==side ? count/side : 1u;
+        auto& copy=regions[n++];
+        copy.bufferOffset=from;
+        copy.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,page,1};
+        copy.imageOffset={int32_t(x),int32_t(start/side),0};
+        copy.imageExtent={width,height,1};
+        count-=width*height;
+        start+=width*height;
+        from+=4ull*width*height;
+    }
+    vkCmdCopyBufferToImage(cmd,staging,image,copyDest,n,regions);
+}
+
 // Native mip levels live in a linear sequence of RGBA8 cells. A chain
 // may share the first and last row with unrelated images, including a
 // second chain patched in the same submission. Copy only its own cells.
 void uploadNativeRange(const Device& device,VkCommandBuffer cmd,VkBuffer staging,VkImage image,
                        VkDeviceSize from,uint64_t first,size_t bytes) {
-    constexpr auto side=NativeTexturePlan::side, cells=NativeTexturePlan::pageTexels;
+    constexpr auto cells=NativeTexturePlan::pageTexels;
     constexpr auto read=VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
     uint64_t remaining=bytes/4;
     while (remaining) {
@@ -105,22 +128,11 @@ void uploadNativeRange(const Device& device,VkCommandBuffer cmd,VkBuffer staging
         const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT,0,1,page,1};
         barrier(cmd,image,range,sampled,readers(device)|transferStage,read|copyWrite,
                 copyDest,transferStage,copyWrite);
-        auto count=uint32_t(std::min(remaining,cells-first%cells));
+        const auto count=uint32_t(std::min(remaining,cells-first%cells));
+        copyNativeCells(cmd,staging,image,from,page,uint32_t(first%cells),count);
         remaining-=count;
-        while (count) {
-            const auto x=uint32_t(first%side);
-            const auto width=std::min(count,side-x);
-            const auto height=width==side ? count/side : 1u;
-            VkBufferImageCopy copy{};
-            copy.bufferOffset=from;
-            copy.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,page,1};
-            copy.imageOffset={int32_t(x),int32_t((first%cells)/side),0};
-            copy.imageExtent={width,height,1};
-            vkCmdCopyBufferToImage(cmd,staging,image,copyDest,1,&copy);
-            count-=width*height;
-            first+=width*height;
-            from+=4ull*width*height;
-        }
+        first+=count;
+        from+=4ull*count;
         barrier(cmd,image,range,copyDest,transferStage,copyWrite,sampled,readers(device),read);
     }
 }
@@ -569,6 +581,10 @@ void Materials::retirePatch(bool wait) {
     pending.reset();
 }
 
+bool Materials::combineTransmission(uint32_t layer,bool dualSource) const noexcept {
+    return NativeTexturePlan::combineTransmission(nativeRows,layer,dualSource);
+}
+
 void Materials::replace(std::span<const TexturePatch> patches) {
     if (patches.empty() || stream || !layerCount)
         throw std::invalid_argument("Texture replacement requires nonempty resident layers");
@@ -650,13 +666,14 @@ void Materials::replace(std::span<const TexturePatch> patches) {
             if (map.index<first || map.index>=source.images.size() || !referenced[map.index] ||
                 map.pixels.size()!=source.images[map.index].mipBytes() || map.pixels.size()>SIZE_MAX-bytes)
                 throw std::invalid_argument("Invalid or duplicate native mip chain");
+            first=map.index+1;
+            if (nativeUsage==NativeUsage::DirectoryOnly) continue;
             const auto& input=source.images[map.index];
             const unsigned bank=input.srgb && !input.wide ? 1u : 0u;
             const auto cell=uint64_t(rows[plan->offsets[map.index+1]].z)*input.cells();
             const auto capacity=uint64_t(nativePages[bank])*NativeTexturePlan::pageTexels;
             if (cell>=capacity || map.pixels.size()/4>capacity-cell)
                 throw std::invalid_argument("Native mip chain exceeds the destination image");
-            first=map.index+1;
             bytes+=map.pixels.size();
         }
     } else rows=nativeRows;
@@ -690,6 +707,7 @@ void Materials::replace(std::span<const TexturePatch> patches) {
         // fences on the graphics queue also retire old descriptor readers.
         replacement=std::make_unique<Materials>(device);
         replacement->layerCount=layerCount;
+        replacement->nativeUsage=nativeUsage;
         Geometry incoming{};
         incoming.nativeTextures=edit->source;
         replacement->uploadNative(incoming,nullptr);
@@ -713,7 +731,7 @@ void Materials::replace(std::span<const TexturePatch> patches) {
         stage(patch.color,color,colorSide);
         stage(patch.surface,surface,surfaceSide);
     }
-    if (edit && !replacement) for (const auto& map:edit->images) {
+    if (edit && !replacement && nativeUsage==NativeUsage::Sampled) for (const auto& map:edit->images) {
         const auto& input=edit->source->images[map.index];
         const auto cell=uint64_t(rows[plan->offsets[map.index+1]].z)*input.cells();
         auto& target=nativeImages[input.srgb && !input.wide ? 1 : 0];
@@ -962,7 +980,7 @@ void Materials::uploadNative(const Geometry& geometry,GeometryUpload* staging) {
 
     Transfer transfer{device};
     constexpr auto side=NativeTexturePlan::side;
-    for (size_t plane=0;plane<plan.planes.size();++plane) {
+    if (nativeUsage==NativeUsage::Sampled) for (size_t plane=0;plane<plan.planes.size();++plane) {
         const auto& pages=plan.planes[plane];
         if (!pages->count()) continue;
         auto& image=nativeImages[plane];
@@ -970,10 +988,32 @@ void Materials::uploadNative(const Geometry& geometry,GeometryUpload* staging) {
         const auto format=plane ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
         transfer.create(image,side,side,1,pages->count(),format,VK_IMAGE_VIEW_TYPE_2D_ARRAY);
         for (uint32_t page=0;page<pages->count();++page) {
-            queueImage(batch,device,image.handle,0,page,side,side,4,
-                [pages,page,owner=geometry.nativeTextures](const Geometry& input) {
+            // The page width is an implementation detail. A small texture
+            // must not force a full 4 KiB row into a smaller frame budget.
+            constexpr auto cells=NativeTexturePlan::pageTexels;
+            const auto bytes=4*std::min<uint64_t>(cells,pages->texels-uint64_t(page)*cells);
+            batch.copy(bytes,4,4,
+                [pages,page,bytes,owner=geometry.nativeTextures](const Geometry& input) {
                     if (input.nativeTextures!=owner) throw std::invalid_argument("Native image changed during upload");
-                    return pages->read(*owner,page);
+                    return pages->read(*owner,page).first(size_t(bytes));
+                },
+                [handle=image.handle,page,bytes,use=readers(device)](VkCommandBuffer cmd,VkBuffer staging,
+                        uint64_t offset,uint64_t first,uint64_t size) {
+                    const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT,0,1,page,1};
+                    if (!first) {
+                        barrier(cmd,handle,range,VK_IMAGE_LAYOUT_UNDEFINED,0,0,copyDest,transferStage,copyWrite);
+                        // Preserve the zero-filled suffix without sending
+                        // unused padding through the staging buffer.
+                        if (bytes<4ull*NativeTexturePlan::pageTexels) {
+                            constexpr VkClearColorValue zero{};
+                            vkCmdClearColorImage(cmd,handle,copyDest,&zero,1,&range);
+                            barrier(cmd,handle,range,copyDest,transferStage,copyWrite,copyDest,transferStage,copyWrite);
+                        }
+                    }
+                    copyNativeCells(cmd,staging,handle,offset,page,uint32_t(first/4),uint32_t(size/4));
+                    if (first+size==bytes)
+                        barrier(cmd,handle,range,copyDest,transferStage,copyWrite,sampled,use,
+                                VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
                 });
         }
     }
@@ -1035,7 +1075,9 @@ uint64_t Materials::prepareLayers(const Geometry& geometry, uint64_t byteLimit) 
 }
 
 void Materials::init(PipelineBatch& batch, const Geometry& geometry, bool atmosphere, bool clouds, bool sunMap,
-                     std::shared_ptr<LightingMaps> reuse, VoxelLighting* voxels, bool liveEffects,GeometryUpload* staging) {
+                     std::shared_ptr<LightingMaps> reuse, VoxelLighting* voxels, bool liveEffects,GeometryUpload* staging,
+                     NativeUsage usage) {
+    nativeUsage=usage;
     describe(geometry);
     collectLayers(true);
     uploadVertexColors(geometry,staging);

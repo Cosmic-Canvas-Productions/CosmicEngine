@@ -11,6 +11,7 @@
 #include <fstream>
 #include <iostream>
 #include <random>
+#include <source_location>
 #include <stdexcept>
 #include <vector>
 
@@ -37,10 +38,10 @@ struct Files {
         return pathToUtf8(dest);
     }
 };
-template<class Failure> void reject(auto&& f) {
+template<class Failure> void reject(auto&& f,std::source_location source=std::source_location::current()) {
     try {f();}
     catch(const Failure&) {return;}
-    throw std::runtime_error("A film failure was not reported");
+    throw std::runtime_error(std::format("Expected a film rejection at {}:{}",source.file_name(),source.line()));
 }
 uint32_t pattern(unsigned i,unsigned frame) {
     return 0x80000000u | ((i*104729u)^(frame*5492411u));
@@ -125,10 +126,15 @@ void exercise() {
         FilmWriter writer(test,width,height,count);
         if (!i) { pixels(writer.pixels(),1); writer.submit(1); }
     }
+    // The recorder supports a day of 120 Hz ticks. Check each sample
+    // interval through validation alone, without generating a day's PNGs.
+    constexpr uint32_t day=24u*60*60*120;
     for (uint32_t step=1;step<=5;++step) {
         test.step=step;
-        test.validate(width,height,(65536+step-1)/step);
-        reject<std::invalid_argument>([&]{test.validate(width,height,(65536+step-1)/step+1);});
+        test.validate(width,height,65537);
+        test.validate(width,height,day/step);
+        reject<std::invalid_argument>([&]{test.validate(width,height,day/step+1);});
+        reject<std::invalid_argument>([&]{test.validate(width,height,0);});
     }
     for (auto bad:{FilmSettings{nullptr,2,1,exact,1},FilmSettings{"",1,1,exact,1},
                    FilmSettings{empty.c_str(),0,1,exact,1},FilmSettings{empty.c_str(),6,1,exact,1},

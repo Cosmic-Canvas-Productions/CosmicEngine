@@ -95,7 +95,7 @@ world->setTransform(player, playerTransform);
 if (renderer.render(view, *world)) view.cut = false;
 ```
 
-[Gallery.cpp](../Samples/Lightwell/Gallery.cpp) builds an entire scene this way, including a real emissive mesh. Use `Renderer::info()` to inspect the selected device, path, ray backend, GI, samples, limits, timestamps and presentation-independent features. `presentMode()` gives the actual presentation mode. `sceneStats()` gives the last submitted path and upload work. `memoryStats()` reports active and reserved memory separately.
+[Gallery.cpp](../Samples/Lightwell/Gallery.cpp) builds an entire scene this way, including a real emissive mesh. Use `Renderer::info()` to inspect the selected device, path, ray backend, GI, samples, limits, timestamps and presentation-independent features. `presentMode()` gives the actual presentation mode. `sceneStats()` gives the last submitted path and upload work. For a live overlay, `memorySummary()` returns the primary raster size, active allocation bytes and transient image bytes. `memoryStats()` adds per-heap active and reserved memory, driver budget information when available and named attachments.
 
 ## Connecting a scene module
 
@@ -129,6 +129,21 @@ Call `resize()` after the pixel size changes. The next frame checks the drawable
 The [presentation code](../Engine/Renderer/Vulkan/Presentation.cpp) accepts a suboptimal image and requests a new swapchain. An out-of-date image needs a retry. If [acquisition](https://docs.vulkan.org/refpages/latest/refpages/source/vkAcquireNextImageKHR.html), [presentation](https://docs.vulkan.org/refpages/latest/refpages/source/vkQueuePresentKHR.html) or a swapchain query reports a lost surface, the next window frame drains outstanding GPU work, removes the swapchain and reconnects to the same SDL window. The [replacement](../Engine/Renderer/Vulkan/Device.cpp) checks presentation support on the current graphics queue. Failure to create the SDL surface or reuse the queue raises an exception. A new window or another physical device requires a new renderer.
 
 Use `recreateSurface()` to explicitly request the same recovery path. Multiple requests before a window frame count once. Inspect `info().surfaceReconnects` for native replacements, `surfaceRevision` for swapchains and `targetRevision` for primary working images. An unchanged extent and display format allow temporal history to continue. Test this in [Lightwell](../Samples/Lightwell/Main.cpp) with `--smoke`. Tests use real surface replacements and synthetic error codes. Loss of the physical device is a separate failure.
+
+## Diagnosing Vulkan pipeline and gather costs
+
+The Player and its `--authored` capture mode accept two independent diagnostic options.
+
+- `--serial-pipelines` runs each pipeline compilation batch on a single worker. Use identical input, renderer settings and cache state to compare startup against the default parallel schedule.
+- `--pipeline-statistics` asks the Vulkan driver for executable statistics when supported. The names, units and number of executables depend on the driver. This flag can change compilation cost and cache hits. Leave it off for ordinary startup and pacing comparisons.
+
+On queues with timestamp support, `--pipeline-statistics` also reports `Gather intervals (ms)` for the first region of each grouped gather submission. This works independently of executable statistics. Match the submission number to the trace and check the printed region against the full raster extent. Large views can span multiple regions. Classification includes counter setup. Each subsequent interval includes the preceding synchronization. The [pass profiler](../Engine/Renderer/Vulkan/PassProfiler.cpp) reads the detail markers after the existing frame fence. The normal `cosmic.gather` time already includes this work. Keep the detail intervals separate from frame totals.
+
+For the Lit deferred path, the flag also prints `Lighting intervals (ms)` per submission. The [lighting markers](../Engine/Renderer/Vulkan/LightingMarkers.hpp) split the existing `cosmic.lighting` duration into full-screen lighting and setup, unordered overlays, sorted alpha, RGB transmission, rough backdrop copies, dielectric panes and any unclassified tail. Consecutive draws of the same kind share one interval. The 32nd transition assigns the remaining time to `other`. Each interval includes neighboring setup and synchronization. Timestamp writes can affect overlap. Never add these intervals to the parent time.
+
+The same flag prints `Gather counters` after the last stage of that region. In the [standard shader](../Engine/Renderer/Standard/GroupedGather.slang), `baseFront` and `layeredFront` count front-list entries. `baseBack` and `layeredBack` include any retries appended by the broad and sheet passes. `filmRetry` and `baseRetry` count narrow-pass retries sent to the full integrators. Packs without a sharp base pass use a five-word header and omit `baseRetry`. When the sharp pass runs and `baseBack` is nonzero, divide `baseRetry` by `baseBack` for its retry fraction. Paired sheets can appear in both lists. Adding all counts would overstate the pixel count. The fenced counter copy follows the last stage marker and adds work to the overall diagnostic frame.
+
+With both options enabled on a device with heap-budget support, each startup job logs its label, job index, submitted shader bytes, and the local usage, budget and allocator reserve before and after the call. A driver can delay releasing memory. These estimates show when usage changed and do not identify an allocation's owner. Compare ordinary traces using the `beforePipelines` and `afterPipelines` samples. See the [1080p measurements](PerformanceArchitectureReport.md).
 
 ## Measuring presentation timing
 

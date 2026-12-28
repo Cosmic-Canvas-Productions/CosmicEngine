@@ -114,6 +114,8 @@ internal static unsafe partial class Program
                 case "--render-scale": resolution=ParseRenderScale(Value()); break;
                 case "--gi": flags|=ParseGi(Value()); break;
                 case "--diagnostics": flags|=Mode.Diagnostics; break;
+                case "--pipeline-statistics": flags|=Mode.PipelineStatistics; break;
+                case "--serial-pipelines": flags|=Mode.SerialPipelines; break;
                 default: throw new ArgumentException($"Unsupported authored capture option {key}");
             }
         }

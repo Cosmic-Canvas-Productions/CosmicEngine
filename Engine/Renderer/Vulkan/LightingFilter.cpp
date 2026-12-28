@@ -101,23 +101,44 @@ void LightingFilter::init(Device& device, PipelineBatch& batch, VkPipelineLayout
     for (size_t i = queue ? 1u : 0u; i < pipelines.size(); ++i)
         add(pipelines[i],FilterStep(i),code[i],names[i]);
     thinSheets = device.thinSheets;
-    if (!queue) add(gatherFilm,FilterStep::Gather,shaders.gatherFilm,"gatherFilm");
-    if (!shaders.gatherDirect.empty())
-        add(gatherDirectFilm,FilterStep::Direct,shaders.gatherDirectFilm,"directLightFilm",true);
+    if (!queue && !shaders.gatherFilm.empty()) {
+        if (thinSheets) add(gatherFilm,FilterStep::Gather,shaders.gatherFilm,"gatherFilm");
+        else gatherFilm.defer(shaders.gatherFilm,profile.has_value());
+    }
+    if (!shaders.gatherDirect.empty() && !shaders.gatherDirectFilm.empty()) {
+        if (thinSheets) add(gatherDirectFilm,FilterStep::Direct,shaders.gatherDirectFilm,"directLightFilm",true);
+        else gatherDirectFilm.defer(shaders.gatherDirectFilm,profile.has_value());
+    }
 }
 
-void LightingFilter::prepare(Device& device, VkPipelineLayout layout, bool fullMaterials) {
-    if (specialized && fullMaterials) {
-        if (queue) queue.expand(device);
-        const auto expand=[&](GatherProgram& program,std::span<const VkFormat> formats) {
-            program.expand([&](auto code) {
-                return device.pipeline(layout,hdrFormat,{fullscreenVS,code},Raster::Display,formats);
+void LightingFilter::prepare(Device& device, VkPipelineLayout layout, bool fullMaterials, bool wet, unsigned workers) {
+    const bool full=specialized && fullMaterials;
+    if (full || wet) {
+        PipelineBatch batch(device);
+        const auto profile=full ? std::nullopt : specialized;
+        const bool layered=thinSheets || wet;
+        if (queue) queue.prepare(batch,profile,full,layered,wet);
+        const auto prepare=[&](GatherProgram& program,std::span<const VkFormat> formats,std::string_view name) {
+            program.prepare(full,[&](VkPipeline& target,auto code) {
+                batch.graphics(target,layout,hdrFormat,{fullscreenVS,code},Raster::Display,formats,
+                               name,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,profile);
             });
         };
-        for (auto step:{FilterStep::Gather,FilterStep::Direct})
-            expand(pipelines[size_t(step)],filterFormats(step,split()));
-        expand(gatherFilm,filterFormats(FilterStep::Gather,split()));
-        expand(gatherDirectFilm,{});
+        if (full) {
+            prepare(pipelines[size_t(FilterStep::Gather)],filterFormats(FilterStep::Gather,split()),"gather");
+            prepare(pipelines[size_t(FilterStep::Direct)],filterFormats(FilterStep::Direct,split()),"directLight");
+        }
+        if (layered) {
+            prepare(gatherFilm,filterFormats(FilterStep::Gather,split()),"gatherFilm");
+            prepare(gatherDirectFilm,{},"directLightFilm");
+        }
+        if (!batch.empty()) {
+            batch.finish(workers,false);
+            if (queue) queue.compiled();
+            for (auto& program:pipelines) program.compiled();
+            gatherFilm.compiled();
+            gatherDirectFilm.compiled();
+        }
     }
     if (report && loggedFull!=fullMaterials) {
         const bool narrow=specialized && !fullMaterials;
@@ -131,10 +152,11 @@ void LightingFilter::prepare(Device& device, VkPipelineLayout layout, bool fullM
 
 void LightingFilter::record(VkCommandBuffer cmd, FilterStep step, VkPipelineLayout layout, VkExtent2D extent,
                             const LightTargets& targets, const glm::mat4& camera, const View& view,
-                            std::span<const VkDescriptorSet> sets, VkBuffer work, uint32_t sunCells, bool fullMaterials) const {
+                            std::span<const VkDescriptorSet> sets, VkBuffer work, uint32_t sunCells, bool fullMaterials,
+                            PassProfiler* detail) const {
     const bool layers = thinSheets || view.lighting.film.coverage > 0;
     if (queue && step == FilterStep::Gather) {
-        queue.record(cmd,extent,work,camera,view,sets,layers,fullMaterials);
+        queue.record(cmd,extent,work,camera,view,sets,layers,fullMaterials,detail);
         return;
     }
     // The full-screen direct shader uses the draw's material word for

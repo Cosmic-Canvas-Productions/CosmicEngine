@@ -3,6 +3,9 @@
 
 #include <algorithm>
 #include <bit>
+#include <ranges>
+#include <type_traits>
+#include <unordered_set>
 #include <utility>
 
 namespace cosmic::content::detail {
@@ -57,7 +60,7 @@ template<class T> struct Group {
     // Dense local slots are allocated by the first selected logical asset,
     // even when a page's original owner does not occur in this document.
     uint32_t plan(std::span<const uint8_t> selected, std::span<const scene::Asset> keys,
-                  std::span<const uint32_t> pages, size_t count) {
+                  const auto& pages, size_t count) {
         owners.assign(count,none);
         assets.reserve(std::ranges::count(selected,uint8_t(1)));
         uint32_t next=0;
@@ -575,6 +578,73 @@ struct StreamSelection {
 } // namespace cosmic::content::detail
 
 namespace cosmic::content {
+SceneAssets::Selection::Selection(LibraryPtr library,const scene::Document& document) : source(std::move(library)) {
+    if (!source) throw std::invalid_argument("Scene asset selection requires a library");
+    wanted=detail::selectAssets(document,source->catalog(),{});
+}
+
+void SceneAssets::Selection::retain(const Selection& previous,const Limits& limits) {
+    if (source!=previous.source || wanted.size()!=previous.wanted.size())
+        throw std::invalid_argument("Cannot retain scene bindings from another library");
+    const auto detail=limits.textures.detailBytes;
+    if (limits.uploadBytes!=UINT64_MAX || limits.gpuBytes ||
+        (detail && detail!=UINT64_MAX)) return;
+    // Every rig has a solver limit, even with no active controller.
+    // CharacterMotion::estimateBinding reserves all rig material targets
+    // independently of the selected layers. Only retain those layers
+    // under a solver cap when the mesh set (skins and morphs) is unchanged.
+    const auto meshes=source->meshes().size();
+    if (limits.solverBytes!=UINT64_MAX &&
+        !std::ranges::equal(std::span(wanted).first(meshes),std::span(previous.wanted).first(meshes))) return;
+    // History alone can push an otherwise resident document into the
+    // adaptive streaming path. It must be possible to transfer a full row.
+    if (!detail && limits.textures.bytesPerFrame<4ull*source->textureSize()) return;
+    for (size_t i=0;i<wanted.size();++i) wanted[i]|=previous.wanted[i];
+}
+
+SceneAssets::SceneAssets(Selection selected) : active(std::move(selected)) {
+    const auto& source=*library();
+    const auto entries=source.catalog().entries();
+    const std::span<const uint8_t> wanted(active.wanted);
+    // As with an indexed level, an alias may be the only selected user
+    // of a physical page. Include its own bindings and the owner's data.
+    auto gather=[&]<class T>(std::span<const T> items,size_t first,uint32_t streams,
+                              std::vector<T>& output) {
+        detail::Group<T> group;
+        const auto pages=items | std::views::transform([](const T& item){return item.storage.slot;});
+        const auto count=group.plan(wanted.subspan(first,items.size()),entries.subspan(first,items.size()),pages,streams);
+        size_t local{};
+        for (size_t i=0;i<items.size();++i) if (wanted[first+i]) {
+            auto& item=group.assets[local++];
+            detail::share(item,items[items[i].storage.owner]);
+            if constexpr (std::is_same_v<T,Mesh>) item.materials=items[i].materials;
+        }
+        output=std::move(group.assets);
+        return count;
+    };
+    totals.geometryStreams=gather(source.meshes(),0,source.stats().geometryStreams,shapes);
+    totals.pixelStreams=gather(source.materials(),source.meshes().size(),source.stats().pixelStreams,layers);
+    for (size_t i=0;i<shapes.size();++i)
+        if (shapes[i].storage.owner==i) totals.residentBytes+=shapes[i].cookedBytes();
+    std::unordered_set<const uint8_t*> images;
+    for (size_t i=0;i<layers.size();++i) if (layers[i].storage.owner==i) {
+        const auto& pixels=*layers[i].data;
+        totals.residentBytes+=pixels.workingBytes();
+        for (const auto& map:pixels.native.maps)
+            if (!map.encoded.empty() && images.insert(map.encoded.data()).second)
+                totals.residentBytes+=map.encoded.size();
+    }
+    totals.reusedBytes=totals.residentBytes;
+    totals.reusedMeshes=totals.geometryStreams;
+    totals.reusedLayers=totals.pixelStreams;
+}
+
+bool SceneAssets::sameLayout(const SceneAssets& other) const noexcept {
+    return std::ranges::equal(shapes,other.shapes,[](const Mesh& a,const Mesh& b) {
+        return a.id==b.id && a.materials==b.materials;
+    }) && std::ranges::equal(layers,other.layers,{},&Material::id,&Material::id);
+}
+
 PayloadLimitExceeded::PayloadLimitExceeded(uint64_t used, uint64_t extra, uint64_t maximum)
     : std::runtime_error("Content payload limit exceeded. Active "+std::to_string(used)+
                          ", requested "+std::to_string(extra)+", limit "+std::to_string(maximum)+" bytes"),

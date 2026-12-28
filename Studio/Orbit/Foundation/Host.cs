@@ -257,8 +257,9 @@ internal sealed unsafe partial class Display : IDisposable
         alternate.Invalidate();
     }
 
-    internal void Sync(Project project, DisplayRequest request, CancellationToken stop = default,
-                       DragPose gesture = default,bool gameView=true)
+    internal bool Sync(Project project, DisplayRequest request, CancellationToken stop = default,
+                       DragPose gesture = default,bool gameView=true,Revision? editRevision=null,bool live=false,
+                       RenderQueue.Channel? job=null)
     {
         ObjectDisposedException.ThrowIf(view == 0,this);
         storage.Invalidate();
@@ -266,20 +267,35 @@ internal sealed unsafe partial class Display : IDisposable
         uiWidth=(int)request.Width;
         uiHeight=(int)request.Height;
         showUI=gameView && (request.Flags&DisplayRequest.Free)==0;
-        for (int attempt = 0; attempt < 4; ++attempt)
+        for (int attempt = 0;; ++attempt)
         {
             stop.ThrowIfCancellationRequested();
+            if (job?.Superseded==true || editRevision!=null && project.State.Revision!=editRevision) return false;
             nint source;
             timeline=project;
             try { source=project.WithAnimationHandle(publish); }
             finally { timeline=null; }
-            if (source == 0) return;
+            if (source == 0) return editRevision==null || project.State.Revision==editRevision;
             // A rebuild can replace the whole native renderer.
             alternate.Invalidate();
-            try { Native.Check(Host.cosmic_view_build(view,source,request.Width,request.Height)); }
+            try
+            {
+                // A tab can disappear or its camera can change while the
+                // project gate is held, without changing the edit revision.
+                // Only skip when every reader of this publication withdrew.
+                if (job?.Superseded==true || editRevision!=null && project.State.Revision!=editRevision) return false;
+                // Always check the publication after the fourth build. A live
+                // simulation may still have reached new bindings in that time.
+                // Yield its place in the queue before preparing the latest ones.
+                if (attempt==4)
+                {
+                    if (live) return false;
+                    throw new InvalidOperationException("Assets changed repeatedly during viewport preparation");
+                }
+                Native.Check(Host.cosmic_view_build(view,source,request.Width,request.Height));
+            }
             finally { Host.cosmic_view_release(source); }
         }
-        throw new InvalidOperationException("Assets changed repeatedly during viewport preparation");
     }
 
     internal DisplayFrame Draw(DisplayRequest request, Span<uint> pixels)

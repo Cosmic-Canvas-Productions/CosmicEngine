@@ -102,7 +102,7 @@ internal sealed partial class WorldView
             epoch=++CameraVersion;
             ResetPicks();
             cut=dirty=true;
-            Failed=false;
+            ClearFailure();
         }
         ShowPaths();
         Schedule();

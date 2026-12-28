@@ -28,7 +28,7 @@ internal sealed class RenderQueue : IDisposable
             if (Busy || Retired || !OwnsDisplay || Waiting!=null || Request.Camera!=camera ||
                 Frame.Stamp!=before || Request.World!=before || Request.PrepareOnly ||
                 Request.Gesture.Object!=0 || Request.Pose!=null || Request.Lighting!=null ||
-                Request.Design!=null || Request.Probe!=null && !Request.InspectOnly) return false;
+                Request.Design!=null || Request.Particles!=null || Request.Probe!=null && !Request.InspectOnly) return false;
             selectedSource??=before;
             Frame=Frame with {Stamp=after};
             Request=Request with {World=after};
@@ -46,6 +46,7 @@ internal sealed class RenderQueue : IDisposable
         // every change. The displayed stamp identifies the actual
         // publication, even if a newer edit won while Sync was queued.
         internal ulong[]? Filter;
+        internal bool Borrowed;
         internal Submission Request;
         internal double DrawMs;
         internal uint Style;
@@ -60,13 +61,82 @@ internal sealed class RenderQueue : IDisposable
         internal bool OwnsDisplay;
         internal Channel? TakeFrom;
         internal Channel? Waiting;
+        // A tab can be hidden again in the very turn that borrowed a
+        // renderer. Allow its first use to survive one expiry while a
+        // different view is being prepared. Play and ordinary idle views
+        // never extend this lifetime. Both methods run on the UI thread.
+        private bool unusedTransfer;
+        internal void ReserveFrom(Channel donor)
+        {
+            donor.OwnsDisplay=false;
+            TakeFrom=donor;
+            unusedTransfer=Request.Refresh==RefreshPolicy.Edit;
+        }
+        internal bool DeferUnusedTransfer()
+        {
+            // Borrowed is written by the worker. Read only once Complete
+            // has returned ownership to this idle channel.
+            if (Busy || Retired || !OwnsDisplay || !unusedTransfer || !Borrowed) return false;
+            unusedTransfer=false;
+            return true;
+        }
         internal volatile bool Retired;
+        // The UI tracks each reader separately, including the owner.
+        // The worker needs only the final decision for the entire job.
+        internal volatile bool Superseded;
+        internal bool Withdrawn {get;private set;}
+        internal Channel? SharedFrom {get;private set;}
         internal readonly List<Channel> Sharing=[];
+        internal void Begin(Submission request)
+        {
+            if (Retired || Busy) throw new InvalidOperationException("The view already owns a pending frame.");
+            Busy=true;
+            Superseded=Withdrawn=false;
+            Request=request;
+            Submitted=Stopwatch.GetTimestamp();
+        }
+        internal void ShareWith(Channel reader)
+        {
+            reader.SharedFrom=this;
+            Sharing.Add(reader);
+        }
+        internal void Withdraw()
+        {
+            Withdrawn=true;
+            var owner=SharedFrom ?? this;
+            if (!owner.Withdrawn) return;
+            foreach (var reader in owner.Sharing)
+                if (reader.SharedFrom==owner && !reader.Withdrawn) return;
+            owner.Superseded=true;
+        }
+        internal void Finish()
+        {
+            SharedFrom=null;
+            Busy=false;
+        }
+        internal void SupersedeEdit(uint? nextStyle=null)
+        {
+            if (!Busy || Request.InspectOnly) return;
+            // Preparation has no camera pixels. Keep it across layout
+            // restoration and retunes, but an obsolete backend must not
+            // fail the new view even when its world revision is unchanged.
+            if (Request.PrepareOnly)
+            {
+                if (nextStyle is uint style && !Compatible(Request.Style,style)) Withdraw();
+            }
+            else if (Request.Refresh==RefreshPolicy.Edit) Withdraw();
+        }
+        internal bool ObsoleteFailure(Revision current)=>
+            (Request.Refresh==RefreshPolicy.Edit || Request.PrepareOnly) && (Superseded || Request.World!=current);
     }
+    // Exact captures and probes retain the original publication contract.
+    // Only interactive views can request a new frame after an obsolete job.
+    internal enum RefreshPolicy { Exact, Edit, Live }
     internal readonly record struct Submission(DisplayRequest Draw,Revision World,ulong Camera,bool Game,DragPose Gesture,
         uint Style=0,bool Extend=false,ulong Sequence=0,ViewProbe? Probe=null,ulong[]? Excluded=null,
         PosePreview? Pose=null,UiFrame? Design=null,bool PrepareOnly=false,LightingPreview? Lighting=null,bool Accumulate=false,
-        bool RefreshComparison=false,bool InspectOnly=false,DragPose[]? GestureRoots=null,ParticlePreview? Particles=null)
+        bool RefreshComparison=false,bool InspectOnly=false,DragPose[]? GestureRoots=null,ParticlePreview? Particles=null,
+        RefreshPolicy Refresh=RefreshPolicy.Exact)
     {
         internal ulong[]? StableFilter => !Game && !PrepareOnly && Gesture.Object==0 &&
             Pose==null && Design==null && Lighting==null && Particles==null && Excluded is {Length:>0} ? Excluded : null;
@@ -74,7 +144,7 @@ internal sealed class RenderQueue : IDisposable
     internal readonly record struct Presentation(Submission Request,DisplayFrame Frame,DisplayPixels Pixels,
         ReadOnlyMemory<UiTarget> Targets,double DrawMs,double TotalMs,ViewStatistics Stats,bool Shared,SurfacePoint Point,
         CanvasStatistics Canvas,ViewReadings Readings,double WaitMs,double PublishMs,double DispatchMs,bool Retained,
-        FrameImage.Delivery? Images=null)
+        FrameImage.Delivery? Images=null,bool Superseded=false)
     {
         internal CameraExposure Exposure=>Readings.Exposure;
     }
@@ -83,9 +153,12 @@ internal sealed class RenderQueue : IDisposable
     private const uint QualityMask=(3u<<2) | (0x7fffu<<17);
     private const uint TimingMask=1u<<16;
     private const uint MutableStyle=QualityMask | TimingMask;
+    internal static bool Compatible(uint previous,uint requested)=>((previous^requested)&~MutableStyle)==0;
 
     private readonly List<Channel> games=[];
     private readonly List<Channel> hidden=[];
+    // UI thread only. Restore cameras and dock membership as one change.
+    internal bool RestoringLayout { get; set; }
     internal int Transfers { get; private set; }
     internal int DelayedTransfers { get; private set; }
     internal int Allocations { get; private set; }
@@ -110,11 +183,8 @@ internal sealed class RenderQueue : IDisposable
 
     internal void Submit(Channel target,Submission request,bool reuseHidden=false,bool retainDisplay=false)
     {
-        if (target.Retired || target.Busy) throw new InvalidOperationException("The view already owns a pending frame.");
-        target.Busy=true;
+        target.Begin(request);
         target.RetainDisplay=retainDisplay && request.Game && target.OwnsDisplay;
-        target.Request=request;
-        target.Submitted=Stopwatch.GetTimestamp();
         // Two path-traced views can have identical cameras but different
         // sample histories. Keep each progressive sequence on its owner.
         if (!request.InspectOnly && request.Game && (request.Draw.Flags&DisplayRequest.Reference)==0)
@@ -124,11 +194,13 @@ internal sealed class RenderQueue : IDisposable
             foreach (var other in games)
             {
                 var match=other.Request;
-                if (!other.Retired && match.Draw==request.Draw && match.World==request.World && match.Style==request.Style &&
+                if (!other.Retired && !other.Superseded && match.Draw==request.Draw &&
+                    match.World==request.World && match.Style==request.Style &&
                     match.Gesture==request.Gesture && match.GestureRoots==request.GestureRoots &&
-                    match.Design==request.Design && match.Lighting==request.Lighting)
+                    match.Design==request.Design && match.Lighting==request.Lighting && match.Particles==request.Particles &&
+                    match.Refresh==request.Refresh)
                 {
-                    other.Sharing.Add(target);
+                    other.ShareWith(target);
                     return;
                 }
             }
@@ -138,7 +210,10 @@ internal sealed class RenderQueue : IDisposable
         // outgoing frame can still be in use. Queue the new tab behind its
         // final reader rather than opening a second Vulkan renderer.
         Channel? retiring=null,retune=null;
-        if (reuseHidden && !target.OwnsDisplay)
+        // A live display that cannot accept the new shader or backend
+        // would be destroyed anyway. Look for an existing compatible one
+        // first, even when the previous image hasn't expired.
+        if (reuseHidden && (!target.OwnsDisplay || !Compatible(target.Style,request.Style)))
             for (int i=hidden.Count-1;i>=0;i--)
             {
                 var previous=hidden[i];
@@ -152,13 +227,13 @@ internal sealed class RenderQueue : IDisposable
                 if ((!previous.OwnsDisplay && !previous.Busy) || previous.Retired || previous.Waiting!=null ||
                     previous.Request.Draw.Width!=request.Draw.Width || previous.Request.Draw.Height!=request.Draw.Height)
                     continue;
-                uint changed=(previous.Busy ? previous.Request.Style : previous.Style)^request.Style;
-                if ((changed&~MutableStyle)!=0) continue;
+                uint style=previous.Busy ? previous.Request.Style : previous.Style;
+                if (!Compatible(style,request.Style)) continue;
                 if (previous.Busy) {retiring??=previous;continue;}
                 // Prefer a display with the same sample budget and scale.
                 // A compatible idle display is cheaper than loading a second
                 // device, pipeline set, scene and texture library.
-                if ((changed&QualityMask)!=0) {retune??=previous;continue;}
+                if (((style^request.Style)&QualityMask)!=0) {retune??=previous;continue;}
                 Reserve(previous,target);
                 pending.Add((target,null));
                 return;
@@ -173,8 +248,7 @@ internal sealed class RenderQueue : IDisposable
     }
     private void Reserve(Channel previous,Channel next)
     {
-        previous.OwnsDisplay=false;
-        next.TakeFrom=previous;
+        next.ReserveFrom(previous);
         ++Transfers;
     }
     internal void Release(Channel target)
@@ -182,6 +256,7 @@ internal sealed class RenderQueue : IDisposable
         hidden.Remove(target);
         target.Retired=true;
         if (!target.Busy) pending.Add((target,null));
+        else target.Withdraw();
     }
     // The UI can request only an idle, completed still. Put its readback
     // before any further draws, transfers or release on this same worker.
@@ -243,6 +318,7 @@ internal sealed class RenderQueue : IDisposable
                     {
                         channel.TakeFrom=null;
                         channel.Filter=previous.Filter=null;
+                        channel.Display?.Dispose();
                         channel.Display=previous.Display;
                         channel.Style=previous.Style;
                         previous.Display=null;
@@ -250,13 +326,32 @@ internal sealed class RenderQueue : IDisposable
                         previous.Targets=default;
                         // Force both a camera cut and transport reset even
                         // when the next tab shows the same world generation.
-                        draw=draw with {Flags=draw.Flags|DisplayRequest.Snapshot};
+                        channel.Borrowed=true;
+                        if (request.Refresh==RefreshPolicy.Edit && !channel.Superseded)
+                        {
+                            // Transfer in submission order so the donor can
+                            // immediately submit its next frame. Let the UI
+                            // finish the tab change before committing the
+                            // borrowed edit's full lighting sequence.
+                            bool owned=channel.Display!=null;
+                            Dispatch.UIThread.Post(()=>ResumeTransfer(channel,owned),DispatcherPriority.Render);
+                            continue;
+                        }
                     }
+                    // Settle any transfer first. A superseded shading change
+                    // should not destroy the warm renderer it would replace.
+                    if (channel.Superseded)
+                    {
+                        Skip(channel);
+                        continue;
+                    }
+                    // Skipped jobs never consume the donor's history reset.
+                    if (channel.Borrowed) draw=draw with {Flags=draw.Flags|DisplayRequest.Snapshot};
                     if (channel.Style!=request.Style)
                     {
                         channel.Filter=null;
                         uint changed=channel.Style^request.Style;
-                        if (channel.Display is {} current && (changed&~MutableStyle)==0 &&
+                        if (channel.Display is {} current && Compatible(channel.Style,request.Style) &&
                             ((changed&QualityMask)==0 || current.TryQuality(request.Style)))
                         {
                             if ((changed&TimingMask)!=0) current.Timings((request.Style&TimingMask)!=0);
@@ -282,8 +377,18 @@ internal sealed class RenderQueue : IDisposable
                     bool reuse=refine || filter!=null && ReferenceEquals(filter,channel.Filter) &&
                         channel.Frame.Stamp==request.World;
                     channel.Filter=null;
-                    if (!reuse) display.Sync(session.Project,request,stop.Token);
-                    if (stop.IsCancellationRequested) break;
+                    // A placement or import can invalidate a queued publication.
+                    // Release the normal readers and reservations in Complete;
+                    // drawing a stale result just blocks the replacement frame.
+                    if ((!reuse && !display.Sync(session.Project,channel,stop.Token)) || channel.Superseded)
+                    {
+                        channel.Frame=default;
+                        Skip(channel);
+                        continue;
+                    }
+                    // Drain any queued reference exports through the
+                    // cancellation branch above before releasing displays.
+                    if (stop.IsCancellationRequested) continue;
                     channel.Published=Stopwatch.GetTimestamp();
                     if (request.PrepareOnly)
                     {
@@ -294,6 +399,7 @@ internal sealed class RenderQueue : IDisposable
                     if (request.Particles is {} particles) display.PreviewParticles(particles);
                     if (!reuse && request.Excluded is {Length:>0} mask && !request.Game) display.Exclude(mask);
                     channel.CompleteDraw(display.DrawMapped(draw,out channel.Pixels),reuse);
+                    channel.Borrowed=false;
                     if (!refine && channel.Frame.Errors==0 && channel.Frame.Stamp==request.World)
                         channel.Filter=filter;
                     ReadSelection(channel,display,request);
@@ -329,11 +435,34 @@ internal sealed class RenderQueue : IDisposable
         }
     }
 
-    private void Complete(Channel channel,Exception? failure)
+    private void ResumeTransfer(Channel channel,bool owned)
     {
         if (stop.IsCancellationRequested) return;
-        channel.OwnsDisplay=failure==null;
+        // A retired owner can still have a visible shared reader.
+        if (channel.Superseded)
+            Complete(channel,null,superseded:true,owned:owned);
+        else pending.Add((channel,null));
+    }
+
+    private void Skip(Channel channel)
+    {
+        bool owned=channel.Display!=null;
+        Dispatch.UIThread.Post(()=>Complete(channel,null,superseded:true,owned:owned),DispatcherPriority.Render);
+    }
+
+    private void Complete(Channel channel,Exception? failure,bool superseded=false,bool owned=true)
+    {
+        if (stop.IsCancellationRequested) return;
+        channel.OwnsDisplay=failure==null && owned;
         if (channel.Request.Game) games.Remove(channel);
+        if (failure!=null && channel.ObsoleteFailure(session.Project.State.Revision))
+        {
+            // The worker has already disposed the broken display. Retry the
+            // replacement edit once through the normal submission path. A
+            // failure at the current revision still reaches the error UI.
+            Console.Error.WriteLine($"Discarded obsolete viewport request: {failure}");
+            superseded=true;
+        }
         // Do not retain native pixels in the shared image. A view may
         // close during delivery or start rendering the next tick.
         using var images=channel.Sharing.Count==0 ? null : new FrameImage.Delivery();
@@ -346,10 +475,15 @@ internal sealed class RenderQueue : IDisposable
             var request=reader.Request;
             var next=reader.Waiting;
             reader.Waiting=null;
-            reader.Busy=false;
+            reader.Finish();
             try
             {
                 if (reader.Retired) {request.Probe?.Stale();pending.Add((reader,null));return;}
+                if (superseded || reader.Withdrawn)
+                {
+                    reader.Presented(default(Presentation) with {Request=request,Superseded=true});
+                    return;
+                }
                 if (failure!=null) throw failure;
                 if (channel.Frame.Errors!=0) throw new InvalidOperationException("Vulkan validation failed.");
                 var now=Stopwatch.GetTimestamp();
@@ -370,8 +504,9 @@ internal sealed class RenderQueue : IDisposable
                 // another frame during delivery. In that case leave it alone.
                 if (next!=null && !stop.IsCancellationRequested)
                 {
-                    if (failure==null && reader.OwnsDisplay && !reader.Retired && !reader.Busy && hidden.Contains(reader) &&
-                        ((reader.Style^next.Request.Style)&~MutableStyle)==0)
+                    if (!next.Superseded && failure==null && reader.OwnsDisplay &&
+                        !reader.Retired && !reader.Busy && hidden.Contains(reader) &&
+                        Compatible(reader.Style,next.Request.Style))
                     {
                         Reserve(reader,next);
                         ++DelayedTransfers;

@@ -1271,6 +1271,11 @@ const CharacterPart* CharacterMotion::part(scene::AssetId mesh) const noexcept {
 }
 
 CharacterEstimate CharacterMotion::estimate(std::span<const Mesh> shapes,uint64_t payloadBytes,uint32_t slots) const {
+    return estimateBinding(shapes,payloadBytes,slots,true);
+}
+
+CharacterEstimate CharacterMotion::estimateBinding(std::span<const Mesh> shapes,uint64_t payloadBytes,
+                                                   uint32_t slots,bool requireTarget) const {
     if (!slots || slots>4096) throw std::invalid_argument("Expected between one and 4096 animation slots");
     CharacterEstimate total{payloadBytes,rig().poseBytes()*slots};
     // The animation budget is available before indexed texture payloads
@@ -1337,7 +1342,8 @@ CharacterEstimate CharacterMotion::estimate(std::span<const Mesh> shapes,uint64_
         skinRows+=uint64_t(upload.rows)*slots;
         charge(uint64_t(upload.extraWords)*16*slots);
     }
-    if (!sequence && nodeTracks().empty()) throw std::invalid_argument("The selected level has no animation targets");
+    if (requireTarget && !sequence && nodeTracks().empty())
+        throw std::invalid_argument("The selected level has no animation targets");
     if (bindTangents) charge(skinRows*sizeof(glm::vec4));
     if (total.vertices>UINT32_MAX || total.indices>UINT32_MAX || total.sections>1'048'576)
         throw std::length_error("Character batch exceeds geometry limits");

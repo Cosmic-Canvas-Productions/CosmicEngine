@@ -1,13 +1,18 @@
 #include "PipelineBatch.hpp"
 #include "PipelineBlob.hpp"
 #include "PipelineProbe.hpp"
+#include "HeapStats.hpp"
 
 #include <algorithm>
 #include <Core/JobScheduler.hpp>
 #include <Core/Telemetry.hpp>
+#include <Renderer/Standard/Programs.hpp>
 #include <chrono>
+#include <exception>
 #include <iostream>
+#include <mutex>
 #include <stdexcept>
+#include <syncstream>
 #include <thread>
 
 namespace cosmic::vk {
@@ -22,6 +27,35 @@ Probe* Observe::active() noexcept { return sink; }
 } // namespace pipeline_jobs
 
 namespace {
+// Heap usage is a driver estimate. Sample outside the timed job, and
+// only for explicit serial diagnostics so sibling jobs cannot overlap it.
+struct HeapSample {
+    uint64_t usage{}, budget{}, reserved{};
+};
+HeapSample snapshot(const Device& device) {
+    HeapSample result;
+    visitHeapStats(device,[&](const HeapMemory& heap) {
+        if (!heap.deviceLocal) return;
+        result.usage+=heap.usage;
+        result.budget+=heap.budget;
+        result.reserved+=heap.reserved;
+    });
+    return result;
+}
+void timedJob(const Device& device, bool measure, size_t id, std::string_view label, size_t bytes, auto compile) {
+    const auto before=measure ? snapshot(device) : HeapSample{};
+    {
+        trace::Span job(trace::Kind::PipelineJob,bytes,label);
+        compile();
+    }
+    if (!measure) return;
+    const auto after=snapshot(device);
+    std::osyncstream(std::clog) << "Pipeline heap " << label << " job " << id << " bytes " << bytes
+        << " local " << before.usage << " -> " << after.usage
+        << " budget " << before.budget << " -> " << after.budget
+        << " reserved " << before.reserved << " -> " << after.reserved << '\n';
+}
+
 // Capture the inputs before calling into the driver. A completed span
 // alone cannot identify an in-flight job after a driver process fault.
 template<class Create>
@@ -50,7 +84,23 @@ unsigned pipeline_jobs::execute(std::span<Job> jobs, unsigned workers) {
     // The calling thread is a worker too, including on a serial build.
     std::stable_sort(jobs.begin(),jobs.end(),[](const Job& a, const Job& b) { return a.bytes > b.bytes; });
     JobScheduler team(count);
+    // Some drivers retain successive scratch pools while loading several
+    // traversal pipelines concurrently. Try the largest eligible job first
+    // within this same scheduler batch. A miss restores normal parallelism.
+    const auto first=count>1 ? std::find_if(jobs.begin(),jobs.end(),
+        [](const Job& job) { return bool(job.cached); }) : jobs.end();
+    std::once_flag attempt;
+    std::exception_ptr failure;
+    bool loaded=false;
     const auto result=team.parallelFor(jobs.size(),[&](size_t i,const JobContext&) {
+        if (first!=jobs.end()) {
+            std::call_once(attempt,[&] {
+                try { loaded=first->cached(); }
+                catch (...) { failure=std::current_exception(); }
+            });
+            if (failure) std::rethrow_exception(failure);
+            if (loaded && &jobs[i]==&*first) return;
+        }
         jobs[i].build();
     },JobPriority::Frame);
     if (result!=JobResult::Complete) throw std::runtime_error("Pipeline compilation stopped");
@@ -60,37 +110,81 @@ unsigned pipeline_jobs::execute(std::span<Job> jobs, unsigned workers) {
 void PipelineBatch::graphics(VkPipeline& out, VkPipelineLayout layout, VkFormat format, ShaderPair shaders,
                              Raster pass, std::span<const VkFormat> targets, std::string_view label,
                              VkPrimitiveTopology topology, std::optional<RenderProfile> fragmentProfile) {
-    const auto size = shaders.vertex.size_bytes()+shaders.fragment.size_bytes()+shaders.shadowVertex.size_bytes();
-    jobs.push_back({size,[this,&out,layout,format,shaders,pass,size,label,topology,fragmentProfile,id=jobs.size(),
-                          outputs = std::vector<VkFormat>(targets.begin(),targets.end())] {
-        static constexpr std::array names{"forward","blended","shadow","cutoutShadow","visibility","cutoutVisibility",
-            "gBuffer","resolve","lighting","overlay","display","scatter","pick","decalHistory","canvas"};
-        static_assert(names.size()==size_t(Raster::Canvas)+1);
-        const auto fallback = size_t(pass)<names.size() ? names[size_t(pass)] : "graphics";
-        const auto name=label.empty() ? fallback : label;
-        trace::Span job(trace::Kind::PipelineJob,size,name);
-        const bool depthOnly=pass==Raster::Shadow;
-        out=build(observer,id,name,false,depthOnly ? shaders.shadowVertex : shaders.vertex,
-                  depthOnly ? std::span<const uint32_t>{} : shaders.fragment,
-                  [&] { return device.pipeline(layout,format,shaders,pass,outputs,topology,
-                                               fragmentProfile ? &*fragmentProfile : nullptr); });
+    // Use the source family's cost estimate for scheduling. A smaller
+    // specialized module still compiles the same traversal loops. Charge
+    // only the submitted bytes to telemetry and identify the actual binary.
+    const auto stageBytes=[pass](const ShaderPair& stages) {
+        return pass==Raster::Shadow ? stages.shadowVertex.size_bytes() :
+                                     stages.vertex.size_bytes()+stages.fragment.size_bytes();
+    };
+    const auto estimate=stageBytes(shaders);
+    if (pass!=Raster::Shadow) {
+        const auto& effective=fragmentProfile ? *fragmentProfile : static_cast<const RenderProfile&>(device);
+        shaders.fragment=standard::detail::materialProgram(shaders.fragment,effective.nativeMaps,
+            effective.attributeFlags,effective.additionalMaterialFeatures);
+    }
+    const auto size=stageBytes(shaders);
+    static constexpr std::array names{"forward","blended","shadow","cutoutShadow","visibility","cutoutVisibility",
+        "gBuffer","resolve","lighting","overlay","display","scatter","pick","decalHistory","canvas"};
+    static_assert(names.size()==size_t(Raster::Canvas)+1);
+    const auto fallback = size_t(pass)<names.size() ? names[size_t(pass)] : "graphics";
+    if (label.empty()) label=fallback;
+    const auto create=[this,layout,format,shaders,pass,label,topology,fragmentProfile,
+                       outputs=std::vector<VkFormat>(targets.begin(),targets.end())](bool cachedOnly) {
+        return device.pipeline(layout,format,shaders,pass,outputs,topology,
+                               fragmentProfile ? &*fragmentProfile : nullptr,label,cachedOnly);
+    };
+    jobs.push_back({estimate,[this,&out,shaders,pass,size,label,create,id=jobs.size()] {
+        timedJob(device,sampleHeaps,id,label,size,[&] {
+            const bool depthOnly=pass==Raster::Shadow;
+            out=build(observer,id,label,false,depthOnly ? shaders.shadowVertex : shaders.vertex,
+                      depthOnly ? std::span<const uint32_t>{} : shaders.fragment,
+                      [&] { return create(false); });
+        });
     }});
+    // The ray overlay combines raster materials, receiver evaluation and
+    // reflection queries even when the current library has no transmission.
+    if (pass==Raster::Overlay && topology==VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST &&
+        device.rays && device.pipelineCacheControl && device.pipelines.hasArchive()) {
+        jobs.back().cached=[this,&out,size,label,create] {
+            if (observer) return false;
+            const auto context=trace::current();
+            const auto start=context.recorder ? context.recorder->start() : trace::Recorder::Start{};
+            // A successful load replaces the normal job and emits its
+            // single timing. A miss is a separate stage, never a cache hit.
+            try { out=create(true); }
+            catch (...) {
+                if (context.recorder) context.recorder->finish(start,context.ids,trace::Kind::PipelineJob,size,true,label);
+                throw;
+            }
+            if (context.recorder) context.recorder->finish(start,context.ids,
+                out ? trace::Kind::PipelineJob : trace::Kind::RenderStage,size,false,
+                out ? label : "pipelineCacheMiss");
+            return out!=VK_NULL_HANDLE;
+        };
+    }
 }
 
 void PipelineBatch::compute(VkPipeline& out, VkPipelineLayout layout, std::span<const uint32_t> shader,
                             std::string_view label, VkPipelineCreateFlags flags, std::optional<RenderProfile> profile) {
     // Keep an override private to this job. Other pipelines compile
     // concurrently using the complete library profile.
-    jobs.push_back({shader.size_bytes(),[this,&out,layout,shader,label,flags,profile,id=jobs.size()] {
-        trace::Span job(trace::Kind::PipelineJob,shader.size_bytes(),label);
-        out=build(observer,id,label,true,shader,{},[&] {
-            return device.computePipeline(layout,shader,flags,profile ? &*profile : nullptr);
+    const auto estimate=shader.size_bytes();
+    const auto& effective=profile ? *profile : static_cast<const RenderProfile&>(device);
+    shader=standard::detail::materialProgram(shader,effective.nativeMaps,
+        effective.attributeFlags,effective.additionalMaterialFeatures);
+    jobs.push_back({estimate,[this,&out,layout,shader,label,flags,profile,id=jobs.size()] {
+        timedJob(device,sampleHeaps,id,label,shader.size_bytes(),[&] {
+            out=build(observer,id,label,true,shader,{},[&] {
+                return device.computePipeline(layout,shader,flags,profile ? &*profile : nullptr,label);
+            });
         });
     }});
 }
 
-void PipelineBatch::finish(unsigned workers, bool profile) {
+void PipelineBatch::finish(unsigned workers, bool profile, bool statistics) {
     observer=pipeline_jobs::Observe::active();
+    sampleHeaps=statistics && workers==1 && device.reportsBudget();
     if (observer) {
         VkPhysicalDeviceProperties gpu{};
         vkGetPhysicalDeviceProperties(device.gpu,&gpu);

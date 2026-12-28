@@ -120,7 +120,8 @@ RayMaterial resolveRayMaterial(RayContact hit, float3 direction, float diameter,
     float3 base = color.rgb;
     alpha = color.a;
     float4 reflectance;
-    float4 maps = materialSurface(material.x, uv, tx, ty, extra,reflectance);
+    SubstrateSamples samples;
+    float4 maps = materialSurface(material.x, uv, tx, ty, extra,reflectance,samples);
     float3 n = instanceNormal(instance,a.normal) * w.x +
                instanceNormal(instance,b.normal) * w.y +
                instanceNormal(instance,c.normal) * w.z;
@@ -130,7 +131,7 @@ RayMaterial resolveRayMaterial(RayContact hit, float3 direction, float diameter,
     n = normal2 > 0 && isfinite(normal2) ? n * rsqrt(normal2) : face;
     alpha*=angularOpacity(extra,n,direction);
     if (dot(n, direction) > 0) n = -n;
-    SurfaceLayer clear = readInterface(uv,tx,ty,extra,n,dx,dy,face,-direction,packet.y);
+    SurfaceLayer clear = readInterface(uv,tx,ty,extra,n,dx,dy,face,-direction,packet.y,samples);
     if (material.y != 1) n = mappedNormal(n, dx, dy,
         textureDx(tx,extra,extra.sampling.z),textureDy(ty,extra,extra.sampling.z),maps.xy,extra.inputs.tangent);
     n = validShadingNormal(n,face,-direction);

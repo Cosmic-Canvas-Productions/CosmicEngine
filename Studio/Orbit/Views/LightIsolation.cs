@@ -75,7 +75,7 @@ internal sealed partial class WorldView
         }
         epoch=++CameraVersion;
         cut=dirty=finishLighting=true;
-        Failed=false;
+        ClearFailure();
         ResetPicks();
         Schedule();
     }

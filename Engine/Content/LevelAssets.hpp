@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Content/Library.hpp>
+#include <Content/TexturePolicy.hpp>
 #include <stdexcept>
 
 namespace cosmic::content {
@@ -18,6 +19,45 @@ struct StreamUsage {
     uint64_t residentBytes{}, reusedBytes{}, bytesRead{};
     uint32_t geometryStreams{}, pixelStreams{}, reusedMeshes{}, reusedLayers{};
     uint64_t addedBytes() const noexcept { return residentBytes-reusedBytes; }
+};
+
+// The editor already owns the full immutable library. Capture only the
+// document's dependency mask under the project lock, then assign local
+// render slots and share the selected payloads on the graphics worker.
+// Sky images remain available to live lighting previews via library().
+class SceneAssets final {
+public:
+    struct Limits {
+        uint64_t uploadBytes=UINT64_MAX,solverBytes=UINT64_MAX,gpuBytes{};
+        TexturePolicy textures{};
+        bool operator==(const Limits&) const = default;
+    };
+    class Selection {
+        friend class SceneAssets;
+        LibraryPtr source;
+        std::vector<uint8_t> wanted;
+    public:
+        Selection(LibraryPtr library,const scene::Document& document);
+        // Avoid rebuilding alternating appearances only when earlier art
+        // cannot displace the current bindings under a project budget.
+        void retain(const Selection& previous,const Limits& limits);
+        bool operator==(const Selection&) const = default;
+    };
+    explicit SceneAssets(Selection selected);
+    const Selection& selection() const noexcept { return active; }
+    const LibraryPtr& library() const noexcept { return active.source; }
+    const scene::AssetCatalog& catalog() const noexcept { return library()->catalog(); }
+    uint32_t textureSize() const noexcept { return library()->textureSize(); }
+    float chartDensity() const noexcept { return library()->chartDensity(); }
+    std::span<const Mesh> meshes() const noexcept { return shapes; }
+    std::span<const Material> materials() const noexcept { return layers; }
+    const StreamUsage& usage() const noexcept { return totals; }
+    bool sameLayout(const SceneAssets& other) const noexcept;
+private:
+    Selection active;
+    std::vector<Mesh> shapes;
+    std::vector<Material> layers;
+    StreamUsage totals;
 };
 
 // Counts physical pages, deduplicating aliases. The overlap covers any

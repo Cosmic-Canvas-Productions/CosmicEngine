@@ -496,12 +496,15 @@ internal sealed partial class StudioWindow : Window, IDisposable
     {
         if (disposed) return;
         disposed=true;
-        timer.Stop();
-        Session.Activity.Changed-=OnActivity;
-        audio?.Close();
-        Workspaces.Dispose();
-        Extensions.Dispose();
-        Dock.Dispose();
-        Queue.Dispose();
+        try
+        {
+            timer.Stop();
+            Session.Activity.Changed-=OnActivity;
+            audio?.Close();
+            Workspaces.Dispose();
+            Extensions.Dispose();
+            Dock.Dispose();
+        }
+        finally {Queue.Dispose();}
     }
 }

@@ -83,9 +83,10 @@ struct Push {
     uint32_t lampRays = 0, movingOnly = 0, sunMotion = 0, sunHistory = 0;
     uint32_t stationary = 0, firstMobile = 0, motionCells = 0, replayOffset = 0;
     uint32_t resolvePending = 0, pathOffset = 0, pathRows = 0;
+    uint32_t preserveHeld = 0;
 };
 static_assert(offsetof(Push,resolvePending) == 64 && offsetof(Push,pathOffset) == 68 &&
-              offsetof(Push,pathRows) == 72 && sizeof(Push) == 76);
+              offsetof(Push,pathRows) == 72 && offsetof(Push,preserveHeld) == 76 && sizeof(Push) == 80);
 } // namespace
 
 void SurfaceCache::setQuality(RayQuality quality) {
@@ -171,9 +172,11 @@ void SurfaceCache::init(Device& device, PipelineBatch& batch, std::span<const Vk
     else if (!software && local && geometry.deformation && !shaders.selectMotion.empty() &&
              device.limits.maxComputeWorkGroupInvocations >= 256 && device.limits.maxComputeWorkGroupSize[0] >= 256)
         batch.compute(selectReceivers, layout, shaders.selectMotion, "selectMotion", flags);
-    if (volumeTile || (options.liveEffects && !shaders.mediumUpdate.empty())) {
+    if (volumeTile) {
         if (shaders.mediumUpdate.empty()) throw std::invalid_argument("Surface fog needs a medium transport shader");
         batch.compute(probeUpdate, layout, shaders.mediumUpdate, "mediumUpdate");
+    } else if (options.liveEffects && !shaders.mediumUpdate.empty()) {
+        mediumCode.assign(shaders.mediumUpdate.begin(),shaders.mediumUpdate.end());
     }
     setMedium(device,volumeTile);
     if (volumeTile) std::cout << "Medium: " << dimension << "^3 probes, "
@@ -761,7 +764,16 @@ void SurfaceCache::reuse(Device& device, SurfaceFrame& frame, VkDescriptorSet se
     bind(device,frame,set,true);
 }
 
+void SurfaceCache::prepareMedium(PipelineBatch& batch, uint32_t volumeTile) {
+    if (!volumeTile || probeUpdate) return;
+    if (mediumCode.empty()) throw std::invalid_argument("Surface fog needs a medium transport shader");
+    // Effects are staged with the device idle. A successful compile
+    // survives a rejected allocation and subsequent weather switches.
+    batch.compute(probeUpdate,layout,mediumCode,"mediumUpdate");
+}
+
 void SurfaceCache::setMedium(Device& device, uint32_t volumeTile) {
+    if (probeUpdate) std::vector<uint32_t>().swap(mediumCode);
     // All variants share the descriptor interface. With no fog, the single
     // dummy record stays bound but never participates in lighting.
     const uint32_t side = volumeTile == 0 ? 1 : volumeTile <= 8 ? 128 : volumeTile <= 12 ? 96 : 64;
@@ -880,6 +892,10 @@ void SurfaceCache::record(VkCommandBuffer cmd, const SurfaceFrame& frame, std::s
     const auto& stages = frame.fullMaterials ? complete->pipelines : pipelines;
     const auto pipeline = capturePass ? stages.capture : pass == Pass::Lookup ? stages.lookup : stages.update;
     push.resolvePending = uint32_t(pass == Pass::Transport && hasLookup());
+    // On the first held step a group copies its current history to the
+    // other slot. Only unchanged mappings can reuse that copy next step.
+    push.preserveHeld = uint32_t(pass == Pass::Lookup && previousStatic && !recapture &&
+                                 !settle && !cameraOnly && push.iteration > warmup);
     if (push.resolvePending && stages.trace && stages.resolve && storage && storage->pathRows) {
         push.pathOffset = capacity;
         push.pathRows = storage->pathRows;
@@ -966,6 +982,12 @@ void SurfaceCache::submitted(const RenderScene& scene, const SurfaceFrame& frame
     stats.solarVisibilityOnly = solarOnly;
     stats.capturedTexels = settle ? frame.posed : selection.partial ? selection.texels : recapture ? frame.texels : 0;
     if (recapture && !solarOnly) poses.swap(pending);
+    // Track successful submissions only. A capture may have borrowed
+    // the output as scratch, and a moving sun bypasses the static cadence.
+    const auto& sun = illumination.daylight;
+    const auto& clouds = sun.atmosphere.clouds;
+    previousStatic = frame.groups && !recapture && !settle && !cameraOnly && !tracking && !remap &&
+                     !movingLights && !sun.moving && !(clouds.moving && clouds.coverage > 0);
     stats.surfaceIteration = age = iteration() + 1;
     recapture = false;
 }

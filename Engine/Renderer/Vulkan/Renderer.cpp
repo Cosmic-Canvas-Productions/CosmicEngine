@@ -1,5 +1,6 @@
 #include <Renderer/Renderer.hpp>
 #include <Renderer/Emitters.hpp>
+#include <Renderer/Standard/Programs.hpp>
 #include <Core/Paths.hpp>
 #include <Core/FailureJournal.hpp>
 #include <Renderer/RendererRestart.hpp>
@@ -215,12 +216,34 @@ struct ViewportState {
     size_t nextFrame{};
     VkExtent2D extent{}, rasterSize{};
     const vk::FrameGraph* targetPlan{};
+    mutable std::optional<uint64_t> cachedTransientBytes;
     uint64_t targetRevision{};
-    bool targetReference{}, reference{}, targetUpscale{};
+    bool targetReference{}, reference{}, requestedReference{}, targetUpscale{};
     // Image layouts survive a quality change even when past samples
     // become unusable. Initialize the two slots once per allocation.
     bool historyReady{};
     float renderScale = 1, requestedScale = 1;
+
+    void setTargetPlan(const vk::FrameGraph* plan) {
+        // A compatible plan can change attachment use without reallocating.
+        targetPlan = plan;
+        cachedTransientBytes.reset();
+    }
+
+    uint64_t targetMemory(VmaAllocator allocator, MemoryStats* details = nullptr) const {
+        if (!targetPlan) return 0;
+        if (!details && cachedTransientBytes) return *cachedTransientBytes;
+        uint64_t bytes = 0;
+        for (auto block : transientBlocks) {
+            VmaAllocationInfo info{};
+            vmaGetAllocationInfo(allocator,block,&info);
+            bytes += info.size;
+        }
+        for (const auto& frame : frames)
+            bytes += targetPlan->targetMemory(allocator,frame.targets,details);
+        if (!details) cachedTransientBytes = bytes;
+        return bytes;
+    }
 
     void requestScale(float value, bool temporal, AntiAliasing mode) {
         renderScale = vk::rasterScale(value,temporal,mode);
@@ -373,6 +396,15 @@ struct Renderer::Impl {
     explicit Impl(Graphics& owner) : graphics(owner), device(owner.device) {}
     Graphics& graphics;
     ViewportState primary;
+    // An empty world can display its sky and cameras without a tracing
+    // backend. Keep the requested integrator across library exchanges.
+    bool deferReference{};
+    void requestReference(ViewportState& view,bool enabled) {
+        const bool active=enabled && !deferReference;
+        if (active) pathTracer.ensure(device,sceneLayout);
+        view.requestedReference=enabled;
+        view.reference=active;
+    }
     std::vector<std::unique_ptr<ViewportState>> viewports;
     unsigned reservedSlots{};
     uint32_t frameCount{};
@@ -401,12 +433,17 @@ struct Renderer::Impl {
         uint64_t geometry{}, reconnects{}, limit{};
         float scale{};
         VkFormat format{};
-        bool reference{}, custom{}, invalid{};
+        bool reference{}, secondaryReference{}, custom{}, invalid{};
         bool operator==(const Origin&) const = default;
     } origin;
+    bool secondaryReferenceRequested() const noexcept {
+        return std::ranges::any_of(viewports,[](const auto& vp) {
+            return vp->handle && vp->requestedReference;
+        });
+    }
     Origin preparationOrigin() const noexcept {
         return {geometryRevision,surfaceReconnects,device.allocationLimit,primary.requestedScale,format,
-                primary.reference,customDisplay,presentation.invalid};
+                primary.requestedReference,secondaryReferenceRequested(),customDisplay,presentation.invalid};
     }
     vk::RenderProfile preparedProfile{};
     std::unique_ptr<vk::GeometryUpload> libraryUpload;
@@ -443,6 +480,7 @@ struct Renderer::Impl {
     using DrawPrograms=std::array<VkPipeline,3>;
     DrawPrograms scene{}, cutoutVisibility{}, blended{};
     std::array<DrawPrograms,3> transmission{};
+    bool combineTransmission{}, dualTransmission{};
     VkPipeline resolve{}, lighting{};
     std::vector<TransmissionLayer> transmissionLayers;
     struct PendingOverlay {
@@ -518,7 +556,7 @@ struct Renderer::Impl {
     void bindTargets(ViewportState& vp, Frame& frame);
     void allocateTargets(ViewportState& vp, const vk::FrameGraph& compiled);
     void drawScene(const ViewportState& vp, Frame& frame, const View& view, std::span<const Draw> draws,
-                   const RenderScene* world, bool indirect, vk::FrameGraph::Command pass);
+                   const RenderScene* world, bool indirect, vk::FrameGraph::Command pass, vk::PassProfiler* detail);
     void resetDisplayPass(VkFormat target);
     vk::FrameGraph& graph(const ViewportState& vp, Capture capture, vk::FrameGraph::Sun sun, vk::FrameGraph::Visibility visibility,
                           bool pick = false, bool shared = false, bool sprites = false);
@@ -582,9 +620,12 @@ bool Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
         graphics.startup = device;
     }
     if (!window) primary.requested = checkedExtent(output.width,output.height);
+    primary.requestedReference=options.pathTrace;
     if (geometry.backgroundOnly) {
         // Keep the requested device features available for a later world.
         // This binding has no ray acceleration structures or surface cache.
+        deferReference=options.debug==DebugView::Lit && options.path!=RenderPath::Forward && options.rays!=RayMode::Off;
+        if (deferReference) options.pathTrace=false;
         options.rays=RayMode::Off;
         options.gi=GlobalIllumination::Environment;
         options.gather=GatherMode::Automatic;
@@ -648,7 +689,11 @@ bool Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
     const bool fogDebug = debug == DebugView::InScattering || debug == DebugView::Transmittance;
     const bool usesLighting = debug == DebugView::Lit || fogDebug || debug == DebugView::DirectLight ||
                               debug == DebugView::SunVisibility || debug == DebugView::LampLight;
-    const bool needsTracing = requiresRays || options.pathTrace || options.gi == GlobalIllumination::SurfaceCache;
+    // A secondary camera can be the only tracing user when a menu first
+    // enters a world. Automatic mode must provision software rays for it
+    // on devices without ray queries.
+    const bool needsTracing = requiresRays || options.pathTrace || options.gi == GlobalIllumination::SurfaceCache ||
+                              (!geometry.backgroundOnly && (graphics.requested.pathTrace || origin.secondaryReference));
     const bool hardware = requestRays && bool(device.rays) && deferred && vk::traceStorage(device.limits,geometry,false);
     software = options.rays == RayMode::Software ||
                (options.rays == RayMode::Automatic && !hardware && needsTracing);
@@ -786,7 +831,9 @@ bool Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
     std::optional<Environment> fallback;
     if (uniform && !sharedSky) geometry.environment=&fallback.emplace(Environment::uniform());
     if (textured) culling.init(device, options);
-    const bool sampleTextures = ids && options.textureFeedback && geometry.textures &&
+    const bool allNative = geometry.textures && geometry.textures->compactNative && geometry.nativeTextures &&
+        std::ranges::all_of(geometry.nativeTextures->layers,[](const auto& layer) { return layer.active; });
+    const bool sampleTextures = ids && options.textureFeedback && geometry.textures && !allNative &&
         (geometry.textures->colorSide > geometry.baseColor.size || geometry.textures->surfaceSide > geometry.surface.size) &&
         vk::TextureFeedback::supported(device);
     const uint32_t storageCount = 1u + (textured ? 4u : 0u) + (device.pullRasterUVs ? 2u : 0u) +
@@ -820,8 +867,18 @@ bool Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
             // lights. The field only supplies their indirect response.
             const bool forceVolume = options.gi == GlobalIllumination::Volume;
             const bool volume = !useCache && canVolume && (forceVolume || autoGI);
+            // In the built-in visibility Depth view, the resolve and overlays
+            // are absent. Visibility, picking and shadow draws can sample
+            // images only for cutouts. Keep the validated directory and UV
+            // bindings even when the immutable profile rules these out.
+            const auto& deferredStages=shaders.deferred;
+            const bool directoryOnly = ids && debug==DebugView::Depth && !geometry.alphaTests &&
+                !sampleTextures && !trace && !volume && standard::detail::standardShadows(shaders) &&
+                !standard::detail::backgroundOrDepth(deferredStages.lighting,deferredStages.resolve,debug,false).empty();
+            using NativeUsage=vk::Materials::NativeUsage;
             materials.init(batch,geometry,options.atmosphere,options.clouds,!(trace && shaders.rays.tracedSun),sharedSky,
-                           volume ? &voxels : nullptr,options.liveEffects,staging);
+                           volume ? &voxels : nullptr,options.liveEffects,staging,
+                           directoryOnly ? NativeUsage::DirectoryOnly : NativeUsage::Sampled);
             if (forceVolume && !voxels)
                 throw std::invalid_argument("Volume GI requires a compatible lit view, shaders and storage buffers");
             if (sharedSky) trace::sample(trace::Kind::ResourceBytes,
@@ -904,7 +961,9 @@ bool Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
     }
     primary.reference = options.pathTrace;
     if (pathTracer.available()) cameraPrimitives.init(geometry);
-    std::array<bool,3> widths{false,false,true};
+    // An empty binding has no legal draw ranges. Keep its clears and
+    // fullscreen passes, without compiling unreachable mesh programs.
+    std::array<bool,3> widths{false,false,!geometry.backgroundOnly};
     for (const auto& primitive:geometry.rayPrimitives) {
         const auto width=elementWidth(primitive.topology);
         if (!width) throw std::invalid_argument("Invalid primitive topology");
@@ -921,20 +980,25 @@ bool Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
         std::cout << "GTAO: " << (ao.temporal ? "temporal" : ao.filter ? "spatial" : "off")
                   << " | radius " << ao.radius << " m\n";
         const auto& d = shaders.deferred;
+        const auto shade = inspectCache && !shaders.rays.cacheInspector.empty() ? shaders.rays.cacheInspector :
+                           filterLight ? shaders.rays.filteredLighting : useCache ? shaders.rays.cacheLighting :
+                           trace ? shaders.rays.lighting : d.lighting;
+        const auto compact = standard::detail::backgroundOrDepth(shade,ids ? d.resolve : std::span<const uint32_t>{},
+                                                                  debug,geometry.backgroundOnly);
         if (ids) {
             using Shader=std::span<const uint32_t>;
             const auto opaque=device.pullRasterUVs ? Shader(pulledVisibilityVS) : Shader(visibilityVS);
             const auto cutout=device.pullRasterUVs ? Shader(pulledCutoutVisibilityVS) : Shader(cutoutVisibilityVS);
             drawPrograms(scene,vk::visibilityFormat,{opaque,visibilityPS},Raster::Visibility);
             drawPrograms(cutoutVisibility,vk::visibilityFormat,{cutout,cutoutVisibilityPS},Raster::CutoutVisibility);
-            batch.graphics(resolve, sceneLayout, vk::gbufferFormats[0], {fullscreenVS, d.resolve}, Raster::Resolve);
+            if (compact.empty())
+                batch.graphics(resolve, sceneLayout, vk::gbufferFormats[0], {fullscreenVS, d.resolve}, Raster::Resolve);
         } else {
             drawPrograms(scene, vk::gbufferFormats[0], {d.gbufferVertex, d.gbufferFragment}, Raster::GBuffer);
         }
-        const auto shade = inspectCache && !shaders.rays.cacheInspector.empty() ? shaders.rays.cacheInspector :
-                           filterLight ? shaders.rays.filteredLighting : useCache ? shaders.rays.cacheLighting :
-                           trace ? shaders.rays.lighting : d.lighting;
-        batch.graphics(lighting, sceneLayout, device.cameraFormat, {fullscreenVS, shade}, Raster::Lighting);
+        const auto label = compact.empty() ? "lighting" : debug==DebugView::Depth ? "depth" : "background";
+        batch.graphics(lighting, sceneLayout, device.cameraFormat, {fullscreenVS, compact.empty() ? shade : compact},
+                       Raster::Lighting, {}, label);
     } else {
         drawPrograms(scene, device.cameraFormat, shaders, Raster::Forward);
         if (textured && !shaders.skyFragment.empty())
@@ -949,7 +1013,7 @@ bool Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
                 overlay.vertex = shaders.cacheOverlayVertex;
             if (trace) overlay.fragment = filterLight ? shaders.rays.cacheOverlay :
                                           rawCache ? shaders.rays.rawCacheOverlay : shaders.rays.overlay;
-            if ((geometry.prewarmOverlays || widths[0] || widths[1]) && !geometry.backgroundOnly) {
+            if (geometry.prewarmOverlays && !geometry.backgroundOnly) {
                 drawPrograms(blended,device.cameraFormat,overlay,deferred ? Raster::Overlay : Raster::Blended);
             } else if (!geometry.backgroundOnly) {
                 // Material tables can change while a geometry binding
@@ -960,12 +1024,21 @@ bool Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
                 program.fragment.assign(overlay.fragment.begin(),overlay.fragment.end());
             }
             if (geometry.transmissiveMaterials) {
-                const Raster first=deferred ? Raster::OverlayTransmissionR : Raster::TransmissionR;
-                constexpr std::array labels{"transmissionRed","transmissionGreen","transmissionBlue"};
-                const uint32_t countRGB=device.setColorWriteMask ? 1u : uint32_t(transmission.size());
-                for (uint32_t i=0;i<countRGB;++i)
-                    drawPrograms(transmission[i],device.cameraFormat,overlay,Raster(uint32_t(first)+i),
-                                   device.setColorWriteMask ? "transmissionRGB" : labels[i]);
+                const auto dual=standard::detail::dualTransmissionShader(overlay);
+                dualTransmission=device.dualSourceBlend && !dual.empty();
+                combineTransmission=dualTransmission || (device.setColorWriteMask && !device.vertexTints && !dual.empty());
+                if (dualTransmission) {
+                    overlay.fragment=dual;
+                    drawPrograms(transmission[0],device.cameraFormat,overlay,
+                                 deferred ? Raster::OverlayTransmissionDual : Raster::TransmissionDual,"transmissionDual");
+                } else {
+                    const Raster first=deferred ? Raster::OverlayTransmissionR : Raster::TransmissionR;
+                    constexpr std::array labels{"transmissionRed","transmissionGreen","transmissionBlue"};
+                    const uint32_t countRGB=device.setColorWriteMask ? 1u : uint32_t(transmission.size());
+                    for (uint32_t i=0;i<countRGB;++i)
+                        drawPrograms(transmission[i],device.cameraFormat,overlay,Raster(uint32_t(first)+i),
+                                       device.setColorWriteMask ? "transmissionRGB" : labels[i]);
+                }
             }
         }
     }
@@ -981,10 +1054,24 @@ bool Renderer::Impl::init(SDL_Window* host, VkExtent2D output, Geometry geometry
     }
     // No command recording or accessor may observe a partially filled
     // batch. Owners already hold all layouts and survive every worker.
+    // Measure the driver component independently of frame allocations.
+    // A trace can distinguish compilation from first submission without
+    // enabling executable statistics or changing pipeline creation flags.
+    const auto pipelineMemory=[&](std::string_view stage) {
+        if (!device.reportsBudget() || !trace::ticket()) return;
+        uint64_t local{},budget{};
+        vk::visitHeapStats(device,[&](const HeapMemory& heap) {
+            if (heap.deviceLocal) { local+=heap.usage; budget+=heap.budget; }
+        });
+        trace::sample(trace::Kind::DriverLocal,local,stage);
+        trace::sample(trace::Kind::DriverBudget,budget,stage);
+    };
+    pipelineMemory("beforePipelines");
     {
         trace::Span pipelines(trace::Kind::Pipeline,options.pipelineWorkers);
-        batch.finish(options.pipelineWorkers,options.profile || bool(options.onTimings));
+        batch.finish(options.pipelineWorkers,profile || bool(onTimings),options.pipelineStatistics);
     }
+    pipelineMemory("afterPipelines");
     captureLens = options.captureLens;
     if (captureLens && !effects.optics) throw std::invalid_argument("Lens capture requires a lit view with optics");
     if (primary.reference && !pathTracer.pipeline)
@@ -1086,7 +1173,7 @@ void Renderer::Impl::initFrame(Frame& frame, bool offscreen) {
 }
 
 void Renderer::Impl::releaseTargets(ViewportState& vp) {
-    vp.targetPlan = nullptr;
+    vp.setTargetPlan(nullptr);
     device.destroy(vp.gatherWork);
     vp.demand.scene = 0;
     for (auto& frame : vp.frames) {
@@ -1144,6 +1231,7 @@ void Renderer::Impl::releaseView(ViewportState& vp) {
     vp.demand = {};
     vp.textureHistory = {};
     for (auto& frame : vp.frames) {
+        frame.profiler.releaseGather();
         device.destroy(frame.surfaces.mapping);
         frame.surfaces = {};
         frame.rays.destroy(device);
@@ -1523,7 +1611,7 @@ bool Renderer::Impl::refreshSurface() try {
 void Renderer::Impl::allocateTargets(ViewportState& vp, const vk::FrameGraph& compiled) {
     if (!vp.reference && filter.queue)
         device.localBuffer(vp.gatherWork,vk::RayQueue::bytes(vp.rasterSize),
-                           VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+                           vk::RayQueue::usage(graphics.requested.pipelineStatistics,device.timestampBits));
     const bool share = vp.offscreen && &vp == &primary && graphics.requested.shareFrameScratch;
     compiled.allocate(device,vp.rasterSize,vp.extent,{&vp.frames[0].targets,&vp.frames[1].targets},
                       vp.transientBlocks,reuseTargets,share);
@@ -1552,7 +1640,7 @@ void Renderer::Impl::allocateTargets(ViewportState& vp, const vk::FrameGraph& co
                 temporal.bind(device, vp.frames[i].resolveColor, sampler, vp.frames[i].targets, prior);
         }
     }
-    vp.targetPlan = &compiled;
+    vp.setTargetPlan(&compiled);
     vp.targetReference = vp.reference;
     vp.targetUpscale = vp.upscale();
     vp.historyReady = false;
@@ -1564,8 +1652,9 @@ void Renderer::Impl::allocateTargets(ViewportState& vp, const vk::FrameGraph& co
 }
 
 void Renderer::Impl::drawScene(const ViewportState& vp, Frame& frame, const View& view, std::span<const Draw> draws,
-                               const RenderScene* world, bool indirect, vk::FrameGraph::Command pass) {
+                               const RenderScene* world, bool indirect, vk::FrameGraph::Command pass, vk::PassProfiler* detail) {
     using Command = vk::FrameGraph::Command;
+    using Part = vk::LightingMarkers::Part;
     const bool ids = pass == Command::Visibility;
     const bool material = pass == Command::Resolve || pass == Command::GBuffer;
     const bool light = pass == Command::Lighting;
@@ -1579,7 +1668,8 @@ void Renderer::Impl::drawScene(const ViewportState& vp, Frame& frame, const View
         attachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
         attachment.imageView = material ? targets.gbuffer[i].view : ids ? targets.ids.view : targets.hdr.view;
         attachment.imageLayout = colorLayout;
-        attachment.loadOp = light || pass == Command::Resolve ? VK_ATTACHMENT_LOAD_OP_DONT_CARE : VK_ATTACHMENT_LOAD_OP_CLEAR;
+        attachment.loadOp = light || (pass == Command::Resolve && resolve) ?
+                            VK_ATTACHMENT_LOAD_OP_DONT_CARE : VK_ATTACHMENT_LOAD_OP_CLEAR;
         attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     }
     auto& color = colors.front();
@@ -1619,6 +1709,12 @@ void Renderer::Impl::drawScene(const ViewportState& vp, Frame& frame, const View
     rendering.pColorAttachments = colors.data();
     rendering.pDepthAttachment = pass == Command::Resolve ? nullptr : &depth;
     vkCmdBeginRendering(cmd, &rendering);
+    if (pass == Command::Resolve && !resolve) {
+        // Standard misses resolve to zero. Depth-only inspection also has
+        // no material consumers. Preserve the graph's defined attachments.
+        vkCmdEndRendering(cmd);
+        return;
+    }
     const VkViewport viewport{0, 0, float(vp.rasterSize.width), float(vp.rasterSize.height), 0, 1};
     vkCmdSetViewport(cmd, 0, 1, &viewport);
     vkCmdSetScissor(cmd, 0, 1, &rendering.renderArea);
@@ -1639,6 +1735,7 @@ void Renderer::Impl::drawScene(const ViewportState& vp, Frame& frame, const View
             vkCmdEndRendering(cmd);
             return;
         }
+        if (detail) detail->lightingPart(cmd,Part::Unordered);
     }
 
     constexpr VkDeviceSize offset = 0;
@@ -1699,6 +1796,7 @@ void Renderer::Impl::drawScene(const ViewportState& vp, Frame& frame, const View
         for (auto i : frame.panes) {
             const auto& draw = draws[i];
             if (rough(i)) {
+                if (detail) detail->lightingPart(cmd,Part::Backdrop);
                 // Preserve compositing order, including panes and alpha
                 // layers between rough surfaces. Snapshot before any of the
                 // three channel writes so they share exactly the same input.
@@ -1721,6 +1819,8 @@ void Renderer::Impl::drawScene(const ViewportState& vp, Frame& frame, const View
                 color.loadOp=depth.loadOp=VK_ATTACHMENT_LOAD_OP_LOAD;
                 vkCmdBeginRendering(cmd,&rendering);
             }
+            if (detail) detail->lightingPart(cmd,draw.transmission ? Part::Transmission :
+                                              draw.pane ? Part::Pane : Part::Alpha);
             vk::OverlayBands bands{};
             if (world && trace && !software && draw.surface() &&
                 vk::OverlayBands::candidate(vp.rasterSize,draw.mesh.indexCount)) {
@@ -1739,6 +1839,21 @@ void Renderer::Impl::drawScene(const ViewportState& vp, Frame& frame, const View
                 vkCmdSetScissor(cmd,0,1,&rendering.renderArea);
             };
             if (draw.transmission) {
+                // Dual-source blending supplies all three destination factors.
+                // A single-source pipeline can only share a neutral factor.
+                // Check this draw's pose in the scene table, then check
+                // dispersion and tint in the current native layer directory.
+                if (combineTransmission && world &&
+                    vk::NativeTexturePlan::unposedMaterial(draw.materialIndex,world->materials().size(),
+                                                         world->materialPoses().size()) &&
+                    materials.combineTransmission(uint32_t(draw.material.x),dualTransmission)) {
+                    bind(true,draw.materialIndex,draw,&transmission[0],1u);
+                    constexpr VkColorComponentFlags rgb=VK_COLOR_COMPONENT_R_BIT |
+                        VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT;
+                    device.setColorWriteMask(cmd,0,1,&rgb);
+                    ordered();
+                    continue;
+                }
                 for (uint32_t channel=0;channel<transmission.size();++channel) {
                     bind(true,draw.materialIndex,draw,&transmission[device.setColorWriteMask ? 0u : channel],channel);
                     if (device.setColorWriteMask) {
@@ -1910,7 +2025,7 @@ void Renderer::Impl::record(ViewportState& vp, Frame& frame, const BackBuffer& o
             materials.recordShadow(cmd, vertices.handle, indices.handle, draws, sceneLayout, frame.sceneData.set);
             break;
         case Command::Voxelize:
-            voxels.capture(cmd,materials.set,frame.sceneData.set,frame.voxelPlan,draws);
+            voxels.capture(cmd,materials.set,frame.sceneData.set,frame.voxelPlan,draws,materials.workingLayers());
             break;
         case Command::VoxelLighting:
             voxels.illuminate(cmd,materials.set,frame.sceneData.set,frame.voxelPlan,!trace);
@@ -1923,7 +2038,8 @@ void Renderer::Impl::record(ViewportState& vp, Frame& frame, const BackBuffer& o
             const VkDescriptorSet sets[] = {materials.set, frame.sceneData.set, frame.deferred.set, frame.rays.set};
             const auto operation = vk::FilterStep(uint32_t(compiled.command(step)) - uint32_t(Command::Gather));
             filter.record(cmd, operation, sceneLayout, vp.rasterSize, frame.targets.light, frame.camera, view, sets,
-                          vp.gatherWork.handle,frame.surfaces.sunCells,frame.surfaces.fullMaterials);
+                          vp.gatherWork.handle,frame.surfaces.sunCells,frame.surfaces.fullMaterials,
+                          timed && graphics.requested.pipelineStatistics ? &frame.profiler : nullptr);
             break;
         }
         case Command::MediumTransport: {
@@ -1956,9 +2072,13 @@ void Renderer::Impl::record(ViewportState& vp, Frame& frame, const BackBuffer& o
         case Command::Visibility:
         case Command::Resolve:
         case Command::GBuffer:
-        case Command::Lighting:
-            drawScene(vp, frame, view, draws, world, compiled.indirect(), compiled.command(step));
+        case Command::Lighting: {
+            const auto pass=compiled.command(step);
+            auto* detail=timed && graphics.requested.pipelineStatistics && pass==Command::Lighting &&
+                debug==DebugView::Lit ? frame.profiler.startLighting(i) : nullptr;
+            drawScene(vp, frame, view, draws, world, compiled.indirect(), pass, detail);
             break;
+        }
         case Command::DepthPyramid:
             ao.build(cmd,vp.rasterSize,targets,frame.camera,view.camera().projection);
             break;
@@ -2193,7 +2313,7 @@ bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<co
     auto& [capture,outputPixels,outputExposure,mapped,historyOnly,reserveSlot] = delivery;
     using Clock = std::chrono::steady_clock;
     auto observation = trace::ticket();
-    const bool timed = profile || timings(vp) || (observation && device.timestampBits);
+    const bool timed = profile || timings(vp) || ((observation || graphics.requested.pipelineStatistics) && device.timestampBits);
     auto last = timed ? Clock::now() : Clock::time_point{};
     HostTimings host;
     auto stamp = [&](double& interval) {
@@ -2211,16 +2331,22 @@ bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<co
         // mode. A failed compilation leaves the retained program reusable.
         if (std::ranges::any_of(world->materials(),&SceneMaterial::usesBlendPipeline)) {
             vk::PipelineBatch compile(device);
-            VkPipeline staged{};
-            compile.graphics(staged,sceneLayout,device.cameraFormat,{pendingOverlay->vertex,pendingOverlay->fragment},
-                             path==RenderPath::Forward ? vk::Raster::Blended : vk::Raster::Overlay);
+            // A later table can bind alpha to a point, line or triangle.
+            // Stage every supported topology before publishing any of them.
+            DrawPrograms staged{};
+            for (uint32_t slot=0;slot<scene.size();++slot)
+                if (scene[slot])
+                    compile.graphics(staged[slot],sceneLayout,device.cameraFormat,
+                        {pendingOverlay->vertex,pendingOverlay->fragment},
+                        path==RenderPath::Forward ? vk::Raster::Blended : vk::Raster::Overlay,
+                        {},{},vk::listTopology(slot+1));
             try {
                 compile.finish(1,profile);
             } catch (...) {
-                vkDestroyPipeline(gpu,staged,nullptr);
+                for (auto program:staged) vkDestroyPipeline(gpu,program,nullptr);
                 throw;
             }
-            blended.back()=staged;
+            blended=staged;
             pendingOverlay.reset();
         } else pendingOverlay->checkedScene=world->id();
     }
@@ -2266,7 +2392,7 @@ bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<co
     if (!reset && vp.targetPlan != &compiled) {
         for (auto& frame : vp.frames)
             if (!compiled.prepareStorage(frame.targets)) reset = true;
-        if (!reset) vp.targetPlan = &compiled;
+        if (!reset) vp.setTargetPlan(&compiled);
     }
     if (reset) {
         // A path switch or a change to aliasing requirements affects the
@@ -2338,7 +2464,8 @@ bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<co
         frame.feedback.resolve(device,vp.demand,*world,draws,materials.layerCount);
         frame.feedback.prepare(device,vp.rasterSize);
     }
-    if (timed) frame.profiler.prepare(device,compiled.plan());
+    if (timed) frame.profiler.prepare(device,compiled.plan(),graphics.requested.pipelineStatistics,
+                                     vp.gatherWork.handle!=VK_NULL_HANDLE);
     prepareLayers(vp,frame,view);
     frame.canvas.count=0;
     if (view.canvas) {
@@ -2444,7 +2571,8 @@ bool Renderer::Impl::render(ViewportState& vp, const View& request, std::span<co
                                   stream, movedLights ? &vp.previousIllumination : nullptr, heldView);
                     if (batch) batch->iteration = cache.iteration();
                 }
-                if (filter) filter.prepare(device,sceneLayout,frame.surfaces.fullMaterials);
+                if (filter) filter.prepare(device,sceneLayout,frame.surfaces.fullMaterials,
+                                           view.lighting.film.coverage>0,graphics.requested.pipelineWorkers);
             }
             // A direct or voxel-lit camera still has object velocity.
             // Keep its reprojection independent of surface GI availability.
@@ -2743,7 +2871,8 @@ Renderer::Renderer(OffscreenTarget output, Geometry geometry, ShaderPair shaders
 RendererRestartPlan::RendererRestartPlan(const Renderer& current)
     : options(current.graphics->requested), library(current.impl->library), program(current.graphics->program) {
     const auto& state = *current.impl;
-    primaryReference = state.primary.reference;
+    primaryReference = state.primary.requestedReference;
+    options.pathTrace |= primaryReference || state.secondaryReferenceRequested();
     primaryScale = state.primary.requestedScale;
     if (state.primary.offscreen) output = {state.primary.requested.width,state.primary.requested.height};
     if (state.customDisplay) {
@@ -2752,7 +2881,7 @@ RendererRestartPlan::RendererRestartPlan(const Renderer& current)
     }
     for (const auto& vp : state.viewports)
         if (vp->handle)
-            cameras.push_back({vp->handle,vp->requested.width,vp->requested.height,vp->requestedScale,vp->reference});
+            cameras.push_back({vp->handle,vp->requested.width,vp->requested.height,vp->requestedScale,vp->requestedReference});
 }
 
 Renderer::~Renderer() = default;
@@ -2835,7 +2964,7 @@ GeometryProgress Renderer::prepareGeometry(Geometry geometry, ShaderPair shaders
         if (!analysed) return {GeometryStage::Waiting,0};
         if (!next.initialized) {
             auto options=graphics->requested;
-            options.pathTrace=active.primary.reference;
+            options.pathTrace=active.primary.requestedReference;
             options.renderScale=active.primary.requestedScale;
             static_cast<vk::RenderProfile&>(device)=graphics->startup;
             next.libraryUpload=std::make_unique<vk::GeometryUpload>(device);
@@ -2863,17 +2992,31 @@ void Renderer::replaceGeometry(Geometry geometry, ShaderPair shaders) {
     installGeometry(std::move(geometry),shaders,false);
 }
 
+void Renderer::replaceGeometry(Geometry geometry, ShaderPair shaders, uint64_t allocationLimit) {
+    const auto previous=graphics->requested.allocationLimit;
+    setAllocationLimit(allocationLimit);
+    try {
+        replaceGeometry(std::move(geometry),shaders);
+    } catch (...) {
+        setAllocationLimit(previous);
+        throw;
+    }
+}
+
 void Renderer::installGeometry(Geometry geometry, ShaderPair shaders, bool prepared) {
     if (impl->pendingPresent)
         throw std::runtime_error("Cannot replace geometry after a presentation failure. Recreate the renderer.");
     impl->device.faults.requireActive();
     auto options = graphics->requested;
-    options.pathTrace = impl->primary.reference;
+    options.pathTrace = impl->primary.requestedReference;
     options.renderScale = impl->primary.requestedScale;
     auto next=std::move(impl->preparing);
     if (!prepared || (next && (next->library!=geometry.library || next->origin!=impl->preparationOrigin())))
         next.reset();
-    if (!next) next=std::make_unique<Impl>(*graphics);
+    if (!next) {
+        next=std::make_unique<Impl>(*graphics);
+        next->origin=impl->preparationOrigin();
+    }
     // An initialized binding already owns the complete library. Wait on
     // its transfer fences below even if a resize requires fresh targets.
     // Other exchanges retain the synchronous drain and rollback path.
@@ -2906,13 +3049,11 @@ void Renderer::installGeometry(Geometry geometry, ShaderPair shaders, bool prepa
             if (!src.handle) continue;
             while (next->viewports.size()<=i) next->reserveViewport();
             auto& dst=*next->viewports[i];
-            if (src.reference)
-                next->pathTracer.ensure(next->device,next->sceneLayout);
+            next->requestReference(dst,src.requestedReference);
             dst.handle = src.handle;
             dst.requested = src.requested;
             dst.requestScale(src.requestedScale,bool(next->temporal),graphics->requested.antialiasing);
             dst.targetRevision = src.targetRevision;
-            dst.reference = src.reference;
         }
         next->surfaceRevision = impl->surfaceRevision;
         // A live draw may have advanced the counter since prefetch.
@@ -3007,7 +3148,7 @@ void Renderer::destroyViewport(ViewportHandle viewport) {
     vp.handle = {};
     vp.requested = vp.extent = vp.rasterSize = {};
     vp.previousScene = vp.targetRevision = vp.nextFrame = 0;
-    vp.reference = false;
+    vp.reference = vp.requestedReference = false;
     vp.previousIllumination = {};
     vp.path = {};
     vp.stats = {};
@@ -3162,6 +3303,7 @@ void Renderer::configureEffects(RenderEffects next, RayQuality quality) {
         const auto layouts=impl->trace ? 4u : impl->deferredLayout ? 3u : 2u;
         stage.passes.initFog(device,batch,setup,count,{sets,layouts},bool(impl->cache),
                              impl->software && impl->trace,bool(impl->voxels));
+        if (impl->cache) impl->cache.prepareMedium(batch,stage.passes.fog.tile);
     }
     batch.finish(options.pipelineWorkers,options.profile || bool(impl->onTimings));
     if (cameras) {
@@ -3198,9 +3340,7 @@ void Renderer::setRenderScale(ViewportHandle viewport, float scale) {
 }
 
 void Renderer::setPathTracing(ViewportHandle viewport, bool enabled) {
-    auto& target=impl->lookup(viewport);
-    if (enabled) impl->pathTracer.ensure(impl->device,impl->sceneLayout);
-    target.reference = enabled;
+    impl->requestReference(impl->lookup(viewport),enabled);
 }
 
 bool Renderer::renderViewport(ViewportHandle viewport, const View& view, RenderScene& scene, const char* capture) {
@@ -3262,8 +3402,7 @@ bool Renderer::usesSurfaceCache() const { return bool(impl->cache); }
 SurfacePlan Renderer::surfacePlan() const noexcept { return impl->surfacePreparation; }
 bool Renderer::canPathTrace() const { return impl->pathTracer.available(); }
 void Renderer::setPathTracing(bool enabled) {
-    if (enabled) impl->pathTracer.ensure(impl->device,impl->sceneLayout);
-    impl->primary.reference = enabled;
+    impl->requestReference(impl->primary,enabled);
 }
 void Renderer::setTimingCallback(TimingCallback callback) {
     impl->device.faults.requireActive();
@@ -3663,6 +3802,7 @@ std::vector<FrameBufferMemory> Renderer::frameBuffers() const {
             buffer(path+"emitters",frame.sceneData.emitters);
             buffer(path+"textureUpload",frame.textureUpload);
             buffer(path+"textureFeedback",frame.feedback.readback);
+            if (const auto* counters=frame.profiler.gatherReadback()) buffer(path+"gatherCounters",*counters);
             buffer(path+"indirectCandidates",frame.indirect.candidatesBuffer());
             buffer(path+"indirectGroups",frame.indirect.groupsBuffer());
             buffer(path+"indirectCommands",frame.indirect.commands);
@@ -3688,6 +3828,21 @@ std::vector<FrameBufferMemory> Renderer::frameBuffers() const {
     return result;
 }
 
+MemorySummary Renderer::memorySummary() const {
+    MemorySummary result;
+    if (impl->primary.targetPlan) {
+        result.rasterWidth = impl->primary.rasterSize.width;
+        result.rasterHeight = impl->primary.rasterSize.height;
+    }
+    // Scene, material and staging allocations change independently of the
+    // frame targets. Always read live allocator totals for all heaps.
+    result.allocatedBytes = vk::activeAllocationBytes(impl->device);
+    result.transientBytes = impl->primary.targetMemory(impl->device.allocator);
+    for (const auto& vp : impl->viewports)
+        result.transientBytes += vp->targetMemory(impl->device.allocator);
+    return result;
+}
+
 MemoryStats Renderer::memoryStats() const {
     auto result = impl->device.memoryStats();
     result.frameLeases=impl->frameLeases();
@@ -3699,18 +3854,12 @@ MemoryStats Renderer::memoryStats() const {
     }
     auto account = [&](const ViewportState& vp) {
         if (!vp.targetPlan) return;
-        for (auto block : vp.transientBlocks) {
-            VmaAllocationInfo info{};
-            vmaGetAllocationInfo(impl->device.allocator,block,&info);
-            result.transientBytes += info.size;
-        }
+        result.transientBytes += vp.targetMemory(impl->device.allocator,&result);
         if (vp.gatherWork.allocation) {
             VmaAllocationInfo info{};
             vmaGetAllocationInfo(impl->device.allocator,vp.gatherWork.allocation,&info);
             result.rayQueueBytes += info.size;
         }
-        for (const auto& frame : vp.frames)
-            vp.targetPlan->appendMemory(impl->device.allocator,frame.targets,result);
     };
     account(impl->primary);
     for (const auto& vp : impl->viewports) account(*vp);

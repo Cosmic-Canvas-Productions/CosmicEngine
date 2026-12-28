@@ -193,6 +193,9 @@ protected:
           payload(bytes), pack(identity) {}
 private:
     friend struct detail::MorphAccess;
+    friend class CharacterView;
+    CharacterEstimate estimateBinding(std::span<const Mesh> meshes,uint64_t payloadBytes,uint32_t slots,
+                                      bool requireTarget) const;
     struct Data {
         InfluenceTable weights;
         std::vector<CharacterPart> bindings;

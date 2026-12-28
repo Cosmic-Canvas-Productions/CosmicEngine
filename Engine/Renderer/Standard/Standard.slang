@@ -52,17 +52,18 @@ float4 lightingLayer(float layer, MapCoordinates coords, uint flags) {
 // metallic fraction cannot represent arbitrary colored dielectric F0.
 [noinline]
 float4 materialSurface(float layer, float4 uv, float4 tx, float4 ty, MaterialExtras extra,
-                       out float4 reflectance) {
+                       out float4 reflectance,out SubstrateSamples samples) {
     // A raw packed surface replaces normal, roughness and metallic
     // values. Independent specular RGB stays in the source UV domain.
     bool native=(materialFeatures&4u)!=0 && (extra.flags&1u)!=0;
     reflectance=0;
+    samples=(SubstrateSamples)0;
     if ((materialFeatures & 1u) == 0) {
         MapCoordinates primary = {uv.xy,tx.xy,ty.xy};
         return surfaceLayer(layer,primary,0);
     }
     if (native) {
-        float4 value=nativeSurface(uv,tx,ty,extra,reflectance);
+        float4 value=nativeSurface(uv,tx,ty,extra,reflectance,samples);
         if (nativeSurfaceActive(extra)) return value;
     }
     uint samplerFlags = extra.sampling.y & 4095u;
@@ -293,7 +294,7 @@ void applyInterface(inout SurfaceBRDF s, SurfaceLayer layer, float3 base, float 
         // remaining substrate depends on the dielectric alone.
         s.dielectric=float2(interfaceF0(layer.ior>0 ? layer.ior : 1.5),2);
     }
-    if ((materialFeatures&(16u<<23))!=0 && layer.iridescence.z>0) {
+    if ((materialLayoutFeatures&(16u<<23))!=0 && layer.iridescence.z>0) {
         float strength=reflectance.a<0 ? specularWeight(reflectance.a) : 1;
         float3 f0=reflectance.a!=0 ? reflectance.rgb : float3(interfaceF0(layer.ior>0 ? layer.ior : 1.5));
         applyIridescence(s,base,metal,f0,strength);
@@ -420,14 +421,15 @@ void readOptical(inout SurfaceLayer layer,MaterialExtras extra,float4 uv,float4 
 
 [noinline]
 SurfaceLayer readInterface(float4 uv, float4 tx, float4 ty, MaterialExtras extra,
-                           float3 normal, float3 dx, float3 dy, float3 face, float3 view,uint slot) {
+                           float3 normal, float3 dx, float3 dy, float3 face, float3 view,uint slot,
+                           SubstrateSamples samples) {
     SurfaceLayer layer = (SurfaceLayer)0;
     if ((materialFeatures & 4u) == 0) return layer;
-    MaterialFilm film = materialFilm(uv,tx,ty,extra);
+    MaterialFilm film = materialFilm(uv,tx,ty,extra,samples);
     layer.ior = film.ior;
     layer.transmission = saturate(film.transmission);
     layer.throughTint = film.throughTint;
-    if ((materialFeatures&(126u<<23))!=0 || (additionalMaterialFeatures&512u)!=0)
+    if ((materialLayoutFeatures&(126u<<23))!=0 || (additionalMaterialFeatures&512u)!=0)
         readOptical(layer,extra,uv,tx,ty,normal,dx,dy,slot);
     if ((materialFeatures&8u)==0) return layer;
     layer.amount = saturate(film.coat);
@@ -453,8 +455,8 @@ float3 transmittedColor(SurfaceLayer layer, float3 n, float3 v, float3 base, flo
     return (1-metal)*layer.transmission*direct*throughput*(1-clearWeight(layer,v));
 }
 
-// The standard pipeline writes one channel at a time for transmissive
-// geometry. This also supplies three separate refracted sampling sites.
+// Dispersion requires a distinct refracted sampling site for each band.
+// The single-source blend path also selects one destination factor at a time.
 uint transmissionBand() {
 #if defined(COSMIC_GROUPED_GATHER) || defined(COSMIC_REFERENCE)
     return 1;
@@ -486,9 +488,23 @@ float3 slabOffset(SurfaceLayer layer,float3 n,float3 v,uint band) {
     return entering*distance;
 }
 
-float4 transmissionBlend(float4 material, float4 base, float3 reflection, float3 through) {
+// A transmitting surface only uses fractional opacity for BLEND. MASK
+// selects fragments separately and opaque glass can have zero base alpha.
+float transmissionOpacity(float4 material, float alpha) {
+    return material.z > 0 ? saturate(alpha) : 1;
+}
+
+// Both source colors refer to the same attachment. Alpha already contains
+// the scene depth and is never enabled in the color write mask.
+struct DualTransmission {
+    [[vk::location(0), vk::index(0)]] float4 reflection : SV_Target0;
+    [[vk::location(0), vk::index(1)]] float4 destination : SV_Target1;
+};
+
+float4 transmissionBlend(float4 material, float4 base, float3 reflection, float3 through, out float3 factors) {
     uint channel=transmissionBand();
-    float opacity = material.z > 0 ? saturate(base.a) : 1;
+    float opacity = transmissionOpacity(material,base.a);
+    factors = lerp(1,through,opacity);
     float destination = lerp(1,through[channel],opacity);
     return float4(opacity*reflection,destination);
 }
@@ -558,7 +574,7 @@ float3 transmittedBackdrop(float3 p,float3 n,float3 v,float3 face,float rough,fl
 }
 
 float4 transmissionOverlay(float4 material,float4 base,float3 reflection,float3 through,float rough,
-                           float3 p,float3 n,float3 v,float3 face,float2 pixel,SurfaceLayer layer) {
+                           float3 p,float3 n,float3 v,float3 face,float2 pixel,SurfaceLayer layer,out float3 factors) {
     float3 displacement=0;
     if (layer.thickness>0) {
         float3 offset=slabOffset(layer,n,v,transmissionBand());
@@ -571,7 +587,7 @@ float4 transmissionOverlay(float4 material,float4 base,float3 reflection,float3 
         reflection+=through*transmittedBackdrop(p,n,v,face,rough,pixel,displacement);
         through=0;
     }
-    return transmissionBlend(material,base,cameraColor(reflection),through);
+    return transmissionBlend(material,base,cameraColor(reflection),through,factors);
 }
 
 [shader("fragment")]
@@ -798,8 +814,8 @@ float3 paneFace(Varyings input) {
     return faceCamera(dot(n,n) > 1e-24 ? n : input.normal,input.world);
 }
 
-[shader("fragment")]
-float4 standardPS(nointerpolation uint id : TEXCOORD11, Varyings input, bool front : SV_IsFrontFace) : SV_Target {
+float4 standardFragment(uint id,Varyings input,bool front,out float3 factors) {
+    factors=1;
     float4 material = materials[object.materialIndex];
     uint mode=rasterTopology();
     if (mode<3 && transmissionPass==0 && material.y == 1) {
@@ -826,39 +842,63 @@ float4 standardPS(nointerpolation uint id : TEXCOORD11, Varyings input, bool fro
         if (!visible) discard;
         float3 rgb=base.rgb;
         if (!usesUnlitColor(material)) rgb+=sampledLighting(input.uv,tx,ty,extra).rgb;
-        return float4(cameraColor(rgb),material.y==7 || material.y==3 ? overlayCoverage(material,base.a) : cameraDepth(input.world));
+        float coverage=material.y==7 || material.y==3 ? overlayCoverage(material,base.a) : cameraDepth(input.world);
+        factors=coverage;
+        return float4(cameraColor(rgb),coverage);
     }
     if (transmissionPass==0 && usesUnlitColor(material)) {
         if (!visible) discard;
         return float4(cameraColor(base.rgb),material.y == 7 ? overlayCoverage(material,base.a) : cameraDepth(input.world));
     }
+    // Keep every quad derivative above per-sample exits. The remaining
+    // texture lookups all take explicit gradients or mip levels.
+    float3 shadingDx=ddx(input.normal), shadingDy=ddy(input.normal);
+    float3 normalDx=mode==0 ? ddx(input.world) : 0;
+    float3 normalDy=mode==0 ? ddy(input.world) : 0;
+    if (!visible) discard;
+    bool blended=material.y==3 || material.y==7;
+    float alpha=blended ? overlayCoverage(material,base.a) : cameraDepth(input.world);
+    if (transmissionPass!=0) {
+        if (transmissionOpacity(material,base.a)==0) return float4(0,0,0,1);
+    } else if (blended && alpha==0) return 0;
     float4 lighting = sampledLighting(input.uv,tx,ty,extra);
     if (material.y == 5)
         base.rgb = front ? visibleEmitter(emitterCode(id,object.materialIndex),base.rgb) : 0;
     float4 reflectance;
-    float4 packed = materialSurface(material.x,input.uv,tx,ty,extra,reflectance);
+    SubstrateSamples samples;
+    float4 packed = materialSurface(material.x,input.uv,tx,ty,extra,reflectance,samples);
     float authoredRoughness=packed.z;
-    packed.z = filteredRoughness(packed.z,input.normal,ddx(input.normal),ddy(input.normal));
-    if (!visible) discard;
+    packed.z = filteredRoughness(packed.z,input.normal,shadingDx,shadingDy);
     float3 geometric = faceCamera(input.normal, input.world);
-    float3 normalDx=mode==0 ? ddx(input.world) : 0;
-    float3 normalDy=mode==0 ? ddy(input.world) : 0;
     float3 n = mappedNormal(geometric, normalDx, normalDy,
                             textureDx(tx,extra,extra.sampling.z),textureDy(ty,extra,extra.sampling.z),packed.xy,input.tangent);
     float3 plane = cross(normalDx,normalDy);
     float3 face = dot(plane,plane) > 1e-24 ? faceCamera(plane, input.world) : geometric;
     n = validShadingNormal(n,face,towardCamera(object.eyeTime.xyz,input.world));
     float3 view = towardCamera(object.eyeTime.xyz,input.world);
-    SurfaceLayer clear = readInterface(input.uv,tx,ty,extra,geometric,normalDx,normalDy,face,view,id);
+    SurfaceLayer clear = readInterface(input.uv,tx,ty,extra,geometric,normalDx,normalDy,face,view,id,samples);
     if (clear.amount > 0)
-        clear.rough = filteredRoughness(clear.rough,input.normal,ddx(input.normal),ddy(input.normal));
+        clear.rough = filteredRoughness(clear.rough,input.normal,shadingDx,shadingDy);
     float layer = layerWeight(material,input.world,face,packed.w);
-    float alpha = material.y == 3 || material.y == 7 ? overlayCoverage(material,base.a) : cameraDepth(input.world);
     float4 lit = shadeSurface(input.world, layer > 0 || sheetKind(material.y) || opticalSheet(clear) || clear.scatter.a>0 ? face : geometric, n,
                         base,packed.z,metalContent(material.y,packed.w),material.y,alpha,1,false,input.clip.xy,false,layer,lighting.a,reflectance,clear);
     lit.rgb = cameraColor(lit.rgb + exposed(lighting.rgb*grid[0].photometry.w*(1-clearWeight(clear,view))));
     if (transmissionPass!=0) return transmissionOverlay(material,base,lit.rgb,
         transmittedColor(clear,n,view,base.rgb,packed.w,reflectance),transmissionRoughness(authoredRoughness,clear.ior),
-        input.world,n,view,face,input.clip.xy,clear);
+        input.world,n,view,face,input.clip.xy,clear,factors);
     return lit;
+}
+
+[shader("fragment")]
+float4 standardPS(nointerpolation uint id : TEXCOORD11, Varyings input, bool front : SV_IsFrontFace) : SV_Target {
+    float3 unused;
+    return standardFragment(id,input,front,unused);
+}
+
+[shader("fragment")]
+DualTransmission dualTransmissionPS(nointerpolation uint id : TEXCOORD11, Varyings input, bool front : SV_IsFrontFace) {
+    float3 factors;
+    float4 color=standardFragment(id,input,front,factors);
+    DualTransmission result={color,float4(factors,1)};
+    return result;
 }

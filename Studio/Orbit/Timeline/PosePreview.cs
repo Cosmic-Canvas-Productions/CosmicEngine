@@ -14,12 +14,18 @@ internal sealed unsafe partial class Display
     private UiFrame? design;
     private PosePreview? posePreview;
     private DragPose[]? gestureRoots;
-    internal void Sync(Project project,RenderQueue.Submission request,CancellationToken cancel)
+    internal bool Sync(Project project,RenderQueue.Channel job,CancellationToken cancel)
     {
+        var request=job.Request;
         posePreview=request.Pose;
         gestureRoots=request.GestureRoots;
         design=request.Design;
-        try {Sync(project,request.Draw,cancel,request.Gesture,request.Game);}
+        try
+        {
+            return Sync(project,request.Draw,cancel,request.Gesture,request.Game,
+                request.Refresh==RenderQueue.RefreshPolicy.Edit ? request.World : null,
+                request.Refresh==RenderQueue.RefreshPolicy.Live,job);
+        }
         finally {posePreview=null;gestureRoots=null;design=null;}
     }
 

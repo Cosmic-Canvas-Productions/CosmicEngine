@@ -364,9 +364,23 @@ internal sealed partial class SceneTools(Project project, string? output, SceneP
         return (mesh, light);
     }
 
+    // Certify exactly one selection command under the same gate as the
+    // mutation, including calls from Studio, extensions and remote clients.
+    // A concurrent edit on either side invalidates the pair automatically.
+    private (Revision Before,Revision After)? selectionChange;
+    internal bool OnlySelectionChanged(Revision before,Revision after)
+    {
+        lock (gate) return selectionChange is {} pair && pair.Before==before && pair.After==after;
+    }
+
     [McpServerTool(Name = "scene_select", Destructive = false, OpenWorld = false, UseStructuredContent = true)]
     [Description("Select a scene object in edit mode. Use ID 0 to clear selection.")]
-    public Snapshot Select(string revision, string id) => Change(revision, stamp => project.Select(stamp, Id(id)));
+    public Snapshot Select(string revision, string id) => Change(revision, stamp =>
+    {
+        project.Select(stamp, Id(id));
+        var after=project.State.Revision;
+        selectionChange=after==(stamp with {Edit=stamp.Edit+1}) ? (stamp,after) : null;
+    });
 
     [McpServerTool(Name = "scene_position", Destructive = false, OpenWorld = false, UseStructuredContent = true)]
     [Description("Set a local position in metres, preserving the parent, rotation and scale. The change is undoable.")]

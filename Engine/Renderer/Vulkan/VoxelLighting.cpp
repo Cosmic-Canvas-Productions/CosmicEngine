@@ -1,5 +1,6 @@
 #include "VoxelLighting.hpp"
 #include "PipelineBatch.hpp"
+#include "WorkingLayers.hpp"
 
 #include <Core/LightBudget.hpp>
 #include <algorithm>
@@ -215,7 +216,7 @@ void VoxelLighting::init(PipelineBatch& batch, const VoxelShaders& shaders, VkDe
 }
 
 void VoxelLighting::capture(VkCommandBuffer cmd, VkDescriptorSet material, VkDescriptorSet scene, const Plan& plan,
-                            std::span<const Draw> draws) const {
+                            std::span<const Draw> draws, const WorkingLayers& working) const {
     if (plan.unchanged) return;
     constexpr auto bind = VK_PIPELINE_BIND_POINT_COMPUTE;
     const VkDescriptorSet sets[]{material,scene,buffers};
@@ -233,9 +234,10 @@ void VoxelLighting::capture(VkCommandBuffer cmd, VkDescriptorSet material, VkDes
             if (draw.hidden || !draw.castShadow) continue;
             if (shapes && bool(shapes->section(draw.primitiveIndex)) == fixed) continue;
             const uint32_t triangles = draw.mesh.indexCount/3;
+            const auto layer=working.shaderLayer(draw.material.x);
             for (uint32_t i = 0; i < triangles; i += limit) {
                 const Packet packet{draw.instanceSlot,draw.materialIndex,draw.mesh.firstIndex+3*i,
-                                    std::min(triangles-i,limit),draw.material.x,mip};
+                                    std::min(triangles-i,limit),layer,mip};
                 vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_COMPUTE_BIT,sizeof(Region)+sizeof(Target),sizeof(packet),&packet);
                 vkCmdDispatch(cmd,(packet.triangleCount+63)/64,1,1);
             }

@@ -8,7 +8,7 @@ param(
     [string] $Target='Runtime',
     [ValidateSet('Debug','Development','Release')][string] $Configuration='Development',
     [ValidateSet('Lightwell','Sponza','Starline','Orbit','Relay','Meridian','Switchyard','Highline','Moonwake','MarbleRack')][string] $Sample,
-    [ValidateSet('Core','Headless','Physics','Renderer','Recorder','Studio','MCP','Managed','Lightwell','Player','Starline','BuildPolicy','Shader','Performance',
+    [ValidateSet('Core','Headless','Physics','Renderer','Recorder','Studio','Viewport','MCP','Managed','Lightwell','Player','Starline','BuildPolicy','Shader','Performance',
         'Installation','SDK','Highline','Moonwake','Orbit','Relay','Meridian','Switchyard','MarbleRack')][string[]] $Suite=@('Core'),
     [switch] $IncludeExamples,
     [string] $Game,[string] $Scene,[string] $Catalog,[string] $Library,[string] $Scripts,

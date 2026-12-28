@@ -1,5 +1,6 @@
 #include <Assets/Environment.hpp>
 #include "PipelineInspection.hpp"
+#include <Renderer/Standard/Programs.hpp>
 #include <Renderer/StandardModel.hpp>
 #include <Renderer/Emitters.hpp>
 #include <Renderer/EmitterProjection.hpp>
@@ -15,6 +16,7 @@
 #include <limits>
 #include <numbers>
 #include <stdexcept>
+#include <vector>
 
 namespace {
 void require(bool ok, const char* message) {
@@ -87,6 +89,49 @@ void embeddedPrograms() {
         }
         return false;
     };
+    using cosmic::standard::detail::materialProgram;
+    using cosmic::vk::features::declared;
+    auto overlay=pack;
+    overlay.vertex=pack.cacheOverlayVertex;
+    overlay.fragment=pack.rays.cacheOverlay;
+    const auto dual=cosmic::standard::detail::dualTransmissionShader(overlay);
+    for (auto program:{pack.rays.grouped,pack.rays.groupedBroad,pack.rays.groupedSharp,overlay.fragment,dual}) {
+        const auto basic=materialProgram(program,0,0,0);
+        code(basic);
+        constexpr auto additional=1u<<(2712-cosmic::vk::features::first);
+        constexpr auto pulledUV=1u<<(2711-cosmic::vk::features::first);
+        require(basic.data()!=program.data() && (declared(program)&additional) &&
+                (declared(basic)&~pulledUV)==(declared(program)&~(additional|pulledUV)),
+                "Base-map specialization changed unrelated material switches");
+        reads(basic,0,0); // Also check reflection and the full-precision interface.
+        constexpr auto maps=((1u<<cosmic::baseMapCount)-1u) | (1u<<23);
+        constexpr auto attributes=16u|64u|128u;
+        require(materialProgram(program,maps,attributes,0).data()==basic.data(),
+                "Base maps, adjustment, tangent or coverage flags lost their specialized path");
+        // Check each field independently, including future bits. Any extra
+        // UVs, transforms, optical lobes, wide samples, float textures,
+        // retroreflection or expressions must restore the general module.
+        for (unsigned bit=0;bit<32;++bit) {
+            const auto mask=1u<<bit;
+            require(materialProgram(program,maps,attributes,mask).data()==program.data(),
+                    "Lost additional material feature");
+            if (!(maps&mask))
+                require(materialProgram(program,maps|mask,attributes,0).data()==program.data(),
+                        "Lost optical or transformed map");
+            if (!(attributes&mask))
+                require(materialProgram(program,maps,attributes|mask,0).data()==program.data(),
+                        "Lost extra UV or wide sample");
+        }
+        const auto shortened=program.first(program.size()-1);
+        require(materialProgram(shortened,0,0,0).size()==shortened.size(),"Replaced a nonstandard program span");
+        std::vector<uint32_t> copy(program.begin(),program.end());
+        require(materialProgram(copy,0,0,0).data()==basic.data(),"Deferred program lost its cache identity");
+        copy.back()^=1;
+        require(materialProgram(copy,0,0,0).data()==copy.data(),"Replaced a custom shader of equal length");
+    }
+    for (auto program:{pack.software.cacheOverlay,pack.rays.groupedFilm,pack.rays.groupedSharpSheet,
+                       pack.rays.groupedCoat,pack.fragment})
+        require(materialProgram(program,0,0,0).data()==program.data(),"Replaced an unrelated material program");
     for (auto program:{pack.vertex,pack.cacheOverlayVertex,pack.deferred.gbufferVertex,
                       pack.cutoutShadowVertex,pack.cutoutShadowFragment})
         require(!reads(program,1,6),"Indexed raster path pulls a redundant geometry stream");
@@ -178,6 +223,34 @@ void embeddedPrograms() {
                          pack.rays.groupedSharpSheet,pack.rays.groupedSharp,pack.rays.groupedFilm,pack.rays.groupedCoat,
                          pack.rays.selectMotion,pack.software.selectReceivers})
         require(!readsDepth(program),"A shared or grouped stage reads the raster shadow");
+    // Coverage rejection must keep early depth testing and must never
+    // leave a texture lookup relying on a discarded neighbor's gradients.
+    const auto checkCoverage=[&](std::span<const uint32_t> words) {
+        code(words);
+        bool mask=false,early=false;
+        for (size_t i=5;i<words.size();) {
+            const auto length=words[i]>>16;
+            const auto op=words[i]&0xffffu;
+            require(length && length<=words.size()-i,"Invalid overlay instruction");
+            if (op==SpvOpDecorate && length==4 && words[i+2]==SpvDecorationBuiltIn &&
+                words[i+3]==SpvBuiltInSampleMask) mask=true;
+            if (op==SpvOpExecutionMode && length==3 && words[i+2]==SpvExecutionModeEarlyFragmentTests)
+                early=true;
+            require(op!=SpvOpImageSampleImplicitLod && op!=SpvOpImageSampleDrefImplicitLod &&
+                    op!=SpvOpImageSampleProjImplicitLod && op!=SpvOpImageSampleProjDrefImplicitLod &&
+                    op!=SpvOpImageQueryLod,"Overlay texture filtering needs explicit gradients or levels");
+            i+=length;
+        }
+        require(mask && early,"Overlay lost raster coverage or early depth testing");
+    };
+    for (auto program:{pack.rays.cacheOverlay,pack.rays.rawCacheOverlay,
+                       pack.software.cacheOverlay,pack.software.rawCacheOverlay}) {
+        auto pair=pack;
+        pair.vertex=pack.cacheOverlayVertex;
+        pair.fragment=program;
+        checkCoverage(program);
+        checkCoverage(cosmic::standard::detail::dualTransmissionShader(pair));
+    }
     const auto lighting = pack.software.filteredLighting;
     const spv_reflect::ShaderModule composite(lighting.size_bytes(),lighting.data());
     require(composite.GetResult() == SPV_REFLECT_RESULT_SUCCESS,"Cannot reflect lighting composition");

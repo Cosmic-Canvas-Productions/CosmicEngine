@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text.Json;
 using static Cosmic.Tools.Metadata;
 
 namespace Cosmic.Tools;
@@ -45,6 +47,69 @@ internal sealed class OriginalModel
     internal int Count=>manifest.Files.Length;
     internal string Relative=>DirectoryName+"/"+Prefix+key;
     internal IEnumerable<string> Files=>manifest.Files.Select(x=>"Source/"+x.Path).Prepend(Name);
+
+    private static uint CurrentVersion()
+    {
+        using var stream=typeof(OriginalModel).Assembly.GetManifestResourceStream("Cosmic.InterchangeVersion")!;
+        return JsonSerializer.Deserialize<uint>(stream);
+    }
+
+    internal static readonly uint InterchangeVersion=CurrentVersion();
+
+    // Both current and legacy converters write asset first. Inspect only
+    // the header of the editable document, never a lookalike in a node name
+    // or nested extras. A missing or rewritten header has unknown provenance.
+    private static uint? ConversionVersion(string path)
+    {
+        using var file=Read(path,long.MaxValue);
+        Span<byte> header=stackalloc byte[4096];
+        int size=file.ReadAtLeast(header,header.Length,throwOnEndOfStream:false);
+        try
+        {
+            var reader=new Utf8JsonReader(header[..size],isFinalBlock:size<header.Length,state:default);
+            if (!reader.Read() || reader.TokenType!=JsonTokenType.StartObject) return null;
+            while (reader.Read() && reader.TokenType==JsonTokenType.PropertyName)
+            {
+                bool asset=reader.ValueTextEquals("asset"u8);
+                if (!reader.Read()) return null;
+                if (!asset)
+                {
+                    if (!reader.TrySkip()) return null;
+                    continue;
+                }
+                if (reader.TokenType!=JsonTokenType.StartObject || !JsonDocument.TryParseValue(ref reader,out var doc))
+                    return null;
+                using (doc)
+                {
+                    if (!doc.RootElement.TryGetProperty("generator",out var field) || field.ValueKind!=JsonValueKind.String ||
+                        doc.RootElement.EnumerateObject().Count(x=>x.NameEquals("generator"))!=1) return null;
+                    var generator=field.GetString()!;
+                    if (generator=="Cosmic") return 0;
+                    const string prefix="Cosmic Interchange ";
+                    return generator.StartsWith(prefix,StringComparison.Ordinal) &&
+                        uint.TryParse(generator.AsSpan(prefix.Length),NumberStyles.None,CultureInfo.InvariantCulture,out uint version) &&
+                        version>0 ? version : null;
+                }
+            }
+        }
+        // Fetching a JSON string can fail after tokenization (for example
+        // an unpaired escaped surrogate or invalid UTF-8 in an edited file).
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException) { return null; }
+        return null;
+    }
+
+    // This is an advisory for verified archives. Reimport remains explicit
+    // because an artist may have customized the editable glTF independently.
+    internal string? ConversionAdvice(string path)
+    {
+        string format=Path.GetExtension(manifest.Source)[1..].ToUpperInvariant();
+        uint? version=ConversionVersion(path);
+        if (version==InterchangeVersion) return null;
+        if (version==null) return $"{format} conversion unknown. Review edited glTF and dependencies before reimport.";
+        if (version>InterchangeVersion) return $"{format} conversion v{version} is newer than this kit. Use a matching or newer kit.";
+        string prior=version==0 ? "Unversioned" : $"Older v{version}";
+        return $"{prior} {format} conversion. Save a project copy, then use Reimport original on the copy. Compare edits and placements before adopting it.";
+    }
 
     internal static string? Key(string source)
     {

@@ -13,11 +13,11 @@ bool sheetKind(float kind) { return skipSheets == 0 && (kind == 4 || kind == 6 |
 // Zero thickness control recovers an opaque GGX dielectric.
 float metalContent(float kind, float channel) { return isLeaf(kind) ? 0 : channel; }
 bool hasSheen(float4 sheen) {
-    return (materialFeatures&(4u<<23))!=0 && any(sheen.rgb>0);
+    return (materialLayoutFeatures&(4u<<23))!=0 && any(sheen.rgb>0);
 }
 bool hasSheen(SurfaceLayer layer) { return hasSheen(layer.sheen); }
 bool opticalSheet(SurfaceLayer layer) {
-    return hasSheen(layer) || ((materialFeatures&(32u<<23))!=0 && layer.diffuseTransmission.a>0);
+    return hasSheen(layer) || ((materialLayoutFeatures&(32u<<23))!=0 && layer.diffuseTransmission.a>0);
 }
 float backWeight(SurfaceBRDF s) {
     return opticalSheet(s.clear) ? s.clear.diffuseTransmission.a : s.weave.y;
@@ -94,7 +94,7 @@ float3 transmittedFraction(float mu,float3 f0,float4 reflectance,float3 film,flo
     float3 pass=all(f0==0) ? float3(1) : (1-f0)*(1-edge);
     if (reflectance.a<0)
         pass=1-lerp(colorPeak(reflectance.rgb),specularWeight(reflectance.a),edge);
-    if ((materialFeatures&(16u<<23))!=0 && film.z>0) {
+    if ((materialLayoutFeatures&(16u<<23))!=0 && film.z>0) {
         float3 bottom=reflectance.a<0 ? reflectance.rgb : f0;
         float grazing=reflectance.a<0 ? specularWeight(reflectance.a) : 1;
         pass=1-colorPeak(coatedReflectance(bottom,grazing,film,mu));

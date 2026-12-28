@@ -36,8 +36,8 @@ struct TextureSource {
     // suffix from mip 1 (BC7). Base supplies only mip 0 (BC7) when adding
     // full detail to an existing half pair. Otherwise read is sufficient.
     std::function<void(uint32_t,std::span<uint8_t>,std::span<uint8_t>)> readHalf, readBase;
-    // Omit already-resident authored channels from the working mip pool
-    // when a strict budget cannot also hold their duplicate cutout data.
+    // Omit immutable, fully resident native layers from the working
+    // mip pool. Logical IDs still address both native and raw layers.
     bool compactNative{};
 };
 

@@ -4,6 +4,14 @@ Studio keeps the converted meshes, materials, texture data and lightmap charts o
 
 Keep [the project manifest](Projects.md), `Assets`, source dependencies, scenes, prefabs and scripts together. Leave `Library` out of source control. The [Windows export](Export.md) uses its own pack and has no dependency on this cache.
 
+## Play a trusted source project
+
+When you play a trusted library project with `Project.ps1 -GameDirectory`, the launcher supplies its existing private cache automatically. This applies to the project's default source library. Custom libraries, catalogs, character-specific loaders and exported games keep their own loading paths.
+
+The Player uses a conversion only when the recipe and every dependency match. It reads the current source on a miss, including newly added animations. It never creates, repairs or replaces the editor's conversion file. Use `-Diagnostics` to see the project opening time, conversion state, bytes read and work performed.
+
+Direct Player launches with `--library` do not discover nearby caches. To use one, pass `--content-cache` with the path to a private, trusted directory that contains `Content.cosmiccache`. Do not supply a downloaded cache. This option is separate from `--pipeline-cache`, which controls Vulkan pipeline reuse.
+
 ## Try it with the Studio kit
 
 Extract a Studio kit into an empty directory on a local disk. Open PowerShell in that directory. The following commands create a small project from two meshes in the supplied Meridian example. Use a fresh project name on each run.

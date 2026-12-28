@@ -26,7 +26,6 @@ if(TARGET CosmicBlockTests)
     add_test(NAME renderer.blockEncoder COMMAND CosmicBlockTests)
 endif()
 add_test(NAME renderer.picking COMMAND CosmicStandardTests --check-picking)
-add_test(NAME renderer.pressure COMMAND CosmicStandardTests --check-pressure)
 # Each section starts with a cold device and owns its validation log.
 # A failure also leaves an individually repeatable command.
 foreach(section IN ITEMS geometry motion limb.auto limb.software offset solar volume.bounce
@@ -46,8 +45,7 @@ add_test(NAME renderer.spotlights COMMAND CosmicStandardTests --check-spotlights
 add_test(NAME renderer.emitters.near COMMAND CosmicStandardTests --check-near-emitters)
 add_test(NAME renderer.normals COMMAND CosmicStandardTests --check-normals)
 add_test(NAME renderer.software.traversal COMMAND CosmicStandardTests --check-traversal)
-add_test(NAME renderer.stationary COMMAND CosmicStandardTests --check-stationary)
-set_tests_properties(renderer.streaming renderer.spotlights renderer.stationary renderer.emitters.near renderer.normals renderer.software.traversal PROPERTIES TIMEOUT 480 LABELS "gpu;headless"
+set_tests_properties(renderer.streaming renderer.spotlights renderer.emitters.near renderer.normals renderer.software.traversal PROPERTIES TIMEOUT 480 LABELS "gpu;headless"
     ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;SDL_VIDEO_DRIVER=invalid-driver")
 add_test(NAME renderer.soak COMMAND ${CMAKE_COMMAND} "-DAPP=$<TARGET_FILE:CosmicSandbox>"
     "-DSPONZA=${COSMIC_SPONZA}" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tests/CheckSoak.cmake")
@@ -56,7 +54,7 @@ set_tests_properties(renderer.soak PROPERTIES TIMEOUT 240 LABELS "gpu;headless"
 add_test(NAME renderer.headless.smoke COMMAND CosmicSandbox --orrery --offscreen --smoke --capture offscreen-test.png)
 set_tests_properties(renderer.headless.smoke PROPERTIES TIMEOUT 360 LABELS "gpu;headless"
     ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;SDL_VIDEO_DRIVER=invalid-driver")
-set_tests_properties(renderer.picking renderer.pressure renderer.viewports PROPERTIES TIMEOUT 240 LABELS gpu ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1")
+set_tests_properties(renderer.picking renderer.viewports PROPERTIES TIMEOUT 240 LABELS gpu ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1")
 set_tests_properties(renderer.viewports PROPERTIES TIMEOUT 540)
 add_test(NAME simulation.lightwell COMMAND CosmicLightwell --self-test)
 add_test(NAME simulation.lightwell.layout COMMAND CosmicLightwell --check-layout

@@ -28,10 +28,11 @@ struct LightingFilter {
     explicit operator bool() const { return queue || pipelines[0]; }
     void init(Device& device, PipelineBatch& batch, VkPipelineLayout layout, const RayShaders& shaders,
               std::optional<RenderProfile> profile, bool diagnostics);
-    void prepare(Device& device, VkPipelineLayout layout, bool fullMaterials);
+    void prepare(Device& device, VkPipelineLayout layout, bool fullMaterials, bool wet, unsigned workers);
     void record(VkCommandBuffer cmd, FilterStep step, VkPipelineLayout layout, VkExtent2D extent,
                 const LightTargets& targets, const glm::mat4& camera, const View& view,
-                std::span<const VkDescriptorSet> sets, VkBuffer work, uint32_t sunCells, bool fullMaterials) const;
+                std::span<const VkDescriptorSet> sets, VkBuffer work, uint32_t sunCells, bool fullMaterials,
+                PassProfiler* detail=nullptr) const;
     void destroy(Device& device);
 
 private:

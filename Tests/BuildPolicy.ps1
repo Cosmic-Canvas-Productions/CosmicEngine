@@ -70,7 +70,29 @@ Assert-Rule (@(Select-CosmicSuites @('README.md','Documentation/Phase1C.md')).Co
 foreach ($resource in 'Documentation/Studio.md','Documentation/StudioPackages.md','Templates/Bellwater/README.md') {
     Assert-Rule ((Select-CosmicSuites @($resource)) -eq 'Studio') 'embedded Studio guide'
 }
-Assert-Rule ((Select-CosmicSuites @('Studio/Orbit/Program.cs')) -eq 'Studio') 'editor change'
+foreach ($change in 'Studio/Orbit/WorldView.cs','Studio/Orbit/Views/SceneNavigation.cs','Tests/Managed/StudioChecks/ModelAdditionTests.cs',
+        'Studio/Orbit/Program.cs',
+        'Studio/Orbit/StudioWindow.cs','Studio/Orbit/Workspace/WorkspaceService.cs','Tests/Managed/OrbitChecks/ViewTests.cs') {
+    Assert-Rule (((Select-CosmicSuites @($change)) -join ',') -ceq 'Studio,Viewport') "viewport regression coverage for $change"
+}
+foreach ($change in 'Engine/Renderer/Standard/Background.slang','Engine/Renderer/Vulkan/PipelineCache.cpp','Tests/RenderGraph.cpp',
+        'Engine/Renderer/TextureQueue.cpp','Engine/Renderer/Vulkan/WorkingLayers.hpp','Engine/Renderer/Vulkan/VoxelLighting.cpp',
+        'Engine/Renderer/Vulkan/TransportMaterials.hpp','Engine/Renderer/Vulkan/Materials.cpp','Engine/Renderer/Renderer.hpp',
+        'Engine/Renderer/SurfaceCache.slang','Engine/Renderer/Vulkan/SceneBuffers.cpp',
+        'Engine/Renderer/Standard/Programs.hpp','Engine/Renderer/Standard/RayMaterial.slang','Engine/Renderer/Deferred.slang',
+        'Engine/Renderer/Standard/SurfaceUpdate.slang','Engine/Renderer/Sheen.slang','Engine/Renderer/Vulkan/PassProfiler.cpp',
+        'Engine/Renderer/Standard/CacheOverlay.slang','Engine/Renderer/Vulkan/LightingMarkers.hpp',
+        'Tests/Prefetch.cpp','Tests/Spotlights.cpp','Tests/Content/ManyMaterials.hpp') {
+    Assert-Rule (((Select-CosmicSuites @($change)) -join ',') -ceq 'Renderer,Viewport') "viewport renderer coverage for $change"
+}
+Assert-Rule (((Select-CosmicSuites @('Engine/Scripting/Models.cs')) -join ',') -ceq 'Managed,MCP,Studio,Viewport') 'model reader coverage'
+$views=Get-CosmicGraph (Get-CosmicSuite Viewport)
+Assert-Rule ($views.Studio -and $views.Managed.Contains('Cosmic.OrbitChecks') -and
+    $views.Native.Desktop -contains 'CosmicStreamRendererTests' -and
+    $views.Native.Desktop -contains 'CosmicAttributeTests' -and
+    $views.Native.Desktop -contains 'CosmicStandardTests' -and
+    $views.Native.Desktop -contains 'CosmicPrefetchTests' -and
+    $views.Native.Desktop -contains 'CosmicSurfaceFilmTests' -and !$views.Samples) 'focused viewport checks'
 $desktopChanges=@(Select-CosmicSuites @('Tests/Phase3/StageReview.ps1','Tests/Managed/TestAssets/CheckDesktop.cs',
     'Tests/PriorGames.ps1','Tests/SunspireFrames.json','Tests/Managed/TestAssets/Orchard.cs',
     'Tools/TestGamePortability.ps1','Tools/BuildStudio.ps1',
@@ -140,8 +162,10 @@ Assert-Rule (($telemetry -join ',') -eq 'Core,Performance') 'recorder changes in
 $performance=@(Select-CosmicSuites @('Tools/Performance/Trace.py','Tests/TravelComparison.py','Tests/StartupComparison.py',
                                    'Tests/FailureReport.py','Tests/TelemetryPlay.py','Tests/TelemetryScene.py'))
 Assert-Rule (($performance -join ',') -eq 'Performance') 'trace tool changes avoid desktop builds'
-$choices=@(Select-CosmicSuites @('Engine/Scripting/Project.cs','Studio/Orbit/Program.cs','Tools/MCP/Program.cs'))
+$choices=@(Select-CosmicSuites @('Engine/Scripting/Project.cs','Studio/Orbit/InspectorPane.cs','Tools/MCP/Program.cs'))
 Assert-Rule (($choices -join ',') -ceq 'Managed,MCP,Studio') 'shared API selects all managed suites once'
+$withViewport=@(Select-CosmicSuites @('Engine/Scripting/Project.cs','Studio/Orbit/Program.cs','Tools/MCP/Program.cs'))
+Assert-Rule (($withViewport -join ',') -ceq 'Managed,MCP,Studio,Viewport') 'editor startup adds the GPU checks to the shared suite selection'
 $graphs=@(foreach ($choice in $choices) { Get-CosmicGraph (Get-CosmicSuite $choice) })
 $combined=Merge-CosmicTestGraphs $graphs
 Assert-Rule ($combined.Native.Count -eq 3 -and $combined.Native.Headless.Count -eq 1 -and

@@ -1,7 +1,7 @@
 # Standard materials are shared by all projects, including standalone
 # builds that have no sample assets or importer.
 set(STANDARD Engine/Renderer/Standard)
-foreach(entry IN ITEMS standardVS pulledStandardVS cacheOverlayVS standardPS shadowVS cutoutShadowVS pulledCutoutShadowVS cutoutShadowPS skyPS)
+foreach(entry IN ITEMS standardVS pulledStandardVS cacheOverlayVS standardPS dualTransmissionPS shadowVS cutoutShadowVS pulledCutoutShadowVS cutoutShadowPS skyPS)
     cosmic_shader(CosmicRenderer ${STANDARD}/Standard.slang ${entry}
         Engine/Renderer/InstanceData.slang ${LIGHTING_LIB} Engine/Renderer/Sampling.slang Engine/Renderer/Microfacet.slang Engine/Renderer/Sheen.slang Engine/Renderer/Film.slang Engine/Renderer/Coverage.slang ${NATIVE_TEXTURE_LIB} Engine/Renderer/Medium.slang)
 endforeach()
@@ -9,15 +9,27 @@ set(DEFERRED_LIB ${STANDARD}/MaterialChart.slang ${STANDARD}/Standard.slang
     Engine/Renderer/InstanceData.slang Engine/Renderer/Deferred.slang Engine/Renderer/GeometryStreams.slang
     ${LIGHTING_LIB} Engine/Renderer/Sampling.slang Engine/Renderer/Microfacet.slang Engine/Renderer/Sheen.slang
     Engine/Renderer/Film.slang Engine/Renderer/Coverage.slang ${NATIVE_TEXTURE_LIB} Engine/Renderer/Medium.slang)
-foreach(entry IN ITEMS resolvePS lightingPS gbufferVS gbufferPoseVS pulledGBufferVS pulledGBufferPoseVS gbufferPS)
+foreach(entry IN ITEMS lightingPS gbufferVS gbufferPoseVS pulledGBufferVS pulledGBufferPoseVS)
     cosmic_shader(CosmicRenderer ${STANDARD}/StandardDeferred.slang ${entry} ${DEFERRED_LIB})
 endforeach()
-foreach(entry IN ITEMS resolvePS gbufferPS)
-    cosmic_variant(CosmicRenderer ${STANDARD}/StandardDeferred.slang ${entry} ${entry}Coated
-        "-DCOSMIC_OUTPUT_CLEARCOAT=1" ${DEFERRED_LIB})
-    cosmic_variant(CosmicRenderer ${STANDARD}/StandardDeferred.slang ${entry} ${entry}Optical
-        "-DCOSMIC_OUTPUT_OPTICAL=1" ${DEFERRED_LIB})
+foreach(entry IN ITEMS backgroundPS depthPS)
+    cosmic_shader(CosmicRenderer ${STANDARD}/Background.slang ${entry} ${DEFERRED_LIB})
 endforeach()
+foreach(entry IN ITEMS resolvePS gbufferPS)
+    # Only visibility resolves have the corner indices and analytic
+    # barycentric gradients. Indexed raster inputs retain their varyings.
+    set(uv_flags "")
+    if(entry STREQUAL "resolvePS")
+        set(uv_flags -DCOSMIC_HIT_UVS=1)
+    endif()
+    cosmic_variant(CosmicRenderer ${STANDARD}/StandardDeferred.slang ${entry} ${entry}
+        "${uv_flags}" ${DEFERRED_LIB})
+    cosmic_variant(CosmicRenderer ${STANDARD}/StandardDeferred.slang ${entry} ${entry}Coated
+        "${uv_flags};-DCOSMIC_OUTPUT_CLEARCOAT=1" ${DEFERRED_LIB})
+    cosmic_variant(CosmicRenderer ${STANDARD}/StandardDeferred.slang ${entry} ${entry}Optical
+        "${uv_flags};-DCOSMIC_OUTPUT_OPTICAL=1" ${DEFERRED_LIB})
+endforeach()
+unset(uv_flags)
 set(RAY_LIB Engine/Renderer/InstanceData.slang Engine/Renderer/Deferred.slang Engine/Renderer/GeometryStreams.slang ${LIGHTING_LIB} Engine/Renderer/Sampling.slang Engine/Renderer/Microfacet.slang Engine/Renderer/Sheen.slang Engine/Renderer/Film.slang Engine/Renderer/Coverage.slang ${NATIVE_TEXTURE_LIB} Engine/Renderer/Medium.slang
     Engine/Renderer/RayDomain.slang Engine/Renderer/Trace.slang ${STANDARD}/Standard.slang)
 foreach(entry IN ITEMS clearVoxelsCS voxelizeCS integrateVoxelsCS)
@@ -106,3 +118,21 @@ cosmic_variant(CosmicRenderer ${STANDARD}/StandardDeferred.slang lightingPS filt
 cosmic_ray_variant(CosmicRenderer ${STANDARD}/CacheOverlay.slang cacheOverlayPS cacheOverlayPS "${FILTER_DEFINES}" ${CACHE_LIB} ${STANDARD}/CacheGather.slang)
 cosmic_ray_variant(CosmicRenderer ${STANDARD}/CacheOverlay.slang cacheOverlayPS rawCacheOverlayPS
     "${CACHE_FLAGS}" ${CACHE_LIB} ${STANDARD}/CacheGather.slang)
+cosmic_ray_variant(CosmicRenderer ${STANDARD}/CacheOverlay.slang dualCacheOverlayPS dualCacheOverlayPS
+    "${FILTER_DEFINES}" ${CACHE_LIB} ${STANDARD}/CacheGather.slang)
+cosmic_ray_variant(CosmicRenderer ${STANDARD}/CacheOverlay.slang dualCacheOverlayPS dualRawCacheOverlayPS
+    "${CACHE_FLAGS}" ${CACHE_LIB} ${STANDARD}/CacheGather.slang)
+
+# Only the most expensive hardware ray-query programs have a separate
+# base-map module. Retain the general variant for all other profiles.
+set(BASE_MATERIAL_FLAGS "${GROUPED_FLAGS};-DCOSMIC_BASE_MAP_MATERIALS=1")
+cosmic_variant(CosmicRenderer ${GROUPED_SOURCE} groupedCS groupedBasicCS
+    "${BASE_MATERIAL_FLAGS};-DCOSMIC_BASE_GATHER=1" ${GROUPED_LIB} Engine/Renderer/DirectionProposal.slang)
+cosmic_variant(CosmicRenderer ${GROUPED_SOURCE} groupedCS groupedBasicBroadCS
+    "${BASE_MATERIAL_FLAGS};-DCOSMIC_BASE_GATHER=1;-DCOSMIC_BROAD_GATHER=1" ${GROUPED_LIB} Engine/Renderer/DirectionProposal.slang)
+cosmic_variant(CosmicRenderer ${GROUPED_SOURCE} groupedCS groupedBasicSharpCS
+    "${BASE_MATERIAL_FLAGS};-DCOSMIC_BASE_GATHER=1;-DCOSMIC_SHORT_GATHER=1" ${GROUPED_LIB} Engine/Renderer/DirectionProposal.slang)
+cosmic_variant(CosmicRenderer ${STANDARD}/CacheOverlay.slang cacheOverlayPS basicCacheOverlayPS
+    "${BASE_MATERIAL_FLAGS}" ${CACHE_LIB} ${STANDARD}/CacheGather.slang)
+cosmic_variant(CosmicRenderer ${STANDARD}/CacheOverlay.slang dualCacheOverlayPS dualBasicCacheOverlayPS
+    "${BASE_MATERIAL_FLAGS}" ${CACHE_LIB} ${STANDARD}/CacheGather.slang)

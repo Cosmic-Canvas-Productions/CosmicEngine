@@ -28,7 +28,8 @@ GBuffer evaluateMaterial(uint materialIndex, uint instanceID, bool front, float3
     float surfaceWidth = temporal && moving ? camera.renderScale : footprint;
     float4 reflectance;
     extra.inputs.footprint=surfaceWidth;
-    float4 packed = materialSurface(material.x,uv, grad.tx * surfaceWidth, grad.ty * surfaceWidth, extra,reflectance);
+    SubstrateSamples samples;
+    float4 packed = materialSurface(material.x,uv, grad.tx * surfaceWidth, grad.ty * surfaceWidth, extra,reflectance,samples);
     float width = temporal && !moving ? .25*camera.renderScale : footprint;
     packed.z = filteredRoughness(packed.z,normal,grad.nx,grad.ny,width);
     float3 geometric = faceCamera(normal, world);
@@ -49,7 +50,7 @@ GBuffer evaluateMaterial(uint materialIndex, uint instanceID, bool front, float3
     float3 view = towardCamera(object.eyeTime.xyz,world);
     extra.inputs.footprint=surfaceWidth;
     SurfaceLayer clear = readInterface(uv,grad.tx*surfaceWidth,grad.ty*surfaceWidth,extra,
-        geometric,grad.dx,grad.dy,face,view,instanceID);
+        geometric,grad.dx,grad.dy,face,view,instanceID,samples);
     // Keep the dielectric unmixed until shading, just like a unit
     // specular layer. Iridescence evaluates it separately from metal.
     if (material.y==0 && clear.ior>0 && clear.ior!=1.5 && reflectance.a==0)

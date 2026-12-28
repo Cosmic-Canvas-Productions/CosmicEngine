@@ -30,12 +30,13 @@ struct LightingMaps final {
 // Textures and the persistent sun shadow survive swapchain resizes.
 class Materials {
 public:
+    enum class NativeUsage { Sampled, DirectoryOnly };
     explicit Materials(Device& owner);
     Materials(const Materials&) = delete;
     ~Materials();
     void init(PipelineBatch& batch, const Geometry& geometry, bool atmosphere, bool clouds, bool sunMap,
               std::shared_ptr<LightingMaps> reuse = {}, VoxelLighting* voxels = nullptr, bool liveEffects = false,
-              GeometryUpload* staging=nullptr);
+              GeometryUpload* staging=nullptr, NativeUsage usage=NativeUsage::Sampled);
     std::unique_ptr<Sky> prepareSky(PipelineBatch& batch, bool atmosphere, bool clouds) const;
     void installSky(std::unique_ptr<Sky> next) noexcept;
     std::shared_ptr<LightingMaps> prepareLighting(const Environment& source);
@@ -60,6 +61,7 @@ public:
     void upload(VkCommandBuffer cmd, VkBuffer staging, const streaming::TextureQueue::Chunk& chunk) const;
     void preload();
     void replace(std::span<const TexturePatch> patches);
+    bool combineTransmission(uint32_t layer,bool dualSource) const noexcept;
     // At most one submitted staging buffer. Retire on a later frame,
     // after a capture, or when the renderer has drained its queue.
     void collectPatch() { if (pending) retirePatch(false); }
@@ -86,6 +88,7 @@ private:
     void describe(const Geometry& geometry);
     void uploadVertexColors(const Geometry& geometry,GeometryUpload* staging);
     void uploadNative(const Geometry& geometry,GeometryUpload* staging);
+    NativeUsage nativeUsage=NativeUsage::Sampled;
     Image nativeImages[2]; // Linear data and sRGB color
     std::array<uint32_t,2> nativePages{};
     Buffer nativeDirectory;

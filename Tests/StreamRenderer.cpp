@@ -10,11 +10,84 @@
 #include <SDL3/SDL_main.h>
 
 #include <algorithm>
+#include <cmath>
 #include <iostream>
+#include <vector>
 
 namespace {
 using namespace content_test;
 namespace sc=cosmic::scene;
+
+void checkDeferredView(const sc::Session& room,const cc::LevelAssetsPtr& assets,cosmic::RendererOptions options,
+                       cosmic::DebugView debug) {
+    using namespace cosmic;
+    constexpr uint32_t width=96,height=64;
+    const bool depth=debug==DebugView::Depth;
+    options.debug=debug;
+    enum class Program { Standard, Original, Override };
+    const auto capture=[&](Program program) {
+        cc::LevelUpload upload(assets,cc::LevelUpload::requiredBytes(*assets));
+        const auto geometry=upload.geometry();
+        auto shaders=standard::shaders(geometry);
+        std::vector<uint32_t> original;
+        if (program==Program::Original) {
+            // Owning an identical copy requests the full programmable
+            // pipeline, providing a pixel reference for the specialization.
+            const auto code=shaders.deferred.lighting;
+            original.assign(code.begin(),code.end());
+            shaders.deferred.lighting=original;
+        } else if (program==Program::Override) {
+            shaders.deferred.lighting=shaders.skyFragment;
+        }
+        trace::Recorder recorder(1024);
+        recorder.configure(0,true);
+        trace::Binding binding(recorder,{1,2,7,0});
+        Renderer renderer(OffscreenTarget{width,height},geometry,shaders,options);
+        std::vector<trace::Event> jobs(1024);
+        jobs.resize(recorder.read(0,jobs).count);
+        const auto built=[&](std::string_view label) {
+            return std::ranges::any_of(jobs,[&](const auto& job) {
+                return job.kind==trace::Kind::PipelineJob && job.label.data()==label;
+            });
+        };
+        const bool compact=program==Program::Standard;
+        check(built(depth ? "depth" : "background")==compact && built("lighting")!=compact &&
+              built("resolve")==(!compact && renderer.info().path==RenderPath::Visibility),
+              "Unexpected deferred pipelines for an empty or depth-only view");
+        cc::LevelView live(renderer,room,upload);
+        live.publish(room);
+        View view{};
+        view.eye={.125f,0,4};
+        view.target={.125f,0,0};
+        view.verticalFovRadians=1;
+        view.cut=true;
+        std::array<std::vector<uint32_t>,2> images;
+        for (auto& pixels:images) {
+            pixels.resize(width*height);
+            renderer.renderDisplay(view,live.target(),pixels);
+            if (depth && program==Program::Standard) {
+                const auto hit=renderer.pickDisplay({{.55f,.55f},1},live.target());
+                check(hit.hit && std::abs(hit.hit->depth-view.eye.z)<.01f &&
+                      !renderer.pickDisplay({{.01f,.01f},2},live.target()).hit,
+                      "Depth inspection changed the visible surface or pick depth");
+            }
+            view.orthographicHeight=3.25f;
+            view.eye.z=350;
+            view.nearClip=0;
+            view.farClip=500;
+        }
+        return images;
+    };
+    const auto pixels=capture(Program::Standard);
+    check(pixels==capture(Program::Original),"Compact deferred view changed the original display pixels");
+    for (const auto& image:pixels) {
+        check(std::ranges::any_of(image,[](uint32_t color){ return (color&0xffffffu)!=0; }),
+              "Expected visible sky or a surface in the deferred view");
+        if (depth) check(!(image.front()&0xffffffu) && (image[(height/2)*width+width/2]&0xffffffu),
+                         "Depth view lost foreground or background coverage");
+    }
+    if (depth) check(pixels!=capture(Program::Override),"A custom deferred lighting shader was replaced");
+}
 
 void exercise(bool rays, bool windowed) {
     Fixture f;
@@ -59,34 +132,70 @@ void exercise(bool rays, bool windowed) {
         const auto menu=cc::StreamPack::open(f.pack,index,full);
         title.setCatalog(title.revision(),menu.catalog());
         title.setComponents(title.revision(),title.world().find(title.document().objects[1].transform.id),{},{},{});
+        if (!rays) {
+            checkDeferredView(title,menu.prepare(title.document()),options,cosmic::DebugView::Lit);
+            checkDeferredView(a,menu.prepare(a.document()),options,cosmic::DebugView::Depth);
+        }
         cc::LevelUpload initial(menu.prepare(title.document()),0);
         const auto background=initial.geometry();
         check(background.backgroundOnly && !initial.uploadBytes() && !menu.activeBytes(),
               "Empty screen retained a payload");
         initial.checkScene(title);
-        cosmic::Renderer display(cosmic::OffscreenTarget{320,180},background,cosmic::standard::shaders(background),options);
+        auto menuOptions=options;
+        menuOptions.viewportCapacity=1;
+        cosmic::Renderer display(cosmic::OffscreenTarget{320,180},background,cosmic::standard::shaders(background),menuOptions);
+        // Only the secondary camera requests tracing on the first world.
+        // It must provision the backend even when the primary is raster.
+        const auto extra=display.createViewport(64,64);
+        display.setPathTracing(extra,rays);
+        check(!display.canPathTrace() && !display.info().pathTracingActive && !display.viewportInfo(extra).pathTracing,
+              "An empty title activated a missing tracing backend");
         cc::LevelView screen(display,title,initial);
         cosmic::View view{};
         view.setCamera(sc::cameraPose(title,title.world().find(camera)));
         check(display.render(view,screen.target()),"Failed to present an empty title");
         {
             cc::LevelUpload world(menu.prepare(a.document(),screen.assets()),stage);
+            const auto candidate=world.geometry();
+            const auto current=display.info().geometryRevision;
+            try {
+                display.replaceGeometry(candidate,cosmic::standard::shaders(candidate),1);
+                throw std::runtime_error("A new world bypassed its GPU allocation limit");
+            } catch (const cosmic::AllocationLimitExceeded&) {}
+            check(display.info().geometryRevision==current &&
+                  display.memoryStats().allocationLimit==menuOptions.allocationLimit &&
+                  display.render(view,screen.target()),"Failed exchange lost the menu or its original GPU limit");
             screen.replace(display,a,world);
-            check(menu.activeBytes() && display.render(view,screen.target()),"Failed to leave an empty title");
+            check(menu.activeBytes() && !display.info().pathTracingActive &&
+                  display.viewportInfo(extra).pathTracing==rays && display.render(view,screen.target()) &&
+                  display.renderViewport(extra,view,screen.target()),"Failed to restore tracing after an empty title");
+            display.setPathTracing(rays);
         }
         {
             cc::LevelUpload pause(menu.prepare(title.document(),screen.assets()),0);
             screen.replace(display,title,pause);
-            check(display.render(view,screen.target()),"Failed to return to a menu");
+            check(!display.info().pathTracingActive && !display.viewportInfo(extra).pathTracing &&
+                  display.render(view,screen.target()),"Failed to return to a menu");
         }
         check(!menu.activeBytes(),"A departed world remained resident in the menu");
+        if (rays) {
+            display.setPathTracing(extra,false);
+            cc::LevelUpload resumed(menu.prepare(a.document(),screen.assets()),stage);
+            screen.replace(display,a,resumed);
+            check(display.info().pathTracingActive && !display.viewportInfo(extra).pathTracing &&
+                  display.render(view,screen.target()),"Paused tracing did not preserve each camera's latest request");
+        }
     }
-    const auto geometry=first->geometry();
     cosmic::trace::Recorder recorder(128);
     cosmic::trace::Binding binding(recorder,{1,2,7,0});
-    const auto programs=cosmic::standard::shaders(geometry);
-    auto renderer=windowed ? cosmic::Renderer(*application.window(),geometry,programs,options) :
-                             cosmic::Renderer(cosmic::OffscreenTarget{320,180},geometry,programs,options);
+    // The geometry descriptor owns the native image callbacks. Drop that
+    // test-only lease before measuring the resident level's CPU payload.
+    auto renderer=[&] {
+        const auto geometry=first->geometry();
+        const auto programs=cosmic::standard::shaders(geometry);
+        return windowed ? cosmic::Renderer(*application.window(),geometry,programs,options) :
+                          cosmic::Renderer(cosmic::OffscreenTarget{320,180},geometry,programs,options);
+    }();
     cc::LevelView live(renderer,a,*first);
     check(!first->pending(),"Initial upload was not consumed");
     first.reset();
@@ -313,11 +422,11 @@ void exercise(bool rays, bool windowed) {
         check(data.surfaces && mesh+data.surfaces->words.size()*sizeof(uint32_t)>limit,
               "Invalid atlas slice fixture");
         using Step=cosmic::GeometryStage;
-        const auto prepareLibrary=[&](cosmic::Renderer& active) {
+        const auto prepareLibrary=[&](cosmic::Renderer& active,uint64_t budget) {
             for (int i=0;i<32;++i) {
-                const auto step=fallback.prepare(active,charted,limit);
+                const auto step=fallback.prepare(active,charted,budget);
                 if (step.stage!=Step::Textures && step.stage!=Step::Waiting) return step;
-                check(step.bytes<=limit && active.render(start,fallback.target()),"Texture prefetch exceeded slice");
+                check(step.bytes<=budget && active.render(start,fallback.target()),"Texture prefetch exceeded slice");
             }
             throw std::runtime_error("Texture prefetch stalled");
         };
@@ -332,7 +441,7 @@ void exercise(bool rays, bool windowed) {
             cosmic::Renderer forward(cosmic::OffscreenTarget{128,96},uncharted,basic,environment);
             check(forward.info().path==cosmic::RenderPath::Forward && forward.render(start,fallback.target()),
                   "Initial forward level was not rendered");
-            auto sky=prepareLibrary(forward);
+            auto sky=prepareLibrary(forward,limit);
             check(sky.stage==Step::Library && sky.bytes>=mesh && sky.bytes<=limit,
                   "Missing sky distribution prevented the bounded mesh upload");
             uint64_t skyBytes=sky.bytes;
@@ -348,15 +457,24 @@ void exercise(bool rays, bool windowed) {
             forward.replaceGeometry(data,cosmic::standard::shaders(data));
             check(forward.info().rays==cosmic::RayMode::Hardware,"Direct activation did not enable tracing");
         }
-        auto pending=prepareLibrary(renderer);
+        auto pending=prepareLibrary(renderer,limit);
         check(pending.stage==Step::Direct && !pending.bytes,"Unprepared atlas bypassed the upload limit");
         check(charted.prepareSurface(renderer.surfacePlan(),jobs,128ull<<20)>0,
               "Uncharted level did not request incoming atlas analysis");
+        // Account for the native material directory and other auxiliary
+        // buffers without duplicating the renderer's private layout. Measure
+        // a complete transfer, then verify the exact same charge in slices.
+        const auto& indexed=charted.geometry().preparedSurface->upload();
+        const auto minimum=mesh+sizeof(uint32_t)*(indexed.empty() ? data.surfaces->words.size() : indexed.size());
+        constexpr uint64_t fullSlice=32ull<<20;
+        const auto whole=fallback.prepare(renderer,charted,fullSlice);
+        const auto bytes=whole.bytes;
+        check(whole.stage==Step::Library && bytes>=minimum && bytes<=fullSlice && bytes%4==0 &&
+              fallback.prepare(renderer,charted,fullSlice).stage==Step::Ready,"Incomplete library transfer");
+        fallback.cancel(renderer);
         // Cancel immediately after the mesh and chart copies are
         // submitted. The old level may still have later work in flight.
-        const auto& indexed=charted.geometry().preparedSurface->upload();
-        const auto bytes=mesh+sizeof(uint32_t)*(indexed.empty() ? data.surfaces->words.size() : indexed.size());
-        pending=fallback.prepare(renderer,charted,bytes-1);
+        pending=prepareLibrary(renderer,bytes-1);
         check(pending.stage==Step::Library && pending.bytes==bytes-4,"Atlas ignored the aligned slice boundary");
         pending=fallback.prepare(renderer,charted,bytes);
         check(pending.stage==Step::Library && pending.bytes==4,"Library repeated the submitted prefix");
@@ -388,8 +506,10 @@ void exercise(bool rays, bool windowed) {
         room.setCatalog(room.revision(),lamps.catalog());
         room.setComponents(room.revision(),id,sc::Mesh{1,{1,2}},{},{});
         std::optional<cc::LevelUpload> staged(std::in_place,lamps.prepare(room.document()),full);
-        const auto data=staged->geometry();
-        renderer.replaceGeometry(data,cosmic::standard::shaders(data));
+        {
+            const auto data=staged->geometry();
+            renderer.replaceGeometry(data,cosmic::standard::shaders(data));
+        }
         cc::LevelView fixed(renderer,room,*staged);
         staged.reset();
         const auto& mesh=fixed.assets()->meshes().front();

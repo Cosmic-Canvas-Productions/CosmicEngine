@@ -45,7 +45,7 @@ internal static class Program
             if (Host.cosmic_view_errors()!=0) throw new InvalidOperationException("Vulkan validation failed at shutdown.");
         }
     }
-    internal static int Launch(string[] args,Func<StudioWindow,Task>? check=null)
+    internal static int Launch(string[] args,Func<StudioWindow,Task>? check=null,Action<Session>? beforeOpen=null)
     {
         Console.SetOut(Console.Error);
         LaunchStatus? launch=null;
@@ -59,7 +59,7 @@ internal static class Program
                 if (Path.Exists(options.Check)) throw new IOException("Please use a new check directory.");
                 Directory.CreateDirectory(options.Check);
             }
-            return Desktop(new(new Session(options),check,launch:launch));
+            return Desktop(new(new Session(options),check,launch:launch,beforeOpen:beforeOpen));
         }
         catch (Exception e)
         {
@@ -72,7 +72,8 @@ internal static class Program
 }
 
 internal sealed class OrbitApplication(Session? initial,Func<StudioWindow,Task>? check,
-    StartRequest? request=null,Func<ProjectStart,Task>? inspect=null,LaunchStatus? launch=null):Application, IDisposable
+    StartRequest? request=null,Func<ProjectStart,Task>? inspect=null,LaunchStatus? launch=null,
+    Action<Session>? beforeOpen=null):Application, IDisposable
 {
     private Session? current=initial;
     private StudioWindow? window;
@@ -116,6 +117,7 @@ internal sealed class OrbitApplication(Session? initial,Func<StudioWindow,Task>?
         {
             var start=new ProjectStart(request,options=>
             {
+                var previous=desktop.MainWindow;
                 var session=new Session(options);
                 try
                 {
@@ -123,7 +125,26 @@ internal sealed class OrbitApplication(Session? initial,Func<StudioWindow,Task>?
                     current=session;
                     window!.Show();
                 }
-                catch {session.Dispose();throw;}
+                catch
+                {
+                    // Attach can already be preparing the saved renderer
+                    // when Show fails. Drain it before freeing its source.
+                    try
+                    {
+                        if (window is {} failed && failed.Session==session)
+                        {
+                            window=null;
+                            failed.Dispose();
+                        }
+                    }
+                    finally
+                    {
+                        current=null;
+                        session.Dispose();
+                        desktop.MainWindow=previous;
+                    }
+                    throw;
+                }
             });
             desktop.MainWindow=start;
             if (inspect!=null) start.ShowActivated=false;
@@ -146,24 +167,11 @@ internal sealed class OrbitApplication(Session? initial,Func<StudioWindow,Task>?
     }
     private void Attach(IClassicDesktopStyleApplicationLifetime desktop,Session session)
     {
+        beforeOpen?.Invoke(session);
         window=new(session);
-        if (launch!=null)
-        {
-            // A saved layout can start in either viewport. Report only the
-            // first presented frame, independently of script compilation.
-            void FirstFrame(WorldView view)
-            {
-                window.Scene.Presented-=FirstFrame;
-                window.Game.Presented-=FirstFrame;
-                launch.Frame();
-            }
-            window.Scene.Presented+=FirstFrame;
-            window.Game.Presented+=FirstFrame;
-            window.Scene.RenderFailed+=error=>launch.Failed(error,"graphics");
-            window.Game.RenderFailed+=error=>launch.Failed(error,"graphics");
-        }
         desktop.MainWindow=window;
         if (session.Options.Check!=null || check!=null) window.ShowActivated=false;
+        session.Try(window.Workspaces.PrepareViewport);
         window.Opened+=async (_,_) =>
         {
             window.OpenedAt=System.Diagnostics.Stopwatch.GetTimestamp();
@@ -175,22 +183,25 @@ internal sealed class OrbitApplication(Session? initial,Func<StudioWindow,Task>?
                 await session.TryAsync(window.Extensions.Start);
                 session.Try(window.Workspaces.Start);
                 window.ServicesAt=System.Diagnostics.Stopwatch.GetTimestamp();
+                // Let the restored layout attach and render its shell, including
+                // workspaces that open on a tool with no viewport.
+                if (launch!=null || session.Options.Check!=null)
+                    await Dispatch.UIThread.InvokeAsync(()=>{},DispatcherPriority.Background);
                 if (desktop.MainWindow==null || session.Closed) return;
-                launch?.Scripts(session.StartupIssue);
+                if (launch!=null)
+                {
+                    launch.Scripts(session.StartupIssue);
+                    ObserveFirstFrame(window,launch);
+                }
                 if (session.Options.Stdio) StartServer(desktop,session);
                 if (session.Options.Check is { } folder)
                 {
                     using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(3));
-                    while (!window.Scene.Loaded && window.Scene.Root.IsVisible && TopLevel.GetTopLevel(window.Scene.Root)!=null)
-                    {
-                        if (window.Scene.Failed) throw new InvalidOperationException("Vulkan startup failed.");
-                        await Task.Delay(20,timeout.Token);
-                    }
-                    await Dispatch.UIThread.InvokeAsync(()=>{},DispatcherPriority.Background);
+                    while (!VisibleViewsReady(window)) await Task.Delay(20,timeout.Token);
                     Console.Error.WriteLine($"Cosmic Studio ready  {session.Title} · {session.State.Count} objects · scale {window.RenderScaling} · {window.Screens.ScreenCount} display(s)");
                     // A UI evidence capture should include visible previews.
                     // Interactive launch and time to first scene are independent.
-                    while (window.ProjectPane.Pictures.PendingTiles>0) await Task.Delay(10,timeout.Token);
+                    while (!VisibleViewsReady(window) || window.ProjectPane.Pictures.PendingTiles>0) await Task.Delay(10,timeout.Token);
                     await Dispatch.UIThread.InvokeAsync(()=>{},DispatcherPriority.Background);
                     StudioWindow.Capture(window.Shell,Path.Combine(folder,"Studio.png"));
                     if (check!=null) await check(window);
@@ -205,6 +216,74 @@ internal sealed class OrbitApplication(Session? initial,Func<StudioWindow,Task>?
                 desktop.Shutdown(1);
             }
         };
+    }
+
+    private static IEnumerable<WorldView> StartupViews(StudioWindow host,bool includeMinimized=false)
+    {
+        foreach (var panel in host.Dock.Panels)
+            if (panel.Owner is WorldView view && TopLevel.GetTopLevel(view.Area) is Window window &&
+                (window.WindowState==WindowState.Minimized ? includeMinimized : view.Area.IsEffectivelyVisible))
+                yield return view;
+    }
+
+    // A cached bitmap can predate restoration of the saved camera. During
+    // live Play the simulation can advance before the UI receives the frame.
+    private static bool CurrentFrame(StudioWindow host,WorldView view)
+    {
+        if (!view.Loaded || view.Displayed!=view.CameraVersion) return false;
+        var state=host.Session.Project.State;
+        return state.Playing && host.Session.Player.Stream.Running
+            ? view.Shown.Stamp.Generation==state.Revision.Generation : view.Shown.Stamp==state.Revision;
+    }
+
+    private static InvalidOperationException StartupFailure(WorldView view)=>
+        new($"Vulkan startup failed in {view.Id}.",view.RenderError);
+
+    internal static bool VisibleViewsReady(StudioWindow host)
+    {
+        bool ready=true;
+        foreach (var view in StartupViews(host))
+        {
+            if (view.Failed) throw StartupFailure(view);
+            ready&=host.Session.Player.Stream.Running ? CurrentFrame(host,view) : view.Settled;
+        }
+        return ready;
+    }
+
+    // Hub needs the first visible frame. Evidence capture waits for every
+    // visible viewport. A restored tool-only layout has no viewport to draw.
+    private static void ObserveFirstFrame(StudioWindow host,LaunchStatus status)
+    {
+        var pending=new List<WorldView>();
+        void Clear()
+        {
+            host.Dock.Changed-=Observe;
+            foreach (var view in pending)
+            {
+                view.Presented-=Presented;
+                view.RenderFailed-=Failed;
+            }
+            pending.Clear();
+        }
+        void Failed(Exception error) {Clear();status.Failed(error,"graphics");}
+        void Ready() {Clear();status.Frame();}
+        void Presented(WorldView view) {if (CurrentFrame(host,view)) Ready();}
+        void Observe()
+        {
+            Clear();
+            // A minimized Game still owes its first frame on restore.
+            foreach (var view in StartupViews(host,includeMinimized:true))
+            {
+                if (view.Failed) {Failed(StartupFailure(view));return;}
+                if (CurrentFrame(host,view)) {Ready();return;}
+                view.Presented+=Presented;
+                view.RenderFailed+=Failed;
+                pending.Add(view);
+            }
+            if (pending.Count==0) status.Frame();
+            else host.Dock.Changed+=Observe;
+        }
+        Observe();
     }
 
     private void StartServer(IClassicDesktopStyleApplicationLifetime desktop,Session session)

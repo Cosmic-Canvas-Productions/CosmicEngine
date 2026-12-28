@@ -116,6 +116,12 @@ internal static partial class Checks
             using (var display=new Display(s.Options with {Raster=false,Validation=true},settings.Style))
             {
                 uint[] pixels=new uint[w*h];
+                var obsolete=new RenderQueue.Channel(_=>{},_=>{});
+                obsolete.Begin(new(new(w,h,0,1),p.State.Revision,0,true,default,settings.Style,
+                    Refresh:RenderQueue.RefreshPolicy.Edit));
+                obsolete.SupersedeEdit();
+                Require(!display.Sync(p,obsolete,default),
+                    "A withdrawn request synchronized its resources despite an unchanged revision.");
                 foreach (float x in new[]{.25f,.75f})
                 {
                     uint flags=DisplayRequest.Game|DisplayRequest.Pick|DisplayRequest.Snapshot;

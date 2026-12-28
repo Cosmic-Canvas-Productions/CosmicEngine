@@ -24,25 +24,38 @@ internal sealed partial class WorldView
     internal ViewStatistics Statistics {get;private set;}
     internal double LastTotalMs {get;private set;}
 
+    internal void ReleaseHidden()
+    {
+        release.Stop();
+        if (disposed || Area.IsAttachedToVisualTree()) return;
+        // A slow first upload may outlive the hide delay. A waiting tab
+        // already needs this display, so let Complete hand it over first.
+        if (channel.Waiting!=null) {release.Start();return;}
+        // Release the GPU and spare buffer. An unchanged edit view can
+        // present its bitmap immediately. A pick or edit still needs a
+        // new publication, and traced views must rebuild accumulation.
+        bool keepImage=Settled && !session.Project.State.Playing && PathGoal==0;
+        queue.Release(channel);
+        image.ReleaseSpare();
+        channel=new(Present,Fail);
+        cut=true;
+        dirty=!keepImage;
+    }
+
     private void InputSetup()
     {
         Overlays();
         navigation.Tick+=(_,_)=>Fly();
         release.Tick+=(_,_)=>
         {
-            release.Stop();
-            if (disposed || Area.IsAttachedToVisualTree()) return;
-            // Keep the last presentation, retire GPU allocations and the
-            // pinned staging buffer after a tab has stayed hidden. A retired
-            // worker cannot deliver a late frame and recreate the spare.
-            queue.Release(channel);
-            image.ReleaseSpare();
-            channel=new(Present,Fail);
-            cut=dirty=true;
+            if (!disposed && !Area.IsAttachedToVisualTree() && !session.Project.State.Playing &&
+                channel.DeferUnusedTransfer()) return;
+            ReleaseHidden();
         };
         Root.DetachedFromVisualTree+=(_,_)=>
         {
             queue.Detach(channel);
+            channel.SupersedeEdit();
             ResetPicks();
             ReleaseInput();
             if (FullWindow!=null) ExitFullScreen();
@@ -181,8 +194,8 @@ internal sealed partial class WorldView
         statsTime=LastPresented;
         string size=$"{renderWidth} × {renderHeight}";
         string pace=running ? (Rate>0 ? $"{Rate:0} fps" : "Measuring…") : session.State.Playing ? "Paused" : "Edit";
-        info.Text=Game ? size+"     "+(running ? pace : $"{LastDrawMs:0.0} ms") :
-            size;
+        string camera=Game && !session.State.Playing && result.Frame.HasCamera==0 ? "Default view · No active camera     " : "";
+        info.Text=Game ? camera+size+"     "+(running ? pace : $"{LastDrawMs:0.0} ms") : size;
         if (Settings.Statistics)
         {
             var p=Statistics;
